@@ -19,7 +19,8 @@ import type {
   EdgePathStep,
 } from './types.js';
 
-const push = <K, V>(m: Map<K, V[]>, k: K, v: V): void => {
+/** Adds `v` to the list of `k` in `m`. */
+export const push = <K, V>(m: Map<K, V[]>, k: K, v: V): void => {
   const xs = m.get(k);
   if (xs) xs.push(v);
   else m.set(k, [v]);
