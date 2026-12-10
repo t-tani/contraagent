@@ -22,6 +22,13 @@ export function linePath(points: readonly ([number, number] | null)[]): string {
   return d;
 }
 
+/** Where label `j` of `n` is anchored at its point: the first starts there and the last ends there, so that neither leaves the plot; the others, and one alone, are centred. */
+function labelAnchor(j: number, n: number): 'start' | 'end' | 'middle' {
+  if (n > 1 && j === 0) return 'start';
+  if (n > 1 && j === n - 1) return 'end';
+  return 'middle';
+}
+
 /**
  * Lines over the labels of `x`, one per series (a value per label; null breaks the
  * line). Six series take the series colours in their order; any past six are drawn in
@@ -93,9 +100,7 @@ export class CaeLineChart extends ChartElement {
             : nothing
         }
         ${this.x.map((label, j) =>
-          j % stride === 0
-            ? svg`<text class="axis" x=${px(j)} y=${h - 6} text-anchor=${n > 1 && j === 0 ? 'start' : n > 1 && j === n - 1 ? 'end' : 'middle'}>${label}</text>`
-            : nothing,
+          j % stride === 0 ? svg`<text class="axis" x=${px(j)} y=${h - 6} text-anchor=${labelAnchor(j, n)}>${label}</text>` : nothing,
         )}
         ${this.x.map(
           (_, j) => svg`<rect class="hit" x=${px(j) - hitW / 2} y=${M.top} width=${hitW} height=${ph + M.bottom}
