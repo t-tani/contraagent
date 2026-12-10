@@ -40,12 +40,20 @@ function missing(pathname: string, directory: boolean): string | undefined {
   return 'no file of the site';
 }
 
+/** An attribute's name. */
+const NAME = String.raw`[^\s"'=<>/]+`;
+/** An attribute's value: in double quotes, in single quotes, or bare (a group each). */
+const VALUE = String.raw`"([^"]*)"|'([^']*)'|([^\s"'>]+)`;
+/** A start tag: its name, and its attributes. An attribute's value may hold `<` and `>` (a code block's copy button holds its code). */
+const TAG = new RegExp(String.raw`<([a-zA-Z][\w-]*)((?:\s+${NAME}(?:\s*=\s*(?:${VALUE}))?)*)\s*\/?>`, 'g');
+/** An attribute that has a value: its name, then its value. */
+const ATTRIBUTE = new RegExp(String.raw`(${NAME})\s*=\s*(?:${VALUE})`, 'g');
+
 /** Each attribute of each tag in `html`, outside scripts and styles. */
 function* attributes(html: string): Generator<{ tag: string; name: string; value: string }> {
   const markup = html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, (m) => m.slice(0, m.indexOf('>') + 1));
-  // An attribute's value may hold `<` and `>` (a code block's copy button holds its code).
-  for (const t of markup.matchAll(/<([a-zA-Z][\w-]*)((?:\s+[^\s"'=<>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*)\s*\/?>/g)) {
-    for (const a of t[2]!.matchAll(/([^\s"'=<>/]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g)) {
+  for (const t of markup.matchAll(TAG)) {
+    for (const a of t[2]!.matchAll(ATTRIBUTE)) {
       const value = (a[2] ?? a[3] ?? a[4] ?? '').replace(/&amp;/g, '&').replace(/&#x2F;/gi, '/');
       yield { tag: t[1]!.toLowerCase(), name: a[1]!.toLowerCase(), value };
     }
@@ -54,6 +62,15 @@ function* attributes(html: string): Generator<{ tag: string; name: string; value
 
 /** The attributes that are a link or a file, relative to the page or not. */
 const LINKS = new Set(['href', 'src', 'srcset', 'poster']);
+/** A URL with a scheme (`https:`, `data:`, `mailto:`): not a place of this site. */
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
+/** A link or a file reference of the built site: where it is written, its URL path, and whether a directory of files answers it. */
+interface Reference {
+  where: string;
+  path: string;
+  directory: boolean;
+}
 
 /** The URLs in an attribute's value that name a place of this site, resolved against `page`. */
 function references(name: string, value: string, page: string): { path: string; directory: boolean }[] {
@@ -61,7 +78,7 @@ function references(name: string, value: string, page: string): { path: string; 
   const values = name === 'srcset' ? value.split(',').map((v) => v.trim().split(/\s+/)[0]!) : [value];
   const out: { path: string; directory: boolean }[] = [];
   for (const v of values) {
-    if (!v || v.startsWith('#') || v.startsWith('//') || /^[a-z][a-z0-9+.-]*:/i.test(v)) continue;
+    if (!v || v.startsWith('#') || v.startsWith('//') || SCHEME.test(v)) continue;
     // In any other attribute, a value that is a path from the server's root (an element's
     // `export`, an island's `component-url`), not text such as a copy button's code.
     if (!link && !/^\/[\w.~%-][^\s]*$/.test(v)) continue;
@@ -70,31 +87,35 @@ function references(name: string, value: string, page: string): { path: string; 
   return out;
 }
 
-test('every link and file reference in the built site is under the base and names a file of the site', () => {
-  const pages = files('.html');
-  expect(pages.length, 'pnpm build writes apps/docs/dist').toBeGreaterThan(10);
-  const bad: string[] = [];
-  let checked = 0;
-  for (const file of pages) {
+/** The references in the attributes of the built site's pages. */
+function* pageReferences(): Generator<Reference> {
+  for (const file of files('.html')) {
     const page = served(file);
     for (const { tag, name, value } of attributes(readFileSync(`${DIST}${file}`, 'utf8'))) {
-      for (const ref of references(name, value, page)) {
-        checked++;
-        const why = missing(ref.path, ref.directory);
-        if (why) bad.push(`${file}: <${tag} ${name}="${value}">, ${why}`);
-      }
+      for (const ref of references(name, value, page)) yield { where: `${file}: <${tag} ${name}="${value}">`, ...ref };
     }
   }
+}
+
+/** The references in the `url()`s of the built site's stylesheets. */
+function* stylesheetReferences(): Generator<Reference> {
   for (const file of files('.css')) {
     for (const m of readFileSync(`${DIST}${file}`, 'utf8').matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g)) {
       const v = m[1]!.trim();
-      if (v.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(v)) continue;
-      checked++;
-      const why = missing(new URL(v, `${ORIGIN}${served(file)}`).pathname, false);
-      if (why) bad.push(`${file}: url(${v}), ${why}`);
+      if (v.startsWith('#') || SCHEME.test(v)) continue;
+      yield { where: `${file}: url(${v})`, path: new URL(v, `${ORIGIN}${served(file)}`).pathname, directory: false };
     }
   }
-  expect(checked).toBeGreaterThan(1000);
+}
+
+test('every link and file reference in the built site is under the base and names a file of the site', () => {
+  expect(files('.html').length, 'pnpm build writes apps/docs/dist').toBeGreaterThan(10);
+  const refs = [...pageReferences(), ...stylesheetReferences()];
+  expect(refs.length).toBeGreaterThan(1000);
+  const bad = refs.flatMap(({ where, path, directory }) => {
+    const why = missing(path, directory);
+    return why ? [`${where}, ${why}`] : [];
+  });
   expect(bad).toEqual([]);
 });
 
