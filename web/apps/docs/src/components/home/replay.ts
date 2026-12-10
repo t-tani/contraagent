@@ -19,7 +19,7 @@ import { adoptThemes } from '@contraagent/elements/themes';
 import '@contraagent/ui/kpis';
 import '@contraagent/ui/pipeline-graph';
 import '@contraagent/ui/transcript';
-import type { Timeline } from './timeline';
+import type { Spot, Timeline } from './timeline';
 
 /** The run plays at this many times its own speed. */
 const SPEED = 1.3;
@@ -39,6 +39,15 @@ const DWELL_MS = 3200;
 type Panel = 'code' | 'graph' | 'transcript';
 /** No journal rows: the same array each time, so the transcript is not drawn again for it. */
 const NO_ROWS: JournalRow[] = [];
+/** The play button's name in each state of the replay. */
+const TOGGLE = { playing: 'Pause', paused: 'Play', ended: 'Replay' } as const;
+/** The tab a key moves to from tab `i` of `n` (the keys of a tab list). */
+const TAB_KEYS = new Map<string, (i: number, n: number) => number>([
+  ['ArrowRight', (i, n) => (i + 1) % n],
+  ['ArrowLeft', (i, n) => (i + n - 1) % n],
+  ['Home', () => 0],
+  ['End', (_, n) => n - 1],
+]);
 
 const epoch = (ts = ''): number => Date.parse(ts) / 1000;
 const clock = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -114,7 +123,9 @@ class Replay {
     const q = <T extends HTMLElement>(s: string): T => root.querySelector<T>(s)!;
     this.lines = [...root.querySelectorAll<HTMLElement>('.rr-line')];
     this.pre = q('.rr-pre');
-    const reader = (): void => void (this.readerAt = performance.now());
+    const reader = (): void => {
+      this.readerAt = performance.now();
+    };
     for (const type of ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const)
       this.pre.addEventListener(type, reader, { passive: true });
     for (const l of this.lines) {
@@ -159,22 +170,12 @@ class Replay {
     for (const tab of this.tabs) {
       tab.addEventListener('click', () => this.choose(tab.dataset['panel'] as Panel));
       tab.addEventListener('keydown', (e) => {
-        const i = this.tabs.indexOf(tab);
-        const n = this.tabs.length;
-        const to =
-          e.key === 'ArrowRight'
-            ? (i + 1) % n
-            : e.key === 'ArrowLeft'
-              ? (i + n - 1) % n
-              : e.key === 'Home'
-                ? 0
-                : e.key === 'End'
-                  ? n - 1
-                  : -1;
-        if (to < 0) return;
+        const move = TAB_KEYS.get(e.key);
+        if (!move) return;
         e.preventDefault();
-        this.tabs[to].focus();
-        this.choose(this.tabs[to].dataset['panel'] as Panel);
+        const to = this.tabs[move(this.tabs.indexOf(tab), this.tabs.length)];
+        to.focus();
+        this.choose(to.dataset['panel'] as Panel);
       });
     }
     const narrow = matchMedia('(max-width: 49.99rem)');
@@ -281,11 +282,17 @@ class Replay {
     this.loop();
   }
 
+  /** Whether the replay plays, is paused or has ended. */
+  private get state(): keyof typeof TOGGLE {
+    if (this.t >= this.total) return 'ended';
+    return this.paused ? 'paused' : 'playing';
+  }
+
   private label(): void {
-    const ended = this.t >= this.total;
-    this.button.textContent = ended ? 'Replay' : this.paused ? 'Play' : 'Pause';
-    this.button.dataset['state'] = ended ? 'ended' : this.paused ? 'paused' : 'playing';
-    this.root.classList.toggle('rr-paused', this.paused && !ended);
+    const state = this.state;
+    this.button.textContent = TOGGLE[state];
+    this.button.dataset['state'] = state;
+    this.root.classList.toggle('rr-paused', state === 'paused');
   }
 
   private loop(): void {
@@ -346,23 +353,38 @@ class Replay {
     return { ...this.data.plan, nodes, groups, flow_calls: flowCalls };
   }
 
+  /** The run's phase at the replay's time `t`, as the status line names it. */
+  private phaseAt(t: number): 'not started' | 'running' | 'finished' {
+    if (t < this.codeMs + GRAPH_MS) return 'not started';
+    return t >= this.total ? 'finished' : 'running';
+  }
+
+  /** The window at the replay's time: each part as it stood at the run's time then. */
   private draw(force: boolean): void {
     const t = this.t;
     const s = this.sim(t);
     const ended = t >= this.total;
-    const shown = Math.min(this.lines.length, Math.floor(t / LINE_MS) + 1);
-    this.lines.forEach((l, i) => l.classList.toggle('rr-on', i < shown));
+    const plan = this.planAt(s);
     this.root.classList.toggle('rr-graph-on', t >= this.codeMs);
     this.progress.style.transform = `scaleX(${(t / this.total).toFixed(4)})`;
+    this.drawCode(t, plan);
+    this.drawStatus(t, s, plan);
 
-    const plan = this.planAt(s);
-    const journal = this.data.journal.filter((r) => epoch(r.ts) <= s);
-    const running = plan.nodes.filter((n) => n.state === 'running');
-    const done = plan.nodes.filter((n) => n.state === 'done').length;
+    // A narrow screen: the panel of the part of the run the tabs follow, until the reader picks a tab.
+    const following = this.tabbed && !this.chosen;
+    const cue = this.cues.findLast((c) => c.shown <= t) ?? this.cues[0];
+    if (following && cue.panel !== this.panel) this.show(cue.panel);
+    // While the tabs follow the run, the transcript of the correction its panel is for (the panel may come later than the run).
+    this.drawTranscript(s, following ? cue.spot : undefined, force || ended);
+    this.drawGraph(t, s, plan, force);
+  }
 
-    // The lines of code the running tasks were created on, and how many on each.
+  /** The code: the lines typed by the replay's time `t`, and the lines the running tasks were created on, with how many on each. */
+  private drawCode(t: number, plan: Plan): void {
+    const shown = Math.min(this.lines.length, Math.floor(t / LINE_MS) + 1);
+    this.lines.forEach((l, i) => l.classList.toggle('rr-on', i < shown));
     const counts = new Map<number, number>();
-    for (const n of running) {
+    for (const n of plan.nodes.filter((x) => x.state === 'running')) {
       const line = n.flow?.at(-1)?.line ?? 0;
       counts.set(line, (counts.get(line) ?? 0) + 1);
     }
@@ -374,9 +396,13 @@ class Replay {
       if (b) b.textContent = c ? `${c} running` : '';
     }
     this.follow(shown, counts);
+  }
 
+  /** The status line (the phase, the tasks done, the run's clock) and the list of the run's moments: those past, and the last of them. */
+  private drawStatus(t: number, s: number, plan: Plan): void {
     const into = s - this.data.t0;
-    const phase = t < this.codeMs + GRAPH_MS ? 'not started' : ended ? 'finished' : 'running';
+    const phase = this.phaseAt(t);
+    const done = plan.nodes.filter((n) => n.state === 'done').length;
     this.status.lastElementChild!.textContent = `${phase} | ${done} of ${plan.nodes.length} done | ${clock(Math.max(0, into))}`;
     this.root.dataset['phase'] = phase;
 
@@ -386,27 +412,32 @@ class Replay {
     }
     const past = this.moments.filter((m) => m.classList.contains('rr-past'));
     for (const m of this.moments) m.classList.toggle('rr-now', m === past.at(-1));
+  }
 
-    // A narrow screen: the panel of the part of the run the tabs follow, until the reader picks a tab.
-    const following = this.tabbed && !this.chosen;
-    const cue = this.cues.findLast((c) => c.shown <= t) ?? this.cues[0];
-    if (following && cue.panel !== this.panel) this.show(cue.panel);
+  /**
+   * The task whose transcript shows at the run's time `s`: the task `named`; else, once a
+   * task's correction round has started, that task, until the next one's.
+   */
+  private spotAt(s: number, named: string | undefined): Spot {
+    const newest = (at: (x: Spot) => number) =>
+      this.data.spots.filter((x) => at(x) <= s).reduce<Spot | undefined>((a, b) => (a && at(a) >= at(b) ? a : b), undefined);
+    return this.data.spots.find((x) => x.key === named) ?? newest((x) => x.corrected) ?? newest((x) => x.from) ?? this.data.spots[0];
+  }
 
-    // Once a task's correction round has started, its transcript, until the next one's.
-    const newest = (at: (x: Timeline['spots'][number]) => number) =>
-      this.data.spots
-        .filter((x) => at(x) <= s)
-        .reduce<Timeline['spots'][number] | undefined>((a, b) => (a && at(a) >= at(b) ? a : b), undefined);
-    // While the tabs follow the run, the transcript of the correction its panel is for (the panel may come later than the run).
-    const named = following ? this.data.spots.find((x) => x.key === cue.spot) : undefined;
-    const spot = named ?? newest((x) => x.corrected) ?? newest((x) => x.from) ?? this.data.spots[0];
+  /** The transcript at the run's time `s`, of the task `named` if any; `atOnce` with no wait and no fade. */
+  private drawTranscript(s: number, named: string | undefined, atOnce: boolean): void {
+    const spot = this.spotAt(s, named);
     const started = s >= this.data.t0;
     // A prefix of the same events: the transcript appends the new ones (ca-transcript).
     const upTo = started ? spot.times.findIndex((at) => at > s) : 0;
     const events = spot.events.slice(0, upTo < 0 ? spot.events.length : upTo);
-    const live = started && s < spot.to;
-    this.feedTranscript(spot, events, live, force || t >= this.total);
+    this.feedTranscript(spot, events, started && s < spot.to, atOnce);
+  }
 
+  /** The graph and the numbers, when the tasks' states or the journal changed: at most every FRAME_MS, unless `force` or at the end. */
+  private drawGraph(t: number, s: number, plan: Plan, force: boolean): void {
+    const ended = t >= this.total;
+    const journal = this.data.journal.filter((r) => epoch(r.ts) <= s);
     const key = `${plan.nodes.map((n) => n.state[0]).join('')}|${journal.length}|${ended}`;
     if (key === this.pushed || (!force && !ended && t - this.pushedAt < FRAME_MS)) return;
     this.pushed = key;
@@ -425,7 +456,8 @@ class Replay {
    * while the reader scrolls it.
    */
   private follow(shown: number, counts: Map<number, number>): void {
-    const lit = shown < this.lines.length ? [this.lines[shown - 1]] : this.lines.filter((l) => counts.has(Number(l.dataset['n'])));
+    const typing = shown < this.lines.length;
+    const lit = typing ? [this.lines[shown - 1]] : this.lines.filter((l) => counts.has(Number(l.dataset['n'])));
     const key = lit.map((l) => l.dataset['n']).join(',');
     if (!lit.length || key === this.followed) return;
     this.followed = key;
@@ -438,8 +470,12 @@ class Replay {
     const pad = first.offsetHeight * 1.5;
     const view = pre.clientHeight;
     if (top >= pre.scrollTop + pad && bottom <= pre.scrollTop + view - pad) return;
-    // Typing: the new line near the foot of the pane; the run: the lit lines in its middle.
-    const to = shown < this.lines.length ? bottom - view + pad : bottom - top > view - 2 * pad ? top - pad : (top + bottom - view) / 2;
+    // Typing: the new line near the foot of the pane. The run: the lit lines in its middle, or
+    // the first of them near its top when they are taller than it.
+    let to: number;
+    if (typing) to = bottom - view + pad;
+    else if (bottom - top > view - 2 * pad) to = top - pad;
+    else to = (top + bottom - view) / 2;
     const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
     pre.scrollTo({ top: Math.max(0, Math.round(to)), behavior });
   }
@@ -448,12 +484,7 @@ class Replay {
    * The transcript, at most every TRANSCRIPT_MS: the new events of the same task appended;
    * another task's transcript after the panel faded out, then in again (once per task).
    */
-  private feedTranscript(
-    spot: Timeline['spots'][number],
-    events: Timeline['spots'][number]['events'],
-    live: boolean,
-    atOnce: boolean,
-  ): void {
+  private feedTranscript(spot: Spot, events: Spot['events'], live: boolean, atOnce: boolean): void {
     const key = `${spot.key}:${events.length}|${live}`;
     if (key === this.tPushed || this.switching) return;
     const other = this.tSpot !== '' && spot.key !== this.tSpot;
