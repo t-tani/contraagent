@@ -101,7 +101,10 @@ function verdict(c: TaskContext): Verdict {
       return { head: msg('Skipped'), why: '', tone: 'muted' };
     case 'cancelled':
       return {
-        head: msg('Cancelled', { id: 'verdict-cancelled', desc: 'A task stopped because no part of the pipeline waited for its result any longer' }),
+        head: msg('Cancelled', {
+          id: 'verdict-cancelled',
+          desc: 'A task stopped because no part of the pipeline waited for its result any longer',
+        }),
         why: runRelative(last?.reason, c.run),
         tone: 'muted',
       };
