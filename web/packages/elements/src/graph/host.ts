@@ -99,5 +99,25 @@ export function firstMark(slots: readonly (Slot | null)[]): number {
   );
 }
 
+/**
+ * Where a key moves among a group's slots from slot `cur`: Home and End to the first and
+ * the last mark; an arrow key by one or by a row of `cols`, then on that way past the
+ * empty slots. Null for another key, or when no mark is that way.
+ */
+export function markStep(slots: readonly (Slot | null)[], cur: number, key: string, cols: number): number | null {
+  if (key === 'Home') return firstMark(slots);
+  if (key === 'End') return slots.findLastIndex((m) => m !== null);
+  const step = new Map([
+    ['ArrowRight', 1],
+    ['ArrowLeft', -1],
+    ['ArrowDown', cols],
+    ['ArrowUp', -cols],
+  ]).get(key);
+  if (step === undefined) return null;
+  let next = cur + step;
+  while (next >= 0 && next < slots.length && !slots[next]) next += Math.sign(step);
+  return next >= 0 && next < slots.length ? next : null;
+}
+
 /** What a mark highlights: its series, or itself outside any series. */
 export const hlKeyOf = (s: Slot): string => s.series || s.m.id;
