@@ -22,7 +22,8 @@
     "tarballs": "pnpm --filter \"./packages/**\" build && node scripts/tarballs.mjs",
     "tarballs:registry": "pnpm --filter \"./packages/**\" build && node scripts/tarballs.mjs --registry",
     "i18n": "pnpm --filter @contraagent/ui i18n",
-    "screenshots": "node scripts/screenshots.mjs"
+    "screenshots": "node scripts/screenshots.mjs",
+    "sonar": "oxlint -c .oxlintrc.sonar.json"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.13.0",
