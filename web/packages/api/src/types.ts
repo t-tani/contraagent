@@ -1,7 +1,6 @@
 // Names for the generated schema types. `schema.ts` is generated from the
 // monitor's OpenAPI document (`pnpm gen`); everything here is an alias of it.
 import type { components } from './schema.js';
-import type { PanelBody } from './panels.js';
 
 type S = components['schemas'];
 
@@ -160,10 +159,9 @@ type FixedRunMessage = RunMessage extends infer M
     : never
   : never;
 export type PanelEventName = `panel:${string}`;
-/** A panel's message, with its event name typed. */
-export interface PanelMessage {
+/** A panel's message (its body, `PanelBody`), with its event name typed. */
+export interface PanelMessage extends Omit<S['PanelMessage'], 'event'> {
   event: PanelEventName;
-  data: PanelBody;
 }
 /** A run feed message with every `event` name a literal (or `panel:<name>`). */
 export type RunFeedMessage = FixedRunMessage | PanelMessage;
