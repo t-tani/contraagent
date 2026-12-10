@@ -3384,6 +3384,11 @@
   <source>Its earlier tasks wait for each other</source>
   <target>依存先タスクが互いを待っている</target>
 </trans-unit>
+<trans-unit id="verdict-cancelled">
+  <source>Cancelled</source>
+  <note from="lit-localize">A task stopped because no part of the pipeline waited for its result any longer</note>
+  <target>取り消し</target>
+</trans-unit>
 </body>
 </file>
 </xliff>
