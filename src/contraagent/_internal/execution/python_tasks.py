@@ -144,8 +144,8 @@ class PythonTaskRunner:
     def contracts(self, task: Task) -> tuple[list[Any], list[Any]]:
         """(outputs, inputs) declared for `task`, by the task and by the adapter."""
         payload = task.payload
-        outs = list(getattr(payload, "output_contracts", ()) or ())
-        ins = list(getattr(payload, "input_contracts", ()) or ())
+        outs: list[Any] = list(getattr(payload, "output_contracts", ()) or ())
+        ins: list[Any] = list(getattr(payload, "input_contracts", ()) or ())
         if self._adapter is not None:
             outs += list(self._adapter.output_contracts(task))
             ins += list(self._adapter.input_contracts(task))

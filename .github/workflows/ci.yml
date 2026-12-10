@@ -45,9 +45,9 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       # Every OS's branches type-check on every runner.
-      - run: uv run pyright --pythonplatform Linux
-      - run: uv run pyright --pythonplatform Darwin
-      - run: uv run pyright --pythonplatform Windows
+      - run: uv run ty check --python-platform linux
+      - run: uv run ty check --python-platform darwin
+      - run: uv run ty check --python-platform win32
       - run: uv run lint-imports
       # pyproject.toml's addopts leave out the live, e2e and perf tests; the e2e
       # tests need docker and run on Linux only (`uv run pytest -m e2e`).

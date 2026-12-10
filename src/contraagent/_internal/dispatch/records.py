@@ -346,7 +346,9 @@ class QuotaReading(RecordModel):
         """Every window the reading gives a utilization or a reset for, by name: each
         window of its fields (`five_hour`, `seven_day`), then those of `windows` (which win
         for the same name)."""
-        named = {w: QuotaWindow(pct=getattr(self, f"{w}_pct"), resets_at=getattr(self, f"{w}_resets_at")) for w in WINDOWS}
+        named: dict[str, QuotaWindow] = {
+            w: QuotaWindow(pct=getattr(self, f"{w}_pct"), resets_at=getattr(self, f"{w}_resets_at")) for w in WINDOWS
+        }
         named.update(self.windows)
         return {k: v for k, v in named.items() if v.pct is not None or v.resets_at}
 
@@ -401,7 +403,7 @@ class Rest(RecordModel):
 
     def skipped(self, route: str, model: str) -> SkippedHop:
         """The hop `route` (its label) on `model` passed over because of this rest."""
-        return SkippedHop(**{**self.to_dict(), "route": route, "model": model})
+        return SkippedHop.model_validate({**self.to_dict(), "route": route, "model": model})
 
 
 class SkippedHop(Rest):

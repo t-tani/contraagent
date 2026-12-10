@@ -96,7 +96,7 @@ from pydantic_core import PydanticSerializationError, to_jsonable_python
 
 from contraagent._internal.contracts.contract import OutputContract, check_file
 from contraagent._internal.contracts.input_file import BINDINGS, OUT, Bound, InputFile, bind, changed
-from contraagent._internal.contracts.rows import is_rows, row_of, rows_text
+from contraagent._internal.contracts.rows import RowsFile, is_rows, row_of, rows_text
 from contraagent._internal.dispatch.flow import TaskFailed, result_or_raise
 from contraagent._internal.dispatch.flowloop import not_flow_code
 from contraagent._internal.dispatch.python_task import PythonTaskPayload
@@ -389,7 +389,7 @@ class Graph:
         self._fillers: dict[Path, str] = {}  # output file -> the key of the first task that fills it in (output_of)
 
     @contextlib.contextmanager
-    def building(self) -> Iterator[Graph]:
+    def building(self) -> Generator[Graph]:
         token = _current.set(self)
         try:
             with counting(self.loops):
@@ -893,7 +893,7 @@ class Graph:
                 return partial
             doc = value if isinstance(value, schema) else schema.model_validate(value)
             node.output_path.parent.mkdir(parents=True, exist_ok=True)
-            text = rows_text(doc.root) if is_rows(schema) else doc.model_dump_json(indent=2)  # pyright: ignore[reportAttributeAccessIssue]
+            text = rows_text(doc.root) if isinstance(doc, RowsFile) else doc.model_dump_json(indent=2)
             node.output_path.write_text(text, encoding="utf-8", newline="\n")
             return partial
 

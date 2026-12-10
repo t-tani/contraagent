@@ -1,0 +1,1 @@
+A launch on omp of a model billed to an OpenCode key no longer fails before it starts when `omp usage --json` reports the account's usage. The usage reading names the account of the OpenCode key, and its model is frozen: the account was set on the reading in place, which raised `ValidationError`. The reading is now copied with the account.

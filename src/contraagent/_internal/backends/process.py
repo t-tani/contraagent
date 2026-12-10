@@ -23,7 +23,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from pathlib import Path
 from typing import Protocol
 
@@ -93,7 +93,7 @@ _stop_mark: contextvars.ContextVar[threading.Event | None] = contextvars.Context
 
 
 @contextlib.contextmanager
-def stopped_by(mark: threading.Event) -> Iterator[None]:
+def stopped_by(mark: threading.Event) -> Generator[None]:
     """The launches made in the block stop once `mark` is set (another thread sets it): one
     not started yet raises `LaunchError` (`STOPPED`), and `run_process` stops the group of
     the one it runs within a second, its kill reason None."""

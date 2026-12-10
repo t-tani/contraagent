@@ -207,7 +207,7 @@ class SpecAdapter(TaskAdapter):
 
     def definition(self, task: Task) -> dict:
         spec = self._node(task).spec
-        base = (
+        base: dict[str, Any] = (
             spec.plugin.definition(spec.role)
             if spec.plugin is not None
             else {"plugin": False, "role": spec.role, "plugin_dirs": [], "files": []}

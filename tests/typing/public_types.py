@@ -1,10 +1,12 @@
 """The types a user's checker infers for the public typed surface. `tests/test_typing.py`
-checks this file with `mypy --strict` and pyright `strict`; it is never run.
+checks this file with `mypy --strict`, pyright `strict` and ty; it is never run.
 
-A line that must not type-check ends with `# type: ignore[<mypy code>]`: both checkers
+A line that must not type-check ends with `# type: ignore[<mypy code>]`: mypy and pyright
 report an ignore comment that silences nothing (mypy's `--warn-unused-ignores`, part of
 `--strict`; pyright's `reportUnnecessaryTypeIgnoreComment`), so each such line is an
-error under both, and under mypy the error of that code."""
+error under both, and under mypy the error of that code. ty does not read an ignore
+comment that names a code: it reports those lines, but for the few its reading of pydantic
+lets pass (`TY_LAX` in the test)."""
 
 import asyncio
 from pathlib import Path

@@ -15,7 +15,7 @@ import contextlib
 import json
 import threading
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Generator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -90,7 +90,7 @@ class _Lookup(BaseHTTPRequestHandler):
 
 
 @contextlib.contextmanager
-def index_server(name: str) -> Iterator[str]:
+def index_server(name: str) -> Generator[str]:
     """The service of the claim name `index`: a local index server on a free port. It
     gives its address, which reaches every task that claims `index`."""
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Lookup)

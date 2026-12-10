@@ -19,6 +19,7 @@ from typing import Any
 
 from pydantic import BaseModel, GetCoreSchemaHandler, RootModel
 from pydantic_core import CoreSchema, core_schema
+from typing_extensions import TypeIs  # in typing from Python 3.13
 
 from contraagent._internal.runs.files import write_document
 
@@ -36,7 +37,7 @@ class Rows[Row: BaseModel](list[Row]):
     def __get_pydantic_core_schema__(cls, source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
         args = typing.get_args(source)
         item = args[0] if args else Any
-        return core_schema.no_info_after_validator_function(cls, handler(list[item]))
+        return core_schema.no_info_after_validator_function(cls, core_schema.list_schema(handler.generate_schema(item)))
 
 
 class RowsFile[Row: BaseModel](RootModel[Rows[Row]]):
@@ -64,10 +65,11 @@ def rows_model(output: Any) -> type[BaseModel] | None:
 
 def rows_file(row: type[BaseModel]) -> type[RowsFile[Any]]:
     """The schema of a file of `row`s."""
-    return RowsFile[row]  # pyright: ignore[reportInvalidTypeArguments]
+    # A model known only at run time: no type checker reads a variable as a type argument.
+    return RowsFile[row]  # ty: ignore[invalid-type-form]
 
 
-def is_rows(schema: Any) -> bool:
+def is_rows(schema: Any) -> TypeIs[type[RowsFile[Any]]]:
     """Whether `schema` is a rows output's (`RowsFile`)."""
     return isinstance(schema, type) and issubclass(schema, RowsFile)
 
@@ -75,7 +77,7 @@ def is_rows(schema: Any) -> bool:
 def row_of(schema: type[BaseModel]) -> type[BaseModel]:
     """The model a schema's file is checked by line by line: a rows file's row; else the
     schema itself. It is what the call file names (`SchemaRef`) and the hook imports."""
-    return schema.row() if is_rows(schema) else schema  # pyright: ignore[reportAttributeAccessIssue]
+    return schema.row() if is_rows(schema) else schema
 
 
 def rows_text(rows: Any) -> str:
