@@ -108,10 +108,15 @@ const description = describe ? describeTag(Tag) : undefined;
   }
 
   const data = fixture as Record<string, unknown>;
+  /** The value a key of `props` names: the client, the JSON written after `=`, or the fixture's value at the key. */
+  const valueOf = (key: string): unknown => {
+    if (key === '@client') return client;
+    if (key.startsWith('=')) return JSON.parse(key.slice(1));
+    return data[key];
+  };
   for (const el of document.querySelectorAll<HTMLElement>('[data-ca-demo]')) {
     const map = JSON.parse(el.dataset['caDemo'] ?? '{}') as Record<string, string>;
-    for (const [prop, key] of Object.entries(map))
-      (el as unknown as Record<string, unknown>)[prop] = key === '@client' ? client : key.startsWith('=') ? JSON.parse(key.slice(1)) : data[key];
+    for (const [prop, key] of Object.entries(map)) (el as unknown as Record<string, unknown>)[prop] = valueOf(key);
     // The whole monitor answers its own events.
     if (el.localName === 'ca-monitor') continue;
     // A demo has no monitor around it: show what the element asks for instead of navigating.
