@@ -220,17 +220,22 @@ export class CaOverview extends LitElement {
           <section class="panel enter">
             <h3 class="sr">${msg('Run')}</h3>
             <ca-run-driver .procs=${s.procs} .summary=${this.summary} .plan=${s.plan} .host=${this.host}></ca-run-driver>
-            ${clean
-              ? html`<div class="clean-lines">
+            ${
+              clean
+                ? html`<div class="clean-lines">
                   ${this.problems()}
                   <div class="clean-out"><a class="hl" href="#" title=${msg('Checked files (OutputContract, InputContract)')}
                     @click=${(e: Event) => this.nav(e, () => this.go('outputs'))}>${msg('Outputs')}</a>${this.outputs()}</div>
                 </div>`
-              : nothing}
+                : nothing
+            }
           </section>
           ${live && !running ? this.runningCard(live, busy, max) : nothing}
         </div>
-        ${clean ? nothing : html`<section class="panel enter problems">
+        ${
+          clean
+            ? nothing
+            : html`<section class="panel enter problems">
           <h3>${msg('Problems')}
             <span class="r"><a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => emit(this, 'ca-navigate', { tab: 'journal', stop: 'bad' }))}>${msg('Failed attempts in history')}</a></span></h3>
           ${this.problems()}
@@ -238,7 +243,8 @@ export class CaOverview extends LitElement {
         <section class="panel enter outputs">
           <h3 title=${msg('Checked files (OutputContract, InputContract)')}><a class="hl" href="#" @click=${(e: Event) => this.nav(e, () => this.go('outputs'))}>${msg('Outputs')}</a></h3>
           ${this.outputs()}
-        </section>`}
+        </section>`
+        }
         ${running ? html`<div class="row">${this.runningCard(live, busy, max)}</div>` : nothing}
       </div>
       <section class="panel enter">
@@ -251,49 +257,63 @@ export class CaOverview extends LitElement {
         <ca-kpis .journal=${s.journal} .plan=${s.plan} no-highest-cost></ca-kpis>
       </section>
       <div class="band parts">
-        ${live
-          ? html`<section class="panel enter">
+        ${
+          live
+            ? html`<section class="panel enter">
               <h3><a class="hl" href="#" @click=${(e: Event) => this.nav(e, () => this.go('procs'))}>${msg('Process tree')}</a></h3>
               <ca-proc-tree .procs=${s.procs}></ca-proc-tree>
             </section>`
-          : nothing}
-        ${spendOf(s.journal)
-          ? html`<section class="panel enter">
+            : nothing
+        }
+        ${
+          spendOf(s.journal)
+            ? html`<section class="panel enter">
               <h3 title=${msg('Reported by the coding agents')}>${msg('Tokens and cost by kind')}</h3>
               <ca-spend-breakdown .journal=${s.journal}></ca-spend-breakdown>
             </section>`
-          : nothing}
-        ${s.plan.models?.length
-          ? html`<section class="panel enter">
+            : nothing
+        }
+        ${
+          s.plan.models?.length
+            ? html`<section class="panel enter">
               <h3 title=${msg('What the agent sessions spent on each model, each model of a model switch counted separately (Plan.models)')}>${msg('Models')}</h3>
               <ca-model-usage .models=${s.plan.models}></ca-model-usage>
             </section>`
-          : nothing}
-        ${runAccounts(s.journal).length || s.plan.rests?.length
-          ? html`<section class="panel enter">
+            : nothing
+        }
+        ${
+          runAccounts(s.journal).length || s.plan.rests?.length
+            ? html`<section class="panel enter">
               <h3 title=${msg('Account-wide | first and last reading per account | read at each agent session start')}>${msg('Subscription usage')}</h3>
               <ca-quota .journal=${s.journal} .caps=${s.plan.quota_caps ?? []} .rests=${s.plan.rests ?? []} .rule=${s.plan.quota_rule ?? ''} ?live=${live}></ca-quota>
             </section>`
-          : nothing}
-        ${s.plan.services?.length
-          ? html`<section class="panel enter">
+            : nothing
+        }
+        ${
+          s.plan.services?.length
+            ? html`<section class="panel enter">
               <h3 title=${msg('A long-lived helper that the tasks holding one lock share (services.jsonl)')}>${msg('Services')}</h3>
               <ca-services .services=${s.plan.services} .nodes=${s.plan.nodes} ?live=${live}></ca-services>
             </section>`
-          : nothing}
-        ${s.cursor
-          ? html`<section class="panel enter">
+            : nothing
+        }
+        ${
+          s.cursor
+            ? html`<section class="panel enter">
               <h3 title=${msg('Stage and step per unit (CursorStore)')}>${msg('Resume cursor')}</h3>
               ${guard([s.cursor, getLocale()], () => this.cursor())}
             </section>`
-          : nothing}
+            : nothing
+        }
       </div>
-      ${panels.length
-        ? html`<section class="panel enter views">
+      ${
+        panels.length
+          ? html`<section class="panel enter views">
             <h3 title=${msg('monitor.Panel')}>${msg('Custom views')}</h3>
             ${this.panelCards(panels)}
           </section>`
-        : nothing}
+          : nothing
+      }
       <section class="panel enter">
         <h3>${msg('Timeline')}</h3>
         <ca-timeline .journal=${s.journal} .plan=${s.plan} .procs=${s.procs} .live=${live} .run=${this.run}></ca-timeline>
@@ -335,7 +355,7 @@ export class CaOverview extends LitElement {
     const groups = CT_ORDER.filter((k) => tally[k] && shown.some(([, o]) => o.status === k));
     const chips = CT_ORDER.filter((k) => tally[k] && !groups.includes(k));
     return html`${groups.map(
-        (k) => html`<div class="ogroup" role="group" aria-label=${contractStatusLabel(k)}>
+      (k) => html`<div class="ogroup" role="group" aria-label=${contractStatusLabel(k)}>
           <div class="ct-row">${contractChip(k, tally[k])}</div>
           ${shown
             .filter(([, o]) => o.status === k)
@@ -347,23 +367,33 @@ export class CaOverview extends LitElement {
               </button>`,
             )}
         </div>`,
-      )}
-      ${bad.length > shown.length
-        ? html`<div class="more"><a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => this.go('outputs'))}>${bad.length - shown.length === 1
-            ? msg('1 more output')
-            : msg(str`${bad.length - shown.length} more outputs`)}</a></div>`
-        : nothing}
-      ${chips.length || !groups.length
-        ? html`<div class="ct-row">
+    )}
+      ${
+        bad.length > shown.length
+          ? html`<div class="more"><a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => this.go('outputs'))}>${
+              bad.length - shown.length === 1 ? msg('1 more output') : msg(str`${bad.length - shown.length} more outputs`)
+            }</a></div>`
+          : nothing
+      }
+      ${
+        chips.length || !groups.length
+          ? html`<div class="ct-row">
             ${chips.length ? chips.map((k) => contractChip(k, tally[k])) : html`<span class="meta">${msg('No checked files')}</span>`}
           </div>`
-        : nothing}`;
+          : nothing
+      }`;
   }
 
   /** While running, how far the run is; once over, the run's state and the tiles tell how its tasks ended. */
   private progressLine(): string {
     const p = progress(this.state.plan);
-    return facts(msg(str`${p.pct}%`), msg(str`${p.done} of ${p.total} tasks done`), p.partial ? stateCount('partial', p.partial) : '', p.skipped ? stateCount('skipped', p.skipped) : '', p.cancelled ? stateCount('cancelled', p.cancelled) : '');
+    return facts(
+      msg(str`${p.pct}%`),
+      msg(str`${p.done} of ${p.total} tasks done`),
+      p.partial ? stateCount('partial', p.partial) : '',
+      p.skipped ? stateCount('skipped', p.skipped) : '',
+      p.cancelled ? stateCount('cancelled', p.cancelled) : '',
+    );
   }
 
   /** A link's click: no navigation of the page's own, then `go`. */
@@ -380,14 +410,17 @@ export class CaOverview extends LitElement {
     if (!c || (!c.stage && !units.length)) return html`<div class="meta">${msg('No resume cursor')}</div>`;
     const done = c.completed_stages ?? [];
     return html`<div class="chips" style="margin-bottom:10px">
-        ${done.length || c.stage
-          ? html`${done.map((n) => html`<span class="chip" data-tone="done"><span aria-hidden="true">✓</span><span class="sr">${msg('done', { id: 'stage-done', desc: 'A stage of the resume cursor that is complete' })}</span> ${n}</span>`)}${c.stage
-              ? html`<span class="chip" data-tone="running"><span class="sr">${msg('current')}</span>${c.stage}</span>`
-              : nothing}`
-          : html`<span class="meta">${msg('No stage')}</span>`}
+        ${
+          done.length || c.stage
+            ? html`${done.map((n) => html`<span class="chip" data-tone="done"><span aria-hidden="true">✓</span><span class="sr">${msg('done', { id: 'stage-done', desc: 'A stage of the resume cursor that is complete' })}</span> ${n}</span>`)}${
+                c.stage ? html`<span class="chip" data-tone="running"><span class="sr">${msg('current')}</span>${c.stage}</span>` : nothing
+              }`
+            : html`<span class="meta">${msg('No stage')}</span>`
+        }
       </div>
-      ${units.length
-        ? html`<div class="cur-units">
+      ${
+        units.length
+          ? html`<div class="cur-units">
             ${units.map(
               ([u, x]) => html`<div class="cu">
                 <span class="jmono">${u}</span>
@@ -397,7 +430,8 @@ export class CaOverview extends LitElement {
               </div>`,
             )}
           </div>`
-        : nothing}`;
+          : nothing
+      }`;
   }
 
   // One card per view the pipeline added: what it is, a one-line peek, and where to open it.
@@ -455,24 +489,24 @@ export class CaOverview extends LitElement {
     // Each group shows its first few; a link leads to the rest, in the history filtered to them.
     const rest = (all: number, shown: number, stop: string) =>
       all > shown
-        ? html`<div class="more"><a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => emit(this, 'ca-navigate', { tab: 'journal', stop }))}>${all - shown === 1
-            ? msg('1 more in history')
-            : msg(str`${all - shown} more in history`)}</a></div>`
+        ? html`<div class="more"><a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => emit(this, 'ca-navigate', { tab: 'journal', stop }))}>${
+            all - shown === 1 ? msg('1 more in history') : msg(str`${all - shown} more in history`)
+          }</a></div>`
         : nothing;
     // The tasks done after retrying are done, not problems: a group of their own, after the problems.
     return html`${issues ? nothing : ok}${repeat(
-        failed.slice(0, PROBLEMS_SHOWN),
-        (p) => p.task.key,
-        (p) => {
-          const last = p.task.attempts[p.task.attempts.length - 1];
-          return html`<div class="fl" @click=${(e: MouseEvent) => this.openRow(e, p.task)}>
+      failed.slice(0, PROBLEMS_SHOWN),
+      (p) => p.task.key,
+      (p) => {
+        const last = p.task.attempts[p.task.attempts.length - 1];
+        return html`<div class="fl" @click=${(e: MouseEvent) => this.openRow(e, p.task)}>
             ${statusWord({ text: outcomeLabel('failed'), tone: 'failed' })}
             ${this.nameButton(p.task)}<span class="meta">${localTime(last?.ts, true)}</span>
             <div class="meta" title=${reason(p.task)}>${stopLabel(last?.stop)}: ${reason(p.task)}</div>
             ${stoppedLine(p.stopped)}
           </div>`;
-        },
-      )}
+      },
+    )}
       ${rest(failed.length, PROBLEMS_SHOWN, 'bad')}
       ${repeat(
         notStarted.slice(0, PROBLEMS_SHOWN),
@@ -494,24 +528,26 @@ export class CaOverview extends LitElement {
         </div>`,
       )}
       ${rest(partial.length, PROBLEMS_SHOWN, 'partial')}
-      ${recovered.length
-        ? html`<div class="recovered" role="group" aria-label=${sentence(outcomeLabel('recovered'))}>${repeat(
-        recovered.slice(0, RECOVERED_SHOWN),
-        (t) => t.key,
-        (t) => {
-          const fails = t.tries.filter((a) => !a.ok).length;
-          const n = t.tries.length;
-          return html`<div class="fl muted" @click=${(e: MouseEvent) => this.openRow(e, t)}>
+      ${
+        recovered.length
+          ? html`<div class="recovered" role="group" aria-label=${sentence(outcomeLabel('recovered'))}>${repeat(
+              recovered.slice(0, RECOVERED_SHOWN),
+              (t) => t.key,
+              (t) => {
+                const fails = t.tries.filter((a) => !a.ok).length;
+                const n = t.tries.length;
+                return html`<div class="fl muted" @click=${(e: MouseEvent) => this.openRow(e, t)}>
             ${statusWord({ text: outcomeLabel('recovered'), tone: outcomeTone('recovered') })}
             ${this.nameButton(t)}<span></span>
-            <div class="meta">${fails === 1
-              ? msg(str`Done on attempt ${n} | 1 failed attempt`)
-              : msg(str`Done on attempt ${n} | ${fails} failed attempts`)}</div>
+            <div class="meta">${
+              fails === 1 ? msg(str`Done on attempt ${n} | 1 failed attempt`) : msg(str`Done on attempt ${n} | ${fails} failed attempts`)
+            }</div>
           </div>`;
-        },
-      )}
+              },
+            )}
       ${rest(recovered.length, RECOVERED_SHOWN, 'retried')}</div>`
-        : nothing}`;
+          : nothing
+      }`;
   }
 
   /** A row's second line: one line, the whole of it in its tooltip. */

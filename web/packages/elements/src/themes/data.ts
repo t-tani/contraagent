@@ -21,12 +21,29 @@ import { TOKENS } from './tokens-list.js';
  * - `one-dark`: Atom One Dark, https://github.com/atom/atom/tree/master/packages/one-dark-syntax, MIT, (c) GitHub Inc.
  * - `nord`: Nord, https://www.nordtheme.com, MIT, (c) Arctic Ice Studio and Sven Greb.
  */
-export const THEME_NAMES = ['contraagent-dark', 'contraagent-light', 'github-dark', 'github-light', 'one-dark', 'nord', 'high-contrast'] as const;
+export const THEME_NAMES = [
+  'contraagent-dark',
+  'contraagent-light',
+  'github-dark',
+  'github-light',
+  'one-dark',
+  'nord',
+  'high-contrast',
+] as const;
 export type ThemeName = (typeof THEME_NAMES)[number];
 /** A reader's choice: a theme, or `system` (contraagent Dark or contraagent Light, as the system's colour scheme). */
 export type ThemeChoice = ThemeName | 'system';
 /** The choices in the monitor's control, in order. */
-export const THEME_CHOICES: readonly ThemeChoice[] = ['system', 'contraagent-dark', 'contraagent-light', 'github-dark', 'github-light', 'one-dark', 'nord', 'high-contrast'];
+export const THEME_CHOICES: readonly ThemeChoice[] = [
+  'system',
+  'contraagent-dark',
+  'contraagent-light',
+  'github-dark',
+  'github-light',
+  'one-dark',
+  'nord',
+  'high-contrast',
+];
 /** The themes after the first divider of the control: palettes of code editors. */
 export const EDITOR_THEMES: readonly ThemeName[] = ['github-dark', 'github-light', 'one-dark', 'nord', 'high-contrast'];
 /** The choice of a reader who has not chosen: the system's colour scheme. */
@@ -34,15 +51,52 @@ export const DEFAULT_CHOICE: ThemeChoice = 'system';
 /** What `system` shows, by the system's colour scheme. */
 export const SYSTEM_THEMES = { dark: 'contraagent-dark', light: 'contraagent-light' } as const satisfies Record<string, ThemeName>;
 
-
 /** The name of every token a theme sets (every token without `derive`). */
 export type ThemeToken =
-  | 'backdrop' | 'bg' | 'card' | 'panel' | 'panel2' | 'raise' | 'well' | 'track' | 'line' | 'line2' | 'shadow'
-  | 'text' | 'text-2' | 'text-muted' | 'accent' | 'focus' | 'focus-width' | 'selection'
-  | 'status-failed' | 'status-attention' | 'status-done' | 'status-running' | 'status-muted' | 'tint'
-  | 'agent' | 'meter' | 'tok-input' | 'tok-cache-read' | 'tok-cache-write' | 'tok-output'
-  | 'series-1' | 'series-2' | 'series-3' | 'series-4' | 'series-5' | 'series-6'
-  | 'code-keyword' | 'code-string' | 'code-number' | 'code-constant' | 'code-comment' | 'code-function' | 'code-type' | 'code-name';
+  | 'backdrop'
+  | 'bg'
+  | 'card'
+  | 'panel'
+  | 'panel2'
+  | 'raise'
+  | 'well'
+  | 'track'
+  | 'line'
+  | 'line2'
+  | 'shadow'
+  | 'text'
+  | 'text-2'
+  | 'text-muted'
+  | 'accent'
+  | 'focus'
+  | 'focus-width'
+  | 'selection'
+  | 'status-failed'
+  | 'status-attention'
+  | 'status-done'
+  | 'status-running'
+  | 'status-muted'
+  | 'tint'
+  | 'agent'
+  | 'meter'
+  | 'tok-input'
+  | 'tok-cache-read'
+  | 'tok-cache-write'
+  | 'tok-output'
+  | 'series-1'
+  | 'series-2'
+  | 'series-3'
+  | 'series-4'
+  | 'series-5'
+  | 'series-6'
+  | 'code-keyword'
+  | 'code-string'
+  | 'code-number'
+  | 'code-constant'
+  | 'code-comment'
+  | 'code-function'
+  | 'code-type'
+  | 'code-name';
 
 export interface Theme {
   /** The name the theme control shows; a theme's own name, the same in every language. */

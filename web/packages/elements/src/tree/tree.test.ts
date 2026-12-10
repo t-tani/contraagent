@@ -29,7 +29,9 @@ async function mount(selected: string | null = null) {
   const ids = () => rows().map((r) => r.dataset['id']);
   const focused = () => (el.shadowRoot!.activeElement as HTMLElement | null)?.dataset['id'];
   const key = async (k: string) => {
-    (el.shadowRoot!.activeElement ?? rows().find((r) => r.tabIndex === 0))!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, composed: true }));
+    (el.shadowRoot!.activeElement ?? rows().find((r) => r.tabIndex === 0))!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: k, bubbles: true, composed: true }),
+    );
     await el.updateComplete;
     await el.updateComplete;
   };
@@ -55,9 +57,21 @@ describe('cae-tree', () => {
     const { el, rows } = await mount('src/a.py');
     expect(el.shadowRoot!.querySelector('[role=tree]')?.getAttribute('aria-label')).toBe('Files');
     const [src, a, lib] = rows();
-    expect([src!.getAttribute('aria-expanded'), lib!.getAttribute('aria-expanded'), a!.getAttribute('aria-expanded')]).toEqual(['true', 'false', null]);
-    expect([a!.getAttribute('aria-level'), a!.getAttribute('aria-selected'), src!.getAttribute('aria-selected')]).toEqual(['2', 'true', null]);
-    expect(rows().filter((r) => r.tabIndex === 0).map((r) => r.dataset['id'])).toEqual(['src/a.py']); // the selected item holds the tab stop
+    expect([src!.getAttribute('aria-expanded'), lib!.getAttribute('aria-expanded'), a!.getAttribute('aria-expanded')]).toEqual([
+      'true',
+      'false',
+      null,
+    ]);
+    expect([a!.getAttribute('aria-level'), a!.getAttribute('aria-selected'), src!.getAttribute('aria-selected')]).toEqual([
+      '2',
+      'true',
+      null,
+    ]);
+    expect(
+      rows()
+        .filter((r) => r.tabIndex === 0)
+        .map((r) => r.dataset['id']),
+    ).toEqual(['src/a.py']); // the selected item holds the tab stop
     el.remove();
   });
 

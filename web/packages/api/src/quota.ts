@@ -14,8 +14,7 @@ export interface SourcedReading {
 
 const at = (r: QuotaReading): number => Date.parse(r.observed_at ?? '');
 
-const usable = (r: QuotaReading): boolean =>
-  !Number.isNaN(at(r)) && (r.five_hour_pct != null || r.seven_day_pct != null);
+const usable = (r: QuotaReading): boolean => !Number.isNaN(at(r)) && (r.five_hour_pct != null || r.seven_day_pct != null);
 
 /** Every reading of the run, oldest first. */
 export function runReadings(journal: readonly JournalRow[]): SourcedReading[] {
@@ -37,7 +36,8 @@ export interface AccountUsage {
 }
 
 /** The account a reading is of: its credential and its account digest. `ambient` on two coding agents is two accounts. */
-export const accountKey = (r: { credential?: string | null; account?: string | null }): string => `${r.credential ?? ''}\u0000${r.account ?? ''}`;
+export const accountKey = (r: { credential?: string | null; account?: string | null }): string =>
+  `${r.credential ?? ''}\u0000${r.account ?? ''}`;
 
 /** Per account, the run's first and last reading; the account with the highest weekly use first. */
 export function runAccounts(journal: readonly JournalRow[]): AccountUsage[] {
@@ -71,8 +71,6 @@ export function tryQuota(row: JournalRow, readings: readonly SourcedReading[]): 
   const start = own[0] ?? null;
   const account = start === null ? '' : accountKey(start);
   const next =
-    start === null || Number.isNaN(ended)
-      ? undefined
-      : readings.find((r) => at(r.reading) > ended && accountKey(r.reading) === account);
+    start === null || Number.isNaN(ended) ? undefined : readings.find((r) => at(r.reading) > ended && accountKey(r.reading) === account);
   return { start, next: next?.reading ?? null };
 }

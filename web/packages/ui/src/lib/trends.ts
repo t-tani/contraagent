@@ -35,7 +35,9 @@ export function trendsQuery(r: Pick<ViewRoute, 'days' | 'from' | 'to' | 'tz' | '
 }
 
 /** The run groups of the runs, each once, in the order the runs list them. */
-export const runGroups = (runs: readonly RunSummary[]): string[] => [...new Set(runs.map((r) => r.run_group).filter((g): g is string => !!g))];
+export const runGroups = (runs: readonly RunSummary[]): string[] => [
+  ...new Set(runs.map((r) => r.run_group).filter((g): g is string => !!g)),
+];
 
 /** The tabs of the trends page: '' (the trends, with the trends panels of no `tab`), then each panel's `tab` once, in the order the first of its panels comes; only '' when no panel names one. */
 export const trendsTabs = (panels: readonly PanelInfo[]): string[] => [

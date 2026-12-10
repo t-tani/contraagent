@@ -88,6 +88,7 @@ export function placeCard(item: Box, frame: Box, card: { width: number; height: 
       [x, y] = [xAt, clamp(item.top - GAP - h, ft, fb - h)];
       break;
   }
-  const along = side === 'right' || side === 'left' ? clamp(cy - y, ARROW_INSET, h - ARROW_INSET) : clamp(cx - x, ARROW_INSET, w - ARROW_INSET);
+  const along =
+    side === 'right' || side === 'left' ? clamp(cy - y, ARROW_INSET, h - ARROW_INSET) : clamp(cx - x, ARROW_INSET, w - ARROW_INSET);
   return { shown: true, x, y, side, arrow: along, fits: room[side] >= 0 };
 }

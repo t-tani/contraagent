@@ -108,7 +108,14 @@ describe('MonitorStore', () => {
   });
 
   it('loads the trends of a period and the trend panels, and drops an answer to an older request', async () => {
-    const info: Info = { title: 't', panels: [{ name: 'q', title: 'q', description: '', icon: '', scope: 'trends' }, { name: 'r', title: 'r', description: '', icon: '' }], api_version: '1' };
+    const info: Info = {
+      title: 't',
+      panels: [
+        { name: 'q', title: 'q', description: '', icon: '', scope: 'trends' },
+        { name: 'r', title: 'r', description: '', icon: '' },
+      ],
+      api_version: '1',
+    };
     const asked: unknown[] = [];
     let slow: (v: unknown) => void = () => {};
     const client = {
@@ -128,7 +135,12 @@ describe('MonitorStore', () => {
     await store.loadTrends({ from: '2026-10-01', to: '2026-10-14', tz: 'UTC' });
     slow({ period: { from: '2026-09-01' } }); // the older answer arrives last
     await first;
-    expect(store.snapshot.trends).toMatchObject({ loading: false, error: null, data: { period: { from: '2026-10-01' } }, panels: { q: { panel: 'q' } } });
+    expect(store.snapshot.trends).toMatchObject({
+      loading: false,
+      error: null,
+      data: { period: { from: '2026-10-01' } },
+      panels: { q: { panel: 'q' } },
+    });
     expect(Object.keys(store.snapshot.trends!.panels)).toEqual(['q']); // a run panel is no trend panel
     store.stop();
   });
@@ -231,13 +243,24 @@ describe('MonitorStore folds the feed', () => {
   it('draws the replay a few times, its first batch and its end at once, and a fresh row until its time', async () => {
     vi.useFakeTimers();
     let on: Parameters<RunFeedOpener>[2] | null = null;
-    const client = { baseUrl: '', info: () => Promise.resolve({ title: 't', panels: [], api_version: '1' }), runs: () => Promise.resolve([]) } as unknown as MonitorClient;
+    const client = {
+      baseUrl: '',
+      info: () => Promise.resolve({ title: 't', panels: [], api_version: '1' }),
+      runs: () => Promise.resolve([]),
+    } as unknown as MonitorClient;
     const store = new MonitorStore({ client, runsEveryMs: 0, openRunFeed: (_r, _p, handlers) => ((on = handlers), () => {}) });
     const drawn: number[] = [];
     store.subscribe((s) => drawn.at(-1) !== s.state.journal.length && drawn.push(s.state.journal.length));
     store.selectRun('r');
     on!.open?.();
-    const row = (i: number): JournalRow => ({ ts: `2026-10-11T00:00:${String(i).padStart(2, '0')}`, key: `k${i}`, kind: 'k', stop: 'completed', ok: true, attempt: 0 });
+    const row = (i: number): JournalRow => ({
+      ts: `2026-10-11T00:00:${String(i).padStart(2, '0')}`,
+      key: `k${i}`,
+      kind: 'k',
+      stop: 'completed',
+      ok: true,
+      attempt: 0,
+    });
     // The replay: a row every 10 ms for 400 ms. Its first batch is drawn after one batch's time, the others after five.
     for (let i = 0; i < 40; i++) {
       on!.message({ event: 'journal', data: row(i) });

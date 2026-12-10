@@ -11,7 +11,9 @@ import { describe, expect, it } from 'vitest';
 const WEB = process.cwd();
 const UI = join(WEB, 'packages/ui/src');
 
-const elementsExports = (JSON.parse(readFileSync(join(WEB, 'packages/elements/package.json'), 'utf8')) as { exports: Record<string, { source?: string }> }).exports;
+const elementsExports = (
+  JSON.parse(readFileSync(join(WEB, 'packages/elements/package.json'), 'utf8')) as { exports: Record<string, { source?: string }> }
+).exports;
 
 /** The file an import names, or null for a package outside the workspace. */
 function resolve(from: string, spec: string): string | null {

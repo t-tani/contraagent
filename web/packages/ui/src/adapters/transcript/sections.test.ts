@@ -24,7 +24,9 @@ function sectionsOf(events: TranscriptEvent[], rows: JournalRow[], active = fals
 }
 
 describe('transcriptSections', () => {
-  const rows: JournalRow[] = [{ ts: '2026-10-13T00:00:00Z', key: 'k', kind: 'k', stop: 'error', ok: false, attempt: 0, reason: 'tool crashed' }];
+  const rows: JournalRow[] = [
+    { ts: '2026-10-13T00:00:00Z', key: 'k', kind: 'k', stop: 'error', ok: false, attempt: 0, reason: 'tool crashed' },
+  ];
   const sections = sectionsOf(
     [
       launch('TELEMETRY run=r role=writer\n\nDo it.', 12),

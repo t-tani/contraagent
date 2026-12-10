@@ -6,7 +6,9 @@ body {
   color-scheme: var(--ca-color-scheme);
   background: var(--ca-bg);
   color: var(--ca-text);
-  font: 13px/1.5 system-ui, sans-serif;
+  font:
+    13px/1.5 system-ui,
+    sans-serif;
 }
 .card {
   background: var(--ca-card);

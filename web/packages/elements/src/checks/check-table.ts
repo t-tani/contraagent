@@ -13,9 +13,9 @@ import { DEFAULT_CHECK_TABLE_STRINGS, type CheckRow, type CheckTableStrings, typ
 export function verdict(v: Verdict, label: string, tip = ''): TemplateResult | typeof nothing {
   if (v === 'none' && !label) return nothing;
   const mark = v === 'pass' ? '✓' : v === 'fail' ? '✕' : '';
-  return html`<span class="verdict" part="verdict" data-verdict=${v} title=${tip || nothing}>${mark
-    ? html`<span aria-hidden="true">${mark}</span> `
-    : nothing}${label}</span>`;
+  return html`<span class="verdict" part="verdict" data-verdict=${v} title=${tip || nothing}>${
+    mark ? html`<span aria-hidden="true">${mark}</span> ` : nothing
+  }${label}</span>`;
 }
 
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
@@ -32,7 +32,8 @@ function shortValue(v: unknown, s: CheckTableStrings): TemplateResult {
     return html`<span class="jn">${s.items(v.length)}</span>
       <span class="jdim">${head}${v.length > 3 ? ', …' : ''}</span>`;
   }
-  if (v !== null && typeof v === 'object') return html`<span class="jn">${s.object}</span> <span class="jdim">${Object.keys(v).slice(0, 4).join(', ')}</span>`;
+  if (v !== null && typeof v === 'object')
+    return html`<span class="jn">${s.object}</span> <span class="jdim">${Object.keys(v).slice(0, 4).join(', ')}</span>`;
   return html`<span class="jn">${JSON.stringify(v)}</span>`;
 }
 
@@ -67,10 +68,12 @@ export class CaeCheckTable extends LitElement {
           (r) => html`<tr part="row">
             <td class="jmono">${r.name}</td>
             <td class=${r.extra ? 'jdim' : 'jmono jdim'}>${r.expected}${r.optional ? html` <i>${s.optional}</i>` : nothing}</td>
-            ${all
-              ? html`<td class="value">${shortValue(r.hasValue ? r.value : undefined, s)}</td>
+            ${
+              all
+                ? html`<td class="value">${shortValue(r.hasValue ? r.value : undefined, s)}</td>
                   <td>${verdict(r.verdict, r.verdictLabel, r.tip)}</td>`
-              : nothing}
+                : nothing
+            }
           </tr>`,
         )}
       </tbody>

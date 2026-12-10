@@ -210,17 +210,17 @@ export class CaeStateGrid extends ChartElement {
           : t === 'cross'
             ? line('M0 0 L5 5 M5 0 L0 5')
             : line('M0 2.5 L5 2.5');
-    return svg`<defs>${[...used].filter((t) => t).map(
-      (t) => svg`<pattern id=${this.patternId(t)} width="5" height="5" patternUnits="userSpaceOnUse">${body(t)}</pattern>`,
-    )}</defs>`;
+    return svg`<defs>${[...used]
+      .filter((t) => t)
+      .map((t) => svg`<pattern id=${this.patternId(t)} width="5" height="5" patternUnits="userSpaceOnUse">${body(t)}</pattern>`)}</defs>`;
   }
 
   private tipBody(r: number, c: number): TemplateResult {
     const cell = this.cells[r]?.[c];
     return html`<b>${this.y[r]} | ${this.x[c]}</b>
-      <div class="row">${cell
-        ? html`<i style="background: ${stateFill(cell.tone)}"></i><span>${cell.label}</span>`
-        : html`<span>${this.words.none}</span>`}</div>
+      <div class="row">${
+        cell ? html`<i style="background: ${stateFill(cell.tone)}"></i><span>${cell.label}</span>` : html`<span>${this.words.none}</span>`
+      }</div>
       ${cell?.tip ? html`<div class="row"><span>${cell.tip}</span></div>` : nothing}`;
   }
 
@@ -229,10 +229,11 @@ export class CaeStateGrid extends ChartElement {
     return html`<table aria-label=${this.label || nothing}>
       <thead><tr><th scope="col">${this.words.label}</th>${this.x.map((l) => html`<th scope="col">${l}</th>`)}</tr></thead>
       <tbody>${this.y.map(
-        (label, r) => html`<tr><th scope="row">${label}</th>${this.x.map((_, c) => {
-          const cell = this.cells[r]?.[c];
-          return html`<td title=${cell?.tip || nothing}>${cell ? cell.label : none}</td>`;
-        })}</tr>`,
+        (label, r) =>
+          html`<tr><th scope="row">${label}</th>${this.x.map((_, c) => {
+            const cell = this.cells[r]?.[c];
+            return html`<td title=${cell?.tip || nothing}>${cell ? cell.label : none}</td>`;
+          })}</tr>`,
       )}</tbody>
     </table>`;
   }

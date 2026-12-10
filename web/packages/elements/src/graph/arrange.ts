@@ -8,7 +8,16 @@
 // reduced by barycentre sweeps. `layoutGraph` then places it from measured sizes.
 // The order depends on the structure only, and keeps a previous order: items that
 // appear later are appended to their layer.
-import type { Arrangement, EdgeStyle, GraphClusterInput, GraphEdgeInput, GraphNodeInput, GraphOrder, GraphStubInput, EdgePathStep } from './types.js';
+import type {
+  Arrangement,
+  EdgeStyle,
+  GraphClusterInput,
+  GraphEdgeInput,
+  GraphNodeInput,
+  GraphOrder,
+  GraphStubInput,
+  EdgePathStep,
+} from './types.js';
 
 const push = <K, V>(m: Map<K, V[]>, k: K, v: V): void => {
   const xs = m.get(k);
@@ -22,7 +31,11 @@ const pairKey = (a: string, b: string) => `${a}\u0000${b}`;
  * Each id's layer by longest path. Edges that close a cycle (found depth first, in
  * `ids` order) are left out; `fixed` ids keep their layer.
  */
-export function rankLayers(ids: readonly string[], edges: readonly (readonly [string, string])[], fixed: ReadonlyMap<string, number>): Map<string, number> {
+export function rankLayers(
+  ids: readonly string[],
+  edges: readonly (readonly [string, string])[],
+  fixed: ReadonlyMap<string, number>,
+): Map<string, number> {
   const known = new Set(ids);
   const all = new Map<string, string[]>(ids.map((id) => [id, []]));
   const joined = new Set<string>();
@@ -83,7 +96,12 @@ export function rankLayers(ids: readonly string[], edges: readonly (readonly [st
 }
 
 /** Pairs (a, b) between adjacent layers that cross, for the order `pos`. */
-function crossings(rows: readonly string[][], links: readonly (readonly [string, string])[], pos: ReadonlyMap<string, number>, layerOf: ReadonlyMap<string, number>): number {
+function crossings(
+  rows: readonly string[][],
+  links: readonly (readonly [string, string])[],
+  pos: ReadonlyMap<string, number>,
+  layerOf: ReadonlyMap<string, number>,
+): number {
   if (!rows.length) return 0;
   let n = 0;
   const by = new Map<number, [number, number][]>();
@@ -110,7 +128,7 @@ export function crossingPairs(ls: readonly (readonly [number, number])[]): numbe
     if (b > top) top = b;
   }
   const sorted = [...ls].sort((x, y) => x[0] - y[0] || x[1] - y[1]);
-  const tree = new Array<number>(top + 2).fill(0);
+  const tree = Array.from({ length: top + 2 }, () => 0);
   let n = 0;
   sorted.forEach(([, b], seen) => {
     // Earlier pairs (a smaller or the same) with a larger b: a crossing when a is smaller;
@@ -180,7 +198,12 @@ export function orderRows(rows: string[][], links: readonly (readonly [string, s
   };
   for (let sweep = 0; sweep < 4; sweep++) {
     const down = sweep % 2 === 0;
-    const order = down ? cur.map((_, i) => i).slice(1) : cur.map((_, i) => i).reverse().slice(1);
+    const order = down
+      ? cur.map((_, i) => i).slice(1)
+      : cur
+          .map((_, i) => i)
+          .reverse()
+          .slice(1);
     for (const i of order) {
       const row = sortRow(cur[i] as string[], down ? pred : succ);
       cur[i] = row;
@@ -448,7 +471,12 @@ function arrangeNew(g: GraphShape, prev: GraphOrder | undefined, down: boolean):
     slots[c] = orderRows(rows.get(c) ?? [], linksIn.get(c) ?? [], hasPrev).map(byPointsAfter);
   }
   const real = (r: readonly string[][]) => r.map((row) => row.filter((id) => !isPoint(id)));
-  const clusters = g.clusters.map((c) => ({ id: c.id, parent: c.parent, cycle: !!c.cycle, layers: real(slots[c.id] ?? []).filter((r) => r.length) }));
+  const clusters = g.clusters.map((c) => ({
+    id: c.id,
+    parent: c.parent,
+    cycle: !!c.cycle,
+    layers: real(slots[c.id] ?? []).filter((r) => r.length),
+  }));
   const outerRows = real(slots[''] ?? []).map((row) => row.filter((id) => !isStub.has(id)));
   const byId = new Map(clusters.map((c) => [c.id, c]));
   // Every node id, in drawing order: expand each cluster to the nodes nested in it.

@@ -22,7 +22,10 @@ export function repoQuote(path: string, from: string, to?: string): string {
   if (start < 0) throw new Error(`${path}: no line holds ${JSON.stringify(from)}`);
   const end = to === undefined ? -1 : lines.findIndex((l, i) => i > start && l.includes(to));
   if (to !== undefined && end < 0) throw new Error(`${path}: no line after ${JSON.stringify(from)} holds ${JSON.stringify(to)}`);
-  return lines.slice(start, end < 0 ? undefined : end).join('\n').trimEnd();
+  return lines
+    .slice(start, end < 0 ? undefined : end)
+    .join('\n')
+    .trimEnd();
 }
 
 /** A repository JSON file, parsed. */

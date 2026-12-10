@@ -8,12 +8,26 @@ import './ca-task-view.js';
 import type { CaTaskView } from './ca-task-view.js';
 
 const row = (key: string, extra: Partial<JournalRow> = {}): JournalRow => ({
-  ts: '2026-10-11T00:00:01', key, kind: key.split('-')[0]!, unit: key.split('-')[1] ?? '', stop: 'completed', ok: true, wall_s: 1.5, ...extra,
+  ts: '2026-10-11T00:00:01',
+  key,
+  kind: key.split('-')[0]!,
+  unit: key.split('-')[1] ?? '',
+  stop: 'completed',
+  ok: true,
+  wall_s: 1.5,
+  ...extra,
 });
 const spec = (path: string, extra: Partial<ContractSpec> = {}): ContractSpec =>
   ({
-    path, schema_name: 'Review', schema_ref: '', fields: [], required: true, fresh: true, status: 'valid',
-    file: { exists: true, content: { ok: true }, size: 10, mtime: null, truncated: false }, ...extra,
+    path,
+    schema_name: 'Review',
+    schema_ref: '',
+    fields: [],
+    required: true,
+    fresh: true,
+    status: 'valid',
+    file: { exists: true, content: { ok: true }, size: 10, mtime: null, truncated: false },
+    ...extra,
   }) as unknown as ContractSpec;
 
 /** review · a: failed once, then done; reads one file and writes one. */
@@ -74,8 +88,19 @@ const root = (el: CaTaskView) => el.shadowRoot!;
 describe('ca-task-view', () => {
   it('shows the names the task claims as its locks', async () => {
     const node = {
-      key: 'review-a', kind: 'review', unit: 'a', claims: ['topic:a', 'topic:b'], after: [],
-      executor: 'agent', flow: [], created_from: [], flow_call: '0', ts: '', state: 'done', group: 0, row: 0,
+      key: 'review-a',
+      kind: 'review',
+      unit: 'a',
+      claims: ['topic:a', 'topic:b'],
+      after: [],
+      executor: 'agent',
+      flow: [],
+      created_from: [],
+      flow_call: '0',
+      ts: '',
+      state: 'done',
+      group: 0,
+      row: 0,
     };
     const plan = { nodes: [node], groups: [] } as unknown as Plan;
     const { client } = fakeClient({ 'review-a': review });
@@ -95,15 +120,27 @@ describe('ca-task-view', () => {
       rows: [
         row('count-a', { attempt: 0, fingerprint_parts: { definition: 'd1', params: 'p1' } }),
         row('count-a', {
-          ts: '2026-10-11T00:00:09', attempt: 0, ok: false, stop: 'error', reason: 'boom',
-          fingerprint_parts: { definition: 'd1', params: 'p2' }, rerun: 'divergence: the flow gave it other params; changed: its params',
+          ts: '2026-10-11T00:00:09',
+          attempt: 0,
+          ok: false,
+          stop: 'error',
+          reason: 'boom',
+          fingerprint_parts: { definition: 'd1', params: 'p2' },
+          rerun: 'divergence: the flow gave it other params; changed: its params',
         }),
       ],
       io: {
         ...emptyDetail('count-a').io,
         input_files: [
           { param: 'note', root: 'out', path: 'write/a.md', sha256: sha, writer: 'write-a', check: 'passed', reason: '' },
-          { param: 'spec', path: 'in/spec.md', sha256: sha, writer: null, check: 'refused', reason: 'input file in/spec.md changed after the task call' },
+          {
+            param: 'spec',
+            path: 'in/spec.md',
+            sha256: sha,
+            writer: null,
+            check: 'refused',
+            reason: 'input file in/spec.md changed after the task call',
+          },
           { param: 'data', root: 'data', path: '2026/x.csv', sha256: sha, writer: null, check: 'passed', reason: '' },
         ],
         upstream: [
@@ -122,8 +159,15 @@ describe('ca-task-view', () => {
       groups: [],
       flow_calls: [
         {
-          id: '0.1', parent: '0', function: 'flows.review_loop', flow: [], state: 'raised', error: 'TaskFailed: count-a',
-          raised_at: { function: 'flows.review_loop', file: 'flows.py', line: 42, loops: [] }, raised_by: 'count-a', unawaited: [],
+          id: '0.1',
+          parent: '0',
+          function: 'flows.review_loop',
+          flow: [],
+          state: 'raised',
+          error: 'TaskFailed: count-a',
+          raised_at: { function: 'flows.review_loop', file: 'flows.py', line: 42, loops: [] },
+          raised_by: 'count-a',
+          unawaited: [],
         },
       ],
     } as unknown as Plan;
@@ -145,7 +189,11 @@ describe('ca-task-view', () => {
     const tips = [...root(el).querySelectorAll('.pane .infile .ct-path')].map((t) => t.getAttribute('title'));
     expect(tips[2]).toBe('2026/x.csv in the input root data');
     const tags = [...root(el).querySelectorAll('.pane .upstream .lineage')].map((t) => [text(t), t.getAttribute('data-lineage')]);
-    expect(tags).toEqual([['given output', 'given_from'], ['runs after', 'after'], ['created after result', 'created_from']]);
+    expect(tags).toEqual([
+      ['given output', 'given_from'],
+      ['runs after', 'after'],
+      ['created after result', 'created_from'],
+    ]);
 
     el.view = 'output';
     await el.updateComplete;
@@ -161,7 +209,10 @@ describe('ca-task-view', () => {
     // The state on the facts line, the cause on a line of its own.
     expect(text(root(el).querySelector('.tm-state'))).toBe('Done on attempt 2');
     expect(text(root(el).querySelector('.verdict'))).toBe('First failure: tool crashed');
-    expect([...root(el).querySelectorAll('.runchip')].map((c) => c.className.replace(/\s+/g, ' ').trim())).toEqual(['runchip bad', 'runchip ok']);
+    expect([...root(el).querySelectorAll('.runchip')].map((c) => c.className.replace(/\s+/g, ' ').trim())).toEqual([
+      'runchip bad',
+      'runchip ok',
+    ]);
     el.remove();
   });
 
@@ -173,7 +224,8 @@ describe('ca-task-view', () => {
         ...review.io,
         outputs: [
           spec('/r/out/scan/a.jsonl', {
-            format: 'jsonl', schema_name: 'Rows[Finding]',
+            format: 'jsonl',
+            schema_name: 'Rows[Finding]',
             fields: [{ name: 'line', type: 'integer', required: true }],
             file: { exists: true, content: [{ line: 1 }, { line: 2 }], size: 24, truncated: false },
           }),
@@ -191,11 +243,16 @@ describe('ca-task-view', () => {
     el.remove();
   });
 
-  it('lists the files each attempt changed, and a failed attempt\'s removed ones', async () => {
+  it("lists the files each attempt changed, and a failed attempt's removed ones", async () => {
     const changed: TaskDetail = {
       ...emptyDetail('write-a'),
       rows: [
-        row('write-a', { stop: 'timeout', ok: false, attempt: 0, changes: { created: ['t/a/x.md'], modified: [], deleted: [], removed: ['t/a/x.md'] } }),
+        row('write-a', {
+          stop: 'timeout',
+          ok: false,
+          attempt: 0,
+          changes: { created: ['t/a/x.md'], modified: [], deleted: [], removed: ['t/a/x.md'] },
+        }),
         row('write-a', { attempt: 1, changes: { created: ['t/a/y.md'], modified: ['t/a/old.md'], deleted: ['t/a/gone.md'], removed: [] } }),
       ],
     };
@@ -218,7 +275,14 @@ describe('ca-task-view', () => {
   it("names a failed attempt's files that its kind kept", async () => {
     const kept: TaskDetail = {
       ...emptyDetail('write-a'),
-      rows: [row('write-a', { stop: 'timeout', ok: false, attempt: 0, changes: { created: ['t/a/x.md'], modified: [], deleted: [], removed: [], kept: ['t/a/x.md'] } })],
+      rows: [
+        row('write-a', {
+          stop: 'timeout',
+          ok: false,
+          attempt: 0,
+          changes: { created: ['t/a/x.md'], modified: [], deleted: [], removed: [], kept: ['t/a/x.md'] },
+        }),
+      ],
     };
     const { client } = fakeClient({ 'write-a': kept });
     const el = await view({ client, taskKey: 'write-a' });
@@ -232,7 +296,10 @@ describe('ca-task-view', () => {
       ...emptyDetail('review-a'),
       rows: [
         row('review-a', { stop: 'error', ok: false, attempt: 0, safety_stops: [{ part: 'response', model: 'opus' }] }),
-        row('review-a', { attempt: 1, safety_stops: [{ part: 'tool', model: 'haiku', category: 'cyber', tool: 'WebFetch' }, { part: 'unread' }] }),
+        row('review-a', {
+          attempt: 1,
+          safety_stops: [{ part: 'tool', model: 'haiku', category: 'cyber', tool: 'WebFetch' }, { part: 'unread' }],
+        }),
       ],
     };
     const { client } = fakeClient({ 'review-a': stopped });
@@ -255,10 +322,7 @@ describe('ca-task-view', () => {
   it("shows the pipeline's own columns: the latest attempt's, and each attempt's in its chip", async () => {
     const custom: TaskDetail = {
       ...emptyDetail('write-a'),
-      rows: [
-        row('write-a', { stop: 'timeout', ok: false, attempt: 0 }),
-        row('write-a', { attempt: 1, effect: 'new', counts: { a: 1 } }),
-      ],
+      rows: [row('write-a', { stop: 'timeout', ok: false, attempt: 0 }), row('write-a', { attempt: 1, effect: 'new', counts: { a: 1 } })],
       row_extras: ['effect', 'counts'],
     };
     const { client } = fakeClient({ 'write-a': custom });
@@ -277,7 +341,12 @@ describe('ca-task-view', () => {
     const el = await view({ client, taskKey: 'review-a' });
     // The label, then the count badge.
     const tabs = () => [...root(el).querySelectorAll('.tview')].map((t) => [text(t), t.getAttribute('aria-selected')]);
-    expect(tabs()).toEqual([['Transcript', 'true'], ['Input2', 'false'], ['Output1', 'false'], ['Definition', 'false']]);
+    expect(tabs()).toEqual([
+      ['Transcript', 'true'],
+      ['Input2', 'false'],
+      ['Output1', 'false'],
+      ['Definition', 'false'],
+    ]);
     // No stream: the reason there is no transcript, in place of it.
     expect(text(root(el).querySelector('.notrans b'))).toBe('No transcript | not saved (keep_transcripts = false)');
     expect(root(el).querySelector('.pane')).toBeNull();

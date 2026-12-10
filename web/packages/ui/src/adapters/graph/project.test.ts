@@ -45,7 +45,17 @@ describe('layerGraph: a static flow', () => {
     expect(n.get('kind:summarize')?.units[5]).toMatchObject({ unit: 'zeta', state: 'blocked' });
     expect(n.get('kind:report')?.units).toEqual([]);
     expect(n.get('kind:report')?.single).toEqual([{ key: 'report', unit: '', state: 'blocked', count: 1, keys: ['report'] }]);
-    expect(n.get('kind:prepare')?.counts).toEqual({ total: 6, done: 5, partial: 0, failed: 1, running: 0, pending: 0, skipped: 0, blocked: 0, cancelled: 0 });
+    expect(n.get('kind:prepare')?.counts).toEqual({
+      total: 6,
+      done: 5,
+      partial: 0,
+      failed: 1,
+      running: 0,
+      pending: 0,
+      skipped: 0,
+      blocked: 0,
+      cancelled: 0,
+    });
   });
 
   it('keeps its layout while the states change', () => {
@@ -53,8 +63,15 @@ describe('layerGraph: a static flow', () => {
   });
 
   it('leaves a slot empty where a unit has no task of the node', () => {
-    const plan = planOf([node('a-u', 'u', 'a', 'done'), node('a-v', 'v', 'a', 'done'), node('b-v', 'v', 'b', 'running', { after: ['a-v'] })]);
-    expect(byId(layerGraph(plan)).get('kind:b')?.units).toEqual([null, { key: 'b-v', unit: 'v', state: 'running', count: 1, keys: ['b-v'] }]);
+    const plan = planOf([
+      node('a-u', 'u', 'a', 'done'),
+      node('a-v', 'v', 'a', 'done'),
+      node('b-v', 'v', 'b', 'running', { after: ['a-v'] }),
+    ]);
+    expect(byId(layerGraph(plan)).get('kind:b')?.units).toEqual([
+      null,
+      { key: 'b-v', unit: 'v', state: 'running', count: 1, keys: ['b-v'] },
+    ]);
   });
 
   it('marks waits inside a node, ignores tasks not scheduled yet, and survives a cycle', () => {
@@ -84,7 +101,9 @@ describe('layerGraph: a generator flow', () => {
       ['b', '0.2', 'done', LOOP],
     ]);
     // report waits for what the calls returned, and was created after their checks: one solid edge.
-    expect(g.edges.filter((e) => e.to === 'kind:report')).toEqual([{ from: `flow:${LOOP}`, to: 'kind:report', tasks: 1, type: 'after', samePass: true, back: false }]);
+    expect(g.edges.filter((e) => e.to === 'kind:report')).toEqual([
+      { from: `flow:${LOOP}`, to: 'kind:report', tasks: 1, type: 'after', samePass: true, back: false },
+    ]);
   });
 
   it("takes a flow call's state from the plan's flow calls, else from its tasks", () => {
@@ -113,9 +132,14 @@ describe('layerGraph: a generator flow', () => {
     expect(fn).toMatchObject({ calls: 2, errors: 0 });
     // A call that raised with every task done still shows failed, and keeps its error.
     const ok = reviewRun({ a: 0, b: 1 }, { calls: true });
-    const raised = (ok.flow_calls ?? []).map((c) => (c.id === '0.2' ? { ...c, state: 'raised' as const, error: 'ValueError: no score' } : c));
+    const raised = (ok.flow_calls ?? []).map((c) =>
+      c.id === '0.2' ? { ...c, state: 'raised' as const, error: 'ValueError: no score' } : c,
+    );
     const r = byId(layerGraph({ ...ok, flow_calls: raised }, [RUN])).get(`flow:${LOOP}`);
-    expect(r?.units.map((m) => [m?.state, m?.error])).toEqual([['done', undefined], ['failed', 'ValueError: no score']]);
+    expect(r?.units.map((m) => [m?.state, m?.error])).toEqual([
+      ['done', undefined],
+      ['failed', 'ValueError: no score'],
+    ]);
     expect(r).toMatchObject({ errors: 1, counts: { failed: 0 } });
   });
 
@@ -134,18 +158,35 @@ describe('layerGraph: a generator flow', () => {
     const RL = 'flows.review_loop';
     const inRL = [F(DOCS), F(RL)];
     const plan = planOf(
-      [ft('summarize-a', 'a', 'summarize', 'done', inRL, { flow_call: '0.1' }), ft('summarize-b', 'b', 'summarize', 'failed', inRL, { flow_call: '0.2' })],
+      [
+        ft('summarize-a', 'a', 'summarize', 'done', inRL, { flow_call: '0.1' }),
+        ft('summarize-b', 'b', 'summarize', 'failed', inRL, { flow_call: '0.2' }),
+      ],
       [call('0', DOCS), call('0.1', RL), call('0.2', RL)],
     );
     expect(autoLayer(plan)).toEqual([DOCS, RL]);
-    expect(byId(layerGraph(plan, [DOCS, RL])).get('kind:summarize')?.units.map((m) => m?.state)).toEqual(['done', 'failed']);
+    expect(
+      byId(layerGraph(plan, [DOCS, RL]))
+        .get('kind:summarize')
+        ?.units.map((m) => m?.state),
+    ).toEqual(['done', 'failed']);
   });
 
   it('draws a loop known at pass 1 as a box that stays the same after pass 2', () => {
     const first = layerGraph(reviewRun({ a: 0, b: 1 }), [RUN, LOOP]);
     const box = `loop:${AT}`;
     expect(first.boxes).toEqual([
-      { id: box, local: box, layer: [RUN, LOOP], loop: AT, file: 'flow.py', parent: null, passes: 1, spread: [[1, 1]], layers: [[`kind:fix@${AT}`], [`kind:score@${AT}`], [`kind:check@${AT}`]] },
+      {
+        id: box,
+        local: box,
+        layer: [RUN, LOOP],
+        loop: AT,
+        file: 'flow.py',
+        parent: null,
+        passes: 1,
+        spread: [[1, 1]],
+        layers: [[`kind:fix@${AT}`], [`kind:score@${AT}`], [`kind:check@${AT}`]],
+      },
     ]);
     expect(rows(first)).toEqual([['kind:summarize'], ['kind:check'], [box]]);
     expect(byId(first).get(`kind:fix@${AT}`)?.box).toBe(box);
@@ -159,11 +200,26 @@ describe('layerGraph: a generator flow', () => {
 
   it("counts each box's passes, how many units ran each number, and each mark's passes", () => {
     const g = layerGraph(reviewRun({ a: 1, b: 3, c: 0, d: 1, e: 2 }), [RUN, LOOP]);
-    expect(g.boxes[0]).toMatchObject({ passes: 3, spread: [[1, 2], [2, 1], [3, 1]] });
+    expect(g.boxes[0]).toMatchObject({
+      passes: 3,
+      spread: [
+        [1, 2],
+        [2, 1],
+        [3, 1],
+      ],
+    });
     // a mark shows the passes its unit's tasks of the node ran in, when more than 1.
-    expect(byId(g).get(`kind:fix@${AT}`)?.units.map((m) => m?.passes ?? null)).toEqual([null, 3, null, null, 2]);
+    expect(
+      byId(g)
+        .get(`kind:fix@${AT}`)
+        ?.units.map((m) => m?.passes ?? null),
+    ).toEqual([null, 3, null, null, 2]);
     // a unit's mark in a loop box is its latest pass.
-    expect(byId(g).get(`kind:check@${AT}`)?.units.map((m) => m?.key ?? null)).toEqual(['check-a~2', 'check-b~4', null, 'check-d~2', 'check-e~3']);
+    expect(
+      byId(g)
+        .get(`kind:check@${AT}`)
+        ?.units.map((m) => m?.key ?? null),
+    ).toEqual(['check-a~2', 'check-b~4', null, 'check-d~2', 'check-e~3']);
   });
 
   it("counts a node's tasks: those of its flow calls in a function node, each unit's latest pass in a loop box", () => {
@@ -200,8 +256,16 @@ describe('layerGraph: a generator flow', () => {
       ['kind:check', 'kind:escalate', 'created'],
       ['kind:check', 'kind:publish', 'created'],
     ]);
-    expect(byId(g).get('kind:publish')?.units.map((m) => m?.key ?? null)).toEqual(['publish-a', null]);
-    expect(byId(g).get('kind:escalate')?.units.map((m) => m?.key ?? null)).toEqual([null, 'escalate-b']);
+    expect(
+      byId(g)
+        .get('kind:publish')
+        ?.units.map((m) => m?.key ?? null),
+    ).toEqual(['publish-a', null]);
+    expect(
+      byId(g)
+        .get('kind:escalate')
+        ?.units.map((m) => m?.key ?? null),
+    ).toEqual([null, 'escalate-b']);
   });
 
   it('gives a fan-out over other units one mark per flow call above it, and its own units below', () => {
@@ -218,7 +282,11 @@ describe('layerGraph: a generator flow', () => {
     );
     const top = layerGraph(plan, [RUN]);
     expect(top.units).toEqual([]);
-    expect(byId(top).get(`flow:${LOOP}`)?.single.map((m) => [m.key, m.state, m.count])).toEqual([
+    expect(
+      byId(top)
+        .get(`flow:${LOOP}`)
+        ?.single.map((m) => [m.key, m.state, m.count]),
+    ).toEqual([
       ['0.1', 'failed', 2],
       ['0.2', 'done', 2],
     ]);
@@ -258,13 +326,33 @@ describe('layerGraph: a generator flow', () => {
     const plan = planOf(
       [
         ft('propose-a', 'a', 'propose', 'done', at([outer]), { flow_call: '0.1', passes: [1] }),
-        ft('verify-a', 'a', 'verify', 'done', at([outer, inner]), { flow_call: '0.1', passes: [1, 1], executor: 'python', after: ['propose-a'] }),
+        ft('verify-a', 'a', 'verify', 'done', at([outer, inner]), {
+          flow_call: '0.1',
+          passes: [1, 1],
+          executor: 'python',
+          after: ['propose-a'],
+        }),
         ft('refine-a', 'a', 'refine', 'done', at([outer, inner]), { flow_call: '0.1', passes: [1, 1], after: ['verify-a'] }),
-        ft('verify-a~2', 'a', 'verify', 'done', at([outer, inner]), { flow_call: '0.1', passes: [1, 2], executor: 'python', after: ['refine-a'] }),
+        ft('verify-a~2', 'a', 'verify', 'done', at([outer, inner]), {
+          flow_call: '0.1',
+          passes: [1, 2],
+          executor: 'python',
+          after: ['refine-a'],
+        }),
         ft('propose-a~2', 'a', 'propose', 'done', at([outer]), { flow_call: '0.1', passes: [2] }),
-        ft('verify-a~3', 'a', 'verify', 'failed', at([outer, inner]), { flow_call: '0.1', passes: [2, 1], executor: 'python', after: ['propose-a~2'] }),
+        ft('verify-a~3', 'a', 'verify', 'failed', at([outer, inner]), {
+          flow_call: '0.1',
+          passes: [2, 1],
+          executor: 'python',
+          after: ['propose-a~2'],
+        }),
         ft('propose-b', 'b', 'propose', 'done', at([outer]), { flow_call: '0.2', passes: [1] }),
-        ft('verify-b', 'b', 'verify', 'done', at([outer, inner]), { flow_call: '0.2', passes: [1, 1], executor: 'python', after: ['propose-b'] }),
+        ft('verify-b', 'b', 'verify', 'done', at([outer, inner]), {
+          flow_call: '0.2',
+          passes: [1, 1],
+          executor: 'python',
+          after: ['propose-b'],
+        }),
       ],
       [call('0', RUN), call('0.1', SCAN), call('0.2', SCAN)],
     );
@@ -272,9 +360,23 @@ describe('layerGraph: a generator flow', () => {
     const outerBox = `loop:${outer}`;
     const innerBox = `loop:${outer}.${inner}`;
     const boxes = new Map(g.boxes.map((b) => [b.id, b]));
-    expect(boxes.get(outerBox)).toMatchObject({ parent: null, passes: 2, spread: [[1, 1], [2, 1]] });
+    expect(boxes.get(outerBox)).toMatchObject({
+      parent: null,
+      passes: 2,
+      spread: [
+        [1, 1],
+        [2, 1],
+      ],
+    });
     // The inner loop's last pass is 2 (a's, in outer pass 1); a ran 3 inner passes in all, b 1.
-    expect(boxes.get(innerBox)).toMatchObject({ parent: outerBox, passes: 2, spread: [[1, 1], [3, 1]] });
+    expect(boxes.get(innerBox)).toMatchObject({
+      parent: outerBox,
+      passes: 2,
+      spread: [
+        [1, 1],
+        [3, 1],
+      ],
+    });
     expect(boxes.get(outerBox)?.layers).toEqual([[`kind:propose@${outer}`], [innerBox]]);
     expect(boxes.get(innerBox)?.layers).toEqual([[`kind:verify@${outer}.${inner}`], [`kind:refine@${outer}.${inner}`]]);
     expect(byId(g).get(`kind:verify@${outer}.${inner}`)?.box).toBe(innerBox);
@@ -298,7 +400,11 @@ describe('layerGraph: a generator flow', () => {
     );
     const g = layerGraph(plan, [RUN]);
     expect(g.boxes).toEqual([]);
-    expect(byId(g).get(`flow:${B}`)?.single.map((m) => m.key)).toEqual(['0.1', '0.2']);
+    expect(
+      byId(g)
+        .get(`flow:${B}`)
+        ?.single.map((m) => m.key),
+    ).toEqual(['0.1', '0.2']);
   });
 
   it('opens on a failed flow call as a node, not inside it', () => {
@@ -306,7 +412,11 @@ describe('layerGraph: a generator flow', () => {
     const DOCS = 'flows.docs';
     const RL = 'flows.review_loop';
     const inRL = [F(DOCS), F(RL)];
-    const flowCalls = (failed: boolean): FlowCallNode[] => [call('0', DOCS), call('0.1', RL), call('0.2', RL, failed ? 'raised' : 'returned')];
+    const flowCalls = (failed: boolean): FlowCallNode[] => [
+      call('0', DOCS),
+      call('0.1', RL),
+      call('0.2', RL, failed ? 'raised' : 'returned'),
+    ];
     const build = (failed: boolean): Plan =>
       planOf(
         [
@@ -352,7 +462,12 @@ describe('layerGraph: a generator flow', () => {
       'kind:c > kind:e': 'given',
     });
     const style = Object.fromEntries(shapeOf(g).edges.map((e) => [`${e.from} > ${e.to}`, e.style]));
-    expect(style).toEqual({ 'kind:a > kind:b': 'solid', 'kind:a > kind:c': 'dotted', 'kind:b > kind:d': 'dashed', 'kind:c > kind:e': 'solid' });
+    expect(style).toEqual({
+      'kind:a > kind:b': 'solid',
+      'kind:a > kind:c': 'dotted',
+      'kind:b > kind:d': 'dashed',
+      'kind:c > kind:e': 'solid',
+    });
   });
 
   it('shows an edge from outside the layer as an incoming stub, named as the nearest layer names it', () => {
@@ -361,14 +476,21 @@ describe('layerGraph: a generator flow', () => {
   });
 
   it('appends nodes that appear later to their layer, without moving the others', () => {
-    const before = planOf([node('a-u', 'u', 'a', 'done'), node('b-u', 'u', 'b', 'done', { after: ['a-u'] }), node('c-u', 'u', 'c', 'done', { after: ['a-u'] })]);
+    const before = planOf([
+      node('a-u', 'u', 'a', 'done'),
+      node('b-u', 'u', 'b', 'done', { after: ['a-u'] }),
+      node('c-u', 'u', 'c', 'done', { after: ['a-u'] }),
+    ]);
     const g1 = layerGraph(before);
     expect(rows(g1)).toEqual([['kind:a'], ['kind:b', 'kind:c']]);
     // z comes first in the plan and feeds c: laid out afresh, c would move up.
     const after = planOf([node('z-u', 'u', 'z', 'pending'), ...before.nodes, node('d-u', 'u', 'd', 'pending', { after: ['z-u'] })]);
     after.nodes.push(node('c-v', 'v', 'c', 'pending', { after: ['z-u'] }));
     const g2 = layerGraph(after, [], g1.order);
-    expect(rows(g2)).toEqual([['kind:a', 'kind:z'], ['kind:b', 'kind:c', 'kind:d']]);
+    expect(rows(g2)).toEqual([
+      ['kind:a', 'kind:z'],
+      ['kind:b', 'kind:c', 'kind:d'],
+    ]);
     expect(rows(layerGraph(after))).not.toEqual(rows(g2));
   });
 });

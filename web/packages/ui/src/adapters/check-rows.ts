@@ -52,18 +52,16 @@ export function checkRowsFromContract(o: ContractSpec): CheckRow[] | null {
   const extra = obj ? Object.keys(obj).filter((k) => !o.fields.some((x) => x.name === k)) : [];
   return [
     ...rows,
-    ...extra.map(
-      (k): CheckRow => ({
-        name: k,
-        expected: msg('not in the schema'),
-        extra: true,
-        hasValue: true,
-        value: obj?.[k],
-        verdict: 'warn',
-        verdictLabel: msg('extra field'),
-        tip: msg('Not in the schema'),
-      }),
-    ),
+    ...extra.map((k): CheckRow => ({
+      name: k,
+      expected: msg('not in the schema'),
+      extra: true,
+      hasValue: true,
+      value: obj?.[k],
+      verdict: 'warn',
+      verdictLabel: msg('extra field'),
+      tip: msg('Not in the schema'),
+    })),
   ];
 }
 

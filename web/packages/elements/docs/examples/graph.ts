@@ -16,10 +16,20 @@ const services = ['api', 'web', 'worker'];
 
 /** One mark per service: its id is unique in the graph, so it is what the graph selects. */
 const marks = (step: string, looks: string[]): GraphMark[] =>
-  services.map((s, i) => ({ id: `${step}#${s}`, state: looks[i] ?? 'queued', label: `${step} · ${s} | ${looks[i] ?? 'queued'}`, tip: `${step} · ${s}` }));
+  services.map((s, i) => ({
+    id: `${step}#${s}`,
+    state: looks[i] ?? 'queued',
+    label: `${step} · ${s} | ${looks[i] ?? 'queued'}`,
+    tip: `${step} · ${s}`,
+  }));
 
 /** A step: its counts and its header's count ("2/3") come from its marks. */
-const node = (id: string, label: string, looks: string[], cluster: string | null): GraphNodeInput => ({ id, label, cluster, marks: marks(id, looks) });
+const node = (id: string, label: string, looks: string[], cluster: string | null): GraphNodeInput => ({
+  id,
+  label,
+  cluster,
+  marks: marks(id, looks),
+});
 
 const graph: GraphInput = {
   series: services,

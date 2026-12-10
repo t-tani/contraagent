@@ -135,7 +135,13 @@ describe('theme contrast', () => {
       // In high contrast, a status reads at 7:1 where its marks and pills sit, and at 4.5:1 on a raised (hovered) surface.
       for (const k of statuses) {
         expect(worst(k, ['bg', 'card', 'panel', 'well'].map(c)), k).toBeGreaterThanOrEqual(need);
-        expect(worst(k, bases.map((b) => tint(c(k), share, b))), `${k} on its tint`).toBeGreaterThanOrEqual(need);
+        expect(
+          worst(
+            k,
+            bases.map((b) => tint(c(k), share, b)),
+          ),
+          `${k} on its tint`,
+        ).toBeGreaterThanOrEqual(need);
         expect(worst(k, [c('raise')]), `${k} on raise`).toBeGreaterThanOrEqual(4.5);
       }
       expect(worst('accent', surfaces)).toBeGreaterThanOrEqual(4.5);
@@ -156,13 +162,16 @@ describe('theme data', () => {
   });
 
   it('every theme sets every token that is not derived', () => {
-    const set = TOKENS.filter((t) => !t.derive).map((t) => t.name).sort();
+    const set = TOKENS.filter((t) => !t.derive)
+      .map((t) => t.name)
+      .sort();
     for (const n of THEME_NAMES) expect(Object.keys(THEMES[n].tokens).sort(), n).toEqual(set);
   });
 
   it('writes a rule per theme with its colour scheme and its --ca-* properties', () => {
     const css = themeRules();
-    for (const n of THEME_NAMES) expect(css).toContain(`:where([data-ca-theme="${n}"]) { color-scheme: ${THEMES[n].scheme}; --ca-color-scheme: ${THEMES[n].scheme};`);
+    for (const n of THEME_NAMES)
+      expect(css).toContain(`:where([data-ca-theme="${n}"]) { color-scheme: ${THEMES[n].scheme}; --ca-color-scheme: ${THEMES[n].scheme};`);
     expect(css).toContain(`--ca-bg: ${THEMES['contraagent-dark'].tokens.bg};`);
     expect(css).toContain(`--ca-text-secondary: ${THEMES['contraagent-dark'].tokens['text-2']};`);
     for (const t of TOKENS) expect(css.includes(`${t.prop}:`), t.prop).toBe(!t.derive);

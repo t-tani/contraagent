@@ -70,11 +70,16 @@ function legend(h: GraphHost, mx: MarkMatrixInput | null) {
     ? []
     : mx
       ? mx.rows.flatMap((r) => r.cells).map((m) => m && { state: m.state, badge: undefined })
-      : g.nodes.flatMap((n) => slotsOf(n, g.series).map((s) => s && { state: s.m.state, badge: asBar(n, h.barAt) ? undefined : s.m.badge }));
+      : g.nodes.flatMap((n) =>
+          slotsOf(n, g.series).map((s) => s && { state: s.m.state, badge: asBar(n, h.barAt) ? undefined : s.m.badge }),
+        );
   const shown = marks.filter((m): m is { state: string; badge: string | undefined } => m !== null);
   const present = new Set(shown.map((m) => m.state));
   const styles = new Set(!mx && !flat ? [...g.edges, ...g.stubs].map((e) => e.style) : []);
-  const edgeStyles = styles.size > 1 || (styles.size === 1 && !styles.has('solid')) ? (['solid', 'dotted', 'dashed'] as const).filter((s) => styles.has(s)) : [];
+  const edgeStyles =
+    styles.size > 1 || (styles.size === 1 && !styles.has('solid'))
+      ? (['solid', 'dotted', 'dashed'] as const).filter((s) => styles.has(s))
+      : [];
   const icons = new Set(mx ? mx.head.flat().flatMap((c) => c.icons ?? []) : g.nodes.flatMap((n) => n.icons ?? []));
   const line = (style: 'solid' | 'dotted' | 'dashed') =>
     svg`<svg width="22" height="8" aria-hidden="true"><path class=${style} d="M1,4 H21" stroke-dasharray=${style === 'dashed' ? '5 4' : style === 'dotted' ? '0.1 4' : 'none'}></path></svg>`;

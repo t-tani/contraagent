@@ -31,7 +31,6 @@ export function contractChip(s: ContractStatus | null | undefined, count?: numbe
   });
 }
 
-
 /** The file's content as a tree, or as text when it is not JSON. */
 export function fileContent(f: FileView): TemplateResult {
   const c = f.content;
@@ -63,7 +62,10 @@ export function fieldCheckTable(o: ContractSpec): TemplateResult {
       ${f.exists ? lines : nothing}`;
   }
   // No file: the fields it must have, and nothing to check them against; its status chip says it is not there.
-  if (!f.exists) return rows.length ? html`<cae-check-table .rows=${rows} .showValues=${false} .strings=${checkTableStrings()}></cae-check-table>` : html``;
+  if (!f.exists)
+    return rows.length
+      ? html`<cae-check-table .rows=${rows} .showValues=${false} .strings=${checkTableStrings()}></cae-check-table>`
+      : html``;
   return html`<cae-check-table .rows=${rows} .strings=${checkTableStrings()}></cae-check-table>
     ${!contentObject(o) ? html`<div class="meta note">${msg('Not a JSON object')}</div>` : nothing}
     ${whole}`;
@@ -77,7 +79,12 @@ function rowCount(f: FileView): string {
 
 /** The fold over a file's content: `Whole file | 1204 B | written Oct 12, 10:38:40`. */
 const wholeFile = (f: FileView): string =>
-  facts(msg('Whole file'), `${f.size ?? 0} B`, f.mtime ? msg(str`written ${localTime(f.mtime, true)}`) : '', f.truncated ? msg('truncated') : '');
+  facts(
+    msg('Whole file'),
+    `${f.size ?? 0} B`,
+    f.mtime ? msg(str`written ${localTime(f.mtime, true)}`) : '',
+    f.truncated ? msg('truncated') : '',
+  );
 
 /**
  * The schema as the reader names it: the class name for a model, "text" for a
@@ -85,7 +92,7 @@ const wholeFile = (f: FileView): string =>
  */
 export function schemaName(o: ContractSpec): TemplateResult {
   const root = rootOf(o.schema_name);
-  const shown = o.schema_name === 'text' || root === 'str' ? msg('text') : root ?? rowOf(o.schema_name) ?? o.schema_name;
+  const shown = o.schema_name === 'text' || root === 'str' ? msg('text') : (root ?? rowOf(o.schema_name) ?? o.schema_name);
   return html`<b class="jmono" title=${o.schema_ref || o.schema_name}>${shown}</b>`;
 }
 
@@ -124,7 +131,11 @@ export function fileConditions(o: ContractSpec, role: 'input' | 'output'): Templ
       ? [
           [msg('Format'), format],
           ...(checks ? [[msg('Other checks'), checks, msg('Checks beyond the schema (validators)')] as [string, unknown, string]] : []),
-          [msg('Must be written during the task'), o.fresh ? msg('yes') : msg('no'), o.fresh ? msg('A file from before the task does not count') : msg('A file from before the task counts')],
+          [
+            msg('Must be written during the task'),
+            o.fresh ? msg('yes') : msg('no'),
+            o.fresh ? msg('A file from before the task does not count') : msg('A file from before the task counts'),
+          ],
           ...(o.preserve?.length
             ? [[preserveLabel(), html`<span class="jmono">${o.preserve.join(', ')}</span>`, preserveTip()] as [string, unknown, string]]
             : []),

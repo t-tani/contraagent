@@ -33,7 +33,7 @@ import { roundLabel, roundWhy } from '../../../words/rounds.js';
 import { inputFileCheckWord, inputRootPath, inputRootTip, lineageTip, lineageWord } from '../../../words/lineage.js';
 import { hadSession, isPy, producerOf, stateOf, taskLink, type TaskContext } from '../context.js';
 
-const valueText = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(v) ?? String(v));
+const valueText = (v: unknown): string => (typeof v === 'string' ? v : (JSON.stringify(v) ?? String(v)));
 const sameJson = (a: unknown, b: unknown): boolean => {
   try {
     return JSON.stringify(a) === JSON.stringify(b);
@@ -59,8 +59,9 @@ export function inputPane(c: TaskContext): TemplateResult {
   // An earlier task a parameter names ("From prepare · a") is given its output there: its row below does not say it again.
   const givenAbove = new Set(params.map(([, v]) => source(v)?.key).filter((k): k is string => !!k));
   return html`<h4 class="sect-h">${msg('Parameters')}</h4>
-    ${params.length
-      ? html`<table class="ct-fields params">
+    ${
+      params.length
+        ? html`<table class="ct-fields params">
           ${params.map(([k, v]) => {
             const from = source(v);
             return html`<tr>
@@ -70,13 +71,16 @@ export function inputPane(c: TaskContext): TemplateResult {
             </tr>`;
           })}
         </table>`
-      : html`<div class="meta">${msg('No parameters')}</div>`}
+        : html`<div class="meta">${msg('No parameters')}</div>`
+    }
     <h4 class="sect-h">${msg('Input files')}</h4>
     ${io.input_files?.length ? io.input_files.map((f) => inputFileCard(c, f)) : html`<div class="meta">${msg('No input files')}</div>`}
-    ${files.length
-      ? html`<h4 class="sect-h">${msg('Checked files it reads')}</h4>
+    ${
+      files.length
+        ? html`<h4 class="sect-h">${msg('Checked files it reads')}</h4>
           ${files.map((f) => inputCard(c, f))}`
-      : nothing}
+        : nothing
+    }
     <h4 class="sect-h">${msg('Earlier tasks')}</h4>
     ${earlier.length ? earlier.map((e) => earlierTask(c, e, givenAbove.has(e.task.key))) : html`<div class="meta">${msg('No earlier tasks')}</div>`}
     ${isPy(d) ? nothing : promptSection(c)}`;
@@ -98,9 +102,9 @@ function inputFileCard(c: TaskContext, f: TaskInputFile) {
   const tip = f.root && f.root !== 'out' ? inputRootTip(f.root, f.path) : f.path;
   return html`<div class="io-card one infile">
     <div class="io-hd">${pill({ text: inputFileCheckWord(f.check), tone, mark })}<span class="jmono ct-path" title=${tip}>${rooted ?? runRelative(f.path, c.run)}</span></div>
-    <div class="meta io-from"><span title=${f.sha256}>${facts(msg(str`Param ${f.param}`), `sha256 ${f.sha256.slice(0, 12)}`)}</span>${f.writer
-      ? html` | ${origin}`
-      : nothing}</div>
+    <div class="meta io-from"><span title=${f.sha256}>${facts(msg(str`Param ${f.param}`), `sha256 ${f.sha256.slice(0, 12)}`)}</span>${
+      f.writer ? html` | ${origin}` : nothing
+    }</div>
     ${f.reason ? html`<div class="meta err">${f.reason}</div>` : nothing}
   </div>`;
 }
@@ -132,7 +136,10 @@ function earlierTask(c: TaskContext, e: EarlierTask, givenAbove: boolean) {
   const n = u.outputs.length;
   const summary = !n
     ? msg('No output files')
-    : facts(n === 1 ? msg('1 output file') : msg(str`${n} output files`), e.read ? (e.read === 1 ? msg('1 read by this task') : msg(str`${e.read} read by this task`)) : '');
+    : facts(
+        n === 1 ? msg('1 output file') : msg(str`${n} output files`),
+        e.read ? (e.read === 1 ? msg('1 read by this task') : msg(str`${e.read} read by this task`)) : '',
+      );
   const head = html`<div class="up-hd">
     ${executorIcon(isPython(u), kindName)}
     ${taskLink(c, u)}
@@ -159,16 +166,22 @@ function promptSection(c: TaskContext) {
   const starts = runStarts(ran);
   const prompt = c.launches[shown]?.prompt ?? '';
   const state = stateOf(c);
-  return html`<h4 class="sect-h">${msg('Prompt')}${n > 1 && info
+  return html`<h4 class="sect-h">${msg('Prompt')}${
+    n > 1 && info
       ? html` <span class="meta">${roundLabel(info, tries, names[info.tryNo - 1])}: ${roundWhy(info, starts[info.tryNo - 1] !== starts[info.tryNo - 2])}</span>`
-      : nothing}</h4>
-    ${prompt
-      ? promptText(prompt)
-      : html`<div class="meta">${d.stream
-          ? msg('Loading…')
-          : hadSession(d)
-            ? facts(msg('No prompt'), msg('not saved (keep_transcripts = false)'))
-            : facts(msg('No prompt'), outcomeLabel(state))}</div>`}`;
+      : nothing
+  }</h4>
+    ${
+      prompt
+        ? promptText(prompt)
+        : html`<div class="meta">${
+            d.stream
+              ? msg('Loading…')
+              : hadSession(d)
+                ? facts(msg('No prompt'), msg('not saved (keep_transcripts = false)'))
+                : facts(msg('No prompt'), outcomeLabel(state))
+          }</div>`
+    }`;
 }
 
 /** Per attempt that reported any: tokens, API calls, cost and identity; per hop under a model switch. */
@@ -181,38 +194,46 @@ function usageTable(c: TaskContext, rows: JournalRow[]) {
   const dashL = html`<td class="l jdim">—</td>`;
   // The identity column is next to it: name the account only when the reading is another one's.
   const reading = (q: ReturnType<typeof tryQuota>['start'], cred: string | undefined) =>
-    q ? html`<td class="l" title=${readingTip(q)}>${(q.credential ?? '') === (cred ?? '') ? readingShort(q) : accountReading(q)}</td>` : dashL;
+    q
+      ? html`<td class="l" title=${readingTip(q)}>${(q.credential ?? '') === (cred ?? '') ? readingShort(q) : accountReading(q)}</td>`
+      : dashL;
   return html`<h4 class="sect-h">${msg('Tokens and cost')}</h4>
     <div class="usage-wrap" data-scroll="x"><table class="usage">
       <tr>
         <th class="l"></th><th>${msg('Input')}</th><th>${msg('Output', { id: 'tokens-output', desc: 'Column: output tokens' })}</th><th>${msg('Cache read')}</th><th>${msg('Cache write')}</th>
         <th>${msg('API calls')}</th><th title=${msg('Reported by the coding agent')}>${msg('Cost')}</th><th class="l">${msg('Identity')}</th>
-        ${quota
-          ? html`<th class="l" title=${msg('Subscription usage when the agent session started (account-wide)')}>${msg('Usage at start')}</th>
+        ${
+          quota
+            ? html`<th class="l" title=${msg('Subscription usage when the agent session started (account-wide)')}>${msg('Usage at start')}</th>
               <th class="l" title=${msg('The first reading of the same account after this attempt ended')}>${msg('Usage after')}</th>`
-          : nothing}
+            : nothing
+        }
       </tr>
       ${spent.map((r) => {
         const u = r.usage;
         const hops = r.hops ?? [];
         return html`<tr>
             <td class="l">${attemptLabel(r.attempt)}</td>
-            ${u
-              ? html`<td>${tokenCount(u.input)}</td><td>${tokenCount(u.output)}</td><td>${tokenCount(u.cache_read)}</td><td>${tokenCount(u.cache_creation)}</td><td>${u.calls}</td>`
-              : html`${dash}${dash}${dash}${dash}${dash}`}
+            ${
+              u
+                ? html`<td>${tokenCount(u.input)}</td><td>${tokenCount(u.output)}</td><td>${tokenCount(u.cache_read)}</td><td>${tokenCount(u.cache_creation)}</td><td>${u.calls}</td>`
+                : html`${dash}${dash}${dash}${dash}${dash}`
+            }
             <td>${usd(r.cost_usd)}</td><td class="l" title=${credentialTip(r.credential) || nothing}>${credentialLabel(r.credential) || '—'}</td>
             ${quota ? html`${reading(tryQuota(r, readings).start, r.credential)}${reading(tryQuota(r, readings).next, r.credential)}` : nothing}
           </tr>
-          ${hops.length > 1
-            ? hops.map(
-                (h) => html`<tr class="hop">
+          ${
+            hops.length > 1
+              ? hops.map(
+                  (h) => html`<tr class="hop">
                   <td class="l">${facts(h.model || h.route || '—', stopLabel(h.stop))}</td>
                   <td></td><td></td><td></td><td></td><td></td>
                   <td>${usd(h.cost_usd)}</td><td class="l" title=${credentialTip(h.credential) || nothing}>${credentialLabel(h.credential) || '—'}</td>
                   ${quota ? html`<td></td><td></td>` : nothing}
                 </tr>`,
-              )
-            : nothing}`;
+                )
+              : nothing
+          }`;
       })}
     </table></div>`;
 }
@@ -222,9 +243,11 @@ export function outputPane(c: TaskContext): TemplateResult {
   const d = c.detail;
   const io = d.io;
   // The header above names the attempts and how each ended, and the tab names the files: the pane starts with them.
-  return html`${io.outputs.length
+  return html`${
+    io.outputs.length
       ? io.outputs.map((o) => ioFileCard(o, 'output', c.run, { producerOf: producerOf(c) }))
-      : html`<div class="meta">${msg('No output files')}</div>`}
+      : html`<div class="meta">${msg('No output files')}</div>`
+  }
     ${usageTable(c, d.rows)}
     <h4 class="sect-h">${msg('Later tasks')}</h4>
     ${io.downstream.length ? laterTasks(c, io.downstream) : html`<div class="meta">${msg('No later tasks')}</div>`}`;

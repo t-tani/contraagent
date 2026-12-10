@@ -49,19 +49,29 @@ describe('cae-transcript', () => {
     const { el, root, events } = await mount({
       sections: [
         section('a', [{ type: 'message', id: 'm1', text: 'first' }], { verdict: { tone: 'failed', text: 'failed', tip: 'it broke' } }),
-        section('b', [
-          { type: 'prompt', id: 'p', text: 'do it' },
-          { type: 'message', id: 'm2', text: 'second' },
-          { type: 'notice', id: 'n', text: 'log line' },
-          { type: 'tool', id: 't', name: 'Bash', icon: 'bash', summary: 'ls', output: 'a b', status: 'ok' },
-        ], { facts: ['model-x'], footer: { tone: 'attention', title: 'Checks failed', list: ['x: wrong'] } }),
+        section(
+          'b',
+          [
+            { type: 'prompt', id: 'p', text: 'do it' },
+            { type: 'message', id: 'm2', text: 'second' },
+            { type: 'notice', id: 'n', text: 'log line' },
+            { type: 'tool', id: 't', name: 'Bash', icon: 'bash', summary: 'ls', output: 'a b', status: 'ok' },
+          ],
+          { facts: ['model-x'], footer: { tone: 'attention', title: 'Checks failed', list: ['x: wrong'] } },
+        ),
       ],
     });
     const tabs = [...root.querySelectorAll<HTMLButtonElement>('.stab')];
     expect(tabs.map((t) => t.textContent?.replace(/\s+/g, ' ').trim())).toEqual(['✕failedSession a', 'Session b model-x']);
     expect(tabs[1]?.getAttribute('aria-pressed')).toBe('true');
     expect(tabs[0]?.title).toBe('it broke');
-    expect([...root.querySelectorAll('.inv-body > *')].map((n) => n.className.trim().split(' ')[0])).toEqual(['msg', 'msg', 'sysline', 'toolcard', 'verdict']);
+    expect([...root.querySelectorAll('.inv-body > *')].map((n) => n.className.trim().split(' ')[0])).toEqual([
+      'msg',
+      'msg',
+      'sysline',
+      'toolcard',
+      'verdict',
+    ]);
     expect(root.querySelector('.verdict li')?.textContent).toBe('x: wrong');
     expect(events).toContain('cae-section-shown {"index":1}');
 
@@ -125,7 +135,10 @@ describe('cae-transcript', () => {
     await el.updateComplete;
     expect(el.shownIndex).toBe(1);
     expect(root.querySelector('.newpill')).toBeNull();
-    expect(events.filter((e) => e.startsWith('cae-section-shown'))).toEqual(['cae-section-shown {"index":0}', 'cae-section-shown {"index":1}']);
+    expect(events.filter((e) => e.startsWith('cae-section-shown'))).toEqual([
+      'cae-section-shown {"index":0}',
+      'cae-section-shown {"index":1}',
+    ]);
     el.remove();
   });
 

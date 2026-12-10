@@ -26,13 +26,15 @@ export function ioFileCard(
 ): TemplateResult {
   const stat =
     role === 'output'
-      ? html`${contractChip(o.status)}${(o.rounds ?? 0) > 1
+      ? html`${contractChip(o.status)}${
+          (o.rounds ?? 0) > 1
             ? html` <span class="meta" title=${correctionRoundTip()}>${correctionRoundsLabel(o.rounds, o.status === 'valid')}</span>`
-            : nothing}`
+            : nothing
+        }`
       : inputChip(o);
-  const head = html`<div class="io-hd">${opts.chip ?? stat}<span class="jmono ct-path" title=${o.path}>${runRelative(o.path, run)}</span></div>${opts.origin
-    ? html`<div class="meta io-from">${opts.origin}</div>`
-    : nothing}`;
+  const head = html`<div class="io-hd">${opts.chip ?? stat}<span class="jmono ct-path" title=${o.path}>${runRelative(o.path, run)}</span></div>${
+    opts.origin ? html`<div class="meta io-from">${opts.origin}</div>` : nothing
+  }`;
   if (role === 'output' && o.status === 'refused') {
     return html`<div class="io-card one">${head}<div class="meta">${notRunText(o, run, opts.producerOf)}</div></div>`;
   }

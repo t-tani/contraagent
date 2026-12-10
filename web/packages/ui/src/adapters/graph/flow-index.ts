@@ -62,7 +62,9 @@ function readFrames(n: PlanNode): TaskFrame[] {
 function readCalls(plan: Plan): Map<string, FlowCallNode> | null {
   const cs = plan.flow_calls as unknown;
   if (!Array.isArray(cs) || cs.length === 0) return null; // no flow call recorded
-  return new Map((cs as Partial<FlowCallNode>[]).filter((c) => c && isStr(c.id) && isStr(c.function)).map((c) => [c.id as string, c as FlowCallNode]));
+  return new Map(
+    (cs as Partial<FlowCallNode>[]).filter((c) => c && isStr(c.id) && isStr(c.function)).map((c) => [c.id as string, c as FlowCallNode]),
+  );
 }
 
 const indexes = new WeakMap<Plan, FlowIndex>();

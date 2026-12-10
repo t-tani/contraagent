@@ -62,7 +62,18 @@ export function outlineTree(stats: ReadonlyMap<string, PlaceStats>): OutlineItem
         let loop = loops.get(id);
         if (!loop) {
           const line = s.loops[i] as number;
-          loop = { id, type: 'loop', label: msg(str`Loop at ${where(line, s.file)}`), tip: s.file ? `${s.file}:${line}` : '', layer: s.layer, name: seg, counts: ZERO(), errors: false, kids: [], parts: [{ id, layer: s.layer, name: seg }] };
+          loop = {
+            id,
+            type: 'loop',
+            label: msg(str`Loop at ${where(line, s.file)}`),
+            tip: s.file ? `${s.file}:${line}` : '',
+            layer: s.layer,
+            name: seg,
+            counts: ZERO(),
+            errors: false,
+            kids: [],
+            parts: [{ id, layer: s.layer, name: seg }],
+          };
           loops.set(id, loop);
           into.push(loop);
         }
@@ -126,10 +137,12 @@ export function outline(h: OutlineHost, tree: readonly OutlineItem[]) {
     const here = it.parts.some((p) => h.here(p.id));
     return html`<li>
       <div class="orow ${cur ? 'cur' : ''} ${it.parts.some((p) => h.selected(p.id)) ? 'sel' : ''}">
-        ${it.kids.length
-          ? html`<button type="button" class="odisc" aria-expanded=${open} aria-label=${open ? msg(str`Fold ${it.label}`) : msg(str`Unfold ${it.label}`)}
+        ${
+          it.kids.length
+            ? html`<button type="button" class="odisc" aria-expanded=${open} aria-label=${open ? msg(str`Fold ${it.label}`) : msg(str`Unfold ${it.label}`)}
               @click=${() => h.expand(it.id, !open)}><span aria-hidden="true">${open ? '▾' : '▸'}</span></button>`
-          : html`<span class="odisc" aria-hidden="true"></span>`}
+            : html`<span class="odisc" aria-hidden="true"></span>`
+        }
         <button type="button" class="oname" title=${it.tip || nothing} aria-current=${here ? 'location' : nothing}
           @click=${(e: MouseEvent) => e.detail < 2 && h.pick(it)} @dblclick=${() => h.enter(it)}
           @keydown=${(e: KeyboardEvent) => {

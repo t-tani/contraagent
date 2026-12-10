@@ -34,4 +34,3 @@ export function hostsLine(hosts: readonly Pick<HostSummary, 'up'>[]): string {
   const quiet = hosts.filter((h) => !h.up).length;
   return facts(hosts.length === 1 ? msg('1 host') : msg(str`${hosts.length} hosts`), quiet ? msg(str`${quiet} with no report`) : '');
 }
-

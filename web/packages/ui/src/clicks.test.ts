@@ -17,12 +17,14 @@ const ALLOWED: Record<string, string> = {
   'packages/ui/src/elements/shell/ca-run-picker.ts|div.':
     'an option of a listbox: the focus stays on the search field (a combobox), which names the active option with aria-activedescendant',
   'packages/elements/src/graph/views/dag.ts|div.frame': 'the graph background: clears the selection, which Escape does from the keyboard',
-  'packages/elements/src/graph/views/node-table.ts|div.frame': 'the table background: clears the selection, which Escape does from the keyboard',
+  'packages/elements/src/graph/views/node-table.ts|div.frame':
+    'the table background: clears the selection, which Escape does from the keyboard',
   'packages/elements/src/graph/views/dag.ts|section.cluster': 'a cluster: its name is a button that selects it',
   'packages/elements/src/graph/views/dag.ts|section.node': 'a node: its name is a button that selects it',
   'packages/elements/src/graph/views/node-table.ts|tr.': 'a row of the table: its name is a button that selects it',
   'packages/elements/src/tree/tree.ts|span.twist': 'the toggle of a tree item: Right and Left open and close the focused item',
-  'packages/elements/src/table/data-table.ts|tbody.':'the rows (one listener for all): one tab stop, the arrow keys move between them and Enter opens one',
+  'packages/elements/src/table/data-table.ts|tbody.':
+    'the rows (one listener for all): one tab stop, the arrow keys move between them and Enter opens one',
 };
 
 const INTERACTIVE = new Set(['button', 'a', 'input', 'select', 'textarea', 'summary']);
@@ -57,8 +59,7 @@ function clicksOf(file: string): Click[] {
   });
 }
 
-const reachable = (c: Click): boolean =>
-  INTERACTIVE.has(c.what.split('.')[0]!) || (/\brole=/.test(c.tag) && /\btabindex=/.test(c.tag));
+const reachable = (c: Click): boolean => INTERACTIVE.has(c.what.split('.')[0]!) || (/\brole=/.test(c.tag) && /\btabindex=/.test(c.tag));
 
 describe('@click targets', () => {
   const clicks = ROOTS.flatMap(sources).flatMap(clicksOf);

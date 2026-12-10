@@ -22,7 +22,8 @@ async function mount(value = 'b'): Promise<{ el: CaeSegmented; radios: () => HTM
   return { el, radios, changes };
 }
 
-const key = (target: HTMLElement, k: string) => target.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, composed: true }));
+const key = (target: HTMLElement, k: string) =>
+  target.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, composed: true }));
 
 describe('cae-segmented', () => {
   it('is a radio group with one tab stop, on the chosen option', async () => {

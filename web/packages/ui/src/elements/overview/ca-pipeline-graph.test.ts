@@ -57,11 +57,24 @@ describe('ca-pipeline-graph', () => {
       { id: '0', parent: null, function: 'flows.docs', flow: [], state: 'returned', error: null, unawaited: [report.key] },
     ] as Plan['flow_calls'];
     const entry = (group: string, remaining: number, flow: string[] = []) => ({
-      kind: group, group, flow, passes: [], expected: remaining + 1, created: 1, remaining, wall_s: 10 * remaining, cost_usd: null,
+      kind: group,
+      group,
+      flow,
+      passes: [],
+      expected: remaining + 1,
+      created: 1,
+      remaining,
+      wall_s: 10 * remaining,
+      cost_usd: null,
     });
     const forecast = {
-      flow: 'flows.docs', earlier_run: 'docs-1', earlier_finished_at: '2026-10-11T00:00:00+00:00',
-      entries: [entry('review', 2), entry('publish', 1)], remaining: 3, wall_s: 30, cost_usd: null,
+      flow: 'flows.docs',
+      earlier_run: 'docs-1',
+      earlier_finished_at: '2026-10-11T00:00:00+00:00',
+      entries: [entry('review', 2), entry('publish', 1)],
+      remaining: 3,
+      wall_s: 30,
+      cost_usd: null,
     };
     const el = document.createElement('ca-pipeline-graph');
     Object.assign(el, { plan, forecast });
@@ -119,7 +132,13 @@ describe('ca-pipeline-graph', () => {
     expect(g.querySelector('.cluster')).not.toBeNull();
     g.querySelector('cae-segmented')!.dispatchEvent(new CustomEvent('cae-change', { detail: { value: 'table' } }));
     await settle(el);
-    expect([...g.querySelectorAll('table.list tbody .name')].map((n) => n.textContent)).toEqual(['summarize', 'check', 'fix', 'score', 'check']);
+    expect([...g.querySelectorAll('table.list tbody .name')].map((n) => n.textContent)).toEqual([
+      'summarize',
+      'check',
+      'fix',
+      'score',
+      'check',
+    ]);
     el.layer = `${RUN}/${LOOP}/loop:${AT}`;
     await settle(el);
     const mx = g.querySelector<CaeMarkMatrix>('cae-mark-matrix')!;

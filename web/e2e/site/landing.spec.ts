@@ -41,12 +41,19 @@ async function coveredNumbers(page: Page): Promise<string[]> {
       const cx = r.left + r.width / 2;
       const cy = r.top + r.height / 2;
       // The glyph's area: its centre and four points around it, inside the fill.
-      for (const [dx, dy] of [[0, 0], [-4, 0], [4, 0], [0, -5], [0, 5]] as const) {
+      for (const [dx, dy] of [
+        [0, 0],
+        [-4, 0],
+        [4, 0],
+        [0, -5],
+        [0, 5],
+      ] as const) {
         const top = document.elementFromPoint(cx + dx, cy + dy);
         if (!top || !n.contains(top)) bad.push(`${n.textContent}: ${top?.className || top?.localName || 'nothing'} on top at ${dx},${dy}`);
       }
       for (let el: Element | null = n; el && el !== document.body; el = el.parentElement)
-        if (Number(getComputedStyle(el).opacity) < 1) bad.push(`${n.textContent}: ${el.className} has opacity ${getComputedStyle(el).opacity}`);
+        if (Number(getComputedStyle(el).opacity) < 1)
+          bad.push(`${n.textContent}: ${el.className} has opacity ${getComputedStyle(el).opacity}`);
       const fill = getComputedStyle(n).backgroundColor;
       if (/\/\s*0?\.\d|rgba\([^)]*,\s*0?\.\d+\)/.test(fill)) bad.push(`${n.textContent}: its fill is not opaque (${fill})`);
     }
@@ -68,7 +75,12 @@ async function alongTheScene(page: Page): Promise<string[]> {
     // The scroll-driven animations catch up in a frame or two; the fallback's transitions, which those frames start, then end.
     await settle(page);
     await page.evaluate(() =>
-      Promise.allSettled(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished)),
+      Promise.allSettled(
+        document
+          .getAnimations()
+          .filter((a) => a instanceof CSSTransition)
+          .map((a) => a.finished),
+      ),
     );
     found.push(...(await coveredNumbers(page)).map((s) => `${Math.round(f * 100)}%: ${s}`));
   }
@@ -174,7 +186,12 @@ async function windowFootAt(page: Page, fromFoot: number): Promise<void> {
   }
 }
 
-for (const [width, height] of [[1280, 720], [1366, 768], [1440, 900], [1920, 1080]] as const) {
+for (const [width, height] of [
+  [1280, 720],
+  [1366, 768],
+  [1440, 900],
+  [1920, 1080],
+] as const) {
   test(`the replay's window plays once all of it is on the screen at ${width}×${height}, under the header`, async ({ browser }) => {
     test.setTimeout(60_000);
     const context = await browser.newContext({ viewport: { width, height }, colorScheme: 'dark' });
@@ -217,14 +234,23 @@ for (const [width, height] of [[1280, 720], [1366, 768], [1440, 900], [1920, 108
 
 /** The whole landing page on a phone, at most this tall (px): about seven screens of 844 px. */
 const PHONE_BUDGET = 6000;
-const PHONES = [[390, 844], [360, 740]] as const;
+const PHONES = [
+  [390, 844],
+  [360, 740],
+] as const;
 
 /**
  * A phone's page, its theme and motion, loaded, with the test's clock (`page.clock`)
  * unless `clock` is false: that clock also sets the times of the page's events, which
  * a finger's speed is measured by.
  */
-async function phone(browser: Browser, [width, height]: readonly [number, number], colorScheme: 'light' | 'dark', reducedMotion: 'reduce' | 'no-preference', clock = true) {
+async function phone(
+  browser: Browser,
+  [width, height]: readonly [number, number],
+  colorScheme: 'light' | 'dark',
+  reducedMotion: 'reduce' | 'no-preference',
+  clock = true,
+) {
   const context = await browser.newContext({ viewport: { width, height }, colorScheme, reducedMotion, hasTouch: true });
   await context.addInitScript((s) => localStorage.setItem('starlight-theme', s), colorScheme);
   const page = await context.newPage();
@@ -257,7 +283,9 @@ for (const size of PHONES)
         expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(PHONE_BUDGET);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size[0]);
         // The page's parts (not their lights and veils, which reach past them on purpose).
-        expect(await overflows(page, '.ca-hero-inner, .rr-window, .rr-moments, .how-steps, .how-nav, .ca-runner, .ca-start .sl-link-card')).toEqual([]);
+        expect(
+          await overflows(page, '.ca-hero-inner, .rr-window, .rr-moments, .how-steps, .how-nav, .ca-runner, .ca-start .sl-link-card'),
+        ).toEqual([]);
         // The replay: one stage within the screen under the header, nothing in it cut off or too wide.
         await page.locator('.rr-window').evaluate((e) => e.scrollIntoView({ block: 'center' }));
         await settleOnClock(page);
@@ -339,7 +367,11 @@ async function watchSteps(page: Page): Promise<void> {
       log(`scrollend ${list.scrollLeft}`);
     });
     list.addEventListener('scroll', () => log(`scroll ${list.scrollLeft}`), { passive: true });
-    new ResizeObserver(() => log(`size ${list.clientWidth}×${list.clientHeight} page ${document.documentElement.clientWidth}×${document.documentElement.scrollHeight}`)).observe(list);
+    new ResizeObserver(() =>
+      log(
+        `size ${list.clientWidth}×${list.clientHeight} page ${document.documentElement.clientWidth}×${document.documentElement.scrollHeight}`,
+      ),
+    ).observe(list);
   });
 }
 
@@ -438,7 +470,10 @@ for (const size of PHONES)
       await expectStep(page, arrivedStep, 5);
       // A scroll the steps did not start, part of a card back (a trackpad's, or a script's): the
       // list snaps to the card before, not between two, and that card is the step.
-      const width = await page.locator('.how-step').first().evaluate((e) => (e as HTMLElement).offsetWidth);
+      const width = await page
+        .locator('.how-step')
+        .first()
+        .evaluate((e) => (e as HTMLElement).offsetWidth);
       await list.evaluate((e, dx) => e.scrollBy({ left: dx, behavior: 'instant' }), Math.round(-width * 0.6));
       await expectStep(page, restingStep, 4);
       await expect(count).toContainText('Step 5 of 7');
@@ -476,7 +511,8 @@ async function drag(page: Page, dx: number, dy: number, ms: number): Promise<voi
   const box = (await page.locator('.how-steps').boundingBox())!;
   const [x, y] = [box.x + box.width / 2 - dx / 2, box.y + Math.min(120, box.height / 2) - dy / 2];
   let at = Date.now() / 1000;
-  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', touchPoints: { x: number; y: number }[]) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints, timestamp: at });
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', touchPoints: { x: number; y: number }[]) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints, timestamp: at });
   await touch('touchStart', [{ x, y }]);
   for (let i = 1; i <= 4; i++) {
     at += ms / 1000;
@@ -498,7 +534,14 @@ for (const size of PHONES)
       await list.evaluate((e) => e.scrollIntoView({ block: 'center' }));
       await expect(count).toContainText('Step 1 of 7');
       // A flick of 300 px in 40 ms, which the browser's own momentum carries two cards on: one card, either way.
-      for (const [dx, step] of [[-300, 2], [-300, 3], [-300, 4], [300, 3], [300, 2], [300, 1]] as const) {
+      for (const [dx, step] of [
+        [-300, 2],
+        [-300, 3],
+        [-300, 4],
+        [300, 3],
+        [300, 2],
+        [300, 1],
+      ] as const) {
         await drag(page, dx, 0, 8);
         await expectStep(page, restingStep, step - 1);
         await expect(count).toContainText(`Step ${step} of 7`);

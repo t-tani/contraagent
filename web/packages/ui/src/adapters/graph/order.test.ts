@@ -15,7 +15,9 @@ import { edgePath, layoutGraph, returnPath, type GraphOrder, type Size } from '@
 import { node, planOf, reviewRun, RUN, LOOP, shapes } from './plans.fixture.js';
 import type { LayerGraph } from './types.js';
 
-const demoRun = JSON.parse(readFileSync(new URL('../../../../../apps/docs/src/fixtures/demo-run.json', import.meta.url), 'utf8')) as { plan: Plan };
+const demoRun = JSON.parse(readFileSync(new URL('../../../../../apps/docs/src/fixtures/demo-run.json', import.meta.url), 'utf8')) as {
+  plan: Plan;
+};
 
 /** Sizes that differ by node, so the drawing depends on them. */
 function sizesOf(g: LayerGraph): Map<string, Size> {
@@ -40,7 +42,9 @@ function frozen(plan: Plan, path: readonly string[], down: boolean, prev?: Graph
   return {
     nodes: g.nodes.map((n) => `${n.id} [${n.units.map((m) => m?.key ?? '-').join(' ')}] [${n.single.map((m) => m.key).join(' ')}]`),
     layers: g.layers,
-    boxes: g.boxes.map((b) => `${b.id} < ${b.parent ?? ''} passes ${b.passes} spread ${JSON.stringify(b.spread)} ${JSON.stringify(b.layers)}`),
+    boxes: g.boxes.map(
+      (b) => `${b.id} < ${b.parent ?? ''} passes ${b.passes} spread ${JSON.stringify(b.spread)} ${JSON.stringify(b.layers)}`,
+    ),
     edges: g.edges.map((e) => `${e.from} > ${e.to} ${e.type} ${e.tasks}${e.back ? ' back' : ''}`),
     stubs: g.stubs.map((s) => `${s.id} > ${s.to} ${s.type} ${s.tasks}`),
     units: g.units,
@@ -69,7 +73,11 @@ function walk(plan: Plan): Record<string, unknown> {
       const m = passMatrix(plan, path, b.id, g.order);
       out[`${name} | ${b.id}`] = m && {
         columns: m.columns.map((c) => `${c.node.id}|${c.passes.join('.')}`),
-        head: m.head.map((r) => r.map((h) => `${h.type === 'node' ? h.node.id : `${h.type} ${h.box.id}${h.type === 'pass' ? ` ${h.pass}` : ''}`} ${h.span}x${h.rows}`)),
+        head: m.head.map((r) =>
+          r.map(
+            (h) => `${h.type === 'node' ? h.node.id : `${h.type} ${h.box.id}${h.type === 'pass' ? ` ${h.pass}` : ''}`} ${h.span}x${h.rows}`,
+          ),
+        ),
         rows: m.rows.map((r) => `${r.unit} ${r.passes} ${r.state}: ${r.cells.map((c) => c?.key ?? '-').join(' ')}`),
       };
     }
@@ -88,10 +96,27 @@ describe('the graph of each plan, frozen', () => {
   });
   it('with a previous order', () => {
     const first = layerGraph(reviewRun({ a: 0, b: 1 }), [RUN, LOOP]);
-    const before = planOf([node('a-u', 'u', 'a', 'done'), node('b-u', 'u', 'b', 'done', { after: ['a-u'] }), node('c-u', 'u', 'c', 'done', { after: ['a-u'] })]);
-    const after = planOf([node('z-u', 'u', 'z', 'pending'), ...before.nodes, node('d-u', 'u', 'd', 'pending', { after: ['z-u'] }), node('c-v', 'v', 'c', 'pending', { after: ['z-u'] })]);
-    const chain = planOf([node('a-u', 'u', 'a', 'done'), node('b-u', 'u', 'b', 'done', { after: ['a-u'] }), node('c-u', 'u', 'c', 'done', { after: ['b-u'] })]);
-    const grown = planOf([...chain.nodes, node('d-u', 'u', 'd', 'pending', { after: ['c-u', 'a-u'] }), node('e-u', 'u', 'e', 'pending', { after: ['a-u'] })]);
+    const before = planOf([
+      node('a-u', 'u', 'a', 'done'),
+      node('b-u', 'u', 'b', 'done', { after: ['a-u'] }),
+      node('c-u', 'u', 'c', 'done', { after: ['a-u'] }),
+    ]);
+    const after = planOf([
+      node('z-u', 'u', 'z', 'pending'),
+      ...before.nodes,
+      node('d-u', 'u', 'd', 'pending', { after: ['z-u'] }),
+      node('c-v', 'v', 'c', 'pending', { after: ['z-u'] }),
+    ]);
+    const chain = planOf([
+      node('a-u', 'u', 'a', 'done'),
+      node('b-u', 'u', 'b', 'done', { after: ['a-u'] }),
+      node('c-u', 'u', 'c', 'done', { after: ['b-u'] }),
+    ]);
+    const grown = planOf([
+      ...chain.nodes,
+      node('d-u', 'u', 'd', 'pending', { after: ['c-u', 'a-u'] }),
+      node('e-u', 'u', 'e', 'pending', { after: ['a-u'] }),
+    ]);
     expect({
       'a loop box after pass 2': frozen(reviewRun({ a: 0, b: 2 }), [RUN, LOOP], false, first.order),
       'a loop box after pass 2, down': frozen(reviewRun({ a: 0, b: 2 }), [RUN, LOOP], true, first.order),

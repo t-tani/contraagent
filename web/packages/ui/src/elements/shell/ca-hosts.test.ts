@@ -18,7 +18,19 @@ describe('ca-hosts', () => {
           account: '',
           first: reading,
           last: reading,
-          rests: [{ credential: 'personal', window: 'five_hour', pct: 93, cap: 90, rule: '', until: later, account: '', since: '2026-10-14T00:00:00+00:00', ended: '' }],
+          rests: [
+            {
+              credential: 'personal',
+              window: 'five_hour',
+              pct: 93,
+              cap: 90,
+              rule: '',
+              until: later,
+              account: '',
+              since: '2026-10-14T00:00:00+00:00',
+              ended: '',
+            },
+          ],
         },
       ],
     } as unknown as Hosts;

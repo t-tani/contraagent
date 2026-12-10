@@ -14,7 +14,10 @@ export const isShortcutScope = (s: unknown): s is ShortcutScope => s === 'page' 
 /** Whether the key went to something the reader types into. */
 function typing(e: KeyboardEvent): boolean {
   const t = e.composedPath()[0];
-  return t instanceof HTMLElement && (t.isContentEditable || t.matches('input, select, textarea, [contenteditable]:not([contenteditable="false"])'));
+  return (
+    t instanceof HTMLElement &&
+    (t.isContentEditable || t.matches('input, select, textarea, [contenteditable]:not([contenteditable="false"])'))
+  );
 }
 
 /**

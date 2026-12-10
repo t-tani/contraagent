@@ -35,7 +35,12 @@ export interface FeedOptions {
 /** A feed to stop. */
 export type Unsubscribe = () => void;
 
-function connect(url: string, names: readonly string[], on: FeedHandlers<{ event: string; data: unknown }>, opts: FeedOptions): Unsubscribe {
+function connect(
+  url: string,
+  names: readonly string[],
+  on: FeedHandlers<{ event: string; data: unknown }>,
+  opts: FeedOptions,
+): Unsubscribe {
   const ES = opts.EventSource ?? globalThis.EventSource;
   const es = new ES(url);
   es.onopen = () => on.open?.();
@@ -56,23 +61,13 @@ const base = (opts: FeedOptions): string => (opts.baseUrl ?? '').replace(/\/$/, 
  * (re)connect and then sends `ready`; `panels` are the panel names from
  * `/api/info` to listen for.
  */
-export function openRunFeed(
-  run: string,
-  panels: readonly string[],
-  on: FeedHandlers<RunFeedMessage>,
-  opts: FeedOptions = {},
-): Unsubscribe {
+export function openRunFeed(run: string, panels: readonly string[], on: FeedHandlers<RunFeedMessage>, opts: FeedOptions = {}): Unsubscribe {
   const names = [...RUN_EVENT_NAMES, ...panels.map((p) => `panel:${p}`)];
   return connect(`${base(opts)}/events?run=${q(run)}`, names, on, opts);
 }
 
 /** `/events/stream`: one transcript, tailed. The first page is the tail; each later one only what is new. */
-export function openStreamFeed(
-  run: string,
-  key: string,
-  on: FeedHandlers<StreamPage>,
-  opts: FeedOptions = {},
-): Unsubscribe {
+export function openStreamFeed(run: string, key: string, on: FeedHandlers<StreamPage>, opts: FeedOptions = {}): Unsubscribe {
   return connect(
     `${base(opts)}/events/stream?run=${q(run)}&key=${q(key)}`,
     ['stream'],

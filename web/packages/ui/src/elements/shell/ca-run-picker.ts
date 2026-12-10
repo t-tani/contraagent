@@ -138,14 +138,19 @@ export class CaRunPicker extends LitElement {
   private groups(): [string, unknown, RunSummary[]][] {
     const q = this.q.toLowerCase().trim();
     const rows = this.runs.filter(
-      (r) => (!q || r.run.toLowerCase().includes(q) || (r.run_group || '').toLowerCase().includes(q)) && (!this.host || r.host_id === this.host),
+      (r) =>
+        (!q || r.run.toLowerCase().includes(q) || (r.run_group || '').toLowerCase().includes(q)) && (!this.host || r.host_id === this.host),
     );
     if (this.hub) {
       return hostGroups(rows, this.hosts).map(({ hostId, host: h, runs }) => {
         const id = hostId || hostFact('');
         const state = h ? hostStateSince(h) : '';
         const n = runCount(runs.length);
-        return [facts(id, state, n), html`<b>${id}</b>${h ? statusWord({ text: state, tone: h.up ? 'done' : 'attention', title: lastReport(h) }) : nothing}<span class="n">${n}</span>`, runs];
+        return [
+          facts(id, state, n),
+          html`<b>${id}</b>${h ? statusWord({ text: state, tone: h.up ? 'done' : 'attention', title: lastReport(h) }) : nothing}<span class="n">${n}</span>`,
+          runs,
+        ];
       });
     }
     const old = (r: RunSummary) => !r.running && ago(r) >= 86400;
@@ -205,15 +210,19 @@ export class CaRunPicker extends LitElement {
     const active = opts[this.kb] !== undefined ? optionId(this.kb) : nothing;
     const search = html`<input type="search" placeholder=${msg('Search runs')} aria-label=${msg('Search runs')} autocomplete="off" autocapitalize="off" spellcheck="false" .value=${this.q}
       role="combobox" aria-expanded=${opts.length ? 'true' : 'false'} aria-controls="runs" aria-autocomplete="list" aria-activedescendant=${active}
-      @input=${(e: Event) => { this.q = (e.target as HTMLInputElement).value; this.kb = 0; }}
+      @input=${(e: Event) => {
+        this.q = (e.target as HTMLInputElement).value;
+        this.kb = 0;
+      }}
       @keydown=${(e: KeyboardEvent) => this.onKey(e, opts)} />`;
     let i = 0;
     return html`<div class="search" @keydown=${(e: KeyboardEvent) => this.onDialogKey(e)}>
         ${this.hub ? html`<div class="row">${search}${this.hostFilter()}</div>` : search}
       </div>
       <div class="list" @mousedown=${(e: MouseEvent) => e.preventDefault()}>
-        ${opts.length
-          ? html`<div id="runs" role="listbox" aria-label=${msg('Runs')}>
+        ${
+          opts.length
+            ? html`<div id="runs" role="listbox" aria-label=${msg('Runs')}>
               ${pages.map((p) => this.item(p, i++))}
               ${groups.map(
                 ([name, head, rs]) => html`<div role="group" aria-label=${name}>
@@ -222,14 +231,18 @@ export class CaRunPicker extends LitElement {
                 </div>`,
               )}
             </div>`
-          : html`<div class="blank"><span>${msg('No runs match the search')}</span></div>`}
+            : html`<div class="blank"><span>${msg('No runs match the search')}</span></div>`
+        }
       </div>`;
   }
 
   /** The host filter: every host with runs. */
   private hostFilter() {
     return html`<select aria-label=${msg('Host')} title=${msg('Host')}
-      @change=${(e: Event) => { this.host = (e.target as HTMLSelectElement).value; this.kb = -1; }}>
+      @change=${(e: Event) => {
+        this.host = (e.target as HTMLSelectElement).value;
+        this.kb = -1;
+      }}>
       <option value="" ?selected=${!this.host}>${msg('All hosts')}</option>
       ${hostGroups(this.runs, this.hosts).map((g) => html`<option value=${g.hostId} ?selected=${g.hostId === this.host}>${g.hostId || hostFact('')}</option>`)}
     </select>`;
@@ -273,16 +286,18 @@ export class CaRunPicker extends LitElement {
     // An option of the listbox: the search field keeps the focus and names the active option (`aria-activedescendant`).
     return html`<div class=${cls} id=${optionId(i)} role="option" aria-selected=${i === this.kb ? 'true' : 'false'}
       aria-current=${cur ? (page ? 'page' : 'true') : nothing} @click=${() => this.pick(r)}>
-      ${typeof r !== 'string'
-        ? html`<span class="dot" data-tone=${toneAttr(runTone(runActivity(r), r.tasks))} aria-hidden="true"></span><span class="nm"
+      ${
+        typeof r !== 'string'
+          ? html`<span class="dot" data-tone=${toneAttr(runTone(runActivity(r), r.tasks))} aria-hidden="true"></span><span class="nm"
               title=${this.hub ? r.run : nothing}>${this.hub ? runIdOf(r) : r.run}${runMark(r) ? html` ${pill({ ...runMark(r)!, tone: 'muted' })}` : nothing}</span>
             ${this.when(r)}
             <span class="sub">
               ${r.run_group && r.run_group !== runIdOf(r) ? html`<span>${msg(str`Run group ${r.run_group}`)}</span>` : nothing}              <span title=${accountsTip(r.quota ?? [])}>${this.counts(r)}</span>
             </span>`
-        : page === 'hosts'
-          ? html`<span aria-hidden="true">⊞</span><span class="nm">${msg('Hosts')}</span><span class="when page">${hostsLine(this.hosts)}</span>`
-          : html`<span aria-hidden="true">▥</span><span class="nm" title=${trendsTip()}>${trendsTitle()}</span>`}
+          : page === 'hosts'
+            ? html`<span aria-hidden="true">⊞</span><span class="nm">${msg('Hosts')}</span><span class="when page">${hostsLine(this.hosts)}</span>`
+            : html`<span aria-hidden="true">▥</span><span class="nm" title=${trendsTip()}>${trendsTitle()}</span>`
+      }
     </div>`;
   }
 }

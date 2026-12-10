@@ -3,7 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { lanesFromJournal } from './lanes.js';
 
 const row = (key: string, extra: Partial<JournalRow> = {}): JournalRow => ({
-  ts: '2026-10-11T10:00:00Z', key, kind: 'k', stop: 'completed', ok: true, ...extra,
+  ts: '2026-10-11T10:00:00Z',
+  key,
+  kind: 'k',
+  stop: 'completed',
+  ok: true,
+  ...extra,
 });
 const none = new Map();
 
@@ -12,7 +17,11 @@ describe('lanesFromJournal', () => {
 
   it('lays finished tasks on lanes by kind, in order of first start', () => {
     const tl = lanesFromJournal(
-      [row('a', { kind: 'late', wall_s: 10 }), row('b', { kind: 'early', wall_s: 60, executor: 'python' }), row('c', { kind: 'late', stop: 'error', ok: false })],
+      [
+        row('a', { kind: 'late', wall_s: 10 }),
+        row('b', { kind: 'early', wall_s: 60, executor: 'python' }),
+        row('c', { kind: 'late', stop: 'error', ok: false }),
+      ],
       [],
       none,
       '',

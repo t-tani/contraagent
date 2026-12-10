@@ -12,7 +12,11 @@ const states: StateStyles = {
 
 const nights = ['Mon', 'Tue'];
 const checks = ['lint', 'unit'];
-const results: Record<string, string[]> = { api: ['pass', 'pass', 'pass', 'fail'], web: ['pass', 'skip', 'pass', 'pass'], worker: ['fail', 'fail', 'pass', 'pass'] };
+const results: Record<string, string[]> = {
+  api: ['pass', 'pass', 'pass', 'fail'],
+  web: ['pass', 'skip', 'pass', 'pass'],
+  worker: ['fail', 'fail', 'pass', 'pass'],
+};
 
 const rows: MatrixRowInput[] = Object.entries(results).map(([service, rs]) => ({
   id: service,

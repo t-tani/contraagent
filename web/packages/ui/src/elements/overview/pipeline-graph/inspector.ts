@@ -102,9 +102,9 @@ function inspect(h: PipelineHost, s: Selected) {
       ${row(msg('Cost'), costs.length ? usd(costs.reduce((a, x) => a + x, 0)) : '—')}
       ${task ? stoppedRow(h, row, task.key) : nothing}
     </dl>
-    <div class="acts">${link(msg('Task detail'), () => primary(h, s), true)}${node.kinds.length === 1
-        ? link(msg(str`Tasks of ${node.label}`), () => tasksOf(h, node))
-        : nothing}${clear}</div>`;
+    <div class="acts">${link(msg('Task detail'), () => primary(h, s), true)}${
+      node.kinds.length === 1 ? link(msg(str`Tasks of ${node.label}`), () => tasksOf(h, node)) : nothing
+    }${clear}</div>`;
 }
 
 /**
@@ -132,14 +132,20 @@ function stopRow(h: PipelineHost, row: (dt: string, dd: unknown) => unknown, id:
   const name = by ? kindUnit(by) : (call.raised_by ?? '');
   const text = stoppedHere(call, name, h.run);
   if (!text) return nothing;
-  return row(msg('Stopped', { id: 'flow-call-stopped', desc: 'Where a flow call stopped, and the failure that stopped it' }), html`<div>${text}</div>${call.raised_by
-    ? html`<div class="down">${taskChip(h.el, name, by ?? { key: call.raised_by })}</div>`
-    : nothing}`);
+  return row(
+    msg('Stopped', { id: 'flow-call-stopped', desc: 'Where a flow call stopped, and the failure that stopped it' }),
+    html`<div>${text}</div>${
+      call.raised_by ? html`<div class="down">${taskChip(h.el, name, by ?? { key: call.raised_by })}</div>` : nothing
+    }`,
+  );
 }
 
 /** A task's mark whose failure stopped flow calls (`raised_by`): each, with where it stopped. */
 function stoppedRow(h: PipelineHost, row: (dt: string, dd: unknown) => unknown, key: string) {
   const calls = (h.plan.flow_calls ?? []).filter((f) => f.raised_by === key);
   if (!calls.length) return nothing;
-  return row(msg('Stopped', { id: 'flow-call-stopped', desc: 'Where a flow call stopped, and the failure that stopped it' }), calls.map((f) => html`<div>${stoppedAt(f, h.run)}</div>`));
+  return row(
+    msg('Stopped', { id: 'flow-call-stopped', desc: 'Where a flow call stopped, and the failure that stopped it' }),
+    calls.map((f) => html`<div>${stoppedAt(f, h.run)}</div>`),
+  );
 }

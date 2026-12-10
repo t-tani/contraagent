@@ -42,7 +42,15 @@ describe('transcript model', () => {
     const items = t.rounds[0]!.items;
     expect(items.map((i) => i.type)).toEqual(['message', 'tool', 'message']);
     expect(items[0]).toMatchObject({ text: 'Hello' });
-    expect(items[1]).toMatchObject({ name: 'Bash', icon: 'bash', summary: 'ls -la', intent: 'look', body: 'ls -la\nmore', output: 'a b', status: 'ok' });
+    expect(items[1]).toMatchObject({
+      name: 'Bash',
+      icon: 'bash',
+      summary: 'ls -la',
+      intent: 'look',
+      body: 'ls -la\nmore',
+      output: 'a b',
+      status: 'ok',
+    });
     // a result with no start opens its own card, in the round it arrived in
     expect(t.rounds[1]!.items[0]).toMatchObject({ name: 'tool', status: 'error', output: 'x' });
   });
@@ -97,7 +105,11 @@ describe('transcript model', () => {
   });
 
   it('item ids are stable when the same events are folded again', () => {
-    const events: TranscriptEvent[] = [launch('m'), { type: 'notice', text: 'n' }, { type: 'tool_execution_start', tool: 'x', cmd: '', intent: '', call: '' }];
+    const events: TranscriptEvent[] = [
+      launch('m'),
+      { type: 'notice', text: 'n' },
+      { type: 'tool_execution_start', tool: 'x', cmd: '', intent: '', call: '' },
+    ];
     expect(fold(events).t.rounds[0]!.items.map((i) => i.id)).toEqual(fold(events).t.rounds[0]!.items.map((i) => i.id));
   });
 });
@@ -110,10 +122,13 @@ describe('rounds as tries and fix-ups', () => {
   };
 
   it('a fix-up continues its try; a fresh session is a new try', () => {
-    const rounds = classifyRounds([first, fix, first], [
-      { attempt: 0, ok: false, stop: 'error', reason: 'tool crashed' },
-      { attempt: 1, ok: true, stop: 'completed' },
-    ]);
+    const rounds = classifyRounds(
+      [first, fix, first],
+      [
+        { attempt: 0, ok: false, stop: 'error', reason: 'tool crashed' },
+        { attempt: 1, ok: true, stop: 'completed' },
+      ],
+    );
     expect(rounds.map((r) => [r.kind, r.tryNo, r.fixupNo, r.result])).toEqual([
       ['try', 1, 0, 'rejected'],
       ['fixup', 1, 1, 'failed'],
@@ -125,10 +140,13 @@ describe('rounds as tries and fix-ups', () => {
   });
 
   it('a resumed run numbers attempts from 0 again: each try takes the row in its place', () => {
-    const rounds = classifyRounds([first, first], [
-      { attempt: 0, ok: true, stop: 'completed', reason: 'first start' },
-      { attempt: 0, ok: true, stop: 'completed', reason: 'resumed' },
-    ]);
+    const rounds = classifyRounds(
+      [first, first],
+      [
+        { attempt: 0, ok: true, stop: 'completed', reason: 'first start' },
+        { attempt: 0, ok: true, stop: 'completed', reason: 'resumed' },
+      ],
+    );
     expect(rounds.map((r) => [r.tryNo, r.result, r.row?.reason])).toEqual([
       [1, 'ok', 'first start'],
       [2, 'ok', 'resumed'],
@@ -136,17 +154,20 @@ describe('rounds as tries and fix-ups', () => {
   });
 
   it('a fresh session within a try that has more hops is a model switch, not a new try', () => {
-    const rounds = classifyRounds([first, first], [
-      {
-        attempt: 0,
-        ok: true,
-        stop: 'completed',
-        hops: [
-          { model: 'primary-model', stop: 'rate_limited' },
-          { model: 'fallback-model', stop: 'completed' },
-        ],
-      },
-    ]);
+    const rounds = classifyRounds(
+      [first, first],
+      [
+        {
+          attempt: 0,
+          ok: true,
+          stop: 'completed',
+          hops: [
+            { model: 'primary-model', stop: 'rate_limited' },
+            { model: 'fallback-model', stop: 'completed' },
+          ],
+        },
+      ],
+    );
     expect(rounds.map((r) => [r.kind, r.tryNo, r.hopNo, r.model, r.result, r.switchedStop])).toEqual([
       ['try', 1, 0, 'primary-model', 'switched', 'rate_limited'],
       ['switch', 1, 1, 'fallback-model', 'ok', ''],
@@ -174,14 +195,15 @@ describe('web search', () => {
       { type: 'tool_execution_end', tool: 'web_search', out: '[1] omp\n    https://omp.sh/', err: false, call: 'w1' },
       { type: 'tool_execution_start', tool: 'bash', cmd: 'ls', intent: '', call: 'b1' },
     ]);
-    const [search, bash] = t.rounds[0]?.items as ToolItem[];
+    const [search, bash] = (t.rounds[0]?.items ?? []) as ToolItem[];
     expect(search?.query).toBe('omp rpc');
     expect(search?.links).toEqual([{ title: 'omp', url: 'https://omp.sh/' }]);
     expect(bash?.query).toBeUndefined();
   });
 
   it("reads Claude Code's links, omp's numbered results, else bare URLs", () => {
-    const claude = 'Web search results for query: "x"\n\nLinks: [{"title":"A \\"quoted\\" page","url":"https://a.example/1"},{"title":"B","url":"https://b.example/"}]';
+    const claude =
+      'Web search results for query: "x"\n\nLinks: [{"title":"A \\"quoted\\" page","url":"https://a.example/1"},{"title":"B","url":"https://b.example/"}]';
     expect(webResults(claude)).toEqual([
       { title: 'A "quoted" page', url: 'https://a.example/1' },
       { title: 'B', url: 'https://b.example/' },
@@ -197,22 +219,35 @@ describe('web search', () => {
     expect(webResults(null)).toEqual([]);
   });
 
-  it("reads a real Claude Code WebSearch result (claude-haiku-5-5, 2026-10)", () => {
+  it('reads a real Claude Code WebSearch result (claude-haiku-5-5, 2026-10)', () => {
     const real =
       'Web search results for query: "oh-my-pi coding agent"\n\nLinks: [{"title":"oh-my-pi (omp) is a coding agent CLI built on Pi with batteries included","url":"https://ports.macports.org/port/oh-my-pi/"},{"title":"<p align=\\"center\\">","url":"https://cdn.jsdelivr.net/gh/can1357/oh-my-pi@main/README.md"},{"title":"Oh My Pi: The Agent Everyone\'s Talking About, and the Minimal Pi Underneath","url":"https://yuv.ai/blog/oh-my-pi-omp-explained"}]\n\nOh My Pi (omp) is an open-source terminal coding agent. See https://omp.sh/ for more.';
     expect(webResults(real)).toEqual([
-      { title: 'oh-my-pi (omp) is a coding agent CLI built on Pi with batteries included', url: 'https://ports.macports.org/port/oh-my-pi/' },
+      {
+        title: 'oh-my-pi (omp) is a coding agent CLI built on Pi with batteries included',
+        url: 'https://ports.macports.org/port/oh-my-pi/',
+      },
       { title: '<p align="center">', url: 'https://cdn.jsdelivr.net/gh/can1357/oh-my-pi@main/README.md' },
-      { title: "Oh My Pi: The Agent Everyone's Talking About, and the Minimal Pi Underneath", url: 'https://yuv.ai/blog/oh-my-pi-omp-explained' },
+      {
+        title: "Oh My Pi: The Agent Everyone's Talking About, and the Minimal Pi Underneath",
+        url: 'https://yuv.ai/blog/oh-my-pi-omp-explained',
+      },
     ]);
   });
 
   it('a web page read keeps its URL', () => {
     const { t } = fold([
       launch('m1'),
-      { type: 'tool_execution_start', tool: 'WebFetch', cmd: 'https://omp.sh/', web_fetch: 'https://omp.sh/', intent: 'what is it', call: 'f1' },
+      {
+        type: 'tool_execution_start',
+        tool: 'WebFetch',
+        cmd: 'https://omp.sh/',
+        web_fetch: 'https://omp.sh/',
+        intent: 'what is it',
+        call: 'f1',
+      },
     ]);
-    const [fetch] = t.rounds[0]?.items as ToolItem[];
+    const [fetch] = (t.rounds[0]?.items ?? []) as ToolItem[];
     expect([fetch?.page, fetch?.query, fetch?.intent]).toEqual(['https://omp.sh/', undefined, 'what is it']);
   });
 });

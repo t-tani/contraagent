@@ -89,7 +89,8 @@ export function revealTab(root: ParentNode): void {
   list.dataset['tab'] = sel.id;
   const edge = 24;
   if (sel.offsetLeft - edge < list.scrollLeft) list.scrollLeft = Math.max(0, sel.offsetLeft - edge);
-  else if (sel.offsetLeft + sel.offsetWidth + edge > list.scrollLeft + list.clientWidth) list.scrollLeft = sel.offsetLeft + sel.offsetWidth + edge - list.clientWidth;
+  else if (sel.offsetLeft + sel.offsetWidth + edge > list.scrollLeft + list.clientWidth)
+    list.scrollLeft = sel.offsetLeft + sel.offsetWidth + edge - list.clientWidth;
 }
 
 export const tabStyles = css`

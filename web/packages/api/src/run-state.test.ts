@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { JOURNAL_CAP, emptyRunState, isBad, liveActivities, reduceRun, runStarts, type RunAction } from './run-state.js';
 import type { JournalRow, Plan, Procs, Stop } from './types.js';
 
-const row = (key: string, stop: Stop = 'completed'): JournalRow => ({ ts: `2026-10-11T00:00:${key}`, key, kind: 'k', stop, ok: stop === 'completed' });
+const row = (key: string, stop: Stop = 'completed'): JournalRow => ({
+  ts: `2026-10-11T00:00:${key}`,
+  key,
+  kind: 'k',
+  stop,
+  ok: stop === 'completed',
+});
 
 describe('reduceRun', () => {
   it('appends journal rows and keeps only the newest JOURNAL_CAP', () => {
@@ -13,7 +19,10 @@ describe('reduceRun', () => {
   });
 
   it('starts the journal over on reconnect, and is ready after `ready`', () => {
-    let s = reduceRun(emptyRunState(), [{ event: 'journal', data: row('1') }, { event: 'ready', data: { journal: 1 } }]);
+    let s = reduceRun(emptyRunState(), [
+      { event: 'journal', data: row('1') },
+      { event: 'ready', data: { journal: 1 } },
+    ]);
     expect(s.ready).toBe(true);
     s = reduceRun(s, [{ event: 'connected' }]);
     expect(s).toMatchObject({ journal: [], ready: false });
@@ -32,16 +41,28 @@ describe('reduceRun', () => {
 
   it('takes the plan with its flow calls as the feed sends it', () => {
     const plan: Plan = {
-      nodes: [{ key: 'review-a~2', kind: 'review', state: 'done', level: 2, group: 'review', created_from: ['revise-a'], flow_call: '0.1' }],
+      nodes: [
+        { key: 'review-a~2', kind: 'review', state: 'done', level: 2, group: 'review', created_from: ['revise-a'], flow_call: '0.1' },
+      ],
       groups: [],
       flow_calls: [
         { id: '0', parent: null, function: 'flow.docs', flow: [], state: 'running' },
-        { id: '0.1', parent: '0', function: 'flow.review_loop', flow: [{ function: 'flow.docs', file: 'flow.py', line: 9, loops: [] }], state: 'returned', error: null },
+        {
+          id: '0.1',
+          parent: '0',
+          function: 'flow.review_loop',
+          flow: [{ function: 'flow.docs', file: 'flow.py', line: 9, loops: [] }],
+          state: 'returned',
+          error: null,
+        },
       ],
     };
     expect(emptyRunState().plan.flow_calls).toEqual([]);
     const s = reduceRun(emptyRunState(), [{ event: 'plan', data: plan }]);
-    expect(s.plan.flow_calls?.map((c) => [c.id, c.state])).toEqual([['0', 'running'], ['0.1', 'returned']]);
+    expect(s.plan.flow_calls?.map((c) => [c.id, c.state])).toEqual([
+      ['0', 'running'],
+      ['0.1', 'returned'],
+    ]);
   });
 
   it('does not mutate the state it is given', () => {
@@ -58,7 +79,14 @@ describe('selectors', () => {
 
   it('liveActivities: agent launches, then Python tasks', () => {
     const procs = {
-      run: 'r', alive: true, pid: 1, argv: [], started_at: '', max_workers: 2, run_group: 'r', tree: [],
+      run: 'r',
+      alive: true,
+      pid: 1,
+      argv: [],
+      started_at: '',
+      max_workers: 2,
+      run_group: 'r',
+      tree: [],
       launches: [{ key: 'k-u', kind: 'k', unit: 'u', role: '', model: 'm', plugin: '', pid: 2, age_s: 3, cmd: '', full_cmd: '' }],
       python_tasks: [{ key: 'p', kind: 'prep', unit: '', pid: 1, age_s: 1 }],
     } satisfies Procs;

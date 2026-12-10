@@ -78,7 +78,12 @@ export class CaeLanes extends LitElement {
 
   private time(t: number, seconds: boolean): string {
     const locale = this.locale || document.documentElement.lang || undefined;
-    return new Date(t).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', ...(seconds ? { second: '2-digit' } : {}), hourCycle: 'h23' });
+    return new Date(t).toLocaleTimeString(locale, {
+      hour: '2-digit',
+      minute: '2-digit',
+      ...(seconds ? { second: '2-digit' } : {}),
+      hourCycle: 'h23',
+    });
   }
 
   override render() {
@@ -94,10 +99,16 @@ export class CaeLanes extends LitElement {
     const nowAt = Math.min(1, (now - range.start) / span);
     return html`<div class="lanes ${animate ? 'anim' : ''}">
         <div class="axis" part="axis">${[0, 0.25, 0.5, 0.75, 1].map((k) => html`<span>${this.time(range.start + span * k, seconds)}</span>`)}</div>
-        ${repeat(this.lanes, (l) => l.id, (l) => this.lane(l, range, now))}
-        ${running
-          ? html`<span class="now" part="now" style="left:calc(var(--label) + 8px + (100% - var(--label) - 8px) * ${nowAt.toFixed(4)})"></span>`
-          : nothing}
+        ${repeat(
+          this.lanes,
+          (l) => l.id,
+          (l) => this.lane(l, range, now),
+        )}
+        ${
+          running
+            ? html`<span class="now" part="now" style="left:calc(var(--label) + 8px + (100% - var(--label) - 8px) * ${nowAt.toFixed(4)})"></span>`
+            : nothing
+        }
       </div>
       ${this.legends(s)}`;
   }

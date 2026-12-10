@@ -50,10 +50,23 @@ describe('windowRowsAt', () => {
   it('clamps at the start and the end, and draws nothing of an empty list', () => {
     expect(windowRowsAt(offsets, -50, 100, 0).from).toBe(0);
     expect(windowRowsAt(offsets, 1e9, 100, 0)).toMatchObject({ to: 1000, padBottom: 0 });
-    expect(windowRowsAt(rowOffsets(0, () => 20), 0, 100)).toEqual({ from: 0, to: 0, padTop: 0, padBottom: 0 });
+    expect(
+      windowRowsAt(
+        rowOffsets(0, () => 20),
+        0,
+        100,
+      ),
+    ).toEqual({ from: 0, to: 0, padTop: 0, padBottom: 0 });
   });
 
   it('agrees with windowRows when every row is one height', () => {
-    expect(windowRowsAt(rowOffsets(1000, () => 32), 3200, 320, 5)).toEqual(windowRows(1000, 3200, 320, 32, 5));
+    expect(
+      windowRowsAt(
+        rowOffsets(1000, () => 32),
+        3200,
+        320,
+        5,
+      ),
+    ).toEqual(windowRows(1000, 3200, 320, 32, 5));
   });
 });

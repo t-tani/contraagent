@@ -115,7 +115,10 @@ test.describe('a hub', () => {
     await expect(rows).toHaveCount(2);
     // picking a run leaves the hosts page
     await openPicker(page);
-    await picker(page).getByRole('option', { name: /analyse/ }).first().click();
+    await picker(page)
+      .getByRole('option', { name: /analyse/ })
+      .first()
+      .click();
     await expect.poll(() => params(page).run).toBe('analyse@h1');
     await expect(page.getByRole('tablist')).toBeVisible();
   });

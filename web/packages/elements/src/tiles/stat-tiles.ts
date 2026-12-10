@@ -55,7 +55,11 @@ export class CaeStatTiles extends LitElement {
 
   override render() {
     return html`<div class="tiles" part="tiles" style=${this.columns === 5 ? nothing : `--cae-stat-tiles-columns:${this.columns}`}>
-      ${repeat(this.tiles, (t) => t.id, (t) => this.tile(t))}
+      ${repeat(
+        this.tiles,
+        (t) => t.id,
+        (t) => this.tile(t),
+      )}
     </div>`;
   }
 
@@ -65,12 +69,14 @@ export class CaeStatTiles extends LitElement {
       <div class="label words" part="label" data-mark=${markOf(tone) ?? nothing}>${t.label}</div>
       <div class="value" part="value">${typeof t.value === 'number' ? html`<cae-count .value=${t.value}></cae-count>` : t.value}</div>
       ${(t.sub ?? []).map((line) => html`<div class="sub words" part="sub">${factLine(line)}</div>`)}
-      ${t.action
-        ? html`<a class="action" part="action" href="#" @click=${(e: Event) => {
-            e.preventDefault();
-            if (t.action) emit(this, 'cae-action', { id: t.id, action: t.action.id });
-          }}><span class="sr">${t.action.label}</span></a>`
-        : nothing}
+      ${
+        t.action
+          ? html`<a class="action" part="action" href="#" @click=${(e: Event) => {
+              e.preventDefault();
+              if (t.action) emit(this, 'cae-action', { id: t.id, action: t.action.id });
+            }}><span class="sr">${t.action.label}</span></a>`
+          : nothing
+      }
     </div>`;
   }
 
@@ -81,7 +87,11 @@ export class CaeStatTiles extends LitElement {
     for (const tile of this.renderRoot.querySelectorAll<HTMLElement>('.tile')) {
       if (!ids.includes(tile.dataset['id'] ?? '')) continue;
       tile.animate?.(
-        [{ transform: 'scale(1)' }, { transform: 'scale(1.04)', boxShadow: '0 0 0 1px var(--line2)', offset: 0.35 }, { transform: 'scale(1)' }],
+        [
+          { transform: 'scale(1)' },
+          { transform: 'scale(1.04)', boxShadow: '0 0 0 1px var(--line2)', offset: 0.35 },
+          { transform: 'scale(1)' },
+        ],
         { duration: 700, easing: 'cubic-bezier(.2,.8,.2,1)' },
       );
     }

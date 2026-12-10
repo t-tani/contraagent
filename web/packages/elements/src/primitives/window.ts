@@ -45,9 +45,8 @@ export function windowRowsAt(offsets: readonly number[], scrollTop: number, view
 
 /** Where each of `total` rows starts, and the height of all of them last: `height(i)` is row `i`'s. */
 export function rowOffsets(total: number, height: (i: number) => number): number[] {
-  const out = new Array<number>(Math.max(0, total) + 1);
-  out[0] = 0;
-  for (let i = 0; i < total; i++) out[i + 1] = out[i]! + Math.max(0, height(i));
+  const out = [0];
+  for (let i = 0; i < total; i++) out.push(out[i]! + Math.max(0, height(i)));
   return out;
 }
 

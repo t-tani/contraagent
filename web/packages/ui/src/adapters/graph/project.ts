@@ -17,9 +17,32 @@
 // cluster, an edge back to a loop's next pass does not set the layers.
 import { isPython, type FlowCallNode, type Plan, type PlanNode, type TaskState, type TimeBoxRecord } from '@contraagent/api';
 import type { Arrangement, EdgeStyle, GraphShape } from '@contraagent/elements/graph';
-import { boxChain, cmpPasses, indexOf, instanceOf, loopsAt, passesAt, placeOf, push, shortName, startsWith, type FlowIndex, type FlowTask } from './flow-index.js';
+import {
+  boxChain,
+  cmpPasses,
+  indexOf,
+  instanceOf,
+  loopsAt,
+  passesAt,
+  placeOf,
+  push,
+  shortName,
+  startsWith,
+  type FlowIndex,
+  type FlowTask,
+} from './flow-index.js';
 import { worstOf, worstState } from './states.js';
-import { EDGE_TYPES, LOOP_SEGMENT, type EdgeType, type GraphNode, type LayerGraph, type LayerMark, type LayerModel, type LoopBox, type NodeCounts } from './types.js';
+import {
+  EDGE_TYPES,
+  LOOP_SEGMENT,
+  type EdgeType,
+  type GraphNode,
+  type LayerGraph,
+  type LayerMark,
+  type LayerModel,
+  type LoopBox,
+  type NodeCounts,
+} from './types.js';
 
 /** Who runs a kind node's tasks: a coding agent, Python, or both (`mixed`). */
 function executorOf(ns: readonly PlanNode[]): 'agent' | 'python' | 'mixed' {
@@ -98,7 +121,15 @@ export function flowMarks(ts: readonly FlowTask[], d: number, name: string, call
     const keys = tasks.map((t) => t.n.key);
     const last = xs.find((_, i) => states[i] === 'running') ?? xs[xs.length - 1];
     const failed = own.find(callFailed);
-    const mark: LayerMark = { key: last?.id ?? '', unit, state: worstOf(states), count: keys.length, keys, flow: name, counts: taskCounts(tasks) };
+    const mark: LayerMark = {
+      key: last?.id ?? '',
+      unit,
+      state: worstOf(states),
+      count: keys.length,
+      keys,
+      flow: name,
+      counts: taskCounts(tasks),
+    };
     const box = last?.own ? calls?.get(last.id)?.time_box : null;
     const deadlineAt = box ? deadlineOf(box) : '';
     const withBox = deadlineAt ? { ...mark, deadlineAt } : mark;
@@ -170,7 +201,11 @@ export interface Projection {
 /** The layer `path` of the plan, as the plan has it: its nodes, loop boxes, edges and stubs, not yet arranged. */
 export function project(plan: Plan, path: readonly string[]): Projection {
   const ix = indexOf(plan);
-  return projectTasks(ix, path, ix.tasks.filter((t) => startsWith(t.path, path)));
+  return projectTasks(
+    ix,
+    path,
+    ix.tasks.filter((t) => startsWith(t.path, path)),
+  );
 }
 
 /**

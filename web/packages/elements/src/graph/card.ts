@@ -79,7 +79,10 @@ export class CardController implements ReactiveController {
 
   /** The buttons and links of the card's content, in order. */
   private actions(): HTMLElement[] {
-    return this.content().flatMap((el) => [...(el.matches('button, a[href]') ? [el as HTMLElement] : []), ...el.querySelectorAll<HTMLElement>('button, a[href]')]);
+    return this.content().flatMap((el) => [
+      ...(el.matches('button, a[href]') ? [el as HTMLElement] : []),
+      ...el.querySelectorAll<HTMLElement>('button, a[href]'),
+    ]);
   }
 
   /**
@@ -90,7 +93,9 @@ export class CardController implements ReactiveController {
     const frame = this.root.querySelector<HTMLElement>('.main > .frame');
     const row = frame?.querySelector<HTMLElement>('tr.sel > th');
     if (frame && row) return { item: row, clear: row, frame };
-    const sel = frame?.querySelector<HTMLElement>('.mark.sel, .taskchip.sel, .node.sel, .cluster.sel') ?? this.o.inner()?.querySelector<HTMLElement>('.mark.sel');
+    const sel =
+      frame?.querySelector<HTMLElement>('.mark.sel, .taskchip.sel, .node.sel, .cluster.sel') ??
+      this.o.inner()?.querySelector<HTMLElement>('.mark.sel');
     if (!frame || !sel) return null;
     // A cluster: the card points at its header, where its name is, and keeps clear of the whole cluster when there is room.
     const item = sel.classList.contains('cluster') ? (sel.querySelector<HTMLElement>(':scope > .hd') ?? sel) : sel;
@@ -153,7 +158,8 @@ export class CardController implements ReactiveController {
     if (own && card) {
       // An item in the view of another element (a mark matrix) names the card by reference: an id does not cross shadow roots.
       if (own.getRootNode() === card.getRootNode()) own.setAttribute('aria-describedby', 'insp');
-      else if ('ariaDescribedByElements' in own) (own as HTMLElement & { ariaDescribedByElements: Element[] }).ariaDescribedByElements = [card];
+      else if ('ariaDescribedByElements' in own)
+        (own as HTMLElement & { ariaDescribedByElements: Element[] }).ariaDescribedByElements = [card];
     }
     const content = this.content();
     const find = (sel: string) => content.map((el) => (el.matches(sel) ? el : el.querySelector(sel))).find(Boolean) ?? null;

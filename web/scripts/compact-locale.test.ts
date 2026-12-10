@@ -4,21 +4,23 @@ import { describe, expect, it } from 'vitest';
 import { compactLocale, lookup, shortKeys, staticLocaleImports } from './compact-locale.mjs';
 
 const ja = readFileSync(new URL('../packages/ui/src/locales/ja.ts', import.meta.url), 'utf8');
-const xliffIds = [...readFileSync(new URL('../packages/ui/xliff/ja.xlf', import.meta.url), 'utf8').matchAll(/<trans-unit id="([^"]+)">/g)].map((m) => m[1]!);
+const xliffIds = [
+  ...readFileSync(new URL('../packages/ui/xliff/ja.xlf', import.meta.url), 'utf8').matchAll(/<trans-unit id="([^"]+)">/g),
+].map((m) => m[1]!);
 
 /** The `templates` a locale module's source exports, with `html` and `str` as plain tags. */
 function templatesOf(code: string): Record<string, unknown> {
-  const body = code
-    .replace(/^\s*import .*$/gm, '')
-    .replace('export const templates =', 'return');
+  const body = code.replace(/^\s*import .*$/gm, '').replace('export const templates =', 'return');
   type Tag = (strings: TemplateStringsArray, ...values: unknown[]) => unknown;
-  const tag = (kind: string): Tag => (strings, ...values) => ({ kind, strings: [...strings], values });
+  const tag =
+    (kind: string): Tag =>
+    (strings, ...values) => ({ kind, strings: [...strings], values });
   const module = runInNewContext(`(function (html, str) {${body}})`) as (html: Tag, str: Tag) => Record<string, unknown>;
   return module(tag('html'), tag('str'));
 }
 
 describe('shortKeys', () => {
-  it("gives each id its shortest prefix that no other id starts with", () => {
+  it('gives each id its shortest prefix that no other id starts with', () => {
     const keys = shortKeys(['s0382d7', 's03b454', 's1abc', 'h56', 'none', 'no-runs']);
     expect(Object.fromEntries(keys)).toEqual({ s0382d7: 's038', s03b454: 's03b', s1abc: 's1', h56: 'h', none: 'non', 'no-runs': 'no-' });
   });

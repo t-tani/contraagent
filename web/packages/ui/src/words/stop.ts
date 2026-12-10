@@ -20,7 +20,10 @@ function knownStopLabel(stop: Stop, reason?: string | null): string {
     case 'skipped':
       return msg('skipped');
     case 'cancelled':
-      return msg('cancelled', { id: 'stop-cancelled', desc: 'How an attempt ended: cancelled, because no part of the pipeline waited for its result any longer' });
+      return msg('cancelled', {
+        id: 'stop-cancelled',
+        desc: 'How an attempt ended: cancelled, because no part of the pipeline waited for its result any longer',
+      });
     case 'partial':
       return msg('partly done', { id: 'stop-partial', desc: 'How an attempt ended: partial, its output a placeholder' });
     case 'invalid_input': {
@@ -28,7 +31,8 @@ function knownStopLabel(stop: Stop, reason?: string | null): string {
       if (kinds.size === 1 && kinds.has('missing')) return msg('not started (input missing)');
       if (kinds.size === 1 && kinds.has('checks')) return msg('not started (input failed checks)');
       if (kinds.size === 1 && kinds.has('failed')) return msg('not started (earlier task failed)');
-      if (kinds.size === 2 && kinds.has('missing') && kinds.has('checks')) return msg('not started (input missing and input failed checks)');
+      if (kinds.size === 2 && kinds.has('missing') && kinds.has('checks'))
+        return msg('not started (input missing and input failed checks)');
       return msg('not started', { id: 'stop-invalid-input', desc: 'How an attempt ended: invalid_input, with no input named' });
     }
     case 'invalid_output':

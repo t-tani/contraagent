@@ -27,7 +27,6 @@ export function fixupErrors(prompt: string | null | undefined): string[] {
 export const isFixup = (launch: Pick<LaunchEvent, 'prompt'> | null | undefined): boolean =>
   !!launch && (launch.prompt || '').startsWith(FIXUP_PROMPT);
 
-
 /**
  * Classify each round (by its launch) as a try or a fix-up, and attach what is known of
  * its result. `rows` are the task's journal rows in order; the n-th that ran is the n-th try's.

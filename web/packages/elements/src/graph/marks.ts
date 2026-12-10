@@ -33,10 +33,13 @@ export function markGrid(series: number): { cols: number; size: number } {
 export const BAR_MARKS = 200;
 
 /** A node shows its marks as a bar of counts: it has more than `at` marks. */
-export const asBar = (n: Pick<GraphNode, 'marks' | 'loose'>, at = BAR_MARKS): boolean => n.marks.filter((m) => m !== null).length + n.loose.length > at;
+export const asBar = (n: Pick<GraphNode, 'marks' | 'loose'>, at = BAR_MARKS): boolean =>
+  n.marks.filter((m) => m !== null).length + n.loose.length > at;
 
 /** A node's bar: each state's share of its items, in `order`, the states it has only. */
 export function barParts(counts: Readonly<Record<string, number>>, order: readonly string[]): { state: string; n: number; pct: number }[] {
   const total = order.reduce((a, s) => a + (counts[s] ?? 0), 0);
-  return order.filter((s) => (counts[s] ?? 0) > 0).map((s) => ({ state: s, n: counts[s] ?? 0, pct: (100 * (counts[s] ?? 0)) / Math.max(1, total) }));
+  return order
+    .filter((s) => (counts[s] ?? 0) > 0)
+    .map((s) => ({ state: s, n: counts[s] ?? 0, pct: (100 * (counts[s] ?? 0)) / Math.max(1, total) }));
 }

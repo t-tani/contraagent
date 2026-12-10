@@ -1,14 +1,22 @@
 // The monitor's one-line summaries of a run: the header's run line and the
 // list bar's count while a filter is on.
-import { deriveRun, elapsedS, runAccounts, spendOf, type RunDerived, type RunState, type RunSummary, type TryCounts } from '@contraagent/api';
+import {
+  deriveRun,
+  elapsedS,
+  runAccounts,
+  spendOf,
+  type RunDerived,
+  type RunState,
+  type RunSummary,
+  type TryCounts,
+} from '@contraagent/api';
 import { msg, str } from '@lit/localize';
 import { facts, fmtDur, usd } from './format.js';
 import { stateCount } from './outcome.js';
 import { accountsLine } from './quota.js';
 
 /** Each account's latest subscription reading, busiest weekly first: from the live journal once replayed, else the run list's. */
-export const runLineAccounts = (state: RunState, summary: RunSummary) =>
-  state.ready ? runAccounts(state.journal) : (summary.quota ?? []);
+export const runLineAccounts = (state: RunState, summary: RunSummary) => (state.ready ? runAccounts(state.journal) : (summary.quota ?? []));
 
 /**
  * The header's run line: tasks that ended well out of all tasks (not attempts),
@@ -44,7 +52,8 @@ export const stubLabel = (): string => msg('stub agent', { desc: 'A run whose ta
 export const stubTip = (): string => msg('Tasks played by the stub agent with scripted replies (stub)');
 
 /** A replay's mark (`RunSummary.replay`): its agent tasks played their recordings. */
-export const replayLabel = (): string => msg('replay', { desc: 'A run whose agent sessions were played from the recordings of an earlier run' });
+export const replayLabel = (): string =>
+  msg('replay', { desc: 'A run whose agent sessions were played from the recordings of an earlier run' });
 
 /** What a replay's mark means, for its tooltip: where its recordings are. */
 export const replayTip = (dir: string): string => msg(str`Agent sessions played from the recordings in ${dir} (replay)`);

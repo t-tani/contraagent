@@ -138,9 +138,10 @@ export class CaeColumnChart extends ChartElement {
     return html`<table aria-label=${this.label || nothing}>
       <thead><tr><th scope="col">${this.words.label}</th>${d.map((s) => html`<th scope="col">${s.name}</th>`)}${sum ? html`<th scope="col">${this.words.total}</th>` : nothing}</tr></thead>
       <tbody>${this.x.map(
-        (label, j) => html`<tr><th scope="row">${label}</th>${d.map((s) => html`<td>${s.values[j] === null || s.values[j] === undefined ? none : this.format(s.values[j])}</td>`)}${
-          sum ? html`<td>${this.format(this.total(j))}</td>` : nothing
-        }</tr>`,
+        (label, j) =>
+          html`<tr><th scope="row">${label}</th>${d.map((s) => html`<td>${s.values[j] === null || s.values[j] === undefined ? none : this.format(s.values[j])}</td>`)}${
+            sum ? html`<td>${this.format(this.total(j))}</td>` : nothing
+          }</tr>`,
       )}</tbody>
     </table>`;
   }

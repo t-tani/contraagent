@@ -50,24 +50,30 @@ export function crumbs(h: PipelineHost, controls: TemplateResult | null = null) 
     }),
   ];
   return html`<div class="bar">
-    ${segs.length
-      ? html`<nav aria-label=${msg('Pipeline layer')}>
+    ${
+      segs.length
+        ? html`<nav aria-label=${msg('Pipeline layer')}>
           <ol class="crumbs">
             <li><button type="button" @click=${() => go(h, [])}>${msg('Pipeline')}</button></li>
             ${levels.map((l, i) => {
               const last = i === levels.length - 1;
               return html`<li><span class="sep" aria-hidden="true">›</span>
-                ${last
-                  ? html`<span aria-current="page" title=${l.tip || nothing}>${l.name}</span>`
-                  : html`<button type="button" title=${l.tip || nothing} @click=${() => go(h, l.to)}>${l.name}</button>`}</li>`;
+                ${
+                  last
+                    ? html`<span aria-current="page" title=${l.tip || nothing}>${l.name}</span>`
+                    : html`<button type="button" title=${l.tip || nothing} @click=${() => go(h, l.to)}>${l.name}</button>`
+                }</li>`;
             })}
           </ol>
         </nav>`
-      : nothing}
-    ${pinned
-      ? html`<span class="pin">${msg(str`Unit: ${pinned}`)}
+        : nothing
+    }
+    ${
+      pinned
+        ? html`<span class="pin">${msg(str`Unit: ${pinned}`)}
           <button type="button" class="switch" @click=${() => emit(h.el, 'ca-navigate', { unit: '' })}>${msg('Clear highlight')}</button></span>`
-      : nothing}
+        : nothing
+    }
     ${controls ?? nothing}
   </div>`;
 }
@@ -97,7 +103,7 @@ export function unawaitedLine(h: PipelineHost) {
 export function forecastNote(plan: Plan, forecast: Forecast | null) {
   if (!forecastShown(forecast)) return nothing;
   const missing = notInPlanLine(notInPlan(forecast, plan));
-  return html`<div class="forecast" title=${forecastTip(forecast)}><span class="expected-mark" aria-hidden="true"></span>${forecastLine(forecast)}${missing
-    ? html`<span class="sep" aria-hidden="true"> | </span>${missing}`
-    : nothing}</div>`;
+  return html`<div class="forecast" title=${forecastTip(forecast)}><span class="expected-mark" aria-hidden="true"></span>${forecastLine(forecast)}${
+    missing ? html`<span class="sep" aria-hidden="true"> | </span>${missing}` : nothing
+  }</div>`;
 }

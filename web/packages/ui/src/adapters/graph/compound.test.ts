@@ -133,7 +133,7 @@ describe('inRaised', () => {
     const before = (call: string, raised: Set<string>) => [...raised].some((r) => call === r || call.startsWith(`${r}.`));
     const ids = ['', 'a', 'a.b', 'a.b.c', 'a.bc', 'ab', 'b', 'b.a', '.a', 'a..b', 'a.b.'];
     let seed = 3;
-    const r = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+    const r = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
     for (let n = 0; n < 300; n++) {
       const raised = new Set(ids.filter(() => r() < 0.3));
       for (const call of ids) expect(inRaised(call, raised), `${call} in ${[...raised].join(',')}`).toBe(before(call, raised));

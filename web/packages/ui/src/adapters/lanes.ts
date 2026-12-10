@@ -72,7 +72,10 @@ function rowLabel(e: JournalRow, end: number, outcomes: ReadonlyMap<string, Task
 type FinishedBar = { lane: string; bar: LaneBar & { end: number } };
 
 /** The finished bars last made for a journal, and what else they were made from. */
-const made = new WeakMap<readonly JournalRow[], { outcomes: ReadonlyMap<string, TaskOutcome>; run: string; locale: string; bars: FinishedBar[] }>();
+const made = new WeakMap<
+  readonly JournalRow[],
+  { outcomes: ReadonlyMap<string, TaskOutcome>; run: string; locale: string; bars: FinishedBar[] }
+>();
 
 /** Each finished row's bar, on its lane: made again only when the journal, the outcomes, the run or the language changed. */
 function finishedBars(journal: readonly JournalRow[], outcomes: ReadonlyMap<string, TaskOutcome>, run: string): readonly FinishedBar[] {
@@ -85,7 +88,10 @@ function finishedBars(journal: readonly JournalRow[], outcomes: ReadonlyMap<stri
     const end = Date.parse(e.ts);
     if (Number.isNaN(end)) return;
     const style: LaneStyleKey = !isLaunched(e) ? 'idle' : !e.ok ? 'bad' : isPython(e) ? 'py' : 'llm';
-    bars.push({ lane: e.kind || '?', bar: { id: `j${i}`, style, start: end - (e.wall_s || 0) * 1000, end, label: rowLabel(e, end, outcomes, run) } });
+    bars.push({
+      lane: e.kind || '?',
+      bar: { id: `j${i}`, style, start: end - (e.wall_s || 0) * 1000, end, label: rowLabel(e, end, outcomes, run) },
+    });
   });
   made.set(journal, { outcomes, run, locale, bars });
   return bars;
@@ -109,8 +115,11 @@ export function lanesFromJournal(
   for (const a of live) newest = Math.max(newest, a.t0);
   const vis: { lane: string; bar: LaneBar }[] = bars.filter((x) => x.bar.end >= newest - TIMELINE_WINDOW_MS);
   const omitted = bars.length - vis.length;
-  live.forEach((a, i) => vis.push({ lane: a.kind, bar: { id: `live${i}`, style: 'run', start: a.t0, end: null, label: `${a.kind}\n${msg('running')}` } }));
+  live.forEach((a, i) =>
+    vis.push({ lane: a.kind, bar: { id: `live${i}`, style: 'run', start: a.t0, end: null, label: `${a.kind}\n${msg('running')}` } }),
+  );
   const lanes = new Map<string, LaneBar[]>();
-  for (const { lane, bar } of [...vis].sort((a, b) => a.bar.start - b.bar.start)) (lanes.get(lane) ?? lanes.set(lane, []).get(lane)!).push(bar);
+  for (const { lane, bar } of [...vis].sort((a, b) => a.bar.start - b.bar.start))
+    (lanes.get(lane) ?? lanes.set(lane, []).get(lane)!).push(bar);
   return { lanes: [...lanes].map(([name, bs]) => ({ id: name, label: name, bars: bs })), omitted };
 }

@@ -1,4 +1,13 @@
-import { typedBody, type CodeBody, type EmbedBody, type PanelBody, type TableBody, type TreeBody, type TreeLink, type TypedPanelBody } from '@contraagent/api';
+import {
+  typedBody,
+  type CodeBody,
+  type EmbedBody,
+  type PanelBody,
+  type TableBody,
+  type TreeBody,
+  type TreeLink,
+  type TypedPanelBody,
+} from '@contraagent/api';
 import '@contraagent/elements/charts/define';
 import '@contraagent/elements/code/define';
 import '@contraagent/elements/data-table/define';
@@ -159,7 +168,7 @@ export class CaPanelBody extends LitElement {
     const s = chartStrings();
     switch (b.type) {
       case 'blocks':
-        return html`${(b).blocks.map((x, i) => {
+        return html`${b.blocks.map((x, i) => {
           const t = typedBody(x);
           return t ? this.draw(t, `${at}.${i}`) : html`<div class="block"><cae-json-tree .value=${x}></cae-json-tree></div>`;
         })}`;

@@ -10,10 +10,23 @@ import './ca-monitor.js';
 import type { CaMonitor } from './ca-monitor.js';
 
 const node = (key: string, state: PlanNode['state'], after: string[] = []): PlanNode => ({
-  key, kind: key.split('-')[0]!, unit: key.split('-')[1] ?? '', after, state, level: 0, group: key.split('-')[0]!,
+  key,
+  kind: key.split('-')[0]!,
+  unit: key.split('-')[1] ?? '',
+  after,
+  state,
+  level: 0,
+  group: key.split('-')[0]!,
 });
 const row = (key: string, stop: Stop, attempt = 0): JournalRow => ({
-  ts: '2026-10-11T00:00:01Z', key, kind: key.split('-')[0]!, unit: key.split('-')[1] ?? '', stop, ok: stop === 'completed', wall_s: 1, attempt,
+  ts: '2026-10-11T00:00:01Z',
+  key,
+  kind: key.split('-')[0]!,
+  unit: key.split('-')[1] ?? '',
+  stop,
+  ok: stop === 'completed',
+  wall_s: 1,
+  attempt,
 });
 
 // a done after a retry, c failed, d not started.
@@ -21,7 +34,11 @@ const plan: Plan = { nodes: [node('a-1', 'done'), node('c-1', 'failed'), node('d
 const journal = [row('a-1', 'error', 0), row('a-1', 'completed', 1), row('c-1', 'error'), row('d-1', 'invalid_input')];
 const info: Info = { title: 'Pipeline', panels: [{ name: 'notes', title: 'Notes', description: '', icon: '' }], api_version: '1' };
 const summary = {
-  run: 'r', started_at: '2026-10-11T00:00:00Z', last_ts: '2026-10-11T00:01:05Z', running: false, quota: [],
+  run: 'r',
+  started_at: '2026-10-11T00:00:00Z',
+  last_ts: '2026-10-11T00:01:05Z',
+  running: false,
+  quota: [],
   tasks: { total: 3, done: 1, failed: 1, not_run: 1 },
 } as unknown as RunSummary;
 
@@ -49,9 +66,12 @@ beforeEach(() => {
   vi.stubGlobal('fetch', (input: Request | string) => {
     const url = typeof input === 'string' ? input : input.url;
     // Any other server answers every path with its page, as a development server does.
-    if (!url.startsWith('http://monitor.test/')) return Promise.resolve(new Response('<!doctype html><title>app</title>', { headers: { 'Content-Type': 'text/html' } }));
+    if (!url.startsWith('http://monitor.test/'))
+      return Promise.resolve(new Response('<!doctype html><title>app</title>', { headers: { 'Content-Type': 'text/html' } }));
     const body = answer(url);
-    return Promise.resolve(new Response(JSON.stringify(body), { status: body ? 200 : 404, headers: { 'Content-Type': 'application/json' } }));
+    return Promise.resolve(
+      new Response(JSON.stringify(body), { status: body ? 200 : 404, headers: { 'Content-Type': 'application/json' } }),
+    );
   });
 });
 afterEach(async () => {
@@ -92,7 +112,9 @@ describe('ca-monitor', () => {
     const d = deriveRun(journal, plan);
     expect(badge(el, 'Tasks')).toBe(String(d.counts.total));
     expect(badge(el, 'History')).toBe(String(d.tries.tries));
-    expect(text(root(el).querySelector('header .rs'))).toBe(`${d.counts.doneTotal} of ${d.counts.total} tasks done | 1 not run | took 1m 05s`);
+    expect(text(root(el).querySelector('header .rs'))).toBe(
+      `${d.counts.doneTotal} of ${d.counts.total} tasks done | 1 not run | took 1m 05s`,
+    );
     // The custom view comes after the built-in tabs, behind a separator.
     expect(root(el).querySelector('nav .tab-sep + .tab.panel-tab')?.textContent).toContain('Notes');
     el.remove();
@@ -100,7 +122,10 @@ describe('ca-monitor', () => {
 
   it('switches tabs with the number keys; while a filter is on, the bar counts what the tab lists of all', async () => {
     const el = await monitor();
-    const key = (key: string) => root(el).querySelector('nav .tab')!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, composed: true }));
+    const key = (key: string) =>
+      root(el)
+        .querySelector('nav .tab')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, composed: true }));
     const filter = async (q: string) => {
       const input = root(el).querySelector<HTMLInputElement>('.filter input')!;
       input.value = q;
@@ -154,7 +179,9 @@ describe('ca-monitor', () => {
 
     it('takes no keys with shortcuts="off", and its settings list no key', async () => {
       const el = await monitor({ shortcuts: 'off' });
-      root(el).querySelector('nav .tab')!.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true, composed: true }));
+      root(el)
+        .querySelector('nav .tab')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true, composed: true }));
       await el.updateComplete;
       expect(text(root(el).querySelector('nav .tab.sel'))).toMatch(/Overview/);
       expect(root(el).querySelector('ca-settings')!.keys).toEqual([]);

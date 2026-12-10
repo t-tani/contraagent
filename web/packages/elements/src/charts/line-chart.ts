@@ -82,14 +82,16 @@ export class CaeLineChart extends ChartElement {
           return svg`<path d=${linePath(pts)} fill="none" stroke=${seriesColour(i)} stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path>
             ${lone.map((p) => svg`<circle cx=${p[0]} cy=${p[1]} r="2.5" fill=${seriesColour(i)}></circle>`)}`;
         })}
-        ${a !== null
-          ? this.series.map((s, i) => {
-              const v = s.values[a];
-              return v === null || v === undefined
-                ? nothing
-                : svg`<circle cx=${px(a)} cy=${py(v)} r="4.5" fill=${seriesColour(i)} stroke="var(--card)" stroke-width="2"></circle>`;
-            })
-          : nothing}
+        ${
+          a !== null
+            ? this.series.map((s, i) => {
+                const v = s.values[a];
+                return v === null || v === undefined
+                  ? nothing
+                  : svg`<circle cx=${px(a)} cy=${py(v)} r="4.5" fill=${seriesColour(i)} stroke="var(--card)" stroke-width="2"></circle>`;
+              })
+            : nothing
+        }
         ${this.x.map((label, j) =>
           j % stride === 0
             ? svg`<text class="axis" x=${px(j)} y=${h - 6} text-anchor=${n > 1 && j === 0 ? 'start' : n > 1 && j === n - 1 ? 'end' : 'middle'}>${label}</text>`

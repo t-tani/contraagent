@@ -113,10 +113,11 @@ export class CaeHeatmap extends ChartElement {
     return html`<table aria-label=${this.label || nothing}>
       <thead><tr><th scope="col">${this.words.label}</th>${this.x.map((l) => html`<th scope="col">${l}</th>`)}</tr></thead>
       <tbody>${this.y.map(
-        (label, r) => html`<tr><th scope="row">${label}</th>${this.x.map((_, c) => {
-          const v = this.values[r]?.[c];
-          return html`<td>${v === null || v === undefined ? none : this.format(v)}</td>`;
-        })}</tr>`,
+        (label, r) =>
+          html`<tr><th scope="row">${label}</th>${this.x.map((_, c) => {
+            const v = this.values[r]?.[c];
+            return html`<td>${v === null || v === undefined ? none : this.format(v)}</td>`;
+          })}</tr>`,
       )}</tbody>
     </table>`;
   }

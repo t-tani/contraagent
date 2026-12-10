@@ -38,7 +38,10 @@ const focused = (page: Page) =>
     return el?.tagName ?? null;
   });
 
-for (const [tab, list] of [['tasks', 'ca-task-table'], ['journal', 'ca-journal-table']] as const) {
+for (const [tab, list] of [
+  ['tasks', 'ca-task-table'],
+  ['journal', 'ca-journal-table'],
+] as const) {
   test(`${list}: Tab reaches the first row, the arrow keys move, Enter opens the task`, async ({ page }) => {
     await page.goto(`/?run=docs&tab=${tab}`);
     // Every row is in once the feed has replayed: the first row stays the first.
@@ -75,7 +78,6 @@ test('a task given earlier outputs names, by each param, the earlier task it cam
   await param('summary').locator('.from a').click();
   await expect(page).toHaveURL(/key=summarize-gamma/);
 });
-
 
 test('a partly done task: its reason in its header, its own status in the tasks list and the problems', async ({ page }) => {
   await page.goto('/?run=docs&tab=stream&key=python:score-epsilon&view=output');

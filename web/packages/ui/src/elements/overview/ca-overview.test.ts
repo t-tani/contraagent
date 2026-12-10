@@ -7,7 +7,15 @@ import './ca-overview.js';
 
 const INFO = { title: 'contraagent', panels: [], api_version: '0' } as unknown as Info;
 
-const row = (key: string, ok: boolean): JournalRow => ({ ts: '2026-10-14T00:00:05+00:00', key, kind: 'k', unit: key, stop: ok ? 'completed' : 'error', ok, reason: ok ? '' : 'boom' });
+const row = (key: string, ok: boolean): JournalRow => ({
+  ts: '2026-10-14T00:00:05+00:00',
+  key,
+  kind: 'k',
+  unit: key,
+  stop: ok ? 'completed' : 'error',
+  ok,
+  reason: ok ? '' : 'boom',
+});
 
 function procs(running: number, maxWorkers: number | null = 4): Procs {
   return {
@@ -20,7 +28,17 @@ function procs(running: number, maxWorkers: number | null = 4): Procs {
     run_group: 'r',
     tree: [],
     python_tasks: [],
-    launches: Array.from({ length: running }, (_, i) => ({ key: `k-${i}`, kind: 'k', unit: `u${i}`, pid: 10 + i, age_s: 3, plugin: '', model: 'm', role: '', cmd: '' })),
+    launches: Array.from({ length: running }, (_, i) => ({
+      key: `k-${i}`,
+      kind: 'k',
+      unit: `u${i}`,
+      pid: 10 + i,
+      age_s: 3,
+      plugin: '',
+      model: 'm',
+      role: '',
+      cmd: '',
+    })),
   } as unknown as Procs;
 }
 
@@ -137,7 +155,10 @@ describe('ca-overview', () => {
   const panel = (name: string, scope?: 'run' | 'trends') => ({ name, title: name, description: '', icon: '', ...(scope ? { scope } : {}) });
 
   it('lists the run panels as custom views, never a trends panel, and none at all without a run panel', async () => {
-    const both = await overview({ journal: [row('a', true)] }, { ...INFO, panels: [panel('cycle'), panel('quality', 'trends'), panel('cost', 'trends')] });
+    const both = await overview(
+      { journal: [row('a', true)] },
+      { ...INFO, panels: [panel('cycle'), panel('quality', 'trends'), panel('cost', 'trends')] },
+    );
     expect([...both.querySelectorAll('.views .pcard b')].map((b) => b.textContent)).toEqual(['cycle']);
     document.body.replaceChildren();
     const trendsOnly = await overview({ journal: [row('a', true)] }, { ...INFO, panels: [panel('quality', 'trends')] });

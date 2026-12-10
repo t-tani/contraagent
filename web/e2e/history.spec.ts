@@ -96,10 +96,17 @@ test('a reload restores the position in the whole list, not in the rows arrived 
     Object.defineProperty(EventSource.prototype, 'addEventListener', {
       value(this: EventSource, type: string, fn: (ev: Event) => void, opts?: boolean | AddEventListenerOptions) {
         const hold = type === 'journal' || type === 'ready';
-        EventTarget.prototype.addEventListener.call(this, type, !hold ? fn : (ev: Event) => {
-          if (held && (held.length || type === 'ready' || ++journal > Number(pass))) held.push(() => fn(ev));
-          else fn(ev);
-        }, opts);
+        EventTarget.prototype.addEventListener.call(
+          this,
+          type,
+          !hold
+            ? fn
+            : (ev: Event) => {
+                if (held && (held.length || type === 'ready' || ++journal > Number(pass))) held.push(() => fn(ev));
+                else fn(ev);
+              },
+          opts,
+        );
       },
     });
   });
@@ -161,7 +168,9 @@ test('a task: its transcript, its views as places, open tool cards kept', async 
 
 test('the page makes no request the monitor does not answer', async ({ page }) => {
   const failed: string[] = [];
-  page.on('response', (r) => { if (r.status() >= 400) failed.push(`${r.status()} ${r.url()}`); });
+  page.on('response', (r) => {
+    if (r.status() >= 400) failed.push(`${r.status()} ${r.url()}`);
+  });
   page.on('pageerror', (e) => failed.push(String(e)));
   for (const t of ['overview', 'tasks', 'journal', 'outputs', 'definitions', 'procs', 'stream']) {
     await page.goto(`/?run=${params(page).run || 'docs'}&tab=${t}`);

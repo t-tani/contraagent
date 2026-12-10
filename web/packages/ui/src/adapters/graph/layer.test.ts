@@ -21,7 +21,7 @@ describe('resolveLayer', () => {
     expect(resolveLayer(plan, [RUN, LOOP])).toEqual([RUN, LOOP]);
     expect(resolveLayer(plan, [RUN, LOOP, `loop:${AT}`])).toEqual([RUN, LOOP, `loop:${AT}`]);
   });
-  it("finds a function named by its qualified name, or by its name, when the plan reaches it by one flow path", () => {
+  it('finds a function named by its qualified name, or by its name, when the plan reaches it by one flow path', () => {
     expect(resolveLayer(plan, [LOOP])).toEqual([RUN, LOOP]);
     expect(resolveLayer(plan, ['review_loop'])).toEqual([RUN, LOOP]);
     expect(resolveLayer(plan, ['review_loop', `loop:${AT}`])).toEqual([RUN, LOOP, `loop:${AT}`]);

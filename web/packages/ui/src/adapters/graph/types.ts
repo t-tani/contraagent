@@ -27,7 +27,9 @@ export interface LayerMark {
   deadlineAt?: string;
 }
 
-export type NodeCounts = Required<Pick<PlanGroup, 'total' | 'done' | 'partial' | 'failed' | 'running' | 'pending' | 'skipped' | 'blocked' | 'cancelled'>>;
+export type NodeCounts = Required<
+  Pick<PlanGroup, 'total' | 'done' | 'partial' | 'failed' | 'running' | 'pending' | 'skipped' | 'blocked' | 'cancelled'>
+>;
 
 export interface GraphNode {
   id: string;

@@ -14,7 +14,18 @@
 // is then named by the path of both ("topic_work › write_batches"): a chain of single
 // calls is one box, as an editor's compact folders show a chain of single folders.
 import { isPython, type FlowCallNode, type Plan } from '@contraagent/api';
-import { cmpPasses, indexOf, loopsAt, passesAt, placeOf, push, shortName, startsWith, type FlowIndex, type FlowTask } from './flow-index.js';
+import {
+  cmpPasses,
+  indexOf,
+  loopsAt,
+  passesAt,
+  placeOf,
+  push,
+  shortName,
+  startsWith,
+  type FlowIndex,
+  type FlowTask,
+} from './flow-index.js';
 import { arrange, extentOf } from '@contraagent/elements/graph';
 import { projectTasks, shapeOf, stronger, type Projection } from './project.js';
 import type { EdgeType, FlowBox, GraphEdge, GraphNode, GraphStub, LayerModel, LoopBox, NodeCounts } from './types.js';
@@ -103,9 +114,37 @@ export function placeStats(ix: FlowIndex, focus: readonly string[], live = false
       const key = placeKey(layer, p.id);
       let s = out.get(key);
       if (!s) {
-        const counts: NodeCounts = { total: 0, done: 0, partial: 0, failed: 0, running: 0, pending: 0, skipped: 0, blocked: 0, cancelled: 0 };
+        const counts: NodeCounts = {
+          total: 0,
+          done: 0,
+          partial: 0,
+          failed: 0,
+          running: 0,
+          pending: 0,
+          skipped: 0,
+          blocked: 0,
+          cancelled: 0,
+        };
         const file = d > 0 ? (t.frames[d - 1]?.file ?? '') : '';
-        s = { key, layer, id: p.id, name: p.name, depth: d - d0, loops: p.loops, file, counts, tasks: 0, agent: 0, failed: 0, running: 0, stuck: 0, errors: false, kids: new Set(), fns: new Set(), parent };
+        s = {
+          key,
+          layer,
+          id: p.id,
+          name: p.name,
+          depth: d - d0,
+          loops: p.loops,
+          file,
+          counts,
+          tasks: 0,
+          agent: 0,
+          failed: 0,
+          running: 0,
+          stuck: 0,
+          errors: false,
+          kids: new Set(),
+          fns: new Set(),
+          parent,
+        };
         out.set(key, s);
       }
       s.tasks += 1;
@@ -223,7 +262,13 @@ export function compound(plan: Plan, focus: readonly string[], choice: OpenChoic
 }
 
 /** The layer `focus` with the places `open` drawn open (`compound`). */
-function assemble(ix: FlowIndex, focus: readonly string[], inside: readonly FlowTask[], stats: ReadonlyMap<string, PlaceStats>, open: ReadonlySet<string>): LayerModel {
+function assemble(
+  ix: FlowIndex,
+  focus: readonly string[],
+  inside: readonly FlowTask[],
+  stats: ReadonlyMap<string, PlaceStats>,
+  open: ReadonlySet<string>,
+): LayerModel {
   const d0 = focus.length;
   // Each task's container (the open place it is drawn in, '' for the layer shown) and its
   // depth; and each container's tasks: every task under it, those of the places open in it too.
@@ -275,7 +320,9 @@ function assemble(ix: FlowIndex, focus: readonly string[], inside: readonly Flow
   const boxes: LoopBox[] = [];
   const fns = new Map<string, FlowBox>();
   const unitsSeen = new Set<string>();
-  for (const k of [...proj.keys()].sort((a, b) => (a === '' ? -1 : b === '' ? 1 : (stats.get(a)?.depth ?? 0) - (stats.get(b)?.depth ?? 0)))) {
+  for (const k of [...proj.keys()].sort((a, b) =>
+    a === '' ? -1 : b === '' ? 1 : (stats.get(a)?.depth ?? 0) - (stats.get(b)?.depth ?? 0),
+  )) {
     const p = proj.get(k) as Projection;
     const layer = layerOfC.get(k) as string[];
     const home = k === '' ? null : clusterOf(k);

@@ -13,7 +13,10 @@ afterEach(() => {
   else delete (navigator as { clipboard?: unknown }).clipboard;
 });
 
-const types = (code: string, lang: string) => tokenize(code, lang).filter((t) => t.type).map((t) => `${t.type}:${t.text}`);
+const types = (code: string, lang: string) =>
+  tokenize(code, lang)
+    .filter((t) => t.type)
+    .map((t) => `${t.type}:${t.text}`);
 
 describe('the highlighter', () => {
   it('reads a language by its name, another name of it, a file name or an extension', () => {
@@ -27,7 +30,13 @@ describe('the highlighter', () => {
   });
 
   it('names the tokens of each language', () => {
-    expect(types('def run(x):  # go\n    return None', 'python')).toEqual(['keyword:def', 'function:run', 'comment:# go', 'keyword:return', 'constant:None']);
+    expect(types('def run(x):  # go\n    return None', 'python')).toEqual([
+      'keyword:def',
+      'function:run',
+      'comment:# go',
+      'keyword:return',
+      'constant:None',
+    ]);
     expect(types('{"a": [1, true, "s"]}', 'json')).toEqual(['key:"a"', 'number:1', 'constant:true', 'string:"s"']);
     expect(types('const f = function g() { return `t${1}`; } // c', 'js')).toEqual([
       'keyword:const',
@@ -37,8 +46,14 @@ describe('the highlighter', () => {
       'string:`t${1}`',
       'comment:// c',
     ]);
-    expect(types('#include <stdio.h>\nint main(void) { return 0; }', 'c')).toEqual(['meta:#include', 'keyword:int', 'keyword:void', 'keyword:return', 'number:0']);
-    expect(types("fn f<'a>(s: &'a str) { println!(\"x\"); }", 'rust')).toEqual([
+    expect(types('#include <stdio.h>\nint main(void) { return 0; }', 'c')).toEqual([
+      'meta:#include',
+      'keyword:int',
+      'keyword:void',
+      'keyword:return',
+      'number:0',
+    ]);
+    expect(types('fn f<\'a>(s: &\'a str) { println!("x"); }', 'rust')).toEqual([
       'keyword:fn',
       'function:f',
       "type:'a",
@@ -81,9 +96,20 @@ describe('a text shown as code', () => {
 
   it('numbers its lines from start, marks the highlighted ones, says how many it left out, and copies the whole text', async () => {
     const el = document.createElement('cae-code');
-    Object.assign(el, { code: 'x = 1\ny = 2\nz = 3\n', language: 'py', start: 10, highlight: [11], maxLines: 2, path: 'a.py', strings: { cut: (s: number, t: number) => `${s}/${t}` } });
+    Object.assign(el, {
+      code: 'x = 1\ny = 2\nz = 3\n',
+      language: 'py',
+      start: 10,
+      highlight: [11],
+      maxLines: 2,
+      path: 'a.py',
+      strings: { cut: (s: number, t: number) => `${s}/${t}` },
+    });
     let copied = '';
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText: (t: string) => Promise.resolve(void (copied = t)) }, configurable: true });
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: (t: string) => Promise.resolve(void (copied = t)) },
+      configurable: true,
+    });
     document.body.append(el);
     await el.updateComplete;
     const root = el.shadowRoot!;

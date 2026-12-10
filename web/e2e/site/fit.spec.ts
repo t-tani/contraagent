@@ -32,7 +32,8 @@ async function frameAt(page: Page, width: number) {
   await page.locator('.ca-demo-frame').evaluateAll((frames, width) => {
     for (const f of frames as HTMLElement[]) {
       const cs = getComputedStyle(f);
-      const sides = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+      const sides =
+        parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
       Object.assign(f.style, { width: `${width + sides}px`, maxWidth: 'none', overflowX: 'visible' });
     }
   }, width);

@@ -82,7 +82,7 @@ export function staticLocales() {
     name: 'contraagent-static-locales',
     enforce: 'pre',
     transform(code, id) {
-      if (!/\/packages\/ui\/src\/core\/i18n\.ts$/.test(id)) return null;
+      if (!id.endsWith('/packages/ui/src/core/i18n.ts')) return null;
       return { code: staticLocaleImports(code), map: null };
     },
   };

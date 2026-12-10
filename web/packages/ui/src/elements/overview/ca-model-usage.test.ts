@@ -30,19 +30,27 @@ async function draw(models: ModelUsage[]): Promise<CaModelUsage> {
 afterEach(() => document.body.replaceChildren());
 
 describe('ca-model-usage', () => {
-  const models = [usage('claude', 'claude-haiku-5-5', { cost_usd: 0.03, sessions: 3 }), usage('omp', 'glm-5.3', { cost_usd: 0.01, sessions: 1 })];
+  const models = [
+    usage('claude', 'claude-haiku-5-5', { cost_usd: 0.03, sessions: 3 }),
+    usage('omp', 'glm-5.3', { cost_usd: 0.01, sessions: 1 }),
+  ];
 
   it('draws one bar of the models, cost first, with each model named in the table beside its colour', async () => {
     const el = await draw(models);
     const root = el.shadowRoot!;
     const segs = [...root.querySelectorAll<HTMLElement>('.share-seg')];
     expect(segs.map((s) => s.getAttribute('aria-label'))).toEqual(['claude-haiku-5-5 | 75% | $0.030', 'glm-5.3 | 25% | $0.010']);
-    const rows = [...root.querySelectorAll('tbody tr')].map((r) => [...r.querySelectorAll('td')].map((td) => td.textContent.trim().replace(/\s+/g, ' ')));
+    const rows = [...root.querySelectorAll('tbody tr')].map((r) =>
+      [...r.querySelectorAll('td')].map((td) => td.textContent.trim().replace(/\s+/g, ' ')),
+    );
     expect(rows.map((r) => r.slice(1, 3))).toEqual([
       ['75%', '$0.030'],
       ['25%', '$0.010'],
     ]);
-    const names = [...root.querySelectorAll('.model')].map((m) => [m.querySelector('b')!.textContent, m.querySelector('small')!.textContent]);
+    const names = [...root.querySelectorAll('.model')].map((m) => [
+      m.querySelector('b')!.textContent,
+      m.querySelector('small')!.textContent,
+    ]);
     expect(names).toEqual([
       ['claude-haiku-5-5', 'claude'],
       ['glm-5.3', 'omp'],

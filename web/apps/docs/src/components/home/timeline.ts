@@ -11,17 +11,34 @@ export const TASKS = 'src/contraagent/docs/examples/demo/tasks.py';
 const STREAMS = 'web/apps/docs/public/demo/data/runs/docs/streams';
 
 /** A quoted line of code: its line number in the file and its HTML ('' for a gap between quotes). */
-export interface CodeLine { n: number; html: string }
+export interface CodeLine {
+  n: number;
+  html: string;
+}
 
 /** A task whose transcript the replay shows while it runs, and when its correction round started (`corrected`). */
-export interface Spot { key: string; name: string; from: number; to: number; corrected: number; events: TranscriptEvent[]; times: number[]; rows: JournalRow[] }
+export interface Spot {
+  key: string;
+  name: string;
+  from: number;
+  to: number;
+  corrected: number;
+  events: TranscriptEvent[];
+  times: number[];
+  rows: JournalRow[];
+}
 
 /**
  * A moment of the run, at a time of the run (seconds from its start), and the panel
  * of the replay that shows it: a correction in the transcript (of the task `spot`, a
  * Spot's key), the rest in the graph.
  */
-export interface Moment { at: number; text: string; shows: 'graph' | 'transcript'; spot?: string }
+export interface Moment {
+  at: number;
+  text: string;
+  shows: 'graph' | 'transcript';
+  spot?: string;
+}
 
 export interface Timeline {
   run: string;
@@ -104,8 +121,14 @@ export function timeline(): Timeline {
   for (const s of spots) {
     const row = s.rows.at(-1)!;
     const checks = (row.round_errors?.[0] ?? []).map(check);
-    const failed = checks.length === 1 ? `failed the check ${checks[0]}` : `failed the checks ${checks.slice(0, -1).join(', ')} and ${checks.at(-1)}`;
-    moments.push({ at: s.corrected - t0, text: `${s.name} ${failed}. The same agent session corrected it.`, shows: 'transcript', spot: s.key });
+    const failed =
+      checks.length === 1 ? `failed the check ${checks[0]}` : `failed the checks ${checks.slice(0, -1).join(', ')} and ${checks.at(-1)}`;
+    moments.push({
+      at: s.corrected - t0,
+      text: `${s.name} ${failed}. The same agent session corrected it.`,
+      shows: 'transcript',
+      spot: s.key,
+    });
   }
   // A model switch: the first hop's stop, then the hop that finished.
   for (const r of journal.filter((r) => (r.hops ?? []).length > 1)) {
@@ -143,7 +166,8 @@ export function timeline(): Timeline {
   const file = repoFile(TASKS).split('\n');
   for (const n of plan.nodes) {
     const line = n.flow?.at(-1)?.line ?? 0;
-    if (!file[line - 1]?.includes(n.kind)) throw new Error(`demo-run.json: ${n.key} names ${TASKS}:${line}, which does not create a ${n.kind} task; run scripts/fixture.py`);
+    if (!file[line - 1]?.includes(n.kind))
+      throw new Error(`demo-run.json: ${n.key} names ${TASKS}:${line}, which does not create a ${n.kind} task; run scripts/fixture.py`);
   }
   return { run: fixture.run, t0, t1, plan, journal, spots, moments };
 }

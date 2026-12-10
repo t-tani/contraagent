@@ -14,7 +14,8 @@ export const safetyStopsLabel = (): string => msg('Safety stops');
 export const safetyStopCount = (n: number): string => (n === 1 ? msg('1 safety stop') : msg(str`${n} safety stops`));
 
 /** What a safety stop is, for its tooltip. */
-export const safetyStopTip = (): string => msg('A safety classifier stopped part of the agent session, and the session went on (safety_stops)');
+export const safetyStopTip = (): string =>
+  msg('A safety classifier stopped part of the agent session, and the session went on (safety_stops)');
 
 /** What the safety classifier stopped (`SafetyStop.part`), in words. */
 export function safetyPartLabel(part: string | null | undefined): string {
@@ -31,7 +32,8 @@ export function safetyPartLabel(part: string | null | undefined): string {
 }
 
 /** The column of the trends' table that names what was stopped. */
-export const safetyPartColumn = (): string => msg('Stopped part', { desc: 'A column: what a safety classifier stopped (a model response, a tool request)' });
+export const safetyPartColumn = (): string =>
+  msg('Stopped part', { desc: 'A column: what a safety classifier stopped (a model response, a tool request)' });
 
 /** One safety stop as a row of its known facts: `model response | opus | cyber | 2026-10-11 09:00:01`. */
 export const safetyStopLine = (s: SafetyStop): string => facts(safetyPartLabel(s.part), s.model, s.category, s.tool, localTime(s.ts, true));

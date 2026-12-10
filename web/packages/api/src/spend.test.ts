@@ -3,7 +3,11 @@ import { rowSpend, spendByKind, spendByTask, spendOf, totalTokens } from './spen
 import type { JournalRow } from './types.js';
 
 const row = (key: string, kind: string, cost: number | null, input = 0, output = 0): JournalRow => ({
-  ts: '2026-10-11T00:00:00', key, kind, stop: 'completed', ok: true,
+  ts: '2026-10-11T00:00:00',
+  key,
+  kind,
+  stop: 'completed',
+  ok: true,
   ...(cost === null ? {} : { cost_usd: cost }),
   ...(input || output ? { usage: { input, output, cache_read: 10, cache_creation: 5, calls: 1 } } : {}),
 });
@@ -24,7 +28,10 @@ describe('spend', () => {
   });
 
   it('groups per task and per kind, most expensive first, with the share of the run', () => {
-    expect(spendByTask(journal).map((g) => [g.id, Number(g.spend.cost?.toFixed(2))])).toEqual([['s-a', 0.04], ['r-a', 0.02]]);
+    expect(spendByTask(journal).map((g) => [g.id, Number(g.spend.cost?.toFixed(2))])).toEqual([
+      ['s-a', 0.04],
+      ['r-a', 0.02],
+    ]);
     const kinds = spendByKind(journal);
     expect(kinds.map((g) => g.id)).toEqual(['s', 'r']);
     expect(kinds[0]?.share).toBeCloseTo(2 / 3);

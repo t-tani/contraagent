@@ -42,7 +42,8 @@ async function drawn(props: Partial<CaeLayeredGraph> = {}) {
   const el = document.createElement('cae-layered-graph');
   Object.assign(el, { graph, states, key: 'g', ...props });
   const sent: CustomEvent<unknown>[] = [];
-  for (const n of ['cae-select', 'cae-activate', 'cae-drill', 'cae-view-change']) el.addEventListener(n, (e) => sent.push(e as CustomEvent<unknown>));
+  for (const n of ['cae-select', 'cae-activate', 'cae-drill', 'cae-view-change'])
+    el.addEventListener(n, (e) => sent.push(e as CustomEvent<unknown>));
   document.body.append(el);
   await el.updateComplete;
   return { el, root: el.shadowRoot!, sent };
@@ -113,7 +114,15 @@ describe('cae-layered-graph', () => {
     const bare: GraphInput = {
       series: [],
       nodes: [
-        { id: 'p', label: 'p', cluster: null, loose: [{ id: 'p1', state: 'ok', label: 'p1' }, { id: 'p2', state: 'bad', label: 'p2' }] },
+        {
+          id: 'p',
+          label: 'p',
+          cluster: null,
+          loose: [
+            { id: 'p1', state: 'ok', label: 'p1' },
+            { id: 'p2', state: 'bad', label: 'p2' },
+          ],
+        },
         { id: 'q', label: 'q', cluster: null },
       ],
       clusters: [],
@@ -148,7 +157,20 @@ describe('cae-layered-graph', () => {
     const open: GraphInput = {
       ...graph,
       nodes: [{ ...node('a', null, ['ok', 'ok']), toggle: 'closed' }, node('b', 'f', ['ok', 'bad']), node('d', 'f', ['ok', 'ok'])],
-      clusters: [{ id: 'f', parent: null, label: 'outer › inner', cycle: false, drill: true, toggle: 'open', path: [{ id: 'f', label: 'outer' }, { id: 'f2', label: 'inner', tip: 'mod.inner' }] }],
+      clusters: [
+        {
+          id: 'f',
+          parent: null,
+          label: 'outer › inner',
+          cycle: false,
+          drill: true,
+          toggle: 'open',
+          path: [
+            { id: 'f', label: 'outer' },
+            { id: 'f2', label: 'inner', tip: 'mod.inner' },
+          ],
+        },
+      ],
     };
     const { el, root, sent } = await drawn({ graph: open });
     const toggles: CustomEvent<unknown>[] = [];
@@ -175,7 +197,13 @@ describe('cae-layered-graph', () => {
 describe('extentOf', () => {
   it('counts a cluster as what it holds: layers along the flow, items across it', () => {
     const shape = {
-      nodes: [{ id: 'a', cluster: null }, { id: 'b', cluster: 'c' }, { id: 'd', cluster: 'c' }, { id: 'e', cluster: null }, { id: 'x', cluster: null }],
+      nodes: [
+        { id: 'a', cluster: null },
+        { id: 'b', cluster: 'c' },
+        { id: 'd', cluster: 'c' },
+        { id: 'e', cluster: null },
+        { id: 'x', cluster: null },
+      ],
       clusters: [{ id: 'c', parent: null, cycle: false }],
       edges: [
         { from: 'a', to: 'b', style: 'solid' as const, ranks: true },

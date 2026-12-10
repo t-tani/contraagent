@@ -21,7 +21,10 @@ const AGENT_NAMES: Record<string, string> = {
 
 /** The display name of a coding agent's executable (`/usr/bin/claude` -> `Claude Code`). */
 export function agentLabel(exe: string | null | undefined): string {
-  const b = String(exe || '').split('/').pop() ?? '';
+  const b =
+    String(exe || '')
+      .split('/')
+      .pop() ?? '';
   return AGENT_NAMES[b] ?? b;
 }
 
@@ -48,6 +51,12 @@ export function whoTags(w: Who | null | undefined): TranscriptTag[] {
   const tags: TranscriptTag[] = [];
   if (w.agent) tags.push({ label: msg('coding agent'), value: w.agent, tip: msg('The CLI that ran the task (claude, omp)'), bare: true });
   if (w.model) tags.push({ label: msg('model'), value: w.model, tip: msg('The model the agent session ran on'), look: 'mono', bare: true });
-  if (w.role) tags.push({ label: msg('role'), value: w.role, tip: msg('The agent definition the coding agent ran as (agents/<role>.md)'), look: 'quiet' });
+  if (w.role)
+    tags.push({
+      label: msg('role'),
+      value: w.role,
+      tip: msg('The agent definition the coding agent ran as (agents/<role>.md)'),
+      look: 'quiet',
+    });
   return tags;
 }

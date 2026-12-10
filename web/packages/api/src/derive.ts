@@ -93,7 +93,15 @@ export function progress(plan: Plan): Progress {
 }
 
 /** How a run's tasks ended, from the plan: for a run that is over, in place of a progress bar. */
-export function result(plan: Plan): { done: number; partial: number; skipped: number; cancelled: number; failed: number; notStarted: number; left: number } {
+export function result(plan: Plan): {
+  done: number;
+  partial: number;
+  skipped: number;
+  cancelled: number;
+  failed: number;
+  notStarted: number;
+  left: number;
+} {
   const count = (...states: PlanNode['state'][]) => plan.nodes.filter((n) => states.includes(n.state)).length;
   return {
     done: count('done'),
@@ -129,8 +137,10 @@ export function runActivity(summary: Pick<RunSummary, 'running' | 'unresponsive'
 }
 
 /** The host that drives a run, from the host list. */
-export const hostOf = (hosts: readonly HostSummary[] | undefined, summary: Pick<RunSummary, 'host_id'> | undefined): HostSummary | undefined =>
-  summary?.host_id ? hosts?.find((h) => h.host_id === summary.host_id) : undefined;
+export const hostOf = (
+  hosts: readonly HostSummary[] | undefined,
+  summary: Pick<RunSummary, 'host_id'> | undefined,
+): HostSummary | undefined => (summary?.host_id ? hosts?.find((h) => h.host_id === summary.host_id) : undefined);
 
 /** A run's name without its host: a hub names a run `<run_id>@<host_id>`; any other name as it is. */
 export function runIdOf(r: Pick<RunSummary, 'run' | 'host_id'>): string {

@@ -27,7 +27,10 @@ const LOOKS: Record<TaskState, Pick<StateStyle, 'tone' | 'shape'>> = {
 /** The task states as the graph draws them, in the legend's order (`live`: a pending task waits; else it did not run). */
 export function taskStateStyles(live: boolean): StateStyles {
   return Object.fromEntries(
-    LEGEND.map((s): [string, StateStyle] => [s, { ...LOOKS[s], label: stateWord(s, live), rank: SEVERITY[s], count: (n) => countOf(s, n, live) }]),
+    LEGEND.map((s): [string, StateStyle] => [
+      s,
+      { ...LOOKS[s], label: stateWord(s, live), rank: SEVERITY[s], count: (n) => countOf(s, n, live) },
+    ]),
   );
 }
 
@@ -54,7 +57,9 @@ export function doneOf(c: NodeCounts): string {
 
 /** The tasks that are not done, by state, most severe first: "1 failed", "1 not started", "1 partly done". */
 export function notDone(c: NodeCounts, live: boolean): string[] {
-  return (['failed', 'blocked', 'partial', 'running', 'pending', 'cancelled', 'skipped'] as const).filter((s) => c[s]).map((s) => countOf(s, c[s], live));
+  return (['failed', 'blocked', 'partial', 'running', 'pending', 'cancelled', 'skipped'] as const)
+    .filter((s) => c[s])
+    .map((s) => countOf(s, c[s], live));
 }
 
 /** A fact's class: failed, not started or partly done, running, or muted (waiting, not run, skipped). */
@@ -65,7 +70,8 @@ export function exceptions(n: Pick<GraphNode, 'counts' | 'errors'>, live: boolea
   const c = n.counts;
   const out: [ExceptionClass, string][] = [];
   if (c.failed) out.push(['err', countOf('failed', c.failed, live)]);
-  if (n.errors) out.push(['err', n.errors === 1 ? msg('1 flow call stopped with an error') : msg(str`${n.errors} flow calls stopped with an error`)]);
+  if (n.errors)
+    out.push(['err', n.errors === 1 ? msg('1 flow call stopped with an error') : msg(str`${n.errors} flow calls stopped with an error`)]);
   if (c.blocked) out.push(['warn', countOf('blocked', c.blocked, live)]);
   if (c.partial) out.push(['warn', countOf('partial', c.partial, live)]);
   if (c.running) out.push(['live', countOf('running', c.running, live)]);
@@ -106,7 +112,12 @@ export function neighbours(
     ...g.stubs.filter((s) => s.to === n.id && s.type === type).map((s) => s.label),
     ...g.edges.filter((e) => e.to === n.id && e.type === type).map((e) => label(e.from)),
   ];
-  return { given: into('given'), order: into('after'), created: into('created'), feeds: [...new Set(g.edges.filter((e) => e.from === n.id).map((e) => label(e.to)))] };
+  return {
+    given: into('given'),
+    order: into('after'),
+    created: into('created'),
+    feeds: [...new Set(g.edges.filter((e) => e.from === n.id).map((e) => label(e.to)))],
+  };
 }
 
 /** The node for a screen reader: its counts, and the nodes it is given the outputs of, runs after, was created after and feeds. */
@@ -147,5 +158,9 @@ export function markText(label: string, m: LayerMark, x: MarkContext, pass = '')
   const not = m.counts ? notDone(m.counts, x.live) : [];
   const error = m.error === undefined ? [] : [msg('Flow call stopped with an error'), m.error];
   const time = !m.flow && (m.state === 'done' || m.state === 'partial' || m.state === 'failed') && t?.wall_s ? fmtDur(t.wall_s) : '';
-  return { name, parts: [state, pass, passes, tries, many, ...not, ...error, time].filter(Boolean), id: m.flow ? msg(str`Flow call ${m.key}`) : m.key };
+  return {
+    name,
+    parts: [state, pass, passes, tries, many, ...not, ...error, time].filter(Boolean),
+    id: m.flow ? msg(str`Flow call ${m.key}`) : m.key,
+  };
 }

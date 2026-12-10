@@ -57,22 +57,27 @@ function cardBody(h: CardHost, c: ToolCard) {
   }
   const url = !c.query && /^https?:\/\//.test(subject);
   return html`<div class="wq">
-      <span class="wl">${c.query ? h.s.query : h.s.page}</span>${url
-        ? html`<a class="plink" href=${subject} target="_blank" rel="noopener noreferrer">${subject}</a>`
-        : html`<b>${subject}</b>`}
+      <span class="wl">${c.query ? h.s.query : h.s.page}</span>${
+        url ? html`<a class="plink" href=${subject} target="_blank" rel="noopener noreferrer">${subject}</a>` : html`<b>${subject}</b>`
+      }
     </div>
-    ${links.length
-      ? html`<ol class="links">
+    ${
+      links.length
+        ? html`<ol class="links">
           ${links.map(
-            (r) => html`<li><a href=${r.url} target="_blank" rel="noopener noreferrer">${r.title}</a><span class="host">${hostOf(r.url)}</span></li>`,
+            (r) =>
+              html`<li><a href=${r.url} target="_blank" rel="noopener noreferrer">${r.title}</a><span class="host">${hostOf(r.url)}</span></li>`,
           )}
         </ol>`
-      : nothing}
-    ${out === null
-      ? nothing
-      : links.length
-        ? html`<details class="rawfold"><summary>${h.s.fullText}</summary>${codeBlock(h, out, `${c.id}:out`)}</details>`
-        : codeBlock(h, out, `${c.id}:out`)}`;
+        : nothing
+    }
+    ${
+      out === null
+        ? nothing
+        : links.length
+          ? html`<details class="rawfold"><summary>${h.s.fullText}</summary>${codeBlock(h, out, `${c.id}:out`)}</details>`
+          : codeBlock(h, out, `${c.id}:out`)
+    }`;
 }
 
 /**
@@ -102,7 +107,9 @@ export function toolCard(h: CardHost, c: ToolCard): TemplateResult {
           : html`<span class="st-int" title=${s.interruptedTip}><span aria-hidden="true">◌</span> ${s.interrupted}</span>`;
   const cls = c.status === 'running' ? 'run' : c.status === 'error' ? 'err' : 'ok';
   return html`<div class="toolcard ${cls} ${h.revealed === c.id ? 'revealed' : ''}" part="tool" data-tool=${c.query ? 'web-search' : c.page ? 'web-fetch' : c.icon} data-card=${c.id}>
-    <div class="th" role="button" tabindex="0" aria-expanded=${open ? 'true' : 'false'} @click=${() => h.toggle(c.id)} @keydown=${(e: KeyboardEvent) => {
+    <div class="th" role="button" tabindex="0" aria-expanded=${open ? 'true' : 'false'} @click=${() => h.toggle(c.id)} @keydown=${(
+      e: KeyboardEvent,
+    ) => {
       if (e.key !== 'Enter' && e.key !== ' ') return;
       e.preventDefault();
       (e.currentTarget as HTMLElement).click();

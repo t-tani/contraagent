@@ -3,9 +3,11 @@ import { GAP, PAD, placeCard, type Box } from './place-card.js';
 
 const frame: Box = { left: 0, top: 0, width: 1000, height: 400 };
 const card = { width: 260, height: 180 };
-const overlaps = (a: Box, b: Box) => a.left < b.left + b.width && b.left < a.left + a.width && a.top < b.top + b.height && b.top < a.top + a.height;
+const overlaps = (a: Box, b: Box) =>
+  a.left < b.left + b.width && b.left < a.left + a.width && a.top < b.top + b.height && b.top < a.top + a.height;
 const cardBox = (p: { x: number; y: number }): Box => ({ left: p.x, top: p.y, ...card });
-const inFrame = (b: Box) => b.left >= PAD && b.top >= PAD && b.left + b.width <= frame.width - PAD && b.top + b.height <= frame.height - PAD;
+const inFrame = (b: Box) =>
+  b.left >= PAD && b.top >= PAD && b.left + b.width <= frame.width - PAD && b.top + b.height <= frame.height - PAD;
 
 describe('placeCard', () => {
   it('goes right of the item, centred on it, with the pointer at its middle', () => {

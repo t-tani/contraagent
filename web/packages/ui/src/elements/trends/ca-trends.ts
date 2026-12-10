@@ -107,9 +107,11 @@ export class CaTrends extends LitElement {
     return html`<h2 class="sr">${trendsTitle()}</h2>
       ${this.controls()}
       ${v?.error ? html`<p class="err" role="alert">${msg('No answer from the monitor')} | ${v.error.message}</p>` : nothing}
-      ${tabs.length > 1
-        ? html`${this.tabList(tabs, open)}<div role="tabpanel" id="trends-tabpanel" aria-labelledby=${`trends-tab-${tabs.indexOf(open)}`}>${body}</div>`
-        : body}`;
+      ${
+        tabs.length > 1
+          ? html`${this.tabList(tabs, open)}<div role="tabpanel" id="trends-tabpanel" aria-labelledby=${`trends-tab-${tabs.indexOf(open)}`}>${body}</div>`
+          : body
+      }`;
   }
 
   /** The tabs: the trends first, then one per trend panels' `tab`. */
@@ -138,12 +140,29 @@ export class CaTrends extends LitElement {
     const order = ['totals', 'cost-by-day', 'kinds', 'python-kinds', 'models', 'usage'];
     const first = wide.filter((s) => order.includes(s.id));
     const last = wide.filter((s) => !order.includes(s.id));
-    const card = (body: unknown, id: string) => html`<section class="panel" data-section=${id}><ca-panel-body .body=${body}></ca-panel-body></section>`;
+    const card = (body: unknown, id: string) =>
+      html`<section class="panel" data-section=${id}><ca-panel-body .body=${body}></ca-panel-body></section>`;
     return html`${!data && v?.loading ? html`<p class="loading">${msg('Loading…')}</p>` : nothing}
       ${data && !sections.length ? html`<div class="blank small"><span>${noRunsInPeriod()}</span></div>` : nothing}
-      ${repeat(first, (s) => s.id, (s) => html`<div class="wide">${card(s.body, s.id)}</div>`)}
-      ${narrow.length ? html`<div class="pairs">${repeat(narrow, (s) => s.id, (s) => card(s.body, s.id))}</div>` : nothing}
-      ${repeat(last, (s) => s.id, (s) => html`<div class="wide">${card(s.body, s.id)}</div>`)}
+      ${repeat(
+        first,
+        (s) => s.id,
+        (s) => html`<div class="wide">${card(s.body, s.id)}</div>`,
+      )}
+      ${
+        narrow.length
+          ? html`<div class="pairs">${repeat(
+              narrow,
+              (s) => s.id,
+              (s) => card(s.body, s.id),
+            )}</div>`
+          : nothing
+      }
+      ${repeat(
+        last,
+        (s) => s.id,
+        (s) => html`<div class="wide">${card(s.body, s.id)}</div>`,
+      )}
       ${this.trendPanels(panels, v?.panels ?? {}, true)}`;
   }
 
@@ -151,7 +170,9 @@ export class CaTrends extends LitElement {
   private controls() {
     const data = this.view?.data;
     // The time zone control names the zone; an export has none, so its period names it.
-    const period = data ? html`<span class="period">${periodLabel(data.period.from, data.period.to, this.exported ? data.period.tz : '')}</span>` : nothing;
+    const period = data
+      ? html`<span class="period">${periodLabel(data.period.from, data.period.to, this.exported ? data.period.tz : '')}</span>`
+      : nothing;
     if (this.exported) return html`<div class="controls"><span class="meta">${exportedPeriod()}</span>${period}</div>`;
     const choice = this.days ? String(this.days) : 'dates';
     const today = data?.period.to || new Date().toISOString().slice(0, 10);
@@ -163,23 +184,27 @@ export class CaTrends extends LitElement {
           e.detail.value === 'dates'
             ? this.go({ days: 0, from: this.from || daysBefore(today, (this.days || 14) - 1), to: this.to || today })
             : this.go({ days: Number(e.detail.value), from: '', to: '' })}></cae-segmented>
-      ${this.days === 0
-        ? html`<label>${fromLabel()} <input type="date" .value=${this.from} max=${this.to || nothing}
+      ${
+        this.days === 0
+          ? html`<label>${fromLabel()} <input type="date" .value=${this.from} max=${this.to || nothing}
               @change=${(e: Event) => this.go({ days: 0, from: (e.target as HTMLInputElement).value, to: this.to })} /></label>
             <label>${toLabel()} <input type="date" .value=${this.to} min=${this.from || nothing}
               @change=${(e: Event) => this.go({ days: 0, from: this.from, to: (e.target as HTMLInputElement).value })} /></label>`
-        : nothing}
+          : nothing
+      }
       <label>${zoneLabel()}
         <select @change=${(e: Event) => this.go({ tz: (e.target as HTMLSelectElement).value })}>
           ${zones.map((z) => html`<option value=${z} ?selected=${z === (this.tz || zones[0])}>${z}</option>`)}
         </select></label>
-      ${this.groups.length > 1
-        ? html`<label>${groupLabel()}
+      ${
+        this.groups.length > 1
+          ? html`<label>${groupLabel()}
             <select @change=${(e: Event) => this.go({ group: (e.target as HTMLSelectElement).value })}>
               <option value="" ?selected=${!this.group}>${allGroups()}</option>
               ${this.groups.map((g) => html`<option value=${g} ?selected=${g === this.group}>${g}</option>`)}
             </select></label>`
-        : nothing}
+          : nothing
+      }
       ${period}
       ${this.view?.loading && data ? html`<span class="loading" aria-live="polite">${msg('Loading…')}</span>` : nothing}
     </div>`;

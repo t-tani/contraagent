@@ -3,7 +3,8 @@ import { render } from 'lit';
 import { describe, expect, it } from 'vitest';
 import { wholePercents, shareBar, sharePercent, type SharePart } from './share-bar.js';
 
-const parts = (...values: number[]): SharePart[] => values.map((value, i) => ({ id: `p${i}`, label: `part ${i}`, value, color: `var(--series-${i + 1})`, text: `${value}` }));
+const parts = (...values: number[]): SharePart[] =>
+  values.map((value, i) => ({ id: `p${i}`, label: `part ${i}`, value, color: `var(--series-${i + 1})`, text: `${value}` }));
 
 function draw(p: readonly SharePart[], labelAt?: number): HTMLElement {
   const host = document.createElement('div');
@@ -13,7 +14,13 @@ function draw(p: readonly SharePart[], labelAt?: number): HTMLElement {
 
 describe('wholePercents', () => {
   it('sums to exactly 100, the largest remainders rounding up', () => {
-    for (const values of [[1, 1, 1], [2, 1], [0.3, 0.3, 0.4], [999, 1], [5, 3, 2, 1, 1, 1]]) {
+    for (const values of [
+      [1, 1, 1],
+      [2, 1],
+      [0.3, 0.3, 0.4],
+      [999, 1],
+      [5, 3, 2, 1, 1, 1],
+    ]) {
       expect(wholePercents(values).reduce((a, v) => a + v, 0)).toBe(100);
     }
     expect(wholePercents([1, 1, 1])).toEqual([34, 33, 33]);

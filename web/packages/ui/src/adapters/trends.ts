@@ -9,7 +9,18 @@ import { peakContextLabel, peakContextTip } from '../words/context.js';
 import { stopLabel } from '../words/stop.js';
 import { safetyPartColumn, safetyPartLabel, safetyStopsLabel, safetyStopTip } from '../words/safety.js';
 import { stateCount } from '../words/outcome.js';
-import { dayLabel, modelName, doneShare, pausedCause, perDay, restEvent, titled, trendWords, usageLine, weekdayLabels } from '../words/trends.js';
+import {
+  dayLabel,
+  modelName,
+  doneShare,
+  pausedCause,
+  perDay,
+  restEvent,
+  titled,
+  trendWords,
+  usageLine,
+  weekdayLabels,
+} from '../words/trends.js';
 
 /** The sections of the trends, one body each, in the order a reader checks them: their key and their body. */
 export interface TrendSection {
@@ -65,10 +76,25 @@ export function trendSections(t: Trends, locale?: string): TrendSection[] {
           id: 'attempts',
           label: w.attempts,
           value: String(tot.attempts),
-          sub: [[doneShare(tot.attempts ? `${Math.round((tot.ok / tot.attempts) * 100)}%` : '—'), ...(tot.partial ? [stateCount('partial', tot.partial)] : [])]],
+          sub: [
+            [
+              doneShare(tot.attempts ? `${Math.round((tot.ok / tot.attempts) * 100)}%` : '—'),
+              ...(tot.partial ? [stateCount('partial', tot.partial)] : []),
+            ],
+          ],
         },
-        { id: 'cost', label: w.cost, value: tot.cost_usd == null ? '—' : usd(tot.cost_usd), sub: spent && tot.cost_usd != null ? [[perDay(usd(tot.cost_usd / spent))]] : [] },
-        { id: 'tokens', label: w.tokens, value: tokenCount(tokensOf(tot.tokens)), sub: [[`${w.input} ${tokenCount(tot.tokens.input)} | ${w.output} ${tokenCount(tot.tokens.output)}`]] },
+        {
+          id: 'cost',
+          label: w.cost,
+          value: tot.cost_usd == null ? '—' : usd(tot.cost_usd),
+          sub: spent && tot.cost_usd != null ? [[perDay(usd(tot.cost_usd / spent))]] : [],
+        },
+        {
+          id: 'tokens',
+          label: w.tokens,
+          value: tokenCount(tokensOf(tot.tokens)),
+          sub: [[`${w.input} ${tokenCount(tot.tokens.input)} | ${w.output} ${tokenCount(tot.tokens.output)}`]],
+        },
         { id: 'time', label: w.time, value: fmtDur(tot.wall_s), sub: [] },
       ],
     },
@@ -107,7 +133,9 @@ export function trendSections(t: Trends, locale?: string): TrendSection[] {
         ...(t.kinds.some((k) => k.group && k.group !== k.kind) ? [{ id: 'group', label: w.group }] : []),
         { id: 'tasks', label: w.tasks, align: 'end' as const, format: 'number' as const },
         { id: 'passed', label: w.tasksDone, align: 'end' as const, format: 'pct' as const },
-        ...(kinds.some((k) => k.tasks_partial) ? [{ id: 'partial', label: w.partial, align: 'end' as const, format: 'number' as const }] : []),
+        ...(kinds.some((k) => k.tasks_partial)
+          ? [{ id: 'partial', label: w.partial, align: 'end' as const, format: 'number' as const }]
+          : []),
         { id: 'attempts', label: w.attempts, align: 'end' as const, format: 'number' as const },
         { id: 'median', label: w.medianTime, align: 'end' as const, format: 'duration' as const },
         { id: 'wall', label: w.totalTime, align: 'end' as const, format: 'duration' as const },
@@ -134,7 +162,8 @@ export function trendSections(t: Trends, locale?: string): TrendSection[] {
   const agentKinds = t.kinds.filter((k) => k.executor !== 'python');
   const pythonKinds = t.kinds.filter((k) => k.executor === 'python');
   if (agentKinds.length) out.push(kindsTable('kinds', w.kinds, agentKinds, false));
-  if (pythonKinds.length) out.push(kindsTable('python-kinds', titled(w.pythonKinds, pythonKinds.length), pythonKinds, agentKinds.length > 0));
+  if (pythonKinds.length)
+    out.push(kindsTable('python-kinds', titled(w.pythonKinds, pythonKinds.length), pythonKinds, agentKinds.length > 0));
 
   if (t.models.length) {
     out.push({

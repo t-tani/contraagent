@@ -20,7 +20,7 @@ class AttrsDirective extends Directive {
     if (part.type !== PartType.ELEMENT) throw new Error('attrs() goes on an element');
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the argument update() reads
+  // The parameter types attrs(); update() reads the argument.
   render(_map: Readonly<Record<string, string>> | undefined) {
     return nothing;
   }
@@ -304,7 +304,9 @@ export class CaeDataTable<R = unknown> extends LitElement {
       // Drawn at once, before the scroll reports where the view is.
       this.range = last ? { from: Math.max(0, n - span), to: n } : { from: 0, to: span };
       this.held = true;
-      void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>(`tbody tr[data-key="${CSS.escape(this.focusKey ?? '')}"]`)?.focus());
+      void this.updateComplete.then(() =>
+        this.renderRoot.querySelector<HTMLElement>(`tbody tr[data-key="${CSS.escape(this.focusKey ?? '')}"]`)?.focus(),
+      );
     }
   };
 
@@ -313,9 +315,9 @@ export class CaeDataTable<R = unknown> extends LitElement {
     const sort = on === 'asc' ? 'ascending' : on === 'desc' ? 'descending' : nothing;
     const label = isSortable(c)
       ? html`<button type="button" class="sort" title=${on === 'asc' ? s.sortDescending : s.sortAscending}
-          @click=${() => emit(this, 'cae-sort', { id: c.id, direction: on === 'asc' ? 'desc' : 'asc' })}>${c.header}${on
-            ? html`<span class="arrow" aria-hidden="true">${on === 'asc' ? '▲' : '▼'}</span>`
-            : nothing}</button>`
+          @click=${() => emit(this, 'cae-sort', { id: c.id, direction: on === 'asc' ? 'desc' : 'asc' })}>${c.header}${
+            on ? html`<span class="arrow" aria-hidden="true">${on === 'asc' ? '▲' : '▼'}</span>` : nothing
+          }</button>`
       : c.header;
     return html`<th scope="col" role="columnheader" part="header-cell" data-col=${c.id} data-align=${c.align ?? nothing} aria-sort=${sort}
       title=${c.tip || nothing}>${label}</th>`;
@@ -352,9 +354,11 @@ export class CaeDataTable<R = unknown> extends LitElement {
         ${padTop > 0 ? html`<tr class="spacer" aria-hidden="true" style="height: ${padTop}px"></tr>` : nothing}
         ${repeat(shown, this.rowKey, (r, i) => this.row(r, from + i, head))}
         ${padBottom > 0 ? html`<tr class="spacer" aria-hidden="true" style="height: ${padBottom}px"></tr>` : nothing}
-        ${n
-          ? nothing
-          : html`<tr class="empty" role="row"><td part="empty" role="cell" colspan=${this.columns.length || 1}><slot name="empty">${s.empty}</slot></td></tr>`}
+        ${
+          n
+            ? nothing
+            : html`<tr class="empty" role="row"><td part="empty" role="cell" colspan=${this.columns.length || 1}><slot name="empty">${s.empty}</slot></td></tr>`
+        }
       </tbody>
     </table>`;
   }

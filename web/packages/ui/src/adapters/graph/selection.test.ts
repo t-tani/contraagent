@@ -16,7 +16,11 @@ describe('what is selected', () => {
     const fix = g.nodes.find((n) => n.id === `kind:fix@${AT}`);
     const mark = fix?.units.find((m) => m?.unit === 'b');
     expect(markSel(`kind:fix@${AT}`, mark ?? { unit: 'b', key: '' })).toBe(`kind:fix@${AT}#b`);
-    expect(parseSelection(g, null, `kind:fix@${AT}#b`)).toMatchObject({ type: 'mark', mark: { unit: 'b', key: 'fix-b~2', passes: 2 }, passes: [] });
+    expect(parseSelection(g, null, `kind:fix@${AT}#b`)).toMatchObject({
+      type: 'mark',
+      mark: { unit: 'b', key: 'fix-b~2', passes: 2 },
+      passes: [],
+    });
     expect(parseSelection(g, null, 'kind:gone')).toBeNull();
     expect(parseSelection(g, null, `kind:fix@${AT}#zz`)).toBeNull();
     expect(parseSelection(g, null, '')).toBeNull();

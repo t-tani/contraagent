@@ -27,16 +27,31 @@ describe('pill', () => {
     expect(neutral.hasAttribute('data-tone')).toBe(false);
     expect(neutral.hasAttribute('data-mark')).toBe(false);
     expect(neutral.getAttribute('part')).toBe('pill tone-neutral');
-    expect(draw(pill({ text: 'x', tone: 'attention', mark: null })).querySelector('span')!.hasAttribute('data-mark')).toBe(false);
+    expect(
+      draw(pill({ text: 'x', tone: 'attention', mark: null }))
+        .querySelector('span')!
+        .hasAttribute('data-mark'),
+    ).toBe(false);
     expect(draw(pill({ text: 'x', tone: 'muted', mark: 'pending' })).querySelector('span')!.dataset['mark']).toBe('pending');
   });
 
   it('marks done, failed and attention by default', () => {
-    expect(['done', 'failed', 'attention', 'running', 'muted', 'neutral'].map((t) => markOf(t as never))).toEqual(['done', 'failed', 'pending', null, null, null]);
+    expect(['done', 'failed', 'attention', 'running', 'muted', 'neutral'].map((t) => markOf(t as never))).toEqual([
+      'done',
+      'failed',
+      'pending',
+      null,
+      null,
+      null,
+    ]);
   });
 
   it('draws a status word and a chip of a class of their own', () => {
-    expect(draw(statusWord({ text: 'done', tone: 'done', cls: 'two' })).querySelector('span')!.className.trim()).toBe('jstop two');
+    expect(
+      draw(statusWord({ text: 'done', tone: 'done', cls: 'two' }))
+        .querySelector('span')!
+        .className.trim(),
+    ).toBe('jstop two');
     const chip = draw(statusChip('ct-chip', { text: 'passed', tone: 'done' })).querySelector('span')!;
     expect(chip.className.trim()).toBe('ct-chip');
     expect(chip.dataset['tone']).toBe('done');
@@ -45,7 +60,11 @@ describe('pill', () => {
 
 describe('legend and icon', () => {
   it('draws a list of entries, a swatch only where one is given', () => {
-    const host = draw(legend([{ label: 'passed', tone: 'done', shape: 'round' }, { label: 'mine', swatch: 'red' }, { label: '3 more' }], { label: 'States' }));
+    const host = draw(
+      legend([{ label: 'passed', tone: 'done', shape: 'round' }, { label: 'mine', swatch: 'red' }, { label: '3 more' }], {
+        label: 'States',
+      }),
+    );
     const list = host.querySelector('[role=list]')!;
     expect(list.getAttribute('aria-label')).toBe('States');
     expect(list.getAttribute('part')).toBe('legend');

@@ -2,8 +2,17 @@ import { deriveRun, type JournalRow, type Plan, type PlanNode } from '@contraage
 import { describe, expect, it } from 'vitest';
 import { inputCause, notStartedCause } from './causes.js';
 
-const row = (over: Partial<JournalRow>): JournalRow =>
-  ({ ts: '2026-10-12T08:25:33+00:00', key: 'k', kind: 'k', unit: '', attempt: 0, stop: 'completed', ok: true, wall_s: 1, ...over });
+const row = (over: Partial<JournalRow>): JournalRow => ({
+  ts: '2026-10-12T08:25:33+00:00',
+  key: 'k',
+  kind: 'k',
+  unit: '',
+  attempt: 0,
+  stop: 'completed',
+  ok: true,
+  wall_s: 1,
+  ...over,
+});
 
 const node = (over: Partial<PlanNode>): PlanNode => ({ key: 'k', kind: 'k', unit: '', state: 'pending', after: [], ...over }) as PlanNode;
 

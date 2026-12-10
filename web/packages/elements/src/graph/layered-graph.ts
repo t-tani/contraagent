@@ -242,7 +242,9 @@ export class CaeLayeredGraph extends LitElement {
       const g = this.graph;
       this.drawn = { ...g, nodes: g.nodes.map((n) => fillNode(n, this.states, this.words.progress)) };
       this.nodes = new Map(this.drawn.nodes.map((n) => [n.id, n]));
-      this.markSeries = new Map(this.drawn.nodes.flatMap((n) => slotsOf(n, g.series).flatMap((s) => (s ? [[s.m.id, s.series] as const] : []))));
+      this.markSeries = new Map(
+        this.drawn.nodes.flatMap((n) => slotsOf(n, g.series).flatMap((s) => (s ? [[s.m.id, s.series] as const] : []))),
+      );
     }
   }
 
@@ -255,7 +257,6 @@ export class CaeLayeredGraph extends LitElement {
     super.disconnectedCallback();
     this.removeEventListener('keydown', this.onEscape);
   }
-
 
   protected override updated(changed: PropertyValues<this>): void {
     if (changed.has('iconStyles') && this.renderRoot instanceof ShadowRoot)
@@ -284,7 +285,9 @@ export class CaeLayeredGraph extends LitElement {
       void this.updateComplete.then(() => requestAnimationFrame(() => this.focusToggle(id, tries - 1)));
       return;
     }
-    const sel = this.clusters.has(id) ? `.cluster[data-cluster="${CSS.escape(id)}"] > .cue .tog` : `.node[data-id="${CSS.escape(id)}"] .tog`;
+    const sel = this.clusters.has(id)
+      ? `.cluster[data-cluster="${CSS.escape(id)}"] > .cue .tog`
+      : `.node[data-id="${CSS.escape(id)}"] .tog`;
     const el = root.querySelector<HTMLElement>(sel);
     if (el) this.card.focusQuietly(el);
     else this.focusItem(id);
@@ -321,9 +324,15 @@ export class CaeLayeredGraph extends LitElement {
     if (this.measured?.graph === g && this.measured.key === seen) return this.fit();
     this.measured = { graph: g, key: seen };
     const sizes = new Map<string, Size>();
-    for (const el of dagEl.querySelectorAll<HTMLElement>('[data-id]')) sizes.set(el.dataset['id'] ?? '', { w: el.offsetWidth, h: el.offsetHeight });
+    for (const el of dagEl.querySelectorAll<HTMLElement>('[data-id]'))
+      sizes.set(el.dataset['id'] ?? '', { w: el.offsetWidth, h: el.offsetHeight });
     const a = this.arr;
-    const key = { key: this.key, structure: structureOf(a), down: this.down, sizes: [...sizes].map(([id, s]): [string, number, number] => [id, s.w, s.h]) };
+    const key = {
+      key: this.key,
+      structure: structureOf(a),
+      down: this.down,
+      sizes: [...sizes].map(([id, s]): [string, number, number] => [id, s.w, s.h]),
+    };
     if (sameLayKey(key, this.layKey)) return this.fit();
     this.layKey = key;
     this.layFor = this.key;
@@ -447,7 +456,6 @@ export class CaeLayeredGraph extends LitElement {
     if (!this.matrix) this.view = v;
     emit(this, 'cae-view-change', { view: v });
   }
-
 }
 
 declare global {

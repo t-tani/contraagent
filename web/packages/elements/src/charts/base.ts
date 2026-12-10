@@ -150,10 +150,12 @@ export abstract class ChartElement extends LitElement {
         <button type="button" class="switch" part="switch" aria-pressed=${this.asTable}
           @click=${() => ((this.asTable = !this.asTable), (this.active = null))}>${this.asTable ? s.showChart : s.showTable}</button>
       </div>
-      ${this.asTable
-        ? html`<div class="tbl" part="table">${this.table()}</div>`
-        : html`<div class="plot" part="plot" tabindex=${this.itemCount() ? 0 : nothing} role="group" aria-label=${this.label || nothing}
-            @keydown=${this.onKey} @blur=${() => (this.active = null)} @mouseleave=${() => (this.active = null)}>${this.plot()}</div>`}`;
+      ${
+        this.asTable
+          ? html`<div class="tbl" part="table">${this.table()}</div>`
+          : html`<div class="plot" part="plot" tabindex=${this.itemCount() ? 0 : nothing} role="group" aria-label=${this.label || nothing}
+            @keydown=${this.onKey} @blur=${() => (this.active = null)} @mouseleave=${() => (this.active = null)}>${this.plot()}</div>`
+      }`;
   }
 
   /** The arrow keys move between the items (up and down by a row of a grid), Home and End to the first and the last; Escape hides the tooltip. */

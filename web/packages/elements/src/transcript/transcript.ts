@@ -239,17 +239,21 @@ export class CaeTranscript extends LitElement {
     };
     return html`${this.renderPicker(sections, shown, s)}
       <div class="scroller ${this.bulk ? 'bulk' : ''}" @scroll=${() => this.onScroll()}>
-        ${this.earlier
-          ? html`<div class="meta"><button type="button" class="back" @click=${() => this.loadEarlier()}>
+        ${
+          this.earlier
+            ? html`<div class="meta"><button type="button" class="back" @click=${() => this.loadEarlier()}>
               ${s.loadEarlier(this.earlier)}</button></div>`
-          : nothing}
+            : nothing
+        }
         ${section ? keyed(section.id, this.renderSection(section, shown === sections.length - 1, s, cards)) : nothing}
         ${!section && this.live ? this.typing(s) : nothing}
       </div>
-      ${this.unseen
-        ? html`<button type="button" class="newpill" @click=${() => this.toLatest()}>
+      ${
+        this.unseen
+          ? html`<button type="button" class="newpill" @click=${() => this.toLatest()}>
             ${this.onLatest() ? s.newBelow(this.unseen) : s.newInLatest(this.unseen)}</button>`
-        : nothing}`;
+          : nothing
+      }`;
   }
 
   private renderPicker(sections: readonly TranscriptSection[], shown: number, s: TranscriptStrings) {
@@ -272,18 +276,26 @@ export class CaeTranscript extends LitElement {
     const f = sec.footer;
     return html`<div class="inv-body" part="section">
       ${sec.tags?.length || sec.details?.length ? this.renderHead(sec) : nothing}
-      ${repeat(sec.items, (it) => it.id, (it) => this.renderItem(it, s, cards))}
+      ${repeat(
+        sec.items,
+        (it) => it.id,
+        (it) => this.renderItem(it, s, cards),
+      )}
       ${isLast && this.live ? this.typing(s) : nothing}
-      ${f
-        ? html`<div class="verdict" part="verdict" data-tone=${toneAttr(f.tone)}>
+      ${
+        f
+          ? html`<div class="verdict" part="verdict" data-tone=${toneAttr(f.tone)}>
             <b>${f.title}</b>
-            ${f.list?.length
-              ? html`<ul>${f.list.map((e) => html`<li>${e}</li>`)}</ul>`
-              : f.note
-                ? html`<span class="meta">${f.note}</span>`
-                : nothing}
+            ${
+              f.list?.length
+                ? html`<ul>${f.list.map((e) => html`<li>${e}</li>`)}</ul>`
+                : f.note
+                  ? html`<span class="meta">${f.note}</span>`
+                  : nothing
+            }
           </div>`
-        : nothing}
+          : nothing
+      }
     </div>`;
   }
 
@@ -323,9 +335,11 @@ export class CaeTranscript extends LitElement {
   /** A bubble under its head; `named`: no head, the avatar carries the name (the agent's own messages). */
   private bubble(av: string, avCls: string, head: string, body: TemplateResult | string, title?: string, named = false) {
     return html`<div class="msg" part="bubble" title=${title ?? nothing}>
-      ${named
-        ? html`<div class="av ${avCls}" role="img" aria-label=${head} title=${head}>${av}</div>`
-        : html`<div class="av ${avCls}" aria-hidden="true">${av}</div>`}
+      ${
+        named
+          ? html`<div class="av ${avCls}" role="img" aria-label=${head} title=${head}>${av}</div>`
+          : html`<div class="av ${avCls}" aria-hidden="true">${av}</div>`
+      }
       <div class="bd">${named ? nothing : html`<div class="hd">${head}</div>`}${body}</div>
     </div>`;
   }
@@ -339,9 +353,9 @@ export class CaeTranscript extends LitElement {
       case 'reasoning':
         return this.bubble('✦', 'av-t', s.reasoning, html`<div class="tx">${this.md(it.id, it.text)}</div>`);
       case 'event':
-        return html`<div class="msg" part="bubble"><div class="av av-t" aria-hidden="true">${it.icon}</div><div class="bd"><div class="hd">${it.title}</div>${it.text
-          ? html`<div class="tx meta">${it.text}</div>`
-          : nothing}</div></div>`;
+        return html`<div class="msg" part="bubble"><div class="av av-t" aria-hidden="true">${it.icon}</div><div class="bd"><div class="hd">${it.title}</div>${
+          it.text ? html`<div class="tx meta">${it.text}</div>` : nothing
+        }</div></div>`;
       case 'notice':
         return html`<div class="sysline" part="notice"><span aria-hidden="true">⚙</span><span class="tx">${it.text}</span></div>`;
       case 'tool':

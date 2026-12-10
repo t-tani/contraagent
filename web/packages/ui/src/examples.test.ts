@@ -13,8 +13,12 @@ const files = readdirSync(DIR, { recursive: true, encoding: 'utf8' });
 
 describe('docs/examples', () => {
   it('uses only elements this package defines', () => {
-    const tags = new Set(files.filter((f) => /\.(html|ts)$/.test(f)).flatMap((f) => [...read(f).matchAll(/['<](ca-[a-z-]+)/g)].map((m) => m[1]!)));
-    const known = [...tags].filter((t) => !t.startsWith('ca-open') && !t.startsWith('ca-select') && !['ca-filter', 'ca-navigate'].includes(t));
+    const tags = new Set(
+      files.filter((f) => /\.(html|ts)$/.test(f)).flatMap((f) => [...read(f).matchAll(/['<](ca-[a-z-]+)/g)].map((m) => m[1]!)),
+    );
+    const known = [...tags].filter(
+      (t) => !t.startsWith('ca-open') && !t.startsWith('ca-select') && !['ca-filter', 'ca-navigate'].includes(t),
+    );
     expect(known.length).toBeGreaterThan(0);
     for (const t of known) expect(customElements.get(t), t).toBeDefined();
   });

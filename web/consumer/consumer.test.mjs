@@ -25,7 +25,9 @@ const check = (ok, what) => {
 };
 
 // 1. Types, against dist/.
-const tsc = spawnSync(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', join(here, 'tsconfig.dist.json')], { encoding: 'utf8' });
+const tsc = spawnSync(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', join(here, 'tsconfig.dist.json')], {
+  encoding: 'utf8',
+});
 check(tsc.status === 0, `type-checks against dist${tsc.status === 0 ? '' : `\n${tsc.stdout}${tsc.stderr}`}`);
 
 // 2. The build, and its size.
@@ -50,8 +52,30 @@ const window = new Window({ url: 'http://localhost/' });
 for (const key of Object.getOwnPropertyNames(window)) {
   if (!(key in globalThis)) globalThis[key] = window[key];
 }
-for (const key of ['window', 'document', 'customElements', 'HTMLElement', 'Element', 'Node', 'ShadowRoot', 'CSSStyleSheet', 'Event', 'CustomEvent', 'KeyboardEvent', 'MouseEvent', 'navigator', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'matchMedia', 'ResizeObserver', 'MutationObserver', 'localStorage']) {
-  if (key in window) Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+for (const key of [
+  'window',
+  'document',
+  'customElements',
+  'HTMLElement',
+  'Element',
+  'Node',
+  'ShadowRoot',
+  'CSSStyleSheet',
+  'Event',
+  'CustomEvent',
+  'KeyboardEvent',
+  'MouseEvent',
+  'navigator',
+  'getComputedStyle',
+  'requestAnimationFrame',
+  'cancelAnimationFrame',
+  'matchMedia',
+  'ResizeObserver',
+  'MutationObserver',
+  'localStorage',
+]) {
+  if (key in window)
+    Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
 }
 const defined = [];
 const define = customElements.define.bind(customElements);
@@ -67,7 +91,10 @@ try {
   rmSync(dir, { recursive: true, force: true });
 }
 const expected = ['cae-layered-graph', 'cae-mark-matrix', 'cae-segmented'];
-check(JSON.stringify([...defined].sort()) === JSON.stringify(expected), `registers ${defined.sort().join(', ')} (expected ${expected.join(', ')})`);
+check(
+  JSON.stringify([...defined].sort()) === JSON.stringify(expected),
+  `registers ${defined.sort().join(', ')} (expected ${expected.join(', ')})`,
+);
 const graph = document.querySelector('cae-layered-graph');
 await graph?.updateComplete;
 check(!!graph?.shadowRoot?.querySelector('[data-id="test"], .node'), 'draws the graph');

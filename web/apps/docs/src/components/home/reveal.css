@@ -16,8 +16,7 @@
   transform-origin: 50% 100%;
   border-radius: 14px;
   background:
-    radial-gradient(100% 70% at 100% 0%, color-mix(in srgb, var(--sl-color-accent) 8%, transparent), transparent 65%),
-    var(--sl-color-black);
+    radial-gradient(100% 70% at 100% 0%, color-mix(in srgb, var(--sl-color-accent) 8%, transparent), transparent 65%), var(--sl-color-black);
 }
 .ca-start section {
   position: relative;
@@ -26,8 +25,7 @@
   border-radius: 16px;
   border: 1px solid var(--sl-color-gray-5);
   background:
-    radial-gradient(120% 80% at 0% 0%, color-mix(in srgb, var(--sl-color-accent) 9%, transparent), transparent 60%),
-    var(--sl-color-black);
+    radial-gradient(120% 80% at 0% 0%, color-mix(in srgb, var(--sl-color-accent) 9%, transparent), transparent 60%), var(--sl-color-black);
   transform-origin: 50% 100%;
   isolation: isolate;
 }
@@ -42,7 +40,12 @@
   opacity: 0;
   pointer-events: none;
 }
-.ca-start .sl-link-card { transition: border-color 0.2s ease, box-shadow 0.25s ease, transform 0.25s ease; }
+.ca-start .sl-link-card {
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.25s ease,
+    transform 0.25s ease;
+}
 .ca-start .sl-link-card:hover,
 .ca-start .sl-link-card:focus-within {
   border-color: color-mix(in srgb, var(--sl-color-accent) 70%, transparent);
@@ -53,60 +56,159 @@
 }
 
 /* Where each card starts, scattered: its own offset and turn (two columns). */
-.ca-runner .card:nth-child(1) { --sx: -3rem; --sy: 4rem; --sr: -6deg; }
-.ca-runner .card:nth-child(2) { --sx: 4rem; --sy: 6rem; --sr: 5deg; }
-.ca-runner .card:nth-child(3) { --sx: -5rem; --sy: 3rem; --sr: 4deg; }
-.ca-runner .card:nth-child(4) { --sx: 3rem; --sy: 5rem; --sr: -5deg; }
+.ca-runner .card:nth-child(1) {
+  --sx: -3rem;
+  --sy: 4rem;
+  --sr: -6deg;
+}
+.ca-runner .card:nth-child(2) {
+  --sx: 4rem;
+  --sy: 6rem;
+  --sr: 5deg;
+}
+.ca-runner .card:nth-child(3) {
+  --sx: -5rem;
+  --sy: 3rem;
+  --sr: 4deg;
+}
+.ca-runner .card:nth-child(4) {
+  --sx: 3rem;
+  --sy: 5rem;
+  --sr: -5deg;
+}
 
 @media (prefers-reduced-motion: no-preference) {
   @supports (animation-timeline: view()) {
-    .ca-runner .card, .ca-start section, .ca-start section::after {
+    .ca-runner .card,
+    .ca-start section,
+    .ca-start section::after {
       animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
       animation-fill-mode: both;
       animation-timeline: view();
     }
-    .ca-runner .card { animation-name: ca-gather; animation-range: entry 0% entry 90%; }
-    .ca-runner .card:nth-child(even) { animation-range: entry 8% entry 98%; }
-    .ca-start section { animation-name: ca-rise-card; animation-range: entry 0% entry 85%; }
-    .ca-start section:nth-child(2) { animation-range: entry 10% entry 92%; }
-    .ca-start section:nth-child(3) { animation-range: entry 20% entry 100%; }
-    .ca-start section::after { animation-name: ca-sweep; animation-timing-function: ease-in-out; animation-range: entry 50% cover 55%; }
+    .ca-runner .card {
+      animation-name: ca-gather;
+      animation-range: entry 0% entry 90%;
+    }
+    .ca-runner .card:nth-child(even) {
+      animation-range: entry 8% entry 98%;
+    }
+    .ca-start section {
+      animation-name: ca-rise-card;
+      animation-range: entry 0% entry 85%;
+    }
+    .ca-start section:nth-child(2) {
+      animation-range: entry 10% entry 92%;
+    }
+    .ca-start section:nth-child(3) {
+      animation-range: entry 20% entry 100%;
+    }
+    .ca-start section::after {
+      animation-name: ca-sweep;
+      animation-timing-function: ease-in-out;
+      animation-range: entry 50% cover 55%;
+    }
   }
 
   /* Without scroll-driven animations: the same end state, by a transition once in view (./reveal.ts). */
   @supports not (animation-timeline: view()) {
-    .ca-reveal-js .ca-runner .card:not(.is-in) { opacity: 0; transform: translate3d(var(--sx), var(--sy), 0) rotate(var(--sr)) scale(0.94); }
-    .ca-reveal-js .ca-start section:not(.is-in) { opacity: 0; transform: perspective(900px) translate3d(0, 3rem, 0) rotateX(12deg) scale(0.96); }
-    .ca-reveal-js .ca-runner .card, .ca-reveal-js .ca-start section { transition: opacity 0.6s ease, transform 0.9s cubic-bezier(0.2, 0.8, 0.2, 1); }
-    .ca-reveal-js .ca-runner .card:nth-child(even), .ca-reveal-js .ca-start section:nth-child(2) { transition-delay: 0.1s; }
-    .ca-reveal-js .ca-start section:nth-child(3) { transition-delay: 0.2s; }
-    .ca-reveal-js .ca-start section.is-in::after { animation: ca-sweep 1.4s ease-in-out 0.3s both; }
+    .ca-reveal-js .ca-runner .card:not(.is-in) {
+      opacity: 0;
+      transform: translate3d(var(--sx), var(--sy), 0) rotate(var(--sr)) scale(0.94);
+    }
+    .ca-reveal-js .ca-start section:not(.is-in) {
+      opacity: 0;
+      transform: perspective(900px) translate3d(0, 3rem, 0) rotateX(12deg) scale(0.96);
+    }
+    .ca-reveal-js .ca-runner .card,
+    .ca-reveal-js .ca-start section {
+      transition:
+        opacity 0.6s ease,
+        transform 0.9s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    .ca-reveal-js .ca-runner .card:nth-child(even),
+    .ca-reveal-js .ca-start section:nth-child(2) {
+      transition-delay: 0.1s;
+    }
+    .ca-reveal-js .ca-start section:nth-child(3) {
+      transition-delay: 0.2s;
+    }
+    .ca-reveal-js .ca-start section.is-in::after {
+      animation: ca-sweep 1.4s ease-in-out 0.3s both;
+    }
   }
 }
 
 @keyframes ca-gather {
-  from { opacity: 0; transform: translate3d(var(--sx), var(--sy), 0) rotate(var(--sr)) scale(0.94); }
-  to { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: translate3d(var(--sx), var(--sy), 0) rotate(var(--sr)) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 @keyframes ca-rise-card {
-  from { opacity: 0; transform: perspective(900px) translate3d(0, 3rem, 0) rotateX(12deg) scale(0.96); }
-  to { opacity: 1; transform: perspective(900px); }
+  from {
+    opacity: 0;
+    transform: perspective(900px) translate3d(0, 3rem, 0) rotateX(12deg) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(900px);
+  }
 }
 @keyframes ca-sweep {
-  0% { opacity: 0; transform: translateX(-60%); }
-  20% { opacity: 1; }
-  80% { opacity: 1; }
-  100% { opacity: 0; transform: translateX(60%); }
+  0% {
+    opacity: 0;
+    transform: translateX(-60%);
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(60%);
+  }
 }
 
 /* A narrow screen: a short rise, no scatter. */
 @media (max-width: 49.99rem) and (prefers-reduced-motion: no-preference) {
-  @keyframes ca-gather { from { opacity: 0; transform: translate3d(0, 1.5rem, 0); } to { opacity: 1; transform: none; } }
-  @keyframes ca-rise-card { from { opacity: 0; transform: translate3d(0, 1.5rem, 0); } to { opacity: 1; transform: none; } }
+  @keyframes ca-gather {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 1.5rem, 0);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes ca-rise-card {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 1.5rem, 0);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ca-start section::after { display: none; }
-  .ca-start .sl-link-card { transition: none; }
-  .ca-start .sl-link-card:hover, .ca-start .sl-link-card:focus-within { transform: none; }
+  .ca-start section::after {
+    display: none;
+  }
+  .ca-start .sl-link-card {
+    transition: none;
+  }
+  .ca-start .sl-link-card:hover,
+  .ca-start .sl-link-card:focus-within {
+    transform: none;
+  }
 }

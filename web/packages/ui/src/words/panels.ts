@@ -48,11 +48,11 @@ export const chartStrings = (): Partial<ChartStrings> => ({
   empty: msg('No values'),
   showTable: msg('Show table'),
   showChart: msg('Show chart'),
-  label: msg('Label', { desc: 'Column of a chart\'s table view: the label of each point or bar' }),
+  label: msg('Label', { desc: "Column of a chart's table view: the label of each point or bar" }),
   other: msg('Other', { desc: 'The series of a chart past the sixth, summed into one' }),
   total: msg('Total'),
   none: '—',
-  scale: (low: string, high: string) => msg(str`${low} to ${high}`, { desc: 'A heatmap\'s colour scale: its lowest and highest value' }),
+  scale: (low: string, high: string) => msg(str`${low} to ${high}`, { desc: "A heatmap's colour scale: its lowest and highest value" }),
 });
 
 /** The words of a code body (`<cae-code>`), in the UI's language. */

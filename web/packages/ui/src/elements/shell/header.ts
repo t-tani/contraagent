@@ -34,9 +34,13 @@ export const brand = (title: string): TemplateResult =>
 
 /** The tasks running now, the first three by name; each chip opens its task (sent from `host`). */
 export const nowLine = (host: EventTarget, acts: readonly Activity[]): TemplateResult =>
-  html`<span class="nowline">${acts.length
-    ? msg(html`Running ${acts.slice(0, 3).map((a) => taskChip(host, kindUnit(a), { key: a.key }))}${acts.length > 3 ? html` <span>+${acts.length - 3}</span>` : nothing}`)
-    : nothing}</span>`;
+  html`<span class="nowline">${
+    acts.length
+      ? msg(
+          html`Running ${acts.slice(0, 3).map((a) => taskChip(host, kindUnit(a), { key: a.key }))}${acts.length > 3 ? html` <span>+${acts.length - 3}</span>` : nothing}`,
+        )
+      : nothing
+  }</span>`;
 
 /** Whether the feed is connected: a dot, with its words as its accessible name and its tooltip. */
 export const connection = (connected: boolean): TemplateResult => {

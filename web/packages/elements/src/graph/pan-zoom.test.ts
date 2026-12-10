@@ -29,7 +29,16 @@ function setup(drawing: Drawing | null = { w: 1600, h: 400, down: false, room: 0
 }
 
 const pointer = (type: string, x: number, y: number, target: HTMLElement) =>
-  ({ type, pointerId: 1, button: 0, pointerType: 'mouse', clientX: x, clientY: y, target, currentTarget: target }) as unknown as PointerEvent;
+  ({
+    type,
+    pointerId: 1,
+    button: 0,
+    pointerType: 'mouse',
+    clientX: x,
+    clientY: y,
+    target,
+    currentTarget: target,
+  }) as unknown as PointerEvent;
 
 beforeEach(() => vi.stubGlobal('innerHeight', 1000));
 afterEach(() => vi.unstubAllGlobals());

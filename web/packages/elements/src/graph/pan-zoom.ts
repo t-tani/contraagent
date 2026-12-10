@@ -114,7 +114,8 @@ export class PanZoomController implements ReactiveController {
     const h = d.down ? own.h : Math.max(own.h, d.room);
     if (!this.moved) {
       this.setHeight(h);
-      if (whole.k !== this.view.k || whole.x !== this.view.x || whole.y !== this.view.y) this.setView({ k: whole.k, x: whole.x, y: whole.y });
+      if (whole.k !== this.view.k || whole.x !== this.view.x || whole.y !== this.view.y)
+        this.setView({ k: whole.k, x: whole.x, y: whole.y });
     } else if (h > this.frameH) this.setHeight(h);
   }
 
@@ -125,7 +126,11 @@ export class PanZoomController implements ReactiveController {
     this.host.requestUpdate();
   }
 
-  zoomBy(factor: number, cx = (this.o.frame()?.clientWidth ?? this.host.clientWidth) / 2, cy = (this.o.frame()?.clientHeight ?? this.frameH) / 2): void {
+  zoomBy(
+    factor: number,
+    cx = (this.o.frame()?.clientWidth ?? this.host.clientWidth) / 2,
+    cy = (this.o.frame()?.clientHeight ?? this.frameH) / 2,
+  ): void {
     this.setMoved();
     this.setView(zoomView(this.view, factor, cx, cy, Math.min(1, this.fitK) / 2, ZOOM_MAX));
   }

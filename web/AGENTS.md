@@ -12,7 +12,10 @@ least 14 days ago. Run these in `web/`:
 
 ```
 pnpm install
-pnpm check         # generated types current, translations complete, tsc, eslint, vitest
+pnpm check         # generated types current, translations complete, tsc, pnpm lint, vitest
+pnpm lint          # oxlint (.oxlintrc.json), oxfmt --check (.oxfmtrc.json), dependency-cruiser (.dependency-cruiser.mjs)
+pnpm format        # oxfmt: formats the code in place
+pnpm sonar         # eslint-plugin-sonarjs's recommended rules, as hints for a review, not failures (.oxlintrc.sonar.json)
 pnpm build         # rebuilds src/contraagent/_internal/monitor/static (committed; CI fails if stale) and the site
 pnpm check:dist    # the packages as an npm consumer sees them, the gzip budgets (size-budgets.json), the registry tarballs (no image, no file: or workspace: dependency)
 pnpm gen           # the TypeScript types from the monitor's openapi.json
@@ -50,8 +53,10 @@ documentation site; it runs on a pull request that changes the site's inputs
 `apps/*` import the packages only through the subpaths in their `exports`. Within
 `elements` and `ui` the folders are ranked (`ui`: `core/`, `words/` and `lib/`,
 `adapters/`, `controllers/`, `elements/<folder>/`, `define/`), and a folder imports
-only earlier ranks. The full table is in `packages/ui/src/layers.test.ts`, which
-checks it with `eslint.config.js` (`no-restricted-imports`); keep the two in step.
+only earlier ranks. The full table is `.dependency-cruiser.mjs`, which `pnpm lint`
+checks over every import; `packages/ui/src/layers.test.ts` checks what dependency-cruiser
+cannot see: an element module of another folder is imported bare (it registers a tag),
+and an `.astro` file imports a package through its `exports`.
 
 Beyond the imports:
 

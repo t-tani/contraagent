@@ -8,7 +8,8 @@ import type { TranscriptTag } from './types.js';
 /** `tags` as chips (`tagStyles`). */
 export const tagChips = (tags: readonly TranscriptTag[]): TemplateResult =>
   html`${tags.map(
-    (t) => html`<span class="tag ${t.look ?? ''}" part="tag" title=${t.tip ?? nothing}><span class=${t.bare ? 'sr' : 'tag-l'}>${t.label}</span>${t.value}</span>`,
+    (t) =>
+      html`<span class="tag ${t.look ?? ''}" part="tag" title=${t.tip ?? nothing}><span class=${t.bare ? 'sr' : 'tag-l'}>${t.label}</span>${t.value}</span>`,
   )}`;
 
 export const tagStyles = css`

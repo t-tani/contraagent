@@ -35,7 +35,8 @@ async function mount(props: Partial<CaeDataTable<Fruit>> = {}) {
   return { el, root, rows, events };
 }
 
-const key = (target: HTMLElement, k: string) => target.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, composed: true, cancelable: true }));
+const key = (target: HTMLElement, k: string) =>
+  target.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, composed: true, cancelable: true }));
 
 describe('cae-data-table', () => {
   it('is a table: column headers, the row header, the columns as a grid', async () => {
@@ -79,7 +80,7 @@ describe('cae-data-table', () => {
     s.el.remove();
   });
 
-  it('a click on a button inside a cell is the button\'s, not the row\'s', async () => {
+  it("a click on a button inside a cell is the button's, not the row's", async () => {
     const cols: DataColumn<Fruit>[] = [{ id: 'x', header: 'X', cell: () => html`<button type="button">Show</button>` }];
     const { el, root, events } = await mount({ columns: cols });
     root.querySelector('button')!.click();
@@ -137,12 +138,19 @@ describe('cae-data-table', () => {
     key(drawn[0]!, 'End');
     await el.updateComplete;
     expect(rows().at(-1)!.dataset['key']).toBe('f499');
-    expect(rows().filter((r) => r.tabIndex === 0).map((r) => r.dataset['key'])).toEqual(['f499']);
+    expect(
+      rows()
+        .filter((r) => r.tabIndex === 0)
+        .map((r) => r.dataset['key']),
+    ).toEqual(['f499']);
     el.remove();
   });
 
-  it('sets the host\'s row attributes and tone', async () => {
-    const { el, rows } = await mount({ rowAttrs: (f) => ({ 'data-heavy': String(f.kg > 5) }), rowTone: (f) => (f.kg > 5 ? 'failed' : undefined) });
+  it("sets the host's row attributes and tone", async () => {
+    const { el, rows } = await mount({
+      rowAttrs: (f) => ({ 'data-heavy': String(f.kg > 5) }),
+      rowTone: (f) => (f.kg > 5 ? 'failed' : undefined),
+    });
     expect(rows().map((r) => [r.dataset['heavy'], r.dataset['tone']])).toEqual([
       ['false', undefined],
       ['true', 'failed'],

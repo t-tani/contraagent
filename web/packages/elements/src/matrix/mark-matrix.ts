@@ -10,7 +10,14 @@ import type { StateStyles } from '../primitives/states.js';
 import { base, markStyles } from '../styles/index.js';
 import { gridStep } from './grid-step.js';
 import { ROW_H, matrixStyles } from './styles.js';
-import { DEFAULT_MARK_MATRIX_STRINGS, type MarkMatrixInput, type MarkMatrixStrings, type MatrixHeadCell, type MatrixMark, type MatrixRowInput } from './types.js';
+import {
+  DEFAULT_MARK_MATRIX_STRINGS,
+  type MarkMatrixInput,
+  type MarkMatrixStrings,
+  type MatrixHeadCell,
+  type MatrixMark,
+  type MatrixRowInput,
+} from './types.js';
 
 /** The rows drawn around those in view, when windowed. */
 const OVERSCAN = 30;
@@ -152,18 +159,22 @@ export class CaeMarkMatrix extends LitElement {
     return html`<div class="mxblock view">
       <div class="mxbar">
         <span class="cap" title=${mx.captionTip ?? nothing}>${mx.caption}</span>
-        ${mx.sorts?.length
-          ? html`<label>${w.sortBy}
+        ${
+          mx.sorts?.length
+            ? html`<label>${w.sortBy}
               <select part="sort" @change=${(e: Event) => emit(this, 'cae-sort', { id: (e.target as HTMLSelectElement).value, direction: 'asc' })}>
                 ${mx.sorts.map((s) => html`<option value=${s.id} ?selected=${mx.sort === s.id}>${s.label}</option>`)}
               </select>
             </label>`
-          : nothing}
+            : nothing
+        }
         <span class="sum">${facts.map(
           (f, i) =>
-            html`${i ? html`<span class="sep"> | </span>` : nothing}${typeof f === 'string'
-              ? html`<span class="f">${f}</span>`
-              : html`<span class="f tone-text" data-tone=${toneAttr(f.tone)}>${f.text}</span>`}`,
+            html`${i ? html`<span class="sep"> | </span>` : nothing}${
+              typeof f === 'string'
+                ? html`<span class="f">${f}</span>`
+                : html`<span class="f tone-text" data-tone=${toneAttr(f.tone)}>${f.text}</span>`
+            }`,
         )}</span>
       </div>
       <div class="mx ${hl ? 'hl' : ''}" @scroll=${this.onScroll} @mouseleave=${() => (this.hover = null)}>
@@ -172,10 +183,12 @@ export class CaeMarkMatrix extends LitElement {
             ${mx.head.map((hr, level) => {
               const fc = firstCols(level);
               return html`<tr>
-                ${level === 0
-                  ? html`<th scope="col" rowspan=${headRows} class="uh" style="top:0">${w.rowsHeader}</th>
+                ${
+                  level === 0
+                    ? html`<th scope="col" rowspan=${headRows} class="uh" style="top:0">${w.rowsHeader}</th>
                       ${value ? html`<th scope="col" rowspan=${headRows} class="pn" style="top:0" title=${mx.value?.tip ?? nothing}>${mx.value?.label}</th>` : nothing}`
-                  : nothing}
+                    : nothing
+                }
                 ${hr.map((hd, i) => headCell(hd, fc[i] ?? 0, level))}
               </tr>`;
             })}
@@ -197,9 +210,11 @@ export class CaeMarkMatrix extends LitElement {
                 </tr>`;
               },
             )}
-            ${to < rows.length
-              ? html`<tr class="gap" aria-hidden="true"><td colspan=${cols.length + lead} style="height:${(rows.length - to) * ROW_H}px"></td></tr>`
-              : nothing}
+            ${
+              to < rows.length
+                ? html`<tr class="gap" aria-hidden="true"><td colspan=${cols.length + lead} style="height:${(rows.length - to) * ROW_H}px"></td></tr>`
+                : nothing
+            }
           </tbody>
         </table>
       </div>
@@ -249,11 +264,14 @@ export class CaeMarkMatrix extends LitElement {
     if (box && rows.length > this.windowAt) {
       // Bring the row into view first: only the rows in view are drawn.
       const y = next[0] * ROW_H;
-      if (y < box.scrollTop + ROW_H * 2 || y > box.scrollTop + box.clientHeight - ROW_H * 3) box.scrollTop = Math.max(0, y - box.clientHeight / 2);
+      if (y < box.scrollTop + ROW_H * 2 || y > box.scrollTop + box.clientHeight - ROW_H * 3)
+        box.scrollTop = Math.max(0, y - box.clientHeight / 2);
       this.scrollRow = Math.floor(box.scrollTop / ROW_H);
     }
     this.requestUpdate();
-    void this.updateComplete.then(() => this.renderRoot.querySelector<HTMLElement>(`.matrix .mark[data-r="${next[0]}"][data-c="${next[1]}"]`)?.focus());
+    void this.updateComplete.then(() =>
+      this.renderRoot.querySelector<HTMLElement>(`.matrix .mark[data-r="${next[0]}"][data-c="${next[1]}"]`)?.focus(),
+    );
   }
 }
 

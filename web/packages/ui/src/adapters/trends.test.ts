@@ -13,10 +13,47 @@ export const TRENDS: Trends = {
     { day: '2026-10-14', cost_usd: { triage: 0.3 }, attempts: 4, ok: 3 },
   ],
   kinds: [
-    { kind: 'triage', group: 'triage', executor: 'agent', tasks: 4, tasks_ok: 3, attempts: 5, ok: 4, wall_s: 100, wall_s_median: 20, cost_usd: 0.5, tokens: usage },
-    { kind: 'writer', group: 'writer', executor: 'agent', tasks: 2, tasks_ok: 2, attempts: 5, ok: 5, wall_s: 500, wall_s_median: 90, cost_usd: 1, tokens: usage },
+    {
+      kind: 'triage',
+      group: 'triage',
+      executor: 'agent',
+      tasks: 4,
+      tasks_ok: 3,
+      attempts: 5,
+      ok: 4,
+      wall_s: 100,
+      wall_s_median: 20,
+      cost_usd: 0.5,
+      tokens: usage,
+    },
+    {
+      kind: 'writer',
+      group: 'writer',
+      executor: 'agent',
+      tasks: 2,
+      tasks_ok: 2,
+      attempts: 5,
+      ok: 5,
+      wall_s: 500,
+      wall_s_median: 90,
+      cost_usd: 1,
+      tokens: usage,
+    },
   ],
-  models: [{ agent: 'claude', model: 'sonnet', sessions: 10, calls: 30, input: 100, output: 20, cache_read: 1000, cache_creation: 50, cost_usd: 1.5, wall_s: 600 }],
+  models: [
+    {
+      agent: 'claude',
+      model: 'sonnet',
+      sessions: 10,
+      calls: 30,
+      input: 100,
+      output: 20,
+      cache_read: 1000,
+      cache_creation: 50,
+      cost_usd: 1.5,
+      wall_s: 600,
+    },
+  ],
   stops: [
     { stop: 'completed', attempts: 9, kinds: { triage: 4, writer: 5 } },
     { stop: 'timeout', attempts: 1, kinds: { triage: 1 } },
@@ -28,10 +65,38 @@ export const TRENDS: Trends = {
   deferred: [{ run: 'r2', ts: '2026-10-14T03:00:00+00:00', key: 'writer-x', kind: 'writer', cause: 'deadline', reason: 'deadline' }],
   deferred_causes: { deadline: 1 },
   runs: [
-    { run: 'r2', run_group: 'r2', host_id: '', started_at: '2026-10-14T01:00:00+00:00', finished_at: '', last_ts: '', attempts: 4, ok: 3, cost_usd: 0.3, wall_s: 100, stub: false },
-    { run: 'r1', run_group: 'r1', host_id: '', started_at: '2026-10-13T01:00:00+00:00', finished_at: '', last_ts: '', attempts: 6, ok: 6, cost_usd: 1.2, wall_s: 500, stub: false },
+    {
+      run: 'r2',
+      run_group: 'r2',
+      host_id: '',
+      started_at: '2026-10-14T01:00:00+00:00',
+      finished_at: '',
+      last_ts: '',
+      attempts: 4,
+      ok: 3,
+      cost_usd: 0.3,
+      wall_s: 100,
+      stub: false,
+    },
+    {
+      run: 'r1',
+      run_group: 'r1',
+      host_id: '',
+      started_at: '2026-10-13T01:00:00+00:00',
+      finished_at: '',
+      last_ts: '',
+      attempts: 6,
+      ok: 6,
+      cost_usd: 1.2,
+      wall_s: 500,
+      stub: false,
+    },
   ],
-  starts: { weekdays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], hours: Array.from({ length: 24 }, (_, h) => h), counts: Array.from({ length: 7 }, (_, d) => Array.from({ length: 24 }, (_, h) => (d === 1 && h === 10 ? 2 : 0))) },
+  starts: {
+    weekdays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+    hours: Array.from({ length: 24 }, (_, h) => h),
+    counts: Array.from({ length: 7 }, (_, d) => Array.from({ length: 24 }, (_, h) => (d === 1 && h === 10 ? 2 : 0))),
+  },
   bodies: {},
   panels: [],
 } as unknown as Trends;
@@ -41,7 +106,17 @@ describe('trendSections', () => {
   const by = (id: string) => sections.find((s) => s.id === id)?.body;
 
   it('gives a section for each fact the period has, and none for a fact it lacks', () => {
-    expect(sections.map((s) => s.id)).toEqual(['totals', 'cost-by-day', 'kinds', 'models', 'usage', 'outcomes', 'deferred', 'starts', 'runs']);
+    expect(sections.map((s) => s.id)).toEqual([
+      'totals',
+      'cost-by-day',
+      'kinds',
+      'models',
+      'usage',
+      'outcomes',
+      'deferred',
+      'starts',
+      'runs',
+    ]);
     expect(trendSections({ ...TRENDS, totals: { ...TRENDS.totals, runs: 0 } }, 'en')).toEqual([]);
   });
 
@@ -58,9 +133,12 @@ describe('trendSections', () => {
     const s = trendSections(t, 'en');
     const body = (id: string) => s.find((x) => x.id === id)?.body as TableBody;
     expect(cols(body('kinds'))).toContain('partial');
-    expect(body('kinds').rows.map((r) => [r['kind'], r['partial']])).toEqual([['writer', 0], ['triage', 1]]);
+    expect(body('kinds').rows.map((r) => [r['kind'], r['partial']])).toEqual([
+      ['writer', 0],
+      ['triage', 1],
+    ]);
     expect(body('runs').rows.map((r) => r['partial'])).toEqual([1, 0]);
-    expect((s[0]?.body as TilesBody).tiles.find((x) => x.id === 'attempts')?.sub).toEqual([['Done 90%', '1 partly done']]);
+    expect((s[0]!.body as TilesBody).tiles.find((x) => x.id === 'attempts')?.sub).toEqual([['Done 90%', '1 partly done']]);
   });
 
   it('stacks the cost of each day by kind, the costliest kind first, a day without it empty', () => {
@@ -108,7 +186,9 @@ describe('trendSections', () => {
       { credential: 'sub', account: 'bbbbbb222222', window: 'seven_day_opus', daily_peak: [10, 20], hourly_peak: [] },
       { credential: 'other', account: 'cccccc333333', window: 'five_hour', daily_peak: [5, 5], hourly_peak: [] },
     ];
-    const rests: Trends['rests'] = [{ ts: '2026-10-14T02:00:00+00:00', credential: 'sub', account: 'bbbbbb222222', event: 'start', run: 'r2' }];
+    const rests: Trends['rests'] = [
+      { ts: '2026-10-14T02:00:00+00:00', credential: 'sub', account: 'bbbbbb222222', event: 'start', run: 'r2' },
+    ];
     const s = trendSections({ ...TRENDS, quota, rests }, 'en');
     const names = (s.find((x) => x.id === 'usage')!.body as LinesBody).series.map((x) => x.name);
     expect(names).toEqual(['sub | account aaaaaa | weekly', 'sub | account bbbbbb | weekly (opus)', 'other | 5-hour']);
@@ -143,11 +223,24 @@ describe('trendsQuery', () => {
   const now = new Date('2026-10-14T20:00:00Z'); // already the 15th in Tokyo
 
   it('asks for the last days, today included, in the time zone', () => {
-    expect(trendsQuery({ days: 7, from: '', to: '', tz: 'Asia/Tokyo', group: '' }, now)).toEqual({ from: '2026-10-09', to: '2026-10-15', tz: 'Asia/Tokyo' });
-    expect(trendsQuery({ days: 14, from: '', to: '', tz: 'UTC', group: 'nightly' }, now)).toEqual({ from: '2026-10-01', to: '2026-10-14', tz: 'UTC', run_group: 'nightly' });
+    expect(trendsQuery({ days: 7, from: '', to: '', tz: 'Asia/Tokyo', group: '' }, now)).toEqual({
+      from: '2026-10-09',
+      to: '2026-10-15',
+      tz: 'Asia/Tokyo',
+    });
+    expect(trendsQuery({ days: 14, from: '', to: '', tz: 'UTC', group: 'nightly' }, now)).toEqual({
+      from: '2026-10-01',
+      to: '2026-10-14',
+      tz: 'UTC',
+      run_group: 'nightly',
+    });
   });
 
   it('asks for two dates as they are', () => {
-    expect(trendsQuery({ days: 0, from: '2026-09-01', to: '2026-09-30', tz: 'UTC', group: '' }, now)).toEqual({ from: '2026-09-01', to: '2026-09-30', tz: 'UTC' });
+    expect(trendsQuery({ days: 0, from: '2026-09-01', to: '2026-09-30', tz: 'UTC', group: '' }, now)).toEqual({
+      from: '2026-09-01',
+      to: '2026-09-30',
+      tz: 'UTC',
+    });
   });
 });

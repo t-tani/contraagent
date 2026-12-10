@@ -12,7 +12,10 @@ export function outcomeLabel(o: Outcome): string {
     case 'recovered':
       return msg('done after retrying');
     case 'partial':
-      return msg('partly done', { id: 'outcome-partial', desc: 'The status of a task whose output is a placeholder: a service it needed was unavailable (partial)' });
+      return msg('partly done', {
+        id: 'outcome-partial',
+        desc: 'The status of a task whose output is a placeholder: a service it needed was unavailable (partial)',
+      });
     case 'failed':
       return msg('failed');
     case 'not_started':
@@ -24,7 +27,10 @@ export function outcomeLabel(o: Outcome): string {
     case 'skipped':
       return msg('skipped');
     case 'cancelled':
-      return msg('cancelled', { id: 'outcome-cancelled', desc: 'The status of a task that was stopped, or never started, because no part of the pipeline waited for its result any longer (cancelled)' });
+      return msg('cancelled', {
+        id: 'outcome-cancelled',
+        desc: 'The status of a task that was stopped, or never started, because no part of the pipeline waited for its result any longer (cancelled)',
+      });
   }
 }
 
