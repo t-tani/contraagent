@@ -1,1 +1,0 @@
-The public types are checked under ty as well as mypy and pyright. ty finds a misspelled field, a required field left out and the model of another task in a task call's params before anything runs. It reads a params model as pydantic's lax mode does, so a `str` for an `int` field passes, and so does any value for a field whose type is a class, such as `InputFile`.
