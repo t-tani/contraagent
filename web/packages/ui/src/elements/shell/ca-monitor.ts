@@ -250,9 +250,19 @@ export class CaMonitor extends LitElement {
   private openViewRouter(): void {
     this.viewRouterMode = this.history;
     keepMemory(this, this.history === 'memory' ? this.localMemory : null);
-    const at = !this.viewRoute ? (this.run ? { run: this.run } : {}) : this.history === 'memory' ? this.viewRoute : {};
-    this.viewRouter = new ViewRouter(this.history, (viewRoute, cause) => this.onViewRoute(viewRoute, cause), at, flushMemory);
+    this.viewRouter = new ViewRouter(
+      this.history,
+      (viewRoute, cause) => this.onViewRoute(viewRoute, cause),
+      this.startRoute(),
+      flushMemory,
+    );
     this.viewRouter.start();
+  }
+
+  /** What a new view router starts at: the `run` property's run at first; when it replaces another, the view route shown in `memory` mode and the address bar alone in `url` mode. */
+  private startRoute(): ViewRoutePatch {
+    if (!this.viewRoute) return this.run ? { run: this.run } : {};
+    return this.history === 'memory' ? this.viewRoute : {};
   }
 
   /**
@@ -396,19 +406,19 @@ export class CaMonitor extends LitElement {
 
   /** The page's title: the place first (a run's tab and the run, the trends, the hosts), then the monitor's name; a browser's tab cuts its end. */
   private pageTitle(): string {
-    const { viewRoute } = this;
     const name = msg(str`${this.snap.info.title} monitor`);
-    if (!viewRoute) return name;
+    if (!this.viewRoute) return name;
+    return facts(this.placeName(), name);
+  }
+
+  /** The place shown, as the page's title names it: a run's tab and the run, the trends, the hosts; '' while no run is picked. */
+  private placeName(): string {
+    const { viewRoute } = this;
+    if (viewRoute.page === 'trends') return trendsTitle();
+    if (viewRoute.page === 'hosts') return msg('Hosts');
+    if (!viewRoute.run) return '';
     const tab = monitorTabs(this.snap.info.panels).find((t) => t.id === viewRoute.tab)?.label ?? '';
-    const place =
-      viewRoute.page === 'trends'
-        ? trendsTitle()
-        : viewRoute.page === 'hosts'
-          ? msg('Hosts')
-          : viewRoute.run
-            ? facts(tab, viewRoute.run)
-            : '';
-    return facts(place, name);
+    return facts(tab, viewRoute.run);
   }
 
   /** Whether all of what the place shows has arrived: the run's replay, the trends asked for, the hosts. */
@@ -439,17 +449,15 @@ export class CaMonitor extends LitElement {
     const { snap, viewRoute } = this;
     const acts = liveActivities(snap.state.procs);
     const derived = deriveRun(snap.state.journal, snap.state.plan);
-    const tab = this.selectedTab();
     const keys = this.shortcutScope !== 'off';
-    const hub = !!snap.info.hosts;
-    const hostsPage = viewRoute.page === 'hosts';
-    const trendsPage = viewRoute.page === 'trends';
+    // A page of no run: the trends, or the hosts.
+    const noRun = viewRoute.page !== '';
     return html`
-      <header class=${hostsPage || trendsPage ? 'solo' : ''}>
+      <header class=${noRun ? 'solo' : ''}>
         ${brand(snap.info.title)}
         <button type="button" class="runbtn" title=${keys ? msg('Switch run (r)') : msg('Switch run')} aria-haspopup="dialog" aria-expanded=${this.pickerOpen ? 'true' : 'false'}
           @click=${() => (this.pickerOpen = !this.pickerOpen)}>
-          ${hostsPage ? this.hostsLabel() : trendsPage ? this.trendsLabel() : this.runLabel(hub, derived)}
+          ${this.runButtonLabel(derived)}
           <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
         </button>
         <div class="hdr-right">
@@ -461,25 +469,46 @@ export class CaMonitor extends LitElement {
           }
           <ca-settings .theme=${this.themes.choice} .system=${this.themes.system} locale=${getLocale()}
             .locales=${this.locales ? allLocales.map((l) => ({ value: l, label: LOCALE_NAMES[l] })) : []}
-            .keys=${keys ? this.keyHints(hostsPage || trendsPage) : []}></ca-settings>
+            .keys=${keys ? this.keyHints(noRun) : []}></ca-settings>
         </div>
-        <ca-run-picker .runs=${snap.runs} current=${viewRoute.run} ?open=${this.pickerOpen} ?hub=${hub} .hosts=${snap.hosts?.hosts ?? []} page=${viewRoute.page}
+        <ca-run-picker .runs=${snap.runs} current=${viewRoute.run} ?open=${this.pickerOpen} ?hub=${!!snap.info.hosts} .hosts=${snap.hosts?.hosts ?? []} page=${viewRoute.page}
           @ca-close=${() => this.closePicker()}></ca-run-picker>
       </header>
-      ${
-        hostsPage
-          ? html`${this.renderApiError()}<main><ca-hosts .hosts=${snap.hosts}></ca-hosts></main>`
-          : trendsPage
-            ? html`${this.renderApiError()}<main><ca-trends .view=${snap.trends} days=${viewRoute.days} from=${viewRoute.from} to=${viewRoute.to}
-            tz=${viewRoute.tz || browserZone()} group=${viewRoute.group} .groups=${runGroups(snap.runs)} .panels=${snap.info.panels}
-            tab=${viewRoute.trendsTab} ?exported=${!!snap.info.export}></ca-trends></main>`
-            : html`${this.renderTabs(derived, acts.length)} ${this.renderApiError()}
-            <main class=${viewRoute.tab === 'stream' ? 'stream' : ''}
-              ><div id="view" class="view" role="tabpanel" aria-labelledby=${tab >= 0 ? tabId(tab) : nothing}
-                >${tabView({ snap, viewRoute, derived, q: this.qDraft ?? viewRoute.q, client: this.store.client, baseUrl: this.store.client.baseUrl })}</div></main>`
-      }
+      ${this.renderPage(derived, acts.length)}
       <ca-toasts></ca-toasts>
     `;
+  }
+
+  /** What the page shows under the header: the hosts, the trends, or the run's tabs and the selected tab's view. */
+  private renderPage(derived: RunDerived, busy: number) {
+    const { snap, viewRoute } = this;
+    switch (viewRoute.page) {
+      case 'hosts':
+        return html`${this.renderApiError()}<main><ca-hosts .hosts=${snap.hosts}></ca-hosts></main>`;
+      case 'trends':
+        return html`${this.renderApiError()}<main><ca-trends .view=${snap.trends} days=${viewRoute.days} from=${viewRoute.from} to=${viewRoute.to}
+            tz=${viewRoute.tz || browserZone()} group=${viewRoute.group} .groups=${runGroups(snap.runs)} .panels=${snap.info.panels}
+            tab=${viewRoute.trendsTab} ?exported=${!!snap.info.export}></ca-trends></main>`;
+      default: {
+        const tab = this.selectedTab();
+        return html`${this.renderTabs(derived, busy)} ${this.renderApiError()}
+            <main class=${viewRoute.tab === 'stream' ? 'stream' : ''}
+              ><div id="view" class="view" role="tabpanel" aria-labelledby=${tab >= 0 ? tabId(tab) : nothing}
+                >${tabView({ snap, viewRoute, derived, q: this.qDraft ?? viewRoute.q, client: this.store.client, baseUrl: this.store.client.baseUrl })}</div></main>`;
+      }
+    }
+  }
+
+  /** The run button's label: the page of no run shown, else the run. */
+  private runButtonLabel(derived: RunDerived) {
+    switch (this.viewRoute.page) {
+      case 'hosts':
+        return this.hostsLabel();
+      case 'trends':
+        return this.trendsLabel();
+      default:
+        return this.runLabel(derived);
+    }
   }
 
   /**
@@ -487,17 +516,18 @@ export class CaMonitor extends LitElement {
    * without the host, which follows it), no report from its host (a hub; before
    * the run line, which the button may cut), its run line.
    */
-  private runLabel(hub: boolean, derived: RunDerived) {
+  private runLabel(derived: RunDerived) {
     const { snap, viewRoute } = this;
     const summary = runRow(snap.runs, snap.run);
     const activity = runActivity(summary, !!snap.state.procs?.alive);
     const dot = runTone(activity, summary?.tasks);
-    const host = hub ? (summary?.host_id ?? '') : '';
+    const host = snap.info.hosts ? (summary?.host_id ?? '') : '';
+    const mark = runMark(summary);
     return html`<span class="dot" data-tone=${toneAttr(dot)} aria-hidden="true"></span>
       <span class="rn" title=${host ? viewRoute.run : nothing}>${summary && host ? runIdOf(summary) : viewRoute.run || '—'}</span>
       ${host ? html`<span class="hostchip" title=${hostFact(host)}><span class="sr">${hostFact(host)}</span><span aria-hidden="true">${host}</span></span>` : nothing}
       ${activity === 'unresponsive' ? pill({ text: noReportLabel(), tone: 'attention', title: lastReport(hostOf(snap.hosts?.hosts, summary)) }) : nothing}
-      ${runMark(summary) ? pill({ ...runMark(summary)!, tone: 'muted' }) : nothing}
+      ${mark ? pill({ ...mark, tone: 'muted' }) : nothing}
       <span class="rs" title=${summary ? accountsTip(runLineAccounts(snap.state, summary)) : ''}>${summary ? runLine(snap.state, summary, derived) : ''}</span>`;
   }
 
@@ -524,14 +554,18 @@ export class CaMonitor extends LitElement {
     const { tries } = d.tries;
     const tasks = d.counts;
     // A tab's count is a total: neutral, never coloured by its worst part. Only a count of what is running is.
-    const badge = (id: Tab): [string | number, Tone] | null =>
-      id === 'tasks'
-        ? [tasks.total || '', 'neutral']
-        : id === 'journal'
-          ? [tries || '', 'neutral']
-          : id === 'procs'
-            ? [state.procs?.alive ? busy || '' : '', 'running']
-            : null;
+    const badge = (id: Tab): [string | number, Tone] | null => {
+      switch (id) {
+        case 'tasks':
+          return [tasks.total || '', 'neutral'];
+        case 'journal':
+          return [tries || '', 'neutral'];
+        case 'procs':
+          return [state.procs?.alive ? busy || '' : '', 'running'];
+        default:
+          return null;
+      }
+    };
     return tabBar(
       monitorTabs(this.snap.info.panels),
       this.viewRoute.tab,
