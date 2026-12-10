@@ -10,6 +10,22 @@ The changes not released yet are the fragments in [`changelog.d/`](changelog.d/)
 
 <!-- towncrier release notes start -->
 
+## [0.13.0] - 2026-12-10
+
+### Added
+
+- The public types are checked under ty as well as mypy and pyright. ty finds a misspelled field, a required field left out and the model of another task in a task call's params before anything runs. It reads a params model as pydantic's lax mode does, so a `str` for an `int` field passes, and so does any value for a field whose type is a class, such as `InputFile`.
+
+### Changed
+
+- Two tasks whose `changes` patterns may cover the same files never run at once: the queue starts neither while the other runs, so a failed attempt's removal of the files it created never takes the other's, and each file's change is one task's. This holds for every task the flow creates, also those after an `await`, which `contraagent check` does not see. The patterns are read as a file system that tells names apart by neither case nor Unicode form reads them (`Docs/**` covers `docs/a.md`), with a `?` or a set read as `*`, and two tasks in directories of which one is under the other are compared from the one above. `{unit}` in the patterns lets the tasks run together. `contraagent check` now says which tasks run one at a time for this. A runner of `WorkQueue` may say which tasks conflict (`conflicts(task, other)`), and the starvation guard counts a conflict as it counts a claim. The Lean specification proves that no task runs beside one it conflicts with, and that the test of two patterns misses no file.
+
+### Fixed
+
+- The monitor's task page says a task whose last attempt was cancelled is cancelled. It said Done, or Done on attempt 2 after an attempt that failed.
+- A launch on omp of a model billed to an OpenCode key no longer fails before it starts when `omp usage --json` reports the account's usage. The usage reading names the account of the OpenCode key, and its model is frozen: the account was set on the reading in place, which raised `ValidationError`. The reading is now copied with the account.
+- `Pipeline.run()` takes a `functools.partial` as the flow when no `run_id` is given: the run is named after the partial's function. It raised `AttributeError`, as a flow had to have a `__name__`. Another callable object gives its class's name.
+- `python_task` given a callable that is neither a function nor a method, such as a `functools.partial`, raises `TypeError` that says it takes a function or a method. It raised `AttributeError` with no `kind`, or a `TypeError` of `typing.get_type_hints` with one.
 ## [0.12.0] - 2026-11-26
 
 ### Added

@@ -1,1 +1,0 @@
-`python_task` given a callable that is neither a function nor a method, such as a `functools.partial`, raises `TypeError` that says it takes a function or a method. It raised `AttributeError` with no `kind`, or a `TypeError` of `typing.get_type_hints` with one.
