@@ -16,7 +16,7 @@ import contextlib
 import json
 import threading
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Generator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -73,7 +73,7 @@ class _Lookup(BaseHTTPRequestHandler):
 
 
 @contextlib.contextmanager
-def _serving(task: Task) -> Iterator[None]:
+def _serving(task: Task) -> Generator[None]:
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Lookup)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     servers[task.unit] = f"http://127.0.0.1:{server.server_port}"

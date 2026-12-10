@@ -176,7 +176,7 @@ import re
 import sys
 import time
 import warnings
-from collections.abc import Awaitable, Callable, Coroutine, Generator, Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Generator, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from types import CodeType, FrameType, GeneratorType, TracebackType
 from typing import Any, Literal, NoReturn, Protocol
@@ -513,7 +513,7 @@ class FlowDriver:
                 await self.finish()
 
     @contextlib.contextmanager
-    def driving(self) -> Iterator[FlowDriver]:
+    def driving(self) -> Generator[FlowDriver]:
         """Drive flows until the block ends: from the running event loop (`settle`,
         `finish`), or, where none runs, from this thread (`settle_here`, `finish_here`).
         RuntimeError when another driver drives the running event loop's flows (one run
@@ -1137,7 +1137,7 @@ class _Wait(collections.abc.Coroutine[Any, Any, Any]):
         self._used = True
         if val is None and tb is None:
             return self._steps.throw(typ)
-        return self._steps.throw(typ, val, tb)  # pyright: ignore[reportCallIssue, reportArgumentType]
+        return self._steps.throw(typ, val, tb)
 
     def close(self) -> None:
         self._steps.close()
@@ -1231,7 +1231,7 @@ _NEVER_AWAITED = re.compile(r"coroutine '(.+)' was never awaited")
 
 
 @contextlib.contextmanager
-def never_awaited() -> Iterator[list[str]]:
+def never_awaited() -> Generator[list[str]]:
     """Collect, while the block runs, each coroutine that was never awaited (Python's
     RuntimeWarning "coroutine ... was never awaited", given when the coroutine is
     dropped): one line each, naming it and where it was dropped. Those warnings are
@@ -1254,7 +1254,7 @@ def never_awaited() -> Iterator[list[str]]:
             )
 
         warnings.filterwarnings("always", message=_NEVER_AWAITED.pattern, category=RuntimeWarning)
-        warnings.showwarning = show
+        warnings.showwarning = show  # ty: ignore[invalid-assignment]
         yield found
 
 

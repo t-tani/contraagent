@@ -1409,7 +1409,7 @@ def python_task(
     itself at its start, so a fresh attempt finds it running."""
 
     def wrap(f: Callable[..., Any]) -> PythonTask[..., Any]:
-        named = kind or f.__name__
+        named = kind or f.__name__  # ty: ignore[missing-attribute]  # a function: typing.get_type_hints takes no other callable
         owner = f"python_task({named!r})"
         _check_kind(owner, named)
         signature = _checked_signature(owner, f)
@@ -1510,7 +1510,7 @@ CALL_OPTIONS = ("key", "after", "priority", "credential", "cancellable", "cwd")
 def declaration_of[T: AgentTask[Any, Any] | PythonTask[..., Any]](task: T) -> T:
     """The declaration of `task`: itself, or the one `options` made it from."""
     # `options` sets `_declaration` to a task of the same class as the copy.
-    return task._declaration if task._declaration is not None else task  # pyright: ignore[reportReturnType]
+    return typing.cast(T, task._declaration) if task._declaration is not None else task
 
 
 def _with_options[T: AgentTask[Any, Any] | PythonTask[..., Any]](task: T, options: _CallOptions) -> T:

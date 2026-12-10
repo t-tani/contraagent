@@ -228,7 +228,7 @@ class StubAgent(Backend):
         if cls is not None:
             view.light_launch = cls.light_launch
             view.cost_is_session_total = cls.cost_is_session_total
-            view.tool_deny_problem = cls.tool_deny_problem  # type: ignore[method-assign]
+            view.tool_deny_problem = cls.tool_deny_problem
         return view
 
     def launches_of(self, key: str, run: str | None = None) -> list[StubLaunch]:

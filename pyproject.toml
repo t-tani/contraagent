@@ -51,7 +51,8 @@ dev = [
     "httpx2>=2.3",          # fastapi.testclient (starlette 1.2 and later)
     "httpx>=0.27",          # fastapi.testclient under a starlette before 1.2 (the lowest-direct CI job)
     "ruff>=0.6",
-    "pyright>=1.1.400",
+    "ty>=1.3",
+    "pyright>=1.1.400",     # tests: `--verifytypes`, and the public types under `strict`
     "contraagent[hub]",
     "pytest-xdist>=3.8",
     "griffe==2.3.0",        # tests/api: the public API snapshot; `griffe check`
@@ -171,12 +172,11 @@ patch = ["subprocess"]
 show_missing = true
 skip_covered = true
 
-[tool.pyright]
-pythonVersion = "3.12"
-typeCheckingMode = "standard"
+[tool.ty.src]
 include = ["src"]
-venvPath = "."
-venv = ".venv"
+
+[tool.ty.terminal]
+error-on-warning = true   # a deprecated call or an ignore comment that silences nothing fails too
 
 [tool.ruff]
 line-length = 140

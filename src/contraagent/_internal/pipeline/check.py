@@ -20,7 +20,7 @@ import sys
 import sysconfig
 import tempfile
 import traceback
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import GeneratorType
@@ -646,7 +646,7 @@ def _listed(model: str, listed: set[str]) -> bool:
 
 
 @contextlib.contextmanager
-def _warnings_of(logger_name: str) -> Iterator[list[str]]:
+def _warnings_of(logger_name: str) -> Generator[list[str]]:
     """The warnings `logger_name` (and its children) log inside the block."""
     caught: list[str] = []
 

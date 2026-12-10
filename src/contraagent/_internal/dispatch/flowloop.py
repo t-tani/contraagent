@@ -76,7 +76,7 @@ import logging
 import sys
 import time
 import weakref
-from collections.abc import AsyncGenerator, Callable, Coroutine, Generator, Iterator
+from collections.abc import AsyncGenerator, Callable, Coroutine, Generator
 from typing import Any, NoReturn, Protocol, TypeVarTuple, cast
 
 _logger = logging.getLogger(__name__)
@@ -135,7 +135,7 @@ def not_run_here(what: str) -> TypeError:
 
 def not_flow_code() -> contextlib.AbstractContextManager[None]:
     """`FlowLoop.not_flow_code()` of the flow loop that runs on this thread; nothing outside one."""
-    loop = asyncio._get_running_loop()  # pyright: ignore[reportPrivateUsage]
+    loop = asyncio._get_running_loop()
     return loop.not_flow_code() if isinstance(loop, FlowLoop) else contextlib.nullcontext()
 
 
@@ -238,7 +238,7 @@ class FlowLoop(asyncio.AbstractEventLoop):
         return asyncio.Task(cast(Coroutine[Any, Any, T], coro), loop=self, name=name, context=context)
 
     @contextlib.contextmanager
-    def not_flow_code(self) -> Iterator[None]:
+    def not_flow_code(self) -> Generator[None]:
         """Contraagent's own work that flow code calls: its time is not flow code's, so a
         slow step (`slow_s`) leaves it out."""
         self._own_depth += 1
@@ -300,7 +300,7 @@ class FlowLoop(asyncio.AbstractEventLoop):
     # --- the driver's side ----------------------------------------------------
 
     @contextlib.contextmanager
-    def caused_by(self, cause: Cause) -> Iterator[None]:
+    def caused_by(self, cause: Cause) -> Generator[None]:
         """Within the block, outside `drain()`, a callback scheduled has `cause`."""
         if self._draining:
             raise RuntimeError("FlowLoop.caused_by() is for the code that drives the loop, outside drain()")
@@ -322,9 +322,9 @@ class FlowLoop(asyncio.AbstractEventLoop):
     def drain(self) -> int:
         """Run callbacks until none is ready; how many ran. Call it outside any Task step of
         another event loop (see the module docstring)."""
-        previous = asyncio._get_running_loop()  # pyright: ignore[reportPrivateUsage]
+        previous = asyncio._get_running_loop()
         hooks = sys.get_asyncgen_hooks()
-        asyncio._set_running_loop(self)  # pyright: ignore[reportPrivateUsage]
+        asyncio._set_running_loop(self)
         sys.set_asyncgen_hooks(firstiter=self._asyncgen_firstiter, finalizer=self._asyncgen_finalizer)
         self._draining = True
         ran = 0
@@ -359,7 +359,7 @@ class FlowLoop(asyncio.AbstractEventLoop):
             self._draining = False
             self._cause = ()
             sys.set_asyncgen_hooks(*hooks)
-            asyncio._set_running_loop(previous)  # pyright: ignore[reportPrivateUsage]
+            asyncio._set_running_loop(previous)
         return ran
 
     def close_asyncgens(self) -> None:
@@ -378,7 +378,7 @@ class FlowLoop(asyncio.AbstractEventLoop):
             self.call_soon(self._aclose, agen)
 
     def _aclose(self, agen: AsyncGenerator[Any, Any]) -> None:
-        asyncio.Task(agen.aclose(), loop=self)  # pyright: ignore[reportArgumentType]
+        asyncio.Task(agen.aclose(), loop=self)
 
     async def shutdown_asyncgens(self) -> None:
         self.close_asyncgens()

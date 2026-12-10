@@ -647,7 +647,7 @@ class Pipeline:
                     graph.check_passes(graph.flow_call_created(call), f"flow call {call.id} ({call.function})", call.id)
                 elif event == "start":  # on record: it did something the run shows
                     parent = call.parent.id if call.parent is not None else None
-                    box = {"time_box": call.time_box, "started_at": call.started_at}
+                    box: dict[str, Any] = {"time_box": call.time_box, "started_at": call.started_at}
                     try:
                         run.record_flow_call("start", call.id, parent=parent, function=call.function, flow=graph.flow_path(call), **box)
                     except Exception as exc:  # the monitor's record only: the flow goes on

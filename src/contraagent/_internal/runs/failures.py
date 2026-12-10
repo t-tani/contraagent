@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Protocol
@@ -36,7 +36,7 @@ _report: ContextVar[RecordFailed | None] = ContextVar("contraagent_record_failed
 
 
 @contextlib.contextmanager
-def reported_to(report: RecordFailed | None) -> Iterator[None]:
+def reported_to(report: RecordFailed | None) -> Generator[None]:
     """The records that fail in the block are reported to `report`; None keeps the report in effect."""
     if report is None:
         yield

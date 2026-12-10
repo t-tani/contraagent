@@ -542,7 +542,7 @@ def create_app(
             app.openapi_schema = _openapi(app)
         return app.openapi_schema
 
-    app.openapi = openapi  # type: ignore[method-assign]
+    app.openapi = openapi
     return app
 
 

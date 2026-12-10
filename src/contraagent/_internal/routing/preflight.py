@@ -37,7 +37,7 @@ from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import ClassVar, Literal, get_args
+from typing import ClassVar, Literal, cast, get_args
 
 from pydantic import ConfigDict, Field
 
@@ -304,7 +304,7 @@ class PreflightStopped(ContraagentError):
 def check_policy(policy: object, where: str) -> PreflightPolicy:
     """`policy` when it is a preflight policy; else `ValueError` naming `where` (the setting) and the policies."""
     if isinstance(policy, str) and policy in PREFLIGHT_POLICIES:
-        return policy  # type: ignore[return-value]
+        return cast(PreflightPolicy, policy)
     raise ValueError(f"{where} = {policy!r} is not one of {', '.join(PREFLIGHT_POLICIES)}")
 
 

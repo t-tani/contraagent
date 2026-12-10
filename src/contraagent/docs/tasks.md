@@ -30,7 +30,9 @@ A task call passes the unit and an instance of the model:
 misspelled field, a value of another type, a required field left out and the model
 of another task before anything runs, and a function that takes any task with its
 params (`async def attempt[P: BaseModel, Out](task: AgentTask[P, Out], unit: str, params: P) -> Out`)
-keeps both types. The instance is of the model itself: one of a subclass carries
+keeps both types. ty finds the same, except where it reads the model as pydantic's
+lax mode does: a `str` for an `int` field passes, and so does any value for a field
+whose type is a class, such as `InputFile`. The instance is of the model itself: one of a subclass carries
 fields the model's JSON Schema does not describe, and raises `TypeError` at the call.
 A task declared without `params=` takes no params: it is typed `AgentTask[None, Out]`,
 called `tidy(unit)` or `tidy()`, and its params are `{}`; a call that gives it params

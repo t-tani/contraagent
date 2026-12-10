@@ -113,7 +113,7 @@ _TASK_FIELDS["max_continuations"] = (Union[Continuations, None], None)  # noqa: 
 _TASK_FIELDS["max_turns_growth"] = (Union[Growth, None], None)  # noqa: UP007
 
 #: `[tasks.<kind>]`, a task table: one kind's routing and budgets.
-TaskTable: type[BaseModel] = create_model(  # pyright: ignore[reportCallIssue]
+TaskTable: type[BaseModel] = create_model(
     "TaskTable",
     __base__=_TaskRouting,
     __doc__="`[tasks.<kind>]`, a task table: one kind's routing, budgets and failover chain.",
@@ -125,7 +125,7 @@ class PipelineFile(_Table):
     """A pipeline config file (`pipeline.toml`)."""
 
     defaults: DefaultsTable | None = None
-    tasks: dict[str, TaskTable] | None = Field(None, description="the task tables, by kind")  # pyright: ignore[reportInvalidTypeForm]
+    tasks: dict[str, TaskTable] | None = Field(None, description="the task tables, by kind")  # ty: ignore[invalid-type-form]
     credentials: dict[str, AnyCredential] | None = Field(
         None, description="identities a launch may authenticate as, by name; `ambient` is built in"
     )

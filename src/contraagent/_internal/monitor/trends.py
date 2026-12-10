@@ -410,7 +410,7 @@ def aggregate(digests: Iterable[dict[str, Any]], period: Period, groups: Mapping
     at = _Slots(period)
     days = [d.isoformat() for d in period.days]
     hours = (at.end - at.first) * SLOT_S // 3600
-    daily = [{"day": d, "cost_usd": {}, "attempts": 0, "ok": 0, "partial": 0} for d in days]
+    daily: list[dict[str, Any]] = [{"day": d, "cost_usd": {}, "attempts": 0, "ok": 0, "partial": 0} for d in days]
     kinds: dict[str, dict[str, Any]] = {}
     walls: dict[str, list[float]] = {}
     stops: dict[str, dict[str, Any]] = {}
@@ -432,7 +432,7 @@ def aggregate(digests: Iterable[dict[str, Any]], period: Period, groups: Mapping
         if not mine and started is None:
             continue
         if started is not None:
-            t = parse_iso(dg["started_at"]).astimezone(period.zone)  # type: ignore[union-attr]
+            t = parse_iso(dg["started_at"]).astimezone(period.zone)  # ty: ignore[missing-union-attribute]  # a day: a time
             starts[t.weekday()][t.hour] += 1
         cost: float | None = None
         n = ok = partial = 0

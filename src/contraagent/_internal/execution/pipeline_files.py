@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import contextlib
 import json
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -63,7 +63,7 @@ _capture: ContextVar[Written | None] = ContextVar("contraagent_capture", default
 
 
 @contextlib.contextmanager
-def capturing() -> Iterator[Written]:
+def capturing() -> Generator[Written]:
     """Keep what `log` and `save` write in this context (they still write their files)."""
     written = Written()
     token = _capture.set(written)
@@ -101,7 +101,7 @@ class NoCurrentRun(ContraagentError):
 
 
 @contextlib.contextmanager
-def writing_into(run_dir: str | Path, config: PipelineConfig | None = None) -> Iterator[Path]:
+def writing_into(run_dir: str | Path, config: PipelineConfig | None = None) -> Generator[Path]:
     """Make `run_dir`, started with `config`, the current run of `log`, `save` and
     `pipeline_table` in this context, until it exits."""
     path = Path(run_dir)

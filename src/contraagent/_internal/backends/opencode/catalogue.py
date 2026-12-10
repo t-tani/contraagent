@@ -27,7 +27,7 @@ def parse_models(stdout: str) -> dict[str, int | None]:
         name = line.strip()
         if line[:1].isspace() or not _MODEL_LINE.fullmatch(name):
             continue
-        at = _SPACE.match(stdout, pos).end()  # type: ignore[union-attr]
+        at = _SPACE.match(stdout, pos).end()  # ty: ignore[missing-union-attribute]  # \s* matches anywhere
         try:
             doc = decoder.raw_decode(stdout, at)[0] if stdout.startswith("{", at) else None
         except ValueError:

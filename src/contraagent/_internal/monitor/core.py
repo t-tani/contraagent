@@ -275,7 +275,7 @@ def _first_last(readings: list[dict[str, Any]]) -> dict[str, Any]:
     by: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for q in sorted((q for q in readings if q.get("observed_at")), key=lambda q: q["observed_at"]):
         by.setdefault((q.get("credential") or "", q.get("account") or ""), []).append(q)
-    accounts = [{"credential": c, "account": a, "first": qs[0], "last": qs[-1]} for (c, a), qs in by.items()]
+    accounts: list[dict[str, Any]] = [{"credential": c, "account": a, "first": qs[0], "last": qs[-1]} for (c, a), qs in by.items()]
     accounts.sort(key=lambda a: -(a["last"].get("seven_day_pct") or 0))
     return {"quota": accounts}
 
@@ -724,7 +724,7 @@ class Monitor:
             if j is None or str(j.get("ts", "")) < str(d.get("ts", "")):
                 deferred[d.get("key", "")] = d
         running = _running_keys(live)
-        nodes = []
+        nodes: list[dict[str, Any]] = []
         for r in rows:
             j = last.get(r["key"])
             if r["key"] in running:

@@ -32,7 +32,7 @@ EXISTS`); the version changes when a start has to change what a table holds.
 from __future__ import annotations
 
 import threading
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Generator
 from contextlib import contextmanager
 from typing import LiteralString
 
@@ -118,7 +118,7 @@ class PostgresHubStore:
     # --- connections -------------------------------------------------------------------
 
     @contextmanager
-    def _conn(self) -> Iterator[psycopg.Connection]:
+    def _conn(self) -> Generator[psycopg.Connection]:
         with self._lock:
             conn = self._idle.pop() if self._idle else None
         if conn is None or conn.closed:
