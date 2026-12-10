@@ -31,6 +31,22 @@ const tail = (p: string): string => {
   return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : p;
 };
 
+/** One fact of a definition: its label and its value. */
+type Fact = readonly [label: string, value: string | TemplateResult];
+
+/** The facts, each value after its label; a fact given as `false` is left out. */
+const factSpans = (facts: readonly (Fact | false)[]) =>
+  facts.filter((f): f is Fact => f !== false).map(([k, v]) => html`<span><i>${k}</i>${v}</span>`);
+
+/** A file's text: its source, highlighted, or its Markdown, rendered; an instructions file's `$unit` and `{{contract}}` picked out in both. */
+function fileText(f: DefinitionFile, source: boolean) {
+  const instructions = f.part === 'instructions';
+  if (source) {
+    return html`<pre class="df-text"><code class="hl">${unsafeHTML(instructions ? instructionsHtml(f.text) : highlight(f.text, f.path))}</code></pre>`;
+  }
+  return unsafeHTML(mdFile(f.text, instructions ? markInstructions : undefined));
+}
+
 interface DeclaredContract {
   io: string;
   path: string;
@@ -100,47 +116,29 @@ export class CaDefinition extends LitElement {
         ? row(def.output || '', msg('from the final message', { desc: "The task's output is the agent's last message of a session" }))
         : def.output || '';
     const preserve = def.preserve ?? [];
-    const facts: [string, string | TemplateResult][] = [
-      ...(def.base_kind
-        ? [
-            [implementationOfLabel(), html`<span class="jmono" title=${implementationOfTip()}>${def.base_kind}</span>`] as [
-              string,
-              TemplateResult,
-            ],
-          ]
-        : []),
-      [msg('Role'), def.role || msg('none', { id: 'none', desc: 'An empty value' })],
+    const validators = def.validators || [];
+    const none = msg('none', { id: 'none', desc: 'An empty value' });
+    const facts: (Fact | false)[] = [
+      !!def.base_kind && [implementationOfLabel(), html`<span class="jmono" title=${implementationOfTip()}>${def.base_kind}</span>`],
+      [msg('Role'), def.role || none],
       [
         dirs.length > 1 ? msg('Plugin directories') : msg('Plugin directory'),
-        dirs.length
-          ? html`${dirs.map((d, i) => html`${i ? ', ' : ''}<span class="jmono" title=${d}>${tail(d)}</span>`)}`
-          : msg('none', { id: 'none', desc: 'An empty value' }),
+        dirs.length ? html`${dirs.map((d, i) => html`${i ? ', ' : ''}<span class="jmono" title=${d}>${tail(d)}</span>`)}` : none,
       ],
-      [msg('Parameters'), def.params || msg('none', { id: 'none', desc: 'An empty value' })],
+      [msg('Parameters'), def.params || none],
       [
         msg('Output', { id: 'definition-output', desc: 'The output file of a task definition' }),
-        def.output_of
-          ? html`<span title=${outputOfTip()}>${row(output, outputOfText(def.output_of))}</span>`
-          : output || msg('none', { id: 'none', desc: 'An empty value' }),
+        def.output_of ? html`<span title=${outputOfTip()}>${row(output, outputOfText(def.output_of))}</span>` : output || none,
       ],
-      ...(preserve.length
-        ? [[preserveLabel(), html`<span class="jmono" title=${preserveTip()}>${preserve.join(', ')}</span>`] as [string, TemplateResult]]
-        : []),
-      ...((def.validators || []).length ? [[msg('Other checks'), (def.validators || []).join(', ')] as [string, string]] : []),
-      ...(Array.isArray(def.tools) && def.tools.length === 0
-        ? [
-            [
-              msg('Tools', { desc: "The coding agent's tools in a task definition" }),
-              msg('none', { id: 'none', desc: 'An empty value' }),
-            ] as [string, string],
-          ]
-        : []),
+      preserve.length > 0 && [preserveLabel(), html`<span class="jmono" title=${preserveTip()}>${preserve.join(', ')}</span>`],
+      validators.length > 0 && [msg('Other checks'), validators.join(', ')],
+      Array.isArray(def.tools) && def.tools.length === 0 && [msg('Tools', { desc: "The coding agent's tools in a task definition" }), none],
     ];
     const declared = Array.isArray(def['declared']) ? (def['declared'] as DeclaredContract[]) : [];
     // The role file this kind runs as goes first, open; other roles' files are folded.
     const isRole = (f: DefinitionFile) => f.part === 'agent' && !!def.role && f.path.replace(/^.*\//, '') === `${def.role}.md`;
     const files = [...(def.files || [])].sort((a, b) => Number(isRole(b)) - Number(isRole(a)));
-    return html`<div class="drv-facts" style="margin-bottom:10px">${facts.map(([k, v]) => html`<span><i>${k}</i>${v}</span>`)}</div>
+    return html`<div class="drv-facts" style="margin-bottom:10px">${factSpans(facts)}</div>
       ${
         declared.length
           ? html`<h4 class="sect-h">${msg('Checked files')}</h4>
@@ -165,24 +163,21 @@ export class CaDefinition extends LitElement {
     const first = def.line ?? 1;
     const lines = src ? src.text.replace(/\n$/, '').split('\n').length : 0;
     const retryOn = def.retry_on ?? [];
-    const facts: [string, string | TemplateResult][] = [
-      [msg('Parameters'), def.params && def.params !== 'none' ? def.params : msg('none', { id: 'none', desc: 'An empty value' })],
+    const validators = def.validators || [];
+    const none = msg('none', { id: 'none', desc: 'An empty value' });
+    const facts: (Fact | false)[] = [
+      [msg('Parameters'), def.params && def.params !== 'none' ? def.params : none],
       [
         msg('Output', { id: 'definition-output', desc: 'The output file of a task definition' }),
-        def.output && def.output !== 'none' ? def.output : msg('none', { id: 'none', desc: 'An empty value' }),
+        def.output && def.output !== 'none' ? def.output : none,
       ],
-      ...((def.validators || []).length ? [[msg('Other checks'), (def.validators || []).join(', ')] as [string, string]] : []),
-      ...(def.retries
-        ? [[retriesLabel(), html`<span title=${retryTip()}>${retriesText(def.retries)}</span>`] as [string, TemplateResult]]
-        : []),
-      ...(def.retries && retryOn.length
-        ? [
-            [retriedExceptionsLabel(), html`<span class="jmono" title=${retriedExceptionsTip()}>${retryOn.join(', ')}</span>`] as [
-              string,
-              TemplateResult,
-            ],
-          ]
-        : []),
+      validators.length > 0 && [msg('Other checks'), validators.join(', ')],
+      !!def.retries && [retriesLabel(), html`<span title=${retryTip()}>${retriesText(def.retries)}</span>`],
+      !!def.retries &&
+        retryOn.length > 0 && [
+          retriedExceptionsLabel(),
+          html`<span class="jmono" title=${retriedExceptionsTip()}>${retryOn.join(', ')}</span>`,
+        ],
     ];
     return html`${def.signature ? html`<div class="py-sig hl">${unsafeHTML(highlight(`def ${def.signature}`, 'python'))}</div>` : nothing}
       <div class="py-where">
@@ -191,7 +186,7 @@ export class CaDefinition extends LitElement {
         }
       </div>
       ${def.doc ? html`<div class="py-doc">${def.doc}</div>` : nothing}
-      <div class="drv-facts" style="margin-bottom:12px">${facts.map(([k, v]) => html`<span><i>${k}</i>${v}</span>`)}</div>
+      <div class="drv-facts" style="margin-bottom:12px">${factSpans(facts)}</div>
       ${
         src
           ? html`<h4 class="sect-h">${msg('Source')}</h4>
@@ -206,7 +201,6 @@ export class CaDefinition extends LitElement {
   private file(f: DefinitionFile, isRole = false, hasRole = false) {
     const id = `${f.part}|${f.path}`;
     const isMd = /\.md$/i.test(f.path);
-    const instructions = f.part === 'instructions';
     const showSource = !isMd || this.source.has(id);
     // Of the role files, only the one this kind uses opens by default.
     const openFirst = f.part === 'agent' && hasRole ? isRole : OPEN_FIRST.has(f.part);
@@ -231,13 +225,7 @@ export class CaDefinition extends LitElement {
             : nothing
         }
       </div>
-      ${
-        !isOpen
-          ? nothing
-          : showSource
-            ? html`<pre class="df-text"><code class="hl">${unsafeHTML(instructions ? instructionsHtml(f.text) : highlight(f.text, f.path))}</code></pre>`
-            : unsafeHTML(mdFile(f.text, instructions ? markInstructions : undefined))
-      }
+      ${isOpen ? fileText(f, showSource) : nothing}
     </div>`;
   }
 }
