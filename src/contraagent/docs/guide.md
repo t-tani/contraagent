@@ -90,7 +90,7 @@ for another port).
 - A coroutine never awaited never runs: `await sub(u)`, or
   `asyncio.gather(sub(u), ...)` for flow calls of their own, not `sub(u)`.
   `contraagent check` reports a coroutine never awaited as an error, the run logs
-  a warning, and mypy and pyright report it too.
+  a warning, and mypy, pyright and ty report it too.
 - Flow code must take the same path for the same outputs, or a resumed run
   creates different tasks: a random choice or the clock belongs in a Python task.
 - Flow code between two `await`s runs on the thread of the event loop that

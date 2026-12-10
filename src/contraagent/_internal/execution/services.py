@@ -39,7 +39,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -179,7 +179,7 @@ class Services:
         return _Holding(self, runner, on_failed)
 
     @contextmanager
-    def held(self, task: Task) -> Iterator[None]:
+    def held(self, task: Task) -> Generator[None]:
         """Hold every service `task` claims while the block runs: started first when not
         up; none for a task the run plays. ServiceFailed, before the block, when one cannot
         start."""
@@ -297,7 +297,7 @@ class Services:
 
 
 @contextmanager
-def _running(task: Task, addresses: Mapping[str, str | None]) -> Iterator[None]:
+def _running(task: Task, addresses: Mapping[str, str | None]) -> Generator[None]:
     """`task` runs here, holding the services of `addresses` (`service_address`)."""
     held, claims = _addresses.set(addresses), _claims.set(tuple(task.claims))
     try:

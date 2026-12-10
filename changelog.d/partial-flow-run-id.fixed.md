@@ -1,0 +1,1 @@
+`Pipeline.run()` takes a `functools.partial` as the flow when no `run_id` is given: the run is named after the partial's function. It raised `AttributeError`, as a flow had to have a `__name__`. Another callable object gives its class's name.

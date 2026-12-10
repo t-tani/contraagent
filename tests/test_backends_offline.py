@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 
+from contraagent._internal.backends import opencode_key
 from contraagent._internal.backends.base import temp_root
 from contraagent.backends import ClaudeBackend, Launch, LaunchResult, OmpBackend, OmpRpcBackend, Stop
 from contraagent.config import ApiKey, Limits
@@ -160,6 +161,16 @@ def test_omp_reports_tokens_cost_and_the_accounts_usage(tmp_path):
     assert (reading.five_hour_pct, reading.seven_day_pct, reading.status) == (5.0, 79.0, "allowed")
     assert reading.seven_day_resets_at == "2026-10-14T12:00:00+00:00" and reading.observed_at
     assert backend.run(launch).quota[0] == reading  # read again at each launch: the latest request's
+
+
+def test_omp_s_reading_for_an_opencode_key_is_of_the_account_the_key_bills(tmp_path):
+    """omp names no account for an OpenCode key: the reading is of the key's own."""
+    bindir = fake_cli(tmp_path, "omp", OMP_ACCOUNTED.replace('"anthropic"', '"opencode-go"'))
+    backend = OmpBackend(base_env={"PATH": f"{bindir}{os.pathsep}/usr/bin:/bin", "OPENCODE_API_KEY": "sk-test-go"})
+    launch = Launch(prompt="hello", label="t", model="opencode-go/glm-5.3", cwd=tmp_path, limits=Limits(timeout_s=30))
+    [reading] = backend.run(launch).quota
+    assert reading.account == opencode_key.account_of_key("sk-test-go")
+    assert reading.five_hour_pct == 5.0
 
 
 def test_omp_ends_a_launch_past_its_cost_cap(tmp_path):

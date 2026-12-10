@@ -31,7 +31,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import tempfile
 from pathlib import Path
 
 from contraagent._internal.backends.wire import positive_int
@@ -116,6 +115,6 @@ def make(root: Path, source: Path, *, logins: bool, models: dict | None, link_mo
 def _replace(directory: Path, name: str, create) -> None:
     """Create the link `name` in `directory` under a temporary name with `create(path)`, then
     rename it over (a file is written by `write_document`)."""
-    tmp = Path(tempfile.mktemp(prefix=f".{name}.", dir=directory))
+    tmp = directory / f".{name}.{os.urandom(4).hex()}"
     create(tmp)
     os.replace(tmp, directory / name)

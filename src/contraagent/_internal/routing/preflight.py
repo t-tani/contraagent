@@ -56,7 +56,7 @@ _logger = logging.getLogger(__name__)
 #: (run it on the first route that answered, of the same credential), `stop` (refuse
 #: the run: `PreflightStopped`), `off` (probe nothing).
 PreflightPolicy = Literal["substitute", "stop", "off"]
-PREFLIGHT_POLICIES: tuple[str, ...] = get_args(PreflightPolicy)
+PREFLIGHT_POLICIES: tuple[PreflightPolicy, ...] = get_args(PreflightPolicy)
 
 # One token of output is enough to know the route answers.
 PROBE_PROMPT = "Reply with the single word: ok"
@@ -304,7 +304,7 @@ class PreflightStopped(ContraagentError):
 def check_policy(policy: object, where: str) -> PreflightPolicy:
     """`policy` when it is a preflight policy; else `ValueError` naming `where` (the setting) and the policies."""
     if isinstance(policy, str) and policy in PREFLIGHT_POLICIES:
-        return policy  # type: ignore[return-value]
+        return policy
     raise ValueError(f"{where} = {policy!r} is not one of {', '.join(PREFLIGHT_POLICIES)}")
 
 

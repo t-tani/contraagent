@@ -554,7 +554,7 @@ def open_store(spec: str) -> HubStore:
         return MemoryHubStore()
     if spec.startswith(("postgres://", "postgresql://")):
         try:
-            from contraagent._internal.hub.postgres import PostgresHubStore  # type: ignore[import-not-found]
+            from contraagent._internal.hub.postgres import PostgresHubStore
         except ModuleNotFoundError as exc:
             raise ValueError(f"--store {spec.split('://')[0]}://: the Postgres store is not available ({exc})") from None
         return PostgresHubStore(spec)
@@ -590,7 +590,7 @@ def open_blobs(spec: str) -> BlobStore:
         return DirectoryBlobs(spec.removeprefix("dir:"))
     if spec.startswith("s3://"):
         try:
-            from contraagent._internal.hub.s3 import S3Blobs  # type: ignore[import-not-found]
+            from contraagent._internal.hub.s3 import S3Blobs
         except ModuleNotFoundError as exc:
             raise ValueError(f"--blobs s3://: the S3 blob store is not available ({exc})") from None
         return S3Blobs(spec)
