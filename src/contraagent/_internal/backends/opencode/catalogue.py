@@ -11,7 +11,8 @@ from contraagent._internal.backends.wire import positive_int
 ARGS = ("models", "--verbose")
 #: A model's line in `opencode models`: `provider/model`.
 _MODEL_LINE = re.compile(r"[\w.-]+/\S+")
-_SPACE = re.compile(r"\s*")
+#: Blank space, then the `{` of a model's JSON.
+_JSON_FOLLOWS = re.compile(r"\s*(?=\{)")
 
 
 def parse_models(stdout: str) -> dict[str, int | None]:
@@ -27,9 +28,9 @@ def parse_models(stdout: str) -> dict[str, int | None]:
         name = line.strip()
         if line[:1].isspace() or not _MODEL_LINE.fullmatch(name):
             continue
-        at = _SPACE.match(stdout, pos).end()  # ty: ignore[missing-union-attribute]  # \s* matches anywhere
+        follows = _JSON_FOLLOWS.match(stdout, pos)
         try:
-            doc = decoder.raw_decode(stdout, at)[0] if stdout.startswith("{", at) else None
+            doc = decoder.raw_decode(stdout, follows.end())[0] if follows else None
         except ValueError:
             doc = None
         limit = doc.get("limit") if isinstance(doc, dict) else None

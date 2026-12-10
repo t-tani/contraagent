@@ -37,7 +37,7 @@ class Rows[Row: BaseModel](list[Row]):
     def __get_pydantic_core_schema__(cls, source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
         args = typing.get_args(source)
         item = args[0] if args else Any
-        return core_schema.no_info_after_validator_function(cls, handler(list[item]))  # ty: ignore[invalid-type-form]
+        return core_schema.no_info_after_validator_function(cls, core_schema.list_schema(handler.generate_schema(item)))
 
 
 class RowsFile[Row: BaseModel](RootModel[Rows[Row]]):
@@ -65,6 +65,7 @@ def rows_model(output: Any) -> type[BaseModel] | None:
 
 def rows_file(row: type[BaseModel]) -> type[RowsFile[Any]]:
     """The schema of a file of `row`s."""
+    # A model known only at run time: no type checker reads a variable as a type argument.
     return RowsFile[row]  # ty: ignore[invalid-type-form]
 
 

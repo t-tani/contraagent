@@ -1254,6 +1254,7 @@ def never_awaited() -> Generator[list[str]]:
             )
 
         warnings.filterwarnings("always", message=_NEVER_AWAITED.pattern, category=RuntimeWarning)
+        # Python's way to replace it; ty refuses any function here, mypy and pyright do not.
         warnings.showwarning = show  # ty: ignore[invalid-assignment]
         yield found
 

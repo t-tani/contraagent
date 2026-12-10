@@ -4,6 +4,7 @@ here, what the run refuses and what the agent is given."""
 
 from __future__ import annotations
 
+import functools
 import json
 from typing import TYPE_CHECKING, Annotated
 
@@ -219,6 +220,20 @@ def test_a_python_tasks_parameters_are_named_and_json():
         @python_task
         def opaque(thing: Opaque) -> int:
             return 0
+
+
+def test_a_python_task_is_a_function_or_a_method():
+    def count(unit: str, text: str) -> int:
+        return len(text)
+
+    with pytest.raises(TypeError, match="python_task: takes a function or a method, not functools.partial"):
+        python_task(functools.partial(count, text="x"))
+
+    class Counter:
+        def count(self, unit: str, text: str) -> int:
+            return len(text)
+
+    assert python_task(Counter().count).kind == "count"
 
 
 def test_an_annotation_imported_for_the_type_checker_only_is_named_at_the_first_call(tmp_path):

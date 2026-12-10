@@ -11,14 +11,13 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, TypeAdapter, create_model
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, TypeAdapter
 
 from contraagent._internal.backends.credentials import AnyCredential
 from contraagent._internal.routing.kind_config import (
     MAX_CONTINUATIONS_LIMIT,
     MAX_CORRECTIONS_LIMIT,
     MAX_TURNS_GROWTH_LIMIT,
-    TASK_TABLE_KEYS,
 )
 from contraagent._internal.routing.preflight import PreflightPolicy
 
@@ -83,12 +82,6 @@ class DefaultsTable(_Routing):
     context_warn_pct: WarnPct | None = None
 
 
-def _budget(want: type | tuple[type, ...]) -> Any:
-    """The annotation of a budget key that takes the types `want` (never a bool), or no value."""
-    strict: dict[type, Any] = {int: StrictInt, float: StrictFloat}
-    return Union[tuple(strict[w] for w in (want if isinstance(want, tuple) else (want,))) + (None,)]  # noqa: UP007
-
-
 class _TaskRouting(_Routing):
     disallowed_tools: list[str] | None = Field(None, description='tools its launches may not use: "WebFetch", "Bash(git push:*)"')
     partial_on: list[Literal["timeout", "stalled"]] | None = Field(
@@ -105,27 +98,29 @@ class _TaskRouting(_Routing):
     )
 
 
-_TASK_FIELDS: dict[str, Any] = {key: (_budget(want), None) for key, want in TASK_TABLE_KEYS.items()}
-_TASK_FIELDS["timeout_s"] = (Union[Timeout, None], None)  # noqa: UP007
-_TASK_FIELDS["context_warn_pct"] = (Union[WarnPct, None], None)  # noqa: UP007
-_TASK_FIELDS["max_corrections"] = (Union[Corrections, None], None)  # noqa: UP007
-_TASK_FIELDS["max_continuations"] = (Union[Continuations, None], None)  # noqa: UP007
-_TASK_FIELDS["max_turns_growth"] = (Union[Growth, None], None)  # noqa: UP007
+class TaskTable(_TaskRouting):
+    """`[tasks.<kind>]`, a task table: one kind's routing, budgets and failover chain."""
 
-#: `[tasks.<kind>]`, a task table: one kind's routing and budgets.
-TaskTable: type[BaseModel] = create_model(
-    "TaskTable",
-    __base__=_TaskRouting,
-    __doc__="`[tasks.<kind>]`, a task table: one kind's routing, budgets and failover chain.",
-    **_TASK_FIELDS,
-)
+    max_turns: StrictInt | None = None
+    timeout_s: Timeout | None = None
+    max_budget_usd: StrictInt | StrictFloat | None = None
+    stall_s: StrictInt | StrictFloat | None = None
+    context_budget: StrictInt | None = None
+    context_warn_pct: WarnPct | None = None
+    max_denials: StrictInt | None = None
+    max_concurrent: StrictInt | None = None
+    retries: StrictInt | None = None
+    retry_backoff_base: StrictInt | StrictFloat | None = None
+    max_corrections: Corrections | None = None
+    max_continuations: Continuations | None = None
+    max_turns_growth: Growth | None = None
 
 
 class PipelineFile(_Table):
     """A pipeline config file (`pipeline.toml`)."""
 
     defaults: DefaultsTable | None = None
-    tasks: dict[str, TaskTable] | None = Field(None, description="the task tables, by kind")  # ty: ignore[invalid-type-form]
+    tasks: dict[str, TaskTable] | None = Field(None, description="the task tables, by kind")
     credentials: dict[str, AnyCredential] | None = Field(
         None, description="identities a launch may authenticate as, by name; `ambient` is built in"
     )

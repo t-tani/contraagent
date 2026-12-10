@@ -120,10 +120,15 @@ class Period:
 
     def day_of(self, ts: object) -> date | None:
         """The day of an ISO time in this period's time zone, when it is inside the period."""
+        t = self._time_of(ts)
+        return t.date() if t is not None else None
+
+    def _time_of(self, ts: object) -> datetime | None:
+        """An ISO time in this period's time zone, when it is inside the period."""
         t = parse_iso(ts)
         if t is None or not (self.opens <= t < self.closes):
             return None
-        return t.astimezone(self.zone).date()
+        return t.astimezone(self.zone)
 
     def as_dict(self) -> dict[str, Any]:
         return {"from": self.start.isoformat(), "to": self.end.isoformat(), "tz": self.tz, "days": [d.isoformat() for d in self.days]}
@@ -428,12 +433,11 @@ def aggregate(digests: Iterable[dict[str, Any]], period: Period, groups: Mapping
             mine = [(span[0], dg["total"])]  # the whole run on one day: its sums, not its slots
         else:
             mine = [(slot, s) for slot, s in dg["slots"] if at.holds(slot)]
-        started = period.day_of(dg.get("started_at"))
+        started = period._time_of(dg.get("started_at"))
         if not mine and started is None:
             continue
         if started is not None:
-            t = parse_iso(dg["started_at"]).astimezone(period.zone)  # ty: ignore[missing-union-attribute]  # a day: a time
-            starts[t.weekday()][t.hour] += 1
+            starts[started.weekday()][started.hour] += 1
         cost: float | None = None
         n = ok = partial = 0
         wall = 0.0
