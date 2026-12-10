@@ -48,6 +48,18 @@ const markContext = (x: GraphWordsContext): ((m: LayerMark) => MarkContext) => {
 /** Where a loop is, as its box and its passes name it: "Loop at flow.py:12". */
 const loopAt = (b: Pick<LoopBox, 'loop' | 'file'>): string => msg(str`Loop at ${where(b.loop, b.file)}`);
 
+/**
+ * A node's frame: failed when a task or a flow call of it failed, running while a task
+ * runs, done once every task finished. Finished (done and skipped) only sets the look;
+ * the node's count is of the tasks done.
+ */
+function lookOf(n: GraphNode): GraphNodeInput['look'] {
+  const c = n.counts;
+  if (c.failed || n.errors) return 'failed';
+  if (c.running) return 'running';
+  return c.done + c.skipped === c.total ? 'done' : undefined;
+}
+
 /** The executors' icons, as `executorIcon` draws them: `agent`, `python`. */
 const iconsOf = (n: GraphNode): string[] => (n.executor === 'mixed' ? ['agent', 'python'] : n.executor ? [n.executor] : []);
 
@@ -94,8 +106,7 @@ export function graphInput(m: LayerModel, x: GraphWordsContext, open = false): G
       counts: c,
       progress: { done: c.done, total: c.total, label: doneOf(c) },
       notes: exceptions(n, x.live).map(([cls, text]) => ({ text, tone: NOTE_TONE[cls] })),
-      // Finished (done and skipped) only sets the frame's look; the count is of the tasks done.
-      look: c.failed || n.errors ? 'failed' : c.running ? 'running' : c.done + c.skipped === c.total ? 'done' : undefined,
+      look: lookOf(n),
       // A function can be drawn open, where the layer is drawn with its functions (not in a loop's passes).
       ...(n.type === 'flow' && open ? { toggle: 'closed' as const } : {}),
     };
