@@ -3,7 +3,6 @@ import { html, nothing, svg } from 'lit';
 import { toneAttr } from '../../core/tone.js';
 import { legend as legendRow, type LegendItem } from '../../primitives/legend.js';
 import type { MarkMatrixInput } from '../../matrix/types.js';
-import { asBar } from '../marks.js';
 import { slotsOf, type GraphHost } from '../host.js';
 
 /**
@@ -52,10 +51,20 @@ function keyHints(h: GraphHost, matrix: MarkMatrixInput | null): string[] {
 }
 
 /** A status mark in a state's look, as the legend shows it. */
-const legendMark = (h: GraphHost, state: string, badge?: string) => {
+const legendMark = (h: GraphHost, state: string) => {
   const look = h.states[state];
-  return html`<i class="mark" data-tone=${toneAttr(look?.tone)} data-shape=${look?.shape ?? nothing} data-n=${badge ?? nothing}></i>`;
+  return html`<i class="mark" data-tone=${toneAttr(look?.tone)} data-shape=${look?.shape ?? nothing}></i>`;
 };
+
+/** The states of the marks the view draws, in the matrix or in the nodes; none in the node table. */
+function drawnStates(h: GraphHost, mx: MarkMatrixInput | null): string[] {
+  if (mx) return mx.rows.flatMap((r) => r.cells.flatMap((m) => (m ? [m.state] : [])));
+  if (h.asTable) return [];
+  return h.drawn.nodes.flatMap((n) => slotsOf(n, h.drawn.series).flatMap((s) => (s ? [s.m.state] : [])));
+}
+
+/** The dashes of an edge's line in the legend, by its style. */
+const DASHES = { solid: 'none', dotted: '0.1 4', dashed: '5 4' } as const;
 
 /**
  * What the view shows that needs a word: the states of the marks shown, the icons the
@@ -65,16 +74,7 @@ const legendMark = (h: GraphHost, state: string, badge?: string) => {
 function legend(h: GraphHost, mx: MarkMatrixInput | null) {
   const g = h.drawn;
   const flat = h.asTable && !mx;
-  // The marks drawn: a node with a bar draws its failed marks only (its badges none); the table draws none.
-  const marks = flat
-    ? []
-    : mx
-      ? mx.rows.flatMap((r) => r.cells).map((m) => m && { state: m.state, badge: undefined })
-      : g.nodes.flatMap((n) =>
-          slotsOf(n, g.series).map((s) => s && { state: s.m.state, badge: asBar(n, h.barAt) ? undefined : s.m.badge }),
-        );
-  const shown = marks.filter((m): m is { state: string; badge: string | undefined } => m !== null);
-  const present = new Set(shown.map((m) => m.state));
+  const present = new Set(drawnStates(h, mx));
   const styles = new Set(!mx && !flat ? [...g.edges, ...g.stubs].map((e) => e.style) : []);
   const edgeStyles =
     styles.size > 1 || (styles.size === 1 && !styles.has('solid'))
@@ -82,7 +82,7 @@ function legend(h: GraphHost, mx: MarkMatrixInput | null) {
       : [];
   const icons = new Set(mx ? mx.head.flat().flatMap((c) => c.icons ?? []) : g.nodes.flatMap((n) => n.icons ?? []));
   const line = (style: 'solid' | 'dotted' | 'dashed') =>
-    svg`<svg width="22" height="8" aria-hidden="true"><path class=${style} d="M1,4 H21" stroke-dasharray=${style === 'dashed' ? '5 4' : style === 'dotted' ? '0.1 4' : 'none'}></path></svg>`;
+    svg`<svg width="22" height="8" aria-hidden="true"><path class=${style} d="M1,4 H21" stroke-dasharray=${DASHES[style]}></path></svg>`;
   const edgeWord = { solid: h.words.solidEdge, dotted: h.words.dottedEdge, dashed: h.words.dashedEdge };
   const items: LegendItem[] = [
     ...Object.entries(h.states)
