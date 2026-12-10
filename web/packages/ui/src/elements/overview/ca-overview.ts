@@ -205,49 +205,10 @@ export class CaOverview extends LitElement {
   override render() {
     const s = this.state;
     const live = isRunLive(s, this.summary);
-    const busy = live ? liveActivities(s.procs).length : 0;
-    /** The run's limit (`run.json` `max_workers`); null when the run did not record one. */
-    const max = s.procs?.max_workers || null;
-    // Nothing went wrong: the run's card says so in a line each, and the problems and the outputs take no card of their own.
-    const clean = !this.hasProblems() && !this.badOutputs().length;
     // A run's own views: a trends panel is computed over a period, not for this run (the Trends page).
     const panels = this.info.panels.filter(isRunPanel);
-    // Running tasks need the width of their cards; while none runs, one line under the run's state.
-    // A run that is over runs nothing: its state says so.
-    const running = live && busy > 0;
     return html`<div class="ov">
-      <div class="band status ${clean ? 'clean' : ''}">
-        <div class="stack">
-          <section class="panel enter">
-            <h3 class="sr">${msg('Run')}</h3>
-            <ca-run-driver .procs=${s.procs} .summary=${this.summary} .plan=${s.plan} .host=${this.host}></ca-run-driver>
-            ${
-              clean
-                ? html`<div class="clean-lines">
-                  ${this.problems()}
-                  <div class="clean-out"><a class="hl" href="#" title=${msg('Checked files (OutputContract, InputContract)')}
-                    @click=${(e: Event) => this.nav(e, () => this.go('outputs'))}>${msg('Outputs')}</a>${this.outputs()}</div>
-                </div>`
-                : nothing
-            }
-          </section>
-          ${live && !running ? this.runningCard(live, busy, max) : nothing}
-        </div>
-        ${
-          clean
-            ? nothing
-            : html`<section class="panel enter problems">
-          <h3>${msg('Problems')}
-            <span class="r"><a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => emit(this, 'ca-navigate', { tab: 'journal', stop: 'bad' }))}>${msg('Failed attempts in history')}</a></span></h3>
-          ${this.problems()}
-        </section>
-        <section class="panel enter outputs">
-          <h3 title=${msg('Checked files (OutputContract, InputContract)')}><a class="hl" href="#" @click=${(e: Event) => this.nav(e, () => this.go('outputs'))}>${msg('Outputs')}</a></h3>
-          ${this.outputs()}
-        </section>`
-        }
-        ${running ? html`<div class="row">${this.runningCard(live, busy, max)}</div>` : nothing}
-      </div>
+      ${this.statusBand(live)}
       <section class="panel enter">
         <h3 title=${msg('Every task the run scheduled, by kind (plan.jsonl)')}>${msg('Pipeline')}
           ${live ? html`<span class="r">${this.progressLine()}</span>` : nothing}</h3>
@@ -320,6 +281,51 @@ export class CaOverview extends LitElement {
         <ca-timeline .journal=${s.journal} .plan=${s.plan} .procs=${s.procs} .live=${live} .run=${this.run}></ca-timeline>
       </section>
     </div>`;
+  }
+
+  /** The first band: the run's state, its problems and its outputs, and its running tasks while it is live. */
+  private statusBand(live: boolean) {
+    const s = this.state;
+    const busy = live ? liveActivities(s.procs).length : 0;
+    /** The run's limit (`run.json` `max_workers`); null when the run did not record one. */
+    const max = s.procs?.max_workers || null;
+    // Nothing went wrong: the run's card says so in a line each, and the problems and the outputs take no card of their own.
+    const clean = !this.hasProblems() && !this.badOutputs().length;
+    // Running tasks need the width of their cards; while none runs, one line under the run's state.
+    // A run that is over runs nothing: its state says so.
+    const running = live && busy > 0;
+    return html`<div class="band status ${clean ? 'clean' : ''}">
+        <div class="stack">
+          <section class="panel enter">
+            <h3 class="sr">${msg('Run')}</h3>
+            <ca-run-driver .procs=${s.procs} .summary=${this.summary} .plan=${s.plan} .host=${this.host}></ca-run-driver>
+            ${
+              clean
+                ? html`<div class="clean-lines">
+                  ${this.problems()}
+                  <div class="clean-out"><a class="hl" href="#" title=${msg('Checked files (OutputContract, InputContract)')}
+                    @click=${(e: Event) => this.nav(e, () => this.go('outputs'))}>${msg('Outputs')}</a>${this.outputs()}</div>
+                </div>`
+                : nothing
+            }
+          </section>
+          ${live && !running ? this.runningCard(live, busy, max) : nothing}
+        </div>
+        ${
+          clean
+            ? nothing
+            : html`<section class="panel enter problems">
+          <h3>${msg('Problems')}
+            <span class="r"><a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => emit(this, 'ca-navigate', { tab: 'journal', stop: 'bad' }))}>${msg('Failed attempts in history')}</a></span></h3>
+          ${this.problems()}
+        </section>
+        <section class="panel enter outputs">
+          <h3 title=${msg('Checked files (OutputContract, InputContract)')}><a class="hl" href="#" @click=${(e: Event) => this.nav(e, () => this.go('outputs'))}>${msg('Outputs')}</a></h3>
+          ${this.outputs()}
+        </section>`
+        }
+        ${running ? html`<div class="row">${this.runningCard(live, busy, max)}</div>` : nothing}
+      </div>`;
   }
 
   private runningCard(live: boolean, busy: number, max: number | null) {
