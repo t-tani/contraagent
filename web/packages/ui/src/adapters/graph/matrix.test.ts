@@ -8,13 +8,39 @@ describe('passMatrix', () => {
     const m = passMatrix(plan, [RUN, LOOP], `loop:${AT}`);
     expect(m?.box.passes).toBe(2 + 1);
     // c never entered the loop: no row.
-    expect(m?.rows.map((r) => [r.unit, r.passes, r.state])).toEqual([['a', 1, 'done'], ['b', 3, 'done'], ['d', 2, 'failed']]);
-    expect(m?.columns.map((c) => `${c.node.label}${c.passes.join('.')}`)).toEqual(['fix1', 'score1', 'check1', 'fix2', 'score2', 'check2', 'fix3', 'score3', 'check3']);
-    expect(m?.head.map((r) => r.map((h) => (h.type === 'pass' ? `P${h.pass}x${h.span}` : h.type === 'node' ? h.node.label : 'loop')))).toEqual([
+    expect(m?.rows.map((r) => [r.unit, r.passes, r.state])).toEqual([
+      ['a', 1, 'done'],
+      ['b', 3, 'done'],
+      ['d', 2, 'failed'],
+    ]);
+    expect(m?.columns.map((c) => `${c.node.label}${c.passes.join('.')}`)).toEqual([
+      'fix1',
+      'score1',
+      'check1',
+      'fix2',
+      'score2',
+      'check2',
+      'fix3',
+      'score3',
+      'check3',
+    ]);
+    expect(
+      m?.head.map((r) => r.map((h) => (h.type === 'pass' ? `P${h.pass}x${h.span}` : h.type === 'node' ? h.node.label : 'loop'))),
+    ).toEqual([
       ['P1x3', 'P2x3', 'P3x3'],
       ['fix', 'score', 'check', 'fix', 'score', 'check', 'fix', 'score', 'check'],
     ]);
-    expect(m?.rows[2]?.cells.map((c) => c?.key ?? null)).toEqual(['fix-d', 'score-d', 'check-d~2', 'fix-d~2', null, null, null, null, null]);
+    expect(m?.rows[2]?.cells.map((c) => c?.key ?? null)).toEqual([
+      'fix-d',
+      'score-d',
+      'check-d~2',
+      'fix-d~2',
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
     expect(passMatrix(plan, [RUN, LOOP], 'loop:99')).toBeNull();
     // Sorted by passes (most first) or by status (most severe first); a tie keeps the order.
     expect(sortRows(m?.rows ?? [], 'passes').map((r) => r.unit)).toEqual(['b', 'd', 'a']);
@@ -28,7 +54,14 @@ describe('passMatrix', () => {
 
     // The outer loop's passes: each outer pass a group of columns, the inner loop's passes nested in it.
     const o = passMatrix(plan, [RUN, SCAN], outerBox);
-    expect(o?.columns.map((c) => `${c.node.label}${c.passes.join('.')}`)).toEqual(['propose1', 'verify1.1', 'refine1.1', 'verify1.2', 'propose2', 'verify2.1']);
+    expect(o?.columns.map((c) => `${c.node.label}${c.passes.join('.')}`)).toEqual([
+      'propose1',
+      'verify1.1',
+      'refine1.1',
+      'verify1.2',
+      'propose2',
+      'verify2.1',
+    ]);
     const label = (h: NonNullable<typeof o>['head'][number][number]) =>
       h.type === 'pass' ? `P${h.pass}x${h.span}` : h.type === 'loop' ? `loop x${h.span}` : `${h.node.label}/${h.rows}`;
     expect(o?.head.map((r) => r.map(label))).toEqual([

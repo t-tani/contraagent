@@ -99,7 +99,8 @@ export function planOutcome(state: TaskState): Outcome {
 }
 
 /** Nothing is left to do for the task in this run: done, done after retrying, partial (its later tasks run on its output), skipped, or cancelled. */
-export const isFinished = (o: Outcome): boolean => o === 'done' || o === 'recovered' || o === 'partial' || o === 'skipped' || o === 'cancelled';
+export const isFinished = (o: Outcome): boolean =>
+  o === 'done' || o === 'recovered' || o === 'partial' || o === 'skipped' || o === 'cancelled';
 
 /** Every task of the run (from the plan, and from the journal for tasks the plan does not list), by key. */
 export function taskOutcomes(journal: readonly JournalRow[], plan: Plan): Map<string, TaskOutcome> {
@@ -149,7 +150,10 @@ export function taskOutcomes(journal: readonly JournalRow[], plan: Plan): Map<st
  * answer is computed once and shared by the tasks that wait for it, so a long chain of
  * tasks that did not start costs its length, not its length squared.
  */
-function notStartedCauses(nodes: ReadonlyMap<string, Pick<PlanNode, 'after'>>, out: ReadonlyMap<string, Pick<TaskOutcome, 'outcome'>>): Map<string, string | null> {
+function notStartedCauses(
+  nodes: ReadonlyMap<string, Pick<PlanNode, 'after'>>,
+  out: ReadonlyMap<string, Pick<TaskOutcome, 'outcome'>>,
+): Map<string, string | null> {
   const memo = new Map<string, string | null>();
   /** Being walked: an edge back to one closes a cycle, which the plan should not have. */
   const open = new Set<string>();
@@ -190,7 +194,11 @@ function notStartedCauses(nodes: ReadonlyMap<string, Pick<PlanNode, 'after'>>, o
 }
 
 /** One task's cause by a walk of its own (`notStartedCauses`), each task visited once. */
-function walkCause(nodes: ReadonlyMap<string, Pick<PlanNode, 'after'>>, out: ReadonlyMap<string, Pick<TaskOutcome, 'outcome'>>, key: string): string | null {
+function walkCause(
+  nodes: ReadonlyMap<string, Pick<PlanNode, 'after'>>,
+  out: ReadonlyMap<string, Pick<TaskOutcome, 'outcome'>>,
+  key: string,
+): string | null {
   const seen = new Set<string>();
   const rootOf = (k: string): string | null => {
     for (const dep of nodes.get(k)?.after ?? []) {
@@ -310,8 +318,7 @@ export function taskRows(outcomes: ReadonlyMap<string, TaskOutcome>, plan: Plan)
       wall_s: t.tries.reduce((s, r) => s + (r.wall_s || 0), 0),
       last_ts: last?.ts ?? '',
       last_stop: last?.stop ?? '',
-      waits_for:
-        t.outcome === 'waiting' ? (node?.after ?? []).filter((d) => !isFinished(outcomes.get(d)?.outcome ?? 'waiting')) : [],
+      waits_for: t.outcome === 'waiting' ? (node?.after ?? []).filter((d) => !isFinished(outcomes.get(d)?.outcome ?? 'waiting')) : [],
       claims: node?.claims ?? [],
       priority: node?.priority ?? 0,
     };

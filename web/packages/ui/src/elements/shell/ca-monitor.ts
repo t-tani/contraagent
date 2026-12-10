@@ -16,7 +16,14 @@ import {
 import { localized, msg, str } from '@lit/localize';
 import { LitElement, html, nothing, type PropertyValues } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
-import type { ChooseLocaleDetail, ChooseThemeDetail, FilterDetail, NavigateDetail, OpenTaskDetail, SelectRunDetail } from '../../core/events.js';
+import type {
+  ChooseLocaleDetail,
+  ChooseThemeDetail,
+  FilterDetail,
+  NavigateDetail,
+  OpenTaskDetail,
+  SelectRunDetail,
+} from '../../core/events.js';
 import { LOCALE_NAMES, allLocales, chooseLocale, configureLocales, getLocale, isLocale, type Locale } from '../../core/i18n.js';
 import { LocalMemory, flushMemory, keepMemory, memoryOf } from '../../core/memory.js';
 import { ScrollMemory } from '../../core/scroll.js';
@@ -158,7 +165,8 @@ export class CaMonitor extends LitElement {
   private readonly localMemory = new LocalMemory();
   /** Closes the run picker on a click outside it; listened for on the document only while the picker is open. */
   private readonly onOutsideClick = (e: MouseEvent): void => {
-    if (!e.composedPath().some((n) => n instanceof HTMLElement && (n.localName === 'ca-run-picker' || n.classList.contains('runbtn')))) this.pickerOpen = false;
+    if (!e.composedPath().some((n) => n instanceof HTMLElement && (n.localName === 'ca-run-picker' || n.classList.contains('runbtn'))))
+      this.pickerOpen = false;
   };
   private outsideClickOn = false;
   private readonly language: LocaleController;
@@ -168,7 +176,11 @@ export class CaMonitor extends LitElement {
   constructor() {
     super();
     this.language = new LocaleController(this, { locale: () => this.locale, pageWide: () => this.history === 'url' });
-    new ShortcutsController(this, (e) => this.onKey(e), () => this.shortcutScope);
+    new ShortcutsController(
+      this,
+      (e) => this.onKey(e),
+      () => this.shortcutScope,
+    );
   }
 
   /** The first paint waits for the reader's language: its module loads when first chosen. */
@@ -315,7 +327,12 @@ export class CaMonitor extends LitElement {
     else if (!sameTrends) void this.store.loadTrends(trendsQuery(viewRoute));
     this.pickDefaultRun();
     // A new place starts at the top; another selection in the same one (a definition, a view of the same task, the graph's) keeps the position.
-    const samePlace = !!before && before.page === viewRoute.page && before.run === viewRoute.run && before.tab === viewRoute.tab && before.key === viewRoute.key;
+    const samePlace =
+      !!before &&
+      before.page === viewRoute.page &&
+      before.run === viewRoute.run &&
+      before.tab === viewRoute.tab &&
+      before.key === viewRoute.key;
     if (cause !== 'replace' && !(cause === 'push' && samePlace)) this.pendingScroll = cause;
   }
 
@@ -383,7 +400,14 @@ export class CaMonitor extends LitElement {
     const name = msg(str`${this.snap.info.title} monitor`);
     if (!viewRoute) return name;
     const tab = monitorTabs(this.snap.info.panels).find((t) => t.id === viewRoute.tab)?.label ?? '';
-    const place = viewRoute.page === 'trends' ? trendsTitle() : viewRoute.page === 'hosts' ? msg('Hosts') : viewRoute.run ? facts(tab, viewRoute.run) : '';
+    const place =
+      viewRoute.page === 'trends'
+        ? trendsTitle()
+        : viewRoute.page === 'hosts'
+          ? msg('Hosts')
+          : viewRoute.run
+            ? facts(tab, viewRoute.run)
+            : '';
     return facts(place, name);
   }
 
@@ -430,9 +454,11 @@ export class CaMonitor extends LitElement {
         </button>
         <div class="hdr-right">
           ${nowLine(this, acts)}
-          ${snap.info.export
-            ? pill({ text: exportedLabel(snap.info.export), tone: 'muted', title: exportTip(snap.info.export) })
-            : connection(snap.connected)}
+          ${
+            snap.info.export
+              ? pill({ text: exportedLabel(snap.info.export), tone: 'muted', title: exportTip(snap.info.export) })
+              : connection(snap.connected)
+          }
           <ca-settings .theme=${this.themes.choice} .system=${this.themes.system} locale=${getLocale()}
             .locales=${this.locales ? allLocales.map((l) => ({ value: l, label: LOCALE_NAMES[l] })) : []}
             .keys=${keys ? this.keyHints(hostsPage || trendsPage) : []}></ca-settings>
@@ -440,16 +466,18 @@ export class CaMonitor extends LitElement {
         <ca-run-picker .runs=${snap.runs} current=${viewRoute.run} ?open=${this.pickerOpen} ?hub=${hub} .hosts=${snap.hosts?.hosts ?? []} page=${viewRoute.page}
           @ca-close=${() => this.closePicker()}></ca-run-picker>
       </header>
-      ${hostsPage
-        ? html`${this.renderApiError()}<main><ca-hosts .hosts=${snap.hosts}></ca-hosts></main>`
-        : trendsPage
-        ? html`${this.renderApiError()}<main><ca-trends .view=${snap.trends} days=${viewRoute.days} from=${viewRoute.from} to=${viewRoute.to}
+      ${
+        hostsPage
+          ? html`${this.renderApiError()}<main><ca-hosts .hosts=${snap.hosts}></ca-hosts></main>`
+          : trendsPage
+            ? html`${this.renderApiError()}<main><ca-trends .view=${snap.trends} days=${viewRoute.days} from=${viewRoute.from} to=${viewRoute.to}
             tz=${viewRoute.tz || browserZone()} group=${viewRoute.group} .groups=${runGroups(snap.runs)} .panels=${snap.info.panels}
             tab=${viewRoute.trendsTab} ?exported=${!!snap.info.export}></ca-trends></main>`
-        : html`${this.renderTabs(derived, acts.length)} ${this.renderApiError()}
+            : html`${this.renderTabs(derived, acts.length)} ${this.renderApiError()}
             <main class=${viewRoute.tab === 'stream' ? 'stream' : ''}
               ><div id="view" class="view" role="tabpanel" aria-labelledby=${tab >= 0 ? tabId(tab) : nothing}
-                >${tabView({ snap, viewRoute, derived, q: this.qDraft ?? viewRoute.q, client: this.store.client, baseUrl: this.store.client.baseUrl })}</div></main>`}
+                >${tabView({ snap, viewRoute, derived, q: this.qDraft ?? viewRoute.q, client: this.store.client, baseUrl: this.store.client.baseUrl })}</div></main>`
+      }
       <ca-toasts></ca-toasts>
     `;
   }
@@ -504,7 +532,14 @@ export class CaMonitor extends LitElement {
           : id === 'procs'
             ? [state.procs?.alive ? busy || '' : '', 'running']
             : null;
-    return tabBar(monitorTabs(this.snap.info.panels), this.viewRoute.tab, badge, (id) => this.navigate({ tab: id }), 'view', this.renderFilter(d));
+    return tabBar(
+      monitorTabs(this.snap.info.panels),
+      this.viewRoute.tab,
+      badge,
+      (id) => this.navigate({ tab: id }),
+      'view',
+      this.renderFilter(d),
+    );
   }
 
   /** The keys that work now and what each does, for the settings; a page of no run has no tabs and no filter. */

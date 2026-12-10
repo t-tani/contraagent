@@ -151,13 +151,7 @@ export function knownEvent(e: TranscriptEvent): KnownTranscriptEvent | null {
 export type RunMessage = S['RunEvent'];
 // `PanelMessage` is the one whose `event` is a plain string; every other row
 // would also fit its shape, so it is told apart by that, not with `Exclude`.
-type FixedRunMessage = RunMessage extends infer M
-  ? M extends { event: infer E }
-    ? string extends E
-      ? never
-      : M
-    : never
-  : never;
+type FixedRunMessage = RunMessage extends infer M ? (M extends { event: infer E } ? (string extends E ? never : M) : never) : never;
 export type PanelEventName = `panel:${string}`;
 /** A panel's message (its body, `PanelBody`), with its event name typed. */
 export interface PanelMessage extends Omit<S['PanelMessage'], 'event'> {

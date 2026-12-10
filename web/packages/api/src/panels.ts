@@ -46,7 +46,20 @@ export type TypedPanelBody =
 export type PanelBody = TypedPanelBody | JsonObject;
 
 /** The `type` of each typed body. */
-export const PANEL_TYPES = ['tiles', 'table', 'columns', 'lines', 'heatmap', 'hbars', 'status_grid', 'note', 'code', 'tree', 'embed', 'blocks'] as const;
+export const PANEL_TYPES = [
+  'tiles',
+  'table',
+  'columns',
+  'lines',
+  'heatmap',
+  'hbars',
+  'status_grid',
+  'note',
+  'code',
+  'tree',
+  'embed',
+  'blocks',
+] as const;
 
 /** `body` as a typed body, or null when it is any other JSON object (a JSON tree). */
 export function typedBody(body: unknown): TypedPanelBody | null {

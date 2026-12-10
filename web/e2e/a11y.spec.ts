@@ -17,7 +17,13 @@ const focused = (page: Page) =>
     let el = document.activeElement;
     while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
     return el
-      ? { tag: el.tagName, role: el.getAttribute('role'), cls: el.className, text: (el.textContent ?? '').trim(), active: el.getAttribute('aria-activedescendant') }
+      ? {
+          tag: el.tagName,
+          role: el.getAttribute('role'),
+          cls: el.className,
+          text: (el.textContent ?? '').trim(),
+          active: el.getAttribute('aria-activedescendant'),
+        }
       : null;
   });
 
@@ -183,7 +189,11 @@ test.describe('forced colours', () => {
   test('a status mark, the selected tab and a chosen option keep their shape', async ({ page }) => {
     await page.goto('/?run=docs&tab=overview');
     await feedReady(page);
-    const style = (sel: string, prop: string) => page.locator(sel).first().evaluate((e, p) => getComputedStyle(e).getPropertyValue(p), prop);
+    const style = (sel: string, prop: string) =>
+      page
+        .locator(sel)
+        .first()
+        .evaluate((e, p) => getComputedStyle(e).getPropertyValue(p), prop);
     // A mark of the graph: a fill of its own, where the page's fills are taken away.
     await expect(page.locator('ca-pipeline-graph .mark').first()).toBeVisible();
     expect(await style('ca-pipeline-graph .mark', 'background-color')).not.toBe('rgba(0, 0, 0, 0)');

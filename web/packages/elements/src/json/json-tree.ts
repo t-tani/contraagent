@@ -2,8 +2,7 @@ import { LitElement, html, type TemplateResult } from 'lit';
 import { property } from 'lit/decorators.js';
 import { base, prose } from '../styles/index.js';
 
-const isLeaf = (x: unknown): boolean =>
-  x === null || typeof x !== 'object' || (Array.isArray(x) ? !x.length : !Object.keys(x).length);
+const isLeaf = (x: unknown): boolean => x === null || typeof x !== 'object' || (Array.isArray(x) ? !x.length : !Object.keys(x).length);
 
 /**
  * Any JSON value as a foldable tree: the first level open, deeper levels folded.

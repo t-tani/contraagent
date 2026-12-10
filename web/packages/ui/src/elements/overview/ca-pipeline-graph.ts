@@ -1,6 +1,15 @@
 import type { Forecast, JournalRow, Plan } from '@contraagent/api';
 import '@contraagent/elements/graph/define';
-import { NARROW, arrange, extentOf, type CaeLayeredGraph, type EdgeStyle, type GraphInput, type GraphOrder, type LitMarks } from '@contraagent/elements/graph';
+import {
+  NARROW,
+  arrange,
+  extentOf,
+  type CaeLayeredGraph,
+  type EdgeStyle,
+  type GraphInput,
+  type GraphOrder,
+  type LitMarks,
+} from '@contraagent/elements/graph';
 import type { MarkMatrixInput } from '@contraagent/elements/matrix';
 import type { StateStyles } from '@contraagent/elements/primitives';
 import { localized, msg } from '@lit/localize';
@@ -229,9 +238,16 @@ export class CaPipelineGraph extends LitElement {
     }
     if (changed.has('run')) this.folds.clear();
     // A selection the drawing does not show (an outline's item, a link) opens the functions around it.
-    const hidden = changed.has('sel') && !!this.sel && !splitLayer(this.segments).loop && !parseSelection(this.graph, this.matrix, this.sel);
+    const hidden =
+      changed.has('sel') && !!this.sel && !splitLayer(this.segments).loop && !parseSelection(this.graph, this.matrix, this.sel);
     const structure =
-      changed.has('plan') || changed.has('layer') || changed.has('run') || changed.has('down') || changed.has('rev') || changed.has('budget') || hidden;
+      changed.has('plan') ||
+      changed.has('layer') ||
+      changed.has('run') ||
+      changed.has('down') ||
+      changed.has('rev') ||
+      changed.has('budget') ||
+      hidden;
     if (structure) {
       this.auto = autoLayer(this.plan);
       this.segments = this.layer ? this.layer.split('/') : this.auto;
@@ -444,11 +460,12 @@ export class CaPipelineGraph extends LitElement {
     // outline: a change between them (the first size report, a resize, a plan that gains a
     // function) keeps the graph's element, and with it the focus, the zoom and the pan.
     const side = this.controls && this.wide && this.tree.length > 0;
-    const part = !this.controls || !this.tree.length
-      ? nothing
-      : side
-        ? outline(this.oh, this.tree)
-        : html`<details class="odet"><summary>${msg('Outline of the flow')}</summary>${outline(this.oh, this.tree)}</details>`;
+    const part =
+      !this.controls || !this.tree.length
+        ? nothing
+        : side
+          ? outline(this.oh, this.tree)
+          : html`<details class="odet"><summary>${msg('Outline of the flow')}</summary>${outline(this.oh, this.tree)}</details>`;
     return html`<div class="whole ${side ? 'side' : ''}">${part}<div class="g">${this.renderGraph()}</div></div>`;
   }
 
@@ -488,7 +505,13 @@ export class CaPipelineGraph extends LitElement {
   }
 
   /** The places the outline unfolds on its own (`expanded`), and what they were found from. */
-  private unfolded: { current: Set<string>; open: Set<string>; selected: string; want: Set<string>; holds: Map<OutlineItem, boolean> } | null = null;
+  private unfolded: {
+    current: Set<string>;
+    open: Set<string>;
+    selected: string;
+    want: Set<string>;
+    holds: Map<OutlineItem, boolean>;
+  } | null = null;
   private unfoldedKeys(): Set<string> {
     const current = this.currentKeys();
     const selected = this.selectedItem();
@@ -543,7 +566,12 @@ export class CaPipelineGraph extends LitElement {
     if (item.layer.length < path.length || !startsWith(item.layer, path)) return null;
     // The place whose layer the item is in, and every place around it, down from the layer shown.
     const places: string[] = [];
-    for (let s = this.flowStats.get(item.type === 'fn' ? (this.flowStats.get(item.id)?.parent ?? '') : this.containerKey(item) ?? ''); s && s.layer.length >= path.length; s = this.flowStats.get(s.parent ?? '')) places.unshift(s.key);
+    for (
+      let s = this.flowStats.get(item.type === 'fn' ? (this.flowStats.get(item.id)?.parent ?? '') : (this.containerKey(item) ?? ''));
+      s && s.layer.length >= path.length;
+      s = this.flowStats.get(s.parent ?? '')
+    )
+      places.unshift(s.key);
     const inner = places[places.length - 1] ?? '';
     if (item.type === 'fn') {
       const s = this.flowStats.get(item.id);
@@ -565,7 +593,9 @@ export class CaPipelineGraph extends LitElement {
   /** The element as its outline sees it: the methods read `el`, not the object they are on. */
   private static outlineHost(el: CaPipelineGraph): OutlineHost {
     return {
-      get live() { return el.live; },
+      get live() {
+        return el.live;
+      },
       expanded(id) {
         const own = el.folds.get(id);
         if (own !== undefined) return own;
@@ -596,7 +626,11 @@ export class CaPipelineGraph extends LitElement {
         if (!at) {
           // Outside the layer shown: its layer, with it selected.
           const local = item.type === 'fn' ? (el.flowStats.get(item.id)?.id ?? '') : item.name;
-          emit(el, 'ca-navigate', { layer: item.layer.join('/') === el.auto.join('/') ? '' : item.layer.join('/'), unit: el.unit, sel: local });
+          emit(el, 'ca-navigate', {
+            layer: item.layer.join('/') === el.auto.join('/') ? '' : item.layer.join('/'),
+            unit: el.unit,
+            sel: local,
+          });
           return;
         }
         const { opened, closed } = el.memory();
@@ -621,17 +655,39 @@ export class CaPipelineGraph extends LitElement {
   private static partsHost(el: CaPipelineGraph): PipelineHost {
     return {
       el,
-      get plan() { return el.plan; },
-      get journal() { return el.journal; },
-      get run() { return el.run; },
-      get live() { return el.live; },
-      get sel() { return el.sel; },
-      get unit() { return el.unit; },
-      get segments() { return el.segments; },
-      get auto() { return el.auto; },
-      get graph() { return el.graph; },
-      get matrix() { return el.matrix; },
-      get links() { return el.links; },
+      get plan() {
+        return el.plan;
+      },
+      get journal() {
+        return el.journal;
+      },
+      get run() {
+        return el.run;
+      },
+      get live() {
+        return el.live;
+      },
+      get sel() {
+        return el.sel;
+      },
+      get unit() {
+        return el.unit;
+      },
+      get segments() {
+        return el.segments;
+      },
+      get auto() {
+        return el.auto;
+      },
+      get graph() {
+        return el.graph;
+      },
+      get matrix() {
+        return el.matrix;
+      },
+      get links() {
+        return el.links;
+      },
     };
   }
 }

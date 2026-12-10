@@ -14,8 +14,11 @@ describe('modelSwitch', () => {
   it('is empty for a single hop, and falls back to the route for a hop with no model', () => {
     expect(modelSwitch([{ route: 'r1', model: 'm', stop: 'completed' }])).toBe('');
     expect(modelSwitch(null)).toBe('');
-    expect(modelSwitch([{ route: 'hop 1', model: '', stop: 'timeout' }, { route: 'hop 2', model: '', stop: 'completed' }])).toBe(
-      'hop 1 (timed out) → hop 2',
-    );
+    expect(
+      modelSwitch([
+        { route: 'hop 1', model: '', stop: 'timeout' },
+        { route: 'hop 2', model: '', stop: 'completed' },
+      ]),
+    ).toBe('hop 1 (timed out) → hop 2');
   });
 });

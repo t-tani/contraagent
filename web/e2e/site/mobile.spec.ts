@@ -91,7 +91,9 @@ function smallTargets(page: Page, selector: string): Promise<string[]> {
         // A link inside a line of text.
         if (getComputedStyle(e).display === 'inline' && e.closest('p, li, td, dd, figcaption')) continue;
         if (r.width < 44 || r.height < 44)
-          found.push(`${Math.round(r.width)}×${Math.round(r.height)} "${(e.textContent || e.getAttribute('aria-label') || '').trim().slice(0, 40)}"`);
+          found.push(
+            `${Math.round(r.width)}×${Math.round(r.height)} "${(e.textContent || e.getAttribute('aria-label') || '').trim().slice(0, 40)}"`,
+          );
       }
     return [...new Set(found)];
   }, selector);
@@ -126,7 +128,9 @@ for (const { width, height, colorScheme } of PHONES) {
 
         // What scrolls inside itself leaves room beside it to scroll the page.
         const tall = await page.evaluate(() => {
-          const below = document.querySelector('mobile-starlight-toc nav')?.getBoundingClientRect().bottom ?? document.querySelector('header')!.getBoundingClientRect().bottom;
+          const below =
+            document.querySelector('mobile-starlight-toc nav')?.getBoundingClientRect().bottom ??
+            document.querySelector('header')!.getBoundingClientRect().bottom;
           return [...document.querySelectorAll<HTMLElement>(".ca-demo-frame[data-scroll='y'], .ca-demo-frame[style*='--ca-demo-height']")]
             .filter((f) => f.getBoundingClientRect().height > innerHeight - below)
             .map((f) => `${f.firstElementChild?.localName} ${Math.round(f.getBoundingClientRect().height)}px`);

@@ -25,7 +25,11 @@ export interface SectionsContext {
 /** What of `who` differs from `shown`: the agent, model and role the reader has not seen yet. */
 export function whoBeyond(who: Who | null | undefined, shown: Who | null | undefined): Who | null {
   if (!who || !shown) return who ?? null;
-  return { agent: who.agent === shown.agent ? '' : who.agent, model: who.model === shown.model ? '' : who.model, role: who.role === shown.role ? '' : who.role };
+  return {
+    agent: who.agent === shown.agent ? '' : who.agent,
+    model: who.model === shown.model ? '' : who.model,
+    role: who.role === shown.role ? '' : who.role,
+  };
 }
 
 /** The command line, and the prompt with what was not saved of it. */

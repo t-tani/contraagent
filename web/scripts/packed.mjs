@@ -40,7 +40,9 @@ try {
   tarballs.forEach((file, i) => {
     const manifest = manifests[i];
     const problems = [];
-    const files = tar(['-tzf', file]).split('\n').filter((p) => p && !p.endsWith('/'));
+    const files = tar(['-tzf', file])
+      .split('\n')
+      .filter((p) => p && !p.endsWith('/'));
     const images = files.filter((p) => IMAGE.test(p));
     if (images.length) problems.push(`${images.length} images: ${images.slice(0, 5).join(', ')}${images.length > 5 ? ', ...' : ''}`);
     const tests = files.filter((p) => TEST.test(p));

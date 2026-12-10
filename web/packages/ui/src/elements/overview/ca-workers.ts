@@ -68,9 +68,7 @@ export class CaWorkers extends LitElement {
             : html`<div class="wk ${a.cls}">${body}</div>`;
         },
       )}
-      ${free.map(
-        () => html`<div class="wk idle"><div class="wk-top"><b>${msg('Idle')}</b></div></div>`,
-      )}
+      ${free.map(() => html`<div class="wk idle"><div class="wk-top"><b>${msg('Idle')}</b></div></div>`)}
     </div>`;
   }
 }

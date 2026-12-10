@@ -14,7 +14,8 @@ describe('layoutGraph', () => {
     for (const b of g.boxes) m.set(`lbl:${b.id}`, { w: 150, h: 20 });
     return m;
   };
-  const overlap = (a: { x: number; y: number; w: number; h: number }, b: typeof a) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const overlap = (a: { x: number; y: number; w: number; h: number }, b: typeof a) =>
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   /** Every node, stub and box label as a rectangle, by id. */
   const obstacles = (g: LayerGraph, l: GraphLayout, sizes: Map<string, Size>) => {
     const out: [string, { x: number; y: number; w: number; h: number }][] = [];
@@ -30,8 +31,11 @@ describe('layoutGraph', () => {
   const check = (g: LayerGraph, l: GraphLayout, sizes: Map<string, Size>) => {
     const obs = obstacles(g, l, sizes);
     const nodes = obs.filter(([id]) => !id.startsWith('lbl:'));
-    for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) expect(overlap(nodes[i]![1], nodes[j]![1]), `${nodes[i]![0]} / ${nodes[j]![0]}`).toBe(false);
-    const inside = (a: { x: number; y: number; w: number; h: number }, b: typeof a) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
+    for (let i = 0; i < nodes.length; i++)
+      for (let j = i + 1; j < nodes.length; j++)
+        expect(overlap(nodes[i]![1], nodes[j]![1]), `${nodes[i]![0]} / ${nodes[j]![0]}`).toBe(false);
+    const inside = (a: { x: number; y: number; w: number; h: number }, b: typeof a) =>
+      a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
     for (const e of l.edges) {
       // An edge runs inside a box only when one of its ends is in it.
       for (const b of g.boxes) {
@@ -80,14 +84,20 @@ describe('layoutGraph', () => {
       for (const sg of [seg(r.from, r.from, r.v0 + 3, r.band), seg(r.to, r.from, r.band, r.band), seg(r.to, r.to, r.v1 + 3, r.band)]) {
         expect(inside(sg, box), `${r.box} return inside its box`).toBe(true);
         for (const [id, o] of obs) expect(overlap(sg, o), `${r.box} return over ${id}`).toBe(false);
-        for (const b of g.boxes) if (b.id.startsWith(`${r.box}.`)) expect(overlap(sg, l.at[b.id] as typeof box), `${r.box} return over ${b.id}`).toBe(false);
+        for (const b of g.boxes)
+          if (b.id.startsWith(`${r.box}.`)) expect(overlap(sg, l.at[b.id] as typeof box), `${r.box} return over ${b.id}`).toBe(false);
       }
     }
   };
 
   it('puts a point on every layer a long edge crosses, and its edge path goes around what is between', () => {
     // a -> b -> c -> d, and a -> d: the long edge passes layers 1 and 2 beside b and c.
-    const plan = planOf([node('a-u', 'u', 'a', 'done'), node('b-u', 'u', 'b', 'done', { after: ['a-u'] }), node('c-u', 'u', 'c', 'done', { after: ['b-u'] }), node('d-u', 'u', 'd', 'done', { after: ['c-u', 'a-u'] })]);
+    const plan = planOf([
+      node('a-u', 'u', 'a', 'done'),
+      node('b-u', 'u', 'b', 'done', { after: ['a-u'] }),
+      node('c-u', 'u', 'c', 'done', { after: ['b-u'] }),
+      node('d-u', 'u', 'd', 'done', { after: ['c-u', 'a-u'] }),
+    ]);
     const g = layerGraph(plan);
     const long = g.edgePaths.find((r) => r.from === 'kind:a' && r.to === 'kind:d');
     expect(long?.steps.map((s) => (isPoint(s.id) ? 'point' : s.id))).toEqual(['kind:a', 'point', 'point', 'kind:d']);
@@ -105,16 +115,29 @@ describe('layoutGraph', () => {
   it('reduces crossings with barycentre sweeps', () => {
     // Two chains given crosswise: x1 -> y2, x2 -> y1 must not cross.
     const plan = planOf([
-      node('x1-u', 'u', 'x1', 'done'), node('x2-u', 'u', 'x2', 'done'),
-      node('y1-u', 'u', 'y1', 'done', { after: ['x2-u'] }), node('y2-u', 'u', 'y2', 'done', { after: ['x1-u'] }),
+      node('x1-u', 'u', 'x1', 'done'),
+      node('x2-u', 'u', 'x2', 'done'),
+      node('y1-u', 'u', 'y1', 'done', { after: ['x2-u'] }),
+      node('y2-u', 'u', 'y2', 'done', { after: ['x1-u'] }),
     ]);
-    expect(rows(layerGraph(plan))).toEqual([['kind:x1', 'kind:x2'], ['kind:y2', 'kind:y1']]);
+    expect(rows(layerGraph(plan))).toEqual([
+      ['kind:x1', 'kind:x2'],
+      ['kind:y2', 'kind:y1'],
+    ]);
   });
 
   it('keeps a previous order: a point moves, the nodes do not', () => {
-    const before = planOf([node('a-u', 'u', 'a', 'done'), node('b-u', 'u', 'b', 'done', { after: ['a-u'] }), node('c-u', 'u', 'c', 'done', { after: ['b-u'] })]);
+    const before = planOf([
+      node('a-u', 'u', 'a', 'done'),
+      node('b-u', 'u', 'b', 'done', { after: ['a-u'] }),
+      node('c-u', 'u', 'c', 'done', { after: ['b-u'] }),
+    ]);
     const g1 = layerGraph(before);
-    const after = planOf([...before.nodes, node('d-u', 'u', 'd', 'pending', { after: ['c-u', 'a-u'] }), node('e-u', 'u', 'e', 'pending', { after: ['a-u'] })]);
+    const after = planOf([
+      ...before.nodes,
+      node('d-u', 'u', 'd', 'pending', { after: ['c-u', 'a-u'] }),
+      node('e-u', 'u', 'e', 'pending', { after: ['a-u'] }),
+    ]);
     const g2 = layerGraph(after, [], g1.order);
     expect(rows(g2)).toEqual([['kind:a'], ['kind:b', 'kind:e'], ['kind:c'], ['kind:d']]);
   });
@@ -149,9 +172,19 @@ describe('layoutGraph', () => {
     for (const down of [false, true]) {
       const g = layerGraph(plan, [RUN, LOOP], undefined, down);
       const into = g.edgePaths.find((r) => r.from === 'kind:s' && r.to === `kind:c@${AT}`);
-      expect(into?.steps.map((x) => (x.id.includes('|by:') ? 'beside' : isPoint(x.id) ? 'point' : x.id))).toEqual(['kind:s', 'beside', `loop:${AT}`, `kind:c@${AT}`]);
+      expect(into?.steps.map((x) => (x.id.includes('|by:') ? 'beside' : isPoint(x.id) ? 'point' : x.id))).toEqual([
+        'kind:s',
+        'beside',
+        `loop:${AT}`,
+        `kind:c@${AT}`,
+      ]);
       const out = g.edgePaths.find((r) => r.from === `kind:b@${AT}` && r.to === 'kind:w');
-      expect(out?.steps.map((x) => (x.id.includes('|by:') ? 'beside' : isPoint(x.id) ? 'point' : x.id))).toEqual([`kind:b@${AT}`, `loop:${AT}`, 'beside', 'kind:w']);
+      expect(out?.steps.map((x) => (x.id.includes('|by:') ? 'beside' : isPoint(x.id) ? 'point' : x.id))).toEqual([
+        `kind:b@${AT}`,
+        `loop:${AT}`,
+        'beside',
+        'kind:w',
+      ]);
       const sizes = sizesOf(g);
       check(g, layoutGraph(g, sizes, down), sizes);
     }
@@ -181,7 +214,6 @@ describe('layoutGraph', () => {
     expect((l.at['loop:30']?.w ?? 0) > (l.at['loop:30.33']?.w ?? 0)).toBe(true);
   });
 
-
   it("draws a loop's return from its last layer, along the band past its content, back to its first", () => {
     const g = layerGraph(reviewRun({ a: 1, b: 2 }), [RUN, LOOP]);
     const sizes = sizesOf(g);
@@ -194,8 +226,12 @@ describe('layoutGraph', () => {
     expect(r.from).toBe(last.x + last.w / 2);
     expect(r.band).toBe(box.y + box.h - RETURN_BAND / 2);
     // Up from the band into the first layer, with rounded corners; top to bottom, the same along x.
-    expect(returnPath({ box: 'b', from: 100, v0: 40, to: 20, v1: 40, band: 60 })).toBe('M100,43 L100,54 Q100,60 94,60 L26,60 Q20,60 20,54 L20,43');
-    expect(returnPath({ box: 'b', from: 100, v0: 40, to: 20, v1: 40, band: 60 }, true)).toBe('M43,100 L54,100 Q60,100 60,94 L60,26 Q60,20 54,20 L43,20');
+    expect(returnPath({ box: 'b', from: 100, v0: 40, to: 20, v1: 40, band: 60 })).toBe(
+      'M100,43 L100,54 Q100,60 94,60 L26,60 Q20,60 20,54 L20,43',
+    );
+    expect(returnPath({ box: 'b', from: 100, v0: 40, to: 20, v1: 40, band: 60 }, true)).toBe(
+      'M43,100 L54,100 Q60,100 60,94 L60,26 Q60,20 54,20 L43,20',
+    );
   });
 
   it('draws the return of a loop of one layer under its node, either side of its middle', () => {

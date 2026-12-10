@@ -1,0 +1,9 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 140,
+  "singleQuote": true,
+  // A Lit template (html`...`, css`...`) stays as written: its whitespace is what it renders.
+  "embeddedLanguageFormatting": "off",
+  // JSON is generated or written by pnpm; Markdown is documentation, read as written.
+  "ignorePatterns": ["**/*.json", "**/*.md", "**/*.mdx", "packages/ui/src/locales/**", "packages/api/src/schema.ts"]
+}

@@ -17,13 +17,30 @@
  * each with its panel, at rest.
  */
 
-.how { margin: 4rem 0 2rem; }
-.how-title { margin: 0; font-size: clamp(1.7rem, 1.1rem + 1.6vw, 2.5rem); line-height: 1.1; letter-spacing: -0.025em; color: var(--sl-color-white); text-wrap: balance; }
+.how {
+  margin: 4rem 0 2rem;
+}
+.how-title {
+  margin: 0;
+  font-size: clamp(1.7rem, 1.1rem + 1.6vw, 2.5rem);
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  color: var(--sl-color-white);
+  text-wrap: balance;
+}
 
 /* The steps, and a rail behind their numbers: grid items of the list, the rail under the steps
    (each number is opaque). Nothing here is positioned: in the wide scene, a step's words and
    panel are placed by the scene. */
-.how-steps { list-style: none; margin: 1.5rem 0 0; padding: 0; display: grid; grid-template-columns: 2rem minmax(0, 1fr); column-gap: 0.9rem; row-gap: 0.25rem; }
+.how-steps {
+  list-style: none;
+  margin: 1.5rem 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  column-gap: 0.9rem;
+  row-gap: 0.25rem;
+}
 .how-rail {
   grid-column: 1;
   grid-row: 1 / span var(--n);
@@ -34,15 +51,35 @@
   z-index: 0;
   list-style: none;
 }
-.how-rail-track { background: var(--sl-color-gray-5); }
+.how-rail-track {
+  background: var(--sl-color-gray-5);
+}
 .how-rail-fill {
   background: linear-gradient(to bottom, var(--sl-color-accent), color-mix(in srgb, var(--sl-color-accent) 45%, hsl(268 90% 66%)));
   transform-origin: 50% 0;
 }
-.how-step { grid-column: 1 / -1; grid-row: var(--r); z-index: 1; margin: 0; display: grid; grid-template-columns: 2rem minmax(0, 1fr); column-gap: 0.9rem; padding: 0.45rem 0.6rem 0.45rem 0; }
-.how-glow, .how-words { grid-column: 2; grid-row: 1; min-width: 0; }
-.how-words { z-index: 1; }
-.how-stage { grid-row: 2; }
+.how-step {
+  grid-column: 1 / -1;
+  grid-row: var(--r);
+  z-index: 1;
+  margin: 0;
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  column-gap: 0.9rem;
+  padding: 0.45rem 0.6rem 0.45rem 0;
+}
+.how-glow,
+.how-words {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+}
+.how-words {
+  z-index: 1;
+}
+.how-stage {
+  grid-row: 2;
+}
 /* The step on screen: a panel behind its words (a grid item in the same cell: no positioning, so the
    words' panel in the wide scene is placed by the scene, not by the step). */
 .how-glow {
@@ -72,7 +109,9 @@
   position: absolute;
   inset: -1px;
   border-radius: 50%;
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--sl-color-accent) 20%, transparent), 0 0 18px color-mix(in srgb, var(--sl-color-accent) 55%, transparent);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--sl-color-accent) 20%, transparent),
+    0 0 18px color-mix(in srgb, var(--sl-color-accent) 55%, transparent);
   opacity: 0;
   pointer-events: none;
 }
@@ -90,65 +129,224 @@
   color: var(--sl-color-gray-2);
   background: var(--sl-color-gray-6, var(--sl-color-gray-5));
 }
-.how-who[data-who='agent'] { color: var(--sl-color-text-accent); background: color-mix(in srgb, var(--sl-color-accent) 18%, transparent); }
-.how-step-title { display: inline; margin: 0; font-size: var(--sl-text-base); line-height: 1.3; color: var(--sl-color-white); }
-.how-text { margin: 0.2rem 0 0; font-size: var(--sl-text-sm); line-height: 1.5; color: var(--sl-color-gray-2); }
-.how-link { display: inline-block; margin-top: 0.2rem; font-size: var(--sl-text-sm); color: var(--sl-color-text-accent); }
+.how-who[data-who='agent'] {
+  color: var(--sl-color-text-accent);
+  background: color-mix(in srgb, var(--sl-color-accent) 18%, transparent);
+}
+.how-step-title {
+  display: inline;
+  margin: 0;
+  font-size: var(--sl-text-base);
+  line-height: 1.3;
+  color: var(--sl-color-white);
+}
+.how-text {
+  margin: 0.2rem 0 0;
+  font-size: var(--sl-text-sm);
+  line-height: 1.5;
+  color: var(--sl-color-gray-2);
+}
+.how-link {
+  display: inline-block;
+  margin-top: 0.2rem;
+  font-size: var(--sl-text-sm);
+  color: var(--sl-color-text-accent);
+}
 
 /* A stage's panel: a terminal or a message, from the CLI's real output. */
-.how-stage { grid-column: 2; min-width: 0; margin-top: 0.75rem; }
-.term, .chat {
+.how-stage {
+  grid-column: 2;
+  min-width: 0;
+  margin-top: 0.75rem;
+}
+.term,
+.chat {
   font: 12px/1.6 var(--sl-font-mono, var(--sl-font-system-mono));
   color: var(--sl-color-white);
 }
-.term p, .chat p { margin: 0; }
-.term pre { margin: 0; padding: 0; background: none; border: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
-.term-cmd { color: var(--sl-color-white); overflow-wrap: anywhere; }
-.term-cmd + .term-cmd, .term-out + .term-cmd, .run-figs + .term-cmd { margin-top: 0.6rem; }
-.term-p { color: var(--sl-color-gray-3); user-select: none; }
-.term-out { color: var(--sl-color-gray-2); margin-top: 0.25rem; }
-.term-md { color: var(--sl-color-gray-2); white-space: normal; }
-.term-md p { margin: 0 0 0.5rem; }
-.term-file { margin-top: 0.75rem !important; font-size: 11px; font-weight: 600; color: var(--sl-color-gray-3); text-transform: uppercase; letter-spacing: 0.04em; }
-.term-topics { list-style: none; margin: 0.3rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 1rem; color: var(--sl-color-gray-2); }
-.term-topics li { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.term-topics li::before { content: '- '; color: var(--sl-color-gray-3); }
-.term-code { margin-top: 0.3rem; }
-.code-l { display: grid; grid-template-columns: 2.4rem max-content; }
-.code-l code { background: none; padding: 0; font: inherit; white-space: pre; color: var(--sl-color-white); }
-.code-n { color: var(--sl-color-gray-3); text-align: right; padding-right: 0.8rem; opacity: 0.75; user-select: none; }
-.term-code { overflow-x: auto; }
+.term p,
+.chat p {
+  margin: 0;
+}
+.term pre {
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.term-cmd {
+  color: var(--sl-color-white);
+  overflow-wrap: anywhere;
+}
+.term-cmd + .term-cmd,
+.term-out + .term-cmd,
+.run-figs + .term-cmd {
+  margin-top: 0.6rem;
+}
+.term-p {
+  color: var(--sl-color-gray-3);
+  user-select: none;
+}
+.term-out {
+  color: var(--sl-color-gray-2);
+  margin-top: 0.25rem;
+}
+.term-md {
+  color: var(--sl-color-gray-2);
+  white-space: normal;
+}
+.term-md p {
+  margin: 0 0 0.5rem;
+}
+.term-file {
+  margin-top: 0.75rem !important;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--sl-color-gray-3);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.term-topics {
+  list-style: none;
+  margin: 0.3rem 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 1rem;
+  color: var(--sl-color-gray-2);
+}
+.term-topics li {
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.term-topics li::before {
+  content: '- ';
+  color: var(--sl-color-gray-3);
+}
+.term-code {
+  margin-top: 0.3rem;
+}
+.code-l {
+  display: grid;
+  grid-template-columns: 2.4rem max-content;
+}
+.code-l code {
+  background: none;
+  padding: 0;
+  font: inherit;
+  white-space: pre;
+  color: var(--sl-color-white);
+}
+.code-n {
+  color: var(--sl-color-gray-3);
+  text-align: right;
+  padding-right: 0.8rem;
+  opacity: 0.75;
+  user-select: none;
+}
+.term-code {
+  overflow-x: auto;
+}
 @media (min-width: 64rem) and (prefers-reduced-motion: no-preference) {
   .how:not(.how-flat) {
     /* In the window, a panel holds nothing focusable: no scroller either. */
-    .term-code { overflow: hidden; }
+    .term-code {
+      overflow: hidden;
+    }
   }
 }
-.term-code .t-keyword { color: hsl(268 85% 75%); }
-.term-code .t-string { color: hsl(150 60% 65%); }
-.term-code .t-number { color: hsl(38 90% 68%); }
-.term-code .t-constant { color: hsl(22 95% 68%); }
-.term-code .t-function { color: hsl(198 90% 72%); }
-.term-code .t-type { color: hsl(45 90% 70%); }
-.term-code .t-name { color: hsl(214 90% 78%); }
-:root[data-theme='light'] .term-code .t-keyword { color: hsl(268 60% 45%); }
-:root[data-theme='light'] .term-code .t-string { color: hsl(150 70% 26%); }
-:root[data-theme='light'] .term-code .t-number, :root[data-theme='light'] .term-code .t-type { color: hsl(32 90% 32%); }
-:root[data-theme='light'] .term-code .t-constant { color: hsl(18 85% 38%); }
-:root[data-theme='light'] .term-code .t-function { color: hsl(205 85% 34%); }
-:root[data-theme='light'] .term-code .t-name { color: hsl(222 70% 42%); }
-.ln { display: inline; }
-.ln-ok, .ln-pass { color: hsl(152 60% 58%); }
-.ln-bad, .ln-del { color: hsl(0 85% 72%); }
-.ln-warn { color: hsl(40 95% 65%); }
-.ln-read { color: var(--sl-color-text-accent); }
-.ln-add { color: hsl(152 60% 58%); }
-:root[data-theme='light'] .ln-ok, :root[data-theme='light'] .ln-pass, :root[data-theme='light'] .ln-add { color: hsl(152 75% 26%); }
-:root[data-theme='light'] .ln-bad, :root[data-theme='light'] .ln-del { color: hsl(0 70% 42%); }
-:root[data-theme='light'] .ln-warn { color: hsl(35 95% 30%); }
-.term-loop { font-size: 11.5px; }
-.slip + .slip { margin-top: 0.7rem; padding-top: 0.6rem; border-top: 1px dashed var(--sl-color-gray-5); }
-.chat-who { font-size: 11px; font-weight: 600; color: var(--sl-color-gray-3); text-transform: uppercase; letter-spacing: 0.04em; }
+.term-code .t-keyword {
+  color: hsl(268 85% 75%);
+}
+.term-code .t-string {
+  color: hsl(150 60% 65%);
+}
+.term-code .t-number {
+  color: hsl(38 90% 68%);
+}
+.term-code .t-constant {
+  color: hsl(22 95% 68%);
+}
+.term-code .t-function {
+  color: hsl(198 90% 72%);
+}
+.term-code .t-type {
+  color: hsl(45 90% 70%);
+}
+.term-code .t-name {
+  color: hsl(214 90% 78%);
+}
+:root[data-theme='light'] .term-code .t-keyword {
+  color: hsl(268 60% 45%);
+}
+:root[data-theme='light'] .term-code .t-string {
+  color: hsl(150 70% 26%);
+}
+:root[data-theme='light'] .term-code .t-number,
+:root[data-theme='light'] .term-code .t-type {
+  color: hsl(32 90% 32%);
+}
+:root[data-theme='light'] .term-code .t-constant {
+  color: hsl(18 85% 38%);
+}
+:root[data-theme='light'] .term-code .t-function {
+  color: hsl(205 85% 34%);
+}
+:root[data-theme='light'] .term-code .t-name {
+  color: hsl(222 70% 42%);
+}
+.ln {
+  display: inline;
+}
+.ln-ok,
+.ln-pass {
+  color: hsl(152 60% 58%);
+}
+.ln-bad,
+.ln-del {
+  color: hsl(0 85% 72%);
+}
+.ln-warn {
+  color: hsl(40 95% 65%);
+}
+.ln-read {
+  color: var(--sl-color-text-accent);
+}
+.ln-add {
+  color: hsl(152 60% 58%);
+}
+:root[data-theme='light'] .ln-ok,
+:root[data-theme='light'] .ln-pass,
+:root[data-theme='light'] .ln-add {
+  color: hsl(152 75% 26%);
+}
+:root[data-theme='light'] .ln-bad,
+:root[data-theme='light'] .ln-del {
+  color: hsl(0 70% 42%);
+}
+:root[data-theme='light'] .ln-warn {
+  color: hsl(35 95% 30%);
+}
+.term-loop {
+  font-size: 11.5px;
+}
+.slip + .slip {
+  margin-top: 0.7rem;
+  padding-top: 0.6rem;
+  border-top: 1px dashed var(--sl-color-gray-5);
+}
+.chat-who {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--sl-color-gray-3);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
 .chat-msg {
   margin-top: 0.5rem !important;
   padding: 0.9rem 1rem;
@@ -160,19 +358,62 @@
 }
 
 /* The run: one mark per task, in the order they finished, and its figures. */
-.run-marks { display: flex; flex-wrap: wrap; gap: 5px; margin: 0.7rem 0 0; max-width: 26rem; }
-.run-mark { width: 12px; height: 12px; border-radius: 50%; background: hsl(152 60% 50%); }
-.run-mark.is-python { border-radius: 3px; background: hsl(152 45% 42%); }
-.run-mark.is-fixed { box-shadow: 0 0 0 2px var(--sl-color-bg), 0 0 0 3.5px hsl(40 95% 60%); }
-.run-mark.is-switched { box-shadow: 0 0 0 2px var(--sl-color-bg), 0 0 0 3.5px hsl(198 90% 62%); }
-.run-figs { display: flex; flex-wrap: wrap; gap: 0.4rem 1.6rem; margin: 0.8rem 0 0; }
-.run-figs div { margin: 0; }
-.run-figs dt { font: 600 10.5px/1.3 var(--sl-font, var(--sl-font-system)); color: var(--sl-color-gray-3); text-transform: uppercase; letter-spacing: 0.04em; }
-.run-figs dd { margin: 0.1rem 0 0; font: 700 1.5rem/1.1 var(--sl-font, var(--sl-font-system)); color: var(--sl-color-white); font-variant-numeric: tabular-nums; }
+.run-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 0.7rem 0 0;
+  max-width: 26rem;
+}
+.run-mark {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: hsl(152 60% 50%);
+}
+.run-mark.is-python {
+  border-radius: 3px;
+  background: hsl(152 45% 42%);
+}
+.run-mark.is-fixed {
+  box-shadow:
+    0 0 0 2px var(--sl-color-bg),
+    0 0 0 3.5px hsl(40 95% 60%);
+}
+.run-mark.is-switched {
+  box-shadow:
+    0 0 0 2px var(--sl-color-bg),
+    0 0 0 3.5px hsl(198 90% 62%);
+}
+.run-figs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.6rem;
+  margin: 0.8rem 0 0;
+}
+.run-figs div {
+  margin: 0;
+}
+.run-figs dt {
+  font: 600 10.5px/1.3 var(--sl-font, var(--sl-font-system));
+  color: var(--sl-color-gray-3);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.run-figs dd {
+  margin: 0.1rem 0 0;
+  font: 700 1.5rem/1.1 var(--sl-font, var(--sl-font-system));
+  color: var(--sl-color-white);
+  font-variant-numeric: tabular-nums;
+}
 
 /* The window the panels appear in (the wide scene only). */
-.how-window { display: none; }
-.how-depth { display: none; }
+.how-window {
+  display: none;
+}
+.how-depth {
+  display: none;
+}
 
 /* Narrow screens, or reduced motion: the stages in order, each panel framed. */
 .how-stage {
@@ -181,12 +422,17 @@
   border: 1px solid var(--sl-color-gray-5);
   background: var(--sl-color-gray-7, var(--sl-color-black));
 }
-:root[data-theme='light'] .how-stage { background: hsl(228 33% 97%); }
-
+:root[data-theme='light'] .how-stage {
+  background: hsl(228 33% 97%);
+}
 
 @media (min-width: 64rem) and (prefers-reduced-motion: no-preference) {
   .how:not(.how-flat) {
-    .how-track { position: relative; height: calc(100svh + var(--shares) * 52svh); view-timeline: --how block; }
+    .how-track {
+      position: relative;
+      height: calc(100svh + var(--shares) * 52svh);
+      view-timeline: --how block;
+    }
     .how-pin {
       position: sticky;
       top: var(--sl-nav-height, 3.5rem);
@@ -196,21 +442,46 @@
       column-gap: 3rem;
       align-items: center;
     }
-    .how-left { grid-column: 1; align-self: center; }
-    .how-text { font-size: 0.8rem; line-height: 1.45; }
+    .how-left {
+      grid-column: 1;
+      align-self: center;
+    }
+    .how-text {
+      font-size: 0.8rem;
+      line-height: 1.45;
+    }
     /* The steps: who and what, and a link; a step's words go to the window, over its panel. */
-    .how-step { padding-block: 0.3rem; }
-    .how-steps { row-gap: 0.15rem; margin-top: 1.25rem; }
-    .how-step-title { font-size: 0.95rem; }
-    .how-link { display: inline; margin: 0 0 0 0.6rem; font-size: 0.8rem; }
+    .how-step {
+      padding-block: 0.3rem;
+    }
+    .how-steps {
+      row-gap: 0.15rem;
+      margin-top: 1.25rem;
+    }
+    .how-step-title {
+      font-size: 0.95rem;
+    }
+    .how-link {
+      display: inline;
+      margin: 0 0 0 0.6rem;
+      font-size: 0.8rem;
+    }
     /* The window, the words of the step on screen, and its panel: one box on the right. */
-    .how-pin { --wh: min(38rem, calc(100% - 3rem)); --ww: calc(54% - 1.5rem); }
-    .how-window, .how-stage, .how-text {
+    .how-pin {
+      --wh: min(38rem, calc(100% - 3rem));
+      --ww: calc(54% - 1.5rem);
+    }
+    .how-window,
+    .how-stage,
+    .how-text {
       position: absolute;
       right: 0;
       width: var(--ww);
     }
-    .how-window { top: calc(50% - var(--wh) / 2); height: var(--wh); }
+    .how-window {
+      top: calc(50% - var(--wh) / 2);
+      height: var(--wh);
+    }
     .how-text {
       z-index: 1;
       top: calc(50% - var(--wh) / 2 + 2.6rem);
@@ -223,7 +494,11 @@
       border-bottom: 1px dashed var(--sl-color-gray-5);
     }
     /* No grid lines: the scene is a grid, and a placed box would take its area as its frame. */
-    .how-stage { grid-area: auto; top: calc(50% - var(--wh) / 2 + 8.4rem); height: calc(var(--wh) - 8.8rem); }
+    .how-stage {
+      grid-area: auto;
+      top: calc(50% - var(--wh) / 2 + 8.4rem);
+      height: calc(var(--wh) - 8.8rem);
+    }
     .how-window {
       display: block;
       border-radius: 16px;
@@ -231,12 +506,35 @@
       background:
         radial-gradient(90% 60% at 100% 0%, color-mix(in srgb, var(--sl-color-accent) 10%, transparent), transparent 60%),
         color-mix(in srgb, var(--sl-color-black) 92%, var(--sl-color-accent));
-      box-shadow: 0 40px 100px -40px color-mix(in srgb, var(--sl-color-accent) 40%, transparent), 0 24px 60px -30px hsl(228 60% 4% / 0.6);
+      box-shadow:
+        0 40px 100px -40px color-mix(in srgb, var(--sl-color-accent) 40%, transparent),
+        0 24px 60px -30px hsl(228 60% 4% / 0.6);
     }
-    :root[data-theme='light'] & .how-window { background: radial-gradient(90% 60% at 100% 0%, color-mix(in srgb, var(--sl-color-accent) 8%, transparent), transparent 60%), hsl(228 40% 98%); box-shadow: 0 40px 100px -40px color-mix(in srgb, var(--sl-color-accent) 35%, transparent), 0 20px 50px -30px hsl(228 40% 30% / 0.25); }
-    .how-window-bar { display: flex; align-items: center; gap: 6px; padding: 0.7rem 1rem; border-bottom: 1px solid var(--sl-color-gray-5); font-size: 0.75rem; color: var(--sl-color-gray-3); }
-    .how-window-bar i { width: 9px; height: 9px; border-radius: 50%; background: var(--sl-color-gray-5); }
-    .how-window-bar span { margin-left: 0.6rem; }
+    :root[data-theme='light'] & .how-window {
+      background:
+        radial-gradient(90% 60% at 100% 0%, color-mix(in srgb, var(--sl-color-accent) 8%, transparent), transparent 60%), hsl(228 40% 98%);
+      box-shadow:
+        0 40px 100px -40px color-mix(in srgb, var(--sl-color-accent) 35%, transparent),
+        0 20px 50px -30px hsl(228 40% 30% / 0.25);
+    }
+    .how-window-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0.7rem 1rem;
+      border-bottom: 1px solid var(--sl-color-gray-5);
+      font-size: 0.75rem;
+      color: var(--sl-color-gray-3);
+    }
+    .how-window-bar i {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--sl-color-gray-5);
+    }
+    .how-window-bar span {
+      margin-left: 0.6rem;
+    }
     .how-stage {
       z-index: 1;
       margin: 0;
@@ -245,8 +543,13 @@
       background: none;
       overflow: hidden;
     }
-    :root[data-theme='light'] & .how-stage { background: none; }
-    .term, .chat { font-size: 12.5px; }
+    :root[data-theme='light'] & .how-stage {
+      background: none;
+    }
+    .term,
+    .chat {
+      font-size: 12.5px;
+    }
     /* Depth: a field behind the scene that moves slower than the page. */
     .how-depth {
       display: block;
@@ -254,23 +557,38 @@
       inset: -10% calc(50% - 50vw);
       z-index: -1;
       pointer-events: none;
-      background-image: radial-gradient(circle at center, color-mix(in srgb, var(--sl-color-gray-3) 22%, transparent) 1px, transparent 1.6px);
+      background-image: radial-gradient(
+        circle at center,
+        color-mix(in srgb, var(--sl-color-gray-3) 22%, transparent) 1px,
+        transparent 1.6px
+      );
       background-size: 24px 24px;
       -webkit-mask-image: radial-gradient(ellipse 50% 60% at 72% 50%, #000 20%, transparent 75%);
       mask-image: radial-gradient(ellipse 50% 60% at 72% 50%, #000 20%, transparent 75%);
     }
-    .how-pin { isolation: isolate; }
+    .how-pin {
+      isolation: isolate;
+    }
     /* A short screen: the words and steps closer together, so that they fit it in more fonts. */
     @media (max-height: 52rem) {
-      .how-steps { row-gap: 0.05rem; margin-top: 1rem; }
-      .how-step { padding-block: 0.2rem; }
+      .how-steps {
+        row-gap: 0.05rem;
+        margin-top: 1rem;
+      }
+      .how-step {
+        padding-block: 0.2rem;
+      }
     }
   }
 }
 
 /* The button that shows a cut output in full, and the carousel's controls: a narrow screen's. */
-.how-more { display: none; }
-.how-nav[hidden] { display: none; }
+.how-more {
+  display: none;
+}
+.how-nav[hidden] {
+  display: none;
+}
 
 /*
  * A narrow screen, once ./how-carousel.ts has made the carousel (.how-carousel): the
@@ -282,8 +600,13 @@
  */
 @media (max-width: 49.99rem) {
   /* A cut output's height: about ten lines of it. */
-  .how { --how-cut: 13.5rem; margin: 2.5rem 0 1.5rem; }
-  .how-title { font-size: 1.55rem; }
+  .how {
+    --how-cut: 13.5rem;
+    margin: 2.5rem 0 1.5rem;
+  }
+  .how-title {
+    font-size: 1.55rem;
+  }
 
   /* Each card as tall as it needs; the list as tall as the card on screen (./how-carousel.ts), the others cut at its foot. */
   .how-carousel .how-steps {
@@ -305,9 +628,15 @@
     touch-action: pan-y pinch-zoom;
   }
   /* While a swipe moves the list and until it lands, no snapping: the list follows the finger. */
-  .how-carousel .how-steps.is-swiped { scroll-snap-type: none; }
-  .how-carousel .how-steps::-webkit-scrollbar { display: none; }
-  .how-carousel .how-rail { display: none; }
+  .how-carousel .how-steps.is-swiped {
+    scroll-snap-type: none;
+  }
+  .how-carousel .how-steps::-webkit-scrollbar {
+    display: none;
+  }
+  .how-carousel .how-rail {
+    display: none;
+  }
   .how-carousel .how-step {
     flex: 0 0 min(86%, 24rem);
     scroll-snap-align: center;
@@ -318,13 +647,20 @@
     border-radius: 16px;
     border: 1px solid var(--sl-color-gray-5);
     background:
-      radial-gradient(120% 60% at 0% 0%, color-mix(in srgb, var(--sl-color-accent) 9%, transparent), transparent 60%),
-      var(--sl-color-black);
+      radial-gradient(120% 60% at 0% 0%, color-mix(in srgb, var(--sl-color-accent) 9%, transparent), transparent 60%), var(--sl-color-black);
     transition: border-color 0.3s ease;
   }
-  .how-carousel .how-step.is-current { border-color: color-mix(in srgb, var(--sl-color-accent) 45%, var(--sl-color-gray-5)); }
-  .how-carousel .how-glow { display: none; }
-  .how-carousel .how-stage { grid-column: 1 / -1; margin-top: 0.85rem; padding: 0.75rem 0.85rem; }
+  .how-carousel .how-step.is-current {
+    border-color: color-mix(in srgb, var(--sl-color-accent) 45%, var(--sl-color-gray-5));
+  }
+  .how-carousel .how-glow {
+    display: none;
+  }
+  .how-carousel .how-stage {
+    grid-column: 1 / -1;
+    margin-top: 0.85rem;
+    padding: 0.75rem 0.85rem;
+  }
   .how-carousel .how-stage.is-cut {
     max-height: var(--how-cut);
     overflow: hidden;
@@ -344,8 +680,15 @@
     color: var(--sl-color-text-accent);
     cursor: pointer;
   }
-  .how-carousel .how-more[hidden] { display: none; }
-  .how-more:focus-visible, .how-go:focus-visible { outline: 2px solid var(--sl-color-text-accent); outline-offset: 2px; border-radius: 8px; }
+  .how-carousel .how-more[hidden] {
+    display: none;
+  }
+  .how-more:focus-visible,
+  .how-go:focus-visible {
+    outline: 2px solid var(--sl-color-text-accent);
+    outline-offset: 2px;
+    border-radius: 8px;
+  }
 
   .how-nav {
     display: grid;
@@ -365,17 +708,56 @@
     background: var(--sl-color-black);
     color: var(--sl-color-white);
     cursor: pointer;
-    transition: opacity 0.2s ease, border-color 0.2s ease;
+    transition:
+      opacity 0.2s ease,
+      border-color 0.2s ease;
   }
-  .how-go[data-go='-1'] { grid-area: prev; }
-  .how-go[data-go='1'] { grid-area: next; }
-  .how-go:hover { border-color: var(--sl-color-accent); }
-  .how-go[aria-disabled='true'] { opacity: 0.35; cursor: default; }
-  .how-dots { grid-area: dots; display: flex; justify-content: center; gap: 6px; }
-  .how-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--sl-color-gray-5); transition: width 0.3s ease, background-color 0.3s ease; }
-  .how-dot.is-on { width: 20px; background: var(--sl-color-accent); }
+  .how-go[data-go='-1'] {
+    grid-area: prev;
+  }
+  .how-go[data-go='1'] {
+    grid-area: next;
+  }
+  .how-go:hover {
+    border-color: var(--sl-color-accent);
+  }
+  .how-go[aria-disabled='true'] {
+    opacity: 0.35;
+    cursor: default;
+  }
+  .how-dots {
+    grid-area: dots;
+    display: flex;
+    justify-content: center;
+    gap: 6px;
+  }
+  .how-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--sl-color-gray-5);
+    transition:
+      width 0.3s ease,
+      background-color 0.3s ease;
+  }
+  .how-dot.is-on {
+    width: 20px;
+    background: var(--sl-color-accent);
+  }
 }
-.how-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.how-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 @media (max-width: 49.99rem) and (prefers-reduced-motion: reduce) {
-  .how-carousel .how-steps, .how-carousel .how-step, .how-dot, .how-go { transition: none; }
+  .how-carousel .how-steps,
+  .how-carousel .how-step,
+  .how-dot,
+  .how-go {
+    transition: none;
+  }
 }

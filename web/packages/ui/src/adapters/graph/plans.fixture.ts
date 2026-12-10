@@ -5,14 +5,35 @@
 import type { FlowCallNode, Frame, Plan, PlanNode } from '@contraagent/api';
 
 export const node = (key: string, unit: string, group: string, state: PlanNode['state'], extra: Partial<PlanNode> = {}): PlanNode => ({
-  key, kind: group, unit, group, state, level: 0, ...extra,
+  key,
+  kind: group,
+  unit,
+  group,
+  state,
+  level: 0,
+  ...extra,
 });
 export const group = (id: string, counts: Partial<Plan['groups'][number]> = {}): Plan['groups'][number] => ({
-  id, label: id, total: 0, done: 0, partial: 0, failed: 0, running: 0, pending: 0, skipped: 0, blocked: 0, ...counts,
+  id,
+  label: id,
+  total: 0,
+  done: 0,
+  partial: 0,
+  failed: 0,
+  running: 0,
+  pending: 0,
+  skipped: 0,
+  blocked: 0,
+  ...counts,
 });
 
 /** A frame of a flow path, with the loops around its call site (each at pass 1). */
-export const F = (fn: string, ...loops: number[]): Frame => ({ function: fn, file: 'flow.py', line: 1, loops: loops.map((line) => ({ line, pass: 1 })) });
+export const F = (fn: string, ...loops: number[]): Frame => ({
+  function: fn,
+  file: 'flow.py',
+  line: 1,
+  loops: loops.map((line) => ({ line, pass: 1 })),
+});
 
 /**
  * A task created by a flow. `pass` is the pass of the innermost loop around the
@@ -37,7 +58,11 @@ export const planOf = (nodes: PlanNode[], flow_calls?: FlowCallNode[]): Plan => 
   return flow_calls ? { nodes, groups, flow_calls } : { nodes, groups };
 };
 export const call = (id: string, fn: string, state: FlowCallNode['state'] = 'returned'): FlowCallNode => ({
-  id, parent: id.includes('.') ? id.slice(0, id.lastIndexOf('.')) : null, function: fn, flow: [], state,
+  id,
+  parent: id.includes('.') ? id.slice(0, id.lastIndexOf('.')) : null,
+  function: fn,
+  flow: [],
+  state,
 });
 
 export const RUN = 'flows.run_all';
@@ -60,7 +85,9 @@ export function reviewRun(passes: Record<string, number>, opts: { calls?: boolea
     const c = `0.${i + 1}`;
     const bad = opts.failed === u;
     nodes.push(ft(`prepare-${u}`, u, 'prepare', 'done', top, { executor: 'python' }));
-    nodes.push(ft(`summarize-${u}`, u, 'summarize', 'done', inLoop, { flow_call: c, after: [`prepare-${u}`], created_from: [`prepare-${u}`] }));
+    nodes.push(
+      ft(`summarize-${u}`, u, 'summarize', 'done', inLoop, { flow_call: c, after: [`prepare-${u}`], created_from: [`prepare-${u}`] }),
+    );
     let summary = `summarize-${u}`;
     let check = `check-${u}`;
     nodes.push(ft(check, u, 'check', 'done', inLoop, { flow_call: c, after: [summary], created_from: [summary] }));
@@ -69,7 +96,14 @@ export function reviewRun(passes: Record<string, number>, opts: { calls?: boolea
       const fix = `fix-${u}${sfx}`;
       const score = `score-${u}${sfx}`;
       const last = p === n;
-      nodes.push(ft(fix, u, 'fix', bad && last ? 'failed' : 'done', looped, { flow_call: c, pass: p, after: [summary, check], created_from: [check] }));
+      nodes.push(
+        ft(fix, u, 'fix', bad && last ? 'failed' : 'done', looped, {
+          flow_call: c,
+          pass: p,
+          after: [summary, check],
+          created_from: [check],
+        }),
+      );
       if (bad && last) break;
       nodes.push(ft(score, u, 'score', 'done', looped, { flow_call: c, pass: p, executor: 'python', after: [fix], created_from: [fix] }));
       const next = `check-${u}~${p + 1}`;
@@ -83,14 +117,20 @@ export function reviewRun(passes: Record<string, number>, opts: { calls?: boolea
   const failed = opts.failed !== undefined;
   if (!failed) nodes.push(ft('report', '', 'report', 'done', top, { after: finals, created_from: lastChecks }));
   const units = Object.keys(passes);
-  const calls = [call('0', RUN, failed ? 'raised' : 'returned'), ...units.map((u, i) => call(`0.${i + 1}`, LOOP, opts.failed === u ? 'raised' : 'returned'))];
+  const calls = [
+    call('0', RUN, failed ? 'raised' : 'returned'),
+    ...units.map((u, i) => call(`0.${i + 1}`, LOOP, opts.failed === u ? 'raised' : 'returned')),
+  ];
   return planOf(nodes, opts.calls ? calls : undefined);
 }
 
 export const UNITS = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta'];
 
 /** The demo as a static flow: prepare -> summarize -> { review, write_note }, review -> report (one task, no unit). */
-export function staticDemo(stateOf: (key: string) => PlanNode['state'] = (k) => (k.endsWith('zeta') ? 'blocked' : 'done'), flow?: Frame[]): Plan {
+export function staticDemo(
+  stateOf: (key: string) => PlanNode['state'] = (k) => (k.endsWith('zeta') ? 'blocked' : 'done'),
+  flow?: Frame[],
+): Plan {
   const extra = (x: Partial<PlanNode>): Partial<PlanNode> => (flow ? { ...x, flow, flow_call: '0' } : x);
   const nodes: PlanNode[] = [];
   for (const u of UNITS) {
@@ -112,13 +152,33 @@ export function nestedLoops(): Plan {
   return planOf(
     [
       ft('propose-a', 'a', 'propose', 'done', at([outer]), { flow_call: '0.1', passes: [1] }),
-      ft('verify-a', 'a', 'verify', 'done', at([outer, inner]), { flow_call: '0.1', passes: [1, 1], executor: 'python', after: ['propose-a'] }),
+      ft('verify-a', 'a', 'verify', 'done', at([outer, inner]), {
+        flow_call: '0.1',
+        passes: [1, 1],
+        executor: 'python',
+        after: ['propose-a'],
+      }),
       ft('refine-a', 'a', 'refine', 'done', at([outer, inner]), { flow_call: '0.1', passes: [1, 1], after: ['verify-a'] }),
-      ft('verify-a~2', 'a', 'verify', 'done', at([outer, inner]), { flow_call: '0.1', passes: [1, 2], executor: 'python', after: ['refine-a'] }),
+      ft('verify-a~2', 'a', 'verify', 'done', at([outer, inner]), {
+        flow_call: '0.1',
+        passes: [1, 2],
+        executor: 'python',
+        after: ['refine-a'],
+      }),
       ft('propose-a~2', 'a', 'propose', 'done', at([outer]), { flow_call: '0.1', passes: [2] }),
-      ft('verify-a~3', 'a', 'verify', 'failed', at([outer, inner]), { flow_call: '0.1', passes: [2, 1], executor: 'python', after: ['propose-a~2'] }),
+      ft('verify-a~3', 'a', 'verify', 'failed', at([outer, inner]), {
+        flow_call: '0.1',
+        passes: [2, 1],
+        executor: 'python',
+        after: ['propose-a~2'],
+      }),
       ft('propose-b', 'b', 'propose', 'done', at([outer]), { flow_call: '0.2', passes: [1] }),
-      ft('verify-b', 'b', 'verify', 'done', at([outer, inner]), { flow_call: '0.2', passes: [1, 1], executor: 'python', after: ['propose-b'] }),
+      ft('verify-b', 'b', 'verify', 'done', at([outer, inner]), {
+        flow_call: '0.2',
+        passes: [1, 1],
+        executor: 'python',
+        after: ['propose-b'],
+      }),
     ],
     [call('0', RUN), call('0.1', SCAN), call('0.2', SCAN)],
   );
@@ -146,10 +206,17 @@ export function shapes(): Record<string, Plan> {
       node('b1', 'u', 'b', 'done', { after: ['c1'] }),
       node('c1', 'u', 'c', 'done', { after: ['b1'] }),
     ]),
-    'long edge': planOf([node('a-u', 'u', 'a', 'done'), node('b-u', 'u', 'b', 'done', { after: ['a-u'] }), node('c-u', 'u', 'c', 'done', { after: ['b-u'] }), node('d-u', 'u', 'd', 'done', { after: ['c-u', 'a-u'] })]),
+    'long edge': planOf([
+      node('a-u', 'u', 'a', 'done'),
+      node('b-u', 'u', 'b', 'done', { after: ['a-u'] }),
+      node('c-u', 'u', 'c', 'done', { after: ['b-u'] }),
+      node('d-u', 'u', 'd', 'done', { after: ['c-u', 'a-u'] }),
+    ]),
     crossing: planOf([
-      node('x1-u', 'u', 'x1', 'done'), node('x2-u', 'u', 'x2', 'done'),
-      node('y1-u', 'u', 'y1', 'done', { after: ['x2-u'] }), node('y2-u', 'u', 'y2', 'done', { after: ['x1-u'] }),
+      node('x1-u', 'u', 'x1', 'done'),
+      node('x2-u', 'u', 'x2', 'done'),
+      node('y1-u', 'u', 'y1', 'done', { after: ['x2-u'] }),
+      node('y2-u', 'u', 'y2', 'done', { after: ['x1-u'] }),
     ]),
     'review loop, calls': reviewRun({ a: 0, b: 1 }, { calls: true }),
     'review loop, 2 passes': reviewRun({ a: 1, b: 2 }),

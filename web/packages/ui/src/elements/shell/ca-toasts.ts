@@ -84,7 +84,9 @@ export class CaToasts extends LitElement {
         ${repeat(
           this.toasts,
           (t) => t.id,
-          (t) => html`<div class="toast ${t.kind === 'agent' ? 'agent' : ''} ${t.out ? 'out' : ''}" data-tone=${t.kind === 'agent' ? nothing : t.kind}>
+          (
+            t,
+          ) => html`<div class="toast ${t.kind === 'agent' ? 'agent' : ''} ${t.out ? 'out' : ''}" data-tone=${t.kind === 'agent' ? nothing : t.kind}>
             <span class="ti">${ICON[t.kind]}</span>
             <div><b>${t.title}</b>${t.sub ? html`<span class="sub">${t.sub}</span>` : nothing}</div>
           </div>`,

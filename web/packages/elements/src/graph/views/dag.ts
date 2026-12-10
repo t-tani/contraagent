@@ -45,7 +45,8 @@ function graphView(h: GraphHost) {
     const b = h.clusters.get(id);
     if (b) return cluster(h, b, parent, (x, r) => item(x, r));
     const s = stubs.get(id);
-    if (s) return html`<span class="stub" part="stub" data-id=${s.id} style=${at(h, s.id, parent)} title=${h.words.stubTip}>${s.label}</span>`;
+    if (s)
+      return html`<span class="stub" part="stub" data-id=${s.id} style=${at(h, s.id, parent)} title=${h.words.stubTip}>${s.label}</span>`;
     const n = h.nodes.get(id);
     return n ? node(h, n, parent) : nothing;
   };
@@ -67,7 +68,11 @@ function graphView(h: GraphHost) {
       ${(lay?.edges ?? []).map((e) => svg`<path class=${e.style} part="edge" d=${edgePath(e.runs, lay?.down)} marker-end="url(#arr)"></path>`)}
       ${(lay?.returns ?? []).map((r) => svg`<path class="ret" data-cluster=${r.box} d=${returnPath(r, lay?.down)} marker-end="url(#arr-ret)"></path>`)}
     </svg>
-    ${repeat(items(''), (id) => id, (id) => item(id, null))}
+    ${repeat(
+      items(''),
+      (id) => id,
+      (id) => item(id, null),
+    )}
   </div>`;
 }
 
@@ -136,18 +141,28 @@ function cluster(h: GraphHost, b: GraphClusterInput, parent: Rect | null, item: 
       </span>
       ${b.detail ? html`<span class="spread" title=${b.detailTip ?? nothing}>${b.detail}</span>` : nothing}
     </div>
-    ${b.toggle
-      ? html`<span class="cue">${toggleControl(h, b.id, b.path?.map((p) => p.label).join(' › ') ?? b.label, true)}</span>`
-      : b.drill
-        ? html`<span class="cue" aria-hidden="true" title=${h.words.drill}>${innerIcon()}</span>`
-        : nothing}
-    <div class="in">${repeat(kids, (id) => id, (id) => item(id, r))}</div>
+    ${
+      b.toggle
+        ? html`<span class="cue">${toggleControl(h, b.id, b.path?.map((p) => p.label).join(' › ') ?? b.label, true)}</span>`
+        : b.drill
+          ? html`<span class="cue" aria-hidden="true" title=${h.words.drill}>${innerIcon()}</span>`
+          : nothing
+    }
+    <div class="in">${repeat(
+      kids,
+      (id) => id,
+      (id) => item(id, r),
+    )}</div>
   </section>`;
 }
 
 /** A node's notes ("1 failed | 1 not started"), each in its tone's class. */
 export const notes = (n: GraphNode, tag: 'span' | 'div' = 'span') =>
-  (n.notes ?? []).map((f) => (tag === 'span' ? html`<span class=${NOTE_CLASS[f.tone ?? 'neutral'] ?? ''}>${f.text}</span>` : html`<div class=${NOTE_CLASS[f.tone ?? 'neutral'] ?? ''}>${f.text}</div>`));
+  (n.notes ?? []).map((f) =>
+    tag === 'span'
+      ? html`<span class=${NOTE_CLASS[f.tone ?? 'neutral'] ?? ''}>${f.text}</span>`
+      : html`<div class=${NOTE_CLASS[f.tone ?? 'neutral'] ?? ''}>${f.text}</div>`,
+  );
 
 function node(h: GraphHost, n: GraphNode, parent: Rect | null) {
   const series = h.drawn.series;
@@ -166,11 +181,13 @@ function node(h: GraphHost, n: GraphNode, parent: Rect | null) {
     <div class="hd" part="node-header">
       <span class="nm">${icons}<button type="button" class="name" part="node-name" title=${n.tip ?? nothing} aria-pressed=${sel}
         @focus=${() => h.focusSelect(n.id)} @keydown=${(e: KeyboardEvent) => onNameKey(h, e, n.id)}>${n.label}</button></span>
-      <span class="right"><span class="count" aria-hidden="true" title=${n.progress.label}>${n.progress.done}/${n.progress.total}</span>${n.toggle
-        ? toggleControl(h, n.id, n.label, false)
-        : n.drill
-          ? html`<span class="cue" aria-hidden="true" title=${h.words.drill}>${innerIcon()}</span>`
-          : nothing}</span>
+      <span class="right"><span class="count" aria-hidden="true" title=${n.progress.label}>${n.progress.done}/${n.progress.total}</span>${
+        n.toggle
+          ? toggleControl(h, n.id, n.label, false)
+          : n.drill
+            ? html`<span class="cue" aria-hidden="true" title=${h.words.drill}>${innerIcon()}</span>`
+            : nothing
+      }</span>
     </div>
     ${bar ? statusBar(h, n, group) : marks(h, group)}
     ${n.expected ? html`<span class="expected" part="expected" aria-hidden="true" title=${n.expected.label}>${n.expected.text}</span>` : nothing}
@@ -192,12 +209,14 @@ function statusBar(h: GraphHost, n: GraphNode, g: MarkGroup) {
         return html`<i data-tone=${toneAttr(look?.tone)} data-shape=${look?.shape ?? nothing} style="width:${p.pct}%" title=${stateCount(h.states, p.state, p.n)}></i>`;
       })}
     </div>
-    ${shown.length
-      ? html`<div class="fails" @keydown=${(e: KeyboardEvent) => onKey(h, e, { ...g, slots: shown, grid: { ...g.grid, cols: shown.length } })}>
+    ${
+      shown.length
+        ? html`<div class="fails" @keydown=${(e: KeyboardEvent) => onKey(h, e, { ...g, slots: shown, grid: { ...g.grid, cols: shown.length } })}>
           ${shown.map((s, i) => (s ? mark(h, g, s, i, i === active, true) : nothing))}
           ${more > 0 ? html`<span>${h.words.more(more)}</span>` : nothing}
         </div>`
-      : nothing}`;
+        : nothing
+    }`;
 }
 
 /** A group's marks, with one tab stop. */

@@ -25,7 +25,11 @@ export function tasksOf(h: PipelineHost, n: GraphNode): void {
 export function open(h: PipelineHost, m: LayerMark, node?: GraphNode): void {
   if (m.flow) return go(h, [...(node?.layer ?? h.graph.path), m.flow], m.unit || h.unit);
   const t = h.links.byKey.get(m.key);
-  emit(h.el, 'ca-open-task', m.state === 'blocked' ? { key: m.key, view: 'input' } : t?.executor === 'python' ? { key: m.key, view: 'output' } : { key: m.key });
+  emit(
+    h.el,
+    'ca-open-task',
+    m.state === 'blocked' ? { key: m.key, view: 'input' } : t?.executor === 'python' ? { key: m.key, view: 'output' } : { key: m.key },
+  );
 }
 
 /** What a double click or Enter does: a mark opens its task (or its flow call's function), a function node or a loop box opens inside, a kind node its tasks. */

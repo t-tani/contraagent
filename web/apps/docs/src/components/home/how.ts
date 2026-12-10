@@ -13,7 +13,10 @@ import { TASKS } from './timeline';
 export const KWARGS = '{"units": ["alpha", "beta"]}';
 
 /** A quoted line of code: its number in tasks.py and its HTML. */
-export interface Line { n: number; html: string }
+export interface Line {
+  n: number;
+  html: string;
+}
 
 export interface How {
   version: string;
@@ -44,7 +47,11 @@ function lines(file: string[], from: string, to: string): Line[] {
 
 export function how(): How {
   const file = repoFile(TASKS).split('\n');
-  const parts = [lines(file, 'class Summary(BaseModel)', 'points: list[str]'), lines(file, 'summarize = agent_task(', ')'), lines(file, 'def docs(', 'return await report(')];
+  const parts = [
+    lines(file, 'class Summary(BaseModel)', 'points: list[str]'),
+    lines(file, 'summarize = agent_task(', ')'),
+    lines(file, 'def docs(', 'return await report('),
+  ];
   const quoted: Line[] = [];
   for (const p of parts) {
     if (quoted.length) quoted.push({ n: 0, html: '' });
@@ -58,7 +65,11 @@ export function how(): How {
   return {
     ...outputs,
     code: quoted.map((l, i) => ({ n: l.n, html: html[i] })),
-    marks: [...last.values()].map((r) => ({ agent: r.executor === 'agent', corrected: (r.rounds ?? 1) > 1, switched: (r.hops ?? []).length > 1 })),
+    marks: [...last.values()].map((r) => ({
+      agent: r.executor === 'agent',
+      corrected: (r.rounds ?? 1) > 1,
+      switched: (r.hops ?? []).length > 1,
+    })),
     done: fixture.plan.nodes.filter((n) => n.state === 'done').length,
     total: fixture.plan.nodes.length,
     // Each time an output's failed checks went back to the session: the stop hook's, and the correction rounds.

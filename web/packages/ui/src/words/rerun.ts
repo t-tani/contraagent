@@ -23,8 +23,15 @@ export function rerunOf(rows: readonly JournalRow[], i: number): Rerun | null {
   const row = rows[i];
   if (!row?.rerun) return null;
   const now = row.fingerprint_parts ?? {};
-  const before = rows.slice(0, i).reverse().find((r) => Object.keys(r.fingerprint_parts ?? {}).length)?.fingerprint_parts ?? {};
-  const changed = Object.keys(now).length && Object.keys(before).length ? [...new Set([...Object.keys(now), ...Object.keys(before)])].filter((k) => now[k] !== before[k]) : [];
+  const before =
+    rows
+      .slice(0, i)
+      .reverse()
+      .find((r) => Object.keys(r.fingerprint_parts ?? {}).length)?.fingerprint_parts ?? {};
+  const changed =
+    Object.keys(now).length && Object.keys(before).length
+      ? [...new Set([...Object.keys(now), ...Object.keys(before)])].filter((k) => now[k] !== before[k])
+      : [];
   return { text: row.rerun, changed, divergence: row.rerun.startsWith('divergence') };
 }
 
@@ -32,7 +39,10 @@ export function rerunOf(rows: readonly JournalRow[], i: number): Rerun | null {
 export function fingerprintPartWord(part: string): string {
   switch (part) {
     case 'definition':
-      return msg('definition', { id: 'part-definition', desc: 'A part of what defines a task: its instructions, role, schemas, validators or source' });
+      return msg('definition', {
+        id: 'part-definition',
+        desc: 'A part of what defines a task: its instructions, role, schemas, validators or source',
+      });
     case 'params':
       return msg('params', { id: 'part-params', desc: 'A part of what defines a task: what it was given (params)' });
     case 'outside':
@@ -49,7 +59,9 @@ export function fingerprintPartWord(part: string): string {
 /** The word for a divergence, and its tooltip. */
 export const divergenceWord = (): string => msg('divergence');
 export const divergenceTip = (): string =>
-  msg('The flow gave other params for the same outputs of the tasks before it (divergence): a clock, randomness, outside state or changed flow code');
+  msg(
+    'The flow gave other params for the same outputs of the tasks before it (divergence): a clock, randomness, outside state or changed flow code',
+  );
 
 /** A rerun in one line: "Ran again after a resume | divergence | Changed: params"; the recorded reason when no part is known to have changed. */
 export function rerunLine(r: Rerun): string {

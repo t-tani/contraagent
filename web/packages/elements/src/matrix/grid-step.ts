@@ -6,7 +6,14 @@
  * mark in the column, Home and End to the row's first and last, with Ctrl to the
  * first and last row's, PageUp and PageDown `page` rows. Null when it does not move.
  */
-export function gridStep(has: readonly (readonly boolean[])[], r: number, c: number, key: string, ctrl = false, page = 10): [number, number] | null {
+export function gridStep(
+  has: readonly (readonly boolean[])[],
+  r: number,
+  c: number,
+  key: string,
+  ctrl = false,
+  page = 10,
+): [number, number] | null {
   const at = (i: number, j: number) => has[i]?.[j] === true;
   const first = (i: number) => (has[i] ?? []).findIndex(Boolean);
   const last = (i: number) => (has[i] ?? []).lastIndexOf(true);

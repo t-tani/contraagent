@@ -11,7 +11,8 @@ export function stripMsgDesc(code, fileName = 'x.ts') {
   /** @type {[number, number, string][]} */
   const edits = [];
   const visit = (node) => {
-    const opts = ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'msg' ? node.arguments[1] : undefined;
+    const opts =
+      ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'msg' ? node.arguments[1] : undefined;
     if (opts && ts.isObjectLiteralExpression(opts)) {
       const isDesc = (p) => ts.isPropertyAssignment(p) && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && p.name.text === 'desc';
       const kept = opts.properties.filter((p) => !isDesc(p));

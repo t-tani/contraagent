@@ -51,9 +51,11 @@ export class CaeMarkdown extends LitElement {
         <button type="button" class="df-tog" part="toggle" @click=${() => (this.source = !this.source)}>
           ${this.source ? s.showRendered : s.showSource}</button>
       </div>
-      ${this.source
-        ? html`<pre class="df-text">${this.text}</pre>`
-        : html`${head ? html`<div class="md-tele jmono">${head}</div>` : nothing}${unsafeHTML(rendered)}`}`;
+      ${
+        this.source
+          ? html`<pre class="df-text">${this.text}</pre>`
+          : html`${head ? html`<div class="md-tele jmono">${head}</div>` : nothing}${unsafeHTML(rendered)}`
+      }`;
   }
 }
 

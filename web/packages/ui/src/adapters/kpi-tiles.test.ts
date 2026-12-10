@@ -4,7 +4,12 @@ import { describe, expect, it } from 'vitest';
 import { kpiAction, kpiTiles, kpis } from './kpi-tiles.js';
 
 const row = (key: string, extra: Partial<JournalRow> = {}): JournalRow => ({
-  ts: '2026-10-11T10:00:00Z', key, kind: 'k', stop: 'completed', ok: true, ...extra,
+  ts: '2026-10-11T10:00:00Z',
+  key,
+  kind: 'k',
+  stop: 'completed',
+  ok: true,
+  ...extra,
 });
 
 describe('kpis', () => {
@@ -17,9 +22,21 @@ describe('kpis', () => {
       row('d', { stop: 'invalid_input', ok: false }),
     ]);
     expect(k).toEqual({
-      attempts: 4, python: 1, launches: 3, bad: 1, launchWall: 3, pythonWall: 1,
-      retries: 1, retriedTasks: 1, fixups: 2, fixupTasks: 1, switches: 1, switchTasks: 1,
-      retriedKeys: ['c'], fixupKeys: ['c'], switchKeys: ['c'],
+      attempts: 4,
+      python: 1,
+      launches: 3,
+      bad: 1,
+      launchWall: 3,
+      pythonWall: 1,
+      retries: 1,
+      retriedTasks: 1,
+      fixups: 2,
+      fixupTasks: 1,
+      switches: 1,
+      switchTasks: 1,
+      retriedKeys: ['c'],
+      fixupKeys: ['c'],
+      switchKeys: ['c'],
     });
   });
 
@@ -32,8 +49,16 @@ describe('kpis', () => {
 // The tiles: neutral by default; only a problem count above 0 takes a status colour.
 describe('kpiTiles', () => {
   const r = (key: string, stop: Stop, extra: Partial<JournalRow> = {}): JournalRow => ({
-    ts: '2026-10-11T00:00:01', key, kind: key.split('-')[0]!, unit: key.split('-')[1] ?? '', stop, ok: stop === 'completed', wall_s: 1.5,
-    executor: 'agent', cost_usd: 0.01, ...extra,
+    ts: '2026-10-11T00:00:01',
+    key,
+    kind: key.split('-')[0]!,
+    unit: key.split('-')[1] ?? '',
+    stop,
+    ok: stop === 'completed',
+    wall_s: 1.5,
+    executor: 'agent',
+    cost_usd: 0.01,
+    ...extra,
   });
   const tiles = (journal: JournalRow[]) => new Map(kpiTiles(journal, deriveRun(journal)).map((t) => [t.id, t]));
   const line = (t: StatTile | undefined) =>
@@ -44,7 +69,16 @@ describe('kpiTiles', () => {
       .join(' | ');
 
   it('keeps the total neutral when a task failed, and colours the failed count', () => {
-    const t = tiles([r('prepare-a', 'completed'), r('prepare-b', 'error'), r('review-a', 'completed', { hops: [{ model: 'a', stop: 'rate_limited' }, { model: 'b', stop: 'completed' }] as JournalRow['hops'] })]);
+    const t = tiles([
+      r('prepare-a', 'completed'),
+      r('prepare-b', 'error'),
+      r('review-a', 'completed', {
+        hops: [
+          { model: 'a', stop: 'rate_limited' },
+          { model: 'b', stop: 'completed' },
+        ] as JournalRow['hops'],
+      }),
+    ]);
     expect(t.get('tasks')?.tone).toBeUndefined();
     expect(t.get('tasks')?.sub?.[0]).toContainEqual({ text: '1 failed', tone: 'failed' });
     expect(t.get('bad')?.tone).toBe('failed');
@@ -64,14 +98,22 @@ describe('kpiTiles', () => {
   });
 
   it('names the one task a count belongs to; counts the tasks only when they differ from the value', () => {
-    const switched = { hops: [{ model: 'a', stop: 'rate_limited' }, { model: 'b', stop: 'completed' }] as JournalRow['hops'] };
+    const switched = {
+      hops: [
+        { model: 'a', stop: 'rate_limited' },
+        { model: 'b', stop: 'completed' },
+      ] as JournalRow['hops'],
+    };
     const one = tiles([r('prepare-a', 'error'), r('prepare-a', 'error', { attempt: 1 }), r('prepare-a', 'completed', { attempt: 2 })]);
     expect(one.get('retry')?.value).toBe(2);
     expect(line(one.get('retry'))).toBe('prepare · a');
     const two = tiles([r('prepare-a', 'completed', switched), r('prepare-b', 'completed', switched)]);
     expect(two.get('fo')?.value).toBe(2);
     expect(line(two.get('fo'))).toBe('');
-    const twice = tiles([r('prepare-a', 'completed', { hops: [...switched.hops!, { model: 'c', stop: 'completed' }] }), r('prepare-b', 'completed', switched)]);
+    const twice = tiles([
+      r('prepare-a', 'completed', { hops: [...switched.hops!, { model: 'c', stop: 'completed' }] }),
+      r('prepare-b', 'completed', switched),
+    ]);
     expect(twice.get('fo')?.value).toBe(3);
     expect(line(twice.get('fo'))).toBe('2 tasks with model switches');
   });
@@ -98,7 +140,10 @@ describe('kpiTiles', () => {
   });
 
   it('marks tasks not started as attention, with the cause', () => {
-    const t = tiles([r('prepare-a', 'completed'), r('summarize-a', 'invalid_input', { reason: 'invalid input: x.json: required input is missing' })]);
+    const t = tiles([
+      r('prepare-a', 'completed'),
+      r('summarize-a', 'invalid_input', { reason: 'invalid input: x.json: required input is missing' }),
+    ]);
     expect(t.get('notstarted')?.tone).toBe('attention');
     expect(line(t.get('notstarted'))).toBe('Input missing');
     expect(t.get('tasks')?.tone).toBeUndefined();

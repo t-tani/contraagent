@@ -1,4 +1,15 @@
-import { deriveRun, isPython, runRelative, type ContractRecord, type ContractSpec, type ContractStatus, type JournalRow, type Outputs, type Plan, type TaskOutcome } from '@contraagent/api';
+import {
+  deriveRun,
+  isPython,
+  runRelative,
+  type ContractRecord,
+  type ContractSpec,
+  type ContractStatus,
+  type JournalRow,
+  type Outputs,
+  type Plan,
+  type TaskOutcome,
+} from '@contraagent/api';
 import { localized, msg, str } from '@lit/localize';
 import { LitElement, css, html, nothing } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
@@ -109,20 +120,36 @@ export class CaContracts extends LitElement {
       <section class="panel c12">
         <h3 class=${ins.length ? '' : 'sr'} title=${msg('Files each task must write (OutputContract)')}>${msg('Outputs')}</h3>
         ${chips.length ? html`<div class="ct-row">${chips}</div>` : nothing}
-        ${repeat(others, ([c, o]) => `out|${c.key}|${o.path}`, ([c, o]) => this.outRow(c, o))}
-        ${passed.length
-          ? html`<h4 class="passed">${contractChip('valid', passed.length)}</h4>
+        ${repeat(
+          others,
+          ([c, o]) => `out|${c.key}|${o.path}`,
+          ([c, o]) => this.outRow(c, o),
+        )}
+        ${
+          passed.length
+            ? html`<h4 class="passed">${contractChip('valid', passed.length)}</h4>
               <div role="group" aria-label=${contractStatusLabel('valid')}>
-                ${repeat(passed, ([c, o]) => `out|${c.key}|${o.path}`, ([c, o]) => this.outRow(c, o))}
+                ${repeat(
+                  passed,
+                  ([c, o]) => `out|${c.key}|${o.path}`,
+                  ([c, o]) => this.outRow(c, o),
+                )}
               </div>`
-          : nothing}
+            : nothing
+        }
       </section>
-      ${ins.length
-        ? html`<section class="panel c12">
+      ${
+        ins.length
+          ? html`<section class="panel c12">
             <h3 title=${msg('Files each task reads (InputContract)')}>${msg('Inputs')}</h3>
-            ${repeat(ins, ([c, i]) => `in|${c.key}|${i.path}`, ([c, i]) => this.inRow(c, i))}
+            ${repeat(
+              ins,
+              ([c, i]) => `in|${c.key}|${i.path}`,
+              ([c, i]) => this.inRow(c, i),
+            )}
           </section>`
-        : nothing}
+          : nothing
+      }
     </div>`;
   }
 

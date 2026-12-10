@@ -6,7 +6,9 @@ import { isBad, isLaunched, retries, type JournalRow, type Outcome, type TaskRow
 export function filterTasks(tasks: readonly TaskRow[], kind: string, q: string): TaskRow[] {
   const needle = q.toLowerCase();
   return tasks.filter(
-    (t) => (!kind || t.kind === kind) && (!needle || `${t.kind} ${t.unit} ${(t.claims ?? []).join(' ')} ${t.key} ${t.last_stop}`.toLowerCase().includes(needle)),
+    (t) =>
+      (!kind || t.kind === kind) &&
+      (!needle || `${t.kind} ${t.unit} ${(t.claims ?? []).join(' ')} ${t.key} ${t.last_stop}`.toLowerCase().includes(needle)),
   );
 }
 
@@ -57,7 +59,14 @@ export function filterJournal(rows: readonly JournalRow[], kind: string, stop: s
     if (stop === 'replayed' && !e.replayed) return false;
     if (stop && !['bad', 'fixup', 'retried', 'replayed'].includes(stop) && e.stop !== stop) return false;
     if (kind && e.kind !== kind) return false;
-    return !needle || JOURNAL_TEXT.some((k) => String(e[k] ?? '').toLowerCase().includes(needle));
+    return (
+      !needle ||
+      JOURNAL_TEXT.some((k) =>
+        String(e[k] ?? '')
+          .toLowerCase()
+          .includes(needle),
+      )
+    );
   });
 }
 

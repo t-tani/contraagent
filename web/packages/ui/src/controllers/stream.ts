@@ -1,13 +1,7 @@
 // A task's transcript as it arrives: a saved one folded at once, or one tailed
 // from the monitor's stream feed (`openStreamFeed`), page by page, with "load
 // earlier" through the client. The host re-renders on every page.
-import {
-  openStreamFeed,
-  type MonitorClient,
-  type StreamPage,
-  type TranscriptEvent,
-  type Unsubscribe,
-} from '@contraagent/api';
+import { openStreamFeed, type MonitorClient, type StreamPage, type TranscriptEvent, type Unsubscribe } from '@contraagent/api';
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
 import { applyEvents, emptyTranscript, type Transcript } from '../adapters/transcript/model.js';
 
@@ -67,7 +61,12 @@ export class StreamController implements ReactiveController {
       this.ready = true;
     } else if (source) {
       const generation = this.generation;
-      this.close = openStreamFeed(source.run, source.stream, { message: (page) => this.onPage(page, generation) }, { baseUrl: source.baseUrl });
+      this.close = openStreamFeed(
+        source.run,
+        source.stream,
+        { message: (page) => this.onPage(page, generation) },
+        { baseUrl: source.baseUrl },
+      );
     }
   }
 

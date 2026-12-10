@@ -116,7 +116,14 @@ export class CaJournalTable extends LitElement {
   @property({ type: Boolean, attribute: 'replay-marks' }) replayMarks = false;
 
   /** The counts of the rows, and the rows shown: for the rows (and filter) they were made from. */
-  private counts: { rows: JournalRow[]; replayMarks: boolean; fixups: number; retried: number; replayed: number; tally: ReturnType<typeof journalTally> } | null = null;
+  private counts: {
+    rows: JournalRow[];
+    replayMarks: boolean;
+    fixups: number;
+    retried: number;
+    replayed: number;
+    tally: ReturnType<typeof journalTally>;
+  } | null = null;
   private shown: { rows: JournalRow[]; kind: string; stop: string; q: string; shown: JournalRow[] } | null = null;
 
   private open(rows: readonly JournalRow[], id: string): void {
@@ -126,7 +133,10 @@ export class CaJournalTable extends LitElement {
 
   override render() {
     const s = this.shown;
-    const rows = s && s.rows === this.rows && s.kind === this.kind && s.stop === this.stop && s.q === this.q ? s.shown : filterJournal(this.rows, this.kind, this.stop, this.q).reverse();
+    const rows =
+      s && s.rows === this.rows && s.kind === this.kind && s.stop === this.stop && s.q === this.q
+        ? s.shown
+        : filterJournal(this.rows, this.kind, this.stop, this.q).reverse();
     this.shown = { rows: this.rows, kind: this.kind, stop: this.stop, q: this.q, shown: rows };
     if (this.counts?.rows !== this.rows || this.counts.replayMarks !== this.replayMarks) {
       this.counts = {
@@ -143,7 +153,14 @@ export class CaJournalTable extends LitElement {
       html`<button type="button" class="jchip ${this.stop === k ? 'on' : ''}" data-tone=${toneAttr(tone)} data-mark=${markOf(tone) ?? nothing}
         aria-pressed=${this.stop === k} title=${tip}
         @click=${() => emit(this, 'ca-filter', { stop: this.stop === k ? '' : k })}>${label} <b>${n}</b></button>`;
-    const columns = journalColumns({ run: this.run, outcomes: deriveRun(this.rows, this.plan).outcomes, journal: this.rows, rows, extras: this.extras, replayMarks: this.replayMarks });
+    const columns = journalColumns({
+      run: this.run,
+      outcomes: deriveRun(this.rows, this.plan).outcomes,
+      journal: this.rows,
+      rows,
+      extras: this.extras,
+      replayMarks: this.replayMarks,
+    });
     return html`<div class="jtally">
         ${tally.map(([k, c]) => chip(k, shortStop(k), c, k, stopTone(k)))}
         ${fixups ? chip('fixup', msg('attempts with corrections'), fixups, correctionTip()) : nothing}

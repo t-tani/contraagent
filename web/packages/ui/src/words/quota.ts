@@ -52,7 +52,10 @@ export const readingShort = (r: QuotaReading): string =>
 /** A reading and the next one, window by window ("weekly 41% → 43% | 5-hour 14% → 28%"); the first alone when there is no next. */
 export const readingChange = (a: QuotaReading, b: QuotaReading | null | undefined): string =>
   b
-    ? facts(msg(str`weekly ${pct(a.seven_day_pct)} → ${pct(b.seven_day_pct)}`), msg(str`5-hour ${pct(a.five_hour_pct)} → ${pct(b.five_hour_pct)}`))
+    ? facts(
+        msg(str`weekly ${pct(a.seven_day_pct)} → ${pct(b.seven_day_pct)}`),
+        msg(str`5-hour ${pct(a.five_hour_pct)} → ${pct(b.five_hour_pct)}`),
+      )
     : readingShort(a);
 
 /** A reading in full, for a tooltip: both windows, their resets, when it arrived. */

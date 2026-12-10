@@ -8,8 +8,30 @@ import { msg, str } from '@lit/localize';
 import { html, nothing } from 'lit';
 import { stopTone } from '../lib/tone.js';
 import { executorIcon } from '../words/executor.js';
-import { facts, fmtDur, kindUnit, localTime, sentence, tokenCount, unreadEvents, usageUnknown, usageUnknownWords, usd } from '../words/format.js';
-import { attemptLabel, correctionsText, credentialLabel, credentialTip, modelSwitch, notStartedCause, outcomeLabel, replayedLabel, replayedTip, stopLabel } from '../words/index.js';
+import {
+  facts,
+  fmtDur,
+  kindUnit,
+  localTime,
+  sentence,
+  tokenCount,
+  unreadEvents,
+  usageUnknown,
+  usageUnknownWords,
+  usd,
+} from '../words/format.js';
+import {
+  attemptLabel,
+  correctionsText,
+  credentialLabel,
+  credentialTip,
+  modelSwitch,
+  notStartedCause,
+  outcomeLabel,
+  replayedLabel,
+  replayedTip,
+  stopLabel,
+} from '../words/index.js';
 import { accountReading, readingShort } from '../words/quota.js';
 import { customColumnTip, customValue } from '../words/row-extras.js';
 import { contextWarnedText, contextWarnedTip, peakContextLine } from '../words/context.js';
@@ -37,7 +59,9 @@ export function shortStop(stop: string | null | undefined): string {
 }
 
 /** The identities an attempt authenticated as, in order; both when a model switch changed it. */
-const identities = (e: JournalRow): string[] => [...new Set([...(e.hops ?? []).map((h) => h.credential), e.credential].filter((c): c is string => !!c))];
+const identities = (e: JournalRow): string[] => [
+  ...new Set([...(e.hops ?? []).map((h) => h.credential), e.credential].filter((c): c is string => !!c)),
+];
 
 /** The one identity every attempt that ran authenticated as alone; '' when they differ or none is known. */
 export function sharedIdentity(journal: readonly JournalRow[]): string {
@@ -90,11 +114,13 @@ export function journalColumns(ctx: JournalColumnsContext): DataColumn<JournalRo
     const later = n ? msg(str`Task done on attempt ${n}`) : '';
     const warned = e.context_warned ? contextWarnedText(e) : '';
     if (!sw && !why && !later && !warned) return html`<span class="jdim">—</span>`;
-    return html`${sw ? html`<span class="nw" title=${msg('Model switch')}>${sw}</span><br />` : nothing}${why ? html`${why}<br />` : nothing}${later
-      ? html`<span class="later">${later}</span>${warned ? html`<br />` : nothing}`
-      : nothing}${warned
-      ? html`<span class="tone-text" data-tone="attention" title=${[contextWarnedTip(), peakContextLine(e)].filter(Boolean).join('\n')}>${warned}</span>`
-      : nothing}`;
+    return html`${sw ? html`<span class="nw" title=${msg('Model switch')}>${sw}</span><br />` : nothing}${why ? html`${why}<br />` : nothing}${
+      later ? html`<span class="later">${later}</span>${warned ? html`<br />` : nothing}` : nothing
+    }${
+      warned
+        ? html`<span class="tone-text" data-tone="attention" title=${[contextWarnedTip(), peakContextLine(e)].filter(Boolean).join('\n')}>${warned}</span>`
+        : nothing
+    }`;
   };
 
   /** A pipeline's own column: its name as the pipeline wrote it, its value as text. */
@@ -111,7 +137,12 @@ export function journalColumns(ctx: JournalColumnsContext): DataColumn<JournalRo
   });
 
   return [
-    { id: 'ended', header: msg('Ended'), width: '64px', cell: (e) => html`<span class="jmono" title=${localTime(e.ts, true)}>${localTime(e.ts)}</span>` },
+    {
+      id: 'ended',
+      header: msg('Ended'),
+      width: '64px',
+      cell: (e) => html`<span class="jmono" title=${localTime(e.ts, true)}>${localTime(e.ts)}</span>`,
+    },
     {
       id: 'task',
       header: msg('Task'),
@@ -135,9 +166,11 @@ export function journalColumns(ctx: JournalColumnsContext): DataColumn<JournalRo
         const corrections = ran ? correctionsText(correctionCount(e)) : '';
         const played = ctx.replayMarks && e.replayed ? replayedLabel() : '';
         return statusWord({
-          text: html`<span class="nw">${shortStop(e.stop)}</span>${numbered || corrections || played
-            ? html`<span class="sub" title=${played ? replayedTip() : nothing}>${facts(numbered ? attemptLabel(e.attempt) : '', corrections, played)}</span>`
-            : nothing}`,
+          text: html`<span class="nw">${shortStop(e.stop)}</span>${
+            numbered || corrections || played
+              ? html`<span class="sub" title=${played ? replayedTip() : nothing}>${facts(numbered ? attemptLabel(e.attempt) : '', corrections, played)}</span>`
+              : nothing
+          }`,
           tone: stopTone(e.stop),
           cls: 'two',
           title: e.stop,
@@ -150,9 +183,9 @@ export function journalColumns(ctx: JournalColumnsContext): DataColumn<JournalRo
       ...(shared ? { tip: [msg(str`Identity: ${credentialLabel(shared)}`), credentialTip(shared)].filter(Boolean).join('\n') } : {}),
       width: 'minmax(150px,1fr)',
       cell: (e) =>
-        html`<span class="jmono jdim two" title=${facts(e.route, modelSwitch(e.hops, null, e.skipped_hops)) || nothing}>${isLaunched(e)
-          ? html`<span>${[e.agent, e.model].filter(Boolean).join(' / ') || '—'}</span>${identity(e, shared)}`
-          : '—'}</span>`,
+        html`<span class="jmono jdim two" title=${facts(e.route, modelSwitch(e.hops, null, e.skipped_hops)) || nothing}>${
+          isLaunched(e) ? html`<span>${[e.agent, e.model].filter(Boolean).join(' / ') || '—'}</span>${identity(e, shared)}` : '—'
+        }</span>`,
     },
     {
       id: 'tokens',
@@ -162,11 +195,15 @@ export function journalColumns(ctx: JournalColumnsContext): DataColumn<JournalRo
       width: '92px',
       cell: (e) => {
         const u = e.usage;
-        const tip = [u?.resident != null ? msg(str`Input of the first API call: ${tokenCount(u.resident)}`) : '', peakContextLine(e)].filter(Boolean).join('\n');
+        const tip = [u?.resident != null ? msg(str`Input of the first API call: ${tokenCount(u.resident)}`) : '', peakContextLine(e)]
+          .filter(Boolean)
+          .join('\n');
         const first = tip || nothing;
-        return html`<span class="two" title=${first}>${u
-          ? html`<span>${tokenCount(u.input)} / ${tokenCount(u.output)}</span><span class="sub">${tokenCount(u.cache_read)} / ${tokenCount(u.cache_creation)}</span>`
-          : html`<span class="jdim">—</span>`}</span>`;
+        return html`<span class="two" title=${first}>${
+          u
+            ? html`<span>${tokenCount(u.input)} / ${tokenCount(u.output)}</span><span class="sub">${tokenCount(u.cache_read)} / ${tokenCount(u.cache_creation)}</span>`
+            : html`<span class="jdim">—</span>`
+        }</span>`;
       },
     },
     {
@@ -179,7 +216,9 @@ export function journalColumns(ctx: JournalColumnsContext): DataColumn<JournalRo
         const hops = e.hops ?? [];
         const perHop =
           hops.length > 1
-            ? hops.map((h) => facts(h.model || h.route || '—', credentialLabel(h.credential) || '—', usd(h.cost_usd), stopLabel(h.stop))).join('\n')
+            ? hops
+                .map((h) => facts(h.model || h.route || '—', credentialLabel(h.credential) || '—', usd(h.cost_usd), stopLabel(h.stop)))
+                .join('\n')
             : '';
         return html`<span class="cost" title=${perHop || msg('Reported by the coding agent')}>${usd(e.cost_usd)}</span>`;
       },
@@ -205,17 +244,21 @@ export function journalColumns(ctx: JournalColumnsContext): DataColumn<JournalRo
         const unread = unreadEvents([e]);
         const unknown = usageUnknownWords(usageUnknown([e]));
         const stops = e.safety_stops ?? [];
-        return html`<span class="jwhy" title=${e.reason || nothing}>${reason(e)}${stops.length
-          ? html` <span class="tone-text nw" data-tone="attention" title=${[safetyStopTip(), ...stops.map(safetyStopLine)].join('\n')}
+        return html`<span class="jwhy" title=${e.reason || nothing}>${reason(e)}${
+          stops.length
+            ? html` <span class="tone-text nw" data-tone="attention" title=${[safetyStopTip(), ...stops.map(safetyStopLine)].join('\n')}
               >${safetyStopCount(stops.length)}</span
             >`
-          : nothing}${unread
-          ? html` <span class="unread nw" title=${msg(str`Events this contraagent version could not read (unread_events): ${unread}`)}
+            : nothing
+        }${
+          unread
+            ? html` <span class="unread nw" title=${msg(str`Events this contraagent version could not read (unread_events): ${unread}`)}
               ><span aria-hidden="true">⚠</span> ${msg('Unrecognized events')}</span
             >`
-          : nothing}${unknown
-          ? html` <span class="unread nw" title=${unknown.tip}><span aria-hidden="true">⚠</span> ${unknown.label}</span>`
-          : nothing}</span>`;
+            : nothing
+        }${
+          unknown ? html` <span class="unread nw" title=${unknown.tip}><span aria-hidden="true">⚠</span> ${unknown.label}</span>` : nothing
+        }</span>`;
       },
     },
     ...(ctx.extras ?? []).map(custom),

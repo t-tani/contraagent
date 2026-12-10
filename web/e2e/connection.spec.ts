@@ -16,8 +16,12 @@ async function open(page: Page, baseUrl: string): Promise<string[]> {
     if (m.type() === 'error') errors.push(m.text());
   });
   await page.route('**/spa/**', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>app</title>' }));
-  await page.route('**/gone/**', (route) => route.fulfill({ status: 404, contentType: 'application/json', body: '{"detail":"Not Found"}' }));
-  await page.route('**/connection-host', (route) => route.fulfill({ contentType: 'text/html', body: HOST.replace('<ca-monitor', `<ca-monitor base-url="${baseUrl}"`) }));
+  await page.route('**/gone/**', (route) =>
+    route.fulfill({ status: 404, contentType: 'application/json', body: '{"detail":"Not Found"}' }),
+  );
+  await page.route('**/connection-host', (route) =>
+    route.fulfill({ contentType: 'text/html', body: HOST.replace('<ca-monitor', `<ca-monitor base-url="${baseUrl}"`) }),
+  );
   await page.goto('/connection-host');
   return errors;
 }

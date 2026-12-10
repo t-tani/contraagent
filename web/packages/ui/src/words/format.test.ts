@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { factList, facts, fmtDur, listText, localTime, sentence, tokenCount, unreadEvents, usageUnknown, usageUnknownWords, usd } from './format.js';
+import {
+  factList,
+  facts,
+  fmtDur,
+  listText,
+  localTime,
+  sentence,
+  tokenCount,
+  unreadEvents,
+  usageUnknown,
+  usageUnknownWords,
+  usd,
+} from './format.js';
 
 describe('format', () => {
   it('writes token counts compactly', () => {

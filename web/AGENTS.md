@@ -12,7 +12,9 @@ least 14 days ago. Run these in `web/`:
 
 ```
 pnpm install
-pnpm check         # generated types current, translations complete, tsc, oxlint, dependency-cruiser, vitest
+pnpm check         # generated types current, translations complete, tsc, pnpm lint, vitest
+pnpm lint          # oxlint (.oxlintrc.json), oxfmt --check (.oxfmtrc.json), dependency-cruiser (.dependency-cruiser.mjs)
+pnpm format        # oxfmt: formats the code in place
 pnpm build         # rebuilds src/contraagent/_internal/monitor/static (committed; CI fails if stale) and the site
 pnpm check:dist    # the packages as an npm consumer sees them, the gzip budgets (size-budgets.json), the registry tarballs (no image, no file: or workspace: dependency)
 pnpm gen           # the TypeScript types from the monitor's openapi.json

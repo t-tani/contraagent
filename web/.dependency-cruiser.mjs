@@ -122,7 +122,12 @@ const LAYERS = [
       name: `elements-${a}-before-later-ranks`,
       comment: `${a}/ imports only from itself and the ranks before it in @contraagent/elements.`,
       from: { path: `^${ELEMENTS}/${a}/` },
-      to: { path: `^${ELEMENTS}/(${ELEMENTS_LAYERS.slice(i).flat().filter((b) => b !== a).join('|')})/` },
+      to: {
+        path: `^${ELEMENTS}/(${ELEMENTS_LAYERS.slice(i)
+          .flat()
+          .filter((b) => b !== a)
+          .join('|')})/`,
+      },
     })),
   ),
 ].map((rule) => ({ severity: 'error', ...rule }));
@@ -134,7 +139,8 @@ export default {
     ...LAYERS,
     {
       name: 'no-orphans',
-      comment: 'A module nothing imports: a config file, a type declaration, or a script of a docs page, which its .astro component imports (dependency-cruiser does not read .astro).',
+      comment:
+        'A module nothing imports: a config file, a type declaration, or a script of a docs page, which its .astro component imports (dependency-cruiser does not read .astro).',
       severity: 'error',
       from: { orphan: true, pathNot: ['(^|/)\\.[^/]+\\.(js|cjs|mjs|ts|json)$', '\\.d\\.(c|m)?ts$', '^apps/docs/src/components/.+\\.ts$'] },
       to: {},

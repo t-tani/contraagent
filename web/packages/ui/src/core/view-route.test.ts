@@ -55,7 +55,7 @@ describe('view route', () => {
     expect(applyPatch(at, { run: 's' })).toMatchObject({ run: 's', key: null, def: null, round: null, tab: 'stream' });
   });
 
-  it("keeps the Tasks and History filters while another tab is shown, and names them in the URL only on their tabs", () => {
+  it('keeps the Tasks and History filters while another tab is shown, and names them in the URL only on their tabs', () => {
     const tasks = { ...DEFAULT_VIEW_ROUTE, run: 'r', tab: 'tasks' as const, kind: 'classify', stop: 'bad', q: 'x' };
     expect(formatViewRoute(tasks)).toBe('?run=r&tab=tasks&kind=classify&q=x');
     const overview = applyPatch(tasks, { tab: 'overview', layer: 'a/b' });
@@ -75,7 +75,9 @@ describe('view route', () => {
   it('names the trends page with its period, and no run', () => {
     const r = { ...DEFAULT_VIEW_ROUTE, page: 'trends' as const };
     expect(formatViewRoute(r)).toBe('?page=trends');
-    expect(formatViewRoute({ ...r, days: 30, tz: 'Asia/Tokyo', group: 'nightly', run: 'x' })).toBe('?page=trends&days=30&tz=Asia%2FTokyo&group=nightly');
+    expect(formatViewRoute({ ...r, days: 30, tz: 'Asia/Tokyo', group: 'nightly', run: 'x' })).toBe(
+      '?page=trends&days=30&tz=Asia%2FTokyo&group=nightly',
+    );
     expect(formatViewRoute({ ...r, days: 0, from: '2026-10-01', to: '2026-10-14' })).toBe('?page=trends&from=2026-10-01&to=2026-10-14');
     expect(parseViewRoute('?page=trends&run=x')).toEqual(r);
     expect(parseViewRoute('?page=trends&from=2026-10-01&to=2026-10-14')).toMatchObject({ days: 0, from: '2026-10-01', to: '2026-10-14' });

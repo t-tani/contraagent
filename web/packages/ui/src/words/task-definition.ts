@@ -22,13 +22,15 @@ export const preserveLabel = (): string => msg('Must stay unchanged');
 export const preserveTip = (): string => msg('Parts of the output file kept as before the task (preserve)');
 
 /** The output of another kind that a task writes in place of its own (`output_of`): `output of draft`. */
-export const outputOfText = (kind: string): string => msg(str`output of ${kind}`, { desc: "Another kind's output file that this task writes" });
+export const outputOfText = (kind: string): string =>
+  msg(str`output of ${kind}`, { desc: "Another kind's output file that this task writes" });
 
 /** What that is, for its tooltip. */
 export const outputOfTip = (): string => msg('The kind whose output file this task writes (output_of)');
 
 /** The label of the kind an implementation kind is one implementation of (`base_kind`). */
-export const implementationOfLabel = (): string => msg('Implementation of', { desc: 'A task definition: the kind that this kind is one implementation of' });
+export const implementationOfLabel = (): string =>
+  msg('Implementation of', { desc: 'A task definition: the kind that this kind is one implementation of' });
 
 /** An implementation kind, in a list of kinds: `Implementation of review`. */
 export const implementationOfText = (kind: string): string => msg(str`Implementation of ${kind}`);

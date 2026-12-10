@@ -52,9 +52,9 @@ export class CaHosts extends LitElement {
       <td data-label=${msg('Last report')} class="num" title=${h.last_seen}>${localTime(h.last_seen, true) || '—'}</td>
       <td data-label=${msg('Report interval')} class="num">${h.interval_s == null ? '—' : fmtDur(h.interval_s)}</td>
       <td data-label=${runsLabel()} class="runs"
-        ><span>${runCount(h.runs)}${h.running ? html` | ${msg(str`${h.running} running`)}` : nothing}${h.unresponsive
-          ? html` | <span class="tone-text" data-tone="attention">${noReportCount(h.unresponsive)}</span>`
-          : nothing}</span></td
+        ><span>${runCount(h.runs)}${h.running ? html` | ${msg(str`${h.running} running`)}` : nothing}${
+          h.unresponsive ? html` | <span class="tone-text" data-tone="attention">${noReportCount(h.unresponsive)}</span>` : nothing
+        }</span></td
       >
     </tr>`;
   }
@@ -65,22 +65,26 @@ export class CaHosts extends LitElement {
     return html`<div class="g12">
       <section class="panel c12 enter">
         <h3>${msg('Hosts')}<span class="r">${hostsLine(hosts)}</span></h3>
-        ${hosts.length
-          ? html`<table>
+        ${
+          hosts.length
+            ? html`<table>
               <thead><tr>
                 <th scope="col">${msg('Host')}</th><th scope="col">${msg('Status')}</th><th scope="col">${msg('Last report')}</th>
                 <th scope="col">${msg('Report interval')}</th><th scope="col">${runsLabel()}</th>
               </tr></thead>
               <tbody>${hosts.map((h) => this.row(h))}</tbody>
             </table>`
-          : html`<div class="meta">${msg('No hosts')}</div>`}
+            : html`<div class="meta">${msg('No hosts')}</div>`
+        }
       </section>
-      ${quota.length
-        ? html`<section class="panel c12 enter">
+      ${
+        quota.length
+          ? html`<section class="panel c12 enter">
             <h3 title=${msg('Account-wide | first and last reading per account | read at each agent session start')}>${msg('Subscription usage')}</h3>
             <ca-quota .accounts=${quota} .rests=${quota.flatMap((a) => a.rests ?? [])} live></ca-quota>
           </section>`
-        : nothing}
+          : nothing
+      }
     </div>`;
   }
 }

@@ -67,13 +67,15 @@ export class CaModelUsage extends LitElement {
     const have = modelMeasures(this.models);
     const rows = modelRows(this.models, measure);
     const peaks = this.models.some((m) => m.peak_context != null);
-    return html`${have.length > 1
+    return html`${
+      have.length > 1
         ? html`<div class="head">
             <cae-segmented label=${msg('Measure')} .value=${measure}
               .options=${have.map((m) => ({ value: m, label: measureLabel(m), title: measureTip(m) }))}
               @cae-change=${(e: CustomEvent<{ value: string }>) => (this.measure = e.detail.value as ModelMeasure)}></cae-segmented>
           </div>`
-        : nothing}
+        : nothing
+    }
       ${shareBar(shareParts(this.models, measure), { label: measureLabel(measure), names: false })}
       <div class="wrap" data-scroll="x" tabindex="0" role="region" aria-label=${msg('Models')}>
         <table>

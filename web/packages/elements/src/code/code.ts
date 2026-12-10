@@ -198,14 +198,16 @@ export class CaeCode extends LitElement {
         </span>
         <span class="sr" role="status">${said ?? ''}</span>
       </div>
-      ${this.code
-        ? html`<div class="scroll ${this.wrapped ? 'wrap' : ''}" part="code" data-scroll=${this.wrapped ? 'y' : 'x'} tabindex="0" role=${this.label || this.path ? 'region' : nothing}
+      ${
+        this.code
+          ? html`<div class="scroll ${this.wrapped ? 'wrap' : ''}" part="code" data-scroll=${this.wrapped ? 'y' : 'x'} tabindex="0" role=${this.label || this.path ? 'region' : nothing}
               aria-label=${this.label || this.path || nothing}
               style="--digits: ${String(last).length}">
               <code class="lines hl">${unsafeHTML(rows)}</code>
             </div>
             ${cut ? html`<div class="cut" part="cut">${s.cut(lines, total)}</div>` : nothing}`
-        : html`<div class="empty">${s.empty}</div>`}`;
+          : html`<div class="empty">${s.empty}</div>`
+      }`;
   }
 }
 

@@ -3,7 +3,7 @@ import { minifyCssTemplates, minifyCssText } from './minify-css.mjs';
 
 describe('minifyCssText', () => {
   it('drops comments and runs of whitespace', () => {
-    expect(minifyCssText('/* a comment, don\'t */\n.b  {\n  color: red ;\n}\n')).toBe(' .b{color:red;}');
+    expect(minifyCssText("/* a comment, don't */\n.b  {\n  color: red ;\n}\n")).toBe(' .b{color:red;}');
   });
 
   it('drops the space around commas and child combinators, and after colons', () => {

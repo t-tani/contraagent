@@ -85,7 +85,8 @@ export class CaTaskTable extends LitElement {
     const d = this.plan ? deriveRun(this.journal, this.plan) : null;
     const all = d?.rows ?? [];
     const had = this.shown;
-    const rows = had && had.all === all && had.kind === this.kind && had.q === this.q ? had.rows : sortTasks(filterTasks(all, this.kind, this.q));
+    const rows =
+      had && had.all === all && had.kind === this.kind && had.q === this.q ? had.rows : sortTasks(filterTasks(all, this.kind, this.q));
     this.shown = { all, kind: this.kind, q: this.q, rows };
     if (!rows.length)
       return html`<div class="blank"><span class="ic" aria-hidden="true">≡</span>${all.length ? msg('No tasks match the filter') : msg('No tasks')}</div>`;

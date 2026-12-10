@@ -89,7 +89,10 @@ const SHOTS = [
           if (from.x - left < 16) throw new Error('summarize to write_note does not fit the hero with its margins');
           // Both margins are the frame's own colour: on the left it covers prepare and its edge
           // into summarize, on the right the frame's end and the card past it.
-          const colour = await page.locator('ca-pipeline-graph .gframe').first().evaluate((el) => getComputedStyle(el).backgroundColor);
+          const colour = await page
+            .locator('ca-pipeline-graph .gframe')
+            .first()
+            .evaluate((el) => getComputedStyle(el).backgroundColor);
           const cover = ([x, y, w, h, c]) =>
             document.body.append(
               Object.assign(document.createElement('div'), {
@@ -141,7 +144,8 @@ const SHOTS = [
       const head = await boxOf(page, 'ca-journal-table thead tr');
       const width = head.width + 16;
       const rows = [];
-      for (const unit of ['beta', 'delta']) rows.push(await page.locator('ca-journal-table tbody tr', { hasText: `summarize · ${unit}` }).boundingBox());
+      for (const unit of ['beta', 'delta'])
+        rows.push(await page.locator('ca-journal-table tbody tr', { hasText: `summarize · ${unit}` }).boundingBox());
       rows.sort((a, b) => a.y - b.y);
       return [box(head.x - 8, head.y - 8, width, head.height + 8), ...rows.map((r) => box(r.x - 8, r.y, width, r.height + 1))];
     },
@@ -176,23 +180,86 @@ const SHOTS = [
   },
 
   // @contraagent/ui: one per view.
-  { set: 'ui', name: 'monitor', url: `/?run=docs&tab=overview&layer=${DOCS_LOOP}`, height: 900, ready: 'ca-pipeline-graph .dag', clip: async (page) => rows(page, 0, 712) },
-  { set: 'ui', name: 'pipeline-graph', url: `/?run=docs&tab=overview&layer=${DOCS_LOOP}`, ready: 'ca-pipeline-graph .dag', clip: (page) => element(page, 'ca-pipeline-graph') },
-  { set: 'ui', name: 'task-view', url: '/?run=docs&tab=stream&key=write_note-alpha&round=1', height: 1200, ready: 'ca-task-view', clip: async (page) => {
+  {
+    set: 'ui',
+    name: 'monitor',
+    url: `/?run=docs&tab=overview&layer=${DOCS_LOOP}`,
+    height: 900,
+    ready: 'ca-pipeline-graph .dag',
+    clip: async (page) => rows(page, 0, 712),
+  },
+  {
+    set: 'ui',
+    name: 'pipeline-graph',
+    url: `/?run=docs&tab=overview&layer=${DOCS_LOOP}`,
+    ready: 'ca-pipeline-graph .dag',
+    clip: (page) => element(page, 'ca-pipeline-graph'),
+  },
+  {
+    set: 'ui',
+    name: 'task-view',
+    url: '/?run=docs&tab=stream&key=write_note-alpha&round=1',
+    height: 1200,
+    ready: 'ca-task-view',
+    clip: async (page) => {
       const v = await boxOf(page, 'ca-task-view');
       return box(v.x, v.y, v.width, bottom(await boxOf(page, 'ca-task-view', 'Output failed checks')) + 16 - v.y);
-    } },
-  { set: 'ui', name: 'journal-table', url: '/?run=docs&tab=journal&kind=summarize', ready: 'ca-journal-table', clip: (page) => element(page, 'ca-journal-table') },
-  { set: 'ui', name: 'task-table', url: '/?run=docs&tab=tasks&kind=summarize', ready: 'ca-task-table', clip: (page) => element(page, 'ca-task-table') },
-  { set: 'ui', name: 'contracts', url: '/?run=docs&tab=outputs', height: 1200, ready: 'ca-contracts', clip: (page) => element(page, 'ca-contracts', 760) },
-  { set: 'ui', name: 'definitions', url: '/?run=docs&tab=definitions', height: 1200, ready: 'ca-definitions', clip: (page) => element(page, 'ca-definitions', 760) },
+    },
+  },
+  {
+    set: 'ui',
+    name: 'journal-table',
+    url: '/?run=docs&tab=journal&kind=summarize',
+    ready: 'ca-journal-table',
+    clip: (page) => element(page, 'ca-journal-table'),
+  },
+  {
+    set: 'ui',
+    name: 'task-table',
+    url: '/?run=docs&tab=tasks&kind=summarize',
+    ready: 'ca-task-table',
+    clip: (page) => element(page, 'ca-task-table'),
+  },
+  {
+    set: 'ui',
+    name: 'contracts',
+    url: '/?run=docs&tab=outputs',
+    height: 1200,
+    ready: 'ca-contracts',
+    clip: (page) => element(page, 'ca-contracts', 760),
+  },
+  {
+    set: 'ui',
+    name: 'definitions',
+    url: '/?run=docs&tab=definitions',
+    height: 1200,
+    ready: 'ca-definitions',
+    clip: (page) => element(page, 'ca-definitions', 760),
+  },
   { set: 'ui', name: 'kpis', url: '/?run=docs&tab=overview', height: 1400, ready: 'ca-kpis', clip: (page) => element(page, 'ca-kpis') },
-  { set: 'ui', name: 'timeline', url: '/?run=docs&tab=overview', height: 2400, ready: 'ca-timeline', clip: (page) => element(page, 'ca-timeline') },
+  {
+    set: 'ui',
+    name: 'timeline',
+    url: '/?run=docs&tab=overview',
+    height: 2400,
+    ready: 'ca-timeline',
+    clip: (page) => element(page, 'ca-timeline'),
+  },
 
   // @contraagent/elements: one per topic, from its example.
-  ...['charts', 'check-table', 'data-table', 'graph', 'lanes', 'matrix', 'tiles', 'transcript'].map((example) => ({ set: 'elements', name: example, example })),
+  ...['charts', 'check-table', 'data-table', 'graph', 'lanes', 'matrix', 'tiles', 'transcript'].map((example) => ({
+    set: 'elements',
+    name: example,
+    example,
+  })),
   // The page's own theme switch starts on Dark: Light is chosen for the light one.
-  { set: 'elements', name: 'page', example: 'ci-pipeline', height: 1400, prepare: (page) => page.getByText('Light', { exact: true }).click() },
+  {
+    set: 'elements',
+    name: 'page',
+    example: 'ci-pipeline',
+    height: 1400,
+    prepare: (page) => page.getByText('Light', { exact: true }).click(),
+  },
   { set: 'elements', name: 'primitives', example: 'status' },
   { set: 'elements', name: 'theming-dark', example: 'ci-pipeline', theme: 'contraagent-dark', height: 1400 },
 ];
@@ -289,7 +356,19 @@ try {
     const port = await freePort();
     const monitor = spawn(
       'uv',
-      ['run', '--project', ROOT, 'contraagent', 'monitor', '--runs-dir', join(workdir, 'demo-runs'), '--port', String(port), '--title', 'contraagent demo'],
+      [
+        'run',
+        '--project',
+        ROOT,
+        'contraagent',
+        'monitor',
+        '--runs-dir',
+        join(workdir, 'demo-runs'),
+        '--port',
+        String(port),
+        '--title',
+        'contraagent demo',
+      ],
       { stdio: 'ignore', cwd: ROOT },
     );
     stops.push(() => monitor.kill());
@@ -328,7 +407,9 @@ try {
       ([t, css]) => {
         localStorage.setItem('contraagent:theme', t);
         localStorage.setItem('contraagent:locale', 'en');
-        document.addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'), { textContent: css })));
+        document.addEventListener('DOMContentLoaded', () =>
+          document.head.append(Object.assign(document.createElement('style'), { textContent: css })),
+        );
       },
       [theme, FONTS],
     );
@@ -378,4 +459,19 @@ async function hostBox(page) {
 }
 
 const asWebp = files.filter((f) => SETS[Object.keys(SETS).find((k) => f.startsWith(SETS[k].dir))].format === 'webp');
-run('uv', ['run', '--project', ROOT, '--with', 'pyoxipng', '--with', 'pillow', 'python', join(WEB, 'scripts', 'optimize_images.py'), ...stacks.flat(), '--webp', ...asWebp, '--png', ...files.filter((f) => !asWebp.includes(f))]);
+run('uv', [
+  'run',
+  '--project',
+  ROOT,
+  '--with',
+  'pyoxipng',
+  '--with',
+  'pillow',
+  'python',
+  join(WEB, 'scripts', 'optimize_images.py'),
+  ...stacks.flat(),
+  '--webp',
+  ...asWebp,
+  '--png',
+  ...files.filter((f) => !asWebp.includes(f)),
+]);

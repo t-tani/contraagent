@@ -17,7 +17,15 @@ function node(id: string, looks: string[]): GraphNodeInput {
   const marks: GraphMark[] = series.map((s, i) => ({ id: `${id}#${s}`, state: looks[i] ?? 'queued', label: `${id} on ${s}` }));
   const counts = Object.fromEntries(Object.keys(states).map((k) => [k, marks.filter((m) => m.state === k).length]));
   const done = counts['ok'] ?? 0;
-  return { id, label: id, cluster: null, marks, loose: [], counts, progress: { done, total: marks.length, label: `${done} of ${marks.length} ok` } };
+  return {
+    id,
+    label: id,
+    cluster: null,
+    marks,
+    loose: [],
+    counts,
+    progress: { done, total: marks.length, label: `${done} of ${marks.length} ok` },
+  };
 }
 
 const graph: GraphInput = {

@@ -5,8 +5,15 @@ import { describe, expect, it } from 'vitest';
 import { journalColumns } from './journal-columns.js';
 import { customValue, customValues } from '../words/row-extras.js';
 
-const row = (key: string, extra: Record<string, unknown> = {}): JournalRow =>
-  ({ ts: '2026-10-14T00:00:01', key, kind: 'write', stop: 'completed', ok: true, wall_s: 1, ...extra });
+const row = (key: string, extra: Record<string, unknown> = {}): JournalRow => ({
+  ts: '2026-10-14T00:00:01',
+  key,
+  kind: 'write',
+  stop: 'completed',
+  ok: true,
+  wall_s: 1,
+  ...extra,
+});
 
 describe('journalColumns', () => {
   it("adds a column per pipeline's own column, after the reason, named as written", () => {
@@ -23,7 +30,10 @@ describe('journalColumns', () => {
   });
 
   it("counts an attempt's safety stops in its reason, each stop's facts in the tooltip", () => {
-    const rows = [row('write-a', { safety_stops: [{ part: 'tool', model: 'haiku', tool: 'WebFetch' }, { part: 'unread' }] }), row('write-b')];
+    const rows = [
+      row('write-a', { safety_stops: [{ part: 'tool', model: 'haiku', tool: 'WebFetch' }, { part: 'unread' }] }),
+      row('write-b'),
+    ];
     const reason = journalColumns({ run: 'r', outcomes: new Map(), journal: rows, rows }).find((c) => c.id === 'reason')!;
     const cell = (r: JournalRow) => {
       const box = document.createElement('div');
@@ -45,7 +55,10 @@ describe('journalColumns', () => {
       render(agent.cell(rows[0]!, 0), box);
       return { agent, text: [...box.querySelectorAll('.two > span')].map((s) => s.textContent.trim()).join(' | ') };
     };
-    const same = draw([row('write-a', { agent: 'claude', credential: 'ambient' }), row('write-b', { agent: 'claude', credential: 'ambient' })]);
+    const same = draw([
+      row('write-a', { agent: 'claude', credential: 'ambient' }),
+      row('write-b', { agent: 'claude', credential: 'ambient' }),
+    ]);
     expect(same.agent.header).toBe('Agent, model');
     expect(same.agent.tip).toBe('Identity: default\nlocal credentials (ambient)');
     expect(same.text).toBe('claude');

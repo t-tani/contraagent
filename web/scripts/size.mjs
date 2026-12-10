@@ -24,7 +24,8 @@ const budgets = config.budgets;
 const vitePath = createRequire(join(web, 'packages/ui/package.json')).resolve('vite');
 const { build } = await import(pathToFileURL(vitePath).href);
 
-const external = (/** @type {string} */ id) => id === 'lit' || id.startsWith('lit/') || id.startsWith('@lit/') || id.startsWith('@contraagent/');
+const external = (/** @type {string} */ id) =>
+  id === 'lit' || id.startsWith('lit/') || id.startsWith('@lit/') || id.startsWith('@contraagent/');
 
 /** gzip bytes of the minified module of `entry`, built from `root`; and of each module it loads when needed. */
 async function bundled(root, entry) {
@@ -45,7 +46,10 @@ async function bundled(root, entry) {
   const chunks = (Array.isArray(out) ? out : [out]).flatMap((r) => r.output).filter((o) => o.type === 'chunk');
   const gz = (/** @type {{ code: string }} */ c) => gzipSync(Buffer.from(c.code)).length;
   const later = chunks.filter((c) => !c.isEntry).map((c) => `${c.name} ${(gz(c) / 1000).toFixed(1)} kB`);
-  return { size: chunks.filter((c) => c.isEntry).reduce((n, c) => n + gz(c), 0), note: later.length ? `; when needed: ${later.join(', ')}` : '' };
+  return {
+    size: chunks.filter((c) => c.isEntry).reduce((n, c) => n + gz(c), 0),
+    note: later.length ? `; when needed: ${later.join(', ')}` : '',
+  };
 }
 
 /** @type {{ name: string, measure: () => Promise<{ size: number, note: string }> }[]} */

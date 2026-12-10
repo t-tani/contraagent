@@ -18,7 +18,12 @@ const items: TreeItem[] = [
     children: [
       { id: 'ci/build.py', name: 'build.py' },
       { id: 'ci/jobs.yaml', name: 'jobs.yaml', badge: 'changed', tone: 'attention' },
-      { id: 'ci/tests', name: 'tests', open: false, children: [{ id: 'ci/tests/test_build.py', name: 'test_build.py', badge: 'failed', tone: 'failed' }] },
+      {
+        id: 'ci/tests',
+        name: 'tests',
+        open: false,
+        children: [{ id: 'ci/tests/test_build.py', name: 'test_build.py', badge: 'failed', tone: 'failed' }],
+      },
     ],
   },
   { id: 'README.md', name: 'README.md' },

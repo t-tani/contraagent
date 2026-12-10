@@ -72,8 +72,7 @@ type Operation<P extends Endpoint> = paths[P] extends { get: infer O } ? O : nev
 /** An endpoint's parameters: `path` fills its `{name}` parts, `query` is its query string. */
 type Params<P extends Endpoint> = Operation<P> extends { parameters: infer X } ? X : never;
 /** An endpoint's JSON answer (status 200). */
-type Answer<P extends Endpoint> =
-  Operation<P> extends { responses: { 200: { content: { 'application/json': infer T } } } } ? T : never;
+type Answer<P extends Endpoint> = Operation<P> extends { responses: { 200: { content: { 'application/json': infer T } } } } ? T : never;
 
 export function createMonitorClient(options: ClientOptions = {}): MonitorClient {
   const baseUrl = (options.baseUrl ?? '').replace(/\/$/, '');

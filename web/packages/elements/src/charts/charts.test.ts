@@ -14,7 +14,10 @@ defineElement('cae-line-chart', CaeLineChart);
 defineElement('cae-heatmap', CaeHeatmap);
 defineElement('cae-bar-chart', CaeBarChart);
 
-async function mount<T extends HTMLElement & { updateComplete: Promise<boolean> }>(tag: string, props: Record<string, unknown>): Promise<T> {
+async function mount<T extends HTMLElement & { updateComplete: Promise<boolean> }>(
+  tag: string,
+  props: Record<string, unknown>,
+): Promise<T> {
   const el = document.createElement(tag) as T;
   Object.assign(el, { width: 600, ...props });
   document.body.append(el);
@@ -26,14 +29,17 @@ async function mount<T extends HTMLElement & { updateComplete: Promise<boolean> 
 }
 
 const root = (el: HTMLElement) => el.shadowRoot!;
-const legendWords = (el: HTMLElement) => [...root(el).querySelectorAll('[part="legend"] [role="listitem"]')].map((s) => s.textContent?.trim());
+const legendWords = (el: HTMLElement) =>
+  [...root(el).querySelectorAll('[part="legend"] [role="listitem"]')].map((s) => s.textContent?.trim());
 /** The tooltip's lines: its title, then a name and a value per line. */
 const tipLines = (el: HTMLElement) => [
   root(el).querySelector('.tip b')?.textContent,
   ...[...root(el).querySelectorAll('.tip .row')].map((r) => [...r.querySelectorAll('span')].map((s) => s.textContent).join(' ')),
 ];
 const key = (el: HTMLElement, k: string) =>
-  root(el).querySelector('.plot')!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, composed: true }));
+  root(el)
+    .querySelector('.plot')!
+    .dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, composed: true }));
 
 describe('the arithmetic', () => {
   it('rounds an axis up to round ticks, from 0', () => {
@@ -76,7 +82,7 @@ describe('cae-column-chart', () => {
     expect(root(el).querySelector('svg')!.getAttribute('aria-label')).toBe('Cost by day');
   });
 
-  it('shows a label\'s values and the total when the reader moves to it', async () => {
+  it("shows a label's values and the total when the reader moves to it", async () => {
     const el = await mount<CaeColumnChart>('cae-column-chart', { x, series, stacked: true, format: (v: number) => `$${v}` });
     key(el, 'ArrowRight');
     await el.updateComplete;
@@ -193,7 +199,7 @@ describe('cae-state-grid', () => {
     expect(root(el).querySelector(`pattern[id="${id}"]`)).not.toBeNull();
   });
 
-  it('says a cell\'s row, column, state and fact; the arrow keys move by a row with up and down', async () => {
+  it("says a cell's row, column, state and fact; the arrow keys move by a row with up and down", async () => {
     const el = await mount<CaeStateGrid>('cae-state-grid', { x: ['00', '01', '02'], y: ['Mon', 'Tue'], cells });
     key(el, 'ArrowRight');
     key(el, 'ArrowRight');

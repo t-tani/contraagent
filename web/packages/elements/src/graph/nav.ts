@@ -12,7 +12,13 @@ export function alongEdge(
   across: (id: string) => number,
 ): string | null {
   const rank = new Map(g.drawn.map((id, i) => [id, i]));
-  const ids = [...new Set(g.edges.filter((e, i) => !g.back[i] && (dir === 'later' ? e.from === from : e.to === from)).map((e) => (dir === 'later' ? e.to : e.from)))];
+  const ids = [
+    ...new Set(
+      g.edges
+        .filter((e, i) => !g.back[i] && (dir === 'later' ? e.from === from : e.to === from))
+        .map((e) => (dir === 'later' ? e.to : e.from)),
+    ),
+  ];
   const at = across(from);
   ids.sort((a, b) => Math.abs(across(a) - at) - Math.abs(across(b) - at) || (rank.get(a) ?? 0) - (rank.get(b) ?? 0));
   return ids[0] ?? null;

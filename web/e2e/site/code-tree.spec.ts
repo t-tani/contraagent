@@ -20,7 +20,10 @@ test('a tree is one tab stop worked with the arrow keys, Enter selects a file an
   await expect(tree.getByRole('treeitem', { name: /build\.py/ }).first()).toHaveAttribute('aria-selected', 'true');
   await expect(tree.locator('[role=treeitem][tabindex="0"]')).toHaveCount(1);
 
-  await tree.getByRole('treeitem', { name: /build\.py/ }).first().focus();
+  await tree
+    .getByRole('treeitem', { name: /build\.py/ })
+    .first()
+    .focus();
   await page.keyboard.press('ArrowUp');
   await expect.poll(() => focusedId(tree)).toBe('ci');
   await page.keyboard.press('ArrowLeft'); // closes ci
@@ -46,7 +49,9 @@ test('a tree is one tab stop worked with the arrow keys, Enter selects a file an
   await expect.poll(() => focusedId(tree)).toBeNull();
 });
 
-test("a panel body's tree shows the selected file's code beside it, and another file's when it is selected, with no request", async ({ page }) => {
+test("a panel body's tree shows the selected file's code beside it, and another file's when it is selected, with no request", async ({
+  page,
+}) => {
   await gallery(page);
   const body = page.locator('ca-panel-body');
   const tree = body.locator('cae-tree');

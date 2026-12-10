@@ -16,9 +16,13 @@ let server: ChildProcess | null = null;
 
 test.beforeAll(async () => {
   rmSync(out, { recursive: true, force: true });
-  execFileSync('uv', ['run', '--project', project, 'contraagent', 'monitor', 'export', '--runs-dir', runs, '--out', out, '--title', 'demo'], {
-    stdio: 'inherit',
-  });
+  execFileSync(
+    'uv',
+    ['run', '--project', project, 'contraagent', 'monitor', 'export', '--runs-dir', runs, '--out', out, '--title', 'demo'],
+    {
+      stdio: 'inherit',
+    },
+  );
   server = spawn('python3', ['-m', 'http.server', String(PORT), '--bind', '127.0.0.1', '--directory', out], { stdio: 'ignore' });
   for (let i = 0; i < 100; i++) {
     try {

@@ -32,7 +32,23 @@ export interface CodeToken {
 }
 
 /** The languages highlighted, by name; `languageOf` reads their other names and file extensions. */
-export const LANGUAGES = ['python', 'json', 'javascript', 'typescript', 'c', 'cpp', 'java', 'go', 'rust', 'shell', 'toml', 'yaml', 'sql', 'xml', 'diff'] as const;
+export const LANGUAGES = [
+  'python',
+  'json',
+  'javascript',
+  'typescript',
+  'c',
+  'cpp',
+  'java',
+  'go',
+  'rust',
+  'shell',
+  'toml',
+  'yaml',
+  'sql',
+  'xml',
+  'diff',
+] as const;
 export type Language = (typeof LANGUAGES)[number];
 
 interface Grammar {
@@ -79,7 +95,9 @@ const GRAMMARS: Record<Language, Grammar> = {
       'and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case',
     ),
     constants: words('None True False self cls'),
-    builtins: words('str int float bool list dict set tuple bytes object type len range print isinstance super Optional Literal Any Union Path'),
+    builtins: words(
+      'str int float bool list dict set tuple bytes object type len range print isinstance super Optional Literal Any Union Path',
+    ),
     defines: { def: 'function', class: 'class' },
     types: true,
     name: '[A-Za-z_]\\w*',
@@ -98,7 +116,9 @@ const GRAMMARS: Record<Language, Grammar> = {
     rules: [LINE_C, ['string', `${DQ}|${SQ}|\`(?:[^\`\\\\]|\\\\.)*\``], ['decorator', '@[A-Za-z_$][\\w$.]*'], NUMBER],
     keywords: words(JS_KW),
     constants: words('true false null undefined this NaN Infinity'),
-    builtins: words('console Math JSON Promise Array Object String Number Boolean Map Set WeakMap Symbol Error Date RegExp BigInt globalThis window document'),
+    builtins: words(
+      'console Math JSON Promise Array Object String Number Boolean Map Set WeakMap Symbol Error Date RegExp BigInt globalThis window document',
+    ),
     defines: { function: 'function', class: 'class' },
     types: true,
   },
@@ -128,7 +148,9 @@ const GRAMMARS: Record<Language, Grammar> = {
       `${C_KW} alignas alignof catch class constexpr consteval const_cast decltype delete dynamic_cast explicit export friend mutable namespace new noexcept operator private protected public reinterpret_cast static_assert static_cast template this thread_local throw try typeid typename using virtual co_await co_return co_yield concept requires override final`,
     ),
     constants: words('nullptr NULL true false'),
-    builtins: words('std string vector map set unordered_map array optional cout cerr endl unique_ptr shared_ptr make_unique make_shared size_t'),
+    builtins: words(
+      'std string vector map set unordered_map array optional cout cerr endl unique_ptr shared_ptr make_unique make_shared size_t',
+    ),
     defines: C_DEFINES,
     types: true,
   },
@@ -179,7 +201,9 @@ const GRAMMARS: Record<Language, Grammar> = {
       ['builtin', '\\$(?:\\{[^}\\n]*\\}|\\w+|[@*#?$!0-9-])'],
       ['number', '\\b\\d+\\b'],
     ],
-    keywords: words('if then else elif fi for while until do done case esac in function select return local export readonly declare set unset shift break continue exit source alias'),
+    keywords: words(
+      'if then else elif fi for while until do done case esac in function select return local export readonly declare set unset shift break continue exit source alias',
+    ),
     builtins: words('echo cd printf read test eval exec trap pwd'),
     name: '[A-Za-z_][\\w-]*',
   },
@@ -208,12 +232,19 @@ const GRAMMARS: Record<Language, Grammar> = {
     name: '[A-Za-z_]\\w*',
   },
   sql: {
-    rules: [['comment', '--[^\\n]*|/\\*[\\s\\S]*?\\*/'], ['string', "'(?:[^']|'')*'"], ['key', '"(?:[^"]|"")*"'], ['number', '\\b\\d+(?:\\.\\d+)?\\b']],
+    rules: [
+      ['comment', '--[^\\n]*|/\\*[\\s\\S]*?\\*/'],
+      ['string', "'(?:[^']|'')*'"],
+      ['key', '"(?:[^"]|"")*"'],
+      ['number', '\\b\\d+(?:\\.\\d+)?\\b'],
+    ],
     keywords: words(
       'select from where and or not insert into values update set delete create table drop alter add column index primary key foreign references join left right inner outer full cross on as group by order having limit offset union all distinct case when then else end is in exists between like returning with view default unique constraint if begin commit rollback transaction asc desc',
     ),
     constants: words('true false null'),
-    builtins: words('count sum avg min max coalesce cast lower upper now integer int text varchar char boolean date timestamp real numeric bigint serial float double'),
+    builtins: words(
+      'count sum avg min max coalesce cast lower upper now integer int text varchar char boolean date timestamp real numeric bigint serial float double',
+    ),
     caseless: true,
     name: '[A-Za-z_]\\w*',
   },
@@ -240,24 +271,56 @@ const GRAMMARS: Record<Language, Grammar> = {
 
 /** The other names and the file extensions of each language. */
 const ALIASES: Record<string, Language> = {
-  py: 'python', python3: 'python', pyi: 'python', pyw: 'python',
-  jsonc: 'json', jsonl: 'json', json5: 'json', geojson: 'json',
-  js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript', node: 'javascript',
-  ts: 'typescript', tsx: 'typescript', mts: 'typescript', cts: 'typescript',
+  py: 'python',
+  python3: 'python',
+  pyi: 'python',
+  pyw: 'python',
+  jsonc: 'json',
+  jsonl: 'json',
+  json5: 'json',
+  geojson: 'json',
+  js: 'javascript',
+  mjs: 'javascript',
+  cjs: 'javascript',
+  jsx: 'javascript',
+  node: 'javascript',
+  ts: 'typescript',
+  tsx: 'typescript',
+  mts: 'typescript',
+  cts: 'typescript',
   h: 'c',
-  'c++': 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp', hh: 'cpp', hxx: 'cpp',
+  'c++': 'cpp',
+  cc: 'cpp',
+  cxx: 'cpp',
+  hpp: 'cpp',
+  hh: 'cpp',
+  hxx: 'cpp',
   golang: 'go',
   rs: 'rust',
-  sh: 'shell', bash: 'shell', zsh: 'shell', ksh: 'shell', shellscript: 'shell',
-  ini: 'toml', cfg: 'toml',
+  sh: 'shell',
+  bash: 'shell',
+  zsh: 'shell',
+  ksh: 'shell',
+  shellscript: 'shell',
+  ini: 'toml',
+  cfg: 'toml',
   yml: 'yaml',
-  html: 'xml', htm: 'xml', xhtml: 'xml', svg: 'xml', plist: 'xml', xsd: 'xml', xsl: 'xml',
+  html: 'xml',
+  htm: 'xml',
+  xhtml: 'xml',
+  svg: 'xml',
+  plist: 'xml',
+  xsd: 'xml',
+  xsl: 'xml',
   patch: 'diff',
 };
 
 /** The language `hint` names: a language's name, another name of it, a file name or its extension; '' for any other. */
 export function languageOf(hint: string | null | undefined): Language | '' {
-  const h = String(hint || '').trim().toLowerCase().replace(/^.*\//, '');
+  const h = String(hint || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^.*\//, '');
   const known = (s: string): Language | '' => ((LANGUAGES as readonly string[]).includes(s) ? (s as Language) : (ALIASES[s] ?? ''));
   return known(h) || (h.includes('.') ? known(h.replace(/^.*\./, '')) : '');
 }

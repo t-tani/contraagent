@@ -23,7 +23,12 @@ const FILES: Record<string, unknown> = {
     ],
     total: 2,
   },
-  'runs/r1/plan.json': { nodes: [{ key: 'review-a', kind: 'review' }, { key: 'python:report', kind: 'report' }] },
+  'runs/r1/plan.json': {
+    nodes: [
+      { key: 'review-a', kind: 'review' },
+      { key: 'python:report', kind: 'report' },
+    ],
+  },
   'runs/r1/outputs.json': { contracts: [] },
   'runs/r1/cursor.json': {},
   'runs/r1/definitions.json': [{ kind: 'review', role: 'reviewer' }, { kind: 'report' }],

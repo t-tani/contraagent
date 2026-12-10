@@ -5,7 +5,13 @@ import { TRENDS } from '../../adapters/trends.test.js';
 import './ca-trends.js';
 import type { CaTrends } from './ca-trends.js';
 
-const VIEW: TrendsView = { query: {}, data: TRENDS, panels: { quality: { type: 'tiles', tiles: [{ id: 'q', label: 'Q1', value: 'ok' }] } }, loading: false, error: null };
+const VIEW: TrendsView = {
+  query: {},
+  data: TRENDS,
+  panels: { quality: { type: 'tiles', tiles: [{ id: 'q', label: 'Q1', value: 'ok' }] } },
+  loading: false,
+  error: null,
+};
 
 async function mount(props: Partial<CaTrends>): Promise<CaTrends> {
   const el = document.createElement('ca-trends');
@@ -39,7 +45,8 @@ describe('ca-trends', () => {
   });
 
   it('has no tabs while no trend panel names one', async () => {
-    const root = (await mount({ panels: [{ name: 'quality', title: 'Quality', description: '', icon: '✓', scope: 'trends', tab: '' }] })).shadowRoot!;
+    const root = (await mount({ panels: [{ name: 'quality', title: 'Quality', description: '', icon: '✓', scope: 'trends', tab: '' }] }))
+      .shadowRoot!;
     expect(root.querySelector('[role="tablist"]')).toBeNull();
   });
 
@@ -50,7 +57,11 @@ describe('ca-trends', () => {
     const root = el.shadowRoot!;
     const tabs = () => [...root.querySelectorAll('[role="tab"]')].map((t) => [t.textContent?.trim(), t.getAttribute('aria-selected')]);
     const shown = () => [...root.querySelectorAll('[data-panel]')].map((s) => s.getAttribute('data-panel'));
-    expect(tabs()).toEqual([['Summary', 'true'], ['Reliability', 'false'], ['Cost', 'false']]);
+    expect(tabs()).toEqual([
+      ['Summary', 'true'],
+      ['Reliability', 'false'],
+      ['Cost', 'false'],
+    ]);
     expect(shown()).toEqual(['quality']);
     expect(root.querySelector('[data-section="totals"]')).not.toBeNull();
     const seen: unknown[] = [];

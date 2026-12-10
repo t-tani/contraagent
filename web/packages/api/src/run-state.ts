@@ -1,17 +1,7 @@
 // What the live feed of one run folds into, and the questions the views ask of it.
 // Pure: no I/O, no clock unless passed in.
 import { runActivity } from './derive.js';
-import type {
-  CursorView,
-  Forecast,
-  JournalRow,
-  JsonObject,
-  Outputs,
-  Plan,
-  Procs,
-  RunFeedMessage,
-  RunSummary,
-} from './types.js';
+import type { CursorView, Forecast, JournalRow, JsonObject, Outputs, Plan, Procs, RunFeedMessage, RunSummary } from './types.js';
 
 /** The newest rows kept; older ones drop off the front. */
 export const JOURNAL_CAP = 4000;
@@ -124,8 +114,7 @@ export function runStarts(rows: readonly { attempt?: number | null | undefined }
 /** A stable identity for a journal row. */
 export const rowId = (row: JournalRow): string => `${row.ts}|${row.key}`;
 
-export const runRow = (runs: readonly RunSummary[], run: string): RunSummary | undefined =>
-  runs.find((r) => r.run === run);
+export const runRow = (runs: readonly RunSummary[], run: string): RunSummary | undefined => runs.find((r) => r.run === run);
 
 /** The run's process is alive (by the feed, or by the run list): `runActivity` is `running`. */
 export const isRunLive = (state: RunState, summary: RunSummary | undefined): boolean =>
@@ -150,27 +139,23 @@ export interface Activity {
 export function liveActivities(procs: Procs | null): Activity[] {
   if (!procs) return [];
   return [
-    ...procs.launches.map(
-      (c): Activity => ({
-        cls: 'llm',
-        id: `c:${c.key}`,
-        kind: c.kind || 'task',
-        unit: c.unit || '',
-        detail: [c.unit, c.model || c.role].filter(Boolean).join(' | '),
-        ageS: c.age_s,
-        key: c.key,
-      }),
-    ),
-    ...procs.python_tasks.map(
-      (p): Activity => ({
-        cls: 'py',
-        id: `p:${p.key}`,
-        kind: p.kind || 'task',
-        unit: p.unit || '',
-        detail: p.unit || 'Python',
-        ageS: p.age_s,
-        key: '',
-      }),
-    ),
+    ...procs.launches.map((c): Activity => ({
+      cls: 'llm',
+      id: `c:${c.key}`,
+      kind: c.kind || 'task',
+      unit: c.unit || '',
+      detail: [c.unit, c.model || c.role].filter(Boolean).join(' | '),
+      ageS: c.age_s,
+      key: c.key,
+    })),
+    ...procs.python_tasks.map((p): Activity => ({
+      cls: 'py',
+      id: `p:${p.key}`,
+      kind: p.kind || 'task',
+      unit: p.unit || '',
+      detail: p.unit || 'Python',
+      ageS: p.age_s,
+      key: '',
+    })),
   ];
 }

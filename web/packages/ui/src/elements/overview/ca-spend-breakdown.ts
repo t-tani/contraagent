@@ -94,9 +94,9 @@ export class CaSpendBreakdown extends LitElement {
       <div class="top">
         ${tasks.map(
           (t) => html`<a class="lnk" href="#" title=${t.id} @click=${(e: Event) => {
-              e.preventDefault();
-              emit(this, 'ca-open-task', { key: t.id });
-            }}>${kindUnit(t)}</a>
+            e.preventDefault();
+            emit(this, 'ca-open-task', { key: t.id });
+          }}>${kindUnit(t)}</a>
             <span class="num">${tokenCount(totalTokens(t.spend))}</span>
             <span class="num">${usd(t.spend.cost)}</span>
             <span class="num share">${t.share !== null ? msg(str`${Math.round(t.share * 100)}%`) : ''}</span>`,

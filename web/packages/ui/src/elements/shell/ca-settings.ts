@@ -200,16 +200,20 @@ export class CaSettings extends LitElement {
           ${own.map((c) => this.item(c))}
           <div class="part more" role="group" aria-label=${msg('Editor themes')}>${EDITOR_THEMES.map((c) => this.item(c))}</div>
         </div>
-        ${this.locales.length > 1
-          ? html`<div class="part"><cae-segmented class="langs" label=${msg('Language')} .value=${this.locale}
+        ${
+          this.locales.length > 1
+            ? html`<div class="part"><cae-segmented class="langs" label=${msg('Language')} .value=${this.locale}
               .options=${this.locales.map((l) => ({ value: l.value, label: l.label, lang: l.value }))}
               @cae-change=${(e: CustomEvent<{ value: string }>) => emit(this, 'ca-choose-locale', { locale: e.detail.value })}></cae-segmented></div>`
-          : nothing}
-        ${this.keys.length
-          ? html`<dl class="part keys" aria-label=${msg('Keyboard shortcuts')}>
+            : nothing
+        }
+        ${
+          this.keys.length
+            ? html`<dl class="part keys" aria-label=${msg('Keyboard shortcuts')}>
               ${this.keys.map((k) => html`<dt>${k.keys.map((x, i) => html`${i ? '–' : nothing}<span class="kbd">${x}</span>`)}</dt><dd>${k.does}</dd>`)}
             </dl>`
-          : nothing}
+            : nothing
+        }
       </div>`;
   }
 }

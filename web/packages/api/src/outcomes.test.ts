@@ -1,12 +1,34 @@
 import { describe, expect, it } from 'vitest';
-import { isFinished, latestTask, loopPass, outcomeCounts, outcomeOf, planOutcome, problems, retries, taskOutcomes, taskRows } from './outcomes.js';
+import {
+  isFinished,
+  latestTask,
+  loopPass,
+  outcomeCounts,
+  outcomeOf,
+  planOutcome,
+  problems,
+  retries,
+  taskOutcomes,
+  taskRows,
+} from './outcomes.js';
 import type { JournalRow, Plan, PlanNode, Stop } from './types.js';
 
 const row = (key: string, stop: Stop, attempt = 0): JournalRow => ({
-  ts: `2026-10-11T00:00:0${attempt}`, key, kind: key.split('-')[0]!, stop, ok: stop === 'completed' || stop === 'partial', attempt,
+  ts: `2026-10-11T00:00:0${attempt}`,
+  key,
+  kind: key.split('-')[0]!,
+  stop,
+  ok: stop === 'completed' || stop === 'partial',
+  attempt,
 });
 const node = (key: string, state: PlanNode['state'], after: string[] = []): PlanNode => ({
-  key, kind: key.split('-')[0]!, unit: key.split('-')[1] ?? '', after, state, level: 0, group: key.split('-')[0]!,
+  key,
+  kind: key.split('-')[0]!,
+  unit: key.split('-')[1] ?? '',
+  after,
+  state,
+  level: 0,
+  group: key.split('-')[0]!,
 });
 
 // The demo's shape: prepare-z raised, so summarize-z and review-z were refused;
@@ -39,7 +61,9 @@ describe('outcomeOf', () => {
 
   it('a try that ran and failed, then done, is done after retrying', () => {
     expect(outcomeOf({ state: 'done' }, [row('a', 'error', 0), row('a', 'completed', 1)])).toBe('recovered');
-    expect(outcomeOf({ state: 'done' }, [row('a', 'invalid_input', 0), row('a', 'timeout', 1), row('a', 'completed', 2)])).toBe('recovered');
+    expect(outcomeOf({ state: 'done' }, [row('a', 'invalid_input', 0), row('a', 'timeout', 1), row('a', 'completed', 2)])).toBe(
+      'recovered',
+    );
   });
 
   it('a partial last attempt is partly done: ok, and neither done nor failed', () => {
@@ -82,9 +106,9 @@ describe('planOutcome', () => {
   });
 
   it('finished: done, done after retrying, partly done, skipped', () => {
-    expect((['done', 'recovered', 'partial', 'skipped', 'failed', 'not_started', 'running', 'waiting'] as const).filter(isFinished)).toEqual([
-      'done', 'recovered', 'partial', 'skipped',
-    ]);
+    expect(
+      (['done', 'recovered', 'partial', 'skipped', 'failed', 'not_started', 'running', 'waiting'] as const).filter(isFinished),
+    ).toEqual(['done', 'recovered', 'partial', 'skipped']);
     expect(planOutcome('partial')).toBe('partial');
   });
 });
@@ -149,7 +173,10 @@ describe('taskRows', () => {
       ],
       groups: [],
     };
-    const j = [{ ...row('review-g', 'completed'), unit: 'g', wall_s: 2 }, { ...row('fix-g', 'completed'), wall_s: 1.5 }];
+    const j = [
+      { ...row('review-g', 'completed'), unit: 'g', wall_s: 2 },
+      { ...row('fix-g', 'completed'), wall_s: 1.5 },
+    ];
     const rows = taskRows(taskOutcomes(j, p), p);
     expect(rows.map((t) => [t.key, t.unit, t.pass, t.outcome])).toEqual([
       ['review-g', 'g', 1, 'done'],
@@ -166,12 +193,37 @@ describe('taskRows', () => {
   it('loopPass: the innermost loop of the last frame in a loop; a pass not counted is the first', () => {
     expect(loopPass(undefined)).toBeNull();
     expect(loopPass({ flow: [] })).toBeNull();
-    expect(loopPass({ flow: [{ function: 'f', file: '', line: 1, loops: [{ line: 2, pass: 3 }] }, { function: 'g', file: '', line: 1, loops: [] }] })).toBe(3);
-    expect(loopPass({ flow: [{ function: 'f', file: '', line: 1, loops: [{ line: 2, pass: 2 }, { line: 5, pass: null }] }] })).toBe(1);
+    expect(
+      loopPass({
+        flow: [
+          { function: 'f', file: '', line: 1, loops: [{ line: 2, pass: 3 }] },
+          { function: 'g', file: '', line: 1, loops: [] },
+        ],
+      }),
+    ).toBe(3);
+    expect(
+      loopPass({
+        flow: [
+          {
+            function: 'f',
+            file: '',
+            line: 1,
+            loops: [
+              { line: 2, pass: 2 },
+              { line: 5, pass: null },
+            ],
+          },
+        ],
+      }),
+    ).toBe(1);
   });
 
   it('latestTask: a running agent task first, else the agent task that ran last; a pass is its own task; never a Python task', () => {
-    const at = (key: string, ts: string, executor: 'agent' | 'python' = 'agent'): JournalRow => ({ ...row(key, 'completed'), ts, executor });
+    const at = (key: string, ts: string, executor: 'agent' | 'python' = 'agent'): JournalRow => ({
+      ...row(key, 'completed'),
+      ts,
+      executor,
+    });
     const p: Plan = {
       nodes: [node('review-g', 'done'), node('review-g~2', 'done'), node('prep-g', 'done'), node('write-a', 'pending')],
       groups: [],
@@ -204,7 +256,7 @@ describe('taskOutcomes causes', () => {
     };
     return rootOf(key);
   };
-  const random = (seed: number) => () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+  const random = (seed: number) => () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
   const states: PlanNode['state'][] = ['blocked', 'blocked', 'blocked', 'failed', 'done', 'pending'];
 
   it('names the cause a walk from each task names, on random plans with and without cycles', () => {

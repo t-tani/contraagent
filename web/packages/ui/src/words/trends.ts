@@ -7,7 +7,8 @@ export const trendsTitle = (): string => msg('Trends');
 /** What the trends page shows, for the run picker's entry and the page's tooltip. */
 export const trendsTip = (): string => msg('Totals of the runs in a period');
 /** The trends page's first tab: the trends, with the custom views that name no tab. */
-export const trendsFirstTab = (): string => msg('Summary', { desc: "The trends page's first tab: what the runs of the period add up to, beside the tabs of the custom views" });
+export const trendsFirstTab = (): string =>
+  msg('Summary', { desc: "The trends page's first tab: what the runs of the period add up to, beside the tabs of the custom views" });
 
 /** A day of the period (YYYY-MM-DD) with its month as a word: `Oct 14`. */
 export function dayLabel(day: string, locale: string = getLocale()): string {
@@ -20,7 +21,9 @@ export function dayLabel(day: string, locale: string = getLocale()): string {
 export function periodLabel(from: string, to: string, tz = '', locale: string = getLocale()): string {
   const year = to.slice(0, 4);
   return tz
-    ? msg(str`${dayLabel(from, locale)} to ${dayLabel(to, locale)}, ${year} | ${tz}`, { desc: 'The days the trends cover, and the time zone they are counted in' })
+    ? msg(str`${dayLabel(from, locale)} to ${dayLabel(to, locale)}, ${year} | ${tz}`, {
+        desc: 'The days the trends cover, and the time zone they are counted in',
+      })
     : msg(str`${dayLabel(from, locale)} to ${dayLabel(to, locale)}, ${year}`, { desc: 'The days the trends cover' });
 }
 
@@ -82,7 +85,7 @@ export const trendWords = () => ({
   identity: msg('Identity'),
   event: msg('Event'),
   starts: msg('Run starts', { desc: 'How many runs started, by weekday and hour' }),
-  startsTip: msg('By weekday and hour, in the period\'s time zone'),
+  startsTip: msg("By weekday and hour, in the period's time zone"),
   run: msg('Run'),
   started: msg('Started'),
   trendPanels: msg('Custom views'),
@@ -105,10 +108,15 @@ export const usageLine = (identity: string, window: string): string => `${identi
 
 /** A rest's start or end, in words. */
 export const restEvent = (event: string | null | undefined): string =>
-  event === 'end' ? msg('ended', { desc: 'A paused identity was used again' }) : event === 'start' ? msg('started', { desc: 'An identity began its pause' }) : event || '—';
+  event === 'end'
+    ? msg('ended', { desc: 'A paused identity was used again' })
+    : event === 'start'
+      ? msg('started', { desc: 'An identity began its pause' })
+      : event || '—';
 
 /** A day's share of an amount: `$1.20 a day`. */
-export const perDay = (amount: string): string => msg(str`${amount} a day`, { desc: 'An average over the days of the trends period that had any cost' });
+export const perDay = (amount: string): string =>
+  msg(str`${amount} a day`, { desc: 'An average over the days of the trends period that had any cost' });
 
 /** The share of attempts done: `Done 97%`. */
 export const doneShare = (pctText: string): string => msg(str`Done ${pctText}`);

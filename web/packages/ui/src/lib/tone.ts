@@ -19,7 +19,10 @@ export function problemTone(n: number, tone: Exclude<Tone, 'neutral'>): Tone {
  * then how it ended: failed (a task failed), attention (tasks not started, or
  * partly done), done; neutral before it has tasks.
  */
-export function runTone(activity: RunActivity, tasks: { total: number; failed: number; not_started: number; partial?: number } | undefined): Tone {
+export function runTone(
+  activity: RunActivity,
+  tasks: { total: number; failed: number; not_started: number; partial?: number } | undefined,
+): Tone {
   if (activity === 'running') return 'running';
   if (activity === 'unresponsive') return 'attention';
   if (!tasks?.total) return 'neutral';

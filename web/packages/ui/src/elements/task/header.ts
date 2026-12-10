@@ -5,8 +5,39 @@ import { msg, str } from '@lit/localize';
 import { html, nothing, type TemplateResult } from 'lit';
 import { toneAttr } from '@contraagent/elements';
 import { pill } from '@contraagent/elements/primitives';
-import { facts, fmtDur, kindUnit, listText, localTime, tokenCount, unreadEvents, usageUnknown, usageUnknownWords, usd } from '../../words/format.js';
-import { attemptNames, deferredText, changedFiles, changedFilesTip, changeLabel, credentialLabel, credentialTip, locksLabel, locksTip, modelSwitch, outcomeLabel, priorityText, priorityTip, replayedLabel, replayedTip, stopLabel, workingDirectoryText, workingDirectoryTip, type ChangeKind } from '../../words/index.js';
+import {
+  facts,
+  fmtDur,
+  kindUnit,
+  listText,
+  localTime,
+  tokenCount,
+  unreadEvents,
+  usageUnknown,
+  usageUnknownWords,
+  usd,
+} from '../../words/format.js';
+import {
+  attemptNames,
+  deferredText,
+  changedFiles,
+  changedFilesTip,
+  changeLabel,
+  credentialLabel,
+  credentialTip,
+  locksLabel,
+  locksTip,
+  modelSwitch,
+  outcomeLabel,
+  priorityText,
+  priorityTip,
+  replayedLabel,
+  replayedTip,
+  stopLabel,
+  workingDirectoryText,
+  workingDirectoryTip,
+  type ChangeKind,
+} from '../../words/index.js';
 import { contextWarnedText, contextWarnedTip, peakContextLine, peakContextTip, peakTry } from '../../words/context.js';
 import { readingChange, readingShort, readingTip } from '../../words/quota.js';
 import { safetyStopCount, safetyStopLine, safetyStopTip } from '../../words/safety.js';
@@ -60,7 +91,14 @@ function verdict(c: TaskContext): { head: string; why: string; tone: Tone } {
     }
     case 'failed': {
       const why = runRelative(last?.reason, c.run) || stopLabel(last?.stop);
-      return { head: tries.length > 1 ? msg(str`Failed on all ${tries.length} attempts`) : msg('Failed', { id: 'verdict-failed', desc: 'A task that failed' }), why, tone: 'failed' };
+      return {
+        head:
+          tries.length > 1
+            ? msg(str`Failed on all ${tries.length} attempts`)
+            : msg('Failed', { id: 'verdict-failed', desc: 'A task that failed' }),
+        why,
+        tone: 'failed',
+      };
     }
     default:
       break;
@@ -117,7 +155,13 @@ export function taskWho(c: Pick<TaskContext, 'detail' | 'launches'>): Who {
  * `onSearch(query, nth)` is called when the reader picks one of its web searches (the
  * nth with that query).
  */
-export function taskHeader(c: TaskContext, key: string, onSearch: (query: string, nth: number) => void, open: boolean, toggle: () => void): TemplateResult {
+export function taskHeader(
+  c: TaskContext,
+  key: string,
+  onSearch: (query: string, nth: number) => void,
+  open: boolean,
+  toggle: () => void,
+): TemplateResult {
   const d = c.detail;
   const live = c.live;
   const { rows, launches } = d;
@@ -150,45 +194,61 @@ export function taskHeader(c: TaskContext, key: string, onSearch: (query: string
         ${why ? html`<div class="verdict" data-tone=${toneAttr(tone)} title=${why}>${why}</div>` : nothing}
       </div>
       <div class="tm-more ${open ? 'open' : ''}" id="tm-more">
-        ${node?.claims?.length
-          ? html`<div class="meta" title=${locksTip()}>
+        ${
+          node?.claims?.length
+            ? html`<div class="meta" title=${locksTip()}>
               ${locksLabel()} ${node.claims.map((text) => pill({ text }))}
             </div>`
-          : nothing}
+            : nothing
+        }
         ${node?.priority ? html`<div class="meta" title=${priorityTip()}>${priorityText(node.priority)}</div>` : nothing}
         ${node?.cwd ? html`<div class="meta" title=${workingDirectoryTip()}>${workingDirectoryText(node.cwd)}</div>` : nothing}
         ${rerunMeta(rows, node?.rerun)}
         ${stoppedFlowCalls(c)}
-        ${session
-          ? html`<div class="whos">
+        ${
+          session
+            ? html`<div class="whos">
               ${tagChips([...whoTags(who), ...identityTags(tries)])}
-              ${otherModels.length
-                ? html`<span class="meta">${otherModels.length === 1
-                    ? msg(str`Earlier attempts used model ${otherModels[0] ?? ''}`)
-                    : msg(str`Earlier attempts used models ${listText(otherModels)}`)}</span>`
-                : nothing}
+              ${
+                otherModels.length
+                  ? html`<span class="meta">${
+                      otherModels.length === 1
+                        ? msg(str`Earlier attempts used model ${otherModels[0] ?? ''}`)
+                        : msg(str`Earlier attempts used models ${listText(otherModels)}`)
+                    }</span>`
+                  : nothing
+              }
             </div>`
-          : nothing}
-        ${launches.length
-          ? html`<div class="meta">${launches.length === 1 ? msg('1 agent session running') : msg(str`${launches.length} agent sessions running`)}</div>`
-          : nothing}
+            : nothing
+        }
+        ${
+          launches.length
+            ? html`<div class="meta">${launches.length === 1 ? msg('1 agent session running') : msg(str`${launches.length} agent sessions running`)}</div>`
+            : nothing
+        }
         ${spendLine(spend, tries)}
         ${quotaLine(c, tries)}
-        ${tries.length
-          ? html`<div class="runchips">${attemptNames(tries).map((name, i) => runChip(c, tries[i] as JournalRow, name, session, d.row_extras ?? []))}</div>`
-          : nothing}
+        ${
+          tries.length
+            ? html`<div class="runchips">${attemptNames(tries).map((name, i) => runChip(c, tries[i] as JournalRow, name, session, d.row_extras ?? []))}</div>`
+            : nothing
+        }
         ${customLine(tries, d.row_extras ?? [])}
         ${searchFold(tries, onSearch)}
         ${changesFold(tries)}
         ${safetyFold(tries)}
-        ${unreadEvents(tries)
-          ? html`<div class="meta unread" title=${msg('Events this contraagent version could not read (unread_events)')}>
+        ${
+          unreadEvents(tries)
+            ? html`<div class="meta unread" title=${msg('Events this contraagent version could not read (unread_events)')}>
               <span aria-hidden="true">⚠</span> ${msg(str`Unrecognized events: ${unreadEvents(tries)}`)}
             </div>`
-          : nothing}
-        ${unknownUsage
-          ? html`<div class="meta unread" title=${unknownUsage.tip}><span aria-hidden="true">⚠</span> ${unknownUsage.label}</div>`
-          : nothing}
+            : nothing
+        }
+        ${
+          unknownUsage
+            ? html`<div class="meta unread" title=${unknownUsage.tip}><span aria-hidden="true">⚠</span> ${unknownUsage.label}</div>`
+            : nothing
+        }
         ${d.task_detail_error ? html`<div class="meta v-bad">${msg(str`The task_detail callback failed: ${d.task_detail_error ?? ''}`)}</div>` : nothing}
         ${launches.map(
           (lc) => html`<details class="launch">
@@ -205,7 +265,9 @@ export function taskHeader(c: TaskContext, key: string, onSearch: (query: string
 
 /** The identities the task's attempts authenticated as (each hop's, when a model switch changed it). */
 function identityTags(tries: JournalRow[]): TranscriptTag[] {
-  const ids = [...new Set(tries.flatMap((r) => [...(r.hops ?? []).map((h) => h.credential), r.credential]).filter((x): x is string => !!x))];
+  const ids = [
+    ...new Set(tries.flatMap((r) => [...(r.hops ?? []).map((h) => h.credential), r.credential]).filter((x): x is string => !!x)),
+  ];
   if (!ids.length) return [];
   const tip = [msg('Account or API key the coding agent used (credential)'), ...ids.map(credentialTip)].filter(Boolean).join('\n');
   return [{ label: msg('identity'), value: listText(ids.map(credentialLabel)), tip, look: 'quiet' }];
@@ -349,9 +411,11 @@ function rerunMeta(rows: readonly JournalRow[], planned: string | undefined) {
   const i = rows.map((r) => !!r.rerun).lastIndexOf(true);
   const r = i >= 0 ? rerunOf(rows, i) : planned ? { text: planned, changed: [], divergence: planned.startsWith('divergence') } : null;
   if (!r) return nothing;
-  return html`<div class="meta rerun" title=${r.text}>${rerunLine(r)}${r.divergence
-    ? html` <span class="divergence" title=${divergenceTip()}>${pill({ text: divergenceWord(), tone: 'attention' })}</span>`
-    : nothing}</div>`;
+  return html`<div class="meta rerun" title=${r.text}>${rerunLine(r)}${
+    r.divergence
+      ? html` <span class="divergence" title=${divergenceTip()}>${pill({ text: divergenceWord(), tone: 'attention' })}</span>`
+      : nothing
+  }</div>`;
 }
 
 /** The flow calls this task's failure stopped (`FlowCallNode.raised_by`), each with where: "This failure stopped review_loop at flow.py:42". */

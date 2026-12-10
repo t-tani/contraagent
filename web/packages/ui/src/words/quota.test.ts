@@ -9,15 +9,15 @@ describe('quota words', () => {
   });
 
   it('maps a raw status to words', () => {
-    expect([quotaStatusLabel('allowed'), quotaStatusLabel('allowed_warning'), quotaStatusLabel('rejected'), quotaStatusLabel('odd')]).toEqual([
-      '',
-      'near the limit',
-      'limit reached',
-      'unknown (odd)',
-    ]);
+    expect([
+      quotaStatusLabel('allowed'),
+      quotaStatusLabel('allowed_warning'),
+      quotaStatusLabel('rejected'),
+      quotaStatusLabel('odd'),
+    ]).toEqual(['', 'near the limit', 'limit reached', 'unknown (odd)']);
   });
 
-  it('names the window a status is about, and a model\'s own window', () => {
+  it("names the window a status is about, and a model's own window", () => {
     expect(quotaStatusLabel('allowed_warning', 'seven_day')).toBe('near the limit | weekly');
     expect(quotaStatusLabel('allowed', 'five_hour')).toBe('');
     expect([windowName('five_hour'), windowName('seven_day'), windowName('seven_day_opus'), windowName('odd')]).toEqual([

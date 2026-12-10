@@ -60,7 +60,9 @@ describe('createMonitorClient', () => {
   });
 
   it('throws ApiError for an HTML page, as a server without the API answers every path', async () => {
-    const { c } = client(() => new Response('<!doctype html><title>app</title>', { headers: { 'Content-Type': 'text/html; charset=utf-8' } }));
+    const { c } = client(
+      () => new Response('<!doctype html><title>app</title>', { headers: { 'Content-Type': 'text/html; charset=utf-8' } }),
+    );
     await expect(c.runs()).rejects.toMatchObject({ failure: 'not-json', status: 200, type: 'text/html' });
     await expect(c.runs()).rejects.toThrow('No JSON answer from http://monitor.test/api/runs: not-json 200 text/html');
   });

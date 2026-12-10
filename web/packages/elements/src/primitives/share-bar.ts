@@ -65,14 +65,16 @@ export function shareBar(parts: readonly SharePart[], o: ShareBarOptions = {}): 
           ><span class="share-tip" aria-hidden="true">${words(p, i)}</span></span>`,
       )}
     </div>
-    ${o.names === false
-      ? nothing
-      : html`<div class="share-names" aria-hidden="true">
+    ${
+      o.names === false
+        ? nothing
+        : html`<div class="share-names" aria-hidden="true">
           ${shown.map(
             (p, i) => html`<span style=${styleMap({ flexGrow: String(p.value / total) })}
               >${p.value / total >= labelAt ? html`<b>${p.label}</b> ${sharePercent(pcts[i]!, p.value)}` : nothing}</span>`,
           )}
-        </div>`}
+        </div>`
+    }
   </div>`;
 }
 

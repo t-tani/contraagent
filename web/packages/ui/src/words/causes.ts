@@ -12,7 +12,9 @@ import { kindUnit } from './format.js';
 export function waitCause(waits: readonly { kind?: string | null; unit?: string | null }[]): string {
   const first = waits[0];
   if (!first) return '';
-  return waits.length === 1 ? msg(str`waits for output of ${kindUnit(first)}`) : msg(str`waits for output of ${waits.length} earlier tasks`);
+  return waits.length === 1
+    ? msg(str`waits for output of ${kindUnit(first)}`)
+    : msg(str`waits for output of ${waits.length} earlier tasks`);
 }
 
 /** The task that writes an input, as far as the run knows it. */
@@ -31,13 +33,14 @@ export interface InputSource {
  */
 export function inputCause(path: string, problem: InputProblem['problem'], from?: InputSource): string {
   if (problem === 'failed')
-    return from ? msg(str`input ${path} is the output of failed task ${from.name}`) : msg(str`input ${path} is the output of a failed task`);
+    return from
+      ? msg(str`input ${path} is the output of failed task ${from.name}`)
+      : msg(str`input ${path} is the output of a failed task`);
   if (problem === 'checks') return from ? msg(str`input ${path} from ${from.name} failed checks`) : msg(str`input ${path} failed checks`);
   if (!from) return msg(str`input ${path} is missing`);
   if (from.outcome === 'failed') return msg(str`input ${path} is missing because ${from.name} failed`);
   if (from.outcome === 'not_started') return msg(str`input ${path} is missing because ${from.name} did not start`);
-  if (from.outcome && isFinished(from.outcome))
-    return msg(str`input ${path} from ${from.name} is missing`);
+  if (from.outcome && isFinished(from.outcome)) return msg(str`input ${path} from ${from.name} is missing`);
   return msg(str`input ${path} is missing because ${from.name} did not finish`);
 }
 

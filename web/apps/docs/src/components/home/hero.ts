@@ -31,9 +31,21 @@ if (card && agentName && rows.length && !reduced.matches) {
     i = (i + 1) % rows.length;
     rows.forEach((r, k) => r.classList.toggle('is-on', k === i));
     const next = rows[i].dataset['agent'] ?? '';
-    agentName.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-4px)' }], { duration: 160, easing: 'ease-in' }).onfinish = () => {
+    agentName.animate(
+      [
+        { opacity: 1, transform: 'none' },
+        { opacity: 0, transform: 'translateY(-4px)' },
+      ],
+      { duration: 160, easing: 'ease-in' },
+    ).onfinish = () => {
       agentName.textContent = next;
-      agentName.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'ease-out' });
+      agentName.animate(
+        [
+          { opacity: 0, transform: 'translateY(4px)' },
+          { opacity: 1, transform: 'none' },
+        ],
+        { duration: 220, easing: 'ease-out' },
+      );
     };
   };
   new IntersectionObserver(([e]) => {

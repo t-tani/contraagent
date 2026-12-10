@@ -7,10 +7,24 @@ import './ca-task-table.js';
 import type { CaTaskTable } from './ca-task-table.js';
 
 const node = (key: string, state: PlanNode['state'], after: string[] = [], extra: Partial<PlanNode> = {}): PlanNode => ({
-  key, kind: key.split('-')[0]!, unit: key.split('-')[1] ?? '', after, state, level: 0, group: key.split('-')[0]!, ...extra,
+  key,
+  kind: key.split('-')[0]!,
+  unit: key.split('-')[1] ?? '',
+  after,
+  state,
+  level: 0,
+  group: key.split('-')[0]!,
+  ...extra,
 });
 const row = (key: string, stop: Stop, extra: Partial<JournalRow> = {}): JournalRow => ({
-  ts: '2026-10-11T00:00:01', key, kind: key.split('-')[0]!, unit: key.split('-')[1] ?? '', stop, ok: stop === 'completed', wall_s: 1.5, ...extra,
+  ts: '2026-10-11T00:00:01',
+  key,
+  kind: key.split('-')[0]!,
+  unit: key.split('-')[1] ?? '',
+  stop,
+  ok: stop === 'completed',
+  wall_s: 1.5,
+  ...extra,
 });
 
 const at = (pass: number) => [{ function: 'f', file: 'f.py', line: 1, loops: [{ line: 3, pass }] }];

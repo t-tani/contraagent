@@ -31,7 +31,6 @@ export interface GraphWordsContext {
 /** A note's tone by the class of a node's fact. */
 const NOTE_TONE: Record<ExceptionClass, Fact['tone']> = { err: 'failed', warn: 'attention', live: 'running', mut: 'muted' };
 
-
 /** Why a task did not start, in words ('' when it is not known). */
 export function causeOf(x: Pick<GraphWordsContext, 'plan' | 'journal' | 'run'>): (key: string) => string {
   return (key) => {
@@ -151,7 +150,11 @@ export function graphInput(m: LayerModel, x: GraphWordsContext, open = false): G
 }
 
 /** The layer `path` of the plan, as the generic graph takes it, and its projection (for the card's facts and a loop's passes). */
-export function graphFromPlan(plan: Plan, path: readonly string[], x: Omit<GraphWordsContext, 'plan'>): { input: GraphInput; proj: Projection } {
+export function graphFromPlan(
+  plan: Plan,
+  path: readonly string[],
+  x: Omit<GraphWordsContext, 'plan'>,
+): { input: GraphInput; proj: Projection } {
   const proj = project(plan, path);
   return { input: graphInput(proj.model, { ...x, plan }), proj };
 }
@@ -178,7 +181,13 @@ export function matrixInput(mx: PassMatrix, sort: MatrixSort, x: GraphWordsConte
     const label = col?.node.label ?? '';
     const passes = col?.passes ?? [];
     const { name, parts } = markText(label, mk, ctx(mk), listText(passes.map(passLabel)));
-    return { id: markSel(col?.node.id ?? '', mk, passes), state: mk.state, label: facts(name, ...parts), tip: [name, parts[0] ?? ''].filter(Boolean).join('\n'), drill: !!mk.flow };
+    return {
+      id: markSel(col?.node.id ?? '', mk, passes),
+      state: mk.state,
+      label: facts(name, ...parts),
+      tip: [name, parts[0] ?? ''].filter(Boolean).join('\n'),
+      drill: !!mk.flow,
+    };
   };
   const head = mx.head.map((row) =>
     row.map((hd): MatrixHeadCell => {
@@ -192,7 +201,15 @@ export function matrixInput(mx: PassMatrix, sort: MatrixSort, x: GraphWordsConte
           type: 'group',
         };
       if (hd.type === 'loop')
-        return { id: hd.box.id, label: loopLabel(), tip: msg(str`Nested loop at ${where(hd.box.loop, hd.box.file)}`), code: true, span: hd.span, rows: hd.rows, type: 'group' };
+        return {
+          id: hd.box.id,
+          label: loopLabel(),
+          tip: msg(str`Nested loop at ${where(hd.box.loop, hd.box.file)}`),
+          code: true,
+          span: hd.span,
+          rows: hd.rows,
+          type: 'group',
+        };
       const n = hd.node;
       const flow = n.type === 'flow';
       return {
@@ -211,9 +228,16 @@ export function matrixInput(mx: PassMatrix, sort: MatrixSort, x: GraphWordsConte
     caption,
     ...(box.file ? { captionTip: `${box.file}:${box.loop}` } : {}),
     label: facts(caption, passCount(box.passes)),
-    facts: [passCount(box.passes), box.spread.length > 1 ? passSpread(box.spread) : '', units === 1 ? msg('1 unit') : msg(str`${units} units`)].filter(Boolean),
+    facts: [
+      passCount(box.passes),
+      box.spread.length > 1 ? passSpread(box.spread) : '',
+      units === 1 ? msg('1 unit') : msg(str`${units} units`),
+    ].filter(Boolean),
     head,
-    columns: mx.columns.map((c) => ({ id: `${c.node.id}|${c.passes.join('.')}`, groups: c.passes.map((_, k) => c.passes.slice(0, k + 1).join('.')) })),
+    columns: mx.columns.map((c) => ({
+      id: `${c.node.id}|${c.passes.join('.')}`,
+      groups: c.passes.map((_, k) => c.passes.slice(0, k + 1).join('.')),
+    })),
     rows: sortRows(mx.rows, sort).map((r) => ({
       id: r.unit,
       label: r.unit || msg('No unit'),

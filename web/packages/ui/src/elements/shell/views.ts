@@ -1,6 +1,15 @@
 // The view under the monitor's tabs: the element the view route's tab shows, given
 // the data it reads.
-import { hostOf, isRunLive, latestTask, runActivity, runRow, type MonitorClient, type MonitorSnapshot, type RunDerived } from '@contraagent/api';
+import {
+  hostOf,
+  isRunLive,
+  latestTask,
+  runActivity,
+  runRow,
+  type MonitorClient,
+  type MonitorSnapshot,
+  type RunDerived,
+} from '@contraagent/api';
 import { msg } from '@lit/localize';
 import { html, nothing, type TemplateResult } from 'lit';
 import type { ViewRoute } from '../../core/view-route.js';
@@ -32,9 +41,11 @@ export interface TabViewData {
 export function tabView({ snap, viewRoute, derived, q, client, baseUrl }: TabViewData): TemplateResult {
   const { state } = snap;
   if (!viewRoute.run) {
-    return html`<div class="blank">${snap.runsLoaded && !snap.error
-      ? html`<span class="ic" aria-hidden="true">✦</span><b>${msg('No runs yet', { id: 'no-runs-yet' })}</b>`
-      : nothing}</div>`;
+    return html`<div class="blank">${
+      snap.runsLoaded && !snap.error
+        ? html`<span class="ic" aria-hidden="true">✦</span><b>${msg('No runs yet', { id: 'no-runs-yet' })}</b>`
+        : nothing
+    }</div>`;
   }
   const summary = runRow(snap.runs, snap.run);
   const live = isRunLive(state, summary);

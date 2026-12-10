@@ -212,4 +212,3 @@ export const graphStyles = css`
   .loopchip .ic { color: var(--text-muted); }
   .list .st .n { color: var(--text); }
 `;
-

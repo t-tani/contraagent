@@ -4,7 +4,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClockController, pageHidden } from './clock.js';
 
 const host = () => {
-  const h = { updates: 0, addController: () => {}, removeController: () => {}, requestUpdate: () => void h.updates++, updateComplete: Promise.resolve(true) };
+  const h = {
+    updates: 0,
+    addController: () => {},
+    removeController: () => {},
+    requestUpdate: () => void h.updates++,
+    updateComplete: Promise.resolve(true),
+  };
   return h;
 };
 

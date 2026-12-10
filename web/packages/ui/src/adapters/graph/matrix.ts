@@ -40,7 +40,10 @@ export interface PassMatrix {
   rows: MatrixRow[];
 }
 
-type ColTree = { type: 'pass'; box: LoopBox; pass: number; kids: ColTree[] } | { type: 'loop'; box: LoopBox; kids: ColTree[] } | { type: 'node'; node: GraphNode; passes: number[] };
+type ColTree =
+  | { type: 'pass'; box: LoopBox; pass: number; kids: ColTree[] }
+  | { type: 'loop'; box: LoopBox; kids: ColTree[] }
+  | { type: 'node'; node: GraphNode; passes: number[] };
 
 /**
  * The loop box `box` of layer `path` with its passes unrolled; null when the layer has
@@ -50,7 +53,13 @@ type ColTree = { type: 'pass'; box: LoopBox; pass: number; kids: ColTree[] } | {
  * follow the order of the layer drawn left to right with `prev` (its graph's order);
  * `proj` is the layer's projection when the caller has it.
  */
-export function passMatrix(plan: Plan, path: readonly string[], box: string, prev?: GraphOrder, proj: Projection = project(plan, path)): PassMatrix | null {
+export function passMatrix(
+  plan: Plan,
+  path: readonly string[],
+  box: string,
+  prev?: GraphOrder,
+  proj: Projection = project(plan, path),
+): PassMatrix | null {
   const { drafts, ix } = proj;
   const graph = arranged(proj.model, arrange(shapeOf(proj.model), prev, false));
   const b = graph.boxes.find((x) => x.id === box);
@@ -122,7 +131,11 @@ export function passMatrix(plan: Plan, path: readonly string[], box: string, pre
       columns.push({ node: t.node, passes: t.passes });
       return;
     }
-    row.push(t.type === 'pass' ? { type: 'pass', box: t.box, pass: t.pass, span: width(t), rows: 1 } : { type: 'loop', box: t.box, span: width(t), rows: 1 });
+    row.push(
+      t.type === 'pass'
+        ? { type: 'pass', box: t.box, pass: t.pass, span: width(t), rows: 1 }
+        : { type: 'loop', box: t.box, span: width(t), rows: 1 },
+    );
     for (const k of t.kids) walk(k, level + 1);
   };
   for (const t of tree) walk(t, 0);
@@ -147,7 +160,13 @@ export function passMatrix(plan: Plan, path: readonly string[], box: string, pre
       const ts = cellTasks.get(`${ci}\u0000${unit}`);
       return ts?.length ? markOf(c, ts, unit) : null;
     });
-    const passes = new Set((mineOf.get(unit) ?? []).map((t) => passesAt(t, d).slice(0, i0 + 1).join('.'))).size;
+    const passes = new Set(
+      (mineOf.get(unit) ?? []).map((t) =>
+        passesAt(t, d)
+          .slice(0, i0 + 1)
+          .join('.'),
+      ),
+    ).size;
     return { unit, passes, state: worstOf(cells.filter((m): m is LayerMark => m !== null).map((m) => m.state)), cells };
   });
   return { box: b, columns, head, rows };

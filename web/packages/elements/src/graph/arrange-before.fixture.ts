@@ -15,7 +15,11 @@ const pairKey = (a: string, b: string) => `${a}\u0000${b}`;
  * Each id's layer by longest path. Edges that close a cycle (found depth first, in
  * `ids` order) are left out; `fixed` ids keep their layer.
  */
-function rankLayers(ids: readonly string[], edges: readonly (readonly [string, string])[], fixed: ReadonlyMap<string, number>): Map<string, number> {
+function rankLayers(
+  ids: readonly string[],
+  edges: readonly (readonly [string, string])[],
+  fixed: ReadonlyMap<string, number>,
+): Map<string, number> {
   const known = new Set(ids);
   const all = new Map<string, string[]>(ids.map((id) => [id, []]));
   for (const [a, b] of edges) if (a !== b && known.has(a) && known.has(b) && !all.get(a)?.includes(b)) all.get(a)?.push(b);
@@ -66,7 +70,12 @@ function rankLayers(ids: readonly string[], edges: readonly (readonly [string, s
 }
 
 /** Pairs (a, b) between adjacent layers that cross, for the order `pos`. */
-function crossings(rows: readonly string[][], links: readonly (readonly [string, string])[], pos: ReadonlyMap<string, number>, layerOf: ReadonlyMap<string, number>): number {
+function crossings(
+  rows: readonly string[][],
+  links: readonly (readonly [string, string])[],
+  pos: ReadonlyMap<string, number>,
+  layerOf: ReadonlyMap<string, number>,
+): number {
   let n = 0;
   const by = new Map<number, [number, number][]>();
   for (const [a, b] of links) {
@@ -130,7 +139,12 @@ function orderRows(rows: string[][], links: readonly (readonly [string, string])
   };
   for (let sweep = 0; sweep < 4; sweep++) {
     const down = sweep % 2 === 0;
-    const order = down ? cur.map((_, i) => i).slice(1) : cur.map((_, i) => i).reverse().slice(1);
+    const order = down
+      ? cur.map((_, i) => i).slice(1)
+      : cur
+          .map((_, i) => i)
+          .reverse()
+          .slice(1);
     for (const i of order) {
       const row = sortRow(cur[i] as string[], down ? pred : succ);
       cur[i] = row;
@@ -205,7 +219,10 @@ export function arrangeBefore(g: GraphShape, prev: GraphOrder | undefined, down:
   const prevTop = new Map<string, number>();
   prev?.layers.forEach((row, i) => row.forEach((id) => prevTop.set(id, i)));
   const stubAt = new Map(
-    stubIds.map((id) => [id, prevTop.get(id) ?? Math.min(...g.stubs.filter((s) => s.id === id).map((s) => top.get(itemIn(s.to, '') as string) ?? 0)) - 1]),
+    stubIds.map((id) => [
+      id,
+      prevTop.get(id) ?? Math.min(...g.stubs.filter((s) => s.id === id).map((s) => top.get(itemIn(s.to, '') as string) ?? 0)) - 1,
+    ]),
   );
   if ([...stubAt.values()].some((l) => l < 0)) {
     for (const [id, l] of top) top.set(id, l + 1);
@@ -319,7 +336,12 @@ export function arrangeBefore(g: GraphShape, prev: GraphOrder | undefined, down:
     });
   }
   const real = (r: readonly string[][]) => r.map((row) => row.filter((id) => !isPoint(id)));
-  const clusters = g.clusters.map((c) => ({ id: c.id, parent: c.parent, cycle: !!c.cycle, layers: real(slots[c.id] ?? []).filter((r) => r.length) }));
+  const clusters = g.clusters.map((c) => ({
+    id: c.id,
+    parent: c.parent,
+    cycle: !!c.cycle,
+    layers: real(slots[c.id] ?? []).filter((r) => r.length),
+  }));
   const outerRows = real(slots[''] ?? []).map((row) => row.filter((id) => !isStub.has(id)));
   const byId = new Map(clusters.map((c) => [c.id, c]));
   // Every node id, in drawing order: expand each cluster to the nodes nested in it.
@@ -335,4 +357,3 @@ export function arrangeBefore(g: GraphShape, prev: GraphOrder | undefined, down:
     order: { layers: real(slots[''] ?? []), clusters: Object.fromEntries(clusters.map((c) => [c.id, real(slots[c.id] ?? [])])) },
   };
 }
-

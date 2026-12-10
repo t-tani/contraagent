@@ -45,10 +45,20 @@ const clock = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(
 
 type Graph = HTMLElement & { plan: Plan; journal: JournalRow[]; run: string; live: boolean; controls: boolean };
 type Kpis = HTMLElement & { plan: Plan; journal: JournalRow[] };
-type Transcript = HTMLElement & { events: unknown[] | null; rows: JournalRow[]; live: boolean; run: string; updateComplete: Promise<boolean> };
+type Transcript = HTMLElement & {
+  events: unknown[] | null;
+  rows: JournalRow[];
+  live: boolean;
+  run: string;
+  updateComplete: Promise<boolean>;
+};
 
 /** A task's attempts as spans of the run (epoch seconds). */
-interface Span { start: number; end: number; ok: boolean }
+interface Span {
+  start: number;
+  end: number;
+  ok: boolean;
+}
 
 class Replay {
   private readonly root: HTMLElement;
@@ -105,7 +115,8 @@ class Replay {
     this.lines = [...root.querySelectorAll<HTMLElement>('.rr-line')];
     this.pre = q('.rr-pre');
     const reader = (): void => void (this.readerAt = performance.now());
-    for (const type of ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const) this.pre.addEventListener(type, reader, { passive: true });
+    for (const type of ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const)
+      this.pre.addEventListener(type, reader, { passive: true });
     for (const l of this.lines) {
       const b = l.querySelector<HTMLElement>('.rr-badge');
       if (b) this.badges.set(Number(l.dataset['n']), b);
@@ -150,7 +161,16 @@ class Replay {
       tab.addEventListener('keydown', (e) => {
         const i = this.tabs.indexOf(tab);
         const n = this.tabs.length;
-        const to = e.key === 'ArrowRight' ? (i + 1) % n : e.key === 'ArrowLeft' ? (i + n - 1) % n : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : -1;
+        const to =
+          e.key === 'ArrowRight'
+            ? (i + 1) % n
+            : e.key === 'ArrowLeft'
+              ? (i + n - 1) % n
+              : e.key === 'Home'
+                ? 0
+                : e.key === 'End'
+                  ? n - 1
+                  : -1;
         if (to < 0) return;
         e.preventDefault();
         this.tabs[to].focus();
@@ -309,7 +329,14 @@ class Replay {
     const groups = (this.data.plan.groups ?? []).map((g) => {
       const mine = nodes.filter((n) => n.group === g.id);
       const count = (st: TaskState): number => mine.filter((n) => n.state === st).length;
-      return { ...g, total: mine.length, done: count('done'), running: count('running'), pending: count('pending'), failed: count('failed') };
+      return {
+        ...g,
+        total: mine.length,
+        done: count('done'),
+        running: count('running'),
+        pending: count('pending'),
+        failed: count('failed'),
+      };
     });
     const flowCalls = (this.data.plan.flow_calls ?? []).map((f): FlowCallNode => {
       const own = this.data.plan.nodes.filter((n) => n.flow_call === f.id || (n.flow_call ?? '').startsWith(`${f.id}.`));
@@ -367,7 +394,9 @@ class Replay {
 
     // Once a task's correction round has started, its transcript, until the next one's.
     const newest = (at: (x: Timeline['spots'][number]) => number) =>
-      this.data.spots.filter((x) => at(x) <= s).reduce<Timeline['spots'][number] | undefined>((a, b) => (a && at(a) >= at(b) ? a : b), undefined);
+      this.data.spots
+        .filter((x) => at(x) <= s)
+        .reduce<Timeline['spots'][number] | undefined>((a, b) => (a && at(a) >= at(b) ? a : b), undefined);
     // While the tabs follow the run, the transcript of the correction its panel is for (the panel may come later than the run).
     const named = following ? this.data.spots.find((x) => x.key === cue.spot) : undefined;
     const spot = named ?? newest((x) => x.corrected) ?? newest((x) => x.from) ?? this.data.spots[0];
@@ -419,7 +448,12 @@ class Replay {
    * The transcript, at most every TRANSCRIPT_MS: the new events of the same task appended;
    * another task's transcript after the panel faded out, then in again (once per task).
    */
-  private feedTranscript(spot: Timeline['spots'][number], events: Timeline['spots'][number]['events'], live: boolean, atOnce: boolean): void {
+  private feedTranscript(
+    spot: Timeline['spots'][number],
+    events: Timeline['spots'][number]['events'],
+    live: boolean,
+    atOnce: boolean,
+  ): void {
     const key = `${spot.key}:${events.length}|${live}`;
     if (key === this.tPushed || this.switching) return;
     const other = this.tSpot !== '' && spot.key !== this.tSpot;

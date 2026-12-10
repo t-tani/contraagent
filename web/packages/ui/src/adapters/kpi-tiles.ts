@@ -1,7 +1,18 @@
 // The run in numbers, as the tiles of `<cae-stat-tiles>` (`ca-kpis`): tasks and
 // how they ended, attempts, failed attempts, agent time, retries, corrections
 // and model switches, from the journal. Pure.
-import { inputProblems, isLaunched, isPython, retries, spendByKind, spendOf, totalTokens, type JournalRow, type RunDerived, type TaskOutcome } from '@contraagent/api';
+import {
+  inputProblems,
+  isLaunched,
+  isPython,
+  retries,
+  spendByKind,
+  spendOf,
+  totalTokens,
+  type JournalRow,
+  type RunDerived,
+  type TaskOutcome,
+} from '@contraagent/api';
 import type { Fact } from '@contraagent/elements/primitives';
 import type { StatTile } from '@contraagent/elements/tiles';
 import { msg, str } from '@lit/localize';
@@ -135,7 +146,11 @@ function tasksLine(journal: readonly JournalRow[], count: number, keys: readonly
  * add facts the value does not give: a 0 has none. `highestCost: false` leaves
  * the kind with the highest cost out of the cost tile.
  */
-export function kpiTiles(journal: readonly JournalRow[], d: Pick<RunDerived, 'outcomes' | 'counts'>, opts: { highestCost?: boolean } = {}): StatTile[] {
+export function kpiTiles(
+  journal: readonly JournalRow[],
+  d: Pick<RunDerived, 'outcomes' | 'counts'>,
+  opts: { highestCost?: boolean } = {},
+): StatTile[] {
   const k = kpis(journal);
   const { outcomes, counts: c } = d;
   // The total is neutral; the parts that are problems carry their own status.
@@ -153,7 +168,12 @@ export function kpiTiles(journal: readonly JournalRow[], d: Pick<RunDerived, 'ou
       id: 'attempts',
       label: msg('Attempts'),
       value: k.attempts,
-      sub: [factList(k.launches === 1 ? msg('1 agent session') : msg(str`${k.launches} agent sessions`), k.python === 1 ? msg('1 Python task attempt') : msg(str`${k.python} Python task attempts`))],
+      sub: [
+        factList(
+          k.launches === 1 ? msg('1 agent session') : msg(str`${k.launches} agent sessions`),
+          k.python === 1 ? msg('1 Python task attempt') : msg(str`${k.python} Python task attempts`),
+        ),
+      ],
       tip: msg('Attempts that ran, retries included (journal.jsonl)'),
     },
     ...spendTiles(journal, opts.highestCost ?? true),
@@ -216,14 +236,23 @@ function spendTiles(journal: readonly JournalRow[], highest: boolean): StatTile[
       id: 'cost',
       label: msg('Cost'),
       value: usd(s.cost),
-      sub: highest && top && top.share !== null ? [[msg(str`Highest cost: ${top.kind}`)], factList(usd(top.spend.cost), msg(str`${Math.round(top.share * 100)}% of the total`))] : [[]],
+      sub:
+        highest && top && top.share !== null
+          ? [[msg(str`Highest cost: ${top.kind}`)], factList(usd(top.spend.cost), msg(str`${Math.round(top.share * 100)}% of the total`))]
+          : [[]],
       tip: msg('Reported by the coding agent'),
     },
     {
       id: 'tokens',
       label: msg('Tokens'),
       value: tokenCount(totalTokens(s)),
-      sub: [factList(msg(str`${tokenCount(s.input)} input`), msg(str`${tokenCount(s.output)} output`), msg(str`${tokenCount(s.cache_read + s.cache_creation)} cache`))],
+      sub: [
+        factList(
+          msg(str`${tokenCount(s.input)} input`),
+          msg(str`${tokenCount(s.output)} output`),
+          msg(str`${tokenCount(s.cache_read + s.cache_creation)} cache`),
+        ),
+      ],
       tip: facts(
         msg(str`${tokenCount(s.cache_read)} cache read`),
         msg(str`${tokenCount(s.cache_creation)} cache write`),

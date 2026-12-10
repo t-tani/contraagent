@@ -21,9 +21,15 @@ const hostKeys = (page: Page) => page.evaluate(() => (window as unknown as { hos
 
 test('the host keeps its title, URL, history and <html> attributes', async ({ page }) => {
   await open(page);
-  const before = await page.evaluate(() => ({ length: history.length, attrs: [...document.documentElement.attributes].map((a) => `${a.name}=${a.value}`) }));
+  const before = await page.evaluate(() => ({
+    length: history.length,
+    attrs: [...document.documentElement.attributes].map((a) => `${a.name}=${a.value}`),
+  }));
   await page.locator('#a').getByRole('tab', { name: /Tasks/ }).click();
-  await page.locator('#b').getByRole('tab', { name: /History/ }).click();
+  await page
+    .locator('#b')
+    .getByRole('tab', { name: /History/ })
+    .click();
   await expect(selected(page, '#a')).toContainText('Tasks');
   await expect(page).toHaveTitle('Host page');
   expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe('/embed-host');

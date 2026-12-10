@@ -106,7 +106,11 @@ function placeRow(want: readonly number[], gaps: readonly number[], weight: read
  * bends only in the gap between two layers; it enters and leaves a box where its
  * point inside is, and never passes a node or a box's label.
  */
-export function layoutGraph(g: Pick<Arrangement, 'clusters' | 'slots' | 'edgePaths'>, sizes: ReadonlyMap<string, Size>, down = false): GraphLayout {
+export function layoutGraph(
+  g: Pick<Arrangement, 'clusters' | 'slots' | 'edgePaths'>,
+  sizes: ReadonlyMap<string, Size>,
+  down = false,
+): GraphLayout {
   const S = SPACE[down ? 'down' : 'across'];
   const len = (s: Size) => (down ? s.h : s.w);
   const brd = (s: Size) => (down ? s.w : s.h);
@@ -161,7 +165,8 @@ export function layoutGraph(g: Pick<Arrangement, 'clusters' | 'slots' | 'edgePat
     g.edgePaths.forEach((r, ri) =>
       r.steps.forEach((s, si) => {
         const p = r.steps[si - 1];
-        if (si && p && p.in === c && s.in === c && layerIn.get(c)?.get(p.id) !== layerIn.get(c)?.get(s.id)) links.push({ a: p.id, b: s.id, oa: attach(ri, si - 1), ob: attach(ri, si) });
+        if (si && p && p.in === c && s.in === c && layerIn.get(c)?.get(p.id) !== layerIn.get(c)?.get(s.id))
+          links.push({ a: p.id, b: s.id, oa: attach(ri, si - 1), ob: attach(ri, si) });
       }),
     );
     // Points sit close to each other and to a node, further from a box (its next-pass mark is on its edge).
@@ -190,7 +195,11 @@ export function layoutGraph(g: Pick<Arrangement, 'clusters' | 'slots' | 'edgePat
         real.map(() => 1),
       );
       real.forEach((i, k) => (desired[i] = at[k] as number));
-      placeRow(desired, gaps, r.map((id) => (isPoint(id) ? 1 : 1e6))).forEach((v, i) => top.set(r[i] as string, Math.round(v * 100) / 100));
+      placeRow(
+        desired,
+        gaps,
+        r.map((id) => (isPoint(id) ? 1 : 1e6)),
+      ).forEach((v, i) => top.set(r[i] as string, Math.round(v * 100) / 100));
     };
     // A node lines up with the nodes it is joined to, when it has any on that side, else with the points;
     // a point lines up with whatever it is joined to, so a chain runs straight and a long edge goes round it.
@@ -198,8 +207,16 @@ export function layoutGraph(g: Pick<Arrangement, 'clusters' | 'slots' | 'edgePat
       const real = isPoint(id) ? ls : ls.filter((x) => !isPoint(x.other));
       return (real.length ? real : ls).map((x) => x.at);
     };
-    const fromPrev = (id: string) => near(id, links.filter((l) => l.b === id).map((l) => ({ other: l.a, at: (top.get(l.a) ?? 0) + l.oa - l.ob })));
-    const fromNext = (id: string) => near(id, links.filter((l) => l.a === id).map((l) => ({ other: l.b, at: (top.get(l.b) ?? 0) + l.ob - l.oa })));
+    const fromPrev = (id: string) =>
+      near(
+        id,
+        links.filter((l) => l.b === id).map((l) => ({ other: l.a, at: (top.get(l.a) ?? 0) + l.oa - l.ob })),
+      );
+    const fromNext = (id: string) =>
+      near(
+        id,
+        links.filter((l) => l.a === id).map((l) => ({ other: l.b, at: (top.get(l.b) ?? 0) + l.ob - l.oa })),
+      );
     for (let sweep = 0; sweep < 8; sweep++) {
       const order = rows.map((_, i) => i);
       if (sweep % 2) order.reverse();
@@ -220,7 +237,8 @@ export function layoutGraph(g: Pick<Arrangement, 'clusters' | 'slots' | 'edgePat
   // Inside out, then outside in: each container's place in the drawing.
   const at: Record<string, Rect> = {};
   const origin = new Map<string, { u: number; v: number }>();
-  const rect = (u: number, v: number, s: { u: number; v: number }): Rect => (down ? { x: v, y: u, w: s.v, h: s.u } : { x: u, y: v, w: s.u, h: s.v });
+  const rect = (u: number, v: number, s: { u: number; v: number }): Rect =>
+    down ? { x: v, y: u, w: s.v, h: s.u } : { x: u, y: v, w: s.u, h: s.v };
   const put = (c: string, ou: number, ov: number) => {
     origin.set(c, { u: ou, v: ov });
     const l = local.get(c) as Local;

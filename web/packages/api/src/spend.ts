@@ -80,8 +80,7 @@ function group(journal: readonly JournalRow[], idOf: (r: JournalRow) => string):
 export const spendByTask = (journal: readonly JournalRow[]): SpendGroup[] => group(journal, (r) => r.key);
 
 /** Spend per kind, most expensive first. */
-export const spendByKind = (journal: readonly JournalRow[]): SpendGroup[] =>
-  group(journal, (r) => r.kind).map((g) => ({ ...g, unit: '' }));
+export const spendByKind = (journal: readonly JournalRow[]): SpendGroup[] => group(journal, (r) => r.kind).map((g) => ({ ...g, unit: '' }));
 
 /** What a model's use is measured by: its cost, its tokens, its time, its agent sessions. */
 export type ModelMeasure = 'cost' | 'tokens' | 'time' | 'sessions';

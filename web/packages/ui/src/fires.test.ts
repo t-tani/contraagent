@@ -55,7 +55,6 @@ function partsOf(f: string, seen = new Set<string>()): Set<string> {
   return seen;
 }
 
-
 /** The event names in the JSDoc `@fires` tags of `text`. */
 const declared = (text: string): Set<string> => new Set([...text.matchAll(/@fires\s+([\w-]+)/g)].map((m) => m[1]!));
 

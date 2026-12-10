@@ -19,7 +19,11 @@ const examples = await Promise.all(
   modules.map((f) => import(`../docs/examples/${f.slice(0, -3)}.ts`) as Promise<{ mount: (host: HTMLElement) => void }>),
 );
 /** The `cae-*` event names (CaeEventMap): an example names them as it listens. */
-const EVENTS = new Set([...readFileSync(join(process.cwd(), 'packages', 'elements', 'src', 'core', 'events.ts'), 'utf8').matchAll(/'(cae-[a-z-]+)':/g)].map((m) => m[1]));
+const EVENTS = new Set(
+  [...readFileSync(join(process.cwd(), 'packages', 'elements', 'src', 'core', 'events.ts'), 'utf8').matchAll(/'(cae-[a-z-]+)':/g)].map(
+    (m) => m[1],
+  ),
+);
 
 describe('docs/examples', () => {
   it('uses only elements this package defines', () => {

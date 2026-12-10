@@ -71,7 +71,18 @@ function setToolName(card: ToolItem, name: string | null | undefined): void {
 function cardFor(t: Transcript, round: Round, call: string): ToolItem {
   let c = call ? t.tools.get(call) : undefined;
   if (!c) {
-    c = { type: 'tool', id: call ? `call:${call}` : newId(t), call, name: '', icon: '', summary: '', intent: '', body: '', output: null, status: 'running' };
+    c = {
+      type: 'tool',
+      id: call ? `call:${call}` : newId(t),
+      call,
+      name: '',
+      icon: '',
+      summary: '',
+      intent: '',
+      body: '',
+      output: null,
+      status: 'running',
+    };
     if (call) t.tools.set(call, c);
     round.items.push(c);
   }

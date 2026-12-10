@@ -69,8 +69,13 @@ export class CaRunDriver extends LitElement {
     if (!this.plan.nodes.length) return [msg('Not running'), 'neutral'];
     const r = result(this.plan);
     if (r.failed) return [r.failed === 1 ? msg('Finished with 1 task failed') : msg(str`Finished with ${r.failed} tasks failed`), 'failed'];
-    if (r.left) return [r.left === 1 ? msg('Finished with 1 task not done') : msg(str`Finished with ${r.left} tasks not done`), 'attention'];
-    if (r.notStarted) return [r.notStarted === 1 ? msg('Finished with 1 task not started') : msg(str`Finished with ${r.notStarted} tasks not started`), 'attention'];
+    if (r.left)
+      return [r.left === 1 ? msg('Finished with 1 task not done') : msg(str`Finished with ${r.left} tasks not done`), 'attention'];
+    if (r.notStarted)
+      return [
+        r.notStarted === 1 ? msg('Finished with 1 task not started') : msg(str`Finished with ${r.notStarted} tasks not started`),
+        'attention',
+      ];
     return [msg('Finished'), 'done'];
   }
 
@@ -88,7 +93,11 @@ export class CaRunDriver extends LitElement {
           <div class="meta">${facts(
             this.plan.preflight?.stopped?.length ? preflightStoppedCause(this.plan.preflight.stopped) : '',
             quiet ? lastReport(this.host) : '',
-            !r?.last_ts ? msg('No activity') : quiet ? msg(str`Last activity ${localTime(r.last_ts, true)}`) : msg(str`Ended ${localTime(r.last_ts, true)}`),
+            !r?.last_ts
+              ? msg('No activity')
+              : quiet
+                ? msg(str`Last activity ${localTime(r.last_ts, true)}`)
+                : msg(str`Ended ${localTime(r.last_ts, true)}`),
             // How long it took is in the header's run line; a run group named as the run is no fact of its own.
             r?.run_group && r.run_group !== runIdOf(r) ? msg(str`Run group ${r.run_group}`) : '',
             quiet ? hostFact(r?.host_id ?? '') : '',
@@ -137,4 +146,3 @@ declare global {
     'ca-run-driver': CaRunDriver;
   }
 }
-

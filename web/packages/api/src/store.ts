@@ -190,7 +190,15 @@ export class MonitorStore {
   async loadTrends(query: TrendsQuery): Promise<void> {
     const same = this.snap.trends && JSON.stringify(this.snap.trends.query) === JSON.stringify(query);
     this.trendsQuery = query;
-    this.set({ trends: { query, data: same ? this.snap.trends!.data : (this.snap.trends?.data ?? null), panels: same ? this.snap.trends!.panels : {}, loading: true, error: null } });
+    this.set({
+      trends: {
+        query,
+        data: same ? this.snap.trends!.data : (this.snap.trends?.data ?? null),
+        panels: same ? this.snap.trends!.panels : {},
+        loading: true,
+        error: null,
+      },
+    });
     await this.fetchTrends(query);
   }
 
@@ -249,7 +257,10 @@ export class MonitorStore {
 
   /** Fetch the run list, and on a hub the host list beside it: both refresh together, so a run's host reads the same in both. */
   async refreshRuns(): Promise<void> {
-    const [runs, hosts] = await Promise.allSettled([this.client.runs(), this.snap.info.hosts ? this.client.hosts() : Promise.resolve(null)]);
+    const [runs, hosts] = await Promise.allSettled([
+      this.client.runs(),
+      this.snap.info.hosts ? this.client.hosts() : Promise.resolve(null),
+    ]);
     if (this.stopped) return;
     // A failed request keeps the last list.
     const patch: Partial<MonitorSnapshot> = {};
@@ -269,7 +280,10 @@ export class MonitorStore {
   }
 
   private panelNames(): string {
-    return this.snap.info.panels.filter(isRunPanel).map((p) => p.name).join('\n');
+    return this.snap.info.panels
+      .filter(isRunPanel)
+      .map((p) => p.name)
+      .join('\n');
   }
 
   /** Open the current run's feed again (the server replays it from the start). */
@@ -365,16 +379,19 @@ export class MonitorStore {
   private expireLater(): void {
     const first = this.expiries[0];
     if (!first) return;
-    this.freshTimer = setTimeout(() => {
-      this.freshTimer = null;
-      const due = this.expiries.shift();
-      if (due) {
-        const left = new Set(this.snap.fresh);
-        for (const row of due.rows) left.delete(rowId(row));
-        this.set({ fresh: left });
-      }
-      this.expireLater();
-    }, Math.max(0, first.at - Date.now()));
+    this.freshTimer = setTimeout(
+      () => {
+        this.freshTimer = null;
+        const due = this.expiries.shift();
+        if (due) {
+          const left = new Set(this.snap.fresh);
+          for (const row of due.rows) left.delete(rowId(row));
+          this.set({ fresh: left });
+        }
+        this.expireLater();
+      },
+      Math.max(0, first.at - Date.now()),
+    );
   }
 
   private set(patch: Partial<MonitorSnapshot>): void {

@@ -93,7 +93,10 @@ export function gridOf(n: Pick<GraphNode, 'marks' | 'loose'>, series: number): G
 
 /** The first slot that holds a mark. */
 export function firstMark(slots: readonly (Slot | null)[]): number {
-  return Math.max(0, slots.findIndex((m) => m !== null));
+  return Math.max(
+    0,
+    slots.findIndex((m) => m !== null),
+  );
 }
 
 /** What a mark highlights: its series, or itself outside any series. */

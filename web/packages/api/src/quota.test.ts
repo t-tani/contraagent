@@ -3,18 +3,38 @@ import { runAccounts, runReadings, tryQuota } from './quota.js';
 import type { JournalRow, QuotaReading } from './types.js';
 
 const q = (time: string, five: number, week = 40, credential = 'sub'): QuotaReading => ({
-  observed_at: `2026-10-11T00:00:${time}+00:00`, credential, five_hour_pct: five, seven_day_pct: week, status: 'allowed',
+  observed_at: `2026-10-11T00:00:${time}+00:00`,
+  credential,
+  five_hour_pct: five,
+  seven_day_pct: week,
+  status: 'allowed',
 });
 const row = (key: string, ended: string, quota: QuotaReading[], attempt = 0): JournalRow => ({
-  ts: `2026-10-11T00:00:${ended}+00:00`, key, kind: key, stop: 'completed', ok: true, attempt, quota,
+  ts: `2026-10-11T00:00:${ended}+00:00`,
+  key,
+  kind: key,
+  stop: 'completed',
+  ok: true,
+  attempt,
+  quota,
 });
 
 describe('quota', () => {
   // Two tasks in parallel, then a third; b had a fix-up (a second session start).
-  const journal = [row('a', '05', [q('01', 10)]), row('b', '06', [q('02', 11), q('04', 13)]), row('c', '09', [q('07', 15)]), row('p', '03', [])];
+  const journal = [
+    row('a', '05', [q('01', 10)]),
+    row('b', '06', [q('02', 11), q('04', 13)]),
+    row('c', '09', [q('07', 15)]),
+    row('p', '03', []),
+  ];
 
   it('orders every reading of the run by when it arrived', () => {
-    expect(runReadings(journal).map((r) => [r.key, r.reading.five_hour_pct])).toEqual([['a', 10], ['b', 11], ['b', 13], ['c', 15]]);
+    expect(runReadings(journal).map((r) => [r.key, r.reading.five_hour_pct])).toEqual([
+      ['a', 10],
+      ['b', 11],
+      ['b', 13],
+      ['c', 15],
+    ]);
     expect(runAccounts(journal)).toMatchObject([{ credential: 'sub', first: { five_hour_pct: 10 }, last: { five_hour_pct: 15 } }]);
     expect(runAccounts([row('p', '03', [])])).toEqual([]);
   });

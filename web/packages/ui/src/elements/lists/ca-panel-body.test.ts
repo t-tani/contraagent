@@ -41,7 +41,10 @@ const BODY = {
   ],
 } as unknown as PanelBody;
 
-async function mount<T extends HTMLElement & { updateComplete: Promise<boolean> }>(tag: string, props: Record<string, unknown>): Promise<T> {
+async function mount<T extends HTMLElement & { updateComplete: Promise<boolean> }>(
+  tag: string,
+  props: Record<string, unknown>,
+): Promise<T> {
   const el = document.createElement(tag) as T;
   Object.assign(el, props);
   document.body.append(el);
@@ -57,7 +60,7 @@ describe('a panel body', () => {
     expect(typedBody([])).toBeNull();
   });
 
-  it('writes a cell by its column\'s format', () => {
+  it("writes a cell by its column's format", () => {
     expect(fractionPct(0.97)).toBe('97%');
     expect(fractionPct(0.045)).toBe('4.5%');
     expect(cellText(0.5, 'pct')).toBe('50%');
@@ -84,12 +87,9 @@ describe('a panel body', () => {
   it('draws tiles, a chart, a folded table and a JSON tree, in order', async () => {
     const el = await mount<CaPanelBody>('ca-panel-body', { body: BODY });
     const r = el.shadowRoot!;
-    expect([...r.querySelectorAll('cae-stat-tiles, cae-column-chart, cae-data-table, cae-json-tree')].map((e) => e.tagName.toLowerCase())).toEqual([
-      'cae-stat-tiles',
-      'cae-column-chart',
-      'cae-data-table',
-      'cae-json-tree',
-    ]);
+    expect(
+      [...r.querySelectorAll('cae-stat-tiles, cae-column-chart, cae-data-table, cae-json-tree')].map((e) => e.tagName.toLowerCase()),
+    ).toEqual(['cae-stat-tiles', 'cae-column-chart', 'cae-data-table', 'cae-json-tree']);
     expect(r.querySelector('h4')?.textContent).toBe('Cost by day');
     const fold = r.querySelector('details')!;
     expect(fold.open).toBe(false);
@@ -99,7 +99,7 @@ describe('a panel body', () => {
     expect(chart.format(1.5)).toBe('$1.50');
   });
 
-  it('leads a link column\'s cell to its row\'s URL, http or https only', async () => {
+  it("leads a link column's cell to its row's URL, http or https only", async () => {
     const table = {
       type: 'table',
       columns: [
@@ -126,7 +126,11 @@ describe('a panel body', () => {
   });
 
   it('writes a note as escaped markdown, with its tone beside it', async () => {
-    const body = { type: 'note', tone: 'attention', text: 'Counts **run starts**.\n\n<img src=x onerror=alert(1)> [docs](https://example.org)' } as unknown as PanelBody;
+    const body = {
+      type: 'note',
+      tone: 'attention',
+      text: 'Counts **run starts**.\n\n<img src=x onerror=alert(1)> [docs](https://example.org)',
+    } as unknown as PanelBody;
     const el = await mount<CaPanelBody>('ca-panel-body', { body });
     const note = el.shadowRoot!.querySelector<HTMLElement>('.note')!;
     expect(note.dataset['tone']).toBe('attention');
@@ -197,7 +201,18 @@ const FILES = {
 
 describe('a tree body', () => {
   it('names each node by its path and selects the first node with code', () => {
-    const t = bodyTree({ type: 'tree', nodes: [{ name: 'x', children: [{ name: 'y', code: { text: '' } }, { name: 'z', id: 'own' }] }] } as never);
+    const t = bodyTree({
+      type: 'tree',
+      nodes: [
+        {
+          name: 'x',
+          children: [
+            { name: 'y', code: { text: '' } },
+            { name: 'z', id: 'own' },
+          ],
+        },
+      ],
+    } as never);
     expect(t.items[0]!.children!.map((c) => [c.id, c.selectable])).toEqual([
       ['x/y', true],
       ['own', false],

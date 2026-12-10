@@ -15,7 +15,9 @@ describe('minifyHtmlParts', () => {
   });
 
   it('keeps quoted attribute values as written', () => {
-    expect(minifyHtmlParts(['<p title="a\n   b" data-x=\'c\n   d\'>\n  t</p>']).parts).toEqual(['<p title="a\n   b" data-x=\'c\n   d\'>\nt</p>']);
+    expect(minifyHtmlParts(['<p title="a\n   b" data-x=\'c\n   d\'>\n  t</p>']).parts).toEqual([
+      '<p title="a\n   b" data-x=\'c\n   d\'>\nt</p>',
+    ]);
   });
 
   it('keeps the text inside pre, textarea, code, script and style, and after them minifies again', () => {
@@ -47,7 +49,7 @@ describe('minifyHtmlTemplates', () => {
       'const b = svg`<g>\n    <text>t</text></g>`;',
       'const c = css`.a {\n    color: red; }`;',
       'const d = `<div>\n    plain</div>`;',
-      "const e = html`<pre>${lines.map((l) => html`<span>\n  ${l}</span>`)}</pre>`;",
+      'const e = html`<pre>${lines.map((l) => html`<span>\n  ${l}</span>`)}</pre>`;',
     ].join('\n');
     expect(minifyHtmlTemplates(code)).toBe(
       [
@@ -55,7 +57,7 @@ describe('minifyHtmlTemplates', () => {
         'const b = svg`<g>\n<text>t</text></g>`;',
         'const c = css`.a {\n    color: red; }`;',
         'const d = `<div>\n    plain</div>`;',
-        "const e = html`<pre>${lines.map((l) => html`<span>\n  ${l}</span>`)}</pre>`;",
+        'const e = html`<pre>${lines.map((l) => html`<span>\n  ${l}</span>`)}</pre>`;',
       ].join('\n'),
     );
   });

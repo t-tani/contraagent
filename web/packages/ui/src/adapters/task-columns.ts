@@ -8,7 +8,18 @@ import { html, nothing } from 'lit';
 import { outcomeMark, outcomeTone } from '../lib/tone.js';
 import { executorIcon } from '../words/executor.js';
 import { facts, fmtDur, localTime, tokenCount, usd } from '../words/format.js';
-import { deferredText, deferredTip, notStartedCause, locksNames, locksShort, passLabel, priorityText, priorityTip, taskStatusLabel, waitCause } from '../words/index.js';
+import {
+  deferredText,
+  deferredTip,
+  notStartedCause,
+  locksNames,
+  locksShort,
+  passLabel,
+  priorityText,
+  priorityTip,
+  taskStatusLabel,
+  waitCause,
+} from '../words/index.js';
 
 export interface TaskColumnsContext {
   /** The run id: paths in a cause are shown relative to it. */
@@ -81,9 +92,9 @@ export function taskColumns(ctx: TaskColumnsContext): DataColumn<TaskRow>[] {
       cell: (t) => {
         const why = cause(t, ctx);
         const tip = t.outcome === 'waiting' && t.deferred ? deferredTip(t.deferredCause) || t.deferred : '';
-        return html`${pill({ text: taskStatusLabel(t.outcome, ctx.live && !t.deferred), tone: outcomeTone(t.outcome), mark: outcomeMark(t.outcome), title: t.last_stop })}${why
-          ? html`<span class="cause" title=${tip || nothing}>${why}</span>`
-          : nothing}`;
+        return html`${pill({ text: taskStatusLabel(t.outcome, ctx.live && !t.deferred), tone: outcomeTone(t.outcome), mark: outcomeMark(t.outcome), title: t.last_stop })}${
+          why ? html`<span class="cause" title=${tip || nothing}>${why}</span>` : nothing
+        }`;
       },
     },
     { id: 'attempts', header: msg('Attempts'), tip: msg('Attempts that ran'), align: 'end', width: '64px', cell: (t) => t.tries.length },
@@ -94,10 +105,12 @@ export function taskColumns(ctx: TaskColumnsContext): DataColumn<TaskRow>[] {
       align: 'end',
       width: '132px',
       cell: (t) =>
-        html`<span class="wall">${ran(t)
-          ? html`${fmtDur(t.wall_s)}<span class="jdur"><i class=${isPython(t) ? '' : 'llm'}
+        html`<span class="wall">${
+          ran(t)
+            ? html`${fmtDur(t.wall_s)}<span class="jdur"><i class=${isPython(t) ? '' : 'llm'}
               style="width:${Math.max(4, Math.round((100 * t.wall_s) / maxWall))}%"></i></span>`
-          : html`<span class="jdim">${none()}</span><span class="jdur" style="visibility:hidden"></span>`}</span>`,
+            : html`<span class="jdim">${none()}</span><span class="jdur" style="visibility:hidden"></span>`
+        }</span>`,
     },
     {
       id: 'tokens',
@@ -111,7 +124,14 @@ export function taskColumns(ctx: TaskColumnsContext): DataColumn<TaskRow>[] {
           return html`<span title=${cache}>${tokenCount(s.input + s.output)}</span>`;
         }),
     },
-    { id: 'cost', header: msg('Cost'), tip: msg('Reported by the coding agent'), align: 'end', width: '72px', cell: (t) => spent(t, (s) => usd(s.cost)) },
+    {
+      id: 'cost',
+      header: msg('Cost'),
+      tip: msg('Reported by the coding agent'),
+      align: 'end',
+      width: '72px',
+      cell: (t) => spent(t, (s) => usd(s.cost)),
+    },
     {
       id: 'ended',
       header: msg('Ended'),

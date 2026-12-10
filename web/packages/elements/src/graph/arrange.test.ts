@@ -5,7 +5,7 @@ import { layoutGraph as layoutBefore } from './layout-before.fixture.js';
 import { layoutGraph } from './layout.js';
 import type { EdgeStyle } from './types.js';
 
-const random = (seed: number) => () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+const random = (seed: number) => () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
 const STYLES: EdgeStyle[] = ['solid', 'dotted', 'dashed'];
 
 /** A random compound graph: clusters in clusters, nodes in them or at the top, edges across them, stubs. */
@@ -35,7 +35,11 @@ describe('arrange', () => {
         const a = arrange(g, undefined, down);
         expect(a, `seed ${s}`).toEqual(arrangeBefore(g, undefined, down));
         // The graph grown by a node: the order of the last drawing is kept.
-        const more = { ...g, nodes: [...g.nodes, { id: 'late', cluster: g.nodes[0]?.cluster ?? null }], edges: [...g.edges, { from: g.nodes[0]?.id ?? 'late', to: 'late', style: 'solid' as const, ranks: true }] };
+        const more = {
+          ...g,
+          nodes: [...g.nodes, { id: 'late', cluster: g.nodes[0]?.cluster ?? null }],
+          edges: [...g.edges, { from: g.nodes[0]?.id ?? 'late', to: 'late', style: 'solid' as const, ranks: true }],
+        };
         expect(arrange(more, a.order, down), `seed ${s}, grown`).toEqual(arrangeBefore(more, a.order, down));
       }
     }
@@ -63,7 +67,12 @@ describe('layoutGraph', () => {
       const r = random(s + 1000);
       for (const down of [false, true]) {
         const a = arrange(g, undefined, down);
-        const sizes = new Map([...g.nodes.map((n) => n.id), ...g.stubs.map((x) => x.id), ...g.clusters.map((c) => `lbl:${c.id}`)].map((id) => [id, { w: 20 + Math.floor(r() * 200), h: 10 + Math.floor(r() * 80) }]));
+        const sizes = new Map(
+          [...g.nodes.map((n) => n.id), ...g.stubs.map((x) => x.id), ...g.clusters.map((c) => `lbl:${c.id}`)].map((id) => [
+            id,
+            { w: 20 + Math.floor(r() * 200), h: 10 + Math.floor(r() * 80) },
+          ]),
+        );
         expect(layoutGraph(a, sizes, down), `seed ${s}`).toEqual(layoutBefore(a, sizes, down));
       }
     }
@@ -74,7 +83,13 @@ describe('crossingPairs', () => {
   const pairwise = (ls: readonly (readonly [number, number])[]): number => {
     let n = 0;
     for (let i = 0; i < ls.length; i++)
-      for (let j = i + 1; j < ls.length; j++) if (((ls[i] as [number, number])[0] - (ls[j] as [number, number])[0]) * ((ls[i] as [number, number])[1] - (ls[j] as [number, number])[1]) < 0) n++;
+      for (let j = i + 1; j < ls.length; j++)
+        if (
+          ((ls[i] as [number, number])[0] - (ls[j] as [number, number])[0]) *
+            ((ls[i] as [number, number])[1] - (ls[j] as [number, number])[1]) <
+          0
+        )
+          n++;
     return n;
   };
 
@@ -86,6 +101,12 @@ describe('crossingPairs', () => {
       const ls = Array.from({ length: n }, () => [Math.floor(r() * w), Math.floor(r() * w)] as const);
       expect(crossingPairs(ls), `seed ${s}`).toBe(pairwise(ls));
     }
-    expect(crossingPairs([[0.5, 1], [1, 0], [2, -1]])).toBe(3);
+    expect(
+      crossingPairs([
+        [0.5, 1],
+        [1, 0],
+        [2, -1],
+      ]),
+    ).toBe(3);
   });
 });

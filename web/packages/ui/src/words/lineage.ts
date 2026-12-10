@@ -9,11 +9,20 @@ import { msg, str } from '@lit/localize';
 export function lineageWord(l: Lineage): string {
   switch (l) {
     case 'given_from':
-      return msg('given output', { id: 'edge-given', desc: 'An edge of the pipeline graph: the later task was given the earlier task\'s output (given_from)' });
+      return msg('given output', {
+        id: 'edge-given',
+        desc: "An edge of the pipeline graph: the later task was given the earlier task's output (given_from)",
+      });
     case 'after':
-      return msg('runs after', { id: 'edge-after', desc: 'An edge of the pipeline graph: the later task waits for the earlier task and is not given its output (order only)' });
+      return msg('runs after', {
+        id: 'edge-after',
+        desc: 'An edge of the pipeline graph: the later task waits for the earlier task and is not given its output (order only)',
+      });
     case 'created_from':
-      return msg('created after result', { id: 'edge-created', desc: 'An edge of the pipeline graph: the later task was created after the earlier task\'s result (created_from)' });
+      return msg('created after result', {
+        id: 'edge-created',
+        desc: "An edge of the pipeline graph: the later task was created after the earlier task's result (created_from)",
+      });
   }
 }
 
@@ -50,6 +59,9 @@ export function inputFileCheckWord(c: InputFileCheck): string {
     case 'refused':
       return msg('changed before the start');
     case 'not_checked':
-      return msg('not checked', { id: 'input-file-not-checked', desc: 'An input file whose task has not started: its content was not compared yet' });
+      return msg('not checked', {
+        id: 'input-file-not-checked',
+        desc: 'An input file whose task has not started: its content was not compared yet',
+      });
   }
 }

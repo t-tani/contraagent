@@ -1,4 +1,12 @@
-import { deriveRun, isPython, type JournalRow, type MonitorClient, type Plan, type TaskDefinition, type TaskOutcome } from '@contraagent/api';
+import {
+  deriveRun,
+  isPython,
+  type JournalRow,
+  type MonitorClient,
+  type Plan,
+  type TaskDefinition,
+  type TaskOutcome,
+} from '@contraagent/api';
 import { localized, msg, str } from '@lit/localize';
 import { LitElement, css, html, nothing, type PropertyValues } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
@@ -81,7 +89,11 @@ export class CaDefinitions extends LitElement {
 
   protected override updated(): void {
     // A definition appears when the first task of its kind launches: ask again while the run is live and one is missing.
-    const kinds = new Set(this.tasks().filter((t) => !isPython(t) && (t.tries.length || t.outcome === 'running')).map((t) => t.kind)).size;
+    const kinds = new Set(
+      this.tasks()
+        .filter((t) => !isPython(t) && (t.tries.length || t.outcome === 'running'))
+        .map((t) => t.kind),
+    ).size;
     if (this.live && this.defsRun === this.run && this.defs.length < kinds && !this.timer) {
       this.timer = setTimeout(() => {
         this.timer = null;
@@ -139,7 +151,9 @@ export class CaDefinitions extends LitElement {
         ${repeat(
           defs,
           (d) => d.kind,
-          (d) => html`<button type="button" class="defitem ${d.kind === selKind ? 'sel' : ''}" aria-current=${d.kind === selKind ? 'true' : nothing} style="order:${2 * kinds.indexOf(d.kind)}"
+          (
+            d,
+          ) => html`<button type="button" class="defitem ${d.kind === selKind ? 'sel' : ''}" aria-current=${d.kind === selKind ? 'true' : nothing} style="order:${2 * kinds.indexOf(d.kind)}"
             @click=${() => pick(d.kind)}>
             <b class="jmono">${d.kind}</b>
             <span class="meta words">${factLine([
@@ -152,7 +166,9 @@ export class CaDefinitions extends LitElement {
         ${repeat(
           pyKinds,
           (k) => k,
-          (k) => html`<button type="button" class="defitem ${k === selKind ? 'sel' : ''}" aria-current=${k === selKind ? 'true' : nothing} style="order:${2 * kinds.indexOf(k)}"
+          (
+            k,
+          ) => html`<button type="button" class="defitem ${k === selKind ? 'sel' : ''}" aria-current=${k === selKind ? 'true' : nothing} style="order:${2 * kinds.indexOf(k)}"
             @click=${() => pick(k)}>
             <b class="jmono">${k}</b>
             <span class="meta words">${factLine(['Python', ...counts(k)])}</span>
@@ -160,13 +176,15 @@ export class CaDefinitions extends LitElement {
         )}
       </div>
       <section class="panel" style="order:${2 * kinds.indexOf(selKind) + 1}">
-        ${sel
-          ? html`<h3 title=${msg('As recorded when its first task started (definitions/<kind>.json)')}>
+        ${
+          sel
+            ? html`<h3 title=${msg('As recorded when its first task started (definitions/<kind>.json)')}>
                 ${sel.kind}<span class="r">${sel.executor === 'python' ? msg('Python task') : sel.plugin ? msg(str`Plugin ${sel.name || ''}`) : msg('Defined in Python code')}</span>
               </h3>
               <ca-definition .definition=${sel} memory="definition:${sel.kind}"></ca-definition>`
-          : html`<h3>${selKind}<span class="r">${msg('Python task')}</span></h3>
-              <ca-definition .definition=${null}></ca-definition>`}
+            : html`<h3>${selKind}<span class="r">${msg('Python task')}</span></h3>
+              <ca-definition .definition=${null}></ca-definition>`
+        }
       </section>
     </div>`;
   }

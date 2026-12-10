@@ -3,11 +3,32 @@ import { describe, expect, it } from 'vitest';
 import { attemptFacts, filterJournal, filterTasks, journalTally, sortTasks } from './filters.js';
 
 const task = (key: string, kind: string, last_stop = 'completed', outcome: Outcome = 'done', last_ts = ''): TaskRow => ({
-  key, kind, unit: key.split('-')[1] ?? '', executor: 'agent', outcome, attempts: [], tries: [], cause: null, deferred: '', deferredIn: '', deferredCause: null,
-  pass: null, wall_s: 1, last_ts, last_stop, waits_for: [], claims: [], priority: 0,
+  key,
+  kind,
+  unit: key.split('-')[1] ?? '',
+  executor: 'agent',
+  outcome,
+  attempts: [],
+  tries: [],
+  cause: null,
+  deferred: '',
+  deferredIn: '',
+  deferredCause: null,
+  pass: null,
+  wall_s: 1,
+  last_ts,
+  last_stop,
+  waits_for: [],
+  claims: [],
+  priority: 0,
 });
 const row = (key: string, kind: string, stop: Stop, extra: Partial<JournalRow> = {}): JournalRow => ({
-  ts: '', key, kind, stop, ok: stop === 'completed', ...extra,
+  ts: '',
+  key,
+  kind,
+  stop,
+  ok: stop === 'completed',
+  ...extra,
 });
 
 describe('filterTasks', () => {
@@ -35,7 +56,15 @@ describe('sortTasks', () => {
       task('a-6', 'a', '', 'not_started'),
     ];
     expect(sortTasks(ts).map((t) => t.key)).toEqual(['a-5', 'a-4', 'a-6', 'a-2', 'a-3', 'a-1']);
-    expect(sortTasks([...ts, task('a-7', 'a', 'partial', 'partial', '2026-10-11T00:00:01')]).map((t) => t.key)).toEqual(['a-5', 'a-4', 'a-6', 'a-7', 'a-2', 'a-3', 'a-1']);
+    expect(sortTasks([...ts, task('a-7', 'a', 'partial', 'partial', '2026-10-11T00:00:01')]).map((t) => t.key)).toEqual([
+      'a-5',
+      'a-4',
+      'a-6',
+      'a-7',
+      'a-2',
+      'a-3',
+      'a-1',
+    ]);
   });
 });
 
@@ -65,7 +94,6 @@ describe('journalTally', () => {
     ]);
   });
 });
-
 
 describe('attemptFacts', () => {
   it('counts attempts per task and finds the last success', () => {

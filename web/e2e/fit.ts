@@ -29,7 +29,8 @@ function find(page: Page, selector: string, axis: 'x' | 'y'): Promise<string[]> 
     ([selector, axis]) => {
       const parent = (e: Element): Element | null => e.parentElement ?? ((e.getRootNode() as ShadowRoot).host || null);
       const name = (e: Element) => {
-        const cls = typeof e.className === 'string' && e.className.trim() ? `.${e.className.trim().split(/\s+/).slice(0, 2).join('.')}` : '';
+        const cls =
+          typeof e.className === 'string' && e.className.trim() ? `.${e.className.trim().split(/\s+/).slice(0, 2).join('.')}` : '';
         return `${e.localName}${e.id ? `#${e.id}` : ''}${cls}`;
       };
       const path = (e: Element) => {

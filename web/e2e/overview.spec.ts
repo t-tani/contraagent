@@ -8,7 +8,9 @@ const crumbs = (page: Page) => graph(page).locator('.crumbs');
 const crumbTexts = async (page: Page) => (await crumbs(page).locator('li').allTextContents()).map((t) => t.replace('›', '').trim());
 /** A node's name, or, for a function drawn open, its cluster's name. */
 const nodeName = (page: Page, text: string) =>
-  graph(page).locator('.node .name, .cluster > .hd .name', { hasText: new RegExp(`^\\s*${text}\\s*$`) }).first();
+  graph(page)
+    .locator('.node .name, .cluster > .hd .name', { hasText: new RegExp(`^\\s*${text}\\s*$`) })
+    .first();
 /** The selection's card as the generic graph places it, and its content (the pipeline graph's, in the card's slot). */
 const cardOf = (page: Page) => graph(page).locator('[part~="inspector"]');
 const inspector = (page: Page) => graph(page).locator('[slot="inspector"]');
@@ -46,7 +48,9 @@ test.describe('docs: a review loop per unit', () => {
   test("shows the loop's passes as units by node and pass, and Escape goes back to the box", async ({ page }) => {
     await enter(page, 'review_loop');
     await graph(page).locator('.cluster > .hd .name').dblclick();
-    await expect.poll(() => crumbTexts(page)).toEqual(['Pipeline', 'docs', 'review_loop', expect.stringMatching(/^Loop at tasks\.py:\d+$/)]);
+    await expect
+      .poll(() => crumbTexts(page))
+      .toEqual(['Pipeline', 'docs', 'review_loop', expect.stringMatching(/^Loop at tasks\.py:\d+$/)]);
     const matrix = graph(page).locator('table.matrix');
     await expect(matrix.locator('thead th.group')).toHaveText(['Pass 1', 'Pass 2']);
     await expect(matrix.locator('tbody th')).toHaveText(['alpha', 'beta', 'gamma', 'delta', 'epsilon']);
@@ -97,7 +101,9 @@ test.describe('docs: a review loop per unit', () => {
     await expect(prepare.locator('.mark[title*="gamma"]')).toBeFocused();
   });
 
-  test('the table is a second view in the same frame: the frame, its height and the switch stay; a row shows its status and is selected', async ({ page }) => {
+  test('the table is a second view in the same frame: the frame, its height and the switch stay; a row shows its status and is selected', async ({
+    page,
+  }) => {
     await enter(page, 'review_loop');
     const frame = graph(page).locator('.main > .frame');
     const views = graph(page).locator('.views');
@@ -200,7 +206,9 @@ test.describe('analyse: nested flow calls and loops', () => {
     await expect(graph(page).locator('.cluster .cluster .hd .spread')).toHaveText('1 pass: 7 | 2 passes: 1');
     await graph(page).locator('.cluster .cluster > .hd .name').dblclick();
     // Each loop is named by where it is: the outer one and the one inside it are told apart.
-    await expect.poll(() => crumbTexts(page)).toEqual(['Pipeline', 'analyse', 'analyse_bundle', 'analyse_file', 'Loop at flow.py:162', 'Loop at flow.py:165']);
+    await expect
+      .poll(() => crumbTexts(page))
+      .toEqual(['Pipeline', 'analyse', 'analyse_bundle', 'analyse_file', 'Loop at flow.py:162', 'Loop at flow.py:165']);
     const matrix = graph(page).locator('table.matrix');
     // Each column names its node, after the mark of who runs it.
     await expect(matrix.locator('thead th.nh')).toHaveText([/verify$/, /refine$/, /verify$/]);
@@ -255,7 +263,9 @@ test.describe('docs: selecting, and where a selection leads', () => {
   test('a double click follows the first link: a mark to its task, a loop box to its passes', async ({ page }) => {
     await enter(page, 'review_loop');
     await graph(page).locator('.cluster > .hd').dblclick();
-    await expect.poll(() => crumbTexts(page)).toEqual(['Pipeline', 'docs', 'review_loop', expect.stringMatching(/^Loop at tasks\.py:\d+$/)]);
+    await expect
+      .poll(() => crumbTexts(page))
+      .toEqual(['Pipeline', 'docs', 'review_loop', expect.stringMatching(/^Loop at tasks\.py:\d+$/)]);
     await page.goBack();
     // The loop box is selected again; its card may cover a mark: close it.
     await inspector(page).locator('.switch', { hasText: 'Clear selection' }).click();
@@ -268,7 +278,9 @@ test.describe('docs: selecting, and where a selection leads', () => {
   test('keyboard: the focus selects, Enter follows, Escape clears the selection, then goes up', async ({ page }) => {
     // review_loop is drawn open: its cluster's name, named by its place.
     await nodeName(page, 'review_loop').focus();
-    await expect.poll(() => params(page).sel).toBe('fx::contraagent.docs.examples.demo.tasks.docs/flow:contraagent.docs.examples.demo.tasks.review_loop');
+    await expect
+      .poll(() => params(page).sel)
+      .toBe('fx::contraagent.docs.examples.demo.tasks.docs/flow:contraagent.docs.examples.demo.tasks.review_loop');
     await page.keyboard.press('Enter');
     await expect.poll(() => crumbTexts(page)).toEqual(['Pipeline', 'docs', 'review_loop']);
     const prepare = graph(page).locator('.node', { has: page.locator('.name', { hasText: 'prepare' }) });
@@ -395,7 +407,7 @@ test.describe('a layer the run does not have', () => {
     await expect(graph(page).locator('.missing')).toHaveCount(0);
   });
 
-  test("opens a function named by its qualified name alone, when the run reaches it one way", async ({ page }) => {
+  test('opens a function named by its qualified name alone, when the run reaches it one way', async ({ page }) => {
     await page.goto('/?run=analyse&tab=overview&layer=contraagent.docs.examples.analysis.flow.analyse_file');
     await expect.poll(() => crumbTexts(page)).toEqual(['Pipeline', 'analyse', 'analyse_bundle', 'analyse_file']);
     await expect(graph(page).locator('.missing')).toHaveCount(0);
@@ -407,7 +419,8 @@ test.describe('colour means status', () => {
   test('the Tasks total stays neutral though a task failed; the failed count is red', async ({ page }) => {
     await open(page, 'docs');
     const kpis = page.locator('ca-kpis');
-    const colour = (id: string) => kpis.locator(`[part~="tile"][data-id="${id}"] [part="value"]`).evaluate((e) => getComputedStyle(e).color);
+    const colour = (id: string) =>
+      kpis.locator(`[part~="tile"][data-id="${id}"] [part="value"]`).evaluate((e) => getComputedStyle(e).color);
     const text = await kpis.evaluate((e) => getComputedStyle(e).color);
     await expect(kpis.locator('[part~="tile"][data-id="tasks"]')).not.toHaveAttribute('data-tone');
     await expect(kpis.locator('[part~="tile"][data-id="tasks"] [data-tone="failed"]')).toHaveText('1 failed');
@@ -423,8 +436,14 @@ test.describe('colour means status', () => {
 
 test.describe('functions drawn open: the whole flow in one drawing', () => {
   const exact = (name: string) => new RegExp(`^\\s*${name}\\s*$`);
-  const cluster = (page: Page, name: string) => graph(page).locator('.cluster', { has: page.locator(':scope > .hd .name', { hasText: exact(name) }) }).first();
-  const fnNode = (page: Page, name: string) => graph(page).locator('.node', { has: page.locator('.name', { hasText: exact(name) }) }).first();
+  const cluster = (page: Page, name: string) =>
+    graph(page)
+      .locator('.cluster', { has: page.locator(':scope > .hd .name', { hasText: exact(name) }) })
+      .first();
+  const fnNode = (page: Page, name: string) =>
+    graph(page)
+      .locator('.node', { has: page.locator('.name', { hasText: exact(name) }) })
+      .first();
 
   test('a function with agent tasks and a failure opens on its own: its kinds are drawn without going in', async ({ page }) => {
     await open(page, 'docs');
@@ -457,7 +476,9 @@ test.describe('functions drawn open: the whole flow in one drawing', () => {
 
   test('a chain of single functions is one box named by its path; a part of the name goes to its layer', async ({ page }) => {
     await open(page, 'analyse');
-    const chain = graph(page).locator('.cluster', { has: page.locator(':scope > .hd .part', { hasText: 'analyse_file' }) }).first();
+    const chain = graph(page)
+      .locator('.cluster', { has: page.locator(':scope > .hd .part', { hasText: 'analyse_file' }) })
+      .first();
     await expect(chain.locator(':scope > .hd .name')).toHaveText('analyse_bundle');
     await expect(chain.locator('.node .name', { hasText: 'parse_csv' })).toBeVisible();
     await chain.locator(':scope > .hd .part', { hasText: 'analyse_file' }).click();
@@ -506,7 +527,9 @@ test.describe('functions drawn open: the whole flow in one drawing', () => {
 test.describe('the overview’s cards', () => {
   const card = (page: Page, cls: string) => page.locator(`ca-overview .band.status .${cls}`);
 
-  test('the state of the run heads the page; its problems and its outputs share one row of one height on a wide screen', async ({ page }) => {
+  test('the state of the run heads the page; its problems and its outputs share one row of one height on a wide screen', async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page, 'docs');
     // The state of the run: the largest words of the page, over the cards.

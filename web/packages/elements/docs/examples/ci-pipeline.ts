@@ -83,7 +83,13 @@ const markId = (j: Job) => `${j.step}/${j.shard ?? '-'}`;
 function mark(runs: Job[]): GraphMark {
   const last = runs[runs.length - 1]!;
   const passes = runs.length > 1 ? `${runs.length} passes` : '1 pass';
-  return { id: markId(last), state: last.state, label: `${jobName(last)} | ${last.state} | ${passes}`, tip: jobName(last), badge: runs.length > 1 ? String(runs.length) : undefined };
+  return {
+    id: markId(last),
+    state: last.state,
+    label: `${jobName(last)} | ${last.state} | ${passes}`,
+    tip: jobName(last),
+    badge: runs.length > 1 ? String(runs.length) : undefined,
+  };
 }
 
 function node(step: (typeof steps)[number]): GraphNodeInput {
@@ -126,7 +132,13 @@ const graph: GraphInput = {
 const columns: DataColumn<Job>[] = [
   { id: 'job', header: 'Job', rowHeader: true, cell: jobName, sortable: true },
   { id: 'pass', header: 'Pass', align: 'end', width: '72px', cell: (j) => j.pass, compare: (a, b) => a.pass - b.pass },
-  { id: 'state', header: 'State', width: '120px', cell: (j) => pill({ text: j.state, tone: toneOf(j.state) }), compare: (a, b) => states[a.state]!.rank - states[b.state]!.rank },
+  {
+    id: 'state',
+    header: 'State',
+    width: '120px',
+    cell: (j) => pill({ text: j.state, tone: toneOf(j.state) }),
+    compare: (a, b) => states[a.state]!.rank - states[b.state]!.rank,
+  },
   { id: 'time', header: 'Time', align: 'end', width: '96px', cell: (j) => fmtDur(j.seconds), compare: (a, b) => a.seconds - b.seconds },
   { id: 'runner', header: 'Runner', width: '120px', cell: (j) => j.runner, sortable: true },
 ];
@@ -138,7 +150,13 @@ const passes = Math.max(...jobs.map((j) => j.pass));
 const count = (s: State) => jobs.filter((j) => j.state === s).length;
 const tiles: StatTile[] = [
   { id: 'jobs', label: 'Jobs', value: jobs.length, sub: [[`${count('done')} done`, `${count('running')} running`]] },
-  { id: 'failed', label: 'Failed jobs', value: failed.length, tone: failed.length ? 'failed' : undefined, sub: [failed.length ? failed.map((j) => `${jobName(j)}, pass ${j.pass}`) : ['All jobs passed']] },
+  {
+    id: 'failed',
+    label: 'Failed jobs',
+    value: failed.length,
+    tone: failed.length ? 'failed' : undefined,
+    sub: [failed.length ? failed.map((j) => `${jobName(j)}, pass ${j.pass}`) : ['All jobs passed']],
+  },
   { id: 'passes', label: 'Passes of the retry loop', value: passes, sub: [['Up to 3']] },
   { id: 'time', label: 'Job time', value: fmtDur(jobs.reduce((t, j) => t + j.seconds, 0)), tip: 'Sum over all jobs' },
 ];
@@ -246,14 +264,31 @@ function describe(id: string | null): Node {
   if (runs.length) {
     const last = runs[runs.length - 1]!;
     title = jobName(last);
-    rows = [['State', last.state], ['Passes', String(runs.length)], ...runs.map((j): [string, string] => [`Pass ${j.pass}`, `${j.state} | ${fmtDur(j.seconds)} | ${j.runner}`])];
+    rows = [
+      ['State', last.state],
+      ['Passes', String(runs.length)],
+      ...runs.map((j): [string, string] => [`Pass ${j.pass}`, `${j.state} | ${fmtDur(j.seconds)} | ${j.runner}`]),
+    ];
   } else if (step) {
     const own = jobs.filter((j) => j.step === step.id);
     title = step.label;
-    rows = [['Jobs', String(own.length)], ['Failed', String(own.filter((j) => j.state === 'failed').length)], ['Time', fmtDur(own.reduce((t, j) => t + j.seconds, 0))]];
+    rows = [
+      ['Jobs', String(own.length)],
+      ['Failed', String(own.filter((j) => j.state === 'failed').length)],
+      ['Time', fmtDur(own.reduce((t, j) => t + j.seconds, 0))],
+    ];
   } else if (id === 'retry') {
     title = 'retry loop';
-    rows = [['Passes', `${passes} of up to 3`], ['Rerun', jobs.filter((j) => j.pass > 1 && j.shard).map(jobName).join(', ')]];
+    rows = [
+      ['Passes', `${passes} of up to 3`],
+      [
+        'Rerun',
+        jobs
+          .filter((j) => j.pass > 1 && j.shard)
+          .map(jobName)
+          .join(', '),
+      ],
+    ];
   }
   const box = document.createElement('div');
   const h = document.createElement('strong');

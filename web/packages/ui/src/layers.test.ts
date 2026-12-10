@@ -57,7 +57,11 @@ const read = (f: string): string => readFileSync(join(WEB, f), 'utf8');
 const packages = readdirSync(join(WEB, 'packages')).filter((d) => existsSync(join(WEB, 'packages', d, 'package.json')));
 const manifest = (dir: string) => JSON.parse(read(`${dir}/package.json`)) as { name: string; exports?: Record<string, unknown> };
 /** The package a bare specifier names (`@scope/name` or `name`). */
-const packageOf = (spec: string): string => spec.split('/').slice(0, spec.startsWith('@') ? 2 : 1).join('/');
+const packageOf = (spec: string): string =>
+  spec
+    .split('/')
+    .slice(0, spec.startsWith('@') ? 2 : 1)
+    .join('/');
 
 describe('imports dependency-cruiser does not see', () => {
   it('an elements/ folder of ui imports names only from itself and shared/', () => {
@@ -115,7 +119,23 @@ describe('single derivation', () => {
 
 // From P8 on, @contraagent/elements is the generic package: it names nothing
 // after contraagent's glossary (src/contraagent/docs/concepts.md).
-const GLOSSARY = ['plan', 'journal', 'kind', 'unit', 'attempt', 'stop', 'outcome', 'task', 'contract', 'round', 'launch', 'hop', 'pass', 'run', 'route'];
+const GLOSSARY = [
+  'plan',
+  'journal',
+  'kind',
+  'unit',
+  'attempt',
+  'stop',
+  'outcome',
+  'task',
+  'contract',
+  'round',
+  'launch',
+  'hop',
+  'pass',
+  'run',
+  'route',
+];
 
 /** The glossary words in an identifier (`planNode`, `PLAN_NODE`, `plan-node`, plurals too). */
 function glossaryWords(name: string): string[] {
@@ -129,11 +149,21 @@ function glossaryWords(name: string): string[] {
 
 /** The names a module exports. */
 function exportedNames(text: string): string[] {
-  const declared = [...text.matchAll(/^[ \t]*export\s+(?:declare\s+)?(?:default\s+)?(?:abstract\s+)?(?:async\s+)?(?:const|let|var|function\*?|class|interface|type|enum)\s+([A-Za-z_$][\w$]*)/gm)].map((m) => m[1]!);
+  const declared = [
+    ...text.matchAll(
+      /^[ \t]*export\s+(?:declare\s+)?(?:default\s+)?(?:abstract\s+)?(?:async\s+)?(?:const|let|var|function\*?|class|interface|type|enum)\s+([A-Za-z_$][\w$]*)/gm,
+    ),
+  ].map((m) => m[1]!);
   const listed = [...text.matchAll(/^[ \t]*export\s+(?:type\s+)?\{([^}]*)\}/gm)].flatMap((m) =>
     m[1]!
       .split(',')
-      .map((s) => s.trim().replace(/^type\s+/, '').split(/\s+as\s+/).pop()!)
+      .map((s) =>
+        s
+          .trim()
+          .replace(/^type\s+/, '')
+          .split(/\s+as\s+/)
+          .pop()!,
+      )
       .filter(Boolean),
   );
   return [...declared, ...listed];
@@ -151,7 +181,7 @@ describe('generic package purity', () => {
     expect(glossaryWords('cae-runs-view')).toEqual(['run']);
     expect(glossaryWords('LayeredGraph')).toEqual([]);
     expect(glossaryWords('runtime')).toEqual([]);
-    expect(exportedNames("export interface A {}\nexport const b = 1;\nexport { c as D, type E };")).toEqual(['A', 'b', 'D', 'E']);
+    expect(exportedNames('export interface A {}\nexport const b = 1;\nexport { c as D, type E };')).toEqual(['A', 'b', 'D', 'E']);
     expect(propertyNames('interface X {\n  id: string;\n  readonly label?: string;\n}')).toEqual(['id', 'label']);
   });
 

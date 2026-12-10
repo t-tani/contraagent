@@ -9,7 +9,15 @@ defineElement('cae-check-table', CaeCheckTable);
 const ROWS: CheckRow[] = [
   { name: 'title', expected: 'string', hasValue: true, value: 'Hello', verdict: 'pass', verdictLabel: 'passed' },
   { name: 'count', expected: 'integer', hasValue: true, value: 'x', verdict: 'fail', verdictLabel: 'wrong type', tip: 'Expected integer' },
-  { name: 'tags', expected: 'list[str]', optional: true, hasValue: true, value: ['a', 'b', 'c', 'd'], verdict: 'pass', verdictLabel: 'passed' },
+  {
+    name: 'tags',
+    expected: 'list[str]',
+    optional: true,
+    hasValue: true,
+    value: ['a', 'b', 'c', 'd'],
+    verdict: 'pass',
+    verdictLabel: 'passed',
+  },
   { name: 'note', expected: 'string', optional: true, hasValue: false, verdict: 'none', verdictLabel: 'absent' },
   { name: 'more', expected: 'not expected', extra: true, hasValue: true, value: { a: 1 }, verdict: 'warn', verdictLabel: 'extra' },
 ];

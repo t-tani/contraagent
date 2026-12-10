@@ -7,7 +7,18 @@ import { highlight, mdFile } from '@contraagent/elements/markdown';
 import { instructionsHtml, markInstructions } from '../../words/prompt.js';
 import { facts as row } from '../../words/format.js';
 import { retryTip } from '../../words/attempts.js';
-import { implementationOfLabel, implementationOfTip, outputOfText, outputOfTip, preserveLabel, preserveTip, retriedExceptionsLabel, retriedExceptionsTip, retriesLabel, retriesText } from '../../words/task-definition.js';
+import {
+  implementationOfLabel,
+  implementationOfTip,
+  outputOfText,
+  outputOfTip,
+  preserveLabel,
+  preserveTip,
+  retriedExceptionsLabel,
+  retriedExceptionsTip,
+  retriesLabel,
+  retriesText,
+} from '../../words/task-definition.js';
 import { RememberedSet } from '../../core/memory.js';
 import { base, factStyles, prose } from '@contraagent/elements/styles';
 import { contractChipStyles } from './contract-parts.js';
@@ -84,16 +95,26 @@ export class CaDefinition extends LitElement {
     }
     if (def.executor === 'python') return this.python(def);
     const dirs = def.plugin_dirs || [];
-    const output = def.output_from === 'message'
-      ? row(def.output || '', msg('from the final message', { desc: "The task's output is the agent's last message of a session" }))
-      : def.output || '';
+    const output =
+      def.output_from === 'message'
+        ? row(def.output || '', msg('from the final message', { desc: "The task's output is the agent's last message of a session" }))
+        : def.output || '';
     const preserve = def.preserve ?? [];
     const facts: [string, string | TemplateResult][] = [
-      ...(def.base_kind ? [[implementationOfLabel(), html`<span class="jmono" title=${implementationOfTip()}>${def.base_kind}</span>`] as [string, TemplateResult]] : []),
+      ...(def.base_kind
+        ? [
+            [implementationOfLabel(), html`<span class="jmono" title=${implementationOfTip()}>${def.base_kind}</span>`] as [
+              string,
+              TemplateResult,
+            ],
+          ]
+        : []),
       [msg('Role'), def.role || msg('none', { id: 'none', desc: 'An empty value' })],
       [
         dirs.length > 1 ? msg('Plugin directories') : msg('Plugin directory'),
-        dirs.length ? html`${dirs.map((d, i) => html`${i ? ', ' : ''}<span class="jmono" title=${d}>${tail(d)}</span>`)}` : msg('none', { id: 'none', desc: 'An empty value' }),
+        dirs.length
+          ? html`${dirs.map((d, i) => html`${i ? ', ' : ''}<span class="jmono" title=${d}>${tail(d)}</span>`)}`
+          : msg('none', { id: 'none', desc: 'An empty value' }),
       ],
       [msg('Parameters'), def.params || msg('none', { id: 'none', desc: 'An empty value' })],
       [
@@ -107,7 +128,12 @@ export class CaDefinition extends LitElement {
         : []),
       ...((def.validators || []).length ? [[msg('Other checks'), (def.validators || []).join(', ')] as [string, string]] : []),
       ...(Array.isArray(def.tools) && def.tools.length === 0
-        ? [[msg('Tools', { desc: "The coding agent's tools in a task definition" }), msg('none', { id: 'none', desc: 'An empty value' })] as [string, string]]
+        ? [
+            [
+              msg('Tools', { desc: "The coding agent's tools in a task definition" }),
+              msg('none', { id: 'none', desc: 'An empty value' }),
+            ] as [string, string],
+          ]
         : []),
     ];
     const declared = Array.isArray(def['declared']) ? (def['declared'] as DeclaredContract[]) : [];
@@ -115,18 +141,22 @@ export class CaDefinition extends LitElement {
     const isRole = (f: DefinitionFile) => f.part === 'agent' && !!def.role && f.path.replace(/^.*\//, '') === `${def.role}.md`;
     const files = [...(def.files || [])].sort((a, b) => Number(isRole(b)) - Number(isRole(a)));
     return html`<div class="drv-facts" style="margin-bottom:10px">${facts.map(([k, v]) => html`<span><i>${k}</i>${v}</span>`)}</div>
-      ${declared.length
-        ? html`<h4 class="sect-h">${msg('Checked files')}</h4>
+      ${
+        declared.length
+          ? html`<h4 class="sect-h">${msg('Checked files')}</h4>
             ${declared.map(
               (x) => html`<div class="ct-in">
                 <span class="ct-chip">${x.io}</span><span class="jmono">${x.path}</span>
                 <span class="meta" title=${msg('The schema the file is checked against')}>${msg(str`Schema ${x.schema}`)}</span>
               </div>`,
             )}`
-        : nothing}
-      ${files.length
-        ? html`<h4 class="sr">${msg('Files')}</h4>${files.map((f) => this.file(f, isRole(f), !!def.role))}`
-        : html`<div class="meta">${msg(html`No files | defined in Python code (<code>TaskAdapter</code>)`)}</div>`}`;
+          : nothing
+      }
+      ${
+        files.length
+          ? html`<h4 class="sr">${msg('Files')}</h4>${files.map((f) => this.file(f, isRole(f), !!def.role))}`
+          : html`<div class="meta">${msg(html`No files | defined in Python code (<code>TaskAdapter</code>)`)}</div>`
+      }`;
   }
 
   /** A Python task's kind, shown as its function: signature, where it is, docstring, facts, source. */
@@ -137,30 +167,40 @@ export class CaDefinition extends LitElement {
     const retryOn = def.retry_on ?? [];
     const facts: [string, string | TemplateResult][] = [
       [msg('Parameters'), def.params && def.params !== 'none' ? def.params : msg('none', { id: 'none', desc: 'An empty value' })],
-      [msg('Output', { id: 'definition-output', desc: 'The output file of a task definition' }), def.output && def.output !== 'none' ? def.output : msg('none', { id: 'none', desc: 'An empty value' })],
+      [
+        msg('Output', { id: 'definition-output', desc: 'The output file of a task definition' }),
+        def.output && def.output !== 'none' ? def.output : msg('none', { id: 'none', desc: 'An empty value' }),
+      ],
       ...((def.validators || []).length ? [[msg('Other checks'), (def.validators || []).join(', ')] as [string, string]] : []),
-      ...(def.retries ? [[retriesLabel(), html`<span title=${retryTip()}>${retriesText(def.retries)}</span>`] as [string, TemplateResult]] : []),
+      ...(def.retries
+        ? [[retriesLabel(), html`<span title=${retryTip()}>${retriesText(def.retries)}</span>`] as [string, TemplateResult]]
+        : []),
       ...(def.retries && retryOn.length
-        ? [[retriedExceptionsLabel(), html`<span class="jmono" title=${retriedExceptionsTip()}>${retryOn.join(', ')}</span>`] as [string, TemplateResult]]
+        ? [
+            [retriedExceptionsLabel(), html`<span class="jmono" title=${retriedExceptionsTip()}>${retryOn.join(', ')}</span>`] as [
+              string,
+              TemplateResult,
+            ],
+          ]
         : []),
     ];
-    return html`${def.signature
-        ? html`<div class="py-sig hl">${unsafeHTML(highlight(`def ${def.signature}`, 'python'))}</div>`
-        : nothing}
+    return html`${def.signature ? html`<div class="py-sig hl">${unsafeHTML(highlight(`def ${def.signature}`, 'python'))}</div>` : nothing}
       <div class="py-where">
-        ${def.function ?? def.kind}${def.file
-          ? html` | <span title=${def.file}>${def.file.replace(/^.*\//, '')}${def.line ? `:${def.line}` : ''}</span>`
-          : nothing}
+        ${def.function ?? def.kind}${
+          def.file ? html` | <span title=${def.file}>${def.file.replace(/^.*\//, '')}${def.line ? `:${def.line}` : ''}</span>` : nothing
+        }
       </div>
       ${def.doc ? html`<div class="py-doc">${def.doc}</div>` : nothing}
       <div class="drv-facts" style="margin-bottom:12px">${facts.map(([k, v]) => html`<span><i>${k}</i>${v}</span>`)}</div>
-      ${src
-        ? html`<h4 class="sect-h">${msg('Source')}</h4>
+      ${
+        src
+          ? html`<h4 class="sect-h">${msg('Source')}</h4>
             <div class="src">
               <pre class="ln">${Array.from({ length: lines }, (_, i) => first + i).join('\n')}</pre>
               <pre class="hl">${unsafeHTML(highlight(src.text.replace(/\n$/, ''), 'python'))}</pre>
             </div>`
-        : nothing}`;
+          : nothing
+      }`;
   }
 
   private file(f: DefinitionFile, isRole = false, hasRole = false) {
@@ -185,15 +225,19 @@ export class CaDefinition extends LitElement {
         <button type="button" class="df-sum" aria-expanded=${isOpen ? 'true' : 'false'} title=${isRole ? msg('Role of this kind') : nothing} @click=${toggle}>
           <span class="sr">${f.part}</span><span class="jmono">${f.path}</span>
         </button>
-        ${isMd
-          ? html`<button type="button" class="df-tog" @click=${flip}>${showSource ? msg('Show rendered') : msg('Show source')}</button>`
-          : nothing}
+        ${
+          isMd
+            ? html`<button type="button" class="df-tog" @click=${flip}>${showSource ? msg('Show rendered') : msg('Show source')}</button>`
+            : nothing
+        }
       </div>
-      ${!isOpen
-        ? nothing
-        : showSource
-          ? html`<pre class="df-text"><code class="hl">${unsafeHTML(instructions ? instructionsHtml(f.text) : highlight(f.text, f.path))}</code></pre>`
-          : unsafeHTML(mdFile(f.text, instructions ? markInstructions : undefined))}
+      ${
+        !isOpen
+          ? nothing
+          : showSource
+            ? html`<pre class="df-text"><code class="hl">${unsafeHTML(instructions ? instructionsHtml(f.text) : highlight(f.text, f.path))}</code></pre>`
+            : unsafeHTML(mdFile(f.text, instructions ? markInstructions : undefined))
+      }
     </div>`;
   }
 }

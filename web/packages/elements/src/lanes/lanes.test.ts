@@ -13,7 +13,14 @@ const STYLES: Record<string, LaneStyle> = {
   run: { label: 'running', color: 'blue', pattern: 'striped', group: 1 },
 };
 const LANES: Lane[] = [
-  { id: 'build', label: 'Build', bars: [{ id: 'b1', start: T, end: T + 60e3, style: 'ok', label: 'Build 1' }, { id: 'b2', start: T + 30e3, end: T + 90e3, style: 'bad', label: 'Build 2' }] },
+  {
+    id: 'build',
+    label: 'Build',
+    bars: [
+      { id: 'b1', start: T, end: T + 60e3, style: 'ok', label: 'Build 1' },
+      { id: 'b2', start: T + 30e3, end: T + 90e3, style: 'bad', label: 'Build 2' },
+    ],
+  },
   { id: 'test', label: 'Test', bars: [{ id: 't1', start: T + 90e3, end: T + 120e3, style: 'ok', label: 'Test 1' }] },
 ];
 
@@ -47,14 +54,18 @@ describe('cae-lanes', () => {
 
   it('draws a legend row per group of the styles the bars use, the note of omitted bars last; no line at now when nothing runs', async () => {
     const el = await mount({ omitted: 2, strings: { omitted: (n) => `${n} hidden` } });
-    const legends = [...el.shadowRoot!.querySelectorAll('[part="legend"]')].map((l) => [...l.querySelectorAll('[role="listitem"]')].map((i) => i.textContent?.trim()));
+    const legends = [...el.shadowRoot!.querySelectorAll('[part="legend"]')].map((l) =>
+      [...l.querySelectorAll('[role="listitem"]')].map((i) => i.textContent?.trim()),
+    );
     expect(legends).toEqual([['passed'], ['failed', '2 hidden']]);
     expect(el.shadowRoot!.querySelector('[part="now"]')).toBeNull();
   });
 
   it('grows a running bar to now, with a line at now', async () => {
     const now = Date.now();
-    const el = await mount({ lanes: [{ id: 'x', label: 'X', bars: [{ id: 'r', start: now - 30e3, end: null, style: 'ok', label: 'running' }] }] });
+    const el = await mount({
+      lanes: [{ id: 'x', label: 'X', bars: [{ id: 'r', start: now - 30e3, end: null, style: 'ok', label: 'running' }] }],
+    });
     expect(el.shadowRoot!.querySelector('[part="bar"]')?.classList.contains('running')).toBe(true);
     expect(el.shadowRoot!.querySelector('[part="now"]')).not.toBeNull();
   });

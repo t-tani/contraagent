@@ -1,4 +1,13 @@
-import { deriveRun, type JournalRow, type LaunchEvent, type MonitorClient, type Plan, type TaskDetail, type TaskOutcome, type UpstreamTask } from '@contraagent/api';
+import {
+  deriveRun,
+  type JournalRow,
+  type LaunchEvent,
+  type MonitorClient,
+  type Plan,
+  type TaskDetail,
+  type TaskOutcome,
+  type UpstreamTask,
+} from '@contraagent/api';
 import { localized, msg } from '@lit/localize';
 import { LitElement, html, nothing, type PropertyValues } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
@@ -115,18 +124,26 @@ export class CaTaskView extends LitElement {
       replayMarks: this.replayMarks,
     };
     const view = this.shownView(d);
-    return html`<div class="tv">${taskHeader(c, key, (q, nth) => this.revealSearch(q, nth), this.more, () => (this.more = !this.more))} ${this.renderViews(d, view)}
-      <div class="body" id="tv-body" role="tabpanel" aria-labelledby=${`tv-${view}`}>${d.stream
-        ? html`<ca-transcript .run=${this.run} .stream=${d.stream} base-url=${this.baseUrl} .client=${this.client} .live=${c.live} .shownWho=${taskWho(c)}
+    return html`<div class="tv">${taskHeader(
+      c,
+      key,
+      (q, nth) => this.revealSearch(q, nth),
+      this.more,
+      () => (this.more = !this.more),
+    )} ${this.renderViews(d, view)}
+      <div class="body" id="tv-body" role="tabpanel" aria-labelledby=${`tv-${view}`}>${
+        d.stream
+          ? html`<ca-transcript .run=${this.run} .stream=${d.stream} base-url=${this.baseUrl} .client=${this.client} .live=${c.live} .shownWho=${taskWho(c)}
             .rows=${d.rows} .round=${this.round} mode=${view === 'transcript' ? 'full' : view === 'input' ? 'tabs' : 'none'}
             @ca-rounds=${(e: CustomEvent<RoundsChangedDetail>) => {
               this.launches = e.detail.launches;
               this.shownRound = e.detail.shown;
               this.rounds = e.detail.rounds;
             }}></ca-transcript>`
-        : view === 'transcript'
-          ? noTranscript(c)
-          : nothing}
+          : view === 'transcript'
+            ? noTranscript(c)
+            : nothing
+      }
       ${view !== 'transcript' ? html`<div class="pane">${this.renderPane(c, view)}</div>` : nothing}</div></div>`;
   }
 
@@ -142,8 +159,11 @@ export class CaTaskView extends LitElement {
     const py = isPy(d) && !d.stream;
     const n: Partial<Record<TaskView, number>> = {
       input:
-        new Set([...io.inputs.map((o) => o.path), ...(io.input_files ?? []).map((f) => f.path), ...io.upstream.filter(readsFrom).flatMap((u) => u.outputs.map((o) => o.path))]).size +
-        Object.keys(io.params).length,
+        new Set([
+          ...io.inputs.map((o) => o.path),
+          ...(io.input_files ?? []).map((f) => f.path),
+          ...io.upstream.filter(readsFrom).flatMap((u) => u.outputs.map((o) => o.path)),
+        ]).size + Object.keys(io.params).length,
       output: io.outputs.length,
     };
     const shown = TASK_VIEWS.filter((id) => !(py && id === 'transcript'));
