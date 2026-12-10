@@ -42,19 +42,26 @@ export function related(nodes: readonly PlanNode[], links: TaskLinks, hl: string
   for (const [i, type] of EDGE_TYPES.entries()) {
     const allowed = new Set(EDGE_TYPES.slice(0, i + 1));
     for (const next of [links.earlier, links.later]) {
-      const seen = new Set(seeds);
-      const queue = [...seeds];
-      for (let k = queue.pop(); k !== undefined; k = queue.pop()) {
-        for (const l of next.get(k) ?? []) {
-          if (!allowed.has(l.type) || seen.has(l.key)) continue;
-          seen.add(l.key);
-          if (!on.has(l.key)) on.set(l.key, type);
-          queue.push(l.key);
-        }
-      }
+      for (const k of reach(seeds, next, allowed)) if (!on.has(k)) on.set(k, type);
     }
   }
   return on;
+}
+
+/** The tasks reached from `seeds` (themselves left out) over the links `next` of the types `allowed`, in the order a walk reaches them. */
+function reach(seeds: readonly string[], next: TaskLinks['earlier'], allowed: ReadonlySet<EdgeType>): string[] {
+  const seen = new Set(seeds);
+  const out: string[] = [];
+  const queue = [...seeds];
+  for (let k = queue.pop(); k !== undefined; k = queue.pop()) {
+    for (const l of next.get(k) ?? []) {
+      if (!allowed.has(l.type) || seen.has(l.key)) continue;
+      seen.add(l.key);
+      out.push(l.key);
+      queue.push(l.key);
+    }
+  }
+  return out;
 }
 
 /**
