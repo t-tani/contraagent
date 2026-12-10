@@ -363,7 +363,7 @@
   <target>種別の最初のタスクの開始時に記録（definitions/&lt;kind&gt;.json）</target>
 </trans-unit>
 <trans-unit id="s755ec54babc00670">
-  <source>Plugin <x id="0" equiv-text="${sel.name || ''}"/></source>
+  <source>Plugin <x id="0" equiv-text="${d.name || ''}"/></source>
   <target>プラグイン <x id="0" equiv-text="${sel.name || ''}"/></target>
 </trans-unit>
 <trans-unit id="s8e609688324130a6">
@@ -731,7 +731,7 @@
   <target>終了</target>
 </trans-unit>
 <trans-unit id="s48287bbcb6ba7b8d">
-  <source>Ended <x id="0" equiv-text="${localTime(r.last_ts, true)}"/></source>
+  <source>Ended <x id="0" equiv-text="${at}"/></source>
   <target>終了 <x id="0" equiv-text="${localTime(r.last_ts, true)}"/></target>
 </trans-unit>
 <trans-unit id="sbf299a5316967a33">
@@ -1075,11 +1075,11 @@
   <target>完了</target>
 </trans-unit>
 <trans-unit id="sbc95529382a8202f">
-  <source>Earlier attempts used model <x id="0" equiv-text="${otherModels[0] ?? ''}"/></source>
+  <source>Earlier attempts used model <x id="0" equiv-text="${others[0] ?? ''}"/></source>
   <target>以前の試行のモデル: <x id="0" equiv-text="${otherModels[0] ?? ''}"/></target>
 </trans-unit>
 <trans-unit id="s822f38a61c9dbabc">
-  <source>Earlier attempts used models <x id="0" equiv-text="${listText(otherModels)}"/></source>
+  <source>Earlier attempts used models <x id="0" equiv-text="${listText(others)}"/></source>
   <target>以前の試行のモデル: <x id="0" equiv-text="${otherModels.join(', ')}"/></target>
 </trans-unit>
 <trans-unit id="s3cd8af104999d502">
@@ -1091,7 +1091,7 @@
   <target>実行中のエージェントのセッション <x id="0" equiv-text="${launches.length}"/> 件</target>
 </trans-unit>
 <trans-unit id="s79a4abd140c07a19">
-  <source>Unrecognized events: <x id="0" equiv-text="${unreadEvents(tries)}"/></source>
+  <source>Unrecognized events: <x id="0" equiv-text="${unread}"/></source>
   <target>未対応のイベント: <x id="0" equiv-text="${unreadEvents(tries)}"/></target>
 </trans-unit>
 <trans-unit id="s3bde79a5267baa21">
@@ -1921,7 +1921,7 @@
   <target>実行を切り替え</target>
 </trans-unit>
 <trans-unit id="s94e946a4e4771568">
-  <source>Last activity <x id="0" equiv-text="${localTime(r.last_ts, true)}"/></source>
+  <source>Last activity <x id="0" equiv-text="${at}"/></source>
   <target>最終更新 <x id="0" equiv-text="${localTime(r.last_ts, true)}"/></target>
 </trans-unit>
 <trans-unit id="sad3e3c8146fc920f">
@@ -3344,7 +3344,7 @@
   <target>このバージョンの contraagent が読めなかったイベント（unread_events）</target>
 </trans-unit>
 <trans-unit id="sec6789a38bac56ee">
-  <source>Failed on all <x id="0" equiv-text="${tries.length}"/> attempts</source>
+  <source>Failed on all <x id="0" equiv-text="${tries}"/> attempts</source>
   <target><x id="0" equiv-text="${tries.length}"/> 回の試行がすべて失敗</target>
 </trans-unit>
 <trans-unit id="s1b36c18e76ff35d1">
