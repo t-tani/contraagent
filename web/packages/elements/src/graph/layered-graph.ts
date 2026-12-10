@@ -42,6 +42,20 @@ function structureOf(a: Arrangement): string {
   return s;
 }
 
+/** Each mark by its id: the first of that id among the nodes' marks (each node's own, then its loose ones), then the matrix's. */
+function marksById(drawn: DrawnGraph, matrix: MarkMatrixInput | null): Map<string, { drill?: boolean }> {
+  const marks = new Map<string, { drill?: boolean }>();
+  const add = (m: { id: string; drill?: boolean } | null): void => {
+    if (m && !marks.has(m.id)) marks.set(m.id, m);
+  };
+  for (const n of drawn.nodes) {
+    n.marks.forEach(add);
+    n.loose.forEach(add);
+  }
+  for (const r of matrix?.rows ?? []) r.cells.forEach(add);
+  return marks;
+}
+
 type LayKey = { key: string; structure: string; down: boolean; sizes: [string, number, number][] };
 
 function sameLayKey(a: LayKey, b: LayKey | null): boolean {
@@ -272,11 +286,6 @@ export class CaeLayeredGraph extends LitElement {
     if (changed.has('selected')) this.selectionChanged();
   }
 
-  /**
-   * Put the focus on an item without selecting it: a node (its focused mark, else its
-   * name) or a cluster (its name); with null, or when it is not drawn, on the first
-   * thing to focus (in the `crumbs` slot, else the first node).
-   */
   /** Put the focus on an item's open or close control (`toggle`), else on the item: where it was after the item was drawn again. */
   focusToggle(id: string, tries = 4): void {
     const root = this.renderRoot;
@@ -293,6 +302,11 @@ export class CaeLayeredGraph extends LitElement {
     else this.focusItem(id);
   }
 
+  /**
+   * Put the focus on an item without selecting it: a node (its focused mark, else its
+   * name) or a cluster (its name); with null, or when it is not drawn, on the first
+   * thing to focus (in the `crumbs` slot, else the first node).
+   */
   focusItem(id: string | null): void {
     const root = this.renderRoot;
     let el: HTMLElement | null = null;
@@ -369,15 +383,9 @@ export class CaeLayeredGraph extends LitElement {
 
   private findMark(id: string): { drill?: boolean } | null {
     let ix = this.markIx;
-    if (!ix || ix.drawn !== this.drawn || ix.matrix !== this.matrix) {
-      // Each mark by its id: the first of the nodes', then the matrix's.
-      const marks = new Map<string, { drill?: boolean }>();
-      for (const n of this.drawn.nodes) {
-        for (const m of n.marks) if (m && !marks.has(m.id)) marks.set(m.id, m);
-        for (const m of n.loose) if (m && !marks.has(m.id)) marks.set(m.id, m);
-      }
-      for (const r of this.matrix?.rows ?? []) for (const m of r.cells) if (m && !marks.has(m.id)) marks.set(m.id, m);
-      ix = this.markIx = { drawn: this.drawn, matrix: this.matrix, marks };
+    if (ix?.drawn !== this.drawn || ix.matrix !== this.matrix) {
+      ix = { drawn: this.drawn, matrix: this.matrix, marks: marksById(this.drawn, this.matrix) };
+      this.markIx = ix;
     }
     return ix.marks.get(id) ?? null;
   }
@@ -402,22 +410,24 @@ export class CaeLayeredGraph extends LitElement {
     const h = this.h;
     const mx = this.matrix;
     const body = mx ? this.matrixView(mx) : this.view === 'table' ? nodeTable(h) : dag(h);
-    const sel = this.selected;
-    const card =
-      sel && this.querySelector('[slot=inspector]') && this.known(sel)
-        ? keyed(
-            sel,
-            html`<section id="insp" class="insp ${this.down ? 'sheet' : ''}" part="inspector" aria-label=${this.words.inspector} @keydown=${this.card.onCardKey}>
-              <span class="ptr" aria-hidden="true"></span>
-              <div class="scroll"><slot name="inspector"></slot></div>
-            </section>`,
-          )
-        : nothing;
     return html`<div class="col">
       <slot name="crumbs"></slot>
-      <div class="main">${body}${card}<div class="sr" role="status">${this.announced}</div></div>
+      <div class="main">${body}${this.inspector()}<div class="sr" role="status">${this.announced}</div></div>
       ${foot(h, mx, this.controls)}
     </div>`;
+  }
+
+  /** The selected item's card, around the `inspector` slot: when the host fills the slot and the item is drawn. */
+  private inspector() {
+    const sel = this.selected;
+    if (!sel || !this.querySelector('[slot=inspector]') || !this.known(sel)) return nothing;
+    return keyed(
+      sel,
+      html`<section id="insp" class="insp ${this.down ? 'sheet' : ''}" part="inspector" aria-label=${this.words.inspector} @keydown=${this.card.onCardKey}>
+        <span class="ptr" aria-hidden="true"></span>
+        <div class="scroll"><slot name="inspector"></slot></div>
+      </section>`,
+    );
   }
 
   /** A mark matrix in the frame, at least as tall as the drawing was (and as the card needs), centred in it. */
