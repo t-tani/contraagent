@@ -43,50 +43,59 @@ function mdSplit(text: string): Segment[] {
 }
 
 const TABLE_ROW = /^\s*\|.*\|\s*$/;
+/** The row under a table's head: dashes, colons and bars. */
+const TABLE_RULE = /^\s*\|[\s:|-]+\|\s*$/;
 
 export function md(text: string | null | undefined): string {
   return mdSplit(String(text || ''))
-    .map((seg) => {
-      if (seg.t === 'code') return `<pre><code class="hl">${highlight(seg.s, seg.lang)}</code></pre>`;
-      const lines = esc(seg.s).split('\n');
-      const out: string[] = [];
-      for (let k = 0; k < lines.length; k++) {
-        const line = lines[k] ?? '';
-        let m: RegExpMatchArray | null;
-        if ((m = line.match(/^(#{1,6})\s+(.*)$/))) {
-          out.push(`<div class="md-h md-h${Math.min(m[1]!.length, 4)}">${mdInline(m[2]!)}</div>`);
-        } else if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) {
-          out.push('<hr class="md-hr">');
-        } else if ((m = line.match(/^\s*&gt;\s?(.*)$/))) {
-          out.push(`<div class="md-q">${mdInline(m[1]!)}</div>`);
-        } else if ((m = line.match(/^\s*[-*]\s+(.*)$/))) {
-          out.push(`<div class="md-li">${mdInline(m[1]!)}</div>`);
-        } else if ((m = line.match(/^\s*(\d+)[.)]\s+(.*)$/))) {
-          out.push(`<div class="md-li md-ol"><span class="md-n">${m[1]}.</span>${mdInline(m[2]!)}</div>`);
-        } else if (TABLE_ROW.test(line) && /^\s*\|[\s:|-]+\|\s*$/.test(lines[k + 1] ?? '')) {
-          const cells = (l: string) =>
-            l
-              .trim()
-              .replace(/^\||\|$/g, '')
-              .split('|')
-              .map((c) => mdInline(c.trim()));
-          const head = cells(line);
-          k += 2;
-          const rows: string[][] = [];
-          while (k < lines.length && TABLE_ROW.test(lines[k] ?? '')) rows.push(cells(lines[k++] ?? ''));
-          k--;
-          out.push(
-            `<table class="md-t"><tr>${head.map((c) => `<th>${c}</th>`).join('')}</tr>` +
-              rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('') +
-              '</table>',
-          );
-        } else {
-          out.push(line.trim() === '' ? '<div class="md-gap"></div>' : `<div class="md-p">${mdInline(line)}</div>`);
-        }
-      }
-      return out.join('');
-    })
+    .map((seg) => (seg.t === 'code' ? `<pre><code class="hl">${highlight(seg.s, seg.lang)}</code></pre>` : mdBlocks(seg.s)))
     .join('');
+}
+
+/** Text outside fences, escaped, as blocks: a table where a row of cells has a rule under it, else one block per line. */
+function mdBlocks(text: string): string {
+  const lines = esc(text).split('\n');
+  const out: string[] = [];
+  let k = 0;
+  while (k < lines.length) {
+    const line = lines[k] ?? '';
+    if (TABLE_ROW.test(line) && TABLE_RULE.test(lines[k + 1] ?? '')) {
+      let end = k + 2;
+      while (end < lines.length && TABLE_ROW.test(lines[end] ?? '')) end++;
+      out.push(mdTable(line, lines.slice(k + 2, end)));
+      k = end;
+    } else {
+      out.push(mdLine(line));
+      k++;
+    }
+  }
+  return out.join('');
+}
+
+/** One line as a block: a heading, a rule, a quote, a list item, a paragraph, or a gap when it is blank. */
+function mdLine(line: string): string {
+  const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+  if (heading) return `<div class="md-h md-h${Math.min(heading[1]!.length, 4)}">${mdInline(heading[2]!)}</div>`;
+  if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) return '<hr class="md-hr">';
+  const quote = /^\s*&gt;\s?(.*)$/.exec(line);
+  if (quote) return `<div class="md-q">${mdInline(quote[1]!)}</div>`;
+  const item = /^\s*[-*]\s+(.*)$/.exec(line);
+  if (item) return `<div class="md-li">${mdInline(item[1]!)}</div>`;
+  const numbered = /^\s*(\d+)[.)]\s+(.*)$/.exec(line);
+  if (numbered) return `<div class="md-li md-ol"><span class="md-n">${numbered[1]}.</span>${mdInline(numbered[2]!)}</div>`;
+  return line.trim() === '' ? '<div class="md-gap"></div>' : `<div class="md-p">${mdInline(line)}</div>`;
+}
+
+/** A table from its head row and its body rows, each `| a | b |`. */
+function mdTable(head: string, rows: readonly string[]): string {
+  const row = (line: string, cell: 'th' | 'td') => {
+    const cells = line
+      .trim()
+      .replace(/^\||\|$/g, '')
+      .split('|');
+    return `<tr>${cells.map((c) => `<${cell}>${mdInline(c.trim())}</${cell}>`).join('')}</tr>`;
+  };
+  return `<table class="md-t">${row(head, 'th')}${rows.map((r) => row(r, 'td')).join('')}</table>`;
 }
 
 /** A markdown file as a person reads it: its `---` front matter as a small table, then the body. */
