@@ -373,7 +373,8 @@ class OmpBackend(Backend):
         reading = _usage_reading([self.binary, *binding.args, "usage", "--json", "--provider", provider], env, provider, cwd)
         if reading is not None and opencode_key.is_opencode(provider):
             # omp names no account for an OpenCode key: the key itself does.
-            reading.account = reading.account or opencode_key.account_of_key(self._opencode_key(binding, env, cwd))
+            account = reading.account or opencode_key.account_of_key(self._opencode_key(binding, env, cwd))
+            reading = reading.model_copy(update={"account": account})
         return reading
 
     def account(self, credential: Credential, model: str = "") -> str:
