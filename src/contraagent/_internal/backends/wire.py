@@ -254,7 +254,7 @@ class EventFold:
     def launch_result(self, launch: Launch, agent: str, stop: Stop, *, exit_code: int | None, **fields: Any) -> LaunchResult:
         """The `LaunchResult` with what every wire reports alike, and `fields` over it."""
         self.warn_unread()
-        base = dict(
+        base: dict[str, Any] = dict(
             label=launch.label,
             agent=agent,
             stop=stop,

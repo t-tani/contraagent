@@ -106,10 +106,12 @@ class PosixGroups:
         return None
 
     def _signal(self, proc: subprocess.Popen, sig: int) -> bool:
+        if self._killpg is None:  # no process groups: Windows
+            return False
         try:
-            self._killpg(proc.pid, sig)  # type: ignore[misc]
+            self._killpg(proc.pid, sig)
             return True
-        except (OSError, TypeError):
+        except OSError:
             return False
 
 
@@ -179,9 +181,10 @@ def _pid_list(n: int):
 
 
 def _kernel32():
+    assert sys.platform == "win32"
     import ctypes
 
-    k = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
     from ctypes import wintypes
 
     k.CreateJobObjectW.restype = wintypes.HANDLE

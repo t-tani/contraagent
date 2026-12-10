@@ -16,7 +16,7 @@ import os
 import sys
 import threading
 import uuid
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -650,7 +650,7 @@ class Run:
         self._log(logging.WARNING, f"[error] {file} not written{what}: {type(error).__name__}: {error}{after}")
 
     @contextlib.contextmanager
-    def _never_fails(self, name: str, about: str = "", path: Path | None = None) -> Iterator[None]:
+    def _never_fails(self, name: str, about: str = "", path: Path | None = None) -> Generator[None]:
         """The write in the block is of a record only the monitor reads: when it fails, it
         is said and counted (`_record_failed`), and the run goes on."""
         try:

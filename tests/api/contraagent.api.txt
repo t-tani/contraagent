@@ -2133,7 +2133,7 @@ class FlowDriver
     calls: dict[str, FlowCall]
     @property current: FlowCall | None
     done: dict[str, TaskResult]
-    def driving(self) -> Iterator[FlowDriver]
+    def driving(self) -> Generator[FlowDriver]
     async def finish(self) -> None
     def finish_here(self) -> None
     def flow_errors(self) -> list[FlowCall]

@@ -875,7 +875,7 @@ class ReplayAgent(Backend):
         cls = type(real) if real is not None else backend_class(name)
         if cls is not None:
             self.light_launch = cls.light_launch
-            self.tool_deny_problem = cls.tool_deny_problem  # type: ignore[method-assign]
+            self.tool_deny_problem = cls.tool_deny_problem
         if real is not None:
             for flag in ("native_model_chain", "drivable_model_chain", "needs_inline_role_file", "cost_is_session_total", "effort_levels"):
                 setattr(self, flag, getattr(real, flag))

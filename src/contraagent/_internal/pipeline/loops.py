@@ -70,7 +70,7 @@ import sys
 import textwrap
 import threading
 import weakref
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from types import CodeType, FrameType
@@ -180,10 +180,10 @@ def _analyse(code: CodeType) -> _Code:
     return info
 
 
-def _span(node: ast.AST, offset: int) -> tuple[Pos, Pos]:
-    end_line = node.end_lineno if node.end_lineno is not None else node.lineno  # type: ignore[attr-defined]
-    end_col = node.end_col_offset if node.end_col_offset is not None else 10**6  # type: ignore[attr-defined]
-    return (node.lineno + offset, node.col_offset), (end_line + offset, end_col)  # type: ignore[attr-defined]
+def _span(node: ast.expr | ast.stmt, offset: int) -> tuple[Pos, Pos]:
+    end_line = node.end_lineno if node.end_lineno is not None else node.lineno
+    end_col = node.end_col_offset if node.end_col_offset is not None else 10**6
+    return (node.lineno + offset, node.col_offset), (end_line + offset, end_col)
 
 
 def _inside(p: tuple[Pos, Pos], span: tuple[Pos, Pos]) -> bool:
@@ -211,7 +211,7 @@ def _from_source(code: CodeType, instructions: list[dis.Instruction]) -> _Code |
     indent = len(lines[0]) - len(lines[0].lstrip())
     offset = first - 1
 
-    def span(node: ast.AST) -> tuple[Pos, Pos]:
+    def span(node: ast.expr | ast.stmt) -> tuple[Pos, Pos]:
         (sl, sc), (el, ec) = _span(node, offset)
         return (sl, sc + indent), (el, ec + indent)
 
@@ -382,7 +382,7 @@ _tool: int | None = None
 
 
 @contextlib.contextmanager
-def counting(counter: LoopCounter) -> Iterator[LoopCounter]:
+def counting(counter: LoopCounter) -> Generator[LoopCounter]:
     """Count the passes of the flow code this thread runs into `counter` until the block ends."""
     _acquire()
     token = _active.set(counter)

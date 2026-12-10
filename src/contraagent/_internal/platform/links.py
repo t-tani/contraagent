@@ -33,9 +33,10 @@ class PosixLinks:
 
 
 def _junction(source: str, link: str) -> None:
-    import _winapi  # type: ignore[import-not-found]
+    assert sys.platform == "win32"
+    import _winapi
 
-    _winapi.CreateJunction(source, link)  # type: ignore[attr-defined]
+    _winapi.CreateJunction(source, link)
 
 
 class WindowsLinks:

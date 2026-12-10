@@ -186,10 +186,14 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
     #: Its call options (`options`); none for a declaration.
     _options: _CallOptions = dataclasses.field(default=_NO_OPTIONS, init=False, repr=False)
     #: The declaration `options` made it from; None for a declaration itself.
-    _declaration: AgentTask[Any, Any] | None = dataclasses.field(default=None, init=False, repr=False)
+    _declaration: Self | None = dataclasses.field(default=None, init=False, repr=False)
 
     #: Who executes it (`Task.executor`): a coding agent.
     executor = "agent"
+
+    def _declared(self) -> Self:
+        """The declaration it is: itself, or the one `options` made it from."""
+        return self._declaration if self._declaration is not None else self
 
     @property
     def output_schema(self) -> type[BaseModel] | None:
@@ -1088,7 +1092,7 @@ class PythonTask[**P, Out]:
     #: Its call options (`options`); none for a declaration.
     _options: _CallOptions = dataclasses.field(default=_NO_OPTIONS, init=False, repr=False)
     #: The declaration `options` made it from; None for a declaration itself.
-    _declaration: PythonTask[..., Any] | None = dataclasses.field(default=None, init=False, repr=False)
+    _declaration: Self | None = dataclasses.field(default=None, init=False, repr=False)
 
     #: Who executes it (`Task.executor`): this process, in Python.
     executor = "python"
@@ -1099,6 +1103,10 @@ class PythonTask[**P, Out]:
         object.__setattr__(self, "_param_types", _ParamTypes(self.kind, self.fn))  # once, at declaration
         if is_rows(self.output_schema):
             object.__setattr__(self, "output_format", "jsonl")
+
+    def _declared(self) -> Self:
+        """The declaration it is: itself, or the one `options` made it from."""
+        return self._declaration if self._declaration is not None else self
 
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Pending[Out]:
         """Queue this Python task, with its call options (`options`). It is called as its
@@ -1409,6 +1417,8 @@ def python_task(
     itself at its start, so a fresh attempt finds it running."""
 
     def wrap(f: Callable[..., Any]) -> PythonTask[..., Any]:
+        if not (inspect.isfunction(f) or inspect.ismethod(f)):  # its type hints are read
+            raise TypeError(f"python_task: takes a function or a method, not {f!r}")
         named = kind or f.__name__
         owner = f"python_task({named!r})"
         _check_kind(owner, named)
@@ -1509,8 +1519,7 @@ CALL_OPTIONS = ("key", "after", "priority", "credential", "cancellable", "cwd")
 
 def declaration_of[T: AgentTask[Any, Any] | PythonTask[..., Any]](task: T) -> T:
     """The declaration of `task`: itself, or the one `options` made it from."""
-    # `options` sets `_declaration` to a task of the same class as the copy.
-    return task._declaration if task._declaration is not None else task  # pyright: ignore[reportReturnType]
+    return task._declared()
 
 
 def _with_options[T: AgentTask[Any, Any] | PythonTask[..., Any]](task: T, options: _CallOptions) -> T:
