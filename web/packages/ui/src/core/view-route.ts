@@ -80,17 +80,21 @@ export const DEFAULT_VIEW_ROUTE: ViewRoute = {
 
 const isTab = (t: string): t is Tab => (BUILTIN_TABS as readonly string[]).includes(t) || /^panel:.+/.test(t);
 const isTaskView = (v: string): v is TaskView => (TASK_VIEWS as readonly string[]).includes(v);
+const isPage = (p: string): p is Page => p === 'hosts' || p === 'trends';
+const isDay = (d: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(d);
 
 export function parseViewRoute(search: string): ViewRoute {
   const p = new URLSearchParams(search);
   const tab = p.get('tab') ?? '';
   const view = p.get('view') ?? '';
   const round = Number(p.get('round'));
-  const page: Page = p.get('page') === 'hosts' ? 'hosts' : p.get('page') === 'trends' ? 'trends' : '';
+  const named = p.get('page') ?? '';
+  const page: Page = isPage(named) ? named : '';
   const from = p.get('from') ?? '';
   const to = p.get('to') ?? '';
-  const range = /^\d{4}-\d{2}-\d{2}$/.test(from) && /^\d{4}-\d{2}-\d{2}$/.test(to);
+  const range = isDay(from) && isDay(to);
   const days = Number(p.get('days'));
+  const lastDays = (TREND_DAYS as readonly number[]).includes(days) ? days : DEFAULT_VIEW_ROUTE.days;
   return {
     page,
     // A page of no run names none.
@@ -107,7 +111,7 @@ export function parseViewRoute(search: string): ViewRoute {
     layer: p.get('layer') ?? '',
     unit: p.get('unit') ?? '',
     sel: p.get('sel') ?? '',
-    days: range ? 0 : (TREND_DAYS as readonly number[]).includes(days) ? days : DEFAULT_VIEW_ROUTE.days,
+    days: range ? 0 : lastDays,
     from: range ? from : '',
     to: range ? to : '',
     tz: p.get('tz') ?? '',
@@ -116,38 +120,48 @@ export function parseViewRoute(search: string): ViewRoute {
   };
 }
 
-/** The query string for a view route: only what differs from the defaults, and only what its tab uses. */
-export function formatViewRoute(r: ViewRoute): string {
-  if (r.page === 'hosts') return '?page=hosts';
-  if (r.page === 'trends') {
-    const p = new URLSearchParams({ page: 'trends' });
-    if (r.days === 0 && r.from && r.to) {
-      p.set('from', r.from);
-      p.set('to', r.to);
-    } else if (r.days !== DEFAULT_VIEW_ROUTE.days) p.set('days', String(r.days));
-    if (r.tz) p.set('tz', r.tz);
-    if (r.group) p.set('group', r.group);
-    if (r.trendsTab) p.set('tab', r.trendsTab);
-    return `?${p.toString()}`;
-  }
+/**
+ * The fields of a run's view route each tab names in the URL, besides `run` and `tab`.
+ * The filters of the Tasks and History tabs are kept while another tab is shown (going
+ * back finds them), and named in the URL only on their tabs.
+ */
+const TAB_FIELDS: Partial<Record<Tab, readonly (keyof ViewRoute)[]>> = {
+  stream: ['key', 'view', 'round'],
+  definitions: ['def'],
+  overview: ['layer', 'unit', 'sel'],
+  tasks: ['kind', 'q'],
+  journal: ['kind', 'stop', 'q'],
+};
+
+/** The query of the trends page: its period, as the last days or as two dates, its time zone, run group and tab. */
+function trendsQuery(r: ViewRoute): URLSearchParams {
+  const p = new URLSearchParams({ page: 'trends' });
+  if (r.days === 0 && r.from && r.to) {
+    p.set('from', r.from);
+    p.set('to', r.to);
+  } else if (r.days !== DEFAULT_VIEW_ROUTE.days) p.set('days', String(r.days));
+  if (r.tz) p.set('tz', r.tz);
+  if (r.group) p.set('group', r.group);
+  if (r.trendsTab) p.set('tab', r.trendsTab);
+  return p;
+}
+
+/** The query of a run's views: the run, the tab, and the fields of that tab (`TAB_FIELDS`) that are set and not the default. */
+function runQuery(r: ViewRoute): URLSearchParams {
   const p = new URLSearchParams();
   if (r.run) p.set('run', r.run);
   if (r.tab !== 'overview') p.set('tab', r.tab);
-  if (r.tab === 'stream') {
-    if (r.key) p.set('key', r.key);
-    if (r.view !== 'transcript') p.set('view', r.view);
-    if (r.round != null) p.set('round', String(r.round));
+  for (const f of TAB_FIELDS[r.tab] ?? []) {
+    const v = r[f];
+    if (v != null && v !== '' && v !== DEFAULT_VIEW_ROUTE[f]) p.set(f, String(v));
   }
-  if (r.tab === 'definitions' && r.def) p.set('def', r.def);
-  if (r.tab === 'overview' && r.layer) p.set('layer', r.layer);
-  if (r.tab === 'overview' && r.unit) p.set('unit', r.unit);
-  if (r.tab === 'overview' && r.sel) p.set('sel', r.sel);
-  // The filters of the Tasks and History tabs: kept while another tab is shown (going back finds them), named in the URL only on their tabs.
-  const filtered = r.tab === 'tasks' || r.tab === 'journal';
-  if (filtered && r.kind) p.set('kind', r.kind);
-  if (r.tab === 'journal' && r.stop) p.set('stop', r.stop);
-  if (filtered && r.q) p.set('q', r.q);
-  const s = p.toString();
+  return p;
+}
+
+/** The query string for a view route: only what differs from the defaults, and only what its tab uses. */
+export function formatViewRoute(r: ViewRoute): string {
+  if (r.page === 'hosts') return '?page=hosts';
+  const s = (r.page === 'trends' ? trendsQuery(r) : runQuery(r)).toString();
   return s ? `?${s}` : '';
 }
 
