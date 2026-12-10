@@ -15,7 +15,7 @@ import type { StateStyles } from '@contraagent/elements/primitives';
 import { localized, msg } from '@lit/localize';
 import { LitElement, html, nothing, type PropertyValueMap, type PropertyValues } from 'lit';
 import { customElement } from 'lit/decorators.js';
-import { compound, FLOW_BOX, IN_SEP, placeKey, placeStats, type PlaceStats } from '../../adapters/graph/compound.js';
+import { compound, FLOW_BOX, IN_SEP, placeKey, placeStats, type Compound, type PlaceStats } from '../../adapters/graph/compound.js';
 import { indexOf, startsWith } from '../../adapters/graph/flow-index.js';
 import { related, taskLinks, type TaskLinks } from '../../adapters/graph/highlight.js';
 import { graphInput, matrixFromPlan } from '../../adapters/graph/input.js';
@@ -221,22 +221,17 @@ export class CaPipelineGraph extends LitElement {
   private readonly h: PipelineHost = CaPipelineGraph.partsHost(this);
 
   protected override willUpdate(changed: Changed): void {
-    if (changed.has('run')) this.orders.clear();
-    if (changed.has('layer') && changed.get('layer') !== undefined) {
-      // The focus stays where it is on the view switch; elsewhere it goes to the new layer.
-      const at = this.renderRoot instanceof ShadowRoot ? this.renderRoot.activeElement : null;
-      const inner = at?.shadowRoot?.activeElement;
-      this.refocus = at !== null && !inner?.closest('.views');
-      if (this.replacing) this.replacing = false;
-      else this.missing = '';
+    if (changed.has('run')) {
+      this.orders.clear();
+      this.folds.clear();
     }
+    if (changed.has('layer') && changed.get('layer') !== undefined) this.layerChanged();
     if (changed.has('run') && changed.get('run') !== undefined) this.missing = '';
     if (changed.has('plan')) this.links = taskLinks(this.plan.nodes);
     if (changed.has('plan') || changed.has('live')) {
       this.flowStats = placeStats(indexOf(this.plan), [], this.live);
       this.tree = outlineTree(this.flowStats);
     }
-    if (changed.has('run')) this.folds.clear();
     // A selection the drawing does not show (an outline's item, a link) opens the functions around it.
     const hidden =
       changed.has('sel') && !!this.sel && !splitLayer(this.segments).loop && !parseSelection(this.graph, this.matrix, this.sel);
@@ -248,51 +243,77 @@ export class CaPipelineGraph extends LitElement {
       changed.has('rev') ||
       changed.has('budget') ||
       hidden;
-    if (structure) {
-      this.auto = autoLayer(this.plan);
-      this.segments = this.layer ? this.layer.split('/') : this.auto;
-      // A layer the plan does not have (a stale link, a typo): the one it names when that is
-      // unique, else the opening layer; either way the view route is set right in place, once this update is done.
-      if (this.layer && this.plan.nodes.length) {
-        const found = resolveLayer(this.plan, this.segments);
-        if (!found) {
-          this.missing = this.layer;
-          this.segments = this.auto;
-          this.fixLayer = '';
-        } else if (found.join('/') !== this.layer) {
-          this.segments = found;
-          this.fixLayer = found.join('/') === this.auto.join('/') ? '' : found.join('/');
-        }
-      }
-      const { path, loop } = splitLayer(this.segments);
-      if (loop) {
-        // A loop's passes: its layer drawn alone.
-        this.proj = project(this.plan, path);
-        this.model = this.proj.model;
-      } else {
-        const mem = this.memory();
-        const mode = this.openMode();
-        const c = compound(this.plan, path, {
-          open: new Set(mem.opened.values().filter((k) => !k.startsWith('*'))),
-          closed: new Set(mem.closed.values()),
-          all: mode === 'all',
-          budget: mode === 'none' ? 0 : this.budget,
-          maxSpan: spanFor(this.graphWidth()),
-          sel: this.sel,
-          live: this.live,
-        });
-        this.proj = null;
-        this.model = c.model;
-        this.shownOpen = c.open;
-        this.stats = c.stats;
-      }
-      this.prevOrder = this.orders.get(path.join('/'));
-    }
+    if (structure) this.place();
     const locale = getLocale();
     // The journal says only why a task did not start: with none, the words stay as they are.
     const why = changed.has('journal') && this.plan.nodes.some((n) => n.state === 'blocked');
     const words = structure || why || changed.has('live') || changed.has('forecast') || locale !== this.locale;
     if (words || changed.has('sort')) this.build(words, locale);
+  }
+
+  /** The view route named another layer: where the focus goes, and whether the line naming a missing layer stays (it does when the change is the graph's own). */
+  private layerChanged(): void {
+    // The focus stays where it is on the view switch; elsewhere it goes to the new layer.
+    const at = this.renderRoot instanceof ShadowRoot ? this.renderRoot.activeElement : null;
+    const inner = at?.shadowRoot?.activeElement;
+    this.refocus = at !== null && !inner?.closest('.views');
+    if (this.replacing) this.replacing = false;
+    else this.missing = '';
+  }
+
+  /** The layer shown, and its model: a loop's layer drawn alone, any other with the functions open that the reader and the budget open. */
+  private place(): void {
+    this.auto = autoLayer(this.plan);
+    this.segments = this.shownSegments();
+    const { path, loop } = splitLayer(this.segments);
+    if (loop) {
+      // A loop's passes: its layer drawn alone.
+      this.proj = project(this.plan, path);
+      this.model = this.proj.model;
+    } else {
+      const c = this.compoundAt(path);
+      this.proj = null;
+      this.model = c.model;
+      this.shownOpen = c.open;
+      this.stats = c.stats;
+    }
+    this.prevOrder = this.orders.get(path.join('/'));
+  }
+
+  /**
+   * The segments of the layer shown: the view route's. A layer the plan does not have (a
+   * stale link, a typo) shows the one it names when that is unique, else the opening layer;
+   * either way the view route is set right in place, once this update is done.
+   */
+  private shownSegments(): string[] {
+    if (!this.layer) return this.auto;
+    const segments = this.layer.split('/');
+    if (!this.plan.nodes.length) return segments;
+    const found = resolveLayer(this.plan, segments);
+    if (!found) {
+      this.missing = this.layer;
+      this.fixLayer = '';
+      return this.auto;
+    }
+    const layer = found.join('/');
+    if (layer === this.layer) return segments;
+    this.fixLayer = layer === this.auto.join('/') ? '' : layer;
+    return found;
+  }
+
+  /** The layer at `path` with its functions drawn open: those the reader opened (or every one), and on their own as many as the budget holds. */
+  private compoundAt(path: readonly string[]): Compound {
+    const { opened, closed } = this.memory();
+    const mode = this.openMode();
+    return compound(this.plan, path, {
+      open: new Set(opened.values().filter((k) => !k.startsWith('*'))),
+      closed: new Set(closed.values()),
+      all: mode === 'all',
+      budget: mode === 'none' ? 0 : this.budget,
+      maxSpan: spanFor(this.graphWidth()),
+      sel: this.sel,
+      live: this.live,
+    });
   }
 
   /** The generic graph's model of the layer (`words`: its words changed), its arrangement, and a loop's passes. */
@@ -455,18 +476,18 @@ export class CaPipelineGraph extends LitElement {
     if (!this.plan.nodes.length) {
       return html`<div class="blank" style="padding:24px">${this.live ? msg('No tasks scheduled yet') : msg('No tasks scheduled')}</div>`;
     }
-    // The outline: a column beside the graph, or, on a narrow frame, a part above it that opens.
-    // The graph keeps its place in one template whichever it is, and whether there is an
-    // outline: a change between them (the first size report, a resize, a plan that gains a
+    // The graph keeps its place in one template whichever the outline is, and whether there is
+    // one: a change between them (the first size report, a resize, a plan that gains a
     // function) keeps the graph's element, and with it the focus, the zoom and the pan.
     const side = this.controls && this.wide && this.tree.length > 0;
-    const part =
-      !this.controls || !this.tree.length
-        ? nothing
-        : side
-          ? outline(this.oh, this.tree)
-          : html`<details class="odet"><summary>${msg('Outline of the flow')}</summary>${outline(this.oh, this.tree)}</details>`;
-    return html`<div class="whole ${side ? 'side' : ''}">${part}<div class="g">${this.renderGraph()}</div></div>`;
+    return html`<div class="whole ${side ? 'side' : ''}">${this.renderOutline(side)}<div class="g">${this.renderGraph()}</div></div>`;
+  }
+
+  /** The outline: a column beside the graph (`side`), or, on a narrow frame, a part above it that opens; nothing for a graph that is only shown or a flow without functions. */
+  private renderOutline(side: boolean) {
+    if (!this.controls || !this.tree.length) return nothing;
+    if (side) return outline(this.oh, this.tree);
+    return html`<details class="odet"><summary>${msg('Outline of the flow')}</summary>${outline(this.oh, this.tree)}</details>`;
   }
 
   private renderGraph() {
@@ -603,8 +624,10 @@ export class CaPipelineGraph extends LitElement {
         const want = el.unfoldedKeys();
         const holds = el.unfolded?.holds ?? new Map<OutlineItem, boolean>();
         const has = (it: OutlineItem): boolean => {
-          let h = holds.get(it);
-          if (h === undefined) holds.set(it, (h = want.has(it.id) || it.kids.some(has)));
+          const had = holds.get(it);
+          if (had !== undefined) return had;
+          const h = want.has(it.id) || it.kids.some(has);
+          holds.set(it, h);
           return h;
         };
         const it = el.itemById(id);
