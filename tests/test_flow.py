@@ -1,6 +1,7 @@
 """The pipeline API end to end: agent_task + plugin + call file, Python tasks, validators, resume."""
 
 import asyncio
+import functools
 import json
 import sys
 from pathlib import Path
@@ -489,3 +490,13 @@ def test_the_default_run_id_of_a_lambda_is_a_portable_name(tmp_path, plugin_dir)
     summarize, _ = declare(plugin_dir)
     rep = pipeline(tmp_path, stub()).run(lambda: summarize("u", Doc(path="x")))
     assert rep.run_dir.name == "_lambda_" and rep.ok
+
+
+def test_the_default_run_id_of_a_partial_is_its_function_s_name(tmp_path, plugin_dir):
+    summarize, _ = declare(plugin_dir)
+
+    def summary(unit: str):
+        return summarize(unit, Doc(path="x"))
+
+    rep = pipeline(tmp_path, stub()).run(functools.partial(summary, "u"))
+    assert rep.run_dir.name == "summary" and rep.ok

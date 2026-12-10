@@ -24,6 +24,7 @@ task's declared defaults, an `AgentRunner` with failover and retry, and a
 
 from __future__ import annotations
 
+import functools
 import inspect
 import os
 from collections.abc import Callable, Mapping, Sequence
@@ -578,7 +579,7 @@ class Pipeline:
         if inspect.isgeneratorfunction(flow):
             raise generator_flow_error(_name(flow))
         suffix = "-stub" if self.stub is not None else "-replay" if self.replay is not None else ""
-        run_id = run_id or f"{portable(flow.__name__)}{suffix}"
+        run_id = run_id or f"{portable(_flow_name(flow))}{suffix}"
         if missing := missing_roots(self.input_roots):
             raise ValueError(f"Pipeline: {'; '.join(missing)}; an input root is a directory when the run starts")
         earlier = self._earlier(resume_from, run_id, resume)
@@ -910,6 +911,14 @@ def _checked_services(services: Mapping[str, Service] | None) -> dict[str, Servi
 
 def _name(flow: Callable[..., Any]) -> str:
     return f"{getattr(flow, '__module__', '')}.{getattr(flow, '__qualname__', repr(flow))}"
+
+
+def _flow_name(flow: Callable[..., Any]) -> str:
+    """A function's name; for a `functools.partial`, its function's; for another callable
+    object, its class's."""
+    while isinstance(flow, functools.partial):
+        flow = flow.func
+    return getattr(flow, "__name__", None) or type(flow).__name__
 
 
 async def _start(
