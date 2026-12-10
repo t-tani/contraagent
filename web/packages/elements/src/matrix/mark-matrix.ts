@@ -118,14 +118,8 @@ export class CaeMarkMatrix extends LitElement {
     const rows = mx.rows;
     const cols = mx.columns;
     const hl = this.lit();
-    // Where a group of columns starts: 0 at an outermost group, 1 at a group in it, ...
-    const starts = cols.map((c, i) => {
-      const p = cols[i - 1]?.groups;
-      if (!p) return -1;
-      const k = c.groups.findIndex((x, j) => x !== p[j]);
-      return k < 0 ? (c.groups.length !== p.length ? Math.min(c.groups.length, p.length) : -1) : k;
-    });
-    const groupCls = (ci: number) => (starts[ci] === 0 ? 'g0' : (starts[ci] ?? -1) > 0 ? 'g1' : '');
+    const starts = cols.map((c, i) => groupStart(c.groups, cols[i - 1]?.groups));
+    const groupCls = (ci: number) => startClass(starts[ci]);
     const headRows = mx.head.length;
     const value = !!mx.value;
     const lead = value ? 2 : 1;
@@ -134,8 +128,8 @@ export class CaeMarkMatrix extends LitElement {
     const from = many ? Math.max(0, this.scrollRow - OVERSCAN) : 0;
     const to = many ? Math.min(rows.length, this.scrollRow + 2 * OVERSCAN + 20) : rows.length;
     const cur = this.cell && this.cell[0] < rows.length ? this.cell : firstCell(rows);
-    // A header cell's class: where a group of columns starts.
-    const headCls = (col: number) => (col === 0 || starts[col] === 0 ? 'g0' : (starts[col] ?? -1) > 0 ? 'g1' : '');
+    // A header cell's class: where a group of columns starts, the first column at the outermost level.
+    const headCls = (col: number) => (col === 0 ? 'g0' : startClass(starts[col]));
     const headCell = (hd: MatrixHeadCell, col: number, level: number) => {
       const style = `top:${level * 22}px`;
       if (hd.type === 'group')
@@ -273,6 +267,24 @@ export class CaeMarkMatrix extends LitElement {
       this.renderRoot.querySelector<HTMLElement>(`.matrix .mark[data-r="${next[0]}"][data-c="${next[1]}"]`)?.focus(),
     );
   }
+}
+
+/**
+ * The level at which a column starts a group of columns, from its groups and the
+ * previous column's: 0 at an outermost group, 1 at a group in it, ...; -1 inside the
+ * groups of the previous column, and for the first column.
+ */
+function groupStart(groups: readonly string[], prev: readonly string[] | undefined): number {
+  if (!prev) return -1;
+  const k = groups.findIndex((x, j) => x !== prev[j]);
+  if (k >= 0) return k;
+  return groups.length === prev.length ? -1 : Math.min(groups.length, prev.length);
+}
+
+/** The class of a column where a group starts: `g0` at an outermost group, `g1` at a group in it; none inside one. */
+function startClass(start: number | undefined): string {
+  if (start === 0) return 'g0';
+  return start !== undefined && start > 0 ? 'g1' : '';
 }
 
 /** The first mark of the rows, as (row, column). */
