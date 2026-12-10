@@ -12,6 +12,7 @@ import {
   spendOf,
   type ContractRecord,
   type ContractSpec,
+  type Problem,
   type Info,
   type OutputTally,
   type RunState,
@@ -477,77 +478,103 @@ export class CaOverview extends LitElement {
     const issues = failed.length + notStarted.length + partial.length;
     const ok = html`<div class="ok"><span aria-hidden="true">✓</span>${msg('No problems')}</div>`;
     if (!issues && !recovered.length) return ok;
-    const reason = (t: TaskOutcome) => runRelative(t.attempts[t.attempts.length - 1]?.reason || '—', this.run);
-    const stoppedLine = (stopped: TaskOutcome[]) =>
-      stopped.length
-        ? html`<div class="stopped">
-            <span>${stopped.length === 1 ? msg('1 later task not started') : msg(str`${stopped.length} later tasks not started`)}</span>
-            ${stopped.slice(0, STOPPED_SHOWN).map((x) => taskChip(this, this.name(x), x))}
-            ${stopped.length > STOPPED_SHOWN ? html`<span>${msg(str`${stopped.length - STOPPED_SHOWN} more`)}</span>` : nothing}
-          </div>`
-        : nothing;
     // Each group shows its first few; a link leads to the rest, in the history filtered to them.
-    const rest = (all: number, shown: number, stop: string) =>
-      all > shown
-        ? html`<div class="more"><a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => emit(this, 'ca-navigate', { tab: 'journal', stop }))}>${
-            all - shown === 1 ? msg('1 more in history') : msg(str`${all - shown} more in history`)
-          }</a></div>`
-        : nothing;
     // The tasks done after retrying are done, not problems: a group of their own, after the problems.
     return html`${issues ? nothing : ok}${repeat(
       failed.slice(0, PROBLEMS_SHOWN),
       (p) => p.task.key,
-      (p) => {
-        const last = p.task.attempts[p.task.attempts.length - 1];
-        return html`<div class="fl" @click=${(e: MouseEvent) => this.openRow(e, p.task)}>
-            ${statusWord({ text: outcomeLabel('failed'), tone: 'failed' })}
-            ${this.nameButton(p.task)}<span class="meta">${localTime(last?.ts, true)}</span>
-            <div class="meta" title=${reason(p.task)}>${stopLabel(last?.stop)}: ${reason(p.task)}</div>
-            ${stoppedLine(p.stopped)}
-          </div>`;
-      },
+      (p) => this.failedRow(p),
     )}
-      ${rest(failed.length, PROBLEMS_SHOWN, 'bad')}
+      ${this.moreInHistory(failed.length, PROBLEMS_SHOWN, 'bad')}
       ${repeat(
         notStarted.slice(0, PROBLEMS_SHOWN),
         (t) => t.key,
-        (t) => html`<div class="fl" @click=${(e: MouseEvent) => this.openRow(e, t)}>
-          ${statusWord({ text: outcomeLabel('not_started'), tone: 'attention' })}
-          ${this.nameButton(t)}<span></span>
-          ${this.metaLine(notStartedCause(t, outcomes, this.run) ? sentence(notStartedCause(t, outcomes, this.run)) : reason(t))}
-        </div>`,
+        (t) => this.notStartedRow(t, outcomes),
       )}
-      ${rest(notStarted.length, PROBLEMS_SHOWN, 'invalid_input')}
+      ${this.moreInHistory(notStarted.length, PROBLEMS_SHOWN, 'invalid_input')}
       ${repeat(
         partial.slice(0, PROBLEMS_SHOWN),
         (t) => t.key,
-        (t) => html`<div class="fl" @click=${(e: MouseEvent) => this.openRow(e, t)}>
+        (t) => this.partialRow(t),
+      )}
+      ${this.moreInHistory(partial.length, PROBLEMS_SHOWN, 'partial')}
+      ${recovered.length ? this.recoveredGroup(recovered) : nothing}`;
+  }
+
+  /** A failed task: when its last attempt ended, its stop and reason, and the later tasks it kept from starting. */
+  private failedRow(p: Problem) {
+    const last = p.task.attempts[p.task.attempts.length - 1];
+    return html`<div class="fl" @click=${(e: MouseEvent) => this.openRow(e, p.task)}>
+            ${statusWord({ text: outcomeLabel('failed'), tone: 'failed' })}
+            ${this.nameButton(p.task)}<span class="meta">${localTime(last?.ts, true)}</span>
+            <div class="meta" title=${this.reason(p.task)}>${stopLabel(last?.stop)}: ${this.reason(p.task)}</div>
+            ${this.stoppedLine(p.stopped)}
+          </div>`;
+  }
+
+  /** A task that did not start: its cause, else its last attempt's reason. */
+  private notStartedRow(t: TaskOutcome, outcomes: ReadonlyMap<string, TaskOutcome>) {
+    const cause = notStartedCause(t, outcomes, this.run);
+    return html`<div class="fl" @click=${(e: MouseEvent) => this.openRow(e, t)}>
+          ${statusWord({ text: outcomeLabel('not_started'), tone: 'attention' })}
+          ${this.nameButton(t)}<span></span>
+          ${this.metaLine(cause ? sentence(cause) : this.reason(t))}
+        </div>`;
+  }
+
+  /** A partly done task, with its last attempt's reason. */
+  private partialRow(t: TaskOutcome) {
+    return html`<div class="fl" @click=${(e: MouseEvent) => this.openRow(e, t)}>
           ${statusWord({ text: outcomeLabel('partial'), tone: outcomeTone('partial') })}
           ${this.nameButton(t)}<span></span>
-          ${this.metaLine(reason(t))}
-        </div>`,
-      )}
-      ${rest(partial.length, PROBLEMS_SHOWN, 'partial')}
-      ${
-        recovered.length
-          ? html`<div class="recovered" role="group" aria-label=${sentence(outcomeLabel('recovered'))}>${repeat(
-              recovered.slice(0, RECOVERED_SHOWN),
-              (t) => t.key,
-              (t) => {
-                const fails = t.tries.filter((a) => !a.ok).length;
-                const n = t.tries.length;
-                return html`<div class="fl muted" @click=${(e: MouseEvent) => this.openRow(e, t)}>
+          ${this.metaLine(this.reason(t))}
+        </div>`;
+  }
+
+  /** The tasks done after retrying, a group of their own. */
+  private recoveredGroup(recovered: TaskOutcome[]) {
+    return html`<div class="recovered" role="group" aria-label=${sentence(outcomeLabel('recovered'))}>${repeat(
+      recovered.slice(0, RECOVERED_SHOWN),
+      (t) => t.key,
+      (t) => this.recoveredRow(t),
+    )}
+      ${this.moreInHistory(recovered.length, RECOVERED_SHOWN, 'retried')}</div>`;
+  }
+
+  /** A task done after retrying: the attempt it was done on, and how many failed before it. */
+  private recoveredRow(t: TaskOutcome) {
+    const fails = t.tries.filter((a) => !a.ok).length;
+    const n = t.tries.length;
+    return html`<div class="fl muted" @click=${(e: MouseEvent) => this.openRow(e, t)}>
             ${statusWord({ text: outcomeLabel('recovered'), tone: outcomeTone('recovered') })}
             ${this.nameButton(t)}<span></span>
             <div class="meta">${
               fails === 1 ? msg(str`Done on attempt ${n} | 1 failed attempt`) : msg(str`Done on attempt ${n} | ${fails} failed attempts`)
             }</div>
           </div>`;
-              },
-            )}
-      ${rest(recovered.length, RECOVERED_SHOWN, 'retried')}</div>`
-          : nothing
-      }`;
+  }
+
+  /** The later tasks a failed task kept from starting: their count and the first few as chips. */
+  private stoppedLine(stopped: TaskOutcome[]) {
+    if (!stopped.length) return nothing;
+    return html`<div class="stopped">
+            <span>${stopped.length === 1 ? msg('1 later task not started') : msg(str`${stopped.length} later tasks not started`)}</span>
+            ${stopped.slice(0, STOPPED_SHOWN).map((x) => taskChip(this, this.name(x), x))}
+            ${stopped.length > STOPPED_SHOWN ? html`<span>${msg(str`${stopped.length - STOPPED_SHOWN} more`)}</span>` : nothing}
+          </div>`;
+  }
+
+  /** A link to the rest of a group, `all` less the `shown`, in the history filtered to `stop`; nothing when every one is shown. */
+  private moreInHistory(all: number, shown: number, stop: string) {
+    if (all <= shown) return nothing;
+    return html`<div class="more"><a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => emit(this, 'ca-navigate', { tab: 'journal', stop }))}>${
+      all - shown === 1 ? msg('1 more in history') : msg(str`${all - shown} more in history`)
+    }</a></div>`;
+  }
+
+  /** A task's last attempt's reason, its paths relative to the run; '—' without one. */
+  private reason(t: TaskOutcome): string {
+    return runRelative(t.attempts[t.attempts.length - 1]?.reason || '—', this.run);
   }
 
   /** A row's second line: one line, the whole of it in its tooltip. */
