@@ -1,6 +1,6 @@
 // The drawing of a layered graph: coordinates from the measured sizes, and each
 // edge as straight runs that bend only between layers.
-import { isPoint } from './arrange.js';
+import { isPoint, push } from './arrange.js';
 import type { Arrangement, EdgeStyle, EdgePathStep } from './types.js';
 
 export interface Size {
@@ -97,6 +97,108 @@ function placeRow(want: readonly number[], gaps: readonly number[], weight: read
 }
 
 /**
+ * A container laid out on its own: its layers (`rows`), where each starts along the flow
+ * and how wide it is, each slot's top across it, and the container's size, along (`u`)
+ * and across (`v`).
+ */
+interface Local {
+  rows: string[][];
+  start: number[];
+  width: number[];
+  top: Map<string, number>;
+  u: number;
+  v: number;
+}
+
+/** A join inside a container: slot `a` of a layer to slot `b` of the next, met `oa` and `ob` across the flow from their tops. */
+interface Join {
+  a: string;
+  b: string;
+  oa: number;
+  ob: number;
+}
+
+/**
+ * The tops across the flow of a container's slots, layer by layer (`gaps[l][i]`: the
+ * room slot `i` of layer `l` takes before the next one), the least at 0. Each slot is
+ * as near as its order allows to the slots it is joined to: sweeps of weighted isotonic
+ * regression, forth from the previous layer and back from the next, then once from both.
+ * A node lines up with the nodes it is joined to, when it has any on that side, else
+ * with the points; a point lines up with whatever it is joined to, so a chain runs
+ * straight and a long edge goes round it.
+ */
+function placeAcross(rows: readonly string[][], gaps: readonly number[][], joins: readonly Join[]): Map<string, number> {
+  const top = new Map<string, number>();
+  rows.forEach((r, l) => {
+    let v = 0;
+    r.forEach((id, i) => {
+      top.set(id, v);
+      v += gaps[l]?.[i] ?? 0;
+    });
+  });
+  const into = new Map<string, Join[]>();
+  const outOf = new Map<string, Join[]>();
+  for (const j of joins) {
+    push(into, j.b, j);
+    push(outOf, j.a, j);
+  }
+  const near = (id: string, ls: { other: string; at: number }[]) => {
+    const real = isPoint(id) ? ls : ls.filter((x) => !isPoint(x.other));
+    return (real.length ? real : ls).map((x) => x.at);
+  };
+  const fromPrev = (id: string) =>
+    near(
+      id,
+      (into.get(id) ?? []).map((j) => ({ other: j.a, at: (top.get(j.a) ?? 0) + j.oa - j.ob })),
+    );
+  const fromNext = (id: string) =>
+    near(
+      id,
+      (outOf.get(id) ?? []).map((j) => ({ other: j.b, at: (top.get(j.b) ?? 0) + j.ob - j.oa })),
+    );
+  const place = (l: number, want: (id: string) => number[]) => {
+    const r = rows[l] ?? [];
+    const desired = r.map((id) => {
+      const xs = want(id);
+      return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : (top.get(id) ?? 0);
+    });
+    placeLayer(r, gaps[l] ?? [], desired).forEach((v, i) => top.set(r[i] as string, v));
+  };
+  for (let sweep = 0; sweep < 8; sweep++) {
+    const order = rows.map((_, l) => l);
+    if (sweep % 2) order.reverse();
+    for (const l of order) place(l, sweep % 2 ? fromNext : fromPrev);
+  }
+  rows.forEach((_, l) => place(l, (id) => [...fromPrev(id), ...fromNext(id)]));
+  let lo = Infinity;
+  for (const v of top.values()) lo = Math.min(lo, v);
+  for (const [id, v] of top) top.set(id, v - lo);
+  return top;
+}
+
+/**
+ * The tops of a layer's slots nearest to `desired` that keep their order and gaps,
+ * rounded to hundredths: the nodes first, as if the points between them were fixed in
+ * size; then the points, around the nodes.
+ */
+function placeLayer(ids: readonly string[], gaps: readonly number[], desired: readonly number[]): number[] {
+  const nodes = ids.flatMap((id, i) => (isPoint(id) ? [] : [i]));
+  const span = (i: number, j: number) => gaps.slice(i, j).reduce((a, b) => a + b, 0);
+  const at = placeRow(
+    nodes.map((i) => desired[i] as number),
+    nodes.map((i, k) => (k + 1 < nodes.length ? span(i, nodes[k + 1] as number) : 0)),
+    nodes.map(() => 1),
+  );
+  const pinned = [...desired];
+  nodes.forEach((i, k) => (pinned[i] = at[k] as number));
+  return placeRow(
+    pinned,
+    gaps,
+    ids.map((id) => (isPoint(id) ? 1 : 1e6)),
+  ).map((v) => Math.round(v * 100) / 100);
+}
+
+/**
  * Where everything of a layered graph is drawn, from the sizes of its nodes, its stubs
  * and its clusters' labels (`lbl:<box id>`): left to right, or top to bottom when
  * `down`. Each container is laid out inside out, a box being one item of its parent:
@@ -130,14 +232,6 @@ export function layoutGraph(
     const s = sizes.get(id) ?? { w: 0, h: 0 };
     return { u: len(s), v: brd(s) };
   };
-  interface Local {
-    rows: string[][];
-    start: number[];
-    width: number[];
-    top: Map<string, number>;
-    u: number;
-    v: number;
-  }
   const local = new Map<string, Local>();
   const layerIn = new Map<string, Map<string, number>>();
   const depth = (c: string): number => (c === '' ? 0 : 1 + depth(parentOf.get(c) ?? ''));
@@ -161,91 +255,27 @@ export function layoutGraph(
       const p = r.steps[si - 1];
       if (!si || !p || p.in !== s.in) return;
       const lv = layerIn.get(s.in);
-      if (!lv || lv.get(p.id) === lv.get(s.id)) return;
-      const js = joinsIn.get(s.in);
-      if (js) js.push([ri, si]);
-      else joinsIn.set(s.in, [[ri, si]]);
+      if (lv && lv.get(p.id) !== lv.get(s.id)) push(joinsIn, s.in, [ri, si]);
     }),
   );
+  // Points sit close to each other and to a node, further from a box (its next-pass mark is on its edge).
+  const sepOf = (a: string, b: string | undefined): number => {
+    if (b === undefined) return 0;
+    const pointBeside = (isPoint(a) || isPoint(b)) && !boxIds.has(a) && !boxIds.has(b);
+    return pointBeside ? S.pointSep : S.sep;
+  };
   for (const c of containers) {
     const rows = (g.slots[c] ?? []).map((r) => [...r]);
-    const width = rows.map((r) => {
-      let w = 0;
-      for (const id of r) w = Math.max(w, slotSize(id).u);
-      return w;
-    });
+    const width = rows.map((r) => r.reduce((w, id) => Math.max(w, slotSize(id).u), 0));
     const gap = c === '' ? S.gap : S.boxGap;
     const start: number[] = [];
     width.forEach((_, i) => start.push(i ? (start[i - 1] as number) + (width[i - 1] as number) + gap : 0));
-    // The joins inside this container: slot a of layer l to slot b of layer l + 1.
-    type Link = { a: string; b: string; oa: number; ob: number };
-    const links: Link[] = (joinsIn.get(c) ?? []).map(([ri, si]) => {
+    const joins = (joinsIn.get(c) ?? []).map(([ri, si]): Join => {
       const steps = (g.edgePaths[ri] as (typeof g.edgePaths)[number]).steps;
       return { a: (steps[si - 1] as EdgePathStep).id, b: (steps[si] as EdgePathStep).id, oa: attach(ri, si - 1), ob: attach(ri, si) };
     });
-    const intoOf = new Map<string, Link[]>();
-    const outOf = new Map<string, Link[]>();
-    for (const l of links) {
-      (intoOf.get(l.b) ?? intoOf.set(l.b, []).get(l.b))?.push(l);
-      (outOf.get(l.a) ?? outOf.set(l.a, []).get(l.a))?.push(l);
-    }
-    // Points sit close to each other and to a node, further from a box (its next-pass mark is on its edge).
-    const sepOf = (a: string, b: string | undefined) =>
-      b === undefined ? 0 : boxIds.has(a) || boxIds.has(b) || !(isPoint(a) || isPoint(b)) ? S.sep : S.pointSep;
-    const top = new Map<string, number>();
-    for (const r of rows) {
-      let v = 0;
-      r.forEach((id, i) => {
-        top.set(id, v);
-        v += slotSize(id).v + sepOf(id, r[i + 1]);
-      });
-    }
-    const place = (r: string[], want: (id: string) => number[]) => {
-      const desired = r.map((id) => {
-        const xs = want(id);
-        return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : (top.get(id) ?? 0);
-      });
-      const gaps = r.map((id, i) => slotSize(id).v + sepOf(id, r[i + 1]));
-      // The nodes first, as if the points between them were fixed in size; then the points, around the nodes.
-      const real = r.map((id, i) => (isPoint(id) ? -1 : i)).filter((i) => i >= 0);
-      const span = (i: number, j: number) => gaps.slice(i, j).reduce((a, b) => a + b, 0);
-      const at = placeRow(
-        real.map((i) => desired[i] as number),
-        real.map((i, k) => (k + 1 < real.length ? span(i, real[k + 1] as number) : 0)),
-        real.map(() => 1),
-      );
-      real.forEach((i, k) => (desired[i] = at[k] as number));
-      placeRow(
-        desired,
-        gaps,
-        r.map((id) => (isPoint(id) ? 1 : 1e6)),
-      ).forEach((v, i) => top.set(r[i] as string, Math.round(v * 100) / 100));
-    };
-    // A node lines up with the nodes it is joined to, when it has any on that side, else with the points;
-    // a point lines up with whatever it is joined to, so a chain runs straight and a long edge goes round it.
-    const near = (id: string, ls: { other: string; at: number }[]) => {
-      const real = isPoint(id) ? ls : ls.filter((x) => !isPoint(x.other));
-      return (real.length ? real : ls).map((x) => x.at);
-    };
-    const fromPrev = (id: string) =>
-      near(
-        id,
-        (intoOf.get(id) ?? []).map((l) => ({ other: l.a, at: (top.get(l.a) ?? 0) + l.oa - l.ob })),
-      );
-    const fromNext = (id: string) =>
-      near(
-        id,
-        (outOf.get(id) ?? []).map((l) => ({ other: l.b, at: (top.get(l.b) ?? 0) + l.ob - l.oa })),
-      );
-    for (let sweep = 0; sweep < 8; sweep++) {
-      const order = rows.map((_, i) => i);
-      if (sweep % 2) order.reverse();
-      for (const i of order) place(rows[i] as string[], sweep % 2 ? fromNext : fromPrev);
-    }
-    for (const r of rows) place(r, (id) => [...fromPrev(id), ...fromNext(id)]);
-    let lo = top.size ? Infinity : 0;
-    for (const x of top.values()) lo = Math.min(lo, x);
-    for (const [id, v] of top) top.set(id, v - lo);
+    const gaps = rows.map((r) => r.map((id, i) => slotSize(id).v + sepOf(id, r[i + 1])));
+    const top = placeAcross(rows, gaps, joins);
     const u = (start[start.length - 1] ?? 0) + (width[width.length - 1] ?? 0);
     let v = 0;
     for (const r of rows) for (const id of r) v = Math.max(v, (top.get(id) ?? 0) + slotSize(id).v);
@@ -297,75 +327,77 @@ export function layoutGraph(
       const o = origin.get(s.in) ?? { u: 0, v: 0 };
       return o.v + (local.get(s.in)?.top.get(s.id) ?? 0) + attach(ri, si);
     };
-    const runs: Stretch[] = r.steps.map((s, si): Stretch => {
+    const runs = r.steps.map((s, si): Stretch => {
       const prev = r.steps[si - 1];
       const next = r.steps[si + 1];
       const [c0, c1] = col(s.in, layer(s.in, s.id));
       const v = vOf(si);
       if (si === 0) return { a: c0 + slotSize(s.id).u, b: c1, at: v };
       if (si === r.steps.length - 1) return { a: c0, b: c0, at: v };
-      if (isPoint(s.id)) {
-        const box = byOf(s);
-        // Beside a box: from where it left the box's side, or up to where it goes in.
-        if (box && prev?.id === box) return { a: col(box, layer(box, r.steps[si - 2]?.id ?? '') + 1)[0], b: c1, at: v };
-        if (box && next?.id === box) {
-          const ln = layer(box, r.steps[si + 2]?.id ?? '');
-          const gap = ln > 0 ? col(box, ln - 1)[1] : (at[box] ? (down ? at[box].y : at[box].x) : c0) + label(box).h + S.pad;
-          return { a: c0, b: gap, at: v };
-        }
-        return { a: c0, b: c1, at: v };
+      // A point beside a box: from where the edge left the box's side, or up to where it
+      // goes in; to the box's first layer (top to bottom only), the gap under its label.
+      const box = byOf(s);
+      if (box && prev?.id === box) return { a: col(box, layer(box, r.steps[si - 2]?.id ?? '') + 1)[0], b: c1, at: v };
+      if (box && next?.id === box) {
+        const ln = layer(box, r.steps[si + 2]?.id ?? '');
+        const underLabel = (at[box]?.[down ? 'y' : 'x'] ?? c0) + label(box).h + S.pad;
+        return { a: c0, b: ln > 0 ? col(box, ln - 1)[1] : underLabel, at: v };
       }
-      const p = padOf(s.id);
-      const inner = local.get(s.id) as Local;
-      // Out of a box: at its far side, or through its side after the layer it leaves.
-      if (prev?.in === s.id) {
-        if (byOf(next) === s.id) {
-          const u = col(s.id, layer(s.id, prev.id) + 1)[0];
-          return { a: u, b: u, at: vOf(si + 1) };
-        }
-        return { a: c0 + p.u0 + inner.u, b: c1, at: v };
+      if (isPoint(s.id)) return { a: c0, b: c1, at: v };
+      // Out of a box: through its side after the layer it leaves, or at its far side.
+      if (prev?.in === s.id && byOf(next) === s.id) {
+        const u = col(s.id, layer(s.id, prev.id) + 1)[0];
+        return { a: u, b: u, at: vOf(si + 1) };
       }
-      // Into a box: at its near side, or through its side before the layer it goes to.
+      if (prev?.in === s.id) return { a: c0 + padOf(s.id).u0 + (local.get(s.id) as Local).u, b: c1, at: v };
+      // Into a box: through its side before the layer it goes to, or at its near side.
       if (byOf(prev) === s.id) {
         const u = col(s.id, layer(s.id, next?.id ?? ''))[0];
         return { a: u, b: u, at: vOf(si + 1) };
       }
-      return { a: c0, b: c0 + p.u0, at: v };
+      return { a: c0, b: c0 + padOf(s.id).u0, at: v };
     });
     return { from: r.from, to: r.to, style: r.style, runs };
   });
-  // Each box's return to its next round: from its last layer's item that reaches furthest
-  // across the flow, along the band past the content, to its first layer's.
   const returns = g.clusters.flatMap((b): LoopReturn[] => {
-    if (!b.cycle) return [];
     const l = local.get(b.id);
     const o = origin.get(b.id);
-    if (!l || !o) return [];
-    const outer = (row: readonly string[] | undefined) => {
-      const ids = (row ?? []).filter((id) => !isPoint(id));
-      let best: { u: number; v: number } | null = null;
-      for (const id of ids) {
-        const s = slotSize(id);
-        const v = (l.top.get(id) ?? 0) + s.v;
-        if (!best || v > best.v) best = { u: s.u, v };
-      }
-      return best;
-    };
-    const real = l.rows.map((r, i) => (r.some((id) => !isPoint(id)) ? i : -1)).filter((i) => i >= 0);
-    const fi = real[0] ?? 0;
-    const li = real[real.length - 1] ?? 0;
-    const last = outer(l.rows[li]);
-    const first = outer(l.rows[fi]);
-    if (!last || !first) return [];
-    // An item's middle along the flow, as wide as its layer; one layer: either side of its middle.
-    let from = o.u + (l.start[li] ?? 0) + (l.width[li] ?? 0) / 2;
-    let to = o.u + (l.start[fi] ?? 0) + (l.width[fi] ?? 0) / 2;
-    if (from - to < 4 * RETURN_R) {
-      const d = Math.max(2 * RETURN_R, Math.min(28, Math.min(last.u, first.u) / 4));
-      from = (from + to) / 2 + d;
-      to = from - 2 * d;
-    }
-    return [{ box: b.id, from, v0: o.v + last.v, to, v1: o.v + first.v, band: o.v + l.v + RETURN_BAND / 2 }];
+    const back = b.cycle && l && o ? loopReturn(b.id, l, o, slotSize) : null;
+    return back ? [back] : [];
   });
   return { w: down ? V : U, h: down ? U : V, at, edges, returns, down };
+}
+
+/**
+ * A cycling box's return to its next round (`LoopReturn`), from its layout `l` placed at
+ * `o` and the size of each slot: from its last layer's item that reaches furthest across
+ * the flow, along the band past the content, to its first layer's. Null when the box
+ * holds no node.
+ */
+function loopReturn(box: string, l: Local, o: { u: number; v: number }, size: (id: string) => { u: number; v: number }): LoopReturn | null {
+  const outer = (row: readonly string[] | undefined) => {
+    let best: { u: number; v: number } | null = null;
+    for (const id of row ?? []) {
+      if (isPoint(id)) continue;
+      const s = size(id);
+      const v = (l.top.get(id) ?? 0) + s.v;
+      if (!best || v > best.v) best = { u: s.u, v };
+    }
+    return best;
+  };
+  const real = l.rows.flatMap((r, i) => (r.some((id) => !isPoint(id)) ? [i] : []));
+  const fi = real[0] ?? 0;
+  const li = real[real.length - 1] ?? 0;
+  const last = outer(l.rows[li]);
+  const first = outer(l.rows[fi]);
+  if (!last || !first) return null;
+  // An item's middle along the flow, as wide as its layer; one layer: either side of its middle.
+  let from = o.u + (l.start[li] ?? 0) + (l.width[li] ?? 0) / 2;
+  let to = o.u + (l.start[fi] ?? 0) + (l.width[fi] ?? 0) / 2;
+  if (from - to < 4 * RETURN_R) {
+    const d = Math.max(2 * RETURN_R, Math.min(28, Math.min(last.u, first.u) / 4));
+    from = (from + to) / 2 + d;
+    to = from - 2 * d;
+  }
+  return { box, from, v0: o.v + last.v, to, v1: o.v + first.v, band: o.v + l.v + RETURN_BAND / 2 };
 }

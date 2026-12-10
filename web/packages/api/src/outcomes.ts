@@ -106,9 +106,9 @@ export const isFinished = (o: Outcome): boolean =>
 export function taskOutcomes(journal: readonly JournalRow[], plan: Plan): Map<string, TaskOutcome> {
   const rows = new Map<string, JournalRow[]>();
   for (const r of journal) {
-    let list = rows.get(r.key);
-    if (!list) rows.set(r.key, (list = []));
-    list.push(r);
+    const list = rows.get(r.key);
+    if (list) list.push(r);
+    else rows.set(r.key, [r]);
   }
   const nodes = new Map(plan.nodes.map((n) => [n.key, n]));
   const keys = [...new Set([...plan.nodes.map((n) => n.key), ...rows.keys()])];

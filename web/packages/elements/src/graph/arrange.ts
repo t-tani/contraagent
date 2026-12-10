@@ -19,7 +19,8 @@ import type {
   EdgePathStep,
 } from './types.js';
 
-const push = <K, V>(m: Map<K, V[]>, k: K, v: V): void => {
+/** Adds `v` to the list of `k` in `m`. */
+export const push = <K, V>(m: Map<K, V[]>, k: K, v: V): void => {
   const xs = m.get(k);
   if (xs) xs.push(v);
   else m.set(k, [v]);
@@ -37,48 +38,63 @@ export function rankLayers(
   fixed: ReadonlyMap<string, number>,
 ): Map<string, number> {
   const known = new Set(ids);
-  const all = new Map<string, string[]>(ids.map((id) => [id, []]));
+  const out = new Map<string, string[]>(ids.map((id) => [id, []]));
   const joined = new Set<string>();
   for (const [a, b] of edges) {
-    if (a === b || !known.has(a) || !known.has(b)) continue;
     const k = pairKey(a, b);
-    if (joined.has(k)) continue;
+    if (a === b || !known.has(a) || !known.has(b) || joined.has(k)) continue;
     joined.add(k);
-    all.get(a)?.push(b);
+    out.get(a)?.push(b);
   }
+  const back = backEdges(ids, out);
+  const forward = new Map([...out].map(([a, bs]) => [a, bs.filter((b) => !back.has(pairKey(a, b)))]));
+  return longestPath(ids, forward, fixed);
+}
+
+/**
+ * The edges of `out` that close a cycle, as `pairKey`s: each edge that a depth-first
+ * search, from each of `ids` in turn, follows back to an id on its current path.
+ */
+function backEdges(ids: readonly string[], out: ReadonlyMap<string, readonly string[]>): Set<string> {
   const back = new Set<string>();
-  const seen = new Map<string, 1 | 2>();
+  const state = new Map<string, 'onPath' | 'done'>();
   for (const root of ids) {
-    if (seen.has(root)) continue;
-    seen.set(root, 1);
-    const stack: [string, number][] = [[root, 0]];
-    while (stack.length) {
-      const top = stack[stack.length - 1] as [string, number];
-      const ss = all.get(top[0]) ?? [];
-      if (top[1] < ss.length) {
-        const s = ss[top[1]++] as string;
-        const st = seen.get(s);
-        if (st === 1) back.add(pairKey(top[0], s));
-        else if (!st) {
-          seen.set(s, 1);
-          stack.push([s, 0]);
-        }
-      } else {
-        seen.set(top[0], 2);
-        stack.pop();
+    if (state.has(root)) continue;
+    state.set(root, 'onPath');
+    // The ids on the path, each with the index of the next of its edges to follow.
+    const path: [string, number][] = [[root, 0]];
+    while (path.length) {
+      const top = path[path.length - 1] as [string, number];
+      const [id, next] = top;
+      const to = out.get(id)?.[next];
+      if (to === undefined) {
+        state.set(id, 'done');
+        path.pop();
+        continue;
+      }
+      top[1]++;
+      const seen = state.get(to);
+      if (seen === 'onPath') back.add(pairKey(id, to));
+      else if (!seen) {
+        state.set(to, 'onPath');
+        path.push([to, 0]);
       }
     }
   }
-  const succ = new Map<string, string[]>(ids.map((id) => [id, []]));
+  return back;
+}
+
+/**
+ * Each id's layer by longest path: one after its deepest predecessor's, in topological
+ * order (Kahn's); `fixed` ids keep their layer. `succ` holds no cycle.
+ */
+function longestPath(
+  ids: readonly string[],
+  succ: ReadonlyMap<string, readonly string[]>,
+  fixed: ReadonlyMap<string, number>,
+): Map<string, number> {
   const pred = new Map<string, string[]>(ids.map((id) => [id, []]));
-  for (const [a, ss] of all) {
-    for (const b of ss) {
-      if (back.has(pairKey(a, b))) continue;
-      succ.get(a)?.push(b);
-      pred.get(b)?.push(a);
-    }
-  }
-  // Longest path, in topological order (Kahn's).
+  for (const [a, bs] of succ) for (const b of bs) pred.get(b)?.push(a);
   const indeg = new Map(ids.map((id) => [id, pred.get(id)?.length ?? 0]));
   const queue = ids.filter((id) => !indeg.get(id));
   const layer = new Map<string, number>();
@@ -302,7 +318,8 @@ function arrangeNew(g: GraphShape, prev: GraphOrder | undefined, down: boolean):
     const bp = boxPath(id);
     if (container === '') return bp[bp.length - 1] ?? id;
     const i = bp.indexOf(container);
-    return i < 0 ? undefined : i === 0 ? id : bp[i - 1];
+    if (i < 0) return undefined;
+    return i === 0 ? id : bp[i - 1];
   };
   // The deepest cluster holding both ends of an edge (the top level when none).
   const commonBox = (a: string, b: string): string => {
@@ -395,24 +412,20 @@ function arrangeNew(g: GraphShape, prev: GraphOrder | undefined, down: boolean):
   // edges from one place (of one style) are shared, so their lines run as one.
   const edgePaths: Arrangement['edgePaths'] = [];
   const points = new Set<string>();
-  const point = (c: string, origin: string, style: string, l: number): EdgePathStep => {
-    const id = `~${c}|${origin}|${style}|${l}`;
+  // A point on layer l of container c, put in its row the first time an edge passes it.
+  const pointAt = (c: string, l: number, id: string): EdgePathStep => {
     if (!points.has(id)) {
       points.add(id);
       rows.get(c)?.[l]?.push(id);
     }
     return { id, in: c };
   };
+  const point = (c: string, origin: string, style: string, l: number): EdgePathStep => pointAt(c, l, `~${c}|${origin}|${style}|${l}`);
   // A point beside a cluster, in its layer of the container around it: an edge that leaves or
   // enters the cluster through its side, between two of its layers, passes there.
   const byPoint = (c: string, box: string, origin: string, style: string): EdgePathStep => {
     const l = layerOf(c, box);
-    const id = `~${c}|by:${box}|${origin}|${style}|${l}`;
-    if (!points.has(id)) {
-      points.add(id);
-      rows.get(c)?.[l]?.push(id);
-    }
-    return { id, in: c };
+    return pointAt(c, l, `~${c}|by:${box}|${origin}|${style}|${l}`);
   };
   // An edge enters a cluster at its near side only to reach the cluster's first layer (and,
   // top to bottom, not even then: the cluster's label is on that side); else through its
@@ -523,6 +536,16 @@ function byPointsAfter(row: readonly string[]): string[] {
 export function extentOf(a: Pick<Arrangement, 'layers' | 'clusters'>): { span: number; stack: number } {
   const byId = new Map(a.clusters.map((c) => [c.id, c]));
   const memo = new Map<string, { span: number; stack: number }>();
+  // An item's extent: a node's is one by one, a cluster's what it holds.
+  const itemExtent = (id: string): { span: number; stack: number } => {
+    const c = byId.get(id);
+    if (!c) return { span: 1, stack: 1 };
+    const known = memo.get(id);
+    if (known) return known;
+    const e = of(c.layers);
+    memo.set(id, e);
+    return e;
+  };
   const of = (layers: readonly string[][]): { span: number; stack: number } => {
     let span = 0;
     let stack = 0;
@@ -530,8 +553,7 @@ export function extentOf(a: Pick<Arrangement, 'layers' | 'clusters'>): { span: n
       let deep = 0;
       let across = 0;
       for (const id of row) {
-        const c = byId.get(id);
-        const e = c ? (memo.get(id) ?? memo.set(id, of(c.layers)).get(id) ?? { span: 1, stack: 1 }) : { span: 1, stack: 1 };
+        const e = itemExtent(id);
         deep = Math.max(deep, e.span);
         across += e.stack;
       }

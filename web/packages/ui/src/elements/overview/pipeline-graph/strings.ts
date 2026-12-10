@@ -14,8 +14,10 @@ import { lineageWord } from '../../../words/lineage.js';
 export function graphStrings(up: boolean, functions: boolean): Omit<LayeredGraphStrings, 'progress'> {
   // The same words are the same object: the graph does not draw its nodes again for them.
   const id = `${getLocale()}|${up}|${functions}`;
-  let words = made.get(id);
-  if (!words) made.set(id, (words = makeGraphStrings(up, functions)));
+  const had = made.get(id);
+  if (had) return had;
+  const words = makeGraphStrings(up, functions);
+  made.set(id, words);
   return words;
 }
 

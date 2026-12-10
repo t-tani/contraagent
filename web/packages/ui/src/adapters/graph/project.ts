@@ -19,21 +19,21 @@ import { isPython, type FlowCallNode, type Plan, type PlanNode, type TaskState, 
 import type { Arrangement, EdgeStyle, GraphShape } from '@contraagent/elements/graph';
 import {
   boxChain,
+  callFailed,
   cmpPasses,
   indexOf,
   instanceOf,
-  loopsAt,
+  nodeLabel,
   passesAt,
   placeOf,
   push,
-  shortName,
   startsWith,
   type FlowIndex,
   type FlowTask,
 } from './flow-index.js';
-import { worstOf, worstState } from './states.js';
+import { byEnds, layerLinks, type Drawn } from './links.js';
+import { noCounts, worstOf, worstState } from './states.js';
 import {
-  EDGE_TYPES,
   LOOP_SEGMENT,
   type EdgeType,
   type GraphNode,
@@ -51,9 +51,6 @@ function executorOf(ns: readonly PlanNode[]): 'agent' | 'python' | 'mixed' {
 }
 
 const CALL_STATE: Record<FlowCallNode['state'], TaskState> = { running: 'running', returned: 'done', raised: 'failed', closed: 'failed' };
-
-/** A flow call stopped with an error: it raised, or it was closed. */
-const callFailed = (c: FlowCallNode | undefined): c is FlowCallNode => c?.state === 'raised' || c?.state === 'closed';
 
 export function taskMark(ts: readonly FlowTask[], unit: string): LayerMark {
   const ns = ts.map((t) => t.n);
@@ -155,7 +152,8 @@ export function deadlineOf(box: TimeBoxRecord): string {
 
 /** Tasks by state. */
 function taskCounts(ts: readonly FlowTask[]): NodeCounts {
-  const c: NodeCounts = { total: ts.length, done: 0, partial: 0, failed: 0, running: 0, pending: 0, skipped: 0, blocked: 0, cancelled: 0 };
+  const c = noCounts();
+  c.total = ts.length;
   for (const t of ts) c[t.n.state] += 1;
   return c;
 }
@@ -209,6 +207,46 @@ export function project(plan: Plan, path: readonly string[]): Projection {
 }
 
 /**
+ * The loop boxes of the layer `path` that its nodes `drafts` are drawn in, each with
+ * the box it nests in, its last pass, and how many passes each unit ran of it (its
+ * distinct passes, those of the loops around it included). `file`: the layer's function's.
+ */
+function loopBoxes(drafts: Iterable<Draft>, path: readonly string[], file: string): LoopBox[] {
+  const d = path.length;
+  const parentOf = new Map<string, string | null>();
+  const last = new Map<string, number>();
+  const ran = new Map<string, Map<string, Set<string>>>(); // box -> unit -> its passes
+  for (const x of drafts) {
+    const chain = boxChain(x.loops);
+    chain.forEach((box, i) => parentOf.set(box, chain[i - 1] ?? null));
+    for (const t of x.tasks) {
+      const ps = passesAt(t, d);
+      chain.forEach((box, i) => {
+        last.set(box, Math.max(last.get(box) ?? 1, ps[i] ?? 1));
+        const per = ran.get(box) ?? ran.set(box, new Map()).get(box);
+        const u = t.n.unit || '';
+        (per?.get(u) ?? per?.set(u, new Set()).get(u))?.add(ps.slice(0, i + 1).join('.'));
+      });
+    }
+  }
+  return [...parentOf].map(([id, parent]) => {
+    const spread = new Map<number, number>();
+    for (const [u, passes] of ran.get(id) ?? []) if (u) spread.set(passes.size, (spread.get(passes.size) ?? 0) + 1);
+    return {
+      id,
+      local: id,
+      layer: [...path],
+      loop: Number(id.slice(LOOP_SEGMENT.length).split('.').pop()),
+      file,
+      parent,
+      passes: last.get(id) ?? 1,
+      spread: [...spread].sort((a, b) => a[0] - b[0]),
+      layers: [],
+    };
+  });
+}
+
+/**
  * The layer `path` of the tasks `inside` (each with that prefix): its nodes, loop boxes,
  * edges and stubs, as `project` has them. A function drawn open (`compound.ts`) is the
  * layer of the tasks of its node alone.
@@ -216,21 +254,18 @@ export function project(plan: Plan, path: readonly string[]): Projection {
 export function projectTasks(ix: FlowIndex, path: readonly string[], inside: readonly FlowTask[]): Projection {
   const d = path.length;
   const drafts = new Map<string, Draft>();
-  const nodeOfKey = new Map<string, string>();
+  const drawn = new Map<string, Drawn>();
   for (const t of inside) {
     const p = placeOf(t, d);
     const x = drafts.get(p.id) ?? drafts.set(p.id, { ...p, tasks: [] }).get(p.id);
     x?.tasks.push(t);
-    nodeOfKey.set(t.n.key, p.id);
+    drawn.set(t.n.key, { node: p.id, depth: d });
   }
   const marks = new Map<string, Marks>();
   const shownOf = new Map<string, FlowTask[]>(); // node id -> the tasks it counts
   const boxOf = new Map<string, string>(); // node id -> its innermost loop box
-  const boxParent = new Map<string, string | null>(); // loop box -> the box it nests in
   for (const x of drafts.values()) {
-    const chain = boxChain(x.loops);
-    const inner = chain[chain.length - 1] ?? null;
-    chain.forEach((box, i) => boxParent.set(box, chain[i - 1] ?? null));
+    const inner = boxChain(x.loops).pop();
     if (inner) boxOf.set(x.id, inner);
     // In a loop box, a unit's mark is its latest pass, and counts the passes it ran in.
     const shown = inner ? latestPass(x.tasks, d) : x.tasks;
@@ -245,92 +280,7 @@ export function projectTasks(ix: FlowIndex, path: readonly string[], inside: rea
   const units = [...new Set([...marks.values()].flatMap((m) => [...m.byUnit.keys()]))].sort(
     (a, b) => (ix.unitRank.get(a) ?? 0) - (ix.unitRank.get(b) ?? 0),
   );
-
-  // Each box's own loop: its last pass, and the passes each unit ran of it (its
-  // distinct passes, those of the loops around it included).
-  const boxLast = new Map<string, number>();
-  const boxRan = new Map<string, Map<string, Set<string>>>();
-  for (const x of drafts.values()) {
-    const chain = boxChain(x.loops);
-    for (const t of x.tasks) {
-      const ps = passesAt(t, d);
-      chain.forEach((box, i) => {
-        boxLast.set(box, Math.max(boxLast.get(box) ?? 1, ps[i] ?? 1));
-        const per = boxRan.get(box) ?? boxRan.set(box, new Map()).get(box);
-        const u = t.n.unit || '';
-        (per?.get(u) ?? per?.set(u, new Set()).get(u))?.add(ps.slice(0, i + 1).join('.'));
-      });
-    }
-  }
-
-  // Edges, projected onto the layer's nodes; from outside it, stubs. An edge whose
-  // every task joins a later pass of a loop around both ends goes back to the next pass.
-  const inOrder = new Set<string>();
-  const pairs = new Map<string, { from: string; to: string; type: EdgeType; tasks: Set<string>; samePass: boolean }>();
-  const stubs = new Map<string, { id: string; label: string; to: string; type: EdgeType; tasks: Set<string> }>();
-  const outside = (o: FlowTask): { id: string; label: string } => {
-    let c = 0;
-    while (c < d && o.path[c] === path[c]) c++;
-    const p = placeOf(o, c);
-    return { id: `stub:${c}:${p.id}`, label: p.type === 'kind' ? (ix.labels.get(p.name) ?? p.name) : shortName(p.name) };
-  };
-  for (const t of inside) {
-    const to = nodeOfKey.get(t.n.key) as string;
-    const link = (dep: string, type: EdgeType) => {
-      const from = nodeOfKey.get(dep);
-      if (from === to) {
-        if (type !== 'created') inOrder.add(to);
-        return;
-      }
-      if (from !== undefined) {
-        const o = ix.byKey.get(dep) as FlowTask;
-        const a = loopsAt(o, d);
-        const b = loopsAt(t, d);
-        let k = 0;
-        while (k < a.length && a[k] === b[k]) k++;
-        const same = cmpPasses(passesAt(o, d).slice(0, k), passesAt(t, d).slice(0, k)) === 0;
-        const key = `${from}\u0000${to}\u0000${type}`;
-        const e = pairs.get(key) ?? pairs.set(key, { from, to, type, tasks: new Set(), samePass: false }).get(key);
-        e?.tasks.add(t.n.key);
-        if (e && same) e.samePass = true;
-        return;
-      }
-      const o = ix.byKey.get(dep);
-      if (!o) return; // not in the plan yet
-      const s = outside(o);
-      const k = `${s.id}\u0000${to}\u0000${type}`;
-      (stubs.get(k) ?? stubs.set(k, { ...s, to, type, tasks: new Set() }).get(k))?.tasks.add(t.n.key);
-    };
-    for (const dep of t.n.given_from ?? []) link(dep, 'given');
-    for (const dep of t.n.after ?? []) link(dep, 'after');
-    for (const dep of t.from) link(dep, 'created');
-  }
-  // An edge is drawn only where no stronger one joins the same two (`EDGE_TYPES`). In the order
-  // of their ends, not of the tasks that made them: the same plan draws the same graph,
-  // whichever of its tasks ran first.
-  const byEnds = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-  const all = [...pairs.values()]
-    .filter((e) => !stronger(e.type).some((x) => pairs.has(`${e.from}\u0000${e.to}\u0000${x}`)))
-    .sort((x, y) => byEnds(`${x.from}\u0000${x.to}\u0000${x.type}`, `${y.from}\u0000${y.to}\u0000${y.type}`));
-  const stubList = [...stubs.values()]
-    .filter((s) => !stronger(s.type).some((x) => stubs.has(`${s.id}\u0000${s.to}\u0000${x}`)))
-    .sort((x, y) => byEnds(`${x.id}\u0000${x.to}\u0000${x.type}`, `${y.id}\u0000${y.to}\u0000${y.type}`));
-
-  const boxes: LoopBox[] = [...boxParent.keys()].map((id) => {
-    const spread = new Map<number, number>();
-    for (const [u, ran] of boxRan.get(id) ?? []) if (u) spread.set(ran.size, (spread.get(ran.size) ?? 0) + 1);
-    return {
-      id,
-      local: id,
-      layer: [...path],
-      loop: Number(id.slice(LOOP_SEGMENT.length).split('.').pop()),
-      file: inside[0]?.frames[d - 1]?.file ?? '',
-      parent: boxParent.get(id) ?? null,
-      passes: boxLast.get(id) ?? 1,
-      spread: [...spread].sort((a, b) => a[0] - b[0]),
-      layers: [],
-    };
-  });
+  const links = byEnds(layerLinks(ix, path, inside, drawn));
 
   const nodeOf = (x: Draft): GraphNode => {
     const m = marks.get(x.id) as Marks;
@@ -339,14 +289,14 @@ export function projectTasks(ix: FlowIndex, path: readonly string[], inside: rea
       id: x.id,
       type: x.type,
       name: x.name,
-      label: x.type === 'kind' ? (ix.labels.get(x.name) ?? x.name) : shortName(x.name),
+      label: nodeLabel(ix, x),
       layer: [...path],
       kinds: [...new Set(x.tasks.map((t) => t.n.kind))],
       executor: x.type === 'flow' ? null : executorOf(x.tasks.map((t) => t.n)),
       box: boxOf.get(x.id) ?? null,
       units: hasUnits ? units.map((u) => m.byUnit.get(u) ?? null) : [],
       single: m.single,
-      inOrder: inOrder.has(x.id),
+      inOrder: links.inOrder.has(x.id),
       counts: taskCounts(shownOf.get(x.id) ?? []),
       calls: m.calls ?? 0,
       errors: m.errors ?? 0,
@@ -357,10 +307,10 @@ export function projectTasks(ix: FlowIndex, path: readonly string[], inside: rea
     model: {
       path: [...path],
       nodes: [...drafts.values()].map(nodeOf),
-      boxes,
+      boxes: loopBoxes(drafts.values(), path, inside[0]?.frames[d - 1]?.file ?? ''),
       fns: [],
-      edges: all.map((e) => ({ from: e.from, to: e.to, tasks: e.tasks.size, type: e.type, samePass: e.samePass, back: false })),
-      stubs: stubList.map((s) => ({ id: s.id, label: s.label, to: s.to, tasks: s.tasks.size, type: s.type })),
+      edges: links.edges,
+      stubs: links.stubs,
       units,
     },
     drafts,
@@ -368,11 +318,11 @@ export function projectTasks(ix: FlowIndex, path: readonly string[], inside: rea
   };
 }
 
-/** How an edge of the layer is drawn: a `given` edge solid (data), an `after` one dotted (order only), a `created` one dashed. */
-export const edgeStyle = (type: EdgeType): EdgeStyle => (type === 'given' ? 'solid' : type === 'after' ? 'dotted' : 'dashed');
+/** How each type of edge is drawn: a `given` edge solid (data), an `after` one dotted (order only), a `created` one dashed. */
+const EDGE_STYLE: Record<EdgeType, EdgeStyle> = { given: 'solid', after: 'dotted', created: 'dashed' };
 
-/** The edge types stronger than `type`: one of them joining the same two leaves `type` undrawn. */
-export const stronger = (type: EdgeType): readonly EdgeType[] => EDGE_TYPES.slice(0, EDGE_TYPES.indexOf(type));
+/** How an edge of the layer is drawn (`EDGE_STYLE`). */
+export const edgeStyle = (type: EdgeType): EdgeStyle => EDGE_STYLE[type];
 
 /** What `arrange` reads of a layer: its nodes in their loop boxes, the boxes (each a loop: it cycles), and the links. */
 export function shapeOf(m: LayerModel): GraphShape {

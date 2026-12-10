@@ -2,7 +2,16 @@
 // items (chat bubbles, tool cards, notices). Pure: no DOM. The model is
 // mutated in place as pages of events arrive (`StreamController`);
 // `transcriptSections` turns it into what `<cae-transcript>` shows.
-import { knownEvent, type LaunchEvent, type TranscriptEvent } from '@contraagent/api';
+import {
+  knownEvent,
+  type KnownTranscriptEvent,
+  type LaunchEvent,
+  type ToolCallEchoEvent,
+  type ToolEndEvent,
+  type ToolResultEchoEvent,
+  type ToolStartEvent,
+  type TranscriptEvent,
+} from '@contraagent/api';
 import type { ToolCard, TranscriptItem } from '@contraagent/elements/transcript';
 import { firstLine } from '../../words/format.js';
 import { webResults } from './web.js';
@@ -89,6 +98,86 @@ function cardFor(t: Transcript, round: Round, call: string): ToolItem {
   return c;
 }
 
+/** A tool call's start, or an echo of it, on its card: what it runs, until its result has come; after that, a late duplicate may only add the summary. */
+function startTool(c: ToolItem, e: ToolCallEchoEvent | ToolStartEvent): void {
+  if (c.output !== null) {
+    if (!c.summary && e.cmd) c.summary = firstLine(e.cmd);
+    return;
+  }
+  setToolName(c, e.tool);
+  c.summary = firstLine(e.cmd);
+  c.intent = e.intent || '';
+  c.body = e.cmd || c.body;
+  if (e.web_query) c.query = e.web_query;
+  if (e.web_fetch) c.page = e.web_fetch;
+}
+
+/** A tool call's result, or an echo of it, on its card; a repeated, empty result does not blank the real one. */
+function endTool(c: ToolItem, e: ToolEndEvent | ToolResultEchoEvent): void {
+  if (c.output !== null && !e.out) return;
+  setToolName(c, e.tool);
+  c.status = e.err ? 'error' : 'ok';
+  if (!c.summary && c.body) c.summary = firstLine(c.body);
+  c.output = e.out || '(no output)';
+  if (c.query) c.links = webResults(c.output);
+}
+
+/** A notice in the round; a session's start names the round's model when its launch did not. */
+function addNotice(t: Transcript, r: Round, text: string): void {
+  const model = SESSION_MODEL.exec(text)?.[1];
+  if (model) {
+    r.who ??= { agent: '', model: '', role: '' };
+    if (!r.who.model) r.who.model = model;
+  }
+  r.items.push({ type: 'notice', id: newId(t), text: text.replace(/\s+/g, ' ').trim() });
+}
+
+/** Assistant prose: a delta grows the message the round ends with, or starts one. */
+function addDelta(t: Transcript, r: Round, delta: string): void {
+  const last = r.items[r.items.length - 1];
+  if (last?.type === 'message') last.text += delta;
+  else r.items.push({ type: 'message', id: newId(t), text: delta });
+}
+
+/** Fold one event into the transcript; whether it showed something. */
+function applyEvent(t: Transcript, e: KnownTranscriptEvent): boolean {
+  if (e.type === 'launch') {
+    addRound(t, e);
+    return true;
+  }
+  const r = currentRound(t);
+  switch (e.type) {
+    case 'message_start':
+    case 'message_end':
+      if (e.role !== 'user' || !e.text) return false;
+      r.items.push({ type: 'prompt', id: newId(t), text: e.text });
+      return true;
+    case 'turn_end':
+      if (!e.thinking) return false;
+      r.items.push({ type: 'reasoning', id: newId(t), text: e.thinking });
+      return true;
+    case 'acall':
+    case 'tool_execution_start':
+    case 'tool_execution_update':
+      startTool(cardFor(t, r, e.call), e);
+      return true;
+    case 'aresult':
+    case 'tool_execution_end':
+      endTool(cardFor(t, r, e.call), e);
+      return true;
+    case 'message_update':
+      if (!e.delta) return false;
+      addDelta(t, r, e.delta);
+      return true;
+    case 'auto_retry_start':
+      r.items.push({ type: 'event', id: newId(t), icon: '↻', title: '', text: e.err ?? '' });
+      return true;
+    case 'notice':
+      addNotice(t, r, e.text || '');
+      return true;
+  }
+}
+
 /**
  * Fold `events` into the transcript. Returns how many of them showed something
  * (a reader scrolled away is told that many arrived).
@@ -97,71 +186,7 @@ export function applyEvents(t: Transcript, events: readonly TranscriptEvent[]): 
   let shown = 0;
   for (const raw of events) {
     const e = knownEvent(raw);
-    if (!e) continue;
-    if (e.type === 'launch') {
-      addRound(t, e);
-      shown++;
-      continue;
-    }
-    const r = currentRound(t);
-    switch (e.type) {
-      case 'message_start':
-      case 'message_end':
-        if (e.role !== 'user' || !e.text) continue;
-        r.items.push({ type: 'prompt', id: newId(t), text: e.text });
-        break;
-      case 'turn_end':
-        if (!e.thinking) continue;
-        r.items.push({ type: 'reasoning', id: newId(t), text: e.thinking });
-        break;
-      case 'acall':
-      case 'tool_execution_start':
-      case 'tool_execution_update': {
-        const c = cardFor(t, r, e.call);
-        if (c.output === null) {
-          setToolName(c, e.tool);
-          c.summary = firstLine(e.cmd);
-          c.intent = e.intent || '';
-          c.body = e.cmd || c.body;
-          if (e.web_query) c.query = e.web_query;
-          if (e.web_fetch) c.page = e.web_fetch;
-        } else if (!c.summary && e.cmd) {
-          c.summary = firstLine(e.cmd); // a late duplicate may only add the summary
-        }
-        break;
-      }
-      case 'aresult':
-      case 'tool_execution_end': {
-        const c = cardFor(t, r, e.call);
-        if (c.output !== null && !e.out) break; // a repeated, empty result must not blank the real one
-        setToolName(c, e.tool);
-        c.status = e.err ? 'error' : 'ok';
-        if (!c.summary && c.body) c.summary = firstLine(c.body);
-        c.output = e.out || '(no output)';
-        if (c.query) c.links = webResults(c.output);
-        break;
-      }
-      case 'message_update': {
-        if (!e.delta) continue;
-        const last = r.items[r.items.length - 1];
-        if (last?.type === 'message') last.text += e.delta;
-        else r.items.push({ type: 'message', id: newId(t), text: e.delta });
-        break;
-      }
-      case 'auto_retry_start':
-        r.items.push({ type: 'event', id: newId(t), icon: '↻', title: '', text: e.err ?? '' });
-        break;
-      case 'notice': {
-        const model = SESSION_MODEL.exec(e.text || '')?.[1];
-        if (model) {
-          r.who ??= { agent: '', model: '', role: '' };
-          if (!r.who.model) r.who.model = model;
-        }
-        r.items.push({ type: 'notice', id: newId(t), text: (e.text || '').replace(/\s+/g, ' ').trim() });
-        break;
-      }
-    }
-    shown++;
+    if (e && applyEvent(t, e)) shown++;
   }
   return shown;
 }

@@ -81,23 +81,23 @@ export class CaRunDriver extends LitElement {
 
   override render() {
     const p = this.procs;
+    return p?.alive ? this.running(p) : this.ended();
+  }
+
+  /** A run not running: how it ended (or, its host silent, that nothing is known), its facts and its preflight. */
+  private ended() {
     const r = this.summary;
-    if (!p?.alive) {
-      // Its host stopped reporting (a hub): not known to run, not known to have ended.
-      const quiet = runActivity(r) === 'unresponsive';
-      const [title, tone]: [string, Tone] = quiet ? [sentence(noReportLabel()), 'attention'] : this.stateTitle();
-      return html`<div class="drv off">
+    // Its host stopped reporting (a hub): not known to run, not known to have ended.
+    const quiet = runActivity(r) === 'unresponsive';
+    const [title, tone]: [string, Tone] = quiet ? [sentence(noReportLabel()), 'attention'] : this.stateTitle();
+    return html`<div class="drv off">
         <div class="drv-ic" data-tone=${toneAttr(tone)} aria-hidden="true">${MARK[tone]}</div>
         <div>
           <div class="drv-t">${title}</div>
           <div class="meta">${facts(
             this.plan.preflight?.stopped?.length ? preflightStoppedCause(this.plan.preflight.stopped) : '',
             quiet ? lastReport(this.host) : '',
-            !r?.last_ts
-              ? msg('No activity')
-              : quiet
-                ? msg(str`Last activity ${localTime(r.last_ts, true)}`)
-                : msg(str`Ended ${localTime(r.last_ts, true)}`),
+            lastActivity(r, quiet),
             // How long it took is in the header's run line; a run group named as the run is no fact of its own.
             r?.run_group && r.run_group !== runIdOf(r) ? msg(str`Run group ${r.run_group}`) : '',
             quiet ? hostFact(r?.host_id ?? '') : '',
@@ -105,7 +105,11 @@ export class CaRunDriver extends LitElement {
           ${this.preflight()}
         </div>
       </div>`;
-    }
+  }
+
+  /** A running run's process: how long it has run, its facts, its preflight and its command line. */
+  private running(p: Procs) {
+    const r = this.summary;
     const started = Date.parse(p.started_at);
     const since = starts.at(`drv:${p.pid ?? ''}`, Number.isNaN(started) ? 1 : (Date.now() - started) / 1000);
     const rows: [string, string | number][] = [
@@ -139,6 +143,13 @@ export class CaRunDriver extends LitElement {
       </dl>
     </div>`;
   }
+}
+
+/** When a run was last active: when it ended, or, while its host is silent (`quiet`), its last activity. */
+function lastActivity(r: RunSummary | undefined, quiet: boolean): string {
+  if (!r?.last_ts) return msg('No activity');
+  const at = localTime(r.last_ts, true);
+  return quiet ? msg(str`Last activity ${at}`) : msg(str`Ended ${at}`);
 }
 
 declare global {

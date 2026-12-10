@@ -16,9 +16,9 @@ import '@contraagent/elements/json-tree/define';
 
 /** An input file's state: found, or missing (and whether the task needed it). */
 export function inputChip(o: ContractSpec): TemplateResult {
-  const ok = !!o.file.exists;
-  const text = ok ? msg('found') : o.required ? msg('missing (required)') : msg('missing (optional)');
-  return statusChip('ct-chip', { text, tone: ok ? 'done' : o.required ? 'failed' : 'muted' });
+  if (o.file.exists) return statusChip('ct-chip', { text: msg('found'), tone: 'done' });
+  if (o.required) return statusChip('ct-chip', { text: msg('missing (required)'), tone: 'failed' });
+  return statusChip('ct-chip', { text: msg('missing (optional)'), tone: 'muted' });
 }
 
 /** A checked file's status as a chip, with its cause as the tooltip, and a count after the word when given; '—' without one. */

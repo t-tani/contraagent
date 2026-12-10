@@ -20,8 +20,14 @@ const WEIGHTS = [1, 1, 1, 1, 2, 1, 1];
 const STAGES = WEIGHTS.length;
 const RUN = `contraagent run tasks.py:docs --config pipeline.toml --kwargs '${KWARGS}'`;
 const CHECK = `contraagent check tasks.py:docs --config pipeline.toml --stub --kwargs`;
-/** A line of the CLI's output, its tone by how it starts. */
-const tone = (l: string) => (l.startsWith('✓') ? 'ok' : l.startsWith('✗') || /^\s*error:/.test(l) ? 'bad' : /^\s*warning:/.test(l) ? 'warn' : /^\s*read:/.test(l) ? 'read' : '');
+/** The tone of a line of the CLI's output, by how it starts; the first that matches. */
+const TONES: [RegExp, string][] = [
+  [/^✓/, 'ok'],
+  [/^✗|^\s*error:/, 'bad'],
+  [/^\s*warning:/, 'warn'],
+  [/^\s*read:/, 'read'],
+];
+const tone = (l: string) => TONES.find(([start]) => start.test(l))?.[1] ?? '';
 const out = (text: string) => text.split('\n').map((l) => ({ l, t: tone(l) }));
 
 interface Step { who: Who; title: string; text: string; link?: { href: string; text: string } }

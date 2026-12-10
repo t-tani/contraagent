@@ -39,9 +39,11 @@ export function stateFill(tone: Tone): string {
   }
 }
 
+const STATE_MARKS: Partial<Record<Tone, string>> = { done: '✓', failed: '✕', attention: '◌' };
+
 /** The mark a tone takes in a cell, beside its colour: ✓ done, ✕ failed, ◌ attention; none for the others. */
 export function stateMark(tone: Tone): string {
-  return tone === 'done' ? '✓' : tone === 'failed' ? '✕' : tone === 'attention' ? '◌' : '';
+  return STATE_MARKS[tone] ?? '';
 }
 
 /** The order of the tones in a legend: the exceptions first, what ended well after. */
@@ -64,6 +66,24 @@ export function texturesOf(states: readonly StateCell[]): Map<string, Texture> {
 }
 
 const stateKey = (c: StateCell): string => `${c.tone}\u0000${c.label}`;
+
+const patternLine = (d: string) => svg`<path d=${d} stroke="var(--text)" stroke-opacity="0.45" stroke-width="1.2"></path>`;
+
+/** What a texture's SVG pattern draws in a 5 px square, in the text's colour over a cell's fill. */
+const PATTERN_SHAPES: Record<Exclude<Texture, ''>, TemplateResult> = {
+  stripes: patternLine('M-1 1 L1 -1 M0 5 L5 0 M4 6 L6 4'),
+  dots: svg`<circle cx="2.5" cy="2.5" r="0.9" fill="var(--text)" fill-opacity="0.5"></circle>`,
+  cross: patternLine('M0 0 L5 5 M5 0 L0 5'),
+  lines: patternLine('M0 2.5 L5 2.5'),
+};
+
+/** Where a grid's cells are drawn: the left of its first column, a column's width, whether a cell is wide enough for its mark, and each state's texture. */
+interface CellLayout {
+  left: number;
+  cw: number;
+  marked: boolean;
+  textures: ReadonlyMap<string, Texture>;
+}
 
 /** A texture as a CSS background over a legend key's fill. */
 function textureCss(t: Texture): string {
@@ -155,31 +175,10 @@ export class CaeStateGrid extends ChartElement {
     const cw = pw / nx;
     const h = M.top + ny * CELL_H + M.bottom;
     const stride = labelStride(nx, pw, Math.max(...this.x.map((s) => this.labelWidth(s))) + LABEL_GAP);
-    const a = this.active;
-    const marked = cw - GAP >= MARK_MIN;
     const textures = texturesOf(statesOf(this.cells));
-    const cells: TemplateResult[] = [];
-    for (let r = 0; r < ny; r++)
-      for (let c = 0; c < nx; c++) {
-        const cell = this.cells[r]?.[c];
-        const x = left + c * cw;
-        const y = M.top + r * CELL_H;
-        const i = r * nx + c;
-        const box = { x: x + GAP / 2, y: y + GAP / 2, w: Math.max(1, cw - GAP), h: CELL_H - GAP };
-        if (!cell) {
-          cells.push(svg`<rect x=${box.x} y=${box.y} width=${box.w} height=${box.h} rx="2" fill="none" stroke="var(--line)"
-            @mouseenter=${() => (this.active = i)}></rect>`);
-          continue;
-        }
-        const mark = marked ? stateMark(cell.tone) : '';
-        const texture = textures.get(stateKey(cell)) ?? '';
-        cells.push(svg`<g @mouseenter=${() => (this.active = i)}>
-          <rect x=${box.x} y=${box.y} width=${box.w} height=${box.h} rx="2" fill=${stateFill(cell.tone)}
-            stroke=${a === i ? 'var(--text)' : 'none'} stroke-width="1.5"></rect>
-          ${texture ? svg`<rect class="texture" data-texture=${texture} x=${box.x} y=${box.y} width=${box.w} height=${box.h} rx="2" fill=${`url(#${this.patternId(texture)})`} pointer-events="none"></rect>` : nothing}
-          ${mark ? svg`<text class=${cell.tone === 'done' ? 'mark quiet' : 'mark'} x=${box.x + box.w / 2} y=${box.y + box.h / 2} dy="0.35em" text-anchor="middle" aria-hidden="true">${mark}</text>` : nothing}
-        </g>`);
-      }
+    const layout: CellLayout = { left, cw, marked: cw - GAP >= MARK_MIN, textures };
+    const cells = this.y.flatMap((_, r) => this.x.map((_, c) => this.cell(r, c, layout)));
+    const a = this.active;
     const at = a !== null && a < nx * ny ? { r: Math.floor(a / nx), c: a % nx } : null;
     return html`<svg width=${w} height=${h} role="img" aria-label=${this.label || nothing}>
         ${this.patterns(new Set(textures.values()))}
@@ -192,6 +191,27 @@ export class CaeStateGrid extends ChartElement {
       ${at ? this.tip(left + at.c * cw + cw / 2, M.top + (at.r + 1) * CELL_H, this.tipBody(at.r, at.c)) : nothing}`;
   }
 
+  /** The cell of row `r` and column `c`: an outline when it is empty, else its tone's fill, its state's texture and, room allowing, its tone's mark. */
+  private cell(r: number, c: number, { left, cw, marked, textures }: CellLayout): TemplateResult {
+    const cell = this.cells[r]?.[c];
+    const i = r * this.x.length + c;
+    const x = left + c * cw;
+    const y = M.top + r * CELL_H;
+    const box = { x: x + GAP / 2, y: y + GAP / 2, w: Math.max(1, cw - GAP), h: CELL_H - GAP };
+    if (!cell)
+      return svg`<rect x=${box.x} y=${box.y} width=${box.w} height=${box.h} rx="2" fill="none" stroke="var(--line)"
+        @mouseenter=${() => (this.active = i)}></rect>`;
+    const mark = marked ? stateMark(cell.tone) : '';
+    const markClass = cell.tone === 'done' ? 'mark quiet' : 'mark';
+    const texture = textures.get(stateKey(cell)) ?? '';
+    return svg`<g @mouseenter=${() => (this.active = i)}>
+      <rect x=${box.x} y=${box.y} width=${box.w} height=${box.h} rx="2" fill=${stateFill(cell.tone)}
+        stroke=${this.active === i ? 'var(--text)' : 'none'} stroke-width="1.5"></rect>
+      ${texture ? svg`<rect class="texture" data-texture=${texture} x=${box.x} y=${box.y} width=${box.w} height=${box.h} rx="2" fill=${`url(#${this.patternId(texture)})`} pointer-events="none"></rect>` : nothing}
+      ${mark ? svg`<text class=${markClass} x=${box.x + box.w / 2} y=${box.y + box.h / 2} dy="0.35em" text-anchor="middle" aria-hidden="true">${mark}</text>` : nothing}
+    </g>`;
+  }
+
   /** One id per element and texture: two grids in a page keep their own patterns. */
   private readonly uid = `sg${Math.random().toString(36).slice(2, 8)}`;
 
@@ -201,18 +221,11 @@ export class CaeStateGrid extends ChartElement {
 
   /** The SVG patterns of the textures in use, drawn in the text's colour over a cell's fill. */
   private patterns(used: ReadonlySet<Texture>): TemplateResult {
-    const line = (d: string) => svg`<path d=${d} stroke="var(--text)" stroke-opacity="0.45" stroke-width="1.2"></path>`;
-    const body = (t: Texture) =>
-      t === 'stripes'
-        ? line('M-1 1 L1 -1 M0 5 L5 0 M4 6 L6 4')
-        : t === 'dots'
-          ? svg`<circle cx="2.5" cy="2.5" r="0.9" fill="var(--text)" fill-opacity="0.5"></circle>`
-          : t === 'cross'
-            ? line('M0 0 L5 5 M5 0 L0 5')
-            : line('M0 2.5 L5 2.5');
     return svg`<defs>${[...used]
-      .filter((t) => t)
-      .map((t) => svg`<pattern id=${this.patternId(t)} width="5" height="5" patternUnits="userSpaceOnUse">${body(t)}</pattern>`)}</defs>`;
+      .filter((t) => t !== '')
+      .map(
+        (t) => svg`<pattern id=${this.patternId(t)} width="5" height="5" patternUnits="userSpaceOnUse">${PATTERN_SHAPES[t]}</pattern>`,
+      )}</defs>`;
   }
 
   private tipBody(r: number, c: number): TemplateResult {

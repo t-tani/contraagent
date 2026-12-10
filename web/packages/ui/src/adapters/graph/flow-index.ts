@@ -101,6 +101,12 @@ export const startsWith = (path: readonly string[], prefix: readonly string[]) =
 /** A function's name without its module. */
 export const shortName = (fn: string): string => fn.slice(fn.lastIndexOf('.') + 1) || fn;
 
+/** A flow call stopped with an error: it raised, or it was closed. */
+export const callFailed = (c: FlowCallNode | undefined): c is FlowCallNode => c?.state === 'raised' || c?.state === 'closed';
+
+/** The ids of the flow calls that raised or were closed; none when the plan records no flow call. */
+export const failedCalls = (ix: FlowIndex): Set<string> => new Set([...(ix.calls?.values() ?? [])].filter(callFailed).map((c) => c.id));
+
 /** The loops around a task's call site at depth `d`, outermost first ([] outside any). */
 export const loopsAt = (t: FlowTask, d: number): number[] => (d > 0 ? (t.frames[d - 1]?.loops ?? []) : []);
 
@@ -127,6 +133,10 @@ export function placeOf(t: FlowTask, d: number): { id: string; type: 'kind' | 'f
   const name = t.path[d] as string;
   return { id: `flow:${name}${at}`, type: 'flow', name, loops };
 }
+
+/** How a node is named: a kind node by its group's label, a function node by the function's name without its module. */
+export const nodeLabel = (ix: FlowIndex, p: { type: 'kind' | 'flow'; name: string }): string =>
+  p.type === 'kind' ? (ix.labels.get(p.name) ?? p.name) : shortName(p.name);
 
 /**
  * The flow call a function node stands for, for a task at depth `d`: the call that

@@ -6,6 +6,12 @@ import type { LayerGraph } from './types.js';
 
 const rows = (g: LayerGraph) => g.layers;
 
+/** A step of an edge path as these tests name it: `beside` a layer it crosses in a box, a `point`, or the id it passes. */
+function stepName(x: { id: string }): string {
+  if (x.id.includes('|by:')) return 'beside';
+  return isPoint(x.id) ? 'point' : x.id;
+}
+
 describe('layoutGraph', () => {
   const sizesOf = (g: LayerGraph, w = 130, h = 60): Map<string, Size> => {
     const m = new Map<string, Size>();
@@ -14,11 +20,19 @@ describe('layoutGraph', () => {
     for (const b of g.boxes) m.set(`lbl:${b.id}`, { w: 150, h: 20 });
     return m;
   };
-  const overlap = (a: { x: number; y: number; w: number; h: number }, b: typeof a) =>
-    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  type Rect = { x: number; y: number; w: number; h: number };
+  type Obstacles = [string, Rect][];
+  const overlap = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const inside = (a: Rect, b: Rect) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
+  /** The rectangle from `u0` to `u1` along the flow and from `v0` to `v1` across it, a line's width wider across. */
+  const stretch = (down: boolean, u0: number, u1: number, v0: number, v1: number): Rect => {
+    const [a, b] = [Math.min(u0, u1), Math.max(u0, u1)];
+    const [c, d] = [Math.min(v0, v1), Math.max(v0, v1)];
+    return down ? { x: c - 0.5, y: a, w: d - c + 1, h: b - a } : { x: a, y: c - 0.5, w: b - a, h: d - c + 1 };
+  };
   /** Every node, stub and box label as a rectangle, by id. */
-  const obstacles = (g: LayerGraph, l: GraphLayout, sizes: Map<string, Size>) => {
-    const out: [string, { x: number; y: number; w: number; h: number }][] = [];
+  const obstacles = (g: LayerGraph, l: GraphLayout, sizes: Map<string, Size>): Obstacles => {
+    const out: Obstacles = [];
     for (const n of [...g.nodes.map((x) => x.id), ...g.stubs.map((x) => x.id)]) if (l.at[n]) out.push([n, l.at[n]]);
     for (const b of g.boxes) {
       const r = l.at[b.id];
@@ -27,67 +41,76 @@ describe('layoutGraph', () => {
     }
     return out;
   };
-  /** Checks a layout: nothing overlaps in a container, and no edge passes a node or a label other than its own ends. */
-  const check = (g: LayerGraph, l: GraphLayout, sizes: Map<string, Size>) => {
-    const obs = obstacles(g, l, sizes);
-    const nodes = obs.filter(([id]) => !id.startsWith('lbl:'));
+  /** No two nodes or stubs overlap. */
+  const checkApart = (nodes: Obstacles) => {
     for (let i = 0; i < nodes.length; i++)
       for (let j = i + 1; j < nodes.length; j++)
         expect(overlap(nodes[i]![1], nodes[j]![1]), `${nodes[i]![0]} / ${nodes[j]![0]}`).toBe(false);
-    const inside = (a: { x: number; y: number; w: number; h: number }, b: typeof a) =>
-      a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
-    for (const e of l.edges) {
-      // An edge runs inside a box only when one of its ends is in it.
-      for (const b of g.boxes) {
-        const r = l.at[b.id];
-        const ends = [l.at[e.from], l.at[e.to]];
-        if (!r || ends.some((x) => x && inside(x, r))) continue;
-        const inner = { x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 };
-        for (const run of e.runs) {
-          const lo = Math.min(run.a, run.b);
-          const hi = Math.max(run.a, run.b);
-          if (hi - lo < 1) continue;
-          const seg = l.down ? { x: run.at - 0.5, y: lo, w: 1, h: hi - lo } : { x: lo, y: run.at - 0.5, w: hi - lo, h: 1 };
-          expect(overlap(seg, inner), `${e.from}>${e.to} inside ${b.id}`).toBe(false);
-        }
-      }
-      for (const [id, r] of obs) {
-        if (id === e.from || id === e.to) continue;
-        for (const run of e.runs) {
-          const lo = Math.min(run.a, run.b) + 0.5;
-          const hi = Math.max(run.a, run.b) - 0.5;
-          if (hi <= lo) continue;
-          const seg = l.down ? { x: run.at - 0.5, y: lo, w: 1, h: hi - lo } : { x: lo, y: run.at - 0.5, w: hi - lo, h: 1 };
-          expect(overlap(seg, r), `${e.from}>${e.to} over ${id}`).toBe(false);
-        }
-        // A bend is in a gap: no node starts or ends inside it along the flow.
-        e.runs.forEach((run, k) => {
-          const next = e.runs[k + 1];
-          if (!next || Math.abs(next.at - run.at) < 0.5 || id.startsWith('lbl:')) return;
-          const [u0, u1] = l.down ? [r.y, r.y + r.h] : [r.x, r.x + r.w];
-          const [v0, v1] = l.down ? [r.x, r.x + r.w] : [r.y, r.y + r.h];
-          const crossesV = Math.max(v0, Math.min(run.at, next.at)) < Math.min(v1, Math.max(run.at, next.at));
-          expect(crossesV && u0 < next.a - 0.5 && u1 > run.b + 0.5, `${e.from}>${e.to} bends over ${id}`).toBe(false);
-        });
+  };
+  /** An edge runs inside a box only when one of its ends is in it. */
+  const checkOutsideBoxes = (g: LayerGraph, l: GraphLayout, e: GraphLayout['edges'][number]) => {
+    for (const b of g.boxes) {
+      const r = l.at[b.id];
+      const ends = [l.at[e.from], l.at[e.to]];
+      if (!r || ends.some((x) => x && inside(x, r))) continue;
+      const inner = { x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 };
+      for (const run of e.runs) {
+        const lo = Math.min(run.a, run.b);
+        const hi = Math.max(run.a, run.b);
+        if (hi - lo < 1) continue;
+        expect(overlap(stretch(l.down, lo, hi, run.at, run.at), inner), `${e.from}>${e.to} inside ${b.id}`).toBe(false);
       }
     }
-    // Each loop box's return to its next pass runs inside it, past its content: over no node, label or nested box.
+  };
+  /** An edge passes no node or label other than its own ends, and bends in a gap: no node starts or ends inside a bend along the flow. */
+  const checkClear = (l: GraphLayout, e: GraphLayout['edges'][number], obs: Obstacles) => {
+    for (const [id, r] of obs) {
+      if (id === e.from || id === e.to) continue;
+      for (const run of e.runs) {
+        const lo = Math.min(run.a, run.b) + 0.5;
+        const hi = Math.max(run.a, run.b) - 0.5;
+        if (hi <= lo) continue;
+        expect(overlap(stretch(l.down, lo, hi, run.at, run.at), r), `${e.from}>${e.to} over ${id}`).toBe(false);
+      }
+      if (id.startsWith('lbl:')) continue;
+      e.runs.forEach((run, k) => {
+        const next = e.runs[k + 1];
+        if (!next || Math.abs(next.at - run.at) < 0.5) return;
+        const [u0, u1] = l.down ? [r.y, r.y + r.h] : [r.x, r.x + r.w];
+        const [v0, v1] = l.down ? [r.x, r.x + r.w] : [r.y, r.y + r.h];
+        const crossesV = Math.max(v0, Math.min(run.at, next.at)) < Math.min(v1, Math.max(run.at, next.at));
+        expect(crossesV && u0 < next.a - 0.5 && u1 > run.b + 0.5, `${e.from}>${e.to} bends over ${id}`).toBe(false);
+      });
+    }
+  };
+  /** Each loop box's return to its next pass runs inside it, past its content: over no node, label or nested box. */
+  const checkReturns = (g: LayerGraph, l: GraphLayout, obs: Obstacles) => {
     expect(l.returns.map((r) => r.box).sort()).toEqual(g.boxes.map((b) => b.id).sort());
     for (const r of l.returns) {
-      const box = l.at[r.box] as { x: number; y: number; w: number; h: number };
-      const seg = (u0: number, u1: number, v0: number, v1: number) => {
-        const [a, b] = [Math.min(u0, u1), Math.max(u0, u1)];
-        const [c, d] = [Math.min(v0, v1), Math.max(v0, v1)];
-        return l.down ? { x: c - 0.5, y: a, w: d - c + 1, h: b - a } : { x: a, y: c - 0.5, w: b - a, h: d - c + 1 };
-      };
+      const box = l.at[r.box] as Rect;
       expect(r.from > r.to, `${r.box} returns back along the flow`).toBe(true);
-      for (const sg of [seg(r.from, r.from, r.v0 + 3, r.band), seg(r.to, r.from, r.band, r.band), seg(r.to, r.to, r.v1 + 3, r.band)]) {
-        expect(inside(sg, box), `${r.box} return inside its box`).toBe(true);
-        for (const [id, o] of obs) expect(overlap(sg, o), `${r.box} return over ${id}`).toBe(false);
+      const legs = [
+        stretch(l.down, r.from, r.from, r.v0 + 3, r.band),
+        stretch(l.down, r.to, r.from, r.band, r.band),
+        stretch(l.down, r.to, r.to, r.v1 + 3, r.band),
+      ];
+      for (const leg of legs) {
+        expect(inside(leg, box), `${r.box} return inside its box`).toBe(true);
+        for (const [id, o] of obs) expect(overlap(leg, o), `${r.box} return over ${id}`).toBe(false);
         for (const b of g.boxes)
-          if (b.id.startsWith(`${r.box}.`)) expect(overlap(sg, l.at[b.id] as typeof box), `${r.box} return over ${b.id}`).toBe(false);
+          if (b.id.startsWith(`${r.box}.`)) expect(overlap(leg, l.at[b.id] as Rect), `${r.box} return over ${b.id}`).toBe(false);
       }
     }
+  };
+  /** Checks a layout: nothing overlaps in a container, no edge passes a node or a label other than its own ends, and each loop's return stays in its box. */
+  const check = (g: LayerGraph, l: GraphLayout, sizes: Map<string, Size>) => {
+    const obs = obstacles(g, l, sizes);
+    checkApart(obs.filter(([id]) => !id.startsWith('lbl:')));
+    for (const e of l.edges) {
+      checkOutsideBoxes(g, l, e);
+      checkClear(l, e, obs);
+    }
+    checkReturns(g, l, obs);
   };
 
   it('puts a point on every layer a long edge crosses, and its edge path goes around what is between', () => {
@@ -172,19 +195,9 @@ describe('layoutGraph', () => {
     for (const down of [false, true]) {
       const g = layerGraph(plan, [RUN, LOOP], undefined, down);
       const into = g.edgePaths.find((r) => r.from === 'kind:s' && r.to === `kind:c@${AT}`);
-      expect(into?.steps.map((x) => (x.id.includes('|by:') ? 'beside' : isPoint(x.id) ? 'point' : x.id))).toEqual([
-        'kind:s',
-        'beside',
-        `loop:${AT}`,
-        `kind:c@${AT}`,
-      ]);
+      expect(into?.steps.map(stepName)).toEqual(['kind:s', 'beside', `loop:${AT}`, `kind:c@${AT}`]);
       const out = g.edgePaths.find((r) => r.from === `kind:b@${AT}` && r.to === 'kind:w');
-      expect(out?.steps.map((x) => (x.id.includes('|by:') ? 'beside' : isPoint(x.id) ? 'point' : x.id))).toEqual([
-        `kind:b@${AT}`,
-        `loop:${AT}`,
-        'beside',
-        'kind:w',
-      ]);
+      expect(out?.steps.map(stepName)).toEqual([`kind:b@${AT}`, `loop:${AT}`, 'beside', 'kind:w']);
       const sizes = sizesOf(g);
       check(g, layoutGraph(g, sizes, down), sizes);
     }

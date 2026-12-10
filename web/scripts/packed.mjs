@@ -26,6 +26,38 @@ const tar = (args) => {
   return r.stdout;
 };
 
+/** `<count> <label>: <the first five>, ...` for the files `found`; none when there are none. */
+function listed(label, found) {
+  if (!found.length) return [];
+  const more = found.length > 5 ? ', ...' : '';
+  return [`${found.length} ${label}: ${found.slice(0, 5).join(', ')}${more}`];
+}
+
+/** The dependencies of `manifest` that a registry cannot install: a path, or one of the packages `names` at another version than its own. */
+function dependencyProblems(manifest, names) {
+  const found = [];
+  for (const field of FIELDS) {
+    for (const [name, spec] of Object.entries(manifest[field] ?? {})) {
+      if (/^(file|workspace|link):/.test(spec)) found.push(`${field}.${name} is ${spec}`);
+      else if (names.has(name) && spec !== manifest.version) found.push(`${field}.${name} is ${spec}, not ${manifest.version}`);
+    }
+  }
+  return found;
+}
+
+/** What is wrong with a tarball that holds `files` and `manifest`; `names` are the packages packed with it. */
+function problems(files, manifest, names) {
+  const images = files.filter((p) => IMAGE.test(p));
+  const tests = files.filter((p) => TEST.test(p));
+  const conditions = Object.values(manifest.exports ?? {}).filter((v) => typeof v === 'object' && v !== null && 'source' in v);
+  return [
+    ...listed('images', images),
+    ...listed('test files', tests),
+    ...dependencyProblems(manifest, names),
+    ...(conditions.length ? [`${conditions.length} exports keep the source condition`] : []),
+  ];
+}
+
 let stage;
 let tarballs = process.argv.slice(2);
 if (tarballs.length === 0) {
@@ -39,25 +71,13 @@ try {
   const names = new Set(manifests.map((m) => m.name));
   tarballs.forEach((file, i) => {
     const manifest = manifests[i];
-    const problems = [];
     const files = tar(['-tzf', file])
       .split('\n')
       .filter((p) => p && !p.endsWith('/'));
-    const images = files.filter((p) => IMAGE.test(p));
-    if (images.length) problems.push(`${images.length} images: ${images.slice(0, 5).join(', ')}${images.length > 5 ? ', ...' : ''}`);
-    const tests = files.filter((p) => TEST.test(p));
-    if (tests.length) problems.push(`${tests.length} test files: ${tests.slice(0, 5).join(', ')}${tests.length > 5 ? ', ...' : ''}`);
-    for (const field of FIELDS) {
-      for (const [name, spec] of Object.entries(manifest[field] ?? {})) {
-        if (/^(file|workspace|link):/.test(spec)) problems.push(`${field}.${name} is ${spec}`);
-        else if (names.has(name) && spec !== manifest.version) problems.push(`${field}.${name} is ${spec}, not ${manifest.version}`);
-      }
-    }
-    const conditions = Object.values(manifest.exports ?? {}).filter((v) => typeof v === 'object' && v !== null && 'source' in v);
-    if (conditions.length) problems.push(`${conditions.length} exports keep the source condition`);
+    const found = problems(files, manifest, names);
     const kB = `${Math.round(statSync(file).size / 1000)} kB`;
-    if (problems.length) {
-      console.log(`✕ ${manifest.name} (${basename(file)}): ${problems.join('; ')}`);
+    if (found.length) {
+      console.log(`✕ ${manifest.name} (${basename(file)}): ${found.join('; ')}`);
       failed = true;
     } else {
       console.log(`✓ ${manifest.name}: ${files.length} files, ${kB} packed, no images or tests, registry dependencies`);

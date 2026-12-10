@@ -834,6 +834,7 @@
 'tool-done': `完了`,
 'trends-partial': `一部のみ完了`,
 'trends-runs': `実行`,
+'verdict-cancelled': `取り消し`,
 'verdict-failed': `失敗`,
 'view-graph': `グラフ`,
 'view-output': `出力`,

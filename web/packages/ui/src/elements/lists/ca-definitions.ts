@@ -21,6 +21,18 @@ import '../shared/ca-definition.js';
 /** How long to wait before asking again for definitions that have not been recorded yet. */
 const REFETCH_MS = 3000;
 
+/** Who runs a kind's tasks, as its item in the list says it: Python, or the agent's role. */
+function runsAs(d: TaskDefinition): string {
+  if (d.executor === 'python') return 'Python';
+  return d.role ? msg(str`Role ${d.role}`) : msg('No role');
+}
+
+/** What defines a kind, as its heading says it: a Python task, a plugin, or Python code. */
+function definedBy(d: TaskDefinition): string {
+  if (d.executor === 'python') return msg('Python task');
+  return d.plugin ? msg(str`Plugin ${d.name || ''}`) : msg('Defined in Python code');
+}
+
 /**
  * What defines each kind of task in a run: a list of kinds, and the selected
  * one's definition. Fetches `/definitions` itself; while the run is live and a
@@ -146,40 +158,31 @@ export class CaDefinitions extends LitElement {
     const kinds = [...defs.map((d) => d.kind), ...pyKinds];
     // On a narrow view (the width of the container query below) a definition shows once its kind is picked, and a tap on that kind closes it.
     const pick = (k: string) => emit(this, 'ca-navigate', { def: k === this.selected && this.clientWidth <= 720 ? null : k });
+    // A kind in the list: its name over its facts, in the list's order, the selected one current.
+    const item = (kind: string, words: string[]) =>
+      html`<button type="button" class="defitem ${kind === selKind ? 'sel' : ''}" aria-current=${kind === selKind ? 'true' : nothing} style="order:${2 * kinds.indexOf(kind)}"
+            @click=${() => pick(kind)}>
+            <b class="jmono">${kind}</b>
+            <span class="meta words">${factLine(words)}</span>
+          </button>`;
     return html`<div class="defs ${this.selected !== null ? 'picked' : ''}">
       <div class="deflist">
         ${repeat(
           defs,
           (d) => d.kind,
-          (
-            d,
-          ) => html`<button type="button" class="defitem ${d.kind === selKind ? 'sel' : ''}" aria-current=${d.kind === selKind ? 'true' : nothing} style="order:${2 * kinds.indexOf(d.kind)}"
-            @click=${() => pick(d.kind)}>
-            <b class="jmono">${d.kind}</b>
-            <span class="meta words">${factLine([
-              ...(d.base_kind ? [implementationOfText(d.base_kind)] : []),
-              d.executor === 'python' ? 'Python' : d.role ? msg(str`Role ${d.role}`) : msg('No role'),
-              ...counts(d.kind),
-            ])}</span>
-          </button>`,
+          (d) => item(d.kind, [...(d.base_kind ? [implementationOfText(d.base_kind)] : []), runsAs(d), ...counts(d.kind)]),
         )}
         ${repeat(
           pyKinds,
           (k) => k,
-          (
-            k,
-          ) => html`<button type="button" class="defitem ${k === selKind ? 'sel' : ''}" aria-current=${k === selKind ? 'true' : nothing} style="order:${2 * kinds.indexOf(k)}"
-            @click=${() => pick(k)}>
-            <b class="jmono">${k}</b>
-            <span class="meta words">${factLine(['Python', ...counts(k)])}</span>
-          </button>`,
+          (k) => item(k, ['Python', ...counts(k)]),
         )}
       </div>
       <section class="panel" style="order:${2 * kinds.indexOf(selKind) + 1}">
         ${
           sel
             ? html`<h3 title=${msg('As recorded when its first task started (definitions/<kind>.json)')}>
-                ${sel.kind}<span class="r">${sel.executor === 'python' ? msg('Python task') : sel.plugin ? msg(str`Plugin ${sel.name || ''}`) : msg('Defined in Python code')}</span>
+                ${sel.kind}<span class="r">${definedBy(sel)}</span>
               </h3>
               <ca-definition .definition=${sel} memory="definition:${sel.kind}"></ca-definition>`
             : html`<h3>${selKind}<span class="r">${msg('Python task')}</span></h3>

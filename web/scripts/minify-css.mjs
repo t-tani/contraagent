@@ -24,43 +24,46 @@ export function minifyCssText(text) {
     .join('');
 }
 
+/** The index after the `}` that ends the expression whose text starts at `i` of `code`; braces are counted, strings are not read. */
+function expressionEnd(code, i) {
+  for (let depth = 1; i < code.length && depth; i++) {
+    if (code[i] === '{') depth++;
+    else if (code[i] === '}') depth--;
+  }
+  return i;
+}
+
+/**
+ * The template whose text starts at `start` of `code`, minified: its literal text by
+ * minifyCssText, its `${...}` parts as they are. `end` is the index of its closing backtick.
+ */
+function minifyTemplate(code, start) {
+  let text = '';
+  let from = start;
+  let i = start;
+  while (i < code.length && code[i] !== '`') {
+    if (code[i] === '\\') i += 2;
+    else if (code.startsWith('${', i)) {
+      const end = expressionEnd(code, i + 2);
+      text += minifyCssText(code.slice(from, i)) + code.slice(i, end);
+      from = end;
+      i = end;
+    } else i++;
+  }
+  return { text: text + minifyCssText(code.slice(from, i)), end: i };
+}
+
 /** `code` with the literal text of every css`...` template minified; the `${...}` parts are kept as they are. */
 export function minifyCssTemplates(code) {
-  const re = /\bcss`/g;
   let out = '';
   let last = 0;
-  let m;
-  while ((m = re.exec(code))) {
-    let i = m.index + m[0].length;
-    out += code.slice(last, i);
-    let from = i;
-    while (i < code.length) {
-      const c = code[i];
-      if (c === '\\') {
-        i += 2;
-        continue;
-      }
-      if (c === '`') {
-        out += minifyCssText(code.slice(from, i));
-        break;
-      }
-      if (c === '$' && code[i + 1] === '{') {
-        out += minifyCssText(code.slice(from, i));
-        let depth = 1;
-        let j = i + 2;
-        while (j < code.length && depth) {
-          if (code[j] === '{') depth++;
-          else if (code[j] === '}') depth--;
-          j++;
-        }
-        out += code.slice(i, j);
-        i = from = j;
-        continue;
-      }
-      i++;
-    }
-    last = i;
-    re.lastIndex = i + 1;
+  for (const m of code.matchAll(/\bcss`/g)) {
+    // A css` in a template already read is part of it.
+    if (m.index < last) continue;
+    const start = m.index + m[0].length;
+    const { text, end } = minifyTemplate(code, start);
+    out += code.slice(last, start) + text;
+    last = end;
   }
   return out + code.slice(last);
 }

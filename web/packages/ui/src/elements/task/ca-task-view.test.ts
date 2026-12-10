@@ -216,6 +216,17 @@ describe('ca-task-view', () => {
     el.remove();
   });
 
+  it('says a task cancelled after a failed attempt is cancelled, not done', async () => {
+    const cancelled: TaskDetail = {
+      ...emptyDetail('fix-a'),
+      rows: [row('fix-a', { stop: 'error', ok: false, reason: 'tool crashed' }), row('fix-a', { stop: 'cancelled', ok: false })],
+    };
+    const { client } = fakeClient({ 'fix-a': cancelled });
+    const el = await view({ client, taskKey: 'fix-a' });
+    expect(text(root(el).querySelector('.tm-state'))).toBe('Cancelled');
+    el.remove();
+  });
+
   it("says an agent task's partial result in the words of the stop its launch ended on", async () => {
     const stopped: TaskDetail = {
       ...emptyDetail('scan-a'),

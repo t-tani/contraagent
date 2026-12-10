@@ -79,8 +79,9 @@ export function notStartedWhy(c: TaskContext): string {
   if (cause) return cause;
   // A task the plan does not list (no outcomes): name the earlier task by its upstream entry.
   const p = inputProblems(d.rows[d.rows.length - 1]?.reason)[0];
-  const w = p ? writerOf(c, p.path) : undefined;
-  return p ? inputCause(runRelative(p.path, c.run), p.problem, w ? { name: kindUnit(w) } : undefined) : '';
+  if (!p) return '';
+  const w = writerOf(c, p.path);
+  return inputCause(runRelative(p.path, c.run), p.problem, w ? { name: kindUnit(w) } : undefined);
 }
 
 /** The earlier task a task that did not start waits for: the one its refusal names, or the failed one upstream. */

@@ -44,9 +44,15 @@ const memo = new WeakMap<readonly JournalRow[], WeakMap<Plan, RunDerived>>();
 export function deriveRun(journal: readonly JournalRow[], plan: Plan | null | undefined = NO_PLAN): RunDerived {
   const p = plan ?? NO_PLAN;
   let byPlan = memo.get(journal);
-  if (!byPlan) memo.set(journal, (byPlan = new WeakMap()));
+  if (!byPlan) {
+    byPlan = new WeakMap();
+    memo.set(journal, byPlan);
+  }
   let d = byPlan.get(p);
-  if (!d) byPlan.set(p, (d = derive(journal, p)));
+  if (!d) {
+    d = derive(journal, p);
+    byPlan.set(p, d);
+  }
   return d;
 }
 

@@ -2,7 +2,7 @@
 // the layer a view route's segments name.
 import type { Plan } from '@contraagent/api';
 import { arrange, type GraphOrder } from '@contraagent/elements/graph';
-import { indexOf, instanceOf, placeOf, shortName, startsWith, type FlowTask } from './flow-index.js';
+import { failedCalls, indexOf, instanceOf, placeOf, shortName, startsWith, type FlowIndex, type FlowTask } from './flow-index.js';
 import { arranged, project, shapeOf } from './project.js';
 import { LOOP_SEGMENT, type LayerGraph } from './types.js';
 
@@ -25,35 +25,40 @@ export function layerGraph(plan: Plan, path: readonly string[] = [], prev?: Grap
  */
 export function autoLayer(plan: Plan): string[] {
   const ix = indexOf(plan);
+  const isSite = failureSites(ix);
   const path: string[] = [];
-  // The failure sites: flow calls that raised or were closed with no raised descendant.
-  // The graph stops on the node that shows one, not inside it. A plan with no flow calls
-  // cannot tell its failure sites, so it descends as if there were none.
-  const raised = new Set<string>();
-  if (ix.calls) for (const c of ix.calls.values()) if (c.state === 'raised' || c.state === 'closed') raised.add(c.id);
-  // The calls with a raised call inside them: every call a raised one's id starts with, and a dot.
-  const around = new Set<string>();
-  for (const r of raised) for (let i = r.indexOf('.'); i >= 0; i = r.indexOf('.', i + 1)) around.add(r.slice(0, i));
-  const isSite = (id: string): boolean => raised.has(id) && !around.has(id);
   for (;;) {
-    let only: { id: string; name: string } | null = null;
-    let one = true;
-    const mine: FlowTask[] = [];
-    for (const t of ix.tasks) {
-      if (!startsWith(t.path, path)) continue;
-      const p = placeOf(t, path.length);
-      if (p.type === 'kind' || (only && only.id !== p.id)) {
-        one = false;
-        break;
-      }
-      only = p;
-      mine.push(t);
-    }
+    const only = onlyFunction(ix, path);
     // Stop before entering a single function node that is itself a failure site.
-    const atSite = mine.some((t) => isSite(instanceOf(t, path.length, ix.calls).id));
-    if (!one || !only || atSite) return path;
+    if (!only || only.tasks.some((t) => isSite(instanceOf(t, path.length, ix.calls).id))) return path;
     path.push(only.name);
   }
+}
+
+/**
+ * Whether a flow call is a failure site: it raised or was closed, and no flow call inside
+ * it did. A plan with no flow calls cannot tell its failure sites, and has none.
+ */
+function failureSites(ix: FlowIndex): (id: string) => boolean {
+  const failed = failedCalls(ix);
+  // The calls with a failed call inside them: every call a failed one's id starts with, and a dot.
+  const around = new Set<string>();
+  for (const r of failed) for (let i = r.indexOf('.'); i >= 0; i = r.indexOf('.', i + 1)) around.add(r.slice(0, i));
+  return (id) => failed.has(id) && !around.has(id);
+}
+
+/** The layer `path`'s only node when it is a function's, with the tasks under it; null when the layer has another node, or none. */
+function onlyFunction(ix: FlowIndex, path: readonly string[]): { name: string; tasks: FlowTask[] } | null {
+  let only: { id: string; name: string } | null = null;
+  const tasks: FlowTask[] = [];
+  for (const t of ix.tasks) {
+    if (!startsWith(t.path, path)) continue;
+    const p = placeOf(t, path.length);
+    if (p.type === 'kind' || (only && only.id !== p.id)) return null;
+    only = p;
+    tasks.push(t);
+  }
+  return only && { name: only.name, tasks };
 }
 
 /** A layer's segments: its path, and the loop box entered at its end (null when none). */
@@ -84,7 +89,8 @@ export function resolveLayer(plan: Plan, segments: readonly string[]): string[] 
   const exact = found((fn) => fn === name);
   const named = exact.length ? exact : found((fn) => shortName(fn) === name);
   const only = named.length === 1 ? (named[0] as string[]) : null;
-  return only && hasLoop(only) ? (loop ? [...only, loop] : only) : null;
+  if (!only || !hasLoop(only)) return null;
+  return loop ? [...only, loop] : only;
 }
 
 /** One level up from `segments`: null at the top (the layer the graph opens on, `auto`), [] for that layer. */

@@ -44,9 +44,9 @@ export function runAccounts(journal: readonly JournalRow[]): AccountUsage[] {
   const by = new Map<string, QuotaReading[]>();
   for (const { reading } of runReadings(journal)) {
     const k = accountKey(reading);
-    let list = by.get(k);
-    if (!list) by.set(k, (list = []));
-    list.push(reading);
+    const list = by.get(k);
+    if (list) list.push(reading);
+    else by.set(k, [reading]);
   }
   const out: AccountUsage[] = [];
   for (const list of by.values()) {

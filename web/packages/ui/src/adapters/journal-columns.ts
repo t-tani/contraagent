@@ -1,7 +1,7 @@
 // The history's columns (`ca-journal-table`): a row per finished attempt
 // (`JournalRow`), when it ended, the task, its stop, the agent and model, tokens,
 // cost, time and the reason, then the pipeline's own columns (`row_extras`).
-import { isBad, isLaunched, isPython, runRelative, type JournalRow, type TaskOutcome } from '@contraagent/api';
+import { isBad, isLaunched, isPython, runRelative, type JournalRow, type QuotaReading, type TaskOutcome } from '@contraagent/api';
 import type { DataColumn } from '@contraagent/elements/data-table';
 import { statusWord } from '@contraagent/elements/primitives';
 import { msg, str } from '@lit/localize';
@@ -70,6 +70,13 @@ export function sharedIdentity(journal: readonly JournalRow[]): string {
   return seen.size === 1 && only && !only.includes('\n') ? only : '';
 }
 
+/**
+ * A usage reading in a row of the identities `ids`. The reading belongs to one account:
+ * it is named when the row has more than one, or a different one.
+ */
+const readingIn = (r: QuotaReading, ids: readonly string[]): string =>
+  ids.length === 1 && (r.credential ?? '') === ids[0] ? readingShort(r) : accountReading(r);
+
 /** The identity the attempt authenticated as (both when a model switch changed it), unless `shared`: then the column's header names it. */
 function identity(e: JournalRow, shared: string) {
   const ids = identities(e);
@@ -77,12 +84,22 @@ function identity(e: JournalRow, shared: string) {
   // The subscription usage the attempt's first session started at, when the agent reported one.
   const start = (e.quota ?? [])[0];
   const tip = start ? msg(str`Usage at session start (account-wide): ${accountReading(start)}`) : '';
-  // The reading belongs to one account: name it when the row has more than one, or a different one.
-  const own = start && ids.length === 1 && (start.credential ?? '') === ids[0];
-  const shown = start ? (own ? readingShort(start) : accountReading(start)) : '';
+  const shown = start ? readingIn(start, ids) : '';
   const tips = [tip, ...ids.map(credentialTip)].filter(Boolean).join('\n');
   if (shared) return start ? html`<span class="sub" title=${tips || nothing}><span class="q">${shown}</span></span>` : nothing;
   return html`<span class="sub" title=${tips || nothing}>${ids.map((c) => credentialLabel(c)).join(' → ')}${start ? html` <span class="q">${shown}</span>` : nothing}</span>`;
+}
+
+/**
+ * Why an attempt did not complete, run-relative: for a task that never started, its
+ * cause in words; for a row that failed, never ran or was partly done, its reason; ''
+ * otherwise.
+ */
+function whyText(e: JournalRow, outcomes: ReadonlyMap<string, TaskOutcome>, run: string): string {
+  const cause = e.stop === 'invalid_input' && outcomes.get(e.key) ? notStartedCause({ attempts: [e], cause: null }, outcomes, run) : '';
+  if (cause) return sentence(cause);
+  const notDone = !e.ok || !isLaunched(e) || e.stop === 'partial';
+  return notDone && e.reason ? runRelative(e.reason, run) : '';
 }
 
 /** The columns of the history. */
@@ -104,12 +121,8 @@ export function journalColumns(ctx: JournalColumnsContext): DataColumn<JournalRo
    * then its peak context when it passed the warning threshold of the context limit.
    */
   const reason = (e: JournalRow) => {
-    const ran = isLaunched(e);
     const sw = modelSwitch(e.hops, null, e.skipped_hops);
-    const run = ctx.run || e.run_id || '';
-    const own = ctx.outcomes.get(e.key);
-    const cause = e.stop === 'invalid_input' && own ? notStartedCause({ attempts: [e], cause: null }, ctx.outcomes, run) : '';
-    const why = cause ? sentence(cause) : (!e.ok || !ran || e.stop === 'partial') && e.reason ? runRelative(e.reason, run) : '';
+    const why = whyText(e, ctx.outcomes, ctx.run || e.run_id || '');
     const n = laterTry(e);
     const later = n ? msg(str`Task done on attempt ${n}`) : '';
     const warned = e.context_warned ? contextWarnedText(e) : '';

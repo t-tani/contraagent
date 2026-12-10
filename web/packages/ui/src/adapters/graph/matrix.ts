@@ -175,9 +175,16 @@ export function passMatrix(
 /** How a loop's units are sorted: as scheduled, most passes first, or the most severe state first. */
 export type MatrixSort = 'order' | 'passes' | 'state';
 
+/** A row's key under each sort: the lowest first. */
+const SORT_KEY: Record<MatrixSort, (r: MatrixRow) => number> = {
+  order: () => 0,
+  passes: (r) => -r.passes,
+  state: (r) => -SEVERITY[r.state],
+};
+
 /** `rows` sorted by `by`; a tie keeps the scheduled order. */
 export function sortRows(rows: readonly MatrixRow[], by: MatrixSort): MatrixRow[] {
   const ix = new Map(rows.map((r, i) => [r, i]));
-  const key = (r: MatrixRow) => (by === 'passes' ? -r.passes : by === 'state' ? -SEVERITY[r.state] : 0);
+  const key = SORT_KEY[by];
   return [...rows].sort((a, b) => key(a) - key(b) || (ix.get(a) ?? 0) - (ix.get(b) ?? 0));
 }

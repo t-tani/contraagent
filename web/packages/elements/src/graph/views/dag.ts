@@ -5,7 +5,7 @@ import { repeat } from 'lit/directives/repeat.js';
 import { toneAttr, type Tone } from '../../core/tone.js';
 import { stateCount } from '../../primitives/states.js';
 import { isPoint } from '../arrange.js';
-import { BAR_LIST, firstMark, gridOf, hlKeyOf, slotsOf, type GraphHost, type MarkGroup, type Slot } from '../host.js';
+import { BAR_LIST, firstMark, gridOf, hlKeyOf, markStep, slotsOf, type GraphHost, type MarkGroup, type Slot } from '../host.js';
 import { cycleIcon, innerIcon, toggleIcon } from '../icons.js';
 import type { Rect } from '../layout.js';
 import { asBar, barParts } from '../marks.js';
@@ -271,17 +271,8 @@ function onKey(h: GraphHost, e: KeyboardEvent, g: MarkGroup): void {
     if (s) h.act(s.m.id);
     return;
   }
-  const cur = h.active.get(g.id) ?? firstMark(slots);
-  const step: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: g.grid.cols, ArrowUp: -g.grid.cols };
-  let next: number;
-  if (e.key === 'Home') next = firstMark(slots);
-  else if (e.key === 'End') next = slots.length - 1 - [...slots].reverse().findIndex((m) => m !== null);
-  else if (step[e.key] !== undefined) {
-    const d = step[e.key] as number;
-    next = cur + d;
-    while (next >= 0 && next < slots.length && !slots[next]) next += Math.sign(d);
-    if (next < 0 || next >= slots.length) return;
-  } else return;
+  const next = markStep(slots, h.active.get(g.id) ?? firstMark(slots), e.key, g.grid.cols);
+  if (next === null) return;
   e.preventDefault();
   h.active.set(g.id, next);
   h.requestUpdate();
@@ -295,7 +286,8 @@ function toEdge(h: GraphHost, e: KeyboardEvent, g: MarkGroup): void {
   const lay = h.lay;
   const across = (id: string) => {
     const r = lay?.at[id];
-    return !r ? 0 : lay?.down ? r.x + r.w / 2 : r.y + r.h / 2;
+    if (!r) return 0;
+    return lay?.down ? r.x + r.w / 2 : r.y + r.h / 2;
   };
   const to = alongEdge({ drawn: h.arr.drawn, edges: h.drawn.edges, back: h.arr.back }, g.id, dir, across);
   e.preventDefault();

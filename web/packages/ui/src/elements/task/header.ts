@@ -1,6 +1,17 @@
 // The top of `ca-task-view`: the task's name, how it ended and a line of facts;
 // then the rest about it (who ran it, what it spent, a chip per finished attempt).
-import { deferredIn, isLaunched, runReadings, runRelative, spendOf, tryQuota, type JournalRow, type Spend } from '@contraagent/api';
+import {
+  deferredIn,
+  isLaunched,
+  runReadings,
+  runRelative,
+  spendOf,
+  tryQuota,
+  type JournalRow,
+  type PlanNode,
+  type Spend,
+  type TaskLaunch,
+} from '@contraagent/api';
 import { msg, str } from '@lit/localize';
 import { html, nothing, type TemplateResult } from 'lit';
 import { toneAttr } from '@contraagent/elements';
@@ -56,6 +67,13 @@ import { correctionsOf, hadSession, isPy, notStartedWhy, stateOf, type TaskConte
 /** Keys of `TaskDetail` the header shows itself; any other key (a `task_detail` callback's) is shown as JSON. */
 const SHOWN_KEYS = new Set(['key', 'rows', 'launches', 'stream', 'task_detail_error', 'definition', 'io', 'row_extras']);
 
+/** What happened to a task, as its header says it (`verdict`). */
+interface Verdict {
+  head: string;
+  why: string;
+  tone: Tone;
+}
+
 /** The status mark and the word a screen reader says for it: a partly done attempt is ok, with the mark of a state needing attention. */
 const mark = (r: JournalRow) =>
   r.stop === 'partial'
@@ -67,9 +85,8 @@ const mark = (r: JournalRow) =>
  * there is none) and its tone (`failed`, `attention`, `muted`, or none). The header shows the state on its facts
  * line and the cause on a line of its own, so a long cause does not push the facts apart.
  */
-function verdict(c: TaskContext): { head: string; why: string; tone: Tone } {
+function verdict(c: TaskContext): Verdict {
   const rows = c.detail.rows;
-  const tries = rows.filter(isLaunched);
   const last = rows[rows.length - 1];
   const state = stateOf(c);
   switch (state) {
@@ -82,6 +99,15 @@ function verdict(c: TaskContext): { head: string; why: string; tone: Tone } {
     }
     case 'skipped':
       return { head: msg('Skipped'), why: '', tone: 'muted' };
+    case 'cancelled':
+      return {
+        head: msg('Cancelled', {
+          id: 'verdict-cancelled',
+          desc: 'A task stopped because no part of the pipeline waited for its result any longer',
+        }),
+        why: runRelative(last?.reason, c.run),
+        tone: 'muted',
+      };
     case 'not_started':
       return { head: msg('Not started'), why: notStartedWhy(c), tone: 'attention' };
     case 'partial': {
@@ -90,20 +116,22 @@ function verdict(c: TaskContext): { head: string; why: string; tone: Tone } {
       return { head: msg('Partly done'), why, tone: 'attention' };
     }
     case 'failed': {
+      const tries = rows.filter(isLaunched).length;
       const why = runRelative(last?.reason, c.run) || stopLabel(last?.stop);
       return {
-        head:
-          tries.length > 1
-            ? msg(str`Failed on all ${tries.length} attempts`)
-            : msg('Failed', { id: 'verdict-failed', desc: 'A task that failed' }),
+        head: tries > 1 ? msg(str`Failed on all ${tries} attempts`) : msg('Failed', { id: 'verdict-failed', desc: 'A task that failed' }),
         why,
         tone: 'failed',
       };
     }
     default:
-      break;
+      return last ? doneVerdict(c, last) : { head: outcomeLabel(state), why: '', tone: 'neutral' };
   }
-  if (!last) return { head: outcomeLabel(state), why: '', tone: 'neutral' };
+}
+
+/** The verdict of a task done: what it took when it was not done at once (failed attempts, corrections, a model switch). */
+function doneVerdict(c: TaskContext, last: JournalRow): Verdict {
+  const tries = c.detail.rows.filter(isLaunched);
   const fails = tries.filter((r) => !r.ok);
   if (fails.length) {
     const why = runRelative(fails[0]?.reason, c.run) || stopLabel(fails[0]?.stop);
@@ -163,20 +191,13 @@ export function taskHeader(
   toggle: () => void,
 ): TemplateResult {
   const d = c.detail;
-  const live = c.live;
   const { rows, launches } = d;
   const py = isPy(d);
-  const session = hadSession(d);
-  const byTs = rows.slice().sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
-  const who = taskWho(c);
-  const otherModels = session ? [...new Set(byTs.map((r) => r.model).filter((x): x is string => !!x && x !== who.model))] : [];
-  const first = rows[0];
   const tries = rows.filter(isLaunched);
-  const unknownUsage = usageUnknownWords(usageUnknown(tries));
-  const extras = Object.entries(d).filter(([k]) => !SHOWN_KEYS.has(k));
   const { head, why, tone } = verdict(c);
   const kindName = py ? msg('Python task') : msg('Agent task');
   const node = c.plan?.nodes.find((n) => n.key === d.key);
+  const named = rows[0] ?? node;
   const spend = spendOf(rows);
   const wall = tries.reduce((t, r) => t + (r.wall_s || 0), 0);
   const rest = facts(spend ? usd(spend.cost) : '', tries.length ? fmtDur(wall) : '');
@@ -184,8 +205,8 @@ export function taskHeader(
   return html`<div class="taskmeta">
       <div class="tm-top ${open ? 'open' : ''}">
         <div class="tm-line" title=${key}>
-          ${executorIcon(py, kindName, `tm-av ${py ? 'py' : ''}`)}<span class="tm-name">${first ? kindUnit(first) : node ? kindUnit(node) : key.replace(/^python:/, '')}</span>
-          ${live ? pill({ text: msg('running'), tone: 'running' }) : nothing}
+          ${executorIcon(py, kindName, `tm-av ${py ? 'py' : ''}`)}<span class="tm-name">${named ? kindUnit(named) : key.replace(/^python:/, '')}</span>
+          ${c.live ? pill({ text: msg('running'), tone: 'running' }) : nothing}
         </div>
         <button type="button" class="tm-facts tm-toggle" aria-expanded=${open ? 'true' : 'false'} aria-controls="tm-more" @click=${toggle}>
           ${line}<span class="chev" aria-hidden="true">▾</span>
@@ -194,33 +215,10 @@ export function taskHeader(
         ${why ? html`<div class="verdict" data-tone=${toneAttr(tone)} title=${why}>${why}</div>` : nothing}
       </div>
       <div class="tm-more ${open ? 'open' : ''}" id="tm-more">
-        ${
-          node?.claims?.length
-            ? html`<div class="meta" title=${locksTip()}>
-              ${locksLabel()} ${node.claims.map((text) => pill({ text }))}
-            </div>`
-            : nothing
-        }
-        ${node?.priority ? html`<div class="meta" title=${priorityTip()}>${priorityText(node.priority)}</div>` : nothing}
-        ${node?.cwd ? html`<div class="meta" title=${workingDirectoryTip()}>${workingDirectoryText(node.cwd)}</div>` : nothing}
+        ${planLines(node)}
         ${rerunMeta(rows, node?.rerun)}
         ${stoppedFlowCalls(c)}
-        ${
-          session
-            ? html`<div class="whos">
-              ${tagChips([...whoTags(who), ...identityTags(tries)])}
-              ${
-                otherModels.length
-                  ? html`<span class="meta">${
-                      otherModels.length === 1
-                        ? msg(str`Earlier attempts used model ${otherModels[0] ?? ''}`)
-                        : msg(str`Earlier attempts used models ${listText(otherModels)}`)
-                    }</span>`
-                  : nothing
-              }
-            </div>`
-            : nothing
-        }
+        ${whoLine(c, tries)}
         ${
           launches.length
             ? html`<div class="meta">${launches.length === 1 ? msg('1 agent session running') : msg(str`${launches.length} agent sessions running`)}</div>`
@@ -228,39 +226,83 @@ export function taskHeader(
         }
         ${spendLine(spend, tries)}
         ${quotaLine(c, tries)}
-        ${
-          tries.length
-            ? html`<div class="runchips">${attemptNames(tries).map((name, i) => runChip(c, tries[i] as JournalRow, name, session, d.row_extras ?? []))}</div>`
-            : nothing
-        }
+        ${attemptChips(c, tries)}
         ${customLine(tries, d.row_extras ?? [])}
         ${searchFold(tries, onSearch)}
         ${changesFold(tries)}
         ${safetyFold(tries)}
-        ${
-          unreadEvents(tries)
-            ? html`<div class="meta unread" title=${msg('Events this contraagent version could not read (unread_events)')}>
-              <span aria-hidden="true">⚠</span> ${msg(str`Unrecognized events: ${unreadEvents(tries)}`)}
-            </div>`
-            : nothing
-        }
-        ${
-          unknownUsage
-            ? html`<div class="meta unread" title=${unknownUsage.tip}><span aria-hidden="true">⚠</span> ${unknownUsage.label}</div>`
-            : nothing
-        }
+        ${unreadLines(tries)}
         ${d.task_detail_error ? html`<div class="meta v-bad">${msg(str`The task_detail callback failed: ${d.task_detail_error ?? ''}`)}</div>` : nothing}
-        ${launches.map(
-          (lc) => html`<details class="launch">
-            <summary>${facts(msg(str`Process ${lc.pid ?? '—'}`), lc.key || '')}</summary>
-            <div class="meta">${facts(msg(str`Plugin ${lc.plugin || msg('none', { id: 'none', desc: 'An empty value' })}`), msg(str`Model ${lc.model || '—'}`), msg(str`Role ${lc.role || msg('none', { id: 'none', desc: 'An empty value' })}`))}</div>
-          </details>`,
-        )}
-        ${extras.map(
-          ([k, v]) => html`<details class="io-fold"><summary>${k}</summary><cae-json-tree .value=${v}></cae-json-tree></details>`,
-        )}
+        ${launches.map(launchFold)}
+        ${Object.entries(d)
+          .filter(([k]) => !SHOWN_KEYS.has(k))
+          .map(([k, v]) => html`<details class="io-fold"><summary>${k}</summary><cae-json-tree .value=${v}></cae-json-tree></details>`)}
       </div>
     </div>`;
+}
+
+/** What the plan says of the task beyond its name: the locks it holds, its priority and its working directory. */
+function planLines(node: PlanNode | undefined) {
+  if (!node) return nothing;
+  return html`${
+    node.claims?.length
+      ? html`<div class="meta" title=${locksTip()}>
+              ${locksLabel()} ${node.claims.map((text) => pill({ text }))}
+            </div>`
+      : nothing
+  }
+    ${node.priority ? html`<div class="meta" title=${priorityTip()}>${priorityText(node.priority)}</div>` : nothing}
+    ${node.cwd ? html`<div class="meta" title=${workingDirectoryTip()}>${workingDirectoryText(node.cwd)}</div>` : nothing}`;
+}
+
+/** Who ran the task (agent, model, role, identity), and the other models its earlier attempts used; nothing for a task with no agent session. */
+function whoLine(c: TaskContext, tries: JournalRow[]) {
+  if (!hadSession(c.detail)) return nothing;
+  const who = taskWho(c);
+  const byTs = c.detail.rows.slice().sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
+  const others = [...new Set(byTs.map((r) => r.model).filter((x): x is string => !!x && x !== who.model))];
+  return html`<div class="whos">
+    ${tagChips([...whoTags(who), ...identityTags(tries)])}
+    ${
+      others.length
+        ? html`<span class="meta">${
+            others.length === 1
+              ? msg(str`Earlier attempts used model ${others[0] ?? ''}`)
+              : msg(str`Earlier attempts used models ${listText(others)}`)
+          }</span>`
+        : nothing
+    }
+  </div>`;
+}
+
+/** A chip per finished attempt. */
+function attemptChips(c: TaskContext, tries: JournalRow[]) {
+  if (!tries.length) return nothing;
+  const session = hadSession(c.detail);
+  const extras = c.detail.row_extras ?? [];
+  return html`<div class="runchips">${attemptNames(tries).map((name, i) => runChip(c, tries[i] as JournalRow, name, session, extras))}</div>`;
+}
+
+/** What the attempts reported that this version could not read: events it does not know, and usage left out. */
+function unreadLines(tries: JournalRow[]) {
+  const unread = unreadEvents(tries);
+  const unknownUsage = usageUnknownWords(usageUnknown(tries));
+  return html`${
+    unread
+      ? html`<div class="meta unread" title=${msg('Events this contraagent version could not read (unread_events)')}>
+              <span aria-hidden="true">⚠</span> ${msg(str`Unrecognized events: ${unread}`)}
+            </div>`
+      : nothing
+  }
+    ${unknownUsage ? html`<div class="meta unread" title=${unknownUsage.tip}><span aria-hidden="true">⚠</span> ${unknownUsage.label}</div>` : nothing}`;
+}
+
+/** An agent session running now: its process and key, and under them its plugin, model and role. */
+function launchFold(lc: TaskLaunch) {
+  return html`<details class="launch">
+    <summary>${facts(msg(str`Process ${lc.pid ?? '—'}`), lc.key || '')}</summary>
+    <div class="meta">${facts(msg(str`Plugin ${lc.plugin || msg('none', { id: 'none', desc: 'An empty value' })}`), msg(str`Model ${lc.model || '—'}`), msg(str`Role ${lc.role || msg('none', { id: 'none', desc: 'An empty value' })}`))}</div>
+  </details>`;
 }
 
 /** The identities the task's attempts authenticated as (each hop's, when a model switch changed it). */

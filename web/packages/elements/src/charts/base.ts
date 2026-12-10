@@ -30,6 +30,34 @@ function measureText(text: string, font: string): number {
   return w;
 }
 
+/**
+ * The item a key moves to, of `n` items in rows of `row`, from `at` (null: none): an
+ * arrow key by one or by a row, kept in range, and from none to the first or the last;
+ * Home and End to the first and the last; Escape to none. Undefined for another key.
+ */
+function stepTo(key: string, at: number | null, n: number, row: number): number | null | undefined {
+  const by = new Map([
+    ['ArrowRight', 1],
+    ['ArrowLeft', -1],
+    ['ArrowDown', row],
+    ['ArrowUp', -row],
+  ]).get(key);
+  if (by) {
+    if (at === null) return by > 0 ? 0 : n - 1;
+    return Math.min(n - 1, Math.max(0, at + by));
+  }
+  switch (key) {
+    case 'Home':
+      return 0;
+    case 'End':
+      return n - 1;
+    case 'Escape':
+      return null;
+    default:
+      return undefined;
+  }
+}
+
 export abstract class ChartElement extends LitElement {
   static override styles = [
     base,
@@ -162,16 +190,8 @@ export abstract class ChartElement extends LitElement {
   private readonly onKey = (e: KeyboardEvent): void => {
     const n = this.itemCount();
     if (!n || e.altKey) return;
-    const at = this.active;
-    let next: number | null = at;
-    const row = this.rowLength();
-    const by = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowDown' ? row : e.key === 'ArrowUp' ? -row : 0;
-    if (by) next = at === null ? (by > 0 ? 0 : n - 1) : Math.min(n - 1, Math.max(0, at + by));
-    else if (e.key === 'Home') next = 0;
-    else if (e.key === 'End') next = n - 1;
-    else if (e.key === 'Escape') next = null;
-    else return;
-    if (next === at) return;
+    const next = stepTo(e.key, this.active, n, this.rowLength());
+    if (next === undefined || next === this.active) return;
     e.preventDefault();
     this.active = next;
   };
