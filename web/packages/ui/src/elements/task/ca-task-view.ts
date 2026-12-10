@@ -36,6 +36,9 @@ const viewLabel = (): Record<TaskView, string> => ({
   definition: msg('Definition'),
 });
 
+/** How the transcript is drawn beside each view: whole on its own view, only its round picker beside the input, hidden beside the others. */
+const TRANSCRIPT_MODE: Record<TaskView, CaTranscript['mode']> = { transcript: 'full', input: 'tabs', output: 'none', definition: 'none' };
+
 /**
  * One task: a short header (its name, how it ended, a line of facts); the rest
  * about it (who ran it, every finished attempt), beside the views on a wide view
@@ -134,7 +137,7 @@ export class CaTaskView extends LitElement {
       <div class="body" id="tv-body" role="tabpanel" aria-labelledby=${`tv-${view}`}>${
         d.stream
           ? html`<ca-transcript .run=${this.run} .stream=${d.stream} base-url=${this.baseUrl} .client=${this.client} .live=${c.live} .shownWho=${taskWho(c)}
-            .rows=${d.rows} .round=${this.round} mode=${view === 'transcript' ? 'full' : view === 'input' ? 'tabs' : 'none'}
+            .rows=${d.rows} .round=${this.round} mode=${TRANSCRIPT_MODE[view]}
             @ca-rounds=${(e: CustomEvent<RoundsChangedDetail>) => {
               this.launches = e.detail.launches;
               this.shownRound = e.detail.shown;

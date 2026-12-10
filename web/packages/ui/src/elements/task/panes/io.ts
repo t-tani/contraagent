@@ -9,6 +9,7 @@ import {
   runStarts,
   tryQuota,
   type DownstreamTask,
+  type InputFileCheck,
   type JournalRow,
   type Lineage,
   type Outcome,
@@ -17,7 +18,7 @@ import {
 } from '@contraagent/api';
 import { msg, str } from '@lit/localize';
 import { html, nothing, type TemplateResult } from 'lit';
-import { pill } from '@contraagent/elements/primitives';
+import { pill, type PillSpec } from '@contraagent/elements/primitives';
 import '@contraagent/elements/json-tree/define';
 import { facts, kindUnit, tokenCount, usd } from '../../../words/format.js';
 import { attemptLabel, attemptNames, credentialLabel, credentialTip, outcomeLabel, stopLabel } from '../../../words/index.js';
@@ -86,14 +87,19 @@ export function inputPane(c: TaskContext): TemplateResult {
     ${isPy(d) ? nothing : promptSection(c)}`;
 }
 
+/** How an input file's check looks: the same content is done, a changed one failed, one not checked yet pending. */
+const CHECK_LOOK: Record<InputFileCheck, Pick<PillSpec, 'tone' | 'mark'>> = {
+  passed: { tone: 'done', mark: 'done' },
+  refused: { tone: 'failed', mark: 'failed' },
+  not_checked: { tone: 'neutral', mark: 'pending' },
+};
+
 /**
  * One input file of the task (an `InputFile` param): its check at the start, its path
  * (with its input root), the param that holds it, its hash, and the earlier task whose
  * output file it is.
  */
 function inputFileCard(c: TaskContext, f: TaskInputFile) {
-  const tone = f.check === 'passed' ? 'done' : f.check === 'refused' ? 'failed' : 'neutral';
-  const mark = f.check === 'passed' ? 'done' : f.check === 'refused' ? 'failed' : 'pending';
   const writer = f.writer ? (c.detail.io.upstream.find((u) => u.key === f.writer) ?? c.outcomes.get(f.writer)) : undefined;
   const origin = f.writer
     ? html`<span>${msg(html`Output of ${taskLink(c, writer ?? { key: f.writer, kind: f.writer, unit: '' })}`)}</span>`
@@ -101,7 +107,7 @@ function inputFileCard(c: TaskContext, f: TaskInputFile) {
   const rooted = inputRootPath(f);
   const tip = f.root && f.root !== 'out' ? inputRootTip(f.root, f.path) : f.path;
   return html`<div class="io-card one infile">
-    <div class="io-hd">${pill({ text: inputFileCheckWord(f.check), tone, mark })}<span class="jmono ct-path" title=${tip}>${rooted ?? runRelative(f.path, c.run)}</span></div>
+    <div class="io-hd">${pill({ text: inputFileCheckWord(f.check), ...CHECK_LOOK[f.check] })}<span class="jmono ct-path" title=${tip}>${rooted ?? runRelative(f.path, c.run)}</span></div>
     <div class="meta io-from"><span title=${f.sha256}>${facts(msg(str`Param ${f.param}`), `sha256 ${f.sha256.slice(0, 12)}`)}</span>${
       f.writer ? html` | ${origin}` : nothing
     }</div>
@@ -165,23 +171,19 @@ function promptSection(c: TaskContext) {
   const names = attemptNames(ran);
   const starts = runStarts(ran);
   const prompt = c.launches[shown]?.prompt ?? '';
-  const state = stateOf(c);
   return html`<h4 class="sect-h">${msg('Prompt')}${
     n > 1 && info
       ? html` <span class="meta">${roundLabel(info, tries, names[info.tryNo - 1])}: ${roundWhy(info, starts[info.tryNo - 1] !== starts[info.tryNo - 2])}</span>`
       : nothing
   }</h4>
-    ${
-      prompt
-        ? promptText(prompt)
-        : html`<div class="meta">${
-            d.stream
-              ? msg('Loading…')
-              : hadSession(d)
-                ? facts(msg('No prompt'), msg('not saved (keep_transcripts = false)'))
-                : facts(msg('No prompt'), outcomeLabel(state))
-          }</div>`
-    }`;
+    ${prompt ? promptText(prompt) : html`<div class="meta">${noPrompt(c)}</div>`}`;
+}
+
+/** Why the round shows no prompt: its transcript is loading, the run did not keep it, or the task had no agent session. */
+function noPrompt(c: TaskContext): string {
+  if (c.detail.stream) return msg('Loading…');
+  if (hadSession(c.detail)) return facts(msg('No prompt'), msg('not saved (keep_transcripts = false)'));
+  return facts(msg('No prompt'), outcomeLabel(stateOf(c)));
 }
 
 /** Per attempt that reported any: tokens, API calls, cost and identity; per hop under a model switch. */
