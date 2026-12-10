@@ -37,6 +37,12 @@ The modules are those of `src/contraagent/_internal/`.
 A description holds the fields that its module decides by. What only travels with
 a task or a result is left out, and the first comment of each file says what.
 
+The descriptions take it that only the pipeline's process writes a run's records. A task's
+coding agent runs as the same user and can write them too
+([What a task's coding agent can reach](../src/contraagent/docs/security.md#what-a-tasks-coding-agent-can-reach));
+what it writes there is not described. A write that a full disk or a lost power cut short
+is described (`Runs/Files.lean`).
+
 ## What is proved
 
 `Contraagent/Dispatch/Queue/Keys.lean` proves that no two tasks of one key are queued
