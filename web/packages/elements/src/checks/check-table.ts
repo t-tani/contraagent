@@ -5,6 +5,8 @@ import { base } from '../styles/index.js';
 import { checkTableStyles, verdictStyles } from './styles.js';
 import { DEFAULT_CHECK_TABLE_STRINGS, type CheckRow, type CheckTableStrings, type Verdict } from './types.js';
 
+const VERDICT_MARKS: Partial<Record<Verdict, string>> = { pass: '✓', fail: '✕' };
+
 /**
  * A verdict in words (`.verdict`, `data-verdict`; `verdictStyles`): ✓ before a
  * pass, ✕ before a failure, hidden from screen readers, which read the word.
@@ -12,7 +14,7 @@ import { DEFAULT_CHECK_TABLE_STRINGS, type CheckRow, type CheckTableStrings, typ
  */
 export function verdict(v: Verdict, label: string, tip = ''): TemplateResult | typeof nothing {
   if (v === 'none' && !label) return nothing;
-  const mark = v === 'pass' ? '✓' : v === 'fail' ? '✕' : '';
+  const mark = VERDICT_MARKS[v];
   return html`<span class="verdict" part="verdict" data-verdict=${v} title=${tip || nothing}>${
     mark ? html`<span aria-hidden="true">${mark}</span> ` : nothing
   }${label}</span>`;

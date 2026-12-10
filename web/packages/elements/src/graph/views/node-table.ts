@@ -2,6 +2,7 @@
 import { html, nothing } from 'lit';
 import { repeat } from 'lit/directives/repeat.js';
 import { FRAME_MIN, FRAME_SHARE } from '../../core/frame.js';
+import { push } from '../arrange.js';
 import type { GraphHost } from '../host.js';
 import { cycleIcon, innerIcon } from '../icons.js';
 import type { EdgeStyle, GraphInput, GraphNode } from '../types.js';
@@ -16,7 +17,8 @@ export function neighbours(
 ): { solid: string[]; dotted: string[]; dashed: string[]; later: string[] } {
   const label = (id: string) => {
     const x = nodes.get(id);
-    return !x ? id : x.cluster ? inCluster(x.label) : x.label;
+    if (!x) return id;
+    return x.cluster ? inCluster(x.label) : x.label;
   };
   const ix = indexOf(g);
   const stubs = ix.stubsTo.get(n.id) ?? [];
@@ -45,12 +47,11 @@ const indexes = new WeakMap<Links, LinkIndex>();
 function indexOf(g: Links): LinkIndex {
   let ix = indexes.get(g);
   if (!ix) {
-    const add = <T>(m: Map<string, T[]>, k: string, v: T) => (m.get(k) ?? m.set(k, []).get(k))?.push(v);
     ix = { stubsTo: new Map(), edgesTo: new Map(), edgesFrom: new Map() };
-    for (const s of g.stubs) add(ix.stubsTo, s.to, s);
+    for (const s of g.stubs) push(ix.stubsTo, s.to, s);
     for (const e of g.edges) {
-      add(ix.edgesTo, e.to, e);
-      add(ix.edgesFrom, e.from, e);
+      push(ix.edgesTo, e.to, e);
+      push(ix.edgesFrom, e.from, e);
     }
     indexes.set(g, ix);
   }
