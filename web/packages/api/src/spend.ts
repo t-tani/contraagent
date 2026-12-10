@@ -67,7 +67,10 @@ function group(journal: readonly JournalRow[], idOf: (r: JournalRow) => string):
     addRow(total, r);
     const id = idOf(r);
     let g = by.get(id);
-    if (!g) by.set(id, (g = { id, kind: r.kind, unit: r.unit ?? '', spend: emptySpend(), share: null }));
+    if (!g) {
+      g = { id, kind: r.kind, unit: r.unit ?? '', spend: emptySpend(), share: null };
+      by.set(id, g);
+    }
     addRow(g.spend, r);
   }
   const out = [...by.values()].filter((g) => g.spend.reported);
