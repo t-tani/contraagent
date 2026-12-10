@@ -27,6 +27,9 @@ const composing = (e: KeyboardEvent): boolean => e.isComposing || e.keyCode === 
 /** The id of the option at `i` in the visible list. */
 const optionId = (i: number) => `run-${i}`;
 
+/** The tasks a run's line counts after those done, by how they ended. */
+const COUNTED = ['failed', 'not_started', 'partial', 'skipped', 'cancelled', 'running', 'waiting', 'not_run'] as const;
+
 const ago = (r: RunSummary) => {
   const t = Date.parse(r.last_ts || '');
   return Number.isNaN(t) ? Infinity : (Date.now() - t) / 1000;
@@ -204,8 +207,7 @@ export class CaRunPicker extends LitElement {
   override render() {
     const groups = this.groups().filter((g) => g[2].length);
     const rows = groups.flatMap((g) => g[2]);
-    // While nothing is searched, the pages of no run come first: the trends, and on a hub the hosts.
-    const pages: Exclude<Page, ''>[] = this.q.trim() ? [] : this.hub ? ['trends', 'hosts'] : ['trends'];
+    const pages = this.pages();
     const opts: Option[] = [...pages, ...rows];
     const active = opts[this.kb] !== undefined ? optionId(this.kb) : nothing;
     const search = html`<input type="search" placeholder=${msg('Search runs')} aria-label=${msg('Search runs')} autocomplete="off" autocapitalize="off" spellcheck="false" .value=${this.q}
@@ -236,6 +238,12 @@ export class CaRunPicker extends LitElement {
       </div>`;
   }
 
+  /** The pages of no run, the first options while nothing is searched: the trends, and on a hub the hosts. */
+  private pages(): PageOption[] {
+    if (this.q.trim()) return [];
+    return this.hub ? ['trends', 'hosts'] : ['trends'];
+  }
+
   /** The host filter: every host with runs. */
   private hostFilter() {
     return html`<select aria-label=${msg('Host')} title=${msg('Host')}
@@ -252,14 +260,10 @@ export class CaRunPicker extends LitElement {
   private counts(r: RunSummary): string {
     const t = r.tasks;
     const parts = [msg(str`${t.done} of ${t.total} tasks done`)];
-    if (t.failed) parts.push(stateCount('failed', t.failed));
-    if (t.not_started) parts.push(stateCount('not_started', t.not_started));
-    if (t.partial) parts.push(stateCount('partial', t.partial));
-    if (t.skipped) parts.push(stateCount('skipped', t.skipped));
-    if (t.cancelled) parts.push(stateCount('cancelled', t.cancelled));
-    if (t.running) parts.push(stateCount('running', t.running));
-    if (t.waiting) parts.push(stateCount('waiting', t.waiting));
-    if (t.not_run) parts.push(stateCount('not_run', t.not_run));
+    for (const state of COUNTED) {
+      const n = t[state];
+      if (n) parts.push(stateCount(state, n));
+    }
     const s = took(r);
     if (s != null) parts.push(msg(str`took ${fmtDur(s)}`));
     if (r.cost_usd !== null && r.cost_usd !== undefined) parts.push(usd(r.cost_usd));
@@ -279,31 +283,43 @@ export class CaRunPicker extends LitElement {
   }
 
   /** An option: a run, or a page of no run. */
-  private item(r: Option, i: number) {
-    const page = typeof r === 'string' ? r : null;
-    const cur = page ? page === this.page : !this.page && (r as RunSummary).run === this.current;
+  private item(o: Option, i: number) {
+    const page = typeof o === 'string';
+    const cur = page ? o === this.page : !this.page && o.run === this.current;
     const cls = `item${cur ? ' cur' : ''}${i === this.kb ? ' kb' : ''}`;
     // An option of the listbox: the search field keeps the focus and names the active option (`aria-activedescendant`).
     return html`<div class=${cls} id=${optionId(i)} role="option" aria-selected=${i === this.kb ? 'true' : 'false'}
-      aria-current=${cur ? (page ? 'page' : 'true') : nothing} @click=${() => this.pick(r)}>
-      ${
-        typeof r !== 'string'
-          ? html`<span class="dot" data-tone=${toneAttr(runTone(runActivity(r), r.tasks))} aria-hidden="true"></span><span class="nm"
-              title=${this.hub ? r.run : nothing}>${this.hub ? runIdOf(r) : r.run}${runMark(r) ? html` ${pill({ ...runMark(r)!, tone: 'muted' })}` : nothing}</span>
-            ${this.when(r)}
-            <span class="sub">
-              ${r.run_group && r.run_group !== runIdOf(r) ? html`<span>${msg(str`Run group ${r.run_group}`)}</span>` : nothing}              <span title=${accountsTip(r.quota ?? [])}>${this.counts(r)}</span>
-            </span>`
-          : page === 'hosts'
-            ? html`<span aria-hidden="true">⊞</span><span class="nm">${msg('Hosts')}</span><span class="when page">${hostsLine(this.hosts)}</span>`
-            : html`<span aria-hidden="true">▥</span><span class="nm" title=${trendsTip()}>${trendsTitle()}</span>`
-      }
+      aria-current=${cur ? (page ? 'page' : 'true') : nothing} @click=${() => this.pick(o)}>
+      ${page ? this.pageOption(o) : this.runOption(o)}
     </div>`;
+  }
+
+  /** A run's option: its status dot, its name (on a hub, without the host its group names), its state or age, its run group and its counts. */
+  private runOption(r: RunSummary) {
+    const mark = runMark(r);
+    return html`<span class="dot" data-tone=${toneAttr(runTone(runActivity(r), r.tasks))} aria-hidden="true"></span><span class="nm"
+        title=${this.hub ? r.run : nothing}>${this.hub ? runIdOf(r) : r.run}${mark ? html` ${pill({ ...mark, tone: 'muted' })}` : nothing}</span>
+      ${this.when(r)}
+      <span class="sub">
+        ${r.run_group && r.run_group !== runIdOf(r) ? html`<span>${msg(str`Run group ${r.run_group}`)}</span>` : nothing}
+        <span title=${accountsTip(r.quota ?? [])}>${this.counts(r)}</span>
+      </span>`;
+  }
+
+  /** A page of no run's option: its sign and its name, and for the hosts the line that sums them up. */
+  private pageOption(page: PageOption) {
+    if (page === 'hosts') {
+      return html`<span aria-hidden="true">⊞</span><span class="nm">${msg('Hosts')}</span><span class="when page">${hostsLine(this.hosts)}</span>`;
+    }
+    return html`<span aria-hidden="true">▥</span><span class="nm" title=${trendsTip()}>${trendsTitle()}</span>`;
   }
 }
 
+/** A page of no run, as an option. */
+type PageOption = Exclude<Page, ''>;
+
 /** An option of the list: a run, or a page of no run. */
-type Option = RunSummary | Exclude<Page, ''>;
+type Option = RunSummary | PageOption;
 
 declare global {
   interface HTMLElementTagNameMap {
