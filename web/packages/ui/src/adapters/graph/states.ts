@@ -1,5 +1,6 @@
 // A task's states by severity: the one a mark of several tasks shows.
 import type { PlanNode, TaskState } from '@contraagent/api';
+import type { NodeCounts } from './types.js';
 
 export const SEVERITY: Record<TaskState, number> = {
   failed: 7,
@@ -18,3 +19,16 @@ export const worstState = (nodes: readonly PlanNode[]): TaskState =>
 
 export const worstOf = (states: readonly TaskState[]): TaskState =>
   states.reduce<TaskState>((a, s) => (SEVERITY[s] > SEVERITY[a] ? s : a), 'done');
+
+/** No tasks, by state: every count 0. */
+export const noCounts = (): NodeCounts => ({
+  total: 0,
+  done: 0,
+  partial: 0,
+  failed: 0,
+  running: 0,
+  pending: 0,
+  skipped: 0,
+  blocked: 0,
+  cancelled: 0,
+});

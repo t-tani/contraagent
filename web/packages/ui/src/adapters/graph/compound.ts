@@ -13,22 +13,13 @@
 // the cluster of the function around it rather than into a cluster of its own, which
 // is then named by the path of both ("topic_work › write_batches"): a chain of single
 // calls is one box, as an editor's compact folders show a chain of single folders.
-import { isPython, type FlowCallNode, type Plan } from '@contraagent/api';
-import {
-  cmpPasses,
-  indexOf,
-  loopsAt,
-  passesAt,
-  placeOf,
-  push,
-  shortName,
-  startsWith,
-  type FlowIndex,
-  type FlowTask,
-} from './flow-index.js';
+import { isPython, type Plan, type PlanNode } from '@contraagent/api';
+import { failedCalls, indexOf, placeOf, push, startsWith, type FlowIndex, type FlowTask } from './flow-index.js';
 import { arrange, extentOf } from '@contraagent/elements/graph';
-import { projectTasks, shapeOf, stronger, type Projection } from './project.js';
-import type { EdgeType, FlowBox, GraphEdge, GraphNode, GraphStub, LayerModel, LoopBox, NodeCounts } from './types.js';
+import { layerLinks, type Drawn } from './links.js';
+import { projectTasks, shapeOf } from './project.js';
+import { noCounts } from './states.js';
+import type { FlowBox, GraphNode, LayerMark, LayerModel, LoopBox, NodeCounts } from './types.js';
 
 /** Between a function's place and the id of an item drawn inside it. */
 export const IN_SEP = '::';
@@ -86,9 +77,6 @@ export interface OpenChoice {
   maxSpan?: number;
 }
 
-/** A failed or closed flow call (`raised`, `closed`). */
-const stopped = (c: FlowCallNode | undefined) => c?.state === 'raised' || c?.state === 'closed';
-
 /** The flow call `call` (dotted, `a.b.c`) or one around it (`a.b`, `a`) is in `raised`: one look per dot, not one per call raised. */
 export function inRaised(call: string, raised: ReadonlySet<string>): boolean {
   if (!raised.size) return false;
@@ -97,64 +85,60 @@ export function inRaised(call: string, raised: ReadonlySet<string>): boolean {
   return false;
 }
 
+/** A place of task `t`'s flow path, at depth `d`, before any task is counted in it: `depth` levels below the layer shown, in the place `parent`. */
+function newPlace(t: FlowTask, d: number, depth: number, parent: string | null): PlaceStats {
+  const p = placeOf(t, d);
+  const layer = t.path.slice(0, d);
+  return {
+    key: placeKey(layer, p.id),
+    layer,
+    id: p.id,
+    name: p.name,
+    depth,
+    loops: p.loops,
+    file: d > 0 ? (t.frames[d - 1]?.file ?? '') : '',
+    counts: noCounts(),
+    tasks: 0,
+    agent: 0,
+    failed: 0,
+    running: 0,
+    stuck: 0,
+    errors: false,
+    kids: new Set(),
+    fns: new Set(),
+    parent,
+  };
+}
+
+/** Counts task `n` in the place `s`: by state, as an agent's, and as failed, running or stuck (`live`: a pending task is waiting). */
+function count(s: PlaceStats, n: PlanNode, live: boolean): void {
+  const st = n.state;
+  s.tasks += 1;
+  s.counts.total += 1;
+  s.counts[st] += 1;
+  if (!isPython(n)) s.agent += 1;
+  if (st === 'failed') s.failed += 1;
+  else if (st === 'running') s.running += 1;
+  else if (st === 'blocked' || (st === 'pending' && !live)) s.stuck += 1;
+}
+
 /** Every function place under the layer `focus`, with what it holds. */
 export function placeStats(ix: FlowIndex, focus: readonly string[], live = false): Map<string, PlaceStats> {
-  const d0 = focus.length;
   const out = new Map<string, PlaceStats>();
-  const raised = new Set<string>();
-  if (ix.calls) for (const c of ix.calls.values()) if (stopped(c)) raised.add(c.id);
+  const failed = failedCalls(ix);
   for (const t of ix.tasks) {
     if (!startsWith(t.path, focus)) continue;
-    const st = t.n.state;
-    const callErr = !!t.call && inRaised(t.call, raised);
+    const errors = !!t.call && inRaised(t.call, failed);
     let parent: string | null = null;
-    for (let d = d0; d < t.path.length; d++) {
-      const p = placeOf(t, d);
-      const layer = t.path.slice(0, d);
-      const key = placeKey(layer, p.id);
+    for (let d = focus.length; d < t.path.length; d++) {
+      const key = placeKey(t.path.slice(0, d), placeOf(t, d).id);
       let s = out.get(key);
       if (!s) {
-        const counts: NodeCounts = {
-          total: 0,
-          done: 0,
-          partial: 0,
-          failed: 0,
-          running: 0,
-          pending: 0,
-          skipped: 0,
-          blocked: 0,
-          cancelled: 0,
-        };
-        const file = d > 0 ? (t.frames[d - 1]?.file ?? '') : '';
-        s = {
-          key,
-          layer,
-          id: p.id,
-          name: p.name,
-          depth: d - d0,
-          loops: p.loops,
-          file,
-          counts,
-          tasks: 0,
-          agent: 0,
-          failed: 0,
-          running: 0,
-          stuck: 0,
-          errors: false,
-          kids: new Set(),
-          fns: new Set(),
-          parent,
-        };
+        s = newPlace(t, d, d - focus.length, parent);
         out.set(key, s);
       }
-      s.tasks += 1;
-      s.counts.total += 1;
-      s.counts[st] += 1;
-      if (!isPython(t.n)) s.agent += 1;
-      if (st === 'failed') s.failed += 1;
-      else if (st === 'running') s.running += 1;
-      else if (st === 'blocked' || (st === 'pending' && !live)) s.stuck += 1;
-      if (callErr) s.errors = true;
+      count(s, t.n, live);
+      if (errors) s.errors = true;
       const next = placeOf(t, d + 1);
       s.kids.add(next.id);
       if (next.type === 'flow') s.fns.add(placeKey(t.path.slice(0, d + 1), next.id));
@@ -180,6 +164,20 @@ export const notable = (s: PlaceStats, toward: ReadonlySet<string> = new Set()):
 /** Its degree of interest: its interest less its distance from the layer shown. */
 export const doi = (s: PlaceStats, toward?: ReadonlySet<string>): number => interest(s, toward) - 1.5 * s.depth;
 
+/** The item of `xs` with the highest score, the first of equals; undefined when there is none. */
+function best<T>(xs: Iterable<T>, score: (x: T) => number): T | undefined {
+  let top: T | undefined;
+  let topScore = -Infinity;
+  for (const x of xs) {
+    const v = score(x);
+    if (v > topScore) {
+      top = x;
+      topScore = v;
+    }
+  }
+  return top;
+}
+
 /**
  * The places to draw open: the reader's own, then, while the drawing stays within
  * `budget` nodes, the rest in order of their degree of interest (a place's own
@@ -191,28 +189,21 @@ export function chooseOpen(stats: ReadonlyMap<string, PlaceStats>, rootIds: numb
   const auto: string[] = [];
   const closed = c.closed ?? new Set<string>();
   const forced = c.open ?? new Set<string>();
+  const score = (k: string): number => (forced.has(k) ? Infinity : doi(stats.get(k) as PlaceStats, c.toward));
   let visible = rootIds;
   const cands = new Set([...stats.values()].filter((s) => s.parent === null).map((s) => s.key));
-  while (cands.size) {
-    let best: PlaceStats | null = null;
-    let bestScore = -Infinity;
-    for (const k of cands) {
-      const s = stats.get(k) as PlaceStats;
-      const score = forced.has(k) ? Infinity : doi(s, c.toward);
-      if (score > bestScore) {
-        best = s;
-        bestScore = score;
-      }
-    }
-    if (!best) break;
-    cands.delete(best.key);
-    if (closed.has(best.key)) continue;
-    const cost = best.kids.size - 1;
-    if (!forced.has(best.key) && !c.all && (visible + cost > c.budget || !notable(best, c.toward))) continue;
-    open.add(best.key);
-    if (!forced.has(best.key)) auto.push(best.key);
+  for (let k = best(cands, score); k !== undefined; k = best(cands, score)) {
+    cands.delete(k);
+    if (closed.has(k)) continue;
+    const s = stats.get(k) as PlaceStats;
+    const cost = s.kids.size - 1;
+    const own = forced.has(k);
+    const fits = visible + cost <= c.budget && notable(s, c.toward);
+    if (!own && !c.all && !fits) continue;
+    open.add(k);
+    if (!own) auto.push(k);
     visible += cost;
-    for (const f of best.fns) cands.add(f);
+    for (const f of s.fns) cands.add(f);
   }
   return { open, auto };
 }
@@ -261,6 +252,86 @@ export function compound(plan: Plan, focus: readonly string[], choice: OpenChoic
   return { model, open, stats };
 }
 
+/** The id of item `id` of the layer drawn in the open place `k` ('': the layer shown). */
+const prefix = (k: string, id: string): string => (k === '' ? id : `${k}${IN_SEP}${id}`);
+
+/**
+ * Where each task is drawn with the places `open` drawn open: in the innermost open place
+ * on its flow path ('' for the layer shown, at depth `d0`), at that place's layer. And
+ * each of those places' tasks: every task under it, those of the places open in it too.
+ */
+function containers(
+  inside: readonly FlowTask[],
+  d0: number,
+  open: ReadonlySet<string>,
+): { drawn: Map<string, Drawn>; tasks: Map<string, FlowTask[]> } {
+  const drawn = new Map<string, Drawn>();
+  const tasks = new Map<string, FlowTask[]>([['', []]]);
+  for (const t of inside) {
+    let d = d0;
+    let key = '';
+    tasks.get('')?.push(t);
+    for (; d < t.path.length; d++) {
+      const k = placeKey(t.path.slice(0, d), placeOf(t, d).id);
+      if (!open.has(k)) break;
+      key = k;
+      push(tasks, k, t);
+    }
+    drawn.set(t.n.key, { node: prefix(key, placeOf(t, d).id), depth: d });
+  }
+  return { drawn, tasks };
+}
+
+/** The layer each container draws ('': the layer shown), as its own tasks project it. */
+type Layers = ReadonlyMap<string, LayerModel>;
+
+/** Place `s`'s node as the layer around it draws it closed. */
+const closedNode = (s: PlaceStats, layers: Layers): GraphNode | undefined => layers.get(s.parent ?? '')?.nodes.find((n) => n.id === s.id);
+
+/** Place `s` is drawn in the cluster of the place around it: that place's layer holds it as its only function, outside any loop box. */
+function merges(s: PlaceStats, layers: Layers): boolean {
+  if (s.parent === null) return false;
+  const fns = layers.get(s.parent)?.nodes.filter((n) => n.type === 'flow') ?? [];
+  return fns.length === 1 && fns[0]?.id === s.id && !fns[0]?.box;
+}
+
+/** The cluster an open place's content goes in: its own, or that of the place around it it merges into. */
+function clusterOf(k: string, stats: ReadonlyMap<string, PlaceStats>, layers: Layers): string {
+  const s = stats.get(k);
+  return s && merges(s, layers) ? clusterOf(s.parent as string, stats, layers) : `${FLOW_BOX}${k}`;
+}
+
+/**
+ * The functions drawn open, for the open places `keys` (outer ones first): a cluster
+ * per place that does not merge into the one around it, drawn in its node's loop box or
+ * in the cluster around it, with the parts of its chain.
+ */
+function flowBoxes(keys: readonly string[], stats: ReadonlyMap<string, PlaceStats>, layers: Layers): FlowBox[] {
+  const fns = new Map<string, FlowBox>();
+  for (const k of keys) {
+    const s = stats.get(k) as PlaceStats;
+    const own = closedNode(s, layers);
+    const home = clusterOf(k, stats, layers);
+    const node = own ? { ...own, id: prefix(s.parent ?? '', own.id) } : undefined;
+    const part = { id: `${FLOW_BOX}${k}`, key: k, node: node as GraphNode };
+    if (home !== part.id) {
+      fns.get(home)?.parts.push(part);
+      continue;
+    }
+    let parent: string | null = null;
+    if (own?.box) parent = prefix(s.parent ?? '', own.box);
+    else if (s.parent !== null) parent = clusterOf(s.parent, stats, layers);
+    fns.set(home, { id: home, parent, parts: [part] });
+  }
+  return [...fns.values()];
+}
+
+/** A node's marks, one per unit of its own layer (`local`), as one per unit of the drawing (`units`). */
+function inUnits(marks: readonly (LayerMark | null)[], local: readonly string[], units: readonly string[]): (LayerMark | null)[] {
+  const by = new Map(local.map((u, i) => [u, marks[i] ?? null]));
+  return units.map((u) => by.get(u) ?? null);
+}
+
 /** The layer `focus` with the places `open` drawn open (`compound`). */
 function assemble(
   ix: FlowIndex,
@@ -269,147 +340,39 @@ function assemble(
   stats: ReadonlyMap<string, PlaceStats>,
   open: ReadonlySet<string>,
 ): LayerModel {
-  const d0 = focus.length;
-  // Each task's container (the open place it is drawn in, '' for the layer shown) and its
-  // depth; and each container's tasks: every task under it, those of the places open in it too.
-  const containerOf = new Map<string, { key: string; depth: number }>();
-  const byContainer = new Map<string, FlowTask[]>([['', []]]);
-  for (const t of inside) {
-    let d = d0;
-    let key = '';
-    byContainer.get('')?.push(t);
-    while (d < t.path.length) {
-      const k = placeKey(t.path.slice(0, d), placeOf(t, d).id);
-      if (!open.has(k)) break;
-      key = k;
-      push(byContainer, k, t);
-      d++;
-    }
-    containerOf.set(t.n.key, { key, depth: d });
+  const { drawn, tasks } = containers(inside, focus.length, open);
+  const layers = new Map<string, LayerModel>();
+  for (const [k, ts] of tasks) {
+    const s = stats.get(k);
+    layers.set(k, projectTasks(ix, s ? [...s.layer, s.name] : focus, ts).model);
   }
-
-  // Each container's layer, projected from its tasks.
-  const proj = new Map<string, Projection>();
-  const layerOfC = new Map<string, string[]>();
-  for (const [k, ts] of byContainer) {
-    const s = stats.get(k);
-    const layer = s ? [...s.layer, s.name] : [...focus];
-    layerOfC.set(k, layer);
-    proj.set(k, projectTasks(ix, layer, ts));
-  }
-  const prefix = (k: string, id: string) => (k === '' ? id : `${k}${IN_SEP}${id}`);
-
-  // Where an open place's content goes: into the cluster of the place around it when that place's
-  // layer holds it as its only function, outside any loop box; else into a cluster of its own.
-  const ownNode = (k: string): GraphNode | undefined => {
-    const s = stats.get(k);
-    const p = s ? proj.get(s.parent ?? '') : undefined;
-    return p?.model.nodes.find((n) => n.id === s?.id);
-  };
-  const merges = (k: string): boolean => {
-    const s = stats.get(k);
-    if (!s || s.parent === null) return false;
-    const p = proj.get(s.parent);
-    if (!p) return false;
-    const fns = p.model.nodes.filter((n) => n.type === 'flow');
-    return fns.length === 1 && fns[0]?.id === s.id && !fns[0]?.box;
-  };
-  const clusterOf = (k: string): string => (merges(k) ? clusterOf((stats.get(k) as PlaceStats).parent as string) : `${FLOW_BOX}${k}`);
+  // The layer shown first, then the open places, outer ones first.
+  const depthOf = (k: string): number => (k === '' ? -1 : (stats.get(k)?.depth ?? 0));
+  const keys = [...layers.keys()].sort((a, b) => depthOf(a) - depthOf(b));
+  // Every node's marks in one unit order, the run's.
+  const units = [...new Set([...layers.values()].flatMap((m) => m.units))].sort(
+    (a, b) => (ix.unitRank.get(a) ?? 0) - (ix.unitRank.get(b) ?? 0),
+  );
+  // Edges between the nodes the tasks are drawn in; from outside the layer shown, stubs.
+  const links = layerLinks(ix, focus, inside, drawn);
 
   const nodes: GraphNode[] = [];
   const boxes: LoopBox[] = [];
-  const fns = new Map<string, FlowBox>();
-  const unitsSeen = new Set<string>();
-  for (const k of [...proj.keys()].sort((a, b) =>
-    a === '' ? -1 : b === '' ? 1 : (stats.get(a)?.depth ?? 0) - (stats.get(b)?.depth ?? 0),
-  )) {
-    const p = proj.get(k) as Projection;
-    const layer = layerOfC.get(k) as string[];
-    const home = k === '' ? null : clusterOf(k);
-    if (k !== '') {
-      const own = ownNode(k);
-      const s = stats.get(k) as PlaceStats;
-      const node = own ? { ...own, id: prefix(s.parent ?? '', own.id) } : undefined;
-      const part = { id: `${FLOW_BOX}${k}`, key: k, node: node as GraphNode };
-      if (home === `${FLOW_BOX}${k}`) {
-        const parentBox = own?.box ? prefix(s.parent ?? '', own.box) : s.parent !== null ? clusterOf(s.parent) : null;
-        fns.set(home, { id: home, parent: parentBox, parts: [part] });
-      } else fns.get(home as string)?.parts.push(part);
+  for (const k of keys) {
+    const m = layers.get(k) as LayerModel;
+    const home = k === '' ? null : clusterOf(k, stats, layers);
+    for (const b of m.boxes) boxes.push({ ...b, id: prefix(k, b.id), parent: b.parent ? prefix(k, b.parent) : home });
+    for (const n of m.nodes) {
+      if (n.type === 'flow' && open.has(placeKey(m.path, n.id))) continue;
+      const id = prefix(k, n.id);
+      const marks = n.units.length ? inUnits(n.units, m.units, units) : n.units;
+      nodes.push({ ...n, id, box: n.box ? prefix(k, n.box) : home, units: marks, inOrder: links.inOrder.has(id) });
     }
-    for (const b of p.model.boxes) {
-      boxes.push({ ...b, id: prefix(k, b.id), parent: b.parent ? prefix(k, b.parent) : home, layer });
-    }
-    for (const n of p.model.nodes) {
-      if (n.type === 'flow' && open.has(placeKey(layer, n.id))) continue;
-      nodes.push({ ...n, id: prefix(k, n.id), box: n.box ? prefix(k, n.box) : home, layer });
-    }
-    for (const u of p.model.units) unitsSeen.add(u);
   }
-  // Every node's marks in one unit order, the run's.
-  const units = [...unitsSeen].sort((a, b) => (ix.unitRank.get(a) ?? 0) - (ix.unitRank.get(b) ?? 0));
-  const unitsOf = new Map<string, string[]>([...proj].map(([k, p]) => [k, p.model.units]));
-  for (const n of nodes) {
-    const k = n.id.includes(IN_SEP) ? n.id.slice(0, n.id.lastIndexOf(IN_SEP)) : '';
-    const local = unitsOf.get(k) ?? [];
-    if (!n.units.length) continue;
-    const by = new Map(local.map((u, i) => [u, n.units[i] ?? null]));
-    n.units = units.map((u) => by.get(u) ?? null);
-  }
-
-  // Edges between the nodes the tasks are drawn in; from outside the layer shown, stubs.
-  const drawnOf = (t: FlowTask): string => {
-    const c = containerOf.get(t.n.key) as { key: string; depth: number };
-    return prefix(c.key, placeOf(t, c.depth).id);
-  };
-  const layerAt = (t: FlowTask): string[] => t.path.slice(0, (containerOf.get(t.n.key) as { depth: number }).depth);
-  const inOrder = new Set<string>();
-  const pairs = new Map<string, { from: string; to: string; type: EdgeType; tasks: Set<string>; samePass: boolean }>();
-  const stubs = new Map<string, { id: string; label: string; to: string; type: EdgeType; tasks: Set<string> }>();
-  for (const t of inside) {
-    const to = drawnOf(t);
-    const link = (dep: string, type: EdgeType) => {
-      const o = ix.byKey.get(dep);
-      if (!o) return;
-      if (startsWith(o.path, focus)) {
-        const from = drawnOf(o);
-        if (from === to) {
-          if (type !== 'created') inOrder.add(to);
-          return;
-        }
-        // The loops that matter are those of the deepest layer both are drawn in.
-        const la = layerAt(o);
-        const lb = layerAt(t);
-        let d = 0;
-        while (d < la.length && d < lb.length && la[d] === lb[d]) d++;
-        const a = loopsAt(o, d);
-        const b = loopsAt(t, d);
-        let k = 0;
-        while (k < a.length && a[k] === b[k]) k++;
-        const same = cmpPasses(passesAt(o, d).slice(0, k), passesAt(t, d).slice(0, k)) === 0;
-        const key = `${from}\u0000${to}\u0000${type}`;
-        const e = pairs.get(key) ?? pairs.set(key, { from, to, type, tasks: new Set(), samePass: false }).get(key);
-        e?.tasks.add(t.n.key);
-        if (e && same) e.samePass = true;
-        return;
-      }
-      let c = 0;
-      while (c < d0 && o.path[c] === focus[c]) c++;
-      const p = placeOf(o, c);
-      const s = { id: `stub:${c}:${p.id}`, label: p.type === 'kind' ? (ix.labels.get(p.name) ?? p.name) : shortName(p.name) };
-      const sk = `${s.id}\u0000${to}\u0000${type}`;
-      (stubs.get(sk) ?? stubs.set(sk, { ...s, to, type, tasks: new Set() }).get(sk))?.tasks.add(t.n.key);
-    };
-    for (const dep of t.n.given_from ?? []) link(dep, 'given');
-    for (const dep of t.n.after ?? []) link(dep, 'after');
-    for (const dep of t.from) link(dep, 'created');
-  }
-  for (const n of nodes) n.inOrder = inOrder.has(n.id);
-  const edges: GraphEdge[] = [...pairs.values()]
-    .filter((e) => !stronger(e.type).some((x) => pairs.has(`${e.from}\u0000${e.to}\u0000${x}`)))
-    .map((e) => ({ from: e.from, to: e.to, tasks: e.tasks.size, type: e.type, samePass: e.samePass, back: false }));
-  const stubList: GraphStub[] = [...stubs.values()]
-    .filter((s) => !stronger(s.type).some((x) => stubs.has(`${s.id}\u0000${s.to}\u0000${x}`)))
-    .map((s) => ({ id: s.id, label: s.label, to: s.to, tasks: s.tasks.size, type: s.type }));
-
-  return { path: [...focus], nodes, boxes, fns: [...fns.values()], edges, stubs: stubList, units };
+  const fns = flowBoxes(
+    keys.filter((k) => k !== ''),
+    stats,
+    layers,
+  );
+  return { path: [...focus], nodes, boxes, fns, edges: links.edges, stubs: links.stubs, units };
 }
