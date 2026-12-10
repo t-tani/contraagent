@@ -47,14 +47,9 @@ function codeBlock(h: CardHost, text: string, id: string): TemplateResult {
 
 /** The open card's body: a web search's query and its links, or a page's URL, or the command; then the output. */
 function cardBody(h: CardHost, c: ToolCard) {
-  const out = c.output;
-  const links = c.links ?? [];
   const subject = c.query || c.page;
-  if (!subject) {
-    return out === null
-      ? codeBlock(h, c.body ?? '', `${c.id}:cmd`)
-      : html`${c.body ? codeBlock(h, c.body, `${c.id}:cmd`) : nothing}${codeBlock(h, out, `${c.id}:out`)}`;
-  }
+  if (!subject) return commandBody(h, c);
+  const links = c.links ?? [];
   const url = !c.query && /^https?:\/\//.test(subject);
   return html`<div class="wq">
       <span class="wl">${c.query ? h.s.query : h.s.page}</span>${
@@ -71,13 +66,21 @@ function cardBody(h: CardHost, c: ToolCard) {
         </ol>`
         : nothing
     }
-    ${
-      out === null
-        ? nothing
-        : links.length
-          ? html`<details class="rawfold"><summary>${h.s.fullText}</summary>${codeBlock(h, out, `${c.id}:out`)}</details>`
-          : codeBlock(h, out, `${c.id}:out`)
-    }`;
+    ${webOutput(h, c, links.length > 0)}`;
+}
+
+/** A command's body: the command, then its output once there is one. */
+function commandBody(h: CardHost, c: ToolCard) {
+  const out = c.output;
+  if (out === null) return codeBlock(h, c.body ?? '', `${c.id}:cmd`);
+  return html`${c.body ? codeBlock(h, c.body, `${c.id}:cmd`) : nothing}${codeBlock(h, out, `${c.id}:out`)}`;
+}
+
+/** A web call's output, its full text: folded under the pages when it returned any. */
+function webOutput(h: CardHost, c: ToolCard, folded: boolean) {
+  if (c.output === null) return nothing;
+  const block = codeBlock(h, c.output, `${c.id}:out`);
+  return folded ? html`<details class="rawfold"><summary>${h.s.fullText}</summary>${block}</details>` : block;
 }
 
 /**
@@ -93,20 +96,30 @@ function summaryLine(summary: string): TemplateResult {
     : html`<span class="tp">${summary}</span>`;
 }
 
+/** A call's status in words, after its mark: a call that has not ended is running while the transcript is live, else interrupted. */
+function statusOf(h: CardHost, c: ToolCard): TemplateResult {
+  const { s } = h;
+  if (c.status === 'ok') return html`<span class="st-ok"><span aria-hidden="true">✓</span> ${s.done}</span>`;
+  if (c.status === 'error') return html`<span class="st-err"><span aria-hidden="true">✕</span> ${s.failed}</span>`;
+  if (h.live) return html`<span class="st-run"><i class="pdot"></i>${s.running}</span>`;
+  return html`<span class="st-int" title=${s.interruptedTip}><span aria-hidden="true">◌</span> ${s.interrupted}</span>`;
+}
+
+/** A card's class, by its call's status. */
+const STATUS_CLASS: Record<ToolCard['status'], string> = { running: 'run', error: 'err', ok: 'ok' };
+
+/** What a card shows, as its `data-tool`: a web search, a page read, else its icon's key. */
+function toolKind(c: ToolCard): string {
+  if (c.query) return 'web-search';
+  if (c.page) return 'web-fetch';
+  return c.icon;
+}
+
 export function toolCard(h: CardHost, c: ToolCard): TemplateResult {
   const { s } = h;
   const open = h.isOpen(c.id);
   const n = c.links?.length ?? 0;
-  const status =
-    c.status === 'ok'
-      ? html`<span class="st-ok"><span aria-hidden="true">✓</span> ${s.done}</span>`
-      : c.status === 'error'
-        ? html`<span class="st-err"><span aria-hidden="true">✕</span> ${s.failed}</span>`
-        : h.live
-          ? html`<span class="st-run"><i class="pdot"></i>${s.running}</span>`
-          : html`<span class="st-int" title=${s.interruptedTip}><span aria-hidden="true">◌</span> ${s.interrupted}</span>`;
-  const cls = c.status === 'running' ? 'run' : c.status === 'error' ? 'err' : 'ok';
-  return html`<div class="toolcard ${cls} ${h.revealed === c.id ? 'revealed' : ''}" part="tool" data-tool=${c.query ? 'web-search' : c.page ? 'web-fetch' : c.icon} data-card=${c.id}>
+  return html`<div class="toolcard ${STATUS_CLASS[c.status]} ${h.revealed === c.id ? 'revealed' : ''}" part="tool" data-tool=${toolKind(c)} data-card=${c.id}>
     <div class="th" role="button" tabindex="0" aria-expanded=${open ? 'true' : 'false'} @click=${() => h.toggle(c.id)} @keydown=${(
       e: KeyboardEvent,
     ) => {
@@ -116,7 +129,7 @@ export function toolCard(h: CardHost, c: ToolCard): TemplateResult {
     }}>
       <span class="tn">${c.name || s.tool}</span>${summaryLine(c.summary)}<span class="ti ${n ? '' : 'intent'}"
         >${n ? s.results(n) : c.intent}</span
-      >${status}
+      >${statusOf(h, c)}
     </div>
     ${open ? html`<div class="tb" part="tool-body">${cardBody(h, c)}</div>` : nothing}
   </div>`;
