@@ -20,7 +20,7 @@ class AttrsDirective extends Directive {
     if (part.type !== PartType.ELEMENT) throw new Error('attrs() goes on an element');
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the argument update() reads
+  // The parameter types attrs(); update() reads the argument.
   render(_map: Readonly<Record<string, string>> | undefined) {
     return nothing;
   }

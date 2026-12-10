@@ -110,7 +110,7 @@ export function crossingPairs(ls: readonly (readonly [number, number])[]): numbe
     if (b > top) top = b;
   }
   const sorted = [...ls].sort((x, y) => x[0] - y[0] || x[1] - y[1]);
-  const tree = new Array<number>(top + 2).fill(0);
+  const tree = Array.from({ length: top + 2 }, () => 0);
   let n = 0;
   sorted.forEach(([, b], seen) => {
     // Earlier pairs (a smaller or the same) with a larger b: a crossing when a is smaller;

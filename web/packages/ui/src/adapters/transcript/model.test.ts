@@ -174,7 +174,7 @@ describe('web search', () => {
       { type: 'tool_execution_end', tool: 'web_search', out: '[1] omp\n    https://omp.sh/', err: false, call: 'w1' },
       { type: 'tool_execution_start', tool: 'bash', cmd: 'ls', intent: '', call: 'b1' },
     ]);
-    const [search, bash] = t.rounds[0]?.items as ToolItem[];
+    const [search, bash] = (t.rounds[0]?.items ?? []) as ToolItem[];
     expect(search?.query).toBe('omp rpc');
     expect(search?.links).toEqual([{ title: 'omp', url: 'https://omp.sh/' }]);
     expect(bash?.query).toBeUndefined();
@@ -212,7 +212,7 @@ describe('web search', () => {
       launch('m1'),
       { type: 'tool_execution_start', tool: 'WebFetch', cmd: 'https://omp.sh/', web_fetch: 'https://omp.sh/', intent: 'what is it', call: 'f1' },
     ]);
-    const [fetch] = t.rounds[0]?.items as ToolItem[];
+    const [fetch] = (t.rounds[0]?.items ?? []) as ToolItem[];
     expect([fetch?.page, fetch?.query, fetch?.intent]).toEqual(['https://omp.sh/', undefined, 'what is it']);
   });
 });

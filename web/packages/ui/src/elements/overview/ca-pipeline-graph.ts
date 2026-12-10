@@ -201,7 +201,7 @@ export class CaPipelineGraph extends LitElement {
   private folds = new Map<string, boolean>();
   /** The frame is wide enough for the outline as a column. */
   private wide = true;
-  private readonly oh: OutlineHost = this.outlineHost();
+  private readonly oh: OutlineHost = CaPipelineGraph.outlineHost(this);
   /** What a hovered or selected mark lights, for this layer. */
   private lights: (key: string) => LitMarks = () => new Set();
   /** After this update, the focus goes into the new layer: on the item it came from (`cameFrom`), else the first. */
@@ -209,7 +209,7 @@ export class CaPipelineGraph extends LitElement {
   private cameFrom = '';
   private resize?: ResizeObserver;
 
-  private readonly h: PipelineHost = this.partsHost();
+  private readonly h: PipelineHost = CaPipelineGraph.partsHost(this);
 
   protected override willUpdate(changed: Changed): void {
     if (changed.has('run')) this.orders.clear();
@@ -562,9 +562,8 @@ export class CaPipelineGraph extends LitElement {
     return null;
   }
 
-  private outlineHost(): OutlineHost {
-    // eslint-disable-next-line @typescript-eslint/no-this-alias -- the methods below read the element
-    const el = this;
+  /** The element as its outline sees it: the methods read `el`, not the object they are on. */
+  private static outlineHost(el: CaPipelineGraph): OutlineHost {
     return {
       get live() { return el.live; },
       expanded(id) {
@@ -618,10 +617,8 @@ export class CaPipelineGraph extends LitElement {
     };
   }
 
-  /** This element as its parts see it (`pipeline-graph/host.ts`), its private members included. */
-  private partsHost(): PipelineHost {
-    // eslint-disable-next-line @typescript-eslint/no-this-alias -- the getters below read the element, not the object they are on
-    const el = this;
+  /** The element as its parts see it (`pipeline-graph/host.ts`), its private members included. */
+  private static partsHost(el: CaPipelineGraph): PipelineHost {
     return {
       el,
       get plan() { return el.plan; },

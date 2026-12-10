@@ -22,6 +22,9 @@
     "declaration": true,
     "declarationMap": true,
     "sourceMap": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    // The tests and scripts read node:fs; TypeScript 7, which oxlint-tsgolint runs, takes no
+    // @types package it is not given.
+    "types": ["node"]
   }
 }
