@@ -34,7 +34,8 @@ const CONSTANTS = new Set(['True', 'False', 'None']);
 const escape = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const span = (cls: string, s: string): string => `<span class="t-${cls}">${escape(s)}</span>`;
 
-const TOKEN = /("""[^]*?"""|"[^"\n]*"|'[^'\n]*'|#.*$|\b\d+(?:\.\d+)?\b|[A-Za-z_][A-Za-z0-9_]*|\s+|.)/g;
+/** A token: a string, a comment, a number, a name, a run of whitespace, or any other character. */
+const TOKEN = /("""[^]*?"""|"[^"\n]*"|'[^'\n]*'|#.*$|\b\d+(?:\.\d+)?\b|[A-Za-z_]\w*|\s+|.)/g;
 
 /** Lines of Python, each highlighted (brackets carry from one line to the next). */
 export function highlight(lines: string[]): string[] {
@@ -46,6 +47,24 @@ export function highlight(lines: string[]): string[] {
   });
 }
 
+/**
+ * The token's class (its span's `t-<class>`), from the tokens written before and after it and
+ * the depth of brackets it stands in; '' for plain text.
+ */
+function tokenClass(tok: string, prev: string, next: string, depth: number): string {
+  if (/^["']/.test(tok)) return 'string';
+  if (tok.startsWith('#')) return 'comment';
+  if (/^\d/.test(tok)) return 'number';
+  if (!/^[A-Za-z_]/.test(tok)) return '';
+  if (KEYWORDS.has(tok)) return 'keyword';
+  if (CONSTANTS.has(tok)) return 'constant';
+  if (prev === 'def' || next === '(') return 'function';
+  // A keyword argument: `name=` inside brackets.
+  if (next === '=' && depth > 0) return 'name';
+  if (/^[A-Z]/.test(tok)) return 'type';
+  return '';
+}
+
 function highlightLine(line: string, depth: number): [string, number] {
   const parts = line.match(TOKEN) ?? [];
   let out = '';
@@ -54,18 +73,8 @@ function highlightLine(line: string, depth: number): [string, number] {
     if ('([{'.includes(tok)) depth++;
     if (')]}'.includes(tok)) depth--;
     const next = parts.slice(i + 1).find((p) => p.trim() !== '') ?? '';
-    if (/^("|')/.test(tok)) out += span('string', tok);
-    else if (tok.startsWith('#')) out += span('comment', tok);
-    else if (/^\d/.test(tok)) out += span('number', tok);
-    else if (/^[A-Za-z_]/.test(tok)) {
-      if (KEYWORDS.has(tok)) out += span('keyword', tok);
-      else if (CONSTANTS.has(tok)) out += span('constant', tok);
-      else if (prev === 'def') out += span('function', tok);
-      else if (next === '(') out += span('function', tok);
-      else if (next === '=' && depth > 0) out += span('name', tok);
-      else if (/^[A-Z]/.test(tok)) out += span('type', tok);
-      else out += escape(tok);
-    } else out += escape(tok);
+    const cls = tokenClass(tok, prev, next, depth);
+    out += cls ? span(cls, tok) : escape(tok);
     if (tok.trim() !== '') prev = tok;
   });
   return [out, depth];
