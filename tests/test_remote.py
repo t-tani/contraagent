@@ -91,8 +91,10 @@ def test_a_launch_runs_in_the_worker_s_copy_and_its_output_comes_back(tmp_path: 
     assert written.startswith("written in ") and written.endswith("/w/summarize-a-1/cwd")
     assert str(tmp_path / "cache" / "contraagent" / "workers") in written
     assert launch.stream_path is not None and b'"type":"result"' in launch.stream_path.read_bytes().replace(b" ", b"")
-    records = json.loads((tmp_path / "cache/contraagent/workers/uid-1/here/records.json").read_text())
+    worker = tmp_path / "cache/contraagent/workers/uid-1/here"
+    records = json.loads((worker / "records.json").read_text(encoding="utf-8"))
     assert records["records"] == [] and records["closed"] == [1]
+    assert not any((worker / "w").iterdir()) and not (worker / "blobs" / "1").exists()  # its copies went with it
 
 
 def test_a_worker_that_does_not_answer_ends_the_launch_at_its_deadline(tmp_path: Path):

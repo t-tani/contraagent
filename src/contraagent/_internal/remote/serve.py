@@ -14,8 +14,9 @@ A worker that starts kills the groups that a worker before it of the same run le
 
 The worker's own directory is `<cache>/contraagent/workers/<run uid>/<worker name>/`
 (`$XDG_CACHE_HOME`, else `~/.cache`): the file of records and its lock, the contents the run put
-(`blobs/`), and the copies the launches work in (`w/<workspace>/`), each made afresh for a
-launch that starts a session and kept for the rounds that resume it.
+(`blobs/<connection>/`), and the copies the launches work in (`w/<workspace>/`), each made
+afresh for a launch that starts a session and kept for the rounds that resume it. A worker that
+ends removes its copies and the contents it was put; the file of records stays for the next.
 """
 
 from __future__ import annotations
@@ -192,6 +193,7 @@ class Worker:
         self._directory = self.root
         self._file: _File | None = None
         self._closing = threading.Event()
+        self._copies: set[str] = set()  # the copies this worker made, removed as it ends
 
     def send(self, frame: dict[str, Any]) -> None:
         """Write `frame` to the run; nothing when the connection is gone."""
@@ -229,7 +231,14 @@ class Worker:
             self._act(state.eof(time.monotonic(), self._incarnation))
         while any(key[0] == self._incarnation for key in self._mine):
             time.sleep(TICK_S)
+        for workspace in self._copies:  # nothing of a launch runs any longer
+            shutil.rmtree(self._directory / "w" / workspace, ignore_errors=True)
+        shutil.rmtree(self._blobs(), ignore_errors=True)
         return 0
+
+    def _blobs(self) -> Path:
+        """The contents the run put on this connection: a connection of its own does not share them."""
+        return self._directory / "blobs" / str(self._incarnation)
 
     def _take(self, frame: dict[str, Any]) -> None:
         kind = frame["t"]
@@ -293,7 +302,7 @@ class Worker:
         sha = hashlib.sha256(data).hexdigest()
         if sha != frame.get("sha"):
             raise ValueError("a put whose content is not its SHA-256")
-        blobs = self._directory / "blobs"
+        blobs = self._blobs()
         blobs.mkdir(parents=True, exist_ok=True)
         (blobs / sha).write_bytes(data)
 
@@ -302,13 +311,14 @@ class Worker:
         id = int(frame["id"])
         workspace = _part(str(frame["workspace"]))
         place = self._directory / "w" / workspace
+        self._copies.add(workspace)
         if frame.get("fresh"):
             shutil.rmtree(place, ignore_errors=True)
         place.mkdir(parents=True, exist_ok=True)
         for rel, sha, mode in frame.get("files", []):
             target = _inside(place, rel)
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(self._directory / "blobs" / _part(sha), target)
+            shutil.copyfile(self._blobs() / _part(sha), target)
             os.chmod(target, int(mode) & 0o777)
         for rel in [*frame.get("dirs", []), *(str(Path(r).parent) for r in frame.get("returns", []))]:
             _inside(place, rel).mkdir(parents=True, exist_ok=True)
