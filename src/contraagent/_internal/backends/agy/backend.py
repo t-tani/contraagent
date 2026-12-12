@@ -68,10 +68,10 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from contraagent._internal.backends import plugin_files
+from contraagent._internal.backends import notice_hooks, plugin_files
 from contraagent._internal.backends.agy import catalogue
 from contraagent._internal.backends.agy import wire as agy_wire
-from contraagent._internal.backends.agy.hooks import HOOKS_FILE, OBJECTIONS, PENDING, STATE_ENV, native_hooks
+from contraagent._internal.backends.agy.hooks import HOOKS_FILE, OBJECTIONS, PENDING, STATE_ENV, command_line, native_hooks
 from contraagent._internal.backends.base import DENY_POINTER, PARENT_SESSION_ENV, Backend, ResumeById, context_in_prompt
 from contraagent._internal.backends.credentials import (
     Ambient,
@@ -376,6 +376,8 @@ class AgyBackend(ResumeById, Backend):
                     shutil.copytree(found.parent.resolve(), target)
         python = launch.env.get(envvars.PYTHON) or sys.executable
         hooks = native_hooks(launch.plugin_dirs, python)
+        if envvars.NOTICES in launch.env:  # contraagent's own notice hooks, which run no bridge
+            hooks["contraagent-notices"] = notice_hooks.agy_handlers(python, command_line)
         if hooks:
             agents.mkdir(parents=True, exist_ok=True)
             (agents / "hooks.json").write_text(json.dumps(hooks, indent=2) + "\n", encoding="utf-8", newline="\n")

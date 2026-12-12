@@ -238,7 +238,8 @@ def test_the_example_shares_one_skill_plugin(tmp_path):
     report = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path).run(tasks.notes, units=["alpha"])
     assert report.ok
     style = str(Path(tasks.__file__).parent / "plugins" / "house-style")
-    assert {launch.kind: launch.launch.plugin_dirs[-1] for launch in agent.launches} == {"summarize": style, "write_note": style}
+    # Its skills plugin comes after the task's own, and before contraagent's notice hooks.
+    assert {launch.kind: launch.launch.plugin_dirs[-2] for launch in agent.launches} == {"summarize": style, "write_note": style}
     assert {launch.role for launch in agent.launches} == {"summarizer", "writer"}
 
 

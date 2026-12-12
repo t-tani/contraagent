@@ -2,15 +2,16 @@
 
 $ contraagent --help
 usage: contraagent [-h] [--version]
-                   {monitor,relay,hub,plugin,call,recording,check,run,diagnose,docs} ...
+                   {monitor,relay,hub,plugin,notice,call,recording,check,run,diagnose,docs} ...
 
 positional arguments:
-  {monitor,relay,hub,plugin,call,recording,check,run,diagnose,docs}
+  {monitor,relay,hub,plugin,notice,call,recording,check,run,diagnose,docs}
     monitor             live web monitor for runs (see `contraagent monitor --help`)
     relay               ship this host's runs to a hub (see `contraagent relay --help`)
     hub                 receive every host's runs and serve their monitor (see `contraagent hub
                         --help`)
     plugin              agent-task plugins: the implementation of an agent task
+    notice              notices to a running task (contraagent docs tasks, Notices)
     call                agent-task call files
     recording           recordings a replay plays (contraagent docs testing, Record once, replay
                         in CI)
@@ -280,6 +281,39 @@ options:
   --root ROOT          the plugin's directory
   --tool TOOL          the tool the hook is for, as hooks.toml names it (default: every tool)
   --match MATCH        run only when the command holds this text
+
+$ contraagent notice --help
+usage: contraagent notice [-h] {send,take} ...
+
+positional arguments:
+  {send,take}
+    send       send a notice to a task of a run, which its coding agent is handed at its next turn
+    take       hand the session of a launch the notices it was not handed yet (a notice hook)
+
+options:
+  -h, --help   show this help message and exit
+
+$ contraagent notice send --help
+usage: contraagent notice send [-h] run_dir key text
+
+positional arguments:
+  run_dir     the run's directory
+  key         the task's key, as the run's plan names it
+  text        what the task's coding agent is told; - reads it from stdin
+
+options:
+  -h, --help  show this help message and exit
+
+$ contraagent notice take --help
+usage: contraagent notice take [-h] {turn,final} {claude,codex,agy,text}
+
+positional arguments:
+  {turn,final}          a turn's end, or the agent about to stop
+  {claude,codex,agy,text}
+                        the coding agent's hook protocol, or text alone
+
+options:
+  -h, --help            show this help message and exit
 
 $ contraagent call --help
 usage: contraagent call [-h] {validate} ...

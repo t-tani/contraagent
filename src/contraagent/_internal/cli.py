@@ -49,6 +49,7 @@ import sys
 from importlib import metadata
 from pathlib import Path
 
+from contraagent._internal.backends import notice_hooks
 from contraagent._internal.commandline import (
     CommandError,
     MissingExtra,
@@ -136,6 +137,18 @@ def parser(command: str | None = "") -> argparse.ArgumentParser:
     hook.add_argument("--tool", default="", help="the tool the hook is for, as hooks.toml names it (default: every tool)")
     hook.add_argument("--match", default="", help="run only when the command holds this text")
 
+    notice = add_command(
+        sub, "notice", help="notices to a running task (contraagent docs tasks, Notices)", add_arguments=_no_arguments, run=_notice
+    )
+    nsub = notice.add_subparsers(dest="ncmd", required=True)
+    send = nsub.add_parser("send", help="send a notice to a task of a run, which its coding agent is handed at its next turn")
+    send.add_argument("run_dir", help="the run's directory")
+    send.add_argument("key", help="the task's key, as the run's plan names it")
+    send.add_argument("text", help="what the task's coding agent is told; - reads it from stdin")
+    take = nsub.add_parser("take", help="hand the session of a launch the notices it was not handed yet (a notice hook)")
+    take.add_argument("point", choices=["turn", "final"], help="a turn's end, or the agent about to stop")
+    take.add_argument("form", choices=list(notice_hooks.FORMS), help="the coding agent's hook protocol, or text alone")
+
     call = add_command(sub, "call", help="agent-task call files", add_arguments=_no_arguments, run=_call)
     csub = call.add_subparsers(dest="ccmd", required=True)
     val = csub.add_parser("validate", help="check the output a call file names (a plugin's Stop hook)")
@@ -212,6 +225,42 @@ def parser(command: str | None = "") -> argparse.ArgumentParser:
 
 def _no_arguments(parser: argparse.ArgumentParser) -> None:
     pass
+
+
+def _notice(args) -> int:
+    import os
+
+    from contraagent._internal.platform import envvars
+    from contraagent._internal.runs import layout, notices
+    from contraagent._internal.runs.files import read_rows
+
+    if args.ncmd == "take":  # a notice hook: it never fails its coding agent's turn
+        log, session = os.environ.get(envvars.NOTICES, ""), os.environ.get(envvars.SESSION, "")
+        if log and session:
+            try:
+                words = notices.words(notices.take(log, session, args.point), os.environ.get(envvars.NOTICE_MARK, ""))
+            except OSError as exc:
+                print(f"contraagent notice take: {exc}", file=sys.stderr)
+                return 0
+            sys.stdout.write(notice_hooks.answer(args.form, args.point, words))
+        return 0
+    run_dir = Path(args.run_dir)
+    if not (run_dir / layout.RUN_INFO).is_file():
+        print(f"{args.run_dir}: not a run directory (no {layout.RUN_INFO})", file=sys.stderr)
+        return 1
+    if not any(row.get("key") == args.key for row in read_rows(run_dir / layout.PLAN)):
+        print(f"{args.run_dir}: no task {args.key!r} in its plan ({layout.PLAN})", file=sys.stderr)
+        return 1
+    text = sys.stdin.read() if args.text == "-" else args.text
+    if not text.strip():
+        print("a notice needs some text", file=sys.stderr)
+        return 2
+    number = notices.send(notices.path_of(run_dir, args.key), text)
+    if number is None:
+        print(f"{args.key} has ended: the notice is not sent", file=sys.stderr)
+        return 1
+    print(f"sent notice {number} to {args.key}; its coding agent is handed it at its next turn")
+    return 0
 
 
 def _call(args) -> int:

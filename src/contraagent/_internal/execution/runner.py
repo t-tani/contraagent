@@ -22,6 +22,7 @@ import json
 import logging
 import math
 import random
+import secrets
 import signal
 import sys
 import threading
@@ -31,6 +32,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from contraagent._internal.backends import notice_hooks
 from contraagent._internal.backends.base import Backend
 from contraagent._internal.backends.credentials import AMBIENT, Credential, Pool
 from contraagent._internal.backends.launch import Launch, LaunchResult, Limits, Stop
@@ -57,7 +59,7 @@ from contraagent._internal.routing.kind_config import KindConfig
 from contraagent._internal.routing.pool import CredentialPool, pools_of
 from contraagent._internal.routing.quota import CredentialRests
 from contraagent._internal.routing.router import Route, Router
-from contraagent._internal.runs import failures, layout
+from contraagent._internal.runs import failures, layout, notices
 from contraagent._internal.runs.files import write_document
 
 _logger = logging.getLogger(__name__)
@@ -781,6 +783,35 @@ class AgentRunner:
                 tried[member.label] = "refused"
             spent = last.wall_s
 
+    def _noticed(self, task: Task, launch: Launch) -> tuple[Launch, Callable[[], str]]:
+        """`launch` as a fresh session of `task`'s coding agent, which the task's notices reach
+        (`runs.notices`): the session's id, its mark and the task's notices log in its
+        environment, contraagent's notice hooks after its plugins and what its prompt tells of
+        notices (but in a light launch, which loads no plugin), and the notices sent so far
+        after its prompt. With it, what a later round of the session is told: the notices it
+        was not handed yet."""
+        log = notices.path_of(self.run_dir, task.key).resolve()
+        session, mark = f"{task.attempt}.{secrets.token_hex(3)}", secrets.token_hex(4)
+
+        def handed(point: notices.Point) -> str:
+            try:
+                return notices.words(notices.take(log, session, point), mark)
+            except OSError as exc:  # a log that cannot be read or written must not fail the launch
+                failures.reporter()(layout.NOTICES, exc, task.key, log)
+                return ""
+
+        light = launch.tools == ()  # it loads no hook: only what was sent before it reaches it
+        told = [launch.prompt] if light else [launch.prompt, notices.told_of(mark)]
+        if words := handed("start"):
+            told.append(words)
+        launch = replace(
+            launch,
+            env={**launch.env, envvars.NOTICES: str(log), envvars.SESSION: session, envvars.NOTICE_MARK: mark},
+            plugin_dirs=launch.plugin_dirs if light else (*launch.plugin_dirs, str(notice_hooks.PLUGIN)),
+            prompt="\n\n".join(told),
+        )
+        return launch, lambda: handed("resume")
+
     def _run_as(self, task: Task, route: Route | None, credential: Credential) -> TaskResult:
         """One launch on one route as one credential. `ok`/`stop` come straight from the
         backend's `LaunchResult`, but for a launch stopped on one of its kind's `partial_on`
@@ -788,13 +819,19 @@ class AgentRunner:
         reason the launch's stop (`timeout`, `stalled`). A domain's own progress verdict is a
         `ResultEnricher`'s job."""
         backend = self.backend_for_route(task, route)
-        launch = self.launch(task, route, backend, credential)
+        launch, told = self._noticed(task, self.launch(task, route, backend, credential))
         contracts = self.adapter.output_contracts(task)
         # With declared outputs the launch is resumed until every one holds,
         # or the kind's `max_corrections` are spent (then INVALID_OUTPUT, not ok).
         kc = self.config(task)
         checked = run_checked(
-            backend, launch, contracts, kc.max_corrections, partial_on=kc.partial_stops, max_continuations=kc.max_continuations
+            backend,
+            launch,
+            contracts,
+            kc.max_corrections,
+            partial_on=kc.partial_stops,
+            max_continuations=kc.max_continuations,
+            told=told,
         )
         launch_result = checked.result
         max_corrections = kc.max_corrections if contracts else None

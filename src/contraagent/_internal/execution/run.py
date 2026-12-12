@@ -62,7 +62,7 @@ from contraagent._internal.routing.config import PerTask, PipelineConfig
 from contraagent._internal.routing.kind_config import KindConfig
 from contraagent._internal.routing.quota import CredentialRests, QuotaRule, caps_of
 from contraagent._internal.routing.router import Router
-from contraagent._internal.runs import layout
+from contraagent._internal.runs import layout, notices
 from contraagent._internal.runs.files import LogRows, append_lines, parse_rows, read_document, write_document
 from contraagent._internal.runs.names import check_portable
 from contraagent._internal.runs.source import DirectorySource, parse_info
@@ -898,6 +898,7 @@ class Run:
                 self._log(logging.INFO, f"[start] {task.key}{cred}" + (f": runs again, {why}" if why else ""))
             else:
                 self._unmark(task)
+                self._close_notices(task)
                 if fields.get("stop") == "skipped":
                     self._log(logging.INFO, f"[skip] {task.key}: finished in an earlier attempt of this run")
         if event == "deferred" and task is not None:
@@ -920,6 +921,13 @@ class Run:
                 logging.WARNING,
                 f"[context] {task.key}: peak context {peak} tokens{share}, past context_warn_pct {w.get('context_warn_pct')}%",
             )
+
+    def _close_notices(self, task: Task) -> None:
+        """The task ended: no notice is sent to it or handed after (`runs.notices`). A log that
+        cannot be closed is said and counted (`_never_fails`)."""
+        log = notices.path_of(self.dir, task.key)
+        with self._never_fails(layout.NOTICES, task.key, log):
+            notices.close(log)
 
     def progress(self, line: str, *, warning: bool = False) -> None:
         """A progress line of the run's (a recording's file kept by hash, its summary): to

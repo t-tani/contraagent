@@ -1,0 +1,190 @@
+"""Notices: text sent to a running task, which each session of its coding agent is handed once,
+in the order sent (`runs.notices`, `contraagent notice`, the runner, each agent's hooks)."""
+
+import json
+import os
+import subprocess
+import sys
+import threading
+
+import pytest
+from pydantic import BaseModel
+
+from contraagent import Pipeline, PipelineConfig, agent_task
+from contraagent._internal.backends import notice_hooks
+from contraagent._internal.backends.agy.hooks import command_line
+from contraagent._internal.backends.codex.wire import hook_prompt
+from contraagent._internal.cli import main
+from contraagent._internal.platform import envvars
+from contraagent._internal.runs import layout, notices
+from contraagent.backends import Stop
+from contraagent.testing import StubAgent, writes
+
+BUDGET = {"max_turns": 5, "timeout_s": 60}
+
+
+class Count(BaseModel):
+    n: int
+
+
+def test_each_session_is_handed_each_notice_once_in_order(tmp_path):
+    log = tmp_path / "notices" / "t.jsonl"
+    assert notices.take(log, "0.a", "start") == [] and not log.exists()  # no notice: no log
+    assert notices.send(log, "first") == 0 and notices.send(log, "second") == 1
+    assert [n.text for n in notices.take(log, "0.a", "start")] == ["first", "second"]
+    assert notices.take(log, "0.a", "turn") == []
+    assert notices.send(log, "third") == 2
+    assert [n.number for n in notices.take(log, "0.a", "turn")] == [2]
+    assert [n.number for n in notices.take(log, "1.b", "start")] == [0, 1, 2]  # a fresh session: every one
+    notices.close(log)
+    assert notices.send(log, "late") is None and notices.take(log, "2.c", "start") == []
+    held = notices.read(log)
+    assert held.closed and [n.text for n in held.notices] == ["first", "second", "third"]
+    assert [(h.session, h.point, h.numbers) for h in held.handings] == [
+        ("0.a", "start", (0, 1)),
+        ("0.a", "turn", (2,)),
+        ("1.b", "start", (0, 1, 2)),
+    ]
+
+
+def test_a_task_that_ended_is_sent_nothing_although_it_was_sent_no_notice(tmp_path):
+    log = tmp_path / "notices" / "t.jsonl"
+    notices.close(log)
+    assert notices.send(log, "late") is None and notices.read(log).closed
+
+
+def test_hooks_that_take_at_once_hand_each_notice_once(tmp_path):
+    log = tmp_path / "notices" / "t.jsonl"
+    for i in range(5):
+        notices.send(log, f"n{i}")
+    got: list[int] = []
+    lock = threading.Lock()
+
+    def hook():
+        taken = notices.take(log, "0.a", "turn")
+        with lock:
+            got.extend(n.number for n in taken)
+
+    threads = [threading.Thread(target=hook) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(got) == [0, 1, 2, 3, 4] and notices.read(log).handed_to("0.a") == [0, 1, 2, 3, 4]
+
+
+def test_each_coding_agent_is_answered_in_its_own_form():
+    words = notices.words([notices.Notice(0, "Stop after step 2.")], "m1")
+    assert words.startswith(notices.heading("m1")) and words.endswith("Stop after step 2.")
+    assert notices.heading("m1") in notices.told_of("m1")
+    claude = json.loads(notice_hooks.answer("claude", "turn", words))
+    assert claude == {"hookSpecificOutput": {"hookEventName": "PostToolBatch", "additionalContext": words}}
+    assert json.loads(notice_hooks.answer("claude", "final", words))["hookSpecificOutput"]["hookEventName"] == "Stop"
+    assert json.loads(notice_hooks.answer("codex", "turn", words))["hookSpecificOutput"]["hookEventName"] == "PostToolUse"
+    assert json.loads(notice_hooks.answer("codex", "final", words)) == {"decision": "block", "reason": words}
+    assert json.loads(notice_hooks.answer("agy", "turn", words)) == {"injectSteps": [{"systemMessage": {"systemMessage": words}}]}
+    assert json.loads(notice_hooks.answer("agy", "final", words)) == {"decision": "continue", "reason": words}
+    assert notice_hooks.answer("text", "turn", words) == words
+    assert all(notice_hooks.answer(form, "turn", "") == "" for form in notice_hooks.FORMS)
+
+
+def test_the_hook_reads_nothing_of_contraagent_until_a_notice_was_sent(tmp_path):
+    log = tmp_path / "notices" / "t.jsonl"
+    env = {**os.environ, envvars.NOTICES: str(log), envvars.SESSION: "0.a", envvars.NOTICE_MARK: "m1"}
+    hook = [sys.executable, "-I", "-S", str(notice_hooks.SCRIPT), "turn", "claude"]
+    quiet = subprocess.run(hook, input='{"hook_event_name": "PostToolBatch"}', capture_output=True, text=True, env=env)
+    assert quiet.returncode == 0 and quiet.stdout == "" and not log.exists()
+    notices.send(log, "Stop after step 2.")
+    said = subprocess.run(hook, input="{}", capture_output=True, text=True, env=env)
+    assert said.returncode == 0, said.stderr
+    context = json.loads(said.stdout)["hookSpecificOutput"]["additionalContext"]
+    assert context.startswith(notices.heading("m1")) and "Stop after step 2." in context
+    again = subprocess.run(hook, input="{}", capture_output=True, text=True, env=env)
+    assert again.stdout == ""  # handed once
+
+
+def test_notice_send_names_a_task_of_the_run_s_plan(tmp_path, capsys):
+    run_dir = tmp_path / "r"
+    (run_dir / layout.PLAN).parent.mkdir(parents=True)
+    (run_dir / layout.RUN_INFO).write_text("{}")
+    (run_dir / layout.PLAN).write_text(json.dumps({"key": "count-a", "kind": "count"}) + "\n")
+    assert main(["notice", "send", str(run_dir), "count-b", "hello"]) == 1
+    assert "no task 'count-b'" in capsys.readouterr().err
+    assert main(["notice", "send", str(run_dir), "count-a", "hello"]) == 0
+    assert "sent notice 0 to count-a" in capsys.readouterr().out
+    notices.close(notices.path_of(run_dir, "count-a"))
+    assert main(["notice", "send", str(run_dir), "count-a", "again"]) == 1
+    assert "has ended" in capsys.readouterr().err
+    assert main(["notice", "send", str(tmp_path / "nothing"), "count-a", "hello"]) == 1
+
+
+def test_codex_s_stop_hook_handing_a_notice_is_no_objection():
+    def message(*texts):
+        parts = [{"type": "input_text", "text": f'<hook_prompt hook_run_id="r1">{t}</hook_prompt>'} for t in texts]
+        return {"type": "message", "role": "user", "content": parts}
+
+    words = notices.words([notices.Notice(0, "Stop after step 2.")], "m1")
+    assert hook_prompt(message(words)) is None
+    assert hook_prompt(message(words, "- n: not a number")) == "- n: not a number"
+
+
+def test_an_agy_launch_gets_the_notice_handlers():
+    handlers = notice_hooks.agy_handlers("/py", command_line)
+    assert set(handlers) == {"PreInvocation", "Stop"}
+    assert handlers["PreInvocation"][0]["command"].endswith("notice.py turn agy")
+    assert handlers["Stop"][0]["command"].endswith("notice.py final agy")
+
+
+def test_a_session_is_handed_the_notices_sent_before_it_and_its_resume_the_later_ones(tmp_path):
+    """A notice sent while the task waits reaches its first round's prompt; one sent during a
+    round reaches the correction round's prompt; the task's end closes its log."""
+    pipeline_box: dict = {}
+
+    def reply(launch):
+        log = notices.path_of(pipeline_box["run_dir"], launch.key)
+        if launch.n == 1:
+            notices.send(log, "Count the vowels too.")
+            return writes({"n": "many"})  # fails its checks: a correction round follows
+        return writes({"n": 3})
+
+    stub = StubAgent({"count": reply})
+    task = agent_task("count", instructions="Count.", output=Count, max_corrections=2, retries=0, **BUDGET)
+    pipeline = Pipeline(PipelineConfig({}), backends=stub.backends(), runs_dir=tmp_path / "runs", cwd=tmp_path)
+    run_dir = tmp_path / "runs" / "r"
+    pipeline_box["run_dir"] = run_dir
+    report = pipeline.run(lambda: task("a"), run_id="r")
+    assert report.ok
+    first, second = stub.launches
+    env = first.launch.env
+    mark = env[envvars.NOTICE_MARK]
+    assert notices.told_of(mark) in first.prompt and "Count the vowels too." not in first.prompt
+    assert second.resumed and second.prompt.startswith(notices.heading(mark)) and "Count the vowels too." in second.prompt
+    assert env[envvars.NOTICES] == str(notices.path_of(run_dir, "count-a").resolve()) and env[envvars.SESSION].startswith("0.")
+    assert first.launch.plugin_dirs[-1] == str(notice_hooks.PLUGIN)
+    held = notices.read(notices.path_of(run_dir, "count-a"))
+    assert held.closed and [(h.point, h.numbers) for h in held.handings] == [("resume", (0,))]
+
+
+@pytest.mark.parametrize("tools", [None, ()])
+def test_a_fresh_session_is_handed_what_was_sent_before_it(tmp_path, tools):
+    """A fresh attempt starts with every notice in its prompt; a light launch loads no hook."""
+    box: dict = {}
+
+    def reply(launch):
+        if launch.n == 1:
+            notices.send(notices.path_of(box["run_dir"], launch.key), "Use base 10.")
+            return writes({"n": 1}, stop=Stop.ERROR)
+        return writes({"n": 1})
+
+    stub = StubAgent({"count": reply})
+    options = {"tools": tools, "output_from": "message"} if tools == () else {}
+    task = agent_task("count", instructions="Count.", output=Count, max_corrections=0, retries=1, **options, **BUDGET)
+    pipeline = Pipeline(PipelineConfig({}), backends=stub.backends(), runs_dir=tmp_path / "runs", cwd=tmp_path)
+    box["run_dir"] = tmp_path / "runs" / "r"
+    assert pipeline.run(lambda: task("a"), run_id="r").ok
+    first, second = stub.launches
+    assert "Use base 10." not in first.prompt and second.prompt.rstrip().endswith("Use base 10.")
+    assert first.launch.env[envvars.SESSION] != second.launch.env[envvars.SESSION]
+    assert first.launch.env[envvars.NOTICE_MARK] != second.launch.env[envvars.NOTICE_MARK]
+    assert (str(notice_hooks.PLUGIN) in second.launch.plugin_dirs) == (tools is None)
+    assert ("may send you notices" in second.prompt) == (tools is None)  # a light launch is told of no hook

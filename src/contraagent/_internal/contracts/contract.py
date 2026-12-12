@@ -663,6 +663,7 @@ def run_checked(
     *,
     partial_on: Collection[Stop] = (),
     max_continuations: int = 0,
+    told: Callable[[], str] | None = None,
 ) -> CheckedLaunch:
     """`run_until_valid`, with the agent runner's verdicts beside the result.
 
@@ -675,6 +676,8 @@ def run_checked(
     is resumed with `CONTINUATION_PROMPT` and the whole budget again, a continuation round
     (`agent_task(max_continuations=)`), before it is checked; a launch with no contract
     is resumed so too. A session that cannot be resumed ends on `max_turns`.
+    `told`: what a later round of the session is told before its prompt, as it begins: the
+    notices sent to the task that the session was not handed yet (`runs.notices`).
     """
     if not contracts and not max_continuations:
         return CheckedLaunch(backend.run(launch))
@@ -686,7 +689,7 @@ def run_checked(
     checked: CheckedLaunch | None = None
     before = {c.resolve(launch.cwd): c.before(launch.cwd) for c in contracts}
     try:
-        checked = _loop(backend, resumable, contracts, max_corrections, before, frozenset(partial_on), max_continuations)
+        checked = _loop(backend, resumable, contracts, max_corrections, before, frozenset(partial_on), max_continuations, told)
         if not (checked.result.ok or checked.partial):
             for path, was in before.items():
                 was.restore(path)
@@ -707,7 +710,14 @@ def _loop(
     before: Mapping[Path, Before],
     partial_on: frozenset[Stop] = frozenset(),
     max_continuations: int = 0,
+    told: Callable[[], str] | None = None,
 ) -> CheckedLaunch:
+    def resumed(prompt: str) -> Launch | None:
+        """The next round of the session, its prompt after what it is told."""
+        nxt = backend.resumed(launch, total, prompt) if total is not None else None
+        words = told() if nxt is not None and told is not None else ""
+        return dataclasses.replace(nxt, prompt=f"{words}\n\n{nxt.prompt}") if nxt is not None and words else nxt
+
     total: LaunchResult | None = None
     rounds = 0
     corrected = 0  # the correction rounds so far
@@ -731,7 +741,7 @@ def _loop(
         total.rounds = rounds
         total.continuations = continued
         if total.stop is Stop.MAX_TURNS and continued < max_continuations:
-            nxt = backend.resumed(launch, total, CONTINUATION_PROMPT)
+            nxt = resumed(CONTINUATION_PROMPT)
             if nxt is not None:
                 continued += 1
                 _logger.info(f"[continuation] {launch.label}: round {rounds} stopped on max_turns; {continued} of {max_continuations}")
@@ -762,7 +772,7 @@ def _loop(
         if total.stop is not Stop.COMPLETED:
             return CheckedLaunch(total)
         used = corrected + len(total.hook_errors)  # the corrections made: the resumes and the stop hook's objections
-        nxt = backend.resumed(launch, total, correction_prompt(contracts, checks)) if used < max_corrections else None
+        nxt = resumed(correction_prompt(contracts, checks)) if used < max_corrections else None
         if nxt is not None:
             more = f" (+{len(errors) - 1} more)" if len(errors) > 1 else ""
             _logger.info(f"[correction] {launch.label}: round {rounds} failed its checks, sent back: {errors[0]}{more}")
