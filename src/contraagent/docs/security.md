@@ -143,10 +143,13 @@ The coding agents' CLIs do not enforce the same things. The table in
   tool does: a `Read(secrets/**)` pattern does not stop `bash` from printing the file.
   Deny the whole tool (`Bash`) when that matters.
 - `max_budget_usd`: Codex and agy report no cost, so the cap does not hold there.
+- `max_spend_usd`: a kind with one is refused before anything launches on a hop of
+  Codex or agy, which report no cost.
 - `context_budget`: only Claude Code, opencode and agy launches are stopped by it.
 
 `timeout_s` and `max_turns` are required for every kind. `max_budget_usd`,
-`stall_s` and `context_budget` apply only when the config or the task sets them.
+`max_spend_usd`, `stall_s` and `context_budget` apply only when the config or the task
+sets them.
 
 ## Processes and files
 

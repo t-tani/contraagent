@@ -360,6 +360,8 @@ def _route_problem(
         return f"the task has no tools (tools=()), and {route.agent} cannot launch without them and its own system prompt"
     if rc.disallowed_tools and (why := backend.tool_deny_problem(tuple(rc.disallowed_tools))):
         return f"the task denies {', '.join(rc.disallowed_tools)}, and {why}"
+    if rc.max_spend_usd is not None and not backend.reports_cost:
+        return f"the task caps its spend (max_spend_usd {rc.max_spend_usd:g}), and {route.agent} reports no cost to count it by"
     for member in [credentials[m] for m in cred.members] if isinstance(cred, Pool) else [cred]:
         try:
             binding = backend._bind_credential_in(cwd if cwd is not None else Path.cwd(), member, route.model, label="check")
@@ -523,6 +525,7 @@ class RoutingPlan:
             line = f"{rc.agent}/{rc.model or '(the agent default model)'} effort={rc.effort}"
             line += f" max_turns={rc.max_turns} timeout_s={rc.timeout_s:g}"
             line += f" max_budget_usd={rc.max_budget_usd:g}" if rc.max_budget_usd is not None else ""
+            line += f" max_spend_usd={rc.max_spend_usd:g}" if rc.max_spend_usd is not None else ""
             line += f" max_continuations={rc.max_continuations}" if rc.max_continuations else ""
             line += f" max_turns_growth={rc.max_turns_growth:g}" if rc.max_turns_growth != 1 else ""
             line += f" credential={rc.credential}" if rc.credential != "ambient" else ""
