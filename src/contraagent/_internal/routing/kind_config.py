@@ -51,6 +51,8 @@ class KindConfig:
     exclude_dynamic_sections: bool = False
     #: The `[credentials.<name>]` this kind launches with ("ambient": the agent's own default).
     credential: str = "ambient"
+    #: The `[workers.<name>]` this kind's launches run on; "" for this host.
+    worker: str = ""
     #: Traits its credential must carry (`agent_task(requires=...)`), e.g. ("zdr",).
     requires: tuple[str, ...] = ()
     #: A light launch (`agent_task(tools=())`): every route's coding agent must run one (`Backend.light_launch`).

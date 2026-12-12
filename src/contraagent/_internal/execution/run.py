@@ -513,6 +513,12 @@ class Run:
         longer live even while this process stays up (to serve a monitor, say)."""
         self.update_info(finished_at=now_iso())
 
+    @property
+    def uid(self) -> str:
+        """The run's `run_uid`: the id no other run has, on any host, kept by a resume."""
+        info = self._info() or {}
+        return str(info.get("run_uid") or self.run_id)
+
     def update_info(self, **fields: Any) -> None:
         """Merge `fields` into run.json (what the monitor shows about this run)."""
         info = self._info() or {}
@@ -697,6 +703,7 @@ class Run:
         scopes: Sequence[TaskScope] = (),
         enrichers: Sequence[ResultEnricher] = (),
         rests: CredentialRests | None = None,
+        on_worker: Callable[[str, Backend], Backend] | None = None,
     ) -> AgentRunner:
         """An `AgentRunner` whose launches are attributed to this run and recorded under it;
         every argument is the `AgentRunner`'s."""
@@ -717,6 +724,7 @@ class Run:
             scopes=scopes,
             enrichers=enrichers,
             rests=rests,
+            on_worker=on_worker,
         )
         runner._report = self._record_failed
         return runner

@@ -13,7 +13,9 @@ import time
 from pathlib import Path
 
 import pytest
+from pydantic import BaseModel
 
+from contraagent import Pipeline, PipelineConfig, agent_task
 from contraagent._internal.backends.claude import ClaudeBackend
 from contraagent._internal.backends.credentials import ApiKey, Secret
 from contraagent._internal.backends.launch import CallUsage, Launch, LaunchResult, Limits, QuotaRefusal, Stop, Usage
@@ -22,6 +24,7 @@ from contraagent._internal.platform import processes
 from contraagent._internal.remote import frames
 from contraagent._internal.remote.backend import RemoteBackend
 from contraagent._internal.remote.client import WorkerClient
+from contraagent._internal.routing.config import ConfigError
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="a worker runs on Linux and macOS")
 
@@ -140,3 +143,48 @@ def test_a_cut_connection_stops_the_agent_on_the_worker(tmp_path: Path):
     while processes.alive(pid) and time.monotonic() < deadline:
         time.sleep(0.1)
     assert not processes.alive(pid)
+
+
+class Summary(BaseModel):
+    summary: str
+
+
+def test_a_kind_on_a_worker_runs_there_and_its_output_reaches_the_flow(tmp_path: Path):
+    summarize = agent_task("summarize", instructions="Summarize.", output=Summary, max_turns=3, timeout_s=60)
+    project = tmp_path / "project"
+    project.mkdir()
+    config = PipelineConfig(
+        {
+            "workers": {"here": {"command": _worker(tmp_path), "grace_s": 5, "kill_grace_s": 5}},
+            "tasks": {"summarize": {"agent": "claude", "worker": "here"}},
+        }
+    )
+    got: list[Summary] = []
+
+    async def flow():
+        got.append(await summarize("a"))
+
+    report = Pipeline(config, runs_dir=tmp_path / "runs", cwd=project, log=lambda line: None).run(flow)
+    assert report.ok, report
+    assert got and got[0].summary.endswith("/w/summarize-a-1/cwd")
+    assert not any(project.iterdir())  # the agent worked in the worker's copy, not here
+
+
+def test_a_kind_on_a_worker_it_names_wrong_or_with_changes_is_refused(tmp_path: Path):
+    summarize = agent_task("summarize", instructions="Summarize.", output=Summary, max_turns=3, timeout_s=60)
+    edit = agent_task("edit", instructions="Edit.", output=Summary, changes=["src/**"], max_turns=3, timeout_s=60)
+    config = PipelineConfig(
+        {
+            "workers": {"here": {"command": ["true"]}},
+            "tasks": {"summarize": {"worker": "there"}, "edit": {"worker": "here"}},
+        }
+    )
+    report = Pipeline(config, runs_dir=tmp_path / "runs", cwd=tmp_path).check(lambda: [summarize("a"), edit("a")])
+    problems = " ".join(report.errors)
+    assert "kind summarize runs on worker 'there', which no [workers.there] table gives; workers: here" in problems
+    assert "kind edit runs on worker 'here' and declares changes" in problems
+
+
+def test_a_worker_table_without_a_command_is_refused():
+    with pytest.raises(ConfigError, match=r"\[workers.here\].command must be a list"):
+        PipelineConfig({"workers": {"here": {"grace_s": 5}}}).workers()

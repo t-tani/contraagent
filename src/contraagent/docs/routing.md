@@ -16,7 +16,8 @@ built-in default. A credential has one more place, the task call (below): it sit
 under the overrides and over the kind's table.
 
 `[defaults]` takes the routing keys (`agent`, `model`, `effort`, `credential`,
-`model_failover`, `fallbacks`), the run's own settings (`max_passes`, `preflight`,
+`model_failover`, `fallbacks`), the worker every kind without its own runs on
+(`worker`, [Workers](workers.md)), the run's own settings (`max_passes`, `preflight`,
 `claim_capacity`) and the default of every kind that gives none (`context_warn_pct`),
 nothing else. A budget (`max_turns`, `timeout_s`, `max_budget_usd`,
 `max_corrections`, ...) is a kind's: it goes in `[tasks.<kind>]` or `agent_task(...)`,

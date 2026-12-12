@@ -49,16 +49,16 @@ class ConfigError(ContraagentError, ValueError):
 
 #: The top-level tables of a pipeline config. `[pipeline.<name>]` are the pipeline tables:
 #: a pipeline's own, read by its code (`PipelineConfig.table`), their keys never checked.
-TABLES = ("defaults", "tasks", "credentials", "pipeline", "_comment")
+TABLES = ("defaults", "tasks", "credentials", "workers", "pipeline", "_comment")
 
 #: The routing keys of `[defaults]` and of a task table: where a kind runs.
 ROUTING_KEYS = ("agent", "model", "effort", "credential", "model_failover", "fallbacks")
 
 #: The keys of `[defaults]` (and `_comment`, anywhere).
-DEFAULTS_KEYS = (*ROUTING_KEYS, "max_passes", "preflight", "claim_capacity", "context_warn_pct")
+DEFAULTS_KEYS = (*ROUTING_KEYS, "worker", "max_passes", "preflight", "claim_capacity", "context_warn_pct")
 
 #: The keys of a task table beside `TASK_TABLE_KEYS` and `TASK_ATTEMPT_KEYS` (and `_comment`).
-TASK_ROUTING_KEYS = (*ROUTING_KEYS, "disallowed_tools", "partial_on", "safety_stop_failover")
+TASK_ROUTING_KEYS = (*ROUTING_KEYS, "worker", "disallowed_tools", "partial_on", "safety_stop_failover")
 
 #: The keys of a task table that say what becomes of an attempt's work: booleans.
 TASK_ATTEMPT_KEYS = ("keep_failed_changes",)
@@ -66,6 +66,25 @@ TASK_ATTEMPT_KEYS = ("keep_failed_changes",)
 #: Every key of a task table (`[tasks.<kind>]`, but `_comment`); each is an `agent_task`
 #: argument too, the kind's default.
 TASK_KEYS = (*TASK_ROUTING_KEYS, *TASK_TABLE_KEYS, *TASK_ATTEMPT_KEYS)
+
+
+#: The keys of a worker's table (`[workers.<name>]`).
+WORKER_KEYS = ("command", "grace_s", "kill_grace_s", "start_timeout_s")
+
+
+@dataclass(frozen=True)
+class WorkerSpec:
+    """A worker, as its `[workers.<name>]` table gives it: the command that starts it with the
+    connection on its stdin and stdout; how long past a launch's `timeout_s` the run waits for
+    the worker's end (`grace_s`); how long after the run ends a launch itself it waits for the
+    worker to say the launch's processes ended before it cuts the connection (`kill_grace_s`);
+    and how long the worker may take to answer once its command starts (`start_timeout_s`)."""
+
+    name: str
+    command: tuple[str, ...]
+    grace_s: float = 30.0
+    kill_grace_s: float = 30.0
+    start_timeout_s: float = 120.0
 
 
 def _unknown_keys(where: str, unknown: set[str], allowed, elsewhere: tuple[str, ...] = ()) -> str:
@@ -231,7 +250,7 @@ class PipelineConfig:
         if unknown:
             _problem(errors, f"{self.source}: {_unknown_keys('[defaults]', unknown, allowed, tuple(TASK_TABLE_KEYS))}")
         out: dict[str, str | bool | int] = {
-            k: str(entry[k]) for k in ("agent", "model", "effort", "credential") if entry.get(k) not in (None, "")
+            k: str(entry[k]) for k in ("agent", "model", "effort", "credential", "worker") if entry.get(k) not in (None, "")
         }
         if entry.get("model_failover") is not None:
             out["model_failover"] = _as_bool(self.source, "[defaults]", entry["model_failover"])
@@ -298,7 +317,7 @@ class PipelineConfig:
         return out
 
     def _task_table(self, kind: str, entry: object, errors: list[str] | None) -> dict[str, Any]:
-        routing = ("agent", "model", "effort", "credential")
+        routing = ("agent", "model", "effort", "credential", "worker")
         allowed = set(TASK_KEYS) | {"_comment"}
         named = ", ".join(sorted(allowed - {"_comment"}))
         if not isinstance(entry, dict):
@@ -406,6 +425,31 @@ class PipelineConfig:
             return {"ambient": AMBIENT, **parse_credentials(tables)}
         except CredentialError as exc:
             raise ConfigError(f"{self.source}: {exc}") from None
+
+    def workers(self) -> dict[str, WorkerSpec]:
+        """`[workers.<name>]`, each a worker the kinds that name it run on (`[tasks.<kind>].worker`)."""
+        out: dict[str, WorkerSpec] = {}
+        for name, entry in _section(self.raw, "workers").items():
+            where = f"{self.source}: [workers.{name}]"
+            if not isinstance(entry, dict):
+                raise ConfigError(f"{where} must be a table with a command")
+            unknown = set(entry) - set(WORKER_KEYS) - {"_comment"}
+            if unknown:
+                raise ConfigError(f"{where}: {_unknown_keys(f'[workers.{name}]', unknown, WORKER_KEYS)}")
+            command = entry.get("command")
+            if not isinstance(command, list) or not command or not all(isinstance(c, str) and c for c in command):
+                example = '["ssh", "host", "contraagent", "worker"]'
+                raise ConfigError(f"{where}.command must be a list of the command's words, such as {example}")
+            times: dict[str, float] = {}
+            for key in WORKER_KEYS[1:]:
+                value = entry.get(key)
+                if value is None:
+                    continue
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+                    raise ConfigError(f"{where}.{key} = {value!r} is not a number of seconds, 0 or more")
+                times[key] = float(value)
+            out[name] = WorkerSpec(name, tuple(command), **times)
+        return out
 
     def table(self, name: str) -> dict[str, Any]:
         """`[pipeline.<name>]`: a pipeline table, the pipeline's own settings in this file,

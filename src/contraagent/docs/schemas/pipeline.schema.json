@@ -180,6 +180,11 @@
           "description": "a `[credentials.<name>]`; without it, \"ambient\"",
           "title": "Credential"
         },
+        "worker": {
+          "type": "string",
+          "description": "a `[workers.<name>]` its launches run on; without it, this host",
+          "title": "Worker"
+        },
         "model_failover": {
           "type": "boolean",
           "title": "Model Failover"
@@ -570,6 +575,11 @@
           "description": "a `[credentials.<name>]`; without it, \"ambient\"",
           "title": "Credential"
         },
+        "worker": {
+          "type": "string",
+          "description": "a `[workers.<name>]` its launches run on; without it, this host",
+          "title": "Worker"
+        },
         "model_failover": {
           "type": "boolean",
           "title": "Model Failover"
@@ -795,6 +805,47 @@
       "title": "Vertex",
       "type": "object"
     },
+    "WorkerTable": {
+      "additionalProperties": false,
+      "description": "`[workers.<name>]`: a worker, on another host or in a container, that the kinds naming it\nrun their launches on.",
+      "properties": {
+        "_comment": {
+          "description": "a comment; never read",
+          "title": "Comment"
+        },
+        "command": {
+          "description": "the command that starts the worker with the connection on its stdin and stdout, such as [\"ssh\", \"host\", \"contraagent\", \"worker\"]",
+          "items": {
+            "type": "string"
+          },
+          "title": "Command",
+          "type": "array"
+        },
+        "grace_s": {
+          "minimum": 0,
+          "type": "number",
+          "description": "seconds past a launch's timeout_s the run waits for the worker's end (30)",
+          "title": "Grace S"
+        },
+        "kill_grace_s": {
+          "minimum": 0,
+          "type": "number",
+          "description": "seconds the run waits for the worker to stop a launch it ended, before it cuts the connection (30)",
+          "title": "Kill Grace S"
+        },
+        "start_timeout_s": {
+          "minimum": 0,
+          "type": "number",
+          "description": "seconds the worker may take to answer once its command starts (120)",
+          "title": "Start Timeout S"
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "title": "WorkerTable",
+      "type": "object"
+    },
     "WorkloadIdentity": {
       "additionalProperties": false,
       "description": "Anthropic workload identity federation: an identity token exchanged for API access.",
@@ -935,6 +986,14 @@
       "type": "object",
       "description": "identities a launch may authenticate as, by name; `ambient` is built in",
       "title": "Credentials"
+    },
+    "workers": {
+      "additionalProperties": {
+        "$ref": "#/$defs/WorkerTable"
+      },
+      "type": "object",
+      "description": "the workers the kinds that name one run their launches on, by name",
+      "title": "Workers"
     },
     "pipeline": {
       "additionalProperties": {

@@ -503,7 +503,7 @@ def test_the_reference_config_writes_every_key_of_the_schema():
     def table_of(parts: list[str]) -> str | None:
         if parts[0] == "credentials":
             return types[config["credentials"][parts[1]]["type"]]
-        return {"defaults": "DefaultsTable", "tasks": "TaskTable"}.get(parts[0])
+        return {"defaults": "DefaultsTable", "tasks": "TaskTable", "workers": "WorkerTable"}.get(parts[0])
 
     written: dict[str, set[str]] = {name: set() for name in defs}
     table = None

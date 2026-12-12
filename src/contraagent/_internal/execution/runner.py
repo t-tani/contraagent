@@ -186,6 +186,7 @@ class AgentRunner:
         scopes: Sequence[TaskScope] = (),
         enrichers: Sequence[ResultEnricher] = (),
         rests: CredentialRests | None = None,
+        on_worker: Callable[[str, Backend], Backend] | None = None,
     ):
         """
         `backends`: every coding agent a kind or a route may name, keyed by
@@ -206,6 +207,8 @@ class AgentRunner:
         skipped without a launch, a pool's resting members too, and a task with no hop
         left is deferred, or fails `auth_failed` when every one was refused. Each launch's
         utilization readings are told to it, and each launch refused for its credential.
+        `on_worker(worker, backend)`: `backend`'s coding agent, run on the worker of that name, for a
+        kind whose config names one (`KindConfig.worker`).
         `scopes` / `enrichers`: wrap each dispatch (`TaskScope`, `ResultEnricher`). The
         task's changes (`TaskAdapter.changes`) are recorded by a built-in enricher that
         runs before them, so theirs see `TaskResult.changes`.
@@ -235,6 +238,7 @@ class AgentRunner:
         self.scopes = tuple(scopes)
         self.enrichers = tuple(enrichers)
         self.rests = rests
+        self.on_worker = on_worker
         self._changes = ChangesEnricher(self.adapter.changes, self.cwd, keep=self._keeps_failed_changes)
         self._defined: set[str] = set()
         #: Where a record that cannot be written is reported; the run that makes the runner sets it.
@@ -283,12 +287,18 @@ class AgentRunner:
         """The coding agent for this task on `route` (None: the kind's own).
 
         A route naming an agent with no backend here falls back to the kind's
-        backend; a kind naming one falls back to the first backend given.
+        backend; a kind naming one falls back to the first backend given. A kind
+        on a worker gets that backend's coding agent run on the worker (`on_worker`).
         """
         if route is not None and route.agent in self.backends:
-            return self.backends[route.agent]
-        named = self.backends.get(self.config(task).agent)
-        return named if named is not None else next(iter(self.backends.values()))
+            backend = self.backends[route.agent]
+        else:
+            named = self.backends.get(self.config(task).agent)
+            backend = named if named is not None else next(iter(self.backends.values()))
+        worker = self.config(task).worker
+        if worker and self.on_worker is not None:
+            return self.on_worker(worker, backend)
+        return backend
 
     def launch(
         self, task: Task, route: Route | None = None, backend: Backend | None = None, credential: Credential | None = None

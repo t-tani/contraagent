@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -27,7 +27,7 @@ from contraagent._internal.backends import Backend, backend_class, known_agents
 from contraagent._internal.backends.credentials import Credential, CredentialError, Pool
 from contraagent._internal.dispatch.task import kind_name
 from contraagent._internal.errors import ContraagentError, did_you_mean
-from contraagent._internal.routing.config import PipelineConfig
+from contraagent._internal.routing.config import ConfigError, PipelineConfig
 from contraagent._internal.routing.kind_config import (
     KindConfig,
     configs_from_tables,
@@ -194,7 +194,8 @@ def resolve_routing(
         rest = {  # budgets, retries, model_failover ...
             k: v
             for k, v in table.items()
-            if k in KindConfig.__dataclass_fields__ and k not in ("agent", "model", "effort", "settings", "credential", "requires", "light")
+            if k in KindConfig.__dataclass_fields__
+            and k not in ("agent", "model", "effort", "settings", "credential", "worker", "requires", "light")
         }
         if "disallowed_tools" in rest:  # a list in TOML and in a declaration; the config holds a tuple
             rest["disallowed_tools"] = tuple(rest["disallowed_tools"])
@@ -205,6 +206,7 @@ def resolve_routing(
             model=overrides.model or str(table.get("model") or "") or run_model,
             effort=effort,
             credential=credential,
+            worker=str(table.get("worker") or "") or str(defaults.get("worker") or ""),
             requires=tuple((requirements or {}).get(name, ())),
             light=name in light,
             **rest,
@@ -278,6 +280,26 @@ def build_routers(
         what = ", ".join(f"{k}={v}" for k, v in (("agent", overrides.agent), ("model", overrides.model)) if v)
         _logger.warning(f"[route] {', '.join(sorted(ignored))}: no failover hops; the override {what} names where every kind runs")
     return routers
+
+
+def check_workers(
+    configs: Mapping[str, Any], workers: Mapping[str, Any], changes: Mapping[str, Sequence[str]], errors: list[str] | None = None
+) -> None:
+    """Each kind's worker is one of `[workers.<name>]`, and a kind on a worker declares no
+    `changes`: the files it changes on the worker's copy do not come back."""
+    for kind, rc in configs.items():
+        if not rc.worker:
+            continue
+        name = kind_name(kind)
+        if rc.worker not in workers:
+            known = f"; workers: {', '.join(workers)}" if workers else ""
+            _report(errors, f"kind {name} runs on worker {rc.worker!r}, which no [workers.{rc.worker}] table gives{known}")
+        if changes.get(kind):
+            _report(
+                errors,
+                f"kind {name} runs on worker {rc.worker!r} and declares changes, which do not come back from a "
+                "worker's copy: drop worker or changes (contraagent docs workers, What a worker does not do)",
+            )
 
 
 def check_credentials(
@@ -453,6 +475,7 @@ class RoutingPlan:
         bases: Mapping[str, str] | None = None,
         requirements: Mapping[str, Iterable[str]] | None = None,
         light: Iterable[str] = (),
+        changes: Mapping[str, Sequence[str]] | None = None,
         budgets_required: bool = True,
         all_kinds: bool = True,
         cwd: Path | None,
@@ -474,6 +497,10 @@ class RoutingPlan:
         if budgets_required:
             errors += missing_budgets(configs, tables)
         configs = resolve_routing(configs, tables, defaults, backends, overrides, requirements, errors, light=light)
+        try:
+            check_workers(configs, config.workers(), changes or {}, errors)
+        except ConfigError as exc:
+            _report(errors, str(exc))
         routers = build_routers(configs, tables, config, backends, overrides, errors)
         credentials = config.credentials()
         check_credentials(configs, routers, credentials, backends, errors, cwd)
@@ -498,7 +525,8 @@ class RoutingPlan:
     def preflight(self, policy: PreflightPolicy) -> PreflightRecord:
         """Probe every route once, drop the ones that cannot answer, and apply `policy` to
         each kind left with no route (`substitute`, `stop` or `off`, as
-        `Pipeline(preflight=)`); returns what was done.
+        `Pipeline(preflight=)`); returns what was done. A kind on a worker is not probed: its
+        coding agent is on the worker's host.
 
         A kind moved onto another route (`substitute`) is logged and recorded: a kind
         silently running somewhere other than where it was configured is the failure
@@ -506,15 +534,18 @@ class RoutingPlan:
         """
         from contraagent._internal.routing.preflight import apply_preflight
 
-        self.routers, record = apply_preflight(
-            self.configs,
-            self.routers,
+        here = {kind: rc for kind, rc in self.configs.items() if not rc.worker}  # a worker's kinds: their first launch
+        routers, record = apply_preflight(
+            here,
+            {kind: r for kind, r in self.routers.items() if kind in here},
             self.backends,
             self.credentials,
             policy=policy,
             model_failover=bool(self.config.defaults().get("model_failover")),
             cwd=self._cwd,
         )
+        self.routers = {**{kind: r for kind, r in self.routers.items() if kind not in here}, **routers}
+        self.configs = {**self.configs, **here}  # a kind `substitute` moved
         return record
 
     def routes(self) -> dict[str, str]:

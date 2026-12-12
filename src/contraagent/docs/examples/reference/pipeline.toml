@@ -14,6 +14,7 @@ _comment = "a note for the reader; every table takes one, and contraagent ignore
 agent = "claude"                    # a registered coding agent: claude, omp, omp-rpc, opencode, pi, codex, agy
 effort = "medium"                   # checked against the agent's CLI (Backend.effort_levels)
 credential = "personal"             # without it: "ambient", the host's own setup
+# worker = "sandbox"                # a [workers.<name>] every kind without its own runs its launches on; without it: this host
 # model = "claude-sonnet-5-5"       # without it: the agent's default model
 # model_failover = false            # hand same-agent fallback models to the CLI's own flag
 # max_passes = 10                   # passes each `while` loop of flow code may make (Pipeline(max_passes=)); a function's @max_passes(n) outranks it
@@ -46,6 +47,7 @@ agent = "claude"
 model = "claude-sonnet-5-5"
 effort = "high"
 # credential = "personal"
+# worker = "gpu"                    # its launches run on [workers.gpu] (contraagent docs workers)
 # model_failover = false
 # Budgets. max_turns and timeout_s are required for every kind (here or in agent_task).
 max_turns = 20                      # turns per launch; outranks agent_task(..., max_turns=10)
@@ -195,6 +197,17 @@ project = "my-project"
 region = "us-east5"
 credentials_file = "/etc/gcp/vertex.json"  # a service-account key or a federation config; without it the default
 isolate = true
+
+# --- workers: coding agents on another host or in a container --------------
+
+[workers.gpu]                       # a host over SSH, with the run's version of contraagent and the agents on its PATH
+command = ["ssh", "-a", "-x", "-o", "ServerAliveInterval=15", "gpu1", "contraagent", "worker"]
+grace_s = 30                        # how long past a launch's timeout_s the run waits for the worker's end
+kill_grace_s = 30                   # how long the run waits for the worker to stop a launch it ended, before it cuts the connection
+start_timeout_s = 120               # how long the worker may take to answer once its command starts
+
+[workers.sandbox]                   # a container started for the run, gone when the run ends
+command = ["docker", "run", "--rm", "-i", "--network", "agents", "my-agents", "contraagent", "worker"]
 
 # --- the pipeline's own tables ------------------------------------------------
 

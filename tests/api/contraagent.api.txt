@@ -366,6 +366,7 @@ class PipelineConfig
     def table(self, name: str) -> dict[str, Any]
     def task_tables(self, errors: list[str] | None = None) -> dict[str, dict[str, Any]]
     def unknown_tables(self, errors: list[str] | None = None) -> None
+    def workers(self) -> dict[str, WorkerSpec]
 
 class Played(RecordModel)
     fingerprint: str = ''
@@ -699,6 +700,7 @@ def agent_task(
     model: str | None = None,
     effort: str | None = None,
     credential: str | None = None,
+    worker: str | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
@@ -747,6 +749,7 @@ def agent_task(
     model: str | None = None,
     effort: str | None = None,
     credential: str | None = None,
+    worker: str | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
@@ -795,6 +798,7 @@ def agent_task(
     model: str | None = None,
     effort: str | None = None,
     credential: str | None = None,
+    worker: str | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
@@ -843,6 +847,7 @@ def agent_task(
     model: str | None = None,
     effort: str | None = None,
     credential: str | None = None,
+    worker: str | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
@@ -890,6 +895,7 @@ def agent_task(
     model: str | None = None,
     effort: str | None = None,
     credential: str | None = None,
+    worker: str | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
@@ -1032,6 +1038,7 @@ class KindConfig
         disallowed_tools: tuple[str, ...] = (),
         exclude_dynamic_sections: bool = False,
         credential: str = 'ambient',
+        worker: str = '',
         requires: tuple[str, ...] = (),
         light: bool = False,
         retries: int = 2,
@@ -1075,6 +1082,7 @@ class KindConfig
     stall_s: float | None = None
     timeout_s: float = 600
     def with_(self, **changes: Any) -> KindConfig
+    worker: str = ''
 
 @dataclass(frozen=True)
 class Limits
@@ -1165,6 +1173,22 @@ class Vertex(Credential)
     project: str
     region: str
     type: Literal['vertex'] = 'vertex'
+
+@dataclass(frozen=True)
+class WorkerSpec
+    def __init__(
+        self,
+        name: str,
+        command: tuple[str, ...],
+        grace_s: float = 30.0,
+        kill_grace_s: float = 30.0,
+        start_timeout_s: float = 120.0,
+    ) -> None
+    command: tuple[str, ...]
+    grace_s: float = 30.0
+    kill_grace_s: float = 30.0
+    name: str
+    start_timeout_s: float = 120.0
 
 class WorkloadIdentity(Credential)
     federation_rule_id: str
@@ -1912,6 +1936,7 @@ class AgentRunner
         scopes: Sequence[TaskScope] = (),
         enrichers: Sequence[ResultEnricher] = (),
         rests: CredentialRests | None = None,
+        on_worker: Callable[[str, Backend], Backend] | None = None,
     )
     def account_of(self, backend: Backend, credential: Credential, model: str) -> str
     adapter: TaskAdapter
@@ -1938,6 +1963,7 @@ class AgentRunner
     def limits(self, task: Task) -> Limits
     model
     model_failover
+    on_worker
     pools: dict[str, CredentialPool]
     rests
     def router_for(self, task: Task) -> Router | None
@@ -2403,6 +2429,7 @@ class Run
         scopes: Sequence[TaskScope] = (),
         enrichers: Sequence[ResultEnricher] = (),
         rests: CredentialRests | None = None,
+        on_worker: Callable[[str, Backend], Backend] | None = None,
     ) -> AgentRunner
     def close(self) -> None
     config
@@ -2484,6 +2511,7 @@ class Run
     runs_dir: Path
     def stop_on_signals(self) -> None
     def teardown(self) -> None
+    @property uid: str
     def update_info(self, **fields: Any) -> None
 
 class RunnerConfig(Protocol)

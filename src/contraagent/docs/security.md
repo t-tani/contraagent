@@ -198,6 +198,9 @@ file that an agent wrote as the pipeline's own. An agent that stops the pipeline
 process and the watchdog leaves its own processes running, and a process that leaves its
 process group is not stopped with the group.
 
+To keep a task's coding agent apart from this host, run its kind on a
+[worker](workers.md#what-keeps-this-host-apart), on another host or in a container.
+
 ## What a run records
 
 | What | Where it is enforced or recorded |

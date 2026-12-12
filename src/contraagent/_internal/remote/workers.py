@@ -1,0 +1,48 @@
+"""The workers of one run, by their name in the config: each started at its first launch, and
+each kind's backend on a worker, made once."""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Mapping
+
+from contraagent._internal.backends.base import Backend
+from contraagent._internal.remote.backend import RemoteBackend
+from contraagent._internal.remote.client import WorkerClient
+from contraagent._internal.routing.config import WorkerSpec
+
+
+class Workers:
+    """`[workers.<name>]` of one run (`run`: its uid, which names it on each worker's host)."""
+
+    def __init__(self, specs: Mapping[str, WorkerSpec], run: str) -> None:
+        self.specs = dict(specs)
+        self.run = run
+        self._clients: dict[str, WorkerClient] = {}
+        self._backends: dict[tuple[str, str], Backend] = {}
+        self._lock = threading.Lock()
+
+    def on(self, worker: str, backend: Backend) -> Backend:
+        """`backend`'s coding agent, run on `worker` (`AgentRunner(on_worker=)`)."""
+        with self._lock:
+            key = (worker, backend.name)
+            if key not in self._backends:
+                if worker not in self._clients:
+                    spec = self.specs[worker]
+                    self._clients[worker] = WorkerClient(
+                        spec.name,
+                        spec.command,
+                        self.run,
+                        grace_s=spec.grace_s,
+                        kill_grace_s=spec.kill_grace_s,
+                        start_timeout_s=spec.start_timeout_s,
+                    )
+                self._backends[key] = RemoteBackend(backend, self._clients[worker])
+            return self._backends[key]
+
+    def close(self) -> None:
+        """End every connection: each worker stops what it started and exits."""
+        with self._lock:
+            clients, self._clients, self._backends = list(self._clients.values()), {}, {}
+        for client in clients:
+            client.close()
