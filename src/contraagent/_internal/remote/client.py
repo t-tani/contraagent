@@ -1,0 +1,327 @@
+"""The run's side of a worker: the worker's command as a process, the frames on its stdin and
+stdout, and the `Connection` that decides by them.
+
+`WorkerClient` starts the worker's command at its first launch (`ssh host contraagent worker`),
+says hello, and then serves the launches of every thread of the run over the one connection.
+A launch waits while a launch of its task or in its working directory is not released; it ends
+when the worker's `ended` comes, at its deadline on the run's own clock, when it is cancelled,
+or when the connection is cut. A connection that is cut is not used again: the next launch
+starts the command again, as the next connection (`incarnation`), and that worker kills what
+the cut one left.
+
+What comes from the worker is read as anything (`frames.py`): a frame that does not read cuts
+the connection, and only a launch whose end is the worker's (`LaunchEnded.reported`) gets the
+result and the files the frame carries.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import logging
+import subprocess
+import threading
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from importlib.metadata import version
+from typing import IO, Any
+
+from contraagent._internal.backends.launch import LaunchResult, Stop
+from contraagent._internal.backends.process import stop_requested
+from contraagent._internal.remote import frames
+from contraagent._internal.remote.connection import (
+    Connection,
+    Cut,
+    Ended,
+    Event,
+    LaunchEnded,
+    Released,
+    Sent,
+    SentCancel,
+    Waits,
+)
+
+_logger = logging.getLogger(__name__)
+
+#: How often the connection's clock ticks, in seconds.
+TICK_S = 0.5
+
+
+class WorkerError(Exception):
+    """The worker's command could not be started, or did not say hello as a worker of this version."""
+
+
+@dataclass
+class Outcome:
+    """How a launch on a worker ended: its stop, whether the end is the worker's (`reported`), the
+    worker's result when it is, and the files it asked back, by their path in the launch's copy."""
+
+    stop: str
+    reported: bool
+    result: LaunchResult | None = None
+    files: dict[str, bytes | None] = field(default_factory=dict)
+    why: str = ""
+
+
+@dataclass
+class _Waiter:
+    """A launch's thread, waiting for its end. `cancel`: its task was cancelled (`stopped_by`)."""
+
+    lines: Callable[[bytes], None]
+    ended: threading.Event = field(default_factory=threading.Event)
+    outcome: Outcome | None = None
+    cancel: bool = False
+
+
+class _Wire:
+    """One connection: the worker's process, its frames, and the `Connection`."""
+
+    def __init__(self, client: WorkerClient, incarnation: int) -> None:
+        self.client = client
+        self.incarnation = incarnation
+        self.connection = Connection(client.grace_s, client.kill_grace_s)
+        self.lock = threading.Condition()
+        self.write = threading.Lock()
+        self.waiters: dict[int, _Waiter] = {}
+        self.payloads: dict[int, dict[str, Any]] = {}
+        self.sent: set[str] = set()
+        self.workspaces = ""
+        self.closing = False
+        self.reader: threading.Thread | None = None
+        self.proc = subprocess.Popen(list(client.command), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=client.stderr, bufsize=0)
+
+    # --- frames out ---
+
+    def send(self, frame: dict[str, Any]) -> None:
+        assert self.proc.stdin is not None
+        with self.write:
+            try:
+                frames.write_frame(self.proc.stdin, frame)
+            except (OSError, ValueError):
+                self.lose("the worker's stdin is closed")
+
+    def put(self, data: bytes) -> str:
+        sha = hashlib.sha256(data).hexdigest()
+        if sha not in self.sent:
+            self.send({"t": "put", "sha": sha, "data": frames.encode(data)})
+            self.sent.add(sha)
+        return sha
+
+    # --- the start ---
+
+    def hello(self, run: str, name: str, timeout_s: float) -> None:
+        """Say hello and read the worker's, within `timeout_s`; raises `WorkerError` when it does not answer as one."""
+        self.send(
+            {
+                "t": "hello",
+                "protocol": frames.PROTOCOL,
+                "version": version("contraagent"),
+                "run": run,
+                "name": name,
+                "incarnation": self.incarnation,
+            }
+        )
+        answer: list[dict[str, Any] | None] = []
+        reading = threading.Thread(target=lambda: answer.append(_read(self.proc.stdout)), daemon=True)
+        reading.start()
+        reading.join(timeout_s)
+        frame = answer[0] if answer else None
+        if not isinstance(frame, dict) or frame.get("t") != "hello" or frame.get("protocol") != frames.PROTOCOL:
+            message = frame.get("message") if isinstance(frame, dict) and frame.get("t") == "error" else "no hello"
+            self.close()
+            raise WorkerError(f"worker {name}: {message} (its command: {' '.join(self.client.command)})")
+        self.workspaces = str(frame.get("workspaces", ""))
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
+        threading.Thread(target=self._tick, daemon=True).start()
+
+    # --- frames in ---
+
+    def _read(self) -> None:
+        try:
+            while (frame := _read(self.proc.stdout)) is not None:
+                self._take(frame)
+        except (OSError, ValueError) as exc:
+            self.lose(f"a frame of the worker does not read: {exc}")
+            return
+        self.lose("the worker's stdout ended")
+
+    def _take(self, frame: dict[str, Any]) -> None:
+        kind = frame.get("t")
+        if kind == "lines":
+            id = frame.get("id")
+            waiter = self.waiters.get(id) if isinstance(id, int) else None
+            if waiter is not None:
+                waiter.lines(frames.decode(frame.get("data")))
+        elif kind == "ended":
+            id, stop = frame.get("id"), frame.get("stop")
+            if not isinstance(id, int) or not isinstance(stop, str):
+                raise ValueError("an ended frame with no launch number or stop")
+            with self.lock:
+                self.payloads[id] = frame
+                self.act(self.connection.receive(Ended(id, stop)))
+                self.payloads.pop(id, None)
+        elif kind == "error":
+            _logger.warning(f"[worker {self.client.name}] {frame.get('message')}")
+
+    def _tick(self) -> None:
+        while not self.connection.closed:
+            time.sleep(TICK_S)
+            with self.lock:
+                self.act(self.connection.tick(time.monotonic()))
+                for id, waiter in list(self.waiters.items()):
+                    if waiter.cancel:
+                        self.act(self.connection.cancel(time.monotonic(), id))
+
+    def lose(self, why: str) -> None:
+        """The connection ended from outside: cut it."""
+        with self.lock:
+            if not self.connection.closed and not self.closing:
+                _logger.warning(f"[worker {self.client.name}] connection cut: {why}")
+            self.act(self.connection.cut())
+
+    def act(self, events: list[Event]) -> None:
+        """Do what the connection decided; the caller holds `lock`."""
+        for event in events:
+            if isinstance(event, SentCancel):
+                threading.Thread(target=self.send, args=({"t": "cancel", "id": event.id},), daemon=True).start()
+            elif isinstance(event, LaunchEnded):
+                waiter = self.waiters.get(event.id)
+                if waiter is not None:
+                    waiter.outcome = self._outcome(event)
+                    waiter.ended.set()
+            elif isinstance(event, Released):
+                self.lock.notify_all()
+            elif isinstance(event, Cut):
+                self.lock.notify_all()
+                threading.Thread(target=self.close, daemon=True).start()
+
+    def _outcome(self, event: LaunchEnded) -> Outcome:
+        if not event.reported:
+            return Outcome(event.stop, False, why=_WHY.get(event.stop, event.stop))
+        frame = self.payloads.get(event.id, {})
+        try:
+            result = frames.result_from_json(frame["result"]) if frame.get("result") is not None else None
+            files = {str(k): (None if v is None else frames.decode(v)) for k, v in dict(frame.get("files") or {}).items()}
+        except Exception as exc:  # the worker's frame is the worker's: anything that does not read fails the launch
+            return Outcome(Stop.LAUNCH_FAILED.value, False, why=f"the worker's result does not read: {exc}")
+        return Outcome(event.stop, True, result, files, why="" if result is not None else "the worker refused the launch")
+
+    # --- the end ---
+
+    def close(self) -> None:
+        """End the connection: the worker reads the end of its stdin, stops what it started and exits."""
+        self.closing = True
+        with contextlib.suppress(OSError, ValueError):
+            if self.proc.stdin is not None:
+                self.proc.stdin.close()
+        try:
+            self.proc.wait(timeout=self.client.kill_grace_s + 30)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                self.proc.wait(timeout=5)
+        if self.reader is not None and self.reader is not threading.current_thread():
+            self.reader.join(timeout=5)
+        if self.proc.stdout is not None and (self.reader is None or not self.reader.is_alive()):
+            self.proc.stdout.close()
+
+
+_WHY = {
+    Stop.TIMEOUT.value: "the worker did not end the launch by its deadline",
+    "cancelled": "the task was cancelled",
+    Stop.LAUNCH_FAILED.value: "the connection to the worker was cut",
+}
+
+
+def _read(stream: IO[bytes] | None) -> dict[str, Any] | None:
+    return None if stream is None else frames.read_frame(stream)
+
+
+class WorkerClient:
+    """The run's side of one worker, by its name in the config (`[workers.<name>]`). `command`
+    starts it with the connection on its stdin and stdout; `run` names the run on the worker's
+    host (the run's uid); `grace_s`, `kill_grace_s`: those of `Connection`; `start_timeout_s`: how
+    long the worker may take to say hello."""
+
+    def __init__(
+        self,
+        name: str,
+        command: Sequence[str],
+        run: str,
+        *,
+        grace_s: float = 30.0,
+        kill_grace_s: float = 30.0,
+        start_timeout_s: float = 120.0,
+        stderr: int | IO[bytes] | None = None,
+    ) -> None:
+        self.name = name
+        self.command = tuple(command)
+        self.run = run
+        self.grace_s = grace_s
+        self.kill_grace_s = kill_grace_s
+        self.start_timeout_s = start_timeout_s
+        self.stderr = stderr
+        self._wire: _Wire | None = None
+        self._incarnation = 0
+        self._opening = threading.Lock()
+
+    def _open(self) -> _Wire:
+        with self._opening:
+            if self._wire is None or self._wire.connection.closed:
+                self._incarnation += 1
+                try:
+                    wire = _Wire(self, self._incarnation)
+                except OSError as exc:
+                    raise WorkerError(f"worker {self.name}: its command does not start: {exc}") from exc
+                wire.hello(self.run, self.name, self.start_timeout_s)
+                self._wire = wire
+            return self._wire
+
+    def workspaces(self) -> str:
+        """The directory on the worker's host its copies are in (it starts the worker when none runs)."""
+        return self._open().workspaces
+
+    def launch(
+        self,
+        key: str,
+        workspace: str,
+        timeout_s: float,
+        build: Callable[[str, Callable[[bytes], str]], dict[str, Any]],
+        lines: Callable[[bytes], None],
+    ) -> Outcome:
+        """Run one launch of task `key` in `workspace` on the worker, to its end. `build(root,
+        put)` gives the launch frame's fields for the copy at `root` on the worker's host, putting
+        the files it names with `put` (which gives a content's SHA-256). `lines` takes what the
+        launch's agent prints, as it comes."""
+        wire = self._open()
+        fields = build(f"{wire.workspaces}/{workspace}", wire.put)
+        waiter = _Waiter(lines=lines)
+        with wire.lock:
+            while True:
+                answer, events = wire.connection.launch(time.monotonic(), key, workspace, timeout_s)
+                if isinstance(answer, Sent):
+                    id = answer.id
+                    wire.waiters[id] = waiter
+                    break
+                if answer == "closed":
+                    return Outcome(Stop.LAUNCH_FAILED.value, False, why="the connection to the worker was cut")
+                assert isinstance(answer, Waits)
+                wire.lock.wait(timeout=TICK_S)
+            wire.act(events)
+        try:
+            wire.send({"t": "launch", "id": id, "workspace": workspace, **fields})
+            while not waiter.ended.wait(TICK_S):
+                waiter.cancel = waiter.cancel or stop_requested()
+            assert waiter.outcome is not None
+            return waiter.outcome
+        finally:
+            with wire.lock:
+                wire.waiters.pop(id, None)
+
+    def close(self) -> None:
+        """End the connection, if one is open: the worker stops what it started and exits."""
+        wire, self._wire = self._wire, None
+        if wire is not None:
+            wire.close()
