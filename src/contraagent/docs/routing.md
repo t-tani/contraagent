@@ -47,6 +47,17 @@ call and ends the launch (`budget`) once it passes the cap; Codex and agy report
 cost, so the cap does not hold there. [Coding agents](agents.md) has each agent's
 budgets in one table. Every key: the reference at the end.
 
+`max_spend_usd` (in a task table or `agent_task(...)`) caps what one task's launches cost
+together, every round of every hop of every attempt: the task's spend cap. Each launch
+runs with what the task may still spend as its cost cap, when that is less than its own
+`max_budget_usd`. Once the task has spent its cap, no later round, hop or attempt of it
+launches, and the task ends on the result of its last launch, its reason naming the cap
+(`4.1 USD of the task, max_spend_usd 4`). A coding agent reads its cost after each API
+call, so a task can go past its cap by what one call costs, but no further. Codex and agy
+report no cost, so a kind with a `max_spend_usd` is refused before anything launches
+when a hop of its chain runs on one of them. The spend counts the attempts of one run: a
+resume that runs the task again starts its spend from nothing.
+
 `max_turns` caps a launch's turns. A turn is one response of the launch's model,
 one API call, with every tool call that the response asks for, whether the tool
 calls run in parallel or one after another. A call that a subagent makes is not a

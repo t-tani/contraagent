@@ -178,6 +178,7 @@ class CodexBackend(ResumeById, Backend):
     # cost, and a call's tokens only once the call has ended, so the cost and context
     # budgets are not enforced.
     watched_limits: frozenset[str] = frozenset({"max_turns"})
+    reports_cost = False
 
     def __init__(self, binary: str = "codex", base_env: dict[str, str] | None = None):
         super().__init__(binary, base_env)

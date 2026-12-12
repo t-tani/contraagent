@@ -463,6 +463,7 @@ def agent_task(
     max_turns: int | None = None,
     timeout_s: float | None = None,
     max_budget_usd: float | None = None,
+    max_spend_usd: float | None = None,
     stall_s: float | None = None,
     context_budget: int | None = None,
     context_warn_pct: int | None = None,
@@ -512,6 +513,7 @@ def agent_task(
     max_turns: int | None = None,
     timeout_s: float | None = None,
     max_budget_usd: float | None = None,
+    max_spend_usd: float | None = None,
     stall_s: float | None = None,
     context_budget: int | None = None,
     context_warn_pct: int | None = None,
@@ -561,6 +563,7 @@ def agent_task(
     max_turns: int | None = None,
     timeout_s: float | None = None,
     max_budget_usd: float | None = None,
+    max_spend_usd: float | None = None,
     stall_s: float | None = None,
     context_budget: int | None = None,
     context_warn_pct: int | None = None,
@@ -610,6 +613,7 @@ def agent_task(
     max_turns: int | None = None,
     timeout_s: float | None = None,
     max_budget_usd: float | None = None,
+    max_spend_usd: float | None = None,
     stall_s: float | None = None,
     context_budget: int | None = None,
     context_warn_pct: int | None = None,
@@ -658,6 +662,7 @@ def agent_task(
     max_turns: int | None = None,
     timeout_s: float | None = None,
     max_budget_usd: float | None = None,
+    max_spend_usd: float | None = None,
     stall_s: float | None = None,
     context_budget: int | None = None,
     context_warn_pct: int | None = None,
@@ -793,7 +798,9 @@ def agent_task(
     (`["WebFetch", "Bash(git push:*)"]`).
     `max_turns`: turns per launch, a turn being one response of the model (`contraagent docs
     routing`). `timeout_s`: seconds per launch, above 0. `max_budget_usd`: cost per launch, as
-    the coding agent reports it. `stall_s`: stop a launch whose transcript is silent
+    the coding agent reports it. `max_spend_usd`: cost per task, every round of every hop of
+    every attempt together: once its launches spent it, none launches again, and the task
+    ends on its last launch's result. `stall_s`: stop a launch whose transcript is silent
     this many seconds. `context_budget`: stop a launch once one call's input passes this many
     tokens. `context_warn_pct`: warn once a launch's peak context passes this percent of
     `context_budget` (1 to 99); the launch goes on. `max_denials`: stop a launch after this

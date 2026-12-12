@@ -51,6 +51,7 @@ effort = "high"
 max_turns = 20                      # turns per launch; outranks agent_task(..., max_turns=10)
 timeout_s = 600                     # seconds per launch
 max_budget_usd = 2.0                # cost per launch, as the coding agent reports it
+max_spend_usd = 6.0                 # cost per task: every round of every hop of every attempt together; once spent, none launches again
 stall_s = 300                       # stop a launch whose transcript is silent this long
 context_budget = 150000             # stop a launch once one call's input passes this many tokens
 context_warn_pct = 80               # warn (journal context_warned, a log line) once a launch's peak context passes 80% of context_budget; it still runs

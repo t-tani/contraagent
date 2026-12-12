@@ -229,6 +229,7 @@ class StubAgent(Backend):
             view.light_launch = cls.light_launch
             view.cost_is_session_total = cls.cost_is_session_total
             view.tool_deny_problem = cls.tool_deny_problem
+            view.reports_cost = cls.reports_cost
         return view
 
     def launches_of(self, key: str, run: str | None = None) -> list[StubLaunch]:

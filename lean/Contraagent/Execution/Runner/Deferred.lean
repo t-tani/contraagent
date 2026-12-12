@@ -131,26 +131,26 @@ theorem ended_stop (w : Walk) (label : String) (launching : w.Launching) :
 /-- A round does not defer the attempt after its launch. -/
 theorem landed_ended (cfg : RouterConfig) (out : HopOutside) (w : Walk) (route : Route)
     (s s' : RouterState) (result : AttemptResult) (launching : w.Launching)
-    (stop : (out.launch route).stop ≠ Stop.deferred) (went : cfg.landed out w route s = (s', .inl result)) :
+    (stop : (out.launch route w.spend).stop ≠ Stop.deferred) (went : cfg.landed out w route s = (s', .inl result)) :
     result.stop ≠ Stop.deferred := by
-  have after := launchedOn_launching w (cfg.labelOf route) (out.launch route) launching stop
+  have after := launchedOn_launching w (cfg.labelOf route) (out.launch route w.spend) launching stop
   unfold landed at went
   dsimp only at went
-  by_cases moves : cfg.movesOn route (out.launch route) = true
+  by_cases moves : cfg.movesOn route (out.launch route w.spend) = true
   · simp only [moves, ↓reduceIte] at went
-    cases onward : cfg.nextRouteAfter route (out.launch route).movesAs with
+    cases onward : cfg.nextRouteAfter route (out.launch route w.spend).movesAs with
     | none =>
       simp only [onward, Prod.mk.injEq, Sum.inl.injEq] at went
       rw [← went.2]
       exact after.own _ (ended_stop _ _ after)
     | some next => simp [onward] at went
   · simp only [moves, Bool.false_eq_true, ↓reduceIte] at went
-    by_cases limited : ((out.launch route).stop != "rate_limited") = true
+    by_cases limited : ((out.launch route w.spend).stop != "rate_limited") = true
     · simp only [limited, ↓reduceIte, Prod.mk.injEq, Sum.inl.injEq] at went
       rw [← went.2]
       exact ended_stop _ _ after
     · simp only [limited, Bool.false_eq_true, ↓reduceIte] at went
-      have same : (w.launchedOn (cfg.labelOf route) (out.launch route)).pinned = w.pinned := rfl
+      have same : (w.launchedOn (cfg.labelOf route) (out.launch route w.spend)).pinned = w.pinned := rfl
       cases own : w.pinned with
       | some hop =>
         simp only [same, own] at went
@@ -158,7 +158,7 @@ theorem landed_ended (cfg : RouterConfig) (out : HopOutside) (w : Walk) (route :
         | none =>
           simp only [onward, Prod.mk.injEq, Sum.inl.injEq] at went
           rw [← went.2]
-          exact Walk.Launching.own (w := w.launchedOn (cfg.labelOf route) (out.launch route)) after _
+          exact Walk.Launching.own (w := w.launchedOn (cfg.labelOf route) (out.launch route w.spend)) after _
             (ended_stop _ _ (show Walk.Launching _ from after))
         | some next => simp [onward] at went
       | none =>
@@ -171,25 +171,25 @@ theorem landed_ended (cfg : RouterConfig) (out : HopOutside) (w : Walk) (route :
 
 /-- A round that goes on after its launch holds launches' results only, and one at least. -/
 theorem landed_launching (cfg : RouterConfig) (out : HopOutside) (w w' : Walk) (route : Route)
-    (s s' : RouterState) (launching : w.Launching) (stop : (out.launch route).stop ≠ Stop.deferred)
+    (s s' : RouterState) (launching : w.Launching) (stop : (out.launch route w.spend).stop ≠ Stop.deferred)
     (went : cfg.landed out w route s = (s', .inr w')) : w'.Launching ∧ w'.last ≠ none := by
-  have after := launchedOn_launching w (cfg.labelOf route) (out.launch route) launching stop
-  have some : (w.launchedOn (cfg.labelOf route) (out.launch route)).last ≠ none := by simp [Walk.launchedOn]
+  have after := launchedOn_launching w (cfg.labelOf route) (out.launch route w.spend) launching stop
+  have some : (w.launchedOn (cfg.labelOf route) (out.launch route w.spend)).last ≠ none := by simp [Walk.launchedOn]
   unfold landed at went
   dsimp only at went
-  by_cases moves : cfg.movesOn route (out.launch route) = true
+  by_cases moves : cfg.movesOn route (out.launch route w.spend) = true
   · simp only [moves, ↓reduceIte] at went
-    cases onward : cfg.nextRouteAfter route (out.launch route).movesAs with
+    cases onward : cfg.nextRouteAfter route (out.launch route w.spend).movesAs with
     | none => simp [onward] at went
     | some next =>
       simp only [onward, Prod.mk.injEq, Sum.inr.injEq] at went
       rw [← went.2]
       exact ⟨after, some⟩
   · simp only [moves, Bool.false_eq_true, ↓reduceIte] at went
-    by_cases limited : ((out.launch route).stop != "rate_limited") = true
+    by_cases limited : ((out.launch route w.spend).stop != "rate_limited") = true
     · simp [limited] at went
     · simp only [limited, Bool.false_eq_true, ↓reduceIte] at went
-      have same : (w.launchedOn (cfg.labelOf route) (out.launch route)).pinned = w.pinned := rfl
+      have same : (w.launchedOn (cfg.labelOf route) (out.launch route w.spend)).pinned = w.pinned := rfl
       cases own : w.pinned with
       | some hop =>
         simp only [same, own] at went
@@ -207,9 +207,19 @@ theorem landed_launching (cfg : RouterConfig) (out : HopOutside) (w w' : Walk) (
           rw [← went.2]
           exact ⟨after, some⟩
 
+/-- The result of an attempt whose task spent its spend cap before a round is not deferred. -/
+theorem spentOut_stop (w : Walk) (launching : w.Launching) : w.spentOut.stop ≠ Stop.deferred := by
+  unfold Walk.spentOut
+  split
+  · rename_i last hop held _
+    exact launching.own { last with route := hop.route } (launching.1 last held)
+  · rename_i last held _
+    exact launching.own last (launching.1 last held)
+  · exact (by decide : ("budget" : String) ≠ Stop.deferred)
+
 /-- A walk that holds launches' results only ends deferred only before its first launch. -/
 theorem walk_deferred (cfg : RouterConfig) (outside : Nat → HopOutside)
-    (stops : ∀ round route, ((outside round).launch route).stop ≠ Stop.deferred) :
+    (stops : ∀ round route spend, ((outside round).launch route spend).stop ≠ Stop.deferred) :
     ∀ (fuel : Nat) (w : Walk) (s s' : RouterState) (result : AttemptResult), w.Launching →
       cfg.walk outside fuel w s = (s', some result) → result.stop = Stop.deferred →
       w.last = none ∧ result.hops = [] ∧ quotaRest result.skippedHops = true := by
@@ -221,6 +231,10 @@ theorem walk_deferred (cfg : RouterConfig) (outside : Nat → HopOutside)
     unfold walk at ended
     dsimp only at ended
     split at ended
+    · simp only [Prod.mk.injEq, Option.some.injEq] at ended
+      rw [← ended.2] at deferred
+      exact absurd deferred (spentOut_stop w launching)
+    split at ended
     · rename_i s₁ early chosen
       simp only [Prod.mk.injEq, Option.some.injEq] at ended
       rw [← ended.2] at deferred ⊢
@@ -231,9 +245,9 @@ theorem walk_deferred (cfg : RouterConfig) (outside : Nat → HopOutside)
       · rename_i s₂ late went
         simp only [Prod.mk.injEq, Option.some.injEq] at ended
         rw [← ended.2] at deferred
-        exact absurd deferred (cfg.landed_ended _ w₁ route s₁ s₂ late launching₁ (stops _ route) went)
+        exact absurd deferred (cfg.landed_ended _ w₁ route s₁ s₂ late launching₁ (stops _ route _) went)
       · rename_i s₂ w₂ went
-        obtain ⟨launching₂, ran⟩ := cfg.landed_launching _ w₁ w₂ route s₁ s₂ launching₁ (stops _ route) went
+        obtain ⟨launching₂, ran⟩ := cfg.landed_launching _ w₁ w₂ route s₁ s₂ launching₁ (stops _ route _) went
         exact absurd (ih w₂ s₂ s' result launching₂ ended deferred).1 ran
 
 /-- The stops the result of one launch on one hop has (`_run_as`): the launch's own, or
@@ -249,17 +263,32 @@ theorem hopStops_not_deferred {stop : Stop} (launched : stop ∈ hopStops) : sto
 /-- An attempt ends deferred only when it launched nothing: it passed over every hop it
 could take, and one of them rests on its quota. Each launch ends with a stop of a launch,
 or as a partial result (`hopStops`). -/
-theorem runWithFailover_deferred (cfg : RouterConfig) (outside : Nat → HopOutside) (s s' : RouterState)
-    (result : AttemptResult) (launches : ∀ round route, ((outside round).launch route).stop ∈ hopStops)
-    (ended : cfg.runWithFailover outside s = (s', some result)) (deferred : result.stop = Stop.deferred) :
+theorem runWithFailover_deferred (cfg : RouterConfig) (outside : Nat → HopOutside) (spend : Spend)
+    (s s' : RouterState) (result : AttemptResult)
+    (launches : ∀ round route spend, ((outside round).launch route spend).stop ∈ hopStops)
+    (ended : cfg.runWithFailover outside spend s = (s', some result)) (deferred : result.stop = Stop.deferred) :
     result.hops = [] ∧ quotaRest result.skippedHops = true := by
-  have stops : ∀ round route, ((outside round).launch route).stop ≠ Stop.deferred :=
-    fun round route => hopStops_not_deferred (launches round route)
-  have launching : ({} : Walk).Launching := by
+  have stops : ∀ round route spend, ((outside round).launch route spend).stop ≠ Stop.deferred :=
+    fun round route spend => hopStops_not_deferred (launches round route spend)
+  have launching : ({ spend := spend } : Walk).Launching := by
     refine ⟨?_, ?_⟩
     · intro held is; cases is
     · intro held label is; cases is
-  exact (cfg.walk_deferred outside stops cfg.rounds {} s s' result launching ended deferred).2
+  unfold runWithFailover at ended
+  revert ended
+  cases walked : cfg.walk outside cfg.rounds { spend := spend } s with
+  | mk s₁ r =>
+    intro ended
+    cases r with
+    | none => simp at ended
+    | some r =>
+      simp only [Option.map_some, Prod.mk.injEq, Option.some.injEq] at ended
+      have same : (r.afterSpend spend).stop = r.stop ∧ (r.afterSpend spend).hops = r.hops ∧
+          (r.afterSpend spend).skippedHops = r.skippedHops := by
+        unfold AttemptResult.afterSpend; split <;> exact ⟨rfl, rfl, rfl⟩
+      rw [← ended.2, same.1] at deferred
+      rw [← ended.2, same.2.1, same.2.2]
+      exact (cfg.walk_deferred outside stops cfg.rounds { spend := spend } s s₁ r launching walked deferred).2
 
 /-- A look and a pick give the same route. -/
 theorem pick_route (cfg : RouterConfig) (now : Time) (s : RouterState) :

@@ -201,6 +201,10 @@ class Backend(abc.ABC):
     #: The `Limits` fields this agent leaves to the wrapper (`LimitsWatch`): `context_budget`,
     #: `max_budget_usd`, `max_turns`. The others it is given on its command line or has none of.
     watched_limits: frozenset[str] = frozenset()
+    #: Whether the coding agent reports what a launch cost (`LaunchResult.cost_usd`). A kind
+    #: with a spend cap (`max_spend_usd`) is refused on a route of one that does not, before
+    #: anything launches: its launches' cost could not be counted.
+    reports_cost: bool = True
     #: A plugin's rendered hooks file (`contraagent plugin render`) whose Stop hooks this agent
     #: runs as Claude Code does: one that exits 2 sends its words back and the agent continues
     #: in the same session. None: a stop hook does not continue this agent's session.

@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from contraagent._internal.backends.credentials import AMBIENT, CredentialError, parse_credentials
-from contraagent._internal.backends.launch import TIMEOUT_RANGE, is_timeout
+from contraagent._internal.backends.launch import SPEND_RANGE, TIMEOUT_RANGE, is_spend_cap, is_timeout
 from contraagent._internal.errors import ContraagentError, did_you_mean
 from contraagent._internal.routing.kind_config import (
     MAX_CONTINUATIONS_LIMIT,
@@ -334,6 +334,8 @@ class PipelineConfig:
             _problem(errors, f"{self.source}: [tasks.{kind}].timeout_s = {table.pop('timeout_s')!r} {TIMEOUT_RANGE}")
         if "context_warn_pct" in table and not _is_warn_pct(table["context_warn_pct"]):
             _problem(errors, f"{self.source}: [tasks.{kind}].context_warn_pct = {table.pop('context_warn_pct')!r} {WARN_PCT_RANGE}")
+        if "max_spend_usd" in table and not is_spend_cap(table["max_spend_usd"]):
+            _problem(errors, f"{self.source}: [tasks.{kind}].max_spend_usd = {table.pop('max_spend_usd')!r} {SPEND_RANGE}")
         if "max_corrections" in table and not _is_corrections(table["max_corrections"]):
             _problem(errors, f"{self.source}: [tasks.{kind}].max_corrections = {table.pop('max_corrections')!r} {CORRECTIONS_RANGE}")
         if "max_continuations" in table and not _is_continuations(table["max_continuations"]):

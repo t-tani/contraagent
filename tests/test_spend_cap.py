@@ -1,0 +1,112 @@
+"""A task's spend cap (`max_spend_usd`): the most its launches may cost together, every round
+of every hop of every attempt. Each launch asks it first, runs under what the task may still
+spend, and is charged what it cost; once the task spent its cap, none launches again."""
+
+import json
+
+import pytest
+from pydantic import BaseModel
+
+from contraagent import ConfigError, Pipeline, PipelineConfig, RoutingError, agent_task
+from contraagent._internal.backends.launch import Spend
+from contraagent.backends import ClaudeBackend, CodexBackend, OmpBackend, Stop
+from contraagent.config import Limits
+from contraagent.engine import RoutingPlan
+from contraagent.testing import StubAgent, writes
+
+BUDGET = {"max_turns": 5, "timeout_s": 60}
+
+
+class Count(BaseModel):
+    n: int
+
+
+def count(**options):
+    return agent_task("count", instructions="Count.", output=Count, **{**BUDGET, **options})
+
+
+def run(tmp_path, task, reply, config: dict | None = None):
+    """Run `task` on a stub under Claude Code's name, which reports a resumed session's cost
+    so far; the journal's rows and the stub."""
+    stub = StubAgent({"count": reply})
+    pipeline = Pipeline(PipelineConfig(config or {}), backends=stub.backends(), runs_dir=tmp_path / "runs", cwd=tmp_path)
+    report = pipeline.run(lambda: task("a"), run_id="r")
+    rows = [json.loads(line) for line in (report.run_dir / "journal.jsonl").read_text().splitlines()]
+    return rows, stub
+
+
+def test_a_spend_gives_each_launch_what_the_task_may_still_spend():
+    own = Limits(timeout_s=60, max_budget_usd=2.0)
+    spend = Spend(cap=3.0)
+    assert spend.admits() and spend.limits(own).max_budget_usd == 2.0
+    spend.charge(2.5)
+    assert spend.admits() and spend.limits(own).max_budget_usd == pytest.approx(0.5)
+    assert spend.reached() == ""
+    spend.charge(None)  # a launch that reports no cost
+    spend.charge(1.0)
+    assert not spend.admits() and spend.reached() == "3.5 USD of the task, max_spend_usd 3"
+    assert Spend().admits() and Spend().limits(own) is own  # no cap: each launch under its own
+
+
+def test_a_correction_round_launches_only_while_the_task_may_spend(tmp_path):
+    # Every round costs 2 and fails its checks; after two rounds the task spent 4 of its 3.
+    rows, stub = run(tmp_path, count(max_spend_usd=3, max_corrections=3, retries=0), lambda launch: writes({"n": "many"}, cost_usd=2))
+    (row,) = rows
+    assert row["stop"] == "invalid_output" and row["rounds"] == 2 and row["cost_usd"] == pytest.approx(4)
+    assert [s.launch.limits.max_budget_usd for s in stub.launches] == [3, 1]  # the second has what was left
+
+
+def test_no_fresh_attempt_follows_once_the_task_spent_its_cap(tmp_path):
+    failing = lambda launch: writes({"n": 1}, stop=Stop.ERROR, cost_usd=2)
+    rows, _ = run(tmp_path / "a", count(max_spend_usd=5, max_corrections=0, retries=3), failing)
+    assert len(rows) == 3  # 2, 4, then 6: the fourth attempt is not made
+    rows, _ = run(tmp_path / "b", count(max_corrections=0, retries=3), failing)
+    assert len(rows) == 4
+
+
+def test_the_walk_goes_no_further_once_the_task_spent_its_cap(tmp_path):
+    chain = {"tasks": {"count": {"fallbacks": [{"agent": "claude", "model": "m2"}, {"agent": "claude", "model": "m3"}]}}}
+    reply = lambda launch: writes({"n": 1}, stop=Stop.ERROR, cost_usd=2)
+    rows, stub = run(tmp_path, count(max_spend_usd=3, max_corrections=0, retries=0), reply, chain)
+    (row,) = rows
+    assert [hop["route"].split()[1] for hop in row["hops"]] == ["1/3", "2/3"]  # the third hop is not launched
+    assert row["stop"] == "error" and row["route"].startswith("hop 2/3")
+    assert "4 USD of the task, max_spend_usd 3" in row["reason"]
+    assert [s.launch.limits.max_budget_usd for s in stub.launches] == [3, 1]
+
+
+def test_a_launch_the_spend_cap_stopped_says_so(tmp_path):
+    reply = lambda launch: writes({"n": 1}, stop=Stop.BUDGET, cost_usd=3.2)
+    rows, _ = run(tmp_path, count(max_spend_usd=3, max_budget_usd=5, max_corrections=0, retries=2), reply)
+    (row,) = rows
+    assert row["stop"] == "budget" and row["reason"].startswith("3.2 USD of the task, max_spend_usd 3")
+
+
+@pytest.mark.parametrize("value", [0, -1, True, "1", float("inf")])
+def test_a_spend_cap_that_is_no_amount_above_0_is_refused(value):
+    with pytest.raises(ConfigError, match="max_spend_usd"):
+        count(max_spend_usd=value)
+    errors: list[str] = []
+    PipelineConfig({"tasks": {"count": {"max_spend_usd": value}}}).task_tables(errors)
+    assert len(errors) == 1 and "max_spend_usd" in errors[0]
+
+
+def test_routing_refuses_a_coding_agent_that_reports_no_cost_on_any_hop():
+    config = PipelineConfig(
+        {
+            "defaults": {"agent": "claude"},
+            "tasks": {"w": {"fallbacks": [{"agent": "omp", "model": "anthropic/x"}, {"agent": "codex", "model": "gpt-y"}]}},
+        }
+    )
+    backends = {"claude": ClaudeBackend(), "omp": OmpBackend(), "codex": CodexBackend()}
+    with pytest.raises(
+        RoutingError, match=r"w hop 3/3 codex/gpt-y: the task caps its spend \(max_spend_usd 5\), and codex reports no cost"
+    ):
+        RoutingPlan.build(config, ["w"], backends, declared={"w": {**BUDGET, "max_spend_usd": 5}})
+    RoutingPlan.build(config, ["w"], backends, declared={"w": BUDGET})  # no cap: every hop is fine
+
+
+def test_check_shows_the_kind_s_spend_cap(tmp_path):
+    task = count(max_spend_usd=4)
+    report = Pipeline(PipelineConfig({}), backends=StubAgent().backends(), cwd=tmp_path).check(lambda: task("a"))
+    assert report.ok and " max_spend_usd=4" in report.routes["count"]

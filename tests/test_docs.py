@@ -647,6 +647,7 @@ def test_the_agents_table_says_what_each_backend_class_does():
         assert cls is not None
         assert says("Stop hook continues the session (`stop_hooks_file`)", agent) == (cls.stop_hooks_file is not None)
         assert says("Light launch (`light_launch`)", agent) == cls.light_launch
+        assert says("A launch's cost reported (`reports_cost`)", agent) == cls.reports_cost
         assert says("Role file attached to the prompt (`needs_inline_role_file`)", agent) == cls.needs_inline_role_file
         assert says("`disallowed_tools` taken", agent) == (cls.tool_deny_problem(("WebFetch",)) is None)
         reads = cls.usage_reading is not Backend.usage_reading
