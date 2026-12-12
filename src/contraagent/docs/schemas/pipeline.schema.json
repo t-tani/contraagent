@@ -648,6 +648,20 @@
           ],
           "title": "Max Budget Usd"
         },
+        "max_spend_usd": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            }
+          ],
+          "description": "the most a task's launches may cost together, every round of every hop of every attempt, in USD",
+          "title": "Max Spend Usd"
+        },
         "stall_s": {
           "anyOf": [
             {

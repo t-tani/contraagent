@@ -1,6 +1,6 @@
 """Shared vocabulary for headless coding-agent launches.
 
-Stop, Limits, Launch, Usage, QuotaRefusal, and LaunchResult are backend-neutral; a launch's
+Stop, Limits, Spend, Launch, Usage, QuotaRefusal, and LaunchResult are backend-neutral; a launch's
 quota readings are `QuotaReading`s and its totals a `TokenUsage` (`dispatch.records`).
 Per-CLI argv, env and wire readers live in `backends/<agent>/`; the Backend ABC
 and its run template in `backends/base.py`; what every wire reader shares in
@@ -12,12 +12,15 @@ telemetry record.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import enum
 import hashlib
 import json
 import math
 import sys
-from dataclasses import dataclass, field
+from collections.abc import Generator
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -159,6 +162,85 @@ class Limits:
         if peak_context is None or not self.context_budget or not self.context_warn_pct:
             return False
         return peak_context * 100 > self.context_warn_pct * self.context_budget
+
+
+#: What a spend cap that is not one says.
+SPEND_RANGE = "is not a number of USD above 0 (contraagent docs routing, Budgets)"
+
+
+def is_spend_cap(value: object) -> bool:
+    """A `max_spend_usd`: a finite number above 0."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
+
+
+@dataclass
+class Spend:
+    """The spend cap of one task (`max_spend_usd`, None for none): the most its launches may
+    spend together, every round of every hop of every attempt, and what they spent so far.
+
+    Every launch of the task asks it first (`admits`), runs under the cost cap it gives
+    (`limits`: the launch's own `max_budget_usd`, lowered to what the task may still
+    spend), and is charged what it cost (`charge`). A coding agent reads its cost after each
+    API call and stops past its cap, so the task may go past its cap by what one call costs,
+    but no further: a launch is admitted only while the task spent less than its cap. With
+    no cap every launch is admitted under its own cost cap. One task's launches run one after
+    another, so a `Spend` is used by one thread at a time. A launch that reports no cost is
+    charged nothing: a kind with a spend cap runs only on coding agents that report one
+    (`Backend.reports_cost`). `lean/Contraagent/Backends/Launch.lean` describes it, and
+    `lean/Contraagent/Backends/Launch/Spend.lean` proves that the cap holds.
+    """
+
+    cap: float | None = None
+    spent: float = 0.0
+
+    def remaining(self) -> float | None:
+        """What the task may still spend; None with no cap."""
+        return None if self.cap is None else self.cap - self.spent
+
+    def admits(self) -> bool:
+        """Whether the task may launch again: with no cap always, else while its launches
+        spent less than the cap."""
+        left = self.remaining()
+        return left is None or left > 0
+
+    def limits(self, own: Limits) -> Limits:
+        """The budget of the next launch: `own`, its cost cap lowered to what the task may still
+        spend."""
+        left = self.remaining()
+        if left is None:
+            return own
+        cap = left if own.max_budget_usd is None else min(own.max_budget_usd, left)
+        return replace(own, max_budget_usd=cap)
+
+    def charge(self, cost: float | None) -> None:
+        """Add what a launch cost; a launch that reports no cost adds nothing."""
+        self.spent += cost or 0.0
+
+    def reached(self) -> str:
+        """What the task spent of its cap, with the cap, for the reason of a launch or an attempt
+        it ended (`2.04 USD of the task, max_spend_usd 2`); '' while the task may launch."""
+        if self.cap is None or self.admits():
+            return ""
+        return f"{self.spent:.4g} USD of the task, max_spend_usd {self.cap:g}"
+
+
+_spend: contextvars.ContextVar[Spend | None] = contextvars.ContextVar("contraagent_task_spend", default=None)
+
+
+@contextlib.contextmanager
+def spending(spend: Spend) -> Generator[None]:
+    """The attempts made in the block are of one task whose spend is `spend`
+    (`RetryingRunner`, which gives every attempt of a task the same one)."""
+    token = _spend.set(spend)
+    try:
+        yield
+    finally:
+        _spend.reset(token)
+
+
+def spend_in_force() -> Spend | None:
+    """The spend of the task whose attempt this thread makes (`spending`), or None."""
+    return _spend.get()
 
 
 @dataclass(frozen=True)

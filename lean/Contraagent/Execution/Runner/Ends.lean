@@ -128,9 +128,9 @@ theorem landed_onward (cfg : RouterConfig) (distinct : cfg.Distinct) (out : HopO
       (w.pinned = none ∧ w'.pinned = none ∧ w'.hops = w.hops + 1 ∧ w'.hops < cfg.routes.length) := by
   unfold landed at went
   dsimp only at went
-  by_cases moves : cfg.movesOn route (out.launch route) = true
+  by_cases moves : cfg.movesOn route (out.launch route w.spend) = true
   · simp only [moves, ↓reduceIte] at went
-    cases onward : cfg.nextRouteAfter route (out.launch route).movesAs with
+    cases onward : cfg.nextRouteAfter route (out.launch route w.spend).movesAs with
     | none => simp [onward] at went
     | some next =>
       simp only [onward, Prod.mk.injEq, Sum.inr.injEq] at went
@@ -138,10 +138,10 @@ theorem landed_onward (cfg : RouterConfig) (distinct : cfg.Distinct) (out : HopO
       refine ⟨next, ?_, cfg.nextRouteAfter_later distinct route next _ onward⟩
       rw [← went.2]
   · simp only [moves, Bool.false_eq_true, ↓reduceIte] at went
-    by_cases limited : ((out.launch route).stop != "rate_limited") = true
+    by_cases limited : ((out.launch route w.spend).stop != "rate_limited") = true
     · simp [limited] at went
     · simp only [limited, Bool.false_eq_true, ↓reduceIte] at went
-      have same : (w.launchedOn (cfg.labelOf route) (out.launch route)).pinned = w.pinned := rfl
+      have same : (w.launchedOn (cfg.labelOf route) (out.launch route w.spend)).pinned = w.pinned := rfl
       cases own : w.pinned with
       | some hop =>
         simp only [same, own] at went
@@ -202,25 +202,29 @@ theorem walk_ends (cfg : RouterConfig) (distinct : cfg.Distinct) (outside : Nat 
     dsimp only
     split
     · exact ⟨_, rfl⟩
-    · rename_i s₁ w₁ route chosen
-      split
+    · split
       · exact ⟨_, rfl⟩
-      · rename_i s₂ w₂ went
-        obtain ⟨sound₂, fewer⟩ := cfg.round_left distinct _ w w₁ w₂ route s s₁ s₂ sound chosen went
-        exact ih w₂ s₂ sound₂ (by omega)
+      · rename_i s₁ w₁ route chosen
+        split
+        · exact ⟨_, rfl⟩
+        · rename_i s₂ w₂ went
+          obtain ⟨sound₂, fewer⟩ := cfg.round_left distinct _ w w₁ w₂ route s s₁ s₂ sound chosen went
+          exact ih w₂ s₂ sound₂ (by omega)
 
 /-- On a chain with no two hops of one identity, an attempt ends: its walk gives a result
-within `rounds` rounds, whatever its launches give, whichever credentials rest and whatever
-other tasks do to the breaker. Each round launches once at most, so an attempt launches at
-most `rounds` times. -/
+within `rounds` rounds, whatever its launches give, whichever credentials rest, whatever
+other tasks do to the breaker and whatever the task spent. Each round launches once at
+most, so an attempt launches at most `rounds` times. -/
 theorem runWithFailover_ends (cfg : RouterConfig) (distinct : cfg.Distinct) (hops : cfg.routes ≠ [])
-    (outside : Nat → HopOutside) (s : RouterState) :
-    ∃ result, (cfg.runWithFailover outside s).2 = some result := by
+    (outside : Nat → HopOutside) (spend : Spend) (s : RouterState) :
+    ∃ result, (cfg.runWithFailover outside spend s).2 = some result := by
   have some : 0 < cfg.routes.length := List.length_pos_iff.mpr hops
-  apply cfg.walk_ends distinct
-  · exact some
-  · show cfg.routes.length + (cfg.routes.length - 0) < 2 * cfg.routes.length + 1
-    omega
+  obtain ⟨result, ended⟩ := cfg.walk_ends distinct outside cfg.rounds { spend := spend } s some
+    (show cfg.routes.length + (cfg.routes.length - 0) < 2 * cfg.routes.length + 1 by omega)
+  unfold runWithFailover
+  revert ended
+  cases cfg.walk outside cfg.rounds { spend := spend } s with
+  | mk s' r => intro ended; simp only at ended; rw [ended]; exact ⟨_, rfl⟩
 
 /-- The chain of a router has no two hops of one identity. -/
 theorem chainOf_distinct (primary : Route) (fallbacks : List Route) :
