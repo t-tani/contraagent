@@ -1,0 +1,24 @@
+{
+  "hooks": {
+    "PostToolBatch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CONTRAAGENT_PYTHON:-python3}\" -I -S \"${CLAUDE_PLUGIN_ROOT}/notice.py\" turn claude"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CONTRAAGENT_PYTHON:-python3}\" -I -S \"${CLAUDE_PLUGIN_ROOT}/notice.py\" final claude"
+          }
+        ]
+      }
+    ]
+  }
+}

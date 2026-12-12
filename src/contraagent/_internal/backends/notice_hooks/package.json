@@ -1,0 +1,14 @@
+{
+  "name": "contraagent-notices",
+  "version": "1.0.0",
+  "omp": {
+    "extensions": [
+      "./omp/index.ts"
+    ]
+  },
+  "pi": {
+    "extensions": [
+      "./pi/index.ts"
+    ]
+  }
+}

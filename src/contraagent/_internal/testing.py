@@ -18,7 +18,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from contraagent._internal.backends import Backend, backend_class, known_agents
+from contraagent._internal.backends import Backend, backend_class, known_agents, notice_hooks
 from contraagent._internal.backends.credentials import Credential, CredentialBinding
 from contraagent._internal.backends.launch import CallUsage, Launch, LaunchResult, QuotaRefusal, Stop, Usage
 from contraagent._internal.backends.streams import resolve_format
@@ -372,7 +372,9 @@ class StubAgent(Backend):
         running at `deadline` (`time.monotonic()`, the end of the launch's `timeout_s`) is
         stopped with its process group, and `_PastTimeout` is raised."""
         payload = json.dumps({"hook_event_name": "Stop", "stop_hook_active": active, "session_id": launch.label})
-        for plugin_dir in launch.plugin_dirs:
+        # contraagent's own notice hooks are not played: a stub makes no turn, and a notice
+        # reaches its launches as a session starts or resumes.
+        for plugin_dir in (d for d in launch.plugin_dirs if Path(d) != notice_hooks.PLUGIN):
             rendered = Path(plugin_dir) / (self._stop_hooks_file() or "")
             try:
                 declared = json.loads(rendered.read_text(encoding="utf-8")).get("hooks", {}).get("Stop", [])

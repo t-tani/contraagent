@@ -29,6 +29,7 @@ lake exe contraagent-lean prune        # the same for the hub's retention
 lake exe contraagent-lean blobs        # the same for the hub's blobs while a prune runs beside the relays
 lake exe contraagent-lean logs         # the same for a run's log
 lake exe contraagent-lean changes      # the same for two tasks' changes patterns
+lake exe contraagent-lean notices      # the same for a task's notices
 lake exe contraagent-lean connection   # the same for a connection to a worker
 lake exe contraagent-lean mirror       # the same for the write-backs of a worker's copies
 lake exe contraagent-lean worker       # the same for a run's workers on a host
@@ -58,6 +59,7 @@ uv run python tests/lean/prune_scenarios.py                      # rewrites test
 uv run python tests/lean/blobs_scenarios.py                      # rewrites tests/lean/blobs_scenarios.jsonl
 uv run python tests/lean/logs_scenarios.py                       # rewrites tests/lean/logs_scenarios.jsonl
 uv run python tests/lean/changes_scenarios.py                    # rewrites tests/lean/changes_scenarios.jsonl
+uv run python tests/lean/notices_scenarios.py                    # rewrites tests/lean/notices_scenarios.jsonl
 uv run python tests/lean/connection_scenarios.py                 # rewrites tests/lean/connection_scenarios.jsonl
 uv run python tests/lean/mirror_scenarios.py                     # rewrites tests/lean/mirror_scenarios.jsonl
 uv run python tests/lean/worker_scenarios.py                     # rewrites tests/lean/worker_scenarios.jsonl
@@ -150,6 +152,7 @@ uv run python tests/lean/prune_scenarios.py
 uv run python tests/lean/blobs_scenarios.py
 uv run python tests/lean/logs_scenarios.py
 uv run python tests/lean/changes_scenarios.py
+uv run python tests/lean/notices_scenarios.py
 uv run python tests/lean/connection_scenarios.py
 uv run python tests/lean/mirror_scenarios.py
 uv run python tests/lean/worker_scenarios.py

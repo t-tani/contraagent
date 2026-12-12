@@ -46,6 +46,7 @@ NAMES = (
     "blobs",
     "logs",
     "changes",
+    "notices",
     "connection",
     "mirror",
     "worker",

@@ -7,6 +7,8 @@
 * `failures`: where a record that only the monitor reads is reported when it cannot be
   written.
 * `times`: the times records hold, written and parsed one way.
+* `notices`: the notices sent to a task, and which of them each session of its coding
+  agent was handed.
 * `names`: the check that keeps a name from outside a plain file name.
 * `source`: `RunSource`, where runs' records are read from: `DirectorySource` (one
   host's `runs/`), `MemorySource`; a page of lines.
@@ -15,5 +17,5 @@
 
 Writers (`execution`, `contracts`, the call files) and readers (`monitor`, `hub`)
 import this; it imports only the standard library and the leaf modules `processes`
-(over `psutil`), `envvars` and `telemetry`.
+(over `psutil`), `envvars`, `telemetry` and `locks`.
 """

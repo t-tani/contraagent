@@ -1337,6 +1337,37 @@ which the check removes.
 
 ::code{file="examples/panels/records.py" from="@python_task" to="def words("}
 
+## Notices
+
+A notice is text sent to a task of a run while the task is queued or runs, which its coding
+agent is handed at its next turn. A person who watches the run, or a program, sends one with
+`contraagent notice send RUN_DIR KEY TEXT`, where `KEY` is the task's key as the run's plan
+names it and a `TEXT` of `-` is read from stdin. The command prints the notice's number. It
+refuses a task the plan does not name, and one that has ended.
+
+Each session of the task's coding agent is handed every notice once, in the order they were
+sent. A session is the first round of a hop with the rounds that resume it; a fresh hop or a
+fresh attempt is a new session, and it is handed the notices sent so far after its prompt. A
+notice sent while the agent works reaches its model at the model's next call: after the tool
+calls of the turn it arrived in, or, when the agent was about to stop, before it stops, and
+the agent goes on working. A tool call that runs for a long time holds a notice back until
+it ends. A later round of a session (a correction or a continuation) is handed the notices
+it was not handed yet before its prompt. A light launch (`tools=()`) loads no hook, so it is
+handed only the notices sent before it starts.
+
+Each coding agent is handed a notice in a way of its own ([Coding agents](agents.md)), never
+in a tool's output, where a model can take it for the content of a file. A notice that keeps
+an agent working is no correction: it does not count against `max_corrections`. A model
+does not follow an instruction it finds in a tool's output, so the prompt of each session
+says that notices may come and what line begins them: a line with a mark of the session's
+own, which no file or tool output can know. Write a notice as a plain statement of what
+changed or what is wanted.
+
+The run directory holds each task's notices in `notices/<key>.jsonl`: each notice, and each
+time a session was handed some, with the session and the point (`start`, `resume`, `turn`
+or `final`). A notice counts as handed once a hook of the coding agent took it; whether the
+model followed it, the records do not say.
+
 ## How a task ends
 
 A result's `stop` says why: `completed`, `partial` (ok, part of the work: a Python

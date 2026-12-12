@@ -65,6 +65,8 @@ SERVICES = "services.jsonl"
 CURSOR = "cursor.json"
 TRENDS = "trends.json"
 STREAMS = "streams"
+#: The folder of the tasks' notices logs (`notices`), one for each task sent a notice.
+NOTICES = "notices"
 CONTRACTS = "contracts"
 DEFINITIONS = "definitions"
 CALLS = "calls"
@@ -83,7 +85,7 @@ LOGS = (JOURNAL, LAUNCHES, PLAN, FLOW_CALLS, DEFERRED, RESTS, SERVICES)
 
 #: Every entry of a run directory contraagent writes, and the pipeline's own folder: all
 #: of it but `out/`, the tasks' outputs.
-OWN = (RUN_INFO, *LOGS, CURSOR, TRENDS, STREAMS, CONTRACTS, DEFINITIONS, CALLS, INFLIGHT, PIPELINE)
+OWN = (RUN_INFO, *LOGS, CURSOR, TRENDS, STREAMS, NOTICES, CONTRACTS, DEFINITIONS, CALLS, INFLIGHT, PIPELINE)
 
 #: Names the host that drives a run in `run.json` (`host_id`); unset, the host name.
 HOST_ID_ENV = "CONTRAAGENT_HOST_ID"
@@ -99,6 +101,11 @@ def file_name(key: str) -> str:
 def stream(key: str) -> str:
     """The transcript log of task `key`, relative to the run directory."""
     return f"{STREAMS}/{file_name(key)}{STREAM_SUFFIX}"
+
+
+def notices(key: str) -> str:
+    """The notices log of task `key` (`runs.notices`), relative to the run directory."""
+    return f"{NOTICES}/{file_name(key)}.jsonl"
 
 
 def stream_name(log: str) -> str | None:

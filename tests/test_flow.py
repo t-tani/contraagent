@@ -10,6 +10,7 @@ import pytest
 from pydantic import BaseModel, Field
 
 from contraagent import CommandValidator, ConfigError, Overrides, Pipeline, PipelineConfig, TaskFailed, agent_task, python_task
+from contraagent._internal.backends import notice_hooks
 from contraagent._internal.cli import _spent
 from contraagent._internal.contracts.calls import validate_call
 from contraagent._internal.platform import envvars
@@ -95,7 +96,8 @@ def test_a_flow_runs_in_dependency_order_with_typed_outputs(tmp_path, plugin_dir
     assert call.params == {"path": "in/a.md"} and call.output.format == "json"
     assert call.output.json_schema["properties"]["summary"]["description"] == "two or three sentences"
     assert "in/a.md" not in launch.prompt and "Task call: `summarize`" in launch.prompt  # data stays in the call file
-    assert launch.role == "worker" and launch.plugin_dirs == (str(plugin_dir.resolve()),)
+    # The task's plugin, then contraagent's own notice hooks.
+    assert launch.role == "worker" and launch.plugin_dirs == (str(plugin_dir.resolve()), str(notice_hooks.PLUGIN))
     review_call = next(launch.call for launch in agent.launches if launch.kind == "review")
     assert review_call.params["summary"]["points"] == ["a", "b"]  # upstream value, resolved
     assert handles["report"].output == 2
