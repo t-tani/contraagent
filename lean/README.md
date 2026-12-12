@@ -20,12 +20,12 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Dispatch/Task.lean` | `dispatch/task.py` | a task, its result, a time box, a deferral and the stop values |
 | `Contraagent/Dispatch/Queue.lean` | `dispatch/queue.py` | the work queue: what it accepts, what a pass starts and in which order, what it defers, retries and cancels, and how each task finishes |
 | `Contraagent/Dispatch/Flow.lean` | `dispatch/flow.py` | the flow driver's record: the numbers of each flow call, which task it gives the queue and when, the order in which it gives results to the flow code, how a flow call ends, which task it cancels, and when it closes the flow calls that nothing will answer |
-| `Contraagent/Backends/Launch.lean` | `backends/launch.py` | the stops a launch of a coding agent ends with |
+| `Contraagent/Backends/Launch.lean` | `backends/launch.py` | the stops a launch of a coding agent ends with; whether a task may launch again under its spend cap, and the cost cap of that launch |
 | `Contraagent/Routing/Router.lean` | `routing/router.py` | the failover breaker: the route the next task runs on, what a 429 moves, the probe of the primary and what closes the breaker |
 | `Contraagent/Routing/Capacity.lean` | `routing/capacity.py` | a claim capacity sized by the host: how many tasks may hold a name, given the memory and cores one needs, what the running tasks hold and what the host reads |
 | `Contraagent/Routing/Pool.lean` | `routing/pool.py` | a credential pool: the member the next launch uses, in order or in a round robin, and how long a member rests after a 429 |
 | `Contraagent/Routing/Quota.lean` | `routing/quota.py` | the credential rests: which reading of a credential counts, when a cap or the quota rule rests it and until when, the grace window of the finishing kinds, when a pool rests, and a credential refused for the rest of the run |
-| `Contraagent/Execution/Runner.lean` | `execution/runner.py` | one attempt of an agent task on its kind's failover chain: the hops it launches on, the hops it passes over because their credential rests, when it is deferred, which launch's result is its own; and whether a fresh attempt follows |
+| `Contraagent/Execution/Runner.lean` | `execution/runner.py` | one attempt of an agent task on its kind's failover chain: the hops it launches on, the hops it passes over because their credential rests, when it is deferred, which launch's result is its own, when the task's spend cap ends it; and whether a fresh attempt follows |
 | `Contraagent/Execution/Changes.lean` | `execution/changes.py` | whether two tasks' `changes` patterns may cover one file: how the code reads a pattern and folds it, the test of two folded segments and of two folded patterns, and of two working directories one under the other |
 | `Contraagent/Execution/Services.lean` | `execution/services.py` | the services of a run: when the service a claim name stands for starts, which tasks a start that raised fails and for how long, and what the run's end stops, in which order |
 | `Contraagent/Execution/Journal.lean` | `execution/journal.py` | the journal a resume reads: the rows of its log, each key's last row, and the tasks an attempt of which the run's end cut |
@@ -173,6 +173,20 @@ the queue asks before it starts a task, says what the attempt's first round woul
 or as a partial result, and `Contraagent/Backends/Launch/Own.lean` proves that none
 of those stops is one of a task that was not launched: `deferred`, `skipped`,
 `cancelled` or `duplicate_key` (`launchStops_not_own`).
+`Contraagent/Backends/Launch/Spend.lean` proves that a task whose every launch asks its
+spend cap first and is charged what it cost spends at most its cap and one overshoot
+(`Launches.spent_le`, `spent_le_cap`). The overshoot is how far one launch may go past the
+cost cap it was given, the cost of one API call, since a coding agent reads its cost after
+each call. The overshoots of several launches do not add up: a launch is admitted only while
+the task spent less than its cap, and its cost cap is what the task may still spend
+(`limit_le_remaining`). With no cap, every launch is admitted under its own cost cap, as
+before (`uncapped`).
+`Contraagent/Execution/Runner/Spend.lean` proves the same of the runner: each launch of an
+attempt began while the task had spent less than its cap (`runWithFailover_begun`), the
+attempt leaves the task at most one overshoot past its cap (`runWithFailover_spent`), no
+fresh attempt follows one after which the task spent its cap (`again_afterSpend`), and the
+attempts of a task together keep to the cap and one overshoot (`attempts_spent`), whatever
+their launches give and whatever other tasks do to the breaker.
 `Contraagent/Execution/Runner/Attempts.lean` proves that a task gets one attempt
 and its kind's `retries` more at most, that it ends with a result, and that the
 journal gets no deferred attempt.

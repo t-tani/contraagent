@@ -706,6 +706,7 @@ def agent_task(
     max_turns: int | None = None,
     timeout_s: float | None = None,
     max_budget_usd: float | None = None,
+    max_spend_usd: float | None = None,
     stall_s: float | None = None,
     context_budget: int | None = None,
     context_warn_pct: int | None = None,
@@ -753,6 +754,7 @@ def agent_task(
     max_turns: int | None = None,
     timeout_s: float | None = None,
     max_budget_usd: float | None = None,
+    max_spend_usd: float | None = None,
     stall_s: float | None = None,
     context_budget: int | None = None,
     context_warn_pct: int | None = None,
@@ -800,6 +802,7 @@ def agent_task(
     max_turns: int | None = None,
     timeout_s: float | None = None,
     max_budget_usd: float | None = None,
+    max_spend_usd: float | None = None,
     stall_s: float | None = None,
     context_budget: int | None = None,
     context_warn_pct: int | None = None,
@@ -847,6 +850,7 @@ def agent_task(
     max_turns: int | None = None,
     timeout_s: float | None = None,
     max_budget_usd: float | None = None,
+    max_spend_usd: float | None = None,
     stall_s: float | None = None,
     context_budget: int | None = None,
     context_warn_pct: int | None = None,
@@ -893,6 +897,7 @@ def agent_task(
     max_turns: int | None = None,
     timeout_s: float | None = None,
     max_budget_usd: float | None = None,
+    max_spend_usd: float | None = None,
     stall_s: float | None = None,
     context_budget: int | None = None,
     context_warn_pct: int | None = None,
@@ -1017,6 +1022,7 @@ class KindConfig
         max_turns: int = 50,
         timeout_s: float = 600,
         max_budget_usd: float | None = None,
+        max_spend_usd: float | None = None,
         stall_s: float | None = None,
         max_concurrent: int | None = None,
         settings: str = '',
@@ -1054,6 +1060,7 @@ class KindConfig
     max_continuations: int = 0
     max_corrections: int = DEFAULT_MAX_CORRECTIONS
     max_denials: int | None = None
+    max_spend_usd: float | None = None
     max_turns: int = 50
     max_turns_growth: float = 1.0
     model: str = ''
@@ -1199,6 +1206,7 @@ class AgyBackend(ResumeById, Backend)
     needs_inline_role_file = True
     def prepare(self, launch: Launch) -> Launch
     def read_models(self) -> dict[str, int | None] | None
+    reports_cost = False
     def resumable(self, launch: Launch) -> Launch
     def resumed(self, launch: Launch, prior: LaunchResult, prompt: str) -> Launch | None
     signals: Signals = agy_wire.SIGNALS
@@ -1263,6 +1271,7 @@ class Backend(abc.ABC)
     def prepare(self, launch: Launch) -> Launch
     def read_models(self) -> dict[str, int | None] | None
     def reclassify(self, launch_result: LaunchResult, stderr: str) -> None
+    reports_cost: bool = True
     def resumable(self, launch: Launch) -> Launch
     def resumed(self, launch: Launch, prior: LaunchResult, prompt: str) -> Launch | None
     def run(self, launch: Launch) -> LaunchResult
@@ -1379,6 +1388,7 @@ class CodexBackend(ResumeById, Backend)
     needs_inline_role_file = True
     def prepare(self, launch: Launch) -> Launch
     def real_home(self) -> str
+    reports_cost = False
     def resumable(self, launch: Launch) -> Launch
     def resumed(self, launch: Launch, prior: LaunchResult, prompt: str) -> Launch | None
     def scratch_parent(self) -> Path

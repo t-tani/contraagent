@@ -25,6 +25,8 @@ from contraagent._internal.routing.preflight import PreflightPolicy
 WarnPct = Annotated[StrictInt, Field(ge=1, le=99)]
 #: A `timeout_s`: seconds above 0.
 Timeout = Union[Annotated[StrictInt, Field(gt=0)], Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)]]  # noqa: UP007
+#: A `max_spend_usd`: USD above 0.
+SpendCap = Union[Annotated[StrictInt, Field(gt=0)], Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)]]  # noqa: UP007
 #: A `max_corrections`: the corrections in all, the stop hook's and the resumes.
 Corrections = Annotated[StrictInt, Field(ge=0, le=MAX_CORRECTIONS_LIMIT)]
 #: A `max_continuations`: the continuation rounds of a launch.
@@ -104,6 +106,9 @@ class TaskTable(_TaskRouting):
     max_turns: StrictInt | None = None
     timeout_s: Timeout | None = None
     max_budget_usd: StrictInt | StrictFloat | None = None
+    max_spend_usd: SpendCap | None = Field(
+        None, description="the most a task's launches may cost together, every round of every hop of every attempt, in USD"
+    )
     stall_s: StrictInt | StrictFloat | None = None
     context_budget: StrictInt | None = None
     context_warn_pct: WarnPct | None = None

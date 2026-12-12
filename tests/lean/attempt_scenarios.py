@@ -7,7 +7,8 @@ A scenario is a failover chain, what a kind gives its attempts, and some tasks t
 after the other on the chain's breaker. Each task scripts its attempts, and each attempt its
 rounds: how long the launch takes, which routes rest, what a launch on each route gives,
 whether the task is cancelled during the launch, and what other tasks do to the breaker
-meanwhile; `lean/Conformance/Runner.lean` has the fields. `play` plays one on the code with
+meanwhile. A scenario may give the kind a spend cap (`spendCap`), which every attempt of a
+task shares, and each scripted launch its cost; `lean/Conformance/Runner.lean` has the fields. `play` plays one on the code with
 coding agents and credential rests that answer from the script, and returns, for each task,
 the results the journal gets, the task's result and the breaker's switches
 (`lake exe contraagent-lean attempt`). `tests/lean/attempt_scenarios.jsonl` holds scenarios
@@ -49,7 +50,7 @@ def _result(result: TaskResult) -> dict[str, Any]:
         "ok": result.ok,
         "stop": result.stop,
         "route": result.route,
-        "hops": [[hop.route, hop.stop] for hop in result.hops],
+        "hops": [[hop.route, hop.stop, hop.cost_usd or 0] for hop in result.hops],
         "skipped": [[rest.route, "refused" if rest.stop else "quota"] for rest in rests],
     }
 
@@ -108,6 +109,7 @@ def play(scenario: dict[str, Any]) -> list[dict[str, Any]]:
                 exit_code=-15 if given["signalled"] else None,
                 quota_refusal=QuotaRefusal(retry_after_s=given["retryAfterS"]) if stop == Stop.RATE_LIMITED else None,
                 safety_stops=[SafetyStop(part="response")] if given["safetyStop"] else [],
+                cost_usd=float(given["cost"]),
             )
 
     class Rests:
@@ -157,6 +159,7 @@ def play(scenario: dict[str, Any]) -> list[dict[str, Any]]:
         retries=scenario["retries"],
         max_turns_growth=1.0 if scenario["sameTurnCap"] else 2.0,
         safety_stop_failover=("response",),
+        max_spend_usd=scenario["spendCap"],
     )
     answers = []
     quiet = logging.getLogger("contraagent")
@@ -198,6 +201,7 @@ def _round(rng: random.Random, n: int, calm: bool) -> dict[str, Any]:
                 "signalled": stop != "completed" and rng.random() < 0.08,
                 "safetyStop": rng.random() < 0.1,
                 "retryAfterS": rng.choice([None, None, 0, 30, 5000]),
+                "cost": rng.choice([0, 1, 1, 2, 5]),
             }
             for _ in range(n)
         ],
@@ -217,9 +221,9 @@ def _round(rng: random.Random, n: int, calm: bool) -> dict[str, Any]:
 def scenario(rng: random.Random) -> dict[str, Any]:
     """A random scenario: a chain of one to four routes, some of them for some stops only,
     and one to six tasks of up to three attempts, with rate limits, failures, refused
-    credentials, safety stops, resting credentials, cancels, and other tasks' 429s. An
-    attempt scripts its first rounds; in a round after them no route rests and every launch
-    ends `error`."""
+    credentials, safety stops, resting credentials, cancels, and other tasks' 429s, and, in
+    some, a spend cap that the launches' costs reach. An attempt scripts its first rounds; in
+    a round after them no route rests and every launch ends `error`, at no cost."""
     n = rng.randint(1, 4)
     routes = [
         {
@@ -241,7 +245,14 @@ def scenario(rng: random.Random) -> dict[str, Any]:
         for _ in range(rng.randint(1, 6))
     ]
     probe = rng.choice([10, 900])
-    return {"routes": routes, "probeIntervalS": probe, "retries": retries, "sameTurnCap": rng.random() < 0.7, "tasks": tasks}
+    return {
+        "routes": routes,
+        "probeIntervalS": probe,
+        "retries": retries,
+        "sameTurnCap": rng.random() < 0.7,
+        "spendCap": rng.choice([None, None, 1, 3, 6]),
+        "tasks": tasks,
+    }
 
 
 def scenarios(seed: int, count: int) -> list[dict[str, Any]]:

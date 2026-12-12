@@ -257,6 +257,7 @@ class AgyBackend(ResumeById, Backend):
     signals: Signals = agy_wire.SIGNALS
     # agy has no turn cap and reports no cost: its responses are counted, and one call's input watched.
     watched_limits: frozenset[str] = frozenset({"max_turns", "context_budget"})
+    reports_cost = False
 
     def __init__(self, binary: str = "agy", base_env: dict[str, str] | None = None):
         super().__init__(binary, base_env)

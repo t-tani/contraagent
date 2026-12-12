@@ -13,6 +13,12 @@ sees one terminal `TaskResult` per `Task`.
 Both take `cancel(task)` (`WorkQueue.cancel`): the task's launch stops (`stopped_by`), no
 later hop, round or attempt of it launches, and its attempt ends `cancelled` unless it
 had already succeeded.
+
+Every launch of a task asks the task's spend cap first (`Spend`, its kind's
+`max_spend_usd`), which `RetryingRunner` gives each attempt of the task (`spending`): the
+walk before each hop, a pool before each member, `run_checked` before each round. Once the
+task spent its cap, no later hop, round or attempt launches.
+`lean/Contraagent/Execution/Runner.lean` describes the walk and the attempts.
 """
 
 from __future__ import annotations
@@ -35,7 +41,7 @@ from typing import Any
 from contraagent._internal.backends import notice_hooks
 from contraagent._internal.backends.base import Backend
 from contraagent._internal.backends.credentials import AMBIENT, Credential, Pool
-from contraagent._internal.backends.launch import Launch, LaunchResult, Limits, Stop
+from contraagent._internal.backends.launch import Launch, LaunchResult, Limits, Spend, Stop, spend_in_force, spending
 from contraagent._internal.backends.process import signal_of, stop_requested, stopped_by
 from contraagent._internal.contracts.contract import check_input, fold_spend, record_contracts, run_checked
 from contraagent._internal.dispatch.interceptors import ResultEnricher, TaskScope, enriched
@@ -482,13 +488,17 @@ class AgentRunner:
         """
         snapshots = [(e, e.snapshot(task)) for e in (self._changes, *self.enrichers)]
         mark = self._stop_mark(task)
+        # Every attempt of a task shares its spend (`RetryingRunner`); an attempt made on its own has one of its own.
+        spend = spend_in_force()
+        if spend is None:
+            spend = Spend(cap=self.config(task).max_spend_usd)
         try:
             with contextlib.ExitStack() as stack:
                 stack.enter_context(failures.reported_to(self._report))
                 stack.enter_context(stopped_by(mark))
                 for scope in self.scopes:
                     stack.enter_context(scope(task))
-                result = self._run(task)
+                result = self._run(task, spend)
             if mark.is_set() and not result.ok:  # its launch was stopped, or never started
                 result = replace(result, stop=STOP_CANCELLED, reason=CANCELLED_REASON, retryable=False)
         finally:
@@ -549,7 +559,7 @@ class AgentRunner:
         )
         return TaskResult(task=task, launch_result=launch_result, ok=False, stop=stop.value, reason=reason[:240])
 
-    def _run(self, task: Task) -> TaskResult:
+    def _run(self, task: Task, spend: Spend) -> TaskResult:
         self._record_contracts(task)
         missing = self.adapter.missing_params(task)
         if missing:
@@ -566,23 +576,45 @@ class AgentRunner:
             return self._refuse(task, Stop.INVALID_INPUT, f"invalid input: {'; '.join(bad)}")
         router = self.router_for(task)
         if router is None:
+            if not spend.admits():
+                return self._spent_out(task, spend, None, None, [], [])
             rest = self._rest(task, None)
             if rest:
                 return self._passed_over(task, [SkippedHop(**r.to_dict()) for r in rest])
-            result = self._run_once(task, None)
+            result = self._run_once(task, None, spend)
             o = result.launch_result
             if o is not None:
                 label = Route(o.agent, o.model, o.credential).label(1, 1)
                 result = replace(result, route=label, hops=(_hop(label, result, self.limits(task)),))
             return result
-        return self._run_with_failover(task, router)
+        return self._run_with_failover(task, router, spend)
 
-    def _run_with_failover(self, task: Task, router: Router) -> TaskResult:
+    def _spent_out(
+        self,
+        task: Task,
+        spend: Spend,
+        last: TaskResult | None,
+        ran: tuple[TaskResult, str] | None,
+        trail: Sequence[Hop],
+        skipped: Sequence[SkippedHop],
+    ) -> TaskResult:
+        """The attempt's result when the task spent its spend cap before a hop
+        (`Spend.admits`): that of its last launch, on the route of that launch, or `budget`
+        when it launched nothing (`Walk.spentOut` in `Runner.lean`)."""
+        note = spend.reached()
+        if last is None:
+            return replace(self._refuse(task, Stop.BUDGET, note), hops=tuple(trail), skipped_hops=tuple(skipped))
+        route = trail[-1].route if trail else last.route
+        reason = "; ".join(r for r in (last.reason, f"no later hop launches: {note}") if r)
+        return self._own(replace(last, route=route, reason=reason), ran)
+
+    def _run_with_failover(self, task: Task, router: Router, spend: Spend) -> TaskResult:
         """Walk `router`'s chain: a 429 moves the shared breaker for every task; any
         other failure (`_fails_over`) moves only this task to the next hop for its stop
         (`Route.takes`). A hop refused for its credential (`auth_failed`) after a hop that
         ran does not end the attempt on its own stop: the attempt ends on the stop of the
-        last hop that ran (`_own`)."""
+        last hop that ran (`_own`). Each hop first asks the task's spend cap: once the task
+        spent it, the attempt ends (`_spent_out`)."""
         hops = 0
         prior_reason = ""  # what an earlier hop already said about this task
         pinned = None  # this task's own walk after a failure other than a 429
@@ -593,6 +625,8 @@ class AgentRunner:
         last: TaskResult | None = None
         ran: tuple[TaskResult, str] | None = None  # the last hop not refused for its credential, and its label
         while True:
+            if not spend.admits():  # the task spent its cap: no later hop launches
+                return self._spent_out(task, spend, last, ran, trail, skipped)
             if last is not None and stop_requested():  # cancelled: no later hop launches
                 return self._own(last, ran)
             route = pinned if pinned is not None else router.pick()
@@ -619,7 +653,7 @@ class AgentRunner:
                 # Not this task's 429: the kind's breaker is still open after another task's.
                 _logger.info(f"[route] {task.key}: starting on {label}; {router.label_of(router.routes[0])} rests after a 429")
             started = router.now()
-            result = self._run_once(task, route)
+            result = self._run_once(task, route, spend)
             trail.append(_hop(label, result, self.limits(task)))
             stopped = self._safety_failover(task, result)  # before the fold: this hop's own
             refused = result.stop == Stop.AUTH_FAILED and ran is not None
@@ -727,7 +761,7 @@ class AgentRunner:
             return []
         return [s for s in o.safety_stops if s.part in parts or s.part == "unread"]
 
-    def _run_once(self, task: Task, route: Route | None) -> TaskResult:
+    def _run_once(self, task: Task, route: Route | None, spend: Spend) -> TaskResult:
         """One launch on one route; on a pool credential, as many as it takes to find a
         member that is not rate limited (`_run_pooled`)."""
         try:
@@ -736,14 +770,15 @@ class AgentRunner:
             return self._refuse(task, Stop.LAUNCH_FAILED, str(exc))
         pool = self.pools.get(credential.label) if isinstance(credential, Pool) else None
         if pool is not None:
-            return self._run_pooled(task, route, pool)
-        return self._run_as(task, route, credential)
+            return self._run_pooled(task, route, pool, spend)
+        return self._run_as(task, route, credential, spend)
 
-    def _run_pooled(self, task: Task, route: Route | None, pool) -> TaskResult:
+    def _run_pooled(self, task: Task, route: Route | None, pool, spend: Spend) -> TaskResult:
         """Walk the pool's members on this route: a member that answers 429 cools down, one
         refused for its credential (`auth_failed`) rests on the route for the run, and the
         next one launches at once. With every member cooling or resting the result is the
-        last member's, and the route's own failover (the Router) takes over."""
+        last member's, and the route's own failover (the Router) takes over. A member after
+        the first launches only while the task's spend cap admits it."""
         tried: dict[str, str] = {}  # each member that launched and did not run: its label, and `rate limited` or `refused`
         last: TaskResult | None = None
         spent = 0.0  # time on members that did not run, counted in the result
@@ -757,6 +792,8 @@ class AgentRunner:
             else set()
         )
         while True:
+            if last is not None and not spend.admits():  # the task spent its cap: no other member launches
+                return replace(last, reason="; ".join(r for r in (last.reason, spend.reached()) if r)[:240])
             member = pool.pick(model, exclude=[*tried, *resting])
             if member is None:
                 if last is None:
@@ -766,7 +803,7 @@ class AgentRunner:
                     last = replace(last, reason=reason)
                 return last
             prior = last.launch_result if last is not None else None
-            last = self._run_as(task, route, member)
+            last = self._run_as(task, route, member, spend)
             last = replace(last, wall_s=last.wall_s + spent)
             if prior is not None and last.launch_result is not None:
                 fold_spend(prior, last.launch_result)  # members that did not run spent tokens too
@@ -812,7 +849,7 @@ class AgentRunner:
         )
         return launch, lambda: handed("resume")
 
-    def _run_as(self, task: Task, route: Route | None, credential: Credential) -> TaskResult:
+    def _run_as(self, task: Task, route: Route | None, credential: Credential, spend: Spend) -> TaskResult:
         """One launch on one route as one credential. `ok`/`stop` come straight from the
         backend's `LaunchResult`, but for a launch stopped on one of its kind's `partial_on`
         whose outputs passed every check (`CheckedLaunch.partial`): ok, stop `partial`, its
@@ -831,6 +868,7 @@ class AgentRunner:
             kc.max_corrections,
             partial_on=kc.partial_stops,
             max_continuations=kc.max_continuations,
+            spend=spend,
             told=told,
         )
         launch_result = checked.result
@@ -852,7 +890,8 @@ class AgentRunner:
         launch_result.context_budget = launch.limits.context_budget
         launch_result.context_warned = launch_result.context_warned or launch.limits.context_warned(launch_result.peak_context)
         reason = (launch_result.stderr_tail or "")[-200:].strip()
-        reached = launch.limits.reached(launch_result)
+        # A launch the task's spend cap stopped says so: its cost cap was what the task had left.
+        reached = (spend.reached() if launch_result.stop is Stop.BUDGET else "") or launch.limits.reached(launch_result)
         if reached:
             reason = f"{reached}: {reason}" if reason else reached
         if launch_result.stop == Stop.INVALID_OUTPUT and launch_result.round_errors:
@@ -910,8 +949,10 @@ class RetryingRunner:
     (`auth_failed`: the credential rests for the run), nor one stopped on its turn cap when
     its kind gives the next attempt no more turns (`max_turns` with `max_turns_growth` 1: the
     same budget stops it in the same place), nor a result that is not retryable
-    (`TaskResult.retryable`: a command the operating system refused to start). This sits beside the
-    queue's own `retry_on`, which covers a launch that never ran.
+    (`TaskResult.retryable`: a command the operating system refused to start), nor one after
+    which the task spent its spend cap (`max_spend_usd`): every attempt of a task shares one
+    `Spend` (`spending`). This sits beside the queue's own `retry_on`, which covers a launch
+    that never ran.
 
     `max_concurrent_overrides` sizes a per-kind budget for one queue without
     mutating the shared `AgentRunner`. `on_attempt` sees EVERY attempt's result,
@@ -951,9 +992,13 @@ class RetryingRunner:
         attempts = 1 + max(0, rc.retries)
         last: TaskResult | None = None
         notes: dict[str, Any] = {}  # every attempt's, for the one result the queue sees
+        spend = Spend(cap=rc.max_spend_usd)  # every attempt's launches together
         for attempt in range(attempts):
             task = replace(task, attempt=attempt)
-            last = self._runner.run(task)
+            with spending(spend):
+                last = self._runner.run(task)
+            if not spend.admits():  # the task spent its cap: no fresh attempt follows
+                last = replace(last, retryable=False)
             notes.update(last.notes)
             last = replace(last, notes=dict(notes))
             if last.stop == STOP_DEFERRED:  # nothing launched: not an attempt, nothing to journal
