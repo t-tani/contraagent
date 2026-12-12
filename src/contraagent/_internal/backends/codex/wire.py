@@ -36,6 +36,7 @@ from contraagent._internal.backends.launch import CallUsage, Launch, LaunchResul
 from contraagent._internal.backends.refusal import FAILED_STOPS, Ending, Signals
 from contraagent._internal.backends.wire import EventFold, JsonType, feedback_errors, positive_int, tokens
 from contraagent._internal.dispatch.records import QuotaReading
+from contraagent._internal.runs import notices
 from contraagent._internal.runs.times import iso_of, now_iso
 
 _logger = logging.getLogger(__name__)
@@ -336,7 +337,8 @@ class Rollout:
 
 def hook_prompt(payload: dict) -> str | None:
     """The text a Stop hook sent back, when a rollout's `response_item` is the user message
-    that carries it, else None."""
+    that carries it, else None. The notices contraagent's own Stop hook hands the agent
+    (`runs.notices`) are no objection, and are left out."""
     if payload.get("type") != "message" or payload.get("role") != "user":
         return None
     said = []
@@ -344,7 +346,9 @@ def hook_prompt(payload: dict) -> str | None:
         found = _HOOK_PROMPT_RE.match(str(part.get("text") or "")) if isinstance(part, dict) else None
         if found is None:
             return None
-        said.append(html.unescape(found.group(1)))
+        text = html.unescape(found.group(1))
+        if not text.lstrip().startswith(notices.HEADING):
+            said.append(text)
     return "\n".join(said) if said else None
 
 

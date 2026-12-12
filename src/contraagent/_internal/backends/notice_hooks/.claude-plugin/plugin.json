@@ -1,0 +1,5 @@
+{
+  "name": "contraagent-notices",
+  "description": "contraagent's own hooks: they hand a running task's coding agent the notices sent to the task",
+  "version": "1.0.0"
+}

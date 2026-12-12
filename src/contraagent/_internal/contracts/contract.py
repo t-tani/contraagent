@@ -664,6 +664,7 @@ def run_checked(
     partial_on: Collection[Stop] = (),
     max_continuations: int = 0,
     spend: Spend | None = None,
+    told: Callable[[], str] | None = None,
 ) -> CheckedLaunch:
     """`run_until_valid`, with the agent runner's verdicts beside the result.
 
@@ -680,6 +681,8 @@ def run_checked(
     round runs under the cost cap it gives and is charged its own cost, and a round after the
     first launches only while it admits one: a correction it does not admit ends the launch
     `invalid_output`, a continuation it does not admit leaves it on `max_turns`.
+    `told`: what a later round of the session is told before its prompt, as it begins: the
+    notices sent to the task that the session was not handed yet (`runs.notices`).
     """
     spend = spend if spend is not None else Spend()
     if not contracts and not max_continuations:
@@ -694,7 +697,7 @@ def run_checked(
     checked: CheckedLaunch | None = None
     before = {c.resolve(launch.cwd): c.before(launch.cwd) for c in contracts}
     try:
-        checked = _loop(backend, resumable, contracts, max_corrections, before, frozenset(partial_on), max_continuations, spend)
+        checked = _loop(backend, resumable, contracts, max_corrections, before, frozenset(partial_on), max_continuations, spend, told)
         if not (checked.result.ok or checked.partial):
             for path, was in before.items():
                 was.restore(path)
@@ -716,7 +719,14 @@ def _loop(
     partial_on: frozenset[Stop] = frozenset(),
     max_continuations: int = 0,
     spend: Spend | None = None,
+    told: Callable[[], str] | None = None,
 ) -> CheckedLaunch:
+    def resumed(prompt: str) -> Launch | None:
+        """The next round of the session, its prompt after what it is told."""
+        nxt = backend.resumed(launch, total, prompt) if total is not None else None
+        words = told() if nxt is not None and told is not None else ""
+        return dataclasses.replace(nxt, prompt=f"{words}\n\n{nxt.prompt}") if nxt is not None and words else nxt
+
     spend = spend if spend is not None else Spend()
     # Each round's budget, its cost cap lowered to what the task may still spend. Claude Code
     # reports a resumed session's cost so far, but holds `--max-budget-usd` to what the launch
@@ -746,7 +756,7 @@ def _loop(
         total.rounds = rounds
         total.continuations = continued
         if total.stop is Stop.MAX_TURNS and continued < max_continuations and spend.admits():
-            nxt = backend.resumed(launch, total, CONTINUATION_PROMPT)
+            nxt = resumed(CONTINUATION_PROMPT)
             if nxt is not None:
                 continued += 1
                 _logger.info(f"[continuation] {launch.label}: round {rounds} stopped on max_turns; {continued} of {max_continuations}")
@@ -778,7 +788,7 @@ def _loop(
             return CheckedLaunch(total)
         used = corrected + len(total.hook_errors)  # the corrections made: the resumes and the stop hook's objections
         resume = used < max_corrections and spend.admits()
-        nxt = backend.resumed(launch, total, correction_prompt(contracts, checks)) if resume else None
+        nxt = resumed(correction_prompt(contracts, checks)) if resume else None
         if nxt is not None:
             more = f" (+{len(errors) - 1} more)" if len(errors) > 1 else ""
             _logger.info(f"[correction] {launch.label}: round {rounds} failed its checks, sent back: {errors[0]}{more}")

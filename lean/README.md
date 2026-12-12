@@ -15,6 +15,7 @@ The modules are those of `src/contraagent/_internal/`.
 | Lean file | Describes | Holds |
 |---|---|---|
 | `Contraagent/Runs/Files.lean` | `runs/files.py` | a run's log: the bytes an append writes, what a write that was cut leaves, the lines a reader reads, and what a reader that rests on it reads of no file or of one it cannot read |
+| `Contraagent/Runs/Notices.lean` | `runs/notices.py` | the notices of a task: which are sent while it is queued or runs, and which of them each session of its coding agent is handed, at which point |
 | `Contraagent/Dispatch/Records.lean` | `dispatch/records.py` | the cause of a deferral, a line of `services.jsonl`, a quota reading and why a credential rests |
 | `Contraagent/Dispatch/Task.lean` | `dispatch/task.py` | a task, its result, a time box, a deferral and the stop values |
 | `Contraagent/Dispatch/Queue.lean` | `dispatch/queue.py` | the work queue: what it accepts, what a pass starts and in which order, what it defers, retries and cancels, and how each task finishes |
@@ -230,6 +231,17 @@ task's last row is of an earlier attempt, and its output file may hold what the 
 attempt wrote. A marker that does not read counts as placed after every row, so its task
 is one of these (`unfinishedKeys_after_every_row`); and a journal that cannot be read
 gives no rows to skip by (`foundRows_nil`).
+
+`Contraagent/Runs/Notices/Once.lean` proves, of a task's notices, in every log they reach
+by any sends, takes and closes, in any order and from any sessions, also from hooks that
+run at once: the notices handed to a session are the first ones sent, in the order they
+were sent (`Reachable.handed_prefix`), so none is handed to one session twice
+(`Reachable.handed_nodup`) and none is passed over for a later one; a session that takes
+holds every notice sent before (`Reachable.take_all`), so a fresh hop or attempt is handed,
+as its first round begins, the notices the sessions before it were handed
+(`Reachable.start_holds`); once the task ended, no notice is sent or handed (`send_closed`,
+`take_closed`); and notices keep the agent working, when it would stop, at most once for
+each notice sent (`Reachable.final_bounded`).
 
 `Contraagent/Hub/Segments/Rows.lean` proves, of the hub's logs, that in every
 state the hub reaches, each index row names an object that is in the store
