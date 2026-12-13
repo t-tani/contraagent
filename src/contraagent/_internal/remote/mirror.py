@@ -23,6 +23,8 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
+from contraagent._internal.execution.changes import excluded, matcher, split
+
 #: A path's digest in the working directory, None where there is no file.
 Read = Callable[[str], str | None]
 
@@ -70,6 +72,19 @@ def safe_path(path: str) -> bool:
     """Whether a path a worker reports stays in the working directory: relative, with `/` between
     its segments, no `\\`, and no segment that is empty, `.` or `..`."""
     return not path.startswith("/") and "\\" not in path and all(seg not in ("", ".", "..") for seg in path.split("/"))
+
+
+def declared_by(patterns: Sequence[str]) -> Callable[[str], bool]:
+    """Whether a task's `changes` patterns declare a path relative to its working directory: a
+    covering pattern matches it or a directory it is under, and no `!` pattern leaves it out
+    (`matcher` and `excluded` of `execution/changes.py`, as `Changes` scans them)."""
+    match = matcher(split(patterns)[0])
+
+    def declared(path: str) -> bool:
+        parts = path.split("/")
+        return any(match("/".join(parts[:n])) for n in range(1, len(parts) + 1)) and not excluded(patterns, path)
+
+    return declared
 
 
 def write_back(declared: Callable[[str], bool], before: Read, now: Read, write: bool, changes: Sequence[Change]) -> WriteBack:

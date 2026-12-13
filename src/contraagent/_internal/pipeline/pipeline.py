@@ -722,7 +722,6 @@ class Pipeline:
                         bases={kind: spec.base_kind for kind, spec in specs.items() if spec.base_kind},
                         requirements={kind: spec.requires for kind, spec in specs.items()},
                         light=[kind for kind, spec in specs.items() if spec.light],
-                        changes={kind: spec.changes for kind, spec in specs.items()},
                         all_kinds=False,
                         cwd=self.cwd,
                     )
@@ -884,7 +883,6 @@ class Pipeline:
             bases={spec.kind: spec.base_kind} if spec.base_kind else {},
             requirements={spec.kind: spec.requires},
             light=[spec.kind] if spec.light else [],
-            changes={spec.kind: spec.changes},
             all_kinds=False,
             cwd=self.cwd,
         )

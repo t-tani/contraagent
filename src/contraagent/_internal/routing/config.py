@@ -69,19 +69,21 @@ TASK_KEYS = (*TASK_ROUTING_KEYS, *TASK_TABLE_KEYS, *TASK_ATTEMPT_KEYS)
 
 
 #: The keys of a worker's table (`[workers.<name>]`).
-WORKER_KEYS = ("command", "grace_s", "kill_grace_s", "start_timeout_s")
+WORKER_KEYS = ("command", "exclude", "grace_s", "kill_grace_s", "start_timeout_s")
 
 
 @dataclass(frozen=True)
 class WorkerSpec:
     """A worker, as its `[workers.<name>]` table gives it: the command that starts it with the
-    connection on its stdin and stdout; how long past a launch's `timeout_s` the run waits for
+    connection on its stdin and stdout; the paths of a task's working directory its copies leave
+    out (`exclude`, patterns as a task's `changes`); how long past a launch's `timeout_s` the run waits for
     the worker's end (`grace_s`); how long after the run ends a launch itself it waits for the
     worker to say the launch's processes ended before it cuts the connection (`kill_grace_s`);
     and how long the worker may take to answer once its command starts (`start_timeout_s`)."""
 
     name: str
     command: tuple[str, ...]
+    exclude: tuple[str, ...] = ()
     grace_s: float = 30.0
     kill_grace_s: float = 30.0
     start_timeout_s: float = 120.0
@@ -440,15 +442,18 @@ class PipelineConfig:
             if not isinstance(command, list) or not command or not all(isinstance(c, str) and c for c in command):
                 example = '["ssh", "host", "contraagent", "worker"]'
                 raise ConfigError(f"{where}.command must be a list of the command's words, such as {example}")
+            exclude = entry.get("exclude", [])
+            if not isinstance(exclude, list) or not all(isinstance(e, str) and e for e in exclude):
+                raise ConfigError(f'{where}.exclude must be a list of patterns, such as [".git", "node_modules"]')
             times: dict[str, float] = {}
-            for key in WORKER_KEYS[1:]:
+            for key in WORKER_KEYS[2:]:
                 value = entry.get(key)
                 if value is None:
                     continue
                 if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
                     raise ConfigError(f"{where}.{key} = {value!r} is not a number of seconds, 0 or more")
                 times[key] = float(value)
-            out[name] = WorkerSpec(name, tuple(command), **times)
+            out[name] = WorkerSpec(name, tuple(command), tuple(exclude), **times)
         return out
 
     def table(self, name: str) -> dict[str, Any]:

@@ -485,7 +485,6 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
                 bases={kind: spec.base_kind for kind, spec in specs.items() if spec.base_kind},
                 requirements={kind: spec.requires for kind, spec in specs.items()},
                 light=[kind for kind, spec in specs.items() if spec.light],
-                changes={kind: spec.changes for kind, spec in specs.items()},
                 all_kinds=False,  # the task tables: `_check_task_tables`
                 cwd=pipeline.cwd,
             )

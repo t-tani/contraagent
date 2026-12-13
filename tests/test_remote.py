@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import BaseModel
@@ -172,19 +173,12 @@ def test_a_kind_on_a_worker_runs_there_and_its_output_reaches_the_flow(tmp_path:
     assert not any(project.iterdir())  # the agent worked in the worker's copy, not here
 
 
-def test_a_kind_on_a_worker_it_names_wrong_or_with_changes_is_refused(tmp_path: Path):
+def test_a_kind_on_a_worker_it_names_wrong_is_refused(tmp_path: Path):
     summarize = agent_task("summarize", instructions="Summarize.", output=Summary, max_turns=3, timeout_s=60)
-    edit = agent_task("edit", instructions="Edit.", output=Summary, changes=["src/**"], max_turns=3, timeout_s=60)
-    config = PipelineConfig(
-        {
-            "workers": {"here": {"command": ["true"]}},
-            "tasks": {"summarize": {"worker": "there"}, "edit": {"worker": "here"}},
-        }
-    )
-    report = Pipeline(config, runs_dir=tmp_path / "runs", cwd=tmp_path).check(lambda: [summarize("a"), edit("a")])
+    config = PipelineConfig({"workers": {"here": {"command": ["true"]}}, "tasks": {"summarize": {"worker": "there"}}})
+    report = Pipeline(config, runs_dir=tmp_path / "runs", cwd=tmp_path).check(lambda: [summarize("a")])
     problems = " ".join(report.errors)
     assert "kind summarize runs on worker 'there', which no [workers.there] table gives; workers: here" in problems
-    assert "kind edit runs on worker 'here' and declares changes" in problems
 
 
 def test_a_worker_table_without_a_command_is_refused():
@@ -218,7 +212,8 @@ def test_the_monitor_shows_a_launch_on_a_worker_with_its_processes(tmp_path: Pat
     (run / "inflight").mkdir(parents=True)
     me = os.getpid()
     (run / "run.json").write_text(json.dumps({"run_id": "r1", "pid": me, "start_ticks": processes.start_ticks(me)}), encoding="utf-8")
-    marker = {"key": "summarize-a", "kind": "summarize", "unit": "a", "executor": "agent", "pid": me, "start_ticks": processes.start_ticks(me)}
+    marker = {"key": "summarize-a", "kind": "summarize", "unit": "a", "executor": "agent"}
+    marker |= {"pid": me, "start_ticks": processes.start_ticks(me)}
     (run / "inflight" / "summarize-a.json").write_text(json.dumps({**marker, "started_at": "2026-12-13T00:00:00Z"}), encoding="utf-8")
     (run / "remote").mkdir()
     reported = [
@@ -230,3 +225,66 @@ def test_the_monitor_shows_a_launch_on_a_worker_with_its_processes(tmp_path: Pat
     [launch] = live.snapshot(DirectorySource(tmp_path / "runs"), "r1", scan=dict)["launches"]
     assert (launch["key"], launch["worker"], launch["pid"], launch["model"]) == ("summarize-a", "gpu", 70, "claude-sonnet-5-5")
     assert [c["pid"] for c in launch["children"]] == [71]
+
+
+def _project(tmp_path: Path) -> Path:
+    project = tmp_path / "project"
+    (project / "notes").mkdir(parents=True)
+    (project / "README.md").write_text("the project\n", encoding="utf-8")
+    (project / "notes" / "old.md").write_text("old\n", encoding="utf-8")
+    (project / ".venv").mkdir()
+    (project / ".venv" / "big").write_text("left out\n", encoding="utf-8")
+    return project
+
+
+def _edit_pipeline(tmp_path: Path, project: Path, **env: str) -> Any:
+    write = agent_task("write", instructions="Write.", output=Summary, changes=["notes/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    config = PipelineConfig(
+        {
+            "workers": {"here": {"command": _worker(tmp_path, **env), "exclude": [".venv"], "grace_s": 5, "kill_grace_s": 5}},
+            "tasks": {"write": {"agent": "claude", "worker": "here"}},
+        }
+    )
+
+    async def flow():
+        await write("a")
+
+    return Pipeline(config, runs_dir=project / "runs", cwd=project, log=lambda line: None).run(flow)
+
+
+def test_a_kept_attempt_s_declared_changes_come_back_and_nothing_else(tmp_path: Path):
+    project = _project(tmp_path)
+    report = _edit_pipeline(tmp_path, project, FAKE_AGENT_WRITE="notes/new.md=hello;notes/old.md=changed;stray.txt=no")
+    assert report.ok, report
+    assert (project / "notes" / "new.md").read_text(encoding="utf-8") == "hello"
+    assert (project / "notes" / "old.md").read_text(encoding="utf-8") == "changed"
+    assert not (project / "stray.txt").exists()  # the agent wrote it, but no pattern declares it
+    row = json.loads((project / "runs" / "flow" / "journal.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert row["worker"] == "here"
+    assert row["changes"]["created"] == ["notes/new.md"] and row["changes"]["modified"] == ["notes/old.md"]
+
+
+def test_a_failed_attempt_writes_nothing_back(tmp_path: Path):
+    project = _project(tmp_path)
+    report = _edit_pipeline(tmp_path, project, FAKE_AGENT_WRITE="notes/new.md=hello", FAKE_AGENT_BAD="1")
+    assert not report.ok
+    assert not (project / "notes" / "new.md").exists()
+    assert (project / "notes" / "old.md").read_text(encoding="utf-8") == "old\n"
+
+
+def test_a_change_made_here_meanwhile_refuses_the_write_back(tmp_path: Path):
+    launch, _ = _task(tmp_path)
+    project = Path(launch.cwd)
+    (project / "notes").mkdir()
+    (project / "notes" / "old.md").write_text("old\n", encoding="utf-8")
+    launch = Launch(**{**launch.__dict__, "changes": ("notes/**",)})
+    client = WorkerClient("meanwhile", _worker(tmp_path, FAKE_AGENT_WRITE="notes/old.md=theirs"), run="uid-6", grace_s=5, kill_grace_s=5)
+    backend = RemoteBackend(ClaudeBackend(), client)
+    try:
+        assert backend.run(launch).ok
+        (project / "notes" / "old.md").write_text("mine\n", encoding="utf-8")  # a change here since the copy was made
+        why = backend.settle(launch, True)
+    finally:
+        client.close()
+    assert "notes/old.md changed here since the copy was made" in why
+    assert (project / "notes" / "old.md").read_text(encoding="utf-8") == "mine\n"

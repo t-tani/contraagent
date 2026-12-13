@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -282,11 +282,8 @@ def build_routers(
     return routers
 
 
-def check_workers(
-    configs: Mapping[str, Any], workers: Mapping[str, Any], changes: Mapping[str, Sequence[str]], errors: list[str] | None = None
-) -> None:
-    """Each kind's worker is one of `[workers.<name>]`, and a kind on a worker declares no
-    `changes`: the files it changes on the worker's copy do not come back."""
+def check_workers(configs: Mapping[str, Any], workers: Mapping[str, Any], errors: list[str] | None = None) -> None:
+    """Each kind's worker is one of `[workers.<name>]`."""
     for kind, rc in configs.items():
         if not rc.worker:
             continue
@@ -294,12 +291,6 @@ def check_workers(
         if rc.worker not in workers:
             known = f"; workers: {', '.join(workers)}" if workers else ""
             _report(errors, f"kind {name} runs on worker {rc.worker!r}, which no [workers.{rc.worker}] table gives{known}")
-        if changes.get(kind):
-            _report(
-                errors,
-                f"kind {name} runs on worker {rc.worker!r} and declares changes, which do not come back from a "
-                "worker's copy: drop worker or changes (contraagent docs workers, What a worker does not do)",
-            )
 
 
 def check_credentials(
@@ -475,7 +466,6 @@ class RoutingPlan:
         bases: Mapping[str, str] | None = None,
         requirements: Mapping[str, Iterable[str]] | None = None,
         light: Iterable[str] = (),
-        changes: Mapping[str, Sequence[str]] | None = None,
         budgets_required: bool = True,
         all_kinds: bool = True,
         cwd: Path | None,
@@ -498,7 +488,7 @@ class RoutingPlan:
             errors += missing_budgets(configs, tables)
         configs = resolve_routing(configs, tables, defaults, backends, overrides, requirements, errors, light=light)
         try:
-            check_workers(configs, config.workers(), changes or {}, errors)
+            check_workers(configs, config.workers(), errors)
         except ConfigError as exc:
             _report(errors, str(exc))
         routers = build_routers(configs, tables, config, backends, overrides, errors)

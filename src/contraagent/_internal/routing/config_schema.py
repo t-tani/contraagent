@@ -82,6 +82,9 @@ class WorkerTable(_Table):
         description="the command that starts the worker with the connection on its stdin and stdout, "
         'such as ["ssh", "host", "contraagent", "worker"]'
     )
+    exclude: list[str] | None = Field(
+        None, description="the paths of a task's working directory its copies leave out, patterns as a task's `changes`"
+    )
     grace_s: float | None = Field(None, ge=0, description="seconds past a launch's timeout_s the run waits for the worker's end (30)")
     kill_grace_s: float | None = Field(
         None, ge=0, description="seconds the run waits for the worker to stop a launch it ended, before it cuts the connection (30)"

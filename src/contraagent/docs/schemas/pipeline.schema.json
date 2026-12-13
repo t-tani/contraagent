@@ -821,6 +821,14 @@
           "title": "Command",
           "type": "array"
         },
+        "exclude": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "the paths of a task's working directory its copies leave out, patterns as a task's `changes`",
+          "title": "Exclude"
+        },
         "grace_s": {
           "minimum": 0,
           "type": "number",

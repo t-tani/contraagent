@@ -65,7 +65,7 @@ def read_frame(inp: IO[bytes]) -> dict[str, Any] | None:
 # --- a launch ------------------------------------------------------------------------------
 
 _PATHS = ("cwd", "stream_path", "session_dir", "out_dir")
-_TUPLES = ("tools", "allowed_tools", "plugin_dirs", "context_files")
+_TUPLES = ("tools", "allowed_tools", "plugin_dirs", "context_files", "changes")
 
 
 def launch_to_json(launch: Launch) -> dict[str, Any]:

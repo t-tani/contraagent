@@ -43,6 +43,7 @@ from contraagent._internal.backends.process import stopped_by
 from contraagent._internal.platform import processes
 from contraagent._internal.platform.locks import locks
 from contraagent._internal.remote import frames
+from contraagent._internal.remote.mirror import declared_by
 from contraagent._internal.remote.worker import GroupEnded, Kill, Refused, Term, WorkerFile, WorkerRecord
 
 #: How often the worker kills what is due and looks for groups that have ended, in seconds.
@@ -198,6 +199,8 @@ class Worker:
         self._file: _File | None = None
         self._closing = threading.Event()
         self._copies: set[str] = set()  # the copies this worker made, removed as it ends
+        #: What each copy's working directory held when it was made: each file's digest, by its path.
+        self._made: dict[str, dict[str, str]] = {}
 
     def send(self, frame: dict[str, Any]) -> None:
         """Write `frame` to the run; nothing when the connection is gone."""
@@ -345,6 +348,8 @@ class Worker:
         if frame.get("fresh"):
             shutil.rmtree(place, ignore_errors=True)
         place.mkdir(parents=True, exist_ok=True)
+        if frame.get("fresh"):
+            self._made[workspace] = {rel[4:]: sha for rel, sha, _ in frame.get("files", []) if rel.startswith("cwd/")}
         for rel, sha, mode in frame.get("files", []):
             target = _inside(place, rel)
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -359,7 +364,9 @@ class Worker:
         def spawn() -> _Group:
             self._mine[(self._incarnation, id)] = group
             group.thread = threading.Thread(
-                target=self._run, args=(id, str(frame["agent"]), launch, place, list(frame.get("returns", [])), group), daemon=True
+                target=self._run,
+                args=(id, str(frame["agent"]), launch, place, list(frame.get("returns", [])), group, self._made.get(workspace, {})),
+                daemon=True,
             )
             group.thread.start()
             return group
@@ -367,7 +374,7 @@ class Worker:
         with self._file.held() as state:
             self._act(state.launch(self._incarnation, id, workspace, spawn))
 
-    def _run(self, id: int, agent: str, launch: Any, place: Path, returns: list[str], group: _Group) -> None:
+    def _run(self, id: int, agent: str, launch: Any, place: Path, returns: list[str], group: _Group, made: dict[str, str]) -> None:
         try:  # a round that resumes a session appends to the transcript of the rounds before
             offset = launch.stream_path.stat().st_size
         except OSError:
@@ -389,7 +396,9 @@ class Worker:
                 files[rel] = frames.encode(_inside(place, rel).read_bytes())
             except OSError:
                 files[rel] = None
-        self._finished(id, {"t": "ended", "id": id, "stop": result.stop.value, "result": frames.result_to_json(result), "files": files})
+        changes = _changes(Path(launch.cwd), launch.changes, made) if launch.changes else []
+        ended = {"t": "ended", "id": id, "stop": result.stop.value, "result": frames.result_to_json(result), "files": files}
+        self._finished(id, {**ended, "changes": changes})
 
     def _spawned(self, group: _Group, proc: Any) -> None:
         """A launch's agent process started: its group goes to the file at once, so a worker that
@@ -421,6 +430,30 @@ class Worker:
         if agent not in self._backends:
             self._backends[agent] = create_backend(agent)
         return self._backends[agent]
+
+
+def _changes(cwd: Path, patterns: tuple[str, ...], made: dict[str, str]) -> list[list[Any]]:
+    """What changed in a copy's working directory since it was made, under a task's `changes`
+    patterns: `[path, digest, content]` of each file created or changed, `[path, None, None]` of
+    each removed."""
+    declared = declared_by(patterns)
+    out: list[list[Any]] = []
+    now: set[str] = set()
+    for top, dirs, names in os.walk(cwd):
+        here = Path(top)
+        dirs[:] = sorted(d for d in dirs if not (here / d).is_symlink())
+        for name in sorted(names):
+            path = here / name
+            rel = path.relative_to(cwd).as_posix()
+            if path.is_symlink() or not path.is_file() or not declared(rel):
+                continue
+            now.add(rel)
+            data = path.read_bytes()
+            sha = hashlib.sha256(data).hexdigest()
+            if made.get(rel) != sha:
+                out.append([rel, sha, frames.encode(data)])
+    out += [[rel, None, None] for rel in sorted(made) if rel not in now and declared(rel)]
+    return out
 
 
 def _version() -> str:

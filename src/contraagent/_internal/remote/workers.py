@@ -40,7 +40,7 @@ class Workers:
                         start_timeout_s=spec.start_timeout_s,
                         note=self.note,
                     )
-                self._backends[key] = RemoteBackend(backend, self._clients[worker])
+                self._backends[key] = RemoteBackend(backend, self._clients[worker], exclude=self.specs[worker].exclude)
             return self._backends[key]
 
     def close(self) -> None:

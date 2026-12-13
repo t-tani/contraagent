@@ -1181,11 +1181,13 @@ class WorkerSpec
         self,
         name: str,
         command: tuple[str, ...],
+        exclude: tuple[str, ...] = (),
         grace_s: float = 30.0,
         kill_grace_s: float = 30.0,
         start_timeout_s: float = 120.0,
     ) -> None
     command: tuple[str, ...]
+    exclude: tuple[str, ...] = ()
     grace_s: float = 30.0
     kill_grace_s: float = 30.0
     name: str
@@ -1303,6 +1305,7 @@ class Backend(abc.ABC)
     def run_catalogue(self, *args: str, env: dict[str, str] | None = None) -> str | None
     def scratch(self, label: str, which: str, create: bool = True) -> Path
     def scratch_parent(self) -> Path | None
+    def settle(self, launch: Launch, kept: bool) -> str
     signals: Signals = Signals(stderr_stops=frozenset())
     stop_hooks_file: str | None = None
     @classmethod
@@ -1555,9 +1558,11 @@ class Launch
         session_dir: Path | None = None,
         out_dir: Path | None = None,
         input_roots: tuple[Path, ...] = (),
+        changes: tuple[str, ...] = (),
     ) -> None
     allowed_tools: tuple[str, ...] = ()
     append_system_prompt: str | None = None
+    changes: tuple[str, ...] = ()
     context_files: tuple[str, ...] = ()
     credential: Credential = AMBIENT
     cwd: Path = field(default_factory=Path.cwd)

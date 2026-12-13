@@ -30,10 +30,11 @@ name the worker's environment and files.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import os
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -43,9 +44,11 @@ from contraagent._internal.backends.launch import Launch, LaunchResult, Stop
 from contraagent._internal.backends.transcript import Transcript
 from contraagent._internal.contracts.calls import CallFile
 from contraagent._internal.contracts.input_file import input_files_of
+from contraagent._internal.execution.changes import excluded
 from contraagent._internal.platform import envvars
 from contraagent._internal.remote import frames
-from contraagent._internal.remote.client import Outcome, WorkerClient
+from contraagent._internal.remote.client import Outcome, Reported, WorkerClient
+from contraagent._internal.remote.mirror import Change, Mirror, Refused, Written, declared_by
 from contraagent._internal.runs.times import now_iso
 
 #: What the backend takes over from the agent's own, as the routing check and the runner read it.
@@ -117,15 +120,21 @@ class RemoteBackend(Backend):
     ask as `inner` does, but for what only a launch on the worker's host can tell: the account a
     credential bills (unknown here) and the utilization read before a launch (none)."""
 
-    def __init__(self, inner: Backend, worker: WorkerClient) -> None:
+    def __init__(self, inner: Backend, worker: WorkerClient, exclude: Sequence[str] = ()) -> None:
         super().__init__(inner.binary, inner._base_env)
         self.inner = inner
         self.worker = worker
+        self.exclude = tuple(exclude)
         self.name = inner.name
         for attr in _CAPABILITIES:
             setattr(self, attr, getattr(inner, attr))
         self._copies: dict[str, int] = {}
         self._copies_lock = threading.Lock()
+        self._mirror = Mirror()
+        #: Each copy's changes as the worker last reported them, None after a launch whose end the run gave.
+        self._reported: dict[str, list[Reported] | None] = {}
+        #: The copy each task's hop runs in, by launch label.
+        self._copy_of: dict[str, str] = {}
 
     def argv(self, launch: Launch) -> list[str]:
         return self.inner.argv(launch)
@@ -152,16 +161,22 @@ class RemoteBackend(Backend):
 
     def run(self, launch: Launch) -> LaunchResult:
         started_at, t0 = now_iso(), time.monotonic()
+        fresh = launch.resume is None
         with self._copies_lock:
-            if launch.resume is None:
+            if fresh:
                 self._copies[launch.label] = self._copies.get(launch.label, 0) + 1
             workspace = f"{safe_label(launch.label)}-{self._copies.get(launch.label, 1)}"
+            self._copy_of[launch.label] = workspace
         call = CallFile.path_of(launch)
         returns: dict[str, Path] = {}
 
         def build(root: str, put: Callable[[bytes], str]) -> dict[str, Any]:
             copy = _Copy(launch, call, root)
-            return _frame(launch, call, copy, put, returns, self.inner.name)
+            fields = _frame(launch, call, copy, put, returns, self.inner.name)
+            if fresh:  # the copy is made now: of the working directory as it is
+                before = _ship_tree(launch, copy, put, fields["files"], self.exclude)
+                self._mirror.begin(workspace, before.get)
+            return fields
 
         transcript = Transcript(launch)
         try:
@@ -175,8 +190,39 @@ class RemoteBackend(Backend):
             for rel, local in returns.items():
                 if rel in outcome.files:
                     _bring_back(local, outcome.files[rel])
+            self._reported[workspace] = outcome.changes
             return dataclasses.replace(outcome.result, label=launch.label, worker=self.worker.name)
+        self._reported[workspace] = None  # nothing of a launch the run ended comes back
         return self._ended_here(launch, outcome, started_at, t0)
+
+    def settle(self, launch: Launch, kept: bool) -> str:
+        """Write back the changes the worker reported of the hop's copy, under the task's
+        `changes` patterns, when the hop is kept and its last launch's end was the worker's
+        (`Mirror.finish`). A file the write-back would write that changed here since the copy
+        was made refuses it: the hop fails, and nothing is written."""
+        workspace = self._copy_of.pop(launch.label, None)
+        if workspace is None:
+            return ""
+        reported = self._reported.pop(workspace, None)
+        cwd = Path(launch.cwd)
+        content = {r.path: r.data for r in reported or []}
+        done = self._mirror.finish(
+            workspace,
+            declared_by(launch.changes),
+            lambda path: _digest(cwd, path),
+            kept and reported is not None,
+            False,
+            [Change(r.path, r.digest) for r in reported or []],
+        )
+        if isinstance(done, Refused):
+            return f"worker {self.worker.name}: {done.path} changed here since the copy was made; nothing was written back"
+        if isinstance(done, Written):
+            escaped = next((ch.path for ch in done.kept if not _inside(cwd, ch.path)), None)
+            if escaped is not None:
+                return f"worker {self.worker.name}: {escaped} is not in the working directory here; nothing was written back"
+            for ch in done.kept:
+                _bring_back(cwd / ch.path, content.get(ch.path) if ch.digest is not None else None)
+        return ""
 
     def _ended_here(self, launch: Launch, outcome: Outcome, started_at: str, t0: float) -> LaunchResult:
         """The result of a launch whose end the run gave, not the worker: nothing of it came back."""
@@ -264,3 +310,45 @@ def _bring_back(local: Path, data: bytes | None) -> None:
     tmp = local.with_name(f".{local.name}.from-worker")
     tmp.write_bytes(data)
     os.replace(tmp, local)
+
+
+def _ship_tree(launch: Launch, copy: _Copy, put: Callable[[bytes], str], files: list[list[Any]], exclude: Sequence[str]) -> dict[str, str]:
+    """Put the task's working directory in the copy: each of its files but those `exclude` leaves
+    out, the run's own directory (which holds `out/`, sent apart) and symbolic links. Returns
+    each file's digest by its path relative to the working directory: what the copy was made of."""
+    cwd = Path(launch.cwd)
+    leave = [f"!{p}" for p in exclude]
+    runs = [Path(d).resolve() for d in (launch.out_dir.parent if launch.out_dir is not None else None,) if d is not None]
+    before: dict[str, str] = {}
+    for top, dirs, names in os.walk(cwd):
+        here = Path(top)
+        dirs[:] = [
+            d
+            for d in sorted(dirs)
+            if not (here / d).is_symlink()
+            and (here / d).resolve() not in runs
+            and not excluded(leave, (here / d).relative_to(cwd).as_posix())
+        ]
+        for name in sorted(names):
+            path = here / name
+            rel = path.relative_to(cwd).as_posix()
+            if path.is_symlink() or not path.is_file() or excluded(leave, rel):
+                continue
+            data = path.read_bytes()
+            sha = put(data)
+            files.append([copy.rel(path), sha, path.stat().st_mode & 0o777])
+            before[rel] = sha
+    return before
+
+
+def _digest(cwd: Path, path: str) -> str | None:
+    """The SHA-256 of a file of the working directory here, None where there is no file."""
+    try:
+        return hashlib.sha256((cwd / path).read_bytes()).hexdigest()
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+        return None
+
+
+def _inside(cwd: Path, path: str) -> bool:
+    """Whether `path` stays in the working directory once every symbolic link is followed."""
+    return (cwd / path).resolve().is_relative_to(cwd.resolve())

@@ -46,12 +46,15 @@ the kind, and refuses a kind that names a worker with no `[workers.<name>]` tabl
 
 ## What goes to the worker and what comes back
 
-Each launch runs in a copy on the worker's host. The run sends what the launch needs, by
-content: the plugin directories, the call file, the input files that the call file names,
-the files that the launch's settings, MCP servers and attachments name, and the task's
-output file as it is. Each path of the launch, and each such path in the prompt, the call
-file and the environment, is written as its place in the copy, so the coding agent finds
-every file where its call file says.
+Each launch runs in a copy on the worker's host, made as its hop starts. The copy holds the
+task's working directory as it is then: each of its files but those the worker's `exclude`
+patterns leave out (`[".git", "node_modules"]`, read as a task's `changes` patterns), the
+run's own directory and symbolic links. The run also sends, by content, the plugin
+directories, the call file, the input files that the call file names, the files that the
+launch's settings, MCP servers and attachments name, and the task's output file as it is. A
+content goes once on a connection, however many copies hold it. Each path of the launch, and
+each such path in the prompt, the call file and the environment, is written as its place in
+the copy, so the coding agent finds every file where its call file says.
 
 While the launch runs, its transcript comes to the run's `streams/` as the agent writes it,
 and the monitor shows it as for any launch. When the worker reports that the launch ended,
@@ -68,15 +71,27 @@ its processes every two seconds, the run keeps the last report in `remote/<key>.
 the monitor (and a hub) shows them as the launch's processes, with their pids on the worker's
 host.
 
+The changes of a task that declares `changes` come back when its hop ends. When the hop
+is kept (it ended ok, or its kind keeps a failed attempt's changes), the files the worker
+reports created, changed or removed in the copy under the task's patterns are written to the
+working directory here, and the run records them as the attempt's changes, as for an attempt
+on this host. A path the patterns do not declare, or one that leaves the working directory,
+is left out. A hop that is not kept writes nothing back: unlike an attempt on this host, a
+failed attempt leaves no file it changed. The run writes back only over files that hold what
+they held when the copy was made; when one changed here since (something but the task wrote
+it), it writes nothing, and the hop ends `error` with that file named, so the next hop, or the
+next attempt, works in a new copy. The check is on the files the hop writes, not those it
+read: a hop may have read a file that another task changed meanwhile, as two tasks that run at
+once on this host may.
+
 Nothing else comes back. A launch that the run ends itself leaves the run's files as they
 were: one past its deadline (`timeout_s` and the worker's `grace_s`), one whose task was
 cancelled, and one whose connection was cut. The run gives such a launch its stop
-(`timeout`, `launch_failed`) without the worker's word, and takes no output of it.
+(`timeout`, `launch_failed`) without the worker's word, and takes no output and no change of
+it.
 
 ## What a worker does not do
 
-- A kind that declares `changes` does not run on a worker: the files it changes in the copy
-  do not come back. The run refuses such a kind.
 - The run sends the input files that the call file names, not the input roots whole.
 - The preflight does not probe a kind on a worker: its coding agent is on the worker's host,
   and the kind's first launch is its probe.
@@ -96,8 +111,10 @@ decides. Whatever the worker sends:
 
 - a launch ends by its deadline on the run's own clock, and the run waits at most
   `kill_grace_s` more for the worker to stop it before it cuts the connection;
-- only the task's output file comes back, only for a launch whose end the worker reported
-  before the run ended it, and the run checks it as any output;
+- only the task's output file and its declared changes come back, only for a launch whose
+  end the worker reported before the run ended it; the run checks the output as any output,
+  and writes a change only under the task's patterns, in the working directory, over a file
+  as it was when the copy was made;
 - the run sends no launch of a task, or in a copy, while the worker has not said that an
   earlier launch of the same has ended.
 

@@ -354,6 +354,7 @@ class AgentRunner:
             context_files=self.adapter.context_files(task, be),
             plugin_dirs=plugin_dirs,
             stream_path=self.run_dir / layout.stream(task.key) if self.keep_transcripts else None,
+            changes=tuple(self.adapter.changes(task)),
         )
 
     def limits(self, task: Task) -> Limits:
@@ -917,6 +918,21 @@ class AgentRunner:
         if sig is not None and not checked.partial:
             note = f"terminated by {signal.Signals(sig).name}"
             reason = f"{note}: {reason}" if reason else note
+        # A backend that ran the hop in a copy of the working directory writes back its changes now,
+        # the hop's verdict known; a change it cannot write back fails a hop that went well.
+        unsettled = backend.settle(launch, checked.partial or launch_result.ok or kc.keep_failed_changes)
+        if unsettled and (checked.partial or launch_result.ok):
+            return TaskResult(
+                task=task,
+                launch_result=launch_result,
+                ok=False,
+                wall_s=launch_result.wall_s,
+                stop=Stop.ERROR.value,
+                reason=unsettled[:240],
+                rounds=launch_result.rounds,
+                round_errors=tuple(tuple(errors) for errors in launch_result.round_errors),
+                max_corrections=max_corrections,
+            )
         if checked.partial:
             # Stopped for its time, and what it wrote passed every check: kept, as a partial result.
             return TaskResult(

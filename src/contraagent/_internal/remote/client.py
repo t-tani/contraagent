@@ -59,6 +59,16 @@ class WorkerError(Exception):
     """The worker's command could not be started, or did not say hello as a worker of this version."""
 
 
+@dataclass(frozen=True)
+class Reported:
+    """A change the worker reports of one path of a copy's working directory: the digest of the
+    file it left there and its content, both None for a file it removed."""
+
+    path: str
+    digest: str | None
+    data: bytes | None
+
+
 @dataclass
 class Outcome:
     """How a launch on a worker ended: its stop, whether the end is the worker's (`reported`), the
@@ -69,6 +79,8 @@ class Outcome:
     result: LaunchResult | None = None
     files: dict[str, bytes | None] = field(default_factory=dict)
     why: str = ""
+    #: The changes the worker reports of the copy's working directory since it was made.
+    changes: list[Reported] = field(default_factory=list)
 
 
 @dataclass
@@ -230,9 +242,11 @@ class _Wire:
         try:
             result = frames.result_from_json(frame["result"]) if frame.get("result") is not None else None
             files = {str(k): (None if v is None else frames.decode(v)) for k, v in dict(frame.get("files") or {}).items()}
+            changes = [_reported(c) for c in frame.get("changes") or []]
         except Exception as exc:  # the worker's frame is the worker's: anything that does not read fails the launch
             return Outcome(Stop.LAUNCH_FAILED.value, False, why=f"the worker's result does not read: {exc}")
-        return Outcome(event.stop, True, result, files, why="" if result is not None else "the worker refused the launch")
+        why = "" if result is not None else "the worker refused the launch"
+        return Outcome(event.stop, True, result, files, why=why, changes=changes)
 
     # --- the end ---
 
@@ -252,6 +266,22 @@ class _Wire:
             self.reader.join(timeout=5)
         if self.proc.stdout is not None and (self.reader is None or not self.reader.is_alive()):
             self.proc.stdout.close()
+
+
+def _reported(change: object) -> Reported:
+    """One change of an `ended` frame, `[path, digest, content]`: a content whose SHA-256 is not
+    its digest, or a digest with no content, does not read."""
+    if not isinstance(change, list) or len(change) != 3 or not isinstance(change[0], str):
+        raise ValueError("a change that is not [path, digest, content]")
+    path, digest, data = change
+    if digest is None:
+        if data is not None:
+            raise ValueError(f"a removed file with content: {path}")
+        return Reported(path, None, None)
+    content = frames.decode(data)
+    if not isinstance(digest, str) or hashlib.sha256(content).hexdigest() != digest:
+        raise ValueError(f"a change whose content is not its digest: {path}")
+    return Reported(path, digest, content)
 
 
 _WHY = {
