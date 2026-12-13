@@ -30,6 +30,9 @@ lake exe contraagent-lean blobs        # the same for the hub's blobs while a pr
 lake exe contraagent-lean logs         # the same for a run's log
 lake exe contraagent-lean changes      # the same for two tasks' changes patterns
 lake exe contraagent-lean notices      # the same for a task's notices
+lake exe contraagent-lean connection   # the same for a connection to a worker
+lake exe contraagent-lean mirror       # the same for the write-backs of a worker's copies
+lake exe contraagent-lean worker       # the same for a run's workers on a host
 lake exe contraagent-lean trace        # checks the logs of queues that ran, one JSON line each, against what is proved of the queue
 ```
 
@@ -57,6 +60,9 @@ uv run python tests/lean/blobs_scenarios.py                      # rewrites test
 uv run python tests/lean/logs_scenarios.py                       # rewrites tests/lean/logs_scenarios.jsonl
 uv run python tests/lean/changes_scenarios.py                    # rewrites tests/lean/changes_scenarios.jsonl
 uv run python tests/lean/notices_scenarios.py                    # rewrites tests/lean/notices_scenarios.jsonl
+uv run python tests/lean/connection_scenarios.py                 # rewrites tests/lean/connection_scenarios.jsonl
+uv run python tests/lean/mirror_scenarios.py                     # rewrites tests/lean/mirror_scenarios.jsonl
+uv run python tests/lean/worker_scenarios.py                     # rewrites tests/lean/worker_scenarios.jsonl
 ```
 
 ## Files
@@ -81,7 +87,7 @@ A module is described when it decides which work runs, when, or whether it runs
 again: a run's logs and its journal, the schedulers, the flow driver, the task graph,
 resume, failover, capacity, the test of two tasks' `changes` patterns that keeps
 them apart, the credential pools and rests, the services, the hub's copies of a log and
-what its retention removes. A
+what its retention removes, and a worker's connection, its copies' write-backs and its records. A
 module that reads an agent's output, checks a file against a schema, counts tokens
 or draws the monitor is not described.
 
@@ -147,6 +153,9 @@ uv run python tests/lean/blobs_scenarios.py
 uv run python tests/lean/logs_scenarios.py
 uv run python tests/lean/changes_scenarios.py
 uv run python tests/lean/notices_scenarios.py
+uv run python tests/lean/connection_scenarios.py
+uv run python tests/lean/mirror_scenarios.py
+uv run python tests/lean/worker_scenarios.py
 ```
 
 A scenario of the flow driver holds the calls that a run of its flow made on the

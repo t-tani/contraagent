@@ -21,7 +21,16 @@ import { html, nothing, type TemplateResult } from 'lit';
 import { pill, type PillSpec } from '@contraagent/elements/primitives';
 import '@contraagent/elements/json-tree/define';
 import { facts, kindUnit, tokenCount, usd } from '../../../words/format.js';
-import { attemptLabel, attemptNames, credentialLabel, credentialTip, outcomeLabel, stopLabel } from '../../../words/index.js';
+import {
+  anyWorker,
+  attemptLabel,
+  attemptNames,
+  credentialLabel,
+  credentialTip,
+  outcomeLabel,
+  stopLabel,
+  workerLabel,
+} from '../../../words/index.js';
 import { accountReading, readingShort, readingTip } from '../../../words/quota.js';
 import { outcomeMark, outcomeTone } from '../../../lib/tone.js';
 import { executorIcon } from '../../../words/executor.js';
@@ -193,6 +202,7 @@ function usageTable(c: TaskContext, rows: JournalRow[]) {
   const dash = html`<td class="jdim">—</td>`;
   const readings: SourcedReading[] = runReadings(c.journal.length ? c.journal : rows);
   const quota = spent.some((r) => (r.quota ?? []).length);
+  const placed = anyWorker(spent);
   const dashL = html`<td class="l jdim">—</td>`;
   // The identity column is next to it: name the account only when the reading is another one's.
   const reading = (q: ReturnType<typeof tryQuota>['start'], cred: string | undefined) =>
@@ -204,6 +214,7 @@ function usageTable(c: TaskContext, rows: JournalRow[]) {
       <tr>
         <th class="l"></th><th>${msg('Input')}</th><th>${msg('Output', { id: 'tokens-output', desc: 'Column: output tokens' })}</th><th>${msg('Cache read')}</th><th>${msg('Cache write')}</th>
         <th>${msg('API calls')}</th><th title=${msg('Reported by the coding agent')}>${msg('Cost')}</th><th class="l">${msg('Identity')}</th>
+        ${placed ? html`<th class="l">${msg('Worker')}</th>` : nothing}
         ${
           quota
             ? html`<th class="l" title=${msg('Subscription usage when the agent session started (account-wide)')}>${msg('Usage at start')}</th>
@@ -222,6 +233,7 @@ function usageTable(c: TaskContext, rows: JournalRow[]) {
                 : html`${dash}${dash}${dash}${dash}${dash}`
             }
             <td>${usd(r.cost_usd)}</td><td class="l" title=${credentialTip(r.credential) || nothing}>${credentialLabel(r.credential) || '—'}</td>
+            ${placed ? html`<td class="l">${workerLabel(r.worker)}</td>` : nothing}
             ${quota ? html`${reading(tryQuota(r, readings).start, r.credential)}${reading(tryQuota(r, readings).next, r.credential)}` : nothing}
           </tr>
           ${
@@ -231,6 +243,7 @@ function usageTable(c: TaskContext, rows: JournalRow[]) {
                   <td class="l">${facts(h.model || h.route || '—', stopLabel(h.stop))}</td>
                   <td></td><td></td><td></td><td></td><td></td>
                   <td>${usd(h.cost_usd)}</td><td class="l" title=${credentialTip(h.credential) || nothing}>${credentialLabel(h.credential) || '—'}</td>
+                  ${placed ? html`<td class="l">${workerLabel(h.worker)}</td>` : nothing}
                   ${quota ? html`<td></td><td></td>` : nothing}
                 </tr>`,
                 )

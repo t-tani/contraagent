@@ -272,6 +272,11 @@ class Launch:
     Claude Code and agy as `--add-dir`, opencode as an allowed `external_directory`. None: no
     such directory.
 
+    `changes` are the task's `changes` patterns, relative to `cwd`: the files the task may
+    change beside its output. A backend that runs the agent in a copy of `cwd` (a worker's)
+    brings back the changes under them (`Backend.settle`); the others leave them to the
+    run's own record of changes.
+
     `input_roots` are the directories of the run's input roots (`Pipeline(input_roots=)`),
     where the agent reads the input files its call file names by their absolute paths: a
     coding agent that reads only under its working directory by default is allowed to read
@@ -312,6 +317,7 @@ class Launch:
     session_dir: Path | None = None
     out_dir: Path | None = None
     input_roots: tuple[Path, ...] = ()
+    changes: tuple[str, ...] = ()
 
 
 def writable_out(launch: Launch) -> Path | None:
@@ -488,6 +494,8 @@ class LaunchResult:
     argv: list[str] = field(default_factory=list)
     model: str = ""
     credential: str = "ambient"
+    #: The worker that ran it (`[workers.<name>]`); "" for this host.
+    worker: str = ""
     api_key_source: str = ""
     session_id: str = ""
     num_turns: int | None = None
@@ -593,6 +601,7 @@ class LaunchResult:
             "ok": self.ok,
             "exit": self.exit_code,
             "agent": self.agent,
+            **({"worker": self.worker} if self.worker else {}),
             "cli_version": self.cli_version,
             "argv": _short_argv(self.argv),
             "model": self.model,

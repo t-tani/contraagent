@@ -116,6 +116,7 @@ class Journal:
             agent=o.agent if o is not None else "",
             model=o.model if o is not None else "",
             credential=o.credential if o is not None else "",
+            worker=o.worker if o is not None else "",
             route=result.route,
             hops=list(result.hops),
             skipped_hops=list(result.skipped_hops),

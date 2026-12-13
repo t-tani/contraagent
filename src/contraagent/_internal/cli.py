@@ -32,6 +32,7 @@ contraagent docs --pointer >> AGENTS.md  # point a project's coding agent at it
 contraagent relay --hub URL [--runs-dir runs]  # ship this host's runs to a hub
 contraagent hub --ingest-token-file FILE [--store ...]  # receive every host's runs, serve their monitor
 contraagent hub prune --retain-days N    # remove old runs from the hub's storage once
+contraagent worker                       # what a run starts on a worker's host ([workers.<name>] command)
 
 One argparse tree (`parser`). `monitor` (with `monitor export`), `relay` and `hub` (with
 `hub prune`) live in their own modules, each with `add_arguments(parser)` and `run(args)`;
@@ -67,6 +68,7 @@ MODULES = {
     "monitor": ("contraagent._internal.monitor.server", "live web monitor for runs (see `contraagent monitor --help`)"),
     "relay": ("contraagent._internal.hub.relay", "ship this host's runs to a hub (see `contraagent relay --help`)"),
     "hub": ("contraagent._internal.hub.server", "receive every host's runs and serve their monitor (see `contraagent hub --help`)"),
+    "worker": ("contraagent._internal.remote.serve", "run a run's launches on this host, over a connection the run started"),
 }
 
 

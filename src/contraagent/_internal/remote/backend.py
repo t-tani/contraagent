@@ -1,0 +1,354 @@
+"""A coding agent that a worker runs: `RemoteBackend`, one `Backend` whose launches run on the
+worker's host, the run's checks and records staying in the run's process.
+
+`RemoteBackend.run` takes the launch the runner built, with the run's paths, and gives the
+worker the same launch in a copy of its own (`<workspaces>/<workspace>/` on the worker's host):
+
+    cwd/        the task's working directory (empty, but for the input files under it)
+    out/        the run's `out/` (the task's output file, and the input files under it)
+    calls/      the call file
+    roots/<i>/  the run's input roots (the input files under them)
+    plugins/<i>/ the plugin directories, whole
+    session/    the launch's session directory, when it keeps one
+    files/<i>/  any other file the launch names (settings, MCP servers, attached files)
+
+A path of the launch under one of the run's directories becomes the same path under the copy's,
+and so does each such path written in the prompt, the call file and the environment. The files
+the launch needs go with it, by their content: the plugin directories, the files its settings,
+MCP servers and attachments name, the call file, the input files the call file names, and the
+task's output file as it is (a task that keeps parts of it, or fills it in, reads it). The
+worker's copy of the output file comes back once the worker ends the launch, and only then:
+a launch the connection ended itself (at its deadline, on a cancel, at a cut) leaves the run's
+files as they were. The run checks the output as for any other launch.
+
+A copy is made afresh for a launch that starts a session; a launch that resumes one (a
+correction or a continuation round) runs in the copy of the launch it resumes. Credentials are
+the worker's: `ambient` is the login of the worker's host, and a secret's `env:` and `file:`
+name the worker's environment and files.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import os
+import threading
+import time
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+from contraagent._internal.backends.base import Backend, safe_label
+from contraagent._internal.backends.credentials import Credential, CredentialBinding
+from contraagent._internal.backends.launch import Launch, LaunchResult, Stop
+from contraagent._internal.backends.transcript import Transcript
+from contraagent._internal.contracts.calls import CallFile
+from contraagent._internal.contracts.input_file import input_files_of
+from contraagent._internal.execution.changes import excluded
+from contraagent._internal.platform import envvars
+from contraagent._internal.remote import frames
+from contraagent._internal.remote.client import Outcome, Reported, WorkerClient
+from contraagent._internal.remote.mirror import Change, Mirror, Refused, Written, declared_by
+from contraagent._internal.runs.times import now_iso
+
+#: What the backend takes over from the agent's own, as the routing check and the runner read it.
+_CAPABILITIES = (
+    "binary",
+    "native_model_chain",
+    "drivable_model_chain",
+    "needs_inline_role_file",
+    "light_launch",
+    "cost_is_session_total",
+    "effort_levels",
+    "wire",
+    "plaintext_stream",
+    "signals",
+    "watched_limits",
+    "stop_hooks_file",
+    "catalogue_timeout_s",
+)
+
+
+class _Copy:
+    """Where each path of a launch is in its copy on the worker's host (`root`)."""
+
+    def __init__(self, launch: Launch, call: Path | None, root: str) -> None:
+        self.root = root
+        self.dirs: list[tuple[str, str]] = []  # (the run's directory, its place in the copy), longest first
+        self.extra: dict[str, str] = {}  # a file under none of them: its place in the copy
+
+        def add(local: Path | str | None, rel: str) -> None:
+            if local is None:
+                return
+            for form in {os.path.abspath(local), os.path.realpath(local)}:
+                self.dirs.append((Path(form).as_posix(), rel))
+
+        add(launch.cwd, "cwd")
+        add(launch.out_dir, "out")
+        add(call.parent if call is not None else None, "calls")
+        for i, d in enumerate(launch.input_roots):
+            add(d, f"roots/{i}")
+        for i, d in enumerate(launch.plugin_dirs):
+            add(d, f"plugins/{i}")
+        add(launch.session_dir, "session")
+        self.dirs.sort(key=lambda pair: len(pair[0]), reverse=True)
+
+    def rel(self, path: Path | str) -> str:
+        """The place of `path` in the copy, relative to its root."""
+        text = Path(os.path.abspath(path)).as_posix()
+        for local, rel in self.dirs:
+            if text == local:
+                return rel
+            if text.startswith(local + "/"):
+                return f"{rel}/{text[len(local) + 1 :]}"
+        if text not in self.extra:
+            self.extra[text] = f"files/{len(self.extra)}/{Path(text).name}"
+        return self.extra[text]
+
+    def remote(self, path: Path | str) -> str:
+        return f"{self.root}/{self.rel(path)}"
+
+    def text(self, text: str) -> str:
+        """`text` with each of the run's directories in it written as its place in the copy."""
+        for local, rel in self.dirs:
+            text = text.replace(local, f"{self.root}/{rel}")
+        return text
+
+
+class RemoteBackend(Backend):
+    """`inner`'s coding agent, run on `worker`. It answers what the routing check and the runner
+    ask as `inner` does, but for what only a launch on the worker's host can tell: the account a
+    credential bills (unknown here) and the utilization read before a launch (none)."""
+
+    def __init__(self, inner: Backend, worker: WorkerClient, exclude: Sequence[str] = ()) -> None:
+        super().__init__(inner.binary, inner._base_env)
+        self.inner = inner
+        self.worker = worker
+        self.exclude = tuple(exclude)
+        self.name = inner.name
+        for attr in _CAPABILITIES:
+            setattr(self, attr, getattr(inner, attr))
+        self._copies: dict[str, int] = {}
+        self._copies_lock = threading.Lock()
+        self._mirror = Mirror()
+        #: Each copy's changes as the worker last reported them, None after a launch whose end the run gave.
+        self._reported: dict[str, list[Reported] | None] = {}
+        #: The copy each task's hop runs in, by launch label.
+        self._copy_of: dict[str, str] = {}
+
+    def argv(self, launch: Launch) -> list[str]:
+        return self.inner.argv(launch)
+
+    def env(self, launch: Launch) -> dict[str, str]:
+        return self.inner.env(launch)
+
+    def bind_credential(
+        self, credential: Credential, model: str = "", *, env: dict[str, str] | None = None, label: str = ""
+    ) -> CredentialBinding:
+        return self.inner.bind_credential(credential, model, env=None, label=label)
+
+    def resumable(self, launch: Launch) -> Launch:
+        return self.inner.resumable(launch)
+
+    def resumed(self, launch: Launch, prior: LaunchResult, prompt: str) -> Launch | None:
+        return self.inner.resumed(launch, prior, prompt)
+
+    def discard_session(self, launch: Launch, session_id: str) -> None:
+        return None  # the session is the worker's, removed with its copy
+
+    def read_models(self) -> dict[str, int | None] | None:
+        return self.inner.models()
+
+    def run(self, launch: Launch) -> LaunchResult:
+        started_at, t0 = now_iso(), time.monotonic()
+        fresh = launch.resume is None
+        with self._copies_lock:
+            if fresh:
+                self._copies[launch.label] = self._copies.get(launch.label, 0) + 1
+            workspace = f"{safe_label(launch.label)}-{self._copies.get(launch.label, 1)}"
+            self._copy_of[launch.label] = workspace
+        call = CallFile.path_of(launch)
+        returns: dict[str, Path] = {}
+
+        def build(root: str, put: Callable[[bytes], str]) -> dict[str, Any]:
+            copy = _Copy(launch, call, root)
+            fields = _frame(launch, call, copy, put, returns, self.inner.name)
+            if fresh:  # the copy is made now: of the working directory as it is
+                before = _ship_tree(launch, copy, put, fields["files"], self.exclude)
+                self._mirror.begin(workspace, before.get)
+            return fields
+
+        transcript = Transcript(launch)
+        try:
+            try:
+                outcome = self.worker.launch(launch.label, workspace, launch.limits.timeout_s, build, transcript.write)
+            except Exception as exc:  # a worker that cannot be reached fails the launch, which may fail over
+                outcome = Outcome(Stop.LAUNCH_FAILED.value, False, why=f"worker {self.worker.name}: {exc}")
+        finally:
+            transcript.close()
+        if outcome.reported and outcome.result is not None:
+            for rel, local in returns.items():
+                if rel in outcome.files:
+                    _bring_back(local, outcome.files[rel])
+            self._reported[workspace] = outcome.changes
+            return dataclasses.replace(outcome.result, label=launch.label, worker=self.worker.name)
+        self._reported[workspace] = None  # nothing of a launch the run ended comes back
+        return self._ended_here(launch, outcome, started_at, t0)
+
+    def settle(self, launch: Launch, kept: bool) -> str:
+        """Write back the changes the worker reported of the hop's copy, under the task's
+        `changes` patterns, when the hop is kept and its last launch's end was the worker's
+        (`Mirror.finish`). A file the write-back would write that changed here since the copy
+        was made refuses it: the hop fails, and nothing is written."""
+        workspace = self._copy_of.pop(launch.label, None)
+        if workspace is None:
+            return ""
+        reported = self._reported.pop(workspace, None)
+        cwd = Path(launch.cwd)
+        content = {r.path: r.data for r in reported or []}
+        done = self._mirror.finish(
+            workspace,
+            declared_by(launch.changes),
+            lambda path: _digest(cwd, path),
+            kept and reported is not None,
+            False,
+            [Change(r.path, r.digest) for r in reported or []],
+        )
+        if isinstance(done, Refused):
+            return f"worker {self.worker.name}: {done.path} changed here since the copy was made; nothing was written back"
+        if isinstance(done, Written):
+            escaped = next((ch.path for ch in done.kept if not _inside(cwd, ch.path)), None)
+            if escaped is not None:
+                return f"worker {self.worker.name}: {escaped} is not in the working directory here; nothing was written back"
+            for ch in done.kept:
+                _bring_back(cwd / ch.path, content.get(ch.path) if ch.digest is not None else None)
+        return ""
+
+    def _ended_here(self, launch: Launch, outcome: Outcome, started_at: str, t0: float) -> LaunchResult:
+        """The result of a launch whose end the run gave, not the worker: nothing of it came back."""
+        stop = {Stop.TIMEOUT.value: Stop.TIMEOUT, Stop.LAUNCH_FAILED.value: Stop.LAUNCH_FAILED}.get(outcome.stop, Stop.ERROR)
+        return LaunchResult(
+            label=launch.label,
+            agent=self.name,
+            stop=stop,
+            ok=False,
+            killed=stop is not Stop.LAUNCH_FAILED,
+            started_at=started_at,
+            wall_s=time.monotonic() - t0,
+            model=launch.model,
+            credential=launch.credential.label,
+            worker=self.worker.name,
+            stderr_tail=f"worker {self.worker.name}: {outcome.why}",
+        )
+
+
+def _frame(
+    launch: Launch, call: Path | None, copy: _Copy, put: Callable[[bytes], str], returns: dict[str, Path], agent: str
+) -> dict[str, Any]:
+    """The launch frame's fields for the copy `copy`: the files the launch needs, by content
+    (`put`), the launch as the worker runs it, and the files to bring back (`returns`)."""
+    files: list[list[Any]] = []
+
+    def ship(local: Path, text: str | None = None) -> None:
+        data = text.encode("utf-8") if text is not None else local.read_bytes()
+        mode = local.stat().st_mode & 0o777 if local.exists() else 0o600
+        files.append([copy.rel(local), put(data), mode])
+
+    for d in launch.plugin_dirs:
+        for f in sorted(Path(d).rglob("*")):
+            if f.is_file():
+                ship(f)
+    named = [Path(p) for p in (launch.settings, launch.mcp_config) if p and Path(p).is_file()]
+    for f in [*named, *(Path(p) for p in launch.context_files)]:
+        if not any(copy.rel(f).startswith(f"plugins/{i}/") for i in range(len(launch.plugin_dirs))):
+            ship(f)
+    if call is not None:
+        ship(call, copy.text(call.read_text(encoding="utf-8")))
+        record = CallFile.read(call)
+        for given in input_files_of(record.params):
+            path = Path(given["path"])
+            local = path if path.is_absolute() else Path(launch.cwd) / path
+            if local.is_file():
+                ship(local)
+        if record.output is not None:
+            output = Path(record.output.path)
+            if output.is_file():
+                ship(output)
+            if record.output.from_ == "file":
+                returns[copy.rel(output)] = output
+    env = {k: copy.text(v) for k, v in launch.env.items() if k not in (envvars.PYTHON, envvars.BASH)}
+    remote = dataclasses.replace(
+        launch,
+        prompt=copy.text(launch.prompt),
+        cwd=Path(copy.remote(launch.cwd)),
+        out_dir=Path(copy.remote(launch.out_dir)) if launch.out_dir is not None else None,
+        input_roots=tuple(Path(copy.remote(d)) for d in launch.input_roots),
+        plugin_dirs=tuple(copy.remote(d) for d in launch.plugin_dirs),
+        settings=copy.remote(launch.settings) if launch.settings and Path(launch.settings).is_file() else launch.settings,
+        mcp_config=copy.remote(launch.mcp_config) if launch.mcp_config else None,
+        context_files=tuple(copy.remote(f) for f in launch.context_files),
+        session_dir=Path(copy.remote(launch.session_dir)) if launch.session_dir is not None else None,
+        stream_path=None,
+        env=env,
+    )
+    return {
+        "agent": agent,
+        "fresh": launch.resume is None,
+        "launch": frames.launch_to_json(remote),
+        "files": files,
+        "returns": list(returns),
+        "dirs": ["cwd", "out", "calls", *(f"roots/{i}" for i in range(len(launch.input_roots))), "session"],
+    }
+
+
+def _bring_back(local: Path, data: bytes | None) -> None:
+    """The worker's copy of a file, put in the run's place: written whole, or removed."""
+    if data is None:
+        local.unlink(missing_ok=True)
+        return
+    local.parent.mkdir(parents=True, exist_ok=True)
+    tmp = local.with_name(f".{local.name}.from-worker")
+    tmp.write_bytes(data)
+    os.replace(tmp, local)
+
+
+def _ship_tree(launch: Launch, copy: _Copy, put: Callable[[bytes], str], files: list[list[Any]], exclude: Sequence[str]) -> dict[str, str]:
+    """Put the task's working directory in the copy: each of its files but those `exclude` leaves
+    out, the run's own directory (which holds `out/`, sent apart) and symbolic links. Returns
+    each file's digest by its path relative to the working directory: what the copy was made of."""
+    cwd = Path(launch.cwd)
+    leave = [f"!{p}" for p in exclude]
+    runs = [Path(d).resolve() for d in (launch.out_dir.parent if launch.out_dir is not None else None,) if d is not None]
+    before: dict[str, str] = {}
+    for top, dirs, names in os.walk(cwd):
+        here = Path(top)
+        dirs[:] = [
+            d
+            for d in sorted(dirs)
+            if not (here / d).is_symlink()
+            and (here / d).resolve() not in runs
+            and not excluded(leave, (here / d).relative_to(cwd).as_posix())
+        ]
+        for name in sorted(names):
+            path = here / name
+            rel = path.relative_to(cwd).as_posix()
+            if path.is_symlink() or not path.is_file() or excluded(leave, rel):
+                continue
+            data = path.read_bytes()
+            sha = put(data)
+            files.append([copy.rel(path), sha, path.stat().st_mode & 0o777])
+            before[rel] = sha
+    return before
+
+
+def _digest(cwd: Path, path: str) -> str | None:
+    """The SHA-256 of a file of the working directory here, None where there is no file."""
+    try:
+        return hashlib.sha256((cwd / path).read_bytes()).hexdigest()
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+        return None
+
+
+def _inside(cwd: Path, path: str) -> bool:
+    """Whether `path` stays in the working directory once every symbolic link is followed."""
+    return (cwd / path).resolve().is_relative_to(cwd.resolve())

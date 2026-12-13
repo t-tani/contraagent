@@ -456,6 +456,7 @@ def agent_task(
     model: str | None = None,
     effort: str | None = None,
     credential: str | None = None,
+    worker: str | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal["response", "tool"]] | None = None,
@@ -506,6 +507,7 @@ def agent_task(
     model: str | None = None,
     effort: str | None = None,
     credential: str | None = None,
+    worker: str | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal["response", "tool"]] | None = None,
@@ -556,6 +558,7 @@ def agent_task(
     model: str | None = None,
     effort: str | None = None,
     credential: str | None = None,
+    worker: str | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal["response", "tool"]] | None = None,
@@ -606,6 +609,7 @@ def agent_task(
     model: str | None = None,
     effort: str | None = None,
     credential: str | None = None,
+    worker: str | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal["response", "tool"]] | None = None,
@@ -655,6 +659,7 @@ def agent_task(
     model: str | None = None,
     effort: str | None = None,
     credential: str | None = None,
+    worker: str | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal["response", "tool"]] | None = None,
@@ -787,6 +792,8 @@ def agent_task(
     `model`: the model, in its coding agent's own name; empty, the agent's default.
     `effort`: the reasoning effort, one of the agent's own levels (`Backend.effort_levels`).
     `credential`: the `[credentials.<name>]` it launches with; `"ambient"`, the host's own setup.
+    `worker`: the `[workers.<name>]` its launches run on, on another host or in a container
+    (contraagent docs workers, Run a kind on a worker); none: this host.
     `model_failover`: hand the same-agent models of its failover chain to the coding agent's own
     flag, so it may change model inside one launch.
     `fallbacks`: its failover chain, hop by hop, each a table as `[[tasks.<kind>.fallbacks]]`

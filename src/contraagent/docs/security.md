@@ -181,6 +181,26 @@ sets them.
 - pi's agent directory and Codex's `CODEX_HOME` are under `~/.cache/contraagent/`
   ([Directories outside the run](agents.md#directories-outside-the-run)).
 
+## What a task's coding agent can reach
+
+A task's coding agent runs as the user who runs the pipeline, on the same host. Its tools
+reach what that user reaches: the pipeline's process and its watchdog, and the run
+directory with its journal, its call files and the output files of every task.
+contraagent does not keep the agent from them. Only each coding agent's own limits apply,
+as [What each coding agent enforces](#what-each-coding-agent-enforces) lists them. The run
+directory is `runs/<run_id>/` under the directory the pipeline starts in, unless
+`runs_dir` names another, and an agent that may write in its working directory may write
+there when the run directory is under it.
+
+A run's records rest on the agents leaving them as the pipeline wrote them. A resume
+skips a task by its journal row and by the output file it reads, and it reads a row or a
+file that an agent wrote as the pipeline's own. An agent that stops the pipeline's
+process and the watchdog leaves its own processes running, and a process that leaves its
+process group is not stopped with the group.
+
+To keep a task's coding agent apart from this host, run its kind on a
+[worker](workers.md#what-keeps-this-host-apart), on another host or in a container.
+
 ## What a run records
 
 | What | Where it is enforced or recorded |

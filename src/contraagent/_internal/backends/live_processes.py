@@ -37,13 +37,15 @@ agents are gone is left alone (`watchdog`).
 from __future__ import annotations
 
 import atexit
+import contextlib
+import contextvars
 import os
 import socket
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Collection
+from collections.abc import Callable, Collection, Generator
 
 from contraagent._internal.backends import watchdog
 from contraagent._internal.platform import processes
@@ -153,6 +155,23 @@ def launches_refused() -> bool:
     return _refused
 
 
+#: Told each agent process this thread's launches register, once it is registered (`observed`).
+_observer: contextvars.ContextVar[Callable[[subprocess.Popen], None] | None] = contextvars.ContextVar(
+    "contraagent_launch_observer", default=None
+)
+
+
+@contextlib.contextmanager
+def observed(tell: Callable[[subprocess.Popen], None]) -> Generator[None]:
+    """In the block, `tell(proc)` hears of each agent process a launch of this thread registers
+    (a worker records the launch's process group as it starts)."""
+    token = _observer.set(tell)
+    try:
+        yield
+    finally:
+        _observer.reset(token)
+
+
 def register(proc: subprocess.Popen, since: int | None = None, task: str = "") -> bool:
     """Publish a spawned agent so the teardown can reach it; False when it was refused (and
     stopped) instead. `task`: the key of the task it was launched for, which `task_pids`
@@ -187,6 +206,9 @@ def register(proc: subprocess.Popen, since: int | None = None, task: str = "") -
         start = processes.start_ticks(proc.pid)
         if start is not None:  # a pid without its start is not trusted (`watchdog`)
             _tell_watchdog(f"+{proc.pid} {start}")
+        tell = _observer.get()
+        if tell is not None:
+            tell(proc)
     return not late
 
 

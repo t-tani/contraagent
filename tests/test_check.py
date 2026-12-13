@@ -233,7 +233,7 @@ def test_another_top_level_table_is_refused_with_where_a_pipeline_table_goes():
     PipelineConfig({"report": {"title": "x"}, "defualts": {}}).unknown_tables(errors)
     assert errors == [
         "<config>: the file has unknown keys 'defualts' (did you mean defaults?), 'report'; "
-        "expected credentials, defaults, pipeline, tasks; a pipeline's own table goes under [pipeline.<name>]"
+        "expected credentials, defaults, pipeline, tasks, workers; a pipeline's own table goes under [pipeline.<name>]"
     ]
 
 

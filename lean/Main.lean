@@ -18,6 +18,9 @@ import Conformance.Files
 import Conformance.Trace
 import Conformance.Changes
 import Conformance.Notices
+import Conformance.Connection
+import Conformance.Mirror
+import Conformance.Worker
 
 /-!
 # `lake exe contraagent-lean`
@@ -56,6 +59,15 @@ def main (args : List String) : IO UInt32 := do
     return 0
   | ["graph"] =>
     playScenarios Conformance.Graph.runScenario (← IO.getStdin)
+    return 0
+  | ["connection"] =>
+    playScenarios Conformance.Connection.runScenario (← IO.getStdin)
+    return 0
+  | ["mirror"] =>
+    playScenarios Conformance.Mirror.runScenario (← IO.getStdin)
+    return 0
+  | ["worker"] =>
+    playScenarios Conformance.Worker.runScenario (← IO.getStdin)
     return 0
   | ["capacity"] =>
     playScenarios Conformance.Capacity.runScenario (← IO.getStdin)

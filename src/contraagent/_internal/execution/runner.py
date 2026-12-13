@@ -151,6 +151,7 @@ def _hop(label: str, result: TaskResult, limits: Limits) -> Hop:
         agent=o.agent if o else "",
         model=o.model if o else "",
         credential=o.credential if o else "",
+        worker=o.worker if o else "",
         stop=o.stop.value if o is not None else result.stop,
         wall_s=round(result.wall_s, 1),  # this hop, pool members tried on it included
         num_turns=o.num_turns if o else None,
@@ -188,6 +189,7 @@ class AgentRunner:
         scopes: Sequence[TaskScope] = (),
         enrichers: Sequence[ResultEnricher] = (),
         rests: CredentialRests | None = None,
+        on_worker: Callable[[str, Backend], Backend] | None = None,
     ):
         """
         `backends`: every coding agent a kind or a route may name, keyed by
@@ -208,6 +210,8 @@ class AgentRunner:
         skipped without a launch, a pool's resting members too, and a task with no hop
         left is deferred, or fails `auth_failed` when every one was refused. Each launch's
         utilization readings are told to it, and each launch refused for its credential.
+        `on_worker(worker, backend)`: `backend`'s coding agent, run on the worker of that name, for a
+        kind whose config names one (`KindConfig.worker`).
         `scopes` / `enrichers`: wrap each dispatch (`TaskScope`, `ResultEnricher`). The
         task's changes (`TaskAdapter.changes`) are recorded by a built-in enricher that
         runs before them, so theirs see `TaskResult.changes`.
@@ -237,6 +241,7 @@ class AgentRunner:
         self.scopes = tuple(scopes)
         self.enrichers = tuple(enrichers)
         self.rests = rests
+        self.on_worker = on_worker
         self._changes = ChangesEnricher(self.adapter.changes, self.cwd, keep=self._keeps_failed_changes)
         self._defined: set[str] = set()
         #: Where a record that cannot be written is reported; the run that makes the runner sets it.
@@ -285,12 +290,18 @@ class AgentRunner:
         """The coding agent for this task on `route` (None: the kind's own).
 
         A route naming an agent with no backend here falls back to the kind's
-        backend; a kind naming one falls back to the first backend given.
+        backend; a kind naming one falls back to the first backend given. A kind
+        on a worker gets that backend's coding agent run on the worker (`on_worker`).
         """
         if route is not None and route.agent in self.backends:
-            return self.backends[route.agent]
-        named = self.backends.get(self.config(task).agent)
-        return named if named is not None else next(iter(self.backends.values()))
+            backend = self.backends[route.agent]
+        else:
+            named = self.backends.get(self.config(task).agent)
+            backend = named if named is not None else next(iter(self.backends.values()))
+        worker = self.config(task).worker
+        if worker and self.on_worker is not None:
+            return self.on_worker(worker, backend)
+        return backend
 
     def launch(
         self, task: Task, route: Route | None = None, backend: Backend | None = None, credential: Credential | None = None
@@ -343,6 +354,7 @@ class AgentRunner:
             context_files=self.adapter.context_files(task, be),
             plugin_dirs=plugin_dirs,
             stream_path=self.run_dir / layout.stream(task.key) if self.keep_transcripts else None,
+            changes=tuple(self.adapter.changes(task)),
         )
 
     def limits(self, task: Task) -> Limits:
@@ -906,6 +918,21 @@ class AgentRunner:
         if sig is not None and not checked.partial:
             note = f"terminated by {signal.Signals(sig).name}"
             reason = f"{note}: {reason}" if reason else note
+        # A backend that ran the hop in a copy of the working directory writes back its changes now,
+        # the hop's verdict known; a change it cannot write back fails a hop that went well.
+        unsettled = backend.settle(launch, checked.partial or launch_result.ok or kc.keep_failed_changes)
+        if unsettled and (checked.partial or launch_result.ok):
+            return TaskResult(
+                task=task,
+                launch_result=launch_result,
+                ok=False,
+                wall_s=launch_result.wall_s,
+                stop=Stop.ERROR.value,
+                reason=unsettled[:240],
+                rounds=launch_result.rounds,
+                round_errors=tuple(tuple(errors) for errors in launch_result.round_errors),
+                max_corrections=max_corrections,
+            )
         if checked.partial:
             # Stopped for its time, and what it wrote passed every check: kept, as a partial result.
             return TaskResult(

@@ -66,6 +66,23 @@ describe('journalColumns', () => {
     expect(two.agent.header).toBe('Agent, model, identity');
     expect(two.text).toBe('claude | default');
   });
+
+  it('names the worker of each attempt only in a run where one ran on a worker, none for the run host', () => {
+    const draw = (rows: JournalRow[], at: number) => {
+      const agent = journalColumns({ run: 'r', outcomes: new Map(), journal: rows, rows }).find((c) => c.id === 'agent')!;
+      const box = document.createElement('div');
+      render(agent.cell(rows[at]!, at), box);
+      return [...box.querySelectorAll('.two > span')].map((s) => s.textContent.trim()).join(' | ');
+    };
+    const here = [row('write-a', { agent: 'claude', credential: 'ambient' })];
+    expect(draw(here, 0)).toBe('claude');
+    const mixed = [
+      row('write-a', { agent: 'claude', credential: 'ambient', worker: 'gpu', hops: [{ route: 'hop 1/1 claude', worker: 'gpu' }] }),
+      row('write-b', { agent: 'claude', credential: 'ambient' }),
+    ];
+    expect(draw(mixed, 0)).toBe('claude | Worker gpu');
+    expect(draw(mixed, 1)).toBe('claude | Worker none');
+  });
 });
 
 describe('customValue', () => {

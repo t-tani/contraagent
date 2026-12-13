@@ -39,7 +39,7 @@ the test names it. Rewrite it with:
 | the codex version | `uv run python tests/fixtures/codex/record.py` (spends a fraction of a cent), then `tests/test_codex_wire.py` |
 | the Claude Code version | `uv run python tests/fixtures/claude/record.py` (spends a fraction of a cent), then `tests/test_claude_wire.py` |
 | the agy version | `uv run python tests/fixtures/agy/record.py` (spends a little of the Google login's quota), then `tests/test_agy_wire.py` |
-| a Lean description that scenarios play (`lean/Contraagent/Runs/Files.lean`, `Dispatch/Queue.lean`, `Dispatch/Flow.lean`, `Routing/Router.lean`, `Routing/Capacity.lean`, `Routing/Pool.lean`, `Routing/Quota.lean`, `Execution/Run.lean`, `Execution/Journal.lean`, `Execution/Runner.lean`, `Execution/Services.lean`, `Execution/Changes.lean`, `Pipeline/Graph.lean`, `Hub/Segments.lean`, `Hub/Relay.lean`, `Hub/Core.lean`, `Runs/Notices.lean`), or a generator of scenarios | `uv run python tests/lean/<part>_scenarios.py` for that part (`queue`, `flow`, `router`, `capacity`, `pool`, `rests`, `resume`, `attempt`, `services`, `graph`, `hub`, `relay`, `prune`, `blobs`, `logs`, `changes`, `notices`; `tests/lean/*_scenarios.jsonl`; needs Lean), then `tests/test_lean_scenarios.py` |
+| a Lean description that scenarios play (`lean/Contraagent/Runs/Files.lean`, `Dispatch/Queue.lean`, `Dispatch/Flow.lean`, `Routing/Router.lean`, `Routing/Capacity.lean`, `Routing/Pool.lean`, `Routing/Quota.lean`, `Execution/Run.lean`, `Execution/Journal.lean`, `Execution/Runner.lean`, `Execution/Services.lean`, `Execution/Changes.lean`, `Pipeline/Graph.lean`, `Hub/Segments.lean`, `Hub/Relay.lean`, `Hub/Core.lean`, `Runs/Notices.lean`, `Remote/Connection.lean`, `Remote/Mirror.lean`, `Remote/Worker.lean`), or a generator of scenarios | `uv run python tests/lean/<part>_scenarios.py` for that part (`queue`, `flow`, `router`, `capacity`, `pool`, `rests`, `resume`, `attempt`, `services`, `graph`, `hub`, `relay`, `prune`, `blobs`, `logs`, `changes`, `notices`, `connection`, `mirror`, `worker`; `tests/lean/*_scenarios.jsonl`; needs Lean), then `tests/test_lean_scenarios.py` |
 | a name the Lean specification shares with the code (a stop value of a task or of a launch) | `lake exe contraagent-lean vocabulary > ../tests/lean/vocabulary.json` in `lean/`; `tests/test_lean.py` reads it |
 
 Release checks: `uv run pyright --verifytypes contraagent --ignoreexternal` (no unknown
@@ -73,7 +73,8 @@ by agent name), `[tasks.<kind>]` and `kind`, `Route`/`Router`/hop (the failover 
 a route is one entry, a hop one launch on one route), `ambient` (the host's own
 credential), `effort`/`max_turns`/`max_budget_usd` (the agents' flag names), cursor
 `stage`, `streams/` and `*.stream.jsonl`, `hollow` (see `LaunchResult`), `RoutingPlan`
-(`plan.jsonl` is the queue).
+(`plan.jsonl` is the queue), `max_workers` and `ca-workers` (the run's slots, not
+workers).
 
 ## Public API and layers
 

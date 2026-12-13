@@ -225,6 +225,7 @@ layers = [
     "monitor",
     "pipeline",
     "plugins",
+    "remote",
     "execution",
     "routing",
     "contracts",

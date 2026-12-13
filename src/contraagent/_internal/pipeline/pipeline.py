@@ -62,6 +62,7 @@ from contraagent._internal.pipeline.adapter import SpecAdapter
 from contraagent._internal.pipeline.check import CheckReport, check_flow
 from contraagent._internal.pipeline.graph import MAX_PASSES, Graph, called_as
 from contraagent._internal.pipeline.reach import reachable
+from contraagent._internal.remote.workers import Workers
 from contraagent._internal.routing.config import ConfigError, PerTask, PipelineConfig
 from contraagent._internal.routing.plan import Overrides, RoutingError, RoutingPlan, call_credential_problems, check_task_tables
 from contraagent._internal.routing.preflight import PreflightPolicy, PreflightStopped, check_policy
@@ -614,6 +615,8 @@ class Pipeline:
                 on_record_failed=run._record_failed,
             )
             run.on_teardown(services.interrupted)  # SIGTERM or Ctrl-C stops them too
+            workers = Workers(self.config.workers() if self.config is not None else {}, run.uid, run.note_remote)
+            run.on_teardown(workers.close)  # SIGTERM or Ctrl-C ends their connections too
             if self.input_roots:
                 run.update_info(input_roots={name: d.as_posix() for name, d in self.input_roots.items()})
             if self.stub is not None:
@@ -766,6 +769,7 @@ class Pipeline:
                         rests=rests,
                         scopes=self.scopes,
                         enrichers=enrichers,
+                        on_worker=workers.on,
                     )
                     graph.new_kind = lambda spec: self._route(spec, runner)
                     graph.check_credential = lambda kind, credential, cwd: call_credential_problems(
@@ -818,6 +822,7 @@ class Pipeline:
                     try:
                         _teardown.settle()  # a signal's teardown stops the services first, as `interrupted`
                         services.close()
+                        workers.close()
                     finally:
                         await driver.finish()
             for line in forgotten:
