@@ -347,7 +347,7 @@ class Worker:
         tail.start()
         try:
             backend = self._backend(agent)
-            with live_processes.observed(group.spawned), stopped_by(group.stop):
+            with live_processes.observed(lambda proc: self._spawned(group, proc)), stopped_by(group.stop):
                 result = backend.run(launch)
         except Exception as exc:  # a launch that could not run is a launch that failed
             result = LaunchResult(label=launch.label, agent=agent, stop=Stop.LAUNCH_FAILED, stderr_tail=f"worker: {exc}")
@@ -360,6 +360,14 @@ class Worker:
             except OSError:
                 files[rel] = None
         self._finished(id, {"t": "ended", "id": id, "stop": result.stop.value, "result": frames.result_to_json(result), "files": files})
+
+    def _spawned(self, group: _Group, proc: Any) -> None:
+        """A launch's agent process started: its group goes to the file at once, so a worker that
+        dies now leaves the group named for the next one to kill."""
+        group.spawned(proc)
+        assert self._file is not None
+        with self._file.held():
+            pass
 
     def _tail(self, id: int, path: Path, offset: int, ran: threading.Event) -> None:
         """Send what the launch's agent prints as it prints it, from `offset` of its transcript,
