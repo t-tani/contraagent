@@ -151,6 +151,7 @@ def _hop(label: str, result: TaskResult, limits: Limits) -> Hop:
         agent=o.agent if o else "",
         model=o.model if o else "",
         credential=o.credential if o else "",
+        worker=o.worker if o else "",
         stop=o.stop.value if o is not None else result.stop,
         wall_s=round(result.wall_s, 1),  # this hop, pool members tried on it included
         num_turns=o.num_turns if o else None,

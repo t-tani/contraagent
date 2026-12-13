@@ -1327,6 +1327,11 @@ export type components = {
              */
             credential?: string;
             /**
+             * Worker
+             * @default
+             */
+            worker?: string;
+            /**
              * Stop
              * @default
              */
@@ -1519,6 +1524,12 @@ export type components = {
              * @default
              */
             credential?: string;
+            /**
+             * Worker
+             * @description the worker its last launch ran on (`[workers.<name>]`); empty for the run's host
+             * @default
+             */
+            worker?: string;
             /**
              * Route
              * @default

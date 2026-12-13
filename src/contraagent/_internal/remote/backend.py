@@ -175,7 +175,7 @@ class RemoteBackend(Backend):
             for rel, local in returns.items():
                 if rel in outcome.files:
                     _bring_back(local, outcome.files[rel])
-            return dataclasses.replace(outcome.result, label=launch.label)
+            return dataclasses.replace(outcome.result, label=launch.label, worker=self.worker.name)
         return self._ended_here(launch, outcome, started_at, t0)
 
     def _ended_here(self, launch: Launch, outcome: Outcome, started_at: str, t0: float) -> LaunchResult:
@@ -191,6 +191,7 @@ class RemoteBackend(Backend):
             wall_s=time.monotonic() - t0,
             model=launch.model,
             credential=launch.credential.label,
+            worker=self.worker.name,
             stderr_tail=f"worker {self.worker.name}: {outcome.why}",
         )
 

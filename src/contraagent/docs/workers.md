@@ -59,6 +59,12 @@ the task's output file comes back to the run's `out/`, and the run checks it the
 correction round, or a continuation round, runs in the same copy, in the session of the
 round before it.
 
+A run records where each attempt ran: its journal row, each of its hops and each line of
+`launches.jsonl` name the worker (`worker`), empty for this host. In a run where an attempt
+ran on a worker, the monitor shows the worker of each attempt beside its identity, in the
+history and in the task's attempts. A launch's command line and working directory, at the
+head of its transcript, are those of the worker's copy.
+
 Nothing else comes back. A launch that the run ends itself leaves the run's files as they
 were: one past its deadline (`timeout_s` and the worker's `grace_s`), one whose task was
 cancelled, and one whose connection was cut. The run gives such a launch its stop
@@ -75,6 +81,8 @@ cancelled, and one whose connection was cut. The run gives such a launch its sto
   secret's `env:` and `file:` name the worker's environment and files. The account a
   credential bills is unknown to the run, so a quota cap does not rest a credential of a
   kind on a worker.
+- The monitor shows no process of a launch on a worker: its processes are on the worker's
+  host, which the run does not read. The task shows as running while its launch runs.
 - A service's address and an MCP server's command are what the run gives: an address of
   this host does not reach the worker's host, and the command of a local MCP server runs on
   the worker's host.

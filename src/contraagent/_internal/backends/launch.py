@@ -488,6 +488,8 @@ class LaunchResult:
     argv: list[str] = field(default_factory=list)
     model: str = ""
     credential: str = "ambient"
+    #: The worker that ran it (`[workers.<name>]`); "" for this host.
+    worker: str = ""
     api_key_source: str = ""
     session_id: str = ""
     num_turns: int | None = None
@@ -593,6 +595,7 @@ class LaunchResult:
             "ok": self.ok,
             "exit": self.exit_code,
             "agent": self.agent,
+            **({"worker": self.worker} if self.worker else {}),
             "cli_version": self.cli_version,
             "argv": _short_argv(self.argv),
             "model": self.model,

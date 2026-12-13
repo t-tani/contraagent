@@ -2729,6 +2729,11 @@
             "title": "Credential",
             "default": ""
           },
+          "worker": {
+            "type": "string",
+            "title": "Worker",
+            "default": ""
+          },
           "stop": {
             "type": "string",
             "title": "Stop",
@@ -3070,6 +3075,12 @@
           "credential": {
             "type": "string",
             "title": "Credential",
+            "default": ""
+          },
+          "worker": {
+            "type": "string",
+            "title": "Worker",
+            "description": "the worker its last launch ran on (`[workers.<name>]`); empty for the run's host",
             "default": ""
           },
           "route": {

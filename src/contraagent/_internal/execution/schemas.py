@@ -80,6 +80,7 @@ class JournalRow(RecordModel):
     model: str = ""
     #: The `[credentials.<name>]` the launch authenticated as (never a secret).
     credential: str = ""
+    worker: str = Field("", description="the worker its last launch ran on (`[workers.<name>]`); empty for the run's host")
     route: str = ""
     hops: list[Hop] = Field(default_factory=list)
     #: The hops passed over without a launch because their credential rested (quota), in
@@ -211,6 +212,7 @@ class LaunchRow(RecordModel):
     ok: bool
     exit: int | None = Field(description="the coding agent's exit code; null when it did not exit")
     agent: str
+    worker: str = Field("", description="the worker that ran it (`[workers.<name>]`); absent for the run's host")
     cli_version: str
     argv: list[str] = Field(description="the command line, a prompt after `-p` cut at 200 characters")
     model: str

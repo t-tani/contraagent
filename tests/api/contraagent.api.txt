@@ -175,6 +175,7 @@ class Hop(RecordModel)
     timeout_s: float | None = None
     usage: TokenUsage | None = None
     wall_s: float = 0.0
+    worker: str = ''
 
 class Implementations[ParamsT: BaseModel | None, Out](Mapping[str, AgentTask[ParamsT, Out]])
     def __init__(self, kind: str, tasks: Mapping[str, AgentTask[ParamsT, Out]]) -> None
@@ -1605,6 +1606,7 @@ class LaunchResult
         argv: list[str] = list(),
         model: str = '',
         credential: str = 'ambient',
+        worker: str = '',
         api_key_source: str = '',
         session_id: str = '',
         num_turns: int | None = None,
@@ -1692,6 +1694,7 @@ class LaunchResult
     usage_unknown: Literal['', 'calls', 'tokens'] = ''
     wall_s: float = 0.0
     web_queries: list[str] = field(default_factory=list)
+    worker: str = ''
 
 class LimitsWatch
     def __init__(self, limits: Limits, watched: frozenset[str], fold: EventFold)
@@ -3353,6 +3356,7 @@ class JournalRow(RecordModel)
     usage_unknown: Literal['', 'calls', 'tokens'] = ''
     wall_s: float = 0.0
     web_queries: list[str] = Field(default_factory=list)
+    worker: str = Field('', description="the worker its last launch ran on (`[workers.<name>]`); empty for the run's host")
 
 class KeptKind(RecordModel)
     agent: str

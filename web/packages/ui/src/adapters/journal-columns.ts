@@ -21,6 +21,7 @@ import {
   usd,
 } from '../words/format.js';
 import {
+  anyWorker,
   attemptLabel,
   correctionsText,
   credentialLabel,
@@ -31,6 +32,7 @@ import {
   replayedLabel,
   replayedTip,
   stopLabel,
+  workerLabel,
 } from '../words/index.js';
 import { accountReading, readingShort } from '../words/quota.js';
 import { customColumnTip, customValue } from '../words/row-extras.js';
@@ -77,6 +79,10 @@ export function sharedIdentity(journal: readonly JournalRow[]): string {
 const readingIn = (r: QuotaReading, ids: readonly string[]): string =>
   ids.length === 1 && (r.credential ?? '') === ids[0] ? readingShort(r) : accountReading(r);
 
+/** The worker the attempt's launches ran on, when the run used one: every hop's, once each, in order. */
+const workers = (e: JournalRow): string =>
+  [...new Set([...(e.hops ?? []).map((h) => workerLabel(h.worker)), workerLabel(e.worker)])].join(' → ');
+
 /** The identity the attempt authenticated as (both when a model switch changed it), unless `shared`: then the column's header names it. */
 function identity(e: JournalRow, shared: string) {
   const ids = identities(e);
@@ -109,6 +115,7 @@ export function journalColumns(ctx: JournalColumnsContext): DataColumn<JournalRo
   const index = new Map(ctx.journal.map((r, i) => [r, i]));
   // Every attempt ran as one identity: the header names it once, the rows do not.
   const shared = sharedIdentity(ctx.journal);
+  const placed = anyWorker(ctx.journal.filter(isLaunched));
   /** The attempt that later did the task, after this one failed (0: none). */
   const laterTry = (e: JournalRow): number => {
     const f = tries.get(e.key);
@@ -197,7 +204,11 @@ export function journalColumns(ctx: JournalColumnsContext): DataColumn<JournalRo
       width: 'minmax(150px,1fr)',
       cell: (e) =>
         html`<span class="jmono jdim two" title=${facts(e.route, modelSwitch(e.hops, null, e.skipped_hops)) || nothing}>${
-          isLaunched(e) ? html`<span>${[e.agent, e.model].filter(Boolean).join(' / ') || '—'}</span>${identity(e, shared)}` : '—'
+          isLaunched(e)
+            ? html`<span>${[e.agent, e.model].filter(Boolean).join(' / ') || '—'}</span>${identity(e, shared)}${
+                placed ? html`<span class="sub">${msg(str`Worker ${workers(e)}`)}</span>` : nothing
+              }`
+            : '—'
         }</span>`,
     },
     {
