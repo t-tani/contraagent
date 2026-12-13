@@ -970,6 +970,12 @@
           "plugin": {
             "type": "string",
             "title": "Plugin"
+          },
+          "worker": {
+            "type": "string",
+            "title": "Worker",
+            "description": "the worker that runs it (`[workers.<name>]`), whose host's processes `pid` and `children` are, as the worker last reported them; empty for this host",
+            "default": ""
           }
         },
         "additionalProperties": false,
@@ -987,7 +993,7 @@
           "plugin"
         ],
         "title": "AgentProcess",
-        "description": "One live agent launch: the topmost process of a coding-agent CLI, found by its\n`CONTRAAGENT_*` environment; or, for an agent behind a library-call backend (no\nchild process), the run's own process, from its in-flight marker, with empty\n`cmd`, `full_cmd`, `role`, `model` and `plugin`."
+        "description": "One live agent launch: the topmost process of a coding-agent CLI, found by its\n`CONTRAAGENT_*` environment; for a launch on a worker, the topmost process the worker\nreports, on the worker's host (`worker`); or, for an agent behind a library-call\nbackend (no child process), the run's own process, from its in-flight marker, with\nempty `cmd`, `full_cmd`, `role`, `model` and `plugin`."
       },
       "BlocksBody": {
         "properties": {
@@ -6445,6 +6451,12 @@
             "type": "string",
             "title": "Cmd",
             "description": "the full command line, cut at 600 characters"
+          },
+          "worker": {
+            "type": "string",
+            "title": "Worker",
+            "description": "the worker that runs it, on whose host `pid` is; empty for this host",
+            "default": ""
           }
         },
         "additionalProperties": false,
@@ -6461,7 +6473,7 @@
           "cmd"
         ],
         "title": "TaskLaunch",
-        "description": "A live launch of the task (a child process, or an in-process marker with empty plugin/model/role/cmd)."
+        "description": "A live launch of the task (a child process, a launch on a worker as the worker reports it, or an\nin-process marker with empty plugin/model/role/cmd)."
       },
       "TilesBody": {
         "properties": {

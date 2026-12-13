@@ -47,6 +47,10 @@ from contraagent._internal.remote.worker import GroupEnded, Kill, Refused, Term,
 
 #: How often the worker kills what is due and looks for groups that have ended, in seconds.
 TICK_S = 0.25
+#: Every how many ticks the worker tells the run the processes of its launches.
+PS_TICKS = 8
+#: The most processes of one launch the worker tells the run of.
+PS_MAX = 50
 #: How long after a worker asks a group to stop it kills it, in seconds.
 KILL_AFTER_S = 10.0
 
@@ -253,8 +257,12 @@ class Worker:
 
     def _tick(self) -> None:
         assert self._file is not None
+        ticks = 0
         while True:
             time.sleep(TICK_S)
+            ticks += 1
+            if ticks % PS_TICKS == 0:
+                self._report_processes()
             with self._file.held() as state:
                 now = time.monotonic()
                 self._act(state.tick(now, alive))
@@ -285,6 +293,28 @@ class Worker:
         with self._done:
             self._results[id] = frame
         self._send_ended(id)
+
+    def _report_processes(self) -> None:
+        """Tell the run the processes of each of its launches that run here: each group's leader
+        and what it started, at most `PS_MAX` of them."""
+        running = {key[1]: g for key, g in list(self._mine.items()) if key[0] == self._incarnation and g.pgid is not None}
+        if not running:
+            return
+        now = time.time()
+        procs = processes.scan()
+        children: dict[int, list[Any]] = {}
+        for p in procs.values():
+            children.setdefault(p.ppid, []).append(p)
+        report: dict[str, list[dict[str, Any]]] = {}
+        for id, group in running.items():
+            leader = procs.get(group.pgid) if group.pgid is not None else None
+            found, todo = [], [leader] if leader is not None else []
+            while todo and len(found) < PS_MAX:
+                p = todo.pop(0)
+                found.append({"pid": p.pid, "ppid": p.ppid, "cmd": p.cmd[:600], "age_s": round(now - p.started)})
+                todo += sorted(children.get(p.pid, []), key=lambda c: c.pid)
+            report[str(id)] = found
+        self.send({"t": "ps", "launches": report})
 
     def _send_ended(self, id: int) -> None:
         """Tell the run that launch `id` ended, once its group has ended and its result is there."""

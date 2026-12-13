@@ -615,7 +615,7 @@ class Pipeline:
                 on_record_failed=run._record_failed,
             )
             run.on_teardown(services.interrupted)  # SIGTERM or Ctrl-C stops them too
-            workers = Workers(self.config.workers() if self.config is not None else {}, run.uid)
+            workers = Workers(self.config.workers() if self.config is not None else {}, run.uid, run.note_remote)
             run.on_teardown(workers.close)  # SIGTERM or Ctrl-C ends their connections too
             if self.input_roots:
                 run.update_info(input_roots={name: d.as_posix() for name, d in self.input_roots.items()})

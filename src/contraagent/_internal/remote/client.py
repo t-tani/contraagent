@@ -25,7 +25,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from importlib.metadata import version
-from typing import IO, Any
+from typing import IO, Any, Protocol
 
 from contraagent._internal.backends.launch import LaunchResult, Stop
 from contraagent._internal.backends.process import stop_requested
@@ -46,6 +46,13 @@ _logger = logging.getLogger(__name__)
 
 #: How often the connection's clock ticks, in seconds.
 TICK_S = 0.5
+
+
+class Note(Protocol):
+    """`note(key, worker, processes)`: the processes the worker reports of task `key`'s running
+    launch, on the worker's host; None once the launch has ended (`Run.note_remote`)."""
+
+    def __call__(self, key: str, worker: str, processes: list[dict[str, Any]] | None, /) -> None: ...
 
 
 class WorkerError(Exception):
@@ -69,6 +76,7 @@ class _Waiter:
     """A launch's thread, waiting for its end. `cancel`: its task was cancelled (`stopped_by`)."""
 
     lines: Callable[[bytes], None]
+    key: str = ""
     ended: threading.Event = field(default_factory=threading.Event)
     outcome: Outcome | None = None
     cancel: bool = False
@@ -162,8 +170,26 @@ class _Wire:
                 self.payloads[id] = frame
                 self.act(self.connection.receive(Ended(id, stop)))
                 self.payloads.pop(id, None)
+        elif kind == "ps":
+            self._processes(frame.get("launches"))
         elif kind == "error":
             _logger.warning(f"[worker {self.client.name}] {frame.get('message')}")
+
+    def _processes(self, launches: object) -> None:
+        """The processes the worker reports of each launch, as the run's record of it (`note`)."""
+        note = self.client.note
+        if note is None or not isinstance(launches, dict):
+            return
+        for id, procs in launches.items():
+            waiter = self.waiters.get(int(id)) if isinstance(id, str) and id.isdigit() else None
+            if waiter is None or not isinstance(procs, list):
+                continue
+            shown = [
+                {"pid": int(p["pid"]), "ppid": int(p["ppid"]), "cmd": str(p["cmd"])[:600], "age_s": int(p["age_s"])}
+                for p in procs[:50]
+                if isinstance(p, dict) and all(isinstance(p.get(k), int) for k in ("pid", "ppid", "age_s"))
+            ]
+            note(waiter.key, self.client.name, shown)
 
     def _tick(self) -> None:
         while not self.connection.closed:
@@ -255,6 +281,7 @@ class WorkerClient:
         kill_grace_s: float = 30.0,
         start_timeout_s: float = 120.0,
         stderr: int | IO[bytes] | None = None,
+        note: Note | None = None,
     ) -> None:
         self.name = name
         self.command = tuple(command)
@@ -263,6 +290,7 @@ class WorkerClient:
         self.kill_grace_s = kill_grace_s
         self.start_timeout_s = start_timeout_s
         self.stderr = stderr
+        self.note = note
         self._wire: _Wire | None = None
         self._incarnation = 0
         self._opening = threading.Lock()
@@ -297,7 +325,7 @@ class WorkerClient:
         launch's agent prints, as it comes."""
         wire = self._open()
         fields = build(f"{wire.workspaces}/{workspace}", wire.put)
-        waiter = _Waiter(lines=lines)
+        waiter = _Waiter(lines=lines, key=key)
         with wire.lock:
             while True:
                 answer, events = wire.connection.launch(time.monotonic(), key, workspace, timeout_s)
@@ -319,6 +347,8 @@ class WorkerClient:
         finally:
             with wire.lock:
                 wire.waiters.pop(id, None)
+            if self.note is not None:
+                self.note(key, self.name, None)
 
     def close(self) -> None:
         """End the connection, if one is open: the worker stops what it started and exits."""

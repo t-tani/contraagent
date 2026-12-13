@@ -39,7 +39,7 @@ written are in `web/AGENTS.md`.
 | rows (`ContractSpec.format` `jsonl`: a JSON Lines output, `schema_name` `Rows[Row]`) | JSON Lines, one object of schema `Row` per line; N rows (the lines that parse) | JSON Lines（1 行ごとに JSON オブジェクト、スキーマ `Row`）; N 行 |
 | wall, wall_s | time | 所要時間 |
 | launch | agent session | エージェントのセッション |
-| worker, max_concurrent | running at once | 同時実行 |
+| slot (`max_workers`, `max_concurrent`) | running at once | 同時実行 |
 | journal (tab) | history | 実行履歴 |
 | plan | scheduled tasks | 登録済みのタスク |
 | stream (tab) | task detail | タスク詳細 |

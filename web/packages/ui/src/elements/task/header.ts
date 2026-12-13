@@ -300,7 +300,7 @@ function unreadLines(tries: JournalRow[]) {
 /** An agent session running now: its process and key, and under them its plugin, model and role. */
 function launchFold(lc: TaskLaunch) {
   return html`<details class="launch">
-    <summary>${facts(msg(str`Process ${lc.pid ?? '—'}`), lc.key || '')}</summary>
+    <summary>${facts(msg(str`Process ${lc.pid ?? '—'}`), lc.key || '', lc.worker ? msg(str`Worker ${lc.worker}`) : '')}</summary>
     <div class="meta">${facts(msg(str`Plugin ${lc.plugin || msg('none', { id: 'none', desc: 'An empty value' })}`), msg(str`Model ${lc.model || '—'}`), msg(str`Role ${lc.role || msg('none', { id: 'none', desc: 'An empty value' })}`))}</div>
   </details>`;
 }

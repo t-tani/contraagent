@@ -1082,6 +1082,19 @@ class Run:
             fsync=True,
         )
 
+    def note_remote(self, key: str, worker: str, processes: list[dict[str, Any]] | None) -> None:
+        """Record the processes that `worker` reports of task `key`'s running launch, its own
+        host's (`remote/<key>.json`); None, as the launch ends, removes the record. The monitor
+        shows them in place of the processes of this host, which a launch on a worker has none
+        of. A record that cannot be written or removed is said and counted (`_never_fails`)."""
+        path = self.dir / layout.task_entry(layout.REMOTE, key)
+        with self._never_fails(layout.REMOTE, key, path):
+            if processes is None:
+                path.unlink(missing_ok=True)
+                return
+            path.parent.mkdir(exist_ok=True)
+            write_document(path, json.dumps({"key": key, "worker": worker, "at": now_iso(), "processes": processes}))
+
     def _unmark(self, task: Task) -> None:
         """Remove `task`'s in-flight marker, as the task ends. One that cannot be removed is
         said and counted (`_never_fails`): a row of the task after the place it names says

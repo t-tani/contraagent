@@ -999,7 +999,7 @@ class Monitor:
         snap = self.liveness.snapshot(run)
         launches = [
             {k: c.get(k) for k in ("key", "kind", "unit", "pid", "age_s", "plugin", "model", "role")}
-            | {"cmd": (c.get("full_cmd") or "")[:600]}
+            | {"cmd": (c.get("full_cmd") or "")[:600], "worker": c.get("worker") or ""}
             for c in snap.get("launches", [])
             if c.get("key") == key
         ]

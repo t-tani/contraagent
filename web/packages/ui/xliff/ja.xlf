@@ -3390,7 +3390,7 @@
   <target>取り消し</target>
 </trans-unit>
 <trans-unit id="sd3b3eeecfb710611">
-  <source>Worker <x id="0" equiv-text="${workers(e)}"/></source>
+  <source>Worker <x id="0" equiv-text="${l.worker}"/></source>
   <target>ワーカー <x id="0" equiv-text="${workers(e)}"/></target>
 </trans-unit>
 <trans-unit id="s8d833a9135946757">

@@ -2456,6 +2456,7 @@ class Run
     def finish(self) -> None
     def install_signal_handlers(self) -> None
     journal: Journal
+    def note_remote(self, key: str, worker: str, processes: list[dict[str, Any]] | None) -> None
     def on_teardown(self, callback: Callable[[], None]) -> None
     def progress(self, line: str, *, warning: bool = False) -> None
     def python_runner(
@@ -3132,6 +3133,7 @@ class AgentProcess(_Process)
     plugin: str
     role: str = Field(description="the role it runs as, from the prompt's TELEMETRY line; empty when none")
     unit: str
+    worker: str = Field('', description="the worker that runs it (`[workers.<name>]`), whose host's processes `pid` and `children` are, as the worker last reported them; empty for this host")
 
 AnyTranscriptEvent = Annotated[Annotated[LaunchEvent, Tag('LaunchEvent')] | Annotated[MessageUpdateEvent, Tag('MessageUpdateEvent')] | Annotated[ToolStartEvent, Tag('ToolStartEvent')] | Annotated[ToolEndEvent, Tag('ToolEndEvent')] | Annotated[ToolCallEchoEvent, Tag('ToolCallEchoEvent')] | Annotated[ToolResultEchoEvent, Tag('ToolResultEchoEvent')] | Annotated[MessageEvent, Tag('MessageEvent')] | Annotated[NoticeEvent, Tag('NoticeEvent')] | Annotated[RetryEvent, Tag('RetryEvent')] | Annotated[OtherEvent, Tag('other')], Discriminator(_event_tag), WrapValidator(_lenient)]
 
@@ -3706,6 +3708,7 @@ class TaskLaunch(Closed)
     plugin: str | None
     role: str | None
     unit: str | None
+    worker: str = Field('', description='the worker that runs it, on whose host `pid` is; empty for this host')
 
 class TimeBoxRecord(RecordModel)
     deadline_s: float = Field(description='seconds from `started_at` to the deadline')

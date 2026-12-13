@@ -8,16 +8,18 @@ from collections.abc import Mapping
 
 from contraagent._internal.backends.base import Backend
 from contraagent._internal.remote.backend import RemoteBackend
-from contraagent._internal.remote.client import WorkerClient
+from contraagent._internal.remote.client import Note, WorkerClient
 from contraagent._internal.routing.config import WorkerSpec
 
 
 class Workers:
-    """`[workers.<name>]` of one run (`run`: its uid, which names it on each worker's host)."""
+    """`[workers.<name>]` of one run (`run`: its uid, which names it on each worker's host);
+    `note`: where the processes each worker reports of a running launch are recorded."""
 
-    def __init__(self, specs: Mapping[str, WorkerSpec], run: str) -> None:
+    def __init__(self, specs: Mapping[str, WorkerSpec], run: str, note: Note | None = None) -> None:
         self.specs = dict(specs)
         self.run = run
+        self.note = note
         self._clients: dict[str, WorkerClient] = {}
         self._backends: dict[tuple[str, str], Backend] = {}
         self._lock = threading.Lock()
@@ -36,6 +38,7 @@ class Workers:
                         grace_s=spec.grace_s,
                         kill_grace_s=spec.kill_grace_s,
                         start_timeout_s=spec.start_timeout_s,
+                        note=self.note,
                     )
                 self._backends[key] = RemoteBackend(backend, self._clients[worker])
             return self._backends[key]

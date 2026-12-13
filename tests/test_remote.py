@@ -190,3 +190,43 @@ def test_a_kind_on_a_worker_it_names_wrong_or_with_changes_is_refused(tmp_path: 
 def test_a_worker_table_without_a_command_is_refused():
     with pytest.raises(ConfigError, match=r"\[workers.here\].command must be a list"):
         PipelineConfig({"workers": {"here": {"grace_s": 5}}}).workers()
+
+
+def test_a_running_launch_s_processes_on_the_worker_reach_the_run(tmp_path: Path):
+    launch, _ = _task(tmp_path)
+    pid_file = tmp_path / "agent.pid"
+    notes: list[tuple[str, str, list[dict] | None]] = []
+    command = _worker(tmp_path, FAKE_AGENT_SLEEP="3", FAKE_AGENT_PID=str(pid_file))
+    client = WorkerClient("ps", command, run="uid-5", grace_s=5, kill_grace_s=5, note=lambda *n: notes.append(n))
+    try:
+        result = RemoteBackend(ClaudeBackend(), client).run(launch)
+    finally:
+        client.close()
+    assert result.stop is Stop.COMPLETED and result.worker == "ps"
+    pid = int(pid_file.read_text(encoding="utf-8"))
+    reported = [n for n in notes if n[2]]
+    assert reported and reported[0][:2] == ("summarize-a", "ps")
+    assert any(p["pid"] == pid for _, _, procs in reported for p in procs or [])
+    assert notes[-1] == ("summarize-a", "ps", None)  # the record goes as the launch ends
+
+
+def test_the_monitor_shows_a_launch_on_a_worker_with_its_processes(tmp_path: Path):
+    from contraagent._internal.runs import procs as live
+    from contraagent._internal.runs.source import DirectorySource
+
+    run = tmp_path / "runs" / "r1"
+    (run / "inflight").mkdir(parents=True)
+    me = os.getpid()
+    (run / "run.json").write_text(json.dumps({"run_id": "r1", "pid": me, "start_ticks": processes.start_ticks(me)}), encoding="utf-8")
+    marker = {"key": "summarize-a", "kind": "summarize", "unit": "a", "executor": "agent", "pid": me, "start_ticks": processes.start_ticks(me)}
+    (run / "inflight" / "summarize-a.json").write_text(json.dumps({**marker, "started_at": "2026-12-13T00:00:00Z"}), encoding="utf-8")
+    (run / "remote").mkdir()
+    reported = [
+        {"pid": 70, "ppid": 1, "cmd": "claude -p --model claude-sonnet-5-5", "age_s": 9},
+        {"pid": 71, "ppid": 70, "cmd": "bash -c make test", "age_s": 2},
+    ]
+    doc = {"key": "summarize-a", "worker": "gpu", "at": "2026-12-13T00:00:09Z", "processes": reported}
+    (run / "remote" / "summarize-a.json").write_text(json.dumps(doc), encoding="utf-8")
+    [launch] = live.snapshot(DirectorySource(tmp_path / "runs"), "r1", scan=dict)["launches"]
+    assert (launch["key"], launch["worker"], launch["pid"], launch["model"]) == ("summarize-a", "gpu", 70, "claude-sonnet-5-5")
+    assert [c["pid"] for c in launch["children"]] == [71]
