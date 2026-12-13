@@ -36,9 +36,6 @@ class KindConfig:
     max_turns: int = 50
     timeout_s: float = 600
     max_budget_usd: float | None = None
-    #: The spend cap of each task of the kind: the most its launches may cost together, every
-    #: round of every hop of every attempt (`Spend`). None: no cap.
-    max_spend_usd: float | None = None
     stall_s: float | None = None
     max_concurrent: int | None = None
     settings: str = ""
@@ -51,8 +48,6 @@ class KindConfig:
     exclude_dynamic_sections: bool = False
     #: The `[credentials.<name>]` this kind launches with ("ambient": the agent's own default).
     credential: str = "ambient"
-    #: The `[workers.<name>]` this kind's launches run on; "" for this host.
-    worker: str = ""
     #: Traits its credential must carry (`agent_task(requires=...)`), e.g. ("zdr",).
     requires: tuple[str, ...] = ()
     #: A light launch (`agent_task(tools=())`): every route's coding agent must run one (`Backend.light_launch`).
@@ -82,6 +77,11 @@ class KindConfig:
     #: `max_turns * max_turns_growth ** n` turns, rounded up (`AgentRunner.limits`). At 1 an
     #: attempt that ended on `max_turns` gets no fresh attempt (`RetryingRunner`).
     max_turns_growth: float = 1.0
+    #: The spend cap of each task of the kind: the most its launches may cost together, every
+    #: round of every hop of every attempt (`Spend`). None: no cap.
+    max_spend_usd: float | None = None
+    #: The `[workers.<name>]` this kind's launches run on; "" for this host.
+    worker: str = ""
 
     @property
     def partial_stops(self) -> frozenset[Stop]:

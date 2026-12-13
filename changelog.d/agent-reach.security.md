@@ -1,1 +1,0 @@
-`contraagent docs security` states what a task's coding agent can reach on its host: it runs as the user who runs the pipeline, so its tools reach the pipeline's process, the watchdog and the run directory, and a run's records and its resume rest on the agents leaving them as the pipeline wrote them.

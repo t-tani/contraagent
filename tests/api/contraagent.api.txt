@@ -1029,7 +1029,6 @@ class KindConfig
         max_turns: int = 50,
         timeout_s: float = 600,
         max_budget_usd: float | None = None,
-        max_spend_usd: float | None = None,
         stall_s: float | None = None,
         max_concurrent: int | None = None,
         settings: str = '',
@@ -1039,7 +1038,6 @@ class KindConfig
         disallowed_tools: tuple[str, ...] = (),
         exclude_dynamic_sections: bool = False,
         credential: str = 'ambient',
-        worker: str = '',
         requires: tuple[str, ...] = (),
         light: bool = False,
         retries: int = 2,
@@ -1050,6 +1048,8 @@ class KindConfig
         max_corrections: int = DEFAULT_MAX_CORRECTIONS,
         max_continuations: int = 0,
         max_turns_growth: float = 1.0,
+        max_spend_usd: float | None = None,
+        worker: str = '',
     ) -> None
     agent: str = 'claude'
     @classmethod
@@ -1611,7 +1611,6 @@ class LaunchResult
         argv: list[str] = list(),
         model: str = '',
         credential: str = 'ambient',
-        worker: str = '',
         api_key_source: str = '',
         session_id: str = '',
         num_turns: int | None = None,
@@ -1647,6 +1646,7 @@ class LaunchResult
         context_window: int | None = None,
         retryable: bool = True,
         usage_unknown: Literal['', 'calls', 'tokens'] = '',
+        worker: str = '',
     ) -> None
     agent: str = ''
     api_key_source: str = ''

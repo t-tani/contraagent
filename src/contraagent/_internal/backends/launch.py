@@ -494,8 +494,6 @@ class LaunchResult:
     argv: list[str] = field(default_factory=list)
     model: str = ""
     credential: str = "ambient"
-    #: The worker that ran it (`[workers.<name>]`); "" for this host.
-    worker: str = ""
     api_key_source: str = ""
     session_id: str = ""
     num_turns: int | None = None
@@ -575,6 +573,8 @@ class LaunchResult:
     #: no tokens could be read, so `usage` is empty. Codex writes each call's tokens, the
     #: context window and the plan's usage only in its rollout file (`CodexBackend`).
     usage_unknown: Literal["", "calls", "tokens"] = ""
+    #: The worker that ran it (`[workers.<name>]`); "" for this host.
+    worker: str = ""
 
     @property
     def peak_context(self) -> int | None:
