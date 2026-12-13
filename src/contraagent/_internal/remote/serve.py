@@ -85,8 +85,8 @@ class _Group:
 def _group_alive(pgid: int | None, start: int | None) -> bool:
     """Whether a process of group `pgid`, whose leader started at `start`, is alive. A leader
     that is gone leaves the group to the processes it started: POSIX gives no other group that
-    number while one of them lives."""
-    if pgid is None:
+    number while one of them lives. A worker runs on POSIX alone (`run`)."""
+    if pgid is None or sys.platform == "win32":
         return False
     if processes.alive(pgid):
         return start is not None and processes.start_ticks(pgid) == start
@@ -108,7 +108,11 @@ def alive(group: Any) -> bool:
     return False
 
 
-def _signal(group: Any, sig: int) -> None:
+def _signal(group: Any, kill: bool) -> None:
+    """Ask a group to stop (`SIGTERM`), or kill it (`kill`: `SIGKILL`), when it is still the
+    group the file names."""
+    if sys.platform == "win32":
+        return
     if isinstance(group, _Group):
         group.stop.set()  # a launch not started yet starts no process
         pgid, start = group.pgid, group.start
@@ -118,7 +122,7 @@ def _signal(group: Any, sig: int) -> None:
         return
     if isinstance(pgid, int) and _group_alive(pgid, start):
         with contextlib.suppress(OSError):
-            os.killpg(pgid, sig)
+            os.killpg(pgid, signal.SIGKILL if kill else signal.SIGTERM)
 
 
 # --- the file of records -------------------------------------------------------------------
@@ -277,9 +281,9 @@ class Worker:
         """Do what the file decided."""
         for event in events:
             if isinstance(event, Term):
-                _signal(event.group, signal.SIGTERM)
+                _signal(event.group, kill=False)
             elif isinstance(event, Kill):
-                _signal(event.group, signal.SIGKILL)
+                _signal(event.group, kill=True)
             elif isinstance(event, Refused):
                 self._finished(event.id, {"t": "ended", "id": event.id, "stop": Stop.LAUNCH_FAILED.value, "result": None, "files": {}})
                 self._group_ended(event.id)
