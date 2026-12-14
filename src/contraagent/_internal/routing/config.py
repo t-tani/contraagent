@@ -1,7 +1,8 @@
 """Pipeline configuration: one TOML file.
 
     [defaults]              run-wide routing: agent, model, effort, credential, model_failover;
-                            max_passes; preflight; and context_warn_pct
+                            max_passes; preflight; context_warn_pct; and the caps of flow
+                            code's notices, max_notices and max_notice_length
     [defaults.claim_capacity]  how many running tasks may claim each name: a number, or a
                             table of what one needs of the host (`PerTask`)
     [[defaults.fallbacks]]  the failover chain every kind without its own shares
@@ -54,8 +55,17 @@ TABLES = ("defaults", "tasks", "credentials", "pipeline", "_comment")
 #: The routing keys of `[defaults]` and of a task table: where a kind runs.
 ROUTING_KEYS = ("agent", "model", "effort", "credential", "model_failover", "fallbacks")
 
+#: The keys of a task table, and of `[defaults]` for every kind without its own, that cap the
+#: notices flow code sends a task (`Pending.notify`): the most notices one life of the task holds,
+#: and the most characters of one. Whole numbers of 1 or more.
+NOTICE_KEYS = ("max_notices", "max_notice_length")
+
+#: The caps of flow code's notices when neither a task table nor `[defaults]` gives them.
+MAX_NOTICES = 100
+MAX_NOTICE_LENGTH = 4000
+
 #: The keys of `[defaults]` (and `_comment`, anywhere).
-DEFAULTS_KEYS = (*ROUTING_KEYS, "max_passes", "preflight", "claim_capacity", "context_warn_pct")
+DEFAULTS_KEYS = (*ROUTING_KEYS, "max_passes", "preflight", "claim_capacity", "context_warn_pct", *NOTICE_KEYS)
 
 #: The keys of a task table beside `TASK_TABLE_KEYS` and `TASK_ATTEMPT_KEYS` (and `_comment`).
 TASK_ROUTING_KEYS = (*ROUTING_KEYS, "disallowed_tools", "partial_on", "safety_stop_failover")
@@ -65,7 +75,7 @@ TASK_ATTEMPT_KEYS = ("keep_failed_changes",)
 
 #: Every key of a task table (`[tasks.<kind>]`, but `_comment`); each is an `agent_task`
 #: argument too, the kind's default.
-TASK_KEYS = (*TASK_ROUTING_KEYS, *TASK_TABLE_KEYS, *TASK_ATTEMPT_KEYS)
+TASK_KEYS = (*TASK_ROUTING_KEYS, *TASK_TABLE_KEYS, *TASK_ATTEMPT_KEYS, *NOTICE_KEYS)
 
 
 def _unknown_keys(where: str, unknown: set[str], allowed, elsewhere: tuple[str, ...] = ()) -> str:
@@ -103,6 +113,22 @@ GROWTH_RANGE = f"is not a number from 1 to {MAX_TURNS_GROWTH_LIMIT:g} (contraage
 def _is_continuations(value: object) -> bool:
     """A `max_continuations`: an int from 0 to `MAX_CONTINUATIONS_LIMIT`."""
     return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= MAX_CONTINUATIONS_LIMIT
+
+
+EMITTED_RANGE = "is not a whole number of 1 or more (contraagent docs routing, Budgets)"
+
+
+def _is_emitted_cap(value: object) -> bool:
+    """A `max_emitted`: an int of 1 or more."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+NOTICE_CAP_RANGE = "is not a whole number of 1 or more (contraagent docs tasks, Notices from flow code)"
+
+
+def _is_whole_cap(value: object) -> bool:
+    """A cap that counts: an int of 1 or more (`max_notices`, `max_notice_length`)."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
 
 
 def _is_growth(value: object) -> bool:
@@ -223,7 +249,8 @@ class PipelineConfig:
         model_failover), `max_passes` (`Pipeline(max_passes=)`), `preflight`
         (`Pipeline(preflight=)`: `substitute`, `stop` or `off`), `context_warn_pct` (the warning
         of every kind with a `context_budget` and none of its own). Its failover chain,
-        `[[defaults.fallbacks]]`, is read by `fallbacks()`.
+        `[[defaults.fallbacks]]`, is read by `fallbacks()`. `max_notices` and `max_notice_length`:
+        the caps of the notices flow code sends a task of a kind without its own (`notice_caps`).
         An unknown key raises; with `errors`, it is appended there and the rest still read."""
         entry = _section(self.raw, "defaults")
         allowed = set(DEFAULTS_KEYS)
@@ -247,6 +274,13 @@ class PipelineConfig:
                 _problem(errors, f"{self.source}: [defaults].context_warn_pct = {value!r} {WARN_PCT_RANGE}")
             else:
                 out["context_warn_pct"] = value
+        for key in NOTICE_KEYS:
+            if entry.get(key) is None:
+                continue
+            if _is_whole_cap(entry[key]):
+                out[key] = entry[key]
+            else:
+                _problem(errors, f"{self.source}: [defaults].{key} = {entry[key]!r} {NOTICE_CAP_RANGE}")
         if entry.get("preflight") is not None:
             from contraagent._internal.routing.preflight import check_policy
 
@@ -318,6 +352,14 @@ class PipelineConfig:
                 table[key] = val
             else:
                 _problem(errors, f"{self.source}: [tasks.{kind}].{key} = {val!r} is not a boolean; write true or false")
+        for key in NOTICE_KEYS:
+            val = entry.get(key)
+            if val is None:
+                continue
+            if _is_whole_cap(val):
+                table[key] = val
+            else:
+                _problem(errors, f"{self.source}: [tasks.{kind}].{key} = {val!r} {NOTICE_CAP_RANGE}")
         for key, want in TASK_TABLE_KEYS.items():
             val = entry.get(key)
             if val is None:
@@ -336,6 +378,8 @@ class PipelineConfig:
             _problem(errors, f"{self.source}: [tasks.{kind}].context_warn_pct = {table.pop('context_warn_pct')!r} {WARN_PCT_RANGE}")
         if "max_spend_usd" in table and not is_spend_cap(table["max_spend_usd"]):
             _problem(errors, f"{self.source}: [tasks.{kind}].max_spend_usd = {table.pop('max_spend_usd')!r} {SPEND_RANGE}")
+        if "max_emitted" in table and not _is_emitted_cap(table["max_emitted"]):
+            _problem(errors, f"{self.source}: [tasks.{kind}].max_emitted = {table.pop('max_emitted')!r} {EMITTED_RANGE}")
         if "max_corrections" in table and not _is_corrections(table["max_corrections"]):
             _problem(errors, f"{self.source}: [tasks.{kind}].max_corrections = {table.pop('max_corrections')!r} {CORRECTIONS_RANGE}")
         if "max_continuations" in table and not _is_continuations(table["max_continuations"]):

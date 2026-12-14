@@ -1,10 +1,13 @@
 import {
   deriveRun,
+  mergeEmitted,
+  type EmittedLife,
   type JournalRow,
   type LaunchEvent,
   type MonitorClient,
   type Plan,
   type TaskDetail,
+  type TaskNotice,
   type TaskOutcome,
   type UpstreamTask,
 } from '@contraagent/api';
@@ -26,24 +29,34 @@ import { taskHeader, taskWho } from './header.js';
 import { noTranscript } from './panes/transcript.js';
 import { inputPane, outputPane } from './panes/io.js';
 import { definitionPane } from './panes/definition.js';
+import { emittedPane } from './panes/emitted.js';
+import { emittedRowsLabel, emittedRowsTip } from '../../words/emitted.js';
 import { taskViewStyles } from './styles.js';
 
 /** Each view's tab label, in the current locale (call at render time). */
 const viewLabel = (): Record<TaskView, string> => ({
   transcript: msg('Transcript'),
+  emitted: emittedRowsLabel(),
   input: msg('Input'),
   output: msg('Output', { id: 'view-output', desc: 'Tab: the files a task wrote' }),
   definition: msg('Definition'),
 });
 
 /** How the transcript is drawn beside each view: whole on its own view, only its round picker beside the input, hidden beside the others. */
-const TRANSCRIPT_MODE: Record<TaskView, CaTranscript['mode']> = { transcript: 'full', input: 'tabs', output: 'none', definition: 'none' };
+const TRANSCRIPT_MODE: Record<TaskView, CaTranscript['mode']> = {
+  transcript: 'full',
+  emitted: 'none',
+  input: 'tabs',
+  output: 'none',
+  definition: 'none',
+};
 
 /**
  * One task: a short header (its name, how it ended, a line of facts); the rest
- * about it (who ran it, every finished attempt), beside the views on a wide view
- * and under the facts line, while open, on a narrow one; and four views of it: the
- * transcript (live), its input (params, upstream outputs, declared inputs, the
+ * about it (who ran it, every finished attempt, the notices sent to it), beside the
+ * views on a wide view and under the facts line, while open, on a narrow one; and
+ * the views of it: the transcript (live), the rows it emitted (live, for a task
+ * that emits rows), its input (params, upstream outputs, declared inputs, the
  * prompt), its output (files against their contracts, the result, who uses it)
  * and its definition. Sends `ca-navigate` with `view` or `round`, and
  * `ca-open-task` for a linked task.
@@ -74,6 +87,10 @@ export class CaTaskView extends LitElement {
   @property({ type: Boolean }) exported = false;
   /** The run is a replay that also launched (`mixedReplay`): each attempt played from its recording is marked. */
   @property({ type: Boolean, attribute: 'replay-marks' }) replayMarks = false;
+  /** The rows each task emitted, by task key, as the run feed brings them (`RunState.emitted`): this task's are added to its detail's. Optional. */
+  @property({ attribute: false }) emitted: Readonly<Record<string, EmittedLife[]>> = {};
+  /** Each task's notices, by task key, as the run feed brings them (`RunState.notices`): this task's replace its detail's. Optional. */
+  @property({ attribute: false }) notices: Readonly<Record<string, TaskNotice[]>> = {};
 
   private readonly detail = new TaskDetailController(this);
   @query('ca-transcript') private transcriptEl?: CaTranscript;
@@ -84,6 +101,8 @@ export class CaTaskView extends LitElement {
   @state() private more = false;
   /** What happened to every task of the run (`deriveRun` of `journal` and `plan`), by key. */
   private outcomes: ReadonlyMap<string, TaskOutcome> = new Map();
+  /** The task's rows (its detail's and the feed's) and what they were made of: made again only when one changed. */
+  private lives: { from: readonly unknown[]; value: EmittedLife[] } = { from: [], value: [] };
 
   protected override willUpdate(changed: PropertyValues<this>): void {
     if (changed.has('run') || changed.has('taskKey') || changed.has('client')) {
@@ -93,11 +112,16 @@ export class CaTaskView extends LitElement {
       this.rounds = [];
     }
     this.outcomes = this.plan ? deriveRun(this.journal, this.plan).outcomes : new Map<string, TaskOutcome>();
+    const d = this.detail.value;
+    const fed = this.taskKey ? this.emitted[this.taskKey] : undefined;
+    const from = [d?.emitted, fed];
+    if (from.some((x, i) => x !== this.lives.from[i])) this.lives = { from, value: mergeEmitted(d?.emitted ?? [], fed ?? []) };
   }
 
-  /** The view shown: a Python task has no transcript, so it opens on its output. */
+  /** The view shown: a Python task has no transcript, so it opens on its output; a task that emits no rows has no view of them. */
   private shownView(d: TaskDetail): TaskView {
-    return this.view === 'transcript' && isPy(d) && !d.stream ? 'output' : this.view;
+    const view = this.view === 'emitted' && !this.lives.value.length ? 'transcript' : this.view;
+    return view === 'transcript' && isPy(d) && !d.stream ? 'output' : view;
   }
 
   private revealSearch(query: string, nth: number): void {
@@ -125,6 +149,9 @@ export class CaTaskView extends LitElement {
       rounds: this.rounds,
       exported: this.exported,
       replayMarks: this.replayMarks,
+      emitted: this.lives.value,
+      notices: this.notices[key] ?? d.notices ?? [],
+      runLive: this.live,
     };
     const view = this.shownView(d);
     return html`<div class="tv">${taskHeader(
@@ -160,7 +187,9 @@ export class CaTaskView extends LitElement {
   private renderViews(d: TaskDetail, view: TaskView) {
     const io = d.io;
     const py = isPy(d) && !d.stream;
+    const lives = this.lives.value;
     const n: Partial<Record<TaskView, number>> = {
+      emitted: lives.reduce((sum, l) => sum + l.rows.length, 0),
       input:
         new Set([
           ...io.inputs.map((o) => o.path),
@@ -169,14 +198,14 @@ export class CaTaskView extends LitElement {
         ]).size + Object.keys(io.params).length,
       output: io.outputs.length,
     };
-    const shown = TASK_VIEWS.filter((id) => !(py && id === 'transcript'));
+    const shown = TASK_VIEWS.filter((id) => !(py && id === 'transcript') && (id !== 'emitted' || lives.length));
     // Tab comes into the list on the selected view; the arrow keys, Home and End move between the views.
     this.viewFocus.current = Math.max(0, shown.indexOf(view));
     return html`<div class="tviews" role="tablist" aria-label=${msg('Task detail')} data-scroll="x">
       ${shown.map((id) => {
         const label = viewLabel()[id];
         return html`<button type="button" role="tab" id=${`tv-${id}`} aria-selected=${id === view ? 'true' : 'false'} aria-controls="tv-body" class="tview ${id === view ? 'sel' : ''}"
-          @click=${() => emit(this, 'ca-navigate', { view: id })}>
+          title=${id === 'emitted' ? emittedRowsTip() : nothing} @click=${() => emit(this, 'ca-navigate', { view: id })}>
           ${label}${n[id] ? html`<span class="badge">${n[id]}</span>` : nothing}
         </button>`;
       })}
@@ -184,6 +213,7 @@ export class CaTaskView extends LitElement {
   }
 
   private renderPane(c: TaskContext, view: TaskView) {
+    if (view === 'emitted') return emittedPane(c);
     if (view === 'input') return inputPane(c);
     if (view === 'output') return outputPane(c);
     return definitionPane(c);

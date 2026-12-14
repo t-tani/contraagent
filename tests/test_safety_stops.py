@@ -60,7 +60,7 @@ def test_a_tool_whose_request_was_flagged_is_read_with_its_category_and_ids():
     o = _read([_tool_use("t1", "WebFetch"), _tool_error("t1", text), {**RESULT, "safety_stops": 1}])
     (s,) = o.safety_stops
     assert (s.part, s.model, s.category, s.tool, s.request_id, s.message_id) == ("tool", "Model Y", "cyber", "WebFetch", "req_1", "msg_2")
-    assert normalize_event({"type": "system", "subtype": "informational", "content": "a notice"}) == {"type": "notice", "text": "a notice"}
+    assert normalize_event({"type": "system", "subtype": "informational", "content": "words"}) == {"type": "session_line", "text": "words"}
 
 
 def test_one_the_result_counts_beyond_those_read_is_unread():

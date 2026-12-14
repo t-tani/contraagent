@@ -1,5 +1,6 @@
 // The demo pipeline's runs (demo agent, no pauses): failover, resends, refused
-// inputs, transcripts and contracts for the monitor to show.
+// inputs, transcripts and contracts for the monitor to show; and a run whose task
+// emits rows and is sent notices (survey.py).
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +13,11 @@ export default function globalSetup(): void {
   const project = fileURLToPath(new URL('../..', import.meta.url));
   // An earlier run of the nested flow over one more bundle: the forecast of the demo's `analyse` run.
   execFileSync('uv', ['run', '--project', project, 'python', fileURLToPath(new URL('./earlier.py', import.meta.url))], {
+    cwd: where,
+    stdio: 'inherit',
+  });
+  // A run whose survey emits rows and is sent notices, before the demo's: it is not the latest run.
+  execFileSync('uv', ['run', '--project', project, 'python', fileURLToPath(new URL('./survey.py', import.meta.url))], {
     cwd: where,
     stdio: 'inherit',
   });

@@ -47,6 +47,7 @@ NAMES = (
     "logs",
     "changes",
     "notices",
+    "emitted",
 )
 PARTS = {name: _module(f"{name}_scenarios") for name in NAMES}
 COMMITTED = {name: [json.loads(line) for line in part.FILE.read_text(encoding="utf-8").splitlines()] for name, part in PARTS.items()}
@@ -102,9 +103,9 @@ def test_flow_code_that_outlives_its_run_leaves_its_record_alone():
     flow = PARTS["flow"]
     twice = [["keep", [["keep", [["never"]]], ["never"]]], ["never"]]  # past both of the driver's cancels
     scenario = {"flow": [["task", [["group", [twice, twice]]], False]], "order": 3, "pastGrace": False, "lateAttach": False}
-    ops, shown = flow._run({**scenario, "replay": [], "own": [], "ops": []})
+    ops, shown = flow._run({**scenario, "replay": [], "own": [], "emits": [], "ops": []})
     kept = json.loads(json.dumps([ops, shown]))
-    flow._run({**scenario, "flow": [], "replay": [], "own": [], "ops": []})  # the next run lets the first driver go
+    flow._run({**scenario, "flow": [], "replay": [], "own": [], "emits": [], "ops": []})  # the next run lets the first driver go
     gc.collect()
     assert [ops, shown] == kept
 

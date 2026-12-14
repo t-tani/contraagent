@@ -63,9 +63,21 @@ import { correctionCount } from '../../adapters/filters.js';
 import { checkMessage } from '../../adapters/transcript/rounds.js';
 import { agentLabel, launchWho, whoTags, type Who } from '../../adapters/transcript/who.js';
 import { correctionsOf, hadSession, isPy, notStartedWhy, stateOf, type TaskContext } from './context.js';
+import { noticesSection } from './notices.js';
 
 /** Keys of `TaskDetail` the header shows itself; any other key (a `task_detail` callback's) is shown as JSON. */
-const SHOWN_KEYS = new Set(['key', 'rows', 'launches', 'stream', 'task_detail_error', 'definition', 'io', 'row_extras']);
+const SHOWN_KEYS = new Set([
+  'key',
+  'rows',
+  'launches',
+  'stream',
+  'task_detail_error',
+  'definition',
+  'io',
+  'row_extras',
+  'emitted',
+  'notices',
+]);
 
 /** What happened to a task, as its header says it (`verdict`). */
 interface Verdict {
@@ -228,6 +240,7 @@ export function taskHeader(
         ${quotaLine(c, tries)}
         ${attemptChips(c, tries)}
         ${customLine(tries, d.row_extras ?? [])}
+        ${noticesSection(c)}
         ${searchFold(tries, onSearch)}
         ${changesFold(tries)}
         ${safetyFold(tries)}

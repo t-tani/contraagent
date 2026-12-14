@@ -4,7 +4,7 @@ One launch is one `agy -p` in the launch's cwd, its events read as they arrive
 (`wire.StreamReader`). agy has no flag for a plugin, a system prompt or an MCP server: it
 finds them in the `.agents/` directory of each folder of its workspace. So a launch gets a
 directory of its own, made afresh in its scratch directory and added to the workspace
-(`--add-dir`), whose `.agents/` holds what the task gives it (checked against agy 1.5.9):
+(`--add-dir`), whose `.agents/` holds what the task gives it (checked against agy 1.5.9 and 1.5.30):
 
 - `skills/<name>/`: a copy of each skill of the launch's plugins. agy does not follow a
   symbolic link to a skill, and does not read a `skills.json` of an added folder.
@@ -27,7 +27,7 @@ directory and of the directories above it up to the repository's root (`AGENTS.m
 light launch.
 
 A launch runs in agy's `auto` mode, set in the settings of the launch alone (`agentMode`),
-whatever mode the user saved (checked against agy 1.5.9). In `auto` mode agy edits files
+whatever mode the user saved (checked against agy 1.5.9 and 1.5.30). In `auto` mode agy edits files
 without asking, runs each command in its terminal sandbox, and reviews a command that
 asks to leave the sandbox itself: one it lets through runs. agy's sandbox has no network
 by itself, and gets the domains a permission rule lets agy read (`read_url`). A launch
@@ -49,8 +49,8 @@ launch's scratch directory.
 `Limits.max_turns` and `context_budget` are enforced by contraagent, from the tokens each
 response reports; agy reports no cost, so `max_budget_usd` is not enforced.
 
-A model id names its reasoning level (`gemini-3.8-flash-high`), or lacks one and takes
-`Launch.effort` (`gemini-3.8-flash` and `--effort high`). agy refuses an effort beside an
+A model id names its reasoning level (`gemini-4-neon-low`), or lacks one and takes
+`Launch.effort` (`gemini-4-neon` and `--effort low`). agy refuses an effort beside an
 id that names a level, so `effort` is passed only with an id that names none (`_effort`).
 """
 
@@ -426,8 +426,8 @@ class AgyBackend(ResumeById, Backend):
 
     def _effort(self, launch: Launch) -> str | None:
         """The `--effort` a launch takes, or None. agy names a model's reasoning level in its
-        id (`gemini-3.8-flash-high`) or takes it beside the id that lacks one
-        (`gemini-3.8-flash` and `--effort high`), and refuses an effort beside an id that
+        id (`gemini-4-neon-low`) or takes it beside the id that lacks one
+        (`gemini-4-neon` and `--effort low`), and refuses an effort beside an id that
         names a level, or beside a model that has none (checked against agy 1.5.9). So
         `Launch.effort` is passed only with a model id that names no level, and not for one
         `agy models` lists as it is, with no level to choose."""
@@ -508,7 +508,7 @@ class AgyBackend(ResumeById, Backend):
 
     def read_models(self) -> dict[str, int | None] | None:
         """The model ids `agy models` lists for the login, each also without its reasoning
-        level (`--model gemini-3.8-flash --effort high`); None when it cannot be read. agy
+        level (`--model gemini-4-neon --effort low`); None when it cannot be read. agy
         lists no context window."""
         labels = self._labels()
         return dict.fromkeys(catalogue.model_ids(labels)) if labels else None

@@ -62,3 +62,10 @@ test('an export opens with no server: its views, when it was written, and what i
   expect(asked.filter((p) => p.startsWith('/api/') || p.startsWith('/events'))).toEqual([]);
   expect(asked.some((p) => p.startsWith('/data/runs/docs/'))).toBe(true);
 });
+
+test("an export holds a task's emitted rows and its notices", async ({ page }) => {
+  await page.goto(`${ORIGIN}/?run=survey&tab=stream&key=survey-billing&view=emitted`);
+  const view = page.locator('ca-task-view');
+  await expect(view.locator('.erows tbody tr')).toHaveCount(3);
+  await expect(view.locator('.notices .nt')).toHaveCount(2);
+});

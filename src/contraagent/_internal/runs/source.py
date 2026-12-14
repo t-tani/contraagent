@@ -129,7 +129,8 @@ class RunSource(Protocol):
         ...
 
     def logs(self, run: str) -> list[str]:
-        """The layout names of the run's logs: `layout.LOGS`, the transcripts, the pipeline logs."""
+        """The layout names of the run's logs: `layout.LOGS`, the transcripts, the tasks'
+        emitted rows and notices (`layout.TASK_LOGS`), the pipeline logs."""
         ...
 
     def documents(self, run: str) -> list[str]:
@@ -347,8 +348,9 @@ class DirectorySource:
     def logs(self, run: str) -> list[str]:
         own = [log for log in layout.LOGS if self.path(run, log).is_file()]
         streams = [f"{layout.STREAMS}/{n}{layout.STREAM_SUFFIX}" for n in self._names(run, layout.STREAMS, layout.STREAM_SUFFIX)]
+        tasks = [f"{folder}/{n}.jsonl" for folder in layout.TASK_LOGS for n in self._names(run, folder, ".jsonl")]
         mine = [f"{layout.PIPELINE}/{n}.jsonl" for n in self._names(run, layout.PIPELINE, ".jsonl")]
-        return own + streams + mine
+        return own + streams + tasks + mine
 
     def documents(self, run: str) -> list[str]:
         out = [d for d in (layout.RUN_INFO, layout.CURSOR) if self.path(run, d).is_file()]
@@ -544,8 +546,10 @@ class MemorySource:
         held = self._run(run)
         own = [log for log in layout.LOGS if isinstance(held.get(log), list)]
         streams = sorted(n for n, v in held.items() if isinstance(v, list) and _in_folder(n, layout.STREAMS, layout.STREAM_SUFFIX))
+        logs = [n for n, v in held.items() if isinstance(v, list)]
+        tasks = [n for f in layout.TASK_LOGS for n in sorted(n for n in logs if _in_folder(n, f, ".jsonl"))]
         mine = sorted(n for n, v in held.items() if isinstance(v, list) and _in_folder(n, layout.PIPELINE, ".jsonl"))
-        return own + streams + mine
+        return own + streams + tasks + mine
 
     def documents(self, run: str) -> list[str]:
         held = self._run(run)

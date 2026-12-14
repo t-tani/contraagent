@@ -6,7 +6,8 @@ import Contraagent.Dispatch.Flow
 `Reachable` holds of the driver's record after any calls, in any order, from the empty
 record. A Task is created under a flow call only when the driver holds that flow call: the
 driver numbers a Task under the flow call whose code runs when that is one of its own, and
-as a top flow call otherwise (`_make_task`).
+as a top flow call otherwise (`_make_task`). A property that holds of every record the
+driver reaches is proved for each function, and then by induction on `Reachable`.
 -/
 
 namespace Contraagent
@@ -34,6 +35,10 @@ inductive Reachable (replay : List (Key × Nat)) : FlowDriverState → Prop
   | endStuck {s} (ready : Bool) : Reachable replay s → Reachable replay (s.endStuck ready)
   | cancelRest {s} : Reachable replay s → Reachable replay s.cancelRest
   | closeRest {s} : Reachable replay s → Reachable replay s.closeRest
+  | emitted {s} (key : Key) : Reachable replay s → Reachable replay (s.emitted key)
+  | iterate {s} (call : FlowCallPath) (key : Key) : Reachable replay s → Reachable replay (s.iterate call key).1
+  | nextRow {s} (call : FlowCallPath) (id : Nat) : Reachable replay s → Reachable replay (s.nextRow call id).1
+  | closeRows {s} (id : Nat) : Reachable replay s → Reachable replay (s.closeRows id)
 
 end FlowDriverState
 

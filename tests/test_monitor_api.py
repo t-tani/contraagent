@@ -4,6 +4,7 @@ import asyncio
 import importlib.util
 import json
 import re
+import shutil
 from pathlib import Path
 
 import pytest
@@ -16,10 +17,11 @@ from pydantic import TypeAdapter
 
 from contraagent._internal.cli import main as cli_main
 from contraagent._internal.commandline import base_path
-from contraagent._internal.monitor import api, server
+from contraagent._internal.monitor import api, core, server
+from contraagent._internal.runs.liveness import StaticLiveness, empty_snapshot
 from contraagent._internal.runs.names import BadName, check_name
 from contraagent.backends import normalize_stream_line
-from contraagent.monitor import Monitor, Panel
+from contraagent.monitor import DirectorySource, Monitor, Panel
 
 
 def client_for(monitor: Monitor, **kwargs) -> TestClient:
@@ -96,7 +98,7 @@ OMP = [
         },
         api.ToolResultEchoEvent,
     ),
-    ({"type": "message_end", "message": {"role": "custom", "content": [{"type": "text", "content": "note"}]}}, api.NoticeEvent),
+    ({"type": "message_end", "message": {"role": "custom", "content": [{"type": "text", "content": "note"}]}}, api.SessionLineEvent),
     ({"type": "message_end", "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": "hm"}]}}, api.MessageEvent),
     ({"type": "message_start", "message": {"role": "user", "content": [{"type": "text", "text": "do it"}]}}, api.MessageEvent),
     ({"type": "turn_end", "message": {"content": [{"type": "thinking", "thinking": "done"}]}}, api.MessageEvent),
@@ -112,8 +114,8 @@ CLAUDE = [
         api.ToolStartEvent,
     ),
     ({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}}, api.ToolEndEvent),
-    ({"type": "system", "subtype": "init", "model": "m"}, api.NoticeEvent),
-    ({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed"}}, api.NoticeEvent),
+    ({"type": "system", "subtype": "init", "model": "m"}, api.SessionLineEvent),
+    ({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed"}}, api.SessionLineEvent),
 ]
 
 
@@ -179,6 +181,8 @@ def test_the_contract_is_served_and_describes_the_live_feeds(tmp_path):
         "OutputsMessage",
         "ForecastMessage",
         "CursorMessage",
+        "EmittedMessage",
+        "NoticesMessage",
         "PanelMessage",
         "ReadyMessage",
     }
@@ -600,6 +604,133 @@ def test_the_live_feed_sends_the_plan_when_a_flow_call_ends(review_run, tmp_path
         raise AssertionError("the feed ended")
 
     assert asyncio.run(asyncio.wait_for(feed(), 30)) == ["running", "raised"]
+
+
+def test_a_task_s_emitted_rows_and_notices_are_in_its_detail_and_come_by_the_run_feed(demo_runs, tmp_path, monkeypatch):
+    """The detail holds the rows by life and the notices in the order of their log, a refused
+    one at its place; the feed sends every row on connect and then only the new ones, and the
+    notices whole whenever they change, none for a task whose log holds no notice."""
+    monkeypatch.setattr(server, "TICK_S", 0.01)
+    shutil.copytree(demo_runs / "docs", tmp_path / "docs")
+    run, key = tmp_path / "docs", "review-gamma"
+    (run / "emitted").mkdir()
+    rows = run / "emitted" / "review-gamma.jsonl"
+    rows.write_text(
+        '{"life": 0, "began": true, "at": "2026-10-13T00:00:01+00:00"}\n'
+        '{"life": 0, "seq": 0, "attempt": 0, "session": "0.a1", "row": {"id": "f1"}, "at": "2026-10-13T00:00:02+00:00"}\n'
+        '{"life": 0, "ended": true, "count": 1, "at": "2026-10-13T00:00:03+00:00"}\n'
+        '{"life": 1, "began": true, "at": "2026-10-14T00:00:01+00:00"}\n',
+        newline="\n",
+    )
+    notices = run / "notices" / "review-gamma.jsonl"
+    notices.parent.mkdir(exist_ok=True)
+    notices.write_text(
+        '{"sent": "Look at the tests too.", "at": "2026-10-13T00:00:02+00:00"}\n'
+        '{"refused": "full", "text": "Stop.", "at": "2026-10-13T00:00:02+00:00"}\n'
+        '{"sent": "Stop after f1.", "sender": "flow", "at": "2026-10-13T00:00:02+00:00"}\n'
+        '{"handed": [0, 1], "session": "0.a1", "point": "turn", "at": "2026-10-13T00:00:04+00:00"}\n'
+        '{"handed": [0], "session": "1.b2", "point": "start", "at": "2026-10-13T00:00:05+00:00"}\n',
+        newline="\n",
+    )
+    (run / "notices" / "write-gamma.jsonl").write_text('{"closed": true}\n', newline="\n")
+    # review-gamma runs again: the feed looks at its logs at every tick
+    launch = {"pid": 1, "age_s": 1, "cmd": "", "full_cmd": "", "key": key, "kind": "review", "unit": "gamma"}
+    launch |= {"role": "", "model": "", "plugin": ""}
+    snap = empty_snapshot("docs", json.loads((run / "run.json").read_text()), True) | {"launches": [launch]}
+    mon = Monitor(tmp_path, liveness=StaticLiveness(DirectorySource(tmp_path), live=["docs"], snapshots={"docs": snap}))
+    detail = json.loads(client_for(mon).get(f"/api/runs/docs/task/{key}").text)
+    assert [(life["life"], [r["row"] for r in life["rows"]], life["ended"], life["count"]) for life in detail["emitted"]] == [
+        (0, [{"id": "f1"}], True, 1),
+        (1, [], False, None),
+    ]
+    assert [
+        (n["number"], n["sender"], n.get("refused"), [h["point"] for h in n["handed"]] if "handed" in n else None)
+        for n in detail["notices"]
+    ] == [
+        (0, "person", None, ["turn", "start"]),
+        (None, "flow", "full", None),
+        (1, "flow", None, ["turn"]),
+    ]
+    assert mon.task_detail("docs", "write-gamma")["emitted"] == [] == mon.task_detail("docs", "write-gamma")["notices"]
+
+    async def feed() -> list[tuple[str, dict]]:
+        async def connected() -> bool:
+            return False
+
+        got: list[tuple[str, dict]] = []
+        async for msg in server.run_feed(mon, "docs", connected):
+            if msg["event"] in ("emitted", "notices"):
+                got.append((msg["event"], json.loads(msg["data"])))
+            if msg["event"] == "ready":
+                with open(rows, "a", encoding="utf-8", newline="\n") as f:
+                    f.write('{"life": 1, "seq": 0, "attempt": 0, "session": "0.c3", "row": {"id": "f9"}}\n')
+                with open(notices, "a", encoding="utf-8", newline="\n") as f:
+                    f.write('{"handed": [1], "session": "1.b2", "point": "final"}\n')
+            if len(got) == 4:
+                return got
+        raise AssertionError("the feed ended")
+
+    first_rows, first_notices, new_rows, new_notices = asyncio.run(asyncio.wait_for(feed(), 30))
+    assert first_rows == ("emitted", {"key": key, "lives": detail["emitted"]})
+    assert first_notices == ("notices", {"key": key, "notices": detail["notices"]})
+    assert new_rows == (
+        "emitted",
+        {
+            "key": key,
+            "lives": [
+                {
+                    "life": 1,
+                    "rows": [{"seq": 0, "attempt": 0, "session": "0.c3", "at": "", "row": {"id": "f9"}}],
+                    "ended": False,
+                    "count": None,
+                }
+            ],
+        },
+    )
+    assert new_notices[0] == "notices" and [h["point"] for h in new_notices[1]["notices"][2]["handed"]] == ["turn", "final"]
+
+
+def test_the_run_feed_sends_a_notice_refused_to_a_task_that_ended(demo_runs, tmp_path, monkeypatch):
+    """Flow code that sends a notice to a task that ended has it refused into the task's log,
+    and the plan does not change: the feed of a live run sends it all the same, by a look at
+    such logs at a slower rate (`ENDED_NOTICES_S`); a run that is not live has no such look."""
+    monkeypatch.setattr(server, "TICK_S", 0.01)
+    monkeypatch.setattr(core, "TASK_LOGS_S", 0.0)
+    monkeypatch.setattr(core, "ENDED_NOTICES_S", 0.05)
+    shutil.copytree(demo_runs / "docs", tmp_path / "docs")
+    run, key = tmp_path / "docs", "summarize-alpha"
+    log = run / "notices" / f"{key}.jsonl"
+    log.parent.mkdir(exist_ok=True)
+    log.write_text('{"closed": true, "at": "2026-10-13T00:00:01+00:00"}\n', newline="\n")
+    refusal = '{"refused": "ended", "text": "Stop.", "at": "2026-10-13T00:00:02+00:00"}\n'
+    snap = empty_snapshot("docs", json.loads((run / "run.json").read_text()), True)
+    mon = Monitor(tmp_path, liveness=StaticLiveness(DirectorySource(tmp_path), live=["docs"], snapshots={"docs": snap}))
+    assert next(n for n in mon.plan("docs")["nodes"] if n["key"] == key)["state"] == "done"
+
+    async def feed() -> tuple[int, dict]:
+        async def connected() -> bool:
+            return False
+
+        plans = 0
+        async for msg in server.run_feed(mon, "docs", connected):
+            plans += msg["event"] == "plan"
+            if msg["event"] == "ready":
+                with open(log, "a", encoding="utf-8", newline="\n") as f:
+                    f.write(refusal)
+            if msg["event"] == "notices":
+                return plans, json.loads(msg["data"])
+        raise AssertionError("the feed ended")
+
+    plans, sent = asyncio.run(asyncio.wait_for(feed(), 30))
+    assert plans == 1  # sent on connect only: the plan did not change
+    assert sent["key"] == key
+    assert [(n["number"], n["sender"], n["text"], n["refused"]) for n in sent["notices"]] == [(None, "flow", "Stop.", "ended")]
+
+    stopped = Monitor(tmp_path, liveness=StaticLiveness(DirectorySource(tmp_path), live=[]))
+    before = dict((name, size) for _, name, size in stopped._task_logs("docs"))
+    with open(log, "a", encoding="utf-8", newline="\n") as f:
+        f.write(refusal)
+    assert dict((name, size) for _, name, size in stopped._task_logs("docs")) == before  # the plan alone says when to look
 
 
 def test_a_task_detail_is_one_task_key(demo_runs):

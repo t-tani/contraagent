@@ -43,7 +43,7 @@ from contraagent._internal.backends.credentials import (
     model_provider,
     secret_value,
 )
-from contraagent._internal.backends.launch import Launch, LaunchResult, Stop, readable_roots, writable_out
+from contraagent._internal.backends.launch import Launch, LaunchResult, Stop, allowed_mcp_tools, readable_roots, writable_out
 from contraagent._internal.backends.opencode import catalogue
 from contraagent._internal.backends.opencode import wire as opencode_wire
 from contraagent._internal.backends.opencode_key import OpencodeKeyAccount
@@ -109,6 +109,16 @@ def _patterns(key: str, pattern: str, cwd: Path) -> list[str]:
     return [pattern]
 
 
+def mcp_permission(tool: str) -> str | None:
+    """An MCP tool in Claude Code's name as opencode's permission: `mcp__<server>__<tool>` as
+    `<server>_<tool>`, the name opencode gives the tool, and `mcp__<server>` (every tool of
+    it) as `<server>_*`; None for a name of another tool."""
+    if not tool.startswith("mcp__"):
+        return None
+    server, _, name = tool.removeprefix("mcp__").partition("__")
+    return f"{server}_{name or '*'}" if server else None
+
+
 def permission_rules(denied: tuple[str, ...], permission: dict[str, Any], cwd: Path) -> dict[str, Any]:
     """`permission` (opencode's, from a role's `tools:`) narrowed by `Limits.disallowed_tools`
     (Claude Code's names and patterns: `Bash(git push:*)`, `Read(secrets/**)`, `WebFetch`):
@@ -120,7 +130,7 @@ def permission_rules(denied: tuple[str, ...], permission: dict[str, Any], cwd: P
         m = _RULE_RE.match(rule.strip())
         if not m:
             continue
-        key = OpencodeBackend.PERMISSION_OF.get(m.group(1), m.group(1).lower())
+        key = mcp_permission(m.group(1)) or OpencodeBackend.PERMISSION_OF.get(m.group(1), m.group(1).lower())
         pattern = m.group(2)
         had = out.get(key, out.get("*", "allow"))
         if not pattern:
@@ -288,6 +298,7 @@ class OpencodeBackend(OpencodeKeyAccount, Backend):
         hooks = [(Path(p).resolve() / HOOKS_FILE).as_uri() for p in launch.plugin_dirs if (Path(p) / HOOKS_FILE).is_file()]
         if hooks:
             cfg["plugin"] = hooks
+        servers: dict[str, Any] = {}
         if launch.mcp_config:
             servers = mcp_servers(launch.mcp_config) if Path(launch.mcp_config).is_file() else {}
             if servers:
@@ -297,7 +308,10 @@ class OpencodeBackend(OpencodeKeyAccount, Backend):
         if launch.tools:
             allowed = list(launch.tools)
         if allowed is not None:
-            permission = {"*": "deny", **{self.PERMISSION_OF.get(t, t.lower()): "allow" for t in allowed}}
+            permission = {"*": "deny", **{mcp_permission(t) or self.PERMISSION_OF.get(t, t.lower()): "allow" for t in allowed}}
+        # An MCP tool the launch allows (`allowed_mcp_tools`), after the role's rules, so it outranks
+        # its `"*": "deny"`: opencode names it `<server>_<tool>`.
+        permission |= {f"{name}_{tool}": "allow" for name in servers for tool in allowed_mcp_tools(launch, name)}
         permission = permission_rules(launch.limits.disallowed_tools, permission, Path(launch.cwd))
         out = writable_out(launch)
         # The run's `out/`, where the agent writes its outputs, and the input roots, where it

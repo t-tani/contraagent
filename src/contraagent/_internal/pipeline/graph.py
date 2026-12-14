@@ -97,7 +97,7 @@ from pydantic_core import PydanticSerializationError, to_jsonable_python
 from contraagent._internal.contracts.contract import OutputContract, check_file
 from contraagent._internal.contracts.input_file import BINDINGS, OUT, Bound, InputFile, bind, changed
 from contraagent._internal.contracts.rows import RowsFile, is_rows, row_of, rows_text
-from contraagent._internal.dispatch.flow import TaskFailed, result_or_raise
+from contraagent._internal.dispatch.flow import EmittedRows, TaskFailed, result_or_raise
 from contraagent._internal.dispatch.flowloop import not_flow_code
 from contraagent._internal.dispatch.python_task import PythonTaskPayload
 from contraagent._internal.dispatch.records import Frame
@@ -146,7 +146,10 @@ class Pending[Out]:
     """A task's future output. Await it in an async flow (its checked output, or
     `TaskFailed` / `TaskDeferred`) and pass the value on, give it in another task's
     `.options(after=[...])` for an order with no output passed on, or read `.output` after
-    the run. A task is never given a `Pending` among its params: that raises TypeError."""
+    the run. A task is never given a `Pending` among its params: that raises TypeError.
+
+    While the task runs, an async flow reads the rows it emits (`emitted`, for a kind that
+    declares `emits=`) and sends it notices (`notify`)."""
 
     _node: Node
     _graph: Graph
@@ -223,6 +226,64 @@ class Pending[Out]:
             value = chk.value.root if isinstance(chk.value, RootModel) else chk.value
             self._value = value
         return self._value
+
+    def emitted(self) -> EmittedRows[Any]:
+        """The rows the task emits while it runs, for flow code to read as they come: `async for
+        row in pending.emitted()` gives each row once, an instance of the model its kind
+        declares (`agent_task(emits=)`, `@python_task(emits=)`), in the order the task emitted
+        them, from the first, and ends once the task's result is given, whatever the task ended
+        with; `await pending` then gives its output, or raises `TaskFailed` / `TaskDeferred`.
+        The rows a task emitted before it failed stay emitted, and flow code may use them. Each
+        call returns a new `EmittedRows`, which reads every row from the first, whatever another
+        one read; it queues the task as an await does. Read it in the flow call that made it.
+
+        `async with pending.emitted() as rows:` stops reading where the block ends: a task called
+        with `.options(cancellable=True)` is then cancelled when no flow call waits for it any
+        more. On a resume, a task that is skipped gives the rows its recorded run emitted, in
+        their order, before its result; a task that runs again emits its rows anew.
+
+        TypeError for a task whose kind declares no `emits`; RuntimeError outside the code of an
+        async flow that a run drives."""
+        model = getattr(self._node.spec, "emits", None)
+        if model is None:
+            kind = self._node.spec.kind
+            raise TypeError(
+                f"{self.key}: its kind {kind!r} emits no rows; declare the model of a row: agent_task({kind!r}, emits=Model, ...) "
+                "or @python_task(emits=Model)"
+            )
+        driver = self._graph.driver
+        if driver is None:
+            raise RuntimeError(f"{self.key}: emitted rows are read in an async flow that Pipeline.run runs")
+        return driver.iterate(self)
+
+    def notify(self, text: str) -> None:
+        """Send the running task a notice from flow code: `text`, which each session of its coding
+        agent is handed at its next turn (`contraagent docs concepts`, notice), or its Python
+        function when it next asks (`contraagent.notices()`). It returns at once, and nothing:
+        whether the notice is sent, and its number among the task's notices, depend on when the
+        task's sessions end, which the flow does not see. A notice sent after the task's last
+        session and before its end is sent, and handed to no session; one to a task that a resume
+        skips is refused. So flow code does not branch on a notice: what it does next depends on
+        the rows and the results it is given, and the flow takes the same path on a resume.
+
+        The task's notices log records each notice, and a refused one with why and its text, the
+        first `max_notice_length` characters of a longer one: the task ended (or was deferred),
+        its current life holds `max_notices` notices already (of flow code and of a person
+        together), or the text is longer than `max_notice_length` characters (`[defaults]`,
+        `[tasks.<kind>]`, `agent_task(max_notices=, max_notice_length=)`,
+        `@python_task(max_notices=, max_notice_length=)`; 100 and 4000 when none gives them). A
+        refusal raises nothing.
+
+        A resume never skips a task that flow code sent a notice that was not refused: its
+        output may depend on it, and flow code that runs again sends its own. A notice of flow
+        code is handed only in the run's invocation that sent it. TypeError for a text that is
+        not a string or is empty."""
+        if not isinstance(text, str) or not text.strip():
+            raise TypeError(f"{self.key}: a notice is a text with something in it, not {text!r}")
+        with not_flow_code():  # contraagent's own work, not the flow step's (`FlowLoop.slow_s`)
+            notify = self._graph.notify
+            if notify is not None:
+                notify(self._graph.task_of(self._node), text)
 
     def __await__(self) -> Generator[Any, None, Out]:
         """Wait for the task in an async flow: its checked output (`Graph.answer`)."""
@@ -346,6 +407,8 @@ class Graph:
     under; default: this process's.
     `input_roots`: the run's input roots by name (`Pipeline(input_roots=)`), each directory
     absolute; `roots` holds them and `out`, the run's `out/`.
+    `notify(task, text)`: sends `task` a notice of flow code (`Pending.notify`); None until
+    the run sets it (a check sends none).
     """
 
     def __init__(
@@ -367,6 +430,7 @@ class Graph:
         #: The run-wide override's credential (`Overrides.credential`): it outranks a task call's.
         self.credential_override = ""
         self.tail: Callable[[Task], float | None] | None = None
+        self.notify: Callable[[Task, str], None] | None = None
         self.stub: Any = None
         self.run_id = ""
         self._by_key: dict[str, Node] = {}
@@ -620,6 +684,24 @@ class Graph:
         """The file that holds `task`'s output; None for a task that has none."""
         node = self._by_key.get(task.key)
         return node.output_path if node is not None else None
+
+    def emits(self, task: Task) -> bool:
+        """Whether `task`'s kind declares emitted rows (`agent_task(emits=)`, `@python_task(emits=)`):
+        a life of them begins as it first starts in an invocation, and its journal row names the
+        life of them its attempt belongs to (journal `emitted_life`)."""
+        return self.emits_model(task.key) is not None
+
+    def spec_of(self, key: str) -> Any:
+        """The declaration of the task of `key` (an `AgentTask` or a `PythonTask`); None for a
+        key of no task of the graph."""
+        node = self._by_key.get(key)
+        return node.spec if node is not None else None
+
+    def emits_model(self, key: str) -> type[BaseModel] | None:
+        """The model of the rows the task of `key` emits; None for a kind that emits none, or a
+        key of no task of the graph."""
+        node = self._by_key.get(key)
+        return getattr(node.spec, "emits", None) if node is not None else None
 
     def output_reads(self, task: Task) -> bool:
         """Whether `task`'s output file reads under its current output schema, as the flow
@@ -906,6 +988,8 @@ class Graph:
                 retries=node.spec.retries,
                 retry_on=node.spec.retry_on,
                 params=copy.deepcopy(node.params),
+                emits=node.spec.emits,
+                max_emitted=node.spec.max_emitted,
             ),
         )
 

@@ -123,7 +123,7 @@ def test_a_denied_tool_call_is_a_permission_denial(version):
 def test_the_monitor_renders_a_recording(version):
     lines = [json.dumps(ev) for ev in events(version, "json")]
     shown = [e for line in lines for e in normalize_stream_line("agy", line)]
-    assert shown[0]["type"] == "notice" and shown[0]["text"].startswith("session started: ")
+    assert shown[0]["type"] == "session_line" and shown[0]["text"].startswith("session started: ")
     starts = [e for e in shown if e["type"] == "tool_execution_start"]
     ends = [e for e in shown if e["type"] == "tool_execution_end"]
     assert [e["tool"] for e in starts] == ["read_file", "run_command"]

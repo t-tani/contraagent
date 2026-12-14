@@ -5,12 +5,15 @@
 * `append_lines`: lines appended to a log, each whole; with `fsync`, on disk when it
   returns. `open_log` and `write_all` are its parts, for a writer that holds a log open.
   A last line cut short (a write that failed, a process killed as it wrote) is ended by
-  the next write, so it spoils no line but itself.
+  the next write, so it spoils no line but itself. `end_line` ends it at once.
+* `folder_locked`: the lock of a folder of logs that several writers change, one change
+  after another (the tasks' notices, their emitted rows).
 * `read_lines` (by line number) and `lines_at` (by byte offset, for a reader that keeps
   its place): a log's **complete** lines. A line is complete when its newline is written;
   a last line without one is still being written, and no reader sees it until it is
   complete. `seek_line` turns a line number into a byte offset; `last_line` reads the
-  last complete line from the end.
+  last complete line from the end. `read_on`: the complete lines appended since a reader's
+  `Place`, or every line again when the log was replaced.
 * `parse_rows`: the JSON objects of lines, for a reader of what a run left; a line that
   does not parse, or is not an object, is skipped.
 * `read_log`, `read_rows`: a whole log for a reader that rests on it: empty only when it
@@ -23,17 +26,19 @@ transcript is a coding agent's raw output.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import secrets
 import stat
 import threading
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable, Iterator
 from pathlib import Path
 from typing import Any, BinaryIO, NamedTuple
 
 from contraagent._internal.platform import sharing
 from contraagent._internal.platform.flushing import flush_file, flush_folder
+from contraagent._internal.platform.locks import locks
 
 #: How much of a log is read at a time while looking for a newline or counting lines.
 BLOCK = 1 << 20
@@ -149,6 +154,62 @@ def append_lines(path: str | os.PathLike[str], lines: Iterable[str], *, fsync: b
         os.close(log.fd)
 
 
+def end_line(path: str | os.PathLike[str]) -> bool:
+    """End the last line of the log `path` when its write was cut: a newline is written after
+    it, on disk when this returns. The caller is the log's one writer (`open_log`). A log
+    whose last line is ended, an empty one, an absent one and a folder in its place are left
+    as they are. Whether a line was ended; `OSError` when it cannot be.
+
+    A cut line that holds a whole row but for its newline is a row once it is ended, and one
+    cut inside a row is a line that is no row. Ended by the next append, the line would become
+    a row only then, so a reader that read the log before that append, and counted its rows,
+    would find a row more afterwards, before the rows it counted. A run ends the cut line of
+    each of its logs as it opens, before it reads them (`Run`): what it reads then is what every
+    later read reads."""
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return False
+    except FileNotFoundError:
+        return False
+    fd = os.open(path, os.O_RDWR | os.O_APPEND | BINARY)
+    try:
+        size = os.fstat(fd).st_size
+        if not size:
+            return False
+        os.lseek(fd, size - 1, os.SEEK_SET)
+        if os.read(fd, 1) == b"\n":
+            return False
+        write_all(fd, b"\n")
+        flush_file(fd)
+        return True
+    finally:
+        os.close(fd)
+
+
+#: The file of a folder of logs whose lock `folder_locked` holds: no task's file is named so
+#: (`layout.file_name` never starts a name with `.`).
+FOLDER_LOCK = ".lock"
+
+
+@contextlib.contextmanager
+def folder_locked(log: str | os.PathLike[str]) -> Generator[None]:
+    """Hold the lock of the folder `log` is in while the block runs (`platform.locks`, on the
+    folder's `FOLDER_LOCK`, which this makes with the folder): the changes that hold it are
+    made one after another, whatever thread or process makes them. The lock is on a file of
+    its own, so a reader of a log is never refused the log."""
+    folder = Path(log).parent
+    folder.mkdir(parents=True, exist_ok=True)
+    fd = os.open(folder / FOLDER_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        locks.lock(fd)
+        try:
+            yield
+        finally:
+            locks.unlock(fd)
+    finally:
+        os.close(fd)
+
+
 def _decode(raw: list[bytes]) -> list[str]:
     # A newline byte is never inside a UTF-8 sequence, so each line decodes on its own.
     return [line.decode("utf-8", errors="replace") for line in raw]
@@ -217,6 +278,41 @@ def lines_at(
     with sharing.open_shared(path) as f:
         raw, end = _take(f, start, max_bytes, max_lines)
     return _decode(raw), end
+
+
+#: How many bytes of a log's first line a reader that keeps its place compares, to tell that
+#: the log was replaced (`read_on`).
+HEAD = 4096
+
+
+class Place(NamedTuple):
+    """Where a reader that keeps its place in a log is (`read_on`)."""
+
+    #: The file it read: its device and its inode.
+    file: tuple[int, int]
+    #: The file's first line with its newline, its first `HEAD` bytes when it is longer;
+    #: empty while the file has no complete line.
+    head: bytes
+    #: The byte offset after the last complete line it read.
+    offset: int
+
+
+def read_on(path: str | os.PathLike[str], place: Place | None) -> tuple[list[str], Place, bool]:
+    """The complete lines of the log `path` after `place`, without their newline, the place
+    after them, and whether they are the log's lines from its start instead: when `place` is
+    None, or the log is not the file `place` read (another device or inode), is shorter than
+    its offset, or begins with another first line, as a log replaced or written anew does. A
+    reader that keeps its place so reads each line of a log that is only appended to once.
+    `FileNotFoundError` when the log is absent, `OSError` when it cannot be read."""
+    with sharing.open_shared(path) as f:
+        st = os.fstat(f.fileno())
+        file = (st.st_dev, st.st_ino)
+        again = place is None or place.file != file or st.st_size < place.offset or f.read(len(place.head)) != place.head
+        start, head = (0, b"") if again or place is None else (place.offset, place.head)
+        raw, end = _take(f, start, None, None)
+    if not head and raw:  # read from the start: its first line is complete now
+        head = (raw[0] + b"\n")[:HEAD]
+    return _decode(raw), Place(file, head, end), again
 
 
 def last_line(path: str | os.PathLike[str]) -> str | None:

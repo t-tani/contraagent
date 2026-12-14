@@ -2,23 +2,50 @@
 # The notices of a task
 
 What `src/contraagent/_internal/runs/notices.py` decides: the notices sent to one task while
-it is queued or runs, and which of them each session of its coding agent is handed, and
-when. A task's notices are one log of the run (`notices/<key>.jsonl`), and every change of
-it appends one row under the lock of the run's notices, so the hooks of one launch that run at once
-(Codex runs the hooks of parallel tool calls together) and a sender in another process
-change it one after another.
+it is queued or runs, which of them each session of its coding agent, or its Python
+function, is handed, and when. A task's notices are one log of the run
+(`notices/<key>.jsonl`), and every change of it appends one row under the lock of the run's
+notices, so the hooks of one launch that run at once (Codex runs the hooks of parallel tool
+calls together) and the senders in other processes and on the flow loop change it one after
+another.
+
+A notice is sent by a person (`contraagent notice send`) or by flow code (`Pending.notify`),
+and numbered from 0 by its place among the notices sent. A send is refused when the task's
+current life ended (`ended`), when the current life holds `maxNotices` notices already
+(`full`), or when the text is longer than `maxLength` (`long`); a cap that is `none` refuses
+nothing. A refused notice of flow code is recorded (`refused`), so the run shows that it was
+not delivered, with no more of its text than `maxLength` characters (`recorded`), since every
+hook of the task reads the log; a refused notice of a person is not, since the command tells
+the person.
+
+A task's life is one run of it in one invocation of the run. The run closes the task's log
+as the task ends (`close`), as it is deferred, and as a running task is cancelled
+(`cancelOne` of `Pipeline/Pipeline.lean`); and as a resume of the same run opens it, it
+closes every log that the earlier invocation left open (a task deferred, or running when
+that invocation was killed), before it queues anything. A resume that queues the task again then begins a new life (`reopen`), as it
+queues it, so that a notice sent while the task is queued is held. A row's life is the number of
+`reopened` rows before it. The sessions of a life are handed every notice of a person, sent
+in any life, and the notices of flow code sent in that life only: flow code that runs again
+on a resume sends its notices again, and a person's notice stays in force. As the run writes
+a task's journal row, it records whether flow code sent the task's current life a notice
+(`notified`), and a resume runs a task again when its last row says so.
 
 A session is one session of the coding agent: the first round of a hop and the rounds that
 resume it. A fresh hop or a fresh attempt is a new session, which holds none of what the
-earlier ones were handed, so each session is handed every notice of the task. It is handed
-them at four points: as its first round begins (`start`, with the prompt), as a later round
-of it begins (`resume`, with that round's prompt), at a turn's end (`turn`, by the hook of
-its coding agent that runs after a turn's tool calls and before the next model call), and
-when the agent would stop (`final`: a notice handed then keeps the agent working).
+earlier ones were handed, so each session is handed every notice eligible in its life. It
+is handed them at four points: as its first round begins (`start`, with the prompt), as a
+later round of it begins (`resume`, with that round's prompt), at a turn's end (`turn`, by
+the hook of its coding agent that runs after a turn's tool calls and before the next model
+call), and when the agent would stop (`final`: a notice handed then keeps the agent
+working). A Python task reads its notices with `contraagent.notices()`: the task's attempt
+is its session, it is handed them when the function asks (`asked`), and the iteration ends
+once the current life ended (`ask`), so a cancel lets the function return.
 
-Left out: the text of a notice, who sent it and when, how each coding agent shows it to its
-model, and a write that was cut (`Runs/Files.lean`). A notice handed to a hook counts as
-handed: whether the model read it is not decided here.
+Left out: the text's meaning (only its length is read: no decision reads what a refusal
+records of it), when a notice was sent, the flow
+call that sent one and the causes and read positions it records, how each coding agent
+shows a notice to its model, and a write that was cut (`Runs/Files.lean`). A notice handed
+to a hook counts as handed: whether the model read it is not decided here.
 -/
 
 namespace Contraagent
@@ -29,24 +56,87 @@ inductive NoticePoint where
   | resume
   | turn
   | final
+  | asked
   deriving DecidableEq, Repr
 
-/-- A row of a task's notices log. `sent`: a notice, numbered from 0 by its place among the
-sent rows. `handed`: the notices of those numbers handed to the session `session` at
-`point`, in that order. `closed`: the task ended; no notice is sent or handed after it. -/
-inductive NoticeRow where
-  | sent (text : String)
-  | handed (session : String) (point : NoticePoint) (numbers : List Nat)
-  | closed
+/-- Who sent a notice (`Sender`): a person, with `contraagent notice send`, or flow code,
+with `Pending.notify`. -/
+inductive NoticeSender where
+  | person
+  | flow
   deriving DecidableEq, Repr
+
+/-- Why a send was refused (`Refusal`): the task's current life ended, it holds the most
+notices a life may hold, or the text is longer than a notice may be. -/
+inductive NoticeRefusal where
+  | ended
+  | full
+  | long
+  deriving DecidableEq, Repr
+
+/-- A row of a task's notices log. `sent`: a notice from `sender`, numbered from 0 by its
+place among the sent rows; a row that names no sender is a person's. `handed`: the notices
+of those numbers handed to the session `session` at `point`, in that order. `refused`: a
+notice of flow code that was not sent, and why; it is neither numbered nor handed. Its
+`text` is what `recorded` keeps of the notice's text, and `length` the whole text's length
+when that is its first characters only. `closed`: the task's current life ended; no notice
+is sent or handed after it in that life. `reopened`: a new life of the task began. -/
+inductive NoticeRow where
+  | sent (sender : NoticeSender) (text : String)
+  | handed (session : String) (point : NoticePoint) (numbers : List Nat)
+  | refused (reason : NoticeRefusal) (text : String) (length : Option Nat)
+  | closed
+  | reopened
+  deriving DecidableEq, Repr
+
+/-- A notice as the log holds it (`Notice`): who sent it and in which life. Its number is
+its place among the notices; its text is left out. -/
+structure Notice where
+  sender : NoticeSender
+  life : Nat
+  deriving DecidableEq, Repr
+
+/-- Whether a notice is eligible in life `life`, that is, handed to the sessions of that
+life: a person's in every life, flow code's only in the life it was sent in. -/
+def Notice.eligible (notice : Notice) (life : Nat) : Bool :=
+  match notice.sender with
+  | .person => true
+  | .flow => notice.life == life
 
 namespace Notices
 
 /-- How many notices were sent. -/
 def sentCount : List NoticeRow → Nat
   | [] => 0
-  | .sent _ :: rest => sentCount rest + 1
+  | .sent _ _ :: rest => sentCount rest + 1
   | _ :: rest => sentCount rest
+
+/-- The task's current life: how many `reopened` rows the log holds. -/
+def life : List NoticeRow → Nat
+  | [] => 0
+  | .reopened :: rest => life rest + 1
+  | _ :: rest => life rest
+
+/-- The notices of `log`, in the order sent, when its first row is of life `first`. -/
+def noticesFrom (first : Nat) : List NoticeRow → List Notice
+  | [] => []
+  | .sent sender _ :: rest => ⟨sender, first⟩ :: noticesFrom first rest
+  | .reopened :: rest => noticesFrom (first + 1) rest
+  | _ :: rest => noticesFrom first rest
+
+/-- The notices sent, in the order sent: notice `n` is at place `n`. -/
+def notices (log : List NoticeRow) : List Notice :=
+  noticesFrom 0 log
+
+/-- Whether notice `n` of `log` is eligible in life `life`; a number no notice has is not. -/
+def eligibleIn (life : Nat) (log : List NoticeRow) (n : Nat) : Bool :=
+  match (notices log)[n]? with
+  | some notice => notice.eligible life
+  | none => false
+
+/-- The numbers of the notices eligible in life `life`, in the order sent. -/
+def eligible (life : Nat) (log : List NoticeRow) : List Nat :=
+  (List.range (sentCount log)).filter (eligibleIn life log)
 
 /-- The numbers of the notices handed to `session`, in the order they were handed. -/
 def handedTo (session : String) : List NoticeRow → List Nat
@@ -60,34 +150,111 @@ def handings (session : String) (point : NoticePoint) : List NoticeRow → Nat
   | .handed s p _ :: rest => (if s == session && p == point then 1 else 0) + handings session point rest
   | _ :: rest => handings session point rest
 
-/-- Whether the task ended. -/
+/-- Whether the current life ended after `row`, given whether it had ended before it. -/
+def ends (ended : Bool) : NoticeRow → Bool
+  | .closed => true
+  | .reopened => false
+  | _ => ended
+
+/-- Whether the task's current life ended: the last of the `closed` and `reopened` rows is
+`closed`. -/
 def closed (log : List NoticeRow) : Bool :=
-  log.contains .closed
+  log.foldl ends false
 
-/-- The notices `session` was not handed yet, in the order they were sent (`pending`). -/
+/-- How many notices the current life holds after `row`, given how many it held before. -/
+def holds (count : Nat) : NoticeRow → Nat
+  | .sent _ _ => count + 1
+  | .reopened => 0
+  | _ => count
+
+/-- How many notices the current life holds: those sent since the last `reopened` row. -/
+def held (log : List NoticeRow) : Nat :=
+  log.foldl holds 0
+
+/-- The notices eligible in the current life that `session` was not handed yet, in the
+order they were sent (`pending`). -/
 def pending (session : String) (log : List NoticeRow) : List Nat :=
-  (List.range (sentCount log)).filter fun n => !(handedTo session log).contains n
+  (eligible (life log) log).filter fun n => !(handedTo session log).contains n
 
-/-- Send a notice (`send`): its number, or `none` when the task ended. -/
-def send (text : String) (log : List NoticeRow) : List NoticeRow × Option Nat :=
-  if closed log then (log, none) else (log ++ [.sent text], some (sentCount log))
+/-- Why `send` refuses `text` (`refusal`), in this order: the current life ended, it holds
+`maxNotices` notices already, or the text is longer than `maxLength`; `none` when it sends
+it. -/
+def refusal (text : String) (maxNotices maxLength : Option Nat) (log : List NoticeRow) :
+    Option NoticeRefusal :=
+  if closed log then some .ended
+  else if maxNotices.any (· ≤ held log) then some .full
+  else if maxLength.any (· < text.length) then some .long
+  else none
+
+/-- What the log records of the text of a refused notice under the cap `maxLength`
+(`recorded`): its first `maxLength` characters and its length, when it is longer; else the
+text, and no length. -/
+def recorded (text : String) (maxLength : Option Nat) : String × Option Nat :=
+  match maxLength with
+  | some cap => if cap < text.length then (String.ofList (text.toList.take cap), some text.length) else (text, none)
+  | none => (text, none)
+
+/-- The log after a send from `sender` under the cap `maxLength` was refused for `reason`: a
+refusal of flow code's notice is recorded, with what `recorded` keeps of its text; a person's
+is not. -/
+def refuse (sender : NoticeSender) (reason : NoticeRefusal) (text : String) (maxLength : Option Nat)
+    (log : List NoticeRow) : List NoticeRow :=
+  match sender with
+  | .person => log
+  | .flow => log ++ [.refused reason (recorded text maxLength).1 (recorded text maxLength).2]
+
+/-- Send a notice from `sender` (`send`), under the caps `maxNotices` and `maxLength`: its
+number, or `none` when it is refused. -/
+def send (sender : NoticeSender) (text : String) (maxNotices maxLength : Option Nat) (log : List NoticeRow) :
+    List NoticeRow × Option Nat :=
+  match refusal text maxNotices maxLength log with
+  | none => (log ++ [.sent sender text], some (sentCount log))
+  | some reason => (refuse sender reason text maxLength log, none)
 
 /-- Hand `session` at `point` the notices it was not handed yet (`take`): none once the
-task ended. -/
+current life ended. -/
 def take (session : String) (point : NoticePoint) (log : List NoticeRow) : List NoticeRow × List Nat :=
   if closed log then (log, [])
   else
     let numbers := pending session log
     if numbers.isEmpty then (log, []) else (log ++ [.handed session point numbers], numbers)
 
-/-- The task ended (`close`). -/
+/-- One round of `contraagent.notices()` in a Python task (`ask`): hand the task's attempt
+`session` the notices it was not handed yet, at `asked`, and whether the iteration ends,
+which it does once the current life ended. -/
+def ask (session : String) (log : List NoticeRow) : List NoticeRow × List Nat × Bool :=
+  if closed log then (log, [], true)
+  else
+    let (log, numbers) := take session .asked log
+    (log, numbers, false)
+
+/-- The task's current life ended (`close`). -/
 def close (log : List NoticeRow) : List NoticeRow :=
   if closed log then log else log ++ [.closed]
+
+/-- A new life of the task begins (`reopen`): when the current one ended; otherwise the
+current one goes on. -/
+def reopen (log : List NoticeRow) : List NoticeRow :=
+  if closed log then log ++ [.reopened] else log
 
 /-- Whether the agent goes on working when it would stop (`final`): when it was handed a
 notice then. -/
 def continues (handed : List Nat) : Bool :=
   !handed.isEmpty
+
+/-- Whether flow code sent the current life a notice after `row`, given whether it had before
+it: a notice of flow code that was refused does not count, and a new life holds none. -/
+def notifies (told : Bool) : NoticeRow → Bool
+  | .sent .flow _ => true
+  | .reopened => false
+  | _ => told
+
+/-- Whether flow code sent the task's current life a notice that the log holds (`notified`):
+a `sent` row of flow code after the last `reopened` row. The run records it in the task's
+journal row as it writes it. The notices of a person and the refused notices of flow code do
+not count. -/
+def notified (log : List NoticeRow) : Bool :=
+  log.foldl notifies false
 
 end Notices
 

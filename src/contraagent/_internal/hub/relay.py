@@ -6,7 +6,8 @@ Each pass (`Relay.pass_once`) reads every run under the runs directory through i
 source (`DirectorySource`; `contraagent._internal.runs.layout` names the records), and sends the hub
 what it does not hold yet:
 
-* **Logs** (`RunSource.logs`: `layout.LOGS`, the transcripts, the pipeline logs
+* **Logs** (`RunSource.logs`: `layout.LOGS`, the transcripts, the tasks' emitted rows
+  `emitted/<key>.jsonl` and notices `notices/<key>.jsonl`, the pipeline logs
   `pipeline/<name>.jsonl`): complete lines only (a trailing line without its newline waits
   for the next pass), from the line the hub holds on, read from a kept position
   (`RunSource.lines_at`) so a long transcript is not read again each pass. A request carries at
@@ -33,11 +34,12 @@ host's liveness (`ProcLiveness`) counts live, with their process snapshots, and 
 heartbeat, so a heartbeat or two can be late or lost before the host shows as down.
 
 Between passes, every `FAST_S` seconds, the relay ships the new lines of the active
-transcripts only (`Relay.fast_once`), so a transcript being written reaches the hub well
-within a second while everything else waits for the next pass. A transcript is active
-while its run was live at the last heartbeat and its task is running (an in-flight marker
-in the run, or a process of the task in the heartbeat's snapshot), or while its file was
-written in the last `ACTIVE_S` seconds. Each run's fast request is bounded as a pass's
+tasks' logs only (`Relay.fast_once`): their transcripts, emitted rows and notices
+(`layout.task_log_name`), so a transcript being written, a row a task emits and a notice
+sent to it reach the hub well within a second while everything else waits for the next
+pass. A task's log is active while its run was live at the last heartbeat and its task is
+running (an in-flight marker in the run, or a process of the task in the heartbeat's
+snapshot), or while its file was written in the last `ACTIVE_S` seconds. Each run's fast request is bounded as a pass's
 requests are; what does not fit goes in the next one. `Relay.serve` runs the heartbeat,
 the passes and the fast path until it is stopped.
 
@@ -506,7 +508,8 @@ class Relay:
     # --- the fast path: active transcripts ---
 
     def _active(self, run: str, running: set[str]) -> list[str]:
-        """The run's active transcripts (see the module's docstring), by layout name."""
+        """The run's active task logs: transcripts, emitted rows and notices (see the
+        module's docstring), by layout name."""
         keys = set(running)
         for marker in parse_rows(self.source.folder(run, layout.INFLIGHT)):
             if isinstance(marker.get("key"), str):
@@ -515,7 +518,7 @@ class Relay:
         recent = self.clock() - ACTIVE_S
         out = []
         for log in self.source.logs(run):
-            name = layout.stream_name(log)
+            name = layout.task_log_name(log)
             if name is None:
                 continue
             if name in names or ((st := self.source.stat(run, log)) is not None and st.mtime_ns / 1e9 >= recent):
@@ -523,7 +526,7 @@ class Relay:
         return out
 
     def fast_once(self) -> bool:
-        """Send the new lines of every active transcript of the runs the hub already holds,
+        """Send the new lines of every active task log of the runs the hub already holds,
         one bounded request per run; True when the hub took every request. A run the
         relay has not shipped, or whose `run_uid` changed, waits for the next pass. Never
         raises."""
@@ -559,7 +562,7 @@ class Relay:
                 key = (run, repr(exc))
                 if key not in self._reported:
                     self._reported.add(key)
-                    _logger.exception("run %s: active transcripts not shipped", run)
+                    _logger.exception("run %s: active task logs not shipped", run)
         return True
 
     def serve(self, stop: threading.Event) -> None:

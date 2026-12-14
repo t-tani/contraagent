@@ -956,6 +956,80 @@ export type components = {
             height?: number | null;
         };
         /**
+         * EmittedLife
+         * @description One life of the task's emitted rows: one run of the task in one invocation of the run,
+         *     every attempt of it in that invocation included.
+         */
+        EmittedLife: {
+            /**
+             * Life
+             * @description the life's number, from 0
+             */
+            life: number;
+            /**
+             * Rows
+             * @description its rows, in the order emitted
+             */
+            rows: components["schemas"]["EmittedRow"][];
+            /**
+             * Ended
+             * @description the life ended, as the task ended or was deferred; false while the task runs in it, and for a life the end of the run's process cut
+             */
+            ended: boolean;
+            /**
+             * Count
+             * @description how many rows the life holds, as its end counted them; null while it has not ended
+             */
+            count: number | null;
+        };
+        /**
+         * EmittedMessage
+         * @description A task's emitted rows: on connect every row of each task that emits rows, then the
+         *     rows each one emits after the previous message of it, under their lives, with each
+         *     life's `ended` and `count` as they are then. A reader adds each row it does not hold
+         *     (by `life` and `seq`) to its life, and loses none when a connection starts over.
+         */
+        EmittedMessage: {
+            /**
+             * Event
+             * @constant
+             */
+            event: "emitted";
+            data: components["schemas"]["TaskEmitted"];
+        };
+        /**
+         * EmittedRow
+         * @description A row the task emitted (`emitted/<key>.jsonl`): its number in its life, the attempt and
+         *     the session that emitted it, when, and its JSON.
+         */
+        EmittedRow: {
+            /**
+             * Seq
+             * @description its number in its life, from 0, in the order emitted
+             */
+            seq: number;
+            /**
+             * Attempt
+             * @description the attempt of the task that emitted it, from 0
+             */
+            attempt: number;
+            /**
+             * Session
+             * @description the session that emitted it: of an agent task, one session of its coding agent
+             */
+            session: string;
+            /**
+             * At
+             * @description when it was emitted (ISO 8601); empty when its line records no time
+             */
+            at: string;
+            /**
+             * Row
+             * @description the row's JSON, an instance of the model its kind declares
+             */
+            row: unknown;
+        };
+        /**
          * ExportInfo
          * @description What an export holds (`contraagent monitor export`): the monitor's views of some
          *     runs, written as files and read without a server.
@@ -1618,6 +1692,13 @@ export type components = {
              * @default
              */
             output_of_file?: string;
+            /**
+             * Notified
+             * @default false
+             */
+            notified?: boolean;
+            /** Emitted Life */
+            emitted_life?: number | null;
             /** Flow Call */
             flow_call?: string | null;
             /**
@@ -1864,19 +1945,38 @@ export type components = {
             tone?: ("failed" | "attention" | "done" | "running" | "muted" | "neutral") | null;
         };
         /**
-         * NoticeEvent
-         * @description A line of session bookkeeping: init, a retry, a rate-limit status, a custom message.
+         * NoticeHanding
+         * @description One time a session of the task was handed a notice.
          */
-        NoticeEvent: {
+        NoticeHanding: {
             /**
-             * Type
+             * Session
+             * @description the session: of an agent task, one session of its coding agent; of a Python task, an attempt
+             */
+            session: string;
+            /**
+             * Point
+             * @description where: `start` and `resume` with a round's prompt, `turn` after a turn's tool calls, `final` as the agent would stop, `asked` as a Python task asked (`contraagent.notices()`); a later release may add another
+             */
+            point: string;
+            /**
+             * At
+             * @description when (ISO 8601)
+             */
+            at: string;
+        };
+        /**
+         * NoticesMessage
+         * @description A task's notices, whole: on connect those of each task sent any, then a task's again
+         *     each time they changed (a notice sent or refused, or handed to a session).
+         */
+        NoticesMessage: {
+            /**
+             * Event
              * @constant
              */
-            type: "notice";
-            /** Text */
-            text: string;
-        } & {
-            [key: string]: unknown;
+            event: "notices";
+            data: components["schemas"]["TaskNotices"];
         };
         /**
          * OtherEvent
@@ -2498,7 +2598,7 @@ export type components = {
          * RunEvent
          * @description One message of /events?run=
          */
-        RunEvent: components["schemas"]["JournalMessage"] | components["schemas"]["ProcsMessage"] | components["schemas"]["PlanMessage"] | components["schemas"]["OutputsMessage"] | components["schemas"]["ForecastMessage"] | components["schemas"]["CursorMessage"] | components["schemas"]["PanelMessage"] | components["schemas"]["ReadyMessage"];
+        RunEvent: components["schemas"]["JournalMessage"] | components["schemas"]["ProcsMessage"] | components["schemas"]["PlanMessage"] | components["schemas"]["OutputsMessage"] | components["schemas"]["ForecastMessage"] | components["schemas"]["CursorMessage"] | components["schemas"]["EmittedMessage"] | components["schemas"]["NoticesMessage"] | components["schemas"]["PanelMessage"] | components["schemas"]["ReadyMessage"];
         /**
          * RunSummary
          * @description One run directory, as the run picker lists it.
@@ -2713,6 +2813,22 @@ export type components = {
             stop_error?: string;
         };
         /**
+         * SessionLineEvent
+         * @description A session line: a line about the coding agent's session, not its conversation (its
+         *     start, a retry, a rate-limit status, an error, a hook's feedback, a custom message).
+         */
+        SessionLineEvent: {
+            /**
+             * Type
+             * @constant
+             */
+            type: "session_line";
+            /** Text */
+            text: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * SkippedHop
          * @description A hop of the failover chain an attempt passed over without a launch, because its
          *     credential rested: its route label and model (`model`), and the rest.
@@ -2840,7 +2956,7 @@ export type components = {
          */
         StreamPage: {
             /** Events */
-            events: (components["schemas"]["LaunchEvent"] | components["schemas"]["MessageUpdateEvent"] | components["schemas"]["ToolStartEvent"] | components["schemas"]["ToolEndEvent"] | components["schemas"]["ToolCallEchoEvent"] | components["schemas"]["ToolResultEchoEvent"] | components["schemas"]["MessageEvent"] | components["schemas"]["NoticeEvent"] | components["schemas"]["RetryEvent"] | components["schemas"]["OtherEvent"])[];
+            events: (components["schemas"]["LaunchEvent"] | components["schemas"]["MessageUpdateEvent"] | components["schemas"]["ToolStartEvent"] | components["schemas"]["ToolEndEvent"] | components["schemas"]["ToolCallEchoEvent"] | components["schemas"]["ToolResultEchoEvent"] | components["schemas"]["MessageEvent"] | components["schemas"]["SessionLineEvent"] | components["schemas"]["RetryEvent"] | components["schemas"]["OtherEvent"])[];
             /** Total */
             total: number;
             /** Behind */
@@ -3091,10 +3207,33 @@ export type components = {
              * @description the columns of `rows` that are the pipeline's own (`Run(row_extras=)`), in the order they first appear
              */
             row_extras?: string[];
+            /**
+             * Emitted
+             * @description the rows it emitted, by life; empty for a task whose kind emits none (the run feed's `emitted`)
+             */
+            emitted?: components["schemas"]["EmittedLife"][];
+            /**
+             * Notices
+             * @description the notices sent to it and those of flow code refused, in the order of the log (the run feed's `notices`)
+             */
+            notices?: components["schemas"]["TaskNotice"][];
             /** Task Detail Error */
             task_detail_error?: string | null;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * TaskEmitted
+         * @description Rows one task emitted, under their lives.
+         */
+        TaskEmitted: {
+            /**
+             * Key
+             * @description the task's key
+             */
+            key: string;
+            /** Lives */
+            lives: components["schemas"]["EmittedLife"][];
         };
         /**
          * TaskIO
@@ -3194,6 +3333,67 @@ export type components = {
              * @description the full command line, cut at 600 characters
              */
             cmd: string;
+        };
+        /**
+         * TaskNotice
+         * @description A notice sent to the task (`notices/<key>.jsonl`), or one of flow code that was
+         *     refused; in the order of the log.
+         */
+        TaskNotice: {
+            /**
+             * Number
+             * @description its number, from 0 in the order sent; null for a refused one
+             */
+            number: number | null;
+            /**
+             * Text
+             * @description its text; of a refused one longer than the cap, its first characters (`length`)
+             */
+            text: string;
+            /**
+             * Sender
+             * @description who sent it: `person` (`contraagent notice send`) or `flow` (`Pending.notify`)
+             * @enum {string}
+             */
+            sender: "person" | "flow";
+            /**
+             * Life
+             * @description the life of the task it was sent or refused in, from 0
+             */
+            life: number;
+            /**
+             * At
+             * @description when it was sent or refused (ISO 8601); empty when its line records no time
+             */
+            at: string;
+            /**
+             * Handed
+             * @description each session it was handed to, in the order handed
+             */
+            handed?: components["schemas"]["NoticeHanding"][];
+            /**
+             * Refused
+             * @description why it was not sent: `ended`, the task's life had ended; `full`, the life held `max_notices` notices; `long`, it was longer than `max_notice_length`; null for a notice sent
+             */
+            refused?: ("ended" | "full" | "long") | null;
+            /**
+             * Length
+             * @description a refused text's whole length in characters, when `text` holds only its first ones
+             */
+            length?: number | null;
+        };
+        /**
+         * TaskNotices
+         * @description Every notice of one task, in the order of its log.
+         */
+        TaskNotices: {
+            /**
+             * Key
+             * @description the task's key
+             */
+            key: string;
+            /** Notices */
+            notices: components["schemas"]["TaskNotice"][];
         };
         /** TilesBody */
         TilesBody: {

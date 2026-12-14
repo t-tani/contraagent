@@ -1,0 +1,187 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "One line of `notices/<key>.jsonl`, the log of one task, in a run directory of run format 1.",
+  "$defs": {
+    "NoticeRefused": {
+      "description": "A notice of flow code that was not sent: neither numbered nor handed. A person's refused\nnotice is not recorded, since the command tells the person.",
+      "properties": {
+        "refused": {
+          "description": "why: `ended`: the task's current life ended; `full`: it holds `max_notices` notices; `long`: past `max_notice_length`",
+          "enum": [
+            "ended",
+            "full",
+            "long"
+          ],
+          "title": "Refused",
+          "type": "string"
+        },
+        "text": {
+          "description": "the notice's text; of a text longer than `max_notice_length`, its first `max_notice_length` characters",
+          "title": "Text",
+          "type": "string"
+        },
+        "length": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the whole text's length in characters, when `text` holds only its first characters; absent otherwise",
+          "title": "Length"
+        },
+        "at": {
+          "description": "when the line was written, in ISO 8601",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "refused",
+        "text",
+        "at"
+      ],
+      "title": "NoticeRefused",
+      "type": "object"
+    },
+    "NoticeSent": {
+      "description": "A notice sent to the task, numbered from 0 by its place among the `sent` lines.",
+      "properties": {
+        "sent": {
+          "description": "the notice's text",
+          "title": "Sent",
+          "type": "string"
+        },
+        "sender": {
+          "default": "person",
+          "description": "who sent it: `person` (`contraagent notice send`) or `flow` (`Pending.notify`)",
+          "enum": [
+            "person",
+            "flow"
+          ],
+          "title": "Sender",
+          "type": "string"
+        },
+        "at": {
+          "description": "when the line was written, in ISO 8601",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sent",
+        "at"
+      ],
+      "title": "NoticeSent",
+      "type": "object"
+    },
+    "NoticesClosed": {
+      "description": "The task's current life of notices ended, as the task ended, was deferred, or was\ncancelled while it ran: nothing is sent or handed in it after.",
+      "properties": {
+        "closed": {
+          "const": true,
+          "title": "Closed",
+          "type": "boolean"
+        },
+        "at": {
+          "description": "when the line was written, in ISO 8601",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "closed",
+        "at"
+      ],
+      "title": "NoticesClosed",
+      "type": "object"
+    },
+    "NoticesHanded": {
+      "description": "A session of the task was handed notices: once a hook of its coding agent took them, or\nits Python function asked.",
+      "properties": {
+        "handed": {
+          "description": "the numbers of the notices handed, in the order sent",
+          "items": {
+            "type": "integer"
+          },
+          "title": "Handed",
+          "type": "array"
+        },
+        "session": {
+          "description": "the session that was handed them: of an agent task, one session of its coding agent",
+          "title": "Session",
+          "type": "string"
+        },
+        "point": {
+          "description": "where: `start` and `resume` with a round's prompt, `turn` after a turn's tool calls, `final` as the agent would stop, `asked` by a Python task's `contraagent.notices()`",
+          "enum": [
+            "start",
+            "resume",
+            "turn",
+            "final",
+            "asked"
+          ],
+          "title": "Point",
+          "type": "string"
+        },
+        "at": {
+          "description": "when the line was written, in ISO 8601",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "handed",
+        "session",
+        "point",
+        "at"
+      ],
+      "title": "NoticesHanded",
+      "type": "object"
+    },
+    "NoticesReopened": {
+      "description": "A new life of the task's notices began, as the task was queued again after its last life\nended: by a resume, or by a run that resumes from another and copied its log. A line's life\nis the number of these lines before it.",
+      "properties": {
+        "reopened": {
+          "const": true,
+          "title": "Reopened",
+          "type": "boolean"
+        },
+        "at": {
+          "description": "when the line was written, in ISO 8601",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reopened",
+        "at"
+      ],
+      "title": "NoticesReopened",
+      "type": "object"
+    }
+  },
+  "anyOf": [
+    {
+      "$ref": "#/$defs/NoticeSent"
+    },
+    {
+      "$ref": "#/$defs/NoticesHanded"
+    },
+    {
+      "$ref": "#/$defs/NoticeRefused"
+    },
+    {
+      "$ref": "#/$defs/NoticesClosed"
+    },
+    {
+      "$ref": "#/$defs/NoticesReopened"
+    }
+  ],
+  "description": "One line of `runs/<run>/notices/<key>.jsonl`, the notices of the task of `<key>` (`<key>`\nas a file name: `runs.layout.file_name`): a notice sent, a handing, a refused notice of flow\ncode, or a life that ended or began. A reader passes over a line of another shape.",
+  "title": "NoticeLogRow"
+}

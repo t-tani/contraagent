@@ -38,8 +38,9 @@ def pytest_unconfigure(config) -> None:
 @pytest.hookimpl(tryfirst=True)  # before xdist reads the groups
 def pytest_collection_modifyitems(config, items) -> None:
     """Live and perf tests run on one worker each under pytest-xdist: the live modules share the
-    `live-demo` directory (one wipes it as it starts) and the coding agents' rate limits; a perf
-    test times itself and needs the machine to itself as far as it can."""
+    coding agents' rate limits (each keeps its runs in a directory of its own under `live-demo`,
+    which it wipes as it starts); a perf test times itself and needs the machine to itself as far
+    as it can."""
     for item in items:
         for name in ("live", "perf"):
             if item.get_closest_marker(name) is not None:

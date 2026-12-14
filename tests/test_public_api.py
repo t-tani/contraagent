@@ -282,7 +282,17 @@ def test_a_callable_a_user_writes_is_a_protocol_with_its_call_documented():
     signature, so `help()` and a type checker both show it."""
     callables = {
         "contraagent": ["QuotaRule", "TaskScope", "Validator"],
-        "contraagent.engine": ["AccountOf", "Answer", "BetweenPasses", "FollowUp", "OnEvent", "OnFlowCall", "OnResult", "WaitsFor"],
+        "contraagent.engine": [
+            "AccountOf",
+            "Answer",
+            "BetweenPasses",
+            "FollowUp",
+            "OnEvent",
+            "OnFlowCall",
+            "OnResult",
+            "RowValue",
+            "WaitsFor",
+        ],
         "contraagent.monitor": ["PanelFn", "TaskDetailFn", "TrendsPanelFn"],
         "contraagent.backends": ["Sink"],
     }
@@ -401,6 +411,7 @@ def test_agent_task_takes_each_task_table_key_by_name():
     declaration = {
         "kind", "output", "params", "plugin", "skills_from", "role", "instructions", "validators", "output_name", "output_from",
         "unwrap", "requires", "claims", "changes", "tools", "rerun_on_resume", "preserve", "output_of", "implementations", "outside_state",
+        "emits",
     }  # fmt: skip
     keywords = _keywords(agent_task)
     assert set(keywords) - declaration == set(TASK_KEYS)

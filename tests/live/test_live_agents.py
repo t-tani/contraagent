@@ -11,7 +11,7 @@ the in-session stop hook, the runner's output check, the journal and the monitor
 
     claude    claude-haiku-5-5                effort low
     omp       anthropic/claude-haiku-5-5      effort low
-    opencode  CONTRAAGENT_LIVE_OPENCODE_MODEL (default: OpenCode Zen's free Muse model)
+    opencode  CONTRAAGENT_LIVE_OPENCODE_MODEL (default: openai/gpt-5.6-luna, opencode's own OpenAI login)
     codex     gpt-5.6-luna                    effort low   (codex's own login)
 
 Then a generator flow on each coding agent (`test_review_flow_*`): two units, each
@@ -47,7 +47,7 @@ from contraagent.monitor import Monitor  # noqa: E402
 from contraagent.plugins import new_plugin  # noqa: E402
 
 #: The model opencode runs on: any `provider/model` its logins reach.
-OPENCODE_MODEL = os.environ.get("CONTRAAGENT_LIVE_OPENCODE_MODEL", "opencode/muse-spark-1.3-contributor-free")
+OPENCODE_MODEL = os.environ.get("CONTRAAGENT_LIVE_OPENCODE_MODEL", "openai/gpt-5.6-luna")
 
 CONFIG = f"""
 [defaults]
@@ -115,9 +115,10 @@ class Summary(BaseModel):
     points: list[str] = Field(description="the key points, one short sentence each")
 
 
-#: Where the live run is kept, so the monitor can be pointed at it afterwards. Override with
-#: CONTRAAGENT_LIVE_DIR. It is wiped at the start of each live run.
-LIVE_DIR = Path(os.environ.get("CONTRAAGENT_LIVE_DIR") or Path(__file__).resolve().parents[2] / "live-demo")
+#: Where the live run is kept, so the monitor can be pointed at it afterwards: this module's own
+#: directory under CONTRAAGENT_LIVE_DIR (default `live-demo`), beside the other live modules'. It
+#: is wiped at the start of each live run of this module.
+LIVE_DIR = Path(os.environ.get("CONTRAAGENT_LIVE_DIR") or Path(__file__).resolve().parents[2] / "live-demo") / "agents"
 
 
 @pytest.fixture(scope="module")
@@ -325,7 +326,7 @@ def test_opencode_sends_only_events_its_reader_knows(tmp_path):
     recorder = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(recorder)
     reader = EventReader()
-    for ev in recorder.record(tmp_path):
+    for ev in recorder.record(tmp_path, OPENCODE_MODEL):
         reader.feed(ev)
     print(f"\n  opencode: tool_uses={dict(reader.tool_uses)} unread={dict(reader.unread)}")
     assert not reader.unread, "opencode sent events the reader does not know"

@@ -3,7 +3,7 @@
 
 `PipelineConfig` reads the file itself, with messages that name the table and the key;
 these models state the same tables and keys (`TABLES`, `DEFAULTS_KEYS`,
-`TASK_ROUTING_KEYS`, `TASK_TABLE_KEYS`, `TASK_ATTEMPT_KEYS`, the credential types), so an editor or a CI step
+`TASK_ROUTING_KEYS`, `TASK_TABLE_KEYS`, `TASK_ATTEMPT_KEYS`, `NOTICE_KEYS`, the credential types), so an editor or a CI step
 can check a file with no contraagent installed.
 """
 
@@ -27,6 +27,8 @@ WarnPct = Annotated[StrictInt, Field(ge=1, le=99)]
 Timeout = Union[Annotated[StrictInt, Field(gt=0)], Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)]]  # noqa: UP007
 #: A `max_spend_usd`: USD above 0.
 SpendCap = Union[Annotated[StrictInt, Field(gt=0)], Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)]]  # noqa: UP007
+#: A `max_notices` or a `max_notice_length`: a whole number of 1 or more.
+NoticeCap = Annotated[StrictInt, Field(ge=1)]
 #: A `max_corrections`: the corrections in all, the stop hook's and the resumes.
 Corrections = Annotated[StrictInt, Field(ge=0, le=MAX_CORRECTIONS_LIMIT)]
 #: A `max_continuations`: the continuation rounds of a launch.
@@ -82,6 +84,8 @@ class DefaultsTable(_Routing):
         None, description="how many running tasks may claim each name, by the name or an fnmatch pattern"
     )
     context_warn_pct: WarnPct | None = None
+    max_notices: NoticeCap | None = Field(None, description="the most notices flow code may send one life of a task, with a person's")
+    max_notice_length: NoticeCap | None = Field(None, description="the most characters of one notice flow code sends")
 
 
 class _TaskRouting(_Routing):
@@ -109,6 +113,9 @@ class TaskTable(_TaskRouting):
     max_spend_usd: SpendCap | None = Field(
         None, description="the most a task's launches may cost together, every round of every hop of every attempt, in USD"
     )
+    max_emitted: Annotated[StrictInt, Field(ge=1)] | None = Field(
+        None, description="the most rows a task of a kind that emits rows (`agent_task(emits=)`) may emit, its hops and attempts together"
+    )
     stall_s: StrictInt | StrictFloat | None = None
     context_budget: StrictInt | None = None
     context_warn_pct: WarnPct | None = None
@@ -119,6 +126,8 @@ class TaskTable(_TaskRouting):
     max_corrections: Corrections | None = None
     max_continuations: Continuations | None = None
     max_turns_growth: Growth | None = None
+    max_notices: NoticeCap | None = Field(None, description="the most notices flow code may send one life of a task, with a person's")
+    max_notice_length: NoticeCap | None = Field(None, description="the most characters of one notice flow code sends")
 
 
 class PipelineFile(_Table):

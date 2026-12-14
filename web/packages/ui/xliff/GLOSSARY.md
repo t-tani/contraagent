@@ -118,6 +118,12 @@ wherever the UI shows a state or a count to the reader.
 | First 5,000 of 12,000 lines (a code body cut short) | 全 12,000 行のうち先頭 5,000 行 |
 | No items (a tree body with no nodes) / No selection (a tree body's code pane with no node selected) | 項目なし / 未選択 |
 | custom column (`row_extras`: a journal column the pipeline's code adds; its name is the pipeline's, shown as written) | カスタム列 |
+| emitted rows (what a task emits one by one while it runs, before its output) / N emitted rows | 途中結果（「行」と訳さない） / 途中結果 N 件 |
+| First run / Resumed run (the rows or notices of one start of the run that ran the task) | 最初の実行 / 再開後 |
+| notice (text sent to a task while it is queued or runs) / N notices | 通知 / 通知 N 件 |
+| Sent by a person / Sent by flow code (who sent a notice) | 手動で送信 / フローのコードから送信 |
+| handed (a session of the task took a notice) / not handed yet / not handed | 伝達（「渡した」と書かない）: ツール呼び出しの後に伝達 / 未伝達 / 伝達されず |
+| not sent (a notice of flow code refused by a cap, or after the task ended) | 送信されず（「拒否」と書かない） |
 | Models (a run's use of each model, `Plan.models`), Share, Measure, Other models (the models past the sixth colour, folded into one part of the bar) | モデル別の内訳, 割合, 指標, その他のモデル |
 | identity (the credential an attempt authenticated as) | 認証情報 |
 | default (the built-in credential `ambient`: local credentials) | 既定 |

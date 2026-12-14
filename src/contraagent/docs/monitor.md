@@ -57,7 +57,18 @@ live, one tab each:
   flow.py:42". A task a resume ran again says why, with the parts of its fingerprint
   that changed ("Changed: params") and a divergence. A resumed run numbers a task's
   attempts from 1 again, so an attempt of a later run start reads "Attempt 1 |
-  resumed run".
+  resumed run". A task whose kind emits rows has a view of the
+  [rows it emitted](tasks.md#rows-a-task-emits-while-it-runs) (`emitted/<key>.jsonl`),
+  its count on the view's tab: a table with a column per field of the rows, the newest
+  first, each with its number and when it was emitted, and the attempt that emitted it
+  when more than one did. A task run again by a resume has one table per run start, the
+  latest first. The [notices](tasks.md#notices) sent to a task (`notices/<key>.jsonl`)
+  are listed beside its attempts, oldest first: each text, who sent it and when, and
+  where its agent session was handed it ("handed after tool calls"), or why a notice of
+  flow code was not sent ("not sent: the notice limit was reached"). In a live run the
+  run's feed brings each new row and each change of the notices as it is written; a
+  notice of flow code refused because its task had ended comes within ten seconds. A
+  task that emits no rows and was sent no notice shows neither.
 
 With the keyboard, the tabs are one tab stop: the arrow keys,
 Home and End move between them and Enter opens one; the keys 1 to 9 open a tab
@@ -485,7 +496,12 @@ smaller model, counts on each of them, `Hop.other_models`);
 a run whose tasks no flow created (queued through `Run.queue` by hand) has
 none. The forecast (`/api/runs/<run>/forecast`, `Forecast`) reads the run of the
 same flow (`run.json` `flow`) that finished last before this one started: by tail
-key, its tasks less those this run has created, with their wall time and cost. A file of flow code under the run's working directory (`run.json`
+key, its tasks less those this run has created, with their wall time and cost. One
+task's detail (`/api/runs/<run>/task/<key>`, `TaskDetail`) holds the rows it emitted, by
+life (`emitted`), and its notices in the order of their log (`notices`); the run's live
+feed (`/events?run=`) sends each task's rows as they are emitted (`EmittedMessage`, every
+row on connect and then each new one) and its notices whole whenever they change
+(`NoticesMessage`). A file of flow code under the run's working directory (`run.json`
 `cwd`) is given relative to it. Its page is built from two npm packages that
 work in any page or framework: `@contraagent/api` (the typed client, live feeds
 and store) and `@contraagent/ui` (the monitor and each of its views as web

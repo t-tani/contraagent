@@ -1,0 +1,313 @@
+"""The emitted rows of a task: the rows it emits one by one while it runs, the life of the task
+each of them belongs to, what a new session of the task is told of them, and what a resume
+reads of them (`emitted/<file_name(key)>.jsonl`).
+
+A task whose kind declares emitted rows emits each through contraagent's MCP tool `emit`
+(an agent task) or `contraagent.emit` (a Python task), which checks the row against the
+kind's schema before it reaches `emit` here. A life of a task is what one invocation of the
+run does of it: the run begins one as the task's first attempt in that invocation starts
+(`begin`), and ends it as the task ends, with any result, before the result reaches the flow
+driver (`finish`). Lives are numbered from 0 by the `began` rows before them, so no life
+begins twice; the journal row of an attempt records the number of its life. The rows of one
+life continue across correction rounds, hops and attempts: a row is final once emitted, and
+none is taken back. A life that the run's end cut has no `ended` row, so a reader tells a
+complete life from a cut one (`complete`); of a task it skips, a resume reads the count of
+rows of the life its journal row names (`count_of`), which only a complete life has. A fresh
+hop or attempt is a new session of the coding agent, which holds none of what the sessions
+before it did; as it starts, it is told the rows of the current life (`told`), so that it
+does not emit them again, and a Python task's attempt reads them (`contraagent.emitted`).
+
+Each change appends one row under the lock of the run's emitted rows (`files.folder_locked`,
+on `emitted/.lock`, so a reader of a log is never refused it), with the row on disk when it
+returns, so the tool calls of one launch that run at once and the run's own writes change a
+log one after another. Before it reads the log, a change ends a last line whose write was
+cut (`files.end_line`), so the rows it numbers by are what every later read reads. A row is
+one of three:
+
+    {"life": 0, "began": true, "at": "..."}                                    the life 0 begins
+    {"life": 0, "seq": 0, "attempt": 0, "session": "0.1a2b3c", "row": {...}, "at": "..."}
+    {"life": 0, "ended": true, "count": 1, "at": "..."}                        the life 0 ended with 1 row
+
+The second is the row numbered `seq` in its life, emitted by the session `session` of the
+attempt `attempt`; `row` is its JSON. A reader passes over a row of another shape.
+
+A holder that reads a log again and again keeps an `EmittedLog` of it, which reads only the
+lines appended since its last read, by the byte offset it reached, and reads the log again
+from its start when it was replaced: the run's poll, the `emit` tool of a session and the
+attempt of a Python task each keep one. What it reads is what a read of the whole log reads.
+
+`lean/Contraagent/Runs/Emitted.lean` describes this module, and the files of
+`lean/Contraagent/Runs/Emitted/` prove that the rows of each life are numbered 0, 1, … in
+the order they were emitted, that a life ends once with the rows it holds, and that a new
+session is told every row of its life emitted before it started, each once, in order.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import threading
+from collections.abc import Generator, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal, TypeGuard, get_args
+
+from contraagent._internal.runs import files, layout, times
+from contraagent._internal.runs.files import append_lines, folder_locked, iter_rows
+
+#: Why an emit is refused: no life of the task began (`not_begun`), the current life ended,
+#: as the task did (`ended`), or it holds as many rows as the kind allows (`full`).
+Refusal = Literal["not_begun", "ended", "full"]
+REFUSALS: tuple[Refusal, ...] = get_args(Refusal)
+
+
+@dataclass(frozen=True)
+class Began:
+    """The life `life` of the task began: it is the current life up to the next `Began`."""
+
+    life: int
+
+
+@dataclass(frozen=True)
+class Emitted:
+    """A row the task emitted, as its log holds it: the life it was emitted into, its number
+    in that life, the attempt and the session that emitted it, its JSON and when."""
+
+    life: int
+    seq: int
+    attempt: int
+    session: str
+    row: Any
+    at: str
+
+
+@dataclass(frozen=True)
+class Ended:
+    """The life `life` ended, having emitted `count` rows."""
+
+    life: int
+    count: int
+
+
+def path_of(run_dir: str | os.PathLike[str], key: str) -> Path:
+    """The emitted rows log of task `key` in `run_dir`."""
+    return Path(run_dir) / layout.emitted(key)
+
+
+def _whole(value: object) -> TypeGuard[int]:
+    """Whether `value` is a whole number: an `int`, not a `bool`, and not below 0."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _parse_row(row: Mapping[str, Any]) -> Began | Emitted | Ended | None:
+    life = row.get("life")
+    if not _whole(life):
+        return None
+    if row.get("began") is True:
+        return Began(life)
+    if row.get("ended") is True:
+        return Ended(life, row["count"]) if _whole(row.get("count")) else None
+    seq, attempt, session = row.get("seq"), row.get("attempt"), row.get("session")
+    if _whole(seq) and _whole(attempt) and isinstance(session, str) and "row" in row:
+        return Emitted(life, seq, attempt, session, row["row"], str(row.get("at", "")))
+    return None
+
+
+def parse(rows: Iterable[Mapping[str, Any]]) -> list[Began | Emitted | Ended]:
+    """The rows of an emitted rows log that `rows` hold, in their order; a row of another shape
+    is passed over."""
+    return [parsed for row in rows if (parsed := _parse_row(row)) is not None]
+
+
+def _room(max_emitted: int | None, held: int) -> bool:
+    """Whether a life that holds `held` rows has room for one more under `max_emitted` (None: no cap)."""
+    return max_emitted is None or held < max_emitted
+
+
+def _append(log: Path, row: dict[str, Any]) -> None:
+    append_lines(log, [json.dumps({**row, "at": times.now_iso()}, ensure_ascii=False)], fsync=True)
+
+
+class EmittedLog:
+    """One task's emitted rows log, read by its place (`files.read_on`): each read reads the
+    complete lines appended since the one before, and keeps what the description reads of the
+    log (`lean/Contraagent/Runs/Emitted.lean`): how many lives began (`lives`), the life the
+    last `began` row names (`currentLife`), the rows of each life (`rowsOf`) and the count of
+    its first `ended` row (`endsOf`). A log that was replaced or written anew is read again from
+    its start, and an absent one is empty. So a holder that reads one log again and again (the
+    run's poll, the `emit` tool of a session, the attempt of a Python task) reads each row once,
+    and N rows cost it time linear in N, where reading the whole log each time would cost N².
+    The functions of this module read the log whole, each through an `EmittedLog` of its own.
+
+    A reader reads the log first: `OSError` when it cannot be read, and what was read before
+    stays. The rows it returns are the list it keeps, which later reads append to; a holder
+    changes nothing in it. A change holds the lock of the run's emitted rows
+    (`files.folder_locked`) while it ends a cut last line, reads the log and appends its row,
+    which is on disk when it returns."""
+
+    def __init__(self, log: str | os.PathLike[str]) -> None:
+        self.path = Path(log)
+        self._lock = threading.Lock()  # the threads that share it read and change it one after another
+        self._place: files.Place | None = None
+        self._lives = 0
+        self._current: int | None = None
+        self._rows: dict[int, list[Emitted]] = {}
+        self._ends: dict[int, int] = {}
+
+    def _read(self) -> None:
+        """Read what was appended since the last read, or the whole log again when it was
+        replaced; an absent log is empty. `OSError` when it cannot be read."""
+        try:
+            lines, place, again = files.read_on(self.path, self._place)
+        except FileNotFoundError:
+            lines, place, again = [], None, True
+        if again:
+            self._lives, self._current, self._rows, self._ends = 0, None, {}, {}
+        self._place = place
+        for row in parse(iter_rows(lines)):
+            if isinstance(row, Began):
+                self._lives += 1
+                self._current = row.life
+            elif isinstance(row, Emitted):
+                self._rows.setdefault(row.life, []).append(row)
+            else:
+                self._ends.setdefault(row.life, row.count)
+
+    # The readers.
+
+    def current_life(self) -> int | None:
+        """The current life of the task (`currentLife`): the life the last `began` row names;
+        None when no life began."""
+        with self._lock:
+            self._read()
+            return self._current
+
+    def rows_of(self, life: int) -> Sequence[Emitted]:
+        """The rows emitted into `life` (`rowsOf`), in the order of the log."""
+        with self._lock:
+            self._read()
+            return self._rows.get(life, ())
+
+    def told(self) -> Sequence[Emitted]:
+        """What a new session of the task is told as it starts (`told`), a fresh hop or attempt:
+        the rows emitted into the current life, in the order of the log; none when no life
+        began."""
+        with self._lock:
+            self._read()
+            return () if self._current is None else self._rows.get(self._current, ())
+
+    def complete(self, life: int) -> bool:
+        """Whether `life` is complete (`complete`): it has an `ended` row. A life that the run's
+        end cut has none."""
+        with self._lock:
+            self._read()
+            return life in self._ends
+
+    def count_of(self, life: int) -> int | None:
+        """What a resume gives the flow driver of a task it skips, whose last journal row names
+        `life` (`countOf`): the number of rows of that life, as its `ended` row holds it; None
+        when the life is not complete."""
+        with self._lock:
+            self._read()
+            return self._ends.get(life)
+
+    # The changes, each one appended row under the lock.
+
+    @contextlib.contextmanager
+    def _locked(self) -> Generator[None]:
+        """Hold the lock of the run's emitted rows (`files.folder_locked`), with the log read, its
+        cut last line ended first: no other change is made meanwhile."""
+        with self._lock, folder_locked(self.path):
+            files.end_line(self.path)
+            self._read()
+            yield
+
+    def begin(self) -> int:
+        """Begin a new life of the task (`begin`): its number, the number of lives that began
+        before it. A life that began before and did not end stays cut."""
+        with self._locked():
+            life = self._lives
+            _append(self.path, {"life": life, "began": True})
+            return life
+
+    def emit(self, row_json: Any, *, max_emitted: int | None, attempt: int, session: str) -> int | Refusal:
+        """Emit a row (`emit`), whose JSON is `row_json`, of the session `session` of the attempt
+        `attempt` into the current life, under the cap `max_emitted` of the task's kind (None: no
+        cap): its number in that life, the number of rows the life held; or why it is refused,
+        and nothing is written: `not_begun` when no life began, `ended` when the current life
+        ended, `full` when it holds `max_emitted` rows."""
+        if not self.path.exists():
+            return "not_begun"
+        with self._locked():
+            life = self._current
+            if life is None:
+                return "not_begun"
+            if life in self._ends:
+                return "ended"
+            held = len(self._rows.get(life, ()))
+            if not _room(max_emitted, held):
+                return "full"
+            _append(self.path, {"life": life, "seq": held, "attempt": attempt, "session": session, "row": row_json})
+            return held
+
+    def finish(self) -> None:
+        """End the current life (`finish`), with how many rows it emitted: nothing when no life
+        began or the current life ended."""
+        if not self.path.exists():
+            return
+        with self._locked():
+            life = self._current
+            if life is not None and life not in self._ends:
+                _append(self.path, {"life": life, "ended": True, "count": len(self._rows.get(life, ()))})
+
+
+# The same, on the whole log: each function reads it through an `EmittedLog` of its own.
+
+
+def current_life(log: str | os.PathLike[str]) -> int | None:
+    """`EmittedLog.current_life` of the log at `log`."""
+    return EmittedLog(log).current_life()
+
+
+def rows_of(log: str | os.PathLike[str], life: int) -> list[Emitted]:
+    """`EmittedLog.rows_of` of the log at `log`."""
+    return list(EmittedLog(log).rows_of(life))
+
+
+def told(log: str | os.PathLike[str]) -> list[Emitted]:
+    """`EmittedLog.told` of the log at `log`."""
+    return list(EmittedLog(log).told())
+
+
+def complete(log: str | os.PathLike[str], life: int) -> bool:
+    """`EmittedLog.complete` of the log at `log`."""
+    return EmittedLog(log).complete(life)
+
+
+def count_of(log: str | os.PathLike[str], life: int) -> int | None:
+    """`EmittedLog.count_of` of the log at `log`."""
+    return EmittedLog(log).count_of(life)
+
+
+def begin(log: str | os.PathLike[str]) -> int:
+    """`EmittedLog.begin` of the log at `log`."""
+    return EmittedLog(log).begin()
+
+
+def emit(log: str | os.PathLike[str], row_json: Any, *, max_emitted: int | None, attempt: int, session: str) -> int | Refusal:
+    """`EmittedLog.emit` of the log at `log`."""
+    return EmittedLog(log).emit(row_json, max_emitted=max_emitted, attempt=attempt, session=session)
+
+
+def finish(log: str | os.PathLike[str]) -> None:
+    """`EmittedLog.finish` of the log at `log`."""
+    EmittedLog(log).finish()
+
+
+def end_line(log: str | os.PathLike[str]) -> None:
+    """End the log's last line when its write was cut (`files.end_line`), under the lock: a
+    tool call in another process may append meanwhile. `OSError` when it cannot be ended."""
+    path = Path(log)
+    with folder_locked(path):
+        files.end_line(path)

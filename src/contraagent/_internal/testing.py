@@ -18,12 +18,13 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from contraagent._internal.backends import Backend, backend_class, known_agents, notice_hooks
+from contraagent._internal.backends import Backend, backend_class, known_agents, notice_hooks, plugin_files
 from contraagent._internal.backends.credentials import Credential, CredentialBinding
 from contraagent._internal.backends.launch import CallUsage, Launch, LaunchResult, QuotaRefusal, Stop, Usage
 from contraagent._internal.backends.streams import resolve_format
 from contraagent._internal.backends.transcript import Transcript
 from contraagent._internal.backends.wire import feedback_errors
+from contraagent._internal.contracts import mcp_server
 from contraagent._internal.contracts.calls import CallFile
 from contraagent._internal.contracts.contract import DEFAULT_MAX_CORRECTIONS, example
 from contraagent._internal.contracts.rows import rows_text
@@ -34,6 +35,7 @@ from contraagent._internal.platform import envvars
 from contraagent._internal.platform.commands import commands
 from contraagent._internal.platform.groups import groups
 from contraagent._internal.routing.preflight import PROBE_PROMPT
+from contraagent._internal.runs import emitted
 from contraagent._internal.runs.times import now_iso
 
 _UNSET: Any = object()
@@ -55,6 +57,8 @@ class Reply:
     context_window: int | None = None
     #: The safety stops the launch reports.
     safety_stops: tuple[SafetyStop, ...] = ()
+    #: The rows the launch emits, in order, before it writes its output (`writes(emits=)`).
+    emits: tuple[Any, ...] = ()
 
 
 def writes(
@@ -66,6 +70,7 @@ def writes(
     peak_context: int | None = None,
     context_window: int | None = None,
     safety_stops: Iterable[SafetyStop] = (),
+    emits: Iterable[Any] = (),
 ) -> Reply:
     """Write `value` to the call's output file: a pydantic model or any JSON value as JSON, a `str` as is;
     for rows (`Rows[Row]`), a list of models or dicts as one JSON object per line.
@@ -81,7 +86,14 @@ def writes(
     launch reports no API call. `context_window`: the context window the launch reports for
     its model (`LaunchResult.context_window`); without it the launch reports none.
     `safety_stops`: the safety stops the launch reports (`SafetyStop`): it still ends on
-    `stop` with the file written, which `safety_stop_failover` judges."""
+    `stop` with the file written, which `safety_stop_failover` judges.
+    `emits`: the rows the launch emits before it writes the output, in order, each a pydantic
+    model or its JSON (a dict), for a task whose kind emits rows (`agent_task(emits=)`). The
+    stub emits each one as the coding agent does, through the `emit` tool of the launch's
+    contraagent MCP server, with that server's session and attempt: the tool checks it and
+    appends it to the task's emitted rows log, or refuses it, and the transcript shows each
+    call and its answer. A refused row is not emitted again; a launch with no such server
+    (its kind emits no rows) fails and says so."""
     return Reply(
         output=value,
         stop=stop,
@@ -90,6 +102,7 @@ def writes(
         peak_context=peak_context,
         context_window=context_window,
         safety_stops=tuple(safety_stops),
+        emits=tuple(emits),
     )
 
 
@@ -107,18 +120,21 @@ def writes_example() -> Reply:
     number; any other field stays as written. A schema rule it cannot build where there is no example (`pattern`)
     fails the reply and names it. As a task's only reply (not in a list, not from a
     callable), a value its validators reject ends the task `invalid_output` after one
-    round, with no correction round and no retry."""
+    round, with no correction round and no retry. For a kind that emits rows
+    (`agent_task(emits=)`), the launch first emits one row, the example of the row's model
+    built the same way, as `writes(emits=)` does, unless the task emitted a row already."""
     return Reply(output=_EXAMPLE)
 
 
-def writes_nothing() -> Reply:
-    """Complete without writing the output file."""
-    return Reply()
+def writes_nothing(*, emits: Iterable[Any] = ()) -> Reply:
+    """Complete without writing the output file; `emits`: the rows it emits first, as `writes(emits=)`."""
+    return Reply(emits=tuple(emits))
 
 
-def fails(stop: Stop = Stop.ERROR, reason: str = "stub: scripted failure") -> Reply:
-    """End the launch on `stop` without writing anything."""
-    return Reply(stop=stop, reason=reason)
+def fails(stop: Stop = Stop.ERROR, reason: str = "stub: scripted failure", *, emits: Iterable[Any] = ()) -> Reply:
+    """End the launch on `stop` without writing anything; `emits`: the rows it emits before
+    it ends, as `writes(emits=)`: they stay emitted whatever the task's end."""
+    return Reply(stop=stop, reason=reason, emits=tuple(emits))
 
 
 def rate_limited(retry_after_s: float | None = None) -> Reply:
@@ -326,6 +342,9 @@ class StubAgent(Backend):
         reply = self._reply(record)
         if self.delay_s:
             time.sleep(self.delay_s)
+        refused = self._emit_rows(launch, call, record, reply)
+        if refused is not None:
+            return refused
         # A reply that writes and then stops (`writes(value, stop=...)`) writes a file, never a final message.
         writing = reply.stop is Stop.COMPLETED or (call.output is not None and call.output.from_ == "file")
         if reply.output is not _UNSET and writing:
@@ -355,6 +374,34 @@ class StubAgent(Backend):
             path.write_text(text, encoding="utf-8", newline="\n")
             self._tool(launch, f"{call.key}-{record.n}-write", "Write", call.output.path, "ok")
         return reply
+
+    def _emit_rows(self, launch: Launch, call: CallFile, record: StubLaunch, reply: Reply) -> Reply | None:
+        """Emit the rows of `reply` (`writes(emits=)`) through the `emit` tool of the launch's
+        contraagent MCP server, as the coding agent would call it, each call and its answer in
+        the transcript; for `writes_example()` of a kind that emits rows, the example of a row,
+        unless the task emitted one already. None when the rows were played; a failing reply
+        when the launch has no such server."""
+        rows: list[Any] = list(reply.emits)
+        first = not (record.resumed or record.in_round)
+        if not rows and reply.output is _EXAMPLE and call.emits is not None and first and not emitted.told(call.emits.log):
+            value, problems = example(call.emits.json_schema)
+            if problems:
+                return fails(reason=f"stub: no example of a row for {call.key}: {'; '.join(problems)}")
+            rows = [fill_example(value, unit=call.unit, key=call.key, kind=call.kind, params=call.params)]
+        if not rows:
+            return None
+        table = plugin_files.mcp_servers(launch.mcp_config).get(mcp_server.SERVER) if launch.mcp_config else None
+        if table is None:
+            return fails(reason=f"stub: the reply of {call.key} emits rows, and its launch has no emit tool (agent_task(emits=))")
+        try:
+            emitter = mcp_server.Emitter.from_env(table.get("env") or {})
+        except (OSError, ValueError) as exc:
+            return fails(reason=f"stub: the emit tool of {call.key} cannot start: {exc}")
+        for i, row in enumerate(rows):
+            arguments = row.model_dump(mode="json", by_alias=True) if isinstance(row, BaseModel) else row
+            answer = emitter.emit(arguments)
+            self._tool_call(launch, f"{call.key}-{record.n}-emit-{i}", mcp_server.EMIT_TOOL, arguments, answer.text, answer.error)
+        return None
 
     def _stop_hooks_file(self) -> str | None:
         """The rendered hooks file whose Stop hooks the coding agent this stub plays runs,
@@ -471,6 +518,18 @@ class StubAgent(Backend):
         else:
             self._emit(launch, {"type": "tool_execution_start", "toolCallId": cid, "toolName": name.lower(), "args": {"path": path}})
             done = {"type": "tool_execution_end", "toolCallId": cid, "toolName": name.lower(), "isError": False}
+            self._emit(launch, {**done, "result": {"content": [{"type": "text", "text": output}]}})
+
+    def _tool_call(self, launch: Launch, cid: str, name: str, arguments: Any, output: str, error: bool) -> None:
+        """One call of an MCP tool, with its arguments and its answer, in the transcript."""
+        if resolve_format(self.name) == "claude":
+            use = {"type": "tool_use", "id": cid, "name": name, "input": arguments}
+            self._emit(launch, {"type": "assistant", "message": {"content": [use]}})
+            result = {"type": "tool_result", "tool_use_id": cid, "content": output, "is_error": error}
+            self._emit(launch, {"type": "user", "message": {"content": [result]}})
+        else:
+            self._emit(launch, {"type": "tool_execution_start", "toolCallId": cid, "toolName": name, "args": arguments})
+            done = {"type": "tool_execution_end", "toolCallId": cid, "toolName": name, "isError": error}
             self._emit(launch, {**done, "result": {"content": [{"type": "text", "text": output}]}})
 
     def _emit(self, launch: Launch, event: dict[str, Any]) -> None:

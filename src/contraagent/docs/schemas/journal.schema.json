@@ -919,6 +919,23 @@
       "title": "Output Of File",
       "type": "string"
     },
+    "notified": {
+      "default": false,
+      "title": "Notified",
+      "type": "boolean"
+    },
+    "emitted_life": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Emitted Life"
+    },
     "flow_call": {
       "anyOf": [
         {

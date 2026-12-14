@@ -14,12 +14,13 @@ The modules are those of `src/contraagent/_internal/`.
 
 | Lean file | Describes | Holds |
 |---|---|---|
-| `Contraagent/Runs/Files.lean` | `runs/files.py` | a run's log: the bytes an append writes, what a write that was cut leaves, the lines a reader reads, and what a reader that rests on it reads of no file or of one it cannot read |
-| `Contraagent/Runs/Notices.lean` | `runs/notices.py` | the notices of a task: which are sent while it is queued or runs, and which of them each session of its coding agent is handed, at which point |
+| `Contraagent/Runs/Files.lean` | `runs/files.py` | a run's log: the bytes an append writes, what a write that was cut leaves, how a run ends the line it left as the run opens, the lines a reader reads, the rows a reader parses of them in the format of its rows, and what a reader that rests on it reads of no file or of one it cannot read |
+| `Contraagent/Runs/Notices.lean` | `runs/notices.py` | the notices of a task: which a person or flow code sends while it is queued or runs, which a cap refuses, which of them each session of its coding agent or its Python function is handed, at which point and in which of the task's lives, and whether flow code sent the current life a notice |
+| `Contraagent/Runs/Emitted.lean` | `runs/emitted.py` | the rows a task emits while it runs: how the lives of the task are numbered, the life each row names and its number in that life, when an emit is refused, how a life ends, what a new session of the task is told of them, and what a resume reads of a life |
 | `Contraagent/Dispatch/Records.lean` | `dispatch/records.py` | the cause of a deferral, a line of `services.jsonl`, a quota reading and why a credential rests |
 | `Contraagent/Dispatch/Task.lean` | `dispatch/task.py` | a task, its result, a time box, a deferral and the stop values |
 | `Contraagent/Dispatch/Queue.lean` | `dispatch/queue.py` | the work queue: what it accepts, what a pass starts and in which order, what it defers, retries and cancels, and how each task finishes |
-| `Contraagent/Dispatch/Flow.lean` | `dispatch/flow.py` | the flow driver's record: the numbers of each flow call, which task it gives the queue and when, the order in which it gives results to the flow code, how a flow call ends, which task it cancels, and when it closes the flow calls that nothing will answer |
+| `Contraagent/Dispatch/Flow.lean` | `dispatch/flow.py` | the flow driver's record: the numbers of each flow call, which task it gives the queue and when, the order in which it gives results and emitted rows to the flow code, which rows each `EmittedRows` gets, how a flow call ends, which task it cancels, and when it closes the flow calls that nothing will answer |
 | `Contraagent/Backends/Launch.lean` | `backends/launch.py` | the stops a launch of a coding agent ends with; whether a task may launch again under its spend cap, and the cost cap of that launch |
 | `Contraagent/Routing/Router.lean` | `routing/router.py` | the failover breaker: the route the next task runs on, what a 429 moves, the probe of the primary and what closes the breaker |
 | `Contraagent/Routing/Capacity.lean` | `routing/capacity.py` | a claim capacity sized by the host: how many tasks may hold a name, given the memory and cores one needs, what the running tasks hold and what the host reads |
@@ -28,9 +29,10 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Execution/Runner.lean` | `execution/runner.py` | one attempt of an agent task on its kind's failover chain: the hops it launches on, the hops it passes over because their credential rests, when it is deferred, which launch's result is its own, when the task's spend cap ends it; and whether a fresh attempt follows |
 | `Contraagent/Execution/Changes.lean` | `execution/changes.py` | whether two tasks' `changes` patterns may cover one file: how the code reads a pattern and folds it, the test of two folded segments and of two folded patterns, and of two working directories one under the other |
 | `Contraagent/Execution/Services.lean` | `execution/services.py` | the services of a run: when the service a claim name stands for starts, which tasks a start that raised fails and for how long, and what the run's end stops, in which order |
-| `Contraagent/Execution/Journal.lean` | `execution/journal.py` | the journal a resume reads: the rows of its log, each key's last row, and the tasks an attempt of which the run's end cut |
-| `Contraagent/Execution/Run.lean` | `execution/run.py` | what a resume skips, given each key's last journal row, and why it runs a finished task again |
-| `Contraagent/Pipeline/Graph.lean` | `pipeline/graph.py` | what the graph decides of a task call: its key, its output file and the tasks it waits for, or why the call is refused |
+| `Contraagent/Execution/Journal.lean` | `execution/journal.py` | the journal a resume reads: the rows of its log, each key's last row, each key's place in the journal, how an in-flight marker is read, and the tasks an attempt of which the run's end cut |
+| `Contraagent/Execution/Run.lean` | `execution/run.py` | what a resume skips, given each key's last journal row and the count of the rows its task emitted, and why it runs a finished task again; the journal row the run records for an attempt, from the task's notices as they are then and the life of its emitted rows that began in the invocation, and the result a resume gives the flow driver for a task it skips |
+| `Contraagent/Pipeline/Graph.lean` | `pipeline/graph.py` | what the graph decides of a task call: its key, its output file and the tasks it waits for, or why the call is refused; and the task it gives the queue for a task it holds |
+| `Contraagent/Pipeline/Pipeline.lean` | `pipeline/pipeline.py` | a run of `Pipeline.run_async`, which joins the queue, the flow driver, the graph, the notices, the emitted rows and the journal: what a task call of flow code gives the graph, the driver and the queue, what the run does with each event the queue reports, what it gives the queue of each call of the driver, the poll of a running task's rows, which life of a task's emitted rows it begins, ends, counts and names in a journal row, and a task whose life could not begin, which does not start; the caps of the notices flow code sends a task, its kind's, and the new life a notice of flow code begins before its task is queued; the logs of the run, the journal and each task's notices and emitted rows, to which it appends the rows of each change, whole, but for a journal row whose append a full disk cuts short; the in-flight marker each attempt writes, which a deferral leaves for a key whose attempt an earlier end cut, and the end and the deferral of a task leave when a journal row of the task could not be written; and what a resume reads of them after an end that may have cut the last append of each log, once it ends every log's line with no end |
 | `Contraagent/Hub/Segments.lean` | `hub/segments.py` | the hub's copies of a log: which lines it holds and which are durable, when an open segment is sealed, the order of a seal's steps, what a start recovers from the files, the objects and the index, and what `sweep` and `drop` delete |
 | `Contraagent/Hub/Relay.lean` | `hub/relay.py` | the relay's shipping of a run's logs: the lines of each request, what it takes from the hub's answer as its progress, and when it sends the run again or stops |
 | `Contraagent/Hub/Core.lean` | `hub/core.py` | the hub's retention: which runs, transcripts, heartbeats and blobs a prune removes and what it reports; the blobs and the file refs, and what the hub holds under one name, while a prune runs beside the relays; and what the hub answers a request for a run its retention removed |
@@ -83,6 +85,56 @@ state the queue reaches, the log shows each task finished once at most
 (`Reachable.finished_once`); and once nothing is queued, running or waiting to
 finish, every task the queue accepted has finished (`Reachable.accepted_finished`).
 
+`Contraagent/Dispatch/Queue/Starts.lean` proves that the log agrees with the attempts the
+queue counts (`QueueState.Starts`): it shows each queued or running task start as many
+times as its entry counts, so each task start its first attempt once at most, and never a
+task whose result is `skipped`, for a resume skips a task only while it has started no
+attempt. Every task whose result is `skipped` is one that `skip` accepted. Every function of
+the queue keeps this, when no runner returns the stop `skipped` and, for a pass, when the ids
+are once (`Starts.pass`, `Starts.done`). Every function also keeps the log as it was below
+what it adds at its head, whatever the callbacks answer (`pass_suffix`, `done_suffix`).
+
+`Contraagent/Dispatch/Queue/Entries.lean` proves where the queue's tasks come from. Every
+task the queue holds after any of its functions, queued or running, is one it held before,
+with the same id, key and mark, or a task of an id it did not know, which its log tells of as
+queued; a task that waits for its retry was running and was not marked; and every function
+but `done` and `cancel` reports no result (`Moved`, `Arrived`). So the log tells of every task
+the queue holds as queued (`Reachable.accepted`), no queued task is marked
+(`Reachable.unmarked`), and a task of an id the queue knows and holds no longer is never held
+again (`Moved.unheld`). A task's end records the result its runner returned, and a task that
+is not retried, as a marked one is not, is held no more (`done_result`).
+
+`Contraagent/Dispatch/Queue/Retried.lean` proves that a result the queue does not retry leaves
+it. The queue retries a result by its stop alone: a running task that ends with a stop of
+`retryOn` waits again, first in the queue, when the result is retryable, the task started one
+attempt, no box of it is past its deadline and no cancel marked it. Every other result of a
+task's end waits to finish, and so does the `cancelled` result of a queued task that a cancel
+takes out of the queue. So of every `result` event in the log whose stop is not one to retry,
+the queue knows the task's id and holds no task of it, queued or running
+(`Reachable.unretried_unheld`), and a task it holds after a result of its id is one it retried,
+with a stop of `retryOn` (`Reachable.held_retried`). Whether an ok outcome may have such a stop
+is not the queue's to decide.
+
+`Contraagent/Dispatch/Queue/Runs.lean` proves that the log shows the key of every running task
+running (`Reachable.runs_logged`): of the events of the log that tell of a task of the key
+starting, of its result, of its end or of its deferral, the latest is a start (`runsIn`). The
+queue reports a start as the task joins those that run, and a result, an end or a deferral only
+of a key that no running task has, for it holds one task of each key (`KeysOnce`).
+
+`Contraagent/Dispatch/Queue/Ended.lean` proves that a task's end follows its result
+(`Reachable.endsRecorded`): of every `ended` event in the log of a result that is not `skipped`,
+the log holds the `result` event of that result before it (`ResultFirst`), and of every `ended`
+event, the `finished` event of its result. The queue reports a result as a task ends or as a
+cancel takes it out of the queue, before it finishes the result; a result it finishes with no
+`result` event is a skip, a deferral or a refused duplicate, and the latter two report no end.
+
+`Contraagent/Dispatch/Queue/Queued.lean` proves that a task's result, end and deferral follow
+its acceptance (`Reachable.queued_first`): every event of the log that tells of a task's result,
+its end or its deferral follows one that tells of a task of the same key as queued
+(`QueuedFirst`). A key goes in flight only as the queue reports a task of it queued, and the
+queue reports a result, an end or a deferral only of a task it holds, whose key is in flight
+(`KeysOnce`).
+
 `Contraagent/Dispatch/Queue/Idle.lean` proves that no slot idles. The queue's log
 only grows, so a pass that reports nothing started and deferred nothing; when a slot
 was free at such a pass, every queued task was held back (`Reachable.pass_quiet`):
@@ -104,13 +156,18 @@ a task runs: it bounds what the queue does, not the time it takes.
 given each key once, whatever flow code does with the key: creates its task twice,
 waits for it in several flow calls, or names it again after its result was given
 (`Reachable.sent_once`). A key the driver cancels on the queue is one it gave the
-queue (`Reachable.cancels_sent`). And when the driver closes the flow calls that
-nothing will answer, no flow call waits for a task, and every task the driver queued
-has given its result (`Reachable.stuck_waits_for_no_task`): what it closes waits for
-something that no task answers. These hold of every record the driver reaches
+queue (`Reachable.cancels_sent`). Every function keeps what the driver gave the queue and
+cancelled on it, and adds to each at its head (`give_grows`, and one such theorem for each
+function); only `add` gives the queue a key it was not given (`add_sent`, `wait_sent`,
+`iterate_sent`). And when the driver
+closes the flow calls that nothing will answer, no flow call waits for a task, and every
+task the driver queued has given its result (`Reachable.stuck_waits_for_no_task`): what
+it closes waits for something that no task answers. These hold of every record the driver reaches
 (`Flow/Reachable.lean`): from the empty record, by any calls in any order. A Task
 is created under a flow call only when the driver holds that flow call, which the
-driver checks as it numbers the Task.
+driver checks as it numbers the Task. A property of every record is proved for each
+function, and then by induction on `Reachable`; `Flow/Frame.lean` says what each
+function leaves as it was of the results and the rows.
 
 `Contraagent/Dispatch/Flow/Calls.lean` proves that each flow call has numbers of its
 own (`Reachable.calls_distinct`), and its id is those numbers joined by dots; that
@@ -122,18 +179,58 @@ next is, of the kept results of skipped tasks, the one whose key has the least p
 in the first run (`next_least`). So a resume gives the flow code those results in
 the order of the first run, whatever order they come in.
 
+`Contraagent/Dispatch/Flow/Emitted.lean` proves, of the rows that a task emits while
+it runs, that every `EmittedRows` got the rows of its task numbered from 0 to below
+the count it took, each once and in the order they were emitted, and no row that was not given
+(`Reachable.numbers_in_order`), whatever the order of other tasks' rows and results:
+each `EmittedRows` reads the rows of one task in their order, as a process of a Kahn
+network reads its channel, and none takes a row from another. No row of a task is
+given after its result. A row that waits to be given is of a task whose result was not
+given (`Reachable.kept_not_done`); `give` leaves the result of a key given and the
+count of its rows given as they were (`Reachable.give_done_rows_stay`), and every other
+function leaves them as they were; and when the flow code first gets a key's result,
+every row that result counts was given before it (`give_result_after_rows`). While the next result has
+rows that were not given, `give` gives one of them and keeps that result next
+(`give_row_keeps_next`), so the rows of a task skipped on a resume come in order
+right before its result, in the order of `next_least`. An `EmittedRows` that ended
+got every row given, and its task's result was given (`Reachable.ended_saw_all`).
+One that waits for a row is of an open key (`Reachable.waiting_open`), so the driver
+never closes a flow call that waits for the rows of a task that runs
+(`Reachable.stuck_reads_nothing`). When flow code closes an `EmittedRows` before its
+end and the driver cancels the task, no flow call waits for the task any more, and the
+queue was given it (`Reachable.closeRows_cancels`). Flow code reads an `EmittedRows` in
+the flow call that created it: a read in another flow call is refused, as the code raises
+`RuntimeError`, and changes nothing (`nextRow_refused`), so a read that waits for a row is
+one of that flow call and ends when that flow call is cancelled. Any flow call may close an
+`EmittedRows`. Each `EmittedRows` has an id of its
+own, below the id of the next (`Reachable.ids_distinct`): the ids are 0, 1, … in the order
+flow code created them, so `nextRow` and `closeRows` each act on one `EmittedRows`.
+
+`Contraagent/Dispatch/Flow/Results.lean` proves, of every record the driver reaches whose
+queue gave it at most one result of each key, that every result given to the flow code counts
+no row that was not given to it (`Reachable.results_after_rows`). It does not hold of every
+record: a second result of a key whose result was given is given at once, whatever rows it
+counts. A queue accepts a task of a key whose task finished before, so the driver alone does
+not give each key's result once; a run does (`Pipeline/Pipeline/Results.lean`, below).
+
 `Contraagent/Dispatch/Flow/Settles.lean` proves that a run does not wait for what
 nothing will answer. When the driver closes the flow calls that nothing will answer
 and they have their turn, no flow call runs after the settle, whatever their code
 does with the cancellation: one that goes on to wait again is ended by the driver
-(`settle_ends`). The file then puts the driver beside a queue that holds the tasks
-it was given until it finishes each and gives the driver each result (`Runs`): once
-that queue holds no task and the driver keeps no result, no key is open
-(`Runs.none_open`), so one settle ends every flow call, unless flow code creates a
-task or a flow call in it (`Runs.settles`). With the queue's own bound
-(`Rounds.bounded`), a run whose flow code creates a bounded number of tasks and of
-flow calls ends: this last step is an argument over the two theorems, and the
-queue's description and the driver's are not joined in one.
+(`settle_ends`).
+
+`Contraagent/Dispatch/Flow/Work.lean` proves that the driver counts what it gives: a `give`
+that gives the flow code a row or a result raises `gives`, the results given and the rows
+given, by one, and one that gives nothing leaves it as it was (`give_gives`); no other
+function changes what it counts. So a bound on `gives` bounds the driver's own work.
+
+A run therefore ends when its flow code creates a bounded number of tasks and of flow
+calls, and each kind that declares emitted rows caps them (`max_emitted`). A run bounds
+the driver's gives, the queue's poll and the queue's rounds by the tasks the graph made and
+the caps (`Reachable.work_bounded` in `Pipeline/Pipeline/Work.lean`, below), and each settle
+after that ends the flow calls or brings new work (`Reachable.settles` in
+`Pipeline/Pipeline/Settles.lean`). With no cap, a task may emit rows for as long as it runs,
+so its rows are not bounded, and neither are the driver's work and the run.
 
 `Contraagent/Routing/Router/Breaker.lean` proves, of the breaker, that a 429 changes
 nothing when it comes from a launch on the primary that is no probe
@@ -204,19 +301,42 @@ the latest first, are the starts that went well, the earliest first
 
 `Contraagent/Execution/Run/Skip.lean` proves, of a resume, that a task is skipped
 only when its key's last row is ok and not `partial`, holds the fingerprint the task
-is judged by, the task does not rerun on resume and its output reads
-(`resumeSkip_sound`); and that the history of a file that tasks fill in is that
-file's own: the rows of tasks that fill in another file change nothing in it
-(`leftDigests_own_file`). The digest of a fingerprint is asked of the surroundings,
-so the first says "the same fingerprint", and what that means for the task's work
-rests on SHA-256.
+is judged by, the task does not rerun on resume, its output reads and flow code sent
+it no notice, and its row names no life of the task's emitted rows or one whose count
+is known (`resumeSkip_sound`). A task that flow code sent notices is never skipped
+(`notified_reruns`), and when nothing else runs it again, it runs again for that
+reason (`resumeSkip_notified`). A task whose row names a life of its emitted rows that
+has no `ended` row, because a write was cut or the disk was full, is never skipped
+either (`emittedCut_reruns`): the count of its rows is not known. When nothing else
+runs it again, it runs again for that reason (`resumeSkip_emittedCut`); an attempt
+that the run's end cut, an output that does not read and notices of flow code are
+named before it. A skip stays a skip when the counts it reads keep each count it read
+(`resumeSkip_counted`), as they do while the emitted rows logs grow. The history of a
+file that tasks fill in is that file's own: the rows of tasks that fill in another file
+change nothing in it (`leftDigests_own_file`). The digest of a fingerprint is asked of
+the surroundings, so the first says "the same fingerprint", and what that means for the
+task's work rests on SHA-256.
 
 `Contraagent/Runs/Files/Whole.lean` proves, of a run's log, that a complete line stays
 as it is (`append_keeps`); that an append that is not cut adds its rows as whole
 lines, also after a write that was cut, whose line it ends first (`append_whole`), so
 every row of such an append is read after any appends that follow (`whole_read`); and
 that every line read is a row an append was given, or the first bytes of one whose
-write was cut (`Reachable.read_given`). A write is cut by a full disk or by a host
+write was cut (`Reachable.read_given`), also after a run ended the line with no end as it
+opened. `Contraagent/Runs/Files/Ended.lean` proves what that end does: the log then has no line
+with no end (`endLine_tail`), what the run reads then stays the first lines of every later read,
+after any appends, cut or not (`endLine_appends`), and appends written whole add their rows after
+those lines and nothing else (`endLine_appends_whole`). So a count of the lines read as the run
+opened, and one more for each row it appended whole, is the count of the lines a later read
+reads. Left to the next append, a line whole but for its newline would become a line only then,
+after the lines counted. `Contraagent/Runs/Files/Rows.lean` proves, of the rows a reader parses of a log's complete lines
+in a format whose rows' lines hold no newline and whose cut lines parse as none, that every row
+read is a row an append was given (`Reachable.rows_given`), every byte of its line in the file
+(`Reachable.rows_whole`); that appends written whole to a log whose last line is ended add their
+rows after the rows it read (`rows_append_whole`); and that an append of a row, cut or not, then
+the end of the line it left, reads the rows the log reads once its own line is ended, and the row
+when every byte of the append but its last newline reached the file (`rows_append_endLine`).
+A write is cut by a full disk or by a host
 that lost power. A reader that rests on a log reads it as empty only when there is no
 file or its file has no complete line: a file it cannot read is not empty
 (`Found.read_nil`). `Contraagent/Execution/Journal/Recorded.lean` puts this with the
@@ -228,20 +348,81 @@ that it holds no newline and that its first bytes alone do not parse as a row, a
 JSON object does not. A task whose attempt the run's end cut is not skipped
 (`unfinished_not_skipped`): the attempt left its in-flight marker and no row, so the
 task's last row is of an earlier attempt, and its output file may hold what the cut
-attempt wrote. A marker that does not read counts as placed after every row, so its task
-is one of these (`unfinishedKeys_after_every_row`); and a journal that cannot be read
+attempt wrote. A marker that does not read counts as placed after every row when a row has its key
+(`readMarker`), so its task is one of these (`unfinishedKeys_after_every_row`); one whose key no
+row has gives nothing, for a file name does not give its key back, and its task has no row to be
+skipped on; and a journal that cannot be read
 gives no rows to skip by (`foundRows_nil`).
 
 `Contraagent/Runs/Notices/Once.lean` proves, of a task's notices, in every log they reach
-by any sends, takes and closes, in any order and from any sessions, also from hooks that
-run at once: the notices handed to a session are the first ones sent, in the order they
-were sent (`Reachable.handed_prefix`), so none is handed to one session twice
-(`Reachable.handed_nodup`) and none is passed over for a later one; a session that takes
-holds every notice sent before (`Reachable.take_all`), so a fresh hop or attempt is handed,
-as its first round begins, the notices the sessions before it were handed
-(`Reachable.start_holds`); once the task ended, no notice is sent or handed (`send_closed`,
-`take_closed`); and notices keep the agent working, when it would stop, at most once for
-each notice sent (`Reachable.final_bounded`).
+by any sends, takes, closes and reopens, in any order, from any senders and sessions and
+under any caps, also from hooks that run at once. The numbers handed to a session increase
+(`Reachable.handed_increasing`), so none is handed to it twice (`Reachable.handed_nodup`).
+Each was handed in a life it is eligible in (`Reachable.handed_eligible`), so a notice of
+flow code is never handed in a life after the one it was sent in (`Reachable.no_stale_flow`).
+Of the notices eligible in the current life, a session was handed the first ones, in the
+order sent, none passed over for a later one (`Reachable.handed_prefix_life`); in the first
+life these are the first notices sent (`Reachable.handed_prefix`). A session first handed
+notices in the current life, as a fresh hop or attempt is, was handed only such notices
+(`Reachable.handed_prefix_fresh`). Every prefix of a log the notices reach is one they reach
+(`Reachable.prefix`), so all of this holds of each earlier life as it ended. A session that
+takes holds every notice eligible in the current life (`take_all`), so a fresh hop or
+attempt is handed, as its first round begins, the notices of its life that the sessions
+before it were handed (`start_holds`). Once the current life ended, no notice is sent or
+handed (`send_closed`, `take_closed`) and a Python task's iteration ends (`ask_ends`), so a
+cancel lets its function return (`ask_close`); a new life accepts notices again
+(`reopen_opens`, `send_reopen`). Notices keep the agent working, when it would stop, at most
+once for each notice sent (`Reachable.final_bounded`). In the first life, `closed` is
+whether the log holds a `closed` row, and a session's pending notices are all those sent
+that it was not handed yet, of either sender (`closed_first_life`, `pending_first_life`).
+
+`Contraagent/Runs/Notices/Caps.lean` proves that a notice that is sent passed every cap it
+was sent under (`send_accepted`), that a refused notice is not numbered, so no session is
+handed it (`refuse_sentCount`), and that a refusal of flow code's notice is recorded with
+its reason (`send_refused`) and with no more of its text than `maxLength` characters
+(`recorded_cap`). When every send of a life passes the cap `maxNotices = some m`,
+the life holds at most `m` notices (`Capped.held_le`).
+
+`Contraagent/Runs/Notices/Notified.lean` proves that `notified`, which the run records in a
+task's journal row, is whether the log holds a notice of flow code sent in the current life
+(`notified_iff`). A take, a close and a refused send leave it as it was, a send of flow code
+that is not refused sets it, and a new life clears it (`notified_take`, `notified_close`,
+`notified_send`, `notified_reopen`). In every log the notices reach, when `notified` is
+false, every number handed to any session at a row of the current life is the number of a
+person's notice (`Reachable.handed_person`).
+
+`Contraagent/Runs/Notices/After.lean` proves what the rows that follow a log `G` hand when
+`G` ended its life, as every log has as a resume begins. Every change of the log keeps each
+`handed` row after `G`, and the log's current life unless it ended, of a life that began after
+`G` (`After`), so a notice that `G` holds and that a row after `G` hands is a person's
+(`HandedAfter.person`).
+
+`Contraagent/Runs/Emitted/Numbered.lean`, `Runs/Emitted/Lives.lean` and
+`Runs/Emitted/Ended.lean` prove, of a task's emitted rows, what the file holds in every log
+they reach by any begins, emits and finishes, in any order. The numbers that the emitted
+rows of a life hold, in the order of the file, are 0, 1, …, n − 1, n the rows of the life
+(`Reachable.seq_numbered`). An emit that is not refused answers the number it writes
+(`emit_number`), and every change appends to the file, so a reader of any life reads
+afterwards the rows it read before, with any new ones after them (`Later.rows_prefix`,
+`Later.numbered`). A `began` row names the next life, numbered by the `began` rows before
+it, so no life begins twice (`Reachable.began_next`, `Reachable.began_once`). An `emitted`
+or an `ended` row names the life of the last `began` row before it
+(`Reachable.emitted_current`, `Reachable.ended_current`). A life holds at most the rows its
+cap allows when every emit into it passed that cap (`Reachable.capped`). A life has at
+most one `ended` row, and its count is the number of rows the life holds
+(`Reachable.ends`, `Reachable.ended_count`), and no later row of the file names that life
+(`Reachable.none_after_ended`). A resume gives the flow driver the number of rows of a
+complete life and nothing of a cut one, and that number stays the same afterwards
+(`Reachable.countOf_rows`, `countOf_cut`, `Later.countOf_kept`). A new life leaves the rows
+and the `ended` row of every earlier life as they were, so a cut life stays cut
+(`Later.earlier_kept`). `Runs/Emitted/Told.lean` proves what a new session of the task, a
+fresh hop or attempt, is told as it starts: the rows of the current life
+(`told_current`), numbered 0, 1, …, n − 1 in the order it is told them
+(`Reachable.told_numbered`). Each row numbered `k` there is the row of an emit into that
+life that answered `k` before the session started (`Reachable.told_answered`), and the
+row of every such emit is among them under its number (`Later.told_emitted`). What one
+session was told is the first rows of what a later session of the same life is told
+(`Later.told_prefix`).
 
 `Contraagent/Hub/Segments/Rows.lean` proves, of the hub's logs, that in every
 state the hub reaches, each index row names an object that is in the store
@@ -299,7 +480,387 @@ lines within the retention of dating the run.
 (`Built`), that no two tasks have one key (`Built.keys_distinct`) and that each task
 waits for the latest earlier task of its output file, when there is one
 (`Built.chained`). With the queue's `Reachable.starts_after`, the tasks of one file
-run one after the other.
+run one after the other. `Contraagent/Pipeline/Graph/Nodes.lean` proves that a task call the
+graph takes adds the task it holds for the call to its tasks, and one it refuses adds none
+(`addTask_nodes`).
+
+`Contraagent/Pipeline/Pipeline/Components.lean` proves that every state a run reaches
+(`PipelineState.Reachable`) is made of states its parts reach: a queue that the queue's
+description reaches within the current invocation, a driver that the driver's description
+reaches with the places of the invocation, a graph that the invocation's flow builds (`Built`),
+a notices log of each key whose rows the notices reach, and an emitted rows log of each key
+whose rows the emitted rows reach under the cap of the key's kind, each of the two a log that
+appends reached from an empty file, with its last line ended (`Reachable.components`). So every
+theorem of each part holds of the parts of a run. A run is any sequence of task calls of flow code,
+which the graph takes or refuses, each taken one followed by the driver's `add` of its key and
+what the run gives the queue of it, the task `task_of` makes: any task the outside answers of
+which the graph decides the kind, the unit, the key, the tasks it waits for and the id
+(`Task.graphPart`), so that its fingerprint reaches the queue and the resume's skip as
+`task_of` made it; other calls of the driver by flow code and by the driver's own loop, each
+followed by what the run gives the queue of it; passes, ends of tasks and give-ups of the
+queue, each followed by what the run does with the events the queue reported; takes of notices,
+emits and the queue's poll while a task runs whose life of emitted rows began or whose kind
+emits none; notices that a person or flow code sends; and
+resumes, each after an end that may have cut the last append of each log: of the journal, the row
+of an attempt of a task that ran; of a notices log or an emitted rows log, a row that a change the
+run makes appends, when every byte of it reached the disk (`CutWrites`). The journal row of each
+result reaches the disk whole, or in part when a full disk cuts the write, as the outside
+answers (`PipelineEnv.written`). Only the queue gives the driver results and rows, and flow code waits for a task
+and reads its rows only through what a task call returned. A runner keeps the promises that are
+premises of a task's end (`PipelineState.Reachable.done`, below).
+
+`Contraagent/Pipeline/Pipeline/Logs.lean` proves that what a run reads of the notices and the
+emitted rows is the rows appended whole. In every state a run reaches, each key's notices log and
+emitted rows log is a log that appends reached from an empty file, its last line is ended, and
+every row a reader reads is a row an append was given, every byte of its line on disk
+(`Reachable.noticesRead`, `Reachable.emittedRead`); and within an invocation a reader reads what
+the functions of the descriptions made of the rows, so their theorems hold of what the run reads.
+A resume ends the line a cut append left, as the run's open does. A cut notices row is never
+read: the resume reads the rows the log held before and closes the life, and every state of the
+next invocation reads those rows first (`Reachable.cut_notices_unread`). A cut `ended` row of an
+emitted life leaves the life incomplete in every state of the next invocation, which ends only
+lives it began, so its resume's skip does not skip a task whose key's last row names that life,
+and runs it again (`emittedCut`, `Reachable.cut_ended_reruns`).
+
+`Contraagent/Dispatch/Queue/Given.lean` proves that a queue whose `follow_up` queues nothing
+holds and reports only the tasks it was given (`QueueState.Given`): every function of the queue
+keeps that, when the task a runner gives as a task starts is one of those tasks for every task
+whose fingerprint is complete only as it starts, and its log only grows at its head. A task of
+an id the queue does not know and of a key that is not in flight is accepted, and the log tells
+of it as queued (`Given.add`). `Contraagent/Pipeline/Pipeline/Results.lean` joins this with the
+driver and the graph. The queue of a run is given a task only at a task call: the task
+`task_of` makes of the node the graph holds for the call, whose key the driver adds then, with
+the id `uuid4` made for it. So every task the queue holds or reports is the task a task call
+made, or, for a task whose fingerprint is complete only as it starts, that task with the
+fingerprint, the outside state's digest and their parts a runner gave (`Called`); and what the
+graph decides of it is what a node of its key decides (`Reachable.made_by_graph`). The driver
+gives the queue each key once and each id is new, so the queue accepts each task it is given,
+and the keys of the results the queue gave the driver are those of the tasks its log shows
+finished (`Wired.results`). The graph holds one task of a key (`Built.keys_distinct`), so the
+tasks of one key have one id. With the queue's `finished_once`, each key's result reached the
+driver once in an invocation (`Reachable.results_once`). So every result given to the flow code
+counts no row that was not given to it (`Reachable.results_after_rows`). The theorems assume of
+the outside only that the ids `uuid4` made for the tasks of one invocation do not collide:
+`PipelineState.Reachable` names, beside the state it reaches, the task each task call made,
+with its id. `Contraagent/Pipeline/Pipeline/Settles.lean` proves that once a run's queue holds
+no task and its driver keeps no result, no key is open (`Reachable.none_open`): every task the
+driver gave the queue was accepted, finished and gave its result to the flow code. So once the
+driver keeps no row either, one settle ends every flow call, unless flow code creates a task or
+a flow call in it (`Reachable.settles`).
+
+`Contraagent/Pipeline/Pipeline/Lives.lean` proves that a life of a task's emitted rows belongs
+to one invocation of the run. The emitted rows are a file of the run, and an invocation finds
+the lives earlier invocations began, the last of them perhaps cut. Each `ended` row an
+invocation writes ends a life that began in it (`Reachable.ends_own_lives`). The count of rows
+that the result of a task a resume did not skip gives the driver is the number of rows of a
+life that began in the invocation, and 0 for a task that did not start in it, such as one a
+cancel took out of the queue, or one whose life could not begin (`Reachable.result_rows`). So
+the driver never gives flow code the rows of a life of an earlier invocation as a task's result;
+a resume gives it the rows the journal recorded of a task it skips. Nor does a journal row name
+such a life: the row the run records of any result, at a `result` event or as the row it was
+appending as the invocation ended, names the life the run began for the task in the invocation
+(`lifeOf`, which `Journal.life_of` is in the code), or none, and the key's log holds the `began`
+row of the life it names and did not hold it as the invocation began
+(`Reachable.row_own_life`). So the count a later resume gives of that life is the count of the
+rows that the recorded attempt emitted.
+
+`Contraagent/Pipeline/Pipeline/Unbegun.lean` proves that a task whose life could not begin was
+not run. As a task whose kind emits rows starts with no life of them begun in the invocation,
+the run begins one; when that begin fails, as the outside answers (`PipelineEnv.beginFails`),
+its `began` row written whole or not at all (`PipelineEnv.beganWritten`), the key gets no entry
+in `polled` and the task does not start: it writes no marker, no session of it takes notices,
+it emits nothing, the poll finds nothing of it, and its end is `launch_failed`
+(`PipelineState.Reachable`). A key keeps its entry in `polled` to the end of the invocation, so
+a key with none had none in any earlier state of the invocation. In every state a run reaches,
+of such a key (`Reachable.unbegun_unrun`): its emitted rows log is the one the invocation began
+with, with only the `began` rows of failed begins after it, nothing emitted and no life ended
+in it; its notices log is the one the invocation began with, with rows after it none of which
+hands a notice; and the journal row of any result of it names no life. The next start of the
+task tries the begin again.
+
+`Contraagent/Pipeline/Pipeline/Rows.lean` proves what the driver gives of a skipped task. The
+queue's skip in a run is the resume's, and a skip it accepts stays accepted as the emitted rows
+logs grow; so the queue of every state a run reaches keeps `Starts` with the resume's skip as
+what `skip` accepted (`Reachable.starts`). Every task whose result is `skipped` is one the
+resume's skip accepts, with the answers of the outside of the step in which the queue asked it
+(`Reachable.skipped_accepted`), so its key's last journal row names no life of its emitted rows
+or one whose count the key's log gives. With the ids apart, the queue's log speaks of one task
+of each key (`Reachable.logOk`). In every state a run reaches, of each key, the rows the driver
+gave and keeps are at most what the poll gave it until a result of the key came, and at most
+what that result counts after; the poll gave at most the rows of the key's current life; and a
+result counts the rows of the life that began in the invocation, or the rows the life a skipped
+task's row names holds (`Reachable.rows`). So in an invocation whose queue skipped the task of
+a key (`Reachable.skipped_rows`): the key's last row names no life and the count is 0, or a
+life that is complete in the key's log with its `n` rows numbered 0, 1, …, n − 1; the driver
+got the result the resume gives, which counts `n`, and no other result of the key; the log
+shows no task of the key start, so no row of the key was polled; the flow code was given at
+most `n` rows of the key, and all `n` once its result was given; and every `EmittedRows` of the
+key that ended got the rows 0 to `n − 1`. No hypothesis on the driver's calls is needed.
+
+`Contraagent/Pipeline/Pipeline/Work.lean` proves what bounds an invocation's work. The rows the
+driver gave flow code of a key are at most the rows of the life of its emitted rows that began
+in the invocation, or the count a resume gives of a skipped task, or none
+(`Reachable.rows_bounded`). With a cap of each key's rows (`max_emitted`), they are at most the
+cap (`Reachable.rows_capped`). Then the driver's gives, the results and rows it gave flow code,
+are at most one result of each task the graph made and the rows of its cap; the rows the
+queue's poll gave the driver are at most the caps; and the queue was given at most the tasks
+the graph made, so its loop makes at most seven rounds for each (`Reachable.work_bounded`).
+Flow code bounds the rest itself: it must create a bounded number of tasks, each a task call
+the graph takes, and of flow calls; every other step of flow code is a call of one of its flow
+calls, or the end of one. With no cap, a task may emit rows for as long as it runs, so neither
+its rows nor the driver's gives are bounded.
+
+`Contraagent/Pipeline/Pipeline/Notices.lean` proves that a notice of flow code is handed only
+in the invocation in which it was sent. The run changes a key's notices log only through the
+description of the notices, so a property that each change of a log keeps holds in every state
+an invocation reaches (`Reachable.keeps`). An invocation that a resume began finds every log
+closed, so each `handed` row it writes is of a life that began in it (`Reachable.after`), and a
+notice that a log held as the invocation began and that the invocation hands is a person's
+(`Reachable.handed_after_began`). The invocations of a run are the states each began with, the
+run's first state or the state a resume made, with the ids `uuid4` made in each
+(`Invocations`); no invocation's beginning lies between a notice of flow code and a row that
+hands it (`Invocations.flow_same_invocation`).
+
+`Contraagent/Pipeline/Pipeline/Cancel.lean` proves that a cancel of a running task ends its
+notices. The queue marks the task, and the run closes the key's notices log
+(`cancelOne_running`). In an invocation a key is queued once at most (`Reachable.queued_once`),
+so the log stays closed while the marked task runs (`Reachable.cancel_closed`): every later
+take of its notices hands nothing, and every later round of a Python function's iteration hands
+nothing and ends (`Reachable.cancelled_ask`). As the marked task ends, the queue records the
+result its runner returned, the run appends the journal row of that result to the journal's
+log, of which the bytes the outside answers reach the disk, and the task is not retried
+(`Reachable.done_marked`). Once a task ended, no task
+of its key runs again in the invocation (`Reachable.ended_not_held`), so no take or ask of the
+key follows.
+
+`Contraagent/Pipeline/Pipeline/Held.lean` proves that a notice of flow code is held for the
+sessions of the invocation that sent it. A resume closes every notices log, and flow code may
+send a task a notice before the queue reports the task queued; such a notice begins the task's
+new life first (`notifyChange`), and the `queued` event then finds that life going on. In an
+invocation a key's log gains a new life only while the queue's log tells of no task of the key
+as queued, for a key is queued once at most (`Reachable.queued_once`), and nothing ends that
+life before the task is queued, for a task's end and its deferral follow its `queued` event
+(`Reachable.queued_first`). So every notice of flow code sent in an invocation is eligible in the
+current life of its key's log, and a session that takes while that life goes on is handed it
+(`Reachable.flow_held`). A notice sent before its task is queued is refused only by a cap of
+the task's kind, and is handed to the task's sessions in the invocation
+(`Reachable.notify_held`). The theorems assume that the ids `uuid4` made in the invocation do
+not collide.
+
+`Contraagent/Pipeline/Pipeline/Notified.lean` proves the notices half of the argument that a
+resume is sound, with no hypothesis about sessions. The journal's log is one that appends
+reached, each written whole or cut, and a resume reads only rows an append was given, whole
+(`journalRows_recorded`), also of an append that a full disk cut after every byte of its row but
+the newline reached the disk. Of every row an append was given, the run recorded it, at a `result`
+event or as the row under way when an invocation ended, from the key's notices log `N`, and,
+when the row is ok, every `handed` row after `N` is of a later life (`KeptLife`). A take is
+made only while a task of the key runs. After an ok result the queue runs no task of the key
+again in that invocation (`Guarded`), for a runner gives an ok outcome only with a stop the
+queue does not retry. The row of a cut notices append that a resume reads is a take only of a
+task that ran, so of a later life, and of no task whose row the run was appending, whose
+sessions had ended (`cutRow_handedAfter`, `CutWrites`). A later invocation begins a new life
+before any session of the key. So
+when the queue's skip accepts a task, the key's row in the invocation's `lastRows` is one the
+journal read as the invocation began, recorded from the key's log `N`, and every notice handed
+to a session of the recorded life, in any invocation, was a person's
+(`Invocations.skip_person_notices`). The same holds of the task of every `finished` event of a
+`skipped` result in an invocation's queue log, for the queue's skip accepted that task
+(`Invocations.skipped_person_notices`). Without the runner's promise, a result the queue
+retries would run the task again in the same life; when that attempt ends `deferred`, it
+records no row, and its sessions may have been handed notices of flow code that the earlier row
+does not count. The theorems assume that the ids `uuid4` made in each invocation do not
+collide.
+
+`Contraagent/Pipeline/Pipeline/Retried.lean` proves that a result the queue retried is not ok.
+A runner returns an ok outcome only with a stop the queue does not retry, a premise of a task's
+end, and the `cancelled` result of a cancel is not ok, so every ok result in the queue's log has
+a stop the queue does not retry (`Reachable.results_kept`). The queue holds no task of the id of
+such a result (`Reachable.unretried_unheld`), and, when the ids `uuid4` made in the invocation do
+not collide, the tasks of one key have one id. So the queue holds no task of the key of an ok
+result (`Reachable.ok_unheld`), and a result of a key that the queue holds a task of afterwards is
+not ok (`Reachable.retried_failed`).
+
+`Contraagent/Pipeline/Pipeline/Unfinished.lean` proves that a resume finds the attempts the end
+cut. Each attempt that starts writes its task's in-flight marker with the number of rows the
+journal reads then; a task whose life of emitted rows could not begin does not start, and writes
+none. The task's end or deferral removes the marker, but a deferral of a key whose attempt the
+end of the previous invocation cut leaves it, and the end and the deferral of a key a row of
+whose results could not be written leave it (`unmarkEnded`, `unmarkDeferred`). A row
+is appended as an attempt ends, flushed before the append returns; a full disk may cut it, and
+the run notes the result and goes on (`failed`); a power loss cuts the append under way as an
+invocation ends, of the row of an attempt of a task that ran. The rows a journal reads once its
+line with no end is ended grow by the row of every append, cut or not, when every byte of it but
+the newline reached the disk (`journalRows_endLine_append`), and a resume reads those rows: it
+ends the journal's line before it reads the journal, so every invocation begins with a journal
+whose last line is ended and with no result whose row could not be written
+(`Reachable.began_tail`, `Reachable.began_failed`). In every state a run reaches, the markers
+hold one marker of each key (`Reachable.markersOnce`), at places no later than the rows the
+journal reads (`Reachable.markers_below`), and of every key of a running task whose life began
+or whose kind emits no rows, one from which on the journal, once its line is ended, holds no row
+of the key, unless a row of the key could not be written in the invocation
+(`Reachable.marked_running`); with no row that could not be written, the journal's
+last line is ended too, and no row of a running task's key follows its marker
+(`Reachable.marked`). The queue reports a task's start as it starts, and a result, an end or a
+deferral only of a key no task runs (`Reachable.runs_logged`). So, of a key no row of which
+could not be written in the invocation, the resume that follows names as cut the key of every
+task that ran as the invocation ended, its life begun or its kind one that emits no rows
+(`Reachable.running_unfinished`), and of a row of such a task whose append was cut before every
+byte of the row reached the disk (`Reachable.appending_unfinished`), unless its marker does not
+read and the journal holds no row of the key. Without the hypothesis on the rows that could not
+be written, these two and `Reachable.marked` are false. An attempt of a task ends with a stop the
+queue retries, and the append of its row fails after every byte of the row but the newline
+reached the disk. The queue starts the task again, and the start marks the rows the journal
+reads, which do not count that line. The row of another task is then appended whole, and its
+newline ends the line, so the journal reads the earlier attempt's row after the marker. After a
+power loss, the resume does not name the key as cut, and the journal holds a row of the key.
+
+That row does not make a resume skip the task. Of every key of a running task whose life began
+or whose kind emits no rows, every row that the journal reads after the task's marker, once its
+line with no end is ended, is the row of a result of the key that the queue reported in the
+invocation, ok as that result is (`Reachable.revived`). The queue ran the task after that result,
+so the result is not ok (`Reachable.retried_failed`). The resume's skip goes by the key's last
+row, which follows the marker when any row of the key does (`lastRow_after`), and only by an ok
+row. So, when the ids `uuid4` made in the invocation do not collide, the resume does not skip a
+task of the key of a task that ran as the invocation ended, its life begun or its kind one that
+emits no rows, whatever rows of the key could not be written, unless the run was appending the
+row of that task's attempt, every byte of it reached the disk, and its marker reads
+(`Reachable.running_not_skipped`). When every byte of the row the run was appending reached the
+disk, its newline perhaps not, with the newline before it that ended a line with no end, and the
+marker reads, the resume does not name the key (`Reachable.whole_row_finished`): the row follows
+every marker of its key, and the attempt finished. A task that the next invocation's queue skips
+did not run as the earlier invocation ended, its life begun or its kind one that emits no rows,
+but for such an attempt (`Reachable.skipped_unrun`). These theorems are false of a task whose
+life could not begin, which writes no marker, so the resume may judge it by an earlier row of
+its key; that task ran no session (`Reachable.unbegun_unrun`).
+
+`Contraagent/Pipeline/Pipeline/Kept.lean` follows a marker across every later invocation. Each
+later invocation keeps the marker of an attempt an end cut, or a marker of the same key at a
+later place, until a row of the key follows it: a resume keeps the marker of every key it names
+as cut, a start of the task writes it anew at the rows the journal reads then, a deferral leaves
+it, and the task's end, which removes it, follows the `result` event of its attempt, whose row
+the run appended, or could not write and then leaves the marker (`Reachable.endedRecorded`, from
+the queue's `Reachable.endsRecorded`), for a resume does not skip a key it names as cut. A
+resume reads every row it read before at the same place, for the one before it ended the
+journal's line with no end, so the places the markers hold keep their meaning. So, of every
+marker an earlier invocation left as it ended, each later invocation begins with a journal that
+holds a row of the marker's key from the marker's place on, or with the key named as cut and its
+marker kept, or with no row of the key at all (`Invocations.pending`). A result whose row could
+not be written, of a task with a marker, leaves a marker of its key at that place or later for
+the rest of its invocation (`Invocations.failed_marked`). A task that the queue of an invocation
+skips is of a key the resume did not name as cut and that has a row; so of every marker of its
+key that any earlier invocation left, of every attempt of it that ran as an earlier invocation
+ended, its life begun or its kind one that emits no rows, and of every attempt of it whose row
+could not be written in an earlier invocation, the journal the invocation read holds a row of
+the key after the marker's place (`Invocations.skipped_followed`). An attempt whose life could
+not begin ran no session (`Reachable.unbegun_unrun`).
+
+`Contraagent/Pipeline/Pipeline/Reuse.lean` joins these into one theorem: a resume reuses only
+what a task produced under the same inputs (`Invocations.skipped_reuses`). The run records the
+journal row of an attempt from what the attempt reports, from the task's notices log as it is at
+that moment, and from the life of the task's emitted rows that the run began in the invocation,
+none when none began (`recordAttempt`, `rowOf`). A resume reads the count of a
+life from the key's emitted rows log (`emittedCounts`), and gives the flow driver, for a task it
+skips, a result that counts the rows of the life the task's row names (`skippedResult`). Take a
+`finished` event of a `skipped` result of key `k` in the queue's log of an invocation. The key's
+row in the invocation's `lastRows` is one the journal read as the invocation began, and three
+things hold of it. First, the row is one an append of the journal's log was given, a row the run
+recorded of an attempt, every byte of its line on disk, and not what a cut write left. The task is the task its task
+call in the invocation made, with the id `uuid4` made for it there, or, for a task whose
+fingerprint is complete only as it starts, that task with the fingerprint, the outside state's
+digest and their parts a runner gave. The queue's skip accepted it: the row holds the
+fingerprint the task is judged by, the recorded attempt ended ok and not `partial`, the task
+does not rerun on resume, its key is not one whose attempt the end of the previous invocation
+cut, so every in-flight marker of the key the resume read is followed by a row of the key, and
+its output reads. And no attempt of the task that the end of any earlier invocation cut, and
+none whose journal row could not be written, is one the resume goes by: every in-flight marker
+of the key that an earlier invocation left as it ended, and so every task of the key that ran as
+one ended, its life begun or its kind one that emits no rows, and every attempt of it whose row
+could not be written in one, is followed by a row of the key in the journal the invocation read;
+a task whose life could not begin did not start (`Reachable.unbegun_unrun`).
+Second, flow code sent the recorded life no notice, and every notice handed to any session of
+that life, in any invocation, was a person's. Third, for a count `n`, the row names no life and
+`n` is 0, or it names a life that is complete in the key's log with its `n` rows numbered 0, 1,
+…, n − 1. The driver got the skipped result that counts `n`, and no other result of `k`. The
+task never started in the invocation, and no row of `k` was polled. The flow code was given at
+most `n` rows of `k`, and all `n` once `k` is done, and every `EmittedRows` of `k` that ended got
+the rows 0 to `n − 1`. So the task's inputs were its params, its input files and its outside
+state, which the fingerprint compares, and a person's notices, which stay in force in every life.
+
+The argument that such a resume is sound has three points. Flow code is deterministic, so the
+tasks it creates, their params and the notices it sends follow from the rows and results it
+reads. The record of a skipped task is one result the task could give, for its inputs were those
+of the recorded attempt. And a skipped task gives the flow code its recorded rows and its
+result, so a flow call that reads only skipped tasks takes the path it took before. The theorem
+proves the second point, and of the third, that the flow code reads the rows and the result
+that were recorded; the driver gives the results of skipped tasks in the order of the first run
+(`next_least`), and the rows of a key before its result (`give_result_after_rows`). The first
+point stays outside the proofs.
+
+## What stays outside the proofs
+
+Three things that the proofs of a run rest on are assumed, not proved.
+
+Flow code is deterministic between awaits: given the same rows and results in the same order,
+it creates the same tasks with the same params and sends the same notices. contraagent's flow
+loop has no clock, no threads and no I/O of its own, but the specification does not run flow
+code, so a sound resume needs this of the flow a user writes.
+
+A runner keeps three promises, which are premises of a task's end
+(`PipelineState.Reachable.done`). It returns no outcome with the stop `duplicate_key` or
+`skipped`, which the queue keeps for a task it refused and for a task a resume skipped; no
+launch ends with either stop (`launchStops_not_own`). And an outcome that is ok has a stop the
+queue does not retry. The queue retries by the stop alone (`dispatch/queue.py`), the run
+retries only the stops of `RETRY_ON` (`api_error`, `no_output`, `launch_failed`), and no ok
+result has one of them. The run wraps every runner in its own (`_Marking`), which returns
+`launch_failed` for a task whose life of emitted rows could not begin, before the coding agent
+or the Python function runs (`NotStarted`). That is a premise of the task's end too, and of its
+sessions, emits and polls, which `PipelineState.Reachable` allows only of a task whose life
+began or whose kind emits no rows.
+
+The ids `uuid4` makes for the tasks of one invocation do not collide. `PipelineState.Reachable`
+names the tasks the task calls made, with their ids, beside the state it reaches, and each theorem that needs them apart takes that as a
+hypothesis: of the current invocation, and, for a theorem across invocations, of each earlier
+one.
+
+Beyond these, a theorem of one description states what it assumes of that description's
+surroundings, such as the digest of a fingerprint, a row's line or the hub's stores, as the
+paragraphs above say.
+
+The description of a run (`Pipeline/Pipeline.lean`) also differs from `pipeline/pipeline.py`
+in a few places on purpose. None of them changes a theorem:
+
+- The code attaches the driver to the queue after the run's routing and its preflight. The
+  description begins with the driver attached and describes a run from the attach on. Until
+  then the queue holds nothing and reports nothing: the tasks flow code creates wait in the
+  driver's outbox, and `attach` gives them to the queue, as a task call of the description
+  gives its task. A notice of flow code to one of them begins its new life first, as `notify`
+  does while the queue's log tells of no task of its key as queued.
+- A person's `contraagent notice send` to a task while a resume routes and checks the run is
+  refused, for the task's log is closed until the task is queued. The description refuses it
+  too: the resume closes every log, and a person's notice begins no life. In the code this
+  lasts longer, through the routing and the preflight.
+- A notice of flow code to a task that is not queued yet is two appends in the code, the new
+  life and then the send; the description makes them one step (`notify`). Each property the
+  proofs carry of a notices log is kept by each of the two alone (`NoticesKeep`,
+  `Guarded.reopen`, `FlowHeld.reopen`), and a power loss between them is read as one that cut
+  the new life after all of its bytes reached the disk (`CutWrites`).
+- A begin of a life of emitted rows that fails (`PipelineEnv.beginFails`) writes its `began`
+  row whole or nothing in the description (`PipelineEnv.beganWritten`). In the code a full disk
+  may also leave the first bytes of the row, a line cut short, as it may of any append to a
+  notices log or an emitted rows log that fails while the run goes on. No reader reads that line
+  as a row, and the next append to the log ends it, so the rows each reader reads are those of a
+  begin that wrote nothing. That the log's last line is not ended until then is left out, as it
+  is of every append to these logs that fails while the run goes on (`Pipeline/Pipeline.lean`).
+- The poll at a pass gives the driver every new row of a running task at once. The
+  description's `poll` gives one row, so one poll of the code is several `poll` steps in a row,
+  which `Reachable` allows.
+- The run's end is not described: the signals that stop it, and its teardown, which stops the
+  agents and closes every notices log. The next invocation's resume closes every log too
+  (`resume`), and a close leaves a closed log as it is, so that invocation begins with the logs
+  the description gives it.
+- A run that resumes from another run (`resume_from`) is not described. It begins with the
+  other run's last journal rows and copies of its files, and every theorem is of a run that
+  begins with no file and of the invocations its own resumes begin.
 
 ## How it is checked against the code
 
@@ -325,11 +886,15 @@ the Python package:
   some of which do not read, and the tasks the resume is asked about; it is played on
   `resume_skip` over what `Journal` reads from a log of those rows and what
   `unfinished_keys` reads of those markers (`Conformance/Run.lean`,
-  `tests/lean/resume_scenarios.py`, 60 scenarios in
-  `tests/lean/resume_scenarios.jsonl`). A scenario of a log is a list of appends,
-  some cut after any of their bytes, and how a reader then finds the log: as it is,
+  `tests/lean/resume_scenarios.py`, 100 scenarios in
+  `tests/lean/resume_scenarios.jsonl`). The player also reads whether flow code sent
+  a row's attempt notices, the life of the task's emitted rows that a row names, and
+  the emitted rows logs of some keys, each as the changes that made it. A scenario of
+  a log is a list of appends,
+  some cut after any of their bytes, and of ends of the line with no end, as a run makes
+  them when it opens, and how a reader then finds the log: as it is,
   gone, or a folder in its place; it is played on `append_lines` over a file whose
-  write fails as on a full disk, and the complete lines, the line with no end and what
+  write fails as on a full disk and on `end_line`, and the complete lines, the line with no end and what
   `read_log` reads of the log as found are compared (`Conformance/Files.lean`,
   `tests/lean/logs_scenarios.py`, 200 scenarios in `tests/lean/logs_scenarios.jsonl`).
   A scenario of the changes patterns is two tasks' patterns, from segments with every
@@ -387,9 +952,13 @@ the Python package:
   calls that the run makes on the driver are kept with the scenario. The
   specification is played on those calls, and what the driver answers each call,
   the tasks it gives the queue, the keys it cancels and how each flow call ends are
-  compared (`Conformance/Flow.lean`, `tests/lean/flow_scenarios.py`, 30 scenarios
-  in `tests/lean/flow_scenarios.jsonl`). Which call comes when is decided by asyncio
-  and by the flow code, and the specification does not describe it. A scenario of
+  compared (`Conformance/Flow.lean`, `tests/lean/flow_scenarios.py`, 40 scenarios
+  in `tests/lean/flow_scenarios.jsonl`). The player also plays the calls of a flow
+  that reads emitted rows (`emitted`, `iterate`, `nextRow` with the flow call that reads,
+  `closeRows`, and the count of rows a result carries), and then reports which rows each
+  `EmittedRows` got. Which
+  call comes when is decided by asyncio and by the flow code, and the specification
+  does not describe it. A scenario of
   a prune is what a hub holds: runs with their activity and file refs, transcripts of
   those runs and of run uids the hub no longer holds, heartbeats, blobs, and runs
   pruned before, with times at the edge of the cutoff and of the grace. It is played

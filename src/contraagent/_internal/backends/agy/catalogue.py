@@ -1,16 +1,16 @@
 """agy's model catalogue and usage report: `agy models` and `agy -p /usage`, read by `AgyBackend`.
 
 `agy models` asks Google for the models the login may use and prints one per line, its id
-and its label separated by a tab (`gemini-3.8-flash-high<TAB>Gemini 3.8 Flash (High)`),
+and its label separated by a tab (`gemini-4-neon-low<TAB>Gemini 4 Neon (Low)`),
 after a line that says it is fetching them. `--model` takes such an id, or the id without
-its reasoning level together with `--effort` (`gemini-3.8-flash` and `--effort high`), so
+its reasoning level together with `--effort` (`gemini-4-neon` and `--effort low`), so
 both forms are in the catalogue.
 
 `agy -p /usage --output-format json` prints the plan's remaining quota without calling a
-model (checked against agy 1.5.9): `command.data.groups`, each with its `buckets`, one per
+model (checked against agy 1.5.9 and 1.5.30): `command.data.groups`, each with its `buckets`, one per
 window (`weekly`, `5h`), with the fraction that remains (`remaining_fraction`) and when it
 resets (`reset_time`). A group lists the labels of the models that share its limits in its
-`description` (`Models within this group: Gemini 4 Hydrogen, Gemini 3.8 Flash`), or is
+`description` (`Models within this group: Gemini 4 Neon, Gemini 4 Carbon`), or is
 named after its one model (`Gemini 4 Argon`). Which groups and windows a plan has differs.
 """
 
@@ -29,7 +29,7 @@ USAGE_ARGS = ("-p", "/usage", "--output-format", "json")
 #: The reasoning levels a model id may end with (`--effort` takes the same words).
 LEVELS = ("low", "medium", "high", "xhigh", "max")
 _LEVEL_RE = re.compile(rf"-(?:{'|'.join(LEVELS)})$")
-#: A label's reasoning level, as `agy models` writes it: `Gemini 3.8 Flash (High)`.
+#: A label's reasoning level, as `agy models` writes it: `Gemini 4 Neon (Low)`.
 _LABEL_LEVEL_RE = re.compile(r"\s*\([^()]*\)\s*$")
 #: What starts the list of a group's models in its description.
 _GROUP_MODELS_RE = re.compile(r"models within this group:\s*(.+)", re.IGNORECASE)
@@ -46,7 +46,7 @@ def parse_models(stdout: str) -> dict[str, str]:
 
 
 def base_id(model: str) -> str:
-    """A model id without its reasoning level (`gemini-3.8-flash-high` -> `gemini-3.8-flash`)."""
+    """A model id without its reasoning level (`gemini-4-neon-low` -> `gemini-4-neon`)."""
     return _LEVEL_RE.sub("", model)
 
 
@@ -62,7 +62,7 @@ def model_ids(labels: dict[str, str]) -> list[str]:
 
 
 def family(label: str) -> str:
-    """A model's label without its reasoning level (`Gemini 3.8 Flash (High)` -> `Gemini 3.8 Flash`)."""
+    """A model's label without its reasoning level (`Gemini 4 Neon (Low)` -> `Gemini 4 Neon`)."""
     return _LABEL_LEVEL_RE.sub("", label).strip()
 
 

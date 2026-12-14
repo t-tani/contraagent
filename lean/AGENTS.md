@@ -30,6 +30,7 @@ lake exe contraagent-lean blobs        # the same for the hub's blobs while a pr
 lake exe contraagent-lean logs         # the same for a run's log
 lake exe contraagent-lean changes      # the same for two tasks' changes patterns
 lake exe contraagent-lean notices      # the same for a task's notices
+lake exe contraagent-lean emitted      # the same for a task's emitted rows
 lake exe contraagent-lean trace        # checks the logs of queues that ran, one JSON line each, against what is proved of the queue
 ```
 
@@ -57,6 +58,7 @@ uv run python tests/lean/blobs_scenarios.py                      # rewrites test
 uv run python tests/lean/logs_scenarios.py                       # rewrites tests/lean/logs_scenarios.jsonl
 uv run python tests/lean/changes_scenarios.py                    # rewrites tests/lean/changes_scenarios.jsonl
 uv run python tests/lean/notices_scenarios.py                    # rewrites tests/lean/notices_scenarios.jsonl
+uv run python tests/lean/emitted_scenarios.py                    # rewrites tests/lean/emitted_scenarios.jsonl
 ```
 
 ## Files
@@ -116,6 +118,16 @@ are words of the glossary, so they name nothing of the specification itself.
   description, and then for every state the functions reach (`Reachable` in
   `Dispatch/Queue/Keys.lean`). State it with counts and `≤` where it can be:
   `omega` then closes each case once `simp` has named the counts.
+- A description builds on the definitions of the descriptions it needs. It holds another
+  description's state as a field and changes it only through that description's
+  functions and `Reachable` steps. It defines no second structure, flag or step type for
+  state that another description holds: a stand-in does not inherit the laws proved of the
+  real one, and stays as it is when the real one changes.
+- A property that spans descriptions is proved on the description of the module that
+  joins them in the code (`Pipeline/Pipeline.lean` for `pipeline/pipeline.py`, which
+  joins the queue, the flow driver, the graph, the notices, the emitted rows and the
+  journal), from each description's own theorems. A report of one description, such as
+  the queue's `finished` event, is the input of the other.
 - The package depends on Lean's core library and `Std` only.
 
 ## Changing a described module
@@ -147,6 +159,7 @@ uv run python tests/lean/blobs_scenarios.py
 uv run python tests/lean/logs_scenarios.py
 uv run python tests/lean/changes_scenarios.py
 uv run python tests/lean/notices_scenarios.py
+uv run python tests/lean/emitted_scenarios.py
 ```
 
 A scenario of the flow driver holds the calls that a run of its flow made on the

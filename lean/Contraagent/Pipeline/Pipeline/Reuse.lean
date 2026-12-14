@@ -1,0 +1,233 @@
+import Contraagent.Pipeline.Pipeline.Kept
+
+/-!
+# A resume reuses only what a task produced under the same inputs
+
+A resume skips a task when its key's last journal row shows that an earlier attempt finished
+it, and gives the flow driver, for the task, the result the resume makes of that row
+(`skippedResult`). The argument that this is sound has three points. Flow code is
+deterministic, so the tasks it creates, their params and the notices it sends follow from the
+rows and results it reads. The record of a skipped task is one result the task could give, for
+its inputs were those of the recorded attempt. And a skipped task gives the flow code its
+recorded rows and its result as the recorded attempt did, so a flow call that reads only
+skipped tasks takes the path it took before.
+
+`Invocations.skipped_reuses` proves the second point of every run, and of the third, that the
+flow code reads the rows and the result that were recorded, from the queue's log alone: for a
+`finished` event of a `skipped` result in the queue's log of an invocation, of the task of key
+`k`. The driver gives the results of skipped tasks in the order of the first run
+(`next_least`), and the rows of a key before its result (`give_result_after_rows`).
+
+- The task is the task its task call in the invocation made (`PipelineEnv.task`, which
+  `Reachable` records in `ids`), with the id `uuid4` made for it there; or, for a task whose
+  fingerprint is complete only as it starts, that task with the fingerprint, the outside
+  state's digest and their parts that a runner gave as the queue asked it
+  (`QueueEnv.started`, `Called`). Of what the graph decides, it is its node's (`Wired`).
+- The key's last row, which the invocation read as it began, is one that an append of the
+  journal's log was given, a row the run recorded of an attempt, every byte of its line on disk,
+  and not what a cut write left (`journalRows_recorded`, `Log.Reachable.rows_whole`). An append
+  that a full disk cut short may still have left every byte of its row; ended later, that line
+  is the row, whole.
+- The queue's skip accepted the task, for no runner returns `skipped`
+  (`Reachable.skipped_accepted`), and the queue's skip is the resume's. So the row holds the
+  fingerprint the task is judged by; the recorded attempt ended ok and not `partial`; the task
+  does not rerun on resume; and its output reads (`resumeSkip_sound`). The fingerprint covers
+  the task's params, its input files and its outside state, so these have the digests that the
+  recorded attempt's had; what that means for the task's work rests on SHA-256.
+- No attempt of the task that the end of an earlier invocation cut, and none whose row could not
+  be written, is one the resume goes by: the key is not one the resume named as cut, so every
+  in-flight marker of the key that the resume read is followed by a row of the key
+  (`unfinished_not_skipped`); of every marker of the key that any earlier invocation left as it
+  ended, the journal the resume read holds a row of the key from the marker's place on, and
+  every task of the key that ran as an earlier invocation ended, its life of emitted rows begun
+  or its kind one that emits none, left such a marker, for a task whose life could not begin did
+  not start and ran no session (`Reachable.unbegun_unrun`); and of every attempt of the key in
+  an earlier invocation whose row could not be written, the journal holds a row of the key from
+  the place its marker held on (`Invocations.skipped_followed`). So the key's
+  last row was recorded after every attempt of the task that an end cut began, and after every
+  attempt of it whose row could not be written, and the task's output file holds what that row's
+  attempt, or a later finished one, left.
+- The run recorded the row from the key's notices log `N` at a `result` event of an earlier
+  invocation. Flow code sent the recorded life no notice, and every notice handed to any session
+  of that life, before the row or after it, in any invocation, was a person's
+  (`Invocations.skipped_person_notices`). So the task's inputs were its params, its files and
+  its outside state, which the fingerprint compares, and a person's notices, which stay in force
+  in every life.
+- The row names no life of the key's emitted rows, and the count is 0; or a life that is
+  complete in the key's log, whose `n` rows are numbered 0, 1, …, n − 1 in the file. The driver
+  got the result the resume gives, which counts `n`, and no other result of the key; the task
+  never started in the invocation, and no row of the key was polled; the flow code was given at
+  most `n` rows of the key, and all `n` once the key's result was given; and every
+  `EmittedRows` of the key that ended got the rows 0 to `n − 1`
+  (`Reachable.skipped_rows`).
+
+The first point stays outside the proof: flow code must be deterministic between awaits.
+contraagent's flow loop has no clock, no threads and no I/O of its own, but the specification
+does not run flow code. The theorem assumes of the outside only what the run's other theorems
+do: the ids `uuid4` made in each invocation do not collide. What it assumes of the runner are
+the premises of a task's end (`PipelineState.Reachable.done`).
+-/
+
+namespace Contraagent
+
+namespace PipelineState
+
+/-- A resume reuses only what a task produced under the same inputs. For a `finished` event of a
+`skipped` result in the queue's log of an invocation of a run, of the task of key `k`, when the
+ids `uuid4` made in each invocation do not collide, the key's row in the invocation's `lastRows`
+is one the journal read as the invocation began, and:
+
+(a) the row is one that an append of the journal's log was given, of the rows the run recorded
+of attempts, every byte of its line on disk, and not what a cut write left; the task is the task
+its task call in the invocation made, or, for a task whose fingerprint is complete only as it
+starts, that task with the fingerprint, the outside state's digest and their parts a runner
+gave; of what the graph
+decides, the task is its node's; the queue's skip accepted it, with the answers of the outside
+of the step in which it asked: the row holds the fingerprint the task is judged by, the
+recorded attempt ended ok and not `partial`, the task does not rerun on resume, the key is not
+one whose attempt the end of the previous invocation cut, and its output reads; every in-flight
+marker of `k` that the resume read is followed by a row of `k`; and of every earlier invocation,
+every in-flight marker of `k` it left as it ended is followed by a row of `k` in the journal the
+invocation read as it began, every task of `k` that ran as it ended, its life of emitted rows
+begun or its kind one that emits none, left such a marker, and of every result of `k` whose row
+could not be written in it, of an attempt that started with a marker at a place, the journal
+holds a row of `k` from that place on;
+
+(b) the run recorded the row from the key's notices log `N`; flow code sent the recorded life no
+notice, and every notice handed to any session of that life, in any invocation, was a person's;
+
+(c) for a count `n`: the row names no life of the key's emitted rows and `n` is 0, or it names a
+life that is complete in the key's log with `n` rows numbered 0, 1, …, n − 1; the driver got the
+skipped result that counts `n`, and no other result of `k`; the log shows no task of `k` start,
+and no row of `k` was polled; the flow code was given at most `n` rows of `k`, and all `n` once
+`k` is done; and every `EmittedRows` of `k` that ended got the rows 0 to `n − 1`. -/
+theorem Invocations.skipped_reuses {cfg : PipelineConfig}
+    {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState}
+    (chain : Invocations cfg done began) (apart : ∀ inv ∈ done, (inv.2.1.map (·.id)).Nodup)
+    {ids : List Task} {s : PipelineState} (h : Reachable cfg began ids s)
+    (here : (ids.map (·.id)).Nodup) {result : TaskResult}
+    (finished : QueueEvent.finished result ∈ s.queue.log) (skipped : result.stop = Stop.skipped) :
+    ∃ row, s.lastRows.find? (·.key == result.task.key) = some row ∧ row ∈ journalRows cfg.format began.journal
+      -- (a) The recorded attempt was under the inputs the fingerprint compares.
+      ∧ (∃ recorded : List JournalRow, Log.Reachable began.journal (recorded.map cfg.format.render)
+          ∧ row ∈ recorded ∧ cfg.format.render row ∈ began.journal.read
+          ∧ ∀ R ∈ recorded, ∃ r filledAfter filledFile life N,
+              R = recordAttempt r filledAfter filledFile life N)
+      ∧ (∃ made ∈ ids, result.task = made
+          ∨ (made.fingerprintAtStart = true ∧ ∃ starting : QueueEnv, result.task = starting.started made))
+      ∧ (∃ node ∈ s.graph.nodes, result.task.graphPart = node.task result.task.id)
+      ∧ (∃ env judgedTask fingerprint, (s.queueEnv cfg env).skip result.task = true
+          ∧ judged (s.resumeEnv cfg env) s.lastRows row result.task = some (judgedTask, fingerprint)
+          ∧ row.fingerprint = fingerprint ∧ row.ok = true ∧ row.stop ≠ Stop.«partial»
+          ∧ result.task.rerunOnResume = false ∧ s.unfinished.contains result.task.key = false
+          ∧ env.reads result.task = true)
+      ∧ (∃ (ended : PipelineState) (env : PipelineEnv) (appending : Option TaskResult),
+          began = ended.resume cfg env appending
+          ∧ ∀ place, (result.task.key, place) ∈ markersRead env (journalRows cfg.format began.journal) ended.inflight →
+              ∃ r ∈ (journalRows cfg.format began.journal).drop place, r.key = result.task.key)
+      ∧ (∀ inv ∈ done, (∀ place, (result.task.key, place) ∈ inv.2.2.inflight →
+            ∃ r ∈ (journalRows cfg.format began.journal).drop place, r.key = result.task.key)
+          ∧ (∀ e ∈ inv.2.2.queue.running, e.task.key = result.task.key → inv.2.2.unbegun cfg e.task.key = false →
+            ∃ place, (result.task.key, place) ∈ inv.2.2.inflight)
+          ∧ ∀ place, (result.task.key, some place) ∈ inv.2.2.failed →
+            ∃ r ∈ (journalRows cfg.format began.journal).drop place, r.key = result.task.key)
+      -- (b) Its other inputs were a person's notices.
+      ∧ row.notified = false
+      ∧ (∃ N rest, (∃ r filledAfter filledFile life, r.task.key = result.task.key
+            ∧ row = recordAttempt r filledAfter filledFile life N)
+          ∧ s.noticesOf cfg result.task.key = N ++ rest ∧ Notices.Reachable N
+          ∧ ∀ before after session point numbers,
+              s.noticesOf cfg result.task.key = before ++ .handed session point numbers :: after →
+              Notices.life before = Notices.life N → ∀ m ∈ numbers,
+                ∃ sent, (Notices.notices (s.noticesOf cfg result.task.key))[m]? = some ⟨.person, sent⟩)
+      -- (c) The driver gives the flow code the rows the recorded life holds.
+      ∧ ∃ n, ((row.emittedLife = none ∧ n = 0)
+            ∨ ∃ life, row.emittedLife = some life
+              ∧ Emitted.countOf life (s.emittedOf cfg result.task.key) = some n
+              ∧ Emitted.complete life (s.emittedOf cfg result.task.key) = true
+              ∧ (Emitted.rowsOf life (s.emittedOf cfg result.task.key)).map (·.1) = List.range n)
+        ∧ ({ key := result.task.key, stop := Stop.skipped, emitted := n } : FlowResult)
+            ∈ s.driver.resultsOf result.task.key
+        ∧ (∀ r ∈ s.driver.resultsOf result.task.key,
+            r = { key := result.task.key, stop := Stop.skipped, emitted := n })
+        ∧ (∀ task attempt running slots, QueueEvent.start task attempt running slots ∈ s.queue.log →
+            task.key ≠ result.task.key)
+        ∧ s.polled.lookup result.task.key = none
+        ∧ s.driver.rowsGiven result.task.key ≤ n
+        ∧ (s.driver.isDone result.task.key = true → s.driver.rowsGiven result.task.key = n)
+        ∧ ∀ rows ∈ s.driver.emittedRows, rows.key = result.task.key → rows.state = .ended →
+            rows.numbers = List.range n := by
+  obtain ⟨env, skips, row, N, rest, found, held, quiet, recorded, notices, reachedN, person⟩ :=
+    chain.skipped_person_notices apart h finished skipped
+  obtain ⟨judgedRow, judgedTask, fingerprint, judgedFound, same, ok, whole, kept, rerun, reads, uncut, _, _⟩ :=
+    resumeSkip_sound (s.resumeEnv cfg env) s.lastRows {} result.task skips
+  rw [found] at judgedFound
+  obtain rfl := Option.some.inj judgedFound
+  obtain ⟨⟨rowsRow, rowsFound, none_, some_⟩, given, each, unstarted, unpolled, within, whole', _, ended⟩ :=
+    h.skipped_rows here finished skipped
+  rw [found] at rowsFound
+  obtain rfl := Option.some.inj rowsFound
+  have named : (row.emittedLife = none ∧ s.skipCount cfg result.task.key = 0)
+      ∨ ∃ life, row.emittedLife = some life
+        ∧ Emitted.countOf life (s.emittedOf cfg result.task.key) = some (s.skipCount cfg result.task.key)
+        ∧ Emitted.complete life (s.emittedOf cfg result.task.key) = true
+        ∧ (Emitted.rowsOf life (s.emittedOf cfg result.task.key)).map (·.1)
+          = List.range (s.skipCount cfg result.task.key) := by
+    cases names : row.emittedLife with
+    | none => exact .inl ⟨rfl, none_ names⟩
+    | some life => exact .inr ⟨life, rfl, some_ life names⟩
+  have got := given env
+  rw [skippedResult_count] at got
+  obtain ⟨⟨_, called, made⟩, _⟩ := (h.wired here).given.log _ finished
+  -- The row is one an append of the journal was given whole.
+  obtain ⟨_, handed, reachedLog, keptRows⟩ := (chain.keptLife apart).1
+  have inHanded := journalRows_recorded cfg.format reachedLog row held
+  have allRecorded : ∀ R ∈ handed, ∃ r filledAfter filledFile life N,
+      R = recordAttempt r filledAfter filledFile life N := fun R mem => by
+    obtain ⟨_, N, _, ⟨r, filledAfter, filledFile, life, _, is⟩, _⟩ := keptRows R mem
+    exact ⟨r, filledAfter, filledFile, life, N, is⟩
+  -- Every marker of the key the resume read is followed by a row of the key.
+  have markers : ∃ (ended : PipelineState) (env : PipelineEnv) (appending : Option TaskResult),
+      began = ended.resume cfg env appending
+      ∧ ∀ place, (result.task.key, place) ∈ markersRead env (journalRows cfg.format began.journal) ended.inflight →
+          ∃ r ∈ (journalRows cfg.format began.journal).drop place, r.key = result.task.key := by
+    have inRows : row ∈ s.lastRows := List.mem_of_find?_eq_some found
+    rw [h.lastRows_began] at inRows
+    rcases h.began_resumed with rfl | ⟨_, _, ended₀, env₀, appending₀, _, _, _, rfl⟩
+    · cases inRows
+    · refine ⟨ended₀, env₀, appending₀, rfl, fun place marked => ?_⟩
+      refine Classical.byContradiction fun noRow => ?_
+      have none_since : ∀ r ∈ (journalRows cfg.format (ended₀.resume cfg env₀ appending₀).journal).drop place,
+          r.key ≠ result.task.key := fun r mem same => noRow ⟨r, mem, same⟩
+      have uncut' : (s.resumeEnv cfg env).unfinished = (unfinishedKeys
+          (journalRows cfg.format (ended₀.resume cfg env₀ appending₀).journal)
+          (markersRead env₀ (journalRows cfg.format (ended₀.resume cfg env₀ appending₀).journal)
+            ended₀.inflight)).contains := by
+        show s.unfinished.contains = _
+        rw [h.unfinished_began]
+        rfl
+      have notSkipped := unfinished_not_skipped (s.resumeEnv cfg env)
+        (journalRows cfg.format (ended₀.resume cfg env₀ appending₀).journal) s.lastRows _ {} result.task place
+        marked none_since
+      have read : { s.resumeEnv cfg env with unfinished := (unfinishedKeys
+          (journalRows cfg.format (ended₀.resume cfg env₀ appending₀).journal)
+          (markersRead env₀ (journalRows cfg.format (ended₀.resume cfg env₀ appending₀).journal)
+            ended₀.inflight)).contains } = s.resumeEnv cfg env := by
+        rw [← uncut']
+      rw [read] at notSkipped
+      have : (resumeSkip (s.resumeEnv cfg env) s.lastRows {} result.task).2 = true := skips
+      rw [this] at notSkipped
+      cases notSkipped
+  exact ⟨row, found, held, ⟨handed, reachedLog, inHanded, Log.Reachable.rows_whole cfg.format reachedLog held,
+      allRecorded⟩, called, made,
+    ⟨env, judgedTask, fingerprint, skips, same, kept, ok, whole, rerun, uncut, reads⟩, markers,
+    chain.skipped_followed h finished skipped, quiet, ⟨N, rest, recorded, notices, reachedN, person⟩,
+    s.skipCount cfg result.task.key, named, got, each, unstarted, unpolled, within, whole', ended⟩
+
+end PipelineState
+
+/-- info: 'Contraagent.PipelineState.Invocations.skipped_reuses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms PipelineState.Invocations.skipped_reuses
+
+end Contraagent

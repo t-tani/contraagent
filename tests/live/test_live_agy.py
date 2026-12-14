@@ -39,7 +39,7 @@ from contraagent.config import Limits  # noqa: E402
 from contraagent.monitor import Monitor  # noqa: E402
 from contraagent.plugins import Plugin, new_plugin  # noqa: E402
 
-MODEL = os.environ.get("CONTRAAGENT_LIVE_AGY_MODEL", "gemini-3.8-flash-low")
+MODEL = os.environ.get("CONTRAAGENT_LIVE_AGY_MODEL", "gemini-4-neon-low")
 
 CONFIG = f"""
 [defaults]

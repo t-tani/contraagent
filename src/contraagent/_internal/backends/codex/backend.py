@@ -19,9 +19,12 @@ the real `HOME` back (`shell_environment_policy.set.HOME`). Codex has no named-a
 role's file is inlined into the prompt, as for omp. `Launch.system_prompt`
 replaces codex's own instructions (`model_instructions_file`, a file of the launch's
 scratch directory), `json_schema` becomes `--output-schema` (a file too), and a plugin's
-`.mcp.json` becomes `mcp_servers`. `append_system_prompt` and the preamble go at the head
-of the prompt (`prepare`), which goes over stdin past `STDIN_THRESHOLD` (`via_stdin`), so no
-text of the task makes the command line longer than the operating system takes.
+`.mcp.json` becomes `mcp_servers`, each server's tools approved beforehand
+(`default_tools_approval_mode`), since `codex exec` has nobody to approve a call, but those
+`Limits.disallowed_tools` denies (`disabled_tools`). `append_system_prompt` and the preamble
+go at the head of the prompt (`prepare`), which goes over stdin past `STDIN_THRESHOLD`
+(`via_stdin`), so no text of the task makes the command line longer than the operating
+system takes.
 
 `Limits.max_turns` counts the turns in the rollout file while the launch runs (its
 `token_usage_record` lines), and ends the launch when a turn past it ends, before the
@@ -44,13 +47,22 @@ cost, and a call's tokens only in the rollout file, once the call has ended.
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import shutil
 from pathlib import Path
 from types import ModuleType
 
 from contraagent._internal.backends import plugin_files
-from contraagent._internal.backends.base import PARENT_SESSION_ENV, Backend, ResumeById, context_in_prompt, safe_label, temp_root
+from contraagent._internal.backends.base import (
+    DENY_POINTER,
+    PARENT_SESSION_ENV,
+    Backend,
+    ResumeById,
+    context_in_prompt,
+    safe_label,
+    temp_root,
+)
 from contraagent._internal.backends.codex import wire as codex_wire
 from contraagent._internal.backends.codex.hooks import HOOKS_FILE, hooks_config
 from contraagent._internal.backends.codex.wire import EventReader, RolloutTail, find_rollout
@@ -65,8 +77,8 @@ from contraagent._internal.backends.credentials import (
     child_env,
     secret_value,
 )
-from contraagent._internal.backends.launch import Launch, Stop, writable_out
-from contraagent._internal.backends.process import via_stdin
+from contraagent._internal.backends.launch import Launch, Stop, denied_mcp_tools, writable_out
+from contraagent._internal.backends.process import LaunchError, via_stdin
 from contraagent._internal.backends.refusal import Signals
 from contraagent._internal.backends.wire import EventFold, LimitsWatch
 from contraagent._internal.platform.links import links
@@ -127,6 +139,23 @@ def project_skills(cwd: Path, keep: set[Path]) -> list[Path]:
     return found
 
 
+#: The names `codex -c` takes as one key of a dotted path: it splits the path on its dots and
+#: reads no quoted key, so `mcp_servers."name"` names a server whose name holds the quotes, and
+#: codex starts none of that name.
+SERVER_KEY = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def server_key(name: str) -> str:
+    """An MCP server's name as the key of `-c mcp_servers.<key>=...`: the name itself, which
+    must be letters, digits, `_` and `-` (`SERVER_KEY`); `LaunchError` for any other."""
+    if not SERVER_KEY.fullmatch(name):
+        raise LaunchError(
+            f"MCP server {name!r}: codex takes a server's name only of letters, digits, '_' and '-' "
+            "(its -c option splits the key on its dots and reads no quoted key); rename it in the .mcp.json"
+        )
+    return name
+
+
 def mcp_servers(path: str) -> dict[str, dict]:
     """A plugin's `.mcp.json` (`mcpServers`) as codex `mcp_servers` tables: stdio servers
     (`command`, `args`, `env`) and streamable HTTP ones (`url`)."""
@@ -179,6 +208,17 @@ class CodexBackend(ResumeById, Backend):
     # budgets are not enforced.
     watched_limits: frozenset[str] = frozenset({"max_turns"})
     reports_cost = False
+
+    @classmethod
+    def tool_deny_problem(cls, denied: tuple[str, ...]) -> str | None:
+        """Codex denies the tools of the launch's MCP servers alone (`mcp__<server>__<tool>`,
+        `mcp__<server>` or `mcp__<server>__*`): a tool it does not offer (`disabled_tools`), or
+        no tool approved of a server denied whole, which `codex exec` refuses to call. It has
+        no way to deny another tool."""
+        other = [rule for rule in denied if not rule.startswith("mcp__") or "(" in rule]
+        if not other:
+            return None
+        return f"codex cannot hold {', '.join(other)}: it denies MCP tools only (mcp__server__tool) {DENY_POINTER}"
 
     def __init__(self, binary: str = "codex", base_env: dict[str, str] | None = None):
         super().__init__(binary, base_env)
@@ -343,7 +383,15 @@ class CodexBackend(ResumeById, Backend):
             for name, table in mcp_servers(launch.mcp_config).items():
                 if "command" in table:
                     table["env"] = {"HOME": self.real_home(), **table.get("env", {})}
-                a += ["-c", f"mcp_servers.{toml(name)}={toml(table)}"]
+                # `codex exec` has nobody to approve an MCP tool call, and refuses one it would ask
+                # about: every tool of the server is approved beforehand, and a tool the task denies
+                # is not offered. Of a server the task denies whole, no tool is approved.
+                denied = denied_mcp_tools(launch, name)
+                if "*" not in denied:
+                    table["default_tools_approval_mode"] = "approve"
+                    if denied:
+                        table["disabled_tools"] = denied
+                a += ["-c", f"mcp_servers.{server_key(name)}={toml(table)}"]
         a += self.bind_credential(launch.credential, launch.model, env=self._base_env, label=launch.label).args
         a.append("-" if via_stdin(launch) else launch.prompt)
         return a

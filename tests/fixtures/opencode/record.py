@@ -1,12 +1,12 @@
 """Record one launch of the installed opencode into `tests/fixtures/opencode/<version>/json.jsonl`.
 
-    uv run python tests/fixtures/opencode/record.py     # a free OpenCode Zen model: no cost
+    uv run python tests/fixtures/opencode/record.py     # GPT-5.6 Luna, through opencode's own OpenAI login
     CONTRAAGENT_OPENCODE_MODEL=provider/model uv run python tests/fixtures/opencode/record.py
 
 The same prompt every time: read a file, run `echo hi`, reply "done". Long strings are cut and
 local paths replaced, so a recording holds the wire's shape, not its content.
 `tests/test_opencode_wire.py` reads every recording; `tests/live/test_live_agents.py` records
-into a temporary directory and reads that.
+into a temporary directory, on its own opencode model, and reads that.
 """
 
 from __future__ import annotations
@@ -25,13 +25,13 @@ PROMPT = (
     "Do these two steps, one tool call each: 1) read the file note.txt; 2) run the shell command `echo hi`. "
     "Then reply with the single word done."
 )
-MODEL = os.environ.get("CONTRAAGENT_OPENCODE_MODEL", "opencode/muse-spark-1.3-contributor-free")
+MODEL = os.environ.get("CONTRAAGENT_OPENCODE_MODEL", "openai/gpt-5.6-luna")
 
 
-def record(cwd: Path) -> list[dict]:
-    """The events of one launch, as opencode printed them."""
+def record(cwd: Path, model: str = MODEL) -> list[dict]:
+    """The events of one launch on `model`, as opencode printed them."""
     (cwd / "note.txt").write_text("The retry queue holds failed jobs.\n", encoding="utf-8", newline="\n")
-    launch = Launch(prompt=PROMPT, label="rec", model=MODEL, cwd=cwd, limits=Limits(timeout_s=180, max_turns=8))
+    launch = Launch(prompt=PROMPT, label="rec", model=model, cwd=cwd, limits=Limits(timeout_s=180, max_turns=8))
     backend = OpencodeBackend()
     out = subprocess.run(backend.argv(launch), cwd=cwd, env=backend.env(launch), capture_output=True, timeout=200).stdout
     return [json.loads(line) for line in out.splitlines() if line.strip().startswith(b"{")]

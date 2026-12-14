@@ -25,7 +25,7 @@ budget and ends the launch itself.
 | | claude | omp | opencode | pi | codex | agy |
 |---|---|---|---|---|---|---|
 | A plugin reaches it | `--plugin-dir` | `--plugin-dir` | as config: its role as `instructions`, its skills as `skills.paths`, its `.mcp.json` as `mcp`, its rendered hooks as a `plugin` | its skills by `--skill`, its hooks by `-e pi/index.ts`, its `.mcp.json` through an extension of contraagent's own | as config: its role's file in the prompt, its skills linked in a `HOME` of its own, its `.mcp.json` as `mcp_servers`, its rendered hooks as `hooks` | a directory of the launch's own, added to its workspace (`--add-dir`): its `.agents/` holds a copy of the plugin's skills, its rendered hooks behind a bridge of contraagent's own, and its `.mcp.json` as `mcp_config.json` |
-| A launch's MCP servers (`Launch.mcp_config`: the plugin's `.mcp.json`, or what `Pipeline(mcp_servers=)` returns) | `--mcp-config`, with `--strict-mcp-config` | the plugin's `.mcp.json`; for servers of the task's own, a copy of the plugin in a scratch directory whose `.mcp.json` holds them | as config: `mcp` | through an extension of contraagent's own | as config: `mcp_servers` | `mcp_config.json` in that directory, each server allowed by a permission rule |
+| A launch's MCP servers (`Launch.mcp_config`: the plugin's `.mcp.json`, or what `Pipeline(mcp_servers=)` returns) | `--mcp-config`, with `--strict-mcp-config` | the plugin's `.mcp.json`; for servers of the task's own, a copy of the plugin in a scratch directory whose `.mcp.json` holds them | as config: `mcp` | through an extension of contraagent's own | as config: `mcp_servers`, each server's tools approved beforehand (`default_tools_approval_mode`) but those the task denies (`disabled_tools`), since `codex exec` refuses an MCP tool call it would ask about | `mcp_config.json` in that directory, each server allowed by a permission rule |
 | Role file attached to the prompt (`needs_inline_role_file`) | no: `--agent <role>` | yes | no: added to its system prompt (`instructions`) | yes | yes | yes |
 | How the system prompt reaches it | a file: `--system-prompt-file` | a file: `--system-prompt=<file>` | a file its config names: `{file:<file>}` for a light launch, `instructions` for another | a file: `--system-prompt <file>` | a file: `model_instructions_file` | in a light launch, the file of an agent of agy's own (`--agent`); in another launch, at the head of the prompt |
 | How a `preamble` param reaches it | it does not | at the head of the prompt | at the head of the prompt | at the head of the prompt | at the head of the prompt | at the head of the prompt |
@@ -37,10 +37,22 @@ budget and ends the launch itself.
 | `max_turns` enforced | yes, by the agent (`--max-turns`) | yes, by contraagent: it counts `turn_start`, and stops the turn past the cap as it begins | yes, by the agent (`steps`) | yes, by contraagent, as on omp | yes, by contraagent: it counts the turns of the rollout file (`token_usage_record`), and stops the turn past the cap as it ends | yes, by contraagent: it counts the model's responses, and stops the turn past the cap as its text begins, or as it ends when it has no text |
 | `max_budget_usd` enforced | yes, by the agent (`--max-budget-usd`) | yes, by contraagent | yes, by contraagent | yes, by contraagent | no: it reports no cost | no: it reports no cost |
 | `context_budget` enforced | yes, by contraagent | no | yes, by contraagent | no | no | yes, by contraagent |
-| `disallowed_tools` taken | yes: whole tools and patterns | yes, by an extension of contraagent's own: whole tools, and patterns of a command (`Bash`), a path read or written (`Read`, `Write`, `Edit`, `MultiEdit`), a domain (`WebFetch(domain:...)`) or a skill (`Skill`); a pattern of another tool is refused | yes: whole tools, and patterns of a command, a path, a domain or a skill | yes: whole tools only | no: the route is refused | yes, by a deny rule of its permissions: a command or its prefix (`Bash`), a file or a directory read or written (`Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`), a domain (`WebFetch(domain:...)`) or an MCP tool; another tool, or a wildcard inside a pattern, is refused |
+| `disallowed_tools` taken | yes: whole tools and patterns | yes, by an extension of contraagent's own: whole tools, and patterns of a command (`Bash`), a path read or written (`Read`, `Write`, `Edit`, `MultiEdit`), a domain (`WebFetch(domain:...)`) or a skill (`Skill`); a pattern of another tool is refused | yes: whole tools, and patterns of a command, a path, a domain or a skill | yes: whole tools only | no, but for the tools of the launch's MCP servers: a denied tool is not offered (`disabled_tools`), and of a server denied whole (`mcp__<server>`) no tool is approved, so `codex exec` calls none; a route whose task denies another tool is refused | yes, by a deny rule of its permissions: a command or its prefix (`Bash`), a file or a directory read or written (`Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`), a domain (`WebFetch(domain:...)`) or an MCP tool; another tool, or a wildcard inside a pattern, is refused |
 | Quota readings read by contraagent before each launch (`usage_reading`) | no: in its stream, when a session starts or resumes | yes: `omp usage` | yes: for an `opencode-go` model, the OpenCode Go usage | yes: as opencode | no: in its stream, with each API call of a ChatGPT login | yes: `agy -p /usage`, for a Google login |
 | A launch's cost reported (`reports_cost`) | yes | yes | yes | yes | no: a kind with a `max_spend_usd` is refused on it | no: a kind with a `max_spend_usd` is refused on it |
 | Cost of a resumed session (`cost_is_session_total`) | the session's so far | each launch's own | each launch's own | each launch's own | none reported | none reported |
+
+A kind that emits rows (`agent_task(emits=)`) has contraagent's own MCP server among
+the MCP servers of each launch, named `contraagent`, after the plugin's or those that
+`Pipeline(mcp_servers=)` returns. Its `emit` tool takes one row. Each coding agent starts
+the server as it starts the others of the launch, and the launch allows its tool where the
+agent asks before an MCP tool: Claude Code by `--allowedTools mcp__contraagent__emit`,
+opencode by the permission `contraagent_emit`, and Codex and agy as they allow every server
+of the launch; omp and pi ask no permission. On Claude Code a role that names its tools
+(`tools:`) has those tools alone, so the role of such a kind names `mcp__contraagent__emit`
+among them, which `agent_task` checks. A light
+launch has no MCP server, so a kind with `tools=()` cannot emit rows, and it loads no hook,
+so it is handed only the [notices](tasks.md#notices) sent before it starts.
 
 On an agent whose stop hook does not continue the session (opencode, pi), the
 runner's check after the launch holds the output to its contract: an output that
@@ -80,12 +92,16 @@ an extension of contraagent's own (`-e`), which sees each tool call before it ru
 tool denied whole is taken out of the tools the model is offered, and a call that a
 rule denies is blocked: the model is told the rule (`denied by the task's
 disallowed_tools: Bash(rm:*)`). A `Bash` pattern holds each command of the line, the
-parts between `&&`, `||`, `;`, `|` and `&`. A path pattern holds the file a `read`,
-`write` or `edit` call names; an `Edit` pattern also denies `ast_edit` whole, since
-that tool edits every file its glob finds. `WebFetch` and `Skill` are omp's `read` of
-an `http(s)://` or `skill://` URL. The docstring of `OmpBackend` (`contraagent.backends`)
-gives each name's omp tools. As on Claude Code, a pattern does not hold a command that
-another tool runs: a `Read` pattern does not stop `bash` from printing the file.
+parts between `&&`, `||`, `;`, `|` and `&`. A `Read` pattern holds the file a `read`
+names. A `Write` pattern holds the file a `write` names and each file an `edit`
+creates: a file its `apply_patch` mode adds, a file its `patch` mode creates, and the
+path to which any mode moves a file. An `Edit` pattern holds the files of `write` and
+`edit`: an edit's `path`, each file its text names, and the path to which it moves a
+file. It also denies `ast_edit` whole, since that tool edits every file its glob
+finds. `WebFetch` and `Skill` are omp's `read` of an `http(s)://` or `skill://` URL.
+The docstring of `OmpBackend` (`contraagent.backends`) gives each name's omp tools. As
+on Claude Code, a pattern does not hold a command that another tool runs: a `Read`
+pattern does not stop `bash` from printing the file.
 
 omp reads two files of the directory it runs in when it starts. `.omp/config.yml` holds
 the project's settings, its model chains (`retry.fallbackChains`) among them, and `.env`
@@ -149,9 +165,9 @@ ends `denied`, and its reason and its `denied` in `launches.jsonl` name the call
 task whose commands need a path the sandbox does not reach depends on agy's review of
 each of them. agy does not review what a command sends from inside the sandbox.
 
-agy names a model's reasoning level in the model's id (`gemini-3.8-flash-high`), or
-takes it as an effort beside an id that names none (`model = "gemini-3.8-flash"` with
-`effort = "high"`). It refuses an effort beside an id that names a level, and beside a
+agy names a model's reasoning level in the model's id (`gemini-4-neon-low`), or
+takes it as an effort beside an id that names none (`model = "gemini-4-neon"` with
+`effort = "low"`). It refuses an effort beside an id that names a level, and beside a
 model that has no levels. So a launch passes `effort` only with a model id that names
 no level, and not for a model that `agy models` lists without one. `agy models` prints
 the ids of the login's plan, and `contraagent check` compares a route's model with them.

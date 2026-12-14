@@ -479,7 +479,7 @@ def normalize_event(e: dict) -> dict | list[dict]:
         if typ == "item.completed" and kind == "reasoning":
             return {"type": "message_update", "ev": "thinking_delta", "delta": str(item.get("text") or "")}
         if typ == "item.completed" and kind == "error":
-            return {"type": "notice", "text": str(item.get("message") or "")[:800]}
+            return {"type": "session_line", "text": str(item.get("message") or "")[:800]}
         if kind not in TOOL_ITEMS:
             return {"type": "skip"}
         if typ == "item.started":
@@ -491,11 +491,11 @@ def normalize_event(e: dict) -> dict | list[dict]:
         retry = _RECONNECT_RE.match(message)
         if retry is not None:
             return {"type": "auto_retry_start", "attempt": int(retry.group(1)), "err": retry.group(3)[:200]}
-        return {"type": "notice", "text": message[:800]}
+        return {"type": "session_line", "text": message[:800]}
     if typ == "turn.failed":
-        return {"type": "notice", "text": f"turn failed: {(e.get('error') or {}).get('message') or ''}"[:800]}
+        return {"type": "session_line", "text": f"turn failed: {(e.get('error') or {}).get('message') or ''}"[:800]}
     if typ == "thread.started":
-        return {"type": "notice", "text": f"session started: {e.get('thread_id') or ''}"[:800]}
+        return {"type": "session_line", "text": f"session started: {e.get('thread_id') or ''}"[:800]}
     return {"type": "skip"}
 
 

@@ -16,6 +16,17 @@ rows the journal held when the task started (`journal_rows`): `unfinished_keys` 
 which tasks were left so. A marker is on disk before its task starts (`Run`), and the task
 does not start when it cannot be written. The other records are not flushed: the monitor
 alone reads them.
+
+A write cut by a power loss may leave the journal's last line with no newline. The run ends
+that line as it opens, before it reads the journal (`end_line`): a row that is whole but for
+its newline is read from then on, and the places markers hold count it.
+
+A row records what a resume reads of the task's other logs: whether flow code sent the
+current life of the task a notice (`notified`, `runs.notices.notified`), as the log is when
+the row is written, and for a task whose kind emits rows, the life of its emitted rows that
+began in this invocation of the run (`emitted_life`, `Journal.life_of`), none when none could.
+`lean/Contraagent/Execution/Run.lean` describes the row (`recordAttempt`), and
+`lean/Contraagent/Execution/Journal.lean` what a resume reads of the journal.
 """
 
 from __future__ import annotations
@@ -31,8 +42,8 @@ from contraagent._internal.dispatch.task import Task, TaskResult, kind_name
 from contraagent._internal.errors import ContraagentError
 from contraagent._internal.execution.schemas import JournalRow
 from contraagent._internal.platform.flushing import flush_folder, flush_path
-from contraagent._internal.runs import layout
-from contraagent._internal.runs.files import LogRows, append_lines, read_document, read_log
+from contraagent._internal.runs import layout, notices
+from contraagent._internal.runs.files import LogRows, append_lines, end_line, read_document, read_log
 from contraagent._internal.runs.times import now_iso
 
 
@@ -45,8 +56,11 @@ def unfinished_keys(run_dir: Path, rows: Sequence[Mapping[str, Any]]) -> frozens
 
     A marker that cannot be read, or does not read as one, still names its task by its file
     (`layout.task_entry`): its attempt may have begun after every row, so the task is one of
-    these when the journal has its key. A marker that names no place, as one of a release
-    before it was recorded, says nothing."""
+    these when the journal has its key. When the journal has no row of the key, the file names
+    no key (`layout.file_name` does not give one back), and the marker says nothing a resume
+    needs: a task with no row is not skipped, and a row it gets later is of an attempt that
+    started after this resume and wrote a marker of its own. A marker that names no place, as
+    one of a release before it was recorded, says nothing."""
     began: dict[str, int] = {}
     named = {layout.task_entry(layout.INFLIGHT, row["key"]): row["key"] for row in rows if isinstance(row.get("key"), str)}
     for path in (run_dir / layout.INFLIGHT).glob("*.json"):
@@ -96,14 +110,27 @@ class Journal:
         #: The output file of a task, None for one that has none: put on disk before a row that
         #: says the task is ok. Set by whoever knows the files.
         self.output_file: Callable[[Task], Path | None] | None = None
+        #: Whether a task's kind declares emitted rows (`agent_task(emits=)`). Set by whoever
+        #: knows the kinds; without it, no task's kind emits rows.
+        self.emits: Callable[[Task], bool] | None = None
+        #: The life of a task's emitted rows that began in this invocation of the run, by key, as
+        #: the run holds it (`Run._lives`); None when none began: its row names that life
+        #: (`emitted_life`), never one it reads off the log, which an earlier invocation may have
+        #: begun. Set by the run; without it, no row names a life.
+        self.life_of: Callable[[str], int | None] | None = None
         self._count: int | None = None  # the rows on disk, once counted (`count`)
+        self._cut = False  # an append raised: count the rows again after the next one
         self._count_lock = threading.Lock()
 
     def row(self, result: TaskResult) -> JournalRow:
-        """The journal row for one finished attempt."""
+        """The journal row for one finished attempt (`recordAttempt`), with what the task's
+        notices log holds now and the life of its emitted rows that began in this invocation
+        (`life_of`). `OSError` when the notices log cannot be read: the row would not say what a
+        resume must know."""
         o = result.launch_result
         exit_code = o.exit_code if o is not None else None
         task = result.task
+        run_dir = self.path.parent
         return JournalRow(
             ts=now_iso(),
             run_id=self.run_id,
@@ -146,6 +173,8 @@ class Journal:
             rerun=self.reruns.get(task.key, ""),
             output_of_after=self.filled_after(task) if self.filled_after is not None else "",
             output_of_file=self.filled_file(task) if self.filled_file is not None else "",
+            notified=notices.notified(notices.path_of(run_dir, task.key)),
+            emitted_life=self.life_of(task.key) if self.life_of is not None else None,
             flow_call=task.origin.flow_call if task.origin is not None else None,
             replayed=result.replayed,
             played=result.played,
@@ -176,18 +205,44 @@ class Journal:
     def _append(self, row: JournalRow) -> None:
         with self._count_lock:
             held = self._held()
-            append_lines(self.path, [row.model_dump_json()], fsync=True)
-            self._count = held + 1
+            try:
+                append_lines(self.path, [row.model_dump_json()], fsync=True)
+            except BaseException:
+                # The write may have left the row whole but for its newline, which the next
+                # append ends: the rows are counted again after it.
+                self._cut = True
+                raise
+            self._count = len(self.rows()) if self._cut else held + 1
+            self._cut = False
 
     def _held(self) -> int:
-        if self._count is None:
+        if self._count is None or self._cut:
             self._count = len(self.rows())
         return self._count
 
     def count(self) -> int:
-        """How many rows the journal holds: the place the next row gets (`places`)."""
+        """How many rows the journal holds: the place the next row gets (`places`). The rows
+        are counted once, and then one more for each row appended; after an append that
+        raised, again after the next one, which ends the line the failed write may have left.
+        The run counts them after it ends the journal's cut line (`end_line`), so the count
+        is the rows that every later read reads before the rows appended since."""
         with self._count_lock:
             return self._held()
+
+    def end_line(self) -> None:
+        """End the journal's last line when its write was cut (`files.end_line`), flushed, before
+        the journal is read: a row whole but for its newline is read from then on, and a line cut
+        inside a row stays no row. ContraagentError when it cannot be ended: a resume would read
+        the row only after the next append, at a place after the rows it counted."""
+        with self._count_lock:
+            try:
+                end_line(self.path)
+            except OSError as exc:
+                raise ContraagentError(
+                    f"cannot end the last line of {self.path.as_posix()}, which a write cut short "
+                    f"({type(exc).__name__}: {exc}); resume the run when it can be written"
+                ) from exc
+            self._count, self._cut = None, False
 
     def flush_output(self, task: Task) -> None:
         """Put `task`'s output file (`output_file`) on disk, before a row says it is ok."""

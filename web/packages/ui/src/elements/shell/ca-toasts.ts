@@ -7,7 +7,7 @@ import { base } from '@contraagent/elements/styles';
 import { facts, fmtDur, kindUnit } from '../../words/format.js';
 import { modelSwitch, stopLabel } from '../../words/index.js';
 
-/** The notice's status (its mark and the colour of its edge); `agent` is a model switch, which is not a status. */
+/** The toast's status (its mark and the colour of its edge); `agent` is a model switch, which is not a status. */
 export type ToastKind = 'done' | 'failed' | 'attention' | 'running' | 'agent';
 
 interface Toast {
@@ -18,7 +18,7 @@ interface Toast {
   out: boolean;
 }
 
-/** The notice for a journal row that just arrived: its kind, title and line (`CaToasts.show`'s arguments). */
+/** The toast for a journal row that just arrived: its kind, title and line (`CaToasts.show`'s arguments). */
 export function rowToast(row: JournalRow, run: string): [kind: ToastKind, title: string, sub: string] {
   const name = kindUnit(row);
   const reason = runRelative(row.reason, run).slice(0, 110);
@@ -35,7 +35,7 @@ const SHOW_MS = 5200;
 const MAX = 4;
 
 /**
- * Short notices in a corner; each leaves on its own after a few seconds. A
+ * Short messages in a corner (toasts); each leaves on its own after a few seconds. A
  * screen reader hears each one: a failure at once, the others when it is idle.
  */
 @customElement('ca-toasts')
@@ -71,7 +71,7 @@ export class CaToasts extends LitElement {
   }
 
   override render() {
-    // The notices as a screen reader hears them: failures at once (`role="alert"`), the others when it is idle (`role="status"`).
+    // The toasts as a screen reader hears them: failures at once (`role="alert"`), the others when it is idle (`role="status"`).
     const said = (urgent: boolean) =>
       repeat(
         this.toasts.filter((t) => !t.out && (t.kind === 'failed') === urgent),

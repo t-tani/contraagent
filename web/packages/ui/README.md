@@ -78,7 +78,7 @@ its screenshot, fed with the same run.
 
 ![The pipeline graph of a review loop: prepare, summarize, a loop of score, review and revise, then write_note, every task done](docs/images/pipeline-graph.webp)
 
-`<ca-task-view>` (`task-view`): one task's agent sessions, transcript, input, output and definition.
+`<ca-task-view>` (`task-view`): one task's agent sessions, transcript, input, output and definition; the rows it emitted and the notices sent to it, live from the run's store (`emitted`, `notices`).
 
 ![The task view of write_note · alpha, done after 1 correction: the first agent session's transcript and the two checks its output failed](docs/images/task-view.webp)
 

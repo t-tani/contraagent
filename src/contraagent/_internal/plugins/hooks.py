@@ -54,10 +54,17 @@ hidden (`render` returns notes, `lint` shows them):
 A script reads the tool input in Claude Code's shape on every agent: each agent's
 argument names are renamed to Claude Code's (`TOOL_ARGS`: opencode's `filePath`,
 omp's and pi's `path` of read, write and edit become `file_path`; pi's one-edit
-`edits` becomes `old_string` and `new_string`). A file path is absolute, as Claude Code
-always passes it: omp, pi and opencode pass on the path the model wrote, which may be
-relative to the session's directory (`notes/a.md`), so each bridge resolves `PATH_ARGS`
-against that directory (and `~` against the home directory).
+`edits` becomes `old_string` and `new_string`). A call that changes several files is
+one call of Claude Code's per file: an `apply_patch` (Codex's, and opencode's, which
+some models get in place of write and edit) is a `Write` for each file it adds and an
+`Edit` for each it updates (`patch_inputs`; the opencode plugin reads it the same way),
+an omp edit whose arguments are one `input` text (its edit modes but `replace` and
+`patch`) an `Edit` for each file the text names, and an edit of omp's `patch` mode a
+`Write` of the file it creates or an `Edit` of the file it changes (`_OMP_EDIT_READER`).
+A file path is absolute, as Claude Code always passes it: omp, pi and opencode pass on
+the path the model wrote, which may be relative to the session's directory
+(`notes/a.md`), so each bridge resolves `PATH_ARGS` against that directory (and `~`
+against the home directory).
 
 A new coding agent registers a renderer with `register_renderer`.
 """
@@ -85,10 +92,11 @@ if TYPE_CHECKING:
 EVENTS = ("stop", "pre_tool", "post_tool")
 CLAUDE_TOOL = {"bash": "Bash", "read": "Read", "write": "Write", "edit": "Edit", "grep": "Grep", "glob": "Glob"}
 #: Each coding agent's tool argument names as Claude Code's, by the agent's tool name:
-#: what a hook script reads in `tool_input` (checked against omp 18.3's, pi 1.2.0's and
+#: what a hook script reads in `tool_input` (checked against omp 19.6's, pi 1.2.0's and
 #: opencode 1.19.0's tool schemas, and against what agy 1.5.9 sends its hooks for the tools
 #: of its Gemini, Claude and GPT models). Arguments not named keep their names: `command`,
-#: `pattern`, `content` and the `path` of a search are already Claude Code's.
+#: `pattern`, `content` and the `path` of a search are already Claude Code's. A call of
+#: several files becomes one call per file instead (`patch_inputs`, `_OMP_EDIT_READER`).
 TOOL_ARGS: dict[str, dict[str, dict[str, str]]] = {
     "agy": {
         "run_command": {"CommandLine": "command"},
@@ -205,6 +213,8 @@ const POST = __POST__;
 
 type Hook = { tool?: string; match?: string; script: string };
 type Input = Record<string, unknown>;
+// A Claude Code tool call: the tool's name and its input.
+type Call = [string, Input];
 
 // A path as Claude Code passes it: absolute, a relative one taken from the session's directory.
 function absolute(path: string, cwd: string): string {
@@ -233,16 +243,21 @@ function claudeInput(toolName: string, input: unknown, cwd: string): Input {
   return out;
 }
 
-function applies(h: Hook, toolName: string, input: Input): boolean {
-  if (h.tool && (HOOK_TOOL[h.tool] ?? h.tool) !== (CLAUDE_TOOL[toolName] ?? toolName)) return false;
+// The Claude Code tool calls one call of __AGENT__'s amounts to, each with its input in Claude Code's shape.__CALLS_DOC__
+function claudeCalls(toolName: string, input: unknown, cwd: string): Call[] {__CALLS__
+  return [[CLAUDE_TOOL[toolName] ?? toolName, claudeInput(toolName, input, cwd)]];
+}
+
+function applies(h: Hook, name: string, input: Input): boolean {
+  if (h.tool && (HOOK_TOOL[h.tool] ?? h.tool) !== name) return false;
   return !h.match || String(input.command ?? "").includes(h.match);
 }
 
-function run(h: Hook, toolName: string, input: Input, cwd: string) {
+function run(h: Hook, name: string, input: Input, cwd: string) {
   return spawnSync(process.env.CONTRAAGENT_BASH || "bash", [join(ROOT, h.script)], {
     cwd,
     encoding: "utf8",
-    input: JSON.stringify({ tool_name: CLAUDE_TOOL[toolName] ?? toolName, tool_input: input }),
+    input: JSON.stringify({ tool_name: name, tool_input: input }),
     env: { ...process.env, CLAUDE_PLUGIN_ROOT: ROOT, CLAUDE_PROJECT_DIR: cwd },
   });
 }
@@ -250,33 +265,245 @@ __HELPERS__
 export default function (pi: __API__): void {
   if (PRE.length) {
     pi.on("tool_call", async (event, ctx) => {
-      const input = claudeInput(event.toolName, event.input, ctx.cwd);
-      for (const h of PRE as Hook[]) {
-        if (!applies(h, event.toolName, input)) continue;
-        const r = run(h, event.toolName, input, ctx.cwd);
-        // exit 2 blocks the call and the agent sees the reason, as with Claude Code
-        if (r.status === 2) return { block: true, reason: (r.stderr || "blocked by a task hook").trim() };
+      for (const [name, input] of claudeCalls(event.toolName, event.input, ctx.cwd)) {
+        for (const h of PRE as Hook[]) {
+          if (!applies(h, name, input)) continue;
+          const r = run(h, name, input, ctx.cwd);
+          // exit 2 blocks the call and the agent sees the reason, as with Claude Code
+          if (r.status === 2) return { block: true, reason: (r.stderr || "blocked by a task hook").trim() };
+        }
       }
     });
   }
   if (POST.length) {
     pi.on("tool_result", async (event, ctx) => {
       if (event.isError) return;
-      const input = claudeInput(event.toolName, event.input, ctx.cwd);
       const said: string[] = [];
-      for (const h of POST as Hook[]) {
-        if (!applies(h, event.toolName, input)) continue;
-        try {
-          const r = run(h, event.toolName, input, ctx.cwd);
-          // exit 2: what the script says goes back to the agent with the result, as with Claude Code
-          if (r.status === 2) said.push((r.stderr || r.stdout || "").trim() || "a task hook objected");
-        } catch {
-          // fail-open: a hook crash never blocks the pipeline
+      for (const [name, input] of claudeCalls(event.toolName, event.input, ctx.cwd)) {
+        for (const h of POST as Hook[]) {
+          if (!applies(h, name, input)) continue;
+          try {
+            const r = run(h, name, input, ctx.cwd);
+            // exit 2: what the script says goes back to the agent with the result, as with Claude Code
+            if (r.status === 2) said.push((r.stderr || r.stdout || "").trim() || "a task hook objected");
+          } catch {
+            // fail-open: a hook crash never blocks the pipeline
+          }
         }
       }
       if (said.length) return { content: [...event.content, { type: "text", text: `__FEEDBACK__${said.join("\\n")}` }] };
     });
   }__STOP__
+}
+"""
+
+#: How an `apply_patch` patch reaches a hook script, in the JavaScript of the opencode plugin
+#: and the omp extension: as `patch_inputs` reads one for Codex.
+_PATCH_CALLS = r"""
+// The Claude Code tool calls an `apply_patch` patch amounts to, as for Codex: `Write` with `file_path` and
+// `content` for a file it adds; `Edit` with `file_path` (the path it moves the file to, when it moves it) for one
+// it updates, and with `old_string` and `new_string` when the update is one hunk. A file it deletes has no
+// Claude Code call.
+function patchCalls(patch, cwd) {
+  const calls = [];
+  let op = null; // [kind, path, body lines]
+  for (const line of patch.split(/\r\n|\r|\n/)) {
+    const found = /^\*\*\* (Add|Update|Delete) File: (.+)$/.exec(line);
+    const moved = /^\*\*\* Move to: (.+)$/.exec(line);
+    if (found || line.startsWith("*** End Patch")) {
+      if (op) calls.push(...patchCall(op, cwd));
+      op = found ? [found[1], found[2].trim(), []] : null;
+    } else if (op && moved) {
+      op[1] = moved[1].trim();
+    } else if (op) {
+      op[2].push(line);
+    }
+  }
+  if (op) calls.push(...patchCall(op, cwd));
+  return calls;
+}
+
+function patchCall([kind, path, lines], cwd) {
+  const file_path = absolute(path, cwd);
+  if (kind === "Add") {
+    return [["Write", { file_path, content: lines.filter(x => x.startsWith("+")).map(x => `${x.slice(1)}\n`).join("") }]];
+  }
+  if (kind === "Delete") return [];
+  return [["Edit", { file_path, ...oneChange(lines) }]];
+}
+
+// `old_string` and `new_string` of a diff's lines (` `, `-` and `+` rows, in hunks that `@@` lines begin) when one
+// hunk changes the file; none when more do.
+function oneChange(lines) {
+  const hunks = [[]];
+  for (const x of lines) {
+    if (x.startsWith("@@")) hunks.push([]);
+    else if (/^[ +-]/.test(x)) hunks[hunks.length - 1].push(x);
+  }
+  const changed = hunks.filter(h => h.some(x => /^[+-]/.test(x)));
+  if (changed.length !== 1) return {};
+  return {
+    old_string: changed[0].filter(x => x[0] !== "+").map(x => x.slice(1)).join("\n"),
+    new_string: changed[0].filter(x => x[0] !== "-").map(x => x.slice(1)).join("\n"),
+  };
+}
+"""
+
+#: How omp's `edit` reaches a hook script in its `patch` mode and in the edit modes that give it
+#: one `input` text.
+_OMP_EDIT_DOC = """
+// An edit of omp's `patch` mode, and one whose input is one text (omp's edit modes but `replace` and `patch`), is
+// one call per file it names."""
+_OMP_EDIT_CALLS = """
+  const given = (input ?? {}) as Input;
+  const patched = EDIT_TOOLS.includes(toolName) && typeof given.path === "string" && Array.isArray(given.edits);
+  if (patched) return patchModeCalls(given.path as string, given.edits as unknown[], cwd);
+  const edits = EDIT_TOOLS.includes(toolName) && typeof given.input === "string" ? editCalls(given.input, cwd) : undefined;
+  if (edits) return edits;"""
+_OMP_EDIT_READER = r"""
+// omp's tool that edits files, and the name its `apply_patch` mode gives that tool on the model's side.
+const EDIT_TOOLS = ["edit", "apply_patch"];
+
+// The Claude Code tool calls an edit of omp's `patch` mode amounts to (checked against omp 19.6's schema and
+// `editDescription` of the mode, and what its `editInspect` reads of an edit): its `edits` change the one file of
+// its `path`, in order. An entry whose `op` is `create` writes the file's whole text (its `diff`, with no
+// prefixes), one whose `op` is `delete` deletes the file, and any other updates it with the hunks of its `diff`
+// and moves it to its `rename`, when it has one. A file the edit creates is a `Write`, with `content` when the
+// edit does nothing else; one it changes an `Edit`, at the path it moves the file to, with `old_string` and
+// `new_string` when the change is one hunk; one it deletes at the end has no call.
+function patchModeCalls(path: string, edits: unknown[], cwd: string): Call[] {
+  let file = path;
+  let made = "Edit"; // what the edit makes of the file: "Write", "Edit", or "" when it deletes it
+  const diffs: string[] = [];
+  for (const given of edits) {
+    const entry = (typeof given === "object" && given !== null ? given : {}) as Input;
+    const diff = typeof entry.diff === "string" ? entry.diff : "";
+    if (entry.op === "create") {
+      made = "Write";
+    } else if (entry.op === "delete") {
+      made = "";
+    } else {
+      if (made === "") made = "Edit";
+      diffs.push("@@", ...diff.split(/\r\n|\r|\n/));
+      if (typeof entry.rename === "string" && entry.rename) file = entry.rename;
+    }
+  }
+  const file_path = absolute(file, cwd);
+  if (made === "") return [];
+  if (made === "Edit") return [["Edit", { file_path, ...oneChange(diffs) }]];
+  const only = edits.length === 1 ? (edits[0] as Input) : undefined;
+  return [["Write", typeof only?.diff === "string" ? { file_path, content: only.diff } : { file_path }]];
+}
+
+// The file header of a hashline edit: `[PATH#TAG]`, TAG four hex digits.
+const HASHLINE_FILE = /^\[(.+?)(?:#[0-9A-Fa-f]{4})?\]\s*$/;
+// A row of a sloppy edit that is a header's text, escaped by one more backslash than it holds.
+const SLOPPY_ESCAPED = /^\\+@@:(?:begin|end|find|repn?|before|after|open(?: .*)?)$/;
+const SLOPPY_ACTIONS = ["@@:rep", "@@:repn", "@@:before", "@@:after"];
+
+// One change of a sloppy edit: the lines `@@:find` takes, its action (`rep`, `repn`, `before`, `after`), and the
+// lines the action takes.
+type Change = { find: string[]; action: string; rows: string[] };
+
+// The Claude Code tool calls an edit's `input` text amounts to, in the edit modes of omp that give an edit one
+// (checked against omp 19.6's `editGrammar` and `editDescription` of each mode): `sloppy` (`@@:open PATH`, then
+// `@@:find` and the old lines, then `@@:rep`, `@@:repn`, `@@:before` or `@@:after` and the new ones), `apply_patch`
+// (Codex's patch), `hashline` (`[PATH#TAG]`, then `PUT`, `CUT`, `REM` or `MV` lines) and `magic` (`# PATH`, then
+// the change in words). Each file it changes is an `Edit`, but a file an `apply_patch` adds, which is a `Write`;
+// a file it deletes has no call. Undefined for a text in none of these forms.
+function editCalls(text: string, cwd: string): Call[] | undefined {
+  const lines = text.split(/\r\n|\r|\n/);
+  if (lines[lines.length - 1] === "") lines.pop(); // the last line's end, not a blank line
+  const filled = lines.filter(line => line.trim() !== "");
+  const first = filled[0] ?? "";
+  const head = first.trim() === "*** Begin Patch" ? filled[1] ?? "" : first;
+  if (/^@@:(?:begin$|open(?: |$))/.test(first)) return sloppyCalls(lines, cwd);
+  if (/^\*\*\* (?:Add|Update|Delete) File: /.test(head)) return patchCalls(text, cwd);
+  if (HASHLINE_FILE.test(head)) return hashlineCalls(lines, cwd);
+  return magicCalls(lines, cwd);
+}
+
+function sloppyCalls(lines: string[], cwd: string): Call[] {
+  const files = new Map<string, Change[]>();
+  let changes: Change[] | undefined;
+  let change: Change | undefined;
+  for (const line of lines) {
+    if (line === "@@:end") break;
+    if (line === "@@:begin") continue;
+    if (line === "@@:open" || line.startsWith("@@:open ")) {
+      const path = sloppyPath(line.slice("@@:open ".length).trim());
+      const file = path === undefined ? undefined : absolute(path, cwd);
+      if (file !== undefined && !files.has(file)) files.set(file, []);
+      changes = file === undefined ? undefined : files.get(file);
+      change = undefined;
+    } else if (line === "@@:find") {
+      change = { find: [], action: "", rows: [] };
+      changes?.push(change);
+    } else if (SLOPPY_ACTIONS.includes(line)) {
+      if (change) change.action = line.slice("@@:".length);
+    } else if (change) {
+      (change.action ? change.rows : change.find).push(SLOPPY_ESCAPED.test(line) ? line.slice(1) : line);
+    }
+  }
+  return [...files].map(([file_path, made]): Call => ["Edit", sloppyInput(file_path, made)]);
+}
+
+// The path of a sloppy edit's `@@:open` line as omp reads it: a JSON string when it is quoted, and none when it
+// ends in the word `all`.
+function sloppyPath(given: string): string | undefined {
+  if (/(?:^|\s)all$/i.test(given)) return undefined;
+  return unquoted(given) || undefined;
+}
+
+// What a sloppy edit changes in one file as Claude Code's `Edit`: with `old_string` and `new_string` when it is
+// one change (an insertion before or after the lines found holds them in `new_string`), and `replace_all` when
+// that change replaces every match.
+function sloppyInput(file_path: string, made: Change[]): Input {
+  if (made.length !== 1 || !made[0].action) return { file_path };
+  const { find, action, rows } = made[0];
+  const after = action === "after" ? [...find, ...rows] : action === "before" ? [...rows, ...find] : rows;
+  const input: Input = { file_path, old_string: find.join("\n"), new_string: after.join("\n") };
+  if (action === "repn") input.replace_all = true;
+  return input;
+}
+
+function hashlineCalls(lines: string[], cwd: string): Call[] {
+  const files = new Map<string, string>(); // each file the edit names, and where it is after the edit ("": removed)
+  let file: string | undefined;
+  for (const line of lines) {
+    const header = HASHLINE_FILE.exec(line);
+    if (header) {
+      file = absolute(header[1], cwd);
+      if (!files.has(file)) files.set(file, file);
+    } else if (file !== undefined && line.trim() === "REM") {
+      files.set(file, "");
+    } else if (file !== undefined && line.startsWith("MV ")) {
+      files.set(file, absolute(unquoted(line.slice("MV ".length).trim()), cwd));
+    }
+  }
+  return [...new Set(files.values())].filter(path => path !== "").map((file_path): Call => ["Edit", { file_path }]);
+}
+
+function magicCalls(lines: string[], cwd: string): Call[] | undefined {
+  const files: string[] = [];
+  let fenced = false;
+  for (const line of lines) {
+    const heading = fenced ? null : /^# +(\S.*?)\s*$/.exec(line);
+    if (heading) files.push(absolute(heading[1], cwd));
+    else if (/^\s*```/.test(line)) fenced = !fenced;
+  }
+  return files.length ? [...new Set(files)].map((file_path): Call => ["Edit", { file_path }]) : undefined;
+}
+
+// A path as an edit names it: a JSON string when it is quoted.
+function unquoted(given: string): string {
+  if (!given.startsWith('"')) return given;
+  try {
+    const path = JSON.parse(given);
+    return typeof path === "string" ? path : given;
+  } catch {
+    return given;
+  }
 }
 """
 
@@ -390,9 +617,15 @@ def _extension(agent: str, api: tuple[str, str], tools: dict[str, str], pre: lis
         return json.dumps([{k: h[k] for k in ("tool", "match", "script") if h.get(k)} for h in hs], indent=2)
 
     imports = api[1] + ('\nimport { readFileSync } from "node:fs";' if stop_file else "")
+    edits = agent == "omp" and bool(pre or post)  # what reads omp's edits, for a tool hook only
+    helpers = _PATCH_CALLS + _OMP_EDIT_READER if edits else ""
+    if stop_file:
+        helpers += _OMP_STOP_READER.replace("__STOP_FILE__", stop_file)
     return (
         _EXTENSION_TEMPLATE.replace("__IMPORT__", imports)
-        .replace("__HELPERS__", _OMP_STOP_READER.replace("__STOP_FILE__", stop_file) if stop_file else "")
+        .replace("__CALLS_DOC__", _OMP_EDIT_DOC if edits else "")
+        .replace("__CALLS__", _OMP_EDIT_CALLS if edits else "")
+        .replace("__HELPERS__", helpers)
         .replace("__STOP__", _OMP_STOP if stop_file else "")
         .replace("__API__", api[0])
         .replace("__AGENT__", agent)
@@ -444,41 +677,51 @@ function claudeInput(tool, args, cwd) {
   return out;
 }
 
-function applies(h, tool, input) {
-  if (h.tool && (HOOK_TOOL[h.tool] ?? h.tool) !== (CLAUDE_TOOL[tool] ?? tool)) return false;
+// The Claude Code tool calls one call of opencode's amounts to, each with its input in Claude Code's shape: an
+// `apply_patch` (the tool opencode gives some models, GPT's, to write and edit files) one per file it adds or
+// updates, any other call one.
+function claudeCalls(tool, args, cwd) {
+  if (tool === "apply_patch" && typeof args?.patchText === "string") return patchCalls(args.patchText, cwd);
+  return [[CLAUDE_TOOL[tool] ?? tool, claudeInput(tool, args, cwd)]];
+}
+__PATCH_CALLS__
+function applies(h, name, input) {
+  if (h.tool && (HOOK_TOOL[h.tool] ?? h.tool) !== name) return false;
   return !h.match || String(input.command ?? "").includes(h.match);
 }
 
-function run(h, tool, input, cwd) {
+function run(h, name, input, cwd) {
   return spawnSync(process.env.CONTRAAGENT_BASH || "bash", [join(ROOT, h.script)], {
     cwd,
     encoding: "utf8",
-    input: JSON.stringify({ tool_name: CLAUDE_TOOL[tool] ?? tool, tool_input: input }),
+    input: JSON.stringify({ tool_name: name, tool_input: input }),
     env: { ...process.env, CLAUDE_PLUGIN_ROOT: ROOT, CLAUDE_PROJECT_DIR: cwd },
   });
 }
 
 export const ContraagentHooks = async ({ directory }) => ({
   "tool.execute.before": async (input, output) => {
-    const args = claudeInput(input.tool, output.args, directory);
-    for (const h of PRE) {
-      if (!applies(h, input.tool, args)) continue;
-      const r = run(h, input.tool, args, directory);
-      // exit 2 blocks the call and the agent sees the reason, as with Claude Code
-      if (r.status === 2) throw new Error((r.stderr || "blocked by a task hook").trim());
+    for (const [name, args] of claudeCalls(input.tool, output.args, directory)) {
+      for (const h of PRE) {
+        if (!applies(h, name, args)) continue;
+        const r = run(h, name, args, directory);
+        // exit 2 blocks the call and the agent sees the reason, as with Claude Code
+        if (r.status === 2) throw new Error((r.stderr || "blocked by a task hook").trim());
+      }
     }
   },
   "tool.execute.after": async (input, output) => {
-    const args = claudeInput(input.tool, input.args, directory);
     const said = [];
-    for (const h of POST) {
-      if (!applies(h, input.tool, args)) continue;
-      try {
-        const r = run(h, input.tool, args, directory);
-        // exit 2: what the script says goes back to the agent with the output, as with Claude Code
-        if (r.status === 2) said.push((r.stderr || r.stdout || "").trim() || "a task hook objected");
-      } catch {
-        // fail-open: a hook crash never blocks the pipeline
+    for (const [name, args] of claudeCalls(input.tool, input.args, directory)) {
+      for (const h of POST) {
+        if (!applies(h, name, args)) continue;
+        try {
+          const r = run(h, name, args, directory);
+          // exit 2: what the script says goes back to the agent with the output, as with Claude Code
+          if (r.status === 2) said.push((r.stderr || r.stdout || "").trim() || "a task hook objected");
+        } catch {
+          // fail-open: a hook crash never blocks the pipeline
+        }
       }
     }
     // opencode hands the agent this same object: the words go after the tool's own output
@@ -506,7 +749,8 @@ def render_opencode(plugin: Plugin) -> Rendered:
         return json.dumps([{k: h[k] for k in ("tool", "match", "script") if h.get(k)} for h in hs], indent=2)
 
     text = (
-        _OPENCODE_TEMPLATE.replace("__CLAUDE_TOOL__", json.dumps(CLAUDE_TOOL))
+        _OPENCODE_TEMPLATE.replace("__PATCH_CALLS__", _PATCH_CALLS)
+        .replace("__CLAUDE_TOOL__", json.dumps(CLAUDE_TOOL))
         .replace("__HOOK_TOOL__", json.dumps(CLAUDE_TOOL))
         .replace("__ARGS__", json.dumps(TOOL_ARGS["opencode"]))
         .replace("__PATHS__", json.dumps(PATH_ARGS))
@@ -701,7 +945,7 @@ def render_agy(plugin: Plugin) -> Rendered:
     agy does not read this file. The agy backend gives every launch of a task of this
     plugin a `hooks.json` of its own, in agy's format, whose handlers run a bridge
     (`run_agy_hook`): it runs the commands of this file for the event agy reports and
-    answers agy in its own terms (checked against agy 1.5.9)."""
+    answers agy in its own terms (checked against agy 1.5.9 and 1.5.30)."""
     groups: dict[tuple[str, str], list[dict]] = {}
     for h in plugin.hooks:
         if h["on"] == "stop":

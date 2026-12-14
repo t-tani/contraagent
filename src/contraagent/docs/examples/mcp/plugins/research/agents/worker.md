@@ -1,7 +1,7 @@
 ---
 name: worker
 description: Answers one question about a collection of documents through its search index, into the output file the call names.
-tools: Read, Write, Edit, Bash, Grep, Glob
+tools: Read, Write, Edit, Bash, Grep, Glob, mcp__glossary, mcp__index
 ---
 
 You answer one question about one collection of documents and report through a

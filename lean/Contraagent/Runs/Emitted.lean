@@ -1,0 +1,149 @@
+/-!
+# The emitted rows of a task
+
+What `src/contraagent/_internal/runs/emitted.py` decides: the rows a task emits one by one
+while it runs, the life of the task each of them belongs to, what a new session of the task
+is told of them, and what a resume reads of them. A task whose kind declares emitted rows (`emits=`) emits them through contraagent's
+MCP tool `emit` (an agent task) or `contraagent.emit` (a Python task). A task's emitted
+rows are one log of the run (`emitted/<key>.jsonl`), and every change of it appends one row
+under the lock of the run's emitted rows, as the notices log does, so the tool calls of
+one launch that run at once and the run's own writes change it one after another.
+
+A life of a task is what one invocation of the run does of it. It begins as the task first
+starts in that invocation; when that begin fails, the task does not run, and a later start of it
+begins the life (`Run._begin_life`). A same-run resume that runs the task again begins a new
+life. Lives are numbered from 0 by the `began` rows before them, so no life begins
+twice; the journal row of an attempt records the number of its life. The rows of one life
+continue across correction rounds, hops and attempts: a row is final once emitted, and none
+is taken back. Each row names its life, and an emitted row its number in that life. The run
+ends the current life as the task ends, with any result, before the result reaches the flow
+driver. A life that the run's end cut has no `ended` row, so a reader tells a complete life
+from a cut one.
+
+A fresh hop or attempt is a new session of the coding agent, which holds none of what the
+sessions before it did. As it starts, the runner tells it the rows its task emitted so far
+in the current life, so that it does not emit them again.
+
+Left out: the value of a row and its check against the schema of the kind's `emits=` (the
+tool refuses a row that does not check before it reaches this module), the words of the
+prompt around the rows a session is told, when a row was emitted, the stop the task ended
+with, a write that was cut (`Runs/Files.lean`), and how a holder that reads the log again
+and again reads it: by the byte offset it reached, which reads the rows a read of the whole
+log does (`EmittedLog`).
+-/
+
+namespace Contraagent
+
+/-- A row of a task's emitted rows log. `began`: the life `life` of the task begins; it is
+the current life up to the next `began` row. `emitted`: one row the task emitted into the
+life `life`, numbered `seq` in that life, by the session `session` of the attempt `attempt`.
+`ended`: the life `life` ended, having emitted `count` rows. -/
+inductive EmittedRow where
+  | began (life : Nat)
+  | emitted (life : Nat) (seq : Nat) (attempt : Nat) (session : String)
+  | ended (life : Nat) (count : Nat)
+  deriving DecidableEq, Repr
+
+/-- The life a row names. -/
+def EmittedRow.life : EmittedRow → Nat
+  | .began life => life
+  | .emitted life _ _ _ => life
+  | .ended life _ => life
+
+/-- Why an emit is refused. -/
+inductive EmitRefusal where
+  /-- No life of the task began. -/
+  | notBegun
+  /-- The current life ended: the task ended. -/
+  | ended
+  /-- The current life holds as many rows as the kind allows (`max_emitted`). -/
+  | full
+  deriving DecidableEq, Repr
+
+namespace Emitted
+
+/-- How many lives began: the number of `began` rows. -/
+def lives : List EmittedRow → Nat
+  | [] => 0
+  | .began _ :: rest => lives rest + 1
+  | _ :: rest => lives rest
+
+/-- The current life after the rows `log`, when it was `current` before them: the life the
+last `began` row names. -/
+def lifeAfter (current : Option Nat) : List EmittedRow → Option Nat
+  | [] => current
+  | .began life :: rest => lifeAfter (some life) rest
+  | _ :: rest => lifeAfter current rest
+
+/-- The current life: the life the last `began` row names, `none` when no life began. -/
+def currentLife (log : List EmittedRow) : Option Nat :=
+  lifeAfter none log
+
+/-- The rows emitted into `life` (`rows_of`), in the order of the log: the number, the
+attempt and the session of each. -/
+def rowsOf (life : Nat) : List EmittedRow → List (Nat × Nat × String)
+  | [] => []
+  | .emitted l seq attempt session :: rest =>
+    (if l = life then [(seq, attempt, session)] else []) ++ rowsOf life rest
+  | _ :: rest => rowsOf life rest
+
+/-- What the runner tells a new session of the task as it starts (`told`), a fresh hop or
+attempt: the rows emitted into the current life, in the order of the log, as the runner
+puts them in the session's prompt; nothing when no life began. -/
+def told (log : List EmittedRow) : List (Nat × Nat × String) :=
+  match currentLife log with
+  | none => []
+  | some life => rowsOf life log
+
+/-- The counts that the `ended` rows of `life` hold. -/
+def endsOf (life : Nat) : List EmittedRow → List Nat
+  | [] => []
+  | .ended l count :: rest => (if l = life then [count] else []) ++ endsOf life rest
+  | _ :: rest => endsOf life rest
+
+/-- Whether `life` is complete (`complete`): it has an `ended` row. A life that the run's
+end cut has none. -/
+def complete (life : Nat) (log : List EmittedRow) : Bool :=
+  !(endsOf life log).isEmpty
+
+/-- What a resume gives the flow driver of a task it skips, whose last journal row names
+`life` (`count_of`): the number of rows of that life, as its `ended` row holds it; `none`
+when the life is not complete. -/
+def countOf (life : Nat) (log : List EmittedRow) : Option Nat :=
+  (endsOf life log).head?
+
+/-- Begin a new life (`begin`): its number, the number of lives that began before it. A
+life that began before and did not end stays cut. -/
+def begin (log : List EmittedRow) : List EmittedRow × Nat :=
+  (log ++ [.began (lives log)], lives log)
+
+/-- Whether a life that holds `held` rows has room for one more under the cap `maxEmitted`
+(`none`: no cap). -/
+def room (maxEmitted : Option Nat) (held : Nat) : Bool :=
+  match maxEmitted with
+  | none => true
+  | some cap => held < cap
+
+/-- Emit a row (`emit`) of the session `session` of the attempt `attempt` into the current
+life: its number in that life, the number of rows the life held, or why it is refused. -/
+def emit (maxEmitted : Option Nat) (attempt : Nat) (session : String) (log : List EmittedRow) :
+    List EmittedRow × Except EmitRefusal Nat :=
+  match currentLife log with
+  | none => (log, .error .notBegun)
+  | some life =>
+    if complete life log then (log, .error .ended)
+    else
+      let held := (rowsOf life log).length
+      if room maxEmitted held then (log ++ [.emitted life held attempt session], .ok held)
+      else (log, .error .full)
+
+/-- End the current life (`finish`), with how many rows it emitted: nothing when no life
+began or the current life ended. -/
+def finish (log : List EmittedRow) : List EmittedRow :=
+  match currentLife log with
+  | none => log
+  | some life => if complete life log then log else log ++ [.ended life (rowsOf life log).length]
+
+end Emitted
+
+end Contraagent

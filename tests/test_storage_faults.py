@@ -26,12 +26,13 @@ from contraagent._internal.backends.omp.rpc import OmpRpcBackend
 from contraagent._internal.backends.process import run_process
 from contraagent._internal.backends.transcript import Transcript
 from contraagent._internal.dispatch.python_task import make_python_task
+from contraagent._internal.dispatch.task import Task, TaskResult
 from contraagent._internal.errors import ContraagentError
 from contraagent._internal.execution.journal import Journal
 from contraagent._internal.execution.recording import RecordingError
 from contraagent._internal.execution.resume_from import EarlierRunError
 from contraagent._internal.platform import sharing
-from contraagent._internal.runs import failures, files, layout
+from contraagent._internal.runs import emitted, failures, files, layout
 from contraagent.backends import Launch
 from contraagent.config import Limits
 from contraagent.engine import CursorStore, Run
@@ -187,6 +188,15 @@ def test_a_journal_of_only_unreadable_lines_still_holds_a_run(tmp_path):
     assert calls == []
 
 
+def test_a_journal_of_only_a_line_cut_short_still_holds_a_run(tmp_path):
+    run_dir = run(tmp_path).run_dir
+    (run_dir / layout.JOURNAL).write_bytes(b'{"key": "python:count-a"')
+    calls.clear()
+    with pytest.raises(RunExists):
+        run(tmp_path)
+    assert calls == [] and (run_dir / layout.JOURNAL).read_bytes() == b'{"key": "python:count-a"'  # left as it was
+
+
 # --- a write cut short costs its own line only -------------------------------------------
 
 
@@ -198,7 +208,9 @@ def test_the_row_after_a_torn_last_line_is_kept(tmp_path):
     lines: list[str] = []
     assert run(tmp_path, lines=lines, resume=True).ok
     assert len(calls) == 1 and len(keys(run_dir)) == 3
-    assert any("journal.jsonl" in line and "cut short" in line for line in lines)
+    # The resume ended the line as it opened: a line that does not read.
+    assert any("journal.jsonl line 3 does not read" in line for line in lines)
+    assert journal.read_bytes().endswith(b"\n")
     calls.clear()
     assert run(tmp_path, resume=True).ok
     assert calls == []
@@ -236,6 +248,47 @@ def test_the_row_after_a_real_short_write_is_kept(tmp_path):
     log = tmp_path / "log.jsonl"
     subprocess.run([sys.executable, "-c", script, str(log)], check=True)
     assert files.read_rows(log) == [{"n": 1}, {"n": 3}]
+
+
+def test_a_line_cut_short_is_ended_on_disk_and_a_line_with_its_end_is_left(tmp_path):
+    log = tmp_path / "log.jsonl"
+    log.write_bytes(b'{"n": 1}\n{"n": 2}')
+    assert files.end_line(log) and log.read_bytes() == b'{"n": 1}\n{"n": 2}\n'
+    assert files.read_rows(log) == [{"n": 1}, {"n": 2}]  # the row whole but for its newline
+    assert not files.end_line(log) and log.read_bytes() == b'{"n": 1}\n{"n": 2}\n'
+    (tmp_path / "empty.jsonl").touch()
+    (tmp_path / "folder.jsonl").mkdir()
+    assert not any(files.end_line(tmp_path / name) for name in ("empty.jsonl", "folder.jsonl", "absent.jsonl"))
+    assert not (tmp_path / "absent.jsonl").exists() and (tmp_path / "empty.jsonl").read_bytes() == b""
+
+
+def test_a_row_whole_but_for_its_newline_is_read_from_the_open_on(tmp_path):
+    """A power loss cut the append of `a`'s row just before its newline, and left the marker of
+    its attempt. The resume reads that row as it opens: the attempt finished. `a` then runs
+    again, another task's row is appended while it runs, and the run's process ends. The next
+    resume runs `a` again, for its marker holds the rows the open read, that row among them.
+    Read only once the next append ended its line, the row was at the place the marker held,
+    and the next resume skipped `a` on it, on an output that the attempt the end cut wrote."""
+    run_dir = run(tmp_path, lambda: count("a")).run_dir
+    journal = run_dir / layout.JOURNAL
+    [row] = files.read_rows(journal)
+    journal.write_bytes(journal.read_bytes().removesuffix(b"\n"))  # cut just before the newline
+    marker = run_dir / layout.task_entry(layout.INFLIGHT, row["key"])
+    marker.parent.mkdir(exist_ok=True)
+    marker.write_text(json.dumps({"key": row["key"], "journal_rows": 0}))
+    resumed = Run("r", tmp_path / "runs", log=lambda line: None)
+    try:
+        assert files.read_rows(journal) == [row] and not marker.exists()  # its row follows its marker
+        resumed._mark_started(Task(kind="count", key=row["key"]))  # it runs again
+        assert json.loads(marker.read_text())["journal_rows"] == 1
+        resumed.record_attempt(TaskResult.cancelled(Task(kind="count", key="python:count-b")))  # another task's row
+        assert resumed.journal.count() == len(resumed.journal.rows()) == 2
+    finally:
+        resumed.close()  # the run's process ends while `a` runs: its marker stays
+    calls.clear()
+    lines: list[str] = []
+    assert run(tmp_path, lambda: count("a"), lines=lines, resume=True).ok and calls == ["a"]
+    assert any(line.startswith(f"[start] {row['key']}: runs again") and "did not finish" in line for line in lines)
 
 
 def test_a_launch_marker_after_a_transcript_cut_short_starts_a_line_of_its_own(tmp_path):
@@ -332,6 +385,117 @@ def test_a_marker_that_does_not_read_runs_its_task_again(tmp_path, text):
     lines: list[str] = []
     assert run(tmp_path, lambda: count("a"), resume=True, lines=lines).ok and calls == ["a", "a"]
     assert any("did not finish" in line for line in lines)
+
+
+def cut_after_its_row(run_dir: Path) -> tuple[dict[str, Any], Path]:
+    """The run's only row, and the marker of an attempt of its task that started after the row
+    and that the run's end cut."""
+    [row] = files.read_rows(run_dir / layout.JOURNAL)
+    marker = run_dir / layout.task_entry(layout.INFLIGHT, row["key"])
+    marker.parent.mkdir(exist_ok=True)
+    marker.write_text(json.dumps({"key": row["key"], "journal_rows": 1}))
+    return row, marker
+
+
+def test_a_task_whose_cut_attempt_is_deferred_before_it_starts_runs_again_at_the_next_resume(tmp_path):
+    """The resume after the end that cut `a`'s attempt defers `a` before it starts: `a` waits
+    for a task that is never queued. Its marker stays, and the resume after that runs `a`
+    again, for its output may hold what the cut attempt wrote. The deferral removed the marker,
+    and the resume after it skipped `a` on the row of the attempt before the cut one."""
+    row, marker = cut_after_its_row(run(tmp_path, lambda: count("a")).run_dir)
+    calls.clear()
+    report = run(tmp_path, lambda: count.options(after=["never-queued"])("a"), resume=True)
+    assert report.results[row["key"]].stop == "deferred" and calls == [] and marker.is_file()
+    lines: list[str] = []
+    assert run(tmp_path, lambda: count("a"), lines=lines, resume=True).ok and calls == ["a"]
+    assert any(line.startswith(f"[start] {row['key']}: runs again") and "did not finish" in line for line in lines)
+    assert not marker.exists()
+
+
+def test_a_deferral_after_a_start_keeps_the_marker_only_of_a_task_whose_attempt_an_earlier_end_cut(tmp_path):
+    row, marker = cut_after_its_row(run(tmp_path, lambda: count("a")).run_dir)
+    resumed = Run("r", tmp_path / "runs", log=lambda line: None)
+    try:
+        cut, other = Task(kind="count", key=row["key"]), Task(kind="count", key="python:count-b")
+        for task in (cut, other):  # each starts, and its runner finds no way to launch it
+            resumed._mark_started(task)
+            resumed._on_event("deferred", task, reason="every route rests")
+        kept = json.loads(marker.read_text())
+        assert kept["journal_rows"] == 1 and "pid" not in kept  # not shown running: its process goes on
+        assert not (resumed.dir / layout.task_entry(layout.INFLIGHT, other.key)).exists()
+    finally:
+        resumed.close()
+    calls.clear()
+    assert run(tmp_path, lambda: count("a"), resume=True).ok and calls == ["a"]
+
+
+def disk_full(self, result, on_launch_error=None):
+    """`Journal.append` on a full disk."""
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
+def test_a_task_whose_row_could_not_be_written_keeps_its_marker_at_its_end(tmp_path, monkeypatch):
+    """The resume after the end that cut `a`'s attempt runs `a` again, and the disk is full when
+    its row is written. The task's end leaves its marker, and the resume after that runs `a`
+    again, for its output file holds what that attempt wrote. The end removed the marker, and
+    the resume after it skipped `a` on the row of the attempt before the cut one."""
+    row, marker = cut_after_its_row(run(tmp_path, lambda: count("a")).run_dir)
+    calls.clear()
+    with monkeypatch.context() as full:
+        full.setattr(Journal, "append", disk_full)
+        with pytest.raises(ContraagentError, match="1 journal row of run r could not be written"):
+            run(tmp_path, lambda: count("a"), resume=True)
+    assert calls == ["a"] and marker.is_file()
+    kept = json.loads(marker.read_text())
+    assert kept["journal_rows"] == 1 and "pid" not in kept  # not shown running: its process goes on
+    calls.clear()
+    lines: list[str] = []
+    assert run(tmp_path, lambda: count("a"), lines=lines, resume=True).ok and calls == ["a"]
+    assert any(line.startswith(f"[start] {row['key']}: runs again") and "did not finish" in line for line in lines)
+    assert not marker.exists()
+
+
+def test_a_deferral_keeps_the_marker_of_a_task_whose_row_could_not_be_written(tmp_path, monkeypatch):
+    """`a` finished in the first run. The resumed run starts it again; the disk is full when the
+    row of that attempt is written, the queue retries it, and its retry is deferred. The marker
+    stays, and the resume after that runs `a` again. The deferral removed the marker, and the
+    resume after it skipped `a` on the first run's row."""
+    run_dir = run(tmp_path, lambda: count("a")).run_dir
+    [row] = files.read_rows(run_dir / layout.JOURNAL)
+    marker = run_dir / layout.task_entry(layout.INFLIGHT, row["key"])
+    resumed = Run("r", tmp_path / "runs", log=lambda line: None)
+    try:
+        task = Task(kind="count", key=row["key"])
+        resumed._mark_started(task)
+        with monkeypatch.context() as full:
+            full.setattr(Journal, "append", disk_full)
+            resumed.record_attempt(TaskResult.launch_failed(task, "the agent printed nothing"))
+        resumed._mark_started(task)  # its retry, which finds no way to launch it
+        resumed._on_event("deferred", task, reason="every route rests")
+        kept = json.loads(marker.read_text())
+        assert kept["journal_rows"] == 1 and "pid" not in kept
+    finally:
+        resumed.close()
+    calls.clear()
+    assert run(tmp_path, lambda: count("a"), resume=True).ok and calls == ["a"]
+
+
+def test_the_open_ends_the_cut_line_of_an_emitted_rows_log(tmp_path):
+    """A power loss cut the `ended` row of a task's life of emitted rows just before its
+    newline. The run's open ends the line: the life is complete from then on, and a resume that
+    skips the task gives the flow the life's count. A line cut inside a row stays no row."""
+    run_dir = run(tmp_path, lambda: count("a")).run_dir
+    whole, inside = emitted.path_of(run_dir, "survey-a"), emitted.path_of(run_dir, "survey-b")
+    for log in (whole, inside):
+        emitted.begin(log)
+        emitted.emit(log, {"n": 0}, max_emitted=None, attempt=0, session="0.a")
+        emitted.finish(log)
+    whole.write_bytes(whole.read_bytes().removesuffix(b"\n"))
+    inside.write_bytes(inside.read_bytes()[:-8])
+    assert emitted.count_of(whole, 0) is None  # read by its complete lines only
+    Run("r", tmp_path / "runs", log=lambda line: None).close()
+    assert whole.read_bytes().endswith(b"\n") and emitted.count_of(whole, 0) == 1
+    assert inside.read_bytes().endswith(b"\n") and emitted.count_of(inside, 0) is None
 
 
 def test_a_marker_is_on_disk_before_its_task_runs(tmp_path, monkeypatch):

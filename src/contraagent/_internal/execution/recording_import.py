@@ -28,6 +28,9 @@ rows left out):
   `contraagent.log` and `contraagent.save` is not imported: the run's `pipeline/` holds every
   writer's rows together, not one call's. A replay that needs them runs the kind with
   `--execute`.
+* either kind: the rows the task emitted while it ran, those of the life of its emitted rows
+  that its journal row names (`emitted_life`, `runs.emitted`), every attempt's of that life,
+  in their order; a replay emits them again as it plays the attempt.
 
 What it does not import, and why (`RecordingImport.unfinished`, `RecordingImport.not_imported`): a task
 whose last attempt did not finish ok (a replay of it, with no recording, ends `error` too,
@@ -69,7 +72,7 @@ from contraagent._internal.execution.recording import (
     megabytes,
     write_entry,
 )
-from contraagent._internal.runs import layout
+from contraagent._internal.runs import emitted, layout
 from contraagent._internal.runs.files import read_document, read_rows
 from contraagent._internal.runs.source import parse_info
 from contraagent._internal.runs.times import now_iso
@@ -266,6 +269,11 @@ def import_recording(
         if why:
             not_imported[key] = why
             continue
+        try:
+            rows_emitted = _emitted(run_dir, key, row)
+        except OSError as exc:
+            not_imported[key] = f"its emitted rows cannot be read ({type(exc).__name__}: {exc})"
+            continue
         executor = str(row.get("executor") or "agent")
         kind = str(row.get("kind") or "")
         unit = str(row.get("unit") or "")
@@ -287,7 +295,13 @@ def import_recording(
             "reason": str(row.get("reason") or ""),
         }
         if executor == "python":
-            attempt |= {"retry_on": False, "outputs": kept, "pipeline": {"logs": [], "documents": []}, "by_hash": []}
+            attempt |= {
+                "retry_on": False,
+                "outputs": kept,
+                "pipeline": {"logs": [], "documents": []},
+                "emitted": rows_emitted,
+                "by_hash": [],
+            }
         else:
             stream = None
             transcript = run_dir / layout.stream(key)
@@ -302,11 +316,22 @@ def import_recording(
                 "written": written,
                 "deleted": deleted,
                 "stream": stream,
+                "emitted": rows_emitted,
                 "by_hash": [],
             }
         write_entry(directory, kind, key, executor, "" if unit == key else unit, [attempt], imported=imported_from)
         imported.append(key)
     return RecordingImport(run_dir=run_dir, directory=directory, imported=tuple(imported), unfinished=unfinished, not_imported=not_imported)
+
+
+def _emitted(run_dir: Path, key: str, row: Mapping[str, Any]) -> list[Any]:
+    """The JSON of the rows the task `key` emitted in the life of its emitted rows that its
+    journal row `row` names (`emitted_life`), in their order; none for a row that names no
+    life. `OSError` when the log cannot be read."""
+    life = row.get("emitted_life")
+    if not isinstance(life, int) or isinstance(life, bool) or life < 0:
+        return []
+    return [r.row for r in emitted.rows_of(emitted.path_of(run_dir, key), life)]
 
 
 def _launch(

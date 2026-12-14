@@ -35,6 +35,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import secrets
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -58,7 +59,7 @@ from contraagent._internal.dispatch.task import (
     TaskResult,
 )
 from contraagent._internal.execution.adapter import TaskAdapter
-from contraagent._internal.execution.pipeline_files import Written, capturing, writing_into
+from contraagent._internal.execution.pipeline_files import TaskContext, Written, capturing, writing_into
 from contraagent._internal.execution.recording import Recorder, Replay
 from contraagent._internal.execution.runner import RetryingRunner
 from contraagent._internal.routing.config import PipelineConfig
@@ -136,7 +137,9 @@ class PythonTaskRunner:
 
     def cancel(self, task: Task) -> None:
         """Stop an agent task (`inner`'s `cancel`, when it has one); a Python task runs to its
-        end: its function runs on a thread, which cannot be stopped."""
+        end: its function runs on a thread, which cannot be stopped. A run's queue closes the
+        notices of a Python task it cancels (`Run.queue`), so its iteration of them
+        (`contraagent.notices()`) ends."""
         ask = getattr(self._inner, "cancel", None) if task.fn is None else None
         if ask is not None:
             ask(task)
@@ -244,7 +247,8 @@ class PythonTaskRunner:
         task's result, never a crash of the queue; a returned `Partial` is an ok result with
         stop `partial` and its `reason`. With a run directory, it is the current run of
         `contraagent.log`, `save` and `pipeline_table` while the function runs, on whichever thread the
-        queue calls it."""
+        queue calls it, and the attempt is the task of `contraagent.emit` and `notices`, with a
+        session of its own (`TaskContext`)."""
         assert task.fn is not None
         if self._recorder is not None:
             self._recorder.declare(outs)
@@ -256,9 +260,19 @@ class PythonTaskRunner:
         reason = ""
         error: Exception | None = None
         written = Written()
+        payload = task.payload
+        context = TaskContext(
+            key=task.key,
+            attempt=task.attempt,
+            session=f"{task.attempt}.{secrets.token_hex(3)}",
+            emits=getattr(payload, "emits", None),
+            max_emitted=getattr(payload, "max_emitted", None),
+        )
         try:
             with (
-                writing_into(self._run_dir.resolve(), self._config) if self._run_dir is not None else contextlib.nullcontext(),
+                writing_into(self._run_dir.resolve(), self._config, task=context)
+                if self._run_dir is not None
+                else contextlib.nullcontext(),
                 capturing() if self._recorder is not None else contextlib.nullcontext(written) as written,
             ):
                 returned = task.fn()

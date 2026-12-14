@@ -287,7 +287,8 @@ usage: contraagent notice [-h] {send,take} ...
 
 positional arguments:
   {send,take}
-    send       send a notice to a task of a run, which its coding agent is handed at its next turn
+    send       send a notice to a task of a run, which its coding agent is handed at its next
+               turn, a Python task as it next asks
     take       hand the session of a launch the notices it was not handed yet (a notice hook)
 
 options:
@@ -316,14 +317,16 @@ options:
   -h, --help            show this help message and exit
 
 $ contraagent call --help
-usage: contraagent call [-h] {validate} ...
+usage: contraagent call [-h] {validate,serve} ...
 
 positional arguments:
-  {validate}
-    validate  check the output a call file names (a plugin's Stop hook)
+  {validate,serve}
+    validate        check the output a call file names (a plugin's Stop hook)
+    serve           serve the emit tool of a task's session over stdio, as an MCP server (a
+                    launch's coding agent starts it)
 
 options:
-  -h, --help  show this help message and exit
+  -h, --help        show this help message and exit
 
 $ contraagent call validate --help
 usage: contraagent call validate [-h] [--call CALL]
@@ -331,6 +334,16 @@ usage: contraagent call validate [-h] [--call CALL]
 options:
   -h, --help   show this help message and exit
   --call CALL  the call file (default: $CONTRAAGENT_CALL)
+
+$ contraagent call serve --help
+usage: contraagent call serve [-h] [--call CALL]
+
+options:
+  -h, --help   show this help message and exit
+  --call CALL  the call file (default: $CONTRAAGENT_CALL)
+
+the session is $CONTRAAGENT_SESSION and the attempt $CONTRAAGENT_ATTEMPT; exit status 2 when one
+of them or the call file is missing, 0 when standard input closes
 
 $ contraagent recording --help
 usage: contraagent recording [-h] {import} ...

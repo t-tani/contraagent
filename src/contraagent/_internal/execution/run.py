@@ -62,8 +62,8 @@ from contraagent._internal.routing.config import PerTask, PipelineConfig
 from contraagent._internal.routing.kind_config import KindConfig
 from contraagent._internal.routing.quota import CredentialRests, QuotaRule, caps_of
 from contraagent._internal.routing.router import Router
-from contraagent._internal.runs import layout, notices
-from contraagent._internal.runs.files import LogRows, append_lines, parse_rows, read_document, write_document
+from contraagent._internal.runs import emitted, layout, notices
+from contraagent._internal.runs.files import LogRows, append_lines, end_line, parse_rows, read_document, write_document
 from contraagent._internal.runs.names import check_portable
 from contraagent._internal.runs.source import DirectorySource, parse_info
 from contraagent._internal.runs.times import iso_of, now_iso
@@ -88,8 +88,69 @@ REFILL = "the file it fills in (output_of) is not as the earlier attempts left i
 #: after that row and the run ended before the attempt did (`journal.unfinished_keys`).
 UNFINISHED = "an attempt after its last finished one did not finish"
 
+#: Why a resume runs a task again whose journal row matches it, when flow code sent the task
+#: notices while it ran (journal `notified`): they are not in its fingerprint, and flow code
+#: that runs again may send it others.
+NOTIFIED = "flow code sent it notices while it ran"
+
+#: Why a resume runs a task again whose journal row matches it, when the life of its emitted
+#: rows that the row names has no `ended` row (journal `emitted_life`, `runs.emitted.count_of`):
+#: the flow would not know how many of the task's rows it is given.
+EMITTED_CUT = "the rows it emitted have no end: their count is not known"
+
+#: How a resume reads the emitted rows logs of a run (`ResumeEnv.emittedCount`): of the task of
+#: a key and a life of its emitted rows, the number of rows of that life, None when it has no
+#: `ended` row.
+EmittedCount = Callable[[str, int], int | None]
+
 #: How the rerun reason of a divergence starts (`rerun_reason`).
 DIVERGENCE = "divergence"
+
+
+def emitted_counts(run_dir: Path) -> EmittedCount:
+    """The counts a resume reads of the emitted rows logs of the run in `run_dir`
+    (`emittedCounts`): of the life `life` of the task `key`, the number of rows that its `ended`
+    row holds (`runs.emitted.count_of`), as the log is when asked. None when the life has no
+    `ended` row, the task has no log, or the log cannot be read: a resume then runs the task
+    again (`EMITTED_CUT`)."""
+
+    def count(key: str, life: int) -> int | None:
+        try:
+            return emitted.count_of(emitted.path_of(run_dir, key), life)
+        except OSError:
+            return None
+
+    return count
+
+
+def named_life(row: Mapping[str, Any]) -> int | None:
+    """The life of its task's emitted rows that a journal row names (`emitted_life`), a whole
+    number; None for a row that names none, as of a kind that emits no rows or of an earlier
+    release, and for a value that is no whole number."""
+    life = row.get("emitted_life")
+    return life if isinstance(life, int) and not isinstance(life, bool) and life >= 0 else None
+
+
+def _emitted_known(row: Mapping[str, Any], key: str, emitted_count: EmittedCount | None) -> bool:
+    """Whether a resume knows how many rows `row`'s attempt of the task `key` emitted
+    (`emittedKnown`): always for a row that names no life, and for one that names a life, when
+    that life has an `ended` row. A value that is no whole number is a life whose count is not
+    known."""
+    if row.get("emitted_life") is None:
+        return True
+    life = named_life(row)
+    return life is not None and emitted_count is not None and emitted_count(key, life) is not None
+
+
+def skipped_emitted(last: Mapping[str, Mapping[str, Any]], key: str, emitted_count: EmittedCount | None) -> int:
+    """How many rows a resume gives the flow of the task `key`, which it skips
+    (`skippedResult`), given each key's last journal row (`last`): the count of the life of
+    its emitted rows that the row names (`emitted_count`), so the flow gets the rows that
+    were recorded; 0 for a row that names no life, as of a kind that emits no rows."""
+    row = last.get(key)
+    life = named_life(row) if row is not None else None
+    count = emitted_count(key, life) if life is not None and emitted_count is not None else None
+    return count if count is not None else 0
 
 
 def finished_before(row: dict[str, Any] | None, task: Task, fingerprint: str | None = None) -> bool:
@@ -139,6 +200,7 @@ def resume_skip(
     reads: Callable[[Task], bool] | None = None,
     warn: Callable[[str], None] | None = None,
     unfinished: Collection[str] = (),
+    emitted_count: EmittedCount | None = None,
 ) -> Callable[[Task], bool]:
     """What a resume skips, given each key's last journal row: a task `finished_before`.
     A task given the output of a task whose last result was `partial` is skipped only when
@@ -160,7 +222,18 @@ def resume_skip(
     `unfinished`: the keys of the tasks an attempt of which began after their last row and
     did not finish (`journal.unfinished_keys`). Such a task runs again (`UNFINISHED`): its
     row is of an earlier attempt, and its output file may hold what the later one wrote
-    before the run ended."""
+    before the run ended.
+
+    A task whose row says that flow code sent it notices while it ran (journal `notified`)
+    runs again (`NOTIFIED`): its output may depend on them, and they are not in its
+    fingerprint. A task whose row names a life of its emitted rows (journal `emitted_life`)
+    runs again when that life has no `ended` row (`EMITTED_CUT`), for the flow is given the
+    count of a skipped task's rows. `emitted_count(key, life)`: that count, None for a life
+    with no `ended` row (`emitted_counts`); without it, no life has one. A task that is not
+    skipped is noted with the first of these that holds: an attempt that the run's end cut,
+    an output that does not read, notices of flow code, emitted rows with no end; then the
+    others (`REFILL`, `rerun_reason`). `lean/Contraagent/Execution/Run.lean` describes this
+    (`resumeSkip`)."""
     skipped: set[str] = set()
     left_by = _left_by(last.values())
 
@@ -177,17 +250,25 @@ def resume_skip(
                 judged = replace(task, fingerprint_parts=parts)  # the file is as left: that part did not change
             else:
                 refill = True
+        if row is None:
+            return False
         finished = not refill and finished_before(row, task, fingerprint)
         cut = finished and task.key in unfinished
         unread = finished and not cut and reads is not None and not reads(task)
-        if finished and not cut and not unread:
+        told = finished and not cut and not unread and bool(row.get("notified"))
+        uncounted = finished and not cut and not unread and not told and not _emitted_known(row, task.key, emitted_count)
+        if finished and not (cut or unread or told or uncounted):
             skipped.add(task.key)
             return True
-        if row is not None and row.get("ok") and reruns is not None:
+        if row.get("ok") and reruns is not None:
             if cut:
                 why = UNFINISHED
             elif unread:
                 why = UNREAD
+            elif told:
+                why = NOTIFIED
+            elif uncounted:
+                why = EMITTED_CUT
             elif refill and not task.rerun_on_resume and row.get("stop") != STOP_PARTIAL:
                 why = REFILL
             else:
@@ -307,7 +388,15 @@ class Run:
                                 (`reason`, and `cause` as data: `Deferral`)
         rests.jsonl             each start and end of a credential's quota rest (`CredentialRests`)
         services.jsonl          each start and stop of a service (`execution.services`)
-        inflight/<key>.json     one marker per running task
+        inflight/<key>.json     one marker per running task, and of a task an attempt of which
+                                the run's end cut or whose journal row could not be written,
+                                until an attempt of it finishes
+        notices/<key>.jsonl     the notices sent to a task and those handed (`runs.notices`):
+                                a life of them begins as the task is queued, and ends as it
+                                ends, is deferred, or is cancelled while it runs
+        emitted/<key>.jsonl     the rows a task emits while it runs (`runs.emitted`): a life of
+                                them begins as the task first starts in an invocation of the
+                                run, and ends as it ends or is deferred
         contracts/, definitions/  what each task declared, for the monitor
         pipeline/<name>.jsonl   a pipeline log: the rows of `contraagent.log(name, row)`
         pipeline/<name>.json    a pipeline document: the last `contraagent.save(name, value)`
@@ -382,8 +471,23 @@ class Run:
         # error of a journal row that could not be written (`_record_failed`).
         self._failures: dict[str, int] = {}
         self._journal_error: Exception | None = None
+        # The tasks whose in-flight marker this process wrote as they started, each with the
+        # rows it holds (`_mark_started`).
+        self._marked: dict[str, int] = {}
+        # The tasks a journal row of whose attempts could not be written by this process
+        # (`record_attempt`): their marker stays at their end and at a deferral.
+        self._row_failed: set[str] = set()
+        # The life of each task's emitted rows that began in this invocation of the run, by key
+        # (`_begin_life`): only those lives does it end, only theirs are polled, and a journal
+        # row names no other (`Journal.life_of`).
+        self._lives: dict[str, int] = {}
+        # The tasks whose life of emitted rows could not begin as they started, with why
+        # (`_begin_life`): they do not start (`_mark_started`).
+        self._unbegun: dict[str, str] = {}
+        self.journal.life_of = self._lives.get
         if lock:
             self._acquire()
+            self._teardown_callbacks.append(self._close_notices_left)  # a Python task reading its notices ends
         try:
             self._open(fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from)
         except BaseException:
@@ -392,12 +496,19 @@ class Run:
 
     def _open(self, *, fresh: bool, lock: bool, cwd: str | Path | None, resumed_from: Mapping[str, str] | None) -> None:
         """Read what earlier attempts of this run id left, then write this one's `run.json`:
-        nothing of theirs is replaced before all of it has read."""
-        journal = self.journal.read()
+        nothing of theirs is replaced before all of it has read. With the run lock held, the
+        last line of each log whose write was cut is ended before the logs are read
+        (`_end_cut_lines`), so what is read then is what every later read reads; then every
+        notices log the earlier invocations left open is closed (`_close_notices_left`), before
+        anything is queued."""
         if fresh:  # rows another process wrote before this one held the lock
-            self._refuse_existing(journal)
+            self._refuse_existing(self.journal.read())
         previous = self._info() or {}
         self._check_format(previous)
+        if lock:
+            self._end_cut_lines()
+            self._close_notices_left()
+        journal = self.journal.read()
         for line in unread_warnings(self.journal.path, journal):
             self._log(logging.WARNING, line)
         # The tasks an attempt of which began in an earlier attempt of this run and did not
@@ -444,7 +555,8 @@ class Run:
         """Remove the in-flight markers an earlier attempt of this run left: with the run
         lock held, no other process runs a task of it. The marker of a task whose attempt
         did not finish (`_unfinished`) stays until the task starts again, which writes it
-        anew: a resume that does not reach the task leaves the next one to run it again."""
+        anew, and a deferral of the task leaves it (`_record_deferral`): a resume that does
+        not run the task to its end leaves the next one to run it again."""
         keep = {layout.task_entry(layout.INFLIGHT, key) for key in self._unfinished}
         for path in (self.dir / layout.INFLIGHT).glob("*.json"):
             if path.relative_to(self.dir).as_posix() in keep:
@@ -452,9 +564,51 @@ class Run:
             with self._never_fails(layout.INFLIGHT, path=path):
                 path.unlink(missing_ok=True)
 
+    def _end_cut_lines(self) -> None:
+        """End the last line of each log this run appends to whose write was cut (`files.end_line`):
+        the logs of `layout.LOGS`, the tasks' notices logs, their emitted rows logs and the
+        pipeline logs, not the transcripts a coding agent writes. With the run lock held, no
+        other process of the run writes them; a notices log is ended under the lock of the run's
+        notices, and an emitted rows log under that of the run's emitted rows, which a sender and
+        a tool call take too. A line whole but for its newline is read from then on, and a line
+        cut inside a row stays no row: ended by the next append instead, it would become a row
+        after the rows the run counted as it opened (`Journal.count`). The journal's must be ended
+        (`Journal.end_line`); a line of another log that cannot be is said and counted
+        (`_never_fails`), and the next append to that log ends it."""
+        self.journal.end_line()
+        for name in layout.LOGS:
+            if name != layout.JOURNAL:
+                with self._never_fails(name, path=self.dir / name):
+                    end_line(self.dir / name)
+        for log in sorted((self.dir / layout.NOTICES).glob("*.jsonl")):
+            with self._never_fails(layout.NOTICES, path=log):
+                notices.end_line(log)
+        for log in sorted((self.dir / layout.EMITTED).glob("*.jsonl")):
+            with self._never_fails(layout.EMITTED, path=log):
+                emitted.end_line(log)
+        for log in sorted((self.dir / layout.PIPELINE).glob("*.jsonl")):
+            with self._never_fails(layout.PIPELINE, path=log):
+                end_line(log)
+
+    def _close_notices_left(self) -> None:
+        """Close every task's notices log (`runs.notices.close`): as the run opens, the lives an
+        earlier invocation left open (a task deferred, or running as it ended), so that no notice
+        of flow code sent in one invocation is handed in the next, whose flow code sends its own;
+        and at its teardown, so that a Python task that reads its notices ends. At the teardown
+        the log of each task this process started is closed too, made when there is none: a
+        Python task that was never sent a notice asks a log that does not exist, and its
+        iteration ends only once the log says its life ended. A log that cannot be closed is
+        said and counted (`_never_fails`)."""
+        logs = set((self.dir / layout.NOTICES).glob("*.jsonl"))
+        logs |= {notices.path_of(self.dir, key) for key in list(self._marked)}
+        for log in sorted(logs):
+            with self._never_fails(layout.NOTICES, path=log):
+                notices.close(log)
+
     def _refuse_existing(self, journal: LogRows) -> None:
-        """`RunExists` when the journal holds a run: a line that does not read was a row too."""
-        if count := len(journal.rows) + len(journal.unread):
+        """`RunExists` when the journal holds a run: a line that does not read was a row too, and
+        so was a last line cut short."""
+        if count := len(journal.rows) + len(journal.unread) + journal.cut_short:
             raise RunExists(self.dir, count)
 
     # --- lock and lifecycle ------------------------------------------------
@@ -579,10 +733,11 @@ class Run:
 
     def record_taken_over(self, result: TaskResult, earlier: Mapping[str, Any], run_id: str) -> None:
         """Journal a task this run took over from run `run_id`, which it resumes from: the row
-        of its skipped result, with the fingerprint, its parts, the outside state and the
-        digest of the file it fills in and that file (`output_of_after`, `output_of_file`) of `earlier`, that run's last row
-        of the task, and `resumed_from`. A row that cannot be written is said as
-        `record_attempt` says it."""
+        of its skipped result, with the fingerprint, its parts, the outside state, the digest
+        of the file it fills in and that file (`output_of_after`, `output_of_file`) and the
+        life of its emitted rows (`emitted_life`) of `earlier`, that run's last row of the
+        task, and `resumed_from`. A row that cannot be written is said as `record_attempt`
+        says it."""
         key = result.task.key
         try:
             row = self.journal.row(result).model_copy(
@@ -592,6 +747,8 @@ class Run:
                     "outside": str(earlier.get("outside") or ""),
                     "output_of_after": str(earlier.get("output_of_after") or ""),
                     "output_of_file": str(earlier.get("output_of_file") or ""),
+                    # The life whose rows the flow was given (`skipped_emitted`), not the copied log's current one.
+                    "emitted_life": named_life(earlier),
                     "resumed_from": run_id,
                 }
             )
@@ -604,14 +761,22 @@ class Run:
         """Journal one finished attempt, and say so in one progress line.
         Pass as `RetryingRunner(on_attempt=run.record_attempt)`.
 
+        The row says whether flow code sent the task's current life a notice, and names the
+        current life of its emitted rows for a task whose kind emits rows (`Journal.row`).
+
         A row that cannot be written does not raise: a warning line names the file and the
         error, and `Pipeline.run` raises at the end of the run, since a resume would run the
-        task again. A `LaunchResult` that cannot be written to `launches.jsonl` gets the
-        warning line only."""
+        task again. The task's in-flight marker then stays at its end and at a deferral
+        (`_keep_marker`): the next resume finds no row of the task after the place the
+        marker holds, and runs it again, or judges it by the row when the write left the
+        whole of it on disk after all. A `LaunchResult` that cannot be written to
+        `launches.jsonl` gets the warning line only."""
         key = result.task.key
         try:
             row = self.journal.append(result, on_launch_error=lambda exc: self._record_failed(layout.LAUNCHES, exc, key))
         except Exception as exc:  # the task's result stands; the run fails at its end
+            with self._failures_lock:
+                self._row_failed.add(key)
             self._record_failed(layout.JOURNAL, exc, key)
             return
         if self._estimates is not None:
@@ -635,11 +800,11 @@ class Run:
     def rows(self) -> list[dict[str, Any]]:
         return self.journal.rows()
 
-    def _record_failed(self, name: str, error: Exception, about: str = "", path: Path | None = None) -> None:
+    def _record_failed(self, name: str, error: Exception, about: str = "", path: Path | None = None, *, done: str = "written") -> None:
         """A record of the run, its file `name` in the run directory, that could not be
-        written: count it, keep the first error of a journal row, and say so in a warning
-        progress line with the file, the task or flow call it is `about`, and the error.
-        Called from the queue's threads too."""
+        written (`done`: or read, as the poll of an emitted rows log): count it, keep the first
+        error of a journal row, and say so in a warning progress line with the file, the task
+        or flow call it is `about`, and the error. Called from the queue's threads too."""
         with self._failures_lock:
             self._failures[name] = self._failures.get(name, 0) + 1
             if name == layout.JOURNAL and self._journal_error is None:
@@ -647,7 +812,7 @@ class Run:
         what = f" for {about}" if about else ""
         after = "; a resume runs the task again, and the run fails at its end" if name == layout.JOURNAL else ""
         file = (path or self.dir / name).as_posix()
-        self._log(logging.WARNING, f"[error] {file} not written{what}: {type(error).__name__}: {error}{after}")
+        self._log(logging.WARNING, f"[error] {file} not {done}{what}: {type(error).__name__}: {error}{after}")
 
     @contextlib.contextmanager
     def _never_fails(self, name: str, about: str = "", path: Path | None = None) -> Generator[None]:
@@ -659,7 +824,8 @@ class Run:
             self._record_failed(name, exc, about, path)
 
     def _record_failures(self) -> dict[str, int]:
-        """How many writes of each record file failed so far, by file name; empty: none."""
+        """How many writes of each record file failed so far, by file name, with the reads the
+        run's poll of the emitted rows logs could not make; empty: none."""
         with self._failures_lock:
             return dict(self._failures)
 
@@ -805,7 +971,9 @@ class Run:
     ) -> WorkQueue:
         """A `WorkQueue` over `runner` that records the plan, puts each task's in-flight
         marker on disk before the task runs (`_Marking`) and journals Python tasks; every
-        other argument is the `WorkQueue`'s.
+        other argument is the `WorkQueue`'s. It begins and ends the lives of each task's
+        notices and emitted rows as the queue reports the task (`_on_event`), and a cancel of a
+        running task closes its notices.
 
         Agent tasks are journaled per attempt by `RetryingRunner(on_attempt=
         run.record_attempt)`, so nothing is written twice; a task the queue cancels before it
@@ -823,9 +991,10 @@ class Run:
                 self.journal.reruns,
                 warn=lambda line: self._log(logging.WARNING, line),
                 unfinished=self._unfinished,
+                emitted_count=emitted_counts(self.dir),
             )
         q = WorkQueue(
-            _Marking(runner, self._mark_started, on_refused=self.record_attempt),
+            _Marking(runner, self._mark_started, on_refused=self.record_attempt, on_cancel=self._close_notices),
             follow_up=follow_up,
             on_event=self._on_event,
             on_result=self._journal_queue_result,
@@ -888,21 +1057,37 @@ class Run:
             self.record_attempt(res)
 
     def _on_event(self, event: str, task: Task | None, **fields) -> None:
+        """What the run does with an event of its queue, as `lean/Contraagent/Pipeline/Pipeline.lean`
+        says (`handle`): `queued` records the plan and begins a new life of the task's notices
+        (`runs.notices.reopen`); the first `start` of the task in this invocation begins a life
+        of its emitted rows, when its kind emits rows (`_begin_life`; its marker is written as it
+        runs, `_Marking`), and a later `start` begins it when that one could not; `end` and
+        `deferred` end that life, close the task's notices, then remove its marker, or leave it
+        (`_keep_marker`, `_record_deferral`)."""
         if event == "queued" and task is not None:
             self._record_plan(task)
+            self._reopen_notices(task)
         elif event in ("start", "end") and task is not None:
-            if event == "start":  # its marker is written as it runs (`_Marking`)
+            if event == "start":
+                if task.key not in self._lives:
+                    self._begin_life(task)
                 why = self.journal.reruns.get(task.key, "") if fields.get("attempt") == 1 else ""
                 # The credential its task call names, when that is in effect (the kind's is in `[route]`).
                 cred = f" credential={task.credential}" if task.credential else ""
                 self._log(logging.INFO, f"[start] {task.key}{cred}" + (f": runs again, {why}" if why else ""))
             else:
-                self._unmark(task)
+                self._finish_life(task)
                 self._close_notices(task)
+                if self._failed_row(task.key):
+                    self._keep_marker(task)
+                else:
+                    self._unmark(task)
                 if fields.get("stop") == "skipped":
                     self._log(logging.INFO, f"[skip] {task.key}: finished in an earlier attempt of this run")
         if event == "deferred" and task is not None:
             cause = fields.get("cause")
+            self._finish_life(task)
+            self._close_notices(task)
             self._record_deferral(task, str(fields.get("reason") or ""), cause if isinstance(cause, DeferralCause) else None)
         if event == "duplicate_key_refused":
             self._log(logging.WARNING, f"[refused] {fields.get('key')}: already in flight")
@@ -923,11 +1108,49 @@ class Run:
             )
 
     def _close_notices(self, task: Task) -> None:
-        """The task ended: no notice is sent to it or handed after (`runs.notices`). A log that
-        cannot be closed is said and counted (`_never_fails`)."""
+        """The task's current life ended, as it ended, was deferred or was cancelled while it
+        ran: no notice is sent to it or handed after (`runs.notices.close`), so a Python task's
+        iteration of its notices ends. A log that cannot be closed is said and counted
+        (`_never_fails`)."""
         log = notices.path_of(self.dir, task.key)
         with self._never_fails(layout.NOTICES, task.key, log):
             notices.close(log)
+
+    def _reopen_notices(self, task: Task) -> None:
+        """The task was queued: a new life of its notices begins when the one before it ended
+        (`runs.notices.reopen`), so a notice sent while the task is queued is held for it. A log
+        that cannot be reopened is said and counted (`_never_fails`)."""
+        log = notices.path_of(self.dir, task.key)
+        with self._never_fails(layout.NOTICES, task.key, log):
+            notices.reopen(log)
+
+    def _begin_life(self, task: Task) -> None:
+        """The task starts, and no life of its emitted rows began in this invocation: when its
+        kind emits rows (`Journal.emits`), a new life of them begins (`runs.emitted.begin`),
+        into which its sessions emit; `_lives` holds its number. A life that cannot begin is
+        said and counted (`_record_failed`), and the task does not start (`_mark_started`): its
+        rows would have no life to go to, and its journal row none to name. A later start of it
+        tries again."""
+        self._unbegun.pop(task.key, None)
+        if self.journal.emits is None or not self.journal.emits(task):
+            return
+        log = emitted.path_of(self.dir, task.key)
+        try:
+            self._lives[task.key] = emitted.begin(log)
+        except Exception as exc:
+            self._unbegun[task.key] = f"{type(exc).__name__}: {exc}"
+            self._record_failed(layout.EMITTED, exc, task.key, log)
+
+    def _finish_life(self, task: Task) -> None:
+        """The task ended or was deferred: the life of its emitted rows that began in this
+        invocation ends, with the rows it holds (`runs.emitted.finish`), before the result
+        reaches the flow. A life an earlier invocation began is left as it is, cut or not. One
+        that cannot be ended is said and counted (`_never_fails`): a resume runs the task again."""
+        if task.key not in self._lives:
+            return
+        log = emitted.path_of(self.dir, task.key)
+        with self._never_fails(layout.EMITTED, task.key, log):
+            emitted.finish(log)
 
     def progress(self, line: str, *, warning: bool = False) -> None:
         """A progress line of the run's (a recording's file kept by hash, its summary): to
@@ -978,8 +1201,15 @@ class Run:
     def _record_deferral(self, task: Task, reason: str, cause: DeferralCause | None) -> None:
         """Record a task the queue deferred in `deferred.jsonl` (a `DeferredRow`): the
         monitor names why it did not run. A task deferred after it started (its runner found
-        no way to launch it) loses its running marker too."""
-        self._unmark(task)
+        no way to launch it) loses the marker its start wrote, but for a task an attempt of
+        which an earlier end of the run cut (`_unfinished`), and one a row of whose attempts
+        could not be written (`record_attempt`): its marker stays, whether the task started or
+        not, so that the next resume runs it again too, for its output may hold what that
+        attempt wrote (`_keep_marker`)."""
+        if task.key in self._unfinished or self._failed_row(task.key):
+            self._keep_marker(task)
+        else:
+            self._unmark(task)
         row = DeferredRow(ts=now_iso(), key=task.key, kind=kind_name(task.kind), unit=self._unit_of(task), reason=reason, cause=cause)
         with self._never_fails(layout.DEFERRED, task.key):
             self._append(layout.DEFERRED, row.to_dict())
@@ -1053,26 +1283,52 @@ class Run:
         process's pid and start (`processes.start_ticks`) too, so the monitor shows the task
         running even when nothing is a child process (a Python task, a backend that is a
         library call): a marker whose process is gone, or whose pid another process now has,
-        is ignored by the monitor, so a crash leaves nothing that looks live."""
+        is ignored by the monitor, so a crash leaves nothing that looks live.
+
+        `NotStarted`, and no marker, for a task whose life of emitted rows could not begin
+        (`_begin_life`), and for one whose marker cannot be written."""
+        if (why := self._unbegun.get(task.key)) is not None:
+            raise NotStarted(f"the life of its emitted rows could not begin ({why})")
+        rows = self.journal.count()
+        try:
+            self._write_marker(task, rows, running=True)
+        except Exception as exc:
+            raise NotStarted(f"its in-flight marker could not be written ({type(exc).__name__}: {exc})") from exc
+        self._marked[task.key] = rows
+
+    def _write_marker(self, task: Task, rows: int, *, running: bool) -> None:
+        """Write `task`'s in-flight marker, holding `rows` (`journal_rows`), on disk when this
+        returns; with `running`, this process and its start too, which the monitor reads."""
         path = self.dir / layout.task_entry(layout.INFLIGHT, task.key)
         path.parent.mkdir(exist_ok=True)
-        write_document(
-            path,
-            json.dumps(
-                {
-                    "key": task.key,
-                    "kind": kind_name(task.kind),
-                    "unit": self._unit_of(task),
-                    "claims": list(task.claims),
-                    "executor": task.executor,
-                    "started_at": now_iso(),
-                    "journal_rows": self.journal.count(),
-                    "pid": os.getpid(),
-                    "start_ticks": processes.start_ticks(os.getpid()),
-                }
-            ),
-            fsync=True,
-        )
+        process = {"pid": os.getpid(), "start_ticks": processes.start_ticks(os.getpid())} if running else {}
+        marker = {
+            "key": task.key,
+            "kind": kind_name(task.kind),
+            "unit": self._unit_of(task),
+            "claims": list(task.claims),
+            "executor": task.executor,
+            "started_at": now_iso(),
+            "journal_rows": rows,
+            **process,
+        }
+        write_document(path, json.dumps(marker), fsync=True)
+
+    def _failed_row(self, key: str) -> bool:
+        """Whether a journal row of an attempt of the task `key` could not be written by this
+        process (`record_attempt`)."""
+        with self._failures_lock:
+            return key in self._row_failed
+
+    def _keep_marker(self, task: Task) -> None:
+        """Leave `task`'s in-flight marker as the task ends or is deferred, holding the rows it
+        holds (`journal_rows`). A marker this process wrote as the task started is written
+        again without the process (`_write_marker`), so that the monitor does not show the
+        task running; one that cannot be is said and counted (`_never_fails`)."""
+        if (rows := self._marked.get(task.key)) is not None:
+            path = self.dir / layout.task_entry(layout.INFLIGHT, task.key)
+            with self._never_fails(layout.INFLIGHT, task.key, path):
+                self._write_marker(task, rows, running=False)
 
     def _unmark(self, task: Task) -> None:
         """Remove `task`'s in-flight marker, as the task ends. One that cannot be removed is
@@ -1084,27 +1340,48 @@ class Run:
             path.unlink(missing_ok=True)
 
 
+class NotStarted(Exception):
+    """Why a task does not start (`Run._mark_started`): a record that a resume rests on could
+    not be written as it would start."""
+
+
 class _Marking:
     """The runner of a run's queue (`Run.queue`): `runner`, but each task's in-flight marker
     is on disk before the task runs (`Run._mark_started`). A task whose marker cannot be
     written does not run, and its result is a `launch_failed` that says why: were it to run
     and the process to end during it, a resume could not tell what it left in its output
-    file from a finished attempt's output. An agent task's result is journaled by
-    `on_refused` (a Python task's is journaled by the queue). Everything else is `runner`'s."""
+    file from a finished attempt's output. Nor does a task whose life of emitted rows could
+    not begin (`Run._begin_life`). An agent task's result is journaled by
+    `on_refused` (a Python task's is journaled by the queue). The queue's cancel of a running
+    task closes its notices first (`on_cancel`), then asks `runner`'s cancel, when it has one.
+    Everything else is `runner`'s."""
 
-    def __init__(self, runner: TaskRunner, mark: Callable[[Task], None], on_refused: Callable[[TaskResult], None]) -> None:
-        self._runner, self._mark, self._on_refused = runner, mark, on_refused
+    def __init__(
+        self,
+        runner: TaskRunner,
+        mark: Callable[[Task], None],
+        on_refused: Callable[[TaskResult], None],
+        on_cancel: Callable[[Task], None],
+    ) -> None:
+        self._runner, self._mark, self._on_refused, self._on_cancel = runner, mark, on_refused, on_cancel
 
     def config(self, task: Task) -> RunnerConfig:
         return self._runner.config(task)
+
+    def cancel(self, task: Task) -> None:
+        """The queue cancels `task`, which runs (`WorkQueue.cancel`): its notices close, so a
+        Python task's iteration of them ends, and `runner` stops what it can."""
+        self._on_cancel(task)
+        ask = getattr(self._runner, "cancel", None)
+        if ask is not None:
+            ask(task)
 
     def run(self, task: Task) -> TaskResult:
         try:
             self._mark(task)
         except Exception as exc:
-            refused = TaskResult.launch_failed(
-                task, f"its in-flight marker could not be written ({type(exc).__name__}: {exc}); it did not start"[:300]
-            )
+            why = str(exc) if isinstance(exc, NotStarted) else f"it could not be marked running ({type(exc).__name__}: {exc})"
+            refused = TaskResult.launch_failed(task, f"{why}; it did not start"[:300])
             if task.fn is None:
                 self._on_refused(refused)
             return refused

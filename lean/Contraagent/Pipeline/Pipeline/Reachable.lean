@@ -1,0 +1,145 @@
+import Contraagent.Pipeline.Pipeline
+
+/-!
+# The states a run reaches
+
+`Reachable` holds of a run's state after any steps, in any order, from the state of a run
+that begins: no file, an empty queue, an empty graph, and a driver attached to the queue. A
+step is a task call of flow code, which the graph takes or refuses, followed, when it takes
+it, by what the driver and the queue do with it (`taskCall`); a call of the driver that flow
+code or the driver's own loop makes, followed by what the run gives the queue of it
+(`drive`); a step of the queue, a pass, a task's end or the give-up, followed by what the run
+does with the events it reported (`withQueue`); a step of a task while it runs, which takes
+notices or emits rows, and the queue's poll of those rows; a notice that a person sends, under
+no cap, or that flow code sends (`notify`); or a resume. The journal row of a result the queue reports reaches the disk whole,
+or, when a full disk cuts the write, in part, and the run goes on (`PipelineEnv.written`). A
+resume may follow a power loss that cut the appends under way: of the journal, the row of an
+attempt of a task that ran; of the notices logs and the emitted rows logs, at most one row of
+each, which, when every byte of it reached the disk, is a row a change the run makes as the
+invocation ended appends (`CutWrites`); each as the outside answers it, with the bytes of it that
+reached the disk.
+
+The driver is called with any arguments and in any order, under the driver's own condition
+on `create` (`FlowDriverState.Reachable`), but for four of its calls: only a task call adds a
+key (`add`), the queue alone gives the driver results (`followUp`) and rows (`emitted`),
+through the run's wiring, and the run attaches it once, as the invocation begins. Flow code
+waits for a task and reads its rows only through what a task call returned (`Pending`), so
+`wait` and `iterate` name a key of a task the graph holds. The task a task call gives the
+queue is any task the outside answers (`PipelineEnv.task`) of which the graph decides the
+kind, the unit, the key, the tasks it waits for and the id (`Task.graphPart`). A runner
+returns any outcome but `duplicate_key` and `skipped`, which the queue keeps for a task it
+refused and for a task a resume skipped: a runner reports how its task ended, and no launch
+ends with either stop (`launchStops_not_own`). And an outcome that is ok has a stop the queue
+does not retry (`QueueConfig.retryOn`): the run retries the stops of `RETRY_ON` (`api_error`,
+`no_output`, `launch_failed`), and no ok result has one of them. The queue retries by the stop
+alone, so this is the runner's promise, not the queue's.
+
+A task whose kind emits rows and whose life of them could not begin as it started (`unbegun`)
+does not start: the run's runner (`_Marking`) returns `launch_failed` before the coding agent or
+the Python function runs (`NotStarted`). So no session of it takes notices, it emits no row, the
+queue's poll finds nothing of it, and its end is the queue's `done` with that outcome.
+
+Besides the state, `Reachable` names two things that the theorems speak of. `began`: the
+state the current invocation began with, the run's first state or the state a resume made.
+`ids`: the task each task call made in the current invocation (`PipelineEnv.task`), with the
+id `uuid4` made for it, the latest first. The tasks and their ids are answers of the outside; a
+theorem that needs the ids to differ says so.
+-/
+
+namespace Contraagent
+
+namespace PipelineState
+
+/-- The state of a run that begins. -/
+def initial : PipelineState := {}
+
+/-- The states a run reaches under the configuration `cfg`, in an invocation that began with
+`began` and whose task calls made the tasks `ids`. -/
+inductive Reachable (cfg : PipelineConfig) : PipelineState → List Task → PipelineState → Prop
+  | start : Reachable cfg initial [] initial
+  | called {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
+      (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key)
+      (node : GraphNode) : Reachable cfg began ids s →
+      (s.graphCall call decl unit asked after).2 = .ok node → env.task.graphPart = node.task env.task.id →
+      Reachable cfg began (env.task :: ids) (s.taskCall cfg env call decl unit asked after)
+  | refused {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
+      (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key)
+      (why : GraphRefusal) : Reachable cfg began ids s →
+      (s.graphCall call decl unit asked after).2 = .error why →
+      Reachable cfg began ids (s.taskCall cfg env call decl unit asked after)
+  | createTop {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) :
+      Reachable cfg began ids s → Reachable cfg began ids (s.drive cfg env (s.driver.create none).1)
+  | create {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
+      (up : FlowCallPath) : Reachable cfg began ids s → (s.driver.callOf up).isSome = true →
+      Reachable cfg began ids (s.drive cfg env (s.driver.create (some up)).1)
+  | wait {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
+      (call : Option FlowCallPath) (key : Key) : Reachable cfg began ids s → key ∈ s.graph.nodes.map (·.key) →
+      Reachable cfg began ids (s.drive cfg env (s.driver.wait call key).1)
+  | waited {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
+      (call : Option FlowCallPath) (stop : Stop) (past : Bool) : Reachable cfg began ids s →
+      Reachable cfg began ids (s.drive cfg env (s.driver.waited call stop past).1)
+  | give {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) :
+      Reachable cfg began ids s → Reachable cfg began ids (s.drive cfg env s.driver.give.1)
+  | cancelled {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
+      (call : FlowCallPath) : Reachable cfg began ids s →
+      Reachable cfg began ids (s.drive cfg env (s.driver.cancelled call))
+  | ended {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
+      (call : FlowCallPath) (how : TaskEnd) : Reachable cfg began ids s →
+      Reachable cfg began ids (s.drive cfg env (s.driver.ended call how).1)
+  | closeStuck {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
+      (ready : Bool) : Reachable cfg began ids s →
+      Reachable cfg began ids (s.drive cfg env (s.driver.closeStuck ready).1)
+  | endStuck {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
+      (ready : Bool) : Reachable cfg began ids s → Reachable cfg began ids (s.drive cfg env (s.driver.endStuck ready))
+  | cancelRest {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) :
+      Reachable cfg began ids s → Reachable cfg began ids (s.drive cfg env s.driver.cancelRest)
+  | closeRest {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) :
+      Reachable cfg began ids s → Reachable cfg began ids (s.drive cfg env s.driver.closeRest)
+  | iterate {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
+      (call : FlowCallPath) (key : Key) : Reachable cfg began ids s → key ∈ s.graph.nodes.map (·.key) →
+      Reachable cfg began ids (s.drive cfg env (s.driver.iterate call key).1)
+  | nextRow {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
+      (call : FlowCallPath) (id : Nat) : Reachable cfg began ids s →
+      Reachable cfg began ids (s.drive cfg env (s.driver.nextRow call id).1)
+  | closeRows {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
+      (id : Nat) : Reachable cfg began ids s → Reachable cfg began ids (s.drive cfg env (s.driver.closeRows id))
+  | pass {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) :
+      Reachable cfg began ids s →
+      Reachable cfg began ids (s.withQueue cfg env (Contraagent.pass cfg.queue (s.queueEnv cfg env) env.now s.queue))
+  | done {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
+      (id : String) (outcome : Outcome) (waitS : Duration) : Reachable cfg began ids s →
+      outcome.stop ≠ Stop.duplicateKey → outcome.stop ≠ Stop.skipped →
+      (outcome.ok = true → cfg.queue.retryOn.contains outcome.stop = false) →
+      (∀ e ∈ s.queue.running, e.task.id = id → s.unbegun cfg e.task.key = true →
+        outcome = { ok := false, stop := Stop.launchFailed }) →
+      Reachable cfg began ids
+        (s.withQueue cfg env (Contraagent.done cfg.queue (s.queueEnv cfg env) env.now s.queue id outcome waitS))
+  | giveUp {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) :
+      Reachable cfg began ids s →
+      Reachable cfg began ids (s.withQueue cfg env (Contraagent.giveUp (s.queueEnv cfg env) s.queue))
+  | take {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key) (session : String)
+      (point : NoticePoint) : Reachable cfg began ids s → s.runs key = true → s.unbegun cfg key = false →
+      Reachable cfg began ids (s.withNotices cfg key fun log => (Notices.take session point log).1)
+  | ask {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key) (session : String) :
+      Reachable cfg began ids s → s.runs key = true → s.unbegun cfg key = false →
+      Reachable cfg began ids (s.withNotices cfg key fun log => (Notices.ask session log).1)
+  | emit {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key) (attempt : Nat)
+      (session : String) : Reachable cfg began ids s → s.runs key = true → s.unbegun cfg key = false →
+      Reachable cfg began ids
+        (s.withEmitted cfg key fun log => (Emitted.emit (cfg.maxEmitted key) attempt session log).1)
+  | poll {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key) :
+      Reachable cfg began ids s → s.runs key = true → s.unbegun cfg key = false →
+      Reachable cfg began ids (s.poll cfg key)
+  | personNotice {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key)
+      (text : String) : Reachable cfg began ids s →
+      Reachable cfg began ids (s.withNotices cfg key fun log => (Notices.send .person text none none log).1)
+  | notify {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key) (text : String) :
+      Reachable cfg began ids s → Reachable cfg began ids (s.notify cfg key text)
+  | resume {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
+      (appending : Option TaskResult) : Reachable cfg began ids s →
+      (∀ r, appending = some r → ∃ e ∈ s.queue.running, r.task = e.task) → s.CutWrites cfg env appending →
+      Reachable cfg (s.resume cfg env appending) [] (s.resume cfg env appending)
+
+end PipelineState
+
+end Contraagent

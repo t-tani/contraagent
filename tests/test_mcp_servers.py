@@ -78,6 +78,14 @@ def test_the_example_gives_each_answer_an_index_over_its_own_collection(tmp_path
         }
         for unit in ("reports", "reviews")
     }
+    # On Claude Code a role's `tools:` is the whole set of its tools, and `settings.json` allows
+    # an MCP tool without asking: both name every server the tasks get.
+    from contraagent._internal.pipeline.spec import role_tools
+
+    plugin = Path(example.__file__).parent / "plugins" / "research"
+    servers = {f"mcp__{name}" for name in by_unit["reports"]}
+    assert servers <= set(role_tools((plugin / "agents" / "worker.md").read_text(encoding="utf-8")) or [])
+    assert servers <= set(json.loads((plugin / "settings.json").read_text(encoding="utf-8"))["permissions"]["allow"])
 
 
 def test_none_keeps_the_plugin_s_and_an_empty_table_gives_none(tmp_path, plugin_dir):
@@ -152,7 +160,7 @@ def test_claude_and_codex_take_the_task_s_file_as_they_take_a_plugin_s(tmp_path)
     argv = ClaudeBackend(base_env={"PATH": str(tmp_path)}).argv(Launch(prompt="p", mcp_config=path))  # no claude to ask its version
     assert argv[argv.index("--mcp-config") + 1] == path and "--strict-mcp-config" in argv
     codex = CodexBackend().argv(Launch(prompt="p", mcp_config=path))
-    assert any(a.startswith("mcp_servers.") and "index" in a and "index-server" in a for a in codex)
+    assert any(a.startswith("mcp_servers.index=") and "index-server" in a for a in codex)  # the bare name: codex reads no quoted key
 
 
 def test_a_function_that_raises_fails_the_launch_and_launches_nothing(tmp_path, plugin_dir):
@@ -166,3 +174,47 @@ def test_a_function_that_raises_fails_the_launch_and_launches_nothing(tmp_path, 
     assert not report.ok and not agent.launches
     result = report.results["write-alpha"]
     assert "no index for this unit" in (result.reason or ""), result
+
+
+def test_codex_names_an_mcp_server_by_its_bare_name_and_refuses_one_it_cannot_read():
+    """`codex -c` splits a dotted key on its dots and reads no quoted key: `mcp_servers."index"`
+    names a server whose name holds the quotes, which codex never starts. The key is the name
+    itself, and a name codex cannot read as one key is refused before the launch."""
+    from contraagent._internal.backends.codex.backend import server_key
+    from contraagent._internal.backends.process import LaunchError
+
+    assert server_key("index-server_2") == "index-server_2"
+    for bad in ("index.server", 'in"dex', "index server", ""):
+        with pytest.raises(LaunchError, match="letters, digits"):
+            server_key(bad)
+
+
+def _codex_servers(argv: list[str]) -> dict[str, dict]:
+    """The `mcp_servers.<name>=<table>` values of a codex command line, by name."""
+    import tomllib
+
+    values = [a.removeprefix("mcp_servers.") for a in argv if a.startswith("mcp_servers.")]
+    return {name: tomllib.loads(f"s = {table}")["s"] for name, table in (v.split("=", 1) for v in values)}
+
+
+def test_codex_approves_every_tool_of_a_launch_s_servers_beforehand_but_the_denied_ones(tmp_path):
+    """`codex exec` has nobody to approve an MCP tool call and refuses one it would ask about:
+    each server the launch is given, a plugin's or the task's own, has its tools approved
+    (`default_tools_approval_mode`), allowed by name or not. A tool the task denies is not
+    offered (`disabled_tools`); of a server it denies whole no tool is approved, as before."""
+    from contraagent.config import Limits
+
+    path = _servers_file(tmp_path, {name: {"command": f"{name}-server"} for name in ("docs", "index", "web", "shell")})
+    denied = ("mcp__index__drop", "mcp__index__purge", "mcp__web", "mcp__shell__*", "Bash(rm:*)")
+    launch = Launch(prompt="p", mcp_config=path, allowed_tools=("mcp__docs__search",), limits=Limits(disallowed_tools=denied))
+    servers = _codex_servers(CodexBackend().argv(launch))
+    assert set(servers) == {"docs", "index", "web", "shell"}
+    assert servers["docs"]["default_tools_approval_mode"] == "approve" and "tools" not in servers["docs"]
+    assert "disabled_tools" not in servers["docs"]
+    assert servers["index"]["default_tools_approval_mode"] == "approve"
+    assert servers["index"]["disabled_tools"] == ["drop", "purge"]
+    for whole in ("web", "shell"):
+        assert not {"default_tools_approval_mode", "disabled_tools", "tools"} & set(servers[whole]), servers[whole]
+        assert servers[whole]["command"] == f"{whole}-server"  # still started: codex refuses each call of it
+    bare = _codex_servers(CodexBackend().argv(Launch(prompt="p", mcp_config=path)))
+    assert all(table["default_tools_approval_mode"] == "approve" for table in bare.values())

@@ -380,3 +380,194 @@ def test_each_agent_s_hooks_read_an_absolute_file_path_as_claude_code_passes_it(
     ]
     want = [str(cwd / "notes" / "n.md"), str(cwd / "notes" / "m.md"), str(Path.home() / "x.md"), str(cwd / "abs.md")]
     assert seen == [p for p in want for _ in ("pre", "post")] * 3  # opencode, omp, pi
+
+
+#: A patch in Codex's `apply_patch` form, which opencode's `apply_patch` and omp's edit mode of
+#: that name take too: a file added, one updated in one hunk, one moved and updated in two, one deleted.
+PATCH = """*** Begin Patch
+*** Add File: notes/a.md
++green tea
++
+*** Update File: notes/b.md
+@@
+ # Title
+-old line
++new line
+*** Update File: c.md
+*** Move to: moved/c.md
+@@ one
+-x
++y
+@@ two
+-p
++q
+*** Delete File: gone.md
+*** End Patch"""
+
+# Logs what it read; objects to a file under notes/ but a.md.
+OBJECT_TO_NOTES = """#!/usr/bin/env bash
+input=$(cat)
+echo "$input" >> "$CLAUDE_PLUGIN_ROOT/seen.jsonl"
+case "$input" in *'/notes/a.md"'*) exit 0 ;; *'/notes/'*) echo "add a title" >&2; exit 2 ;; esac
+"""
+
+
+def seen_calls(plugin: Path) -> list[tuple[str, dict]]:
+    path = plugin / "seen.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    return [(s["tool_name"], s["tool_input"]) for s in map(json.loads, filter(str.strip, lines))]
+
+
+def objecting_plugin(plugin: Path, events=("pre_tool", "post_tool")) -> None:
+    script = plugin / "hooks" / "object.sh"
+    script.write_text(OBJECT_TO_NOTES, encoding="utf-8", newline="\n")
+    script.chmod(0o755)
+    declared = (f'\n[[hooks]]\non = "{on}"\ntool = "{t}"\nscript = "hooks/object.sh"\n' for on in events for t in ("write", "edit"))
+    add_hooks(plugin, "".join(declared))
+    hooks.write(Plugin.load(plugin))
+
+
+DRIVE_OPENCODE_PATCH = """
+const [, , root, cwd, patch] = process.argv;
+const oc = await (await import(`${root}/opencode/index.js`)).ContraagentHooks({ directory: cwd });
+const out = {};
+try {
+  await oc["tool.execute.before"]({ tool: "apply_patch" }, { args: { patchText: patch } });
+} catch (e) {
+  out.blocked = e.message;
+}
+const result = { output: "Success." };
+await oc["tool.execute.after"]({ tool: "apply_patch", args: { patchText: patch } }, result);
+out.output = result.output;
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif(shutil.which("bun") is None, reason="bun runs the rendered opencode plugin")
+def test_opencode_s_apply_patch_reaches_a_script_as_write_and_edit_per_file(plugin, tmp_path):
+    """opencode gives GPT models `apply_patch` in place of `write` and `edit`: a `write` or `edit`
+    hook runs once for each file the patch adds or updates, with the input Codex's bridge gives
+    (`patch_inputs`), and its objection blocks the call or reaches the tool's output."""
+    objecting_plugin(plugin)
+    cwd = tmp_path / "work"
+    cwd.mkdir()
+    (tmp_path / "drive.mjs").write_text(DRIVE_OPENCODE_PATCH, encoding="utf-8", newline="\n")
+    argv = ["bun", str(tmp_path / "drive.mjs"), str(plugin.resolve()), str(cwd), PATCH]
+    proc = subprocess.run(argv, capture_output=True, text=True, timeout=60, encoding="utf-8")
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout)
+    calls = hooks.patch_inputs(PATCH, str(cwd))
+    assert [name for name, _ in calls] == ["Write", "Edit", "Edit"]  # a.md added, b.md and c.md updated, gone.md deleted
+    assert seen_calls(plugin) == calls[:2] + calls  # before the call: up to b.md, which objects; after it: every file
+    assert out["blocked"] == "add a title"
+    assert out["output"] == "Success.\n\n" + hooks.FEEDBACK.replace("\\n", "\n") + "add a title"
+
+
+DRIVE_OMP_EDIT = """
+const [, , root, cwd, inputs] = process.argv;
+const handlers = {};
+(await import(`${root}/omp/index.ts`)).default({ on: (name, fn) => (handlers[name] = fn) });
+const out = [];
+for (const input of JSON.parse(inputs)) {
+  const blocked = (await handlers.tool_call?.({ toolName: "edit", input }, { cwd })) ?? null;
+  const result = await handlers.tool_result?.({ toolName: "edit", input, content: [{ type: "text", text: "Edited." }] }, { cwd });
+  out.push({ blocked, said: result ? result.content.map((c) => c.text).slice(1) : [] });
+}
+console.log(JSON.stringify(out));
+"""
+
+
+def drive_omp_edits(plugin: Path, tmp_path: Path, edits: list[str | dict]) -> tuple[Path, list[dict]]:
+    """What the rendered omp extension makes of each of `edits`, omp's `edit` calls: a text is the
+    `input` of the edit modes that give it one, a dict the arguments themselves."""
+    cwd = tmp_path / "work"
+    cwd.mkdir(exist_ok=True)
+    (tmp_path / "drive.mjs").write_text(DRIVE_OMP_EDIT, encoding="utf-8", newline="\n")
+    inputs = [{"input": e} if isinstance(e, str) else e for e in edits]
+    argv = ["bun", str(tmp_path / "drive.mjs"), str(plugin.resolve()), str(cwd), json.dumps(inputs)]
+    proc = subprocess.run(argv, capture_output=True, text=True, timeout=60, encoding="utf-8")
+    assert proc.returncode == 0, proc.stderr
+    return cwd, json.loads(proc.stdout)
+
+
+@pytest.mark.skipif(shutil.which("bun") is None, reason="bun runs the rendered omp extension")
+def test_an_omp_edit_of_one_text_reaches_a_script_once_per_file_it_names(plugin, tmp_path):
+    """omp's edit modes but `replace` and `patch` give its `edit` one `input` text (omp 19.6's
+    `sloppy` by default): a hook reads Claude Code's `Edit` of each file the text names, with
+    `old_string` and `new_string` when the file's change is one."""
+    objecting_plugin(plugin, events=("post_tool",))
+    texts = {
+        "sloppy": "@@:open s.md\n@@:find\nold\n@@:rep\nnew\n",
+        "sloppy, several files": (
+            '@@:begin\n@@:open a.txt\n@@:find\nx\n@@:repn\ny\n@@:open "b c.txt"\n@@:find\nq\n@@:after\nr\n'
+            "@@:find\nz\n@@:before\nw\n@@:open a.txt all\n@@:find\nk\n@@:rep\nl\n@@:end\n@@:open after-the-end.txt\n"
+        ),
+        "sloppy, an insertion": "@@:open i.py\n@@:find\ndef f():\n@@:after\n    pass",
+        "sloppy, escaped headers": "@@:open e.md\n@@:find\n\\@@:find\n@@:rep\n\\\\@@:rep\n",
+        "hashline": "*** Begin Patch\n[h.py#12AB]\nPUT 1.=1:\n+[x]\n[gone.py#00FF]\nREM\n[c.py#0000]\nMV d.py\n*** End Patch\n",
+        "apply_patch": PATCH,
+        "magic": "# m.py\nrename bar to baz\n```\n# not a file\n```\n",
+        "words": "In foo.py, rename bar to baz.",
+    }
+    cwd, out = drive_omp_edits(plugin, tmp_path, list(texts.values()))
+    file = {name: str(cwd / name) for name in ("s.md", "a.txt", "b c.txt", "i.py", "e.md", "h.py", "d.py", "m.py")}
+    assert seen_calls(plugin) == [
+        ("Edit", {"file_path": file["s.md"], "old_string": "old", "new_string": "new"}),
+        ("Edit", {"file_path": file["a.txt"], "old_string": "x", "new_string": "y", "replace_all": True}),
+        ("Edit", {"file_path": file["b c.txt"]}),  # two changes: no single old and new string
+        ("Edit", {"file_path": file["i.py"], "old_string": "def f():", "new_string": "def f():\n    pass"}),
+        ("Edit", {"file_path": file["e.md"], "old_string": "@@:find", "new_string": "\\@@:rep"}),
+        ("Edit", {"file_path": file["h.py"]}),
+        ("Edit", {"file_path": file["d.py"]}),  # c.py moved there; gone.py removed
+        *hooks.patch_inputs(PATCH, str(cwd)),
+        ("Edit", {"file_path": file["m.py"]}),
+        ("Edit", {"input": "In foo.py, rename bar to baz."}),  # no file named: as omp gave it
+    ]
+    said = hooks.FEEDBACK.replace("\\n", "\n") + "add a title"
+    assert [o["said"] for o in out] == [[]] * 5 + [[said]] + [[]] * 2  # notes/b.md of the patch
+    assert all(o["blocked"] is None for o in out)
+
+
+@pytest.mark.skipif(shutil.which("bun") is None, reason="bun runs the rendered omp extension")
+def test_a_pre_tool_hook_blocks_an_omp_edit_for_one_file_of_its_text(plugin, tmp_path):
+    objecting_plugin(plugin, events=("pre_tool",))
+    text = "@@:open notes/a.md\n@@:find\na\n@@:rep\nb\n@@:open notes/b.md\n@@:find\na\n@@:rep\nb\n@@:open c.md\n@@:find\na\n@@:rep\nb"
+    cwd, [out] = drive_omp_edits(plugin, tmp_path, [text])
+    assert out["blocked"] == {"block": True, "reason": "add a title"}
+    assert [Path(i["file_path"]).relative_to(cwd).as_posix() for _, i in seen_calls(plugin)] == ["notes/a.md", "notes/b.md"]
+
+
+@pytest.mark.skipif(shutil.which("bun") is None, reason="bun runs the rendered omp extension")
+def test_an_omp_edit_of_the_patch_mode_reaches_a_script_as_write_or_edit(plugin, tmp_path):
+    """omp's `patch` mode gives its `edit` a `path` and `edits` that change that one file (omp
+    19.6's schema and `editDescription` of the mode): a hook reads Claude Code's `Write` of a file
+    it creates, and `Edit` of one it changes, at the path it moves the file to, with `old_string`
+    and `new_string` when the change is one hunk; a file it deletes reaches no script."""
+    objecting_plugin(plugin, events=("pre_tool", "post_tool"))
+    edits = {
+        "a creation": {"path": "n.txt", "edits": [{"op": "create", "diff": "Hello\n"}]},
+        "an update": {"path": "app.py", "edits": [{"op": "update", "diff": "@@ def greet():\n def greet():\n-  hi()\n+  hello()\n"}]},
+        "an update with no op or header": {"path": "app.py", "edits": [{"diff": "-a\n+b\n"}]},
+        "two hunks": {"path": "two.py", "edits": [{"op": "update", "diff": "@@ one\n-a\n+b\n"}, {"diff": "@@ two\n-c\n+d\n"}]},
+        "a move": {"path": "old.py", "edits": [{"op": "update", "rename": "new.py", "diff": "@@\n-a\n+b\n"}]},
+        "a move alone": {"path": "old.py", "edits": [{"rename": "moved.py"}]},
+        "a deletion": {"path": "gone.md", "edits": [{"op": "delete"}]},
+        "a creation and more": {"path": "made.md", "edits": [{"op": "create", "diff": "x\n"}, {"op": "update", "diff": "@@\n-x\n+y\n"}]},
+        "an update under notes/": {"path": "notes/b.md", "edits": [{"op": "update", "diff": "@@\n # Title\n-old\n+new\n"}]},
+    }
+    cwd, out = drive_omp_edits(plugin, tmp_path, list(edits.values()))
+    file = {name: str(cwd / name) for name in ("n.txt", "app.py", "two.py", "new.py", "moved.py", "made.md", "notes/b.md")}
+    calls = [
+        ("Write", {"file_path": file["n.txt"], "content": "Hello\n"}),
+        ("Edit", {"file_path": file["app.py"], "old_string": "def greet():\n  hi()", "new_string": "def greet():\n  hello()"}),
+        ("Edit", {"file_path": file["app.py"], "old_string": "a", "new_string": "b"}),
+        ("Edit", {"file_path": file["two.py"]}),  # two changes: no single old and new string
+        ("Edit", {"file_path": file["new.py"], "old_string": "a", "new_string": "b"}),
+        ("Edit", {"file_path": file["moved.py"]}),
+        ("Write", {"file_path": file["made.md"]}),  # its text is the creation's and the update's together
+        ("Edit", {"file_path": file["notes/b.md"], "old_string": "# Title\nold", "new_string": "# Title\nnew"}),
+    ]
+    assert seen_calls(plugin) == [c for call in calls for c in (call, call)]  # each before the call and after it
+    said = hooks.FEEDBACK.replace("\\n", "\n") + "add a title"
+    assert [o["blocked"] for o in out] == [None] * 8 + [{"block": True, "reason": "add a title"}]
+    assert [o["said"] for o in out] == [[]] * 8 + [[said]]

@@ -499,7 +499,7 @@
   <target>エージェントのセッション 1 回</target>
 </trans-unit>
 <trans-unit id="s5cd51fca94ab558d">
-  <source><x id="0" equiv-text="${k.launches}"/> agent sessions</source>
+  <source><x id="0" equiv-text="${n}"/> agent sessions</source>
   <target>エージェントのセッション <x id="0" equiv-text="${k.launches}"/> 回</target>
 </trans-unit>
 <trans-unit id="s26bb7d0992115fe1">
@@ -675,7 +675,7 @@
   <target>試行 1 回</target>
 </trans-unit>
 <trans-unit id="s1dc338639fe7aae9">
-  <source><x id="0" equiv-text="${attempts}"/> attempts</source>
+  <source><x id="0" equiv-text="${n}"/> attempts</source>
   <target>試行 <x id="0" equiv-text="${attempts}"/> 回</target>
 </trans-unit>
 <trans-unit id="sfc7ed987d0fe9679">
@@ -3388,6 +3388,125 @@
   <source>Cancelled</source>
   <note from="lit-localize">A task stopped because no part of the pipeline waited for its result any longer</note>
   <target>取り消し</target>
+</trans-unit>
+<trans-unit id="sce84e8bce1066e54">
+  <source>Emitted rows</source>
+  <target>途中結果</target>
+</trans-unit>
+<trans-unit id="seb8b9332e7dfdc81">
+  <source>Rows the task emitted one by one while it ran, before its output (emits)</source>
+  <target>タスクが実行中に、出力より先に 1 件ずつ出した結果（emits）</target>
+</trans-unit>
+<trans-unit id="s29e71ac73037ef97">
+  <source>No emitted rows</source>
+  <target>途中結果なし</target>
+</trans-unit>
+<trans-unit id="s4b8f83a1c31fb3ec">
+  <source>Emitted at</source>
+  <target>時刻</target>
+</trans-unit>
+<trans-unit id="sbc38a82aee466c97">
+  <source>Resumed run</source>
+  <target>再開後</target>
+</trans-unit>
+<trans-unit id="s1ba87e74ee12f576">
+  <source>The run stopped before this task ended</source>
+  <target>このタスクの終了前に実行が停止した</target>
+</trans-unit>
+<trans-unit id="s3707cd720b6bc574">
+  <source>1 emitted row</source>
+  <target>途中結果 1 件</target>
+</trans-unit>
+<trans-unit id="s7969e0699f23e4aa">
+  <source><x id="0" equiv-text="${n}"/> emitted rows</source>
+  <target>途中結果 <x id="0" equiv-text="${n}"/> 件</target>
+</trans-unit>
+<trans-unit id="s4d3981795db50c60">
+  <source>1 notice</source>
+  <target>通知 1 件</target>
+</trans-unit>
+<trans-unit id="s025d1004bc70af98">
+  <source><x id="0" equiv-text="${n}"/> notices</source>
+  <target>通知 <x id="0" equiv-text="${n}"/> 件</target>
+</trans-unit>
+<trans-unit id="s7c84a4d2827bb088">
+  <source>Text sent to the task while it was queued or ran, which its agent session is handed (contraagent notice send, Pending.notify)</source>
+  <target>待機中または実行中のタスクに送られ、エージェントのセッションに渡されるテキスト（contraagent notice send、Pending.notify）</target>
+</trans-unit>
+<trans-unit id="s8e0251ae68eaa621">
+  <source>Sent by flow code</source>
+  <target>フローのコードから送信</target>
+</trans-unit>
+<trans-unit id="s10b806d868fd66c8">
+  <source>Sent by a person</source>
+  <target>手動で送信</target>
+</trans-unit>
+<trans-unit id="sf6c1492e3e66c2ef">
+  <source>handed with the next round's prompt</source>
+  <target>次のラウンドのプロンプトと一緒に伝達</target>
+</trans-unit>
+<trans-unit id="s895a05caf693de9e">
+  <source>handed as the agent was about to stop</source>
+  <target>エージェントが停止する直前に伝達</target>
+</trans-unit>
+<trans-unit id="s41a122560e1c34e4">
+  <source>handed at <x id="0" equiv-text="${point}"/></source>
+  <target><x id="0" equiv-text="${point}"/> で伝達</target>
+</trans-unit>
+<trans-unit id="sa944558b102ad424">
+  <source>not handed yet</source>
+  <target>未伝達</target>
+</trans-unit>
+<trans-unit id="s087ef208bdb1fe02">
+  <source>not handed</source>
+  <target>伝達されず</target>
+</trans-unit>
+<trans-unit id="s368b1327e4641f57">
+  <source>not sent: the task had ended</source>
+  <target>送信されず: タスクは終了していた</target>
+</trans-unit>
+<trans-unit id="s66e8d00077487afb">
+  <source>not sent: the notice limit was reached</source>
+  <target>送信されず: 通知の件数が上限に達していた</target>
+</trans-unit>
+<trans-unit id="s188610f6cad93e54">
+  <source>not sent: longer than the length limit</source>
+  <target>送信されず: 長さの上限を超えていた</target>
+</trans-unit>
+<trans-unit id="s64838124bd347e15">
+  <source>handed as the task asked</source>
+  <target>タスクの読み取り時に伝達</target>
+  <note from="lit-localize">A notice a Python task read (contraagent.notices())</note>
+</trans-unit>
+<trans-unit id="s0a50f73d01d0e696">
+  <source>handed with the prompt</source>
+  <target>プロンプトと一緒に伝達</target>
+  <note from="lit-localize">A notice given to an agent session with the prompt of its first round</note>
+</trans-unit>
+<trans-unit id="s599ec26a414d76aa">
+  <source>handed after tool calls</source>
+  <target>ツール呼び出しの後に伝達</target>
+  <note from="lit-localize">A notice given to the agent after its turn's tool calls, before its next model call</note>
+</trans-unit>
+<trans-unit id="sbbb97b1c63507dc0">
+  <source>Number</source>
+  <target>番号</target>
+  <note from="lit-localize">Column: a row's number, in the order the task emitted it</note>
+</trans-unit>
+<trans-unit id="emitted-attempt">
+  <source>Attempt</source>
+  <target>試行</target>
+  <note from="lit-localize">Column: the attempt that emitted a row</note>
+</trans-unit>
+<trans-unit id="s41f7dca46d3f1b4a">
+  <source>Value</source>
+  <target>値</target>
+  <note from="lit-localize">Column: the whole value of an emitted row that is not an object</note>
+</trans-unit>
+<trans-unit id="s73d2476ab1774c54">
+  <source>First run</source>
+  <target>最初の実行</target>
+  <note from="lit-localize">The rows or notices of the first start of the run that ran the task</note>
 </trans-unit>
 </body>
 </file>

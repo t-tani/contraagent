@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // One task's detail: fetched for the task shown, then its header and the pane
 // of the view chosen.
-import type { ContractSpec, JournalRow, MonitorClient, Plan, TaskDetail } from '@contraagent/api';
+import type { ContractSpec, EmittedLife, JournalRow, MonitorClient, Plan, TaskDetail, TaskNotice } from '@contraagent/api';
 import { describe, expect, it, vi } from 'vitest';
 import { emptyDetail } from '../../controllers/task-detail.js';
 import './ca-task-view.js';
@@ -426,6 +426,88 @@ describe('ca-task-view', () => {
     expect(text(root(el).querySelector('.taskmeta'))).toBe('gone-x Loading…');
     await vi.waitFor(() => expect(text(root(el).querySelector('.tm-name'))).toBe('gone-x'));
     expect(text(root(el).querySelector('.tm-static'))).toBe('Waiting');
+    el.remove();
+  });
+
+  /** A life of emitted rows, one per `ids`, emitted by `attempts[i]` (0 by default). */
+  const life = (n: number, ids: string[], ended: boolean, attempts: number[] = []): EmittedLife => ({
+    life: n,
+    rows: ids.map((id, seq) => ({
+      seq,
+      attempt: attempts[seq] ?? 0,
+      session: '0.a',
+      at: '2026-10-11T00:00:0' + seq,
+      row: { id, where: `a.py:${seq}` },
+    })),
+    ended,
+    count: ended ? ids.length : null,
+  });
+
+  it('shows the rows it emitted on a view of their own, the newest first, a column per field, with those the run feed brings', async () => {
+    const survey: TaskDetail = { ...review, key: 'survey-a', emitted: [life(0, ['f1', 'f2'], false)] };
+    const { client } = fakeClient({ 'survey-a': survey });
+    const el = await view({ client, taskKey: 'survey-a', view: 'emitted' });
+    expect([...root(el).querySelectorAll('.tview')].map(text)).toEqual(['Transcript', 'Emitted rows2', 'Input2', 'Output1', 'Definition']);
+    const cells = () => [...root(el).querySelectorAll('.erows tbody tr')].map((tr) => [...tr.querySelectorAll('td')].slice(0, 3).map(text));
+    expect([...root(el).querySelectorAll('.erows th')].map(text)).toEqual(['#Number', 'id', 'where', 'Emitted at']);
+    expect(cells()).toEqual([
+      ['2', 'f2', 'a.py:1'],
+      ['1', 'f1', 'a.py:0'],
+    ]);
+    // A row the feed brings is added once; one the detail holds already is not added again.
+    el.emitted = { 'survey-a': [life(0, ['f1', 'f2', 'f3'], false)] };
+    await el.updateComplete;
+    expect(cells().map((c) => c[1])).toEqual(['f3', 'f2', 'f1']);
+    expect(text(root(el).querySelector('.tview.sel'))).toBe('Emitted rows3');
+    // The run ended while the task ran: its life has no end.
+    expect(text(root(el).querySelector('.emitted .cut'))).toBe('The run stopped before this task ended');
+    el.remove();
+  });
+
+  it('heads each life of rows when the task ran in more than one start of the run, the latest first, with the attempts named', async () => {
+    const survey: TaskDetail = { ...review, key: 'survey-a', emitted: [life(0, ['f1'], true), life(1, ['f1', 'f2'], true, [0, 1])] };
+    const { client } = fakeClient({ 'survey-a': survey });
+    const el = await view({ client, taskKey: 'survey-a', view: 'emitted' });
+    expect([...root(el).querySelectorAll('.emitted h4')].map(text)).toEqual(['Resumed run2 emitted rows', 'First run1 emitted row']);
+    const [latest] = root(el).querySelectorAll('.erows');
+    expect([...latest!.querySelectorAll('th')].map(text)).toEqual(['#Number', 'id', 'where', 'Attempt', 'Emitted at']);
+    expect([...latest!.querySelectorAll('tbody td.n')].map(text)).toEqual(['2', '2', '1', '1']);
+    el.remove();
+  });
+
+  it('has no view of rows for a task that emits none, and opens on its transcript when asked for one', async () => {
+    const { client } = fakeClient({ 'review-a': review });
+    const el = await view({ client, taskKey: 'review-a', view: 'emitted' });
+    expect([...root(el).querySelectorAll('.tview')].map(text)).not.toContain('Emitted rows');
+    expect(text(root(el).querySelector('.tview.sel'))).toBe('Transcript');
+    expect(root(el).querySelector('.notices')).toBeNull();
+    el.remove();
+  });
+
+  it('shows the notices sent to it as a timeline: who sent each and when, and where it was handed or why it was not sent', async () => {
+    const notice = (n: Partial<TaskNotice>): TaskNotice => ({ number: 0, text: '', sender: 'person', life: 0, at: '', handed: [], ...n });
+    const handed = (point: string, session: string) => ({ session, point, at: '2026-10-11T00:00:05' });
+    const notices = [
+      notice({ text: 'Look at the tests too.', handed: [handed('turn', '0.a'), handed('start', '1.b')] }),
+      notice({ number: null, text: 'f2 is no', sender: 'flow', refused: 'long', length: 40 }),
+      notice({ number: 1, text: 'Stop after f3.', sender: 'flow' }),
+    ];
+    const { client } = fakeClient({ 'review-a': { ...review, notices } });
+    const el = await view({ client, taskKey: 'review-a' });
+    const items = [...root(el).querySelectorAll('.notices .nt')];
+    expect(text(root(el).querySelector('.notices .nh'))).toBe('3 notices');
+    expect(items.map((li) => li.getAttribute('data-state'))).toEqual(['handed', 'refused', 'waiting']);
+    expect(items.map((li) => text(li.querySelector('.ntext')))).toEqual(['Look at the tests too.', 'f2 is no…', 'Stop after f3.']);
+    expect(items.map((li) => text(li.querySelector('.nout')))).toEqual([
+      '✓ handed after tool calls | 2 agent sessions',
+      '✕ not sent: longer than the length limit | 40 characters',
+      '◌ not handed',
+    ]);
+    expect(text(items[1]!.querySelector('.meta')).startsWith('Sent by flow code |')).toBe(true);
+    // The run feed's notices replace the detail's: the notice was handed since.
+    el.notices = { 'review-a': [notices[0]!, notices[1]!, { ...notices[2]!, handed: [handed('final', '1.b')] }] };
+    await el.updateComplete;
+    expect(text(root(el).querySelectorAll('.notices .nout')[2])).toBe('✓ handed as the agent was about to stop');
     el.remove();
   });
 

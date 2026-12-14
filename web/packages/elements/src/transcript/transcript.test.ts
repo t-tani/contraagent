@@ -54,7 +54,7 @@ describe('cae-transcript', () => {
           [
             { type: 'prompt', id: 'p', text: 'do it' },
             { type: 'message', id: 'm2', text: 'second' },
-            { type: 'notice', id: 'n', text: 'log line' },
+            { type: 'line', id: 'n', text: 'log line' },
             { type: 'tool', id: 't', name: 'Bash', icon: 'bash', summary: 'ls', output: 'a b', status: 'ok' },
           ],
           { facts: ['model-x'], footer: { tone: 'attention', title: 'Checks failed', list: ['x: wrong'] } },

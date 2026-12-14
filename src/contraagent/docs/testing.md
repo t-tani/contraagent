@@ -61,7 +61,9 @@ the flow needs); give it once per kind, or give an `fnmatch` pattern of kinds
 the stub agent plays the agent tasks only: the pipeline's own code runs for real, and
 no model is called. Quote a pattern, so that the shell does not expand it. A kind name
 holds no `*`, `?` or `[`, so a pattern never reads as a kind. The run id is
-`<flow>-stub`, and the monitor marks the run "stub agent".
+`<flow>-stub`, and the monitor marks the run "stub agent". A Python task that is played
+emits no rows and reads no notices, so one that waits for notices ends at once; with
+`--execute`, it waits for them, and the run with it.
 
 The example follows one rule, at every part of the output's JSON Schema: the first
 entry of that part's `examples`, else the smallest value that part accepts (required
@@ -147,7 +149,9 @@ how its call ended (a `Partial` is played as `partial` again, its reason too) an
 file, which is what the flow receives from it, and the rows and documents its call wrote with
 `contraagent.log` and `contraagent.save` (a replay writes them into the run's `pipeline/` again,
 so a panel reads the same; a file over the cap makes the attempt unplayable, as an output
-does). An agent task has none: its coding agent runs in another process, with no current run. Nothing
+does). An agent task has none: its coding agent runs in another process, with no current run. The
+recording of an attempt, agent or Python, also holds the rows it emitted while it ran
+([Rows a task emits](tasks.md#rows-a-task-emits-while-it-runs)), in their order. Nothing
 else of the working directory is kept. A task's first attempt in a run replaces its
 recording. Record on a real coding agent once, and commit the directory with the tests.
 
@@ -167,9 +171,11 @@ A task whose recording holds a file by hash only cannot be played: in a replay i
 A **replay** (`--replay DIR`, `Pipeline(replay=DIR)`) plays those recordings in place of
 every agent task's launch and every Python task's function: attempt 1 the first
 recording, attempt 2 the second, past the last the last again. Each writes the recorded
-outputs and files into place, deletes the recorded deletions and adds the recorded
-transcript; its output checks and the journal run as in any run, and it reports no cost
-and no tokens. A Python task that calls a server (a local index server) needs nothing
+outputs and files into place, deletes the recorded deletions, adds the recorded
+transcript and emits the recorded rows again, so the flow reads them as it did in the
+recorded run; its output checks and the journal run as in any run, and it reports no cost
+and no tokens. An entry that holds no rows, such as one an earlier release wrote, emits
+none. A Python task that calls a server (a local index server) needs nothing
 running in CI, since its output is replayed. A [service](tasks.md#services-a-server-that-the-tasks-of-a-claim-share)
 of `Pipeline(services=)` starts only for a task that really runs: a replay starts
 none for a task it plays, and starts one for a Python task whose function it runs.
@@ -285,7 +291,9 @@ whole final message beside an unwrapped output, the files its `changes=` pattern
 created or modified, the paths they saw deleted, and the facts of its last launch. Its
 transcript comes too when the journal holds a single attempt of the task; a replay does
 not need one. A Python task brings its output file, which is the return value the flow
-received (a task that returns None has none). The rows and documents its call wrote with
+received (a task that returns None has none). Either brings the rows it emitted in the
+life its last journal row names, those of every attempt of that life, which the replay
+emits again as it plays the task. The rows and documents its call wrote with
 `contraagent.log` and `contraagent.save` are not imported, since the run's `pipeline/`
 does not say which call wrote them; run its kind with `--execute` when a panel needs them.
 The files are taken as they are now, so import a run that has ended and whose files
@@ -350,6 +358,19 @@ the task, a file that exists while the launch runs). Tests import the flow's mod
 outside the project's package needs the project root on `sys.path` (pytest's
 `pythonpath` setting). The `contraagent.testing` module docstring
 (`help(contraagent.testing)`) lists every kind of reply.
+
+For a kind that emits rows ([Rows a task emits](tasks.md#rows-a-task-emits-while-it-runs)),
+`writes(value, emits=[row, ...])`, `writes_nothing(emits=...)` and `fails(..., emits=...)`
+emit those rows first, in their order, through the `emit` tool of the launch, which checks
+each one as it checks a coding agent's call; `writes_example()` emits the example of a row
+first. A stub launch emits its rows and then ends at once, so the flow reads them before the
+task's result. The stub makes no turn, so a stub launch is handed the
+[notices](tasks.md#notices) sent before its session starts or resumes, after its prompt
+(`StubLaunch.prompt`), and no other: a notice of flow code sent while it runs is in the
+task's notices log, and the journal row says that the task was sent one (`notified`). A test
+whose pipeline is given `backends=stub.backends()` runs its Python tasks' functions: they emit
+rows and read notices as in any run, and the test sends notices with `contraagent notice send`
+from another process (`subprocess.run`), once the run's plan names the task.
 
 ::code{file="examples/demo/test_demo.py" from="def summary(launch):" to="@pytest.fixture"}
 

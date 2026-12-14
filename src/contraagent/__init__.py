@@ -26,7 +26,7 @@ from contraagent._internal.backends.process import LaunchError
 from contraagent._internal.contracts.input_file import InputFile
 from contraagent._internal.contracts.rows import Rows
 from contraagent._internal.contracts.validators import CommandValidator, Validator
-from contraagent._internal.dispatch.flow import TaskDeferred, TaskFailed, time_box
+from contraagent._internal.dispatch.flow import EmittedRows, TaskDeferred, TaskFailed, time_box
 from contraagent._internal.dispatch.interceptors import ResultEnricher, TaskScope
 from contraagent._internal.dispatch.records import (
     Changes,
@@ -43,7 +43,7 @@ from contraagent._internal.dispatch.records import (
 from contraagent._internal.dispatch.task import Origin, Partial, Task, TaskResult, TimeBox
 from contraagent._internal.errors import ContraagentDeprecationWarning, ContraagentError
 from contraagent._internal.execution.adapter import McpServers
-from contraagent._internal.execution.pipeline_files import NoCurrentRun, log, pipeline_table, save
+from contraagent._internal.execution.pipeline_files import EmitRefused, NoCurrentRun, emit, emitted, log, notices, pipeline_table, save
 from contraagent._internal.execution.recording import RecordingError
 from contraagent._internal.execution.recording_import import RecordingImport, import_recording
 from contraagent._internal.execution.resume_from import EarlierRunError
@@ -72,6 +72,8 @@ __all__ = [
     "CredentialError",
     "DeferralCause",
     "EarlierRunError",
+    "EmitRefused",
+    "EmittedRows",
     "Frame",
     "Hop",
     "Implementations",
@@ -116,9 +118,12 @@ __all__ = [
     "TooManyPasses",
     "Validator",
     "agent_task",
+    "emit",
+    "emitted",
     "import_recording",
     "log",
     "max_passes",
+    "notices",
     "pipeline_table",
     "python_task",
     "save",

@@ -273,6 +273,19 @@ theorem Numbered.waited {s : FlowDriverState} (h : Numbered s) (call : Option Fl
     · simp only [closes, ↓reduceIte]; exact h.setCall path _ fun _ => ⟨rfl, rfl, rfl⟩
     · simp only [closes, Bool.false_eq_true, ↓reduceIte]; exact h
 
+theorem Numbered.enqueue {s : FlowDriverState} (h : Numbered s) (key : Key) : Numbered (s.enqueue key) :=
+  h.same (enqueue_same s key).2.2.2.1 (enqueue_same s key).2.2.2.2.2 (enqueue_same s key).2.2.2.2.1
+
+theorem Numbered.iterate {s : FlowDriverState} (h : Numbered s) (call : FlowCallPath) (key : Key) :
+    Numbered (s.iterate call key).1 := by
+  have made : Numbered
+      { s.ownWaited (some call) key with
+        emittedRows := (s.ownWaited (some call) key).emittedRows
+          ++ [{ id := (s.ownWaited (some call) key).emittedIds, key := key, call := call }],
+        emittedIds := (s.ownWaited (some call) key).emittedIds + 1 } :=
+    (h.ownWaited (some call) key).same rfl rfl rfl
+  exact made.enqueue key
+
 /-! ## Results come and are given -/
 
 theorem Numbered.followUp (replay : List (Key × Nat)) {s : FlowDriverState} (h : Numbered s) (result : FlowResult) :
@@ -281,9 +294,10 @@ theorem Numbered.followUp (replay : List (Key × Nat)) {s : FlowDriverState} (h 
   split <;> exact h.same rfl rfl rfl
 
 theorem Numbered.give {s : FlowDriverState} (h : Numbered s) : Numbered s.give.1 := by
-  unfold FlowDriverState.give
-  split
+  rcases give_cases s with ⟨_, _, _, eq⟩ | ⟨_, _, eq⟩ | ⟨_, _, _, _, _, eq⟩ | ⟨_, _, _, _, eq⟩ <;> rw [eq]
+  · exact h.same rfl rfl rfl
   · exact h
+  · exact h.same rfl rfl rfl
   · have taken : Numbered s.takeNext := by
       unfold FlowDriverState.takeNext
       split <;> exact h.same rfl rfl rfl
@@ -327,7 +341,8 @@ theorem endCall_cases (s : FlowDriverState) (call : FlowCallPath) (state : FlowC
       by_cases closed : (state == FlowCallState.closed) = true
       · simp only [closed, ↓reduceIte]
         have same := cancelEach_same
-          { (s.setCall call fun c => { c with state := state }) with running := s.running - 1 }
+          { (s.setCall call fun c => { c with state := state }) with
+            running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call }
           (found.cancellable.mergeSort fun a b => decide (a ≤ b))
         exact ⟨same.1, same.2.1, same.2.2⟩
       · rw [ite_eq_right_of_eq_false _ _ (eq_false closed)]
@@ -458,6 +473,21 @@ theorem Reachable.numbered {replay : List (Key × Nat)} {s : FlowDriverState} (h
   | endStuck ready _ ih => exact ih.endStuck ready
   | cancelRest _ ih => exact ih.cancelRest
   | closeRest _ ih => exact ih.closeRest.1
+  | emitted key _ ih =>
+    unfold FlowDriverState.emitted
+    split
+    · exact ih
+    · exact ih.same rfl rfl rfl
+  | iterate call key _ ih => exact ih.iterate call key
+  | @nextRow s call id _ ih =>
+    rcases nextRow_cases s call id with eq | eq <;> rw [eq]
+    · exact ih
+    · exact ih.same rfl rfl rfl
+  | @closeRows s id _ ih =>
+    rcases closeRows_cases s id with eq | ⟨_, _, _, eq⟩ | ⟨rows, _, _, _, _, eq⟩ <;> rw [eq]
+    · exact ih
+    · exact ih.same rfl rfl rfl
+    · rcases cancelTask_cases (s.closedRows id) rows.key with ⟨_, eq⟩ | ⟨_, eq⟩ <;> rw [eq] <;> exact ih.same rfl rfl rfl
 
 /-- No two flow calls have one path, and so none have one id. -/
 theorem Reachable.calls_distinct {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s) :

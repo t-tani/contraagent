@@ -7,6 +7,7 @@ Tested on recordings of a real omp (`tests/fixtures/omp/<version>/`).
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Self
 
@@ -72,20 +73,53 @@ def normalize_text_line(line: str) -> dict:
 #: A file of an edit's `input`, in the edit modes that name their files in it: hashline's
 #: header (`[PATH#TAG]`, TAG four hex digits), and apply_patch's (`*** Update File: PATH`).
 _EDITED = re.compile(r"^\[(.+?)(?:#[0-9A-Fa-f]{4})?\]\s*$|^\*\*\* (?:Add|Update|Delete) File: (.+?)\s*$", re.M)
+#: An edit's `input` in the sloppy edit mode (omp's default): its first line that is not
+#: blank opens a file (`@@:open PATH`) or begins the edit (`@@:begin`).
+_SLOPPY = re.compile(r"\A(?:[ \t]*\r?\n)*@@:(?:begin(?=\r?\n|\Z)|open(?= |\r?\n|\Z))")
+#: The header of each file of a sloppy edit, `@@:open PATH`, or the line that ends the edit.
+_OPENED = re.compile(r"^(?:@@:open (.*?)|@@:end)\s*$", re.M)
+
+
+def _edited_files(text: str) -> list[str]:
+    """The files an edit's `input` text names, in the order it names them: the `@@:open` lines
+    before `@@:end` in the sloppy edit mode (a quoted path is a JSON string; omp reads no file
+    from a line that ends in the word `all`), else the headers of hashline and apply_patch
+    (checked against omp 19.6's `editGrammar` of each mode)."""
+    if not _SLOPPY.match(text):
+        return list(dict.fromkeys(a or b for a, b in _EDITED.findall(text)))
+    files: list[str] = []
+    for found in _OPENED.finditer(text):
+        path = found.group(1)
+        if path is None:
+            break
+        if path and not re.search(r"(?:^|\s)all$", path, re.I):
+            files.append(_unquoted(path.strip()))
+    return list(dict.fromkeys(f for f in files if f))
+
+
+def _unquoted(path: str) -> str:
+    """A path as an edit names it: a JSON string when it is quoted."""
+    if not path.startswith('"'):
+        return path
+    try:
+        found = json.loads(path)
+    except ValueError:
+        return path
+    return found if isinstance(found, str) else path
 
 
 def _preview(tool: object, args: object) -> dict:
     """A tool call's one-line preview (`cmd`); its query when it is a web search (`web_query`),
     its URL when it reads a web page (`web_fetch`: omp's `read` of an http(s) URL). An edit
     whose arguments are one `input` text (omp's edit modes but `replace` and `patch`) shows
-    the files the text names, else its first line."""
+    the files the text names (`_edited_files`), else its first line."""
     args = args if isinstance(args, dict) else {}
     if tool == WEB_SEARCH_TOOL:
         return tool_preview(args.get("query"), web_query=True)
     if "command" not in args and "path" not in args and isinstance(args.get("input"), str):
         text = args["input"]
-        files = [a or b for a, b in _EDITED.findall(text)]
-        return tool_preview(", ".join(dict.fromkeys(files)) if files else text.strip().partition("\n")[0])
+        files = _edited_files(text)
+        return tool_preview(", ".join(files) if files else text.strip().partition("\n")[0])
     cmd = str(args.get("command", args.get("path", "")))
     return tool_preview(cmd, web_fetch=tool == "read" and cmd.startswith(("http://", "https://")))
 
@@ -133,7 +167,7 @@ def normalize_event(e: dict) -> dict:
         role = m.get("role", "")
         if (said := stop_hook_feedback(m)) is not None:
             # Once, at its end, as Claude Code's transcript shows it.
-            return {"type": "notice", "text": f"Stop hook feedback:\n{said}"[:4000]} if t == "message_end" else {"type": "skip"}
+            return {"type": "session_line", "text": f"Stop hook feedback:\n{said}"[:4000]} if t == "message_end" else {"type": "skip"}
         try:
             c = m["content"][0]
         except (KeyError, IndexError, TypeError):
@@ -165,7 +199,7 @@ def normalize_event(e: dict) -> dict:
         if role == "fileMention":
             return {"type": "skip"}
         if role == "custom":
-            return {"type": "notice", "text": str(c.get("content", ""))[:800] if isinstance(c.get("content"), str) else str(c)[:800]}
+            return {"type": "session_line", "text": str(c.get("content", ""))[:800] if isinstance(c.get("content"), str) else str(c)[:800]}
         if ct == "thinking":
             th = c.get("thinking", "")
             if not th:

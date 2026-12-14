@@ -36,6 +36,8 @@ from pydantic import BaseModel, RootModel, TypeAdapter, ValidationError
 from typing_extensions import TypeVar  # a default (PEP 696) before Python 3.13
 
 from contraagent._internal.contracts.input_file import ROOTS
+from contraagent._internal.contracts.mcp_server import EMIT_TOOL
+from contraagent._internal.contracts.mcp_server import SERVER as MCP_SERVER
 from contraagent._internal.contracts.pointers import schema_error, syntax_error
 from contraagent._internal.contracts.rows import is_rows, rows_file, rows_model
 from contraagent._internal.contracts.validators import Validator, validator_name
@@ -183,6 +185,8 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
     base_kind: str = ""
     #: The function that returns its outside state, which its fingerprint covers (`agent_task(outside_state=)`).
     outside_state: OutsideState | None = None
+    #: The model of the rows it emits while it runs (`agent_task(emits=)`); None: it emits none.
+    emits: type[BaseModel] | None = None
     #: Its call options (`options`); none for a declaration.
     _options: _CallOptions = dataclasses.field(default=_NO_OPTIONS, init=False, repr=False)
     #: The declaration `options` made it from; None for a declaration itself.
@@ -258,7 +262,8 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
         instructions, its role file's content, the skills of its plugins, its output schema,
         its validators, its params schema, its `changes` patterns, where its output arrives,
         whose output file it writes (`output_of`), the parts of it to keep (`preserve`), the name of
-        its `outside_state` function and, for a light launch, that it has no tools."""
+        its `outside_state` function, the schema of the rows it emits (`emits`) and, for a light
+        launch, that it has no tools."""
         return _digest(self._defined())
 
     def differences(self, other: AgentTask[Any, Any]) -> list[str]:
@@ -301,6 +306,7 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
             **({"output_of": self.output_of.kind} if self.output_of is not None else {}),
             **({"tools": list(self.tools)} if self.tools is not None else {}),
             **({"outside_state": _function_name(self.outside_state)} if self.outside_state is not None else {}),
+            **({"emits": _schema(self.emits)} if self.emits is not None else {}),
         }
 
     @overload
@@ -435,6 +441,7 @@ def agent_task(
     *,
     output: type[OutT] | None = None,
     params: type[ParamsT] | None = None,
+    emits: type[BaseModel] | None = None,
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -464,6 +471,9 @@ def agent_task(
     timeout_s: float | None = None,
     max_budget_usd: float | None = None,
     max_spend_usd: float | None = None,
+    max_emitted: int | None = None,
+    max_notices: int | None = None,
+    max_notice_length: int | None = None,
     stall_s: float | None = None,
     context_budget: int | None = None,
     context_warn_pct: int | None = None,
@@ -485,6 +495,7 @@ def agent_task(
     *,
     output: Any,  # a text output, `Annotated[str, Field(examples=[...])]`, is not a type
     params: type[ParamsT] | None = None,
+    emits: type[BaseModel] | None = None,
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -514,6 +525,9 @@ def agent_task(
     timeout_s: float | None = None,
     max_budget_usd: float | None = None,
     max_spend_usd: float | None = None,
+    max_emitted: int | None = None,
+    max_notices: int | None = None,
+    max_notice_length: int | None = None,
     stall_s: float | None = None,
     context_budget: int | None = None,
     context_warn_pct: int | None = None,
@@ -535,6 +549,7 @@ def agent_task(
     *,
     output: type[OutT] | None = None,
     params: type[ParamsT] | None = None,
+    emits: type[BaseModel] | None = None,
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -564,6 +579,9 @@ def agent_task(
     timeout_s: float | None = None,
     max_budget_usd: float | None = None,
     max_spend_usd: float | None = None,
+    max_emitted: int | None = None,
+    max_notices: int | None = None,
+    max_notice_length: int | None = None,
     stall_s: float | None = None,
     context_budget: int | None = None,
     context_warn_pct: int | None = None,
@@ -585,6 +603,7 @@ def agent_task(
     *,
     output: Any,  # a text output, `Annotated[str, Field(examples=[...])]`, is not a type
     params: type[ParamsT] | None = None,
+    emits: type[BaseModel] | None = None,
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -614,6 +633,9 @@ def agent_task(
     timeout_s: float | None = None,
     max_budget_usd: float | None = None,
     max_spend_usd: float | None = None,
+    max_emitted: int | None = None,
+    max_notices: int | None = None,
+    max_notice_length: int | None = None,
     stall_s: float | None = None,
     context_budget: int | None = None,
     context_warn_pct: int | None = None,
@@ -634,6 +656,7 @@ def agent_task(
     *,
     output: Any = None,  # a type, or `Annotated[str, Field(examples=[...])]`, which is not one
     params: Any = None,  # a pydantic model, checked here
+    emits: Any = None,  # a pydantic model, checked here
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -663,6 +686,9 @@ def agent_task(
     timeout_s: float | None = None,
     max_budget_usd: float | None = None,
     max_spend_usd: float | None = None,
+    max_emitted: int | None = None,
+    max_notices: int | None = None,
+    max_notice_length: int | None = None,
     stall_s: float | None = None,
     context_budget: int | None = None,
     context_warn_pct: int | None = None,
@@ -702,6 +728,16 @@ def agent_task(
     (`contraagent.testing.writes_example`). `validators` add checks the file must pass beyond its schema
     (`contraagent.Validator`: a Python function, `CommandValidator(["textlint", ...])`); a
     Python validator of rows is given the `Rows`.
+    `emits`: a pydantic model, that of a row the task emits while it runs, before its output
+    is done, so the flow has each row as soon as it is emitted. The agent emits each row
+    through the `emit` tool of contraagent's own MCP server, which every launch of the kind
+    has (`contraagent docs agents`), with the row's fields as the tool's arguments; the tool
+    checks the row against the model and refuses one that does not pass, saying what is wrong.
+    A row is final once emitted. Define the model at the top level of an importable module, as
+    an output model (`contraagent check` says when it is not). A role that names its tools
+    (`tools:`) names `mcp__contraagent__emit` among them, or this raises; a light launch
+    (`tools=()`) has no MCP server, so it cannot emit rows. The model's schema is part of the
+    kind's digest.
     `requires`: traits the credential it runs under must carry (`["zdr"]` for a
     task whose data may only go to a zero-data-retention organization). Which
     credential that is, is the config's to say; a route that does not satisfy
@@ -800,7 +836,13 @@ def agent_task(
     routing`). `timeout_s`: seconds per launch, above 0. `max_budget_usd`: cost per launch, as
     the coding agent reports it. `max_spend_usd`: cost per task, every round of every hop of
     every attempt together: once its launches spent it, none launches again, and the task
-    ends on its last launch's result. `stall_s`: stop a launch whose transcript is silent
+    ends on its last launch's result. `max_emitted`: the most rows a task of a kind with `emits` may
+    emit, its hops and attempts in one invocation of the run together; past it the `emit` tool
+    refuses a row and tells the agent to emit no more (None: no cap). `max_notices`: the most
+    notices one life of a task may hold, a person's and flow code's together, past which flow
+    code's are refused (`Pending.notify`; a person's never are); `max_notice_length`: the most
+    characters of one notice of flow code. Without them, `[defaults]`'s, else 100 and 4000.
+    `stall_s`: stop a launch whose transcript is silent
     this many seconds. `context_budget`: stop a launch once one call's input passes this many
     tokens. `context_warn_pct`: warn once a launch's peak context passes this percent of
     `context_budget` (1 to 99); the launch goes on. `max_denials`: stop a launch after this
@@ -845,6 +887,7 @@ def agent_task(
                         f"{kind}-{name}",
                         output=output,
                         params=params,
+                        emits=emits,
                         plugin=_relative_to(base, path),
                         skills_from=shared_dirs,
                         role=role,
@@ -904,6 +947,7 @@ def agent_task(
         raise TypeError(f'agent_task({kind!r}): tools=() (a light launch) writes no file: give output_from="message" and an output')
     if checked_tools == () and skills_from:
         raise TypeError(f"agent_task({kind!r}): tools=() loads no skill: drop skills_from, or the tools=()")
+    _check_emits(f"agent_task({kind!r})", emits, checked_tools, max_emitted)
     if table:
         # The same checks a [tasks.<kind>] table gets, so a wrong value is an error here too.
         try:
@@ -928,6 +972,10 @@ def agent_task(
     resolved_role = loaded.resolve_role(role) if loaded is not None else role
     if checked_tools == () and loaded is not None and resolved_role is None:
         raise TypeError(f"agent_task({kind!r}): tools=() takes its system prompt from the role, and {loaded.root} defines none")
+    if emits is not None and loaded is not None and resolved_role is not None:
+        problem = role_emit_problem(loaded, resolved_role)
+        if problem:
+            raise PluginError(f"agent_task({kind!r}): {problem}")
     return AgentTask(
         kind=kind,
         output=output,
@@ -949,6 +997,68 @@ def agent_task(
         preserve=checked_preserve,
         output_of=output_of,
         outside_state=outside_state,
+        emits=emits,
+    )
+
+
+def _check_emits(where: str, emits: Any, tools: tuple[str, ...] | None, max_emitted: int | None) -> None:
+    """`emits` as the declaration `where` gives it: a pydantic model whose JSON Schema is an
+    object (a row is one JSON object: an agent task's, the `emit` tool's arguments), on a launch
+    with tools (a light launch has no MCP server); `max_emitted` only with it."""
+    if emits is None:
+        if max_emitted is not None:
+            raise TypeError(f"{where}: max_emitted caps the rows a task emits: give emits=, the model of a row, or drop max_emitted")
+        return
+    if not (isinstance(emits, type) and issubclass(emits, BaseModel)) or issubclass(emits, RootModel):
+        raise TypeError(f"{where}: emits must be a pydantic model with fields (each row is one JSON object), not {emits!r}")
+    if tools == ():
+        raise TypeError(
+            f"{where}: tools=() (a light launch) has no MCP server, so it has no emit tool to emit rows through: "
+            "drop emits, or the tools=()"
+        )
+
+
+#: The names in a role's `tools:` that allow the emit tool: the tool itself, every tool of
+#: contraagent's MCP server, and a pattern of them all.
+EMIT_ALLOWED = (EMIT_TOOL, f"mcp__{MCP_SERVER}", f"mcp__{MCP_SERVER}__*")
+
+
+def role_tools(text: str) -> list[str] | None:
+    """The tools that the frontmatter of the role file `text` names (`tools:`), on one line
+    (`tools: Read, Write`, `tools: [Read, Write]`) or as a YAML block list, one `- Read` line
+    under `tools:` for each; None when it names none."""
+    m = re.match(r"^---\n(.*?)\n---", text, re.S)
+    lines = m.group(1).splitlines() if m else []
+    for at, line in enumerate(lines):
+        key, colon, value = line.partition(":")
+        if not colon or key.rstrip() != "tools":
+            continue
+        if value.strip():
+            return [t.strip().strip("\"'") for t in value.strip().strip("\"'").strip("[]").split(",") if t.strip().strip("\"'")]
+        items: list[str] = []
+        for item in lines[at + 1 :]:
+            listed = item.strip()
+            if listed.startswith("-"):
+                items.append(listed[1:].strip().strip("\"'"))
+            elif listed and not listed.startswith("#"):
+                break
+        return [t for t in items if t] or None
+    return None
+
+
+def role_emit_problem(plugin: Plugin, role: str) -> str:
+    """Why the role `role` of `plugin` cannot emit rows, or ''. A role whose frontmatter names
+    its tools (`role_tools`) has those alone on Claude Code (opencode allows the emit tool
+    itself), so it names the emit tool too, or a name that allows it (`EMIT_ALLOWED`)."""
+    try:
+        tools = role_tools(plugin.role_file(role).read_text(encoding="utf-8"))
+    except OSError:
+        return ""
+    if not tools or any(t in EMIT_ALLOWED for t in tools):
+        return ""
+    return (
+        f"emits rows through the tool {EMIT_TOOL}, and its role {plugin.role_file(role).as_posix()} names its tools "
+        f"without it (tools: {', '.join(tools)}): add {EMIT_TOOL} to that list"
     )
 
 
@@ -1094,6 +1204,14 @@ class PythonTask[**P, Out]:
     output_name: str = DEFAULT_OUTPUT_NAME
     #: The function that returns its outside state, which its fingerprint covers (`python_task(outside_state=)`).
     outside_state: OutsideState | None = None
+    #: The model of the rows its function emits while it runs (`python_task(emits=)`); None: it emits none.
+    emits: type[BaseModel] | None = None
+    #: The most rows a task of it may emit in one life (`python_task(max_emitted=)`); None: no cap.
+    max_emitted: int | None = None
+    #: The caps of the notices flow code sends a task of it (`python_task(max_notices=,
+    #: max_notice_length=)`); None: `[defaults]`'s (`routing.plan.notice_caps`).
+    max_notices: int | None = None
+    max_notice_length: int | None = None
     #: What checks and converts its arguments against the function's annotations.
     _param_types: _ParamTypes = dataclasses.field(init=False, repr=False)
     #: Its call options (`options`); none for a declaration.
@@ -1149,7 +1267,8 @@ class PythonTask[**P, Out]:
         and `cancellable`. A Python task runs no coding agent, so it has no credential; it
         runs in this process, whose current directory every task shares, so it has no `cwd`:
         a function that works in a directory takes it as a parameter. A
-        cancelled Python task that is running runs to its end: a thread cannot be stopped."""
+        cancelled Python task that is running runs to its end, as a thread cannot be stopped;
+        its notices close, so its reading of them (`contraagent.notices()`) ends."""
         made = self._options.given(
             f"{self.kind}.options", key=key, after=after, priority=priority, credential=_Keep.KEEP, cancellable=cancellable
         )
@@ -1183,7 +1302,8 @@ class PythonTask[**P, Out]:
     def digest(self) -> str:
         """A digest of what defines this kind of task, part of each task's fingerprint: the
         function's source (its bytecode when it has none), its output schema, its
-        validators and the name of its `outside_state` function."""
+        validators, the name of its `outside_state` function and the schema of the rows it
+        emits (`emits`)."""
         fn = inspect.unwrap(self.fn)
         try:
             source = inspect.getsource(fn)
@@ -1196,6 +1316,7 @@ class PythonTask[**P, Out]:
                 "output": _schema(self.output_schema) if self.output_schema is not None else None,
                 "validators": [_validator_identity(v) for v in self.validators],
                 **({"outside_state": _function_name(self.outside_state)} if self.outside_state is not None else {}),
+                **({"emits": _schema(self.emits)} if self.emits is not None else {}),
             }
         )
 
@@ -1214,6 +1335,10 @@ class PythonTask[**P, Out]:
             body["retry_on"] = [_class_name(c) for c in self.retry_on]
         if self.outside_state is not None:
             body["outside_state"] = _function_name(self.outside_state)
+        if self.emits is not None:
+            body["emits"] = _type_name(self.emits)
+            if self.max_emitted is not None:
+                body["max_emitted"] = self.max_emitted
         try:
             try:  # annotations as written (`str`, not `'str'` under `from __future__ import annotations`)
                 sig = inspect.signature(fn, eval_str=True)
@@ -1378,6 +1503,10 @@ def python_task(
     retry_on: tuple[type[Exception], ...] = (),
     output_name: str | None = None,
     outside_state: OutsideState | None = None,
+    emits: type[BaseModel] | None = None,
+    max_emitted: int | None = None,
+    max_notices: int | None = None,
+    max_notice_length: int | None = None,
 ) -> Callable[[Callable[_P, _Out | Partial[_Out]]], PythonTask[_P, _Out]]: ...
 
 
@@ -1393,6 +1522,10 @@ def python_task(
     retry_on: tuple[type[Exception], ...] = (),
     output_name: str | None = None,
     outside_state: OutsideState | None = None,
+    emits: Any = None,  # a pydantic model, checked here
+    max_emitted: int | None = None,
+    max_notices: int | None = None,
+    max_notice_length: int | None = None,
 ) -> PythonTask[..., Any] | Callable[[Callable[..., Any]], PythonTask[..., Any]]:
     """Turn a function into a Python task of kind `kind` (default: the function's
     name; no `*`, `?` or `[`, as for `agent_task`). A task call calls it as the function is
@@ -1421,7 +1554,21 @@ def python_task(
     do an off-contract input (`invalid_input`) and output (`invalid_output`). Each attempt is
     a journal row of its own. The two go together: `retries` above 0 with no `retry_on`, or
     `retry_on` with `retries=0`, raises here. A function that needs a server restores it
-    itself at its start, so a fresh attempt finds it running."""
+    itself at its start, so a fresh attempt finds it running.
+
+    `emits`: a pydantic model, that of a row the function emits while it runs, before it
+    returns, so the flow has each row as soon as it is emitted (`Pending.emitted()`): the
+    function calls `contraagent.emit(row)` for each one, which checks it against the model. A
+    row is final once emitted. `max_emitted`: the most rows a task may emit, its attempts in one
+    invocation of the run together (a whole number of 1 or more; None: no cap); past it
+    `contraagent.emit` raises `EmitRefused`. The model's schema is part of the kind's digest. A
+    Python task reads the notices sent to it with `contraagent.notices()`, whether or not it
+    emits rows: a task that turns each notice into a row is how input from outside the run
+    reaches the flow (`contraagent docs tasks`). `max_notices`: the most notices one life of a
+    task may hold, a person's and flow code's together, past which flow code's are refused
+    (`Pending.notify`; a person's never are); `max_notice_length`: the most characters of one
+    notice of flow code. Each is a whole number of 1 or more. A task table configures agent tasks
+    only, so without them `[defaults]` gives them, else they are 100 and 4000."""
 
     def wrap(f: Callable[..., Any]) -> PythonTask[..., Any]:
         if not (inspect.isfunction(f) or inspect.ismethod(f)):  # its type hints are read
@@ -1433,6 +1580,10 @@ def python_task(
         checked = _checked_claims(owner, claims, set(signature.parameters) - {"unit"})
         tries, on = checked_retries(owner, retries, retry_on)
         _check_outside_state(owner, outside_state, rerun_on_resume)
+        _check_emits(owner, emits, None, max_emitted)
+        for name, cap in (("max_emitted", max_emitted), ("max_notices", max_notices), ("max_notice_length", max_notice_length)):
+            if cap is not None and (isinstance(cap, bool) or not isinstance(cap, int) or cap < 1):
+                raise TypeError(f"{owner}: {name} must be a whole number of 1 or more, not {cap!r}")
         if output_name is not None:
             _check_output_name(owner, output_name)
         schema = _output_schema_of(f)
@@ -1447,6 +1598,10 @@ def python_task(
             retry_on=on,
             output_name=output_name or ("{kind}/{unit}.jsonl" if is_rows(schema) else DEFAULT_OUTPUT_NAME),
             outside_state=outside_state,
+            emits=emits,
+            max_emitted=max_emitted,
+            max_notices=max_notices,
+            max_notice_length=max_notice_length,
         )
 
     return wrap(fn) if fn is not None else wrap

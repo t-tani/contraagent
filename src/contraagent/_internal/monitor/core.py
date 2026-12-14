@@ -49,8 +49,8 @@ from contraagent._internal.monitor.api import PanelBody
 from contraagent._internal.monitor.trends import Period
 from contraagent._internal.routing.preflight import PreflightRecord
 from contraagent._internal.routing.quota import QuotaCap
-from contraagent._internal.runs import layout
-from contraagent._internal.runs.files import parse_rows
+from contraagent._internal.runs import emitted, layout, notices
+from contraagent._internal.runs.files import iter_rows, parse_rows
 from contraagent._internal.runs.liveness import Liveness, StaticLiveness
 from contraagent._internal.runs.names import BadName, check_name
 from contraagent._internal.runs.procs import ProcLiveness
@@ -318,6 +318,13 @@ _HeldLog = tuple[int, LogPosition, str, list[dict[str, Any] | None], list[dict[s
 KEPT_VIEWS = 16
 #: How many logs `Monitor._log_rows` keeps the rows of (a run's journal and plan are two).
 KEPT_LOGS = 8
+#: Seconds the sizes of the tasks' emitted rows and notices logs are given unchecked
+#: (`Monitor._task_logs`): every feed of a run asks once a tick.
+TASK_LOGS_S = 0.9
+#: Seconds between two looks at the notices logs of the tasks that are neither queued nor
+#: running, while their run is live (`Monitor._task_logs`): a notice flow code sends one of
+#: them is refused into its log.
+ENDED_NOTICES_S = 10.0
 #: How many bytes of a transcript `Monitor._stream_lines` reads at a time to count its lines.
 COUNT_BYTES = 1 << 22
 #: How long `Monitor.outputs` gives a value it checked without checking it again (seconds).
@@ -1014,6 +1021,8 @@ class Monitor:
             "io": self.task_io(run, key, rows=rows),
             "stream": key if self.source.size(run, layout.stream(key)) >= 0 else None,
             "row_extras": row_extras(rows),
+            "emitted": self._task_emitted(run, key),
+            "notices": self._task_notices(run, key),
         }
         if self.task_detail_fn is not None:
             try:
@@ -1124,6 +1133,67 @@ class Monitor:
             at = after
         self._stream_counts[(run, log)] = (size, at)
         return at.line
+
+    # --- a task's emitted rows and notices ----------------------------------
+
+    def _task_emitted(self, run: str, key: str) -> list[dict[str, Any]]:
+        """The rows task `key` emitted, by life (`api.EmittedLife`): `[]` for a task whose
+        kind emits none."""
+        return self._emitted_from(run, key, LogPosition(0, 0))[0]
+
+    def _emitted_from(self, run: str, key: str, at: LogPosition) -> tuple[list[dict[str, Any]], LogPosition]:
+        """The rows task `key` emitted after position `at` of its log, under their lives, each
+        life's end as it is then, and the position after the last complete line read: what
+        the run feed sends of a growing log (`api.EmittedMessage`)."""
+        log = layout.emitted(check_name(key, "task key"))
+        lines, after = self.source.lines_at(run, log, at)
+        return emitted_lives(lines), after
+
+    def _task_logs(self, run: str, plan: dict[str, Any] | None = None) -> list[tuple[str, str, int]]:
+        """Every emitted rows log and notices log of the run's tasks, as (task key, layout name,
+        size): a size changes whenever its log grows. A log is named by the task's file name
+        (`layout.file_name`), so its key is the plan's that has that name; a log no task of
+        the plan names is left out. A task's logs change while it is queued or runs, and as
+        it ends: the logs of a task the plan holds as `pending` or `running` are looked at
+        each time, every other one when the plan changed (`plan`, the run's `plan` as the
+        caller has it; else as `plan` makes it). A notice that flow code sends a task that
+        ended is refused into its notices log, and the plan does not change: while the run
+        is live, the notices logs of the other tasks are also looked at every
+        `ENDED_NOTICES_S` seconds. Looked at once a second at most, whatever the number of
+        feeds that ask (`TASK_LOGS_S`)."""
+
+        def make(before: Any) -> tuple[Any, list[tuple[str, str, int]]]:
+            nonlocal plan
+            plan = plan if plan is not None else self.plan(run)
+            last_plan, sizes, looked = before if before is not None else (None, {}, 0.0)
+            at = time.monotonic()
+            changed = plan is not last_plan
+            due = not changed and at - looked >= ENDED_NOTICES_S and bool(self.liveness.snapshot(run).get("alive"))
+            keys: dict[str, tuple[str, bool]] = {}
+            for node in plan["nodes"]:
+                key = node.get("key")
+                if isinstance(key, str) and key:
+                    keys.setdefault(layout.file_name(key), (key, node.get("state") in ("pending", "running")))
+            out, now = [], {}
+            for log in self.source.logs(run):
+                folder, _, file = log.partition("/")
+                key, open_ = keys.get(file.removesuffix(".jsonl"), ("", False)) if folder in layout.TASK_LOGS else ("", False)
+                if not key:
+                    continue
+                kept = not (open_ or changed or (due and folder == layout.NOTICES)) and log in sizes
+                size = sizes[log] if kept else self.source.size(run, log)
+                if size >= 0:
+                    now[log] = size
+                    out.append((key, log, size))
+            return (plan, now, at if changed or due else looked), out
+
+        return self._kept("task_logs", run, lambda made: False, make, fresh_s=TASK_LOGS_S)
+
+    def _task_notices(self, run: str, key: str) -> list[dict[str, Any]]:
+        """The notices sent to task `key` and those of flow code refused, in the order of its
+        log (`api.TaskNotice`), each sent one with the sessions it was handed to."""
+        lines, _ = self.source.lines(run, layout.notices(check_name(key, "task key")))
+        return notice_timeline(notices.parse(list(iter_rows(lines))))
 
     # --- contracts: the files tasks must leave behind ----------------------
 
@@ -1511,6 +1581,45 @@ class Monitor:
         `trends.json`); it is in memory anyway."""
         if self.keep_digests:
             self.source.keep(run, json.dumps({"signature": sig, "digest": dg}))
+
+
+def emitted_lives(lines: Iterable[str]) -> list[dict[str, Any]]:
+    """The lives an emitted rows log's `lines` name, in the order of their numbers, each with
+    the rows the lines hold and whether one of them ends it (`api.EmittedLife`): a life's
+    first `ended` line is its end, as `runs.emitted` reads it."""
+    lives: dict[int, dict[str, Any]] = {}
+    for got in emitted.parse(iter_rows(lines)):
+        life = lives.setdefault(got.life, {"life": got.life, "rows": [], "ended": False, "count": None})
+        if isinstance(got, emitted.Emitted):
+            life["rows"].append({"seq": got.seq, "attempt": got.attempt, "session": got.session, "at": got.at, "row": got.row})
+        elif isinstance(got, emitted.Ended) and not life["ended"]:
+            life["ended"], life["count"] = True, got.count
+    return [lives[n] for n in sorted(lives)]
+
+
+def notice_timeline(log: notices.NoticeLog) -> list[dict[str, Any]]:
+    """A task's notices log as one list in the order of the log (`api.TaskNotice`): each
+    notice sent, with the sessions it was handed to, and each refused notice of flow code at
+    its place among them."""
+    handed: dict[int, list[dict[str, Any]]] = {}
+    for h in log.handings:
+        for n in h.numbers:
+            handed.setdefault(n, []).append({"session": h.session, "point": h.point, "at": h.at})
+    out: list[dict[str, Any]] = []
+    refused = sorted(log.refused, key=lambda r: r.sent_before)
+    i = 0
+    for n in [*log.notices, None]:
+        place = len(log.notices) if n is None else n.number
+        while i < len(refused) and refused[i].sent_before <= place:
+            r = refused[i]
+            out.append(
+                {"number": None, "text": r.text, "sender": "flow", "life": r.life, "at": r.at, "refused": r.reason, "length": r.length}
+            )
+            i += 1
+        if n is not None:
+            sent = {"number": n.number, "text": n.text, "sender": n.sender, "life": n.life, "at": n.at}
+            out.append({**sent, "handed": handed.get(n.number, [])})
+    return out
 
 
 def row_extras(rows: list[dict[str, Any]]) -> list[str]:

@@ -1,13 +1,15 @@
 import Lean.Data.Json
 import Contraagent.Execution.Run
 import Contraagent.Execution.Journal
+import Contraagent.Runs.Emitted
 
 /-!
 # Scenarios of a resume
 
 A scenario is the rows of a journal, the in-flight markers the run left, those of them that
-do not read (the keys they are named for), the tasks a resume is asked about, in order, and
-the keys whose output no longer reads. `runScenario` plays it on the specification and
+do not read (the keys they are named for), the tasks a resume is asked about, in order, the
+keys whose output no longer reads, and the emitted rows logs of some keys, each as the
+changes that made it. `runScenario` plays it on the specification and
 returns whether each task is skipped, and why each task that an earlier attempt finished
 runs again, in the words of the code. `tests/lean/resume_scenarios.py` plays the same
 scenario on `resume_skip`.
@@ -18,6 +20,9 @@ namespace Conformance.Run
 open Lean (FromJson ToJson Json)
 open Contraagent
 
+/-- `notified`: whether flow code sent the attempt's life notices; absent is `false`.
+`emittedLife`: the life of the task's emitted rows that the attempt belongs to; absent is
+`none`. -/
 structure ScenarioRow where
   key : String
   ok : Bool
@@ -27,6 +32,8 @@ structure ScenarioRow where
   outside : String
   outputOfAfter : String
   outputOfFile : String
+  notified : Option Bool := none
+  emittedLife : Option Nat := none
   deriving FromJson
 
 /-- `spliced`: the fingerprint of the task with the row's digest of the file it fills in,
@@ -49,19 +56,22 @@ structure ScenarioTask where
 
 /-- `markers`: the in-flight markers the run left, each with its task's key and how many
 rows the journal held when the task started. `damaged`: the keys of the markers that do not
-read, each named by its file only. -/
+read, each named by its file only, as `readMarker` reads them. `emitted`: for some keys, the changes that made the key's
+emitted rows log, in order: `begin`, `emit` or `finish`; a key it does not name has no log,
+and absent is no log at all. -/
 structure Scenario where
   rows : List ScenarioRow
   tasks : List ScenarioTask
   unread : List String
   markers : List (String × Nat)
   damaged : List String
+  emitted : Option (List (String × List String)) := none
   deriving FromJson
 
 def toRow (r : ScenarioRow) : JournalRow :=
   { key := r.key, ok := r.ok, stop := r.stop, fingerprint := r.fingerprint,
     fingerprintParts := r.fingerprintParts, outside := r.outside, outputOfAfter := r.outputOfAfter,
-    outputOfFile := r.outputOfFile }
+    outputOfFile := r.outputOfFile, notified := r.notified.getD false, emittedLife := r.emittedLife }
 
 def toTask (t : ScenarioTask) : Task :=
   { kind := t.kind, unit := t.unit, id := t.key, key := t.key, fingerprint := t.fingerprint,
@@ -82,6 +92,8 @@ def partName : String → String
 def reasonText : RerunReason → String
   | .unfinished => "an attempt after its last finished one did not finish"
   | .unread => "its output no longer reads under its output schema"
+  | .notified => "flow code sent it notices while it ran"
+  | .emittedCut => "the rows it emitted have no end: their count is not known"
   | .refill => "the file it fills in (output_of) is not as the earlier attempts left it"
   | .rerunOnResume => "its kind is declared rerun_on_resume"
   | .lastPartial => "its last result was partial"
@@ -95,6 +107,16 @@ def reasonText : RerunReason → String
       ++ ", ".intercalate (parts.map partName)
   | .changed parts => "its fingerprint changed: " ++ ", ".intercalate (parts.map partName)
 
+/-- The emitted rows log that `changes` make, one after another. -/
+def emittedLog (changes : List String) : List EmittedRow :=
+  changes.foldl
+    (fun log change =>
+      match change with
+      | "begin" => (Emitted.begin log).1
+      | "emit" => (Emitted.emit none 0 "" log).1
+      | _ => Emitted.finish log)
+    []
+
 /-- Play a scenario from its JSON: whether each task is skipped, and the reasons by key. -/
 def runScenario (text : String) : Json :=
   match Json.parse text >>= fun json => (FromJson.fromJson? json : Except String Scenario) with
@@ -105,7 +127,9 @@ def runScenario (text : String) : Json :=
           (((sc.tasks.find? (·.key == key)).bind (·.spliced))).getD "",
         reads := fun task => ! sc.unread.contains task.key,
         unfinished := (unfinishedKeys (sc.rows.map toRow)
-          (sc.markers ++ sc.damaged.map fun key => (key, sc.rows.length))).contains }
+          (sc.markers ++ sc.damaged.filterMap fun key => readMarker (sc.rows.map toRow) (key, 0) false)).contains,
+        emittedCount := fun key life =>
+          Emitted.countOf life (emittedLog (((sc.emitted.getD []).lookup key).getD [])) }
     let rows := lastRows (sc.rows.map toRow)
     let (state, skips) := sc.tasks.foldl
       (fun (acc : ResumeState × Array Json) t =>

@@ -8,6 +8,7 @@ contraagent plugin render <plugin>       # hooks.toml -> each coding agent's nat
 contraagent plugin hook --agent codex --root DIR SCRIPT  # what a rendered Codex hook runs
 contraagent plugin hook --agent agy --root DIR  # what agy runs for a plugin's hooks
 contraagent call validate [--call PATH]  # what a plugin's Stop hook runs (default: $CONTRAAGENT_CALL)
+contraagent call serve [--call PATH]     # contraagent's MCP server, which a launch's coding agent starts
 contraagent check tasks.py:docs --config pipeline.toml --kwargs '{"units": ["alpha"]}'
                                          # a flow, checked without launching anything
 contraagent run tasks.py:docs --config pipeline.toml --kwargs '{"units": ["alpha"]}' [--run-id ID] [--resume]
@@ -141,7 +142,9 @@ def parser(command: str | None = "") -> argparse.ArgumentParser:
         sub, "notice", help="notices to a running task (contraagent docs tasks, Notices)", add_arguments=_no_arguments, run=_notice
     )
     nsub = notice.add_subparsers(dest="ncmd", required=True)
-    send = nsub.add_parser("send", help="send a notice to a task of a run, which its coding agent is handed at its next turn")
+    send = nsub.add_parser(
+        "send", help="send a notice to a task of a run, which its coding agent is handed at its next turn, a Python task as it next asks"
+    )
     send.add_argument("run_dir", help="the run's directory")
     send.add_argument("key", help="the task's key, as the run's plan names it")
     send.add_argument("text", help="what the task's coding agent is told; - reads it from stdin")
@@ -153,6 +156,13 @@ def parser(command: str | None = "") -> argparse.ArgumentParser:
     csub = call.add_subparsers(dest="ccmd", required=True)
     val = csub.add_parser("validate", help="check the output a call file names (a plugin's Stop hook)")
     val.add_argument("--call", default=None, help="the call file (default: $CONTRAAGENT_CALL)")
+    srv = csub.add_parser(
+        "serve",
+        help="serve the emit tool of a task's session over stdio, as an MCP server (a launch's coding agent starts it)",
+        epilog="the session is $CONTRAAGENT_SESSION and the attempt $CONTRAAGENT_ATTEMPT; exit status 2 when one of them "
+        "or the call file is missing, 0 when standard input closes",
+    )
+    srv.add_argument("--call", default=None, help="the call file (default: $CONTRAAGENT_CALL)")
 
     recording = add_command(
         sub,
@@ -255,15 +265,19 @@ def _notice(args) -> int:
     if not text.strip():
         print("a notice needs some text", file=sys.stderr)
         return 2
-    number = notices.send(notices.path_of(run_dir, args.key), text)
+    number = notices.send(notices.path_of(run_dir, args.key), text, sender="person")  # under no cap: refused only once the task ended
     if number is None:
         print(f"{args.key} has ended: the notice is not sent", file=sys.stderr)
         return 1
-    print(f"sent notice {number} to {args.key}; its coding agent is handed it at its next turn")
+    print(f"sent notice {number} to {args.key}; its coding agent is handed it at its next turn, a Python task as it next asks")
     return 0
 
 
 def _call(args) -> int:
+    if args.ccmd == "serve":
+        from contraagent._internal.contracts import mcp_server
+
+        return mcp_server.main(args.call)
     from contraagent._internal.contracts.calls import validate_call
 
     code, message = validate_call(args.call, sys.stdin.read() if not sys.stdin.isatty() else "")

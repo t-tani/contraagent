@@ -3,7 +3,7 @@
   "info": {
     "title": "contraagent monitor",
     "description": "Read-only views over a contraagent runs directory. Models: contraagent.monitor.api.",
-    "version": "3.9.0"
+    "version": "4.0.0"
   },
   "paths": {
     "/api/info": {
@@ -2042,6 +2042,109 @@
         "title": "EmbedBody",
         "description": "A page of its own, shown in a frame: one of the monitor's apps (`Monitor(apps=)`)\nby a path relative to the monitor (`apps/<name>/?run=<id>`, no leading `/`, so it\nholds behind any base path), or an http(s) URL. The frame's URL gets `theme`, `dark`\nor `light` as the monitor is shown. `height` is the frame's height in pixels; None:\nthe height of the screen under the monitor's header."
       },
+      "EmittedLife": {
+        "properties": {
+          "life": {
+            "type": "integer",
+            "title": "Life",
+            "description": "the life's number, from 0"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/EmittedRow"
+            },
+            "type": "array",
+            "title": "Rows",
+            "description": "its rows, in the order emitted"
+          },
+          "ended": {
+            "type": "boolean",
+            "title": "Ended",
+            "description": "the life ended, as the task ended or was deferred; false while the task runs in it, and for a life the end of the run's process cut"
+          },
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count",
+            "description": "how many rows the life holds, as its end counted them; null while it has not ended"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "life",
+          "rows",
+          "ended",
+          "count"
+        ],
+        "title": "EmittedLife",
+        "description": "One life of the task's emitted rows: one run of the task in one invocation of the run,\nevery attempt of it in that invocation included."
+      },
+      "EmittedMessage": {
+        "additionalProperties": false,
+        "description": "A task's emitted rows: on connect every row of each task that emits rows, then the\nrows each one emits after the previous message of it, under their lives, with each\nlife's `ended` and `count` as they are then. A reader adds each row it does not hold\n(by `life` and `seq`) to its life, and loses none when a connection starts over.",
+        "properties": {
+          "event": {
+            "const": "emitted",
+            "title": "Event",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/TaskEmitted"
+          }
+        },
+        "required": [
+          "event",
+          "data"
+        ],
+        "title": "EmittedMessage",
+        "type": "object"
+      },
+      "EmittedRow": {
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "title": "Seq",
+            "description": "its number in its life, from 0, in the order emitted"
+          },
+          "attempt": {
+            "type": "integer",
+            "title": "Attempt",
+            "description": "the attempt of the task that emitted it, from 0"
+          },
+          "session": {
+            "type": "string",
+            "title": "Session",
+            "description": "the session that emitted it: of an agent task, one session of its coding agent"
+          },
+          "at": {
+            "type": "string",
+            "title": "At",
+            "description": "when it was emitted (ISO 8601); empty when its line records no time"
+          },
+          "row": {
+            "title": "Row",
+            "description": "the row's JSON, an instance of the model its kind declares"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "seq",
+          "attempt",
+          "session",
+          "at",
+          "row"
+        ],
+        "title": "EmittedRow",
+        "description": "A row the task emitted (`emitted/<key>.jsonl`): its number in its life, the attempt and\nthe session that emitted it, when, and its JSON."
+      },
       "ExportInfo": {
         "properties": {
           "exported_at": {
@@ -3318,6 +3421,22 @@
             "title": "Output Of File",
             "default": ""
           },
+          "notified": {
+            "type": "boolean",
+            "title": "Notified",
+            "default": false
+          },
+          "emitted_life": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emitted Life"
+          },
           "flow_call": {
             "anyOf": [
               {
@@ -3796,26 +3915,53 @@
         "title": "NoteBody",
         "description": "Text beside the figures: what a part shows, how to read a number. `text` is\nmarkdown (paragraphs, lists, emphasis, code, http(s) links; any markup in it is shown\nas text). `tone` marks a note that warns (`attention`) or reports a failure (`failed`)."
       },
-      "NoticeEvent": {
+      "NoticeHanding": {
         "properties": {
-          "type": {
+          "session": {
             "type": "string",
-            "const": "notice",
-            "title": "Type"
+            "title": "Session",
+            "description": "the session: of an agent task, one session of its coding agent; of a Python task, an attempt"
           },
-          "text": {
+          "point": {
             "type": "string",
-            "title": "Text"
+            "title": "Point",
+            "description": "where: `start` and `resume` with a round's prompt, `turn` after a turn's tool calls, `final` as the agent would stop, `asked` as a Python task asked (`contraagent.notices()`); a later release may add another"
+          },
+          "at": {
+            "type": "string",
+            "title": "At",
+            "description": "when (ISO 8601)"
           }
         },
-        "additionalProperties": true,
+        "additionalProperties": false,
         "type": "object",
         "required": [
-          "type",
-          "text"
+          "session",
+          "point",
+          "at"
         ],
-        "title": "NoticeEvent",
-        "description": "A line of session bookkeeping: init, a retry, a rate-limit status, a custom message."
+        "title": "NoticeHanding",
+        "description": "One time a session of the task was handed a notice."
+      },
+      "NoticesMessage": {
+        "additionalProperties": false,
+        "description": "A task's notices, whole: on connect those of each task sent any, then a task's again\neach time they changed (a notice sent or refused, or handed to a session).",
+        "properties": {
+          "event": {
+            "const": "notices",
+            "title": "Event",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/TaskNotices"
+          }
+        },
+        "required": [
+          "event",
+          "data"
+        ],
+        "title": "NoticesMessage",
+        "type": "object"
       },
       "OtherEvent": {
         "properties": {
@@ -5049,6 +5195,12 @@
             "$ref": "#/components/schemas/CursorMessage"
           },
           {
+            "$ref": "#/components/schemas/EmittedMessage"
+          },
+          {
+            "$ref": "#/components/schemas/NoticesMessage"
+          },
+          {
             "$ref": "#/components/schemas/PanelMessage"
           },
           {
@@ -5332,6 +5484,27 @@
         "title": "ServiceSpan",
         "description": "One start of the service a claim name stands for (`services.jsonl`), with its stop."
       },
+      "SessionLineEvent": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "session_line",
+            "title": "Type"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "type",
+          "text"
+        ],
+        "title": "SessionLineEvent",
+        "description": "A session line: a line about the coding agent's session, not its conversation (its\nstart, a retry, a rate-limit status, an error, a hook's feedback, a custom message)."
+      },
       "SkippedHop": {
         "properties": {
           "credential": {
@@ -5578,7 +5751,7 @@
                   "$ref": "#/components/schemas/MessageEvent"
                 },
                 {
-                  "$ref": "#/components/schemas/NoticeEvent"
+                  "$ref": "#/components/schemas/SessionLineEvent"
                 },
                 {
                   "$ref": "#/components/schemas/RetryEvent"
@@ -6182,6 +6355,22 @@
             "title": "Row Extras",
             "description": "the columns of `rows` that are the pipeline's own (`Run(row_extras=)`), in the order they first appear"
           },
+          "emitted": {
+            "items": {
+              "$ref": "#/components/schemas/EmittedLife"
+            },
+            "type": "array",
+            "title": "Emitted",
+            "description": "the rows it emitted, by life; empty for a task whose kind emits none (the run feed's `emitted`)"
+          },
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/TaskNotice"
+            },
+            "type": "array",
+            "title": "Notices",
+            "description": "the notices sent to it and those of flow code refused, in the order of the log (the run feed's `notices`)"
+          },
           "task_detail_error": {
             "anyOf": [
               {
@@ -6206,6 +6395,30 @@
         ],
         "title": "TaskDetail",
         "description": "One task, by its key. Open: the `task_detail` callback merges its own keys\nin (a failing one leaves `task_detail_error` instead)."
+      },
+      "TaskEmitted": {
+        "additionalProperties": false,
+        "description": "Rows one task emitted, under their lives.",
+        "properties": {
+          "key": {
+            "description": "the task's key",
+            "title": "Key",
+            "type": "string"
+          },
+          "lives": {
+            "items": {
+              "$ref": "#/components/schemas/EmittedLife"
+            },
+            "title": "Lives",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "lives"
+        ],
+        "title": "TaskEmitted",
+        "type": "object"
       },
       "TaskIO": {
         "properties": {
@@ -6451,6 +6664,118 @@
         ],
         "title": "TaskLaunch",
         "description": "A live launch of the task (a child process, or an in-process marker with empty plugin/model/role/cmd)."
+      },
+      "TaskNotice": {
+        "properties": {
+          "number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number",
+            "description": "its number, from 0 in the order sent; null for a refused one"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "its text; of a refused one longer than the cap, its first characters (`length`)"
+          },
+          "sender": {
+            "type": "string",
+            "enum": [
+              "person",
+              "flow"
+            ],
+            "title": "Sender",
+            "description": "who sent it: `person` (`contraagent notice send`) or `flow` (`Pending.notify`)"
+          },
+          "life": {
+            "type": "integer",
+            "title": "Life",
+            "description": "the life of the task it was sent or refused in, from 0"
+          },
+          "at": {
+            "type": "string",
+            "title": "At",
+            "description": "when it was sent or refused (ISO 8601); empty when its line records no time"
+          },
+          "handed": {
+            "items": {
+              "$ref": "#/components/schemas/NoticeHanding"
+            },
+            "type": "array",
+            "title": "Handed",
+            "description": "each session it was handed to, in the order handed"
+          },
+          "refused": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ended",
+                  "full",
+                  "long"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refused",
+            "description": "why it was not sent: `ended`, the task's life had ended; `full`, the life held `max_notices` notices; `long`, it was longer than `max_notice_length`; null for a notice sent"
+          },
+          "length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Length",
+            "description": "a refused text's whole length in characters, when `text` holds only its first ones"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "number",
+          "text",
+          "sender",
+          "life",
+          "at"
+        ],
+        "title": "TaskNotice",
+        "description": "A notice sent to the task (`notices/<key>.jsonl`), or one of flow code that was\nrefused; in the order of the log."
+      },
+      "TaskNotices": {
+        "additionalProperties": false,
+        "description": "Every notice of one task, in the order of its log.",
+        "properties": {
+          "key": {
+            "description": "the task's key",
+            "title": "Key",
+            "type": "string"
+          },
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/TaskNotice"
+            },
+            "title": "Notices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "notices"
+        ],
+        "title": "TaskNotices",
+        "type": "object"
       },
       "TilesBody": {
         "properties": {

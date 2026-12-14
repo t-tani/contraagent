@@ -109,7 +109,10 @@ a test checks that the two are identical.</sub>
 
 The flow around the tasks is plain Python. Each `await` waits for a checked output,
 so loops and branches are ordinary code, and `asyncio.gather` runs flows at the same
-time.
+time. A task can also
+[emit rows while it runs](src/contraagent/docs/tasks.md#rows-a-task-emits-while-it-runs),
+which the flow acts on as they come, and flow code or a person can send a running task
+[notices](src/contraagent/docs/tasks.md#notices).
 
 `contraagent check` reports every problem in the pipeline and launches nothing. With
 `--stub`, `contraagent run` runs the whole flow on a stub agent, which writes each

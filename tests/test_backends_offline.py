@@ -210,7 +210,7 @@ def test_claude_records_what_its_stop_hook_sent_back():
     reader = StreamReader(Limits())
     reader.feed(feedback)
     assert reader.hook_errors == [["out.json: [lines] line 99 is past the end"]]
-    assert normalize_event(feedback)["type"] == "notice"
+    assert normalize_event(feedback)["type"] == "session_line"
 
 
 def test_omp_launches_see_only_their_plugin():

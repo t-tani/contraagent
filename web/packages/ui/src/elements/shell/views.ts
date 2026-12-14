@@ -68,6 +68,7 @@ export function tabView({ snap, viewRoute, derived, q, client, baseUrl }: TabVie
     case 'stream':
       return html`<ca-task-view .client=${client} .journal=${state.journal} .plan=${state.plan} base-url=${baseUrl} .run=${viewRoute.run}
         .taskKey=${viewRoute.key ?? latestTask(derived.rows)} .view=${viewRoute.view} .round=${viewRoute.round} .live=${live}
+        .emitted=${state.emitted} .notices=${state.notices}
         ?exported=${!!snap.info.export} ?replay-marks=${mixedReplay(summary)}></ca-task-view>`;
     default: {
       const name = viewRoute.tab.slice('panel:'.length);

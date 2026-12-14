@@ -33,6 +33,12 @@ A reply is one of:
   and no retry, which would write the same value;
 * `writes_nothing()`: the launch completes and leaves no file;
 * `fails(stop, reason)`: the launch ends on `stop` (default `error`);
+* for a task whose kind emits rows (`agent_task(emits=)`), `writes(value, emits=[row,
+  ...])`, `writes_nothing(emits=...)` or `fails(..., emits=...)`: the launch first emits
+  those rows, in order, through the `emit` tool of its contraagent MCP server, as the
+  coding agent does, which checks each one and appends it to the task's emitted rows log
+  or refuses it; `writes_example()` emits the example of a row first, unless the task
+  emitted one already;
 * `rate_limited(retry_after_s)`: a 429 (a quota refusal, with the cool-off it states), which
   moves the task to its next hop;
 * a callable `(StubLaunch) -> reply`: decided per launch;

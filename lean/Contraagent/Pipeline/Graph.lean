@@ -4,11 +4,13 @@ import Contraagent.Dispatch.Task
 # The task graph: keys, files and order
 
 What `Graph.add` of `src/contraagent/_internal/pipeline/graph.py` decides of a task call:
-its key, its output file, and the tasks it waits for, or why the call is refused.
+its key, its output file, and the tasks it waits for, or why the call is refused. And the
+task the graph gives the queue for a task it holds (`task_of`), of what the queue and a
+resume read of it.
 
-Left out: what a task is given (its params, its claims, its credential and working
-directory), its fingerprint and its origin, the passes of the loops around the call, and
-two declarations of one kind. A path is a POSIX path relative to `out/`.
+Left out: what a task is given (its params, its claims, its priority, its credential and
+working directory), its fingerprint and its origin, the passes of the loops around the
+call, and two declarations of one kind. A path is a POSIX path relative to `out/`.
 -/
 
 namespace Contraagent
@@ -24,11 +26,12 @@ structure Declaration where
   outputOf : Option (Kind × String) := none
   deriving Repr
 
-/-- A task the graph holds. `outputPath`: its output file; `fills`: the file is another
-task's, which it fills in (`output_of`). -/
+/-- A task the graph holds. `unit`: the unit of its call; `outputPath`: its output file;
+`fills`: the file is another task's, which it fills in (`output_of`). -/
 structure GraphNode where
   key : Key
   kind : Kind
+  unit : String := ""
   after : List Key := []
   outputPath : Option String := none
   fills : Bool := false
@@ -208,8 +211,16 @@ def addTask (s : GraphState) (decl : Declaration) (unit : String) (asked : Optio
             | some w => if after.contains w then after else after ++ [w]
             | none => after
           let node : GraphNode :=
-            { key := key, kind := decl.kind, after := deps.eraseDups, outputPath := path,
+            { key := key, kind := decl.kind, unit := unit, after := deps.eraseDups, outputPath := path,
               fills := decl.outputOf.isSome && path.isSome, flowCall := call }
           (insertNode s node base n, .ok node)
+
+/-- The task the graph gives the queue for the task it holds as `node` (`task_of`), of what
+the queue and a resume read of it: its kind, its unit (its key, for a call with no unit),
+its key and the tasks it waits for. `id`: the id `uuid4` makes for it as the graph makes it
+(`Task.id`). -/
+def GraphNode.task (node : GraphNode) (id : String) : Task :=
+  { kind := node.kind, unit := if node.unit.isEmpty then node.key else node.unit, key := node.key,
+    after := node.after, id := id }
 
 end Contraagent

@@ -94,6 +94,17 @@ export type Lineage = NonNullable<UpstreamTask['lineage']>[number];
 /** An input file among a task's params, with the task whose output it is and its check at the start. */
 export type TaskInputFile = S['TaskInputFile'];
 export type InputFileCheck = TaskInputFile['check'];
+/** One life of a task's emitted rows: its rows in the order emitted, and whether it ended. */
+export type EmittedLife = S['EmittedLife'];
+/** A row a task emitted: its number in its life, the attempt and session that emitted it, when, and its JSON. */
+export type EmittedRow = S['EmittedRow'];
+/** A notice sent to a task, or one of flow code that was refused, with each session it was handed to. */
+export type TaskNotice = S['TaskNotice'];
+export type NoticeHanding = S['NoticeHanding'];
+/** Who sent a notice: a person (`contraagent notice send`) or flow code (`Pending.notify`). */
+export type NoticeSender = TaskNotice['sender'];
+/** Why a notice of flow code was refused: the task's life ended, it held the most notices, or the text was too long. */
+export type NoticeRefusal = NonNullable<TaskNotice['refused']>;
 
 // --- transcripts -----------------------------------------------------------
 
@@ -106,7 +117,8 @@ export type ToolCallEchoEvent = S['ToolCallEchoEvent'];
 export type ToolResultEchoEvent = S['ToolResultEchoEvent'];
 /** Named apart from the DOM's `MessageEvent`. */
 export type TranscriptMessageEvent = S['MessageEvent'];
-export type NoticeEvent = S['NoticeEvent'];
+/** A line about the coding agent's session, not its conversation: its start, a retry, an error. */
+export type SessionLineEvent = S['SessionLineEvent'];
 export type RetryEvent = S['RetryEvent'];
 export type OtherEvent = S['OtherEvent'];
 
@@ -122,7 +134,7 @@ export type KnownTranscriptEvent =
   | ToolCallEchoEvent
   | ToolResultEchoEvent
   | TranscriptMessageEvent
-  | NoticeEvent
+  | SessionLineEvent
   | RetryEvent;
 
 const KNOWN_TYPES: ReadonlySet<string> = new Set<KnownTranscriptEvent['type']>([
@@ -136,7 +148,7 @@ const KNOWN_TYPES: ReadonlySet<string> = new Set<KnownTranscriptEvent['type']>([
   'message_start',
   'message_end',
   'turn_end',
-  'notice',
+  'session_line',
   'auto_retry_start',
 ]);
 

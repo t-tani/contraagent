@@ -33,6 +33,8 @@ def test_the_committed_schemas_are_current():
 
 def test_every_log_and_the_run_documents_have_a_schema():
     assert set(file_schemas.RECORDS) == {*layout.LOGS, layout.RUN_INFO, layout.CURSOR}
+    assert set(file_schemas.TASK_LOGS) == {layout.EMITTED, layout.NOTICES}  # a log per task, one schema per folder
+    assert {"emitted.schema.json", "notices.schema.json"} <= set(file_schemas.schemas())
 
 
 def _aliases(model: type[BaseModel]) -> set[str]:
@@ -81,8 +83,9 @@ def _undeclared(annotation: Any, value: Any, where: str) -> list[str]:
     return out + [u for k, v in value.items() if k in fields for u in _undeclared(fields[k].annotation, v, f"{where}.{k}")]
 
 
-def _check_run(run_dir: Path) -> None:
-    """Every record of `run_dir` holds to its model and writes only the fields it declares."""
+def _check_run(run_dir: Path) -> list[str]:
+    """Every record of `run_dir` holds to its model and writes only the fields it declares;
+    the task logs it checked."""
     for name, model in file_schemas.RECORDS.items():
         path = run_dir / name
         if not path.exists():
@@ -91,8 +94,17 @@ def _check_run(run_dir: Path) -> None:
         for row in rows:
             model.model_validate(row)
             assert not _undeclared(model, row, name), _undeclared(model, row, name)
+    checked = []
+    for folder, model in file_schemas.TASK_LOGS.items():
+        for path in sorted((run_dir / folder).glob("*.jsonl")):
+            for line in path.read_text().splitlines():
+                row = json.loads(line)
+                shape = type(model.model_validate(row).root)  # the one shape of the line
+                assert not _undeclared(shape, row, path.name), _undeclared(shape, row, path.name)
+            checked.append(f"{folder}/{path.name}")
     for path in sorted((run_dir / layout.CALLS).glob("*.json")):
         assert not _undeclared(CallFile, json.loads(path.read_text()), path.name)
+    return checked
 
 
 def test_the_format_fixture_holds_to_the_schemas():
@@ -103,7 +115,11 @@ class Verdict(BaseModel):
     ok: bool
 
 
-review = agent_task("check", instructions="Check the unit.", output=Verdict, max_turns=5, timeout_s=60, retries=0)
+class Finding(BaseModel):
+    id: str
+
+
+review = agent_task("check", instructions="Check the unit.", output=Verdict, emits=Finding, max_turns=5, timeout_s=60, retries=0)
 
 
 @python_task
@@ -114,14 +130,55 @@ def double(unit: str) -> str:
 async def _flow(units: list[str]):
     await asyncio.gather(*[double(u) for u in units])
     for unit in units:
+        checked = review(unit)
+        found = [finding async for finding in checked.emitted()]
         try:
-            await review(unit)
+            await checked
         except Exception:
             pass
+        for finding in found:
+            checked.notify(f"{finding.id}: seen")  # the task ended: refused, and the log records why
+
+
+def test_the_task_logs_schemas_take_every_line_their_writers_write(tmp_path):
+    from contraagent._internal.runs import emitted, notices
+
+    log = emitted.path_of(tmp_path, "survey-a")
+    log.parent.mkdir()
+    emitted.begin(log)
+    emitted.emit(log, {"id": "f1"}, max_emitted=None, attempt=0, session="0.abc")
+    emitted.finish(log)
+    told = notices.path_of(tmp_path, "survey-a")
+    told.parent.mkdir()
+    notices.send(told, "Look at the tests too.", sender="person")
+    notices.take(told, "0.abc", "turn")
+    notices.send(told, "too long", sender="flow", max_length=3)
+    notices.close(told)
+    notices.reopen(told)
+    assert _check_run(tmp_path) == ["emitted/survey-a.jsonl", "notices/survey-a.jsonl"]
+    lines = {folder: (tmp_path / folder / "survey-a.jsonl").read_text().splitlines() for folder in file_schemas.TASK_LOGS}
+    shapes = {
+        folder: [type(model.model_validate(json.loads(line)).root).__name__ for line in lines[folder]]
+        for folder, model in file_schemas.TASK_LOGS.items()
+    }
+    assert shapes == {
+        layout.EMITTED: ["LifeBegan", "RowEmitted", "LifeEnded"],
+        layout.NOTICES: ["NoticeSent", "NoticesHanded", "NoticeRefused", "NoticesClosed", "NoticesReopened"],
+    }
 
 
 def test_what_a_run_writes_holds_to_the_schemas(tmp_path):
     stub = StubAgent({"check-b": fails()}, default=writes_example())
     report = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, stub=stub).run(_flow, units=["a", "b"])
     assert (report.run_dir / layout.LAUNCHES).read_text()
-    _check_run(report.run_dir)
+    assert _check_run(report.run_dir) == [
+        "emitted/check-a.jsonl",
+        "emitted/check-b.jsonl",
+        "notices/check-a.jsonl",
+        "notices/check-b.jsonl",
+        "notices/python_double-a.jsonl",
+        "notices/python_double-b.jsonl",
+    ]
+    logs = sorted((report.run_dir / layout.NOTICES).glob("*.jsonl"))
+    lines = [json.loads(line) for path in logs for line in path.read_text().splitlines()]
+    assert {"refused", "closed"} <= {key for line in lines for key in line}

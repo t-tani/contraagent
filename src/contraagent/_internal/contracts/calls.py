@@ -8,11 +8,16 @@ skills, hooks); what changes per task is data. The runner writes that data to
      "params": {"path": "in/alpha.md"},
      "params_json_schema": {"title": "SummarizeParams", "type": "object", "properties": {...}},
      "output": {"path": ".../out/summarize/alpha.json", "format": "json", "from": "file",
-                "json_schema": {...}, "schema_ref": {...}, "commands": [...], "preserve": [...]}}
+                "json_schema": {...}, "schema_ref": {...}, "commands": [...], "preserve": [...]},
+     "emits": {"log": ".../emitted/summarize-alpha.jsonl", "json_schema": {...},
+               "schema_ref": {...}, "max_emitted": 20}}
 
 The same file is what the plugin's Stop hook reads (`contraagent call validate`,
 found through `CONTRAAGENT_CALL`), so the agent checks its output against the
 same schema and the same command validators the runner checks after the launch.
+`emits` is there for a task whose kind emits rows while it runs (`agent_task(emits=)`):
+contraagent's own MCP server (`contraagent call serve`, `contracts.mcp_server`) reads it
+to check each row the agent emits through its `emit` tool and to append it to the log.
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ import importlib
 import json
 import os
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
@@ -32,6 +38,7 @@ from contraagent._internal.contracts.rows import row_of, rows_file
 from contraagent._internal.contracts.validators import CommandValidator
 from contraagent._internal.dispatch.records import RecordModel
 from contraagent._internal.platform import envvars
+from contraagent._internal.runs.emitted import Emitted
 from contraagent._internal.runs.files import read_document, write_document
 
 
@@ -64,6 +71,23 @@ class CallOutput(RecordModel):
     preserve: list[str] = Field(default_factory=list)
 
 
+class CallEmits(RecordModel):
+    """The rows a task emits while it runs (`agent_task(emits=)`): what the `emit` tool of
+    contraagent's MCP server checks each one against, where it appends it, and how many a
+    life of the task may hold."""
+
+    #: The task's emitted rows log (`runs.emitted`, `emitted/<key>.jsonl`), absolute: the `emit`
+    #: tool appends to it; the agent never writes it.
+    log: str
+    #: The JSON Schema of one row, the `emit` tool's `inputSchema`.
+    json_schema: dict[str, Any] = Field(default_factory=dict)
+    #: The row's model to import, which checks each row; None when it cannot be imported
+    #: from another process (`schema_ref_of`), and then no row is emitted.
+    schema_ref: SchemaRef | None = None
+    #: The most rows a life of the task may hold (its kind's `max_emitted`); None: no cap.
+    max_emitted: int | None = None
+
+
 class CallFile(RecordModel):
     """One agent task's call: who it is, what it is given, what it must leave behind."""
 
@@ -81,6 +105,8 @@ class CallFile(RecordModel):
     output: CallOutput | None = None
     #: The task's working directory: where its command validators run, in the runner and in the hook.
     cwd: str = ""
+    #: The rows it emits while it runs, for a kind that declares them (`agent_task(emits=)`); None for any other.
+    emits: CallEmits | None = None
 
     def write(self, path: Path) -> Path:
         path = Path(path)
@@ -121,19 +147,28 @@ def schema_ref_of(schema: type[BaseModel]) -> SchemaRef | None:
 
 
 def import_schema(ref: SchemaRef) -> type[BaseModel] | None:
-    """The schema a `SchemaRef` names, or None when it cannot be imported here. Its
-    `search_path` goes first on `sys.path`, as the directory of a script `python` runs does,
-    and stays there: a validator of the schema may import a neighbour of its module when it
-    runs. This runs in the hook's own short process, so no other code shares that path."""
+    """The schema a `SchemaRef` names, or None when it cannot be imported here
+    (`imported_schema` says why). Its `search_path` goes first on `sys.path`, as the directory
+    of a script `python` runs does, and stays there: a validator of the schema may import a
+    neighbour of its module when it runs. This runs in the hook's own short process, or in
+    contraagent's MCP server, so no other code shares that path."""
+    found = imported_schema(ref)
+    return found if isinstance(found, type) else None
+
+
+def imported_schema(ref: SchemaRef) -> type[BaseModel] | str:
+    """The schema a `SchemaRef` names (`import_schema`), or why it cannot be imported here."""
     if ref.search_path and ref.search_path not in sys.path:
         sys.path.insert(0, ref.search_path)
     try:
         obj: Any = importlib.import_module(ref.module)
         for part in ref.qualname.split("."):
             obj = getattr(obj, part)
-    except Exception:  # the runner's own check is the backstop
-        return None
-    return obj if isinstance(obj, type) and issubclass(obj, BaseModel) else None
+    except Exception as exc:  # the runner's own check is the backstop
+        return f"{type(exc).__name__}: {exc}"
+    if isinstance(obj, type) and issubclass(obj, BaseModel):
+        return obj
+    return f"{ref.module}.{ref.qualname} is not a pydantic model"
 
 
 def call_prompt(call_path: Path, call: CallFile, instructions: str = "") -> str:
@@ -183,9 +218,73 @@ def call_prompt(call_path: Path, call: CallFile, instructions: str = "") -> str:
                 "(JSON pointers; `*` is every member of an array or object). Read the file first, "
                 "keep those values, and fill in the rest.",
             ]
+    if call.emits is not None:
+        lines += ["", emits_protocol(call)]
     if instructions:
         lines = [instructions.rstrip(), "", *lines]
     return "\n".join(lines)
+
+
+def emits_protocol(call: CallFile) -> str:
+    """What the prompt of a task whose kind emits rows (`call.emits`) says of them: how and
+    when to emit each one, what a refusal means, and the cap."""
+    cap = call.emits.max_emitted if call.emits is not None else None
+    text = (
+        "While you work, emit the rows of this task through the `emit` tool of the MCP server `contraagent`: "
+        "call it once for each row, as soon as you have the row, with the row's fields as the tool's arguments "
+        "(`emits.json_schema` in the call file is the schema of one row). The flow that runs this task receives "
+        "each row at once. A row is final once emitted: it cannot be changed or taken back, so emit a row only "
+        "when you are sure of it, and never emit the same row twice. The tool answers the number of the row. "
+        "When it refuses a row, it says why: correct a row that does not match the schema and emit it again; "
+        "after any other refusal, emit no more rows."
+    )
+    if cap is not None:
+        text += f" This task may emit {cap} {'row' if cap == 1 else 'rows'} at most."
+    if call.output is not None:
+        text += " The rows do not take the place of the output: leave the output as well."
+    return text
+
+
+#: How the rows a new session is told of begin (`told_words`).
+TOLD_HEADING = "Rows this task emitted before this session started"
+#: How many characters of rows a new session is told at most (`told_words`): the latest rows
+#: that fit, so that a long life does not make every later prompt longer without bound.
+TOLD_CHARS = 16_000
+
+
+def told_words(told: Sequence[Emitted], budget: int = TOLD_CHARS) -> str:
+    """What a new session of a task (a fresh hop or attempt) is told, after its prompt, of the
+    rows the task emitted so far in its current life (`runs.emitted.told`): each row with its
+    number, so that it emits none of them again; '' for none. The rows take `budget` characters
+    at most, the latest that fit; when some do not, it says how many rows the life holds and
+    that every one of them is in the log the call file names (`emits.log`), which the agent
+    reads."""
+    if not told:
+        return ""
+    lines = [f"row {row.seq}: {json.dumps(row.row, ensure_ascii=False)}" for row in told]
+    shown: list[str] = []
+    used = 0
+    for line in reversed(lines):
+        if used + len(line) + 1 > budget:
+            break
+        shown.insert(0, line)
+        used += len(line) + 1
+    final = "They are final: do not emit them again, and emit only rows that are not among them."
+    if len(shown) == len(lines):
+        head = f"{TOLD_HEADING}: an earlier session of this task emitted them, and the flow has them. {final}"
+    else:
+        life = told[0].life
+        where = (
+            "Every one of them is in the log that `emits.log` in the call file names, one JSON object per line: "
+            f'the rows of this life are its lines with `"life": {life}` that hold a `"row"`, numbered by `"seq"`. '
+            "Read them there before you emit a row."
+        )
+        last = f"the last {len(shown)} of them follow" if shown else "none of them fits here"
+        head = (
+            f"{TOLD_HEADING}: an earlier session of this task emitted {len(lines)} rows, and the flow has them. "
+            f"{final} {where} Of the rows, {last}."
+        )
+    return "\n".join([head, *shown])
 
 
 def inline_prompt(call: CallFile, instructions: str = "") -> str:

@@ -96,6 +96,8 @@ through the monitor's API, which is public.
 | `rests.jsonl` | each start and end of a credential's quota rest | yes: `rests.schema.json` |
 | `services.jsonl` | each start and stop of a service | yes: `services.schema.json` |
 | `cursor.json` | a resume cursor (`CursorStore`), when a pipeline keeps one | yes: `cursor.schema.json` |
+| `emitted/<key>.jsonl` | the rows a task emitted while it ran, by life | yes: `emitted.schema.json` |
+| `notices/<key>.jsonl` | the notices sent to a task, each handing of them to a session, and the refused notices of flow code | yes: `notices.schema.json` |
 | `calls/<key>.json` | the call file an agent task's launch was given | yes: the model `contraagent.backends.CallFile` |
 | `out/` | the tasks' outputs, at the paths their kinds' `output_name` gives | yes: each one's schema is its task's output; for rows, each line's is the row's model |
 | `out/<...>.message.txt` | the whole final message beside an output taken out of it (`unwrap`) | yes: plain text |
@@ -104,6 +106,10 @@ through the monitor's API, which is public.
 | `inflight/<key>.json` | a marker per task that is running | run format only |
 | `streams/<file>.stream.jsonl` | each agent task's transcript | the path only: the lines are the coding agent's |
 | `trends.json` | the monitor's digest of a finished run, made again from the logs whenever they change | no |
+
+In a path, `<key>` is the task's key with every character but a letter, a digit, `-`,
+`_` and `.` made `_`: the rows of `python:fetch_pages-api` are in
+`emitted/python_fetch_pages-api.jsonl`.
 
 Beside the run directory, `runs/<run>.lock` is the run lock, and a relay keeps its
 place in `<runs-dir>.relay.json` ([the hub](hub.md)); neither is public. A
@@ -128,6 +134,8 @@ This release writes run format 1 and reads run format 1. A `run.json` without
 | `rests.jsonl` | `rests.schema.json` (one line) |
 | `services.jsonl` | `services.schema.json` (one line) |
 | `cursor.json` | `cursor.schema.json` |
+| `emitted/<key>.jsonl` | `emitted.schema.json` (one line) |
+| `notices/<key>.jsonl` | `notices.schema.json` (one line) |
 | the config file (`pipeline.toml`) | `pipeline.schema.json` |
 
 - **What changes the run format**: a record or a field removed or renamed, a field

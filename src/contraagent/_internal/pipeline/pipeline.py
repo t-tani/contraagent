@@ -20,12 +20,20 @@ Under it is the engine (`execution`, `routing`, `dispatch`): a `Run` directory
 with its journal and lock, a `RoutingPlan` from the config file and each
 task's declared defaults, an `AgentRunner` with failover and retry, and a
 `WorkQueue`. Use those directly for anything this does not cover.
+
+While a task runs, it and the flow cooperate through two logs of the run (`_Wiring`): the
+rows the task emits (`runs.emitted`), which the queue's loop polls at each pass and gives
+the flow driver, and the notices flow code sends it (`Pending.notify`, `runs.notices`).
+`lean/Contraagent/Pipeline/Pipeline.lean` describes how the run joins the queue, the
+driver, the graph, those logs and the journal; the `Run` begins and ends the lives of the
+logs as the queue reports each task (`Run._on_event`).
 """
 
 from __future__ import annotations
 
 import functools
 import inspect
+import json
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -33,15 +41,18 @@ from pathlib import Path
 from types import GeneratorType
 from typing import Any
 
+from pydantic import ValidationError
+
 from contraagent._internal.backends import Backend, create_backend, known_agents
 from contraagent._internal.contracts.input_file import checked_roots, missing_roots
 from contraagent._internal.dispatch.entry import run_sync
 from contraagent._internal.dispatch.flow import SECOND_RUN, FlowCall, FlowDriver, driven_here, generator_flow_error, never_awaited
 from contraagent._internal.dispatch.interceptors import ResultEnricher, TaskScope
-from contraagent._internal.dispatch.queue import GRACE_S, OVERDUE_S, RETRY_WAIT_S, THROTTLE_S
+from contraagent._internal.dispatch.queue import GRACE_S, OVERDUE_S, RETRY_WAIT_S, THROTTLE_S, WorkQueue
 from contraagent._internal.dispatch.task import (
     STOP_CANCELLED,
     STOP_DEFERRED,
+    STOP_DUPLICATE_KEY,
     STOP_INVALID_INPUT,
     STOP_PARTIAL,
     STOP_SKIPPED,
@@ -49,24 +60,33 @@ from contraagent._internal.dispatch.task import (
     Task,
     TaskResult,
 )
+from contraagent._internal.errors import ContraagentError
 from contraagent._internal.execution import teardown as _teardown
 from contraagent._internal.execution.adapter import McpServers
 from contraagent._internal.execution.changes import EXCLUDE
 from contraagent._internal.execution.python_tasks import recording
 from contraagent._internal.execution.recording import MAX_FILE_MB, UNDECLARED, Recorder, Replay, undeclared_warnings
 from contraagent._internal.execution.resume_from import EarlierRun
-from contraagent._internal.execution.run import Run, resume_skip
+from contraagent._internal.execution.run import EmittedCount, Run, emitted_counts, named_life, resume_skip, skipped_emitted
 from contraagent._internal.execution.runner import AgentRunner, RetryingRunner
 from contraagent._internal.execution.services import Service, Services
 from contraagent._internal.pipeline.adapter import SpecAdapter
 from contraagent._internal.pipeline.check import CheckReport, check_flow
 from contraagent._internal.pipeline.graph import MAX_PASSES, Graph, called_as
 from contraagent._internal.pipeline.reach import reachable
-from contraagent._internal.routing.config import ConfigError, PerTask, PipelineConfig
-from contraagent._internal.routing.plan import Overrides, RoutingError, RoutingPlan, call_credential_problems, check_task_tables
+from contraagent._internal.routing.config import NOTICE_KEYS, ConfigError, PerTask, PipelineConfig
+from contraagent._internal.routing.plan import (
+    Overrides,
+    RoutingError,
+    RoutingPlan,
+    call_credential_problems,
+    check_task_tables,
+    notice_caps,
+)
 from contraagent._internal.routing.preflight import PreflightPolicy, PreflightStopped, check_policy
 from contraagent._internal.routing.quota import QuotaRule
-from contraagent._internal.runs import layout
+from contraagent._internal.runs import emitted, layout, notices
+from contraagent._internal.runs.emitted import Emitted
 from contraagent._internal.runs.names import check_portable, portable
 
 
@@ -93,9 +113,10 @@ class RunReport:
 
     `summary` is the queue's (`wall_s`, `finished`, `ok`, `by_stop`, `by_kind`,
     `deferred`) plus the attempts this call journaled (`attempt_totals`), and
-    `record_failures` when a record of the run could not be written: the count by file
-    name, or by folder for a record kept one file per task or kind (`streams`,
-    `inflight`; `Pipeline.run` says which records). A `partial` result is ok, so `ok` holds
+    `record_failures` when a record of the run could not be written, or an emitted rows log
+    could not be read as the run looked for new rows: the count by file name, or by folder
+    for a record kept one file per task or kind (`streams`, `inflight`, `emitted`;
+    `Pipeline.run` says which records). A `partial` result is ok, so `ok` holds
     with one; `partial` lists them (`by_stop` counts them).
 
     A deferred task (stop `deferred`: not launched, nothing spent) is not a failure: it is
@@ -183,6 +204,162 @@ class _AsStarting:
                 self._on_refused(refused)
             return refused
         return self._runner.run(task)
+
+
+class _Wiring:
+    """What `Pipeline.run_async` joins beside the queue's own callbacks, as
+    `lean/Contraagent/Pipeline/Pipeline.lean` says, for the emitted rows and the notices of the
+    run's tasks; the `Run` begins and ends their lives as the queue reports each task.
+
+    * The poll (`poll`, at each pass of the queue's loop, before the driver settles): each new
+      row of the current life of a task that the queue holds as running and whose life began in
+      this invocation (`Run._lives`) goes to the driver (`FlowDriver.emitted`). A task that
+      waits for its retry is not polled: its rows go to the driver once the retry runs, or with
+      its result. Each log is kept by its place (`runs.emitted.EmittedLog`), so a pass reads only
+      the rows appended since the one before.
+    * The count (`count`) a result gives the driver (`follow_up(result, emitted=)`): of a task a
+      resume skipped, the rows of the life its last journal row names (`skipped_emitted`); of a
+      task whose life began in this invocation, the rows of its current life, which ended; else
+      none, as of a task cancelled or deferred before it started.
+    * The value of a row (`row_value`): the row, read from the task's log (the current life of a
+      task that ran, the recorded life of one a resume skipped), as an instance of the model its
+      kind emits.
+    * A notice of flow code (`notify`), under its kind's caps (`notice_caps`). Before the driver
+      gives the queue the tasks the flow's first step created (`attach`), a notice to one of them
+      begins its new life first, as the queue's `queued` does once it takes the task.
+
+    `last`: each key's last journal row as the invocation began, which the resume's skip reads
+    (empty for a run that does not resume); `emitted_count`: what the resume reads of the
+    emitted rows logs (`emitted_counts`)."""
+
+    def __init__(
+        self, run: Run, graph: Graph, config: PipelineConfig, last: Mapping[str, Mapping[str, Any]], emitted_count: EmittedCount
+    ) -> None:
+        self._run, self._graph, self._config = run, graph, config
+        self._last, self._emitted_count = last, emitted_count
+        self.driver: FlowDriver | None = None
+        # By key whose life began in this invocation: how many of its rows the poll gave the driver.
+        self._polled: dict[str, int] = {}
+        # The keys whose result the driver was given, and of them those a resume skipped.
+        self._finished: set[str] = set()
+        self._skipped: set[str] = set()
+        # Each key's rows as last read, by number (`_read`).
+        self._rows: dict[str, Sequence[Emitted]] = {}
+        # Each key's emitted rows log, read by its place: each read reads what was appended since.
+        self._logs: dict[str, emitted.EmittedLog] = {}
+        self._attached = False
+        self._queue: WorkQueue | None = None
+        # The keys whose log the poll could not read at its last pass.
+        self._unread: set[str] = set()
+
+    def attach(self, driver: FlowDriver, queue: WorkQueue) -> None:
+        """Attach `driver` to `queue` (`FlowDriver.attach`), and poll at each pass of the queue's
+        loop, before the driver settles."""
+        driver.attach(queue)
+        queue.between_passes = self._between_passes
+        self._queue = queue
+        self._attached = True
+
+    async def _between_passes(self) -> bool:
+        assert self.driver is not None
+        self.poll()
+        return await self.driver.settle()
+
+    def _log(self, key: str) -> emitted.EmittedLog:
+        """The emitted rows log of `key`, kept: each pass reads only what was appended to it."""
+        log = self._logs.get(key)
+        if log is None:
+            log = self._logs[key] = emitted.EmittedLog(emitted.path_of(self._run.dir, key))
+        return log
+
+    def _read(self, key: str) -> Sequence[Emitted]:
+        """The rows of `key`'s life the flow is given, as the log holds them now: the life the
+        last journal row names of a task a resume skipped, else the current life."""
+        if key in self._skipped:
+            row = self._last.get(key)
+            life = named_life(row) if row is not None else None
+            rows = self._log(key).rows_of(life) if life is not None else ()
+        else:
+            rows = self._log(key).told()
+        self._rows[key] = rows
+        return rows
+
+    def poll(self) -> None:
+        """Give the driver each row of a running task that it was not given yet (`Pipeline.lean`'s
+        `poll`): a task the queue holds as running, not one that waits for its retry. A log that
+        cannot be read now is said and counted once (`Run._record_failed`), and read again at the
+        next pass."""
+        assert self.driver is not None
+        running = {task.key for task in self._queue._running.values()} if self._queue is not None else set()
+        for key in list(self._run._lives):
+            if key in self._finished or key not in running:
+                continue
+            try:
+                held = len(self._read(key))
+            except OSError as exc:
+                if key not in self._unread:  # said once until it reads again
+                    self._unread.add(key)
+                    self._run._record_failed(layout.EMITTED, exc, key, self._log(key).path, done="read")
+                continue
+            self._unread.discard(key)
+            for _ in range(self._polled.get(key, 0), held):
+                self.driver.emitted(key)
+            self._polled[key] = max(held, self._polled.get(key, 0))
+
+    def count(self, result: TaskResult) -> int:
+        """How many rows `result` counts (`Pipeline.lean`'s `resultOf`)."""
+        key = result.task.key
+        if result.stop == STOP_DUPLICATE_KEY:
+            return 0
+        self._finished.add(key)
+        if result.stop == STOP_SKIPPED:
+            self._skipped.add(key)
+            return skipped_emitted(self._last, key, self._emitted_count)
+        if key not in self._run._lives:
+            return 0
+        try:
+            return len(self._read(key))
+        except OSError:  # its rows are those the poll found
+            return self._polled.get(key, 0)
+
+    def row_value(self, key: str, number: int) -> Any:
+        """The row of `number` of the task of `key`, as an instance of its kind's model, read
+        from the JSON its log holds as JSON (`model_validate_json`), as the `emit` tool checks an
+        agent's row: a strict model takes a date from its JSON text, never from a Python string.
+        ContraagentError when the log no longer holds it or it does not read under the model."""
+        rows = self._rows.get(key)
+        try:
+            if rows is None or number >= len(rows):
+                rows = self._read(key)
+            row = rows[number]
+        except (OSError, IndexError) as exc:
+            where = self._log(key).path.as_posix()
+            raise ContraagentError(f"{key}: row {number} of its emitted rows cannot be read from {where}: {exc}") from exc
+        model = self._graph.emits_model(key)
+        if model is None:
+            return row.row
+        try:
+            return model.model_validate_json(json.dumps(row.row, ensure_ascii=False))
+        except ValidationError as exc:
+            raise ContraagentError(f"{key}: row {number} of its emitted rows does not read as {model.__name__}: {exc}") from exc
+
+    def notify(self, task: Task, text: str) -> None:
+        """Send `task` a notice of flow code (`Pipeline.lean`'s `notify`): its log records it,
+        and a refused one with why. One that cannot be written the run says and counts. Flow
+        code is told neither its number nor whether it was refused (`Pending.notify`)."""
+        log = notices.path_of(self._run.dir, task.key)
+        spec = self._graph.spec_of(task.key)
+        if spec is not None and spec.executor == "agent":
+            count, length = notice_caps(self._config, spec.kind, spec.config, spec.base_kind)
+        else:
+            declared = {key: getattr(spec, key, None) for key in NOTICE_KEYS}  # `@python_task(max_notices=, ...)`
+            count, length = notice_caps(self._config, task.kind, declared, python=True)
+        try:
+            if not self._attached:  # the queue takes it as the driver attaches: its life begins now
+                notices.reopen(log)
+            notices.send(log, text, sender="flow", max_notices=count, max_length=length)
+        except OSError as exc:
+            self._run._record_failed(layout.NOTICES, exc, task.key, log)
 
 
 def attempt_totals(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -465,8 +642,10 @@ class Pipeline:
         * the output files: no two kinds, reachable ones included, whose `output_name`
           templates name one file;
         * each kind: an agent task's output schema has a JSON Schema and can be imported
-          by the in-session hook (in a fresh interpreter, as the hook does); its command
-          validators' programs are on PATH;
+          by the in-session hook (in a fresh interpreter, as the hook does); the model of
+          the rows it emits (`emits`) the same, by contraagent's MCP server, on a launch
+          with tools whose role, when it names its tools, names `mcp__contraagent__emit`;
+          its command validators' programs are on PATH;
         * each plugin a task loads, its own and those of `skills_from`: `plugin lint`;
         * `mcp_servers`, called for each agent task created whose params are known (none
           waits for another task's output): it raises nothing and returns servers;
@@ -522,15 +701,18 @@ class Pipeline:
 
         `resume_from` names another run of the runs directory, which a new run id resumes
         from: it skips, by the same rule, every task that run finished, and runs the rest;
-        it starts from a copy of that run's `out/`, `pipeline/` and `definitions/`, and each
-        task it skips gets a journal row naming that run (`resumed_from`). A run that does
+        it starts from a copy of that run's `out/`, `emitted/`, `notices/`, `pipeline/` and
+        `definitions/`, and each task it skips gets a journal row naming that run
+        (`resumed_from`). A run that does
         not exist, or that another process drives, is refused (`EarlierRunError`), and so is
         `resume_from` with `resume=True` or with a replay, or naming `run_id` itself
         (ValueError). `contraagent docs tasks` says what is copied and what is not.
 
         A record that only the monitor reads (the plan, a transcript, a running marker, ...)
         and that cannot be written is said in a warning line of the run's log and counted in
-        `RunReport.summary["record_failures"]`; the run and its tasks go on. A journal row
+        `RunReport.summary["record_failures"]`; the run and its tasks go on. So is an emitted
+        rows log that the run cannot read as it looks for new rows; it reads it again at its
+        next pass. A journal row
         is different, since a resume reads the journal: the run goes on to its end, then
         raises `ContraagentError`, which names the journal and the first error, and leaves
         the run unfinished for a resume. A journal or a `run.json` that cannot be read, and
@@ -684,6 +866,12 @@ class Pipeline:
                 if row is not None:
                     run.record_taken_over(result, row, earlier.run_id)
 
+            # Each key's last journal row as the invocation begins, which the resume's skip and the
+            # count of a skipped task's rows read; the emitted rows logs of the run, the earlier
+            # run's copied into it.
+            last = earlier.last_rows if earlier is not None else run.journal.last_rows() if resume else {}
+            counts = emitted_counts(run.dir)
+            wiring = _Wiring(run, graph, self.config, last, counts)
             driver = FlowDriver(
                 waits_for=graph.waits_for,
                 answer=graph.answer,
@@ -691,15 +879,19 @@ class Pipeline:
                 holds=graph.holds,
                 replay=earlier.places if earlier is not None else run.journal.places() if resume else None,
                 on_give=take_over if earlier is not None else None,
+                row_value=wiring.row_value,
             )
+            wiring.driver = driver
             graph.driver = driver
+            graph.notify = wiring.notify
             run.journal.filled_after = graph.filled_after
             run.journal.filled_file = graph.filled_file
             run.journal.output_file = graph.output_file
+            run.journal.emits = graph.emits
 
             def follow_up(result: TaskResult) -> list[Task]:
                 graph.record(result)
-                return driver.follow_up(result)
+                return driver.follow_up(result, emitted=wiring.count(result))
 
             with graph.building(), driver.driving(), never_awaited() as forgotten:
                 try:
@@ -768,6 +960,7 @@ class Pipeline:
                         enrichers=enrichers,
                     )
                     graph.new_kind = lambda spec: self._route(spec, runner)
+                    adapter.kind_config = runner.config  # a call file's max_emitted is its kind's, as routed
                     graph.check_credential = lambda kind, credential, cwd: call_credential_problems(
                         runner.configs[kind],
                         runner.routers.get(kind),
@@ -799,11 +992,12 @@ class Pipeline:
                         follow_up=follow_up,
                         resume=resume,
                         skip=resume_skip(
-                            earlier.last_rows if earlier is not None else run.journal.last_rows(),
+                            last,
                             run.journal.reruns,
                             graph.output_reads,
                             warn=lambda line: run.progress(line, warning=True),
                             unfinished=earlier.unfinished if earlier is not None else run._unfinished,
+                            emitted_count=counts,
                         )
                         if resume or earlier is not None
                         else None,
@@ -812,7 +1006,7 @@ class Pipeline:
                     )
                     driver.past_grace = queue.past_hard_stop
                     journaled = len(run.rows())
-                    driver.attach(queue)  # the tasks created so far are queued
+                    wiring.attach(driver, queue)  # the tasks created so far are queued
                     summary = await queue.run_async()
                 finally:
                     try:

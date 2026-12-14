@@ -50,10 +50,11 @@ steps, or on a thread where no event loop runs (`settle_here`, `finish_here`, fo
 `contraagent check`). When the drain ends, no callback is ready: every flow call waits
 for a task's result, which only the driver gives, or for a flow call that waits in
 turn. That is the flows' quiescence, exact by construction. `follow_up` only keeps a
-result. The drain gives the kept results to the flow code one at a time, in the order
-they came, and after each one lets the flow calls run until every one waits again. So
-the steps of the flow calls run in the order the results are given, whatever thread or
-callback of the event loop ran meanwhile, and every step follows from one result. On
+result, and `emitted` a row. The drain gives the kept results to the flow code one at a
+time, in the order they came, and after each one lets the flow calls run until every
+one waits again. So the steps of the flow calls run in the order the results are given,
+whatever thread or callback of the event loop ran meanwhile, and every step follows
+from one result; the same holds of rows, which the drain gives before results. On
 a resume (`replay`), the results of skipped tasks are given before the results of tasks
 that ran, and of those that have come, the one the journal of the run's earlier attempts
 recorded first is given first. So a flow whose code depends on the order its tasks
@@ -79,6 +80,8 @@ the driver:
   with it, and the parent receives it where it awaits the child.
 * `holds(value) -> keys`: the keys of the tasks whose results `value`, what a flow call
   returned, holds (a typed layer's references to tasks). Default: none.
+* `row_value(key, number) -> value`: what an `EmittedRows` gives for the row of that
+  number (from 0) that the task of `key` emitted. Default: the number.
 
 Rules:
 
@@ -94,9 +97,32 @@ Rules:
 * The tasks a closed flow call created run to their end, as a task nothing awaits does,
   but a `Task.cancellable` one: once the flow call that created it and every flow call
   that waited for it are closed, and no flow call waits for it (each `await` waits on a
-  future of its own, which closing its flow call cancels), the driver cancels it
-  (`WorkQueue.cancel`; before `attach`, as it attaches). A flow call that returns or
-  raises does not cancel what it created.
+  future of its own, which closing its flow call cancels, and no `EmittedRows` of it is
+  open), the driver cancels it (`WorkQueue.cancel`; before `attach`, as it attaches). A
+  flow call that returns or raises does not cancel what it created.
+* A task may emit rows while it runs, each final once emitted (**emitted rows**). The
+  queue's poll gives the driver each new row of a running task (`emitted(key)`), and a
+  result counts the rows its task's life emitted in all (`follow_up(result, emitted=n)`;
+  for a task skipped on a resume, those its recorded life had). Flow code reads a task's
+  rows through an `EmittedRows` (`iterate(item)`, what `Pending.emitted()` returns), which
+  queues the task as a wait does: `async for row in rows` gives each row once, in the
+  order the task emitted them, from the first, whatever another `EmittedRows` read, and
+  ends once the task's result is given, whatever the task ended with. The driver gives
+  rows as it gives results, one at a time and letting the flow calls run after each: a
+  row that came before any result, and a result only after every row it counts, so the
+  rows of a task skipped on a resume come right before its result, in the order of
+  `replay`. A row reaches the flow call that reads it as its task's result would (its
+  frontier, what it received). The driver decides only how many rows there are and in
+  which order they come; the value of each is `row_value(key, number)`, the row's
+  number by default. An `EmittedRows` is read in the flow call that created it: each
+  flow call that reads a task's rows makes its own (RuntimeError in another).
+* Closing an `EmittedRows` before its end (`await rows.aclose()`, or the end of
+  `async with rows:`) tells the driver that its flow call stopped reading: a
+  `Task.cancellable` task that a flow call created and whose result was not given is
+  cancelled when no flow call waits for it any more (no await of it goes on and no other
+  `EmittedRows` of it is open), whether or not the flow call that created it is closed.
+  One left open (a `break` out of `async for`) closes as its flow call ends, which cancels
+  nothing by itself.
 * A **time box** (`time_box(coroutine, deadline_s=, ...)`) runs the coroutine as a
   flow call with a deadline of its own, counted from its creation: every task created
   in it, or in a flow call it starts, carries its `TimeBox` (`Task.time_boxes`,
@@ -137,12 +163,13 @@ Rules:
   (`FlowCall.raised_by`). An exception of flow code's own (not a task's outcome) is a
   flow error wherever a parent catches it (`flow_errors()`).
 * A flow call that still waits once the flows are quiescent, while no task the driver
-  queued is still to give its result, waits for what nothing will answer (an
-  `asyncio.Event` nobody sets, a `Queue` nobody fills): `settle` closes it, its `error`
-  a RuntimeError that names where it waits. Its code is cancelled (CancelledError). Code
-  that catches the cancellation and waits again for what nothing will answer does not
-  keep the run from ending: the flow call is recorded `closed` all the same, and its
-  code does not run again.
+  queued is still to give its result and no row is kept, waits for what nothing will
+  answer (an `asyncio.Event` nobody sets, a `Queue` nobody fills): `settle` closes it,
+  its `error` a RuntimeError that names where it waits. Its code is cancelled
+  (CancelledError). Code that catches the cancellation and waits again for what nothing
+  will answer does not keep the run from ending: the flow call is recorded `closed` all
+  the same, and its code does not run again. One that waits for a row of a task waits
+  for a task the driver queued, which is still to give its result: it is never closed so.
 * `finish()` cancels every flow call still running once the queue has run (recorded
   `closed`), in the order of their creation, and every other Task on the flow loop.
 * An unawaited task is one the flow code created and never used: no flow call awaited
@@ -216,6 +243,13 @@ class Holds(Protocol):
     def __call__(self, value: Any, /) -> Iterable[str]: ...
 
 
+class RowValue(Protocol):
+    """`row_value(key, number)`: what an `EmittedRows` gives for the row of that number
+    (from 0) that the task of `key` emitted; by default the number itself."""
+
+    def __call__(self, key: str, number: int, /) -> Any: ...
+
+
 class OnFlowCall(Protocol):
     """`on_flow_call(event, call)`: a flow call was created (`event` `"create"`, before its
     code runs), was put on record (`"start"`, at the first thing it does that a run shows),
@@ -270,6 +304,15 @@ class _Box:
     grace_s: float
     slack_s: float
     finishing_kinds: tuple[str, ...]
+
+
+@dataclass(frozen=True, eq=False)
+class _Kept:
+    """A result as the driver keeps it until it gives it: the result, and how many rows its
+    task's life emitted in all, each of which the flow code is given before it."""
+
+    result: TaskResult
+    emitted: int = 0
 
 
 @dataclass(frozen=True, eq=False)
@@ -388,6 +431,8 @@ class FlowCall:
     _stopped: BaseException | None = field(default=None, init=False, repr=False)
     # The keys of the cancellable tasks it created or waited for (`Task.cancellable`).
     _cancellable: set[str] = field(default_factory=set, init=False, repr=False)
+    # The `EmittedRows` its code created, in that order: they close as it ends.
+    _rows: list[EmittedRows[Any]] = field(default_factory=list, init=False, repr=False)
     # The top flow call it was started in (itself for a top flow call).
     _top: FlowCall | None = field(default=None, init=False, repr=False)
     # For a top flow call: how many of the flow calls started in it (itself included) run.
@@ -421,7 +466,8 @@ class FlowDriver:
     `replay`, on a resume: each task key's place in the journal of the run's earlier
     attempts (the index of its last journal row); the results of skipped tasks are given
     to the flow code in that order (see the module docstring). `on_give(result)` is called
-    with each result as the flow code is given it, in that order.
+    with each result as the flow code is given it, in that order. `row_value(key, number)`:
+    the value an `EmittedRows` gives for each row (see the module docstring).
     """
 
     def __init__(
@@ -435,12 +481,14 @@ class FlowDriver:
         slow_step_s: float = 1.0,
         replay: Mapping[str, int] | None = None,
         on_give: Callable[[TaskResult], None] | None = None,
+        row_value: RowValue | None = None,
     ) -> None:
         self._waits_for = waits_for or _task_itself
         self._on_give = on_give
         self._answer = answer or (lambda item, result: result)
         self._on_flow_call = on_flow_call or (lambda event, call: None)
         self._holds: Holds = holds or (lambda value: ())
+        self._row_value: RowValue = row_value or (lambda key, number: number)
         #: Whether the queue is past its grace window; `attach()` sets the queue's
         #: `past_hard_stop` when none is given.
         self.past_grace: Callable[[], bool] | None = past_grace
@@ -474,10 +522,19 @@ class FlowDriver:
         self._own_errors: list[FlowCall] = []
         self._outbox: list[Task] = []
         # The results not yet given to the flow code, in the order they came.
-        self._results: collections.deque[TaskResult] = collections.deque()
+        self._results: collections.deque[_Kept] = collections.deque()
         # The results of skipped tasks not yet given, by their key's place in `replay`.
-        self._replayed: list[tuple[int, int, TaskResult]] = []
+        self._replayed: list[tuple[int, int, _Kept]] = []
         self._arrived = itertools.count()
+        # The rows of running tasks that came and were not given yet, the key of each, in the
+        # order they came.
+        self._kept: collections.deque[str] = collections.deque()
+        # For each key, how many of its rows were given to the flow code.
+        self._rows_given: dict[str, int] = {}
+        # Every `EmittedRows` flow code created, in that order (the `id` of each is its place
+        # here), and the same by the key of the task whose rows each reads.
+        self._emitted_rows: list[EmittedRows[Any]] = []
+        self._rows_of: dict[str, list[EmittedRows[Any]]] = {}
         self._queue: WorkQueue | None = None
         self._main: asyncio.AbstractEventLoop | None = None
         self._driving = False
@@ -565,29 +622,50 @@ class FlowDriver:
         for key in doomed:
             queue.cancel(key)
 
-    def follow_up(self, result: TaskResult) -> list[Task]:
+    def follow_up(self, result: TaskResult, *, emitted: int = 0) -> list[Task]:
         """`WorkQueue`'s `follow_up`: keep the result for the flow code, which receives it at
         the next drain, when the queue next settles (one result at a time, in the order they
-        came; a skipped task's on a resume, in the order of `replay`). Queues nothing itself:
-        an empty list."""
-        place = self._replay.get(result.task.key) if result.stop == STOP_SKIPPED else None
+        came; a skipped task's on a resume, in the order of `replay`). `emitted`: how many
+        rows the task's life emitted in all (for a task skipped on a resume, those its
+        recorded life had); the flow code is given each of them before the result. Queues
+        nothing itself: an empty list."""
+        key = result.task.key
+        place = self._replay.get(key) if result.stop == STOP_SKIPPED else None
+        kept = _Kept(result, emitted)
         if place is not None:
-            heapq.heappush(self._replayed, (place, next(self._arrived), result))
+            heapq.heappush(self._replayed, (place, next(self._arrived), kept))
         else:
-            self._results.append(result)
-        if self._waiters.get(result.task.key) and self._queue is not None and self._main is not None and not self._wake_due:
-            # A wait of the queue that has begun ends, so that the next pass settles.
+            self._results.append(kept)
+        self._wake_for(key)
+        return []
+
+    def emitted(self, key: str) -> None:
+        """The queue's poll found a new row that the running task of `key` emitted: keep it
+        for the flow code, which receives it at the next drain, before any result. A row of a
+        key whose result was given is not kept."""
+        if key in self.done:
+            return
+        self._kept.append(key)
+        self._wake_for(key)
+
+    def _wake_for(self, key: str) -> None:
+        """A result or a row of `key` came: when a flow call waits for it, a wait of the queue
+        that has begun ends, so that the next pass settles."""
+        if self._queue is None or self._main is None or self._wake_due:
+            return
+        if any(not fut.done() for fut in self._waiters.get(key, ())) or any(rows._waits() for rows in self._rows_of.get(key, ())):
             self._wake_due = True
             self._main.call_soon(self._wake_queue)
-        return []
 
     def _give(self, result: TaskResult) -> None:
         """Give one result to the flow code: record it and complete the futures that wait for
-        it, their callbacks caused by its key."""
+        it, their callbacks caused by its key; an `EmittedRows` of the key that waits for a
+        row ends."""
         key = result.task.key
         if self._on_give is not None:
             self._on_give(result)
-        if result.stop != STOP_DUPLICATE_KEY:  # the key's own result is still to come
+        own = result.stop != STOP_DUPLICATE_KEY  # else the key's own result is still to come
+        if own:
             self.done[key] = result
             self._open.discard(key)
             self._creators.pop(key, None)
@@ -595,13 +673,46 @@ class FlowDriver:
             for fut in self._waiters.pop(key, ()):
                 if not fut.done():  # one whose flow call was cancelled is done
                     fut.set_result(result)
+            for rows in self._rows_of.get(key, ()) if own else ():
+                if rows._state == "open" and rows._waits():
+                    rows._state = "ended"
+                    rows._answer(None)
+
+    def _give_row(self, key: str) -> None:
+        """Give the flow code the next row of `key`: each open `EmittedRows` of the key that
+        waits for that row gets it, its callback caused by the key."""
+        number = self._rows_given.get(key, 0)
+        self._rows_given[key] = number + 1
+        with self._loop.caused_by(_Led((key,), frozenset((key,)))):
+            for rows in self._rows_of.get(key, ()):
+                if rows._state == "open" and rows._waits() and rows._taken == number:
+                    rows._answer(rows._take())
+
+    def _give_next(self) -> None:
+        """Give the flow code the next row or result: a row that came, the first first; with
+        none, the next result, after each row its task emitted: while the result's key has
+        rows the flow code was not given, and its result was not given before, a row of the
+        key in its place, the result kept."""
+        if self._kept:
+            self._give_row(self._kept.popleft())
+            return
+        kept = self._replayed[0][2] if self._replayed else self._results[0]
+        key = kept.result.task.key
+        if key not in self.done and self._rows_given.get(key, 0) < kept.emitted:
+            self._give_row(key)
+            return
+        if self._replayed:
+            heapq.heappop(self._replayed)
+        else:
+            self._results.popleft()
+        self._give(kept.result)
 
     def _run_flows(self) -> None:
-        """Let the flow code run until it waits, then give it the results that came, one at a
-        time, letting it run until it waits again after each."""
+        """Let the flow code run until it waits, then give it the rows and results that came,
+        one at a time, letting it run until it waits again after each."""
         self._loop.drain()
-        while self._replayed or self._results:
-            self._give(heapq.heappop(self._replayed)[2] if self._replayed else self._results.popleft())
+        while self._kept or self._replayed or self._results:
+            self._give_next()
             self._loop.drain()
 
     async def settle(self) -> bool:
@@ -682,7 +793,7 @@ class FlowDriver:
     async def _drained(self) -> None:
         """Run the flows (`_run_flows`) from a plain callback of the running event loop (from
         Python 3.14 a drain inside a Task step raises), and wait for it to end."""
-        if not self._loop.ready() and not self._results and not self._replayed:
+        if not self._loop.ready() and not self._results and not self._replayed and not self._kept:
             return
         main = asyncio.get_running_loop()
         ended: asyncio.Future[None] = main.create_future()
@@ -709,10 +820,16 @@ class FlowDriver:
         if self._queue is not None:
             self._queue.wake()
 
+    def _answerable(self) -> bool:
+        """Whether something may still answer a flow call: a callback of the flow loop is
+        ready, a result or a row is kept, or a task queued here is still to give its result."""
+        return bool(self._loop.ready() or self._results or self._replayed or self._open or self._kept)
+
     def _close_stuck(self) -> bool:
-        """When the flows are quiescent and no task queued here is still to give its result,
-        close every flow call still running: nothing will answer any of them. Whether it did."""
-        if not self._running or self._loop.ready() or self._results or self._replayed or self._open:
+        """When the flows are quiescent, no row is kept and no task queued here is still to
+        give its result, close every flow call still running: nothing will answer any of
+        them. Whether it did."""
+        if not self._running or self._answerable():
             return False
         self._stuck = []
         for call in self.calls.values():
@@ -730,7 +847,7 @@ class FlowDriver:
         does, so that a run ends. One whose code went on to create a task is not ended:
         the task will answer it."""
         stuck, self._stuck = self._stuck, []
-        if self._loop.ready() or self._results or self._replayed or self._open:
+        if self._answerable():
             return
         for call in stuck:
             if call.state == "running":
@@ -803,6 +920,72 @@ class FlowDriver:
         except BaseException as exc:
             self._outcomes[id(exc)] = exc
             raise
+
+    def iterate(self, item: Any) -> EmittedRows[Any]:
+        """A new `EmittedRows` over the rows of the task that `waits_for(item)` gives (queued
+        when it is not yet), from its first row. Called in the code of a flow call, which
+        reads it (see the module docstring); RuntimeError elsewhere."""
+        task = self._waits_for(item)
+        call = _call.get()
+        if call is None or self.calls.get(call.id) is not call:
+            raise RuntimeError("emitted rows are read in the code of an async flow that a run drives")
+        key = task.key
+        self._used.add(key)
+        if key in self._creators:
+            call._cancellable.add(key)
+        rows: EmittedRows[Any] = EmittedRows._of(self, len(self._emitted_rows), key, call)
+        self._emitted_rows.append(rows)
+        self._rows_of.setdefault(key, []).append(rows)
+        call._rows.append(rows)
+        self._enqueue(task, call)
+        return rows
+
+    def _next_row(self, rows: EmittedRows[Any]) -> int | asyncio.Future[int | None] | None:
+        """Flow code asks `rows` for its next row: the number of the row it gets at once, the
+        future of the row it waits for, or None at the end of its rows. While a row it did
+        not get was given, it gets the first of those; with none, it ends once the result
+        was given, and waits for a row before that. One that is not open ends, as it is. A
+        row got at once, or an end because the result was given, resumes the flow call by
+        the task's key, as an await of a result given before does."""
+        call = _call.get()
+        if call is not rows._call:
+            raise RuntimeError(
+                f"the EmittedRows of {rows.key} is read in the flow call that created it ({rows._call.id}): "
+                "make a new one in the flow call that reads the rows; each EmittedRows reads every row from the first"
+            )
+        if rows._state != "open":
+            return None
+        if rows._taken < self._rows_given.get(rows.key, 0):
+            number = rows._take()
+        elif rows.key in self.done:
+            rows._state = "ended"
+            number = None
+        else:
+            rows._waiter = self._loop.create_future()
+            return rows._waiter
+        call.frontier, call._reached = (rows.key,), {}
+        call._received.add(rows.key)
+        self._loop.set_cause(_Led(call.frontier, frozenset(call._received)))
+        return number
+
+    def _close_rows(self, rows: EmittedRows[Any]) -> None:
+        """Flow code closes `rows`: one that is open is closed, and a read that waits for its
+        next row ends. A cancellable task with a creator that no flow call waits for any more
+        is cancelled: the flow code stopped reading its rows before their end."""
+        if rows._state != "open":
+            return
+        rows._state = "closed"
+        if rows._waits():
+            rows._answer(None)
+        if rows.key in self._creators and not self._waited_for(rows.key):
+            self._cancel_task(rows.key)
+
+    def _waited_for(self, key: str) -> bool:
+        """Whether a flow call waits for the task of `key`: an await of it goes on, or an
+        `EmittedRows` of it is open."""
+        return any(not fut.done() for fut in self._waiters.get(key, ())) or any(
+            rows._state == "open" for rows in self._rows_of.get(key, ())
+        )
 
     def _enqueue(self, task: Task, call: FlowCall | None) -> None:
         if task.key in self._queued_keys or task.key in self.done:
@@ -1045,6 +1228,10 @@ class FlowDriver:
                 call._own_error = True
                 self._own_errors.append(call)
         self._running -= 1
+        for rows in call._rows:  # closed as their flow call ends, which cancels nothing by itself
+            if rows._state == "open":
+                rows._state = "closed"
+                rows._waiter = None  # its code does not run again: the read that waits stays as it is
         if self._shows(call, state, error):
             self._record(call)
         top = call._top
@@ -1090,12 +1277,18 @@ class FlowDriver:
 
     def _cancel_unwaited(self, key: str) -> None:
         """Cancel the cancellable task of `key` when the flow call that created it is closed
-        and no flow call waits for it: every flow call that waited for it was closed too."""
+        and no flow call waits for it: every flow call that waited for it was closed too, and
+        no `EmittedRows` of it is open."""
         creator = self._creators.get(key)
         if creator is None or creator.state != "closed" or key in self.done:
             return
-        if any(not fut.done() for fut in self._waiters.get(key, ())):
-            return  # a flow call still waits for it
+        if self._waited_for(key):
+            return
+        self._cancel_task(key)
+
+    def _cancel_task(self, key: str) -> None:
+        """Cancel the cancellable task of `key` on the queue: it has no creator any more.
+        Before `attach`, the cancel waits for the queue."""
         del self._creators[key]
         if self._queue is not None:
             self._queue.cancel(key)
@@ -1141,6 +1334,114 @@ class _Wait(collections.abc.Coroutine[Any, Any, Any]):
 
     def close(self) -> None:
         self._steps.close()
+
+
+EmittedState = Literal["open", "ended", "closed"]
+
+
+class EmittedRows[Row]:
+    """The rows one task emits while it runs, as flow code reads them: `async for row in
+    rows` gives each row once, in the order the task emitted them, from the first, and ends
+    once the task's result is given, whatever the task ended with; the result, or the
+    failure, comes through `await` of the task. Every `EmittedRows` of a task reads all of
+    its rows. It is read in the flow call that created it: RuntimeError in another.
+
+    `async with rows:` closes it as the block ends, `await rows.aclose()` at once: closing
+    it before its end cancels a cancellable task (`.options(cancellable=True)`) that no
+    flow call waits for any more. One left open, as a `break` leaves it, closes as its
+    flow call ends, and cancels nothing.
+
+    `key`: the task's. `state`: `open`; `ended`, once it gave every row and the task's
+    result was given; or `closed` before that. `taken`: how many rows it gave. `numbers`:
+    the number of each row it gave, in that order, from 0. `id`: its number in the run, in
+    the order flow code created them."""
+
+    _driver: FlowDriver
+    _id: int
+    _key: str
+    _call: FlowCall
+    _taken: int
+    _numbers: list[int]
+    _state: EmittedState
+    # The future of the row its flow code waits for; None when it does not wait.
+    _waiter: asyncio.Future[int | None] | None
+
+    def __init__(self) -> None:
+        raise TypeError("an EmittedRows is what reading a task's emitted rows returns; it is not built by hand")
+
+    @classmethod
+    def _of(cls, driver: FlowDriver, number: int, key: str, call: FlowCall) -> EmittedRows[Row]:
+        rows = object.__new__(cls)
+        rows._driver, rows._id, rows._key, rows._call = driver, number, key, call
+        rows._taken, rows._numbers, rows._state, rows._waiter = 0, [], "open", None
+        return rows
+
+    @property
+    def id(self) -> int:
+        return self._id
+
+    @property
+    def key(self) -> str:
+        return self._key
+
+    @property
+    def state(self) -> EmittedState:
+        return self._state
+
+    @property
+    def taken(self) -> int:
+        return self._taken
+
+    @property
+    def numbers(self) -> tuple[int, ...]:
+        return tuple(self._numbers)
+
+    def __repr__(self) -> str:
+        return f"EmittedRows({self._key!r}, {self._state}, taken={self._taken})"
+
+    def __aiter__(self) -> EmittedRows[Row]:
+        return self
+
+    async def __anext__(self) -> Row:
+        got = self._driver._next_row(self)
+        if isinstance(got, asyncio.Future):
+            try:
+                number = await got
+            finally:
+                if self._waiter is got:
+                    self._waiter = None
+        else:
+            number = got
+        if number is None:
+            raise StopAsyncIteration
+        return self._driver._row_value(self._key, number)
+
+    async def aclose(self) -> None:
+        """Stop reading the rows (see the class docstring); a read that waits for the next row ends."""
+        self._driver._close_rows(self)
+
+    async def __aenter__(self) -> EmittedRows[Row]:
+        return self
+
+    async def __aexit__(self, typ: type[BaseException] | None, value: BaseException | None, tb: TracebackType | None) -> None:
+        await self.aclose()
+
+    def _waits(self) -> bool:
+        """Whether its flow code waits for its next row."""
+        return self._waiter is not None and not self._waiter.done()
+
+    def _take(self) -> int:
+        """Take the next row: its number."""
+        number = self._taken
+        self._taken += 1
+        self._numbers.append(number)
+        return number
+
+    def _answer(self, number: int | None) -> None:
+        """Give the read that waits the row of `number`, or the end of the rows (None)."""
+        waiter, self._waiter = self._waiter, None
+        if waiter is not None and not waiter.done():
+            waiter.set_result(number)
 
 
 def failed_key(error: BaseException) -> str | None:

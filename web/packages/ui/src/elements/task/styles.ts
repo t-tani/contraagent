@@ -117,4 +117,46 @@ export const taskViewStyles = css`
   details.upstream > summary::-webkit-details-marker { display: none; }
   .params td { vertical-align: top; }
   .from { color: var(--text-muted); white-space: nowrap; }
+
+  /* The emitted rows: a table, the newest row first, a column per field; a long value wraps, a JSON one stops at three lines. */
+  .emitted > section + section { margin-top: 8px; }
+  .emitted > section > .sect-h:first-child { margin-top: 0; }
+  .erows { width: 100%; border-collapse: collapse; font-size: var(--font-size-sm); }
+  .erows th { text-align: left; font-weight: 600; color: var(--text-muted); font-size: var(--font-size-xs); white-space: nowrap;
+    padding: 6px 10px; border-bottom: 1px solid var(--line2); vertical-align: bottom; }
+  .erows td { padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; color: var(--text); }
+  .erows th:first-child, .erows td:first-child { padding-left: 2px; }
+  .erows .n, .erows .at { color: var(--text-muted); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .erows .n { text-align: right; width: 1%; }
+  .erows .at { width: 1%; }
+  .erows .ev.jmono { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+  .emitted .cut { margin-top: 8px; }
+  /* a phone: each row a block, its number and time on the first line, then a line per field, its name before its value */
+  @container (max-width: 560px) {
+    .erows thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    .erows, .erows tbody { display: block; }
+    .erows tr { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; row-gap: 2px; padding: 8px 2px;
+      border-bottom: 1px solid var(--line); }
+    .erows td { display: block; padding: 0; border: 0; }
+    .erows td.n { grid-column: 1; text-align: left; width: auto; }
+    .erows td.at { grid-row: 1; grid-column: 2; justify-self: end; width: auto; }
+    .erows td[data-label] { grid-column: 1 / -1; display: grid; grid-template-columns: 9ch minmax(0, 1fr); column-gap: 8px; }
+    .erows td[data-label]::before { content: attr(data-label); color: var(--text-muted); font-size: var(--font-size-xs); font-family: var(--mono);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-top: 0.15em; }
+  }
+
+  /* The notices: a short timeline in the rest about the task, each text with a line of facts, its mark in its status colour. */
+  .notices { margin-top: 12px; }
+  .notices .nh { margin: 0 0 4px; font-size: var(--font-size-xs); font-weight: 600; color: var(--text-2); }
+  .ntl { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .nt { border-inline-start: 2px solid var(--line2); padding-inline-start: 8px; }
+  .nt .ntext { color: var(--text); font-size: var(--font-size-xs); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+  .nt .meta { margin-top: 1px; font-variant-numeric: tabular-nums; }
+  .nt .mk { font-weight: 700; }
+  .nt[data-state='handed'] .mk { color: var(--status-done); }
+  .nt[data-state='refused'] .mk { color: var(--status-failed); }
+  .nt[data-state='refused'] .ntext { color: var(--text-2); }
+  .nt[data-state='waiting'] .mk { color: var(--text-muted); }
+  .nlife { margin-top: 2px; }
 `;

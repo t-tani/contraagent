@@ -61,7 +61,10 @@ for another port).
 | Question | Answer |
 |---|---|
 | Agent task or Python task? | Python when code can do it deterministically (preparing inputs, merging results); an agent task for reading, judging, writing. |
-| Output: a model, `str` or rows? | A model for anything a task or a program reads next; `str` for a document; `Rows[Row]` for a list that grows as the agent works, one row per line. → [Contracts](contracts.md#rows) |
+| Output: a model, `str` or rows? | A model for anything a task or a program reads next; `str` for a document; `Rows[Row]` for a list that grows as the agent works, one row per line, which the flow receives at the task's end. → [Contracts](contracts.md#rows) |
+| Work that can start on part of a task's work? | The task emits rows while it runs (`emits=Model`), and the flow starts the work on each row as it comes (`pending.emitted()`); leaving `async with` cancels a task called with `.options(cancellable=True)` once the flow has enough. → [Tasks](tasks.md#rows-a-task-emits-while-it-runs) |
+| A running task told of something? | A notice: `pending.notify(text)` from flow code, `contraagent notice send` from a person. → [Tasks](tasks.md#notices) |
+| Input from a person while the run goes on? | A Python task that reads its notices (`contraagent.notices()`) and emits each as a row, which the flow reads. → [Tasks](tasks.md#a-python-task-that-reads-its-notices) |
 | A long task that may run out of time? | `partial_on=["timeout", "stalled"]` keeps what it wrote when that passes its checks, as a partial result. → [Contracts](contracts.md#a-launch-stopped-for-its-time) |
 | A server that several tasks use? | A service that a claim name stands for (`Pipeline(services=)`); the runner starts and stops it. → [Tasks](tasks.md#services-a-server-that-the-tasks-of-a-claim-share) |
 | A rule the schema cannot express? | A validator; a `CommandValidator` when the agent should also run it before it stops. → [Contracts](contracts.md) |
@@ -116,6 +119,22 @@ for another port).
   (`asyncio.as_completed`, `FIRST_COMPLETED`): a resumed run finishes them in
   another order. `asyncio.gather(..., return_exceptions=True)`, inspected by
   position, tolerates failures in the same way in every run.
+- Flow code does not branch on the order in which the rows of different tasks come,
+  or a row against another task's result, either: a resume gives the rows of a task it
+  skips one after another, before its result. The rows of one task come in their order
+  in every run, so a decision from them, such as a `break` after the first ten, takes
+  the same path. A count that several flow calls share does not.
+- An `EmittedRows` is read in the flow call that called `pending.emitted()`: one given
+  to a child flow call raises `RuntimeError` there. The child calls
+  `pending.emitted()` itself, and reads every row from the first.
+- A `break` out of `async for row in pending.emitted()` stops reading and cancels
+  nothing: the task runs to its end. To stop a task whose rows the flow no longer
+  needs, call it with `.options(cancellable=True)` and read its rows inside
+  `async with pending.emitted() as rows:`.
+- A Python task that reads its notices (`contraagent.notices()`) runs until its life
+  of notices ends, and the run waits for it. A flow that never cancels it, by leaving
+  `async with` on its rows, keeps the run going until someone stops it. In a stub run
+  it is played and ends at once, unless `--execute` names its kind.
 - A Python task runs once, as one task, and does not await tasks. Work that waits
   on tasks belongs in a flow, with its Python steps as separate Python tasks.
 - A task is called inside a flow only; `pending.output` is read after the run (an
@@ -148,6 +167,10 @@ for another port).
   launch, and Codex and agy enforce no `max_budget_usd`; only Claude Code, opencode
   and agy enforce `context_budget`; agy keeps neither the project's nor the user's own
   rules, skills, hooks and MCP servers out of a launch, except a light launch.
+- A notice reaches a coding agent between two calls of its model, so a long tool
+  call holds it back, and a light launch, which loads no hook, is handed only the
+  notices sent before it starts. A light launch cannot emit rows. No record says
+  whether the model followed a notice.
 - A credential rests on a quota only where its coding agent reports quota
   readings, or contraagent reads them: Claude Code, omp, Codex with a ChatGPT
   login, agy with a Google login, and opencode and pi for an `opencode-go` model,

@@ -1,22 +1,57 @@
-import Contraagent.Dispatch.Task
+import Contraagent.Dispatch.Flow
+import Contraagent.Runs.Emitted
+import Contraagent.Runs.Notices
 
 /-!
 # What a resume skips
 
 What `resume_skip` and `rerun_reason` of `src/contraagent/_internal/execution/run.py`
 decide: whether a resumed run skips a task, given each key's last journal row, and why it
-runs again a task that an earlier attempt finished.
+runs again a task that an earlier attempt finished. And what the run records, through
+`record_attempt`, of an attempt that a later resume reads: the journal row of the attempt
+(`recordAttempt`), the counts of the emitted rows that the resume reads (`emittedCounts`),
+and the result that the resume gives the flow driver for a task it skips
+(`skippedResult`).
 
-Left out: the run itself (its lock, its files, its queue and its records), and the text
-of a reason, which `RerunReason` holds as data. The digest of a fingerprint is asked of
-`ResumeEnv.fingerprintOf`: the specification does not work out SHA-256.
+A task's output may depend on the notices that flow code sent it while it ran, and those
+are not in the fingerprint taken as it starts: flow code that runs again may send other
+notices, or send them at other points. So a task whose last row says that flow code sent
+it notices is never skipped. The notices a person sends do not count: like its outside
+state, they are input from outside the flow, and a person decides whether the task runs
+again.
+
+A task that emits rows writes, as it ends, the `ended` row of its life in its emitted rows
+log, before its result reaches the flow driver, and its journal row names that life. A
+resume that skips the task gives the flow driver the number of rows of that life, as its
+`ended` row holds it (`Emitted.countOf`), so the flow code gets the rows that were
+recorded. A life with no `ended` row (a write was cut, or the disk was full) gives no
+count, so a task whose row names such a life is not skipped.
+
+As the run records an attempt's journal row, it reads the task's notices log as it is at that
+moment: whether flow code sent the current life of the task a notice (`Notices.notified`). The
+life of emitted rows the row names is the one the run began for the task in the current
+invocation (`Run._lives`, `Journal.life_of`), never one it reads off the log: the log's current
+life may be one that an earlier invocation began, and the row names none when no life began in
+the invocation. A task whose kind emits rows and whose life could not begin does not start
+(`Run._begin_life`, `NotStarted`): its row is a `launch_failed` that names no life.
+
+Left out: the run itself (its lock, its files, its queue and its records); the fields of a
+journal row that a resume does not read; the order in which the run records a row and
+writes the task's other logs; and the text of a reason, which `RerunReason` holds as data. The
+digest of a fingerprint is asked of `ResumeEnv.fingerprintOf`: the specification does not
+work out SHA-256.
 -/
 
 namespace Contraagent
 
 /-- What a resume reads of a key's last journal row (`JournalRow`). `outputOfAfter`: for a
 task that fills in another task's file, the digest of the file as the attempt left it;
-`outputOfFile`: that file. Both are empty for any other task. -/
+`outputOfFile`: that file. Both are empty for any other task. `notified`: whether flow code
+sent at least one notice to the life of the task that the attempt belongs to; the notices a
+person sent do not count. `emittedLife`: the life of the task's emitted rows that the
+attempt belongs to, one that began in the invocation that recorded the row; `none` for a task
+that emits no rows, for one no life of which began in that invocation, and for a row of an
+earlier release. -/
 structure JournalRow where
   key : Key
   ok : Bool
@@ -26,17 +61,23 @@ structure JournalRow where
   outside : String := ""
   outputOfAfter : String := ""
   outputOfFile : String := ""
+  notified : Bool := false
+  emittedLife : Option Nat := none
   deriving Repr
 
 /-- What a resume asks outside the journal's last rows. `fingerprintOf kind unit key parts`:
 the fingerprint of a task with these parts (`fingerprint_of`). `reads`: whether the task's
 output still reads under its output schema. `unfinished`: whether an attempt of the key
 began after its last row and did not finish, because the run ended
-(`journal.unfinished_keys`). -/
+(`journal.unfinished_keys`). `emittedCount key life`: what the emitted rows log of the key
+gives of `life` (`Emitted.countOf`): the number of rows of the life when it is complete,
+`none` when it has no `ended` row. It is read only for a row that names a life; the
+default is a run with no emitted rows log, in which no life is complete. -/
 structure ResumeEnv where
   fingerprintOf : Kind → String → Key → List (String × String) → String
   reads : Task → Bool
   unfinished : Key → Bool := fun _ => false
+  emittedCount : Key → Nat → Option Nat := fun _ _ => none
 
 /-- Why a resume runs a task again whose last journal row is ok (journal `rerun`). -/
 inductive RerunReason where
@@ -44,6 +85,10 @@ inductive RerunReason where
   | unfinished
   /-- Its output no longer reads under its output schema. -/
   | unread
+  /-- Flow code sent it notices while it ran. -/
+  | notified
+  /-- The rows it emitted have no end: their count is not known. -/
+  | emittedCut
   /-- The file it fills in is not as the earlier attempts left it. -/
   | refill
   /-- Its kind is declared `rerun_on_resume`. -/
@@ -154,10 +199,21 @@ def judged (env : ResumeEnv) (rows : List JournalRow) (row : JournalRow) (task :
         some ({ task with fingerprintParts := parts }, env.fingerprintOf task.kind task.unit task.key parts)
       else none
 
+/-- Whether a resume knows how many rows `row`'s attempt emitted, for the task of the key
+`key`: always for a row that names no life, and for one that names a life, when that life
+is complete. -/
+def emittedKnown (env : ResumeEnv) (key : Key) (row : JournalRow) : Bool :=
+  match row.emittedLife with
+  | none => true
+  | some life => (env.emittedCount key life).isSome
+
 /-- Whether a resume skips `task` (`resume_skip`), given each key's last row (`rows`, one
 for each key): its row shows it finished, no attempt of it began after that row and did not
-finish, and its output still reads. A task that an earlier attempt finished and that is not
-skipped is noted with why it runs again. -/
+finish, its output still reads, flow code sent it no notice, and the count of the rows it
+emitted is known. A task that an earlier attempt finished and that is not skipped is noted
+with why it runs again: an attempt that the run's end cut first, then an output that does
+not read, then notices that flow code sent it, then emitted rows with no end. So
+`emittedCut` is noted only for a task that would be skipped otherwise. -/
 def resumeSkip (env : ResumeEnv) (rows : List JournalRow) (s : ResumeState) (task : Task) :
     ResumeState × Bool :=
   match rows.find? (·.key == task.key) with
@@ -169,14 +225,57 @@ def resumeSkip (env : ResumeEnv) (rows : List JournalRow) (s : ResumeState) (tas
       | none => false
     let cut := finished && env.unfinished task.key
     let unread := finished && ! cut && ! env.reads task
-    if finished && ! cut && ! unread then ({ s with skipped := task.key :: s.skipped }, true)
+    let notified := finished && ! cut && ! unread && row.notified
+    let emittedCut := finished && ! cut && ! unread && ! notified && ! emittedKnown env task.key row
+    if finished && ! cut && ! unread && ! notified && ! emittedCut then
+      ({ s with skipped := task.key :: s.skipped }, true)
     else if ! row.ok then (s, false)
     else
       let why :=
         if cut then .unfinished
         else if unread then .unread
+        else if notified then .notified
+        else if emittedCut then .emittedCut
         else if same.isNone && ! task.rerunOnResume && row.stop != Stop.«partial» then .refill
         else rerunReason row ((same.map (·.1)).getD task) s.skipped
       ({ s with reruns := (task.key, why) :: s.reruns.filter (·.1 != task.key) }, false)
+
+/-! ## What the run records of an attempt -/
+
+/-- The journal row the run records for an attempt (`record_attempt`, through
+`Journal.row`), of what a resume reads. `result`: how the attempt ended. `outputOfAfter`,
+`outputOfFile`: the digest of the file the task fills in as the attempt left it, and that
+file (`Journal.filled_after`, `Journal.filled_file`); empty for a task that fills in none.
+`life`: the life of the task's emitted rows that the run began in the current invocation, as
+the run holds it (`Journal.life_of`, `Run._lives`); `none` when none began, as for a task whose
+kind emits no rows. `notices`: the task's notices log as the row is written. The row says
+whether flow code sent the task's current life a notice, and names `life`. -/
+def recordAttempt (result : TaskResult) (outputOfAfter outputOfFile : String) (life : Option Nat)
+    (notices : List NoticeRow) : JournalRow where
+  key := result.task.key
+  ok := result.ok
+  stop := result.stop
+  fingerprint := result.task.fingerprint
+  fingerprintParts := result.task.fingerprintParts
+  outside := result.task.outside
+  outputOfAfter := outputOfAfter
+  outputOfFile := outputOfFile
+  notified := Notices.notified notices
+  emittedLife := life
+
+/-- The counts a resume reads of the run's emitted rows logs (`ResumeEnv.emittedCount`): of
+the life `life` of the key `key`, what the key's log gives (`Emitted.countOf`). `logOf key`:
+the emitted rows log of the key as the resume reads it; empty for a key that has none. -/
+def emittedCounts (logOf : Key → List EmittedRow) (key : Key) (life : Nat) : Option Nat :=
+  Emitted.countOf life (logOf key)
+
+/-- The result a resume gives the flow driver for a task it skips (`resume_skip`), given each
+key's last row (`rows`): of the task's key, `skipped`, with the count of the rows of the life
+that the key's last row names (`ResumeEnv.emittedCount`). The count is 0 for a task whose
+row names no life, as for a task whose kind emits no rows. -/
+def skippedResult (env : ResumeEnv) (rows : List JournalRow) (task : Task) : FlowResult :=
+  { key := task.key, stop := Stop.skipped,
+    emitted := ((rows.find? (·.key == task.key)).bind fun row =>
+      row.emittedLife.bind (env.emittedCount task.key)).getD 0 }
 
 end Contraagent

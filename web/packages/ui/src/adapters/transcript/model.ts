@@ -1,5 +1,5 @@
 // A transcript as the reader sees it: one round per launch, each a list of
-// items (chat bubbles, tool cards, notices). Pure: no DOM. The model is
+// items (chat bubbles, tool cards, session lines). Pure: no DOM. The model is
 // mutated in place as pages of events arrive (`StreamController`);
 // `transcriptSections` turns it into what `<cae-transcript>` shows.
 import {
@@ -34,7 +34,7 @@ export interface ToolItem extends ToolCard {
  * (`message`), a turn's closing thinking (`reasoning`), an API request the
  * coding agent sent again (`auto_retry_start`, an `event` whose `text` is the
  * error it got; its title is the reader's word, `transcriptSections`), a
- * notice, a tool call.
+ * session line (`session_line`, a `line`), a tool call.
  */
 export type Item = Exclude<TranscriptItem, ToolCard> | ToolItem;
 
@@ -122,14 +122,14 @@ function endTool(c: ToolItem, e: ToolEndEvent | ToolResultEchoEvent): void {
   if (c.query) c.links = webResults(c.output);
 }
 
-/** A notice in the round; a session's start names the round's model when its launch did not. */
-function addNotice(t: Transcript, r: Round, text: string): void {
+/** A session line in the round; a session's start names the round's model when its launch did not. */
+function addSessionLine(t: Transcript, r: Round, text: string): void {
   const model = SESSION_MODEL.exec(text)?.[1];
   if (model) {
     r.who ??= { agent: '', model: '', role: '' };
     if (!r.who.model) r.who.model = model;
   }
-  r.items.push({ type: 'notice', id: newId(t), text: text.replace(/\s+/g, ' ').trim() });
+  r.items.push({ type: 'line', id: newId(t), text: text.replace(/\s+/g, ' ').trim() });
 }
 
 /** Assistant prose: a delta grows the message the round ends with, or starts one. */
@@ -172,8 +172,8 @@ function applyEvent(t: Transcript, e: KnownTranscriptEvent): boolean {
     case 'auto_retry_start':
       r.items.push({ type: 'event', id: newId(t), icon: '↻', title: '', text: e.err ?? '' });
       return true;
-    case 'notice':
-      addNotice(t, r, e.text || '');
+    case 'session_line':
+      addSessionLine(t, r, e.text || '');
       return true;
   }
 }

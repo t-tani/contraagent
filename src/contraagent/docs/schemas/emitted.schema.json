@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "One line of `emitted/<key>.jsonl`, the log of one task, in a run directory of run format 1.",
+  "$defs": {
+    "LifeBegan": {
+      "description": "A life of the task's emitted rows began, as the task first started in an invocation of\nthe run: it is the current life until the next such line.",
+      "properties": {
+        "life": {
+          "description": "the life's number, from 0: how many lives began before it",
+          "minimum": 0,
+          "title": "Life",
+          "type": "integer"
+        },
+        "began": {
+          "const": true,
+          "title": "Began",
+          "type": "boolean"
+        },
+        "at": {
+          "description": "when the line was written, in ISO 8601",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "life",
+        "began",
+        "at"
+      ],
+      "title": "LifeBegan",
+      "type": "object"
+    },
+    "LifeEnded": {
+      "description": "The life ended, as the task ended or was deferred, before its result reached the flow. A\nlife with no such line was cut by the end of the run's process: a resume does not skip its\ntask, since it cannot tell how many rows to give the flow.",
+      "properties": {
+        "life": {
+          "description": "the life that ended",
+          "minimum": 0,
+          "title": "Life",
+          "type": "integer"
+        },
+        "ended": {
+          "const": true,
+          "title": "Ended",
+          "type": "boolean"
+        },
+        "count": {
+          "description": "how many rows the life holds",
+          "minimum": 0,
+          "title": "Count",
+          "type": "integer"
+        },
+        "at": {
+          "description": "when the line was written, in ISO 8601",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "life",
+        "ended",
+        "count",
+        "at"
+      ],
+      "title": "LifeEnded",
+      "type": "object"
+    },
+    "RowEmitted": {
+      "description": "A row the task emitted into a life, checked against the model its kind declares\n(`agent_task(emits=)`, `@python_task(emits=)`); final once written.",
+      "properties": {
+        "life": {
+          "description": "the life it was emitted into",
+          "minimum": 0,
+          "title": "Life",
+          "type": "integer"
+        },
+        "seq": {
+          "description": "its number in the life, from 0, in the order emitted",
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "attempt": {
+          "description": "the attempt of the task that emitted it, from 0",
+          "minimum": 0,
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "session": {
+          "description": "the session that emitted it: of an agent task, one session of its coding agent",
+          "title": "Session",
+          "type": "string"
+        },
+        "row": {
+          "additionalProperties": true,
+          "description": "the row's JSON, an instance of the model its kind declares",
+          "title": "Row",
+          "type": "object"
+        },
+        "at": {
+          "description": "when the line was written, in ISO 8601",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "life",
+        "seq",
+        "attempt",
+        "session",
+        "row",
+        "at"
+      ],
+      "title": "RowEmitted",
+      "type": "object"
+    }
+  },
+  "anyOf": [
+    {
+      "$ref": "#/$defs/LifeBegan"
+    },
+    {
+      "$ref": "#/$defs/RowEmitted"
+    },
+    {
+      "$ref": "#/$defs/LifeEnded"
+    }
+  ],
+  "description": "One line of `runs/<run>/emitted/<key>.jsonl`, the rows the task of `<key>` emitted while\nit ran (`<key>` as a file name: `runs.layout.file_name`): a life began, a row, or a life\nended. A reader passes over a line of another shape.",
+  "title": "EmittedLogRow"
+}

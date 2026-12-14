@@ -283,9 +283,15 @@ class OmpBackend(Backend):
                            alone or followed by more words, `npm * build` any words for
                            the `*`, anything else the command exactly
         Read               read; a pattern holds the path read
-        Write              write; a pattern holds the path written
-        Edit, MultiEdit    edit and ast_edit; a pattern holds the path of edit and write,
-                           and denies ast_edit whole (it edits every file its glob finds)
+        Write              write; a pattern holds the path written, and each file an edit
+                           creates: one its `apply_patch` mode adds (`*** Add File`), one
+                           its `patch` mode creates (`op: "create"`), and the path to which
+                           any mode moves a file
+        Edit, MultiEdit    edit and ast_edit; a pattern holds the path of write and each
+                           file of edit: its `path` and the path its `patch` moves the file
+                           to (`rename`), or each file its `input` text names in the edit
+                           modes that give it one, and denies ast_edit whole (it edits
+                           every file its glob finds)
         Glob               glob and find
         Grep               grep and ast_grep
         WebSearch          web_search

@@ -27,7 +27,7 @@ from contraagent._internal.backends import Backend, backend_class, known_agents
 from contraagent._internal.backends.credentials import Credential, CredentialError, Pool
 from contraagent._internal.dispatch.task import kind_name
 from contraagent._internal.errors import ContraagentError, did_you_mean
-from contraagent._internal.routing.config import PipelineConfig
+from contraagent._internal.routing.config import MAX_NOTICE_LENGTH, MAX_NOTICES, NOTICE_KEYS, PipelineConfig
 from contraagent._internal.routing.kind_config import (
     KindConfig,
     configs_from_tables,
@@ -145,6 +145,27 @@ def resolved_task_tables(
         for name in names
     }
     return {name: table for name, table in tables.items() if table}
+
+
+def notice_caps(
+    config: PipelineConfig, kind: str, declared: Mapping[str, Any], base_kind: str = "", *, python: bool = False
+) -> tuple[int, int]:
+    """The caps of the notices flow code sends a task of `kind` (`Pending.notify`): the most
+    notices one life of the task holds, with a person's (`max_notices`), and the most characters
+    of one (`max_notice_length`). Of an agent task, each is the kind's task table's as a run
+    resolves it (what its code declares, `declared`, under the config file's table of its base
+    kind and of the kind itself, `resolved_task_tables`); of a Python task (`python`), what its
+    code declares (`@python_task(max_notices=, max_notice_length=)`), as a task table
+    configures agent tasks only. Else `[defaults]`'s, else `MAX_NOTICES` and
+    `MAX_NOTICE_LENGTH`. A malformed value is left out here; the routing plan reports it."""
+    defaults = config.defaults([])
+    if python:
+        table = declared
+    else:
+        tables = resolved_task_tables(config.task_tables([]), [kind], {kind: declared}, {kind: base_kind} if base_kind else {})
+        table = tables.get(kind, {})
+    count, length = (table[key] if table.get(key) is not None else defaults.get(key) for key in NOTICE_KEYS)
+    return (count if isinstance(count, int) else MAX_NOTICES, length if isinstance(length, int) else MAX_NOTICE_LENGTH)
 
 
 def resolve_routing(

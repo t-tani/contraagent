@@ -1,7 +1,19 @@
 // What the live feed of one run folds into, and the questions the views ask of it.
 // Pure: no I/O, no clock unless passed in.
 import { runActivity } from './derive.js';
-import type { CursorView, Forecast, JournalRow, JsonObject, Outputs, Plan, Procs, RunFeedMessage, RunSummary } from './types.js';
+import type {
+  CursorView,
+  EmittedLife,
+  Forecast,
+  JournalRow,
+  JsonObject,
+  Outputs,
+  Plan,
+  Procs,
+  RunFeedMessage,
+  RunSummary,
+  TaskNotice,
+} from './types.js';
 
 /** The newest rows kept; older ones drop off the front. */
 export const JOURNAL_CAP = 4000;
@@ -18,6 +30,10 @@ export interface RunState {
   /** Null for a run that keeps no cursor. */
   cursor: CursorView | null;
   panels: Record<string, JsonObject>;
+  /** The rows each task emitted, by task key and life: every row the feed sent, each once (`mergeEmitted`). */
+  emitted: Readonly<Record<string, EmittedLife[]>>;
+  /** Each task's notices, by task key, as the feed sent them last. */
+  notices: Readonly<Record<string, TaskNotice[]>>;
   /** The feed's replay is over (`ready`): a journal row after this is new. */
   ready: boolean;
 }
@@ -31,11 +47,16 @@ export function emptyRunState(): RunState {
     forecast: null,
     cursor: null,
     panels: {},
+    emitted: {},
+    notices: {},
     ready: false,
   };
 }
 
-/** A feed message, or the feed (re)connecting: the server then replays the journal from the start. */
+/**
+ * A feed message, or the feed (re)connecting: the server then replays the journal from the
+ * start, and the tasks' rows, which are kept and merged (`mergeEmitted`).
+ */
 export type RunAction = RunFeedMessage | { event: 'connected' };
 
 /** Fold a batch of actions into the state. The journal is copied once per batch, not per row. */
@@ -76,12 +97,38 @@ export function reduceRun(state: RunState, actions: readonly RunAction[]): RunSt
       case 'cursor':
         next = { ...next, cursor: a.data };
         break;
+      case 'emitted':
+        next = { ...next, emitted: { ...next.emitted, [a.data.key]: mergeEmitted(next.emitted[a.data.key] ?? [], a.data.lives) } };
+        break;
+      case 'notices':
+        next = { ...next, notices: { ...next.notices, [a.data.key]: a.data.notices } };
+        break;
       default:
         next = { ...next, panels: { ...next.panels, [a.event.slice('panel:'.length)]: a.data } };
     }
   }
   flush();
   return next;
+}
+
+/**
+ * The lives `held` with the rows of `more` added: a life by its number, a row once by its
+ * `seq` in its life, in their order; a life's `ended` and `count` as `more` has them.
+ * `held` is not changed; a life `more` does not name is the same object.
+ */
+export function mergeEmitted(held: readonly EmittedLife[], more: readonly EmittedLife[]): EmittedLife[] {
+  const byLife = new Map(held.map((l) => [l.life, l]));
+  for (const l of more) {
+    const was = byLife.get(l.life);
+    if (!was) {
+      byLife.set(l.life, l);
+      continue;
+    }
+    const seen = new Set(was.rows.map((r) => r.seq));
+    const rows = [...was.rows, ...l.rows.filter((r) => !seen.has(r.seq))].sort((a, b) => a.seq - b.seq);
+    byLife.set(l.life, { ...was, rows, ended: l.ended || was.ended, count: l.ended ? l.count : was.count });
+  }
+  return [...byLife.values()].sort((a, b) => a.life - b.life);
 }
 
 // --- selectors ----------------------------------------------------------------

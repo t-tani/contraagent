@@ -38,11 +38,13 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from contraagent._internal.backends import notice_hooks
-from contraagent._internal.backends.base import Backend
+from contraagent._internal.backends import notice_hooks, plugin_files
+from contraagent._internal.backends.base import Backend, exit_dir, safe_label
 from contraagent._internal.backends.credentials import AMBIENT, Credential, Pool
 from contraagent._internal.backends.launch import Launch, LaunchResult, Limits, Spend, Stop, spend_in_force, spending
 from contraagent._internal.backends.process import signal_of, stop_requested, stopped_by
+from contraagent._internal.contracts import mcp_server
+from contraagent._internal.contracts.calls import CallFile, told_words
 from contraagent._internal.contracts.contract import check_input, fold_spend, record_contracts, run_checked
 from contraagent._internal.dispatch.interceptors import ResultEnricher, TaskScope, enriched
 from contraagent._internal.dispatch.records import DeferralCause, Hop, Rest, SafetyStop, SkippedHop, TokenUsage
@@ -65,7 +67,7 @@ from contraagent._internal.routing.kind_config import KindConfig
 from contraagent._internal.routing.pool import CredentialPool, pools_of
 from contraagent._internal.routing.quota import CredentialRests
 from contraagent._internal.routing.router import Route, Router
-from contraagent._internal.runs import failures, layout, notices
+from contraagent._internal.runs import emitted, failures, layout, notices
 from contraagent._internal.runs.files import write_document
 
 _logger = logging.getLogger(__name__)
@@ -251,6 +253,9 @@ class AgentRunner:
         # is set stays: a later attempt of the same task is refused too.
         self._stops: dict[str, threading.Event] = {}
         self._stops_lock = threading.Lock()
+        # Where the MCP servers of the launches that emit rows go (`_emitting`), made at the first.
+        self._mcp_dir: Path | None = None
+        self._mcp_dir_lock = threading.Lock()
 
     # --- configuration -----------------------------------------------------
 
@@ -849,6 +854,47 @@ class AgentRunner:
         )
         return launch, lambda: handed("resume")
 
+    def _emitting(self, task: Task, launch: Launch) -> Launch:
+        """`launch`, a fresh session of `task`'s coding agent (`_noticed`), as one that emits
+        the task's rows, when its call file says the task emits rows (`CallFile.emits`) and it
+        is no light launch: contraagent's own MCP server among its MCP servers, after the
+        others, its `emit` tool started for this session and attempt (`mcp_server.server_table`)
+        and allowed (`Launch.allowed_tools`), and after its prompt the rows the task emitted so
+        far in its current life (`runs.emitted.told`), the latest that fit and where the rest
+        are (`told_words`), so that the new session emits none of them again. Any other launch
+        as it is. The servers are written to a file of the task's own in an owner-only
+        temporary directory, as `Pipeline(mcp_servers=)` writes them, since another server's
+        arguments may hold a secret."""
+        path = CallFile.path_of(launch)
+        if path is None or launch.tools == ():
+            return launch
+        try:
+            call = CallFile.read(path)
+        except (OSError, ValueError):  # the adapter's call file: the launch reports what is wrong with it
+            return launch
+        if call.emits is None:
+            return launch
+        servers = plugin_files.mcp_servers(launch.mcp_config) if launch.mcp_config else {}
+        python = launch.env.get(envvars.PYTHON) or sys.executable
+        servers[mcp_server.SERVER] = mcp_server.server_table(python, path, launch.env[envvars.SESSION], task.attempt)
+        with self._mcp_dir_lock:
+            if self._mcp_dir is None:
+                self._mcp_dir = exit_dir("mcp-")
+            config = self._mcp_dir / f"{safe_label(task.key)}.emit.mcp.json"
+        plugin_files.write_mcp_servers(config, servers)
+        log = Path(call.emits.log)
+        try:
+            words = told_words(emitted.told(log))
+        except OSError as exc:  # a log that cannot be read must not fail the launch
+            failures.reporter()(layout.EMITTED, exc, task.key, log)
+            words = ""
+        return replace(
+            launch,
+            mcp_config=str(config),
+            allowed_tools=(*launch.allowed_tools, mcp_server.EMIT_TOOL),
+            prompt=f"{launch.prompt}\n\n{words}" if words else launch.prompt,
+        )
+
     def _run_as(self, task: Task, route: Route | None, credential: Credential, spend: Spend) -> TaskResult:
         """One launch on one route as one credential. `ok`/`stop` come straight from the
         backend's `LaunchResult`, but for a launch stopped on one of its kind's `partial_on`
@@ -857,6 +903,7 @@ class AgentRunner:
         `ResultEnricher`'s job."""
         backend = self.backend_for_route(task, route)
         launch, told = self._noticed(task, self.launch(task, route, backend, credential))
+        launch = self._emitting(task, launch)
         contracts = self.adapter.output_contracts(task)
         # With declared outputs the launch is resumed until every one holds,
         # or the kind's `max_corrections` are spent (then INVALID_OUTPUT, not ok).

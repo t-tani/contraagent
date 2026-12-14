@@ -4,9 +4,12 @@
 
 A scenario is the rows of a journal, the in-flight markers the run left, those of them
 that do not read (the keys they are named for), the tasks a resume is asked about, in
-order, and the keys whose output no longer reads; `lean/Conformance/Run.lean` has its fields. `play`
-plays one on `resume_skip` and returns whether each task is skipped and why each task that an
-earlier attempt finished runs again (`lake exe contraagent-lean resume`).
+order, the keys whose output no longer reads, and the emitted rows logs of some keys, each as
+the changes that made it (`begin`, `emit`, `finish`); `lean/Conformance/Run.lean` has its
+fields. A row may say that flow code sent its task notices (`notified`) and name a life of
+its task's emitted rows (`emittedLife`); a row without them is one of an earlier release.
+`play` plays one on `resume_skip` and returns whether each task is skipped and why each task
+that an earlier attempt finished runs again (`lake exe contraagent-lean resume`).
 `tests/lean/resume_scenarios.jsonl` holds scenarios (`scenarios`) with what the specification
 answers for each; `tests/test_lean_scenarios.py` plays them on the code.
 """
@@ -23,33 +26,53 @@ from typing import Any
 from contraagent import Task
 from contraagent._internal.dispatch.task import Origin, fingerprint_of
 from contraagent._internal.execution.journal import Journal, unfinished_keys
-from contraagent._internal.execution.run import resume_skip
-from contraagent._internal.runs import layout
+from contraagent._internal.execution.run import emitted_counts, resume_skip
+from contraagent._internal.runs import emitted, layout
 from contraagent._internal.runs.files import append_lines
 
 FILE = Path(__file__).with_name("resume_scenarios.jsonl")
 #: What `lake exe contraagent-lean` is asked to play.
 WHAT = "resume"
 #: The scenarios of the committed file: `scenarios(SEED, COUNT)`.
-SEED, COUNT = 20261123, 60
+SEED, COUNT = 20261214, 100
+
+
+def _written(row: dict[str, Any]) -> dict[str, Any]:
+    """A row of the scenario as the journal holds it: a row of an earlier release has no
+    `notified` and no `emitted_life`."""
+    written = {
+        "key": row["key"],
+        "ok": row["ok"],
+        "stop": row["stop"],
+        "fingerprint": row["fingerprint"],
+        "fingerprint_parts": dict(row["fingerprintParts"]),
+        "outside": row["outside"],
+        "output_of_after": row["outputOfAfter"],
+        "output_of_file": row["outputOfFile"],
+    }
+    if "notified" in row:
+        written["notified"] = row["notified"]
+    if "emittedLife" in row:
+        written["emitted_life"] = row["emittedLife"]
+    return written
+
+
+def _emitted_log(log: Path, changes: list[str]) -> None:
+    """The emitted rows log that `changes` make, one after another (`runs.emitted`)."""
+    for change in changes:
+        if change == "begin":
+            emitted.begin(log)
+        elif change == "emit":
+            emitted.emit(log, {}, max_emitted=None, attempt=0, session="")
+        else:
+            emitted.finish(log)
 
 
 def play(scenario: dict[str, Any]) -> dict[str, Any]:
     """Play `scenario` on `resume_skip`, over the last rows that `Journal` reads from a log
-    of the scenario's rows: whether each task is skipped, and the reasons by key."""
-    written = [
-        {
-            "key": row["key"],
-            "ok": row["ok"],
-            "stop": row["stop"],
-            "fingerprint": row["fingerprint"],
-            "fingerprint_parts": dict(row["fingerprintParts"]),
-            "outside": row["outside"],
-            "output_of_after": row["outputOfAfter"],
-            "output_of_file": row["outputOfFile"],
-        }
-        for row in scenario["rows"]
-    ]
+    of the scenario's rows and the counts the run reads of the emitted rows logs
+    (`emitted_counts`): whether each task is skipped, and the reasons by key."""
+    written = [_written(row) for row in scenario["rows"]]
     with tempfile.TemporaryDirectory() as folder:
         journal = Journal(Path(folder) / "journal.jsonl", Path(folder) / "launches.jsonl", run_id="r", run_group="", unit_of=str)
         append_lines(journal.path, [json.dumps(row) for row in written])
@@ -63,38 +86,62 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
             marker.parent.mkdir(exist_ok=True)
             marker.write_text('{"key": "')
         unfinished = unfinished_keys(Path(folder), journal.rows())
-    unread = set(scenario["unread"])
-    reruns: dict[str, str] = {}
-    skip = resume_skip(last, reruns, reads=lambda task: task.key not in unread, unfinished=unfinished)
-    skips = [
-        skip(
-            Task(
-                t["kind"],
-                unit=t["unit"],
-                key=t["key"],
-                fingerprint=t["fingerprint"],
-                fingerprint_parts=dict(t["fingerprintParts"]),
-                outside=t["outside"],
-                rerun_on_resume=t["rerunOnResume"],
-                fingerprint_at_start=t["fingerprintAtStart"],
-                origin=Origin(given_from=tuple(t["givenFrom"]), created_from=tuple(t["createdFrom"])) if t["hasOrigin"] else None,
-            )
+        for key, changes in scenario.get("emitted", []):
+            _emitted_log(emitted.path_of(folder, key), changes)
+        unread = set(scenario["unread"])
+        reruns: dict[str, str] = {}
+        skip = resume_skip(
+            last, reruns, reads=lambda task: task.key not in unread, unfinished=unfinished, emitted_count=emitted_counts(Path(folder))
         )
-        for t in scenario["tasks"]
-    ]
+        skips = [
+            skip(
+                Task(
+                    t["kind"],
+                    unit=t["unit"],
+                    key=t["key"],
+                    fingerprint=t["fingerprint"],
+                    fingerprint_parts=dict(t["fingerprintParts"]),
+                    outside=t["outside"],
+                    rerun_on_resume=t["rerunOnResume"],
+                    fingerprint_at_start=t["fingerprintAtStart"],
+                    origin=Origin(given_from=tuple(t["givenFrom"]), created_from=tuple(t["createdFrom"])) if t["hasOrigin"] else None,
+                )
+            )
+            for t in scenario["tasks"]
+        ]
     return {"skips": skips, "reruns": [list(item) for item in sorted(reruns.items())]}
+
+
+def emitted_changes(rng: random.Random) -> list[str]:
+    """The changes that make a key's emitted rows log: one to three lives, each begun, with a
+    few rows, and ended, or cut by a later life that begins; at times an emit or an end before
+    any life began or after the current one ended, which change nothing."""
+    changes: list[str] = []
+    if rng.random() < 0.15:
+        changes.append(rng.choice(["emit", "finish"]))
+    for _ in range(rng.randint(1, 3)):
+        changes.append("begin")
+        changes += ["emit"] * rng.randint(0, 3)
+        if rng.random() < 0.65:
+            changes.append("finish")
+            if rng.random() < 0.15:
+                changes.append(rng.choice(["emit", "finish"]))
+    return changes
 
 
 def scenario(rng: random.Random) -> dict[str, Any]:
     """A random scenario: up to seven tasks, most with a row of an earlier attempt that
     differs in no part, in one, or in its kind; tasks that fill in one of two files, whose
     digests are few, so that the two files hold the same content at times; rows that are not
-    ok or partial, outside states, tasks that rerun on resume, and outputs that no longer read."""
+    ok or partial, outside states, tasks that rerun on resume, and outputs that no longer read;
+    rows that say flow code sent the task notices; and tasks that emit rows, whose rows name a
+    life of a log that holds it complete, cut, or not at all, or a key with no log."""
     digests = ["d0", "d1", "d2", "d3"]
     files = ["out/sheet/a.json", "out/sheet/b.json"]
     rows: list[dict[str, Any]] = []
     tasks: list[dict[str, Any]] = []
     keys: list[str] = []
+    logs: dict[str, list[str]] = {}
     for i in range(rng.randint(1, 7)):
         key = f"k{i}"
         kind, unit = rng.choice(["write", "fill"]), rng.choice(["a", "b"])
@@ -124,6 +171,10 @@ def scenario(rng: random.Random) -> dict[str, Any]:
             after = rng.choice([*digests, ""])
             parts["output_of"] = after if after and rng.random() < 0.55 else rng.choice(digests)  # as it is now
         spliced = None
+        emits = rng.random() < 0.45
+        if emits and rng.random() < 0.85:
+            logs[key] = emitted_changes(rng)
+        lives = sum(change == "begin" for change in logs.get(key, []))
         if rng.random() < 0.88:
             named = rng.random() < 0.9
             rows.append(
@@ -136,6 +187,8 @@ def scenario(rng: random.Random) -> dict[str, Any]:
                     "outside": earlier_outside,
                     "outputOfAfter": after,
                     "outputOfFile": file,
+                    **({"notified": rng.random() < 0.2} if rng.random() < 0.85 else {}),
+                    **({"emittedLife": max(lives - 1, 0) if rng.random() < 0.6 else rng.randint(0, lives + 1)} if emits else {}),
                 }
             )
             if "output_of" in parts and named and "output_of" in earlier:
@@ -179,6 +232,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
         "unread": [k for k in keys if rng.random() < 0.1],
         "markers": markers,
         "damaged": damaged,
+        "emitted": [[key, changes] for key, changes in logs.items()],
     }
 
 

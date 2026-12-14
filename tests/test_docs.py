@@ -4,6 +4,7 @@ The examples are the documentation's code: they run here, so they cannot go stal
 """
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -767,3 +768,161 @@ def test_the_worktrees_example_merges_two_units_that_change_one_line(tmp_path, m
         "implement-b": (trees / "b").as_posix(),
         resolved: (trees / resolved[-1]).as_posix(),
     }
+
+
+def _emit_now(launch, rows) -> None:
+    """Emit `rows` now, through the emit tool of the launch's contraagent MCP server, as its
+    coding agent does in the middle of its work."""
+    from contraagent._internal.backends import plugin_files
+    from contraagent._internal.contracts import mcp_server
+
+    table = plugin_files.mcp_servers(launch.launch.mcp_config)[mcp_server.SERVER]
+    emitter = mcp_server.Emitter.from_env(table["env"])
+    for row in rows:
+        assert not emitter.emit(row.model_dump(mode="json")).error
+
+
+def _waits_for(ready, timeout: float = 20.0) -> bool:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while not ready():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.02)
+    return True
+
+
+def _journal(run_dir: Path) -> list[dict]:
+    return [json.loads(line) for line in (run_dir / "journal.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+def test_the_emitted_example_verifies_the_first_findings_as_they_come_and_cancels_the_survey(tmp_path):
+    """The tasks topic's rows: the survey emits five findings and works on; the flow verifies
+    the first three while it runs, and leaving `async with` cancels it."""
+    from contraagent import Pipeline
+    from contraagent._internal.backends.process import stop_requested
+    from contraagent.docs.examples.emitted import flow
+    from contraagent.testing import StubAgent, fails
+
+    verified_while_surveying: list[bool] = []
+
+    def survey(launch):
+        _emit_now(launch, [flow.Finding(id=f"{launch.unit}-{n}", where=f"src/a.py:{n}", summary="x") for n in range(1, 6)])
+        verified_while_surveying.append(_waits_for(lambda: any(seen.kind == "verify" for seen in agent.launches)))
+        assert _waits_for(stop_requested)  # cancelled: its launch is asked to stop
+        return fails(reason="stub: stopped")
+
+    def verify(launch):
+        return {"real": launch.unit != "alpha-2", "reason": "checked"}
+
+    agent = StubAgent({"survey": survey, "verify": verify})
+    report = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None).run(flow.audit, "alpha")
+    assert report.ok, report.failed
+    assert [v.real for v in report.value] == [True, False, True] and verified_while_surveying == [True]
+    assert sorted(key for key in report.results if key.startswith("verify-")) == ["verify-alpha-1", "verify-alpha-2", "verify-alpha-3"]
+    assert report.results["survey-alpha"].stop == "cancelled" and report.cancelled == [report.results["survey-alpha"]]
+
+
+def test_the_emitted_example_tells_the_running_survey_of_a_false_finding_and_a_resume_runs_only_it_again(tmp_path):
+    from contraagent import Pipeline
+    from contraagent._internal.platform import envvars
+    from contraagent._internal.runs import notices
+    from contraagent.docs.examples.emitted import flow
+    from contraagent.testing import StubAgent, writes
+
+    handed: list[str] = []
+
+    def survey(launch):
+        _emit_now(launch, [flow.Finding(id=f"{launch.unit}-{n}", where=f"src/a.py:{n}", summary="x") for n in (1, 2)])
+        log, session = launch.launch.env[envvars.NOTICES], launch.launch.env[envvars.SESSION]
+        got: list[notices.Notice] = []
+        assert _waits_for(lambda: bool(got.extend(notices.take(log, session, "turn")) or got))  # as the hook at a turn's end
+        handed.extend(n.text for n in got)
+        return writes(flow.Coverage(files=["src/a.py"]))
+
+    def verify(launch):
+        return {"real": launch.unit == "alpha-1", "reason": "The file is closed by the with statement."}
+
+    agent = StubAgent({"survey": survey, "verify": verify})
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    report = pipeline.run(flow.steer, "alpha")
+    assert report.ok, report.failed
+    assert report.value == ["alpha-1"]
+    assert handed == [
+        "alpha-2 at src/a.py:2 is not a real problem: The file is closed by the with statement. Report no more findings like it."
+    ]
+    assert {r["key"]: r["notified"] for r in _journal(report.run_dir)}["survey-alpha"] is True
+
+    again = pipeline.run(flow.steer, "alpha", resume=True)
+    assert again.ok and again.value == ["alpha-1"]
+    assert again.results["survey-alpha"].stop == "completed"  # flow code sent it a notice: it runs again
+    assert {k: r.stop for k, r in again.results.items() if k.startswith("verify-")} == {
+        "verify-alpha-1": "skipped",
+        "verify-alpha-2": "skipped",
+    }
+
+
+def test_the_inbox_example_turns_a_person_s_notices_into_decisions_and_ends_once_each_unit_has_one(tmp_path):
+    import threading
+
+    from contraagent import Pipeline
+    from contraagent._internal.runs import notices
+    from contraagent.docs.examples.inbox import flow
+    from contraagent.testing import StubAgent
+
+    run_dir = tmp_path / "runs" / "release"
+
+    sent: list[str] = []
+
+    def person() -> None:
+        plan = run_dir / "plan.jsonl"
+        texts = ['{"unit": "alpha", "approve": true}', "yes, release it", '{"unit": "beta", "approve": false, "note": "Name the fix."}']
+        try:
+            assert _waits_for(lambda: plan.is_file() and "python:inbox" in plan.read_text(), 60)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("CONTRAAGENT_")}
+            for text in texts:
+                command = [sys.executable, "-m", "contraagent", "notice", "send", str(run_dir), "python:inbox", text]
+                subprocess.run(command, check=True, capture_output=True, env=env)
+                sent.append(text)
+        finally:
+            if len(sent) < len(texts):  # the inbox would wait for ever: end its notices, and the test fails below
+                notices.close(notices.path_of(run_dir, "python:inbox"))
+
+    sender = threading.Thread(target=person)
+    sender.start()
+    agent = StubAgent({"draft": lambda launch: {"text": f"{launch.unit} starts faster."}})
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    report = pipeline.run(flow.release, ["alpha", "beta"])
+    sender.join()
+    assert report.ok, report.failed
+    assert len(sent) == 3 and report.value == {"alpha": "alpha starts faster."}
+    assert report.results["python:inbox"].stop == "completed"  # its notices ended as the flow left the block
+    [kept] = [json.loads(line) for line in (run_dir / "pipeline" / "inbox.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert kept["text"] == "yes, release it"
+
+    again = pipeline.run(flow.release, ["alpha", "beta"], resume=True)
+    assert again.ok and again.value == report.value  # the inbox skipped: its rows given again, in their order
+    assert {r.stop for r in again.results.values()} == {"skipped"}
+
+
+def test_the_pages_example_goes_on_from_the_pages_its_first_attempt_emitted(tmp_path, monkeypatch):
+    from contraagent import Pipeline
+    from contraagent.docs.examples.pages import flow
+    from contraagent.testing import StubAgent
+
+    monkeypatch.setattr(flow, "server", flow.IssueServer(flow.server.pages, drops={("api", 2)}))
+
+    def summarize(launch):
+        page = launch.params["page"]
+        return {"text": f"page {page['number']}: {', '.join(page['issues'])}"}
+
+    agent = StubAgent({"summarize": summarize})
+    report = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None).run(flow.triage, "api")
+    assert report.ok, report.failed
+    assert report.value == ["page 1: login fails, slow search", "page 2: typo on the home page", "page 3: export is empty"]
+    rows = [r for r in _journal(report.run_dir) if r["key"] == "python:fetch_pages-api"]
+    assert [(r["attempt"], r["stop"]) for r in rows] == [(0, "error"), (1, "completed")]
+    assert sorted(launch.unit for launch in agent.launches) == ["api-1", "api-2", "api-3"]  # each page once
+    emitted = [json.loads(line) for line in (report.run_dir / "emitted" / "python_fetch_pages-api.jsonl").read_text().splitlines()]
+    assert [(r["seq"], r["attempt"]) for r in emitted if "seq" in r] == [(0, 0), (1, 1), (2, 1)]

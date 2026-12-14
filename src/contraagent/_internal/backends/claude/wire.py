@@ -6,11 +6,11 @@ One JSON event per line: `system` (`init`, `api_retry`, `permission_denied`, ...
 a Stop hook's feedback), `rate_limit_event` (the subscription's utilization) and the final
 `result`, which says how the session ended.
 
-A safety stop (`SafetyStop`) is worded, not structured: a `system` notice says that a
-model's safeguards stopped the response (`response`), with the tool calls the response left
-running ending `Interrupted: ...` and a synthetic `user` message naming the stopped message
-(`refused_message_id`); a tool's error result says that a model's safeguards flagged its
-request (`tool`). The `result` event counts them all (`safety_stops`); one counted there that
+A safety stop (`SafetyStop`) is worded, not structured: a `system` event (`informational`)
+says that a model's safeguards stopped the response (`response`), with the tool calls the
+response left running ending `Interrupted: ...` and a synthetic `user` message naming the
+stopped message (`refused_message_id`); a tool's error result says that a model's safeguards
+flagged its request (`tool`). The `result` event counts them all (`safety_stops`); one counted there that
 the words did not show is `unread`.
 """
 
@@ -53,7 +53,7 @@ SIGNALS = Signals(
     stderr_stops=frozenset({Stop.ERROR, Stop.NO_OUTPUT, Stop.API_ERROR, Stop.LAUNCH_FAILED}),
 )
 #: The event types Claude Code sends on its stream (its SDK's message types, checked against
-#: Claude Code 2.1.326; its `bash_command` is input only). Another is counted in
+#: Claude Code 2.1.326 and 2.1.346; its `bash_command` is input only). Another is counted in
 #: `LaunchResult.unread_events`.
 KNOWN_EVENTS = frozenset(
     {
@@ -82,7 +82,7 @@ READ_FIELDS: dict[str, dict[str, JsonType]] = {
 WEB_SEARCH_TOOL = "WebSearch"
 #: Claude Code's web page tool; its input carries `url` and `prompt`.
 WEB_FETCH_TOOL = "WebFetch"
-#: A safety stop of a response: the `system` notice that follows it (Claude Code 2.1).
+#: A safety stop of a response: the `system` event (`informational`) that follows it (Claude Code 2.1).
 RESPONSE_STOP_RE = re.compile(r"^(?P<model>.+?)'s safeguards stopped the response")
 #: A tool call the stopped response left running: its result.
 INTERRUPTED_RE = re.compile(r"stopped by a safety classifier")
@@ -238,7 +238,7 @@ class StreamReader(EventFold):
         self.hook_errors: list[list[str]] = []  # what a Stop hook sent back, per objection
         self.safety_stops: list[SafetyStop] = []
         self._tool_names: dict[str, str] = {}  # tool_use id -> tool name
-        self._interrupted: list[str] = []  # tools a stopped response left running, before its notice
+        self._interrupted: list[str] = []  # tools a stopped response left running, before its `system` event
         self._last_ts = ""  # the time of the latest event that carries one
 
     def feed(self, ev: dict) -> Stop | None:
@@ -320,7 +320,7 @@ class StreamReader(EventFold):
             last = self.safety_stops[-1] if self.safety_stops else None
             if last is not None and last.part == "response" and not last.message_id:
                 self.safety_stops[-1] = last.model_copy(update={"message_id": refused})
-            else:  # no notice before it: the notice's words changed
+            else:  # no `system` event before it: the event's words changed
                 self._response_stop(message_id=refused)
             return
         content = (ev.get("message") or {}).get("content")
@@ -493,7 +493,7 @@ def normalize_event(e: dict) -> dict:
             }
         return {"type": "skip"}
     if typ == "user" and (feedback := stop_hook_feedback(e)) is not None:
-        return {"type": "notice", "text": feedback[:4000]}
+        return {"type": "session_line", "text": feedback[:4000]}
     if typ == "user":
         # A tool_result block carried on a user event -> the matching tool
         # card's completion. content is a plain string or a list of
@@ -512,12 +512,12 @@ def normalize_event(e: dict) -> dict:
                     }
         return {"type": "skip"}
     if typ == "system" and e.get("subtype") == "informational":
-        return {"type": "notice", "text": str(e.get("content") or "")[:800]}
+        return {"type": "session_line", "text": str(e.get("content") or "")[:800]}
     if typ == "system" and e.get("subtype") == "init":
-        return {"type": "notice", "text": f"session init: model={e.get('model') or ''}"[:800]}
+        return {"type": "session_line", "text": f"session init: model={e.get('model') or ''}"[:800]}
     if typ == "system" and e.get("subtype") == "api_retry":
-        return {"type": "notice", "text": f"retrying after error: {e.get('error') or ''}"[:800]}
+        return {"type": "session_line", "text": f"retrying after error: {e.get('error') or ''}"[:800]}
     if typ == "rate_limit_event":
         info = e.get("rate_limit_info") or {}
-        return {"type": "notice", "text": f"rate limit status: {info.get('status', '')}"[:800]}
+        return {"type": "session_line", "text": f"rate limit status: {info.get('status', '')}"[:800]}
     return {"type": "skip"}

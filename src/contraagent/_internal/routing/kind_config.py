@@ -39,6 +39,9 @@ class KindConfig:
     #: The spend cap of each task of the kind: the most its launches may cost together, every
     #: round of every hop of every attempt (`Spend`). None: no cap.
     max_spend_usd: float | None = None
+    #: The most rows a task of the kind may emit in one life (`agent_task(emits=)`,
+    #: `runs.emitted.emit`): every hop and attempt of it in one invocation of the run. None: no cap.
+    max_emitted: int | None = None
     stall_s: float | None = None
     max_concurrent: int | None = None
     settings: str = ""
@@ -130,6 +133,7 @@ TASK_TABLE_KEYS: dict[str, type | tuple[type, ...]] = {
     "timeout_s": (int, float),
     "max_budget_usd": (int, float),
     "max_spend_usd": (int, float),
+    "max_emitted": int,
     "stall_s": (int, float),
     "context_budget": int,
     "context_warn_pct": int,

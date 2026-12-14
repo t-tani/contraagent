@@ -26,7 +26,7 @@ from pathlib import Path
 from types import GeneratorType
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from contraagent._internal.backends.base import temp_root
 from contraagent._internal.contracts.calls import schema_ref_of
@@ -44,6 +44,7 @@ from contraagent._internal.execution.services import env_clashes
 from contraagent._internal.pipeline.adapter import SpecAdapter
 from contraagent._internal.pipeline.graph import Graph, Node, called_as, kind_clash, pending_guidance
 from contraagent._internal.pipeline.reach import reachable
+from contraagent._internal.pipeline.spec import role_emit_problem
 from contraagent._internal.platform import envvars
 from contraagent._internal.routing.plan import RoutingError, RoutingPlan, check_task_tables
 
@@ -169,7 +170,8 @@ def check_flow(pipeline: Pipeline, flow: Callable[..., Any], args: tuple, kwargs
     report.add("tasks", [f"{n.key}: after={dep!r} names no task of this run" for n in graph.nodes for dep in n.after if dep not in keys])
     agent_specs = {kind: spec for kind, spec in specs.items() if spec.executor == "agent"}
     report.add("tasks", _outside_state_errors(graph))
-    report.add("contracts", _schema_errors(agent_specs) + _example_errors(specs) + _validator_errors(list(specs.values())))
+    contracts = _schema_errors(agent_specs) + _emits_errors(agent_specs) + _example_errors(specs)
+    report.add("contracts", contracts + _validator_errors(list(specs.values())))
     report.add("plugins", _plugin_errors(agent_specs) + _mcp_errors(pipeline, graph, Path(tmp)))
     _check_services(pipeline.services, graph, [*specs.values(), *found], report)
     _check_task_tables(pipeline, specs, report)
@@ -240,13 +242,22 @@ def _check_services(services: dict[str, Any], graph: Graph, declarations: list[A
 
 def _check_task_tables(pipeline: Pipeline, specs: dict[str, Any], report: CheckReport) -> None:
     """The task tables against the run's kinds, created and reachable (a warning each, as a
-    run logs them): one naming no kind, and one naming a Python task kind, whose
-    `max_concurrent` would bound nothing."""
+    run logs them): one naming no kind, one naming a Python task kind, whose
+    `max_concurrent` would bound nothing, and one whose `max_emitted` caps a kind that
+    emits no rows."""
     python = {kind for kind, spec in specs.items() if spec.executor == "python"}
     agents = {kind: spec for kind, spec in specs.items() if spec.executor == "agent"}
+    tables = pipeline.config.task_tables([])
     with _warnings_of("contraagent") as warnings:
-        check_task_tables(pipeline.config.task_tables([]), agents, {kind: spec.base_kind for kind, spec in agents.items()}, python=python)
+        check_task_tables(tables, agents, {kind: spec.base_kind for kind, spec in agents.items()}, python=python)
     report.warnings += ["routing: " + _LOG_TAG.sub("", w) for w in warnings]
+    report.warnings += [
+        f"routing: [tasks.{name}] max_emitted caps the rows a task emits, and kind {kind} declares none (agent_task(emits=)); ignored"
+        for kind, spec in agents.items()
+        if spec.emits is None
+        for name in dict.fromkeys((kind, spec.base_kind))
+        if name and "max_emitted" in tables.get(name, {})
+    ]
 
 
 def _kind_clashes(declarations: list[Any]) -> list[str]:
@@ -338,30 +349,51 @@ def _mcp_errors(pipeline: Pipeline, graph: Graph, run_dir: Path) -> list[str]:
     return errs
 
 
+#: Who imports a model of an agent task in a process of its own, by the part it is the model of.
+_IMPORTER = {"output": "the in-session hook", "emits": "contraagent's MCP server"}
+#: Between a kind and the part in the name of a model the import probe is given (`<kind>\t<part>`).
+_PART = "\t"
+
+
 def _schema_errors(specs: dict[str, Any]) -> list[str]:
-    """Output schemas the call file cannot carry, or the in-session hook cannot import."""
+    """Output schemas, and schemas of the rows a task emits (`emits`), that the call file
+    cannot carry, or that the in-session hook or contraagent's MCP server cannot import."""
     errs: list[str] = []
     refs: dict[str, dict[str, Any]] = {}
     for kind, spec in specs.items():
-        schema: type[BaseModel] | None = spec.output_schema
-        if schema is None:
-            continue
-        try:
-            schema.model_json_schema()
-        except Exception as exc:
-            errs.append(f"{kind}: output {schema.__name__} has no JSON Schema: {exc}")
-            continue
-        ref = schema_ref_of(schema)
-        if ref is None:
-            model = row_of(schema)  # a rows output is imported by its row
-            errs.append(
-                f"{kind}: output {model.__qualname__} is defined in {model.__module__}, where the in-session "
-                "hook cannot import it; define it at the top level of an importable module"
-            )
-        else:
-            refs[kind] = ref.model_dump()
+        for part, schema in (("output", spec.output_schema), ("emits", getattr(spec, "emits", None))):
+            if schema is None:
+                continue
+            try:
+                schema.model_json_schema()
+            except Exception as exc:
+                errs.append(f"{kind}: {part} {schema.__name__} has no JSON Schema: {exc}")
+                continue
+            ref = schema_ref_of(schema)
+            if ref is None:
+                model = row_of(schema)  # a rows output is imported by its row
+                errs.append(
+                    f"{kind}: {part} {model.__qualname__} is defined in {model.__module__}, where {_IMPORTER[part]} "
+                    "cannot import it; define it at the top level of an importable module"
+                )
+            else:
+                refs[f"{kind}{_PART}{part}"] = ref.model_dump()
     if refs:
-        errs += [f"{kind}: {msg}" for kind, msg in _import_in_fresh_interpreter(refs).items()]
+        errs += [f"{name.partition(_PART)[0]}: {msg}" for name, msg in _import_in_fresh_interpreter(refs).items()]
+    return errs
+
+
+def _emits_errors(specs: dict[str, Any]) -> list[str]:
+    """Kinds that emit rows (`emits`) on a launch that cannot: a light launch, which has no MCP
+    server, or a role that names its tools without the `emit` tool."""
+    errs: list[str] = []
+    for kind, spec in specs.items():
+        if getattr(spec, "emits", None) is None:
+            continue
+        if spec.light:
+            errs.append(f"{kind}: emits rows, and tools=() (a light launch) has no MCP server to emit them through")
+        elif spec.plugin is not None and spec.role is not None and (problem := role_emit_problem(spec.plugin, spec.role)):
+            errs.append(f"{kind}: {problem}")
     return errs
 
 
@@ -407,19 +439,23 @@ _IMPORT_PROBE = """
 import json, sys
 from pathlib import Path
 from contraagent._internal.contracts.calls import SchemaRef, import_schema
+importer = {"output": "the in-session hook", "emits": "contraagent's MCP server"}
 out = {}
-for kind, ref in json.loads(sys.stdin.read()).items():
+for name, ref in json.loads(sys.stdin.read()).items():
     if import_schema(SchemaRef(**ref)) is None:
-        out[kind] = f"output {ref['module']}.{ref['qualname']} cannot be imported from {ref['search_path']} by the in-session hook"
+        part = name.partition("\\t")[2]
+        out[name] = f"{part} {ref['module']}.{ref['qualname']} cannot be imported from {ref['search_path']} by {importer[part]}"
 Path(sys.argv[1]).write_text(json.dumps(out), encoding="utf-8")
 """
 
 
 def _import_in_fresh_interpreter(refs: dict[str, dict[str, Any]]) -> dict[str, str]:
-    """What the hook (`contraagent call validate`, same interpreter) would fail to import:
-    one probe for all `refs`. It has no time limit, as the hook has none: a module that
-    blocks at import blocks the hook too, and the caller of `contraagent check` stops it.
-    The probe writes its answer to a file, since a module it imports may print."""
+    """What the hook (`contraagent call validate`) and contraagent's MCP server (`contraagent
+    call serve`), each in the same interpreter, would fail to import: one probe for all
+    `refs`, each named `<kind>\t<part>` (`output`, `emits`). It has no time limit, as the
+    hook has none: a module that blocks at import blocks the hook too, and the caller of
+    `contraagent check` stops it. The probe writes its answer to a file, since a module it
+    imports may print."""
     try:
         with tempfile.TemporaryDirectory(prefix="probe-", dir=temp_root()) as tmp:
             answer = Path(tmp) / "answer.json"
@@ -434,10 +470,10 @@ def _import_in_fresh_interpreter(refs: dict[str, dict[str, Any]]) -> dict[str, s
             if done.returncode != 0:
                 lines = done.stderr.strip().splitlines()
                 cause = lines[-1] if lines else f"exit status {done.returncode}"
-                return {kind: f"output import not checked: the probe failed: {cause}" for kind in refs}
+                return {name: f"{name.partition(_PART)[2]} import not checked: the probe failed: {cause}" for name in refs}
             return json.loads(answer.read_text(encoding="utf-8"))
     except (ValueError, OSError) as exc:
-        return {kind: f"output import not checked: {exc}" for kind in refs}
+        return {name: f"{name.partition(_PART)[2]} import not checked: {exc}" for name in refs}
 
 
 def _validator_errors(specs: list[Any]) -> list[str]:

@@ -1,0 +1,33 @@
+{
+  "call": "examples/emitted/flow.py:steer",
+  "config": false,
+  "flow": "emitted.steer",
+  "kwargs": {
+    "unit": "alpha"
+  },
+  "outputs": {
+    "survey/alpha.json": "59d46edd352b0c7d9422f35f9c05369182b80a19d81b2ea6b4c230bd45ef681f",
+    "verify/alpha-1.json": "278adb07ad2fb83098eaa6b982b160a58a5e2f7d39497f8ade0df6d8f8137e19"
+  },
+  "report": {
+    "deferred": 0,
+    "failed": 0,
+    "flow_errors": [],
+    "ok": true,
+    "partial": 0
+  },
+  "scenario": "stub",
+  "tasks": {
+    "survey-alpha": {
+      "kind": "survey",
+      "stop": "completed",
+      "unit": "alpha"
+    },
+    "verify-alpha-1": {
+      "kind": "verify",
+      "stop": "completed",
+      "unit": "alpha-1"
+    }
+  },
+  "value": []
+}

@@ -125,7 +125,7 @@ and the [documentation site](https://t-tani.github.io/contraagent/) print the qu
 - [Tutorial: your first pipeline](tutorial.md): a pipeline from an empty directory, step by step: models, an agent task and its plugin, a flow, a stub run, a run on a coding agent, a test.
 - [Guide](guide.md): building a pipeline: the steps, the decisions, the pitfalls.
 - [Concepts](concepts.md): the words contraagent uses, each with one meaning.
-- [Tasks and flows](tasks.md): agent tasks and a map of their options, Python tasks and partial results, the flow and call options, flows that depend on results, loops and their passes, time boxes, claims, services, files a task changes (those of a failed attempt kept, paths left out), scopes and enrichers around each attempt, a pipeline's own records, and the engine underneath.
+- [Tasks and flows](tasks.md): agent tasks and a map of their options, Python tasks and partial results, the flow and call options, flows that depend on results, loops and their passes, time boxes, claims, services, files a task changes (those of a failed attempt kept, paths left out), scopes and enrichers around each attempt, a pipeline's own records, rows a task emits while it runs, notices to a running task and input from a person, and the engine underneath.
 - [Plugins](plugins.md): an agent task's implementation: roles, skills, hooks, and the MCP servers a pipeline builds for each task.
 - [Contracts and validators](contracts.md): how outputs are checked and sent back: models, text and rows (JSON Lines), a launch stopped for its time, correction rounds and their number, validators, the parts to keep.
 - [Routing and credentials](routing.md): the config file: coding agent, model, budget, failover, identity and a task call's own credential, quota caps.
@@ -147,7 +147,10 @@ are async flows (a review loop per unit; a three-layer nested flow);
 `examples/services/flow.py` is a local server that the tasks which claim its name share;
 `examples/implementations/flow.py` declares a step with two implementations and chooses one per unit;
 `examples/runner/run.py` runs a flow from a program, with what `contraagent run` cannot pass;
+`examples/emitted/flow.py` verifies a survey's findings as the survey emits them, and tells
+the survey of the false ones; `examples/inbox/flow.py` takes a person's decisions while the
+run goes on;
 `examples/reference/pipeline.toml` is every config table and key, annotated. The
-other directories of `examples/` (`before/`, `claims/`, `converge/`, `credentials/`, `hub/`, `light/`, `panels/`,
+other directories of `examples/` (`before/`, `claims/`, `converge/`, `credentials/`, `hub/`, `light/`, `pages/`, `panels/`,
 `partial/`, `preserve/`, `proxy/`, `retries/`, `rows/`, `scopes/`, `security/`, `skills/`, `time_box/`) are each quoted
 by the topic that explains them. The test suite runs them all.

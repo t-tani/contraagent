@@ -1,0 +1,756 @@
+"""A run's flow and its running tasks, joined as `lean/Contraagent/Pipeline/Pipeline.lean` says:
+the rows a task emits reach flow code while the task runs (`Pending.emitted()`), flow code
+sends a running task notices (`Pending.notify`), a Python task emits rows and reads its notices
+(`contraagent.emit`, `contraagent.notices`), and a resume, or a run that resumes from another,
+gives the flow the rows of a task it skips, in their order, before its result."""
+
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from pydantic import BaseModel, ConfigDict, RootModel
+
+import contraagent
+from contraagent import ConfigError, EmitRefused, NoCurrentRun, Pipeline, PipelineConfig, agent_task, python_task
+from contraagent._internal.backends import notice_hooks, plugin_files
+from contraagent._internal.backends.notice_hooks import notice as notice_hook
+from contraagent._internal.backends.process import stop_requested
+from contraagent._internal.contracts import mcp_server
+from contraagent._internal.dispatch import queue as queue_module
+from contraagent._internal.dispatch.records import DeferralCause
+from contraagent._internal.dispatch.task import Deferral, Task, TaskResult
+from contraagent._internal.execution.run import Run
+from contraagent._internal.platform import envvars, sharing
+from contraagent._internal.runs import emitted, files, layout, notices
+from contraagent.backends import Stop
+from contraagent.testing import StubAgent, StubLaunch, fails, writes
+
+BUDGET = {"max_turns": 5, "timeout_s": 60}
+
+
+class Finding(BaseModel):
+    id: str
+    where: str = ""
+
+
+class Report(BaseModel):
+    count: int
+
+
+class Verdict(BaseModel):
+    real: bool
+
+
+class Decision(BaseModel):
+    approve: bool
+    note: str = ""
+
+
+survey = agent_task("survey", instructions="Survey.", output=Report, emits=Finding, **BUDGET)
+verify = agent_task("verify", instructions="Verify.", output=Verdict, **BUDGET)
+
+
+def emit_now(launch: StubLaunch, rows: list[Finding]) -> list[str]:
+    """Emit `rows` now, through the emit tool of the launch's contraagent MCP server, as its
+    coding agent does in the middle of its work; each answer's text."""
+    table = plugin_files.mcp_servers(launch.launch.mcp_config)[mcp_server.SERVER]
+    emitter = mcp_server.Emitter.from_env(table["env"])
+    return [emitter.emit(row.model_dump(mode="json")).text for row in rows]
+
+
+def pipeline(tmp_path: Path, agent: StubAgent, config: dict | None = None, lines: list[str] | None = None) -> Pipeline:
+    log = lines.append if lines is not None else (lambda line: None)
+    return Pipeline(PipelineConfig(config or {}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=log)
+
+
+def journal(run_dir: Path) -> list[dict]:
+    return files.read_rows(run_dir / layout.JOURNAL)
+
+
+def wait_for(ready, timeout: float = 10.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while not ready():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.02)
+    return True
+
+
+# --- an agent task's rows reach the flow while it runs ------------------------------------------
+
+
+def test_an_agent_task_s_rows_reach_the_flow_while_it_runs(tmp_path):
+    verifying = threading.Event()
+    waited: list[bool] = []
+
+    def surveys(launch):
+        emit_now(launch, [Finding(id="a", where="x"), Finding(id="b", where="y")])
+        waited.append(verifying.wait(10))  # the flow's verify of a row starts while this task runs
+        return writes(Report(count=2))
+
+    def verifies(launch):
+        verifying.set()
+        return writes(Verdict(real=launch.unit == "a"))
+
+    async def flow():
+        s = survey("alpha")
+        checks, kinds = [], set()
+        async for finding in s.emitted():
+            kinds.add(type(finding))
+            checks.append(verify(finding.id))
+        return [c.unit for c in checks], [(await c).real for c in checks], (await s).count, kinds
+
+    report = pipeline(tmp_path, StubAgent({"survey": surveys, "verify": verifies})).run(flow, run_id="r")
+    assert report.ok, report.failed
+    assert report.value == (["a", "b"], [True, False], 2, {Finding}) and waited == [True]
+    log = emitted.path_of(report.run_dir, "survey-alpha")
+    assert emitted.count_of(log, 0) == 2 and emitted.current_life(log) == 0
+    [row] = [r for r in journal(report.run_dir) if r["key"] == "survey-alpha"]
+    assert row["emitted_life"] == 0 and row["notified"] is False
+
+
+def test_leaving_async_with_early_cancels_a_cancellable_producer(tmp_path):
+    stopped: list[bool] = []
+
+    def surveys(launch):
+        emit_now(launch, [Finding(id=name) for name in "abc"])
+        stopped.append(wait_for(stop_requested))  # the run cancels it: its launch is asked to stop
+        return fails(reason="stub: stopped")
+
+    async def flow():
+        s = survey.options(cancellable=True)("alpha")
+        seen = []
+        async with s.emitted() as rows:
+            async for finding in rows:
+                seen.append(finding.id)
+                if len(seen) == 2:
+                    break
+        return seen
+
+    report = pipeline(tmp_path, StubAgent({"survey": surveys})).run(flow, run_id="r")
+    assert report.value == ["a", "b"] and stopped == [True]
+    assert report.results["survey-alpha"].stop == "cancelled" and report.ok
+    assert notices.read(notices.path_of(report.run_dir, "survey-alpha")).closed  # the cancel closed its notices
+    assert emitted.count_of(emitted.path_of(report.run_dir, "survey-alpha"), 0) == 3
+
+
+def test_the_rows_of_a_task_that_waits_for_its_retry_reach_the_flow_only_once_it_runs_again(tmp_path, monkeypatch):
+    """The queue retries a task that failed on `api_error`: while the task waits for its retry it
+    does not run, and its rows wait with it."""
+    monkeypatch.setattr(queue_module, "POLL_S", 30.0)  # a pass of the queue comes only as a task ends or starts
+    once = agent_task("once", instructions="Survey once.", output=Report, emits=Finding, retries=0, **BUDGET)
+    lines: list[str] = []
+
+    def started() -> int:
+        return sum(1 for line in lines if line.startswith("[start] once-alpha"))
+
+    async def flow():
+        s = once("alpha")
+        return [(finding.id, started()) async for finding in s.emitted()], (await s).count
+
+    agent = StubAgent({"once": [fails(Stop.API_ERROR, emits=[Finding(id="a")]), writes(Report(count=1))]})
+    log = lines.append
+    report = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=log, retry_wait_s=0).run(
+        flow, run_id="r"
+    )
+    assert report.ok, report.failed
+    assert report.value == ([("a", 2)], 1)  # given once the retry started, not while it waited
+
+
+def test_a_log_the_poll_cannot_read_is_said_once_counted_and_read_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(queue_module, "POLL_S", 0.05)
+    lines: list[str] = []
+
+    def unread() -> list[str]:
+        return [line for line in lines if line.startswith("[error]") and " not read for survey-alpha" in line]
+
+    def surveys(launch):
+        emit_now(launch, [Finding(id="a")])
+        assert launch.call.emits is not None
+        log = Path(launch.call.emits.log)
+        aside = log.with_name("aside.jsonl")
+        log.rename(aside)
+        log.mkdir()  # a log that cannot be read while the task runs
+        try:
+            assert wait_for(lambda: bool(unread()))
+            time.sleep(0.3)  # passes of the queue go on meanwhile
+        finally:
+            log.rmdir()
+            aside.rename(log)
+        return writes(Report(count=1))
+
+    async def flow():
+        s = survey("alpha")
+        return [finding.id async for finding in s.emitted()], (await s).count
+
+    report = pipeline(tmp_path, StubAgent({"survey": surveys}), lines=lines).run(flow, run_id="r")
+    assert report.ok and report.value == (["a"], 1)
+    [line] = unread()
+    log = emitted.path_of(report.run_dir, "survey-alpha").as_posix()
+    assert line.startswith(f"[error] {log} not read for survey-alpha: IsADirectoryError")
+    assert report.summary["record_failures"] == {layout.EMITTED: 1}
+
+
+# --- a resume gives the rows of a task it skips -------------------------------------------------
+
+
+def _surveyed(launch):
+    return writes(Report(count=3), emits=[Finding(id=name, where="x") for name in "abc"])
+
+
+async def _read_and_verify():
+    """Read the survey's rows in one flow call and await its result in another: the order the
+    flow is given them, and the verdict of each row."""
+    s = survey("alpha")
+    order: list[str] = []
+    checks = []
+
+    async def rows():
+        async for finding in s.emitted():
+            order.append(finding.id)
+            checks.append(verify(finding.id))
+
+    async def result():
+        order.append(f"count {(await s).count}")
+
+    await asyncio.gather(rows(), result())
+    return order, [(await c).real for c in checks]
+
+
+def test_a_resume_gives_a_skipped_task_s_rows_in_order_before_its_result_and_reruns_no_consumer(tmp_path):
+    agent = StubAgent({"survey": _surveyed, "verify": writes(Verdict(real=True))})
+    first = pipeline(tmp_path, agent).run(_read_and_verify, run_id="r")
+    assert first.ok and first.value == (["a", "b", "c", "count 3"], [True, True, True])
+    launched = len(agent.launches)
+    lines: list[str] = []
+    again = pipeline(tmp_path, agent, lines=lines).run(_read_and_verify, run_id="r", resume=True)
+    assert again.ok and again.value == first.value
+    assert len(agent.launches) == launched and not [line for line in lines if line.startswith("[start]")]
+    assert again.results["survey-alpha"].stop == "skipped" and all(again.results[f"verify-{n}"].stop == "skipped" for n in "abc")
+
+
+def test_a_cut_end_of_a_life_runs_its_task_again_in_a_new_life(tmp_path):
+    agent = StubAgent({"survey": _surveyed, "verify": writes(Verdict(real=True))})
+    assert pipeline(tmp_path, agent).run(_read_and_verify, run_id="r").ok
+    log = emitted.path_of(tmp_path / "runs" / "r", "survey-alpha")
+    data = log.read_bytes()
+    log.write_bytes(data[: len(data) - 12])  # a power loss cut the append of the life's `ended` row
+    lines: list[str] = []
+    again = pipeline(tmp_path, agent, lines=lines).run(_read_and_verify, run_id="r", resume=True)
+    assert again.ok and again.value == (["a", "b", "c", "count 3"], [True, True, True])
+    assert "[start] survey-alpha: runs again, the rows it emitted have no end: their count is not known" in lines
+    assert [launch.key for launch in agent.launches].count("survey-alpha") == 2
+    assert [launch.key for launch in agent.launches].count("verify-a") == 1  # its row is the same: skipped
+    assert emitted.current_life(log) == 1 and emitted.count_of(log, 1) == 3 and emitted.count_of(log, 0) is None
+    assert [r["emitted_life"] for r in journal(again.run_dir) if r["key"] == "survey-alpha"] == [0, 1]
+
+
+def test_a_run_that_resumes_from_another_gives_the_rows_its_skipped_tasks_emitted_there(tmp_path):
+    agent = StubAgent({"survey": _surveyed, "verify": writes(Verdict(real=True))})
+    earlier = pipeline(tmp_path, agent).run(_read_and_verify, run_id="a")
+    assert earlier.ok
+    launched = len(agent.launches)
+    taken = pipeline(tmp_path, agent).run(_read_and_verify, run_id="b", resume_from="a")
+    assert taken.ok and taken.value == earlier.value and len(agent.launches) == launched
+    [row] = [r for r in journal(taken.run_dir) if r["key"] == "survey-alpha"]
+    assert row["resumed_from"] == "a" and row["emitted_life"] == 0
+    assert emitted.count_of(emitted.path_of(taken.run_dir, "survey-alpha"), 0) == 3  # copied with out/
+    again = pipeline(tmp_path, agent).run(_read_and_verify, run_id="b", resume=True)
+    assert again.ok and again.value == earlier.value and len(agent.launches) == launched
+
+
+def test_a_run_that_resumes_from_another_keeps_a_person_s_notices_for_the_tasks_it_runs_again(tmp_path):
+    agent = StubAgent({"survey": lambda launch: fails() if launch.run == "a" else writes(Report(count=1))})
+    earlier = pipeline(tmp_path, agent).run(lambda: survey("alpha"), run_id="a")
+    assert not earlier.ok
+    log = notices.path_of(earlier.run_dir, "survey-alpha")
+    notices.reopen(log)  # queued again in a later invocation of the earlier run, which was cut while it ran
+    notices.send(log, "Look at the tests too.", sender="person")
+    notices.send(log, "Leave out the drafts.", sender="flow")
+    taken = pipeline(tmp_path, agent).run(lambda: survey("alpha"), run_id="b", resume_from="a")
+    assert taken.ok
+    rerun = agent.launches[-1]
+    assert rerun.run == "b" and "Look at the tests too." in rerun.prompt  # a person's notice stays in force
+    assert "Leave out the drafts." not in rerun.prompt  # flow code's is handed only in the invocation that sent it
+    held = notices.read(notices.path_of(taken.run_dir, "survey-alpha"))
+    assert [(n.text, n.sender) for n in held.notices] == [("Look at the tests too.", "person"), ("Leave out the drafts.", "flow")]
+    assert held.closed and held.life == 2
+
+
+# --- notices of flow code -----------------------------------------------------------------------
+
+
+def test_a_notice_of_flow_code_reaches_the_task_and_a_resume_runs_it_again_but_not_for_a_person_s(tmp_path):
+    handed: list[tuple[str, str, str]] = []
+
+    def surveys(launch):
+        log, session = launch.launch.env[envvars.NOTICES], launch.launch.env[envvars.SESSION]
+        if launch.unit == "alpha":
+            emit_now(launch, [Finding(id="a")])
+        else:  # a person sends this one notice, as `contraagent notice send` does
+            sent = subprocess.run(
+                [sys.executable, "-m", "contraagent", "notice", "send", str(Path(log).parents[1]), launch.key, "Look at the tests too."],
+                capture_output=True,
+                text=True,
+                env={k: v for k, v in os.environ.items() if not k.startswith("CONTRAAGENT_")},
+            )
+            assert sent.returncode == 0, sent.stderr
+        got: list[notices.Notice] = []
+        assert wait_for(lambda: bool(got.extend(notices.take(log, session, "turn")) or got))  # as the hook at a turn's end
+        handed.extend((launch.unit, n.text, n.sender) for n in got)
+        return writes(Report(count=1))
+
+    async def flow():
+        a, b = survey("alpha"), survey("beta")
+        told = [a.notify(f"{finding.id} is no finding") async for finding in a.emitted()]
+        await asyncio.gather(a, b)
+        return told
+
+    def sent(run_dir: Path) -> list[tuple[int, str, int]]:
+        held = notices.read(notices.path_of(run_dir, "survey-alpha"))
+        return [(n.number, n.sender, n.life) for n in held.notices]
+
+    agent = StubAgent({"survey": surveys})
+    first = pipeline(tmp_path, agent).run(flow, run_id="r")
+    assert first.ok and first.value == [None] and sent(first.run_dir) == [(0, "flow", 0)]  # notify returns nothing
+    assert sorted(handed) == [("alpha", "a is no finding", "flow"), ("beta", "Look at the tests too.", "person")]
+    rows = {r["key"]: r for r in journal(first.run_dir)}
+    assert rows["survey-alpha"]["notified"] is True and rows["survey-beta"]["notified"] is False
+    handed.clear()
+    lines: list[str] = []
+    again = pipeline(tmp_path, agent, lines=lines).run(flow, run_id="r", resume=True)
+    assert again.ok and sent(again.run_dir) == [(0, "flow", 0), (1, "flow", 1)]  # numbered after the earlier invocation's
+    assert "[start] survey-alpha: runs again, flow code sent it notices while it ran" in lines
+    assert handed == [("alpha", "a is no finding", "flow")]  # the earlier life's notice of flow code is not handed again
+    assert [launch.key for launch in agent.launches].count("survey-beta") == 1 and again.results["survey-beta"].stop == "skipped"
+
+
+def test_the_caps_refuse_notices_of_flow_code_and_rows_past_them(tmp_path):
+    config = {"defaults": {"max_notices": 1}, "tasks": {"survey": {"max_notice_length": 10}}}
+    tally = agent_task("tally", instructions="Tally.", output=Report, emits=Finding, max_emitted=2, **BUDGET)
+
+    def surveys(launch):
+        emit_now(launch, [Finding(id="a")])
+        log = notices.path_of(Path(launch.launch.env[envvars.NOTICES]).parents[1], launch.key)
+        assert wait_for(lambda: len(notices.read(log).refused) == 2)
+        return writes(Report(count=1))
+
+    async def flow():
+        s, t = survey("alpha"), tally("beta")
+        async for _ in s.emitted():
+            for text in ("a notice longer than ten", "short", "again"):
+                s.notify(text)
+        await s
+        return [finding.id async for finding in t.emitted()], (await t).count
+
+    agent = StubAgent({"survey": surveys, "tally": writes(Report(count=3), emits=[Finding(id=n) for n in "xyz"])})
+    report = pipeline(tmp_path, agent, config).run(flow, run_id="r")
+    assert report.ok and report.value == (["x", "y"], 3)
+    held = notices.read(notices.path_of(report.run_dir, "survey-alpha"))
+    assert [(r.reason, r.text, r.length) for r in held.refused] == [("long", "a notice l", 24), ("full", "again", None)]
+    assert [(n.text, n.sender) for n in held.notices] == [("short", "flow")]
+
+
+CUT = [("long", "a notice l", 24), ("full", "again", None)]  # the first ten characters of the long one, and its length
+
+
+@pytest.mark.parametrize(
+    ("caps", "config", "refused"),
+    [
+        ({"max_notices": 1, "max_notice_length": 10}, {"max_notices": 5, "max_notice_length": 100}, CUT),
+        ({"max_notice_length": 10}, {"max_notices": 1}, CUT),
+        ({}, {"max_notices": 1, "max_notice_length": 10}, CUT),
+        ({"max_notices": 3}, {"max_notices": 1}, []),
+    ],
+)
+def test_a_python_task_s_own_notice_caps_come_before_the_defaults(tmp_path, caps, config, refused):
+    run_dir = tmp_path / "runs" / "r"
+
+    @python_task(kind="inbox", emits=Decision, **caps)
+    def inbox() -> int:
+        contraagent.emit(Decision(approve=True))
+        log = notices.path_of(run_dir, "python:inbox")
+        assert wait_for(lambda: len(notices.read(log).refused) + len(notices.read(log).notices) == 3)
+        return 1
+
+    async def flow():
+        task = inbox()
+        async for _ in task.emitted():
+            for text in ("a notice longer than ten", "short", "again"):
+                task.notify(text)
+        return await task
+
+    report = pipeline(tmp_path, StubAgent(), {"defaults": config}).run(flow, run_id="r")
+    assert report.ok, report.failed
+    held = notices.read(notices.path_of(run_dir, "python:inbox"))
+    assert [(r.reason, r.text, r.length) for r in held.refused] == refused
+
+
+def test_a_python_task_s_notice_caps_are_whole_numbers_of_one_or_more():
+    for caps in ({"max_notices": 0}, {"max_notice_length": True}, {"max_notices": "3"}):
+        with pytest.raises(TypeError, match="must be a whole number of 1 or more"):
+            python_task(kind="inbox", **caps)(lambda: None)
+
+
+def test_the_notice_caps_take_whole_numbers_of_one_or_more(tmp_path):
+    given = PipelineConfig({"defaults": {"max_notices": 3}, "tasks": {"survey": {"max_notice_length": 50}}})
+    assert given.defaults()["max_notices"] == 3 and given.task_tables()["survey"]["max_notice_length"] == 50
+    with pytest.raises(ConfigError, match="max_notices = 0 is not a whole number of 1 or more"):
+        PipelineConfig({"defaults": {"max_notices": 0}}).defaults()
+    with pytest.raises(ConfigError, match="max_notice_length = 'long' is not a whole number"):
+        PipelineConfig({"tasks": {"survey": {"max_notice_length": "long"}}}).task_tables()
+
+
+# --- Python tasks -------------------------------------------------------------------------------
+
+
+ran: list[str] = []
+
+
+@python_task(emits=Decision)
+def approvals() -> None:
+    """The inbox of a run: each notice a person sends is a decision the flow reads as a row."""
+    ran.append("approvals")
+    for text in contraagent.notices():
+        contraagent.emit(Decision.model_validate_json(text))
+
+
+async def _decided():
+    decisions = []
+    async with approvals.options(cancellable=True)().emitted() as rows:
+        async for decision in rows:
+            decisions.append(decision)
+            if len(decisions) == 2:
+                break
+    return decisions
+
+
+def _send_when_queued(run_dir: Path, key: str, texts: list[str]) -> threading.Thread:
+    """A person who sends `texts` to the task of `key` with `contraagent notice send`, once the
+    run's plan holds the task."""
+
+    def send() -> None:
+        assert wait_for(lambda: any(row.get("key") == key for row in files.read_rows(run_dir / layout.PLAN)), 30)
+        for text in texts:
+            command = [sys.executable, "-m", "contraagent", "notice", "send", str(run_dir), key, text]
+            subprocess.run(command, check=True, capture_output=True)
+
+    thread = threading.Thread(target=send)
+    thread.start()
+    return thread
+
+
+def test_a_python_task_turns_a_person_s_notices_into_rows_ends_when_cancelled_and_replays_on_resume(tmp_path):
+    ran.clear()
+    run_dir = tmp_path / "runs" / "r"
+    person = _send_when_queued(run_dir, "python:approvals", ['{"approve": true}', '{"approve": false, "note": "no"}'])
+    first = pipeline(tmp_path, StubAgent()).run(_decided, run_id="r")
+    person.join()
+    assert first.ok and first.value == [Decision(approve=True), Decision(approve=False, note="no")] and ran == ["approvals"]
+    assert first.results["python:approvals"].stop == "completed"  # its notices ended as the flow stopped reading
+    assert notices.read(notices.path_of(run_dir, "python:approvals")).closed
+    [row] = [r for r in journal(run_dir) if r["key"] == "python:approvals"]
+    assert row["emitted_life"] == 0 and row["notified"] is False and row["ok"]
+    again = pipeline(tmp_path, StubAgent()).run(_decided, run_id="r", resume=True)
+    assert again.ok and again.value == first.value and ran == ["approvals"]  # skipped: its rows replayed, in order
+
+
+_INBOX = """
+import sys
+
+from pydantic import BaseModel
+
+import contraagent
+from contraagent import Pipeline, PipelineConfig, python_task
+
+
+class D(BaseModel):
+    x: int
+
+
+@python_task(emits=D)
+def inbox() -> None:
+    print("inbox started", flush=True)
+    for text in contraagent.notices():
+        contraagent.emit(D(x=int(text)))
+    print("inbox ended", flush=True)
+
+
+async def flow():
+    return [d.x async for d in inbox().emitted()]
+
+
+Pipeline(PipelineConfig({}), runs_dir=sys.argv[1], log=lambda line: None).run(flow, run_id="r")
+"""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a signal to another process")
+def test_one_ctrl_c_ends_a_run_whose_python_task_reads_notices_it_was_never_sent(tmp_path):
+    """The task's notices log does not exist, since nothing was ever sent to it: the teardown
+    makes it, closed, so that the task's iteration of its notices ends and the run with it."""
+    script = tmp_path / "inbox.py"
+    script.write_text(_INBOX, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("CONTRAAGENT_")}
+    out: list[str] = []
+    command = [sys.executable, str(script), str(tmp_path / "runs")]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env) as process:
+        reader = threading.Thread(target=lambda: out.extend(process.stdout or ()))
+        reader.start()
+        try:
+            assert wait_for(lambda: "inbox started\n" in out, 60), "".join(out)
+            process.send_signal(signal.SIGINT)
+            process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            pytest.fail("one Ctrl-C did not end the run")
+        finally:
+            process.wait()
+            reader.join()
+    assert "inbox ended\n" in out and "KeyboardInterrupt" in "".join(out)
+    assert process.returncode == -signal.SIGINT
+    assert notices.read(notices.path_of(tmp_path / "runs" / "r", "python:inbox")).closed
+
+
+def test_a_python_task_s_emit_is_checked_and_capped(tmp_path):
+    @python_task(emits=Decision, max_emitted=1)
+    def decide() -> list[str]:
+        answers = [str(contraagent.emit({"approve": True}))]
+        try:
+            contraagent.emit(Decision(approve=False))
+        except EmitRefused as exc:
+            answers.append(exc.reason)
+        try:
+            contraagent.emit({"approve": "maybe"})
+        except ValueError:  # pydantic's ValidationError: nothing written
+            answers.append("invalid")
+        return answers
+
+    async def flow():
+        d = decide()
+        return [row async for row in d.emitted()], await d
+
+    report = pipeline(tmp_path, StubAgent()).run(flow, run_id="r")
+    assert report.ok, report.failed
+    assert report.value == ([Decision(approve=True)], ["0", "full", "invalid"])
+
+
+def test_the_poll_and_each_emit_read_only_what_was_appended(tmp_path, monkeypatch):
+    """Of a Python task that emits many rows while the flow reads them, the bytes read of its log
+    by all its emits, every pass of the run's poll and the beginning and the end of its life are a
+    few times the bytes it holds: no emit and no pass reads the whole log again."""
+    run_dir = tmp_path / "runs" / "r"
+    log = emitted.path_of(run_dir, "python:many")
+    open_shared, read = sharing.open_shared, []
+
+    class Counted:
+        """The log opened for reading, which counts the bytes read of it."""
+
+        def __init__(self, f):
+            self._f = f
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self._f.close()
+
+        def read(self, size=-1):
+            data = self._f.read(size)
+            read.append(len(data))
+            return data
+
+        def __getattr__(self, name):
+            return getattr(self._f, name)
+
+    monkeypatch.setattr(sharing, "open_shared", lambda path: Counted(open_shared(path)) if Path(path) == log else open_shared(path))
+
+    @python_task(kind="many", emits=Decision)
+    def many() -> int:
+        for n in range(300):
+            contraagent.emit(Decision(approve=n % 2 == 0))
+        return 300
+
+    async def flow():
+        task = many()
+        return len([row async for row in task.emitted()]), await task
+
+    report = pipeline(tmp_path, StubAgent()).run(flow, run_id="r")
+    assert report.ok and report.value == (300, 300)
+    assert sum(read) <= 6 * log.stat().st_size, (sum(read), log.stat().st_size)  # each emit read it whole: 150 times
+    assert len(files.read_rows(log)) == 302
+
+
+tries: list[int] = []
+
+
+@python_task(emits=Decision, retries=1, retry_on=(RuntimeError,))
+def decide_once() -> list[bool]:
+    """A task whose first attempt emits its row and fails: the retry reads the row back and does
+    not emit it again."""
+    tries.append(len(tries))
+    seen = [decision.approve for decision in contraagent.emitted()]
+    if not seen:
+        contraagent.emit(Decision(approve=True))
+    if len(tries) == 1:
+        raise RuntimeError("the index server went away")
+    return seen
+
+
+def test_a_retried_python_task_reads_the_rows_of_its_life_and_does_not_emit_them_again(tmp_path):
+    tries.clear()
+
+    async def flow():
+        d = decide_once()
+        return [decision.approve async for decision in d.emitted()], await d
+
+    report = pipeline(tmp_path, StubAgent()).run(flow, run_id="r")
+    assert report.ok and tries == [0, 1]
+    assert report.value == ([True], [True])  # one row, read back by the second attempt
+    rows = emitted.rows_of(emitted.path_of(report.run_dir, "python:decide_once"), 0)
+    assert [(row.seq, row.attempt) for row in rows] == [(0, 0)]
+
+
+class Stamp(BaseModel):
+    model_config = ConfigDict(strict=True)
+    at: dt.datetime
+
+
+@python_task(emits=Stamp)
+def stamp() -> str:
+    contraagent.emit(Stamp(at=dt.datetime(2026, 1, 2, tzinfo=dt.UTC)))
+    return contraagent.emitted()[0].at.isoformat()
+
+
+def test_a_strict_model_s_rows_read_from_their_json(tmp_path):
+    """A strict model takes a date from JSON text, and never from a Python string: the flow and
+    `contraagent.emitted()` read a row from the JSON its log holds, as `emit` wrote it."""
+
+    async def flow():
+        s = stamp()
+        return [row async for row in s.emitted()], await s
+
+    report = pipeline(tmp_path, StubAgent()).run(flow, run_id="r")
+    assert report.ok, report.failed
+    assert report.value == ([Stamp(at=dt.datetime(2026, 1, 2, tzinfo=dt.UTC))], "2026-01-02T00:00:00+00:00")
+
+
+def test_emit_and_notices_belong_to_a_python_task_of_a_run(tmp_path):
+    with pytest.raises(NoCurrentRun):
+        contraagent.emit({"approve": True})
+    with pytest.raises(NoCurrentRun):
+        contraagent.emitted()
+    with pytest.raises(NoCurrentRun):
+        next(iter(contraagent.notices()))
+
+    @python_task
+    def plain() -> str:
+        try:
+            contraagent.emitted()
+        except TypeError as exc:
+            return str(exc)
+        return ""
+
+    assert "declares no rows to emit" in pipeline(tmp_path, StubAgent()).run(lambda: plain(), run_id="p").value.output
+
+    async def flow():
+        try:
+            contraagent.emit({"approve": True})
+        except NoCurrentRun:
+            return "flow code emits nothing"
+
+    assert pipeline(tmp_path, StubAgent()).run(flow, run_id="r").value == "flow code emits nothing"
+
+
+def test_the_declarations_refuse_rows_they_cannot_emit_or_read(tmp_path):
+    class Listed(RootModel[list[str]]):
+        pass
+
+    with pytest.raises(TypeError, match="pydantic model with fields"):
+        python_task(emits=Listed)(lambda: None)
+    with pytest.raises(TypeError, match="max_emitted caps"):
+
+        @python_task(max_emitted=3)
+        def capped() -> None:
+            pass
+
+    async def flow():
+        try:
+            verify("a").emitted()
+        except TypeError as exc:
+            return str(exc)
+
+    report = pipeline(tmp_path, StubAgent({"verify": writes(Verdict(real=True))})).run(flow, run_id="r")
+    assert "emits no rows" in report.value
+
+
+# --- the lives of a task's logs -----------------------------------------------------------------
+
+
+class _Defers:
+    """A runner that finds no way to launch the task once it has started."""
+
+    def config(self, task: Task) -> SimpleNamespace:
+        return SimpleNamespace(max_concurrent=None)
+
+    def run(self, task: Task) -> TaskResult:
+        return TaskResult.deferred(task, Deferral("no route", DeferralCause(cause="rest")))
+
+
+def test_a_deferral_ends_the_life_it_began_and_closes_the_task_s_notices(tmp_path):
+    run = Run("r", tmp_path / "runs", log=lambda line: None)
+    try:
+        run.journal.emits = lambda task: True
+        queue = run.queue(_Defers())
+        queue.add(Task("survey", key="survey-a"))
+        queue.run()
+    finally:
+        run.close()
+    assert [(r["key"], r["reason"]) for r in files.read_rows(run.dir / layout.DEFERRED)] == [("survey-a", "no route")]
+    log = emitted.path_of(run.dir, "survey-a")
+    assert emitted.current_life(log) == 0 and emitted.count_of(log, 0) == 0
+    assert notices.read(notices.path_of(run.dir, "survey-a")).closed
+
+
+def test_a_resume_closes_every_notices_log_the_earlier_invocation_left_open(tmp_path):
+    first = Run("r", tmp_path / "runs", log=lambda line: None)
+    log = notices.path_of(first.dir, "survey-a")
+    notices.send(log, "keep going", sender="flow")  # its task ran as the run ended: its life is open
+    first.close()
+    resumed = Run("r", tmp_path / "runs", log=lambda line: None)
+    resumed.close()
+    assert notices.read(log).closed and notices.ask(log, "0.a") == ([], True)
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [],
+        [{"closed": True}],
+        [{"sent": "x"}],
+        [{"sent": "x"}, {"handed": [0], "session": "s"}],
+        [{"sent": "x"}, {"handed": [0], "session": "other"}],
+        [{"sent": "x", "sender": "flow"}, {"closed": True}, {"reopened": True}],
+        [{"sent": "x"}, {"closed": True}, {"reopened": True}],
+        [{"sent": "x"}, {"closed": True}],
+        [{"refused": "full", "text": "x"}, {"reopened": True}],
+        [{"sent": "x", "sender": "flow"}, {"sent": "y"}, {"handed": [0, 1], "session": "s"}, {"sent": "z", "sender": "flow"}],
+    ],
+)
+def test_the_hook_asks_contraagent_only_when_a_notice_waits_for_the_session(tmp_path, rows):
+    log = tmp_path / "notices" / "t.jsonl"
+    log.parent.mkdir()
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows) + '{"sent": "cut', encoding="utf-8")
+    held = notices.read(log)
+    assert notice_hook.pending(str(log), "s") == (not held.closed and bool(held.pending("s")))
+    assert notice_hooks.SCRIPT == Path(notice_hook.__file__)

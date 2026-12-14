@@ -1,0 +1,201 @@
+"""Emitted rows: the rows a task emits while it runs, by life, in a log of the run
+(`runs.emitted`). `tests/lean/emitted_scenarios.py` compares what each change answers and
+what the readers read with the Lean specification; these tests cover what the scenarios
+leave out: the file's rows, the lock, lines that are no row, and a log read by its place."""
+
+import json
+import threading
+import time
+
+import pytest
+
+from contraagent._internal.runs import emitted, files, layout, times
+from contraagent._internal.runs.files import read_rows
+
+
+def test_each_change_appends_one_row_of_its_own_shape(tmp_path):
+    log = emitted.path_of(tmp_path, "survey/a")
+    assert log == tmp_path / "emitted" / "survey_a.jsonl" and layout.EMITTED in layout.OWN
+    assert emitted.begin(log) == 0
+    assert emitted.emit(log, {"id": "f1", "summary": "défaut"}, max_emitted=None, attempt=0, session="0.a") == 0
+    assert emitted.emit(log, ["any", 1], max_emitted=None, attempt=1, session="1.b") == 1
+    emitted.finish(log)
+    rows = read_rows(log)
+    assert all(times.parse_iso(row.pop("at")) is not None for row in rows)
+    assert rows == [
+        {"life": 0, "began": True},
+        {"life": 0, "seq": 0, "attempt": 0, "session": "0.a", "row": {"id": "f1", "summary": "défaut"}},
+        {"life": 0, "seq": 1, "attempt": 1, "session": "1.b", "row": ["any", 1]},
+        {"life": 0, "ended": True, "count": 2},
+    ]
+    assert "défaut" in log.read_text(encoding="utf-8")  # the row's text as it is
+    first, second = emitted.rows_of(log, 0)
+    assert (first.life, first.seq, first.attempt, first.session, first.row) == (0, 0, 0, "0.a", {"id": "f1", "summary": "défaut"})
+    assert times.parse_iso(second.at) is not None and second.row == ["any", 1]
+    assert emitted.told(log) == [first, second] and emitted.count_of(log, 0) == 2 and emitted.complete(log, 0)
+
+
+def test_a_refused_change_writes_nothing(tmp_path):
+    log = emitted.path_of(tmp_path, "t")
+    assert emitted.emit(log, {}, max_emitted=None, attempt=0, session="0.a") == "not_begun"
+    emitted.finish(log)
+    assert not (tmp_path / layout.EMITTED).exists()  # nothing began: no log, no folder
+    assert emitted.current_life(log) is None and emitted.told(log) == [] and emitted.count_of(log, 0) is None
+    emitted.begin(log)
+    assert emitted.emit(log, {}, max_emitted=0, attempt=0, session="0.a") == "full"
+    emitted.finish(log)
+    emitted.finish(log)
+    assert emitted.emit(log, {}, max_emitted=None, attempt=0, session="0.a") == "ended"
+    assert [sorted(row) for row in read_rows(log)] == [["at", "began", "life"], ["at", "count", "ended", "life"]]
+    assert set(emitted.REFUSALS) == {"not_begun", "ended", "full"}
+
+
+def test_emits_that_run_at_once_number_their_rows_one_after_another(tmp_path):
+    log = emitted.path_of(tmp_path, "t")
+    emitted.begin(log)
+    got: list[int | str] = []
+    lock = threading.Lock()
+
+    def tool_call(n: int) -> None:
+        answer = emitted.emit(log, {"n": n}, max_emitted=12, attempt=0, session="0.a")
+        with lock:
+            got.append(answer)
+
+    threads = [threading.Thread(target=tool_call, args=(n,)) for n in range(16)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(a for a in got if isinstance(a, int)) == list(range(12)) and got.count("full") == 4
+    assert [row.seq for row in emitted.rows_of(log, 0)] == list(range(12))
+    assert len({row.row["n"] for row in emitted.rows_of(log, 0)}) == 12
+
+
+def test_a_reader_is_not_refused_the_log_while_a_change_holds_its_lock(tmp_path):
+    log = emitted.path_of(tmp_path, "t")
+    emitted.begin(log)
+    with files.folder_locked(log):
+        assert emitted.current_life(log) == 0 and emitted.told(log) == []
+
+
+def test_a_line_that_is_no_row_is_passed_over(tmp_path):
+    log = emitted.path_of(tmp_path, "t")
+    emitted.begin(log)
+    with log.open("a", encoding="utf-8") as f:
+        f.write("not json\n")
+        f.write(json.dumps({"life": 0, "seq": "0", "attempt": 0, "session": "0.a", "row": {}}) + "\n")  # no number
+        f.write(json.dumps({"life": True, "began": True}) + "\n")  # no life
+        f.write(json.dumps([1, 2]) + "\n")
+    assert emitted.emit(log, {}, max_emitted=None, attempt=0, session="0.a") == 0
+    assert emitted.begin(log) == 1 and emitted.current_life(log) == 1
+
+
+def test_a_change_reads_the_row_whose_write_was_cut_before_its_newline(tmp_path):
+    """A row whole but for its newline is ended before the next change reads the log, so the
+    row after it takes the next number, not the same."""
+    log = emitted.path_of(tmp_path, "t")
+    emitted.begin(log)
+    emitted.emit(log, {"n": 0}, max_emitted=None, attempt=0, session="0.a")
+    whole = log.read_bytes()
+    with log.open("ab") as f:
+        f.write(whole.splitlines(keepends=True)[-1].replace(b'"seq": 0', b'"seq": 1').rstrip(b"\n"))
+    assert [row.seq for row in emitted.rows_of(log, 0)] == [0]  # a line with no end is not read yet
+    assert emitted.emit(log, {"n": 2}, max_emitted=None, attempt=0, session="0.a") == 2
+    assert [row.seq for row in emitted.rows_of(log, 0)] == [0, 1, 2]
+
+
+def test_a_line_cut_inside_a_row_stays_no_row(tmp_path):
+    log = emitted.path_of(tmp_path, "t")
+    emitted.begin(log)
+    with log.open("a", encoding="utf-8") as f:
+        f.write('{"life": 0, "seq": 0, "att')
+    emitted.end_line(log)
+    assert log.read_text(encoding="utf-8").endswith("\n")
+    assert emitted.emit(log, {}, max_emitted=None, attempt=0, session="0.a") == 0
+    emitted.finish(log)
+    assert emitted.count_of(log, 0) == 1
+
+
+def test_a_log_that_cannot_be_read_is_not_read_as_empty(tmp_path):
+    log = emitted.path_of(tmp_path, "t")
+    log.mkdir(parents=True)  # a folder in its place
+    with pytest.raises(OSError):
+        emitted.count_of(log, 0)
+    with pytest.raises(OSError):
+        emitted.emit(log, {}, max_emitted=None, attempt=0, session="0.a")
+
+
+def _no_flush(monkeypatch):
+    """What is measured is the reading: a flush to disk takes what the disk takes."""
+    monkeypatch.setattr(files, "flush_file", lambda fd: None)
+    monkeypatch.setattr(files, "flush_folder", lambda path: None)
+
+
+def test_a_kept_log_emits_and_polls_many_rows_in_time_linear_in_them(tmp_path, monkeypatch):
+    """Each emit and each poll of a kept log reads only the rows appended since its last read,
+    so the last thousand rows of a long log cost what the first thousand did. Read whole each
+    time, the fifth thousand of them would cost some nine times the first."""
+    _no_flush(monkeypatch)
+    log = emitted.path_of(tmp_path, "t")
+    tool, poll = emitted.EmittedLog(log), emitted.EmittedLog(log)  # a session's emit tool, the run's poll
+    tool.begin()
+    batches: list[float] = []
+    for batch in range(6):
+        start = time.perf_counter()
+        for n in range(batch * 1000, (batch + 1) * 1000):
+            assert tool.emit({"n": n, "text": "x" * 60}, max_emitted=None, attempt=0, session="0.a") == n
+            assert len(poll.told()) == n + 1
+        batches.append(time.perf_counter() - start)
+    assert min(batches[-2:]) < 4 * min(batches[:2]) + 0.05, batches
+    assert [row.row["n"] for row in emitted.told(log)] == list(range(6000))  # what a read of the whole log reads
+
+
+def _lines(rows: list[dict]) -> bytes:
+    return "".join(json.dumps(row) + "\n" for row in rows).encode()
+
+
+def test_a_kept_log_reads_a_log_replaced_or_written_anew_from_its_start(tmp_path):
+    log = emitted.path_of(tmp_path, "t")
+    kept = emitted.EmittedLog(log)
+    emitted.begin(log)
+    for n in range(3):
+        emitted.emit(log, {"n": n}, max_emitted=None, attempt=0, session="0.a")
+    assert [row.row["n"] for row in kept.told()] == [0, 1, 2]
+    first = log.read_bytes()
+
+    def rows(life: int, values: range, *, at: str) -> list[dict]:
+        began = {"life": life, "began": True, "at": at}
+        return [began] + [{"life": life, "seq": i, "attempt": 0, "session": "0.b", "row": {"n": n}, "at": at} for i, n in enumerate(values)]
+
+    # Another file in its place, longer than the place the kept log reached.
+    files.write_document(log, _lines(rows(0, range(10, 30), at="x") + [{"life": 0, "ended": True, "count": 20, "at": "x"}]))
+    assert [row.row["n"] for row in kept.told()] == list(range(10, 30)) and kept.count_of(0) == 20
+    # The same file, cut back to fewer bytes than that place.
+    assert len(first) < log.stat().st_size
+    log.write_bytes(first)
+    assert [row.row["n"] for row in kept.told()] == [0, 1, 2] and not kept.complete(0)
+    # The same file written anew in place, as long as before or longer, from another first line.
+    with log.open("r+b") as f:
+        f.write(_lines(rows(0, range(20, 24), at="y") + rows(1, range(30, 32), at="y")))
+    assert kept.current_life() == 1 and [row.row["n"] for row in kept.rows_of(0)] == [20, 21, 22, 23]
+    assert [row.row["n"] for row in kept.told()] == [30, 31] == [row.row["n"] for row in emitted.told(log)]
+    # No file: an empty log.
+    log.unlink()
+    assert kept.current_life() is None and list(kept.told()) == [] and kept.count_of(0) is None
+
+
+def test_a_kept_log_that_cannot_be_read_keeps_what_it_read(tmp_path):
+    log = emitted.path_of(tmp_path, "t")
+    kept = emitted.EmittedLog(log)
+    emitted.begin(log)
+    emitted.emit(log, {"n": 0}, max_emitted=None, attempt=0, session="0.a")
+    assert len(kept.told()) == 1
+    moved = log.with_name("moved.jsonl")
+    log.rename(moved)
+    log.mkdir()  # a folder in its place
+    with pytest.raises(OSError):
+        kept.told()
+    log.rmdir()
+    moved.rename(log)
+    emitted.emit(log, {"n": 1}, max_emitted=None, attempt=0, session="0.a")
+    assert [row.row["n"] for row in kept.told()] == [0, 1]

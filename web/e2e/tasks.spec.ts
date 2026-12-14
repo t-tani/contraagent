@@ -105,3 +105,30 @@ test("a failed task names the flow call it stopped and where, and an earlier tas
   await expect(score).toHaveText(['created after result']);
   await expect(score).toHaveAttribute('title', /created_from/);
 });
+
+test("a task's emitted rows have a view of their own, and the notices sent to it stand beside its attempts", async ({ page }) => {
+  await page.goto('/?run=survey&tab=stream&key=survey-billing');
+  await feedReady(page);
+  const view = page.locator('ca-task-view');
+  const rowsTab = view.getByRole('tab', { name: /Emitted rows/ });
+  await expect(rowsTab.locator('.badge')).toHaveText('3');
+  await rowsTab.click();
+  await expect(page).toHaveURL(/view=emitted/);
+  // The newest row first, a column per field of the rows.
+  const rows = view.locator('.erows tbody tr');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first().locator('td').nth(1)).toHaveText('f3');
+  await expect(view.locator('.erows thead th')).toHaveText(['#Number', 'id', 'where', 'summary', 'Emitted at']);
+  // The person's notice was handed after a turn; the flow's came after the survey ended.
+  const notices = view.locator('.notices .nt');
+  await expect(view.locator('.notices .nh')).toHaveText('2 notices');
+  await expect(notices.nth(0).locator('.meta').first()).toContainText('Sent by a person');
+  await expect(notices.nth(0).locator('.nout')).toHaveText('✓ handed after tool calls');
+  await expect(notices.nth(1).locator('.meta').first()).toContainText('Sent by flow code');
+  await expect(notices.nth(1).locator('.nout')).toHaveText('✕ not sent: the task had ended');
+  // A task that emits no rows and was sent no notice shows neither.
+  await page.goto('/?run=survey&tab=stream&key=verify-f1');
+  await expect(view.getByRole('tab', { name: 'Input' })).toBeVisible();
+  await expect(view.getByRole('tab', { name: /Emitted rows/ })).toHaveCount(0);
+  await expect(view.locator('.notices')).toHaveCount(0);
+});

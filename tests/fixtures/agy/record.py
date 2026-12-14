@@ -31,7 +31,7 @@ PROMPT = (
 )
 RESUME_PROMPT = "Now reply with the single word again, nothing else."
 DENIED_PROMPT = "Run the shell command `ls` with a tool. Then reply with the single word done."
-MODEL = "gemini-3.8-flash-low"
+MODEL = "gemini-4-neon-low"
 
 
 def record(cwd: Path, model: str) -> dict[str, list[dict]]:

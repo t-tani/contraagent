@@ -181,7 +181,7 @@ def test_a_stop_hook_s_objection_is_read_from_the_continued_session(version):
     assert started["write"] >= 1 and started["write"] + started["edit"] == 2 and started["bash"] == 1
     assert result.tool_uses == started and result.unread_events == {}
     shown = [normalize_event(e) for e in events(version, "stop")]
-    said = [e["text"] for e in shown if e["type"] == "notice" and e["text"].startswith("Stop hook feedback:")]
+    said = [e["text"] for e in shown if e["type"] == "session_line" and e["text"].startswith("Stop hook feedback:")]
     assert said == ["Stop hook feedback:\nThe output file does not pass its checks:\n- out.txt: must hold the word BANANA, not APPLE"]
     blocked = [e for e in shown if e["type"] == "tool_execution_end" and e["tool"] == "bash"]
     assert blocked[0]["err"] and "denied by the task's disallowed_tools: Bash(rm:*)" in blocked[0]["out"]
@@ -215,11 +215,26 @@ def test_an_edit_shows_the_files_its_input_names():
     assert [e["cmd"] for e in edits] == ["out.txt"]
     hashline = {"input": "[a.py#12AB]\nPUT 1.=1:\n+[x]\n[b/c.ts#00ff]\nDEL 3\n[a.py#12AB]\nPUT 2:\n+y"}
     patch = {"input": "*** Begin Patch\n*** Update File: src/x.py\n@@\n-a\n+b\n*** Add File: new.md\n+hi\n*** End Patch"}
+    # omp 19.6's default: a find body may hold a row that looks like another mode's header
+    sloppy = {
+        "input": (
+            "\n@@:begin\n@@:open src/a.py\n@@:find\n[x]\n\\@@:open no.py\n@@:rep\ny\n"
+            '@@:open "b c.md"\n@@:find\n# Title\n@@:rep\n# New\n@@:open src/a.py\n@@:find\nz\n@@:after\nw\n'
+            "@@:open all.md all\n@@:find\nq\n@@:rep\nr\n@@:end\n@@:open after.md\n"
+        )
+    }
     shown = {
         "hashline": hashline,
         "patch": patch,
+        "sloppy": sloppy,
         "words": {"input": "In foo.py, rename bar to baz.\nThen stop."},
         "replace": {"path": "p.py", "old_string": "a", "new_string": "b"},
     }
     cmd = {name: normalize_event({"type": "tool_execution_start", "toolName": "edit", "args": args})["cmd"] for name, args in shown.items()}
-    assert cmd == {"hashline": "a.py, b/c.ts", "patch": "src/x.py, new.md", "words": "In foo.py, rename bar to baz.", "replace": "p.py"}
+    assert cmd == {
+        "hashline": "a.py, b/c.ts",
+        "patch": "src/x.py, new.md",
+        "sloppy": "src/a.py, b c.md",
+        "words": "In foo.py, rename bar to baz.",
+        "replace": "p.py",
+    }

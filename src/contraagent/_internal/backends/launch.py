@@ -272,6 +272,14 @@ class Launch:
     Claude Code and agy as `--add-dir`, opencode as an allowed `external_directory`. None: no
     such directory.
 
+    `allowed_tools` are tools the launch may use without asking, in Claude Code's names: Claude
+    Code takes them as `--allowedTools`, and opencode allows the permission of each MCP tool
+    among them, `mcp__<server>__<tool>` (`allowed_mcp_tools`). A run allows contraagent's own
+    `emit` tool so (`mcp__contraagent__emit`) in a launch of a task that emits rows. Codex
+    needs none of them: under `codex exec` nobody can approve an MCP tool call, so it approves
+    every tool of the launch's MCP servers beforehand, but those `Limits.disallowed_tools`
+    denies (`denied_mcp_tools`).
+
     `input_roots` are the directories of the run's input roots (`Pipeline(input_roots=)`),
     where the agent reads the input files its call file names by their absolute paths: a
     coding agent that reads only under its working directory by default is allowed to read
@@ -312,6 +320,25 @@ class Launch:
     session_dir: Path | None = None
     out_dir: Path | None = None
     input_roots: tuple[Path, ...] = ()
+
+
+def allowed_mcp_tools(launch: Launch, server: str) -> list[str]:
+    """The tools of the MCP server `server` that `launch.allowed_tools` allows (`server_tools`)."""
+    return server_tools(launch.allowed_tools, server)
+
+
+def denied_mcp_tools(launch: Launch, server: str) -> list[str]:
+    """The tools of the MCP server `server` that `launch.limits.disallowed_tools` denies (`server_tools`)."""
+    return server_tools(launch.limits.disallowed_tools, server)
+
+
+def server_tools(names: tuple[str, ...], server: str) -> list[str]:
+    """The tools of the MCP server `server` among `names`, Claude Code's tool names, by the
+    server's own names: `mcp__<server>__<tool>` as `<tool>`; `*` for `mcp__<server>` alone or
+    `mcp__<server>__*`, every tool of it."""
+    whole, prefix = f"mcp__{server}", f"mcp__{server}__"
+    named = ("*" if t == whole else t.removeprefix(prefix) for t in names if t == whole or t.startswith(prefix))
+    return list(dict.fromkeys(named))
 
 
 def writable_out(launch: Launch) -> Path | None:

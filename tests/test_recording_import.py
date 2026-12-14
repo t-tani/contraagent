@@ -226,3 +226,28 @@ def test_an_import_by_key_plays_for_a_changed_definition_and_says_so(tmp_path):
     assert result.ok and "the recording has another fingerprint" in result.reason
     row = next(r for r in journal(played) if r["key"] == "write-alpha")
     assert row["played"]["fingerprint"] == live.results["write-alpha"].task.fingerprint != row["fingerprint"]
+
+
+class Finding(BaseModel):
+    id: str
+
+
+survey = agent_task("survey", instructions="Survey the unit.", output=Note, emits=Finding, max_turns=5, timeout_s=60)
+
+
+async def surveyed():
+    s = survey("alpha")
+    return [f.id async for f in s.emitted()], (await s).title
+
+
+def test_an_imported_recording_emits_the_rows_of_the_life_its_journal_row_names(tmp_path):
+    agent = StubAgent({"survey": [fails(Stop.API_ERROR, emits=[Finding(id="a")]), writes(Note(title="t"), emits=[Finding(id="b")])]})
+    (tmp_path / "live").mkdir()
+    live = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path / "live", backends=agent.backends()).run(surveyed)
+    assert live.ok and live.value == (["a", "b"], "t")
+    assert import_recording(live.run_dir, tmp_path / "rec").imported == ("survey-alpha",)
+    entry = json.loads((tmp_path / "rec" / "survey" / "survey-alpha.json").read_text())
+    assert [a["emitted"] for a in entry["attempts"]] == [[{"id": "a"}, {"id": "b"}]]  # each attempt's of the life, as one
+    (tmp_path / "replay").mkdir()
+    played = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "replay-runs", cwd=tmp_path / "replay", replay=tmp_path / "rec").run(surveyed)
+    assert played.ok and played.value == live.value and played.results["survey-alpha"].replayed

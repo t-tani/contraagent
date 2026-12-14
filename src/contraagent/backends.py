@@ -3,7 +3,8 @@
 Each coding agent is a `Backend` registered by name (`create_backend("claude")`, `known_agents()`); a
 custom one subclasses `Backend` and is made known with `register_backend`, and its
 transcript lines reach the monitor through `register_normalizer`. The launch of an agent
-task hands its agent a call file (`CallFile.path_of(launch)`): its params and its output.
+task hands its agent a call file (`CallFile.path_of(launch)`): its params, its output and,
+for a kind that emits rows, what each row is checked against (`CallEmits`).
 """
 
 from contraagent._internal.backends import create_backend, known_agents, register_backend
@@ -20,12 +21,13 @@ from contraagent._internal.backends.process import Sink
 from contraagent._internal.backends.refusal import Ending, Signals
 from contraagent._internal.backends.streams import normalize_stream_line, register_normalizer
 from contraagent._internal.backends.wire import EventFold, LimitsWatch
-from contraagent._internal.contracts.calls import CallFile, CallOutput, SchemaRef
+from contraagent._internal.contracts.calls import CallEmits, CallFile, CallOutput, SchemaRef
 from contraagent._internal.public import publish
 
 __all__ = [
     "AgyBackend",
     "Backend",
+    "CallEmits",
     "CallFile",
     "CallOutput",
     "CallUsage",

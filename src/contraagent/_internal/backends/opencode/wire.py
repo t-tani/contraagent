@@ -44,6 +44,11 @@ READ_FIELDS: dict[str, dict[str, JsonType]] = {
 #: opencode's web search and web page tools; their inputs carry `query` and `url`.
 WEB_SEARCH_TOOL = "websearch"
 WEB_FETCH_TOOL = "webfetch"
+#: The tool opencode gives some models (GPT's) in place of `write` and `edit`: its input
+#: is one patch in Codex's form (`patchText`), which names each file it adds, updates or
+#: deletes (checked against opencode 1.19.0).
+PATCH_TOOL = "apply_patch"
+_PATCHED = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+?)\s*$", re.M)
 
 # One line of opencode's log: `... message="stream error" ... error.error="AI_APICallError: ..."`.
 _STREAM_ERROR_RE = re.compile(r'message="stream error".*?error\.error="([^"]*)"')
@@ -205,7 +210,12 @@ class EventReader(EventFold):
 
 def _preview(tool: str, args: dict) -> dict:
     """A tool call's one-line preview (`cmd`); its query when it is a web search
-    (`web_query`), its URL when it reads a web page (`web_fetch`)."""
+    (`web_query`), its URL when it reads a web page (`web_fetch`). An `apply_patch` shows
+    the files its patch names (`*** Update File: PATH`), else the patch's first line."""
+    if tool == PATCH_TOOL and isinstance(args.get("patchText"), str):
+        text = args["patchText"]
+        files = dict.fromkeys(_PATCHED.findall(text))
+        return tool_preview(", ".join(files) if files else text.strip().partition("\n")[0])
     cmd = first_text(args, "command", "pattern", "filePath", "path", "url", "query", "name")
     return tool_preview(cmd, web_query=tool == WEB_SEARCH_TOOL, web_fetch=tool == WEB_FETCH_TOOL)
 
@@ -244,5 +254,5 @@ def normalize_event(e: dict) -> dict | list[dict]:
     if typ == "error":
         err = _obj(e, "error")
         data = _obj(err, "data")
-        return {"type": "notice", "text": f"error: {data.get('message') or err.get('name') or ''}"[:800]}
+        return {"type": "session_line", "text": f"error: {data.get('message') or err.get('name') or ''}"[:800]}
     return {"type": "skip"}

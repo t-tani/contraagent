@@ -1,0 +1,1307 @@
+import Contraagent.Pipeline.Pipeline.Lives
+import Contraagent.Dispatch.Queue.Starts
+import Contraagent.Execution.Run.Skip
+import Contraagent.Runs.Emitted.Ended
+
+/-!
+# The rows the driver gives of a key, and those of a skipped task
+
+The driver gives flow code the rows of a key that the queue's poll gave it, and, before the
+key's result, the rows that result counts. In a run, the result of a task that a resume did
+not skip counts the rows of the life of its emitted rows that began in the invocation, or
+none; the result of a task that a resume skipped counts the rows of the life its key's last
+journal row names (`skippedResult`). `RowsOk` holds of every state a run reaches
+(`Reachable.rows`): of each key, the rows the driver gave and keeps to give are at most what
+the poll gave it, until a result of the key came, and at most what that result counts after;
+the poll gave the driver at most the rows of the key's current life; and a result counts the
+rows of that life, or the rows of the life a skipped task's row names. The run handles the
+events of a call of the queue one by one, and `RowsOk` speaks of the events handled so far:
+of the queue's log as the run has seen it.
+
+What the queue decides is a hypothesis of no theorem here. Its log shows each task start its
+first attempt once at most, and never a task whose result is `skipped`; and `skip` accepted
+every task it skipped (`QueueState.Starts` in `Dispatch/Queue/Starts.lean`). In a run, `skip`
+is the resume's (`PipelineState.queueEnv`), and a skip it accepts stays accepted as the emitted
+rows logs grow (`resumeSkip_counted`). So the queue of every state a run reaches keeps `Starts`
+with the resume's skip in that state as what `skip` accepted (`Reachable.starts`): every task
+whose result is `skipped` is one the resume's skip accepts (`Reachable.skipped_accepted`), whose
+key's last row names no life of its emitted rows, or one whose count the key's log gives
+(`resumeSkip_sound`). With the ids `uuid4` made apart, the tasks of one key in the queue have
+one id, and the log speaks of one task of each key (`LogOk`).
+
+So, in an invocation whose queue skipped the task of a key (`Reachable.skipped_rows`): the
+key's last journal row names no life of its emitted rows, or a life that is complete in the
+key's log, whose `n` rows are numbered 0, 1, …, n − 1 in the file; the driver got the result
+the resume gives (`skippedResult`), which counts those `n` rows, and no other result of the
+key; no row of the key was polled, for its task never started; the flow code was given at
+most `n` rows of the key, and all `n` once the key's result was given; and every
+`EmittedRows` of the key got the rows numbered from 0 to below what it took, and one that
+ended got the rows 0 to `n − 1`. This is the emitted rows' half of the argument that a resume
+is sound (`Pipeline/Pipeline/Reuse.lean` joins it with the rest), with no hypothesis on the
+driver's calls.
+-/
+
+namespace Contraagent
+
+/-- A count of a life that the log gives stays as it is in a log with more rows. -/
+theorem Emitted.countOf_append {life n : Nat} {log : List EmittedRow} (extra : List EmittedRow)
+    (counted : Emitted.countOf life log = some n) : Emitted.countOf life (log ++ extra) = some n := by
+  unfold Emitted.countOf at counted ⊢
+  rw [Emitted.endsOf_append]
+  cases ends : Emitted.endsOf life log with
+  | nil => rw [ends] at counted; cases counted
+  | cons first rest => rw [ends] at counted; simpa using counted
+
+namespace PipelineState
+
+/-! ## What a run reads of a key -/
+
+/-- How many rows of the current life of `key`'s emitted rows the queue's poll gave the
+driver: 0 with no `polled` entry. -/
+def polledOf (s : PipelineState) (key : Key) : Nat :=
+  (s.polled.lookup key).getD 0
+
+/-- The count the result of a skipped task of `key` gives the driver (`skippedResult`): of the
+life the key's last journal row names, the rows the key's log gives; 0 with none. -/
+def skipCount (s : PipelineState) (cfg : PipelineConfig) (key : Key) : Nat :=
+  ((s.lastRows.find? (·.key == key)).bind fun row => row.emittedLife.bind fun life =>
+    Emitted.countOf life (s.emittedOf cfg key)).getD 0
+
+/-- What a resume's skip of a task of `key` keeps true (`resumeSkip_sound`): the key has a last
+journal row, which names no life of the key's emitted rows or one whose count the key's log
+gives. -/
+def Counted (s : PipelineState) (cfg : PipelineConfig) (key : Key) : Prop :=
+  ∃ row, s.lastRows.find? (·.key == key) = some row
+    ∧ ∀ life, row.emittedLife = some life → (Emitted.countOf life (s.emittedOf cfg key)).isSome = true
+
+/-- The result of a skipped task the driver gets counts `skipCount`. -/
+theorem skippedResult_count {cfg : PipelineConfig} (s : PipelineState) (env : PipelineEnv) (task : Task) :
+    skippedResult (s.resumeEnv cfg env) s.lastRows task
+      = { key := task.key, stop := Stop.skipped, emitted := s.skipCount cfg task.key } := rfl
+
+theorem resultOf_skipped {cfg : PipelineConfig} (s : PipelineState) (env : PipelineEnv) (result : TaskResult) (skipped : result.stop = Stop.skipped) :
+    s.resultOf cfg env result = { key := result.task.key, stop := Stop.skipped, emitted := s.skipCount cfg result.task.key } := by
+  unfold resultOf
+  rw [skipped]
+  simp only [beq_self_eq_true, ↓reduceIte]
+  exact skippedResult_count (cfg := cfg) s env result.task
+
+theorem resultOf_run {cfg : PipelineConfig} (s : PipelineState) (env : PipelineEnv) (result : TaskResult) (run : result.stop ≠ Stop.skipped) :
+    s.resultOf cfg env result = ⟨result.task.key, result.stop,
+      if (s.polled.lookup result.task.key).isSome then lifeRows (s.emittedOf cfg result.task.key) else 0⟩ := by
+  have differs : (result.stop == Stop.skipped) = false := by simpa using run
+  simp [resultOf, differs]
+
+/-- The resume's skip accepts only a task whose key is `Counted`. -/
+theorem queueEnv_skip {cfg : PipelineConfig} (s : PipelineState) (env : PipelineEnv) :
+    ∀ task, (s.queueEnv cfg env).skip task = true → s.Counted cfg task.key := by
+  intro task skips
+  obtain ⟨row, _, _, found, _, _, _, _, _, _, _, _, known⟩ :=
+    resumeSkip_sound (s.resumeEnv cfg env) s.lastRows {} task skips
+  refine ⟨row, found, fun life names => ?_⟩
+  rcases known with none_ | ⟨life', n, names', counted⟩
+  · rw [names] at none_; cases none_
+  · rw [names] at names'
+    cases names'
+    have count : Emitted.countOf life (s.emittedOf cfg task.key) = some n := counted
+    simp [count]
+
+/-! ## Each key's log of emitted rows grows -/
+
+/-- `t` reads the journal's last rows `s` reads and the keys whose attempts the end of the
+previous invocation cut, and each key's emitted rows log of `t` is that of `s` with rows after
+it. -/
+structure Extends (cfg : PipelineConfig) (s t : PipelineState) : Prop where
+  lastRows : t.lastRows = s.lastRows
+  unfinished : t.unfinished = s.unfinished
+  emitted : ∀ key, ∃ extra, t.emittedOf cfg key = s.emittedOf cfg key ++ extra
+
+theorem Extends.same {cfg : PipelineConfig} {s t : PipelineState} (lastRows : t.lastRows = s.lastRows) (unfinished : t.unfinished = s.unfinished)
+    (emitted : t.emitted = s.emitted) : Extends cfg s t :=
+  ⟨lastRows, unfinished, fun key => ⟨[], by simp [emittedOf, emittedLog, emitted]⟩⟩
+
+theorem Extends.refl {cfg : PipelineConfig} (s : PipelineState) : Extends cfg s s := Extends.same rfl rfl rfl
+
+theorem Extends.trans {cfg : PipelineConfig} {s t u : PipelineState} (first : Extends cfg s t) (second : Extends cfg t u) : Extends cfg s u := by
+  refine ⟨second.lastRows.trans first.lastRows, second.unfinished.trans first.unfinished, fun key => ?_⟩
+  obtain ⟨a, ha⟩ := first.emitted key
+  obtain ⟨b, hb⟩ := second.emitted key
+  exact ⟨a ++ b, by rw [hb, ha, List.append_assoc]⟩
+
+/-- The resume's skip accepts `task` in `s`, with some answers of the outside: those of the
+step in which the queue asked it. -/
+def Accepted (s : PipelineState) (cfg : PipelineConfig) (task : Task) : Prop :=
+  ∃ env, (s.queueEnv cfg env).skip task = true
+
+/-- A skip the resume accepts stays accepted as the emitted rows logs grow: the counts it read
+stay as they were (`resumeSkip_counted`). -/
+theorem Extends.accepted {cfg : PipelineConfig} {s t : PipelineState} (ext : Extends cfg s t) {task : Task} (accepted : s.Accepted cfg task) :
+    t.Accepted cfg task := by
+  obtain ⟨env, skips⟩ := accepted
+  refine ⟨env, ?_⟩
+  have read : t.resumeEnv cfg env = { s.resumeEnv cfg env with emittedCount := emittedCounts (t.emittedOf cfg) } := by
+    unfold resumeEnv
+    rw [ext.unfinished]
+  show (resumeSkip (t.resumeEnv cfg env) t.lastRows {} task).2 = true
+  rw [read, ext.lastRows]
+  refine resumeSkip_counted _ _ _ _ _ (fun life n counted => ?_) skips
+  obtain ⟨extra, is⟩ := ext.emitted task.key
+  show Emitted.countOf life (t.emittedOf cfg task.key) = some n
+  rw [is]
+  exact Emitted.countOf_append extra counted
+
+theorem extends_withEmitted {cfg : PipelineConfig} (s : PipelineState) (key : Key)
+    (change : List EmittedRow → List EmittedRow) : Extends cfg s (s.withEmitted cfg key change) :=
+  ⟨rfl, rfl, fun other => emittedOf_withEmitted_extends s cfg key other change⟩
+
+theorem extends_withNotices {cfg : PipelineConfig} (s : PipelineState) (key : Key) (change : List NoticeRow → List NoticeRow) :
+    Extends cfg s (s.withNotices cfg key change) :=
+  Extends.same rfl rfl rfl
+
+theorem extends_finishLife {cfg : PipelineConfig} (s : PipelineState) (key : Key) : Extends cfg s (s.finishLife cfg key) :=
+  extends_withEmitted s key _
+
+theorem Extends.mark {cfg : PipelineConfig} {s t : PipelineState} (h : Extends cfg s t) (key : Key) (rows : Nat) : Extends cfg s (t.mark key rows) :=
+  h.trans (Extends.same rfl rfl rfl)
+
+theorem Extends.unmark {cfg : PipelineConfig} {s t : PipelineState} (h : Extends cfg s t) (key : Key) : Extends cfg s (t.unmark key) :=
+  h.trans (Extends.same rfl rfl rfl)
+
+theorem Extends.unmarkEnded {cfg : PipelineConfig} {s t : PipelineState} (h : Extends cfg s t) (key : Key) : Extends cfg s (t.unmarkEnded key) :=
+  h.trans (Extends.same rfl rfl rfl)
+
+theorem Extends.unmarkDeferred {cfg : PipelineConfig} {s t : PipelineState} (h : Extends cfg s t) (key : Key) : Extends cfg s (t.unmarkDeferred key) :=
+  h.trans (Extends.same rfl rfl rfl)
+
+theorem extends_handle (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (event : QueueEvent) :
+    Extends cfg s (handle cfg env s event) := by
+  cases event with
+  | queued task => exact extends_withNotices _ _ _
+  | start task attempt running slots =>
+    simp only [handle]
+    split
+    · split
+      · exact extends_withEmitted s task.key _
+      · exact Extends.refl s
+    refine Extends.mark ?_ _ _
+    split
+    · exact (extends_withEmitted s task.key (fun log => (Emitted.begin log).1)).trans (Extends.same rfl rfl rfl)
+    · exact Extends.refl s
+  | result result attempt => exact Extends.same rfl rfl rfl
+  | ended result attempt => exact ((extends_finishLife s _).trans (extends_withNotices _ _ _)).unmarkEnded _
+  | deferred task cause => exact ((extends_finishLife s _).trans (extends_withNotices _ _ _)).unmarkDeferred _
+  | finished result => exact Extends.same rfl rfl rfl
+  | duplicateKeyRefused => exact Extends.refl s
+  | retry => exact Extends.refl s
+  | throttle => exact Extends.refl s
+
+theorem extends_handleAll (cfg : PipelineConfig) (env : PipelineEnv) :
+    ∀ (events : List QueueEvent) (s : PipelineState), Extends cfg s (events.foldl (handle cfg env) s) := by
+  intro events
+  induction events with
+  | nil => intro s; exact Extends.refl s
+  | cons event rest ih => intro s; exact (extends_handle cfg env s event).trans (ih _)
+
+theorem extends_withQueue (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (q : QueueState) :
+    Extends cfg s (s.withQueue cfg env q) := by
+  unfold withQueue
+  exact (Extends.same (s := s) (t := { s with queue := q }) rfl rfl rfl).trans (extends_handleAll cfg env _ _)
+
+theorem extends_cancelOne (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
+    Extends cfg s (s.cancelOne cfg env key) := by
+  unfold cancelOne
+  dsimp only
+  split
+  · exact (extends_withQueue cfg env s _).trans (extends_withNotices _ _ _)
+  · exact extends_withQueue cfg env s _
+
+theorem extends_cancelEach (cfg : PipelineConfig) (env : PipelineEnv) :
+    ∀ (keys : List Key) (s : PipelineState), Extends cfg s (keys.foldl (cancelOne cfg env) s) := by
+  intro keys
+  induction keys with
+  | nil => intro s; exact Extends.refl s
+  | cons key rest ih => intro s; exact (extends_cancelOne cfg env s key).trans (ih _)
+
+theorem extends_drive (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (driver : FlowDriverState)
+    (made : List Task) : Extends cfg s (s.drive cfg env driver made) := by
+  unfold drive
+  dsimp only
+  refine Extends.trans ?_ (extends_cancelEach cfg env _ _)
+  exact (Extends.same (s := s) (t := { s with driver := driver }) rfl rfl rfl).trans (extends_withQueue cfg env _ _)
+
+theorem extends_poll {cfg : PipelineConfig} (s : PipelineState) (key : Key) : Extends cfg s (s.poll cfg key) := by
+  unfold poll
+  split
+  · exact Extends.refl s
+  · split
+    · exact Extends.same rfl rfl rfl
+    · exact Extends.refl s
+
+theorem extends_emit {cfg : PipelineConfig} (s : PipelineState) (key : Key) (cap : Option Nat) (attempt : Nat) (session : String) :
+    Extends cfg s (s.withEmitted cfg key fun log => (Emitted.emit cap attempt session log).1) :=
+  extends_withEmitted s key _
+
+/-! ## The queue of a run keeps `Starts` -/
+
+/-- `Starts` of the queue of `s`, with the resume's skip in `s` as what `skip` accepted. -/
+def QueueStarts (s : PipelineState) (cfg : PipelineConfig) : Prop :=
+  s.queue.Starts (s.Accepted cfg)
+
+/-- The queue's skip in a step of the run is the resume's. -/
+theorem queueEnv_accepted {cfg : PipelineConfig} (s : PipelineState) (env : PipelineEnv) :
+    ∀ task, (s.queueEnv cfg env).skip task = true → s.Accepted cfg task :=
+  fun _ skips => ⟨env, skips⟩
+
+theorem queueStarts_withQueue {s : PipelineState} {q : QueueState} (cfg : PipelineConfig)
+    (h : q.Starts (s.Accepted cfg)) (env : PipelineEnv) : (s.withQueue cfg env q).QueueStarts cfg := by
+  unfold QueueStarts
+  rw [withQueue_queue]
+  exact h.mono fun _ accepted => (extends_withQueue cfg env s q).accepted accepted
+
+theorem QueueStarts.later {cfg : PipelineConfig} {s t : PipelineState} (h : s.QueueStarts cfg) (queue : t.queue = s.queue) (ext : Extends cfg s t) :
+    t.QueueStarts cfg := by
+  unfold QueueStarts
+  rw [queue]
+  exact h.mono fun _ accepted => ext.accepted accepted
+
+theorem QueueStarts.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : s.QueueStarts cfg) (env : PipelineEnv)
+    (key : Key) : (s.cancelOne cfg env key).QueueStarts cfg := by
+  have moved := queueStarts_withQueue cfg (h.cancel (queueEnv_accepted (cfg := cfg) s env) key) env
+  unfold PipelineState.cancelOne
+  dsimp only
+  split
+  · exact moved.later rfl (extends_withNotices _ _ _)
+  · exact moved
+
+theorem QueueStarts.cancelEach (cfg : PipelineConfig) (env : PipelineEnv) :
+    ∀ (keys : List Key) (s : PipelineState), s.QueueStarts cfg → (keys.foldl (PipelineState.cancelOne cfg env) s).QueueStarts cfg := by
+  intro keys
+  induction keys with
+  | nil => intro s h; exact h
+  | cons key rest ih => intro s h; exact ih _ (h.cancelOne env key)
+
+theorem QueueStarts.drive {cfg : PipelineConfig} {s : PipelineState} (h : s.QueueStarts cfg) (env : PipelineEnv)
+    (driver : FlowDriverState) (made : List Task) : (PipelineState.drive cfg env s driver made).QueueStarts cfg := by
+  unfold PipelineState.drive
+  dsimp only
+  have moved : ({ s with driver := driver } : PipelineState).QueueStarts cfg := h
+  exact QueueStarts.cancelEach cfg env _ _
+    (queueStarts_withQueue cfg (QueueState.Starts.extend (queueEnv_accepted (cfg := cfg) _ env) _ _ moved) env)
+
+/-- In every state a run reaches, the queue keeps `Starts`, with the resume's skip as what
+`skip` accepted: every task whose result is `skipped` is one the resume's skip accepts, with the
+answers of the outside of the step in which the queue asked it. -/
+theorem Reachable.starts {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
+    {s : PipelineState} (h : Reachable cfg began ids s) : s.QueueStarts cfg := by
+  induction h with
+  | start => exact QueueState.starts_empty (initial.Accepted cfg)
+  | @called _ _ s env call decl unit asked after node _ made _ ih =>
+    rw [taskCall_called made]
+    exact QueueStarts.drive (s := { s with graph := (s.graphCall call decl unit asked after).1 }) ih env _ _
+  | @refused _ _ s env call decl unit asked after why _ refused ih =>
+    rw [taskCall_refused refused]
+    exact ih
+  | createTop env _ ih => exact ih.drive env _ _
+  | create env _ _ _ ih => exact ih.drive env _ _
+  | wait env _ _ _ _ ih => exact ih.drive env _ _
+  | waited env _ _ _ _ ih => exact ih.drive env _ _
+  | give env _ ih => exact ih.drive env _ _
+  | cancelled env _ _ ih => exact ih.drive env _ _
+  | ended env _ _ _ ih => exact ih.drive env _ _
+  | closeStuck env _ _ ih => exact ih.drive env _ _
+  | endStuck env _ _ ih => exact ih.drive env _ _
+  | cancelRest env _ ih => exact ih.drive env _ _
+  | closeRest env _ ih => exact ih.drive env _ _
+  | iterate env _ _ _ _ ih => exact ih.drive env _ _
+  | nextRow env _ _ _ ih => exact ih.drive env _ _
+  | closeRows env _ _ ih => exact ih.drive env _ _
+  | @pass _ _ s env reached ih =>
+    exact queueStarts_withQueue cfg (ih.pass (queueEnv_accepted s env) reached.components.queue.idsOnce cfg.queue env.now) env
+  | @done _ _ s env id outcome waitS _ _ unskipped _ _ ih =>
+    exact queueStarts_withQueue cfg (ih.done (queueEnv_accepted s env) cfg.queue env.now id outcome waitS unskipped) env
+  | @giveUp _ _ s env _ ih => exact queueStarts_withQueue cfg (ih.giveUp (queueEnv_accepted s env)) env
+  | take key _ _ _ _ _ ih => exact ih.later rfl (extends_withNotices _ _ _)
+  | ask key _ _ _ _ ih => exact ih.later rfl (extends_withNotices _ _ _)
+  | emit key attempt session _ _ _ ih => exact ih.later rfl (extends_emit _ _ _ _ _)
+  | poll key _ _ _ ih => exact ih.later (by unfold PipelineState.poll; split <;> (try split) <;> rfl) (extends_poll _ _)
+  | personNotice key text _ ih => exact ih.later rfl (extends_withNotices _ _ _)
+  | notify key text _ ih => exact ih.later rfl (extends_withNotices _ _ _)
+  | resume env appending _ _ _ _ => exact QueueState.starts_empty (Accepted _ cfg)
+
+/-- In every state a run reaches, a task whose result the queue's log shows `skipped` is one the
+resume's skip accepts, with the answers of the outside of the step in which the queue asked it:
+no runner returns `skipped`, and the queue's skip is the resume's. -/
+theorem Reachable.skipped_accepted {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
+    {s : PipelineState} (h : Reachable cfg began ids s) {result : TaskResult}
+    (finished : QueueEvent.finished result ∈ s.queue.log) (skipped : result.stop = Stop.skipped) :
+    ∃ env, (s.queueEnv cfg env).skip result.task = true :=
+  (h.starts.finished result finished skipped).2
+
+/-! ## The queue's log speaks of one task of each key -/
+
+/-- What the theorems read of a queue's log: the tasks of one key have one id; each task
+finished once at most and started its first attempt once at most; and a task whose result is
+`skipped` never started. -/
+structure LogOk (log : List QueueEvent) : Prop where
+  keyed : ∀ e ∈ log, ∀ e' ∈ log, e.task.key = e'.task.key → e.task.id = e'.task.id
+  finished : ∀ id, finishedOf id log ≤ 1
+  first : ∀ id, firstStartsOf id log ≤ 1
+  skipped : ∀ result, QueueEvent.finished result ∈ log → result.stop = Stop.skipped → startsOf result.task.id log = 0
+
+/-- In every state a run reaches, when the ids `uuid4` made in the current invocation do not
+collide, the queue's log speaks of one task of each key. -/
+theorem Reachable.logOk {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
+    (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup) : LogOk s.queue.log := by
+  have wired := h.wired apart
+  have starts := h.starts
+  refine ⟨fun e held e' held' same => ?_, h.components.queue.finished_once, starts.first,
+    fun r held skipped => (starts.finished r held skipped).1⟩
+  have a := (wired.given.log e held).1.2.1.drawn
+  have b := (wired.given.log e' held').1.2.1.drawn
+  rw [same] at a
+  have pairs := eq_of_nodup_map (·.2) h.keys_drawn a b rfl
+  simp only [Prod.mk.injEq] at pairs
+  exact pairs.1
+
+/-- The log shows no task of one key finished twice: once in what was seen, once more now. -/
+theorem LogOk.finished_twice {L seen : List QueueEvent} (logOk : LogOk L) {result other : TaskResult}
+    (within : QueueEvent.finished result :: seen <:+ L) (held : QueueEvent.finished other ∈ seen)
+    (same : other.task.key = result.task.key) : False := by
+  have ids : other.task.id = result.task.id := logOk.keyed (.finished other)
+    (within.subset (List.mem_cons_of_mem _ held)) (.finished result) (within.subset List.mem_cons_self) same
+  have before : 1 ≤ finishedOf result.task.id seen := List.countP_pos_iff.mpr ⟨_, held, by simp [ids]⟩
+  have now : finishedOf result.task.id (QueueEvent.finished result :: seen) = finishedOf result.task.id seen + 1 := by
+    simp [finishedOf]
+  have le : finishedOf result.task.id (QueueEvent.finished result :: seen) ≤ finishedOf result.task.id L :=
+    within.sublist.countP_le
+  have := logOk.finished result.task.id
+  omega
+
+/-- The log shows no task of one key start its first attempt twice. -/
+theorem LogOk.first_twice {L seen : List QueueEvent} (logOk : LogOk L) {task other : Task} {running slots running' slots' : Nat}
+    (within : QueueEvent.start task 1 running slots :: seen <:+ L) (held : QueueEvent.start other 1 running' slots' ∈ seen)
+    (same : other.key = task.key) : False := by
+  have ids : other.id = task.id := logOk.keyed (.start other 1 running' slots')
+    (within.subset (List.mem_cons_of_mem _ held)) (.start task 1 running slots) (within.subset List.mem_cons_self) same
+  have before : 1 ≤ firstStartsOf task.id seen := List.countP_pos_iff.mpr ⟨_, held, by simp [ids]⟩
+  have now : firstStartsOf task.id (QueueEvent.start task 1 running slots :: seen) = firstStartsOf task.id seen + 1 := by
+    simp [firstStartsOf]
+  have le : firstStartsOf task.id (QueueEvent.start task 1 running slots :: seen) ≤ firstStartsOf task.id L :=
+    within.sublist.countP_le
+  have := logOk.first task.id
+  omega
+
+/-- The log shows no start of a task of the key of a task whose result is `skipped`. -/
+theorem LogOk.skipped_unstarted {L : List QueueEvent} (logOk : LogOk L) {result : TaskResult} {task : Task}
+    {attempt running slots : Nat} (finished : QueueEvent.finished result ∈ L) (skipped : result.stop = Stop.skipped)
+    (started : QueueEvent.start task attempt running slots ∈ L) (same : task.key = result.task.key) : False := by
+  have ids : task.id = result.task.id := logOk.keyed _ started _ finished same
+  have some : 0 < startsOf result.task.id L := List.countP_pos_iff.mpr ⟨_, started, by simp [ids]⟩
+  have := logOk.skipped result finished skipped
+  omega
+
+/-! ## The rows the driver gives of each key -/
+
+/-- What holds of the rows of each key, with `log` the events of the queue the run handled. The
+rows the driver gave and keeps to give are at most what the poll gave it, until a result of the
+key came, and at most what each result counts after; the poll gave the driver at most the rows
+of the key's current life, and no row of a key with no `polled` entry. A result counts the rows
+the life a skipped task's row names holds, for a key with no `polled` entry, or for any other
+result, at most the rows of the key's current life with a `polled` entry and none without. Each
+result came from a task the log shows finished, with its stop; a key has a `polled` entry only
+when the log shows its task start; and `polled` has one entry of each key. -/
+structure RowsOk (cfg : PipelineConfig) (log : List QueueEvent) (s : PipelineState) : Prop where
+  given : ∀ key, (s.driver.resultsOf key = [] → s.driver.rowsGiven key + s.driver.emittedKept.count key ≤ s.polledOf key)
+    ∧ ∀ r ∈ s.driver.resultsOf key, s.driver.rowsGiven key + s.driver.emittedKept.count key ≤ r.emitted
+  polled : ∀ key, (s.polled.lookup key).isSome = true → s.polledOf key ≤ lifeRows (s.emittedOf cfg key)
+  quiet : ∀ key, (s.polled.lookup key).isSome = false → key ∉ s.driver.emittedKept
+  counts : ∀ key, ∀ r ∈ s.driver.resultsOf key,
+    (r.stop = Stop.skipped ∧ r.emitted = s.skipCount cfg key ∧ (s.polled.lookup key).isSome = false)
+      ∨ (r.stop ≠ Stop.skipped
+        ∧ r.emitted ≤ if (s.polled.lookup key).isSome then lifeRows (s.emittedOf cfg key) else 0)
+  came : ∀ key, ∀ r ∈ s.driver.resultsOf key,
+    ∃ result, QueueEvent.finished result ∈ log ∧ result.task.key = key ∧ result.stop = r.stop
+  started : ∀ key, (s.polled.lookup key).isSome = true →
+    ∃ task attempt running slots, QueueEvent.start task attempt running slots ∈ log ∧ task.key = key
+  polledOnce : (s.polled.map (·.1)).Nodup
+  ended : s.LogsEnded
+
+theorem RowsOk.mono {cfg : PipelineConfig} {log more : List QueueEvent} {s : PipelineState} (h : RowsOk cfg log s) (sub : ∀ e ∈ log, e ∈ more) :
+    RowsOk cfg more s :=
+  ⟨h.given, h.polled, h.quiet, h.counts,
+    fun key r held => (h.came key r held).imp fun _ ⟨mem, its⟩ => ⟨sub _ mem, its⟩,
+    fun key has => (h.started key has).imp fun _ ⟨attempt, running, slots, mem, its⟩ => ⟨attempt, running, slots, sub _ mem, its⟩,
+    h.polledOnce, h.ended⟩
+
+/-- A state with the driver, the `polled` entries, the emitted rows and the journal's last rows
+of `s`, whose logs' last lines are ended. -/
+theorem RowsOk.same {cfg : PipelineConfig} {log : List QueueEvent} {s t : PipelineState} (h : RowsOk cfg log s) (driver : t.driver = s.driver)
+    (polled : t.polled = s.polled) (emitted : t.emitted = s.emitted) (lastRows : t.lastRows = s.lastRows)
+    (notices : t.notices = s.notices) : RowsOk cfg log t := by
+  have pol : ∀ key, t.polledOf key = s.polledOf key := fun key => by simp [polledOf, polled]
+  have em : ∀ key, t.emittedOf cfg key = s.emittedOf cfg key := fun key => by simp [emittedOf, emittedLog, emitted]
+  have skip : ∀ key, t.skipCount cfg key = s.skipCount cfg key := fun key => by simp [skipCount, lastRows, em]
+  refine ⟨fun key => ?_, fun key has => ?_, fun key has => ?_, fun key r held => ?_, fun key r held => ?_,
+    fun key has => ?_, ?_, h.ended.same notices emitted⟩
+  · rw [driver, pol]; exact h.given key
+  · rw [pol, em]; rw [polled] at has; exact h.polled key has
+  · rw [driver]; rw [polled] at has; exact h.quiet key has
+  · rw [driver] at held
+    rw [skip, em, polled]
+    exact h.counts key r held
+  · rw [driver] at held; exact h.came key r held
+  · rw [polled] at has; exact h.started key has
+  · rw [polled]; exact h.polledOnce
+
+/-- A change of one key's emitted rows log that keeps at least the rows of its current life
+when the key has a `polled` entry, and changes no count of a life of a key with results and no
+`polled` entry. -/
+theorem RowsOk.withEmitted {cfg : PipelineConfig} {log : List QueueEvent} {s : PipelineState} (h : RowsOk cfg log s) (key : Key)
+    (change : List EmittedRow → List EmittedRow) (prefixes : ∀ log, log <+: change log)
+    (grows : (s.polled.lookup key).isSome = true → lifeRows (s.emittedOf cfg key) ≤ lifeRows (change (s.emittedOf cfg key)))
+    (kept : (s.polled.lookup key).isSome = false →
+      s.driver.resultsOf key = []
+        ∨ ∀ life, Emitted.countOf life (change (s.emittedOf cfg key)) = Emitted.countOf life (s.emittedOf cfg key)) :
+    RowsOk cfg log (s.withEmitted cfg key change) := by
+  have em : ∀ other, (s.withEmitted cfg key change).emittedOf cfg other
+      = if other = key then change (s.emittedOf cfg key) else s.emittedOf cfg other := fun other =>
+    emittedOf_change h.ended cfg key other change prefixes
+  have pol : ∀ other, (s.withEmitted cfg key change).polledOf other = s.polledOf other := fun _ => rfl
+  refine ⟨fun other => h.given other, fun other has => ?_, h.quiet, fun other r held => ?_, h.came, h.started,
+    h.polledOnce, h.ended.withEmitted cfg key change⟩
+  · rw [pol, em]
+    split
+    · rename_i same
+      subst same
+      exact Nat.le_trans (h.polled other has) (grows has)
+    · exact h.polled other has
+  · change r ∈ s.driver.resultsOf other at held
+    have before := h.counts other r held
+    show (r.stop = Stop.skipped ∧ r.emitted = (s.withEmitted cfg key change).skipCount cfg other
+        ∧ (s.polled.lookup other).isSome = false)
+      ∨ (r.stop ≠ Stop.skipped ∧ r.emitted ≤ if (s.polled.lookup other).isSome
+        then lifeRows ((s.withEmitted cfg key change).emittedOf cfg other) else 0)
+    by_cases same : other = key
+    · subst same
+      cases noted : (s.polled.lookup other).isSome
+      · rcases kept noted with none_ | unchanged
+        · rw [none_] at held; cases held
+        · have skip : (s.withEmitted cfg other change).skipCount cfg other = s.skipCount cfg other := by
+            simp only [skipCount, em, ↓reduceIte, unchanged]
+            rfl
+          rw [skip]
+          rw [noted] at before
+          exact before
+      · rcases before with ⟨_, _, unpolled⟩ | ⟨run, within⟩
+        · rw [noted] at unpolled; cases unpolled
+        · refine Or.inr ⟨run, ?_⟩
+          rw [noted] at within
+          simp only [↓reduceIte] at within ⊢
+          rw [em, ite_eq_left rfl]
+          exact Nat.le_trans within (grows noted)
+    · have skip : (s.withEmitted cfg key change).skipCount cfg other = s.skipCount cfg other := by
+        simp only [skipCount, em, same, ↓reduceIte]
+        rfl
+      rw [skip, em, ite_eq_right same]
+      exact before
+
+theorem lifeRows_finish (log : List EmittedRow) : lifeRows (Emitted.finish log) = lifeRows log := by
+  rcases Emitted.finish_log log with same | ⟨life, _, _, is⟩
+  · rw [same]
+  · rw [is]
+    unfold lifeRows
+    rw [Emitted.currentLife_ended]
+    split
+    · rfl
+    · simp [Emitted.rowsOf]
+
+theorem lifeRows_emit (cap : Option Nat) (attempt : Nat) (session : String) (log : List EmittedRow) :
+    lifeRows log ≤ lifeRows (Emitted.emit cap attempt session log).1 := by
+  rcases Emitted.emit_log cap attempt session log with same | ⟨life, current, _, _, is⟩
+  · rw [same]; exact Nat.le_refl _
+  · rw [is]
+    unfold lifeRows
+    rw [Emitted.currentLife_emitted, current]
+    simp [Emitted.rowsOf]
+
+theorem RowsOk.finishLife {cfg : PipelineConfig} {log : List QueueEvent} {s : PipelineState} (h : RowsOk cfg log s) (key : Key) :
+    RowsOk cfg log (s.finishLife cfg key) := by
+  unfold PipelineState.finishLife
+  refine h.withEmitted key _ (finishLife_grows s key) (fun noted => ?_) (fun noted => Or.inr ?_)
+  · simp only [noted, ↓reduceIte, lifeRows_finish, Nat.le_refl]
+  · simp [noted]
+
+/-- A `began` row appended to the emitted rows log of a key with no `polled` entry, as a begin that
+failed after its row reached the file writes it: no count of a life changes. -/
+theorem RowsOk.began {cfg : PipelineConfig} {log : List QueueEvent} {s : PipelineState} (h : RowsOk cfg log s) (key : Key)
+    (unpolled : (s.polled.lookup key).isSome = false) :
+    RowsOk cfg log (s.withEmitted cfg key fun log => (Emitted.begin log).1) := by
+  refine h.withEmitted key _ Emitted.begin_prefix (fun noted => ?_) fun _ => Or.inr fun life => ?_
+  · rw [unpolled] at noted; cases noted
+  · simp [Emitted.begin, Emitted.countOf, Emitted.endsOf]
+
+theorem RowsOk.withNotices {cfg : PipelineConfig} {log : List QueueEvent} {s : PipelineState} (h : RowsOk cfg log s) (key : Key)
+    (change : List NoticeRow → List NoticeRow) : RowsOk cfg log (s.withNotices cfg key change) :=
+  ⟨h.given, h.polled, h.quiet, h.counts, h.came, h.started, h.polledOnce, h.ended.withNotices cfg key change⟩
+
+/-- The task of `key` starts and begins a new life of its emitted rows, when the key has no
+`polled` entry and no result of it is `skipped`. -/
+theorem RowsOk.begin {cfg : PipelineConfig} {log : List QueueEvent} {s : PipelineState} (h : RowsOk cfg log s) (key : Key) (event : QueueEvent)
+    (told : ∃ task attempt running slots, event = .start task attempt running slots ∧ task.key = key)
+    (unpolled : (s.polled.lookup key).isSome = false)
+    (unskipped : ∀ r ∈ s.driver.resultsOf key, r.stop ≠ Stop.skipped) :
+    RowsOk cfg (event :: log) ((s.withEmitted cfg key fun log => (Emitted.begin log).1).withPolled key 0) := by
+  have em : ∀ other, ((s.withEmitted cfg key fun log => (Emitted.begin log).1).withPolled key 0).emittedOf cfg other
+      = if other = key then (Emitted.begin (s.emittedOf cfg key)).1 else s.emittedOf cfg other := fun other =>
+    emittedOf_change h.ended cfg key other (fun log => (Emitted.begin log).1) Emitted.begin_prefix
+  have look : ∀ other, (((s.withEmitted cfg key fun log => (Emitted.begin log).1).withPolled key 0).polled.lookup other)
+      = if other = key then some 0 else s.polled.lookup other := fun other => lookup_set _ _ _ _
+  have zero : s.polledOf key = 0 := by
+    unfold polledOf
+    cases found : s.polled.lookup key with
+    | none => rfl
+    | some _ => rw [found] at unpolled; cases unpolled
+  refine ⟨fun other => ?_, fun other has => ?_, fun other has => ?_, fun other r held => ?_, fun other r held => ?_,
+    fun other has => ?_, ?_, (h.ended.withEmitted cfg key _).same rfl rfl⟩
+  · have before := h.given other
+    unfold polledOf
+    rw [look]
+    by_cases same : other = key
+    · subst same
+      simp only [↓reduceIte, Option.getD_some]
+      refine ⟨fun none_ => ?_, before.2⟩
+      have := before.1 none_
+      rw [zero] at this
+      exact this
+    · simp only [same, ↓reduceIte]
+      exact before
+  · unfold polledOf
+    rw [look]
+    rw [look] at has
+    by_cases same : other = key
+    · subst same; simp
+    · simp only [same, ↓reduceIte] at has ⊢
+      rw [em, ite_eq_right same]
+      exact h.polled other has
+  · rw [look] at has
+    by_cases same : other = key
+    · subst same; simp at has
+    · simp only [same, ↓reduceIte] at has
+      exact h.quiet other has
+  · have before := h.counts other r held
+    by_cases same : other = key
+    · subst same
+      rcases before with ⟨skipped, _, _⟩ | ⟨run, within⟩
+      · exact absurd skipped (unskipped r held)
+      · refine Or.inr ⟨run, ?_⟩
+        rw [unpolled] at within
+        simp only [Bool.false_eq_true, ↓reduceIte, Nat.le_zero] at within
+        rw [within]
+        exact Nat.zero_le _
+    · have skip : ((s.withEmitted cfg key fun log => (Emitted.begin log).1).withPolled key 0).skipCount cfg other
+          = s.skipCount cfg other := by
+        simp only [skipCount, em, same, ↓reduceIte]
+        rfl
+      rw [skip, look, em]
+      simp only [same, ↓reduceIte]
+      exact before
+  · exact (h.came other r held).imp fun _ ⟨mem, its⟩ => ⟨List.mem_cons_of_mem _ mem, its⟩
+  · rw [look] at has
+    by_cases same : other = key
+    · subst same
+      obtain ⟨task, attempt, running, slots, rfl, its⟩ := told
+      exact ⟨task, attempt, running, slots, List.mem_cons_self, its⟩
+    · simp only [same, ↓reduceIte] at has
+      exact (h.started other has).imp fun _ ⟨attempt, running, slots, mem, its⟩ =>
+        ⟨attempt, running, slots, List.mem_cons_of_mem _ mem, its⟩
+  · show (((key, 0) :: s.polled.filter (·.1 != key)).map (·.1)).Nodup
+    rw [List.map_cons, List.nodup_cons]
+    refine ⟨fun mem => ?_, h.polledOnce.sublist (List.Sublist.map _ List.filter_sublist)⟩
+    obtain ⟨entry, held, its⟩ := List.mem_map.mp mem
+    have := (List.mem_filter.mp held).2
+    simp [its] at this
+
+/-- The driver keeps the result of a task that finished, the first of its key, and of a key
+with no `polled` entry when it is `skipped`. -/
+theorem RowsOk.followUp {cfg : PipelineConfig} {log : List QueueEvent} {s : PipelineState} (h : RowsOk cfg log s) (env : PipelineEnv)
+    (result : TaskResult) (fresh : s.driver.resultsOf result.task.key = [])
+    (unpolled : result.stop = Stop.skipped → (s.polled.lookup result.task.key).isSome = false) :
+    RowsOk cfg (.finished result :: log)
+      { s with driver := FlowDriverState.followUp s.replay s.driver (s.resultOf cfg env result) } := by
+  have frame := FlowDriverState.followUp_frame s.replay s.driver (s.resultOf cfg env result)
+  have rowsGiven : ∀ key, (FlowDriverState.followUp s.replay s.driver (s.resultOf cfg env result)).rowsGiven key
+      = s.driver.rowsGiven key := fun key => by simp [FlowDriverState.rowsGiven, frame.2.2.1]
+  have kept : (FlowDriverState.followUp s.replay s.driver (s.resultOf cfg env result)).emittedKept = s.driver.emittedKept :=
+    frame.2.2.2.1
+  have key : (s.resultOf cfg env result).key = result.task.key := resultOf_key s env result
+  have members : ∀ other r, r ∈ (FlowDriverState.followUp s.replay s.driver (s.resultOf cfg env result)).resultsOf other ↔
+      r ∈ s.driver.resultsOf other ∨ (r = s.resultOf cfg env result ∧ result.task.key = other) := by
+    intro other r
+    rw [FlowDriverState.followUp_resultsOf, key]
+  -- What the result counts, by its stop.
+  have counted : (result.stop = Stop.skipped ∧ (s.resultOf cfg env result).emitted = s.skipCount cfg result.task.key
+        ∧ (s.polled.lookup result.task.key).isSome = false)
+      ∨ (result.stop ≠ Stop.skipped ∧ (s.resultOf cfg env result).emitted
+        = if (s.polled.lookup result.task.key).isSome then lifeRows (s.emittedOf cfg result.task.key) else 0) := by
+    by_cases skipped : result.stop = Stop.skipped
+    · exact Or.inl ⟨skipped, by rw [resultOf_skipped s env result skipped], unpolled skipped⟩
+    · exact Or.inr ⟨skipped, by rw [resultOf_run s env result skipped]⟩
+  have enough : s.polledOf result.task.key ≤ (s.resultOf cfg env result).emitted := by
+    rcases counted with ⟨_, _, none_⟩ | ⟨_, is⟩
+    · unfold polledOf
+      cases found : s.polled.lookup result.task.key with
+      | none => exact Nat.zero_le _
+      | some _ => rw [found] at none_; cases none_
+    · rw [is]
+      cases noted : (s.polled.lookup result.task.key).isSome
+      · unfold polledOf
+        cases found : s.polled.lookup result.task.key with
+        | none => exact Nat.zero_le _
+        | some _ => rw [found] at noted; cases noted
+      · exact h.polled _ noted
+  refine ⟨fun other => ?_, h.polled, fun other has => by rw [kept]; exact h.quiet other has, fun other r held => ?_,
+    fun other r held => ?_, fun other has => ?_, h.polledOnce, h.ended.same rfl rfl⟩
+  · show ((FlowDriverState.followUp s.replay s.driver (s.resultOf cfg env result)).resultsOf other = [] → _) ∧ _
+    rw [rowsGiven, kept]
+    have before := h.given other
+    by_cases same : result.task.key = other
+    · subst same
+      refine ⟨fun empty => ?_, fun r held => ?_⟩
+      · exfalso
+        have mem := (members result.task.key (s.resultOf cfg env result)).mpr (Or.inr ⟨rfl, rfl⟩)
+        rw [empty] at mem
+        cases mem
+      · rcases (members _ r).mp held with old | ⟨rfl, _⟩
+        · rw [fresh] at old; cases old
+        · exact Nat.le_trans (before.1 fresh) enough
+    · refine ⟨fun empty => before.1 ?_, fun r held => before.2 r ?_⟩
+      · rw [List.eq_nil_iff_forall_not_mem] at empty ⊢
+        exact fun r held => empty r ((members other r).mpr (Or.inl held))
+      · rcases (members other r).mp held with old | ⟨_, eq⟩
+        · exact old
+        · exact absurd eq same
+  · rcases (members other r).mp held with old | ⟨rfl, its⟩
+    · exact h.counts other r old
+    · subst its
+      rcases counted with ⟨skipped, is, none_⟩ | ⟨run, is⟩
+      · exact Or.inl ⟨by rw [resultOf_stop]; exact skipped, is, none_⟩
+      · exact Or.inr ⟨by rw [resultOf_stop]; exact run, Nat.le_of_eq is⟩
+  · rcases (members other r).mp held with old | ⟨rfl, its⟩
+    · exact (h.came other r old).imp fun _ ⟨mem, same⟩ => ⟨List.mem_cons_of_mem _ mem, same⟩
+    · exact ⟨result, List.mem_cons_self, its, (resultOf_stop s env result).symm⟩
+  · exact (h.started other has).imp fun _ ⟨attempt, running, slots, mem, its⟩ =>
+      ⟨attempt, running, slots, List.mem_cons_of_mem _ mem, its⟩
+
+/-- What the run does with one event of the queue, whose log, as the run has seen it with that
+event, is a part of a log that speaks of one task of each key. -/
+theorem RowsOk.handle {cfg : PipelineConfig} {L seen : List QueueEvent} {s : PipelineState} (h : RowsOk cfg seen s)
+    (env : PipelineEnv) (logOk : LogOk L) (event : QueueEvent) (within : event :: seen <:+ L) :
+    RowsOk cfg (event :: seen) (handle cfg env s event) := by
+  have mono := h.mono (more := event :: seen) fun _ mem => List.mem_cons_of_mem _ mem
+  cases event with
+  | queued task => exact mono.withNotices _ _
+  | duplicateKeyRefused => exact mono
+  | retry => exact mono
+  | throttle => exact mono
+  | result result attempt => exact mono.same rfl rfl rfl rfl rfl
+  | ended result attempt =>
+    exact RowsOk.same (s := (s.finishLife cfg result.task.key).withNotices cfg result.task.key Notices.close)
+      ((mono.finishLife _).withNotices _ _) rfl rfl rfl rfl rfl
+  | deferred task cause =>
+    exact RowsOk.same (s := (s.finishLife cfg task.key).withNotices cfg task.key Notices.close)
+      ((mono.finishLife _).withNotices _ _) rfl rfl rfl rfl rfl
+  | start task attempt running slots =>
+    simp only [PipelineState.handle]
+    split
+    · rename_i failed
+      split
+      · refine mono.began task.key ?_
+        simp only [Bool.and_eq_true, unbegun, Option.isNone_iff_eq_none] at failed
+        rw [failed.1.2]
+        rfl
+      · exact mono
+    refine RowsOk.same (s := if s.unbegun cfg task.key then
+      (s.withEmitted cfg task.key fun log => (Emitted.begin log).1).withPolled task.key 0 else s) ?_ rfl rfl rfl rfl rfl
+    split
+    · rename_i first
+      refine h.begin task.key _ ⟨task, attempt, running, slots, rfl, rfl⟩ ?_ ?_
+      · simp only [unbegun, Bool.and_eq_true, Option.isNone_iff_eq_none] at first
+        rw [first.2]
+        rfl
+      · intro r held skipped
+        obtain ⟨result, mem, its, stop⟩ := h.came task.key r held
+        exact logOk.skipped_unstarted (within.subset (List.mem_cons_of_mem _ mem)) (stop.trans skipped)
+          (within.subset List.mem_cons_self) its.symm
+    · exact mono
+  | finished result =>
+    refine h.followUp env result ?_ fun skipped => ?_
+    · rw [List.eq_nil_iff_forall_not_mem]
+      intro r held
+      obtain ⟨other, mem, its, _⟩ := h.came _ r held
+      exact logOk.finished_twice within mem its
+    · cases noted : (s.polled.lookup result.task.key).isSome
+      · rfl
+      · obtain ⟨task, attempt, running, slots, mem, its⟩ := h.started _ noted
+        exact (logOk.skipped_unstarted (within.subset List.mem_cons_self) skipped
+          (within.subset (List.mem_cons_of_mem _ mem)) its).elim
+
+theorem RowsOk.handleAll {L : List QueueEvent} (cfg : PipelineConfig) (env : PipelineEnv) (logOk : LogOk L) :
+    ∀ (events seen : List QueueEvent) (s : PipelineState), RowsOk cfg seen s → events.reverse ++ seen <:+ L →
+      RowsOk cfg (events.reverse ++ seen) (events.foldl (PipelineState.handle cfg env) s) := by
+  intro events
+  induction events with
+  | nil => intro seen s h _; simpa using h
+  | cons event rest ih =>
+    intro seen s h within
+    have order : (event :: rest).reverse ++ seen = rest.reverse ++ (event :: seen) := by simp
+    rw [order] at within ⊢
+    exact ih _ _ (h.handle env logOk event ((List.suffix_append _ _).trans within)) within
+
+/-- A call of the queue that took it to `q`, whose log is a part of a log that speaks of one
+task of each key, then the handling of what it added to its log. -/
+theorem RowsOk.withQueue {cfg : PipelineConfig} {L : List QueueEvent} {s : PipelineState} {q : QueueState}
+    (h : RowsOk cfg s.queue.log s) (env : PipelineEnv) (grew : s.queue.log <:+ q.log) (logOk : LogOk L)
+    (within : (s.withQueue cfg env q).queue.log <:+ L) :
+    RowsOk cfg (s.withQueue cfg env q).queue.log (s.withQueue cfg env q) := by
+  rw [withQueue_queue] at within ⊢
+  have log := addedEvents_suffix grew
+  unfold PipelineState.withQueue
+  rw [log] at within ⊢
+  exact RowsOk.handleAll cfg env logOk _ _ _ (h.same (t := { s with queue := q }) rfl rfl rfl rfl rfl) within
+
+/-! ## Each call of the run -/
+
+theorem cancelOne_suffix (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
+    s.queue.log <:+ (s.cancelOne cfg env key).queue.log := by
+  unfold PipelineState.cancelOne
+  dsimp only
+  have moved : s.queue.log <:+ (s.withQueue cfg env (cancel (s.queueEnv cfg env) s.queue key).1).queue.log := by
+    rw [withQueue_queue]
+    exact cancel_suffix _ _ _
+  split
+  · exact moved
+  · exact moved
+
+theorem cancelEach_suffix (cfg : PipelineConfig) (env : PipelineEnv) :
+    ∀ (keys : List Key) (s : PipelineState), s.queue.log <:+ (keys.foldl (PipelineState.cancelOne cfg env) s).queue.log := by
+  intro keys
+  induction keys with
+  | nil => intro s; exact List.suffix_refl _
+  | cons key rest ih => intro s; exact (cancelOne_suffix cfg env s key).trans (ih _)
+
+theorem RowsOk.cancelOne {cfg : PipelineConfig} {L : List QueueEvent} {s : PipelineState} (h : RowsOk cfg s.queue.log s)
+    (env : PipelineEnv) (key : Key) (logOk : LogOk L) (within : (s.cancelOne cfg env key).queue.log <:+ L) :
+    RowsOk cfg (s.cancelOne cfg env key).queue.log (s.cancelOne cfg env key) := by
+  unfold PipelineState.cancelOne at within ⊢
+  dsimp only at within ⊢
+  by_cases marked : s.cancelsRunning key = true
+  · simp only [marked, ↓reduceIte] at within ⊢
+    exact (h.withQueue env (cancel_suffix _ _ _) logOk within).withNotices _ _
+  · simp only [marked, Bool.false_eq_true, ↓reduceIte] at within ⊢
+    exact h.withQueue env (cancel_suffix _ _ _) logOk within
+
+theorem RowsOk.cancelEach {L : List QueueEvent} (cfg : PipelineConfig) (env : PipelineEnv) (logOk : LogOk L) :
+    ∀ (keys : List Key) (s : PipelineState), RowsOk cfg s.queue.log s →
+      (keys.foldl (PipelineState.cancelOne cfg env) s).queue.log <:+ L →
+      RowsOk cfg (keys.foldl (PipelineState.cancelOne cfg env) s).queue.log (keys.foldl (PipelineState.cancelOne cfg env) s) := by
+  intro keys
+  induction keys with
+  | nil => intro s h _; exact h
+  | cons key rest ih =>
+    intro s h within
+    exact ih _ (h.cancelOne env key logOk ((cancelEach_suffix cfg env rest _).trans within)) within
+
+/-- A call of the driver that took it to `driver`, with what the run gives the queue of it. -/
+theorem RowsOk.drive {L : List QueueEvent} {s : PipelineState} (cfg : PipelineConfig) (env : PipelineEnv)
+    {driver : FlowDriverState} (made : List Task) (h : RowsOk cfg s.queue.log { s with driver := driver })
+    (logOk : LogOk L) (within : (PipelineState.drive cfg env s driver made).queue.log <:+ L) :
+    RowsOk cfg (PipelineState.drive cfg env s driver made).queue.log (PipelineState.drive cfg env s driver made) := by
+  unfold PipelineState.drive at within ⊢
+  dsimp only at within ⊢
+  refine RowsOk.cancelEach cfg env logOk _ _ ?_ within
+  exact RowsOk.withQueue (s := { s with driver := driver }) h env (extend_suffix _ _ _) logOk
+    ((cancelEach_suffix cfg env _ _).trans within)
+
+/-- A call of the driver that gives and keeps the results and the rows as they were. -/
+theorem RowsOk.sameRows {cfg : PipelineConfig} {log : List QueueEvent} {s : PipelineState} (h : RowsOk cfg log s) {driver : FlowDriverState}
+    (same : FlowDriverState.SameRows s.driver driver) : RowsOk cfg log { s with driver := driver } := by
+  have resultsOf : ∀ key, driver.resultsOf key = s.driver.resultsOf key := same.resultsOf
+  have rows : ∀ key, driver.rowsGiven key = s.driver.rowsGiven key := same.rowsGiven
+  refine ⟨fun key => ?_, h.polled, fun key has => ?_, fun key r held => ?_, fun key r held => ?_, h.started,
+    h.polledOnce, h.ended⟩
+  · show (driver.resultsOf key = [] → _) ∧ ∀ r ∈ driver.resultsOf key, _
+    rw [resultsOf, rows, same.emittedKept]
+    exact h.given key
+  · show key ∉ driver.emittedKept
+    rw [same.emittedKept]
+    exact h.quiet key has
+  · rw [show r ∈ driver.resultsOf key ↔ r ∈ s.driver.resultsOf key by rw [resultsOf]] at held
+    exact h.counts key r held
+  · rw [show r ∈ driver.resultsOf key ↔ r ∈ s.driver.resultsOf key by rw [resultsOf]] at held
+    exact h.came key r held
+
+/-- The driver gives flow code a row or a result: each key keeps its rows given and kept, but
+the key of a row given before its result, whose result counts one more. -/
+theorem RowsOk.give {cfg : PipelineConfig} {log : List QueueEvent} {s : PipelineState} (h : RowsOk cfg log s) (once : s.driver.resultKeys.Nodup)
+    (own : s.driver.OwnResults) : RowsOk cfg log { s with driver := s.driver.give.1 } := by
+  have sub := FlowDriverState.give_resultsOf s.driver own
+  -- What a `give` does to the rows given and kept of each key.
+  have moved : (∀ key, s.driver.give.1.rowsGiven key + s.driver.give.1.emittedKept.count key
+        = s.driver.rowsGiven key + s.driver.emittedKept.count key)
+      ∨ ∃ result, result ∈ s.driver.resultsOf result.key ∧ s.driver.isDone result.key = false
+        ∧ s.driver.rowsGiven result.key < result.emitted ∧ s.driver.emittedKept = []
+        ∧ (∀ key, s.driver.give.1.rowsGiven key + s.driver.give.1.emittedKept.count key
+          = s.driver.rowsGiven key + s.driver.emittedKept.count key + if key = result.key then 1 else 0) := by
+    rcases FlowDriverState.give_cases s.driver with ⟨first, rest, keptEq, eq⟩ | ⟨_, _, eq⟩
+        | ⟨result, keptNil, next, undone, fewer, eq⟩ | ⟨result, _, next, _, eq⟩ <;> rw [eq]
+    · refine Or.inl fun key => ?_
+      have kept := (FlowDriverState.giveRow_frame { s.driver with emittedKept := rest } first).2.2.2.2.1
+      rw [FlowDriverState.rowsGiven_giveRow, kept, keptEq, List.count_cons]
+      have same : ({ s.driver with emittedKept := rest } : FlowDriverState).rowsGiven = s.driver.rowsGiven := rfl
+      rw [same]
+      by_cases is : key = first
+      · subst is; simp; omega
+      · have differ : (first == key) = false := by simpa using fun eq : first = key => is eq.symm
+        simp [is, differ]
+    · exact Or.inl fun _ => rfl
+    · refine Or.inr ⟨result, ?_, undone, fewer, keptNil, fun key => ?_⟩
+      · refine FlowDriverState.mem_resultsOf.mpr ⟨?_, rfl⟩
+        rcases FlowDriverState.takeNext_cases s.driver next with ⟨rest, results, _⟩ | ⟨entry, mem, its, _⟩
+        · rw [results]; exact Or.inl List.mem_cons_self
+        · exact Or.inr (Or.inl (List.mem_map.mpr ⟨entry, mem, its⟩))
+      · have kept := (FlowDriverState.giveRow_frame s.driver result.key).2.2.2.2.1
+        rw [FlowDriverState.rowsGiven_giveRow, kept, keptNil]
+        by_cases is : key = result.key
+        · subst is; simp
+        · simp [is]
+    · refine Or.inl fun key => ?_
+      show (s.driver.takeNext.got result).rowsGiven key + (s.driver.takeNext.got result).emittedKept.count key = _
+      rw [FlowDriverState.got_rowsGiven, (FlowDriverState.takeNext_tame s.driver).rowsGiven,
+        (FlowDriverState.got_frame _ result).2.2.2.1, (FlowDriverState.takeNext_frame s.driver).2.2.2.1]
+  have quiet : ∀ key, key ∈ s.driver.give.1.emittedKept → key ∈ s.driver.emittedKept := by
+    intro key mem
+    rcases FlowDriverState.give_cases s.driver with ⟨first, rest, keptEq, eq⟩ | ⟨_, _, eq⟩
+        | ⟨result, _, _, _, _, eq⟩ | ⟨result, _, _, _, eq⟩ <;> rw [eq] at mem
+    · rw [(FlowDriverState.giveRow_frame { s.driver with emittedKept := rest } first).2.2.2.2.1] at mem
+      rw [keptEq]; exact List.mem_cons_of_mem _ mem
+    · exact mem
+    · rwa [(FlowDriverState.giveRow_frame s.driver result.key).2.2.2.2.1] at mem
+    · have kept : (s.driver.takeNext.got result).emittedKept = s.driver.emittedKept := by
+        rw [(FlowDriverState.got_frame _ result).2.2.2.1, (FlowDriverState.takeNext_frame s.driver).2.2.2.1]
+      exact kept ▸ mem
+  refine ⟨fun key => ?_, h.polled, fun key has mem => h.quiet key has (quiet key mem),
+    fun key r held => h.counts key r ((sub key).1 r held), fun key r held => h.came key r ((sub key).1 r held),
+    h.started, h.polledOnce, h.ended.same rfl rfl⟩
+  show (s.driver.give.1.resultsOf key = [] → _) ∧ ∀ r ∈ s.driver.give.1.resultsOf key, _
+  have before := h.given key
+  have empty : s.driver.give.1.resultsOf key = [] → s.driver.resultsOf key = [] := fun none_ => by
+    cases kept : s.driver.resultsOf key with
+    | nil => rfl
+    | cons first rest => exact absurd none_ ((sub key).2 (by rw [kept]; exact List.cons_ne_nil _ _))
+  rcases moved with same | ⟨result, held, undone, fewer, keptNil, more⟩
+  · rw [same key]
+    exact ⟨fun none_ => before.1 (empty none_), fun r mem => before.2 r ((sub key).1 r mem)⟩
+  · rw [more key]
+    by_cases is : key = result.key
+    · subst is
+      refine ⟨fun none_ => absurd held (by rw [empty none_]; exact List.not_mem_nil), fun r mem => ?_⟩
+      have only := FlowDriverState.resultsOf_unique once undone r ((sub _).1 r mem) result held
+      rw [only, keptNil]
+      simp only [List.count_nil, Nat.add_zero, ↓reduceIte]
+      omega
+    · simp only [is, ↓reduceIte, Nat.add_zero]
+      exact ⟨fun none_ => before.1 (empty none_), fun r mem => before.2 r ((sub key).1 r mem)⟩
+
+/-- The queue's poll of a running task's rows, of a key with no result. -/
+theorem RowsOk.poll {cfg : PipelineConfig} {log : List QueueEvent} {s : PipelineState} (h : RowsOk cfg log s) (key : Key)
+    (fresh : s.driver.resultsOf key = []) : RowsOk cfg log (s.poll cfg key) := by
+  unfold PipelineState.poll
+  split
+  · exact h
+  · rename_i count entry
+    split
+    · rename_i below
+      have look : ∀ other, ((s.withPolled key (count + 1)).polled.lookup other)
+          = if other = key then some (count + 1) else s.polled.lookup other := fun other => lookup_set _ _ _ _
+      have frame := (FlowDriverState.emitted_frame s.driver key)
+      have given : (s.driver.emitted key).emittedGiven = s.driver.emittedGiven := frame.2.emittedGiven
+      have rows : ∀ other, (s.driver.emitted key).rowsGiven other = s.driver.rowsGiven other := fun other => by
+        simp [FlowDriverState.rowsGiven, given]
+      have results : ∀ other, (s.driver.emitted key).resultsOf other = s.driver.resultsOf other :=
+        FlowDriverState.emitted_resultsOf s.driver key
+      have counted : s.polledOf key = count := by simp [polledOf, entry]
+      have kept : ∀ other, other ≠ key → (s.driver.emitted key).emittedKept.count other = s.driver.emittedKept.count other := by
+        intro other differ
+        rcases frame.1 with same | more
+        · rw [same]
+        · rw [more, List.count_append]
+          simp [Ne.symm differ]
+      have keptKey : (s.driver.emitted key).emittedKept.count key ≤ s.driver.emittedKept.count key + 1 := by
+        rcases frame.1 with same | more
+        · rw [same]; omega
+        · rw [more, List.count_append]; simp
+      refine ⟨fun other => ?_, fun other has => ?_, fun other has mem => ?_, fun other r held => ?_,
+        fun other r held => ?_, fun other has => ?_, ?_, h.ended.same rfl rfl⟩
+      · show ((s.driver.emitted key).resultsOf other = [] → _) ∧ ∀ r ∈ (s.driver.emitted key).resultsOf other, _
+        rw [results, rows]
+        unfold polledOf
+        rw [look]
+        by_cases same : other = key
+        · subst same
+          simp only [↓reduceIte, Option.getD_some]
+          have before := (h.given other).1 fresh
+          rw [counted] at before
+          refine ⟨fun _ => by omega, fun r held => ?_⟩
+          rw [fresh] at held; cases held
+        · simp only [same, ↓reduceIte]
+          rw [kept other same]
+          exact h.given other
+      · unfold polledOf
+        rw [look]
+        rw [look] at has
+        by_cases same : other = key
+        · subst same
+          simp only [↓reduceIte, Option.getD_some]
+          exact below
+        · simp only [same, ↓reduceIte] at has ⊢
+          exact h.polled other has
+      · rw [look] at has
+        by_cases same : other = key
+        · subst same; simp at has
+        · simp only [same, ↓reduceIte] at has
+          rcases frame.1 with kept | more
+          · rw [kept] at mem; exact h.quiet other has mem
+          · rw [more] at mem
+            rcases List.mem_append.mp mem with old | new
+            · exact h.quiet other has old
+            · simp only [List.mem_singleton] at new; exact same new
+      · change r ∈ (s.driver.emitted key).resultsOf other at held
+        rw [results] at held
+        have before := h.counts other r held
+        show _ ∨ (r.stop ≠ Stop.skipped ∧ r.emitted ≤ if ((s.withPolled key (count + 1)).polled.lookup other).isSome
+          then lifeRows (s.emittedOf cfg other) else 0)
+        rw [look]
+        by_cases same : other = key
+        · subst same; rw [fresh] at held; cases held
+        · simp only [same, ↓reduceIte]
+          exact before
+      · change r ∈ (s.driver.emitted key).resultsOf other at held
+        rw [results] at held
+        exact h.came other r held
+      · rw [look] at has
+        by_cases same : other = key
+        · subst same
+          exact h.started other (by rw [entry]; rfl)
+        · simp only [same, ↓reduceIte] at has
+          exact h.started other has
+      · show (((key, count + 1) :: s.polled.filter (·.1 != key)).map (·.1)).Nodup
+        rw [List.map_cons, List.nodup_cons]
+        refine ⟨fun mem => ?_, h.polledOnce.sublist (List.Sublist.map _ List.filter_sublist)⟩
+        obtain ⟨entry, held, its⟩ := List.mem_map.mp mem
+        have := (List.mem_filter.mp held).2
+        simp [its] at this
+    · exact h
+
+/-- No result of a key whose task runs reached the driver: the queue finished no task of its
+id, when the tasks of one key have one id. -/
+theorem RowsOk.runs_unfinished {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : RowsOk cfg s.queue.log s)
+    (wired : Wired ids s) (keys : ((PipelineState.drawn ids).map (·.2)).Nodup) (once : IdsOnce s.queue []) {key : Key}
+    (runs : s.runs key = true) : s.driver.resultsOf key = [] := by
+  rw [List.eq_nil_iff_forall_not_mem]
+  intro r held
+  obtain ⟨result, mem, its, _⟩ := h.came key r held
+  obtain ⟨e, running, eKey⟩ : ∃ e ∈ s.queue.running, e.task.key = key := by
+    unfold PipelineState.runs at runs
+    simpa using runs
+  have a := (wired.given.running e running).2.1.drawn
+  have b := (wired.given.log _ mem).1.2.1.drawn
+  change (result.task.id, result.task.key) ∈ PipelineState.drawn ids at b
+  rw [eKey] at a
+  rw [its] at b
+  have pairs := eq_of_nodup_map (·.2) keys a b rfl
+  simp only [Prod.mk.injEq] at pairs
+  have bound := (once e.task.id).2
+  have held : 1 ≤ s.queue.running.countP (·.task.id == e.task.id) := one_le_countP_id e _ running
+  have done : 1 ≤ finishedOf e.task.id s.queue.log := List.countP_pos_iff.mpr ⟨_, mem, by simp [pairs.1]⟩
+  have atMost : knownBound s.queue e.task.id ≤ 1 := by
+    unfold knownBound
+    split <;> omega
+  simp only [idCount] at bound
+  omega
+
+/-- A state whose driver is attached and holds nothing, and in which no key has a `polled`
+entry. -/
+theorem rowsOk_fresh {cfg : PipelineConfig} (log : List QueueEvent) (s : PipelineState) (driver : s.driver = ({} : FlowDriverState).attach)
+    (polled : s.polled = []) (ended : s.LogsEnded) : RowsOk cfg log s := by
+  have none_ : ∀ key, s.driver.resultsOf key = [] := fun key => by
+    rw [driver]; rfl
+  refine ⟨fun key => ⟨fun _ => ?_, fun r held => ?_⟩, fun key has => ?_, fun key _ mem => ?_, fun key r held => ?_,
+    fun key r held => ?_, fun key has => ?_, ?_, ended⟩
+  · rw [driver]; simp [FlowDriverState.rowsGiven, FlowDriverState.attach]
+  · rw [none_] at held; cases held
+  · rw [polled] at has; cases has
+  · rw [driver] at mem; cases mem
+  · rw [none_] at held; cases held
+  · rw [none_] at held; cases held
+  · rw [polled] at has; cases has
+  · rw [polled]; exact List.nodup_nil
+
+/-- In every state a run reaches, when the ids `uuid4` made in the current invocation do not
+collide, the rows of each key are as `RowsOk` says, with the queue's whole log. -/
+theorem Reachable.rows {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
+    (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup) : RowsOk cfg s.queue.log s := by
+  have reachedRows := h
+  revert apart
+  induction h with
+  | start => intro _; exact rowsOk_fresh _ _ rfl rfl ⟨fun _ => rfl, fun _ => rfl⟩
+  | @called _ ids s env call decl unit asked after node reached made decided ih =>
+    intro apart
+    have old := ih reached (List.nodup_cons.mp (by simpa using apart) |>.2)
+    have logOk := reachedRows.logOk apart
+    rw [taskCall_called made] at logOk ⊢
+    exact RowsOk.drive cfg env _ ((old.same (t := { s with graph := (s.graphCall call decl unit asked after).1 })
+      rfl rfl rfl rfl rfl).sameRows (FlowDriverState.add_frame _ _ _ _).toSameRows) logOk (List.suffix_refl _)
+  | @refused _ _ s env call decl unit asked after why reached refused ih =>
+    intro apart
+    rw [taskCall_refused refused]
+    exact (ih reached apart).same rfl rfl rfl rfl rfl
+  | @createTop _ _ s env reached ih =>
+    intro apart
+    exact RowsOk.drive cfg env _ ((ih reached apart).sameRows (FlowDriverState.create_frame _ _).toSameRows)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | @create _ _ s env up reached _ ih =>
+    intro apart
+    exact RowsOk.drive cfg env _ ((ih reached apart).sameRows (FlowDriverState.create_frame _ _).toSameRows)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | @wait _ _ s env call key reached _ ih =>
+    intro apart
+    exact RowsOk.drive cfg env _ ((ih reached apart).sameRows (FlowDriverState.wait_frame _ _ _).toSameRows)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | @waited _ _ s env call stop past reached ih =>
+    intro apart
+    exact RowsOk.drive cfg env _ ((ih reached apart).sameRows (FlowDriverState.waited_frame _ _ _ _).toSameRows)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | @give _ _ s env reached ih =>
+    intro apart
+    exact RowsOk.drive cfg env _ ((ih reached apart).give (reached.results_once apart) (reached.wired apart).own)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | @cancelled _ _ s env call reached ih =>
+    intro apart
+    exact RowsOk.drive cfg env _ ((ih reached apart).sameRows (FlowDriverState.cancelled_frame _ _).toSameRows)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | @ended _ _ s env call how reached ih =>
+    intro apart
+    exact RowsOk.drive cfg env _ ((ih reached apart).sameRows (FlowDriverState.ended_frame _ _ _).toSameRows)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | @closeStuck _ _ s env ready reached ih =>
+    intro apart
+    exact RowsOk.drive cfg env _ ((ih reached apart).sameRows (FlowDriverState.closeStuck_frame _ _).toSameRows)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | @endStuck _ _ s env ready reached ih =>
+    intro apart
+    exact RowsOk.drive cfg env _ ((ih reached apart).sameRows (FlowDriverState.endStuck_frame _ _).toSameRows)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | @cancelRest _ _ s env reached ih =>
+    intro apart
+    exact RowsOk.drive cfg env _ ((ih reached apart).sameRows ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | @closeRest _ _ s env reached ih =>
+    intro apart
+    exact RowsOk.drive cfg env _ ((ih reached apart).sameRows (FlowDriverState.closeEach_frame _ _).toSameRows)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | @iterate _ _ s env call key reached _ ih =>
+    intro apart
+    exact RowsOk.drive cfg env _ ((ih reached apart).sameRows (FlowDriverState.iterate_frame _ _ _).1)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | @nextRow _ _ s env call id reached ih =>
+    intro apart
+    exact RowsOk.drive cfg env _ ((ih reached apart).sameRows (FlowDriverState.nextRow_frame _ _ _).toSameRows)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | @closeRows _ _ s env id reached ih =>
+    intro apart
+    exact RowsOk.drive cfg env _ ((ih reached apart).sameRows (FlowDriverState.closeRows_frame _ _).toSameRows)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | @pass _ _ s env reached ih =>
+    intro apart
+    exact (ih reached apart).withQueue env (pass_suffix _ _ _ _) (reachedRows.logOk apart) (List.suffix_refl _)
+  | @done _ _ s env id outcome waitS reached _ _ _ _ ih =>
+    intro apart
+    exact (ih reached apart).withQueue env (done_suffix _ _ _ _ _ _ _) (reachedRows.logOk apart)
+      (List.suffix_refl _)
+  | @giveUp _ _ s env reached ih =>
+    intro apart
+    exact (ih reached apart).withQueue env (giveUp_suffix _ _) (reachedRows.logOk apart) (List.suffix_refl _)
+  | take key session point reached _ _ ih => intro apart; exact (ih reached apart).withNotices _ _
+  | ask key session reached _ _ ih => intro apart; exact (ih reached apart).withNotices _ _
+  | @emit _ _ s key attempt session reached runs _ ih =>
+    intro apart
+    have rows := ih reached apart
+    have fresh := rows.runs_unfinished (reached.wired apart) reached.keys_drawn reached.components.queue.idsOnce runs
+    exact rows.withEmitted key _ (Emitted.emit_prefix _ attempt session) (fun _ => lifeRows_emit _ _ _ _)
+      fun _ => Or.inl fresh
+  | @poll _ _ s key reached runs _ ih =>
+    intro apart
+    have rows := ih reached apart
+    have fresh := rows.runs_unfinished (reached.wired apart) reached.keys_drawn reached.components.queue.idsOnce runs
+    have queue : (s.poll cfg key).queue = s.queue := by unfold PipelineState.poll; split <;> (try split) <;> rfl
+    rw [queue]
+    exact rows.poll key fresh
+  | personNotice key text reached ih => intro apart; exact (ih reached apart).withNotices _ _
+  | notify key text reached ih => intro apart; exact (ih reached apart).withNotices _ _
+  | resume env appending _ _ _ _ => intro _; exact rowsOk_fresh _ _ rfl rfl (resume_logsEnded cfg env appending _)
+
+/-! ## A skipped task's rows -/
+
+/-- Two members of a list that a predicate accepts and that differ count two. -/
+theorem two_le_countP {α : Type} {p : α → Bool} :
+    ∀ {l : List α} {a b : α}, a ∈ l → b ∈ l → p a = true → p b = true → a ≠ b → 2 ≤ l.countP p := by
+  intro l
+  induction l with
+  | nil => intro a _ held; cases held
+  | cons x rest ih =>
+    intro a b ha hb pa pb differ
+    rw [List.countP_cons]
+    by_cases xa : x = a
+    · subst xa
+      have later : b ∈ rest := (List.mem_cons.mp hb).resolve_left fun eq => differ eq.symm
+      have one : 0 < rest.countP p := List.countP_pos_iff.mpr ⟨b, later, pb⟩
+      simp only [pa, ↓reduceIte]
+      omega
+    · have aRest : a ∈ rest := (List.mem_cons.mp ha).resolve_left fun eq => xa eq.symm
+      by_cases xb : x = b
+      · subst xb
+        have one : 0 < rest.countP p := List.countP_pos_iff.mpr ⟨a, aRest, pa⟩
+        simp only [pb, ↓reduceIte]
+        omega
+      · have bRest : b ∈ rest := (List.mem_cons.mp hb).resolve_left fun eq => xb eq.symm
+        have := ih aRest bRest pa pb differ
+        split <;> omega
+
+/-- In an invocation whose queue skipped the task of a key, when the ids `uuid4` made in it do
+not collide. The key's last journal row names no life of its emitted rows, and the count is
+0; or it names a life that is complete in the key's log, with `n` rows numbered 0, 1, …, n − 1,
+`n` the count. The driver got the result the resume gives (`skippedResult`), which counts `n`,
+and no other result of the key. The log shows no task of the key start, and no row of the key
+was polled. The flow code was given at most `n` rows of the key, and all `n` once the key's
+result was given; every `EmittedRows` of the key got the rows numbered from 0 to below what it
+took, at most `n`; and one that ended got the rows 0 to `n − 1`. -/
+theorem Reachable.skipped_rows {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
+    {s : PipelineState} (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup) {result : TaskResult}
+    (finished : QueueEvent.finished result ∈ s.queue.log) (skipped : result.stop = Stop.skipped) :
+    (∃ row, s.lastRows.find? (·.key == result.task.key) = some row
+      ∧ (row.emittedLife = none → s.skipCount cfg result.task.key = 0)
+      ∧ ∀ life, row.emittedLife = some life →
+          Emitted.countOf life (s.emittedOf cfg result.task.key) = some (s.skipCount cfg result.task.key)
+            ∧ Emitted.complete life (s.emittedOf cfg result.task.key) = true
+            ∧ (Emitted.rowsOf life (s.emittedOf cfg result.task.key)).map (·.1) = List.range (s.skipCount cfg result.task.key))
+    ∧ (∀ env, skippedResult (s.resumeEnv cfg env) s.lastRows result.task ∈ s.driver.resultsOf result.task.key)
+    ∧ (∀ r ∈ s.driver.resultsOf result.task.key,
+        r = { key := result.task.key, stop := Stop.skipped, emitted := s.skipCount cfg result.task.key })
+    ∧ (∀ task attempt running slots, QueueEvent.start task attempt running slots ∈ s.queue.log →
+        task.key ≠ result.task.key)
+    ∧ s.polled.lookup result.task.key = none
+    ∧ s.driver.rowsGiven result.task.key ≤ s.skipCount cfg result.task.key
+    ∧ (s.driver.isDone result.task.key = true → s.driver.rowsGiven result.task.key = s.skipCount cfg result.task.key)
+    ∧ (∀ rows ∈ s.driver.emittedRows, rows.key = result.task.key →
+        rows.numbers = List.range rows.taken ∧ rows.taken ≤ s.skipCount cfg result.task.key)
+    ∧ ∀ rows ∈ s.driver.emittedRows, rows.key = result.task.key → rows.state = .ended →
+        rows.numbers = List.range (s.skipCount cfg result.task.key) := by
+  have rows := h.rows apart
+  have logOk := h.logOk apart
+  have wired := h.wired apart
+  have parts := h.components
+  -- The log shows no task of the key start, so no row of the key was polled.
+  have unstarted : ∀ task attempt running slots, QueueEvent.start task attempt running slots ∈ s.queue.log →
+      task.key ≠ result.task.key := fun task attempt running slots mem same =>
+    logOk.skipped_unstarted finished skipped mem same
+  have unpolled : s.polled.lookup result.task.key = none := by
+    cases found : s.polled.lookup result.task.key with
+    | none => rfl
+    | some _ =>
+      obtain ⟨task, attempt, running, slots, mem, its⟩ := rows.started _ (by rw [found]; rfl)
+      exact (unstarted task attempt running slots mem its).elim
+  -- Every result of the key the driver keeps or gave is the resume's.
+  have each : ∀ r ∈ s.driver.resultsOf result.task.key,
+      r = { key := result.task.key, stop := Stop.skipped, emitted := s.skipCount cfg result.task.key } := by
+    intro r held
+    have key := (FlowDriverState.mem_resultsOf.mp held).2
+    rcases rows.counts _ r held with ⟨stop, count, _⟩ | ⟨run, _⟩
+    · cases r
+      simp only at key stop count
+      rw [key, stop, count]
+    · exfalso
+      obtain ⟨other, mem, its, stop⟩ := rows.came _ r held
+      have differ : other ≠ result := fun same => run (by rw [← stop, same, skipped])
+      have ids : other.task.id = result.task.id := logOk.keyed _ mem _ finished its
+      have two : 2 ≤ finishedOf result.task.id s.queue.log :=
+        two_le_countP mem finished (by simp [ids]) (by simp) fun eq => differ (by injection eq)
+      have := logOk.finished result.task.id
+      omega
+  -- The driver got a result of the key.
+  have got : ∃ r, r ∈ s.driver.resultsOf result.task.key := by
+    have reported : result.task.key ∈ finishedKeys s.queue.log :=
+      mem_finishedKeys.mpr ⟨result, finished, by rw [skipped]; exact QueueState.stops_differ_skipped, rfl⟩
+    have kept := wired.results.symm.subset reported
+    unfold FlowDriverState.resultKeys at kept
+    rcases List.mem_append.mp kept with given | inReplayed
+    · rcases List.mem_append.mp given with given | inResults
+      · have over := wired.own.2.2 _ given
+        obtain ⟨r, mem, its⟩ : ∃ r ∈ s.driver.done, r.key = result.task.key := by
+          unfold FlowDriverState.isDone at over
+          simpa using over
+        exact ⟨r, FlowDriverState.mem_resultsOf.mpr ⟨Or.inr (Or.inr mem), its⟩⟩
+      · obtain ⟨r, mem, its⟩ := List.mem_map.mp inResults
+        exact ⟨r, FlowDriverState.mem_resultsOf.mpr ⟨Or.inl mem, its⟩⟩
+    · obtain ⟨e, mem, its⟩ := List.mem_map.mp inReplayed
+      exact ⟨e.2.2, FlowDriverState.mem_resultsOf.mpr ⟨Or.inr (Or.inl (List.mem_map_of_mem mem)), its⟩⟩
+  obtain ⟨r, held⟩ := got
+  have within : s.driver.rowsGiven result.task.key ≤ s.skipCount cfg result.task.key := by
+    have before := (rows.given _).2 r held
+    rw [each r held] at before
+    exact Nat.le_trans (Nat.le_add_right _ _) before
+  have whole : s.driver.isDone result.task.key = true → s.driver.rowsGiven result.task.key = s.skipCount cfg result.task.key := by
+    intro over
+    obtain ⟨d, mem, its⟩ : ∃ d ∈ s.driver.done, d.key = result.task.key := by
+      unfold FlowDriverState.isDone at over
+      simpa using over
+    have counted := h.results_after_rows apart d mem
+    rw [each d (FlowDriverState.mem_resultsOf.mpr ⟨Or.inr (Or.inr mem), its⟩)] at counted
+    exact Nat.le_antisymm within counted
+  -- The life the key's last row names.
+  obtain ⟨env₀, accepted⟩ := (h.starts.finished result finished skipped).2
+  obtain ⟨row, found, named⟩ := queueEnv_skip s env₀ _ accepted
+  have reach := parts.emitted result.task.key
+  refine ⟨⟨row, found, fun none_ => ?_, fun life names => ?_⟩, fun env => ?_, each, unstarted, unpolled, within, whole,
+    fun rs mem its => ?_, fun rs mem its ended => ?_⟩
+  · simp [skipCount, found, none_]
+  · obtain ⟨n, count⟩ := Option.isSome_iff_exists.mp (named life names)
+    have same : s.skipCount cfg result.task.key = n := by simp [skipCount, found, names, count]
+    rw [same]
+    obtain ⟨done, length⟩ := reach.countOf_rows life n count
+    refine ⟨count, done, ?_⟩
+    rw [length]
+    exact reach.seq_numbered life
+  · rw [skippedResult_count, ← each r held]
+    exact held
+  · obtain ⟨numbers, taken⟩ := parts.driver.numbers_in_order rs mem
+    rw [its] at taken
+    exact ⟨numbers, Nat.le_trans taken within⟩
+  · obtain ⟨taken, over⟩ := parts.driver.ended_saw_all rs mem ended
+    rw [its] at taken over
+    rw [(parts.driver.numbers_in_order rs mem).1, taken, whole over]
+
+end PipelineState
+
+/-- info: 'Contraagent.PipelineState.Reachable.starts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms PipelineState.Reachable.starts
+
+/-- info: 'Contraagent.PipelineState.Reachable.rows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms PipelineState.Reachable.rows
+
+/-- info: 'Contraagent.PipelineState.Reachable.skipped_rows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms PipelineState.Reachable.skipped_rows
+
+end Contraagent

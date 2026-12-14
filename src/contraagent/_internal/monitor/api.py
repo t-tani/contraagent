@@ -61,8 +61,10 @@ from contraagent._internal.dispatch.records import (
 from contraagent._internal.execution.schemas import JournalRow, PlanRow, QuotaReading
 from contraagent._internal.routing.preflight import PreflightRecord
 from contraagent._internal.routing.quota import QuotaCap
+from contraagent._internal.runs.notices import Refusal as NoticeRefusal
+from contraagent._internal.runs.notices import Sender as NoticeSender
 
-API_VERSION = "3.9.0"
+API_VERSION = "4.0.0"
 
 
 class Closed(BaseModel):
@@ -889,6 +891,60 @@ class TaskIO(Closed):
     downstream: list[DownstreamTask]
 
 
+class EmittedRow(Closed):
+    """A row the task emitted (`emitted/<key>.jsonl`): its number in its life, the attempt and
+    the session that emitted it, when, and its JSON."""
+
+    seq: int = Field(description="its number in its life, from 0, in the order emitted")
+    attempt: int = Field(description="the attempt of the task that emitted it, from 0")
+    session: str = Field(description="the session that emitted it: of an agent task, one session of its coding agent")
+    at: str = Field(description="when it was emitted (ISO 8601); empty when its line records no time")
+    row: Any = Field(description="the row's JSON, an instance of the model its kind declares")
+
+
+class EmittedLife(Closed):
+    """One life of the task's emitted rows: one run of the task in one invocation of the run,
+    every attempt of it in that invocation included."""
+
+    life: int = Field(description="the life's number, from 0")
+    rows: list[EmittedRow] = Field(description="its rows, in the order emitted")
+    ended: bool = Field(
+        description="the life ended, as the task ended or was deferred; false while the task runs in it, "
+        "and for a life the end of the run's process cut"
+    )
+    count: int | None = Field(description="how many rows the life holds, as its end counted them; null while it has not ended")
+
+
+class NoticeHanding(Closed):
+    """One time a session of the task was handed a notice."""
+
+    session: str = Field(description="the session: of an agent task, one session of its coding agent; of a Python task, an attempt")
+    point: str = Field(
+        description="where: `start` and `resume` with a round's prompt, `turn` after a turn's tool calls, "
+        "`final` as the agent would stop, `asked` as a Python task asked (`contraagent.notices()`); "
+        "a later release may add another"
+    )
+    at: str = Field(description="when (ISO 8601)")
+
+
+class TaskNotice(Closed):
+    """A notice sent to the task (`notices/<key>.jsonl`), or one of flow code that was
+    refused; in the order of the log."""
+
+    number: int | None = Field(description="its number, from 0 in the order sent; null for a refused one")
+    text: str = Field(description="its text; of a refused one longer than the cap, its first characters (`length`)")
+    sender: NoticeSender = Field(description="who sent it: `person` (`contraagent notice send`) or `flow` (`Pending.notify`)")
+    life: int = Field(description="the life of the task it was sent or refused in, from 0")
+    at: str = Field(description="when it was sent or refused (ISO 8601); empty when its line records no time")
+    handed: list[NoticeHanding] = Field(default_factory=list, description="each session it was handed to, in the order handed")
+    refused: NoticeRefusal | None = Field(
+        None,
+        description="why it was not sent: `ended`, the task's life had ended; `full`, the life held `max_notices` notices; "
+        "`long`, it was longer than `max_notice_length`; null for a notice sent",
+    )
+    length: int | None = Field(None, description="a refused text's whole length in characters, when `text` holds only its first ones")
+
+
 class TaskDetail(Open):
     """One task, by its key. Open: the `task_detail` callback merges its own keys
     in (a failing one leaves `task_detail_error` instead)."""
@@ -902,6 +958,13 @@ class TaskDetail(Open):
     row_extras: list[str] = Field(
         default_factory=list,
         description="the columns of `rows` that are the pipeline's own (`Run(row_extras=)`), in the order they first appear",
+    )
+    emitted: list[EmittedLife] = Field(
+        default_factory=list, description="the rows it emitted, by life; empty for a task whose kind emits none (the run feed's `emitted`)"
+    )
+    notices: list[TaskNotice] = Field(
+        default_factory=list,
+        description="the notices sent to it and those of flow code refused, in the order of the log (the run feed's `notices`)",
     )
     task_detail_error: str | None = None
 
@@ -990,10 +1053,11 @@ class MessageEvent(TranscriptEvent):
     thinking: str | None = None
 
 
-class NoticeEvent(TranscriptEvent):
-    """A line of session bookkeeping: init, a retry, a rate-limit status, a custom message."""
+class SessionLineEvent(TranscriptEvent):
+    """A session line: a line about the coding agent's session, not its conversation (its
+    start, a retry, a rate-limit status, an error, a hook's feedback, a custom message)."""
 
-    type: Literal["notice"]
+    type: Literal["session_line"]
     text: str
 
 
@@ -1022,7 +1086,7 @@ for _m in (
     ToolCallEchoEvent,
     ToolResultEchoEvent,
     MessageEvent,
-    NoticeEvent,
+    SessionLineEvent,
     RetryEvent,
 ):
     for _t in get_args(_m.model_fields["type"].annotation):  # the Literal's values
@@ -1055,7 +1119,7 @@ AnyTranscriptEvent = Annotated[
     | Annotated[ToolCallEchoEvent, Tag("ToolCallEchoEvent")]
     | Annotated[ToolResultEchoEvent, Tag("ToolResultEchoEvent")]
     | Annotated[MessageEvent, Tag("MessageEvent")]
-    | Annotated[NoticeEvent, Tag("NoticeEvent")]
+    | Annotated[SessionLineEvent, Tag("SessionLineEvent")]
     | Annotated[RetryEvent, Tag("RetryEvent")]
     | Annotated[OtherEvent, Tag("other")],
     Discriminator(_event_tag),
@@ -1474,6 +1538,38 @@ class PanelMessage(Closed):
     data: PanelBody
 
 
+class TaskEmitted(Closed):
+    """Rows one task emitted, under their lives."""
+
+    key: str = Field(description="the task's key")
+    lives: list[EmittedLife]
+
+
+class TaskNotices(Closed):
+    """Every notice of one task, in the order of its log."""
+
+    key: str = Field(description="the task's key")
+    notices: list[TaskNotice]
+
+
+class EmittedMessage(Closed):
+    """A task's emitted rows: on connect every row of each task that emits rows, then the
+    rows each one emits after the previous message of it, under their lives, with each
+    life's `ended` and `count` as they are then. A reader adds each row it does not hold
+    (by `life` and `seq`) to its life, and loses none when a connection starts over."""
+
+    event: Literal["emitted"]
+    data: TaskEmitted
+
+
+class NoticesMessage(Closed):
+    """A task's notices, whole: on connect those of each task sent any, then a task's again
+    each time they changed (a notice sent or refused, or handed to a session)."""
+
+    event: Literal["notices"]
+    data: TaskNotices
+
+
 class FeedReady(Closed):
     journal: int = Field(description="journal rows sent before this message")
 
@@ -1496,7 +1592,18 @@ class StreamMessage(Closed):
 
 
 #: One message of `/events?run=`.
-RunEvent = JournalMessage | ProcsMessage | PlanMessage | OutputsMessage | ForecastMessage | CursorMessage | PanelMessage | ReadyMessage
+RunEvent = (
+    JournalMessage
+    | ProcsMessage
+    | PlanMessage
+    | OutputsMessage
+    | ForecastMessage
+    | CursorMessage
+    | EmittedMessage
+    | NoticesMessage
+    | PanelMessage
+    | ReadyMessage
+)
 
 # Models that name a later one are built now, in this module's names.
 for _model in (AccountQuota, RunSummary, Hosts, Trends, _Process):

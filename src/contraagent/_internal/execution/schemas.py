@@ -12,6 +12,10 @@ a deferral's cause) are the record types of `dispatch/records.py`.
 * `PlanRow`, `FlowCallRow`, `DeferredRow` — one line of `plan.jsonl`,
   `flow_calls.jsonl`, `deferred.jsonl`. `RestEvent` and `ServiceEvent`
   (`dispatch/records.py`) are one line of `rests.jsonl` and of `services.jsonl`.
+* `EmittedLogRow`, `NoticeLogRow` — one line of a task's emitted rows log,
+  `runs/<run>/emitted/<key>.jsonl` (`runs.emitted`), and of its notices log,
+  `runs/<run>/notices/<key>.jsonl` (`runs.notices`): each one of the shapes those
+  modules write, a model of its own.
 * `RunInfo` — `runs/<run>/run.json`: who drives the run, which run it is, its run format.
 * `Cursor` — the resume cursor (`CursorStore`): where a run is, so a resume
   never guesses. `validate_assignment` throughout, because a value of the wrong
@@ -30,7 +34,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, ClassVar, Literal
 
-from pydantic import ConfigDict, Field, field_validator
+from pydantic import ConfigDict, Field, RootModel, field_validator
 
 from contraagent._internal.backends.launch import Stop
 from contraagent._internal.dispatch.flow import FlowState
@@ -50,6 +54,8 @@ from contraagent._internal.dispatch.records import (
 )
 from contraagent._internal.dispatch.task import STOP_CANCELLED, STOP_PARTIAL, STOP_SKIPPED
 from contraagent._internal.routing.preflight import PreflightRecord
+from contraagent._internal.runs.notices import Point, Sender
+from contraagent._internal.runs.notices import Refusal as NoticeRefusal
 
 # --- journal ---------------------------------------------------------------
 
@@ -156,6 +162,17 @@ class JournalRow(RecordModel):
     #: follows what the attempts left in that file, not in another with the same content.
     #: Empty for any other task, and in a row of a release before the path was recorded.
     output_of_file: str = ""
+    #: Whether flow code sent the task a notice in the life of the task that the attempt belongs
+    #: to (`Pending.notify`; `runs.notices.notified` as the row was written): a resume runs such
+    #: a task again, for flow code that runs again may send it other notices. The notices of a
+    #: person do not count. False in a row of a release before it was recorded.
+    notified: bool = False
+    #: For a task whose kind emits rows (`agent_task(emits=)`): the life of the task's emitted
+    #: rows that the attempt belongs to (`emitted/<key>.jsonl`), the one this invocation of the
+    #: run began for it, whose count a resume that skips the task gives the flow; a resume runs
+    #: the task again when that life has no end. None for any other task, for one whose life
+    #: could not begin (it did not start), and in a row of a release before it was recorded.
+    emitted_life: int | None = None
     #: The flow call that created the task (`Origin.flow_call`); None for a task with no origin.
     flow_call: str | None = None
     #: The attempt was played from a recording (a replay), not launched or called: it spent nothing.
@@ -366,6 +383,112 @@ class DeferredRow(RecordModel):
     def to_dict(self) -> dict[str, Any]:
         """The row as `deferred.jsonl` records it: the cause's fields that are set, `{}` for none."""
         return {**self.model_dump(mode="json", exclude={"cause"}), "cause": self.cause.to_dict() if self.cause is not None else {}}
+
+
+# --- emitted rows and notices ----------------------------------------------
+
+
+def _at() -> Any:
+    """The field of when a line of a task's emitted rows log or notices log was written."""
+    return Field(description="when the line was written, in ISO 8601")
+
+
+class LifeBegan(RecordModel):
+    """A life of the task's emitted rows began, as the task first started in an invocation of
+    the run: it is the current life until the next such line."""
+
+    life: int = Field(ge=0, description="the life's number, from 0: how many lives began before it")
+    began: Literal[True]
+    at: str = _at()
+
+
+class RowEmitted(RecordModel):
+    """A row the task emitted into a life, checked against the model its kind declares
+    (`agent_task(emits=)`, `@python_task(emits=)`); final once written."""
+
+    life: int = Field(ge=0, description="the life it was emitted into")
+    seq: int = Field(ge=0, description="its number in the life, from 0, in the order emitted")
+    attempt: int = Field(ge=0, description="the attempt of the task that emitted it, from 0")
+    session: str = Field(description="the session that emitted it: of an agent task, one session of its coding agent")
+    row: dict[str, Any] = Field(description="the row's JSON, an instance of the model its kind declares")
+    at: str = _at()
+
+
+class LifeEnded(RecordModel):
+    """The life ended, as the task ended or was deferred, before its result reached the flow. A
+    life with no such line was cut by the end of the run's process: a resume does not skip its
+    task, since it cannot tell how many rows to give the flow."""
+
+    life: int = Field(ge=0, description="the life that ended")
+    ended: Literal[True]
+    count: int = Field(ge=0, description="how many rows the life holds")
+    at: str = _at()
+
+
+class EmittedLogRow(RootModel[LifeBegan | RowEmitted | LifeEnded]):
+    """One line of `runs/<run>/emitted/<key>.jsonl`, the rows the task of `<key>` emitted while
+    it ran (`<key>` as a file name: `runs.layout.file_name`): a life began, a row, or a life
+    ended. A reader passes over a line of another shape."""
+
+
+#: Why a refused notice of flow code was not sent (`runs.notices.Refusal`).
+_NOTICE_REFUSALS = "`ended`: the task's current life ended; `full`: it holds `max_notices` notices; `long`: past `max_notice_length`"
+
+
+class NoticeSent(RecordModel):
+    """A notice sent to the task, numbered from 0 by its place among the `sent` lines."""
+
+    sent: str = Field(description="the notice's text")
+    sender: Sender = Field("person", description="who sent it: `person` (`contraagent notice send`) or `flow` (`Pending.notify`)")
+    at: str = _at()
+
+
+class NoticesHanded(RecordModel):
+    """A session of the task was handed notices: once a hook of its coding agent took them, or
+    its Python function asked."""
+
+    handed: list[int] = Field(description="the numbers of the notices handed, in the order sent")
+    session: str = Field(description="the session that was handed them: of an agent task, one session of its coding agent")
+    point: Point = Field(
+        description="where: `start` and `resume` with a round's prompt, `turn` after a turn's tool calls, "
+        "`final` as the agent would stop, `asked` by a Python task's `contraagent.notices()`"
+    )
+    at: str = _at()
+
+
+class NoticeRefused(RecordModel):
+    """A notice of flow code that was not sent: neither numbered nor handed. A person's refused
+    notice is not recorded, since the command tells the person."""
+
+    refused: NoticeRefusal = Field(description=f"why: {_NOTICE_REFUSALS}")
+    text: str = Field(description="the notice's text; of a text longer than `max_notice_length`, its first `max_notice_length` characters")
+    length: int | None = Field(
+        None, ge=0, description="the whole text's length in characters, when `text` holds only its first characters; absent otherwise"
+    )
+    at: str = _at()
+
+
+class NoticesClosed(RecordModel):
+    """The task's current life of notices ended, as the task ended, was deferred, or was
+    cancelled while it ran: nothing is sent or handed in it after."""
+
+    closed: Literal[True]
+    at: str = _at()
+
+
+class NoticesReopened(RecordModel):
+    """A new life of the task's notices began, as the task was queued again after its last life
+    ended: by a resume, or by a run that resumes from another and copied its log. A line's life
+    is the number of these lines before it."""
+
+    reopened: Literal[True]
+    at: str = _at()
+
+
+class NoticeLogRow(RootModel[NoticeSent | NoticesHanded | NoticeRefused | NoticesClosed | NoticesReopened]):
+    """One line of `runs/<run>/notices/<key>.jsonl`, the notices of the task of `<key>` (`<key>`
+    as a file name: `runs.layout.file_name`): a notice sent, a handing, a refused notice of flow
+    code, or a life that ended or began. A reader passes over a line of another shape."""
 
 
 # --- run.json --------------------------------------------------------------

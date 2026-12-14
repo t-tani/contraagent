@@ -1,9 +1,11 @@
 """A plugin's post_tool hook against real coding agents: it objects (exit 2) to a note written
 without a title line, and the agent fixes the note in the same session. The hook script reads
-the tool input in Claude Code's shape (`file_path`) on every agent. On the agents whose stop
-hook continues the session (Claude Code, Codex, omp, agy), a check the stop hook fails is fixed in
-the same session too, and an agent that never writes its output spends `max_corrections` on the
-stop hook's objections and the resumes together.
+the tool input in Claude Code's shape (`file_path`) on every agent, and an edit made with the
+agent's own tool that edits files reaches a pre_tool and a post_tool hook so too (omp's `edit`
+takes one text in its default edit mode, opencode gives GPT models `apply_patch`). On the agents
+whose stop hook continues the session (Claude Code, Codex, omp, agy), a check the stop hook fails
+is fixed in the same session too, and an agent that never writes its output spends
+`max_corrections` on the stop hook's objections and the resumes together.
 
     CONTRAAGENT_LIVE=1 uv run pytest -m live -s tests/live/test_live_hooks.py
     CONTRAAGENT_LIVE=1 CONTRAAGENT_LIVE_AGENTS=omp,pi uv run pytest -m live -s tests/live/test_live_hooks.py
@@ -11,9 +13,9 @@ stop hook's objections and the resumes together.
     claude    claude-haiku-5-5                           ambient
     omp       anthropic/claude-haiku-5-5                 ambient
     pi        openai/gpt-5.6-luna                        a ChatGPT login (subscription, provider openai)
-    opencode  CONTRAAGENT_LIVE_OPENCODE_MODEL (default: OpenCode Zen's free Muse model)
+    opencode  CONTRAAGENT_LIVE_OPENCODE_MODEL (default: openai/gpt-5.6-luna, opencode's own OpenAI login)
     codex     gpt-5.6-luna                               ambient (the ChatGPT login of codex)
-    agy       CONTRAAGENT_LIVE_AGY_MODEL (default: gemini-3.8-flash-low), ambient (agy's Google login)
+    agy       CONTRAAGENT_LIVE_AGY_MODEL (default: gemini-4-neon-low), ambient (agy's Google login)
 """
 
 import json
@@ -37,14 +39,14 @@ from contraagent import CommandValidator, Pipeline, agent_task  # noqa: E402
 from contraagent._internal.plugins import hooks  # noqa: E402
 from contraagent.plugins import Plugin, new_plugin  # noqa: E402
 
-OPENCODE_MODEL = os.environ.get("CONTRAAGENT_LIVE_OPENCODE_MODEL", "opencode/muse-spark-1.3-contributor-free")
+OPENCODE_MODEL = os.environ.get("CONTRAAGENT_LIVE_OPENCODE_MODEL", "openai/gpt-5.6-luna")
 ROUTES = {
     "claude": {"agent": "claude", "model": "claude-haiku-5-5", "effort": "low"},
     "omp": {"agent": "omp", "model": "anthropic/claude-haiku-5-5", "effort": "low"},
     "pi": {"agent": "pi", "model": "openai/gpt-5.6-luna", "effort": "low", "credential": "chatgpt"},
     "opencode": {"agent": "opencode", "model": OPENCODE_MODEL},
     "codex": {"agent": "codex", "model": "gpt-5.6-luna", "effort": "low"},
-    "agy": {"agent": "agy", "model": os.environ.get("CONTRAAGENT_LIVE_AGY_MODEL", "gemini-3.8-flash-low")},
+    "agy": {"agent": "agy", "model": os.environ.get("CONTRAAGENT_LIVE_AGY_MODEL", "gemini-4-neon-low")},
 }
 AGENTS = [a for a in os.environ.get("CONTRAAGENT_LIVE_AGENTS", ",".join(ROUTES)).split(",") if a in ROUTES]
 
@@ -54,6 +56,9 @@ type = "subscription"
 provider = "openai"
 """
 
+# The note is written, and written again to fix it, with the agent's own tool that writes files:
+# the hook below runs on that tool (`write`, `edit`), and a note a shell command wrote would pass
+# it by. The same tool both times, so the test checks the hook, not which tool the model picks.
 ROLE = """---
 name: worker
 description: Writes a one-sentence note, then the output its call file asks for.
@@ -61,8 +66,10 @@ tools: Read, Write, Edit, Bash
 ---
 
 1. Read the call file the prompt names. `params.topic` is the topic.
-2. Write the file `notes/<unit>.md` (the unit is in the call file): one sentence about the topic and nothing else.
-3. A hook may answer a write with what is wrong with the file. Fix the file as it says.
+2. Write the file `notes/<unit>.md` (the unit is in the call file) with your tool that writes files, not with a
+   shell command: one sentence about the topic and nothing else.
+3. A hook may answer a write with what is wrong with the file. Fix the file as it says: write the whole file again
+   with your tool that writes files, not with a shell command.
 4. Write the output file exactly as the call's `output` describes: `{"note": "notes/<unit>.md"}` (skill `write-output`).
 5. Stop.
 """
@@ -138,6 +145,71 @@ def test_a_post_tool_hook_s_objection_is_fixed_in_the_same_session(ws, agent):
     assert objected.exists(), "the first note had a title line: the hook never objected"
     assert text.startswith("# "), text  # the agent took the hook's words and fixed the note
     assert row["rounds"] == 1  # in the same session, not a correction round
+
+
+EDITOR = """---
+name: worker
+description: Changes one word of a note, then writes the output its call file asks for.
+tools: Read, Edit, Bash
+---
+
+1. Read the call file the prompt names. `params.note` is the note's path.
+2. Read the note. Change the word `green` in it to `black` with your tool that edits files: not with a shell
+   command, and not by writing the whole file again.
+3. Write the output file exactly as the call's `output` describes: `{"note": "<params.note>"}` (skill `write-output`).
+4. Stop.
+"""
+
+# Logs what it read, before or after the call (`@WHEN@`), and lets the call be.
+LOG = """#!/usr/bin/env bash
+cat >> "$CLAUDE_PLUGIN_ROOT/@WHEN@.jsonl"
+echo >> "$CLAUDE_PLUGIN_ROOT/@WHEN@.jsonl"
+"""
+
+
+class Note(BaseModel):
+    note: str
+
+
+@pytest.mark.parametrize("agent", list(ROUTES))
+def test_an_edit_with_the_agent_s_own_tool_reaches_its_hooks_with_its_file_path(ws, agent):
+    if agent not in AGENTS:
+        pytest.skip(f"{agent} is not in CONTRAAGENT_LIVE_AGENTS")
+    plugin = ws / "plugins" / f"editor_{agent}"
+    if plugin.exists():
+        shutil.rmtree(plugin)
+    new_plugin(plugin)
+    (plugin / "agents" / "worker.md").write_text(EDITOR)
+    toml = (plugin / "hooks.toml").read_text()
+    for when in ("pre", "post"):
+        script = plugin / "hooks" / f"{when}.sh"
+        script.write_text(LOG.replace("@WHEN@", when))
+        script.chmod(0o755)
+        toml += f'\n[[hooks]]\non = "{when}_tool"\ntool = "edit"\nscript = "hooks/{when}.sh"\n'
+    (plugin / "hooks.toml").write_text(toml)
+    hooks.write(Plugin.load(plugin))
+    note = ws / "notes" / f"e-{agent}.md"
+    note.parent.mkdir(exist_ok=True)
+    note.write_text("# Tea\n\nA cup of green tea.\n")
+    edit = agent_task(f"edit_{agent}", plugin=plugin, output=Written, params=Note, max_turns=16, timeout_s=300, **ROUTES[agent])
+
+    def flow():
+        edit(f"e-{agent}", Note(note=f"notes/e-{agent}.md"))
+
+    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, log=print).run(flow, run_id=f"edit-{agent}")
+    seen = {
+        when: [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
+        for when in ("pre", "post")
+        for path in [plugin / f"{when}.jsonl"]
+    }
+    print(f"\n  {agent}: ok={report.ok} note={note.read_text()!r}")
+    for when, calls in seen.items():
+        print(f"  {when}: {[(c['tool_name'], c['tool_input']) for c in calls]}")
+    assert report.ok, report.failed
+    assert "black" in note.read_text()
+    for when, calls in seen.items():
+        assert calls, f"no {when}_tool hook ran: the agent's edit did not reach it"
+        assert all(c["tool_name"] == "Edit" and c["tool_input"].get("file_path") == str(note) for c in calls), calls
 
 
 # Fails only when the stop hook runs it (`contraagent call validate` is its parent), asking for

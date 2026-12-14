@@ -72,6 +72,19 @@ def test_the_monitor_shows_each_tool_call_with_its_result(version):
     assert any(e["type"] == "message_update" and "done" in e["delta"].lower() for e in shown)
 
 
+def test_an_apply_patch_shows_the_files_its_patch_names():
+    """opencode gives some models (GPT's) `apply_patch` in place of `write` and `edit`: its one
+    argument is the patch, and the monitor's preview shows the files the patch names."""
+    patch = "*** Begin Patch\n*** Update File: notes/a.md\n@@\n-x\n+y\n*** Add File: notes/b.md\n+hi\n*** Delete File: c.md\n*** End Patch"
+    state = {"status": "completed", "input": {"patchText": patch}, "output": "Success.", "title": "Success."}
+    event = {"type": "tool_use", "sessionID": "s", "part": {"tool": "apply_patch", "callID": "c", "state": state}}
+    start, end = normalize_event(event)
+    assert (start["tool"], start["cmd"]) == ("apply_patch", "notes/a.md, notes/b.md, c.md")
+    assert end["out"] == "Success." and not end["err"]
+    state["input"] = {"patchText": "no patch at all\nsecond line"}
+    assert normalize_event(event)[0]["cmd"] == "no patch at all"
+
+
 def test_an_error_event_names_the_stop_and_its_cause():
     refused = read([FREE_TIER], exit_code=1)
     assert refused.stop == Stop.AUTH_FAILED and not refused.ok
@@ -80,7 +93,8 @@ def test_an_error_event_names_the_stop_and_its_cause():
     quota = {**FREE_TIER, "error": {"name": "APIError", "data": {"message": "Too Many Requests", "statusCode": 429}}}
     limited = read([quota], exit_code=1)
     assert limited.stop == Stop.RATE_LIMITED and limited.quota_refusal is not None
-    assert normalize_event(FREE_TIER) == {"type": "notice", "text": "error: OpenCode's free tier can only be used from within OpenCode."}
+    said = "error: OpenCode's free tier can only be used from within OpenCode."
+    assert normalize_event(FREE_TIER) == {"type": "session_line", "text": said}
 
 
 def test_nothing_read_is_a_failed_launch():

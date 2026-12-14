@@ -228,6 +228,18 @@
           "minimum": 1,
           "type": "integer",
           "title": "Context Warn Pct"
+        },
+        "max_notices": {
+          "minimum": 1,
+          "type": "integer",
+          "description": "the most notices flow code may send one life of a task, with a person's",
+          "title": "Max Notices"
+        },
+        "max_notice_length": {
+          "minimum": 1,
+          "type": "integer",
+          "description": "the most characters of one notice flow code sends",
+          "title": "Max Notice Length"
         }
       },
       "title": "DefaultsTable",
@@ -662,6 +674,12 @@
           "description": "the most a task's launches may cost together, every round of every hop of every attempt, in USD",
           "title": "Max Spend Usd"
         },
+        "max_emitted": {
+          "minimum": 1,
+          "type": "integer",
+          "description": "the most rows a task of a kind that emits rows (`agent_task(emits=)`) may emit, its hops and attempts together",
+          "title": "Max Emitted"
+        },
         "stall_s": {
           "anyOf": [
             {
@@ -732,6 +750,18 @@
             }
           ],
           "title": "Max Turns Growth"
+        },
+        "max_notices": {
+          "minimum": 1,
+          "type": "integer",
+          "description": "the most notices flow code may send one life of a task, with a person's",
+          "title": "Max Notices"
+        },
+        "max_notice_length": {
+          "minimum": 1,
+          "type": "integer",
+          "description": "the most characters of one notice flow code sends",
+          "title": "Max Notice Length"
         }
       },
       "title": "TaskTable",

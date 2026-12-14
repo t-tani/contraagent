@@ -245,6 +245,8 @@ def export(
                 "stream": None,
                 "io": monitor.task_io(run, key, outputs=outputs, plan_rows=plan_rows, rows=rows),
                 "row_extras": row_extras(rows),
+                "emitted": monitor._task_emitted(run, key),
+                "notices": monitor._task_notices(run, key),
             }
             if monitor.task_detail_fn is not None:
                 try:

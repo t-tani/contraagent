@@ -27,6 +27,7 @@ class AgentTask[ParamsT: BaseModel | None, Out]
         output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
         base_kind: str = '',
         outside_state: OutsideState | None = None,
+        emits: type[BaseModel] | None = None,
     ) -> None
     @overload
     def __call__(self: AgentTask[None, Out], unit: str = '', /) -> Pending[Out]
@@ -41,6 +42,7 @@ class AgentTask[ParamsT: BaseModel | None, Out]
     config: dict[str, Any]
     def differences(self, other: AgentTask[Any, Any]) -> list[str]
     def digest(self) -> str
+    emits: type[BaseModel] | None = None
     executor = 'agent'
     instructions: str | None
     kind: str
@@ -154,6 +156,20 @@ class DeferralCause(RecordModel)
 
 class EarlierRunError(ContraagentError)
 
+class EmitRefused(ContraagentError)
+    def __init__(self, key: str, reason: Refusal, max_emitted: int | None) -> None
+    key: str
+    reason: Refusal
+
+class EmittedRows[Row]
+    def __init__(self) -> None
+    async def aclose(self) -> None
+    @property id: int
+    @property key: str
+    @property numbers: tuple[int, ...]
+    @property state: EmittedState
+    @property taken: int
+
 class Frame(RecordModel)
     file: str = Field(description="relative to the run's working directory when under it, else as recorded")
     function: str = Field(description='`module.qualname`')
@@ -250,8 +266,10 @@ class Partial[Out]
 
 class Pending[Out]
     def __init__(self) -> None
+    def emitted(self) -> EmittedRows[Any]
     def input_file(self) -> InputFile
     @property key: str
+    def notify(self, text: str) -> None
     @property ok: bool
     @property origin: Origin | None
     @property output: Out
@@ -393,6 +411,10 @@ class PythonTask[**P, Out]
         retry_on: tuple[type[Exception], ...] = (),
         output_name: str = DEFAULT_OUTPUT_NAME,
         outside_state: OutsideState | None = None,
+        emits: type[BaseModel] | None = None,
+        max_emitted: int | None = None,
+        max_notices: int | None = None,
+        max_notice_length: int | None = None,
     ) -> None
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Pending[Out]
     def arguments(
@@ -406,6 +428,7 @@ class PythonTask[**P, Out]
     claims: tuple[str, ...] = ()
     def definition(self, cwd: Path | None = None) -> dict[str, Any]
     def digest(self) -> str
+    emits: type[BaseModel] | None = None
     executor = 'python'
     fn: Callable[P, Any]
     def invoke(
@@ -417,6 +440,9 @@ class PythonTask[**P, Out]
         roots: Mapping[str, Path] | None = None,
     ) -> Any
     kind: str
+    max_emitted: int | None = None
+    max_notice_length: int | None = None
+    max_notices: int | None = None
     def options(
         self,
         *,
@@ -678,6 +704,7 @@ def agent_task(
     *,
     output: type[OutT] | None = None,
     params: type[ParamsT] | None = None,
+    emits: type[BaseModel] | None = None,
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -707,6 +734,9 @@ def agent_task(
     timeout_s: float | None = None,
     max_budget_usd: float | None = None,
     max_spend_usd: float | None = None,
+    max_emitted: int | None = None,
+    max_notices: int | None = None,
+    max_notice_length: int | None = None,
     stall_s: float | None = None,
     context_budget: int | None = None,
     context_warn_pct: int | None = None,
@@ -726,6 +756,7 @@ def agent_task(
     *,
     output: Any,
     params: type[ParamsT] | None = None,
+    emits: type[BaseModel] | None = None,
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -755,6 +786,9 @@ def agent_task(
     timeout_s: float | None = None,
     max_budget_usd: float | None = None,
     max_spend_usd: float | None = None,
+    max_emitted: int | None = None,
+    max_notices: int | None = None,
+    max_notice_length: int | None = None,
     stall_s: float | None = None,
     context_budget: int | None = None,
     context_warn_pct: int | None = None,
@@ -774,6 +808,7 @@ def agent_task(
     *,
     output: type[OutT] | None = None,
     params: type[ParamsT] | None = None,
+    emits: type[BaseModel] | None = None,
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -803,6 +838,9 @@ def agent_task(
     timeout_s: float | None = None,
     max_budget_usd: float | None = None,
     max_spend_usd: float | None = None,
+    max_emitted: int | None = None,
+    max_notices: int | None = None,
+    max_notice_length: int | None = None,
     stall_s: float | None = None,
     context_budget: int | None = None,
     context_warn_pct: int | None = None,
@@ -822,6 +860,7 @@ def agent_task(
     *,
     output: Any,
     params: type[ParamsT] | None = None,
+    emits: type[BaseModel] | None = None,
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -851,6 +890,9 @@ def agent_task(
     timeout_s: float | None = None,
     max_budget_usd: float | None = None,
     max_spend_usd: float | None = None,
+    max_emitted: int | None = None,
+    max_notices: int | None = None,
+    max_notice_length: int | None = None,
     stall_s: float | None = None,
     context_budget: int | None = None,
     context_warn_pct: int | None = None,
@@ -869,6 +911,7 @@ def agent_task(
     *,
     output: Any = None,
     params: Any = None,
+    emits: Any = None,
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -898,6 +941,9 @@ def agent_task(
     timeout_s: float | None = None,
     max_budget_usd: float | None = None,
     max_spend_usd: float | None = None,
+    max_emitted: int | None = None,
+    max_notices: int | None = None,
+    max_notice_length: int | None = None,
     stall_s: float | None = None,
     context_budget: int | None = None,
     context_warn_pct: int | None = None,
@@ -912,6 +958,10 @@ def agent_task(
     max_turns_growth: float | None = None,
 ) -> AgentTask[Any, Any] | Implementations[Any, Any]
 
+def emit(row: BaseModel | Mapping[str, Any]) -> int
+
+def emitted() -> list[Any]
+
 def import_recording(
     run_dir: str | Path,
     directory: str | Path,
@@ -923,6 +973,8 @@ def import_recording(
 def log(name: str, row: Mapping[str, Any] | BaseModel) -> None
 
 def max_passes(n: int, /) -> Callable[[F], F]
+
+def notices() -> Iterator[str]
 
 def pipeline_table(name: str) -> dict[str, Any]
 
@@ -941,6 +993,10 @@ def python_task(
     retry_on: tuple[type[Exception], ...] = (),
     output_name: str | None = None,
     outside_state: OutsideState | None = None,
+    emits: type[BaseModel] | None = None,
+    max_emitted: int | None = None,
+    max_notices: int | None = None,
+    max_notice_length: int | None = None,
 ) -> Callable[[Callable[_P, _Out | Partial[_Out]]], PythonTask[_P, _Out]]
 def python_task(
     fn: Callable[..., Any] | None = None,
@@ -954,6 +1010,10 @@ def python_task(
     retry_on: tuple[type[Exception], ...] = (),
     output_name: str | None = None,
     outside_state: OutsideState | None = None,
+    emits: Any = None,
+    max_emitted: int | None = None,
+    max_notices: int | None = None,
+    max_notice_length: int | None = None,
 ) -> PythonTask[..., Any] | Callable[[Callable[..., Any]], PythonTask[..., Any]]
 
 def save(name: str, value: Any) -> None
@@ -1023,6 +1083,7 @@ class KindConfig
         timeout_s: float = 600,
         max_budget_usd: float | None = None,
         max_spend_usd: float | None = None,
+        max_emitted: int | None = None,
         stall_s: float | None = None,
         max_concurrent: int | None = None,
         settings: str = '',
@@ -1060,6 +1121,7 @@ class KindConfig
     max_continuations: int = 0
     max_corrections: int = DEFAULT_MAX_CORRECTIONS
     max_denials: int | None = None
+    max_emitted: int | None = None
     max_spend_usd: float | None = None
     max_turns: int = 50
     max_turns_growth: float = 1.0
@@ -1288,8 +1350,16 @@ class Backend(abc.ABC)
     watched_limits: frozenset[str] = frozenset()
     wire: ModuleType | None = None
 
+class CallEmits(RecordModel)
+    json_schema: dict[str, Any] = Field(default_factory=dict)
+    log: str
+    max_emitted: int | None = None
+    model_config: ConfigDict = ConfigDict(extra='ignore')
+    schema_ref: SchemaRef | None = None
+
 class CallFile(RecordModel)
     cwd: str = ''
+    emits: CallEmits | None = None
     key: str
     kind: str
     model_config: ConfigDict = ConfigDict(extra='ignore')
@@ -1396,6 +1466,8 @@ class CodexBackend(ResumeById, Backend)
     def skill_home(self, launch: Launch) -> Path
     stop_hooks_file: str | None = HOOKS_FILE
     def tmp_args(self, launch: Launch) -> list[str]
+    @classmethod
+    def tool_deny_problem(cls, denied: tuple[str, ...]) -> str | None
     watched_limits: frozenset[str] = frozenset({'max_turns'})
     wire: ModuleType | None = codex_wire
 
@@ -2136,6 +2208,7 @@ class FlowDriver
         slow_step_s: float = 1.0,
         replay: Mapping[str, int] | None = None,
         on_give: Callable[[TaskResult], None] | None = None,
+        row_value: RowValue | None = None,
     ) -> None
     def add(self, task: Task) -> None
     def alive(self) -> bool
@@ -2144,10 +2217,12 @@ class FlowDriver
     @property current: FlowCall | None
     done: dict[str, TaskResult]
     def driving(self) -> Generator[FlowDriver]
+    def emitted(self, key: str) -> None
     async def finish(self) -> None
     def finish_here(self) -> None
     def flow_errors(self) -> list[FlowCall]
-    def follow_up(self, result: TaskResult) -> list[Task]
+    def follow_up(self, result: TaskResult, *, emitted: int = 0) -> list[Task]
+    def iterate(self, item: Any) -> EmittedRows[Any]
     past_grace: Callable[[], bool] | None
     def received(self, call: FlowCall | None) -> frozenset[str]
     def run(self, queue: WorkQueue, *flows: Coroutine[Any, Any, Any]) -> dict[str, Any]
@@ -2369,6 +2444,9 @@ class RoutingPlan
     def preflight(self, policy: PreflightPolicy) -> PreflightRecord
     routers: dict[str, Router] = field(default_factory=dict)
     def routes(self) -> dict[str, str]
+
+class RowValue(Protocol)
+    def __call__(self, key: str, number: int, /) -> Any
 
 class Run
     def __init__(
@@ -3078,7 +3156,7 @@ def serve(
 
 ## contraagent.monitor.api
 
-API_VERSION = '3.9.0'
+API_VERSION = '4.0.0'
 
 class AccountQuota(Closed)
     account: str = Field('', description='the account the readings are of (`QuotaReading.account`); empty when not known')
@@ -3102,7 +3180,7 @@ class AgentProcess(_Process)
     role: str = Field(description="the role it runs as, from the prompt's TELEMETRY line; empty when none")
     unit: str
 
-AnyTranscriptEvent = Annotated[Annotated[LaunchEvent, Tag('LaunchEvent')] | Annotated[MessageUpdateEvent, Tag('MessageUpdateEvent')] | Annotated[ToolStartEvent, Tag('ToolStartEvent')] | Annotated[ToolEndEvent, Tag('ToolEndEvent')] | Annotated[ToolCallEchoEvent, Tag('ToolCallEchoEvent')] | Annotated[ToolResultEchoEvent, Tag('ToolResultEchoEvent')] | Annotated[MessageEvent, Tag('MessageEvent')] | Annotated[NoticeEvent, Tag('NoticeEvent')] | Annotated[RetryEvent, Tag('RetryEvent')] | Annotated[OtherEvent, Tag('other')], Discriminator(_event_tag), WrapValidator(_lenient)]
+AnyTranscriptEvent = Annotated[Annotated[LaunchEvent, Tag('LaunchEvent')] | Annotated[MessageUpdateEvent, Tag('MessageUpdateEvent')] | Annotated[ToolStartEvent, Tag('ToolStartEvent')] | Annotated[ToolEndEvent, Tag('ToolEndEvent')] | Annotated[ToolCallEchoEvent, Tag('ToolCallEchoEvent')] | Annotated[ToolResultEchoEvent, Tag('ToolResultEchoEvent')] | Annotated[MessageEvent, Tag('MessageEvent')] | Annotated[SessionLineEvent, Tag('SessionLineEvent')] | Annotated[RetryEvent, Tag('RetryEvent')] | Annotated[OtherEvent, Tag('other')], Discriminator(_event_tag), WrapValidator(_lenient)]
 
 class ContractField(Closed)
     model_config: ConfigDict = ConfigDict(extra='forbid')
@@ -3177,6 +3255,26 @@ class DroppedRoute(RecordModel)
     model: str = Field(description="empty: the coding agent's default model")
     model_config: ConfigDict = ConfigDict(frozen=True)
     reason: str = Field(description="not in its coding agent's model list, or how its probe ended (`rate limited`, `timeout: ...`: no answer within the longest `timeout_s` of the kinds whose chain held it, ...)")
+
+class EmittedLife(Closed)
+    count: int | None = Field(description='how many rows the life holds, as its end counted them; null while it has not ended')
+    ended: bool = Field(description="the life ended, as the task ended or was deferred; false while the task runs in it, and for a life the end of the run's process cut")
+    life: int = Field(description="the life's number, from 0")
+    model_config: ConfigDict = ConfigDict(extra='forbid')
+    rows: list[EmittedRow] = Field(description='its rows, in the order emitted')
+
+class EmittedMessage(Closed)
+    data: TaskEmitted
+    event: Literal['emitted']
+    model_config: ConfigDict = ConfigDict(extra='forbid')
+
+class EmittedRow(Closed)
+    at: str = Field(description='when it was emitted (ISO 8601); empty when its line records no time')
+    attempt: int = Field(description='the attempt of the task that emitted it, from 0')
+    model_config: ConfigDict = ConfigDict(extra='forbid')
+    row: Any = Field(description="the row's JSON, an instance of the model its kind declares")
+    seq: int = Field(description='its number in its life, from 0, in the order emitted')
+    session: str = Field(description='the session that emitted it: of an agent task, one session of its coding agent')
 
 class ExportInfo(Closed)
     exported_at: str = Field(description='when it was written, ISO 8601')
@@ -3287,6 +3385,7 @@ class JournalRow(RecordModel)
     continuations: int = 0
     cost_usd: float | None = None
     credential: str = ''
+    emitted_life: int | None = None
     executor: Executor = 'agent'
     exit_code: int | None = None
     fingerprint: str = ''
@@ -3299,6 +3398,7 @@ class JournalRow(RecordModel)
     max_corrections: int | None = None
     model: str = ''
     model_config: ConfigDict = ConfigDict(extra='allow')
+    notified: bool = False
     ok: bool
     output_of_after: str = ''
     output_of_file: str = ''
@@ -3370,10 +3470,16 @@ class ModelUsage(Closed)
     sessions: int = Field(description='hops: agent sessions launched on it (pool members tried on one hop count once); 0 for an other model only')
     wall_s: float = 0.0
 
-class NoticeEvent(TranscriptEvent)
-    model_config: ConfigDict = ConfigDict(extra='allow')
-    text: str
-    type: Literal['notice']
+class NoticeHanding(Closed)
+    at: str = Field(description='when (ISO 8601)')
+    model_config: ConfigDict = ConfigDict(extra='forbid')
+    point: str = Field(description="where: `start` and `resume` with a round's prompt, `turn` after a turn's tool calls, `final` as the agent would stop, `asked` as a Python task asked (`contraagent.notices()`); a later release may add another")
+    session: str = Field(description='the session: of an agent task, one session of its coding agent; of a Python task, an attempt')
+
+class NoticesMessage(Closed)
+    data: TaskNotices
+    event: Literal['notices']
+    model_config: ConfigDict = ConfigDict(extra='forbid')
 
 class OtherEvent(TranscriptEvent)
     model_config: ConfigDict = ConfigDict(extra='allow')
@@ -3530,7 +3636,7 @@ class RetryEvent(TranscriptEvent)
     model_config: ConfigDict = ConfigDict(extra='allow')
     type: Literal['auto_retry_start']
 
-RunEvent = JournalMessage | ProcsMessage | PlanMessage | OutputsMessage | ForecastMessage | CursorMessage | PanelMessage | ReadyMessage
+RunEvent = JournalMessage | ProcsMessage | PlanMessage | OutputsMessage | ForecastMessage | CursorMessage | EmittedMessage | NoticesMessage | PanelMessage | ReadyMessage
 
 class RunSummary(Closed)
     attempts: int = Field(description='journal rows: finished task attempts')
@@ -3567,6 +3673,11 @@ class ServiceSpan(Closed)
     stop_cause: ServiceStopCause | None = Field(None, description='why it stopped; null while it is up')
     stop_error: str = Field('', description='the exception its stop raised; empty when the stop went well')
     stopped_at: str = Field('', description='when it stopped, ISO 8601; empty while it is up, or when the run ended with no stop recorded')
+
+class SessionLineEvent(TranscriptEvent)
+    model_config: ConfigDict = ConfigDict(extra='allow')
+    text: str
+    type: Literal['session_line']
 
 class StageEntry(Closed)
     at: str
@@ -3634,14 +3745,21 @@ class TaskDefinition(Open)
 
 class TaskDetail(Open)
     definition: TaskDefinition | None
+    emitted: list[EmittedLife] = Field(default_factory=list, description="the rows it emitted, by life; empty for a task whose kind emits none (the run feed's `emitted`)")
     io: TaskIO
     key: str = Field(description='the task key asked for')
     launches: list[TaskLaunch] = Field(description='its launches running now; empty once it has finished (finished attempts are `rows`)')
     model_config: ConfigDict = ConfigDict(extra='allow')
+    notices: list[TaskNotice] = Field(default_factory=list, description="the notices sent to it and those of flow code refused, in the order of the log (the run feed's `notices`)")
     row_extras: list[str] = Field(default_factory=list, description="the columns of `rows` that are the pipeline's own (`Run(row_extras=)`), in the order they first appear")
     rows: list[JournalRow]
     stream: str | None = Field(description="the transcript's task key for /stream and /events/stream, null when it has none")
     task_detail_error: str | None = None
+
+class TaskEmitted(Closed)
+    key: str = Field(description="the task's key")
+    lives: list[EmittedLife]
+    model_config: ConfigDict = ConfigDict(extra='forbid')
 
 class TaskIO(Closed)
     downstream: list[DownstreamTask]
@@ -3674,6 +3792,22 @@ class TaskLaunch(Closed)
     plugin: str | None
     role: str | None
     unit: str | None
+
+class TaskNotice(Closed)
+    at: str = Field(description='when it was sent or refused (ISO 8601); empty when its line records no time')
+    handed: list[NoticeHanding] = Field(default_factory=list, description='each session it was handed to, in the order handed')
+    length: int | None = Field(None, description="a refused text's whole length in characters, when `text` holds only its first ones")
+    life: int = Field(description='the life of the task it was sent or refused in, from 0')
+    model_config: ConfigDict = ConfigDict(extra='forbid')
+    number: int | None = Field(description='its number, from 0 in the order sent; null for a refused one')
+    refused: NoticeRefusal | None = Field(None, description="why it was not sent: `ended`, the task's life had ended; `full`, the life held `max_notices` notices; `long`, it was longer than `max_notice_length`; null for a notice sent")
+    sender: NoticeSender = Field(description='who sent it: `person` (`contraagent notice send`) or `flow` (`Pending.notify`)')
+    text: str = Field(description='its text; of a refused one longer than the cap, its first characters (`length`)')
+
+class TaskNotices(Closed)
+    key: str = Field(description="the task's key")
+    model_config: ConfigDict = ConfigDict(extra='forbid')
+    notices: list[TaskNotice]
 
 class TimeBoxRecord(RecordModel)
     deadline_s: float = Field(description='seconds from `started_at` to the deadline')
@@ -3873,9 +4007,11 @@ class Reply
         peak_context: int | None = None,
         context_window: int | None = None,
         safety_stops: tuple[SafetyStop, ...] = (),
+        emits: tuple[Any, ...] = (),
     ) -> None
     context_window: int | None = None
     cost_usd: float | None = None
+    emits: tuple[Any, ...] = ()
     output: Any = _UNSET
     peak_context: int | None = None
     quota: QuotaReading | None = None
@@ -3974,7 +4110,12 @@ class StubTask
     run: str
     unit: str
 
-def fails(stop: Stop = Stop.ERROR, reason: str = 'stub: scripted failure') -> Reply
+def fails(
+    stop: Stop = Stop.ERROR,
+    reason: str = 'stub: scripted failure',
+    *,
+    emits: Iterable[Any] = (),
+) -> Reply
 
 def rate_limited(retry_after_s: float | None = None) -> Reply
 
@@ -3987,8 +4128,9 @@ def writes(
     peak_context: int | None = None,
     context_window: int | None = None,
     safety_stops: Iterable[SafetyStop] = (),
+    emits: Iterable[Any] = (),
 ) -> Reply
 
 def writes_example() -> Reply
 
-def writes_nothing() -> Reply
+def writes_nothing(*, emits: Iterable[Any] = ()) -> Reply

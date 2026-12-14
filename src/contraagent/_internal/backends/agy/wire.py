@@ -1,7 +1,7 @@
 """agy's event wire (`agy -p --output-format stream-json`): the reader that folds it into a
 `LaunchResult`, and the monitor's view of its events.
 
-One JSON object per line, named by `event` (checked against agy 1.5.9 and the recordings in
+One JSON object per line, named by `event` (checked against agy 1.5.9 and 1.5.30 and the recordings in
 `tests/fixtures/agy/`):
 
     {"event": "init", "conversation_id": ..., "init": {"model", "cwd", "tools", "permission_mode"}}
@@ -312,12 +312,12 @@ def normalize_event(e: dict) -> dict | list[dict]:
     when it starts and closes it when it ends, matched by its conversation and step."""
     typ = e.get("event")
     if typ == "init":
-        return {"type": "notice", "text": f"session started: {e.get('conversation_id') or ''}"[:800]}
+        return {"type": "session_line", "text": f"session started: {e.get('conversation_id') or ''}"[:800]}
     if typ == "result":
         final = e.get("result") or {}
         if final.get("status") in (None, "SUCCESS"):
             return {"type": "skip"}
-        return {"type": "notice", "text": f"{final.get('status')}: {final.get('error') or ''}"[:800]}
+        return {"type": "session_line", "text": f"{final.get('status')}: {final.get('error') or ''}"[:800]}
     step = e.get("step_update") if typ == "step_update" else None
     if not isinstance(step, dict):
         return {"type": "skip"}

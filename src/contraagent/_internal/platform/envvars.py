@@ -27,8 +27,12 @@ CALL = "CONTRAAGENT_CALL"
 CORRECTIONS_LEFT = "CONTRAAGENT_CORRECTIONS_LEFT"
 #: The task's notices log (`runs.notices`), which its coding agent's notice hooks read.
 NOTICES = "CONTRAAGENT_NOTICES"
-#: The session of the coding agent a launch is a round of: notices are handed to it.
+#: The session of the coding agent a launch is a round of: notices are handed to it, and the
+#: rows it emits are recorded as its (`runs.emitted`).
 SESSION = "CONTRAAGENT_SESSION"
+#: The attempt of the task a launch is a round of (`Task.attempt`, from 0), which the rows it
+#: emits are recorded as of; contraagent's MCP server reads it (`contraagent call serve`).
+ATTEMPT = "CONTRAAGENT_ATTEMPT"
 #: The session's mark, which the notices handed to it carry (`runs.notices.told_of`).
 NOTICE_MARK = "CONTRAAGENT_NOTICE_MARK"
 #: The bash a plugin's hook scripts run under, set where it is not the `bash` on PATH

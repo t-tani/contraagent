@@ -1,0 +1,350 @@
+"""contraagent's own MCP server: the tools a coding agent calls while it runs an agent task,
+served over stdio (`contraagent call serve`).
+
+A launch of a task whose kind emits rows (`agent_task(emits=)`) has it among its MCP servers,
+named `contraagent` (`SERVER`): its coding agent starts it as `python -m contraagent call
+serve`, with the task's call file, the session and the attempt in its environment
+(`server_table`: `CONTRAAGENT_CALL`, `CONTRAAGENT_SESSION`, `CONTRAAGENT_ATTEMPT`). It offers
+one tool, `emit`, whose `inputSchema` is the JSON Schema of one row (the call file's
+`emits.json_schema`), so the agent emits each row as the tool's arguments. The server checks a
+row with pydantic, under the row's model imported as the call file's `emits.schema_ref` names
+it (as `contraagent call validate` imports the output's model), and refuses a row that does
+not check: a tool result with `isError` that says what is wrong, so the agent corrects the row
+and calls the tool again. A row that checks is appended to the task's emitted rows log
+(`runs.emitted.EmittedLog.emit`, which the server keeps, so each emit reads only what was
+appended since the one before), as the row of the session and the attempt, under the kind's
+cap (`max_emitted`), and the tool answers its number; when the log refuses it (`not_begun`,
+`ended`, `full`), the tool says why, in words the agent can act on (`Emitter.emit`). The stub
+agent (`contraagent.testing`) emits its scripted rows through the same `Emitter`.
+
+The protocol is the base protocol of MCP over stdio, one JSON-RPC message per line, and the
+tools of it: `tools/list` and `tools/call`, with `ping`. It uses no tasks extension, no
+elicitation and no sampling, and sends no request or notification of its own. It speaks both
+eras of MCP (`MODERN`, `LEGACY`): a request whose `_meta` names the protocol version
+`2026-07-28` is answered by that revision, statelessly (`server/discover` too), and an
+`initialize` request selects the earlier revision it names, or the latest earlier one the
+server knows, for the rest of the process. The server reads the call file as it starts and
+imports the row's model at its first `tools/call`. Its standard output carries the messages
+alone: while it runs, what anything else writes there goes to standard error (`main`).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import traceback
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from importlib import metadata
+from pathlib import Path
+from typing import Any, BinaryIO
+
+from pydantic import BaseModel, ValidationError
+
+from contraagent._internal.contracts.calls import CallFile, imported_schema
+from contraagent._internal.contracts.contract import describe_errors
+from contraagent._internal.platform import envvars
+from contraagent._internal.runs import emitted
+
+#: The server's name among a launch's MCP servers.
+SERVER = "contraagent"
+#: Its tool that emits a row.
+EMIT = "emit"
+#: The `emit` tool as Claude Code names an MCP tool (`mcp__<server>__<tool>`), the form
+#: `Launch.allowed_tools` takes it in.
+EMIT_TOOL = f"mcp__{SERVER}__{EMIT}"
+
+#: The revision of MCP that names its version in each request's `_meta`, with no handshake.
+MODERN = "2026-07-28"
+#: The revisions that open with an `initialize` handshake, latest first.
+LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+SUPPORTED = (MODERN, *LEGACY)
+
+_VERSION = "io.modelcontextprotocol/protocolVersion"
+_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
+_SERVER_INFO = "io.modelcontextprotocol/serverInfo"
+
+# JSON-RPC error codes: JSON-RPC's own, and MCP's `UnsupportedProtocolVersion`.
+PARSE_ERROR = -32700
+INVALID_REQUEST = -32600
+METHOD_NOT_FOUND = -32601
+INVALID_PARAMS = -32602
+INTERNAL_ERROR = -32603
+UNSUPPORTED_VERSION = -32022
+
+#: What the server tells a client it is for (`instructions`).
+INSTRUCTIONS = "contraagent's tools for the task you run: `emit` emits one row of the task's results while you work."
+
+#: The words of each refusal of the emitted rows log (`runs.emitted.Refusal`), after "The row
+#: was not emitted: ". `{cap}` is the kind's `max_emitted`.
+REFUSED: Mapping[emitted.Refusal, str] = {
+    "not_begun": "the run takes no rows from this task now. Emit no more rows, and go on with the task.",
+    "ended": "the run has ended this task, so it takes no more rows from it. Stop: your work on this task is over.",
+    "full": "this task has emitted {cap} rows, the most it may (`max_emitted`). Emit no more rows, and finish the task.",
+}
+
+
+def server_table(python: str, call: str | os.PathLike[str], session: str, attempt: int) -> dict[str, Any]:
+    """The server as a launch's MCP servers hold it (`.mcp.json`'s form): `python -m
+    contraagent call serve`, with the call file, the session and the attempt in its
+    environment. `-P` keeps the coding agent's working directory off its `sys.path`: the
+    row's model is imported from the place the call file names."""
+    env = {envvars.CALL: str(call), envvars.SESSION: session, envvars.ATTEMPT: str(attempt)}
+    return {"command": python, "args": ["-P", "-m", "contraagent", "call", "serve"], "env": env}
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What the `emit` tool answers one call: its text, whether it is a refusal (`isError`),
+    and the number of the row it emitted (None when it emitted none)."""
+
+    text: str
+    error: bool
+    seq: int | None = None
+
+
+class Emitter:
+    """The `emit` tool of one session of a task: the call file's `emits`, the session and the
+    attempt whose rows it emits."""
+
+    def __init__(self, call: CallFile, *, session: str, attempt: int) -> None:
+        if call.emits is None:
+            raise ValueError(f"the call file of {call.key} declares no emitted rows (agent_task(emits=))")
+        self.call = call
+        self.emits = call.emits
+        self.session = session
+        self.attempt = attempt
+        self._model: type[BaseModel] | str | None = None
+        # The log, kept by its place: each emit reads only what was appended since the one before.
+        self._log = emitted.EmittedLog(call.emits.log)
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str], call: str | os.PathLike[str] | None = None) -> Emitter:
+        """The tool of the session `env` names (`server_table`): its call file (`call`, else
+        `CONTRAAGENT_CALL`), `CONTRAAGENT_SESSION` and `CONTRAAGENT_ATTEMPT`. `ValueError`
+        when one is missing or the call file declares no emitted rows; `OSError` when the
+        call file cannot be read."""
+        path = call or env.get(envvars.CALL)
+        session, attempt = env.get(envvars.SESSION, ""), env.get(envvars.ATTEMPT, "")
+        missing = [name for name, value in ((envvars.CALL, path), (envvars.SESSION, session), (envvars.ATTEMPT, attempt)) if not value]
+        if missing:
+            verb = "is" if len(missing) == 1 else "are"
+            raise ValueError(f"{', '.join(missing)} {verb} unset: contraagent starts this server for a launch")
+        if not attempt.isdigit():
+            raise ValueError(f"{envvars.ATTEMPT} is {attempt!r}, not a whole number")
+        try:
+            loaded = CallFile.read(Path(str(path)))
+        except ValidationError as exc:
+            raise ValueError(f"{path}: not a call file: {exc}") from None
+        return cls(loaded, session=session, attempt=int(attempt))
+
+    def tool(self) -> dict[str, Any]:
+        """The `emit` tool as `tools/list` lists it: its `inputSchema` the schema of one row."""
+        title = "Emit a row"
+        return {
+            "name": EMIT,
+            "title": title,
+            "description": (
+                "Emit one row of this task's results while you work: call it once for each row, as soon as you have "
+                "the row, with the row's fields as the arguments. A row is final once emitted, and the flow that runs "
+                "the task receives it at once. It answers the number of the row, or why the row was not emitted."
+            ),
+            "inputSchema": self.emits.json_schema or {"type": "object"},
+            # Each hint said, so an agent that approves a tool by its hints (Codex's `auto`) sees one that
+            # destroys nothing and reaches nothing outside.
+            "annotations": {
+                "title": title,
+                "readOnlyHint": False,
+                "destructiveHint": False,
+                "idempotentHint": False,
+                "openWorldHint": False,
+            },
+        }
+
+    def model(self) -> type[BaseModel] | str:
+        """The row's model, imported once; or why it cannot be imported here."""
+        if self._model is None:
+            ref = self.emits.schema_ref
+            if ref is None:
+                self._model = "the model of a row is defined in a script or inside a function, where no other process can import it"
+            else:
+                found = imported_schema(ref)
+                self._model = found if isinstance(found, type) else f"{ref.module}.{ref.qualname} cannot be imported here: {found}"
+        return self._model
+
+    def emit(self, arguments: Any) -> Answer:
+        """Emit the row `arguments` (`tools/call`): checked under the row's model, then
+        appended to the emitted rows log, as the JSON its model gives (by alias), under the
+        cap. Its number, or a refusal that says why."""
+        model = self.model()
+        if isinstance(model, str):
+            return Answer(f"The row was not emitted: contraagent cannot check the rows of this task ({model}). Emit no more rows.", True)
+        try:
+            row = model.model_validate_json(json.dumps(arguments, ensure_ascii=False))
+        except (ValidationError, TypeError, ValueError) as exc:
+            errors = describe_errors(exc) if isinstance(exc, ValidationError) else [str(exc)]
+            lines = "\n".join(f"- {error}" for error in errors)
+            return Answer(
+                "The row was not emitted: it does not match the schema of a row (`emits.json_schema` in the call file):\n"
+                f"{lines}\nCorrect the row and call `emit` again.",
+                True,
+            )
+        try:
+            seq = self._log.emit(
+                row.model_dump(mode="json", by_alias=True),
+                max_emitted=self.emits.max_emitted,
+                attempt=self.attempt,
+                session=self.session,
+            )
+        except OSError as exc:
+            return Answer(f"The row was not emitted: contraagent could not write it ({exc}). Call `emit` again with the same row.", True)
+        if isinstance(seq, int):
+            return Answer(f"Emitted as row {seq}.", False, seq)
+        return Answer("The row was not emitted: " + REFUSED[seq].format(cap=self.emits.max_emitted), True)
+
+
+class RequestError(Exception):
+    """A request the server answers with a JSON-RPC error."""
+
+    def __init__(self, code: int, message: str, data: Any = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.data = data
+
+
+def _server_info() -> dict[str, str]:
+    try:
+        version = metadata.version("contraagent")
+    except metadata.PackageNotFoundError:
+        version = "0"
+    return {"name": SERVER, "version": version}
+
+
+class Server:
+    """The MCP side of the server: one answer per request (`handle`), none for a notification.
+    `legacy` is the revision an `initialize` request selected; None before one."""
+
+    def __init__(self, emitter: Emitter) -> None:
+        self.emitter = emitter
+        self.legacy: str | None = None
+
+    def handle(self, message: Any) -> dict[str, Any] | None:
+        """The answer to one message as JSON-RPC: a result or an error for a request, None for
+        a notification or a response."""
+        if not isinstance(message, dict):
+            return _error(None, INVALID_REQUEST, "a message is one JSON-RPC object; batches are not taken")
+        if "method" not in message:
+            return None  # a response: the server sends no request, so it awaits none
+        if "id" not in message:
+            return None  # a notification (`notifications/initialized`, `notifications/cancelled`): nothing to answer
+        ident = message["id"]
+        try:
+            return {"jsonrpc": "2.0", "id": ident, "result": self._result(message["method"], message.get("params"))}
+        except RequestError as exc:
+            return _error(ident, exc.code, str(exc), exc.data)
+        except Exception as exc:  # a fault of the server's own: the client is told, the server goes on
+            traceback.print_exc(file=sys.stderr)
+            return _error(ident, INTERNAL_ERROR, f"{type(exc).__name__}: {exc}")
+
+    def _result(self, method: Any, params: Any) -> dict[str, Any]:
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            raise RequestError(INVALID_PARAMS, "params must be an object")
+        if method == "initialize":
+            return self._initialize(params)
+        modern = self._modern(params)
+        if method == "ping":
+            result: dict[str, Any] = {}
+        elif method == "server/discover":
+            result = {"supportedVersions": list(SUPPORTED), "capabilities": {"tools": {}}, "instructions": INSTRUCTIONS}
+        elif method == "tools/list":
+            result = {"tools": [self.emitter.tool()]}
+        elif method == "tools/call":
+            result = self._call(params)
+        else:
+            raise RequestError(METHOD_NOT_FOUND, f"Method not found: {method}")
+        if not modern:
+            return result
+        if method in ("server/discover", "tools/list"):  # cacheable: the revision asks for the hints
+            result = {**result, "ttlMs": 0, "cacheScope": "private"}
+        return {"resultType": "complete", **result, "_meta": {_SERVER_INFO: _server_info()}}
+
+    def _initialize(self, params: dict[str, Any]) -> dict[str, Any]:
+        """The handshake of an earlier revision: the revision asked for when the server knows
+        it, else the latest it knows."""
+        asked = params.get("protocolVersion")
+        self.legacy = asked if asked in LEGACY else LEGACY[0]
+        return {
+            "protocolVersion": self.legacy,
+            "capabilities": {"tools": {"listChanged": False}},
+            "serverInfo": _server_info(),
+            "instructions": INSTRUCTIONS,
+        }
+
+    def _modern(self, params: dict[str, Any]) -> bool:
+        """Whether a request is answered by the revision `2026-07-28`: its `_meta` names that
+        version. A request that names another version the server does not know, or names none
+        before an `initialize`, raises `RequestError`."""
+        meta = params.get("_meta")
+        version = meta.get(_VERSION) if isinstance(meta, dict) else None
+        if version == MODERN:
+            if not isinstance(meta, dict) or not isinstance(meta.get(_CAPABILITIES), dict):
+                raise RequestError(INVALID_PARAMS, f"_meta must hold {_CAPABILITIES}")
+            return True
+        if version is not None and version not in LEGACY:
+            raise RequestError(UNSUPPORTED_VERSION, "Unsupported protocol version", {"supported": list(SUPPORTED), "requested": version})
+        if version is None and self.legacy is None:
+            raise RequestError(INVALID_PARAMS, f"no protocol version: name it in _meta {_VERSION}, or send initialize first")
+        return False
+
+    def _call(self, params: dict[str, Any]) -> dict[str, Any]:
+        name = params.get("name")
+        if name != EMIT:
+            raise RequestError(INVALID_PARAMS, f"Unknown tool: {name}")
+        arguments = params.get("arguments")
+        answer = self.emitter.emit(arguments if arguments is not None else {})
+        return {"content": [{"type": "text", "text": answer.text}], "isError": answer.error}
+
+
+def _error(ident: Any, code: int, message: str, data: Any = None) -> dict[str, Any]:
+    error: dict[str, Any] = {"code": code, "message": message}
+    if data is not None:
+        error["data"] = data
+    return {"jsonrpc": "2.0", "id": ident, "error": error}
+
+
+def serve(server: Server, lines: Iterable[bytes], out: BinaryIO) -> None:
+    """Answer each message of `lines` (one JSON-RPC message per line) on `out`, one per line,
+    until the lines end: the client closed the server's standard input."""
+    for raw in lines:
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            message = json.loads(line)
+        except ValueError as exc:
+            answer: dict[str, Any] | None = _error(None, PARSE_ERROR, f"Parse error: {exc}")
+        else:
+            answer = server.handle(message)
+        if answer is not None:
+            out.write(json.dumps(answer, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n")
+            out.flush()
+
+
+def main(call: str | None = None, env: Mapping[str, str] | None = None) -> int:
+    """`contraagent call serve`: serve the `emit` tool of the session the environment names on
+    standard input and output until standard input closes. 2, with the reason on standard
+    error, when the session or its call file cannot be read."""
+    try:
+        emitter = Emitter.from_env(os.environ if env is None else env, call)
+    except (OSError, ValueError) as exc:
+        sys.stderr.write(f"contraagent call serve: {exc}\n")
+        return 2
+    sys.stdout.flush()
+    channel = os.fdopen(os.dup(sys.stdout.fileno()), "wb")
+    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())  # what anything else writes goes to standard error
+    with channel:
+        serve(Server(emitter), sys.stdin.buffer, channel)
+    return 0

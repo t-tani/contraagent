@@ -9,8 +9,9 @@ so the layout is written down once; a record's name relative to the run director
 Logs (one JSON object per line, appended, never rewritten; `files.append_lines`
 writes them, or `files.open_log` for a transcript, and `files.read_lines` reads complete
 lines only): `JOURNAL`, `LAUNCHES`,
-`PLAN`, `FLOW_CALLS`, `DEFERRED`, `RESTS`, `SERVICES`, one transcript per task, `stream(key)`, and
-the pipeline logs, `pipeline_log(name)`.
+`PLAN`, `FLOW_CALLS`, `DEFERRED`, `RESTS`, `SERVICES`, one transcript per task, `stream(key)`,
+the tasks' emitted rows and notices (`TASK_LOGS`: `emitted(key)`, `notices(key)`), and the
+pipeline logs, `pipeline_log(name)`.
 
 Documents (a whole JSON file, replaced atomically by `files.write_document`):
 `RUN_INFO`, `CURSOR`, and one file per entry in the folders `CONTRACTS`, `DEFINITIONS`,
@@ -67,12 +68,18 @@ TRENDS = "trends.json"
 STREAMS = "streams"
 #: The folder of the tasks' notices logs (`notices`), one for each task sent a notice.
 NOTICES = "notices"
+#: The folder of the tasks' emitted rows logs (`emitted`), one for each task that began a life.
+EMITTED = "emitted"
 CONTRACTS = "contracts"
 DEFINITIONS = "definitions"
 CALLS = "calls"
 INFLIGHT = "inflight"
 PIPELINE = "pipeline"
 OUT = "out"
+
+#: The folders whose `*.jsonl` files are logs of one task each, named by `file_name(key)`: its
+#: emitted rows (`emitted(key)`) and its notices (`notices(key)`).
+TASK_LOGS = (EMITTED, NOTICES)
 
 #: The folders whose `*.json` files are documents, one per entry.
 FOLDERS = (CONTRACTS, DEFINITIONS, CALLS, INFLIGHT, PIPELINE)
@@ -85,7 +92,7 @@ LOGS = (JOURNAL, LAUNCHES, PLAN, FLOW_CALLS, DEFERRED, RESTS, SERVICES)
 
 #: Every entry of a run directory contraagent writes, and the pipeline's own folder: all
 #: of it but `out/`, the tasks' outputs.
-OWN = (RUN_INFO, *LOGS, CURSOR, TRENDS, STREAMS, NOTICES, CONTRACTS, DEFINITIONS, CALLS, INFLIGHT, PIPELINE)
+OWN = (RUN_INFO, *LOGS, CURSOR, TRENDS, STREAMS, NOTICES, EMITTED, CONTRACTS, DEFINITIONS, CALLS, INFLIGHT, PIPELINE)
 
 #: Names the host that drives a run in `run.json` (`host_id`); unset, the host name.
 HOST_ID_ENV = "CONTRAAGENT_HOST_ID"
@@ -108,11 +115,28 @@ def notices(key: str) -> str:
     return f"{NOTICES}/{file_name(key)}.jsonl"
 
 
+def emitted(key: str) -> str:
+    """The emitted rows log of task `key` (`runs.emitted`), relative to the run directory."""
+    return f"{EMITTED}/{file_name(key)}.jsonl"
+
+
 def stream_name(log: str) -> str | None:
     """The `file_name` of the task whose transcript `log` is (a layout name); None for
     any other log."""
     if log.startswith(STREAMS + "/") and log.endswith(STREAM_SUFFIX):
         return log[len(STREAMS) + 1 : -len(STREAM_SUFFIX)]
+    return None
+
+
+def task_log_name(log: str) -> str | None:
+    """The `file_name` of the task whose transcript, emitted rows or notices `log` is (a
+    layout name); None for any other log."""
+    name = stream_name(log)
+    if name is not None:
+        return name
+    folder, _, file = log.partition("/")
+    if folder in TASK_LOGS and file.endswith(".jsonl") and "/" not in file and len(file) > len(".jsonl"):
+        return file[: -len(".jsonl")]
     return None
 
 

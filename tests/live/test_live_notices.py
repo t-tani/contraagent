@@ -13,7 +13,7 @@ was handed it, and at which point.
     pi        openai/gpt-5.6-luna                        a ChatGPT login (subscription, provider openai)
     opencode  CONTRAAGENT_LIVE_OPENCODE_MODEL (default: openai/gpt-5.6-luna, opencode's own OpenAI login)
     codex     gpt-5.6-luna                               ambient (the ChatGPT login of codex)
-    agy       CONTRAAGENT_LIVE_AGY_MODEL (default: gemini-4-hydrogen-low), ambient (agy's Google login)
+    agy       CONTRAAGENT_LIVE_AGY_MODEL (default: gemini-4-neon-low), ambient (agy's Google login)
 """
 
 import json
@@ -47,7 +47,7 @@ ROUTES = {
     "pi": {"agent": "pi", "model": "openai/gpt-5.6-luna", "effort": "low", "credential": "chatgpt"},
     "opencode": {"agent": "opencode", "model": os.environ.get("CONTRAAGENT_LIVE_OPENCODE_MODEL", "openai/gpt-5.6-luna")},
     "codex": {"agent": "codex", "model": "gpt-5.6-luna", "effort": "low"},
-    "agy": {"agent": "agy", "model": os.environ.get("CONTRAAGENT_LIVE_AGY_MODEL", "gemini-4-hydrogen-low")},
+    "agy": {"agent": "agy", "model": os.environ.get("CONTRAAGENT_LIVE_AGY_MODEL", "gemini-4-neon-low")},
 }
 AGENTS = [a for a in os.environ.get("CONTRAAGENT_LIVE_AGENTS", ",".join(ROUTES)).split(",") if a in ROUTES]
 

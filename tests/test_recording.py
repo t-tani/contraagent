@@ -11,12 +11,13 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
+import contraagent
 from contraagent import Partial, Pipeline, PipelineConfig, RecordingError, agent_task, python_task
 from contraagent._internal.cli import main
 from contraagent._internal.execution.recording import Recorder, base_key
 from contraagent.backends import Stop
 from contraagent.monitor import Monitor
-from contraagent.testing import StubAgent, fails
+from contraagent.testing import StubAgent, fails, writes
 
 
 class Note(BaseModel):
@@ -582,3 +583,72 @@ def test_an_undeclared_rewrite_at_the_same_size_within_one_mtime_tick_is_seen(tm
     report.write_text("draft 2\n", encoding="utf-8", newline="\n")
     os.utime(report, ns=(tick, tick))  # the same size and mtime, as on a file system with coarse ticks
     assert recorder.finish() == ["report.txt"]
+
+
+# --- the rows a task emits while it runs ----------------------------------------------------------
+
+
+class Finding(BaseModel):
+    id: str
+
+
+class Tally(BaseModel):
+    count: int
+
+
+survey = agent_task("survey", instructions="Survey the unit.", output=Tally, emits=Finding, max_turns=5, timeout_s=60)
+collected: list[int] = []
+
+
+@python_task(emits=Finding, retries=1, retry_on=(RuntimeError,))
+def collect() -> int:
+    """Its first attempt emits one row and fails; the second emits the row the first did not."""
+    collected.append(len(collected))
+    have = {finding.id for finding in contraagent.emitted()}
+    for name in ("x", "y"):
+        if name not in have:
+            contraagent.emit(Finding(id=name))
+            if len(collected) == 1:
+                raise RuntimeError("the index server went away")
+    return len(have) + 1
+
+
+async def emitting_flow():
+    s, c = survey("alpha"), collect()
+    return [f.id async for f in s.emitted()], [f.id async for f in c.emitted()], (await s).count, await c
+
+
+def test_a_replay_emits_the_rows_each_recorded_attempt_emitted_in_their_order(tmp_path):
+    collected.clear()
+    agent = StubAgent({"survey": writes(Tally(count=2), emits=[Finding(id="a"), Finding(id="b")])})
+    (tmp_path / "live").mkdir()
+    live = Pipeline(
+        PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path / "live", backends=agent.backends(), record=tmp_path / "rec"
+    )
+    recorded = live.run(emitting_flow)
+    assert recorded.ok, recorded.failed
+    assert recorded.value == (["a", "b"], ["x", "y"], 2, 2) and collected == [0, 1]
+    entry = json.loads((tmp_path / "rec" / "survey" / "survey-alpha.json").read_text())
+    assert [a["emitted"] for a in entry["attempts"]] == [[{"id": "a"}, {"id": "b"}]]
+    entry = json.loads((tmp_path / "rec" / "collect" / "python_collect.json").read_text())
+    assert [a["emitted"] for a in entry["attempts"]] == [[{"id": "x"}], [{"id": "y"}]]  # each attempt its own
+
+    def replay_in(name: str):
+        (tmp_path / name).mkdir()
+        return Pipeline(PipelineConfig({}), runs_dir=tmp_path / f"{name}-runs", cwd=tmp_path / name, replay=tmp_path / "rec").run(
+            emitting_flow
+        )
+
+    played = replay_in("replay")
+    assert played.ok, played.failed
+    assert played.value == recorded.value and collected == [0, 1]  # nothing launched or called
+    assert all(r.replayed for r in played.results.values())
+
+    # A recording of an earlier release holds no rows: a replay of it emits none.
+    for entry_file in (tmp_path / "rec").glob("*/*.json"):
+        body = json.loads(entry_file.read_text())
+        for attempt in body["attempts"]:
+            del attempt["emitted"]
+        entry_file.write_text(json.dumps(body))
+    older = replay_in("older")
+    assert older.ok and older.value == ([], [], 2, 2)

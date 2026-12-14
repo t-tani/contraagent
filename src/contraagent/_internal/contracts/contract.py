@@ -281,7 +281,7 @@ def parse_rows(text: str, row: type[BaseModel]) -> tuple[Rows[Any], list[str]]:
         try:
             rows.append(row.model_validate_json(line))
         except ValidationError as exc:
-            errors += [f"line {n}: {e}" for e in _describe(exc)]
+            errors += [f"line {n}: {e}" for e in describe_errors(exc)]
     return rows, errors
 
 
@@ -426,7 +426,7 @@ def check_file(
     try:
         value = schema.model_validate_json(text)
     except ValidationError as exc:
-        errors = [f"{path.as_posix()}: {e}" for e in _describe(exc)] + lost
+        errors = [f"{path.as_posix()}: {e}" for e in describe_errors(exc)] + lost
         # A command checks the file, not the model: it runs too, so one round reports every error.
         commands = [v for v in validators if isinstance(v, CommandValidator)]
         errors += run_validators(commands, path, None, params=params, call=call, cwd=cwd)
@@ -448,7 +448,7 @@ def _validated(
     return Check(path, not errors, errors, value if not errors else None, schema_ok=True)
 
 
-def _describe(exc: ValidationError) -> list[str]:
+def describe_errors(exc: ValidationError) -> list[str]:
     """One line per error: `items.3.address: Field required (got: {...})`."""
     out = []
     for e in exc.errors(include_url=False):

@@ -5,20 +5,25 @@ import Contraagent.Dispatch.Task
 
 What `FlowDriver` of `src/contraagent/_internal/dispatch/flow.py` decides by its own
 record: the id of each flow call, which task it gives the queue and when, the order in
-which it gives results to the flow code, how a flow call ends, which task it cancels, and
-when it closes the flow calls that nothing will answer.
+which it gives results and emitted rows to the flow code, how a flow call ends, which task
+it cancels, and when it closes the flow calls that nothing will answer.
 
 Flow code runs as asyncio Tasks on the driver's own event loop, and what the Tasks do
 reaches the driver as calls. A function here is one such call: a Task is created (`start`,
 `create`), flow code creates a task (`add`) or begins to wait for one (`wait`), the queue
-finishes a task (`followUp`), the driver gives the flow code a result (`give`), a Task is
-cancelled (`cancelled`) or ends (`ended`), and the driver's own steps (`attach`,
-`closeStuck`, `endStuck`, `cancelRest`, `closeRest`). Which call comes when is the business of asyncio
-and of the flow code, and is not described.
+finishes a task (`followUp`), the driver gives the flow code a result or an emitted row
+(`give`), a Task is cancelled (`cancelled`) or ends (`ended`), and the driver's own steps
+(`attach`, `closeStuck`, `endStuck`, `cancelRest`, `closeRest`). A task that declares
+emitted rows emits them one by one while it runs, each final once emitted: the queue finds
+a new one (`emitted`), flow code begins to read a task's rows through a new `EmittedRows`
+(`iterate`), asks it for the next row (`nextRow`) in the flow call that created it and in
+no other, or stops reading (`closeRows`) in any flow call. Which call comes when is the
+business of asyncio and of the flow code, and is not described.
 
 Left out: a flow call's frontier and what reached it, which follow the callbacks of the
 event loop; whether a flow call is on record; the unawaited tasks; time boxes; the errors
-a flow call ends with; and the value a wait gives (`answer`).
+a flow call ends with; the value a wait gives (`answer`); and the value of each emitted row,
+of which only the number of rows and their order are described.
 -/
 
 namespace Contraagent
@@ -58,11 +63,64 @@ inductive TaskEnd where
   | returned
   deriving DecidableEq, Repr
 
-/-- A result as the driver keeps it: the task's key and how it ended. -/
+/-- A result as the driver keeps it: the task's key, how it ended, and how many rows the
+task's life emitted in all (`emitted`): for a live result, those the run recorded by the
+time the task ended; for the result of a task skipped on a resume, those its recorded life
+had. -/
 structure FlowResult where
   key : Key
   stop : Stop
+  emitted : Nat := 0
   deriving DecidableEq, Repr
+
+/-- Whether an `EmittedRows` still gives rows (`EmittedRows.state`): `open`; `ended`, once
+it got every row of its task and the task's result was given; or `closed` before that, by
+flow code (`aclose`, the exit of `async with`) or as its flow call ended. -/
+inductive EmittedRowsState where
+  | «open»
+  | ended
+  | closed
+  deriving DecidableEq, Repr
+
+/-- What flow code created to read a task's emitted rows (`EmittedRows`, what
+`Pending.emitted()` returns), with what the driver decides by. `id`: its number, in the
+order flow code created them. `key`: the task's. `call`: the flow call that created it.
+`taken`: how many rows it got. `numbers`: the numbers of the rows it got, in the order it
+got them; a row's number is its place among the rows its task emitted, from 0. `waiting`:
+its flow code waits for its next row. -/
+structure EmittedRows where
+  id : Nat
+  key : Key
+  call : FlowCallPath
+  taken : Nat := 0
+  numbers : List Nat := []
+  state : EmittedRowsState := .«open»
+  waiting : Bool := false
+  deriving DecidableEq, Repr
+
+/-- What flow code gets when it asks an `EmittedRows` for its next row
+(`EmittedRows.__anext__`): the row of that number at once, the end of the rows
+(`StopAsyncIteration`), a wait for the next row, or a refusal (`RuntimeError`) when it asks
+in a flow call other than the one that created the `EmittedRows`. -/
+inductive NextRow where
+  | row (number : Nat)
+  | ended
+  | waits
+  | refused
+  deriving DecidableEq, Repr
+
+/-- What asking `rows` for its next row does to it (`EmittedRows.__anext__`), while `count`
+rows of its task were given to the flow code and `over` says whether the task's result was.
+One that is not open ends, as it is. Else, while a row it did not get was given, it gets the
+first of those at once; with none, it ends once the result was given, and waits for a row
+before that. -/
+def EmittedRows.next (rows : EmittedRows) (count : Nat) (over : Bool) : EmittedRows × NextRow :=
+  if rows.state != .«open» then (rows, .ended)
+  else if rows.taken < count then
+    ({ rows with taken := rows.taken + 1, numbers := rows.numbers ++ [rows.taken], waiting := false },
+      .row rows.taken)
+  else if over then ({ rows with state := .ended, waiting := false }, .ended)
+  else ({ rows with waiting := true }, .waits)
 
 /-- The driver's record (`FlowDriver`). `calls`: every flow call, in the order of their
 creation. `tops`: how many top flow calls were started. `running`: how many flow calls
@@ -75,7 +133,11 @@ results of skipped tasks not yet given, each with its key's place on a resume an
 order it came in. `attached`: the queue is attached. `outbox`, `toCancel`: the tasks and
 the cancels that wait for the queue. `sent`, `cancels`, `given`: the tasks given to the
 queue, the keys cancelled on it and the results given to the flow code, the latest
-first. `stuck`: the flow calls the latest `closeStuck` cancelled. -/
+first. `stuck`: the flow calls the latest `closeStuck` cancelled. `emittedGiven`: for each
+key, how many of its rows were given to the flow code. `emittedKept`: the rows of running
+tasks that came and were not given yet, the key of each, in the order they came.
+`emittedRows`: every `EmittedRows` flow code created, in that order, and `emittedIds` how
+many: the id of the next. -/
 structure FlowDriverState where
   calls : List FlowCall := []
   tops : Nat := 0
@@ -95,6 +157,10 @@ structure FlowDriverState where
   cancels : List Key := []
   given : List Key := []
   stuck : List FlowCallPath := []
+  emittedGiven : List (Key × Nat) := []
+  emittedKept : List Key := []
+  emittedRows : List EmittedRows := []
+  emittedIds : Nat := 0
   deriving Repr
 
 namespace FlowDriverState
@@ -109,6 +175,24 @@ def setCall (s : FlowDriverState) (path : FlowCallPath) (change : FlowCall → F
 /-- Whether a result of `key` was given to the flow code. -/
 def isDone (s : FlowDriverState) (key : Key) : Bool :=
   s.done.any (·.key == key)
+
+/-- How many rows of `key` were given to the flow code. -/
+def rowsGiven (s : FlowDriverState) (key : Key) : Nat :=
+  (s.emittedGiven.lookup key).getD 0
+
+/-- Whether an `EmittedRows` of `key` is open. -/
+def readsRows (s : FlowDriverState) (key : Key) : Bool :=
+  s.emittedRows.any fun rows => rows.key == key && rows.state == .«open»
+
+/-- Whether a flow call waits for the task of `key`: a wait for it goes on, or an
+`EmittedRows` of it is open. -/
+def waitedFor (s : FlowDriverState) (key : Key) : Bool :=
+  s.waiters.any (·.1 == key) || s.readsRows key
+
+/-- The `EmittedRows` that the flow calls `affected` created no longer wait: their flow
+code was cancelled. They stay open. -/
+def unwaitRows (rows : List EmittedRows) (affected : FlowCallPath → Bool) : List EmittedRows :=
+  rows.map fun r => if affected r.call then { r with waiting := false } else r
 
 /-- A Task is created (`_make_task`): a new flow call, running. With `parent`, the flow
 call whose code creates it, it is the next of the parent's; without, the next top flow
@@ -174,6 +258,39 @@ def wait (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) : FlowDr
   if (s.ownWaited call key).isDone key then (s.ownWaited call key, true)
   else (((s.ownWaited call key).waiting call key).enqueue key, false)
 
+/-- The queue found a new row that the running task of `key` emitted (`emitted`): it is kept
+for the flow code. A row of a key whose result was given is not. -/
+def emitted (s : FlowDriverState) (key : Key) : FlowDriverState :=
+  if s.isDone key then s else { s with emittedKept := s.emittedKept ++ [key] }
+
+/-- Flow code begins to read the emitted rows of a task (`Pending.emitted()`), in the flow
+call `call`: a new `EmittedRows`, open, with the next id. As a wait does, a cancellable
+task with a creator is counted among the flow call's own (`ownWaited`), and the task is
+given to the queue when it was not (`enqueue`). With the id. -/
+def iterate (s : FlowDriverState) (call : FlowCallPath) (key : Key) : FlowDriverState × Nat :=
+  let s := s.ownWaited (some call) key
+  (FlowDriverState.enqueue
+      { s with emittedRows := s.emittedRows ++ [{ id := s.emittedIds, key := key, call := call }],
+               emittedIds := s.emittedIds + 1 }
+      key,
+    s.emittedIds)
+
+/-- Flow code in the flow call `call` asks the `EmittedRows` of `id` for its next row
+(`EmittedRows.__anext__`, `_next_row`): what `EmittedRows.next` does to it, and what the flow
+code gets. An `EmittedRows` is read in the flow call that created it: in another, the read
+is refused (`RuntimeError`) and nothing changes, whatever the state of the `EmittedRows`.
+With no `EmittedRows` of that id, nothing changes and it ends. -/
+def nextRow (s : FlowDriverState) (call : FlowCallPath) (id : Nat) : FlowDriverState × NextRow :=
+  match s.emittedRows.find? (·.id == id) with
+  | none => (s, .ended)
+  | some rows =>
+    if rows.call != call then (s, .refused)
+    else
+      ({ s with
+          emittedRows := s.emittedRows.map fun r =>
+            if r.id == id then (r.next (s.rowsGiven r.key) (s.isDone r.key)).1 else r },
+        (rows.next (s.rowsGiven rows.key) (s.isDone rows.key)).2)
+
 /-- A wait of the flow call `call` got a result that ended in `stop` (`_waiting`). `past`:
 the run is past its grace window. A deferred result past it cancels the flow call, which
 ends `closed`; whether it does. Else the flow code gets what `answer` makes of the
@@ -213,7 +330,8 @@ def takeNext (s : FlowDriverState) : FlowDriverState :=
 
 /-- The flow code gets `result` (`_give`): the waits for its key end. But for the result of
 a refused duplicate, whose key's own result is still to come, the key is done, no longer
-open, and has no creator. -/
+open and has no creator, and each open `EmittedRows` of the key that waits for a row
+ends. -/
 def got (s : FlowDriverState) (result : FlowResult) : FlowDriverState :=
   if result.stop == Stop.duplicateKey then
     { s with given := result.key :: s.given, waiters := s.waiters.filter (·.1 != result.key) }
@@ -223,32 +341,78 @@ def got (s : FlowDriverState) (result : FlowResult) : FlowDriverState :=
       waiters := s.waiters.filter (·.1 != result.key)
       done := s.done.filter (·.key != result.key) ++ [result]
       «open» := s.«open».filter (· != result.key)
-      creators := s.creators.filter (·.1 != result.key) }
+      creators := s.creators.filter (·.1 != result.key)
+      emittedRows := s.emittedRows.map fun rows =>
+        if rows.key == result.key && rows.state == .«open» && rows.waiting then
+          { rows with state := .ended, waiting := false }
+        else rows }
 
-/-- Give the flow code the next result (`_run_flows`, `_give`). With the key given, when a
-result was kept. -/
+/-- Give the flow code the next row of `key` (`_give`): one more of its rows was given,
+and each open `EmittedRows` of the key that waits for that row gets it. -/
+def giveRow (s : FlowDriverState) (key : Key) : FlowDriverState :=
+  { s with
+    emittedGiven := (key, s.rowsGiven key + 1) :: s.emittedGiven.filter (·.1 != key)
+    emittedRows := s.emittedRows.map fun rows =>
+      if rows.key == key && rows.state == .«open» && rows.waiting && rows.taken == s.rowsGiven key then
+        { rows with taken := rows.taken + 1, numbers := rows.numbers ++ [rows.taken], waiting := false }
+      else rows }
+
+/-- Give the flow code the next row or result (`_run_flows`, `_give`): a row that came,
+the first first; with none, the next result (`next`), after each row its task emitted. While
+the key of that result has rows the flow code was not given and its result was not given
+before, a row of the key is given in its place, and the result is kept. With the key given,
+when a row or a result was kept. -/
 def give (s : FlowDriverState) : FlowDriverState × Option Key :=
-  match s.next with
-  | none => (s, none)
-  | some result => (s.takeNext.got result, some result.key)
+  match s.emittedKept with
+  | key :: rest => ({ s with emittedKept := rest }.giveRow key, some key)
+  | [] =>
+    match s.next with
+    | none => (s, none)
+    | some result =>
+      if !s.isDone result.key && s.rowsGiven result.key < result.emitted then (s.giveRow result.key, some result.key)
+      else (s.takeNext.got result, some result.key)
 
 /-- The Task of a flow call was cancelled (`Task.cancel`): the wait it was in ends, with
-no result. -/
+no result, and its `EmittedRows` no longer wait. -/
 def cancelled (s : FlowDriverState) (call : FlowCallPath) : FlowDriverState :=
-  { s with waiters := s.waiters.filter (·.2 != call) }
+  { s with waiters := s.waiters.filter (·.2 != call), emittedRows := unwaitRows s.emittedRows (· == call) }
+
+/-- Cancel the cancellable task of `key` on the queue (`queue.cancel`): it has no creator any
+more. Before the queue is attached, the cancel waits for it. -/
+def cancelTask (s : FlowDriverState) (key : Key) : FlowDriverState :=
+  if s.attached then { s with creators := s.creators.filter (·.1 != key), cancels := key :: s.cancels }
+  else { s with creators := s.creators.filter (·.1 != key), toCancel := s.toCancel ++ [key] }
 
 /-- Cancel the cancellable task of `key` when the flow call that created it is closed, no
-result of it was given and no flow call waits for it (`_cancel_unwaited`). Before the
-queue is attached, the cancel waits for it. -/
+result of it was given and no flow call waits for it (`_cancel_unwaited`): no wait for it
+goes on and no `EmittedRows` of it is open. -/
 def cancelUnwaited (s : FlowDriverState) (key : Key) : FlowDriverState :=
   match s.creators.lookup key with
   | none => s
   | some creator =>
     if ((s.callOf creator).map (·.state)) != some .closed || s.isDone key then s
-    else if s.waiters.any (·.1 == key) then s
-    else
-      let s := { s with creators := s.creators.filter (·.1 != key) }
-      if s.attached then { s with cancels := key :: s.cancels } else { s with toCancel := s.toCancel ++ [key] }
+    else if s.waitedFor key then s
+    else s.cancelTask key
+
+/-- The record once the `EmittedRows` of `id` is closed and no longer waits. -/
+def closedRows (s : FlowDriverState) (id : Nat) : FlowDriverState :=
+  { s with
+    emittedRows := s.emittedRows.map fun r => if r.id == id then { r with state := .closed, waiting := false } else r }
+
+/-- Flow code closes the `EmittedRows` of `id` (`EmittedRows.aclose`, the exit of
+`async with`), in any flow call. One that is open is closed and no longer waits
+(`closedRows`): a read of it that waits ends. When it was
+open, its task is cancellable and has a creator, and no flow call waits for the task any
+more, the task is cancelled (`cancelTask`): the flow code stopped reading its rows before
+their end. The flow call that created the task need not be closed for this. -/
+def closeRows (s : FlowDriverState) (id : Nat) : FlowDriverState :=
+  match s.emittedRows.find? (·.id == id) with
+  | none => s
+  | some rows =>
+    if rows.state != .«open» then s
+    else if (s.creators.lookup rows.key).isSome && !(s.closedRows id).waitedFor rows.key then
+      (s.closedRows id).cancelTask rows.key
+    else s.closedRows id
 
 /-- How a flow call ends, by how its Task ended (`_task_done`): `closed` when the Task was
 cancelled or the driver was closing it. -/
@@ -257,16 +421,24 @@ def endState (closing : Bool) : TaskEnd → FlowCallState
   | .raised => if closing then .closed else .raised
   | .returned => if closing then .closed else .returned
 
-/-- A flow call ends in `state` (`_end`): one flow call fewer runs, and when it is closed,
-each cancellable task it created or waited for is cancelled if nothing waits for it
-(`cancelUnwaited`), in the order of the keys. A flow call that had ended stays as it is. -/
+/-- Every open `EmittedRows` that the flow call `call` created is closed, as the flow call
+ends. -/
+def closeRowsOf (rows : List EmittedRows) (call : FlowCallPath) : List EmittedRows :=
+  rows.map fun r => if r.call == call && r.state == .«open» then { r with state := .closed, waiting := false } else r
+
+/-- A flow call ends in `state` (`_end`): one flow call fewer runs, and each open
+`EmittedRows` it created is closed (`closeRowsOf`), which cancels no task by itself. When
+the flow call is closed, each cancellable task it created or waited for is cancelled if
+nothing waits for it (`cancelUnwaited`), in the order of the keys. A flow call that had
+ended stays as it is. -/
 def endCall (s : FlowDriverState) (call : FlowCallPath) (state : FlowCallState) : FlowDriverState :=
   match s.callOf call with
   | none => s
   | some found =>
     if found.state != .running then s
     else
-      let s := { (s.setCall call fun c => { c with state := state }) with running := s.running - 1 }
+      let s := { (s.setCall call fun c => { c with state := state }) with
+        running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call }
       if state == .closed then
         (found.cancellable.mergeSort fun a b => decide (a ≤ b)).foldl cancelUnwaited s
       else s
@@ -290,13 +462,15 @@ def alive (s : FlowDriverState) : Bool :=
   decide (s.running > 0)
 
 /-- Whether something may still answer a flow call: a callback of the flow loop is ready
-(`ready`), a result is kept, or a task the driver queued is still to give its result. -/
+(`ready`), a result or a row is kept, or a task the driver queued is still to give its
+result. -/
 def answerable (s : FlowDriverState) (ready : Bool) : Bool :=
-  ready || !s.results.isEmpty || !s.replayed.isEmpty || !s.«open».isEmpty
+  ready || !s.results.isEmpty || !s.replayed.isEmpty || !s.«open».isEmpty || !s.emittedKept.isEmpty
 
 /-- When the flows are quiescent and nothing is still to give a result, close every flow
 call that runs (`_close_stuck`): nothing will answer any of them. The flow calls closed
-are cancelled, so their waits end; whether any was. -/
+are cancelled, so their waits end and their `EmittedRows` no longer wait; whether any
+was. -/
 def closeStuck (s : FlowDriverState) (ready : Bool) : FlowDriverState × Bool :=
   if s.running == 0 || s.answerable ready then (s, false)
   else
@@ -304,7 +478,8 @@ def closeStuck (s : FlowDriverState) (ready : Bool) : FlowDriverState × Bool :=
     ({ s with
         calls := s.calls.map fun call => if call.state == .running then { call with closing := true } else call
         waiters := s.waiters.filter fun waiter => !stuck.contains waiter.2
-        stuck := stuck },
+        stuck := stuck
+        emittedRows := unwaitRows s.emittedRows stuck.contains },
       true)
 
 /-- Once the flow calls that `closeStuck` cancelled had their turn (`_end_stuck`): those
@@ -315,11 +490,12 @@ def endStuck (s : FlowDriverState) (ready : Bool) : FlowDriverState :=
   else s.stuck.foldl (fun s path => s.endCall path .closed) { s with stuck := [] }
 
 /-- The run is over (`_cancel_rest`): every flow call that runs is closing, and every Task
-is cancelled. -/
+is cancelled, so no wait goes on and no `EmittedRows` waits. -/
 def cancelRest (s : FlowDriverState) : FlowDriverState :=
   { s with
     calls := s.calls.map fun call => if call.state == .running then { call with closing := true } else call
-    waiters := [] }
+    waiters := []
+    emittedRows := unwaitRows s.emittedRows fun _ => true }
 
 /-- Every flow call that still runs ends `closed` (`_close_rest`). -/
 def closeRest (s : FlowDriverState) : FlowDriverState :=

@@ -13,17 +13,25 @@ row and its place in the journal (the order a resume gives the flow the results 
 tasks it skips), with the earlier run's lock held, so no process changes it meanwhile;
 one that holds the lock refuses the new run (`RunLocked`). It then copies into the new
 run directory what a resume would find in its own: `out/` (the tasks' output files, and
-each file a task fills in as the earlier run left it), `pipeline/` (the pipeline logs and
-documents) and `definitions/`. As the flow is given the result of a task it skips
+each file a task fills in as the earlier run left it), `emitted/` (the rows each task
+emitted, so a task the new run skips gives the flow the rows its recorded life emitted,
+in their order, before its result), `notices/` (the notices sent to each task, so that a
+person's notices stay in force for a task the new run runs again, as on a resume),
+`pipeline/` (the pipeline logs and documents) and `definitions/`. A copied log's last line
+cut short is ended, as a resume ends its own (`runs.emitted.end_line`,
+`runs.notices.end_line`), and a copied notices log whose life the earlier run left open is
+closed (`runs.notices.close`), as a resume closes its own: a notice of flow code is handed
+only in the invocation that sent it. As the flow is given the result of a task it skips
 (`take_over`), the task's contract record and call file are copied too, their paths into
 the earlier run directory made paths into the new one, and the new journal gets a row
-for it: stop `skipped`, the fingerprint and its parts of the earlier run's row, and
-`resumed_from`, the earlier run's id. So the new run holds every record of the work it
+for it: stop `skipped`, the fingerprint and its parts and the life of its emitted rows
+(`emitted_life`) of the earlier run's row, and `resumed_from`, the earlier run's id. So the new run holds every record of the work it
 took over, and a resume of it, or a run that resumes from it, skips that work again.
 
 What the tasks left in the working directory is not copied: a run that resumes from
 another works in the working directory as it is, as a resume does. Transcripts and
-launches stay in the earlier run directory.
+launches stay in the earlier run directory. A task that flow code sent a notice there is
+not skipped (its journal row's `notified`).
 """
 
 from __future__ import annotations
@@ -38,11 +46,11 @@ from typing import Any
 from contraagent._internal.errors import ContraagentError
 from contraagent._internal.execution.journal import unfinished_keys, unread_warnings
 from contraagent._internal.platform.locks import locks
-from contraagent._internal.runs import layout
+from contraagent._internal.runs import emitted, layout, notices
 from contraagent._internal.runs.files import read_document, read_log, write_document
 
 #: The folders copied into the new run directory as it starts.
-COPIED = (layout.OUT, layout.PIPELINE, layout.DEFINITIONS)
+COPIED = (layout.OUT, layout.EMITTED, layout.NOTICES, layout.PIPELINE, layout.DEFINITIONS)
 #: The folders of a task's own documents, copied as the flow is given its result.
 TAKEN_OVER = (layout.CONTRACTS, layout.CALLS)
 
@@ -127,7 +135,9 @@ class EarlierRun:
 
     def copy_into(self, run_dir: Path) -> None:
         """Copy the earlier run's `COPIED` folders into `run_dir`, then let go of its lock.
-        A document that names a path in the earlier run directory names it in `run_dir`."""
+        A document that names a path in the earlier run directory names it in `run_dir`, the
+        cut last line of an emitted rows log or a notices log is ended, and each notices log's
+        current life is closed."""
         try:
             for folder in COPIED:
                 source = self.dir / folder
@@ -135,6 +145,11 @@ class EarlierRun:
                     shutil.copytree(source, run_dir / folder, dirs_exist_ok=True)
             for path in (run_dir / layout.DEFINITIONS).glob("*.json"):
                 self._moved(path, path, run_dir)
+            for log in sorted((run_dir / layout.EMITTED).glob("*.jsonl")):
+                emitted.end_line(log)
+            for log in sorted((run_dir / layout.NOTICES).glob("*.jsonl")):
+                notices.end_line(log)
+                notices.close(log)
         finally:
             self.release()
 

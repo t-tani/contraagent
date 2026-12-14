@@ -9,6 +9,8 @@
 * `times`: the times records hold, written and parsed one way.
 * `notices`: the notices sent to a task, and which of them each session of its coding
   agent was handed.
+* `emitted`: the rows a task emits while it runs, by life, what a new session of it is
+  told of them, and what a resume reads of them.
 * `names`: the check that keeps a name from outside a plain file name.
 * `source`: `RunSource`, where runs' records are read from: `DirectorySource` (one
   host's `runs/`), `MemorySource`; a page of lines.
