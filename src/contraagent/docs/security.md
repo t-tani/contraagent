@@ -145,11 +145,13 @@ The coding agents' CLIs do not enforce the same things. The table in
 - `max_budget_usd`: Codex and agy report no cost, so the cap does not hold there.
 - `max_spend_usd`: a kind with one is refused before anything launches on a hop of
   Codex or agy, which report no cost.
+- `max_run_spend_usd`: in a run with one, a hop of Codex or agy is refused for every kind
+  before anything launches.
 - `context_budget`: only Claude Code, opencode and agy launches are stopped by it.
 
 `timeout_s` and `max_turns` are required for every kind. `max_budget_usd`,
 `max_spend_usd`, `stall_s` and `context_budget` apply only when the config or the task
-sets them.
+sets them, and `max_run_spend_usd` only when the config or the pipeline sets it.
 
 ## Processes and files
 

@@ -1,7 +1,8 @@
 """Shared vocabulary for headless coding-agent launches.
 
-Stop, Limits, Spend, Launch, Usage, QuotaRefusal, and LaunchResult are backend-neutral; a launch's
-quota readings are `QuotaReading`s and its totals a `TokenUsage` (`dispatch.records`).
+Stop, Limits, Spend, RunSpend, RunGrant, Launch, Usage, QuotaRefusal, and LaunchResult
+are backend-neutral; a launch's quota readings are `QuotaReading`s and its totals a
+`TokenUsage` (`dispatch.records`).
 Per-CLI argv, env and wire readers live in `backends/<agent>/`; the Backend ABC
 and its run template in `backends/base.py`; what every wire reader shares in
 `backends/wire.py`; the subprocess loop in `backends/process.py`; the provider
@@ -19,13 +20,16 @@ import hashlib
 import json
 import math
 import sys
-from collections.abc import Generator
+import threading
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
 from contraagent._internal.backends.credentials import AMBIENT, Credential
 from contraagent._internal.dispatch.records import OtherModel, QuotaReading, SafetyStop, TokenUsage
+from contraagent._internal.runs import failures, layout
+from contraagent._internal.runs import spend as spend_log
 from contraagent._internal.runs.files import append_lines
 
 # A prompt past this size goes over stdin, not argv (`via_stdin`). The size is the one the
@@ -173,6 +177,174 @@ def is_spend_cap(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
 
 
+@dataclass(frozen=True)
+class RunGrant:
+    """What a launch round's reservation under the run spend cap answers (`RunSpend.try_reserve`).
+    `granted`: the round may launch and cost `amount`, which it now holds; None with no cap,
+    which holds nothing. `waits`: it does not fit while other rounds hold reservations, and asks
+    again once one of them is settled. `spent_out`: the run spent its cap, and no round holds a
+    reservation that could be settled."""
+
+    answer: Literal["granted", "waits", "spent_out"]
+    amount: float | None = None
+
+
+class RunSpend:
+    """The run spend cap of a run (`max_run_spend_usd`, None for none) held in escrow: the most
+    every launch of the run may cost together, across every invocation of it (its resumes),
+    what they spent (`spent`, the earlier invocations' included) and what the launch rounds
+    under way hold (`held`, by task key). What the run may still give is `free`: `cap`, less
+    `spent`, less what is held. Every task of an invocation shares one.
+
+    Each launch round of a task first reserves what it may spend (`reserve`), runs under a cost
+    cap no larger, and is settled after it (`settle`): its reservation removed, its cost added
+    to `spent`; a round whose cost is not known, as one whose coding agent raised, adds its
+    reservation (`settle_unknown`). A round reserves `need` when it fits in `free`; else, while another round holds
+    a reservation, it waits until one is settled and asks again; else, with nothing held, all
+    of `free` when there is some. With `free` 0 or less and nothing held the run spent its cap
+    (`spent_out`), and no round of the invocation launches again. A coding agent reads its cost
+    after each API call and stops past its cost cap, so each round may pass its reservation by
+    what one call costs, and the run its cap by that much for each round that held one at once.
+
+    With no cap nothing is reserved, and each round is still settled: `spent` counts it. `log`:
+    the run's spend log (`runs.spend`), which gets each reservation before its launch and each
+    charge after it; None writes nothing. A charge that cannot be written is reported
+    (`runs.failures`) and the round goes on; a reservation that cannot be is given back
+    (`reserve`). The runner's threads share it: every method is thread-safe.
+    `lean/Contraagent/Backends/Launch.lean` describes it.
+    """
+
+    def __init__(self, cap: float | None = None, spent: float = 0.0, log: Path | None = None) -> None:
+        self.cap = cap
+        self.spent = spent
+        self.log = log
+        #: The reservation of each round under way, by its task's key: a task launches one round at a time.
+        self.held: dict[str, float] = {}
+        self._changed = threading.Condition()
+
+    def _free(self) -> float | None:
+        return None if self.cap is None else self.cap - self.spent - sum(self.held.values())
+
+    def free(self) -> float | None:
+        """What the run may still give: `cap - spent - held`; None with no cap."""
+        with self._changed:
+            return self._free()
+
+    def spent_out(self) -> bool:
+        """Whether the run spent its cap: `free` is 0 or less and no round holds a reservation.
+        Once it is, it stays so for the invocation: no round is under way to be settled."""
+        with self._changed:
+            free = self._free()
+            return free is not None and free <= 0 and not self.held
+
+    def try_reserve(self, key: str, need: float | None) -> RunGrant:
+        """Reserve what the next launch round of task `key` may spend, if the run can give it
+        now; this neither waits nor records the reservation (`reserve` does both). With no cap:
+        granted with no amount, and nothing held. With nothing `free`: `waits` while another
+        round holds a reservation, else `spent_out`. Else `need` is held and granted when it
+        fits in `free`; when it does not, the round `waits` while another round holds a
+        reservation, and with nothing held all of `free` is held and granted. A `need` of None
+        (no cost cap of the task or the launch) does not fit. `key` holds no reservation as it
+        asks: a task launches one round at a time. `RunSpend.reserve` in
+        `lean/Contraagent/Backends/Launch.lean` describes it."""
+        with self._changed:
+            free = self._free()
+            if free is None:
+                return RunGrant("granted")
+            if free <= 0:
+                return RunGrant("waits" if self.held else "spent_out")
+            if need is not None and need <= free:
+                amount = need
+            elif self.held:
+                return RunGrant("waits")
+            else:
+                amount = free
+            self.held[key] = amount
+            return RunGrant("granted", amount)
+
+    def reserve(self, key: str, need: float | None, stopped: Callable[[], bool]) -> float | None:
+        """Reserve what the next launch round of task `key` may spend, and record it before the
+        round launches: what `try_reserve` grants, asked again each time a reservation is
+        settled (`settle`, or `wake`) while it answers `waits`. So with nothing `free`, the round
+        waits while another round holds a reservation; with nothing held, the run spent its cap.
+        Else it reserves `need` when that fits in `free`; when it does not, it waits while
+        another round holds a reservation, and with nothing held reserves all of `free`. A
+        `need` of None (no cost cap of the task or the launch) does not fit. The amount
+        reserved, or None when the round launches nothing: the run spent its cap, or
+        `stopped()` held as it waited. With no cap, nothing is reserved: `need`, or `math.inf`
+        for none. A reservation whose row cannot be written is given back, and
+        `SpendNotRecorded` raised: the round must not launch, for a resume would not count it."""
+        with self._changed:
+            while (grant := self.try_reserve(key, need)).answer == "waits":
+                if stopped():
+                    return None
+                self._changed.wait()
+        if grant.answer == "spent_out":
+            return None
+        amount = grant.amount
+        if amount is None:  # no cap
+            return need if need is not None else math.inf
+        if self.log is not None:
+            try:
+                spend_log.reserved(self.log, key, amount)
+            except OSError as exc:
+                with self._changed:
+                    self.held.pop(key, None)
+                    self._changed.notify_all()
+                failures.reporter()(layout.SPEND, exc, key, self.log)
+                raise SpendNotRecorded(str(exc)) from exc
+        return amount
+
+    def settle(self, key: str, cost: float) -> None:
+        """After a launch round of task `key`: remove its reservation, if it held one, add its
+        cost to `spent`, record the charge, and wake the rounds that wait (`reserve`)."""
+        with self._changed:
+            self.held.pop(key, None)
+            self.spent += cost
+            self._changed.notify_all()
+        self._record(spend_log.charged, key, cost)
+
+    def settle_unknown(self, key: str) -> None:
+        """After a launch round of task `key` whose cost is not known, as one whose coding agent
+        raised: `settle` it at its reservation, 0 when it held none (a run with no cap). Its
+        launch ran under a cost cap no larger, as a launch the end of an invocation cut did,
+        which a resume counts at its reservation (`runs.spend`)."""
+        with self._changed:
+            amount = self.held.get(key, 0.0)
+        self.settle(key, amount)
+
+    def wake(self) -> None:
+        """Wake every round that waits to reserve, to ask again: one whose task was stopped
+        (`AgentRunner.cancel`) then launches nothing."""
+        with self._changed:
+            self._changed.notify_all()
+
+    def reached(self) -> str:
+        """What the run spent of its cap, with the cap, for the reason of a task it ended or
+        deferred (`20.3 USD of the run, max_run_spend_usd 20`); '' while it did not spend it."""
+        if self.cap is None or not self.spent_out():
+            return ""
+        return f"{self.spent:.4g} USD of the run, max_run_spend_usd {self.cap:g}"
+
+    def _record(self, write: Callable[[Path, str, float], None], key: str, amount: float) -> None:
+        if self.log is None:
+            return
+        try:
+            write(self.log, key, amount)
+        except OSError as exc:  # the round goes on; a resume reads what was written
+            failures.reporter()(layout.SPEND, exc, key, self.log)
+
+
+class NotReserved(Exception):
+    """The first round of a launch reserved nothing of the run spend cap (`Spend.reserve`), so
+    nothing was launched: the run spent its cap, or the task was stopped as the round waited."""
+
+
+class SpendNotRecorded(Exception):
+    """A launch round's reservation of the run spend cap could not be written to the run's
+    spend log (`RunSpend.reserve`), so the round did not launch."""
+
+
 @dataclass
 class Spend:
     """The spend cap of one task (`max_spend_usd`, None for none): the most its launches may
@@ -188,10 +360,16 @@ class Spend:
     charged nothing: a kind with a spend cap runs only on coding agents that report one
     (`Backend.reports_cost`). `lean/Contraagent/Backends/Launch.lean` describes it, and
     `lean/Contraagent/Backends/Launch/Spend.lean` proves that the cap holds.
+
+    `run` is the run's escrow (`RunSpend`) and `key` the task's key in it: each launch round
+    reserves its share of the run spend cap first (`reserve`) and is settled after it
+    (`settle`). None: the rounds reserve nothing, and nothing records them.
     """
 
     cap: float | None = None
     spent: float = 0.0
+    run: RunSpend | None = None
+    key: str = ""
 
     def remaining(self) -> float | None:
         """What the task may still spend; None with no cap."""
@@ -212,16 +390,56 @@ class Spend:
         cap = left if own.max_budget_usd is None else min(own.max_budget_usd, left)
         return replace(own, max_budget_usd=cap)
 
+    def need(self, own: Limits) -> float | None:
+        """What the next launch round under `own` may spend: the smaller of what the task may
+        still spend and the launch's own `max_budget_usd`, never below 0; None when neither is set."""
+        caps = [c for c in (self.remaining(), own.max_budget_usd) if c is not None]
+        return max(0.0, min(caps)) if caps else None
+
+    def reserve(self, own: Limits, stopped: Callable[[], bool] = lambda: False) -> Limits | None:
+        """The budget of the next launch round: `limits(own)`, its cost cap lowered to what the
+        round reserved of the run spend cap (`RunSpend.reserve`, which may wait). None when the
+        round launches nothing: the run spent its run spend cap, or `stopped()` held as the
+        round waited. With no run spend cap nothing is reserved: `limits(own)`."""
+        limits = self.limits(own)
+        if self.run is None or self.run.cap is None:
+            return limits
+        amount = self.run.reserve(self.key, self.need(own), stopped)
+        if amount is None:
+            return None
+        cap = amount if limits.max_budget_usd is None else min(limits.max_budget_usd, amount)
+        return replace(limits, max_budget_usd=cap)
+
     def charge(self, cost: float | None) -> None:
         """Add what a launch cost; a launch that reports no cost adds nothing."""
         self.spent += cost or 0.0
 
+    def settle(self, cost: float | None) -> None:
+        """After a launch round: charge the task what it cost (`charge`), and settle the round
+        with the run (`RunSpend.settle`); a round that reports no cost costs 0."""
+        self.charge(cost)
+        if self.run is not None:
+            self.run.settle(self.key, cost or 0.0)
+
+    def settle_unknown(self) -> None:
+        """After a launch round whose cost is not known, as one whose coding agent raised: the
+        task is charged nothing, as for a launch that reports no cost, and the run its
+        reservation (`RunSpend.settle_unknown`), so that the run spend cap still bounds what
+        its launches may have cost."""
+        if self.run is not None:
+            self.run.settle_unknown(self.key)
+
+    def run_spent_out(self) -> bool:
+        """Whether the run spent its run spend cap (`RunSpend.spent_out`)."""
+        return self.run is not None and self.run.spent_out()
+
     def reached(self) -> str:
         """What the task spent of its cap, with the cap, for the reason of a launch or an attempt
-        it ended (`2.04 USD of the task, max_spend_usd 2`); '' while the task may launch."""
-        if self.cap is None or self.admits():
-            return ""
-        return f"{self.spent:.4g} USD of the task, max_spend_usd {self.cap:g}"
+        it ended (`2.04 USD of the task, max_spend_usd 2`); else what the run spent of its run
+        spend cap, once it spent it (`RunSpend.reached`); '' while the task may launch."""
+        if self.cap is not None and not self.admits():
+            return f"{self.spent:.4g} USD of the task, max_spend_usd {self.cap:g}"
+        return self.run.reached() if self.run is not None else ""
 
 
 _spend: contextvars.ContextVar[Spend | None] = contextvars.ContextVar("contraagent_task_spend", default=None)

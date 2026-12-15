@@ -461,9 +461,12 @@ def _input_roots(given: list[str]) -> dict[str, str]:
 
 
 def _spent(s: dict) -> str:
-    """A run's time, cost and correction rounds, from its `RunReport.summary`."""
+    """A run's time, cost and correction rounds, from its `RunReport.summary`; under a run spend
+    cap, what the run spent of it, every invocation's together."""
     spent = [f"{s.get('wall_s', 0):.1f}s"]
     spent += [f"${s['cost_usd']:.4f}"] if s.get("cost_usd") is not None else []
+    if s.get("max_run_spend_usd") is not None:
+        spent += [f"${s.get('run_spent_usd') or 0:.4f} of the run's max_run_spend_usd {s['max_run_spend_usd']:g}"]
     spent += [f"{s['corrections']} correction round{'s' if s['corrections'] != 1 else ''}"] if s.get("corrections") else []
     return ", ".join(spent)
 

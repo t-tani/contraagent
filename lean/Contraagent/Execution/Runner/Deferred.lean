@@ -5,8 +5,8 @@ import Contraagent.Backends.Launch.Own
 # A deferred attempt launched nothing
 
 Of the description of an attempt's walk: an attempt ends deferred only before its first
-launch, with every hop it could take passed over and one of them resting on its quota
-(`runWithFailover_deferred`). It holds of launches that end with a stop of a launch
+launch, with every hop it could take passed over and one of them resting on its quota, or with
+the run spent out under its run spend cap (`runWithFailover_deferred`). It holds of launches that end with a stop of a launch
 (`launchStops`, the members of `Stop` in `backends/launch.py`) or as a partial result: none
 of those is `deferred`, which is a task's own.
 
@@ -104,6 +104,20 @@ theorem choose_launching (cfg : RouterConfig) (out : HopOutside) (w w' : Walk) (
       · simp only [Prod.mk.injEq, Sum.inr.injEq] at chosen
         rw [← chosen.2.1]
         exact launching
+
+/-- A round that goes on to its launch keeps the walk's last result. -/
+theorem choose_last (cfg : RouterConfig) (out : HopOutside) (w w' : Walk) (route : Route)
+    (s s' : RouterState) (chosen : cfg.choose out w s = (s', .inr (w', route))) : w'.last = w.last := by
+  unfold choose at chosen
+  split at chosen
+  · cases chosen
+  · dsimp only at chosen
+    split at chosen
+    · cases chosen
+    · split at chosen
+      · cases chosen
+      · simp only [Prod.mk.injEq, Sum.inr.injEq] at chosen
+        rw [← chosen.2.1]
 
 theorem launchedOn_launching (w : Walk) (label : String) (launched : Launched) (launching : w.Launching)
     (stop : launched.stop ≠ Stop.deferred) : (w.launchedOn label launched).Launching := by
@@ -217,12 +231,25 @@ theorem spentOut_stop (w : Walk) (launching : w.Launching) : w.spentOut.stop ≠
     exact launching.own last (launching.1 last held)
   · exact (by decide : ("budget" : String) ≠ Stop.deferred)
 
-/-- A walk that holds launches' results only ends deferred only before its first launch. -/
+/-- The result of an attempt whose run spent its run spend cap before a round is deferred only
+when the attempt launched nothing, with cause `run_spend`. -/
+theorem runSpentOut_deferred (w : Walk) (launching : w.Launching) (deferred : w.runSpentOut.stop = Stop.deferred) :
+    w.last = none ∧ w.runSpentOut.hops = [] ∧ w.runSpentOut.cause = some runSpendCause := by
+  unfold Walk.runSpentOut at deferred ⊢
+  split at deferred
+  · exact absurd deferred (spentOut_stop w launching)
+  · rename_i nothing
+    exact ⟨nothing, rfl, rfl⟩
+
+/-- A walk that holds launches' results only ends deferred only before its first launch: every
+hop it could take passed over, one of them resting on its quota, or the run spent its run spend
+cap, as a round began or as its launch reserved. -/
 theorem walk_deferred (cfg : RouterConfig) (outside : Nat → HopOutside)
     (stops : ∀ round route spend, ((outside round).launch route spend).stop ≠ Stop.deferred) :
     ∀ (fuel : Nat) (w : Walk) (s s' : RouterState) (result : AttemptResult), w.Launching →
       cfg.walk outside fuel w s = (s', some result) → result.stop = Stop.deferred →
-      w.last = none ∧ result.hops = [] ∧ quotaRest result.skippedHops = true := by
+      w.last = none ∧ result.hops = []
+        ∧ (quotaRest result.skippedHops = true ∨ result.cause = some runSpendCause) := by
   intro fuel
   induction fuel with
   | zero => intro w s s' result _ ended; simp [walk] at ended
@@ -235,20 +262,32 @@ theorem walk_deferred (cfg : RouterConfig) (outside : Nat → HopOutside)
       rw [← ended.2] at deferred
       exact absurd deferred (spentOut_stop w launching)
     split at ended
+    · simp only [Prod.mk.injEq, Option.some.injEq] at ended
+      rw [← ended.2] at deferred ⊢
+      obtain ⟨none_, hops, cause⟩ := runSpentOut_deferred w launching deferred
+      exact ⟨none_, hops, Or.inr cause⟩
+    split at ended
     · rename_i s₁ early chosen
       simp only [Prod.mk.injEq, Option.some.injEq] at ended
       rw [← ended.2] at deferred ⊢
-      exact cfg.choose_deferred _ w s s₁ early launching chosen deferred
+      obtain ⟨none_, hops, quota⟩ := cfg.choose_deferred _ w s s₁ early launching chosen deferred
+      exact ⟨none_, hops, Or.inl quota⟩
     · rename_i s₁ w₁ route chosen
       have launching₁ := cfg.choose_launching _ w w₁ route s s₁ launching chosen
       split at ended
-      · rename_i s₂ late went
-        simp only [Prod.mk.injEq, Option.some.injEq] at ended
-        rw [← ended.2] at deferred
-        exact absurd deferred (cfg.landed_ended _ w₁ route s₁ s₂ late launching₁ (stops _ route _) went)
-      · rename_i s₂ w₂ went
-        obtain ⟨launching₂, ran⟩ := cfg.landed_launching _ w₁ w₂ route s₁ s₂ launching₁ (stops _ route _) went
-        exact absurd (ih w₂ s₂ s' result launching₂ ended deferred).1 ran
+      · simp only [Prod.mk.injEq, Option.some.injEq] at ended
+        rw [← ended.2] at deferred ⊢
+        obtain ⟨none₁, hops, cause⟩ := runSpentOut_deferred w₁ launching₁ deferred
+        have last₁ : w₁.last = w.last := cfg.choose_last _ w w₁ route s s₁ chosen
+        exact ⟨by rw [← last₁]; exact none₁, hops, Or.inr cause⟩
+      · split at ended
+        · rename_i s₂ late went
+          simp only [Prod.mk.injEq, Option.some.injEq] at ended
+          rw [← ended.2] at deferred
+          exact absurd deferred (cfg.landed_ended _ w₁ route s₁ s₂ late launching₁ (stops _ route _) went)
+        · rename_i s₂ w₂ went
+          obtain ⟨launching₂, ran⟩ := cfg.landed_launching _ w₁ w₂ route s₁ s₂ launching₁ (stops _ route _) went
+          exact absurd (ih w₂ s₂ s' result launching₂ ended deferred).1 ran
 
 /-- The stops the result of one launch on one hop has (`_run_as`): the launch's own, or
 `partial` for a launch stopped for its time whose outputs passed every check. -/
@@ -261,13 +300,14 @@ theorem hopStops_not_deferred {stop : Stop} (launched : stop ∈ hopStops) : sto
   · exact launchStops_not_deferred launch
 
 /-- An attempt ends deferred only when it launched nothing: it passed over every hop it
-could take, and one of them rests on its quota. Each launch ends with a stop of a launch,
-or as a partial result (`hopStops`). -/
+could take, and one of them rests on its quota; or the run spent its run spend cap, and the
+result's cause is `run_spend`. Each launch ends with a stop of a launch, or as a partial result
+(`hopStops`). -/
 theorem runWithFailover_deferred (cfg : RouterConfig) (outside : Nat → HopOutside) (spend : Spend)
-    (s s' : RouterState) (result : AttemptResult)
+    (runSpent : Bool) (s s' : RouterState) (result : AttemptResult)
     (launches : ∀ round route spend, ((outside round).launch route spend).stop ∈ hopStops)
-    (ended : cfg.runWithFailover outside spend s = (s', some result)) (deferred : result.stop = Stop.deferred) :
-    result.hops = [] ∧ quotaRest result.skippedHops = true := by
+    (ended : cfg.runWithFailover outside spend runSpent s = (s', some result)) (deferred : result.stop = Stop.deferred) :
+    result.hops = [] ∧ (quotaRest result.skippedHops = true ∨ result.cause = some runSpendCause) := by
   have stops : ∀ round route spend, ((outside round).launch route spend).stop ≠ Stop.deferred :=
     fun round route spend => hopStops_not_deferred (launches round route spend)
   have launching : ({ spend := spend } : Walk).Launching := by
@@ -283,11 +323,14 @@ theorem runWithFailover_deferred (cfg : RouterConfig) (outside : Nat → HopOuts
     | none => simp at ended
     | some r =>
       simp only [Option.map_some, Prod.mk.injEq, Option.some.injEq] at ended
-      have same : (r.afterSpend spend).stop = r.stop ∧ (r.afterSpend spend).hops = r.hops ∧
-          (r.afterSpend spend).skippedHops = r.skippedHops := by
-        unfold AttemptResult.afterSpend; split <;> exact ⟨rfl, rfl, rfl⟩
+      have same : ((r.afterSpend spend).afterRunSpend runSpent).stop = r.stop ∧
+          ((r.afterSpend spend).afterRunSpend runSpent).hops = r.hops ∧
+          ((r.afterSpend spend).afterRunSpend runSpent).skippedHops = r.skippedHops ∧
+          ((r.afterSpend spend).afterRunSpend runSpent).cause = r.cause := by
+        unfold AttemptResult.afterRunSpend AttemptResult.afterSpend
+        split <;> split <;> exact ⟨rfl, rfl, rfl, rfl⟩
       rw [← ended.2, same.1] at deferred
-      rw [← ended.2, same.2.1, same.2.2]
+      rw [← ended.2, same.2.1, same.2.2.1, same.2.2.2]
       exact (cfg.walk_deferred outside stops cfg.rounds { spend := spend } s s₁ r launching walked deferred).2
 
 /-- A look and a pick give the same route. -/

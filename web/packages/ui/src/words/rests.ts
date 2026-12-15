@@ -70,6 +70,8 @@ export function deferredText(cause: DeferralCause | null | undefined, recorded =
       return msg('Its earlier tasks wait for each other');
     case 'dependency_deferred':
       return msg('An earlier task was not run');
+    case 'run_spend':
+      return msg('Run cost limit reached');
     case 'rest': {
       const rests = byIdentity(cause.rests ?? []);
       if (!rests.length) return recorded;

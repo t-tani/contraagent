@@ -10,15 +10,24 @@ decide: the hops an attempt launches on along its kind's failover chain
 when it is deferred instead (`deferral`, `_passed_over`), which launch's result is the
 attempt's (`_own`), and whether a fresh attempt follows (`RetryingRunner.run`). Before each
 round the walk asks the task's spend cap (`Spend`), which every attempt of the task shares:
-once the task spent its cap, no later hop launches and no fresh attempt follows.
+once the task spent its cap, no later hop launches and no fresh attempt follows. The run spend
+cap (`RunSpend`), which the launches of every task share, is asked twice in a round: as the
+round begins, before anything else of it, whether the run spent its cap, and before the launch,
+what the reservation of the launch's cost gives. Once the run spent its cap, at either point,
+the attempt ends, with the result of its last launch, or deferred when it launched nothing
+(`Walk.runSpentOut`); a round that finds it spent out as it begins does not ask the breaker for
+a hop, so the attempt takes no probe it would not use. No fresh attempt follows a deferred
+attempt, nor one after which the run spent its cap (`AttemptResult.afterRunSpend`).
 
 One round of the code's loop is `choose`, up to the launch, and `landed`, after it. Both
-take what the round reads from outside (`HopOutside`): whether the task was cancelled, the
-clock, which credentials rest, what the launch gives, given the task's spend before it, and
-what other tasks did to the breaker meanwhile. A launch here is one hop: its rounds
-(`run_checked`) ask the spend cap each, and the launch's cost is theirs together. Left out:
+take what the round reads from outside (`HopOutside`): whether the run spent its run spend cap
+as the round began, whether the task was cancelled, the clock, which credentials rest, what the
+reservation under the run spend cap gave, what the launch gives, given the task's spend before
+it, and what other tasks did to the breaker meanwhile. A launch here is one hop: its rounds (`run_checked`) ask the spend cap each, and
+the launch's cost is theirs together; the reservation is that of its first round. Left out:
 a task of a kind with no chain, the members of a credential pool on one hop, the checks
-before the first hop, the tokens, the times and the reasons.
+before the first hop, the reservations of a hop's later rounds and their settles, which
+`Backends/Launch.lean` describes, the tokens, the times and the reasons.
 -/
 
 namespace Contraagent
@@ -60,7 +69,7 @@ structure Launched where
 
 /-- The result of an attempt, with the fields of `TaskResult` the walk decides: the label
 of the route it ran on, each launch, and each hop passed over. A deferred result has stop
-`deferred`, and `skippedHops` are the rests of its cause. -/
+`deferred`; `skippedHops` are the rests of its cause, or its `cause` is `run_spend`. -/
 structure AttemptResult where
   ok : Bool
   stop : String
@@ -68,17 +77,26 @@ structure AttemptResult where
   hops : List Hop := []
   skippedHops : List SkippedHop := []
   retryable : Bool := true
+  cause : Option DeferralCause := none
   deriving DecidableEq, Repr
 
-/-- What one round of the walk reads from outside. `cancelled`: `stop_requested()` as the
-round begins. `now`: the clock as the hop is picked and its launch begins. `rest`: why the
-credential of a route rests now, `none` when it does not. `launch`: what a launch on a
-route gives, given the task's spend before it. `meanwhile`: what other tasks did to the breaker during the launch. `ended`:
-the clock after the launch. -/
+/-- What one round of the walk reads from outside. `runSpent`: whether the run spent its run
+spend cap as the round begins (`RunSpend.spent_out`, which `_run_with_failover` asks first,
+beside the task's spend cap); `false`, the default, for a run with no cap or one that did not
+spend it. `cancelled`: `stop_requested()` as the round begins. `now`: the clock as the hop is picked and its launch begins. `rest`: why the
+credential of a route rests now, `none` when it does not. `grant`: what the reservation under
+the run spend cap gave before the launch, once it no longer waits (`RunSpend.reserve`): `some
+amount` when it was granted, with `amount` the most the launch may cost by the run's cap, or
+`none` for a run with no cap, the default; `none` when the run spent its cap. `launch`: what a
+launch on a route gives, given the task's spend before it; it runs under the cost cap
+`Spend.limitUnder` gives of that spend and the grant. `meanwhile`: what other tasks did to the
+breaker during the launch. `ended`: the clock after the launch. -/
 structure HopOutside where
+  runSpent : Bool := false
   cancelled : Bool := false
   now : Time
   rest : Route → Option RestWhy := fun _ => none
+  grant : Option (Option Cost) := some none
   launch : Route → Spend → Launched
   meanwhile : RouterState → RouterState := id
   ended : Time
@@ -169,6 +187,15 @@ def Walk.spentOut (w : Walk) : AttemptResult :=
   | some last, none => own last w.ran
   | none, _ => { ok := false, stop := "budget", hops := w.trail, skippedHops := w.skipped }
 
+/-- The attempt's result when the run spent its run spend cap before a round or before its
+launch (`RunSpend.spent_out`): that of its last launch, as when the task spent its own cap
+(`Walk.spentOut`), or, when it launched nothing, deferred with cause `run_spend`. The journal
+does not get a deferred attempt, and no fresh attempt follows it. -/
+def Walk.runSpentOut (w : Walk) : AttemptResult :=
+  match w.last with
+  | some _ => w.spentOut
+  | none => { ok := false, stop := Stop.deferred, skippedHops := w.skipped, cause := some runSpendCause }
+
 /-- What an attempt cost: its launches' costs together. -/
 def AttemptResult.cost (result : AttemptResult) : Cost :=
   (result.hops.map (·.cost)).sum
@@ -177,6 +204,13 @@ def AttemptResult.cost (result : AttemptResult) : Cost :=
 (`RetryingRunner.run`): no fresh attempt follows one after which the task spent its cap. -/
 def AttemptResult.afterSpend (result : AttemptResult) (spend : Spend) : AttemptResult :=
   if (spend.charge result.cost).admits then result else { result with retryable := false }
+
+/-- The result of an attempt after which the run spent its run spend cap when `runSpent`
+(`RetryingRunner.run`, which asks `RunSpend.spent_out` as the attempt ends): no fresh attempt
+follows it. The task's result is then this attempt's, its reason naming the cap; the reasons
+are left out. -/
+def AttemptResult.afterRunSpend (result : AttemptResult) (runSpent : Bool) : AttemptResult :=
+  if runSpent then { result with retryable := false } else result
 
 namespace RouterConfig
 
@@ -277,19 +311,25 @@ def landed (cfg : RouterConfig) (out : HopOutside) (w : Walk) (route : Route) (s
 /-- The rounds of the walk (`_run_with_failover`'s loop): the breaker after them and the
 attempt's result, `none` when `fuel` rounds did not end it. `outside` gives what each
 round reads, by the number of launches before it. A round begins by asking the task's spend
-cap: once the task spent it, the attempt ends (`Walk.spentOut`). -/
+cap: once the task spent it, the attempt ends (`Walk.spentOut`). It then asks whether the run
+spent its run spend cap, and before its launch it reserves under that cap: once the run spent
+it, at either point, the attempt ends (`Walk.runSpentOut`). -/
 def walk (cfg : RouterConfig) (outside : Nat → HopOutside) :
     Nat → Walk → RouterState → RouterState × Option AttemptResult
   | 0, _, s => (s, none)
   | fuel + 1, w, s =>
     let out := outside w.trail.length
     if !w.spend.admits then (s, some w.spentOut) else
+    if out.runSpent then (s, some w.runSpentOut) else
     match cfg.choose out w s with
     | (s, .inl result) => (s, some result)
     | (s, .inr (w, route)) =>
-      match cfg.landed out w route s with
-      | (s, .inl result) => (s, some result)
-      | (s, .inr w) => cfg.walk outside fuel w s
+      match out.grant with
+      | none => (s, some w.runSpentOut)
+      | some _ =>
+        match cfg.landed out w route s with
+        | (s, .inl result) => (s, some result)
+        | (s, .inr w) => cfg.walk outside fuel w s
 
 /-- The rounds an attempt takes at most: its 429s on the breaker's hops, then its own walk
 down the chain. -/
@@ -297,11 +337,12 @@ def rounds (cfg : RouterConfig) : Nat :=
   2 * cfg.routes.length + 1
 
 /-- One attempt of a task on its kind's chain (`_run_with_failover`), the task's spend
-being `spend` as it begins. -/
-def runWithFailover (cfg : RouterConfig) (outside : Nat → HopOutside) (spend : Spend) (s : RouterState) :
-    RouterState × Option AttemptResult :=
+being `spend` as it begins; `runSpent`: whether the run spent its run spend cap as the attempt
+ends, which `RetryingRunner.run` asks then. -/
+def runWithFailover (cfg : RouterConfig) (outside : Nat → HopOutside) (spend : Spend) (runSpent : Bool)
+    (s : RouterState) : RouterState × Option AttemptResult :=
   let (s, result) := cfg.walk outside cfg.rounds { spend := spend } s
-  (s, result.map (·.afterSpend spend))
+  (s, result.map fun r => (r.afterSpend spend).afterRunSpend runSpent)
 
 end RouterConfig
 
@@ -322,7 +363,8 @@ namespace RetryConfig
 
 /-- Whether a fresh attempt may follow an attempt that ended on `result`
 (`RetryingRunner.run`): not after one that ended well, was deferred, ended on a stop that
-another launch cannot change, or is not retryable. -/
+another launch cannot change, or is not retryable, as one after which the task spent its
+spend cap or the run its run spend cap is not. -/
 def again (cfg : RetryConfig) (result : AttemptResult) : Bool :=
   !(result.stop == Stop.deferred || result.ok || notRetried.contains result.stop ||
     (result.stop == "max_turns" && cfg.sameTurnCap) || !result.retryable)

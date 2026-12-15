@@ -784,7 +784,7 @@ ended the line that the cut appends left, and of each emitted rows log it ends t
 of a cut append that the resume reads is one a change the run makes appends. -/
 theorem Components.resume {cfg : PipelineConfig} {s : PipelineState} (h : Components cfg s) (env : PipelineEnv)
     (appending : Option TaskResult) (cut : s.CutWrites cfg env appending) : Components cfg (s.resume cfg env appending) := by
-  obtain ⟨noticesOnce, emittedOnce, noticesValid, emittedValid⟩ := cut
+  obtain ⟨noticesOnce, emittedOnce, noticesValid, emittedValid, _⟩ := cut
   refine ⟨.start, .attach .start, .empty, fun key => ?_, fun key => ?_, fun key => ?_, fun key => ?_⟩
   · have before : Notices.Reachable (s.noticesOf cfg key ++ cutRow cfg.noticeFormat env.noticesCut key) := by
       rcases cutRow_cases cfg.noticeFormat env.noticesCut key with none | ⟨row, one⟩
@@ -860,7 +860,7 @@ theorem Reachable.components {cfg : PipelineConfig} {began : PipelineState} {ids
   | nextRow env call id _ ih => exact ih.drive env (ih.driver.nextRow call id) _
   | closeRows env id _ ih => exact ih.drive env (ih.driver.closeRows id) _
   | pass env _ ih => exact ih.withQueue env (.passed _ _ _ ih.queue)
-  | done env id outcome waitS _ _ _ _ _ ih => exact ih.withQueue env (.ended _ _ _ _ _ _ ih.queue)
+  | done env id outcome waitS _ _ _ _ _ _ ih => exact ih.withQueue env (.ended _ _ _ _ _ _ ih.queue)
   | giveUp env _ ih => exact ih.withQueue env (.gaveUp _ _ ih.queue)
   | take key session point _ _ _ ih =>
     exact ih.withNotices _ _ (Notices.take_grows session point) (.take _ _ _ (ih.notices key))
@@ -876,6 +876,8 @@ theorem Reachable.components {cfg : PipelineConfig} {began : PipelineState} {ids
     · split
       · exact ⟨ih.queue, ih.driver.emitted key, ih.graph, ih.notices, ih.emitted, ih.noticesLogs, ih.emittedLogs⟩
       · exact ih
+  | reserve _ _ _ _ ih => exact ih.same rfl rfl rfl rfl rfl rfl
+  | settle _ _ _ _ ih => exact ih.same rfl rfl rfl rfl rfl rfl
   | personNotice key text _ ih => exact ih.withNotices _ _ (Notices.send_grows _ _ _ _) (.send _ _ _ _ _ (ih.notices key))
   | @notify _ _ s key text _ ih =>
     exact ih.withNotices _ _ (notifyChange_grows cfg s key text) (notifyChange_reaches cfg s key text (ih.notices key))

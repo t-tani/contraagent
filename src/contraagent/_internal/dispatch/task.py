@@ -282,7 +282,8 @@ class Deferral:
     was never queued), `no_capacity` (a claim capacity or its kind's cap is 0) and
     `dependency_cycle` (the tasks it comes after wait for each other, or for it); the first three name
     the time box's `flow_call` when the deadline is one's (`TimeBox`), not the run's. A
-    runner adds its own (`rest`: its credential rests, `CredentialRests`)."""
+    runner adds its own (`rest`: its credential rests, `CredentialRests`; `run_spend`: the run
+    spent its run spend cap, `RunSpend`)."""
 
     reason: str
     cause: DeferralCause

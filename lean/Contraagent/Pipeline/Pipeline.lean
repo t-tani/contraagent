@@ -3,6 +3,8 @@ import Contraagent.Dispatch.Flow
 import Contraagent.Runs.Notices
 import Contraagent.Runs.Emitted
 import Contraagent.Runs.Files
+import Contraagent.Runs.Spend
+import Contraagent.Backends.Launch
 import Contraagent.Execution.Run
 import Contraagent.Execution.Journal
 import Contraagent.Pipeline.Graph
@@ -13,12 +15,13 @@ import Contraagent.Pipeline.Graph
 What `Pipeline.run_async` of `src/contraagent/_internal/pipeline/pipeline.py` joins: the work
 queue (`Dispatch/Queue.lean`), the flow driver (`Dispatch/Flow.lean`), the task graph
 (`Pipeline/Graph.lean`), the notices of each task (`Runs/Notices.lean`), the emitted rows of
-each task (`Runs/Emitted.lean`), and the journal (`Execution/Run.lean`,
-`Execution/Journal.lean`), with the in-flight markers that a resume reads beside it. The
-journal, each task's notices and each task's emitted rows are logs of the run
-(`Runs/Files.lean`). The state of a run holds the state of each of these as its own description
-defines it, and changes it only through that description's functions. What the pipeline adds
-is the wiring between them, and the little state the wiring keeps.
+each task (`Runs/Emitted.lean`), the run spend cap (`Backends/Launch.lean`) with its spend log
+(`Runs/Spend.lean`), and the journal (`Execution/Run.lean`, `Execution/Journal.lean`), with the
+in-flight markers that a resume reads beside it. The journal, each task's notices, each task's
+emitted rows and the spend log are logs of the run (`Runs/Files.lean`). The state of a run holds
+the state of each of these as its own description defines it, and changes it only through that
+description's functions. What the pipeline adds is the wiring between them, and the little state
+the wiring keeps.
 
 A log of the run holds rows, each written as a line in the format of its rows (`RowFormat`),
 and a reader reads the rows of its complete lines that parse (`Log.rows`, `parse_rows`). The
@@ -89,10 +92,20 @@ queued in the current invocation, no session of it ran in the invocation, and th
 event will begin a new life when the current one ended; a notice of flow code then begins that
 life first, so the task's sessions are handed it.
 
+The launches of a run's tasks share one run spend cap (`max_run_spend_usd`, `RunSpend`). While
+a task runs, each round of its launches reserves what the launch may cost before the launch
+starts (`reserve`), and settles the reservation with what the launch cost after it (`settle`).
+A reservation granted under the cap appends a `reserved` row to the spend log, and a settle a
+`charged` row; with no cap, a settle appends its `charged` row only. A task holds one
+reservation at most, for it launches one round at a time, and a runner settles every round's
+reservation before it returns its task's outcome. Once the run spent its cap, the queue defers
+every task as it would start it, with the cause `run_spend` (`queueEnv`), before it asks the
+runner's own `deferral`: a deferral writes no journal row, so a later resume runs the task.
+
 A resume begins a new invocation of the same run (`resume`). The earlier invocation may have
 ended in a power loss that cut the last append of a log: of the journal, the row of an attempt
-of a task that ran; of a notices log or an emitted rows log, one row a change the run makes
-appends; the outside answers which rows, and how many of their bytes reached the disk
+of a task that ran; of a notices log, an emitted rows log or the spend log, one row a change the
+run makes appends; the outside answers which rows, and how many of their bytes reached the disk
 (`Log.append`). The resume ends the line with no end of every log (`Log.endLine`,
 `Run._end_cut_lines`): a row whole but for its newline is read from then on, and the first bytes
 of a row are a line that is no row. It reads the journal's rows (`journalRows`), and of them
@@ -100,13 +113,16 @@ each key's place, which the new driver orders the results of skipped tasks by (`
 each key's last row, read once, as `resume_skip` reads it (`lastRows`). It reads the in-flight
 markers, of which the outside answers those that do not read, and from them and the rows the
 keys whose attempts the end cut (`unfinishedKeys`); it keeps the markers of those keys and
-removes the rest (`_clear_inflight`). It begins a new queue, a new driver and a new graph, which
-the flow builds again, and closes every notices log, before anything is queued. A journal that
-cannot be read stops the run (`Journal.read`, `foundRows`): no invocation begins.
+removes the rest (`_clear_inflight`). It reads the spend log, appends a `charged` row of each
+reservation that no `charged` row settles, at its amount (`chargeUnsettled`), and
+begins the run spend cap with what the rows then charge and no reservation held: the cap counts
+every invocation of the run. It begins a new queue, a new driver and a new graph, which the flow
+builds again, and closes every notices log, before anything is queued. A journal that cannot be
+read stops the run (`Journal.read`, `foundRows`): no invocation begins.
 
-The journal, the markers, the notices and the emitted rows are files of the run directory,
-and stay as they are across invocations. The notices and the emitted rows are held by key: a
-key with no entry has an empty log.
+The journal, the markers, the notices, the emitted rows and the spend log are files of the run
+directory, and stay as they are across invocations. The notices and the emitted rows are held by
+key: a key with no entry has an empty log.
 
 Left out: how `task_of` computes what the graph's description leaves out of a task (its
 params, its fingerprint, its claims, its priority and its time boxes), which the outside
@@ -114,19 +130,22 @@ answers as the task (`PipelineEnv.task`); the runner's hops and the rows of the
 attempts before the last of one running period (a resume reads each key's last row); the
 monitor's records (`plan.jsonl`, `deferred.jsonl`, the flow calls) and `launches.jsonl`, the
 routing plan, the services, threads and real time; the values of rows and notices, and the JSON
-of their lines; an append to a notices log or an emitted rows log that fails while the run goes
-on, which leaves a line cut short that no reader reads as a row, so a begin of a life that fails
-is described as one that writes its `began` row whole or nothing (`PipelineEnv.beginFails`,
-`PipelineEnv.beganWritten`); a marker that cannot be written, which keeps its task from starting; of a marker, what
-it holds but its place (`journal_rows`), such as the process that a marker written again as a
+of their lines; an append to a notices log, an emitted rows log or the spend log that fails while
+the run goes on, which leaves a line cut short that no reader reads as a row, so a begin of a life
+that fails is described as one that writes its `began` row whole or nothing
+(`PipelineEnv.beginFails`, `PipelineEnv.beganWritten`); a marker that cannot be written, which
+keeps its task from starting; of a marker, what it holds but its place (`journal_rows`), such as the process that a marker written again as a
 deferral keeps it names no more; a marker that names no place, as one of an earlier release
 does; the time before the driver attaches to the queue, after the routing and the preflight, in
 which the tasks flow code creates wait in its outbox (the description begins attached); a notice
 of flow code to a task not queued yet as two appends, the new life and the send (`notify` makes
-them one change); the poll of a pass as one call (it is several `poll` steps); the run's end, its
-signals and its teardown, which closes every notices log; and a run that resumes from another
-(`resume_from`). `lean/README.md` ("What stays outside the proofs") says why none of these
-changes a theorem.
+them one change); the poll of a pass as one call (it is several `poll` steps); which round of
+which launch a reservation and a settle belong to, and the wait of a reservation that does not fit
+(`Execution/Runner.lean` describes the rounds; here a reservation and a settle are steps of a task
+that runs, and a wait changes nothing); a resume given another run spend cap (the description
+holds one cap for the run); the run's end, its signals and its teardown, which closes every
+notices log; and a run that resumes from another (`resume_from`). `lean/README.md` ("What stays
+outside the proofs") says why none of these changes a theorem.
 -/
 
 namespace Contraagent
@@ -135,17 +154,21 @@ namespace Contraagent
 `emits key`: whether the kind of the task of `key` declares emitted rows (`emits=`).
 `maxEmitted key`: the most rows a life of that task may hold (`max_emitted`). `maxNotices key`,
 `maxLength key`: the caps of the notices flow code sends that task, its kind's (`notice_caps`).
-`format`, `noticeFormat`, `emittedFormat`: how a row of the journal, of a notices log and of an
-emitted rows log is written as a line of its log and read back (`RowFormat`). -/
+`maxRunSpend`: the run spend cap (`max_run_spend_usd`), `none` for none.
+`format`, `noticeFormat`, `emittedFormat`, `spendFormat`: how a row of the journal, of a notices
+log, of an emitted rows log and of the spend log is written as a line of its log and read back
+(`RowFormat`). -/
 structure PipelineConfig where
   queue : QueueConfig
   format : RowFormat JournalRow
   noticeFormat : RowFormat NoticeRow
   emittedFormat : RowFormat EmittedRow
+  spendFormat : RowFormat SpendRow
   emits : Key → Bool
   maxEmitted : Key → Option Nat
   maxNotices : Key → Option Nat
   maxLength : Key → Option Nat
+  maxRunSpend : Option Cost
 
 /-- What the outside answers during one step. `queue`: the answers of the queue's callbacks;
 its `followUp` and `skip` are not read, for the run gives its own (`PipelineState.queueEnv`).
@@ -161,10 +184,12 @@ write while the run goes on, and the append raises; a power loss cuts the write 
 `markerUnread key`: as a resume reads the in-flight markers, whether the marker of `key` does not
 read (`unfinished_keys`). `noticesCut`, `emittedCut`: as a resume follows a power loss, the rows
 the run was appending to notices logs and to emitted rows logs then, each with its key and how
-many bytes of the append reached the disk, one at most of each log. `beginFails key`: of a task
-of `key` that starts in the step and whose life of emitted rows the run begins, whether that
-begin fails (`Run._begin_life`); `beganWritten key`: of a begin that fails, whether its `began`
-row reached the file whole before it failed, as when the flush after the write raises. -/
+many bytes of the append reached the disk, one at most of each log; `spendCut`, the row the run
+was appending to the spend log then, with how many bytes of the append reached the disk.
+`beginFails key`: of a task of `key` that starts in the step and whose life of emitted rows the
+run begins, whether that begin fails (`Run._begin_life`); `beganWritten key`: of a begin that
+fails, whether its `began` row reached the file whole before it failed, as when the flush after
+the write raises. -/
 structure PipelineEnv where
   queue : QueueEnv
   now : Time
@@ -177,6 +202,7 @@ structure PipelineEnv where
   markerUnread : Key → Bool
   noticesCut : List (Key × NoticeRow × Nat) := []
   emittedCut : List (Key × EmittedRow × Nat) := []
+  spendCut : Option (SpendRow × Nat) := none
   beginFails : Key → Bool := fun _ => false
   beganWritten : Key → Bool := fun _ => false
 
@@ -194,7 +220,9 @@ of that life the queue's poll gave the driver; `unfinished`, the keys whose atte
 the previous invocation cut, as the resume read them (`Run._unfinished`); `replay`, each key's
 place in the journal as the current invocation began (`places`), which the driver orders the
 results of skipped tasks by; `lastRows`, each key's last journal row as the current invocation
-began, which the resume's skip and the result of a skipped task read (`resume_skip`). -/
+began, which the resume's skip and the result of a skipped task read (`resume_skip`).
+`runSpend`: the run spend cap of the current invocation, with what the run spent and the
+reservations held. `spend`: the spend log, `spend.jsonl`. -/
 structure PipelineState where
   queue : QueueState := {}
   driver : FlowDriverState := ({} : FlowDriverState).attach
@@ -208,6 +236,8 @@ structure PipelineState where
   unfinished : List Key := []
   replay : List (Key × Nat) := []
   lastRows : List JournalRow := []
+  runSpend : RunSpend := {}
+  spend : Log := {}
   deriving Repr
 
 /-- What the graph decides of a task (`GraphNode.task`): its kind, its unit, its key, the tasks
@@ -368,12 +398,15 @@ def resumeEnv (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) : R
   emittedCount := emittedCounts (s.emittedOf cfg)
 
 /-- The queue's callbacks in a call of the queue: the outside's answers, a `follow_up` that
-queues nothing, and the resume's `skip` over each key's last journal row as the invocation
-began. -/
+queues nothing, the resume's `skip` over each key's last journal row as the invocation began,
+and a `deferral` that defers every task with the cause `run_spend` once the run spent its run
+spend cap, before it asks the runner's own. -/
 def queueEnv (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) : QueueEnv :=
   { env.queue with
     followUp := fun _ => []
-    skip := fun task => (resumeSkip (s.resumeEnv cfg env) s.lastRows {} task).2 }
+    skip := fun task => (resumeSkip (s.resumeEnv cfg env) s.lastRows {} task).2
+    deferral := fun task =>
+      if s.runSpend.spentOut then some { cause := runSpendCause } else env.queue.deferral task }
 
 /-- The result the driver keeps of a task that finished (`FlowDriver.follow_up`): of a task a
 resume skipped, the result the resume gives (`skippedResult`); of any other, its key and its
@@ -478,6 +511,39 @@ def poll (s : PipelineState) (cfg : PipelineConfig) (key : Key) : PipelineState 
     if count < lifeRows (s.emittedOf cfg key) then { s.withPolled key (count + 1) with driver := s.driver.emitted key }
     else s
 
+/-- The rows of the spend log, as its readers read them: the complete lines that parse. -/
+def spendOf (s : PipelineState) (cfg : PipelineConfig) : List SpendRow :=
+  s.spend.rows cfg.spendFormat
+
+/-- The rows a reservation appends to the spend log: a `reserved` row of a grant of an amount,
+nothing of a grant with no cap, a wait or a run spent out. -/
+def reservedRows (key : Key) : RunGrant → List SpendRow
+  | .granted (some amount) => [.reserved key amount]
+  | _ => []
+
+/-- A round of a launch of the task of `key` reserves `need` under the run spend cap
+(`RunSpend.reserve`): the reservation it is granted is appended to the spend log, every byte of
+it, before the launch starts. -/
+def reserve (s : PipelineState) (cfg : PipelineConfig) (key : Key) (need : Option Cost) : PipelineState :=
+  { s with
+    runSpend := (s.runSpend.reserve key need).1
+    spend := s.spend.changeRows cfg.spendFormat fun rows =>
+      rows ++ reservedRows key (s.runSpend.reserve key need).2 }
+
+/-- A launch of the task of `key` that cost `cost` settles its reservation (`RunSpend.settle`):
+its `charged` row is appended to the spend log, every byte of it. -/
+def settle (s : PipelineState) (cfg : PipelineConfig) (key : Key) (cost : Cost) : PipelineState :=
+  { s with
+    runSpend := s.runSpend.settle key cost
+    spend := s.spend.changeRows cfg.spendFormat fun rows => rows ++ [.charged key cost] }
+
+/-- The spend log as a resume reads it: the row the run was appending as the earlier invocation
+ended, of which the bytes `env.spendCut` names reached the disk, then the end of the line with no
+end (`Log.endLine`). -/
+def spendRead (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) : Log :=
+  (s.spend.append (env.spendCut.map fun cut => cfg.spendFormat.render cut.1).toList
+    ((env.spendCut.map (·.2)).getD 0)).endLine
+
 /-- The in-flight markers as a resume reads them (`unfinished_keys`, `readMarker`), given the
 rows of the journal: a marker that does not read names its task by its file when a row has its
 key, and is placed after every row; one whose key no row has gives nothing. -/
@@ -493,16 +559,20 @@ it reads them, the resume ends the line with no end of every log (`Log.endLine`,
 `Run._end_cut_lines`): a row whole but for its newline is read from then on, and the first bytes
 of a row are a line that is no row. It reads the journal's rows and the in-flight markers
 (`markersRead`), and from them the keys whose attempts the end cut (`unfinishedKeys`); it keeps
-the markers of those keys and removes the rest (`_clear_inflight`). It begins a new queue and a
-new driver, attached; a new graph; no attempt whose row could not be written; each key's place in
-the journal and each key's last journal row; nothing polled; and every notices log closed, before
-anything is queued. -/
+the markers of those keys and removes the rest (`_clear_inflight`). It reads the spend log, of
+which the bytes `env.spendCut` names of the row under way reached the disk (`spendRead`), appends
+a `charged` row of each reservation that no `charged` row settles, at its amount (`chargeUnsettled`),
+and begins the run spend cap with what the rows then charge and no reservation held. It begins a
+new queue and a new driver, attached; a new graph; no attempt whose row could not be written;
+each key's place in the journal and each key's last journal row; nothing polled; and every
+notices log closed, before anything is queued. -/
 def resume (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appending : Option TaskResult) :
     PipelineState :=
   let journal :=
     (s.journal.append (appending.map fun r => cfg.format.render (s.rowOf cfg env r)).toList env.written).endLine
   let rows := journalRows cfg.format journal
   let unfinished := unfinishedKeys rows (markersRead env rows s.inflight)
+  let spend := (s.spendRead cfg env).changeRows cfg.spendFormat fun rows => rows ++ chargeUnsettled rows
   { s with
     queue := {}
     driver := ({} : FlowDriverState).attach
@@ -516,11 +586,35 @@ def resume (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appen
     polled := []
     notices := (cutLogs cfg.noticeFormat s.notices env.noticesCut).map fun entry =>
       (entry.1, entry.2.endLine.changeRows cfg.noticeFormat Notices.close)
-    emitted := (cutLogs cfg.emittedFormat s.emitted env.emittedCut).map fun entry => (entry.1, entry.2.endLine) }
+    emitted := (cutLogs cfg.emittedFormat s.emitted env.emittedCut).map fun entry => (entry.1, entry.2.endLine)
+    spend := spend
+    runSpend := { cap := cfg.maxRunSpend, spent := spentOf (spend.rows cfg.spendFormat) } }
 
 /-- Whether the task of `key` runs. -/
 def runs (s : PipelineState) (key : Key) : Bool :=
   s.queue.running.any (·.task.key == key)
+
+/-- Whether a round of a launch of the task of `key` may reserve `need` in `s`: the task runs and
+has what it needs to start (`unbegun`), it holds no reservation, for it launches one round at a
+time, and `need` is not below 0, for a round reserves only while the task may still spend
+(`Spend.admits`), and a launch's own cost cap is not below 0. -/
+def Reserves (s : PipelineState) (cfg : PipelineConfig) (key : Key) (need : Option Cost) : Prop :=
+  s.runs key = true ∧ s.unbegun cfg key = false ∧ key ∉ s.runSpend.held.map (·.1)
+    ∧ ∀ n, need = some n → 0 ≤ n
+
+/-- Whether a launch of the task of `key` that cost `cost` may settle in `s`: the task runs and
+has what it needs to start, a launch costs at least nothing, and under a cap the launch was
+granted a reservation, which the key holds. -/
+def Settles (s : PipelineState) (cfg : PipelineConfig) (key : Key) (cost : Cost) : Prop :=
+  s.runs key = true ∧ s.unbegun cfg key = false ∧ 0 ≤ cost
+    ∧ (s.runSpend.cap = none ∨ key ∈ s.runSpend.held.map (·.1))
+
+/-- Whether `row` is what a change of the spend log that the run makes in `s` appends: the
+`reserved` row of a reservation granted to a round that may reserve, or the `charged` row of a
+settle that may settle. -/
+def SpendNext (cfg : PipelineConfig) (s : PipelineState) (row : SpendRow) : Prop :=
+  (∃ key need, s.Reserves cfg key need ∧ reservedRows key (s.runSpend.reserve key need).2 = [row])
+    ∨ ∃ key cost, s.Settles cfg key cost ∧ row = .charged key cost
 
 /-- How many events of `log` tell of a task of `key` as queued. -/
 def queuedOf (key : Key) (log : List QueueEvent) : Nat :=
@@ -565,19 +659,22 @@ def EmittedNext (cfg : PipelineConfig) (s : PipelineState) (key : Key) (next : L
       ∧ ∃ attempt session, next = (Emitted.emit (cfg.maxEmitted key) attempt session (s.emittedOf cfg key)).1)
   ∨ ((s.polled.lookup key).isSome = true ∧ next = Emitted.finish (s.emittedOf cfg key))
 
-/-- What a power loss may have cut as an invocation ended in `s`, of the notices logs and the
-emitted rows logs (`PipelineEnv.noticesCut`, `PipelineEnv.emittedCut`), as the run was appending
-the journal row of the result `appending`: an append of one row at most to each log; and a row
-every byte of which reached the disk is one a change the run makes in `s` appends (`NoticesNext`,
-`EmittedNext`). No take of the notices of the task whose row the run was appending is under way:
-an attempt's sessions end before its row is recorded. -/
+/-- What a power loss may have cut as an invocation ended in `s`, of the notices logs, the
+emitted rows logs and the spend log (`PipelineEnv.noticesCut`, `PipelineEnv.emittedCut`,
+`PipelineEnv.spendCut`), as the run was appending the journal row of the result `appending`: an
+append of one row at most to each log; and a row every byte of which reached the disk is one a
+change the run makes in `s` appends (`NoticesNext`, `EmittedNext`, `SpendNext`). No take of the
+notices of the task whose row the run was appending is under way: an attempt's sessions end
+before its row is recorded. -/
 def CutWrites (cfg : PipelineConfig) (s : PipelineState) (env : PipelineEnv) (appending : Option TaskResult) : Prop :=
   (env.noticesCut.map (·.1)).Nodup ∧ (env.emittedCut.map (·.1)).Nodup
   ∧ (∀ key row written, (key, row, written) ∈ env.noticesCut → (cfg.noticeFormat.render row).length ≤ written →
       s.NoticesNext cfg key (s.noticesOf cfg key ++ [row])
         ∧ ∀ r, appending = some r → r.task.key = key → ∀ session point numbers, row ≠ .handed session point numbers)
-  ∧ ∀ key row written, (key, row, written) ∈ env.emittedCut → (cfg.emittedFormat.render row).length ≤ written →
-      s.EmittedNext cfg key (s.emittedOf cfg key ++ [row])
+  ∧ (∀ key row written, (key, row, written) ∈ env.emittedCut → (cfg.emittedFormat.render row).length ≤ written →
+      s.EmittedNext cfg key (s.emittedOf cfg key ++ [row]))
+  ∧ ∀ row written, env.spendCut = some (row, written) → (cfg.spendFormat.render row).length ≤ written →
+      s.SpendNext cfg row
 
 end PipelineState
 

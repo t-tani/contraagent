@@ -31,6 +31,7 @@ lake exe contraagent-lean logs         # the same for a run's log
 lake exe contraagent-lean changes      # the same for two tasks' changes patterns
 lake exe contraagent-lean notices      # the same for a task's notices
 lake exe contraagent-lean emitted      # the same for a task's emitted rows
+lake exe contraagent-lean spend        # the same for the run spend cap and the run's spend log
 lake exe contraagent-lean trace        # checks the logs of queues that ran, one JSON line each, against what is proved of the queue
 ```
 
@@ -59,6 +60,7 @@ uv run python tests/lean/logs_scenarios.py                       # rewrites test
 uv run python tests/lean/changes_scenarios.py                    # rewrites tests/lean/changes_scenarios.jsonl
 uv run python tests/lean/notices_scenarios.py                    # rewrites tests/lean/notices_scenarios.jsonl
 uv run python tests/lean/emitted_scenarios.py                    # rewrites tests/lean/emitted_scenarios.jsonl
+uv run python tests/lean/spend_scenarios.py                      # rewrites tests/lean/spend_scenarios.jsonl
 ```
 
 ## Files
@@ -160,6 +162,7 @@ uv run python tests/lean/logs_scenarios.py
 uv run python tests/lean/changes_scenarios.py
 uv run python tests/lean/notices_scenarios.py
 uv run python tests/lean/emitted_scenarios.py
+uv run python tests/lean/spend_scenarios.py
 ```
 
 A scenario of the flow driver holds the calls that a run of its flow made on the

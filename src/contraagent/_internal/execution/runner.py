@@ -18,6 +18,12 @@ Every launch of a task asks the task's spend cap first (`Spend`, its kind's
 `max_spend_usd`), which `RetryingRunner` gives each attempt of the task (`spending`): the
 walk before each hop, a pool before each member, `run_checked` before each round. Once the
 task spent its cap, no later hop, round or attempt launches.
+
+Every launch round of every task also reserves its share of the run spend cap before it
+launches (`RunSpend`, the run's `max_run_spend_usd`, which every task of the runner
+shares), in `run_checked`, and is settled after it. Once the run spent its cap, no later
+hop, round or attempt of any task launches: a task that launched nothing in its attempt is
+deferred (`run_spend`), as the queue defers a task that would start then (`deferral`).
 `lean/Contraagent/Execution/Runner.lean` describes the walk and the attempts.
 """
 
@@ -41,10 +47,21 @@ from typing import Any
 from contraagent._internal.backends import notice_hooks, plugin_files
 from contraagent._internal.backends.base import Backend, exit_dir, safe_label
 from contraagent._internal.backends.credentials import AMBIENT, Credential, Pool
-from contraagent._internal.backends.launch import Launch, LaunchResult, Limits, Spend, Stop, spend_in_force, spending
+from contraagent._internal.backends.launch import (
+    Launch,
+    LaunchResult,
+    Limits,
+    NotReserved,
+    RunSpend,
+    Spend,
+    SpendNotRecorded,
+    Stop,
+    spend_in_force,
+    spending,
+)
 from contraagent._internal.backends.process import signal_of, stop_requested, stopped_by
 from contraagent._internal.contracts import mcp_server
-from contraagent._internal.contracts.calls import CallFile, told_words
+from contraagent._internal.contracts.calls import CallFile, cost_words, told_words
 from contraagent._internal.contracts.contract import check_input, fold_spend, record_contracts, run_checked
 from contraagent._internal.dispatch.interceptors import ResultEnricher, TaskScope, enriched
 from contraagent._internal.dispatch.records import DeferralCause, Hop, Rest, SafetyStop, SkippedHop, TokenUsage
@@ -87,6 +104,13 @@ def _rest_deferral(rests: Sequence[SkippedHop]) -> Deferral:
     """A task deferred because the credential of every hop it could take rests: `rest`,
     with each hop passed over and its rest."""
     return Deferral("; ".join(_texts(rests)), DeferralCause(cause="rest", rests=tuple(rests)))
+
+
+def _run_spend_deferral(run: RunSpend) -> Deferral:
+    """A task deferred because the run spent its run spend cap: `run_spend`."""
+    note = run.reached()
+    reason = f"the run spent its run spend cap ({note})" if note else "the run spent its run spend cap"
+    return Deferral(reason, DeferralCause(cause="run_spend"))
 
 
 def _quota_rest(rests: Sequence[Rest]) -> bool:
@@ -239,6 +263,10 @@ class AgentRunner:
         self.scopes = tuple(scopes)
         self.enrichers = tuple(enrichers)
         self.rests = rests
+        #: The run's spend and its run spend cap (`RunSpend`), which every launch round of every
+        #: task reserves from and is settled with; the run that makes the runner sets it
+        #: (`Run.agent_runner`), else it has no cap and records nothing.
+        self._run_spend = RunSpend()
         self._changes = ChangesEnricher(self.adapter.changes, self.cwd, keep=self._keeps_failed_changes)
         self._defined: set[str] = set()
         #: Where a record that cannot be written is reported; the run that makes the runner sets it.
@@ -447,9 +475,18 @@ class AgentRunner:
         result = self._refuse(task, Stop.AUTH_FAILED, "; ".join(_texts(skipped)))
         return replace(result, skipped_hops=tuple(skipped))
 
+    def run_spent(self) -> Deferral | None:
+        """The deferral of every task the queue would start once the run spent its run spend
+        cap (`run_spend`), a Python task's too; None while it did not."""
+        return _run_spend_deferral(self._run_spend) if self._run_spend.spent_out() else None
+
     def deferral(self, task: Task) -> Deferral | None:
-        """Why this task cannot launch now: every hop it could take, from the one its kind's
-        router picks on, is on a resting credential. None when one is not, or nothing rests."""
+        """Why this task cannot launch now: the run spent its run spend cap (`run_spend`), or
+        every hop it could take, from the one its kind's router picks on, is on a resting
+        credential. None when neither holds."""
+        spent = self.run_spent()
+        if spent is not None:
+            return spent
         if self.rests is None:
             return None
         router = self.router_for(task)
@@ -497,6 +534,8 @@ class AgentRunner:
         spend = spend_in_force()
         if spend is None:
             spend = Spend(cap=self.config(task).max_spend_usd)
+        if spend.run is None:  # its launch rounds reserve from the run's spend
+            spend.run, spend.key = self._run_spend, task.key
         try:
             with contextlib.ExitStack() as stack:
                 stack.enter_context(failures.reported_to(self._report))
@@ -505,7 +544,7 @@ class AgentRunner:
                     stack.enter_context(scope(task))
                 result = self._run(task, spend)
             if mark.is_set() and not result.ok:  # its launch was stopped, or never started
-                result = replace(result, stop=STOP_CANCELLED, reason=CANCELLED_REASON, retryable=False)
+                result = replace(result, stop=STOP_CANCELLED, reason=CANCELLED_REASON, retryable=False, cause=None)
         finally:
             if not mark.is_set():
                 with self._stops_lock:
@@ -525,8 +564,10 @@ class AgentRunner:
         """Stop `task` (`WorkQueue.cancel`): the launch it runs stops within a second, through
         `run_process` (a backend that runs its process otherwise may run to its end), and none
         of it launches after; its attempt ends `cancelled`, unless it had already succeeded.
-        From any thread."""
+        A round of it that waits to reserve its share of the run spend cap (`RunSpend.reserve`)
+        is woken, and launches nothing. From any thread."""
         self._stop_mark(task).set()
+        self._run_spend.wake()
 
     def _stop_mark(self, task: Task) -> threading.Event:
         with self._stops_lock:
@@ -581,12 +622,14 @@ class AgentRunner:
             return self._refuse(task, Stop.INVALID_INPUT, f"invalid input: {'; '.join(bad)}")
         router = self.router_for(task)
         if router is None:
-            if not spend.admits():
+            if not spend.admits() or spend.run_spent_out():
                 return self._spent_out(task, spend, None, None, [], [])
             rest = self._rest(task, None)
             if rest:
                 return self._passed_over(task, [SkippedHop(**r.to_dict()) for r in rest])
             result = self._run_once(task, None, spend)
+            if result.stop == STOP_DEFERRED:  # nothing launched: the run spent its run spend cap
+                return result
             o = result.launch_result
             if o is not None:
                 label = Route(o.agent, o.model, o.credential).label(1, 1)
@@ -604,13 +647,17 @@ class AgentRunner:
         skipped: Sequence[SkippedHop],
     ) -> TaskResult:
         """The attempt's result when the task spent its spend cap before a hop
-        (`Spend.admits`): that of its last launch, on the route of that launch, or `budget`
-        when it launched nothing (`Walk.spentOut` in `Runner.lean`)."""
+        (`Spend.admits`), or the run spent its run spend cap (`RunSpend.spent_out`): that of its
+        last launch, on the route of that launch; when it launched nothing, `budget` for the
+        task's cap, deferred (`run_spend`) for the run's, with the hops it passed over either way
+        (`Walk.spentOut`, `Walk.runSpentOut` in `Runner.lean`)."""
         note = spend.reached()
         if last is None:
+            if spend.admits():  # the run's cap: the task runs on a resume
+                return replace(TaskResult.deferred(task, _run_spend_deferral(self._run_spend)), skipped_hops=tuple(skipped))
             return replace(self._refuse(task, Stop.BUDGET, note), hops=tuple(trail), skipped_hops=tuple(skipped))
         route = trail[-1].route if trail else last.route
-        reason = "; ".join(r for r in (last.reason, f"no later hop launches: {note}") if r)
+        reason = "; ".join(r for r in (last.reason, f"no later hop launches: {note}" if note else "") if r)
         return self._own(replace(last, route=route, reason=reason), ran)
 
     def _run_with_failover(self, task: Task, router: Router, spend: Spend) -> TaskResult:
@@ -618,8 +665,9 @@ class AgentRunner:
         other failure (`_fails_over`) moves only this task to the next hop for its stop
         (`Route.takes`). A hop refused for its credential (`auth_failed`) after a hop that
         ran does not end the attempt on its own stop: the attempt ends on the stop of the
-        last hop that ran (`_own`). Each hop first asks the task's spend cap: once the task
-        spent it, the attempt ends (`_spent_out`)."""
+        last hop that ran (`_own`). Each hop first asks the task's spend cap and the run's: once
+        the task spent its own or the run its run spend cap, the attempt ends (`_spent_out`),
+        as it does when the hop's first round finds the run spent out."""
         hops = 0
         prior_reason = ""  # what an earlier hop already said about this task
         pinned = None  # this task's own walk after a failure other than a 429
@@ -630,7 +678,7 @@ class AgentRunner:
         last: TaskResult | None = None
         ran: tuple[TaskResult, str] | None = None  # the last hop not refused for its credential, and its label
         while True:
-            if not spend.admits():  # the task spent its cap: no later hop launches
+            if not spend.admits() or spend.run_spent_out():  # the task or the run spent its cap: no later hop launches
                 return self._spent_out(task, spend, last, ran, trail, skipped)
             if last is not None and stop_requested():  # cancelled: no later hop launches
                 return self._own(last, ran)
@@ -659,6 +707,8 @@ class AgentRunner:
                 _logger.info(f"[route] {task.key}: starting on {label}; {router.label_of(router.routes[0])} rests after a 429")
             started = router.now()
             result = self._run_once(task, route, spend)
+            if result.stop == STOP_DEFERRED:  # nothing launched on the hop: the run spent its run spend cap
+                return self._spent_out(task, spend, last, ran, trail, skipped)
             trail.append(_hop(label, result, self.limits(task)))
             stopped = self._safety_failover(task, result)  # before the fold: this hop's own
             refused = result.stop == Stop.AUTH_FAILED and ran is not None
@@ -783,7 +833,9 @@ class AgentRunner:
         refused for its credential (`auth_failed`) rests on the route for the run, and the
         next one launches at once. With every member cooling or resting the result is the
         last member's, and the route's own failover (the Router) takes over. A member after
-        the first launches only while the task's spend cap admits it."""
+        the first launches only while the task's spend cap admits it and the run did not spend
+        its run spend cap; a member whose first round finds the run spent out launches nothing
+        (`deferred`), and the pool ends on the member before it, if one launched."""
         tried: dict[str, str] = {}  # each member that launched and did not run: its label, and `rate limited` or `refused`
         last: TaskResult | None = None
         spent = 0.0  # time on members that did not run, counted in the result
@@ -797,7 +849,7 @@ class AgentRunner:
             else set()
         )
         while True:
-            if last is not None and not spend.admits():  # the task spent its cap: no other member launches
+            if last is not None and (not spend.admits() or spend.run_spent_out()):  # no other member launches
                 return replace(last, reason="; ".join(r for r in (last.reason, spend.reached()) if r)[:240])
             member = pool.pick(model, exclude=[*tried, *resting])
             if member is None:
@@ -808,8 +860,10 @@ class AgentRunner:
                     last = replace(last, reason=reason)
                 return last
             prior = last.launch_result if last is not None else None
-            last = self._run_as(task, route, member, spend)
-            last = replace(last, wall_s=last.wall_s + spent)
+            this = self._run_as(task, route, member, spend)
+            if this.stop == STOP_DEFERRED:  # nothing launched: the run spent its run spend cap
+                return this if last is None else replace(last, reason="; ".join(r for r in (last.reason, spend.reached()) if r)[:240])
+            last = replace(this, wall_s=this.wall_s + spent)
             if prior is not None and last.launch_result is not None:
                 fold_spend(prior, last.launch_result)  # members that did not run spent tokens too
             if last.stop not in (Stop.RATE_LIMITED, Stop.AUTH_FAILED):
@@ -900,7 +954,12 @@ class AgentRunner:
         backend's `LaunchResult`, but for a launch stopped on one of its kind's `partial_on`
         whose outputs passed every check (`CheckedLaunch.partial`): ok, stop `partial`, its
         reason the launch's stop (`timeout`, `stalled`). A domain's own progress verdict is a
-        `ResultEnricher`'s job."""
+        `ResultEnricher`'s job. When its first round reserves nothing of the run spend cap
+        (`NotReserved`), nothing launched: the result is deferred (`run_spend`); when that
+        round's reservation could not be written to the run's spend log (`SpendNotRecorded`),
+        it is `launch_failed`. A later round that a spend cap or the spend log kept back ends
+        the launch on the rounds that ran, its reason saying why (`no later round launches:
+        ...`, `CheckedLaunch.unlaunched`)."""
         backend = self.backend_for_route(task, route)
         launch, told = self._noticed(task, self.launch(task, route, backend, credential))
         launch = self._emitting(task, launch)
@@ -908,16 +967,22 @@ class AgentRunner:
         # With declared outputs the launch is resumed until every one holds,
         # or the kind's `max_corrections` are spent (then INVALID_OUTPUT, not ok).
         kc = self.config(task)
-        checked = run_checked(
-            backend,
-            launch,
-            contracts,
-            kc.max_corrections,
-            partial_on=kc.partial_stops,
-            max_continuations=kc.max_continuations,
-            spend=spend,
-            told=told,
-        )
+        try:
+            checked = run_checked(
+                backend,
+                launch,
+                contracts,
+                kc.max_corrections,
+                partial_on=kc.partial_stops,
+                max_continuations=kc.max_continuations,
+                spend=spend,
+                told=told,
+                cost_words=cost_words,
+            )
+        except NotReserved:
+            return TaskResult.deferred(task, _run_spend_deferral(self._run_spend))
+        except SpendNotRecorded as exc:
+            return TaskResult.launch_failed(task, f"the run's spend log could not be written: {exc}"[:240])
         launch_result = checked.result
         max_corrections = kc.max_corrections if contracts else None
         for i, reading in enumerate(launch_result.quota):  # whose account each quota reading is
@@ -937,7 +1002,7 @@ class AgentRunner:
         launch_result.context_budget = launch.limits.context_budget
         launch_result.context_warned = launch_result.context_warned or launch.limits.context_warned(launch_result.peak_context)
         reason = (launch_result.stderr_tail or "")[-200:].strip()
-        # A launch the task's spend cap stopped says so: its cost cap was what the task had left.
+        # A launch the task's spend cap, or the run's, stopped says so: its cost cap was what was left.
         reached = (spend.reached() if launch_result.stop is Stop.BUDGET else "") or launch.limits.reached(launch_result)
         if reached:
             reason = f"{reached}: {reason}" if reason else reached
@@ -947,6 +1012,8 @@ class AgentRunner:
             # A refusal is reported as the API error text in the result line,
             # not on stderr.
             reason = launch_result.result_text.strip()[:240]
+        if checked.unlaunched:  # a spend cap, or the spend log, kept the session's next round back
+            reason = "; ".join(r for r in (reason, f"no later round launches: {checked.unlaunched}") if r)
         # A signal-terminated process (exit code 128+N) is almost always
         # external (teardown, an interrupted run), not the task's own logic.
         sig = _signalled(launch_result)
@@ -998,7 +1065,8 @@ class RetryingRunner:
     same budget stops it in the same place), nor a result that is not retryable
     (`TaskResult.retryable`: a command the operating system refused to start), nor one after
     which the task spent its spend cap (`max_spend_usd`): every attempt of a task shares one
-    `Spend` (`spending`). This sits beside the queue's own `retry_on`, which covers a launch
+    `Spend` (`spending`), nor one after which the run spent its run spend cap
+    (`max_run_spend_usd`). This sits beside the queue's own `retry_on`, which covers a launch
     that never ran.
 
     `max_concurrent_overrides` sizes a per-kind budget for one queue without
@@ -1030,6 +1098,11 @@ class RetryingRunner:
     def deferral(self, task: Task) -> Deferral | None:
         return self._runner.deferral(task)
 
+    def run_spent(self) -> Deferral | None:
+        """The deferral of every task the queue would start once the run spent its run spend
+        cap, a Python task's too (`AgentRunner.run_spent`); None while it did not."""
+        return self._runner.run_spent()
+
     def cancel(self, task: Task) -> None:
         """Stop `task` (`AgentRunner.cancel`): no fresh attempt follows."""
         self._runner.cancel(task)
@@ -1039,12 +1112,17 @@ class RetryingRunner:
         attempts = 1 + max(0, rc.retries)
         last: TaskResult | None = None
         notes: dict[str, Any] = {}  # every attempt's, for the one result the queue sees
-        spend = Spend(cap=rc.max_spend_usd)  # every attempt's launches together
+        spend = Spend(cap=rc.max_spend_usd)  # every attempt's launches together; the runner adds the run's
         for attempt in range(attempts):
             task = replace(task, attempt=attempt)
             with spending(spend):
                 last = self._runner.run(task)
-            if not spend.admits():  # the task spent its cap: no fresh attempt follows
+            same_cap = last.stop == Stop.MAX_TURNS and rc.max_turns_growth == 1
+            again = not (last.ok or last.stop in NOT_RETRIED or same_cap or not last.retryable) and attempt + 1 < attempts
+            if not spend.admits() or spend.run_spent_out():  # the task or the run spent its cap: no fresh attempt follows
+                note = spend.reached()
+                if again and last.stop != STOP_DEFERRED and note not in last.reason:  # the cap is why none follows
+                    last = replace(last, reason="; ".join(r for r in (last.reason, f"no fresh attempt follows: {note}") if r))
                 last = replace(last, retryable=False)
             notes.update(last.notes)
             last = replace(last, notes=dict(notes))
@@ -1060,7 +1138,6 @@ class RetryingRunner:
             # A refusal was already tried on every route; an off-contract input is the same
             # file on the next attempt; a refused credential rests for the run; the same turn
             # cap stops the same work again. None is worth another launch.
-            same_cap = last.stop == Stop.MAX_TURNS and rc.max_turns_growth == 1
             if last.ok or last.stop in NOT_RETRIED or same_cap or not last.retryable:
                 break
             if attempt + 1 < attempts:

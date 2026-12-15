@@ -17,6 +17,7 @@ credential = "personal"             # without it: "ambient", the host's own setu
 # model = "claude-sonnet-5-5"       # without it: the agent's default model
 # model_failover = false            # hand same-agent fallback models to the CLI's own flag
 # max_passes = 10                   # passes each `while` loop of flow code may make (Pipeline(max_passes=)); a function's @max_passes(n) outranks it
+# max_run_spend_usd = 20            # the run spend cap: what every launch of the run may cost together, across its resumes, in USD (Pipeline(max_run_spend_usd=) outranks it); every kind then needs a max_spend_usd or a max_budget_usd
 # context_warn_pct = 80             # context_warn_pct of every kind with a context_budget and none of its own
 # preflight = "stop"                # probe every route first; a kind with no route left: "substitute" or "stop"; "off" (default)
 # max_notices = 100                 # the most notices a task of a kind without its own holds in one life, a person's with flow code's (Pending.notify); 100 by default

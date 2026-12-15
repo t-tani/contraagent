@@ -245,6 +245,15 @@ def emits_protocol(call: CallFile) -> str:
     return text
 
 
+def cost_words(usd: float) -> str:
+    """What the first prompt of a session says of its cost cap, `usd`: the launch's own
+    `max_budget_usd`, lowered to what the task may still spend (`max_spend_usd`) and to what
+    the session reserved of the run spend cap (`max_run_spend_usd`)."""
+    return (
+        f"This session may spend at most {usd:.4g} USD of API cost; it is stopped once it spends more, so do the most important work first."
+    )
+
+
 #: How the rows a new session is told of begin (`told_words`).
 TOLD_HEADING = "Rows this task emitted before this session started"
 #: How many characters of rows a new session is told at most (`told_words`): the latest rows

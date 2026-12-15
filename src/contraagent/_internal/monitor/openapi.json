@@ -1862,7 +1862,7 @@
           "cause"
         ],
         "title": "DeferralCause",
-        "description": "Why a task was deferred, as data (`Deferral.cause`). `cause`: `deadline`,\n`grace_window` (past the deadline's grace window), `cannot_finish` (`need_s`, `left_s`),\n`dependency_not_queued` (a task it comes after was never queued), `no_capacity` (a claim\ncapacity or its kind's cap is 0), `dependency_cycle` (the tasks it comes after wait for\neach other, or for it), `dependency_deferred` (written by releases before 0.7: a task\nwhose output it read was deferred, `dependency`), `rest` (the credential of every hop it could take rests:\n`rests`), or a runner's own name. A field a cause does not have is left unset, and\n`deferred.jsonl` records only the fields set."
+        "description": "Why a task was deferred, as data (`Deferral.cause`). `cause`: `deadline`,\n`grace_window` (past the deadline's grace window), `cannot_finish` (`need_s`, `left_s`),\n`dependency_not_queued` (a task it comes after was never queued), `no_capacity` (a claim\ncapacity or its kind's cap is 0), `dependency_cycle` (the tasks it comes after wait for\neach other, or for it), `dependency_deferred` (written by releases before 0.7: a task\nwhose output it read was deferred, `dependency`), `rest` (the credential of every hop it could take rests:\n`rests`), `run_spend` (the run spent its run spend cap, `max_run_spend_usd`), or a runner's\nown name. A field a cause does not have is left unset, and `deferred.jsonl` records only\nthe fields set."
       },
       "DefinitionFile": {
         "properties": {
@@ -4353,6 +4353,17 @@
               }
             ],
             "description": "what the run's preflight did (`run.json`); null when its run.json records none"
+          },
+          "run_spend": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunSpendCap"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the run's run spend cap and what the run spent of it; null when it has none"
           }
         },
         "additionalProperties": false,
@@ -5209,6 +5220,28 @@
         ],
         "title": "RunEvent",
         "description": "One message of /events?run="
+      },
+      "RunSpendCap": {
+        "properties": {
+          "max_run_spend_usd": {
+            "type": "number",
+            "title": "Max Run Spend Usd",
+            "description": "the run spend cap of the run's latest invocation (`run.json`): the most every launch of the run may cost together, in USD"
+          },
+          "spent_usd": {
+            "type": "number",
+            "title": "Spent Usd",
+            "description": "what every launch of the run cost, every invocation's, as its spend log counts it (`spend.jsonl`, its `charged` rows), in USD"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "max_run_spend_usd",
+          "spent_usd"
+        ],
+        "title": "RunSpendCap",
+        "description": "A run's run spend cap and what the run spent of it."
       },
       "RunSummary": {
         "properties": {

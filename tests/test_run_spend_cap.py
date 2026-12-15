@@ -1,0 +1,710 @@
+"""A run's run spend cap (`max_run_spend_usd`): the most every launch of the run may cost
+together, across every invocation of the run. Each launch round reserves what it may spend
+from the run's escrow (`RunSpend`) before it launches, waits while other rounds hold what it
+needs, runs under a cost cap no larger than its reservation, and is settled after it. Once the
+run spent its cap, no round launches, and the tasks not yet run are deferred (`run_spend`)."""
+
+import json
+import random
+import threading
+import time
+
+import pytest
+from pydantic import BaseModel
+
+from contraagent import ConfigError, ContraagentError, Pipeline, PipelineConfig, RoutingError, Task, TaskDeferred, agent_task, python_task
+from contraagent._internal.backends.launch import RunSpend, Spend, spending
+from contraagent._internal.contracts.calls import cost_words
+from contraagent._internal.dispatch.records import Rest
+from contraagent._internal.execution.run import Run
+from contraagent._internal.execution.schemas import SpendLogRow
+from contraagent._internal.runs import notices
+from contraagent._internal.runs import spend as spend_log
+from contraagent.backends import Backend, ClaudeBackend, CodexBackend, LaunchResult, OmpBackend, Stop
+from contraagent.config import KindConfig, Limits, Route
+from contraagent.engine import AgentRunner, RetryingRunner, Router, RoutingPlan, TaskAdapter
+from contraagent.monitor import Monitor
+from contraagent.testing import StubAgent, writes
+
+BUDGET = {"max_turns": 5, "timeout_s": 60}
+
+
+def never() -> bool:
+    return False
+
+
+# --- the escrow ----------------------------------------------------------------
+
+
+def test_a_round_reserves_what_it_needs_when_it_fits():
+    run = RunSpend(cap=10.0)
+    assert run.reserve("a", 3.0, never) == 3.0
+    assert run.held == {"a": 3.0} and run.free() == pytest.approx(7.0)
+    run.settle("a", 1.5)
+    assert run.held == {} and run.spent == pytest.approx(1.5) and run.free() == pytest.approx(8.5)
+
+
+def test_a_round_that_does_not_fit_with_nothing_held_reserves_all_that_is_free():
+    run = RunSpend(cap=10.0, spent=8.0)
+    assert run.reserve("a", 3.0, never) == pytest.approx(2.0)
+    run.settle("a", 2.0)
+    # A round with no cost cap of its own does not fit either.
+    assert RunSpend(cap=4.0).reserve("b", None, never) == pytest.approx(4.0)
+
+
+def test_the_run_spent_its_cap_once_nothing_is_free_and_nothing_held():
+    run = RunSpend(cap=2.0)
+    assert run.reserve("a", 2.0, never) == 2.0
+    assert not run.spent_out() and run.reached() == ""  # a round holds a reservation
+    run.settle("a", 2.1)  # a round may pass its reservation by what one API call costs
+    assert run.spent_out() and run.reserve("b", 0.5, never) is None
+    assert run.reached() == "2.1 USD of the run, max_run_spend_usd 2"
+
+
+def test_without_a_cap_nothing_is_reserved_and_each_round_is_counted(tmp_path):
+    log = tmp_path / "spend.jsonl"
+    run = RunSpend(log=log)
+    assert run.reserve("a", 2.0, never) == 2.0 and run.held == {}
+    run.settle("a", 0.75)
+    assert run.spent == pytest.approx(0.75) and not run.spent_out()
+    assert [{k: v for k, v in r.items() if k != "at"} for r in rows_of(log)] == [{"key": "a", "charged": 0.75}]
+
+
+def waiting(run: RunSpend, key: str, need: float | None, stopped=never) -> tuple[threading.Thread, list]:
+    """A thread that reserves for `key`, and what it got."""
+    got: list = []
+    thread = threading.Thread(target=lambda: got.append(run.reserve(key, need, stopped)), daemon=True)
+    thread.start()
+    return thread, got
+
+
+def test_a_round_waits_while_another_holds_what_it_needs_and_asks_again_once_it_is_settled():
+    run = RunSpend(cap=10.0)
+    assert run.reserve("a", 6.0, never) == 6.0
+    thread, got = waiting(run, "b", 6.0)
+    thread.join(0.2)
+    assert thread.is_alive() and got == []  # 4 is free, and a holds 6: b waits
+    run.settle("a", 5.0)
+    thread.join(5)
+    assert got == [pytest.approx(5.0)] and run.held == {"b": pytest.approx(5.0)}  # 5 free and nothing held: all of it
+
+
+def test_a_round_that_waits_finds_the_run_spent_out_once_the_last_reservation_is_settled():
+    run = RunSpend(cap=2.0)
+    run.reserve("a", 2.0, never)
+    thread, got = waiting(run, "b", 1.0)
+    thread.join(0.2)
+    assert thread.is_alive()
+    run.settle("a", 2.0)
+    thread.join(5)
+    assert got == [None] and run.spent_out()
+
+
+def test_a_stopped_round_that_waits_is_woken_and_reserves_nothing():
+    run = RunSpend(cap=2.0)
+    run.reserve("a", 2.0, never)
+    stopped = threading.Event()
+    thread, got = waiting(run, "b", 1.0, stopped.is_set)
+    thread.join(0.2)
+    assert thread.is_alive()
+    stopped.set()
+    run.wake()
+    thread.join(5)
+    assert got == [None] and run.held == {"a": 2.0}
+
+
+def test_rounds_on_many_threads_never_hold_more_than_is_free(tmp_path):
+    log = tmp_path / "spend.jsonl"
+    run = RunSpend(cap=20.0, log=log)
+    worst: list[float] = []
+    lock = threading.Lock()
+
+    def task(key: str) -> None:
+        rng = random.Random(key)
+        while (amount := run.reserve(key, rng.choice([0.5, 1.0, 2.5, None]), never)) is not None:
+            with lock:
+                worst.append(run.spent + sum(run.held.values()))
+            time.sleep(rng.random() / 1000)
+            run.settle(key, amount * rng.random())  # what a round cost is within its reservation
+
+    threads = [threading.Thread(target=task, args=(f"t{i}",)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert not any(t.is_alive() for t in threads)
+    assert max(worst) <= 20.0 + 1e-9 and run.spent <= 20.0 + 1e-9 and run.spent_out()
+    rows = rows_of(log)
+    assert sum(1 for r in rows if "reserved" in r) == sum(1 for r in rows if "charged" in r) == len(worst)
+    assert sum(r["charged"] for r in rows if "charged" in r) == pytest.approx(run.spent)
+
+
+def test_a_spend_gives_a_round_the_smallest_of_its_own_cap_what_the_task_may_spend_and_its_reservation():
+    own = Limits(timeout_s=60, max_budget_usd=2.0)
+    assert Spend(run=RunSpend(cap=10.0), key="a").reserve(own) == Limits(timeout_s=60, max_budget_usd=2.0)
+    assert Spend(cap=1.0, run=RunSpend(cap=10.0), key="a").reserve(own) == Limits(timeout_s=60, max_budget_usd=1.0)
+    assert Spend(cap=5.0, run=RunSpend(cap=1.5), key="a").reserve(own) == Limits(timeout_s=60, max_budget_usd=1.5)
+    assert Spend(run=RunSpend(cap=3.0), key="a").reserve(Limits(timeout_s=60)) == Limits(timeout_s=60, max_budget_usd=3.0)
+    assert Spend(run=RunSpend(), key="a").reserve(Limits(timeout_s=60)) == Limits(timeout_s=60)  # no cap: none
+    spent = RunSpend(cap=1.0, spent=1.0)
+    assert Spend(run=spent, key="a").reserve(own) is None and Spend(run=spent, key="a").run_spent_out()
+
+
+# --- the spend log -------------------------------------------------------------
+
+
+def rows_of(log) -> list[dict]:
+    return [json.loads(line) for line in log.read_text().splitlines()]
+
+
+def write_rows(log, *rows) -> None:
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("".join(json.dumps(r) + "\n" if isinstance(r, dict) else r + "\n" for r in rows))
+
+
+def test_the_log_sums_the_charges_and_names_each_reservation_with_no_charge_after_it(tmp_path):
+    log = tmp_path / "spend.jsonl"
+    write_rows(
+        log,
+        {"key": "a", "reserved": 2, "at": ""},
+        {"key": "a", "charged": 1.25, "at": ""},
+        {"key": "b", "charged": 0.5, "at": ""},  # a round of a run with no cap
+        {"key": "a", "reserved": 1.5, "at": ""},  # the end of the invocation cut this round
+        "not json",
+        {"key": "c", "reserved": -1, "at": ""},
+        {"key": "c", "reserved": 1, "charged": 1, "at": ""},
+    )
+    found = spend_log.read(log)
+    assert found.spent == pytest.approx(1.75) and found.open == [("a", 1.5)] and found.unread == [5, 6, 7]
+    after = spend_log.charge_open(log, found)
+    assert after.spent == pytest.approx(3.25) and after.open == []
+    last = json.loads(log.read_text().splitlines()[-1])
+    assert last["key"] == "a" and last["charged"] == 1.5
+    again = spend_log.read(log)
+    assert again.spent == pytest.approx(3.25) and again.open == []  # charged once: the next resume counts it the same
+
+
+def test_the_log_reads_a_null_amount_as_absent_as_its_schema_does(tmp_path):
+    log = tmp_path / "spend.jsonl"
+    rows = [
+        {"key": "a", "reserved": 2, "charged": None, "at": ""},
+        {"key": "a", "reserved": None, "charged": 1.5, "at": ""},
+        {"key": "b", "reserved": 1},  # no `at`: the reader reads it, as the other logs' readers do
+        {"key": "c", "reserved": None, "charged": None, "at": ""},
+        {"key": "c", "reserved": 1, "charged": 1, "at": ""},
+    ]
+    write_rows(log, *rows)
+    assert spend_log.read(log) == spend_log.Spent(1.5, [("b", 1.0)], [4, 5])
+
+    def valid(row: dict) -> bool:
+        try:
+            SpendLogRow.model_validate({"at": "", **row})
+        except ValueError:
+            return False
+        return True
+
+    assert [valid(row) for row in rows] == [True, True, True, False, False]  # the lines the reader reads, and only these
+    schema = SpendLogRow.model_json_schema()
+    assert "at" in schema["required"]  # every log's schema requires its time, which no reader needs
+    # The schema says what the model's validator says: one of the two amounts is a number.
+    assert schema["oneOf"] == [
+        {"properties": {"reserved": {"type": "number"}}, "required": ["reserved"]},
+        {"properties": {"charged": {"type": "number"}}, "required": ["charged"]},
+    ]
+
+
+def test_a_charge_closes_the_last_open_reservation_of_its_task(tmp_path):
+    # An earlier invocation was cut and its reservation never charged; this one reserved and was charged.
+    log = tmp_path / "spend.jsonl"
+    write_rows(log, {"key": "a", "reserved": 3}, {"key": "a", "reserved": 1}, {"key": "a", "charged": 0.5})
+    assert spend_log.read(log).open == [("a", 3.0)]
+    assert spend_log.read(tmp_path / "absent.jsonl") == spend_log.Spent(0.0, [], [])
+
+
+def test_a_run_opens_with_what_its_earlier_invocations_spent_a_cut_launch_at_its_reservation(tmp_path):
+    log = tmp_path / "runs" / "r" / "spend.jsonl"
+    write_rows(log, {"key": "a", "charged": 1.0}, {"key": "b", "reserved": 2.5})
+    lines: list[str] = []
+    with Run("r", tmp_path / "runs", log=lines.append) as run:
+        assert run._spend.spent == pytest.approx(3.5) and run._spend.cap is None
+    assert [{k: v for k, v in r.items() if k != "at"} for r in rows_of(log)][-1] == {"key": "b", "charged": 2.5}
+    log.write_text(log.read_text() + "{broken\n")
+    with Run("r", tmp_path / "runs", log=lines.append) as run:
+        assert run._spend.spent == pytest.approx(3.5)
+    assert any("spend.jsonl line 4 does not read" in line for line in lines)
+
+
+# --- the round loop ----------------------------------------------------------
+
+
+class Count(BaseModel):
+    n: int
+
+
+def count(**options):
+    return agent_task("count", instructions="Count.", output=Count, **{**BUDGET, **options})
+
+
+def costs(cost: float, value: object = None):
+    """A reply that writes `value` (`{"n": 1}` by default) and costs `cost`, or the round's cost
+    cap when that is lower."""
+
+    def reply(launch):
+        cap = launch.launch.limits.max_budget_usd
+        return writes(value if value is not None else {"n": 1}, cost_usd=min(cost, cap) if cap is not None else cost)
+
+    return reply
+
+
+def pipeline(tmp_path, stub, config: dict | None = None, **options) -> Pipeline:
+    return Pipeline(PipelineConfig(config or {}), backends=stub.backends(), runs_dir=tmp_path / "runs", cwd=tmp_path, **options)
+
+
+def journal(report) -> list[dict]:
+    path = report.run_dir / "journal.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def test_a_round_runs_under_the_smallest_of_its_own_cap_the_task_s_and_what_it_reserved(tmp_path):
+    stub = StubAgent({"count": costs(1.0)})
+    task = count(max_budget_usd=2, max_spend_usd=5)
+    report = pipeline(tmp_path / "a", stub, max_run_spend_usd=1.5).run(lambda: task("a"), run_id="r")
+    assert report.ok and [s.launch.limits.max_budget_usd for s in stub.launches] == [1.5]
+    stub = StubAgent({"count": costs(0.5)})
+    pipeline(tmp_path / "b", stub, max_run_spend_usd=10).run(lambda: count(max_budget_usd=2, max_spend_usd=1)("a"), run_id="r")
+    assert [s.launch.limits.max_budget_usd for s in stub.launches] == [1]
+
+
+def test_a_session_is_told_its_cost_cap_in_its_first_prompt_only(tmp_path):
+    reply = [writes({"n": "many"}, cost_usd=0.5), writes({"n": 1}, cost_usd=0.5)]
+    stub = StubAgent({"count": reply})
+    pipeline(tmp_path, stub, max_run_spend_usd=10).run(lambda: count(max_budget_usd=2, max_corrections=1)("a"), run_id="r")
+    first, correction = stub.launches
+    assert cost_words(2.0) in first.launch.prompt and "may spend at most" not in correction.launch.prompt
+    stub = StubAgent({"count": writes({"n": 1})})
+    report = pipeline(tmp_path / "none", stub).run(lambda: count()("a"), run_id="r")
+    assert "may spend at most" not in stub.launches[0].launch.prompt  # no cost cap: nothing said
+    assert report.summary["max_run_spend_usd"] is None and "run_spend" not in Monitor(tmp_path / "none" / "runs").plan("r")
+
+
+def test_a_correction_round_does_not_launch_once_the_run_spent_its_cap(tmp_path):
+    # Each round fails its checks: the first costs 1.5 of the run's 2.5, the second all that is left.
+    stub = StubAgent({"count": costs(2.0, value={"n": "many"})})
+    task = count(max_budget_usd=2, max_corrections=3, retries=2)
+    report = pipeline(tmp_path, stub, max_run_spend_usd=2.5).run(lambda: task("a"), run_id="r")
+    (row,) = journal(report)  # no fresh attempt follows either
+    assert row["stop"] == "invalid_output" and row["rounds"] == 2
+    assert [s.launch.limits.max_budget_usd for s in stub.launches] == [2, pytest.approx(0.5)]
+    assert report.summary["run_spent_usd"] == pytest.approx(2.5) and report.summary["max_run_spend_usd"] == 2.5
+
+
+def test_a_correction_the_run_spend_cap_refuses_keeps_the_errors_and_names_the_cap(tmp_path):
+    stub = StubAgent({"count": costs(2.0, value={"n": "many"})})
+    task = count(max_budget_usd=2, max_corrections=3, retries=2)
+    report = pipeline(tmp_path, stub, max_run_spend_usd=2.5).run(lambda: task("a"), run_id="r")
+    (row,) = journal(report)
+    errors, note = row["reason"].split("; no later round launches: ")
+    assert "Input should be a valid integer" in errors and note == "2.5 USD of the run, max_run_spend_usd 2.5"
+
+
+def test_an_attempt_on_one_route_after_which_the_run_spent_its_cap_names_the_cap(tmp_path):
+    stub = StubAgent({"count": lambda launch: writes({"n": 1}, stop=Stop.ERROR, cost_usd=2)})
+    report = pipeline(tmp_path, stub, max_run_spend_usd=2).run(lambda: count(max_budget_usd=2, retries=2)("a"), run_id="r")
+    (row,) = journal(report)  # no fresh attempt
+    assert row["stop"] == "error" and row["reason"].endswith("no fresh attempt follows: 2 USD of the run, max_run_spend_usd 2")
+    # With no attempt left, the cap ended nothing: the reason does not name it.
+    stub = StubAgent({"count": lambda launch: writes({"n": 1}, stop=Stop.ERROR, cost_usd=2)})
+    report = pipeline(tmp_path / "last", stub, max_run_spend_usd=2).run(lambda: count(max_budget_usd=2, retries=0)("a"), run_id="r")
+    (row,) = journal(report)
+    assert "max_run_spend_usd" not in row["reason"]
+
+
+def test_a_later_round_whose_reservation_is_not_written_ends_the_launch_on_the_rounds_that_ran(tmp_path, monkeypatch):
+    stub = StubAgent({"count": writes({"n": "many"}, cost_usd=0.5)})
+    task = count(max_budget_usd=2, max_corrections=2, retries=0)
+    real, calls = spend_log.reserved, []
+
+    def second_fails(log, key, amount):
+        calls.append(key)
+        if len(calls) == 2:
+            raise OSError(28, "No space left on device")
+        real(log, key, amount)
+
+    monkeypatch.setattr(spend_log, "reserved", second_fails)
+    report = pipeline(tmp_path, stub, max_run_spend_usd=10).run(lambda: task("a"), run_id="r")
+    (row,) = journal(report)  # not `launch_failed`, which the queue would launch again
+    assert row["stop"] == "invalid_output" and row["rounds"] == 1 and row["cost_usd"] == pytest.approx(0.5)
+    assert "Input should be a valid integer" in row["reason"]
+    assert row["reason"].endswith("no later round launches: the run's spend log could not be written: [Errno 28] No space left on device")
+    assert len(stub.launches) == 1 and report.summary["run_spent_usd"] == pytest.approx(0.5)
+
+    # A first round whose reservation is not written launches nothing: `launch_failed`.
+    def full(log, key, amount):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(spend_log, "reserved", full)
+    stub = StubAgent({"count": writes({"n": 1})})
+    first = pipeline(tmp_path / "first", stub, max_run_spend_usd=10, retry_wait_s=0)
+    report = first.run(lambda: count(max_budget_usd=2, retries=0)("a"), run_id="r")
+    assert {row["stop"] for row in journal(report)} == {"launch_failed"} and stub.launches == []
+
+
+def test_no_later_hop_launches_once_the_run_spent_its_cap(tmp_path):
+    chain = {"tasks": {"count": {"fallbacks": [{"agent": "claude", "model": "m2"}]}}}
+    stub = StubAgent({"count": lambda launch: writes({"n": 1}, stop=Stop.ERROR, cost_usd=2)})
+    report = pipeline(tmp_path, stub, chain, max_run_spend_usd=2).run(lambda: count(max_budget_usd=2, retries=0)("a"), run_id="r")
+    (row,) = journal(report)
+    assert [hop["route"].split()[1] for hop in row["hops"]] == ["1/2"] and row["stop"] == "error"
+    assert "no later hop launches: 2 USD of the run, max_run_spend_usd 2" in row["reason"]
+
+
+async def three(task):
+    for unit in ("a", "b", "c"):
+        try:
+            await task(unit)
+        except TaskDeferred:
+            pass
+
+
+def test_a_task_that_would_start_after_the_run_spent_its_cap_is_deferred_and_runs_on_a_resume(tmp_path):
+    stub = StubAgent({"count": costs(2.0)})
+    task = count(max_budget_usd=2)
+    report = pipeline(tmp_path, stub, max_run_spend_usd=3).run(three, task, run_id="r")
+    # a reserves 2 and spends it; b reserves the 1 left and spends it; c finds the run spent out.
+    assert [s.launch.limits.max_budget_usd for s in stub.launches] == [2, 1]
+    assert [r["key"] for r in journal(report)] == ["count-a", "count-b"] and report.summary["deferred"] == ["count-c"]
+    assert report.results["count-c"].cause is not None and report.results["count-c"].cause.cause == "run_spend"
+    assert "the run spent its run spend cap (3 USD of the run, max_run_spend_usd 3)" in report.results["count-c"].reason
+    (deferred,) = [json.loads(line) for line in (report.run_dir / "deferred.jsonl").read_text().splitlines()]
+    assert deferred["key"] == "count-c" and deferred["cause"] == {"cause": "run_spend"}
+    assert report.summary["run_spent_usd"] == pytest.approx(3)
+    assert json.loads((report.run_dir / "run.json").read_text())["max_run_spend_usd"] == 3
+    assert Monitor(tmp_path / "runs").plan("r")["run_spend"] == {"max_run_spend_usd": 3, "spent_usd": pytest.approx(3)}
+    # The same cap on a resume: the earlier invocation spent it, so c is deferred again.
+    again = pipeline(tmp_path, stub, max_run_spend_usd=3).run(three, task, run_id="r", resume=True)
+    assert again.summary["deferred"] == ["count-c"] and len(stub.launches) == 2
+    # A larger cap: c runs, under what is left of it.
+    more = pipeline(tmp_path, stub, max_run_spend_usd=4).run(three, task, run_id="r", resume=True)
+    assert more.ok and more.summary["deferred"] == [] and stub.launches[-1].launch.limits.max_budget_usd == pytest.approx(1)
+    assert more.summary["run_spent_usd"] == pytest.approx(4)
+
+
+tallied: list[str] = []
+
+
+@python_task
+def tally(unit: str) -> str:
+    tallied.append(unit)
+    return unit
+
+
+def test_a_python_task_that_would_start_after_the_run_spent_its_cap_is_deferred(tmp_path):
+    tallied.clear()
+
+    async def flow():
+        await count(max_budget_usd=2)("a")  # spends the whole cap
+        try:
+            await tally("x")
+        except TaskDeferred:
+            pass
+
+    report = pipeline(tmp_path, StubAgent({"count": costs(2.0)}), max_run_spend_usd=2).run(flow, run_id="r")
+    assert tallied == [] and report.summary["deferred"] == ["python:tally-x"]
+    assert report.results["python:tally-x"].cause is not None and report.results["python:tally-x"].cause.cause == "run_spend"
+
+
+def test_a_resume_counts_a_launch_the_earlier_invocation_s_end_cut_at_its_reservation(tmp_path):
+    stub = StubAgent({"count": costs(1.0)})
+    task = count(max_budget_usd=2)
+    first = pipeline(tmp_path, stub, max_run_spend_usd=10).run(lambda: task("a"), run_id="r")
+    log = first.run_dir / "spend.jsonl"
+    assert [{k: v for k, v in r.items() if k != "at"} for r in rows_of(log)] == [
+        {"key": "count-a", "reserved": 2},
+        {"key": "count-a", "charged": 1.0},
+    ]
+    with log.open("a") as f:  # a launch of task x reserved, and the invocation ended before it was charged
+        f.write(json.dumps({"key": "count-x", "reserved": 2.5, "at": ""}) + "\n")
+    again = pipeline(tmp_path, stub, max_run_spend_usd=10).run(lambda: task("a"), run_id="r", resume=True)
+    assert again.summary["run_spent_usd"] == pytest.approx(3.5)
+    assert {k: v for k, v in rows_of(log)[-1].items() if k != "at"} == {"key": "count-x", "charged": 2.5}
+
+
+def test_a_resume_that_cannot_charge_a_cut_launch_runs_no_task(tmp_path, monkeypatch):
+    stub = StubAgent({"count": costs(1.0)})
+    task = count(max_budget_usd=2)
+    first = pipeline(tmp_path, stub, max_run_spend_usd=10).run(lambda: task("a"), run_id="r")
+    log = first.run_dir / "spend.jsonl"
+    with log.open("a") as f:  # count-b reserved 2.5, and the end of the invocation cut its launch
+        f.write(json.dumps({"key": "count-b", "reserved": 2.5, "at": ""}) + "\n")
+    before = log.read_text()
+
+    def full(log, found):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as m:  # a full disk as the next invocation, with no cap, opens the run
+        m.setattr(spend_log, "charge_open", full)
+        with pytest.raises(ContraagentError, match=r"spend\.jsonl.*1 launch an earlier invocation's end cut.*No space left"):
+            pipeline(tmp_path, stub).run(lambda: [task("a"), task("b")], run_id="r", resume=True)
+    assert len(stub.launches) == 1 and log.read_text() == before  # no task ran, and the log is as it was
+    again = pipeline(tmp_path, stub, max_run_spend_usd=10).run(lambda: [task("a"), task("b")], run_id="r", resume=True)
+    assert again.summary["run_spent_usd"] == pytest.approx(1 + 2.5 + 1)  # the cut launch is counted, once
+    third = pipeline(tmp_path, stub, max_run_spend_usd=10).run(lambda: [task("a"), task("b")], run_id="r", resume=True)
+    assert third.summary["run_spent_usd"] == pytest.approx(1 + 2.5 + 1)
+
+
+def test_a_run_resumed_from_another_starts_its_spend_from_nothing(tmp_path):
+    stub = StubAgent({"count": costs(1.0)})
+    task = count(max_budget_usd=2)
+    pipeline(tmp_path, stub, max_run_spend_usd=10).run(lambda: task("a"), run_id="r1")
+    report = pipeline(tmp_path, stub, max_run_spend_usd=10).run(lambda: [task("a"), task("b")], run_id="r2", resume_from="r1")
+    assert report.summary["run_spent_usd"] == pytest.approx(1.0) and len(stub.launches) == 2
+
+
+# --- the runner: waiting, the first round, a cancel ----------------------------
+
+
+class Priced(Backend):
+    """A coding agent each of whose launches costs `cost` and records its cost cap."""
+
+    drivable_model_chain = False
+
+    def __init__(self, cost: float = 1.0):
+        super().__init__()
+        self.name = self.binary = "claude"
+        self.cost = cost
+        self.caps: list[float | None] = []
+
+    def argv(self, launch):
+        return ["claude"]
+
+    def env(self, launch):
+        return {}
+
+    def run(self, launch):
+        self.caps.append(launch.limits.max_budget_usd)
+        return LaunchResult(label=launch.label, agent=self.name, stop=Stop.COMPLETED, ok=True, model=launch.model, cost_usd=self.cost)
+
+
+def runner(tmp_path, agent: Backend, run_spend: RunSpend, router: Router | None = None, **rc) -> AgentRunner:
+    cfg = {"k": KindConfig(agent=agent.name, model="m1", max_turns=2, timeout_s=10, max_budget_usd=2.0, retry_backoff_base=0.0, **rc)}
+    made = AgentRunner(
+        {agent.name: agent}, cfg, run_dir=tmp_path, adapter=TaskAdapter(), routers={"k": router} if router else {}, cwd=tmp_path
+    )
+    made._run_spend = run_spend
+    return made
+
+
+def in_thread(fn, *args) -> tuple[threading.Thread, list]:
+    got: list = []
+    thread = threading.Thread(target=lambda: got.append(fn(*args)), daemon=True)
+    thread.start()
+    return thread, got
+
+
+def test_a_task_whose_first_round_waits_and_finds_the_run_spent_out_is_deferred_with_nothing_launched(tmp_path):
+    run_spend = RunSpend(cap=2.0)
+    run_spend.reserve("other", 2.0, never)  # another task's round holds all of it
+    agent = Priced()
+    retrying = RetryingRunner(runner(tmp_path, agent, run_spend, retries=2))
+    thread, got = in_thread(retrying.run, Task("k", key="t"))
+    thread.join(0.3)
+    assert thread.is_alive() and agent.caps == []  # it waits to reserve, launching nothing
+    run_spend.settle("other", 2.0)
+    thread.join(5)
+    (result,) = got
+    assert result.stop == "deferred" and result.cause is not None and result.cause.cause == "run_spend" and agent.caps == []
+
+
+def test_a_task_whose_first_round_waits_runs_under_what_is_left_once_the_other_is_settled(tmp_path):
+    run_spend = RunSpend(cap=3.0)
+    run_spend.reserve("other", 2.0, never)
+    agent = Priced(cost=0.5)
+    thread, got = in_thread(runner(tmp_path, agent, run_spend).run, Task("k", key="t"))
+    thread.join(0.3)
+    assert thread.is_alive()  # it needs 2, and 1 is free
+    run_spend.settle("other", 1.5)
+    thread.join(5)
+    assert got[0].ok and agent.caps == [pytest.approx(1.5)] and run_spend.spent == pytest.approx(2.0)
+
+
+def test_a_cancel_ends_the_wait_of_a_round_and_the_task_is_cancelled(tmp_path):
+    run_spend = RunSpend(cap=2.0)
+    run_spend.reserve("other", 2.0, never)
+    agent = Priced()
+    made = runner(tmp_path, agent, run_spend)
+    task = Task("k", key="t")
+    thread, got = in_thread(made.run, task)
+    thread.join(0.3)
+    assert thread.is_alive()
+    made.cancel(task)
+    thread.join(5)
+    assert got[0].stop == "cancelled" and got[0].cause is None and agent.caps == [] and run_spend.held == {"other": 2.0}
+
+
+def test_the_queue_is_told_to_defer_a_task_once_the_run_spent_its_cap(tmp_path):
+    run_spend = RunSpend(cap=1.0)
+    made = runner(tmp_path, Priced(), run_spend)
+    assert made.deferral(Task("k", key="t")) is None
+    run_spend.settle("other", 1.0)
+    deferral = made.deferral(Task("k", key="t"))
+    assert deferral is not None and deferral.cause.cause == "run_spend"
+    assert deferral.reason == "the run spent its run spend cap (1 USD of the run, max_run_spend_usd 1)"
+
+
+def test_a_walk_that_finds_the_run_spent_out_before_a_hop_ends_on_the_hop_that_ran(tmp_path):
+    run_spend = RunSpend(cap=1.0)
+
+    class Failing(Priced):
+        def run(self, launch):
+            self.caps.append(launch.limits.max_budget_usd)
+            return LaunchResult(label=launch.label, agent=self.name, stop=Stop.ERROR, ok=False, model=launch.model, cost_usd=1.0)
+
+    agent = Failing()
+    chain = Router(Route("claude", "m1"), (Route("claude", "m2"),))
+    result = runner(tmp_path, agent, run_spend, chain).run(Task("k", key="t"))
+    assert result.stop == "error" and agent.caps == [1.0] and len(result.hops) == 1
+    assert result.reason.endswith("no later hop launches: 1 USD of the run, max_run_spend_usd 1")
+
+
+class RefusedPrimary:
+    """Credential rests in which the credential of the chain's first route was refused."""
+
+    def rests(self, name, kind="", account=None, agent="", model=""):
+        return [Rest(credential=name, stop="auth_failed", agent=agent, model=model)] if model == "m1" else []
+
+    def resting_members(self, *args, **kwargs):
+        return set()
+
+    def observe(self, reading):
+        return None
+
+    def refuse(self, name, agent, model):
+        return None
+
+
+def test_a_task_deferred_for_the_run_spend_cap_keeps_the_hops_it_passed_over(tmp_path):
+    run_spend = RunSpend(cap=2.0)
+    run_spend.reserve("other", 2.0, never)  # the run is not spent out as the walk begins
+    agent = Priced()
+    made = runner(tmp_path, agent, run_spend, Router(Route("claude", "m1"), (Route("claude", "m2"),)))
+    made.rests = RefusedPrimary()  # pyright: ignore[reportAttributeAccessIssue]
+    thread, got = in_thread(made.run, Task("k", key="t"))
+    thread.join(0.3)
+    assert thread.is_alive()  # passed over m1, it waits to reserve for m2
+    run_spend.settle("other", 2.0)
+    thread.join(5)
+    (result,) = got
+    assert result.stop == "deferred" and result.cause is not None and result.cause.cause == "run_spend" and agent.caps == []
+    assert [(hop.route, hop.stop) for hop in result.skipped_hops] == [("hop 1/2 claude/m1", "auth_failed")]
+
+
+class Turns(Priced):
+    """A coding agent each of whose launches stops on its turn cap."""
+
+    def run(self, launch):
+        self.caps.append(launch.limits.max_budget_usd)
+        return LaunchResult(label=launch.label, agent=self.name, stop=Stop.MAX_TURNS, ok=False, model=launch.model, cost_usd=self.cost)
+
+
+def test_a_later_round_whose_notices_cannot_be_read_gives_its_reservation_back(tmp_path, monkeypatch):
+    run_spend = RunSpend(cap=10.0, log=tmp_path / "spend.jsonl")
+    made = runner(tmp_path, Turns(cost=0.5), run_spend, max_continuations=1)
+    real = notices.take
+
+    def take(log, session, point):
+        if point == "resume":
+            raise RuntimeError("the notices do not read")
+        return real(log, session, point)
+
+    monkeypatch.setattr(notices, "take", take)
+    with pytest.raises(RuntimeError, match="do not read"):
+        made.run(Task("k", key="t"))
+    assert run_spend.held == {} and run_spend.spent == pytest.approx(0.5)
+    assert spend_log.read(run_spend.log).open == []  # a resume does not count the round that never launched
+
+
+class Raising(Priced):
+    """A coding agent whose launch raises once its process ran."""
+
+    def run(self, launch):
+        self.caps.append(launch.limits.max_budget_usd)
+        raise RuntimeError("the transcript does not read")
+
+
+def test_a_round_whose_coding_agent_raised_is_charged_its_reservation(tmp_path):
+    run_spend = RunSpend(cap=10.0, log=tmp_path / "spend.jsonl")
+    made = runner(tmp_path, Raising(), run_spend)
+    spend = Spend()
+    with spending(spend), pytest.raises(RuntimeError):
+        made.run(Task("k", key="t"))
+    assert run_spend.held == {} and run_spend.spent == pytest.approx(2.0)  # its cost is not known: at most its reservation
+    assert spend.spent == 0  # the task's own spend counts reported costs only
+    assert [{k: v for k, v in r.items() if k != "at"} for r in rows_of(run_spend.log)] == [
+        {"key": "t", "reserved": 2.0},
+        {"key": "t", "charged": 2.0},
+    ]
+    uncapped = RunSpend()  # with no cap the round held nothing: it is charged nothing
+    with pytest.raises(RuntimeError):
+        runner(tmp_path, Raising(), uncapped).run(Task("k", key="u"))
+    assert uncapped.spent == 0
+
+
+# --- the config and the refusals --------------------------------------------
+
+
+@pytest.mark.parametrize("value", [0, -1, True, "1", float("inf")])
+def test_a_run_spend_cap_that_is_no_amount_above_0_is_refused(value):
+    errors: list[str] = []
+    PipelineConfig({"defaults": {"max_run_spend_usd": value}}).defaults(errors)
+    assert len(errors) == 1 and "[defaults].max_run_spend_usd" in errors[0]
+    with pytest.raises(ValueError, match="max_run_spend_usd"):
+        Pipeline(max_run_spend_usd=value, backends=StubAgent().backends())
+
+
+def test_the_argument_outranks_the_defaults_table():
+    config = PipelineConfig({"defaults": {"max_run_spend_usd": 5}})
+    assert Pipeline(config, backends=StubAgent().backends()).max_run_spend_usd == 5
+    assert Pipeline(config, backends=StubAgent().backends(), max_run_spend_usd=2).max_run_spend_usd == 2
+    assert Pipeline(backends=StubAgent().backends()).max_run_spend_usd is None
+    with pytest.raises(ConfigError, match="unknown keys 'max_run_spend'"):
+        PipelineConfig({"defaults": {"max_run_spend": 5}}).defaults()
+
+
+def test_routing_refuses_a_coding_agent_that_reports_no_cost_for_every_kind_under_a_run_spend_cap():
+    config = PipelineConfig(
+        {"defaults": {"agent": "claude", "max_run_spend_usd": 5}, "tasks": {"w": {"fallbacks": [{"agent": "codex", "model": "gpt-y"}]}}}
+    )
+    backends = {"claude": ClaudeBackend(), "omp": OmpBackend(), "codex": CodexBackend()}
+    declared = {"w": {**BUDGET, "max_budget_usd": 1}}
+    with pytest.raises(RoutingError, match=r"w hop 2/2 codex/gpt-y: the run caps its spend \(max_run_spend_usd 5\), and codex reports"):
+        RoutingPlan.build(config, ["w"], backends, declared=declared)
+    unchecked = PipelineConfig({"defaults": {"agent": "claude"}, "tasks": {"w": {"fallbacks": [{"agent": "codex", "model": "gpt-y"}]}}})
+    RoutingPlan.build(unchecked, ["w"], backends, declared=declared)  # no cap: every hop is fine
+
+
+def test_a_kind_with_no_cost_cap_is_refused_under_a_run_spend_cap(tmp_path):
+    with pytest.raises(RoutingError, match="kind w has neither max_spend_usd nor max_budget_usd") as raised:
+        RoutingPlan.build(
+            PipelineConfig({"defaults": {"max_run_spend_usd": 5}}), ["w"], {"claude": ClaudeBackend()}, declared={"w": BUDGET}
+        )
+    assert "one at a time" in str(raised.value)
+    RoutingPlan.build(
+        PipelineConfig({"defaults": {"max_run_spend_usd": 5}}),
+        ["w"],
+        {"claude": ClaudeBackend()},
+        declared={"w": {**BUDGET, "max_spend_usd": 2}},
+    )
+    task = count()
+    stub = StubAgent()
+    report = Pipeline(PipelineConfig({}), backends=stub.backends(), cwd=tmp_path, max_run_spend_usd=5).check(lambda: task("a"))
+    assert not report.ok and any("kind count has neither max_spend_usd nor max_budget_usd" in e for e in report.errors)
+    assert (
+        Pipeline(PipelineConfig({}), backends=stub.backends(), cwd=tmp_path, max_run_spend_usd=5)
+        .check(lambda: count(max_budget_usd=1)("a"))
+        .ok
+    )
+    with pytest.raises(RoutingError, match="kind count has neither"):
+        Pipeline(PipelineConfig({}), backends=stub.backends(), runs_dir=tmp_path / "runs", cwd=tmp_path, max_run_spend_usd=5).run(
+            lambda: task("a"), run_id="r"
+        )
+    assert stub.launches == []

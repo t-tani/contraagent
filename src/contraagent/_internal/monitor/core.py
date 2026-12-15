@@ -37,6 +37,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ValidationError
 
+from contraagent._internal.backends.launch import is_spend_cap
 from contraagent._internal.backends.streams import normalize_stream_line, resolve_format
 from contraagent._internal.contracts.input_file import OUT
 from contraagent._internal.dispatch.records import DeferralCause, Rest, RestEvent, ServiceEvent, TimeBoxRecord
@@ -50,6 +51,7 @@ from contraagent._internal.monitor.trends import Period
 from contraagent._internal.routing.preflight import PreflightRecord
 from contraagent._internal.routing.quota import QuotaCap
 from contraagent._internal.runs import emitted, layout, notices
+from contraagent._internal.runs import spend as spend_log
 from contraagent._internal.runs.files import iter_rows, parse_rows
 from contraagent._internal.runs.liveness import Liveness, StaticLiveness
 from contraagent._internal.runs.names import BadName, check_name
@@ -332,7 +334,16 @@ OUTPUTS_FRESH_S = 1.0
 #: The records `Monitor.outputs` is made of, beside the files the contracts name.
 _OUTPUT_RECORDS = (layout.RUN_INFO, layout.JOURNAL, layout.CONTRACTS)
 #: The records a run's row of `Monitor.runs` is made of: it is made again when one changes.
-_ROW_RECORDS = (layout.RUN_INFO, layout.JOURNAL, layout.PLAN, layout.DEFERRED, layout.FLOW_CALLS, layout.RESTS, layout.SERVICES)
+_ROW_RECORDS = (
+    layout.RUN_INFO,
+    layout.JOURNAL,
+    layout.PLAN,
+    layout.DEFERRED,
+    layout.FLOW_CALLS,
+    layout.RESTS,
+    layout.SERVICES,
+    layout.SPEND,
+)
 
 
 def _shown_flow(flow: list[Any], cwd: Path | None) -> list[Any]:
@@ -782,6 +793,7 @@ class Monitor:
             "models": model_usage(journal),
             "services": self._services(run),
             **self._preflight(run),
+            **self._run_spend(run),
         }
 
     # --- forecast (what the run is expected to create, from an earlier run) ---------
@@ -860,6 +872,15 @@ class Monitor:
             return {"preflight": PreflightRecord.model_validate(record).model_dump(mode="json")}
         except ValidationError:
             return {}
+
+    def _run_spend(self, run: str) -> dict[str, Any]:
+        """`run_spend`: the run spend cap of the run's latest invocation (`run.json`) and what
+        every launch of the run spent (`spend.jsonl`), when the run has a cap."""
+        cap = (self.source.info(run) or {}).get("max_run_spend_usd")
+        if not is_spend_cap(cap):
+            return {}
+        spent = spend_log.parse(self.source.lines(run, layout.SPEND)[0]).spent
+        return {"run_spend": {"max_run_spend_usd": cap, "spent_usd": round(spent, 6)}}
 
     def _quota(self, run: str) -> dict[str, Any]:
         """The run's quota caps and rule (`run.json`), and each credential's rests

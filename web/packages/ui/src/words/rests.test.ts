@@ -47,6 +47,7 @@ describe('deferredText', () => {
     expect(c({ cause: 'no_capacity' })).toBe('Its capacity is set to 0');
     expect(c({ cause: 'dependency_cycle' })).toBe('Its earlier tasks wait for each other');
     expect(c({ cause: 'dependency_deferred', dependency: 'review-zeta' })).toBe('An earlier task was not run');
+    expect(c({ cause: 'run_spend' })).toBe('Run cost limit reached');
   });
   it('names the function whose own deadline (a time box) it was', () => {
     const fn = 'flows.topic_work';

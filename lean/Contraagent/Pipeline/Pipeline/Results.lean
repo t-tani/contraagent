@@ -171,12 +171,14 @@ theorem Reachable.drawn {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | nextRow _ _ _ _ ih => rw [drive_graph]; exact ih
   | closeRows _ _ _ ih => rw [drive_graph]; exact ih
   | pass _ _ ih => rw [withQueue_graph]; exact ih
-  | done _ _ _ _ _ _ _ _ _ ih => rw [withQueue_graph]; exact ih
+  | done _ _ _ _ _ _ _ _ _ _ ih => rw [withQueue_graph]; exact ih
   | giveUp _ _ ih => rw [withQueue_graph]; exact ih
   | take _ _ _ _ _ _ ih => exact ih
   | ask _ _ _ _ _ ih => exact ih
   | emit _ _ _ _ _ _ ih => exact ih
   | poll _ _ _ _ ih => rw [poll_graph]; exact ih
+  | reserve _ _ _ _ ih => exact ih
+  | settle _ _ _ _ ih => exact ih
   | personNotice _ _ _ ih => exact ih
   | notify _ _ _ ih => exact ih
   | resume _ _ => rfl
@@ -845,7 +847,7 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
     intro apart
     have wired := ih apart
     exact wired.withQueue env (wired.given.pass (queueEnv_closed cfg s env _ _ _) cfg.queue env.now)
-  | @done _ _ s env id outcome waitS _ own _ _ _ ih =>
+  | @done _ _ s env id outcome waitS _ own _ _ _ _ ih =>
     intro apart
     have wired := ih apart
     exact wired.withQueue env (wired.given.done (queueEnv_closed cfg s env _ _ _) cfg.queue env.now id outcome waitS own)
@@ -857,6 +859,8 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | ask key session _ _ _ ih => intro apart; exact (ih apart).withNotices _ _
   | emit key attempt session _ _ _ ih => intro apart; exact (ih apart).withEmitted _ _
   | poll key _ _ _ ih => intro apart; exact (ih apart).poll key
+  | reserve _ _ _ _ ih => intro apart; exact { ih apart with }
+  | settle _ _ _ _ ih => intro apart; exact { ih apart with }
   | personNotice key text _ ih => intro apart; exact (ih apart).withNotices _ _
   | notify key text _ ih => intro apart; exact (ih apart).withNotices _ _
   | resume _ _ => intro _; exact wired_fresh _ rfl rfl rfl rfl

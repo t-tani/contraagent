@@ -512,6 +512,19 @@ class ModelUsage(Closed):
     )
 
 
+class RunSpendCap(Closed):
+    """A run's run spend cap and what the run spent of it."""
+
+    max_run_spend_usd: float = Field(
+        description="the run spend cap of the run's latest invocation (`run.json`): "
+        "the most every launch of the run may cost together, in USD"
+    )
+    spent_usd: float = Field(
+        description="what every launch of the run cost, every invocation's, "
+        "as its spend log counts it (`spend.jsonl`, its `charged` rows), in USD"
+    )
+
+
 class Plan(Closed):
     """The queued tasks, their groups, and the flow calls that created them. A run with
     no `flow_calls.jsonl` (its tasks queued by hand, not by a flow) has no flow call."""
@@ -531,6 +544,7 @@ class Plan(Closed):
     preflight: PreflightRecord | None = Field(
         None, description="what the run's preflight did (`run.json`); null when its run.json records none"
     )
+    run_spend: RunSpendCap | None = Field(None, description="the run's run spend cap and what the run spent of it; null when it has none")
 
 
 # --- forecast ----------------------------------------------------------------

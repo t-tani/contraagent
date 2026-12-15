@@ -523,6 +523,7 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
                 light=[kind for kind, spec in specs.items() if spec.light],
                 all_kinds=False,  # the task tables: `_check_task_tables`
                 cwd=pipeline.cwd,
+                max_run_spend_usd=pipeline.max_run_spend_usd,
             )
         except RoutingError as exc:
             report.add("routing", [f"routing: {e}" for e in exc.errors])

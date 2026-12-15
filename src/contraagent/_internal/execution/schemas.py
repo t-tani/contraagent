@@ -16,6 +16,8 @@ a deferral's cause) are the record types of `dispatch/records.py`.
   `runs/<run>/emitted/<key>.jsonl` (`runs.emitted`), and of its notices log,
   `runs/<run>/notices/<key>.jsonl` (`runs.notices`): each one of the shapes those
   modules write, a model of its own.
+* `SpendLogRow` — one line of the run's spend log, `runs/<run>/spend.jsonl`
+  (`runs.spend`): a launch round's reservation of the run spend cap, or its cost.
 * `RunInfo` — `runs/<run>/run.json`: who drives the run, which run it is, its run format.
 * `Cursor` — the resume cursor (`CursorStore`): where a run is, so a resume
   never guesses. `validate_assignment` throughout, because a value of the wrong
@@ -32,9 +34,9 @@ a new value.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
-from pydantic import ConfigDict, Field, RootModel, field_validator
+from pydantic import ConfigDict, Field, RootModel, field_validator, model_validator
 
 from contraagent._internal.backends.launch import Stop
 from contraagent._internal.dispatch.flow import FlowState
@@ -491,6 +493,47 @@ class NoticeLogRow(RootModel[NoticeSent | NoticesHanded | NoticeRefused | Notice
     code, or a life that ended or began. A reader passes over a line of another shape."""
 
 
+# --- the spend log -----------------------------------------------------------
+
+#: An amount of USD in the spend log: a finite number of 0 or more.
+_Usd = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+
+class SpendLogRow(RecordModel):
+    """One line of `runs/<run>/spend.jsonl`, the run's spend log (`runs.spend`): a launch round of
+    the task `key` reserved what it may spend of the run spend cap before it launched
+    (`reserved`), or a round ended and cost what it cost (`charged`); a line holds one of the
+    two, and the other is absent or null. A charge closes the last reservation of its task that
+    is still open; as a resume opens the run, each reservation with no charge after it, of a
+    launch the end of an earlier invocation cut, is charged at its amount. What the run spent is
+    the `charged` lines together. A reader passes over a line of another shape."""
+
+    # What `_one` checks, said in the schema too: one of the two amounts is a number.
+    model_config: ClassVar[ConfigDict] = ConfigDict(
+        json_schema_extra={
+            "oneOf": [
+                {"properties": {"reserved": {"type": "number"}}, "required": ["reserved"]},
+                {"properties": {"charged": {"type": "number"}}, "required": ["charged"]},
+            ]
+        }
+    )
+
+    key: str = Field(min_length=1, description="the key of the task whose round it is")
+    reserved: _Usd | None = Field(None, description="the amount reserved, in USD: the round's cost cap is no larger")
+    charged: _Usd | None = Field(
+        None,
+        description="the round's own cost in USD, as the coding agent reports it; 0 when it reports none, and its "
+        "reservation when the coding agent raised, so that what the round cost is not known",
+    )
+    at: str = _at()
+
+    @model_validator(mode="after")
+    def _one(self) -> SpendLogRow:
+        if (self.reserved is None) == (self.charged is None):
+            raise ValueError("a line of the spend log holds `reserved` or `charged`, one of the two")
+        return self
+
+
 # --- run.json --------------------------------------------------------------
 
 
@@ -539,6 +582,11 @@ class RunInfo(RecordModel):
         "forecast compares; absent in a run of an earlier release",
     )
     preflight: PreflightRecord | None = Field(None, description="what the run's preflight did")
+    max_run_spend_usd: float | None = Field(
+        None,
+        description="the run spend cap of its latest invocation (`Pipeline(max_run_spend_usd=)`, `[defaults] max_run_spend_usd`): "
+        "the most every launch of the run may cost together, in USD; null for none, absent in a run of an earlier release",
+    )
 
 
 # --- resume cursor ---------------------------------------------------------

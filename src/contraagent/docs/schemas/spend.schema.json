@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "One line of `spend.jsonl` in a run directory of run format 1.",
+  "description": "One line of `runs/<run>/spend.jsonl`, the run's spend log (`runs.spend`): a launch round of\nthe task `key` reserved what it may spend of the run spend cap before it launched\n(`reserved`), or a round ended and cost what it cost (`charged`); a line holds one of the\ntwo, and the other is absent or null. A charge closes the last reservation of its task that\nis still open; as a resume opens the run, each reservation with no charge after it, of a\nlaunch the end of an earlier invocation cut, is charged at its amount. What the run spent is\nthe `charged` lines together. A reader passes over a line of another shape.",
+  "oneOf": [
+    {
+      "properties": {
+        "reserved": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "reserved"
+      ]
+    },
+    {
+      "properties": {
+        "charged": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "charged"
+      ]
+    }
+  ],
+  "properties": {
+    "key": {
+      "description": "the key of the task whose round it is",
+      "minLength": 1,
+      "title": "Key",
+      "type": "string"
+    },
+    "reserved": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "the amount reserved, in USD: the round's cost cap is no larger",
+      "title": "Reserved"
+    },
+    "charged": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "the round's own cost in USD, as the coding agent reports it; 0 when it reports none, and its reservation when the coding agent raised, so that what the round cost is not known",
+      "title": "Charged"
+    },
+    "at": {
+      "description": "when the line was written, in ISO 8601",
+      "title": "At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "key",
+    "at"
+  ],
+  "title": "SpendLogRow",
+  "type": "object"
+}

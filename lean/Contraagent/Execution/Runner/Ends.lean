@@ -204,20 +204,24 @@ theorem walk_ends (cfg : RouterConfig) (distinct : cfg.Distinct) (outside : Nat 
     · exact ⟨_, rfl⟩
     · split
       · exact ⟨_, rfl⟩
-      · rename_i s₁ w₁ route chosen
-        split
+      · split
         · exact ⟨_, rfl⟩
-        · rename_i s₂ w₂ went
-          obtain ⟨sound₂, fewer⟩ := cfg.round_left distinct _ w w₁ w₂ route s s₁ s₂ sound chosen went
-          exact ih w₂ s₂ sound₂ (by omega)
+        · rename_i s₁ w₁ route chosen
+          split
+          · exact ⟨_, rfl⟩
+          · split
+            · exact ⟨_, rfl⟩
+            · rename_i s₂ w₂ went
+              obtain ⟨sound₂, fewer⟩ := cfg.round_left distinct _ w w₁ w₂ route s s₁ s₂ sound chosen went
+              exact ih w₂ s₂ sound₂ (by omega)
 
 /-- On a chain with no two hops of one identity, an attempt ends: its walk gives a result
 within `rounds` rounds, whatever its launches give, whichever credentials rest, whatever
-other tasks do to the breaker and whatever the task spent. Each round launches once at
-most, so an attempt launches at most `rounds` times. -/
+other tasks do to the breaker, whatever the task spent and whatever the run spend cap answers.
+Each round launches once at most, so an attempt launches at most `rounds` times. -/
 theorem runWithFailover_ends (cfg : RouterConfig) (distinct : cfg.Distinct) (hops : cfg.routes ≠ [])
-    (outside : Nat → HopOutside) (spend : Spend) (s : RouterState) :
-    ∃ result, (cfg.runWithFailover outside spend s).2 = some result := by
+    (outside : Nat → HopOutside) (spend : Spend) (runSpent : Bool) (s : RouterState) :
+    ∃ result, (cfg.runWithFailover outside spend runSpent s).2 = some result := by
   have some : 0 < cfg.routes.length := List.length_pos_iff.mpr hops
   obtain ⟨result, ended⟩ := cfg.walk_ends distinct outside cfg.rounds { spend := spend } s some
     (show cfg.routes.length + (cfg.routes.length - 0) < 2 * cfg.routes.length + 1 by omega)

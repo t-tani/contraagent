@@ -101,6 +101,7 @@ named for whoever works on contraagent itself.
 | **hop** | one launch of an attempt on one route; an attempt that fails over has one hop per route it launched on | `Hop`: `TaskResult.hops`, journal `hops` |
 | **budget** | the turn, time, cost, context and stall caps of a launch | `max_turns`, `timeout_s`, `context_budget`, ...; `Limits`, `Launch.limits` |
 | **spend cap** | the most one task's launches may cost together, every round of every hop of every attempt, as the coding agents report it; each launch runs under what the task may still spend, and once the task spent its cap none launches again: the task may go past it by one API call's cost, no further. A kind with one runs only on coding agents that report a cost | `max_spend_usd` (`[tasks.<kind>]`, `agent_task(...)`), `KindConfig.max_spend_usd`; `Backend.reports_cost` |
+| **run spend cap** | the most every launch of a run may cost together, of every task and across every invocation of the run, as the coding agents report it; where a spend cap bounds one task, this bounds the run, and the two hold together. Each launch round reserves what it may spend (the smaller of what its task may still spend and its `max_budget_usd`) before it launches, waits while other rounds hold what it needs, and runs under a cost cap no larger than its reservation; once the run spent its cap, no round launches, and a task not yet run is deferred (`run_spend`) to a resume with a larger cap or none. A resume counts what the earlier invocations spent, a launch an invocation's end cut at its reservation; a run resumed from another starts from nothing. Under one, every kind has a `max_spend_usd` or a `max_budget_usd` and runs only on coding agents that report a cost | `Pipeline(max_run_spend_usd=)`, `[defaults] max_run_spend_usd`; `spend.jsonl`; a deferral's cause `run_spend`; `RunReport.summary` `run_spent_usd`, `max_run_spend_usd`; `run.json` `max_run_spend_usd` |
 | **turn** | one response of a launch's model in its agent loop: one API call, with every tool call it asks for, run in parallel or not; a subagent's calls are none of the launch's turns; every coding agent's turns are counted so, and `max_turns` caps them | `max_turns`, `Limits.max_turns`; `LaunchResult.num_turns`, `Hop.num_turns`; `EventFold.begin_turn`, `EventFold.end_turn` |
 | **credential** | the identity (and so the account) an agent's API calls are billed to | `[credentials.<name>]`, `Credential` (each kind of credential a subclass), `Launch.credential`; for one task, the `credential` of its call options (`Task.credential`, plan `credential`) |
 | **trait** | a label on a credential that a task may require (`zdr`) | `traits`, `agent_task(requires=)` |
@@ -182,11 +183,11 @@ named for whoever works on contraagent itself.
 The runners: `AgentRunner` (one agent task, with failover), `RetryingRunner`,
 `PythonTaskRunner`. Queue callbacks: `on_event`, `on_result`, `follow_up`.
 A task not launched by the deadline (of a time box it is in), late while other
-tasks took every slot, or with every hop on a resting credential, finishes `deferred`: not launched, nothing spent, and no failure
+tasks took every slot, with every hop on a resting credential, or after the run spent its run spend cap, finishes `deferred`: not launched, nothing spent, and no failure
 (`RunReport.deferred`, never `RunReport.failed`). `deferred.jsonl` records why (`DeferredRow`): a
 `Deferral`, its reason in one line and its cause as data (`DeferralCause`: `deadline`,
 `grace_window`, `cannot_finish`, each with the `flow_call` whose time box it was,
-`dependency_not_queued`, `no_capacity`, `dependency_cycle`, `rest`, and `dependency_deferred`, with the `dependency` it read,
+`dependency_not_queued`, `no_capacity`, `dependency_cycle`, `rest`, `run_spend`, and `dependency_deferred`, with the `dependency` it read,
 written by releases before 0.7; `AgentRunner.deferral`); a follow-up task the
 queue refuses because its key is in flight finishes `duplicate_key`. A task a
 flow waited for that did not succeed raises `TaskFailed` at the `await`

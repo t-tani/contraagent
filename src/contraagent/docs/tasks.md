@@ -255,11 +255,22 @@ raises `RuntimeError` there. One event loop runs one run at a time: a second
 `run_async` on a loop that runs one raises an error. The `RunReport` holds `ok`, `failed`, `deferred`, the results by task key,
 `flow_errors`, and `value`, whatever the flow returned (a `Pending` in it reads its
 task's output); its docstring lists every field. A deferred task (not launched: past
-a deadline, or on a resting credential) is in `deferred`, with its cause, and is no
+a deadline, on a resting credential, or after the run spent its run spend cap) is in `deferred`, with its cause, and is no
 failure: `ok` holds when no task failed and there is no flow error (see
 [Failures](#failures-the-run-keeps-going)). A `TaskDeferred` the
 flow does not catch ends the flow without its value, so it is a flow error and `ok`
 is False.
+
+A flow that creates tasks from results, such as a task for each row another task emits,
+creates as many tasks as the results hold, so a task's spend cap (`max_spend_usd`) does not
+bound what the run costs. `Pipeline(max_run_spend_usd=)` or `[defaults] max_run_spend_usd`
+does: it caps what every launch of the run costs together, across its resumes, the
+[run spend cap](routing.md#budgets). Each launch waits for the money it may need while other
+launches hold it. Once the run has spent its cap, every task not yet run is deferred, Python tasks too, with
+the cause `run_spend`, and the flow receives `TaskDeferred` at its `await`, as for a
+deadline. A resume counts what the earlier invocations spent, and runs the deferred tasks
+when it is given a larger cap or none. Under a run spend cap, every kind needs a
+`max_spend_usd` or a `max_budget_usd`.
 
 A run id is a file name on every operating system, so that a pipeline written on
 Linux also runs on Windows. It holds no `/`, `\`, `<`, `>`, `:`, `"`, `|`, `?`, `*`
@@ -272,8 +283,9 @@ runs as `_lambda_`.
 A run id that already holds a run is refused (`RunExists`) unless it is resumed
 (`resume=True`, `--resume`): the flow runs again, and every task whose key's last
 journal row is ok with the same fingerprint is skipped, its output read from the
-run directory. Another run id starts a new run. A run whose journal or `run.json`
-[cannot be read](#when-a-record-cannot-be-read-or-written) is not resumed and not
+run directory. Another run id starts a new run. A run whose journal, `run.json` or spend log
+[cannot be read](#when-a-record-cannot-be-read-or-written), or whose spend log cannot take the
+charges of the launches the end of an earlier invocation cut, is not resumed and not
 started again. A run directory a newer
 contraagent wrote, of a run format this one does not read (`run.json` `format`), is
 not resumed (`RunFormatError`; [Compatibility](compatibility.md#run-formats-and-schemas)). A task's fingerprint is a digest
@@ -427,8 +439,8 @@ from** run `docs`:
   journal recorded them, and the new journal records them in that order, so a resume of
   the new run, or a run resumed from it, takes the same path.
 - The working directory is not copied: the files tasks changed there (`changes=`)
-  are as they are now, as on a resume. Transcripts and launches stay in the earlier run
-  directory. The earlier run is only read, with its lock held while the new run copies
+  are as they are now, as on a resume. Transcripts, launches and the spend log stay in the
+  earlier run directory, so the new run's run spend cap counts its own launches only. The earlier run is only read, with its lock held while the new run copies
   it; nothing in it changes.
 - A run that does not exist, one whose journal or `run.json` cannot be read, one of a
   run format this release does not read, or one that another process drives is refused
@@ -453,13 +465,18 @@ docstring lists them.
 
 ### When a record cannot be read or written
 
-A resume rests on the journal, on `run.json` and, where a pipeline keeps one, on the
-cursor. contraagent takes one of them for empty only when the file is absent:
+A resume rests on the journal, on `run.json`, on the spend log and, where a pipeline keeps
+one, on the cursor. contraagent takes one of them for empty only when the file is absent:
 
 - A journal or a `run.json` that cannot be read (an I/O error, no permission) raises
   `ContraagentError`, and so does a `run.json` that is empty or is not a JSON object.
   When that happens as the run starts, no task runs and the file stays as it is.
   `resume_from` refuses such an earlier run with `EarlierRunError`.
+- A spend log (`spend.jsonl`) that cannot be read raises `ContraagentError` as the run
+  starts, and so does one to which the resume cannot append the charges of the launches
+  that the end of an earlier invocation cut ([run spend cap](routing.md#budgets)): a later
+  resume would no longer count those launches. No task runs, and the next resume charges
+  them.
 - A journal line that does not read is a warning line of the run's log, with its line
   number. A resume runs again a task whose last row it was.
 - A `cursor.json` that is empty or does not parse raises `ValueError` from
@@ -485,7 +502,13 @@ A journal row that cannot be written does not stop the tasks: the run goes on to
 end, then raises, and a resume runs that task again. A task whose marker cannot be
 written does not start, nor does one whose life of [emitted rows](#rows-a-task-emits-while-it-runs)
 cannot begin. It ends with stop `launch_failed`, which the queue retries once by default,
-and a resume runs it. A record that only the monitor reads never
+and a resume runs it. A launch round whose reservation of the [run spend
+cap](routing.md#budgets) cannot be written to the spend log does not launch either: the
+first round of a launch ends its attempt with stop `launch_failed`, and a later round ends
+the launch on what the rounds before it gave, its reason saying `no later round launches:
+the run's spend log could not be written`. A charge that cannot be written is a warning line
+and a count in `record_failures`; a resume counts that round at what it reserved, and does
+not count it when the round ran with no run spend cap. A record that only the monitor reads never
 fails a task or a run. These are the plan, the flow calls, the deferrals, the rests,
 the service events, the launches, the transcripts, the contract records and the
 definitions, and the removal of a marker as its task ends. Each failed write is a

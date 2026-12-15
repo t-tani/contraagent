@@ -110,7 +110,7 @@ theorem Reachable.results_kept {cfg : PipelineConfig} {began : PipelineState} {i
     rw [taskCall_refused refused]
     exact ih
   | pass env _ ih => exact ih.arrived env (Arrived.pass _ _ _ _)
-  | @done _ _ s env id outcome waitS _ _ _ kept _ ih =>
+  | @done _ _ s env id outcome waitS _ _ _ kept _ _ ih =>
     rw [withQueue_queue]
     cases found : s.queue.running.find? (·.task.id == id) with
     | none =>
@@ -140,6 +140,8 @@ theorem Reachable.results_kept {cfg : PipelineConfig} {began : PipelineState} {i
     exact ih
   | personNotice _ _ _ ih => exact ih
   | notify _ _ _ ih => exact ih
+  | reserve _ _ _ _ ih => exact ih
+  | settle _ _ _ _ ih => exact ih
   | resume _ _ _ _ _ _ => intro _ _ mem; cases mem
   | _ => rename_i ih; exact ih.drive _ _ _
 

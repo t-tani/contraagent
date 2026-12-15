@@ -382,12 +382,14 @@ theorem Reachable.unfinished_began {cfg : PipelineConfig} {began : PipelineState
     rw [taskCall_refused refused]
     exact ih
   | pass env _ ih => exact (extends_withQueue cfg env _ _).unfinished.trans ih
-  | done env _ _ _ _ _ _ _ _ ih => exact (extends_withQueue cfg env _ _).unfinished.trans ih
+  | done env _ _ _ _ _ _ _ _ _ ih => exact (extends_withQueue cfg env _ _).unfinished.trans ih
   | giveUp env _ ih => exact (extends_withQueue cfg env _ _).unfinished.trans ih
   | take _ _ _ _ _ _ ih => exact ih
   | ask _ _ _ _ _ ih => exact ih
   | emit _ _ _ _ _ _ ih => exact ih
   | poll key _ _ _ ih => exact (extends_poll _ key).unfinished.trans ih
+  | reserve _ _ _ _ ih => exact ih
+  | settle _ _ _ _ ih => exact ih
   | personNotice _ _ _ ih => exact ih
   | notify _ _ _ ih => exact ih
   | resume _ _ _ _ _ _ => rfl
@@ -426,7 +428,7 @@ theorem Reachable.files {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | refused env call decl unit asked after _ reached _ ih =>
     exact keeps.taskCall env reached.unfinished_began (ih keeps start) call decl unit asked after
   | pass env reached ih => exact keeps.withQueue env reached.unfinished_began (ih keeps start) (pass_suffix _ _ _ _)
-  | done env _ _ _ reached _ _ _ _ ih =>
+  | done env _ _ _ reached _ _ _ _ _ ih =>
     exact keeps.withQueue env reached.unfinished_began (ih keeps start) (done_suffix _ _ _ _ _ _ _)
   | giveUp env reached ih => exact keeps.withQueue env reached.unfinished_began (ih keeps start) (giveUp_suffix _ _)
   | take _ _ _ _ _ _ ih => exact ih keeps start
@@ -444,6 +446,8 @@ theorem Reachable.files {cfg : PipelineConfig} {began : PipelineState} {ids : Li
         · exact ⟨rfl, rfl, rfl, rfl⟩
     rw [same.1, same.2.1, same.2.2.1, same.2.2.2]
     exact ih keeps start
+  | reserve _ _ _ _ ih => exact ih keeps start
+  | settle _ _ _ _ ih => exact ih keeps start
   | personNotice _ _ _ ih => exact ih keeps start
   | notify _ _ _ ih => exact ih keeps start
   | resume _ _ _ _ _ _ => exact start
@@ -760,7 +764,7 @@ theorem Reachable.markersOnce {cfg : PipelineConfig} {began : PipelineState} {id
   | pass env reached ih =>
     exact (markersOnce_keeps cfg _).withQueue (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) env
       reached.unfinished_began ih (pass_suffix _ _ _ _)
-  | done env _ _ _ reached _ _ _ _ ih =>
+  | done env _ _ _ reached _ _ _ _ _ ih =>
     exact (markersOnce_keeps cfg _).withQueue (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) env
       reached.unfinished_began ih (done_suffix _ _ _ _ _ _ _)
   | giveUp env reached ih =>
@@ -776,6 +780,8 @@ theorem Reachable.markersOnce {cfg : PipelineConfig} {began : PipelineState} {id
     · split
       · exact ih
       · exact ih
+  | reserve _ _ _ _ ih => exact ih
+  | settle _ _ _ _ ih => exact ih
   | personNotice _ _ _ ih => exact ih
   | notify _ _ _ ih => exact ih
   | resume _ _ _ _ _ ih => exact ih.sublist (List.Sublist.map _ List.filter_sublist)
@@ -1030,7 +1036,7 @@ theorem Reachable.markers_below {cfg : PipelineConfig} {began : PipelineState} {
     exact (markersBelow_keeps cfg _).withQueue
       (Q := fun _ journal inflight _ _ => ∀ m ∈ inflight, m.2 ≤ (journalRows cfg.format journal).length) env
       reached.unfinished_began ih (pass_suffix _ _ _ _)
-  | done env _ _ _ reached _ _ _ _ ih =>
+  | done env _ _ _ reached _ _ _ _ _ ih =>
     exact (markersBelow_keeps cfg _).withQueue
       (Q := fun _ journal inflight _ _ => ∀ m ∈ inflight, m.2 ≤ (journalRows cfg.format journal).length) env
       reached.unfinished_began ih (done_suffix _ _ _ _ _ _ _)
@@ -1048,6 +1054,8 @@ theorem Reachable.markers_below {cfg : PipelineConfig} {began : PipelineState} {
     · split
       · exact ih
       · exact ih
+  | reserve _ _ _ _ ih => exact ih
+  | settle _ _ _ _ ih => exact ih
   | personNotice _ _ _ ih => exact ih
   | notify _ _ _ ih => exact ih
   | @resume _ _ s env appending _ _ _ ih =>

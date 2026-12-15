@@ -3508,6 +3508,18 @@
   <target>最初の実行</target>
   <note from="lit-localize">The rows or notices of the first start of the run that ran the task</note>
 </trans-unit>
+<trans-unit id="sd73bf4998ce1b5fc">
+  <source><x id="0" equiv-text="${usd(r.spent_usd)}"/> of the <x id="1" equiv-text="${usd(r.max_run_spend_usd)}"/> run cost limit</source>
+  <target>実行全体の上限額 <x id="1" equiv-text="${usd(r.max_run_spend_usd)}"/> のうち <x id="0" equiv-text="${usd(r.spent_usd)}"/></target>
+</trans-unit>
+<trans-unit id="sfeffde25814e0406">
+  <source>Run cost limit: the most every agent session of the run may cost together, resumes included (max_run_spend_usd)</source>
+  <target>実行全体の上限額: 再開した分も含め、この実行のすべてのエージェントのセッションを合わせた料金の上限（max_run_spend_usd）</target>
+</trans-unit>
+<trans-unit id="s39141a84b040038e">
+  <source>Run cost limit reached</source>
+  <target>実行全体の上限額を使い切った</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

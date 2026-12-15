@@ -44,6 +44,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from contraagent._internal.backends import Backend, create_backend, known_agents
+from contraagent._internal.backends.launch import SPEND_RANGE, is_spend_cap
 from contraagent._internal.contracts.input_file import checked_roots, missing_roots
 from contraagent._internal.dispatch.entry import run_sync
 from contraagent._internal.dispatch.flow import SECOND_RUN, FlowCall, FlowDriver, driven_here, generator_flow_error, never_awaited
@@ -112,7 +113,10 @@ class RunReport:
     waits for them again.
 
     `summary` is the queue's (`wall_s`, `finished`, `ok`, `by_stop`, `by_kind`,
-    `deferred`) plus the attempts this call journaled (`attempt_totals`), and
+    `deferred`) plus the attempts this call journaled (`attempt_totals`), what every launch of
+    the run spent, the earlier invocations' included, as its spend log counts it
+    (`run_spent_usd`, a launch an earlier invocation's end cut counted at what it reserved),
+    and the run spend cap (`max_run_spend_usd`, None for none), and
     `record_failures` when a record of the run could not be written, or an emitted rows log
     could not be read as the run looked for new rows: the count by file name, or by folder
     for a record kept one file per task or kind (`streams`, `inflight`, `emitted`;
@@ -392,6 +396,7 @@ class Pipeline:
         env: Mapping[str, str] | None = None,
         log: Callable[[str], None] | None = None,
         max_passes: int | None = None,
+        max_run_spend_usd: float | None = None,
         quota_rule: QuotaRule | None = None,
         scopes: Sequence[TaskScope] = (),
         enrichers: Sequence[ResultEnricher] = (),
@@ -446,6 +451,16 @@ class Pipeline:
         the creation of a child flow call, in a later pass raises `TooManyPasses`; default
         `[defaults] max_passes`, else 10. An `async def` function's `@max_passes(n)` bounds
         its own `while` loops in place of it.
+        `max_run_spend_usd`: the run spend cap, a number of USD above 0 (ValueError otherwise):
+        the most every launch of the run may cost together, across every invocation of the run,
+        as the coding agents report it; default `[defaults] max_run_spend_usd`, else none. Each
+        launch round reserves what it may spend first, and waits while other launches hold
+        what it needs; once the run spent its cap no launch begins, and the tasks not yet run
+        are deferred (`run_spend`), to run on a resume with a larger cap or none. A resume counts
+        what the earlier invocations spent (`spend.jsonl`); a run resumed from another
+        (`resume_from`) starts from nothing. Every kind of the run needs a `max_spend_usd` or a
+        `max_budget_usd`, and runs only on coding agents that report a cost
+        (`contraagent docs routing`, Budgets).
         `quota_rule(credential, reading)`: a reason the credential rests now, or None, given its
         latest quota reading (`QuotaReading`), or the reason and when the rest ends
         (`(reason, datetime)`); beside the config's own caps
@@ -593,6 +608,11 @@ class Pipeline:
         self.env: dict[str, str] = dict(env or {})
         # A malformed [defaults] is reported with every other routing problem, by the routing plan.
         self.max_passes: int = max_passes if max_passes is not None else int(config.defaults([]).get("max_passes", MAX_PASSES))
+        if max_run_spend_usd is not None and not is_spend_cap(max_run_spend_usd):
+            raise ValueError(f"Pipeline: max_run_spend_usd={max_run_spend_usd!r} {SPEND_RANGE}")
+        given_cap = max_run_spend_usd if max_run_spend_usd is not None else config.defaults([]).get("max_run_spend_usd")
+        #: The run spend cap: the most every launch of a run may cost together, in USD; None for none.
+        self.max_run_spend_usd: float | None = float(given_cap) if given_cap is not None else None
         self.quota_rule = quota_rule
         self.scopes: tuple[TaskScope, ...] = tuple(scopes)
         self.enrichers: tuple[ResultEnricher, ...] = tuple(enrichers)
@@ -655,7 +675,8 @@ class Pipeline:
           `changes` patterns;
         * routing: the config against those kinds (budgets, efforts, failover chains,
           credentials and the traits tasks require; the credential each task created
-          names in its call options, `.options(credential=)`), the coding agents' programs on
+          names in its call options, `.options(credential=)`; under a run spend cap, each kind's
+          cost cap and coding agents that report a cost), the coding agents' programs on
           PATH, and each model against the list its coding agent keeps locally
           (`Backend.catalogue`, e.g. `omp models --json`).
 
@@ -787,6 +808,7 @@ class Pipeline:
                     run.progress(line, warning=True)
             run.stop_on_signals()  # SIGTERM or Ctrl-C stops the agents too (on the main thread)
             run.update_info(flow=_name(flow))  # the runs of one flow: the monitor's forecast
+            run_spend = run._cap_spend(self.max_run_spend_usd)  # every launch of every invocation together
             services = Services(
                 self.services,
                 run.dir,
@@ -913,6 +935,7 @@ class Pipeline:
                         light=[kind for kind, spec in specs.items() if spec.light],
                         all_kinds=False,
                         cwd=self.cwd,
+                        max_run_spend_usd=self.max_run_spend_usd,
                     )
                     # The task calls so far that name a credential or a working directory, refused
                     # before anything launches.
@@ -1022,6 +1045,7 @@ class Pipeline:
                 top = driver.calls.get("0")
                 value = top.value if top is not None and top.state == "returned" else None
             summary.update(attempt_totals(run.rows()[journaled:]))
+            summary.update(run_spent_usd=round(run_spend.spent, 6), max_run_spend_usd=run_spend.cap)
             if failures := run._record_failures():
                 summary["record_failures"] = failures
             if recorder is not None:
@@ -1074,6 +1098,7 @@ class Pipeline:
             light=[spec.kind] if spec.light else [],
             all_kinds=False,
             cwd=self.cwd,
+            max_run_spend_usd=self.max_run_spend_usd,
         )
         plan.log()
         runner.configs = {**runner.configs, **plan.configs}

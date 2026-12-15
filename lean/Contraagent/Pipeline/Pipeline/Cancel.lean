@@ -365,9 +365,9 @@ theorem Reachable.cancel_closed {cfg : PipelineConfig} {began : PipelineState} {
     rw [withQueue_queue] at once
     exact (ih apart).withQueue reached.components.queue reached.logsEnded env (QueueState.Arrived.pass _ _ _ _).toMoved
       (List.suffix_refl _) once
-  | @done _ _ s env id outcome waitS reached own unskipped plain launch ih =>
+  | @done _ _ s env id outcome waitS reached own unskipped plain launch settled ih =>
     intro apart
-    have once := (Reachable.done env id outcome waitS reached own unskipped plain launch).queued_once apart
+    have once := (Reachable.done env id outcome waitS reached own unskipped plain launch settled).queued_once apart
     rw [withQueue_queue] at once
     exact (ih apart).withQueue reached.components.queue reached.logsEnded env (QueueState.Moved.done _ _ _ _ _ _ _)
       (List.suffix_refl _) once
@@ -416,6 +416,8 @@ theorem Reachable.cancel_closed {cfg : PipelineConfig} {began : PipelineState} {
       rw [ite_eq_right (show ¬queuedOf e.task.key s.queue.log = 0 by omega)]
       exact send_closed_stays _ _ _ _ (ih apart e mem mark)
     · exact ih apart e mem mark
+  | reserve _ _ _ _ ih => intro apart; exact ih apart
+  | settle _ _ _ _ ih => intro apart; exact ih apart
   | resume _ _ _ _ _ => intro _ e mem; cases mem
 
 /-! ## What a cancel of a running task does -/

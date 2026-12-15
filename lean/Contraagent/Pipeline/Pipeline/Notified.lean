@@ -771,7 +771,7 @@ theorem Reachable.keptLife {cfg : PipelineConfig} {began : PipelineState} {ids :
   | pass env reached ih =>
     intro apart
     exact (ih start apart).1.arrived (ih start apart).2 env (Arrived.pass _ _ _ _)
-  | done env id outcome waitS reached _ _ kept _ ih =>
+  | done env id outcome waitS reached _ _ kept _ _ ih =>
     intro apart
     exact (ih start apart).1.done (ih start apart).2 reached.components.queue env id outcome waitS kept
   | giveUp env reached ih =>
@@ -815,6 +815,14 @@ theorem Reachable.keptLife {cfg : PipelineConfig} {began : PipelineState} {ids :
     intro apart
     obtain ⟨kept, logged⟩ := ih start apart
     exact ⟨kept.notify key text, logged.withNotices key _⟩
+  | reserve _ _ _ _ ih =>
+    intro apart
+    obtain ⟨kept, logged⟩ := ih start apart
+    exact ⟨{ kept with }, logged⟩
+  | settle _ _ _ _ ih =>
+    intro apart
+    obtain ⟨kept, logged⟩ := ih start apart
+    exact ⟨{ kept with }, logged⟩
   | resume _ _ => intro _; exact start
 where
   /-- The queue holds each key's task with the one id its log tells of it as queued with. -/
@@ -1054,7 +1062,7 @@ theorem Reachable.lastRows_began {cfg : PipelineConfig} {began : PipelineState} 
   | @refused _ _ s env call decl unit asked after why _ refused ih =>
     rw [taskCall_refused refused]; exact ih
   | pass env _ ih => exact (handleAll_lastRows cfg env _ _).trans ih
-  | done env _ _ _ _ _ _ _ _ ih => exact (handleAll_lastRows cfg env _ _).trans ih
+  | done env _ _ _ _ _ _ _ _ _ ih => exact (handleAll_lastRows cfg env _ _).trans ih
   | giveUp env _ ih => exact (handleAll_lastRows cfg env _ _).trans ih
   | take _ _ _ _ _ _ ih => exact ih
   | ask _ _ _ _ _ ih => exact ih
@@ -1067,6 +1075,8 @@ theorem Reachable.lastRows_began {cfg : PipelineConfig} {began : PipelineState} 
     · split <;> rfl
   | personNotice _ _ _ ih => exact ih
   | notify _ _ _ ih => exact ih
+  | reserve _ _ _ _ ih => exact ih
+  | settle _ _ _ _ ih => exact ih
   | resume _ _ => rfl
   | _ => rename_i ih; exact (drive_lastRows cfg _ _ _ _).trans ih
 

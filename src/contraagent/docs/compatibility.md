@@ -87,7 +87,7 @@ through the monitor's API, which is public.
 
 | Path | What it is | Public |
 |---|---|---|
-| `run.json` | the run: who drives it, its arguments, its format, its preflight and quota caps | yes: `run.schema.json` |
+| `run.json` | the run: who drives it, its arguments, its format, its preflight, quota caps and run spend cap | yes: `run.schema.json` |
 | `journal.jsonl` | one row per finished attempt | yes: `journal.schema.json` |
 | `launches.jsonl` | one row per launch of a coding agent | yes: `launches.schema.json` |
 | `plan.jsonl` | every task the flow created | yes: `plan.schema.json` |
@@ -95,6 +95,7 @@ through the monitor's API, which is public.
 | `deferred.jsonl` | each deferred task and its cause | yes: `deferred.schema.json` |
 | `rests.jsonl` | each start and end of a credential's quota rest | yes: `rests.schema.json` |
 | `services.jsonl` | each start and stop of a service | yes: `services.schema.json` |
+| `spend.jsonl` | what each launch round reserved of the run spend cap before it launched, and what it cost, over every invocation of the run | yes: `spend.schema.json` |
 | `cursor.json` | a resume cursor (`CursorStore`), when a pipeline keeps one | yes: `cursor.schema.json` |
 | `emitted/<key>.jsonl` | the rows a task emitted while it ran, by life | yes: `emitted.schema.json` |
 | `notices/<key>.jsonl` | the notices sent to a task, each handing of them to a session, and the refused notices of flow code | yes: `notices.schema.json` |
@@ -133,6 +134,7 @@ This release writes run format 1 and reads run format 1. A `run.json` without
 | `deferred.jsonl` | `deferred.schema.json` (one line) |
 | `rests.jsonl` | `rests.schema.json` (one line) |
 | `services.jsonl` | `services.schema.json` (one line) |
+| `spend.jsonl` | `spend.schema.json` (one line) |
 | `cursor.json` | `cursor.schema.json` |
 | `emitted/<key>.jsonl` | `emitted.schema.json` (one line) |
 | `notices/<key>.jsonl` | `notices.schema.json` (one line) |

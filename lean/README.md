@@ -16,23 +16,24 @@ The modules are those of `src/contraagent/_internal/`.
 |---|---|---|
 | `Contraagent/Runs/Files.lean` | `runs/files.py` | a run's log: the bytes an append writes, what a write that was cut leaves, how a run ends the line it left as the run opens, the lines a reader reads, the rows a reader parses of them in the format of its rows, and what a reader that rests on it reads of no file or of one it cannot read |
 | `Contraagent/Runs/Notices.lean` | `runs/notices.py` | the notices of a task: which a person or flow code sends while it is queued or runs, which a cap refuses, which of them each session of its coding agent or its Python function is handed, at which point and in which of the task's lives, and whether flow code sent the current life a notice |
+| `Contraagent/Runs/Spend.lean` | `runs/spend.py` | the rows of a run's spend log, a reservation under the run spend cap and the charge of a launch; what the rows charge, which reservations no charge settles, and what a resume appends of them |
 | `Contraagent/Runs/Emitted.lean` | `runs/emitted.py` | the rows a task emits while it runs: how the lives of the task are numbered, the life each row names and its number in that life, when an emit is refused, how a life ends, what a new session of the task is told of them, and what a resume reads of a life |
 | `Contraagent/Dispatch/Records.lean` | `dispatch/records.py` | the cause of a deferral, a line of `services.jsonl`, a quota reading and why a credential rests |
 | `Contraagent/Dispatch/Task.lean` | `dispatch/task.py` | a task, its result, a time box, a deferral and the stop values |
 | `Contraagent/Dispatch/Queue.lean` | `dispatch/queue.py` | the work queue: what it accepts, what a pass starts and in which order, what it defers, retries and cancels, and how each task finishes |
 | `Contraagent/Dispatch/Flow.lean` | `dispatch/flow.py` | the flow driver's record: the numbers of each flow call, which task it gives the queue and when, the order in which it gives results and emitted rows to the flow code, which rows each `EmittedRows` gets, how a flow call ends, which task it cancels, and when it closes the flow calls that nothing will answer |
-| `Contraagent/Backends/Launch.lean` | `backends/launch.py` | the stops a launch of a coding agent ends with; whether a task may launch again under its spend cap, and the cost cap of that launch |
+| `Contraagent/Backends/Launch.lean` | `backends/launch.py` | the stops a launch of a coding agent ends with; whether a task may launch again under its spend cap, and the cost cap of that launch; the run spend cap: what a launch reserves before it starts, whether it is granted, waits or finds the run spent out, what a settle charges, and the cost cap of a launch under its grant |
 | `Contraagent/Routing/Router.lean` | `routing/router.py` | the failover breaker: the route the next task runs on, what a 429 moves, the probe of the primary and what closes the breaker |
 | `Contraagent/Routing/Capacity.lean` | `routing/capacity.py` | a claim capacity sized by the host: how many tasks may hold a name, given the memory and cores one needs, what the running tasks hold and what the host reads |
 | `Contraagent/Routing/Pool.lean` | `routing/pool.py` | a credential pool: the member the next launch uses, in order or in a round robin, and how long a member rests after a 429 |
 | `Contraagent/Routing/Quota.lean` | `routing/quota.py` | the credential rests: which reading of a credential counts, when a cap or the quota rule rests it and until when, the grace window of the finishing kinds, when a pool rests, and a credential refused for the rest of the run |
-| `Contraagent/Execution/Runner.lean` | `execution/runner.py` | one attempt of an agent task on its kind's failover chain: the hops it launches on, the hops it passes over because their credential rests, when it is deferred, which launch's result is its own, when the task's spend cap ends it; and whether a fresh attempt follows |
+| `Contraagent/Execution/Runner.lean` | `execution/runner.py` | one attempt of an agent task on its kind's failover chain: the hops it launches on, the hops it passes over because their credential rests, when it is deferred, which launch's result is its own, when the task's spend cap ends it, and when the run spend cap ends it or defers it before its first launch, as a round begins or at its reservation; and whether a fresh attempt follows |
 | `Contraagent/Execution/Changes.lean` | `execution/changes.py` | whether two tasks' `changes` patterns may cover one file: how the code reads a pattern and folds it, the test of two folded segments and of two folded patterns, and of two working directories one under the other |
 | `Contraagent/Execution/Services.lean` | `execution/services.py` | the services of a run: when the service a claim name stands for starts, which tasks a start that raised fails and for how long, and what the run's end stops, in which order |
 | `Contraagent/Execution/Journal.lean` | `execution/journal.py` | the journal a resume reads: the rows of its log, each key's last row, each key's place in the journal, how an in-flight marker is read, and the tasks an attempt of which the run's end cut |
 | `Contraagent/Execution/Run.lean` | `execution/run.py` | what a resume skips, given each key's last journal row and the count of the rows its task emitted, and why it runs a finished task again; the journal row the run records for an attempt, from the task's notices as they are then and the life of its emitted rows that began in the invocation, and the result a resume gives the flow driver for a task it skips |
 | `Contraagent/Pipeline/Graph.lean` | `pipeline/graph.py` | what the graph decides of a task call: its key, its output file and the tasks it waits for, or why the call is refused; and the task it gives the queue for a task it holds |
-| `Contraagent/Pipeline/Pipeline.lean` | `pipeline/pipeline.py` | a run of `Pipeline.run_async`, which joins the queue, the flow driver, the graph, the notices, the emitted rows and the journal: what a task call of flow code gives the graph, the driver and the queue, what the run does with each event the queue reports, what it gives the queue of each call of the driver, the poll of a running task's rows, which life of a task's emitted rows it begins, ends, counts and names in a journal row, and a task whose life could not begin, which does not start; the caps of the notices flow code sends a task, its kind's, and the new life a notice of flow code begins before its task is queued; the logs of the run, the journal and each task's notices and emitted rows, to which it appends the rows of each change, whole, but for a journal row whose append a full disk cuts short; the in-flight marker each attempt writes, which a deferral leaves for a key whose attempt an earlier end cut, and the end and the deferral of a task leave when a journal row of the task could not be written; and what a resume reads of them after an end that may have cut the last append of each log, once it ends every log's line with no end |
+| `Contraagent/Pipeline/Pipeline.lean` | `pipeline/pipeline.py` | a run of `Pipeline.run_async`, which joins the queue, the flow driver, the graph, the notices, the emitted rows, the run spend cap and the journal: the reservations and settles of the launches of running tasks under the run spend cap, the rows they append to the spend log, and the deferral with cause `run_spend` once the run spent its cap; what a task call of flow code gives the graph, the driver and the queue, what the run does with each event the queue reports, what it gives the queue of each call of the driver, the poll of a running task's rows, which life of a task's emitted rows it begins, ends, counts and names in a journal row, and a task whose life could not begin, which does not start; the caps of the notices flow code sends a task, its kind's, and the new life a notice of flow code begins before its task is queued; the logs of the run, the journal and each task's notices and emitted rows, to which it appends the rows of each change, whole, but for a journal row whose append a full disk cuts short; the in-flight marker each attempt writes, which a deferral leaves for a key whose attempt an earlier end cut, and the end and the deferral of a task leave when a journal row of the task could not be written; and what a resume reads of them after an end that may have cut the last append of each log, once it ends every log's line with no end, and the charges of the reservations it finds unsettled in the spend log |
 | `Contraagent/Hub/Segments.lean` | `hub/segments.py` | the hub's copies of a log: which lines it holds and which are durable, when an open segment is sealed, the order of a seal's steps, what a start recovers from the files, the objects and the index, and what `sweep` and `drop` delete |
 | `Contraagent/Hub/Relay.lean` | `hub/relay.py` | the relay's shipping of a run's logs: the lines of each request, what it takes from the hub's answer as its progress, and when it sends the run again or stops |
 | `Contraagent/Hub/Core.lean` | `hub/core.py` | the hub's retention: which runs, transcripts, heartbeats and blobs a prune removes and what it reports; the blobs and the file refs, and what the hub holds under one name, while a prune runs beside the relays; and what the hub answers a request for a run its retention removed |
@@ -79,6 +80,12 @@ name, or cover one path, meet (`segMeet_sound`, `meet_sound`).
 passed: while the capacity of a claim name is the number `n` at every pass, at most
 `n` running tasks hold the name (`ReachableWithin.capacity`). Only a pass starts a
 task, and it starts one only while every name the task claims has room.
+
+`Contraagent/Dispatch/Queue/Slots.lean` proves that the queue's size is not passed: in every
+state the queue reaches, at most as many tasks run as `max_concurrent`, or one when that is 0, for
+a throttled queue has one slot at least (`Reachable.running_le`). A pass starts a task only while
+fewer tasks run than its slots, and keeps the tasks that ran (`pass_running_prefix`); while the
+runner defers every task, a pass starts none (`pass_deferred_running`).
 
 `Contraagent/Dispatch/Queue/Ids.lean` proves that each task finishes once. In every
 state the queue reaches, the log shows each task finished once at most
@@ -264,7 +271,8 @@ once at most, so that bounds the launches of an attempt. The chain of every rout
 has no two hops of one identity (`chainOf_distinct`).
 `Contraagent/Execution/Runner/Deferred.lean` proves that an attempt ends deferred
 only when it launched nothing, having passed over every hop it could take, one of
-them resting on its quota (`runWithFailover_deferred`); and that `deferral`, which
+them resting on its quota, or finding the run spent out under its run spend cap, as a round
+began or at the round's reservation (`runWithFailover_deferred`); and that `deferral`, which
 the queue asks before it starts a task, says what the attempt's first round would
 (`choose_deferral`). The first holds of launches that end with a stop of a launch
 or as a partial result, and `Contraagent/Backends/Launch/Own.lean` proves that none
@@ -281,9 +289,33 @@ before (`uncapped`).
 `Contraagent/Execution/Runner/Spend.lean` proves the same of the runner: each launch of an
 attempt began while the task had spent less than its cap (`runWithFailover_begun`), the
 attempt leaves the task at most one overshoot past its cap (`runWithFailover_spent`), no
-fresh attempt follows one after which the task spent its cap (`again_afterSpend`), and the
-attempts of a task together keep to the cap and one overshoot (`attempts_spent`), whatever
-their launches give and whatever other tasks do to the breaker.
+fresh attempt follows one after which the task spent its cap (`again_afterSpend`) or the run
+its run spend cap (`again_afterRunSpend`), and the attempts of a task together keep to the cap
+and one overshoot (`attempts_spent`), whatever their launches give, whatever other tasks do to
+the breaker and whatever the run spend cap answers.
+`Contraagent/Backends/Launch/RunSpend.lean` proves that the run spend cap holds, but for one
+overshoot of each launch that may hold a reservation at once. Whatever the order in which the
+launches of a run reserve and settle (`RunSpend.Steps`), each settle costing at most its
+reservation and the overshoot `δ`, and at most `m` reservations held at once, what the run spent
+stays at most the larger of what it spent as it began with no reservation held and the cap with
+`m` overshoots (`Steps.spent_le`, `spent_le_cap`). The proof follows what the run has committed:
+what it spent, and each reservation held with `δ` (`Steps.committed_le`). A settle does not raise
+it; a grant is at most what is free, and reserves all that is free only while no other launch
+holds a reservation (`reserve_le_free`), so a grant raises it to at most the cap and `δ` for each
+reservation then held. A grant is at most the launch's need (`granted_le_need`), and a launch's
+cost cap under a grant is above none of its own, what the task may still spend and the grant
+(`Spend.limitUnder_le_own`, `Spend.limitUnder_le_remaining`, `Spend.limitUnder_le_grant`). Once
+the run spent its cap, nothing is granted and nothing changes (`reserve_spentOut`,
+`Steps.none_after`); with no cap, every launch is granted with no amount (`reserve_uncapped`).
+`Contraagent/Execution/Runner/RunSpend.lean` proves the same of an attempt: every hop it
+launched was launched in a round that did not find the run spent out as it began and whose
+reservation was granted (`runWithFailover_granted`); an attempt whose first round finds the run
+spent out as it begins ends deferred with cause `run_spend` and leaves the breaker as it was, so
+a task that launches nothing takes no probe (`runWithFailover_runSpentBegun`); an attempt whose
+first reservation finds the run spent out launches nothing (`runWithFailover_spentOut_first`),
+and when it reached that reservation it ends deferred with cause `run_spend`
+(`runWithFailover_runSpent`); and no fresh attempt follows a deferred one, which the journal does
+not get (`again_deferred`, `attemptsFrom_deferred`).
 `Contraagent/Execution/Runner/Attempts.lean` proves that a task gets one attempt
 and its kind's `retries` more at most, that it ends with a result, and that the
 journal gets no deferred attempt.
@@ -353,6 +385,21 @@ attempt wrote. A marker that does not read counts as placed after every row when
 row has gives nothing, for a file name does not give its key back, and its task has no row to be
 skipped on; and a journal that cannot be read
 gives no rows to skip by (`foundRows_nil`).
+
+`Contraagent/Runs/Spend/Read.lean` proves, of the spend log's rows, that a `reserved` row
+appended adds its reservation, and a `charged` row appended settles the last reservation of its
+key, which is every reservation of its key when no key holds two (`unsettled_reserved`,
+`unsettled_charged`, `unsettled_charged_of_nodup`); that of rows no prefix of which leaves two
+reservations of one key unsettled (`UnsettledOnce`), a reservation is unsettled exactly when a
+`reserved` row holds it and no `charged` row of its key follows that row (`mem_unsettled`); and
+that, whatever the rows, what a resume appends charges each unsettled reservation at its amount and
+leaves none unsettled (`spentOf_chargeUnsettled`, `unsettled_chargeUnsettled`). In every state a
+run reaches, its rows are such rows (`SpendKept`). An append that fails while the run goes on is
+left out of the description, and may leave a task two reservations with no charge after them: a
+`charged` row that a full disk refused. A `charged` row of the task's later round then settles
+the later reservation, so the next resume counts the earlier one too. A resume that cannot
+append its charges does not begin (`Run._open_spend`), so no round settles a reservation it
+left unsettled.
 
 `Contraagent/Runs/Notices/Once.lean` proves, of a task's notices, in every log they reach
 by any sends, takes, closes and reopens, in any order, from any senders and sessions and
@@ -499,11 +546,12 @@ which the graph decides the kind, the unit, the key, the tasks it waits for and 
 `task_of` made it; other calls of the driver by flow code and by the driver's own loop, each
 followed by what the run gives the queue of it; passes, ends of tasks and give-ups of the
 queue, each followed by what the run does with the events the queue reported; takes of notices,
-emits and the queue's poll while a task runs whose life of emitted rows began or whose kind
-emits none; notices that a person or flow code sends; and
-resumes, each after an end that may have cut the last append of each log: of the journal, the row
-of an attempt of a task that ran; of a notices log or an emitted rows log, a row that a change the
-run makes appends, when every byte of it reached the disk (`CutWrites`). The journal row of each
+emits, the queue's poll, and the reservations and settles of launches under the run spend cap,
+while a task runs whose life of emitted rows began or whose kind emits none; notices that a person
+or flow code sends; and resumes, each after an end that may have cut the last append of each log:
+of the journal, the row of an attempt of a task that ran; of a notices log, an emitted rows log or
+the spend log, a row that a change the run makes appends, when every byte of it reached the disk
+(`CutWrites`). The journal row of each
 result reaches the disk whole, or in part when a full disk cuts the write, as the outside
 answers (`PipelineEnv.written`). Only the queue gives the driver results and rows, and flow code waits for a task
 and reads its rows only through what a task call returned. A runner keeps the promises that are
@@ -786,6 +834,32 @@ most `n` rows of `k`, and all `n` once `k` is done, and every `EmittedRows` of `
 the rows 0 to `n − 1`. So the task's inputs were its params, its input files and its outside
 state, which the fingerprint compares, and a person's notices, which stay in force in every life.
 
+`Contraagent/Pipeline/Pipeline/RunSpend.lean` proves that the run spend cap holds across the
+invocations of a run. In every state an invocation reaches, what the run spent is what the spend
+log's rows charge, and the reservations held are the `reserved` rows that no `charged` row of
+their key follows (`Reachable.spend_rows`). A task holds one reservation at most, only while it
+runs, and none once its runner returned; so the reservations held are at most the tasks that run,
+and so at most the queue's size, or one (`Reachable.held_le`, from `Reachable.running_le`). Within
+an invocation the run spend cap moves by the escrow's steps (`Reachable.spendSince`), so when every
+`charged` row the invocation wrote costs at most the reservation of its key and `δ`
+(`ChargedWithin`), what the run spent stays at most the larger of what it spent as the invocation
+began and the cap with `δ` for each task the queue may run at once (`Reachable.runSpent_le`). A
+resume reads the spend log once it ended its line with no end, so a row a power loss cut short is
+read only when every byte of it reached the disk (`spendRead_rows`), and that row is one a change
+the run makes appends (`CutWrites`). It counts every launch whose settle the end cut at its
+reservation (`resume_runSpend`), so every invocation begins having spent at least what the spend
+log charged as any earlier invocation ended (`resume_spent_ge`, `Invocations.began_spent_ge`).
+Across every invocation, what the spend log charges, with each reservation held and `δ`, is at
+most the cap with `δ` for each task that may run at once (`Invocations.committed_le`,
+`Invocations.spent_le`): the settled launches of every invocation, with each launch a resume
+counted at its reservation `r`, cost at most the cap and `m` overshoots, and with each such launch
+at `r + δ`, the most it may have cost, at most that and `δ` for each. Once the run spent its cap,
+the queue defers every task as it would start it, with cause `run_spend`, and starts none
+(`queueEnv_spentOut`, `pass_spentOut_running`). No pass writes a journal row, and no end of a task
+with a deferred outcome (`pass_journal`, `done_deferred_journal`), so a later resume, which skips a
+task only on a row of its key that the run recorded of a finished attempt, runs a task the run
+spend cap deferred.
+
 The argument that such a resume is sound has three points. Flow code is deterministic, so the
 tasks it creates, their params and the notices it sends follow from the rows and results it
 reads. The record of a skipped task is one result the task could give, for its inputs were those
@@ -798,14 +872,14 @@ point stays outside the proofs.
 
 ## What stays outside the proofs
 
-Three things that the proofs of a run rest on are assumed, not proved.
+Four things that the proofs of a run rest on are assumed, not proved.
 
 Flow code is deterministic between awaits: given the same rows and results in the same order,
 it creates the same tasks with the same params and sends the same notices. contraagent's flow
 loop has no clock, no threads and no I/O of its own, but the specification does not run flow
 code, so a sound resume needs this of the flow a user writes.
 
-A runner keeps three promises, which are premises of a task's end
+A runner keeps four promises, which are premises of a task's end
 (`PipelineState.Reachable.done`). It returns no outcome with the stop `duplicate_key` or
 `skipped`, which the queue keeps for a task it refused and for a task a resume skipped; no
 launch ends with either stop (`launchStops_not_own`). And an outcome that is ok has a stop the
@@ -815,12 +889,28 @@ result has one of them. The run wraps every runner in its own (`_Marking`), whic
 `launch_failed` for a task whose life of emitted rows could not begin, before the coding agent
 or the Python function runs (`NotStarted`). That is a premise of the task's end too, and of its
 sessions, emits and polls, which `PipelineState.Reachable` allows only of a task whose life
-began or whose kind emits no rows.
+began or whose kind emits no rows. And a runner settles the reservation of each round of its
+task's launches under the run spend cap before it returns the task's outcome, so a task that
+ends holds no reservation. Of a round's reservation, `PipelineState.Reachable` takes that its
+need is not below 0 (`Reserves`): a round reserves only while the task may still spend
+(`Spend.admits`), and a launch's own cost cap (`max_budget_usd`) is not below 0. Of a settle, it
+takes that the launch cost no less than nothing and, under a cap, settles a reservation its task
+holds (`Settles`).
 
 The ids `uuid4` makes for the tasks of one invocation do not collide. `PipelineState.Reachable`
 names the tasks the task calls made, with their ids, beside the state it reaches, and each theorem that needs them apart takes that as a
 hypothesis: of the current invocation, and, for a theorem across invocations, of each earlier
 one.
+
+A coding agent goes past the cost cap of its launch by one API call at most, which costs at
+most `δ`: it reads its cost after each call and stops past its cap. The theorems about the spend
+caps take this as a hypothesis on what each launch cost: of each launch of a task
+(`Spend.Launches`, the runner's `costs`), of each settle of the escrow (`RunSpend.Steps`), and of
+each `charged` row of the spend log (`ChargedWithin`). A launch that the end of an invocation cut
+has no row of its cost; the next resume counts it at its reservation, and the theorems across
+invocations count `δ` for each such launch. A round whose coding agent raised after it may have
+run reports no cost either; the runner settles it at its reservation (`Spend.settle_unknown`),
+a settle within the hypothesis.
 
 Beyond these, a theorem of one description states what it assumes of that description's
 surroundings, such as the digest of a fingerprint, a row's line or the hub's stores, as the
@@ -854,6 +944,25 @@ in a few places on purpose. None of them changes a theorem:
 - The poll at a pass gives the driver every new row of a running task at once. The
   description's `poll` gives one row, so one poll of the code is several `poll` steps in a row,
   which `Reachable` allows.
+- A round of a launch reserves under the run spend cap and settles in the runner's thread, and
+  a reservation that does not fit waits there for a settle of another launch. The description
+  makes each reservation and each settle a step of a task that runs (`PipelineState.reserve`,
+  `PipelineState.settle`), of which a wait changes nothing, and does not say which round of
+  which launch a step belongs to; `Execution/Runner.lean` describes the rounds, each reading from
+  outside whether the run spent its cap as it begins, and its grant.
+- An append of a `reserved` row that a full disk refuses while the run goes on is left out: a
+  reservation of the description appends its row whole (`PipelineState.reserve`). The code gives
+  that reservation back and does not launch the round (`SpendNotRecorded`): the first round of
+  a launch ends the attempt `launch_failed`, and a later round ends the launch on the rounds
+  that ran, so every round that ran has its reservation on disk.
+- An append of the resume's `charged` rows that a full disk refuses is left out: the
+  description's resume appends the charges of the reservations it finds unsettled whole
+  (`resume`, `chargeUnsettled`). The code does not begin an invocation whose resume could not
+  append them: it raises `ContraagentError` before any task runs (`Run._open_spend`), so no
+  round of that invocation charges a reservation that an earlier invocation left unsettled.
+- Every invocation of the description has the same run spend cap (`maxRunSpend`). The code lets
+  a resume be given another, larger or none, to run the tasks that were deferred because the run
+  spent its cap (`run_spend`).
 - The run's end is not described: the signals that stop it, and its teardown, which stops the
   agents and closes every notices log. The next invocation's resume closes every log too
   (`resume`), and a close leaves a closed log as it is, so that invocation begins with the logs
@@ -877,8 +986,9 @@ the Python package:
 - A run's log, the work queue, the flow driver, the failover breaker, a resume, the
   task graph,
   the host's room, a credential pool, the credential rests, a run's services, the
-  attempts of agent tasks, the hub's logs, the relay, the hub's retention and the
-  test of two tasks' `changes` patterns answer what their specifications do. A scenario of the breaker is a chain of routes and a list of
+  attempts of agent tasks, the hub's logs, the relay, the hub's retention, the
+  test of two tasks' `changes` patterns, and the run spend cap with its spend log
+  answer what their specifications do. A scenario of the breaker is a chain of routes and a list of
   calls of a `Router`, each at a time the scenario gives (`Conformance/Router.lean`,
   `tests/lean/router_scenarios.py`, 100 scenarios in
   `tests/lean/router_scenarios.jsonl`). A scenario of a resume is the rows of a
@@ -928,11 +1038,15 @@ the Python package:
   in `tests/lean/services_scenarios.jsonl`). A scenario of attempts is a failover
   chain and some tasks that run one after the other on its breaker, each with its
   attempts' rounds: what a launch on each route gives, which routes rest, whether
-  the task is cancelled, and what other tasks do to the breaker meanwhile. It is
-  played on `RetryingRunner` and `AgentRunner` with coding agents that answer from
-  the script, and the results the journal gets, each task's result and the
-  breaker's switches are compared (`Conformance/Runner.lean`,
-  `tests/lean/attempt_scenarios.py`, 30 scenarios in
+  the task is cancelled, what other tasks do to the breaker meanwhile, and, under a
+  run spend cap, whether the run is spent out as each round begins
+  (`HopOutside.runSpent`), what the round's reservation is granted or that it finds the
+  run spent out (`HopOutside.grant`), and whether the run is spent out as each attempt
+  ends. It is played on `RetryingRunner` and `AgentRunner` with coding agents that
+  answer from the script and a run's escrow (`RunSpend`) set to give each answer where
+  the code asks it, and the results the journal gets,
+  each task's result and the breaker's switches are compared (`Conformance/Runner.lean`,
+  `tests/lean/attempt_scenarios.py`, 60 scenarios in
   `tests/lean/attempt_scenarios.jsonl`). A scenario of the hub's logs is a list of
   appends, closes, ticks, reads, sweeps, drops and starts on three logs of two runs,
   with seals that fail and processes that die at a step of a seal; the answers, and
@@ -970,7 +1084,19 @@ the Python package:
   refs and before it removes a blob; what each step answers, the blobs held with
   their dates and the blobs that file refs name are compared
   (`tests/lean/blobs_scenarios.py`, 150 scenarios in
-  `tests/lean/blobs_scenarios.jsonl`). A scenario of
+  `tests/lean/blobs_scenarios.jsonl`). A scenario of the run spend cap is a cap, or
+  none, what the run spent before, and the reservations and settles of the launch rounds
+  of three tasks in any order, each task's in turn; and some spend logs, each of rows of
+  any of the tasks in any order. The steps are played on `RunSpend.try_reserve`, which
+  answers what `RunSpend.reserve` of the specification does, and on `RunSpend.settle`;
+  the player also checks that `RunSpend.reserve`, which waits, gives what each answer
+  says. Each log is written by `runs/spend.py`, read, and then given the charges a run
+  appends as it opens. What each step answers, what the escrow holds after it, and what
+  each log charges, leaves unsettled and is given by a resume are compared
+  (`Conformance/Spend.lean`, `tests/lean/spend_scenarios.py`, 300 scenarios in
+  `tests/lean/spend_scenarios.jsonl`). Each amount is a whole number of quarters of a
+  USD, which a float holds exactly, as it holds every sum of them that a scenario
+  reaches, so the two sides are compared with no rounding. A scenario of
   the queue scripts everything a queue does not decide: how each attempt ends and
   how long it takes, what a resume skips, what the runner defers, the task the
   runner gives as a task starts (for some tasks another task, of which the queue

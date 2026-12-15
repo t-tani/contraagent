@@ -20,7 +20,8 @@ live, one tab each:
 
 - **Overview**: in the order a reader checks a run: its state, problems with
   their causes and outputs side by side, the tasks running at once (while it
-  runs), the scheduled tasks as a layered graph, totals, then where the tokens,
+  runs), the scheduled tasks as a layered graph, totals (with what the run spent of its
+  [run spend cap](routing.md#budgets), from `spend.jsonl`, when it has one), then where the tokens,
   the cost and the subscription went (by kind, and each model's share of the
   agent sessions by cost, tokens, time or sessions; a failover's hops count on
   their own models), the [services](tasks.md#services-a-server-that-the-tasks-of-a-claim-share)

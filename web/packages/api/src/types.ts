@@ -51,6 +51,8 @@ export type QuotaCap = S['QuotaCap'];
 export type CredentialRest = S['CredentialRest'];
 export type ModelUsage = S['ModelUsage'];
 export type ServiceSpan = S['ServiceSpan'];
+/** A run's run spend cap and what the run spent of it (`Plan.run_spend`). */
+export type RunSpendCap = S['RunSpendCap'];
 export type PreflightRecord = S['PreflightRecord'];
 export type DroppedRoute = S['DroppedRoute'];
 export type Substitution = S['Substitution'];

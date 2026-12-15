@@ -8,7 +8,8 @@ import { emit } from '../../core/events.js';
 
 /**
  * The run in numbers, as `<cae-stat-tiles>`: tasks and how they ended (with
- * `plan`; from the journal alone otherwise), attempts, failed attempts, agent
+ * `plan`; from the journal alone otherwise), attempts, cost (with what the run
+ * spent of its run cost limit, `plan.run_spend`) and tokens, failed attempts, agent
  * time, retries, corrections and model switches (`kpiTiles`). The parts of
  * `<cae-stat-tiles>` are its own: a page styles them as `ca-kpis::part(tile)`.
  *
@@ -42,7 +43,7 @@ export class CaKpis extends LitElement {
   };
 
   override render() {
-    return html`<cae-stat-tiles exportparts="tiles, tile, label, value, sub, action" .tiles=${kpiTiles(this.journal, deriveRun(this.journal, this.plan), { highestCost: !this.noHighestCost })} @cae-action=${this.onAction}></cae-stat-tiles>`;
+    return html`<cae-stat-tiles exportparts="tiles, tile, label, value, sub, action" .tiles=${kpiTiles(this.journal, deriveRun(this.journal, this.plan), { highestCost: !this.noHighestCost, runSpend: this.plan.run_spend })} @cae-action=${this.onAction}></cae-stat-tiles>`;
   }
 }
 

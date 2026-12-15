@@ -408,9 +408,9 @@ theorem Reachable.flowsHeld {cfg : PipelineConfig} {began : PipelineState} {ids 
     rw [withQueue_queue] at once
     exact (ih apart).withQueue reached.logsEnded env (.passed _ _ _ reached.components.queue)
       (QueueState.Arrived.pass _ _ _ _).log once
-  | @done _ _ s env id outcome waitS reached own unskipped plain launch ih =>
+  | @done _ _ s env id outcome waitS reached own unskipped plain launch settled ih =>
     intro apart
-    have once := (Reachable.done env id outcome waitS reached own unskipped plain launch).queued_once apart
+    have once := (Reachable.done env id outcome waitS reached own unskipped plain launch settled).queued_once apart
     rw [withQueue_queue] at once
     exact (ih apart).withQueue reached.logsEnded env (.ended _ _ _ _ _ _ reached.components.queue)
       (QueueState.Moved.done _ _ _ _ _ _ _).log once
@@ -444,6 +444,8 @@ theorem Reachable.flowsHeld {cfg : PipelineConfig} {began : PipelineState} {ids 
     intro apart
     exact (ih apart).withNotices reached.logsEnded key _ (notifyChange_grows cfg s key text)
       ((ih apart key).notify cfg s key text rfl)
+  | reserve _ _ _ _ ih => intro apart; exact ih apart
+  | settle _ _ _ _ ih => intro apart; exact ih apart
   | resume _ _ _ _ _ => intro _ key; exact FlowHeld.start _ _
 
 /-! ## The notices of flow code of an invocation are handed in it -/

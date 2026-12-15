@@ -294,7 +294,7 @@ answers of the outside of the step in which the queue asked it. -/
 theorem Reachable.starts {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) : s.QueueStarts cfg := by
   induction h with
-  | start => exact QueueState.starts_empty (initial.Accepted cfg)
+  | start => exact QueueState.starts_empty ((initial cfg).Accepted cfg)
   | @called _ _ s env call decl unit asked after node _ made _ ih =>
     rw [taskCall_called made]
     exact QueueStarts.drive (s := { s with graph := (s.graphCall call decl unit asked after).1 }) ih env _ _
@@ -317,7 +317,7 @@ theorem Reachable.starts {cfg : PipelineConfig} {began : PipelineState} {ids : L
   | closeRows env _ _ ih => exact ih.drive env _ _
   | @pass _ _ s env reached ih =>
     exact queueStarts_withQueue cfg (ih.pass (queueEnv_accepted s env) reached.components.queue.idsOnce cfg.queue env.now) env
-  | @done _ _ s env id outcome waitS _ _ unskipped _ _ ih =>
+  | @done _ _ s env id outcome waitS _ _ unskipped _ _ _ ih =>
     exact queueStarts_withQueue cfg (ih.done (queueEnv_accepted s env) cfg.queue env.now id outcome waitS unskipped) env
   | @giveUp _ _ s env _ ih => exact queueStarts_withQueue cfg (ih.giveUp (queueEnv_accepted s env)) env
   | take key _ _ _ _ _ ih => exact ih.later rfl (extends_withNotices _ _ _)
@@ -326,6 +326,8 @@ theorem Reachable.starts {cfg : PipelineConfig} {began : PipelineState} {ids : L
   | poll key _ _ _ ih => exact ih.later (by unfold PipelineState.poll; split <;> (try split) <;> rfl) (extends_poll _ _)
   | personNotice key text _ ih => exact ih.later rfl (extends_withNotices _ _ _)
   | notify key text _ ih => exact ih.later rfl (extends_withNotices _ _ _)
+  | reserve _ _ _ _ ih => exact ih
+  | settle _ _ _ _ ih => exact ih
   | resume env appending _ _ _ _ => exact QueueState.starts_empty (Accepted _ cfg)
 
 /-- In every state a run reaches, a task whose result the queue's log shows `skipped` is one the
@@ -1124,7 +1126,7 @@ theorem Reachable.rows {cfg : PipelineConfig} {began : PipelineState} {ids : Lis
   | @pass _ _ s env reached ih =>
     intro apart
     exact (ih reached apart).withQueue env (pass_suffix _ _ _ _) (reachedRows.logOk apart) (List.suffix_refl _)
-  | @done _ _ s env id outcome waitS reached _ _ _ _ ih =>
+  | @done _ _ s env id outcome waitS reached _ _ _ _ _ ih =>
     intro apart
     exact (ih reached apart).withQueue env (done_suffix _ _ _ _ _ _ _) (reachedRows.logOk apart)
       (List.suffix_refl _)
@@ -1148,6 +1150,8 @@ theorem Reachable.rows {cfg : PipelineConfig} {began : PipelineState} {ids : Lis
     exact rows.poll key fresh
   | personNotice key text reached ih => intro apart; exact (ih reached apart).withNotices _ _
   | notify key text reached ih => intro apart; exact (ih reached apart).withNotices _ _
+  | reserve _ _ reached _ ih => intro apart; exact { ih reached apart with }
+  | settle _ _ reached _ ih => intro apart; exact { ih reached apart with }
   | resume env appending _ _ _ _ => intro _; exact rowsOk_fresh _ _ rfl rfl (resume_logsEnded cfg env appending _)
 
 /-! ## A skipped task's rows -/

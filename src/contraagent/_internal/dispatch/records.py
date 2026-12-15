@@ -431,8 +431,9 @@ class DeferralCause(RecordModel):
     capacity or its kind's cap is 0), `dependency_cycle` (the tasks it comes after wait for
     each other, or for it), `dependency_deferred` (written by releases before 0.7: a task
     whose output it read was deferred, `dependency`), `rest` (the credential of every hop it could take rests:
-    `rests`), or a runner's own name. A field a cause does not have is left unset, and
-    `deferred.jsonl` records only the fields set."""
+    `rests`), `run_spend` (the run spent its run spend cap, `max_run_spend_usd`), or a runner's
+    own name. A field a cause does not have is left unset, and `deferred.jsonl` records only
+    the fields set."""
 
     model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 

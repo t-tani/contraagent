@@ -16,8 +16,8 @@ built-in default. A credential has one more place, the task call (below): it sit
 under the overrides and over the kind's table.
 
 `[defaults]` takes the routing keys (`agent`, `model`, `effort`, `credential`,
-`model_failover`, `fallbacks`), the run's own settings (`max_passes`, `preflight`,
-`claim_capacity`) and the default of every kind that gives none (`context_warn_pct`, and
+`model_failover`, `fallbacks`), the run's own settings (`max_passes`, `max_run_spend_usd`,
+`preflight`, `claim_capacity`) and the default of every kind that gives none (`context_warn_pct`, and
 `max_notices` and `max_notice_length`, the caps of the notices flow code sends a task),
 nothing else. A budget (`max_turns`, `timeout_s`, `max_budget_usd`,
 `max_corrections`, ...) is a kind's: it goes in `[tasks.<kind>]` or `agent_task(...)`,
@@ -25,7 +25,8 @@ and `[defaults]` refuses it.
 
 Refused before anything launches: a kind with no turn or time budget anywhere,
 an effort the coding agent's CLI does not accept, an unknown agent in a chain,
-and any credential problem (below). A `[tasks.<name>]` table that names no task
+under a [run spend cap](#budgets) a kind with no cost cap or a hop on a coding agent that
+reports no cost, and any credential problem (below). A `[tasks.<name>]` table that names no task
 of the flow is reported, not fatal: one config file often serves several flows,
 but it may be a typo.
 
@@ -58,6 +59,59 @@ call, so a task can go past its cap by what one call costs, but no further. Code
 report no cost, so a kind with a `max_spend_usd` is refused before anything launches
 when a hop of its chain runs on one of them. The spend counts the attempts of one run: a
 resume that runs the task again starts its spend from nothing.
+
+`max_run_spend_usd` (in `[defaults]`, or `Pipeline(max_run_spend_usd=)`, which outranks it)
+caps what every launch of the run costs together, of every task and across every
+invocation of the run: the run spend cap. A spend cap bounds one task, so the cost of a run
+grows with the number of tasks its flow creates; the run spend cap bounds the run, and the
+two hold together. It is a number of USD above 0.
+
+The run holds the money in escrow. Before each launch round, the round reserves what it may
+spend: the smaller of what its task may still spend and its own `max_budget_usd`. When that
+fits in what the run has left, the round reserves it and launches with it as its cost cap.
+When it does not fit and other rounds hold reservations, the round waits until one of them
+ends, and asks again. When it does not fit and no other round holds a reservation, the
+round reserves all that is left and launches under it. After the round, its reservation is
+released and the run is charged what the round cost. A round whose launch raised an
+exception after its coding agent may have run has no cost reported: the run is charged what
+the round reserved, and the task's spend cap nothing. A round that waits has not launched,
+so `stall_s` does not count the wait, and a cancel of its task ends the wait. Each launch
+can go past its cost cap by what one API call costs, so the run can go past its cap by that
+much for each launch that runs at once, but no further. The run spend cap counts the
+launches of the run's tasks. The [preflight](#preflight) launches before them, one turn on
+each route it probes, and its probes are not counted.
+
+Once the run has spent its cap, no round launches, and the queue starts no task: every task
+it would start then, a Python task too, is deferred, so that the run ends, with the cause `run_spend` (`the run spent its run spend cap (20.4 USD of the
+run, max_run_spend_usd 20)`). An attempt that launched before ends on the result of its
+last launch, and no fresh attempt follows. Its reason names the run spend cap where the cap
+kept a launch back: `no later hop launches: 20.4 USD of the run, max_run_spend_usd 20` for
+the next hop of the failover chain, `no later round launches: ...` for a correction or a
+continuation round, after the errors of the checks that the correction would have sent back,
+and `no fresh attempt follows: ...` for a fresh attempt. The spend cap of a task is named in
+the same way. An attempt that launched nothing is deferred. A round whose reservation cannot
+be written to the spend log does not launch: [a record that cannot be
+written](tasks.md#when-a-record-cannot-be-read-or-written) says what follows.
+
+A deferred task runs on a resume. A resume counts what the earlier invocations of the run
+spent, from the run's spend log (`spend.jsonl`), so give the resume a larger
+`max_run_spend_usd`, or none, to let the deferred tasks run. A launch that the end of an
+invocation cut (a kill, a lost host) never reported its cost, so the resume counts it at what
+it reserved; a resume that cannot write these charges to the spend log raises
+`ContraagentError` before any task runs. An invocation with no run spend cap reserves nothing,
+so a launch that the end of such an invocation cut is not counted: a later resume with a cap
+counts only the rounds that ended. In the same way, a run directory whose earlier invocations
+wrote no spend log, of a release with no run spend cap, counts from 0. A run resumed from
+another (`--resume-from`) is a new run, and its spend starts from nothing. `RunReport.summary`
+holds what the run spent (`run_spent_usd`) and its cap (`max_run_spend_usd`), and the monitor
+shows both on the run's page.
+
+A run spend cap needs a cost cap on every kind, and a cost on every launch. A kind with
+neither `max_spend_usd` nor `max_budget_usd` is refused before anything launches, and
+`contraagent check` reports it: each round of it would reserve all that the run has left,
+so the run's launches would run one at a time. Codex and agy report no cost, so under a run
+spend cap a hop on one of them is refused for every kind. Each session's first prompt says
+what the session may spend, when its launch has a cost cap.
 
 `max_emitted` (in a task table or `agent_task(...)`) caps the rows a task of a kind that
 emits rows may emit, its hops and attempts in one invocation of the run together; a Python

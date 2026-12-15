@@ -301,6 +301,22 @@ def build_routers(
     return routers
 
 
+def unbounded_under_run_cap(configs: Mapping[str, KindConfig], run_cap: float) -> list[str]:
+    """Under the run spend cap `run_cap`, one message per kind with neither `max_spend_usd` nor
+    `max_budget_usd`: a launch round of it has no cost cap to reserve, so it would reserve all
+    the run may still spend, and the run's launches would run one at a time."""
+    out = []
+    for kind, rc in configs.items():
+        if rc.max_spend_usd is None and rc.max_budget_usd is None:
+            name = kind_name(kind)
+            out.append(
+                f"kind {name} has neither max_spend_usd nor max_budget_usd, and the run caps its spend (max_run_spend_usd {run_cap:g}): "
+                "each launch round of it would reserve all the run may still spend, so the run's launches would run one at a time; "
+                f"set one in agent_task({name!r}, max_budget_usd=...) or in [tasks.{name}] (contraagent docs routing, Budgets)"
+            )
+    return sorted(out)
+
+
 def check_credentials(
     configs: Mapping[str, Any],
     routers: Mapping[str, Any],
@@ -308,12 +324,14 @@ def check_credentials(
     backends: Mapping[str, Backend],
     errors: list[str] | None = None,
     cwd: Path | None = None,
+    run_cap: float | None = None,
 ) -> None:
     """Every route of every kind must be able to launch on its credential, and that
     credential must be one the kind may use. With `errors`, every refusal is
     appended there (one per route) instead of the first raised. `cwd` is the directory
     the launches run in (the run's working directory), whose files an agent may read
-    a credential from (omp's `.env`).
+    a credential from (omp's `.env`). `run_cap`: the run spend cap (`max_run_spend_usd`),
+    under which a route whose coding agent reports no cost is refused for every kind.
 
     Checked for the primary and for every failover hop: a 429 must never move a
     task onto an identity it is not allowed to run under. For a kind that
@@ -325,7 +343,7 @@ def check_credentials(
         router = routers.get(kind)
         routes = router.routes if router is not None else (Route(rc.agent, rc.model, rc.credential),)
         for i, route in enumerate(routes):
-            problem = _route_problem(rc, route, credentials, backends, cwd)
+            problem = _route_problem(rc, route, credentials, backends, cwd, run_cap)
             if problem:
                 _report(errors, f"{name} hop {i + 1}/{len(routes)} {route}: {problem}")
 
@@ -365,9 +383,15 @@ def call_credential_problems(
 
 
 def _route_problem(
-    rc, route: Route, credentials: Mapping[str, Any], backends: Mapping[str, Backend], cwd: Path | None = None
+    rc,
+    route: Route,
+    credentials: Mapping[str, Any],
+    backends: Mapping[str, Backend],
+    cwd: Path | None = None,
+    run_cap: float | None = None,
 ) -> str | None:
-    """Why `route` cannot carry a task of config `rc` launched in `cwd`, or None."""
+    """Why `route` cannot carry a task of config `rc` launched in `cwd`, in a run whose run
+    spend cap is `run_cap` (None: none), or None."""
     cred = credentials.get(route.credential or rc.credential)
     if cred is None:
         return f"no [credentials.{route.credential or rc.credential}]; defined: {', '.join(sorted(credentials))}"
@@ -383,6 +407,8 @@ def _route_problem(
         return f"the task denies {', '.join(rc.disallowed_tools)}, and {why}"
     if rc.max_spend_usd is not None and not backend.reports_cost:
         return f"the task caps its spend (max_spend_usd {rc.max_spend_usd:g}), and {route.agent} reports no cost to count it by"
+    if run_cap is not None and not backend.reports_cost:
+        return f"the run caps its spend (max_run_spend_usd {run_cap:g}), and {route.agent} reports no cost to count it by"
     for member in [credentials[m] for m in cred.members] if isinstance(cred, Pool) else [cred]:
         try:
             binding = backend._bind_credential_in(cwd if cwd is not None else Path.cwd(), member, route.model, label="check")
@@ -447,6 +473,9 @@ class RoutingPlan:
         With `all_kinds` (the default) `kinds` are every kind of the run, and a task
         table naming none of them is logged (`check_task_tables`); False for a plan of
         some kinds only (an async flow creates kinds as it runs).
+        Under a run spend cap (`[defaults] max_run_spend_usd`) a route whose coding agent reports
+        no cost is refused for every kind, and so is a kind with neither `max_spend_usd` nor
+        `max_budget_usd`: each launch round of it would reserve all the run may still spend.
         """
         return cls._build(
             config,
@@ -477,10 +506,12 @@ class RoutingPlan:
         budgets_required: bool = True,
         all_kinds: bool = True,
         cwd: Path | None,
+        max_run_spend_usd: float | None = None,
     ) -> RoutingPlan:
         """`build` for a run whose working directory is `cwd` (`Pipeline(cwd=)`; None: this
         process's current directory): its credential checks, its `call_problems` and its
-        `preflight` run there, as its launches do."""
+        `preflight` run there, as its launches do. `max_run_spend_usd`: the run spend cap
+        (`Pipeline(max_run_spend_usd=)`), which outranks `[defaults] max_run_spend_usd`."""
         kinds = list(kinds)
         errors: list[str] = []  # every problem, reported together
         config.unknown_tables(errors)
@@ -494,10 +525,13 @@ class RoutingPlan:
         errors += context_warn_problems(configs)
         if budgets_required:
             errors += missing_budgets(configs, tables)
+        run_cap = max_run_spend_usd if max_run_spend_usd is not None else defaults.get("max_run_spend_usd")
+        if run_cap is not None:
+            errors += unbounded_under_run_cap(configs, float(run_cap))
         configs = resolve_routing(configs, tables, defaults, backends, overrides, requirements, errors, light=light)
         routers = build_routers(configs, tables, config, backends, overrides, errors)
         credentials = config.credentials()
-        check_credentials(configs, routers, credentials, backends, errors, cwd)
+        check_credentials(configs, routers, credentials, backends, errors, cwd, float(run_cap) if run_cap is not None else None)
         if errors:
             raise RoutingError(*errors)
         plan = cls(config=config, backends=backends, configs=configs, routers=routers, overrides=overrides, credentials=credentials)

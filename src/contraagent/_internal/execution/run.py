@@ -25,7 +25,7 @@ from pydantic import ValidationError
 
 from contraagent._internal.backends.base import Backend
 from contraagent._internal.backends.credentials import Credential
-from contraagent._internal.backends.launch import Stop
+from contraagent._internal.backends.launch import RunSpend, Stop
 from contraagent._internal.contracts.input_file import input_files_of
 from contraagent._internal.dispatch.flow import FlowState
 from contraagent._internal.dispatch.interceptors import ResultEnricher, TaskScope
@@ -63,6 +63,7 @@ from contraagent._internal.routing.kind_config import KindConfig
 from contraagent._internal.routing.quota import CredentialRests, QuotaRule, caps_of
 from contraagent._internal.routing.router import Router
 from contraagent._internal.runs import emitted, layout, notices
+from contraagent._internal.runs import spend as spend_log
 from contraagent._internal.runs.files import LogRows, append_lines, end_line, parse_rows, read_document, write_document
 from contraagent._internal.runs.names import check_portable
 from contraagent._internal.runs.source import DirectorySource, parse_info
@@ -388,6 +389,10 @@ class Run:
                                 (`reason`, and `cause` as data: `Deferral`)
         rests.jsonl             each start and end of a credential's quota rest (`CredentialRests`)
         services.jsonl          each start and stop of a service (`execution.services`)
+        spend.jsonl             what each launch round reserved of the run spend cap before
+                                it launched, and what it cost (`runs.spend`): every
+                                invocation of the run, so a resume counts what the earlier
+                                ones spent
         inflight/<key>.json     one marker per running task, and of a task an attempt of which
                                 the run's end cut or whose journal row could not be written,
                                 until an attempt of it finishes
@@ -484,6 +489,9 @@ class Run:
         # The tasks whose life of emitted rows could not begin as they started, with why
         # (`_begin_life`): they do not start (`_mark_started`).
         self._unbegun: dict[str, str] = {}
+        # What the run's launches spent, every invocation's, and its run spend cap (`RunSpend`):
+        # read from the spend log as the run opens (`_open`), the cap set by `_cap_spend`.
+        self._spend = RunSpend()
         self.journal.life_of = self._lives.get
         if lock:
             self._acquire()
@@ -500,7 +508,7 @@ class Run:
         last line of each log whose write was cut is ended before the logs are read
         (`_end_cut_lines`), so what is read then is what every later read reads; then every
         notices log the earlier invocations left open is closed (`_close_notices_left`), before
-        anything is queued."""
+        anything is queued. Then the run's spend is read from its spend log (`_open_spend`)."""
         if fresh:  # rows another process wrote before this one held the lock
             self._refuse_existing(self.journal.read())
         previous = self._info() or {}
@@ -508,6 +516,7 @@ class Run:
         if lock:
             self._end_cut_lines()
             self._close_notices_left()
+            self._open_spend()
         journal = self.journal.read()
         for line in unread_warnings(self.journal.path, journal):
             self._log(logging.WARNING, line)
@@ -604,6 +613,42 @@ class Run:
         for log in sorted(logs):
             with self._never_fails(layout.NOTICES, path=log):
                 notices.close(log)
+
+    def _open_spend(self) -> None:
+        """What the run's launches spent, every earlier invocation's, read from its spend log
+        (`runs.spend`) with the run lock held: each reservation with no charge after it, of a
+        launch the end of an earlier invocation cut, is charged at its amount. A line that does
+        not read is a warning line. A log that cannot be read raises `ContraagentError`, as a
+        journal does: what the run spent is not known. So does a log to which those charges
+        cannot be appended, before any task runs: a later charge of the same task, of a round
+        with no run spend cap, would close the reservation it left open, and a later
+        invocation would no longer count the launch that was cut."""
+        log = spend_log.path_of(self.dir)
+        try:
+            found = spend_log.read(log)
+        except OSError as exc:
+            raise ContraagentError(
+                f"cannot read {log.as_posix()} ({type(exc).__name__}: {exc}); what the run spent is not known, so it is left as it is"
+            ) from exc
+        for n in found.unread:
+            self._log(logging.WARNING, f"[error] {log.as_posix()} line {n} does not read; what it records is not counted")
+        try:
+            spent = spend_log.charge_open(log, found).spent
+        except OSError as exc:
+            cut = "the charge of 1 launch" if len(found.open) == 1 else f"the charges of {len(found.open)} launches"
+            raise ContraagentError(
+                f"cannot append to {log.as_posix()} {cut} an earlier invocation's end cut "
+                f"({type(exc).__name__}: {exc}); resume the run when it can be written"
+            ) from exc
+        self._spend = RunSpend(None, spent, log)
+
+    def _cap_spend(self, cap: float | None) -> RunSpend:
+        """The run's spend (`RunSpend`) under the run spend cap `cap` for this invocation (None:
+        none), which `run.json` records (`max_run_spend_usd`); the runners of the run reserve
+        from it (`agent_runner`). Set before anything launches."""
+        self._spend.cap = cap
+        self.update_info(max_run_spend_usd=cap)
+        return self._spend
 
     def _refuse_existing(self, journal: LogRows) -> None:
         """`RunExists` when the journal holds a run: a line that does not read was a row too, and
@@ -864,8 +909,9 @@ class Run:
         enrichers: Sequence[ResultEnricher] = (),
         rests: CredentialRests | None = None,
     ) -> AgentRunner:
-        """An `AgentRunner` whose launches are attributed to this run and recorded under it;
-        every argument is the `AgentRunner`'s."""
+        """An `AgentRunner` whose launches are attributed to this run and recorded under it, each
+        launch round in the run's spend log (`spend.jsonl`) too; every argument is the
+        `AgentRunner`'s."""
         runner = AgentRunner(
             backends,
             configs,
@@ -885,6 +931,7 @@ class Run:
             rests=rests,
         )
         runner._report = self._record_failed
+        runner._run_spend = self._spend
         return runner
 
     def python_runner(

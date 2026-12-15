@@ -253,7 +253,7 @@ theorem Reachable.keeps {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | nextRow env _ _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | closeRows env _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | pass env reached ih => exact (ih start).withQueue reached.logsEnded keeps env _
-  | done env _ _ _ reached _ _ _ _ ih => exact (ih start).withQueue reached.logsEnded keeps env _
+  | done env _ _ _ reached _ _ _ _ _ ih => exact (ih start).withQueue reached.logsEnded keeps env _
   | giveUp env reached ih => exact (ih start).withQueue reached.logsEnded keeps env _
   | take key session point reached _ _ ih =>
     exact (ih start).withNotices reached.logsEnded key _ (Notices.take_grows session point)
@@ -267,6 +267,8 @@ theorem Reachable.keeps {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | @notify _ _ s key text reached ih =>
     exact (ih start).withNotices reached.logsEnded key _ (notifyChange_grows cfg s key text)
       (keeps.notify cfg s key text (ih start key))
+  | reserve _ _ _ _ ih => exact ih start
+  | settle _ _ _ _ ih => exact ih start
   | resume _ _ _ _ _ => exact start
 
 /-! ## The invocations of a run -/
@@ -275,7 +277,7 @@ theorem Reachable.keeps {cfg : PipelineConfig} {began : PipelineState} {ids : Li
 resume made of a state the run reached. -/
 theorem Reachable.began_resumed {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) :
-    began = initial ∨ ∃ (earlier : PipelineState) (drawn : List Task) (ended : PipelineState) (env : PipelineEnv)
+    began = initial cfg ∨ ∃ (earlier : PipelineState) (drawn : List Task) (ended : PipelineState) (env : PipelineEnv)
       (appending : Option TaskResult), Reachable cfg earlier drawn ended
         ∧ (∀ r, appending = some r → ∃ e ∈ ended.queue.running, r.task = e.task)
         ∧ ended.CutWrites cfg env appending
@@ -291,7 +293,7 @@ state the current invocation began with. The first invocation began with the run
 and each later one with the state a resume made of the state the one before it reached. -/
 inductive Invocations (cfg : PipelineConfig) :
     List (PipelineState × List Task × PipelineState) → PipelineState → Prop
-  | first : Invocations cfg [] initial
+  | first : Invocations cfg [] (initial cfg)
   | resumed {earlier : List (PipelineState × List Task × PipelineState)} {began : PipelineState}
       {ids : List Task} {s : PipelineState} (env : PipelineEnv) (appending : Option TaskResult) :
       Invocations cfg earlier began → Reachable cfg began ids s →

@@ -299,6 +299,7 @@ class Pipeline
         env: Mapping[str, str] | None = None,
         log: Callable[[str], None] | None = None,
         max_passes: int | None = None,
+        max_run_spend_usd: float | None = None,
         quota_rule: QuotaRule | None = None,
         scopes: Sequence[TaskScope] = (),
         enrichers: Sequence[ResultEnricher] = (),
@@ -333,6 +334,7 @@ class Pipeline
     log
     max_concurrent
     max_passes: int
+    max_run_spend_usd: float | None
     mcp_servers: McpServers | None
     overrides
     preflight: PreflightPolicy
@@ -2017,6 +2019,7 @@ class AgentRunner
     def run(self, task: Task) -> TaskResult
     run_dir: Path
     run_id
+    def run_spent(self) -> Deferral | None
     scopes: Sequence[TaskScope] = tuple(scopes)
 
 class Answer(Protocol)
@@ -2373,6 +2376,7 @@ class RetryingRunner
     def config(self, task: Task) -> KindConfig
     def deferral(self, task: Task) -> Deferral | None
     def run(self, task: Task) -> TaskResult
+    def run_spent(self) -> Deferral | None
 
 class Router
     def __init__(
@@ -3528,6 +3532,7 @@ class Plan(Closed)
     quota_caps: list[QuotaCap] = Field(default_factory=list, description="the run's credentials that have quota caps (`run.json`)")
     quota_rule: str = Field('', description="`module.qualname` of the run's quota rule (`Pipeline(quota_rule=)`); empty for none")
     rests: list[CredentialRest] = Field(default_factory=list, description='each rest of a credential in the run (`rests.jsonl`), in start order')
+    run_spend: RunSpendCap | None = Field(None, description="the run's run spend cap and what the run spent of it; null when it has none")
     services: list[ServiceSpan] = Field(default_factory=list, description='each start of a service of the run (`services.jsonl`), with its stop, in start order')
 
 class PlanGroup(Closed)
@@ -3637,6 +3642,11 @@ class RetryEvent(TranscriptEvent)
     type: Literal['auto_retry_start']
 
 RunEvent = JournalMessage | ProcsMessage | PlanMessage | OutputsMessage | ForecastMessage | CursorMessage | EmittedMessage | NoticesMessage | PanelMessage | ReadyMessage
+
+class RunSpendCap(Closed)
+    max_run_spend_usd: float = Field(description="the run spend cap of the run's latest invocation (`run.json`): the most every launch of the run may cost together, in USD")
+    model_config: ConfigDict = ConfigDict(extra='forbid')
+    spent_usd: float = Field(description="what every launch of the run cost, every invocation's, as its spend log counts it (`spend.jsonl`, its `charged` rows), in USD")
 
 class RunSummary(Closed)
     attempts: int = Field(description='journal rows: finished task attempts')

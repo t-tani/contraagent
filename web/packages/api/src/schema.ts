@@ -818,8 +818,9 @@ export type components = {
          *     capacity or its kind's cap is 0), `dependency_cycle` (the tasks it comes after wait for
          *     each other, or for it), `dependency_deferred` (written by releases before 0.7: a task
          *     whose output it read was deferred, `dependency`), `rest` (the credential of every hop it could take rests:
-         *     `rests`), or a runner's own name. A field a cause does not have is left unset, and
-         *     `deferred.jsonl` records only the fields set.
+         *     `rests`), `run_spend` (the run spent its run spend cap, `max_run_spend_usd`), or a runner's
+         *     own name. A field a cause does not have is left unset, and `deferred.jsonl` records only
+         *     the fields set.
          */
         DeferralCause: {
             /** Cause */
@@ -2158,6 +2159,8 @@ export type components = {
             services?: components["schemas"]["ServiceSpan"][];
             /** @description what the run's preflight did (`run.json`); null when its run.json records none */
             preflight?: components["schemas"]["PreflightRecord"] | null;
+            /** @description the run's run spend cap and what the run spent of it; null when it has none */
+            run_spend?: components["schemas"]["RunSpendCap"] | null;
         };
         /**
          * PlanGroup
@@ -2599,6 +2602,22 @@ export type components = {
          * @description One message of /events?run=
          */
         RunEvent: components["schemas"]["JournalMessage"] | components["schemas"]["ProcsMessage"] | components["schemas"]["PlanMessage"] | components["schemas"]["OutputsMessage"] | components["schemas"]["ForecastMessage"] | components["schemas"]["CursorMessage"] | components["schemas"]["EmittedMessage"] | components["schemas"]["NoticesMessage"] | components["schemas"]["PanelMessage"] | components["schemas"]["ReadyMessage"];
+        /**
+         * RunSpendCap
+         * @description A run's run spend cap and what the run spent of it.
+         */
+        RunSpendCap: {
+            /**
+             * Max Run Spend Usd
+             * @description the run spend cap of the run's latest invocation (`run.json`): the most every launch of the run may cost together, in USD
+             */
+            max_run_spend_usd: number;
+            /**
+             * Spent Usd
+             * @description what every launch of the run cost, every invocation's, as its spend log counts it (`spend.jsonl`, its `charged` rows), in USD
+             */
+            spent_usd: number;
+        };
         /**
          * RunSummary
          * @description One run directory, as the run picker lists it.

@@ -258,7 +258,7 @@ theorem Reachable.since {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | nextRow env _ _ _ ih => exact ih.drive env _ _
   | closeRows env _ _ ih => exact ih.drive env _ _
   | pass env _ ih => exact ih.withQueue env _
-  | done env _ _ _ _ _ _ _ _ ih => exact ih.withQueue env _
+  | done env _ _ _ _ _ _ _ _ _ ih => exact ih.withQueue env _
   | giveUp env _ ih => exact ih.withQueue env _
   | take key _ _ _ _ _ ih => exact ih.withNotices _ _
   | ask key _ _ _ _ ih => exact ih.withNotices _ _
@@ -282,6 +282,8 @@ theorem Reachable.since {cfg : PipelineConfig} {began : PipelineState} {ids : Li
       split
       · exact (ih.withPolled key (count + 1) (ih.polled key (by rw [entry]; rfl))).same rfl rfl rfl
       · exact ih
+  | reserve _ _ _ _ ih => exact { ih with }
+  | settle _ _ _ _ ih => exact { ih with }
   | personNotice key text _ ih => exact ih.withNotices _ _
   | notify key text _ ih => exact ih.withNotices _ _
   | resume env appending _ _ _ _ => exact Since.fresh cfg _ rfl (resume_logsEnded cfg env appending _)

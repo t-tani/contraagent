@@ -362,6 +362,19 @@
       ],
       "default": null,
       "description": "what the run's preflight did"
+    },
+    "max_run_spend_usd": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "the run spend cap of its latest invocation (`Pipeline(max_run_spend_usd=)`, `[defaults] max_run_spend_usd`): the most every launch of the run may cost together, in USD; null for none, absent in a run of an earlier release",
+      "title": "Max Run Spend Usd"
     }
   },
   "required": [

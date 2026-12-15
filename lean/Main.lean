@@ -19,6 +19,7 @@ import Conformance.Trace
 import Conformance.Changes
 import Conformance.Notices
 import Conformance.Emitted
+import Conformance.Spend
 
 /-!
 # `lake exe contraagent-lean`
@@ -100,9 +101,12 @@ def main (args : List String) : IO UInt32 := do
   | ["emitted"] =>
     playScenarios Conformance.Emitted.runScenario (← IO.getStdin)
     return 0
+  | ["spend"] =>
+    playScenarios Conformance.Spend.runScenario (← IO.getStdin)
+    return 0
   | ["trace"] =>
     playScenarios Conformance.Trace.runTrace (← IO.getStdin)
     return 0
   | _ =>
-    IO.eprintln "usage: lake exe contraagent-lean vocabulary | (queue | router | resume | graph | capacity | pool | services | attempt | rests | hub | relay | flow | prune | blobs | logs | changes | notices | emitted | trace) < scenarios.jsonl"
+    IO.eprintln "usage: lake exe contraagent-lean vocabulary | (queue | router | resume | graph | capacity | pool | services | attempt | rests | hub | relay | flow | prune | blobs | logs | changes | notices | emitted | spend | trace) < scenarios.jsonl"
     return 2

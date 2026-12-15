@@ -1,8 +1,8 @@
 """Pipeline configuration: one TOML file.
 
     [defaults]              run-wide routing: agent, model, effort, credential, model_failover;
-                            max_passes; preflight; context_warn_pct; and the caps of flow
-                            code's notices, max_notices and max_notice_length
+                            max_passes; max_run_spend_usd; preflight; context_warn_pct; and the
+                            caps of flow code's notices, max_notices and max_notice_length
     [defaults.claim_capacity]  how many running tasks may claim each name: a number, or a
                             table of what one needs of the host (`PerTask`)
     [[defaults.fallbacks]]  the failover chain every kind without its own shares
@@ -65,7 +65,7 @@ MAX_NOTICES = 100
 MAX_NOTICE_LENGTH = 4000
 
 #: The keys of `[defaults]` (and `_comment`, anywhere).
-DEFAULTS_KEYS = (*ROUTING_KEYS, "max_passes", "preflight", "claim_capacity", "context_warn_pct", *NOTICE_KEYS)
+DEFAULTS_KEYS = (*ROUTING_KEYS, "max_passes", "max_run_spend_usd", "preflight", "claim_capacity", "context_warn_pct", *NOTICE_KEYS)
 
 #: The keys of a task table beside `TASK_TABLE_KEYS` and `TASK_ATTEMPT_KEYS` (and `_comment`).
 TASK_ROUTING_KEYS = (*ROUTING_KEYS, "disallowed_tools", "partial_on", "safety_stop_failover")
@@ -246,7 +246,8 @@ class PipelineConfig:
 
     def defaults(self, errors: list[str] | None = None) -> dict[str, Any]:
         """`[defaults]`: the run-wide routing default (agent, model, effort, credential,
-        model_failover), `max_passes` (`Pipeline(max_passes=)`), `preflight`
+        model_failover), `max_passes` (`Pipeline(max_passes=)`), `max_run_spend_usd` (the run
+        spend cap, `Pipeline(max_run_spend_usd=)`), `preflight`
         (`Pipeline(preflight=)`: `substitute`, `stop` or `off`), `context_warn_pct` (the warning
         of every kind with a `context_budget` and none of its own). Its failover chain,
         `[[defaults.fallbacks]]`, is read by `fallbacks()`. `max_notices` and `max_notice_length`:
@@ -257,7 +258,7 @@ class PipelineConfig:
         unknown = set(entry) - allowed - {"_comment"}
         if unknown:
             _problem(errors, f"{self.source}: {_unknown_keys('[defaults]', unknown, allowed, tuple(TASK_TABLE_KEYS))}")
-        out: dict[str, str | bool | int] = {
+        out: dict[str, str | bool | int | float] = {
             k: str(entry[k]) for k in ("agent", "model", "effort", "credential") if entry.get(k) not in (None, "")
         }
         if entry.get("model_failover") is not None:
@@ -268,6 +269,12 @@ class PipelineConfig:
                 _problem(errors, f"{self.source}: [defaults].max_passes = {value!r} is not a positive integer")
             else:
                 out["max_passes"] = value
+        if entry.get("max_run_spend_usd") is not None:
+            value = entry["max_run_spend_usd"]
+            if is_spend_cap(value):
+                out["max_run_spend_usd"] = value
+            else:
+                _problem(errors, f"{self.source}: [defaults].max_run_spend_usd = {value!r} {SPEND_RANGE}")
         if entry.get("context_warn_pct") is not None:
             value = entry["context_warn_pct"]
             if not _is_warn_pct(value):

@@ -198,6 +198,20 @@
           "description": "the passes each `while` loop of flow code may make",
           "title": "Max Passes"
         },
+        "max_run_spend_usd": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            }
+          ],
+          "description": "the run spend cap: the most every launch of the run may cost together, across its resumes, in USD",
+          "title": "Max Run Spend Usd"
+        },
         "preflight": {
           "enum": [
             "substitute",

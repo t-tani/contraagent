@@ -10,14 +10,16 @@ it, by what the driver and the queue do with it (`taskCall`); a call of the driv
 code or the driver's own loop makes, followed by what the run gives the queue of it
 (`drive`); a step of the queue, a pass, a task's end or the give-up, followed by what the run
 does with the events it reported (`withQueue`); a step of a task while it runs, which takes
-notices or emits rows, and the queue's poll of those rows; a notice that a person sends, under
-no cap, or that flow code sends (`notify`); or a resume. The journal row of a result the queue reports reaches the disk whole,
+notices or emits rows, and the queue's poll of those rows; a round of a running task's launch,
+which reserves under the run spend cap before the launch (`reserve`) or settles after it
+(`settle`); a notice that a person sends, under no cap, or that flow code sends (`notify`); or a
+resume. The journal row of a result the queue reports reaches the disk whole,
 or, when a full disk cuts the write, in part, and the run goes on (`PipelineEnv.written`). A
 resume may follow a power loss that cut the appends under way: of the journal, the row of an
-attempt of a task that ran; of the notices logs and the emitted rows logs, at most one row of
-each, which, when every byte of it reached the disk, is a row a change the run makes as the
-invocation ended appends (`CutWrites`); each as the outside answers it, with the bytes of it that
-reached the disk.
+attempt of a task that ran; of the notices logs, the emitted rows logs and the spend log, at most
+one row of each, which, when every byte of it reached the disk, is a row a change the run makes as
+the invocation ended appends (`CutWrites`); each as the outside answers it, with the bytes of it
+that reached the disk.
 
 The driver is called with any arguments and in any order, under the driver's own condition
 on `create` (`FlowDriverState.Reachable`), but for four of its calls: only a task call adds a
@@ -32,7 +34,14 @@ refused and for a task a resume skipped: a runner reports how its task ended, an
 ends with either stop (`launchStops_not_own`). And an outcome that is ok has a stop the queue
 does not retry (`QueueConfig.retryOn`): the run retries the stops of `RETRY_ON` (`api_error`,
 `no_output`, `launch_failed`), and no ok result has one of them. The queue retries by the stop
-alone, so this is the runner's promise, not the queue's.
+alone, so this is the runner's promise, not the queue's. A runner also settles the reservation of
+each round of its task's launches before it returns the task's outcome, so a task that ends holds
+no reservation under the run spend cap.
+
+A round reserves under the run spend cap only while its task runs and has what it needs to start,
+as an emit does, and only while the task holds no reservation, for a task launches one round at a
+time; its need is not below 0 (`Reserves`). A settle is of a launch of a running task, costs at
+least nothing, and under a cap settles a reservation the task holds (`Settles`).
 
 A task whose kind emits rows and whose life of them could not begin as it started (`unbegun`)
 does not start: the run's runner (`_Marking`) returns `launch_failed` before the coding agent or
@@ -50,13 +59,13 @@ namespace Contraagent
 
 namespace PipelineState
 
-/-- The state of a run that begins. -/
-def initial : PipelineState := {}
+/-- The state of a run that begins: no file, and the run spend cap of the run, nothing spent. -/
+def initial (cfg : PipelineConfig) : PipelineState := { runSpend := { cap := cfg.maxRunSpend } }
 
 /-- The states a run reaches under the configuration `cfg`, in an invocation that began with
 `began` and whose task calls made the tasks `ids`. -/
 inductive Reachable (cfg : PipelineConfig) : PipelineState → List Task → PipelineState → Prop
-  | start : Reachable cfg initial [] initial
+  | start : Reachable cfg (initial cfg) [] (initial cfg)
   | called {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
       (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key)
       (node : GraphNode) : Reachable cfg began ids s →
@@ -112,6 +121,7 @@ inductive Reachable (cfg : PipelineConfig) : PipelineState → List Task → Pip
       (outcome.ok = true → cfg.queue.retryOn.contains outcome.stop = false) →
       (∀ e ∈ s.queue.running, e.task.id = id → s.unbegun cfg e.task.key = true →
         outcome = { ok := false, stop := Stop.launchFailed }) →
+      (∀ e ∈ s.queue.running, e.task.id = id → e.task.key ∉ s.runSpend.held.map (·.1)) →
       Reachable cfg began ids
         (s.withQueue cfg env (Contraagent.done cfg.queue (s.queueEnv cfg env) env.now s.queue id outcome waitS))
   | giveUp {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) :
@@ -130,6 +140,10 @@ inductive Reachable (cfg : PipelineConfig) : PipelineState → List Task → Pip
   | poll {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key) :
       Reachable cfg began ids s → s.runs key = true → s.unbegun cfg key = false →
       Reachable cfg began ids (s.poll cfg key)
+  | reserve {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key) (need : Option Cost) :
+      Reachable cfg began ids s → s.Reserves cfg key need → Reachable cfg began ids (s.reserve cfg key need)
+  | settle {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key) (cost : Cost) :
+      Reachable cfg began ids s → s.Settles cfg key cost → Reachable cfg began ids (s.settle cfg key cost)
   | personNotice {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key)
       (text : String) : Reachable cfg began ids s →
       Reachable cfg began ids (s.withNotices cfg key fun log => (Notices.send .person text none none log).1)

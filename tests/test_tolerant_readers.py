@@ -100,6 +100,10 @@ EXTRA_ROWS = {
     layout.SERVICES: [
         {"ts": "2026-10-15T10:47:45+00:00", "event": "start", "name": "db", "key": "review-alpha", "address": "localhost:5432"},
     ],
+    layout.SPEND: [
+        {"key": "review-alpha", "reserved": 1.5, "at": "2026-10-15T10:47:45+00:00"},
+        {"key": "review-alpha", "charged": 0.42, "at": "2026-10-15T10:47:50+00:00"},
+    ],
 }
 
 

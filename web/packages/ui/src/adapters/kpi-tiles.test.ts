@@ -124,6 +124,18 @@ describe('kpiTiles', () => {
     expect(line(kpiTiles(journal, deriveRun(journal), { highestCost: false }).find((t) => t.id === 'cost'))).toBe('');
   });
 
+  it('says first what the run spent of its run cost limit, in the attention tone once it reached it', () => {
+    const journal = [r('review-a', 'completed', { cost_usd: 1.5 })];
+    const cost = (spent: number) =>
+      kpiTiles(journal, deriveRun(journal), { highestCost: false, runSpend: { max_run_spend_usd: 20, spent_usd: spent } }).find(
+        (t) => t.id === 'cost',
+      );
+    expect(line(cost(12.3))).toBe('$12.30 of the $20.00 run cost limit');
+    expect(cost(12.3)?.sub?.[0]?.[0]).toEqual({ text: '$12.30 of the $20.00 run cost limit', tone: 'neutral' });
+    expect(cost(20.4)?.sub?.[0]?.[0]).toEqual({ text: '$20.40 of the $20.00 run cost limit', tone: 'attention' });
+    expect(cost(1)?.tip).toContain('max_run_spend_usd');
+  });
+
   it('counts done and done after retrying as done; skipped apart; a refusal then done is done', () => {
     const t = tiles([
       r('prepare-a', 'completed'),

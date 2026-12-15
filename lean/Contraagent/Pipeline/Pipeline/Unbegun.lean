@@ -288,7 +288,7 @@ theorem Reachable.unrunAll {cfg : PipelineConfig} {began : PipelineState} {ids :
   | nextRow env _ _ reached ih => exact ih.drive reached.logsEnded env _ _
   | closeRows env _ reached ih => exact ih.drive reached.logsEnded env _ _
   | pass env reached ih => exact ih.withQueue reached.logsEnded env _
-  | done env _ _ _ reached _ _ _ _ ih => exact ih.withQueue reached.logsEnded env _
+  | done env _ _ _ reached _ _ _ _ _ ih => exact ih.withQueue reached.logsEnded env _
   | giveUp env reached ih => exact ih.withQueue reached.logsEnded env _
   | take key session point reached _ begun ih =>
     exact ih.withNotices reached.logsEnded key _ (Notices.take_grows session point) fun un => by
@@ -307,6 +307,8 @@ theorem Reachable.unrunAll {cfg : PipelineConfig} {began : PipelineState} {ids :
   | @notify _ _ s key text reached ih =>
     exact ih.withNotices reached.logsEnded key _ (notifyChange_grows cfg s key text) fun _ =>
       notifyChange_quiet cfg s key text _
+  | reserve _ _ _ _ ih => exact ih.same rfl rfl rfl
+  | settle _ _ _ _ ih => exact ih.same rfl rfl rfl
   | resume env appending _ _ _ _ => exact UnrunAll.fresh cfg _
 
 /-- A task whose life could not begin was not run. In every state a run reaches, of a key whose

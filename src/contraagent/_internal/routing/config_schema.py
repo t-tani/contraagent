@@ -79,6 +79,9 @@ class DefaultsTable(_Routing):
     """`[defaults]`: run-wide routing, and what every kind without its own takes."""
 
     max_passes: StrictInt | None = Field(None, ge=1, description="the passes each `while` loop of flow code may make")
+    max_run_spend_usd: SpendCap | None = Field(
+        None, description="the run spend cap: the most every launch of the run may cost together, across its resumes, in USD"
+    )
     preflight: PreflightPolicy | None = None
     claim_capacity: dict[str, Annotated[StrictInt, Field(ge=0)] | PerTaskTable] | None = Field(
         None, description="how many running tasks may claim each name, by the name or an fnmatch pattern"

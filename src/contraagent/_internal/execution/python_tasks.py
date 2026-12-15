@@ -131,8 +131,13 @@ class PythonTaskRunner:
         return self._inner.config(task)
 
     def deferral(self, task: Task) -> Deferral | None:
-        """Why an agent task cannot launch now (`inner`'s); a Python task always can."""
-        ask = getattr(self._inner, "deferral", None) if task.fn is None else None
+        """Why an agent task cannot launch now (`inner`'s). A Python task can, unless the run
+        spent its run spend cap: then the queue starts no task, so that the run ends, and a
+        resume with a higher cap runs what was deferred (`inner`'s `run_spent`)."""
+        if task.fn is not None:
+            spent = getattr(self._inner, "run_spent", None)
+            return spent() if spent is not None else None
+        ask = getattr(self._inner, "deferral", None)
         return ask(task) if ask is not None else None
 
     def cancel(self, task: Task) -> None:
