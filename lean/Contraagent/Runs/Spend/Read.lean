@@ -177,7 +177,7 @@ theorem UnsettledOnce.charges :
 /-- What a resume appends keeps it. -/
 theorem UnsettledOnce.chargeUnsettled {rows : List SpendRow} (once : UnsettledOnce rows) :
     UnsettledOnce (rows ++ Contraagent.chargeUnsettled rows) :=
-  UnsettledOnce.charges (unsettled rows) once
+  UnsettledOnce.charges (unsettled rows).reverse once
 
 /-- A split of a list with one more element at its end: at that element, or within the list. -/
 theorem exists_split_snoc {α : Type} (rows : List α) (x y : α) (P : List α → Prop) :
@@ -278,7 +278,7 @@ theorem foldl_charges :
 /-- What a resume appends leaves no reservation unsettled. -/
 theorem unsettled_chargeUnsettled (rows : List SpendRow) : unsettled (rows ++ chargeUnsettled rows) = [] := by
   rw [unsettled_append]
-  exact foldl_charges (unsettled rows) (unsettled rows) fun _ => Nat.le_refl _
+  exact foldl_charges (unsettled rows).reverse (unsettled rows) fun _ => by rw [List.countP_reverse]; exact Nat.le_refl _
 
 /-- What a resume appends charges every reservation that was unsettled at its amount. -/
 theorem spentOf_chargeUnsettled (rows : List SpendRow) :
@@ -286,7 +286,7 @@ theorem spentOf_chargeUnsettled (rows : List SpendRow) :
   rw [spentOf_append]
   congr 1
   unfold chargeUnsettled spentOf
-  simp only [List.map_map]
+  simp only [List.map_map, List.map_reverse, List.sum_reverse_int]
   rfl
 
 /-- Costs none of which is below 0 add up to at least nothing. -/

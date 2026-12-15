@@ -80,7 +80,10 @@ exception after its coding agent may have run has no cost reported: the run is c
 the round reserved, and the task's spend cap nothing. A round that waits has not launched,
 so `stall_s` does not count the wait, and a cancel of its task ends the wait. Each launch
 can go past its cost cap by what one API call costs, so the run can go past its cap by that
-much for each launch that runs at once, but no further. The run spend cap counts the
+much for each launch that runs at once. Across the invocations of the run, a launch that the
+end of an invocation cut, and a round whose launch raised an exception, are counted at what
+they reserved (below), though each may have cost one API call more: the run can go past its
+cap by that much more for each of them, and no further. The run spend cap counts the
 launches of the run's tasks. The [preflight](#preflight) launches before them, one turn on
 each route it probes, and its probes are not counted.
 

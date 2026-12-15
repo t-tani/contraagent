@@ -502,7 +502,7 @@ theorem resume_spendKept (cfg : PipelineConfig) (env : PipelineEnv) (appending :
             | spentOut => rw [grant] at is; cases is
           · exact allowed.2.2.1
     · obtain ⟨held, inHeld, rfl⟩ := List.mem_map.mp charged
-      exact unsettled_cut_nonneg h cut held inHeld
+      exact unsettled_cut_nonneg h cut held (List.mem_reverse.mp inHeld)
   · rw [resume_spendOf, spendRead_rows env h.ended]
     exact (unsettledOnce_cut h cut).chargeUnsettled
 

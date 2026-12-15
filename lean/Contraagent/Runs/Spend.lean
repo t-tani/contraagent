@@ -16,7 +16,7 @@ the line with no end (`Log.endLine`). What the rows charge is the sum of the `ch
 reservation of its key that no `charged` row settled before it, and settles that reservation
 alone. A reservation that no `charged` row settles is of a launch whose settle the end of the
 earlier invocation cut, or that did not start, and no row holds its cost (`unsettled`). The
-resume charges each of them at its reservation (`chargeUnsettled`), appends those rows, and
+resume charges each of them at its reservation, the latest first (`chargeUnsettled`), appends those rows, and
 begins the invocation's run spend cap with what the rows then charge and no reservation held. A
 launch that the end cut is counted at its reservation, and may have cost one API call more.
 
@@ -72,8 +72,10 @@ def unsettled (rows : List SpendRow) : List (String × Cost) :=
   rows.foldl unsettledStep []
 
 /-- The rows a resume appends (`charge_open`): a `charged` row of each reservation that no
-`charged` row settles, at its amount. -/
+`charged` row settles, at its amount, the latest reservation first. A `charged` row settles the
+last reservation of its key that no `charged` row settled, so the charges of any first rows of the
+append settle the reservations they name. -/
 def chargeUnsettled (rows : List SpendRow) : List SpendRow :=
-  (unsettled rows).map fun held => .charged held.1 held.2
+  (unsettled rows).reverse.map fun held => .charged held.1 held.2
 
 end Contraagent

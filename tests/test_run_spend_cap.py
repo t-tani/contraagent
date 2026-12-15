@@ -430,6 +430,31 @@ def test_a_resume_counts_a_launch_the_earlier_invocation_s_end_cut_at_its_reserv
     assert {k: v for k, v in rows_of(log)[-1].items() if k != "at"} == {"key": "count-x", "charged": 2.5}
 
 
+def test_a_resume_whose_charges_a_full_disk_cut_leaves_the_rest_for_the_next_one(tmp_path, monkeypatch):
+    """Two reservations of one task that no charge settles (a charge a full disk refused while the
+    run went on leaves a reservation open): a resume that writes only the first of its charges
+    leaves the next resume to count the other one, at its own amount, so every reservation is
+    counted once."""
+    log = tmp_path / "spend.jsonl"
+    spend_log.reserved(log, "k", 1.0)
+    spend_log.reserved(log, "k", 2.0)
+    found = spend_log.read(log)
+    assert found.open == [("k", 1.0), ("k", 2.0)]
+    real = spend_log.append_lines
+
+    def first_only(path, rows, **kwargs):
+        real(path, rows[:1], **kwargs)
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(spend_log, "append_lines", first_only)
+    with pytest.raises(OSError):
+        spend_log.charge_open(log, found)
+    monkeypatch.setattr(spend_log, "append_lines", real)
+    again = spend_log.read(log)
+    assert again.spent + sum(amount for _, amount in again.open) == pytest.approx(3.0)
+    assert spend_log.charge_open(log, again).spent == pytest.approx(3.0)
+
+
 def test_a_resume_that_cannot_charge_a_cut_launch_runs_no_task(tmp_path, monkeypatch):
     stub = StubAgent({"count": costs(1.0)})
     task = count(max_budget_usd=2)

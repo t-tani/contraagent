@@ -126,7 +126,8 @@ class RunReport:
     `Pipeline.run` says which records). A `partial` result is ok, so `ok` holds
     with one; `partial` lists them (`by_stop` counts them).
 
-    A deferred task (stop `deferred`: not launched, nothing spent) is not a failure: it is
+    A deferred task (stop `deferred`: its last attempt launched nothing and spent nothing; an
+    attempt before it that failed and was retried may have) is not a failure: it is
     in `deferred`, never in `failed`; nor is a cancelled one (stop `cancelled`, called with
     `.options(cancellable=True)` and waited for by no flow call any longer), in `cancelled`.
     `ok` is True when no task failed and there is no flow
@@ -161,7 +162,8 @@ class RunReport:
 
     @property
     def deferred(self) -> list[TaskResult]:
-        """The deferred tasks' results: not launched, each with its `reason` and `cause` (a `DeferralCause`)."""
+        """The deferred tasks' results: their last attempt not launched, each with its `reason` and
+        `cause` (a `DeferralCause`)."""
         return [r for r in self.results.values() if r.stop == STOP_DEFERRED]
 
     @property

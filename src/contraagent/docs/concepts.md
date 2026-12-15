@@ -184,7 +184,7 @@ named for whoever works on contraagent itself.
 The runners: `AgentRunner` (one agent task, with failover), `RetryingRunner`,
 `PythonTaskRunner`. Queue callbacks: `on_event`, `on_result`, `follow_up`.
 A task not launched by the deadline (of a time box it is in), late while other
-tasks took every slot, with every hop on a resting credential, or after the run spent its run spend cap, finishes `deferred`: not launched, nothing spent, and no failure
+tasks took every slot, with every hop on a resting credential, or after the run spent its run spend cap, finishes `deferred`: its last attempt launched nothing and spent nothing (an attempt before it, which failed and was retried, may have launched and spent, and has its journal row), and no failure
 (`RunReport.deferred`, never `RunReport.failed`). `deferred.jsonl` records why (`DeferredRow`): a
 `Deferral`, its reason in one line and its cause as data (`DeferralCause`: `deadline`,
 `grace_window`, `cannot_finish`, each with the `flow_call` whose time box it was,

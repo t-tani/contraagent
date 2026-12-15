@@ -374,6 +374,18 @@ cost cap under a grant is above none of its own, what the task may still spend a
 (`Spend.limitUnder_le_own`, `Spend.limitUnder_le_remaining`, `Spend.limitUnder_le_grant`). Once
 the run spent its cap, nothing is granted and nothing changes (`reserve_spentOut`,
 `Steps.none_after`); with no cap, every launch is granted with no amount (`reserve_uncapped`).
+`Contraagent/Backends/Launch/Grant.lean` proves each answer of a reservation as the documentation
+gives it. A need that fits in what is free, which is above 0, is reserved whole (`reserve_fits`).
+A need that does not fit, a need of `none` among them, waits while another round holds a
+reservation and changes nothing (`reserve_waits`), and while none does, it reserves all that is
+free (`reserve_all`). A round waits exactly then (`reserve_waits_iff`), so it waits only while
+another round holds a reservation (`reserve_unheld`), and a reservation finds the run spent out
+exactly when the run spent its cap (`reserve_spentOut_iff`). A round that reserves the cost cap
+`Spend.limit` gives its launch runs under a cost cap equal to its grant
+(`Spend.limitUnder_reserve`). A round with no cost cap is granted only while no other round holds
+a reservation, and then holds all that is free, so every other reservation waits until it is
+settled: the launches of a kind with neither `max_spend_usd` nor `max_budget_usd` would run one
+at a time (`reserve_none_alone`).
 `Contraagent/Execution/Runner/RunSpend.lean` proves the same of an attempt: every hop it
 launched was launched in a round that did not find the run spent out as it began and whose
 reservation was granted (`runWithFailover_granted`); an attempt whose first round finds the run
@@ -460,8 +472,9 @@ key, which is every reservation of its key when no key holds two (`unsettled_res
 `unsettled_charged`, `unsettled_charged_of_nodup`); that of rows no prefix of which leaves two
 reservations of one key unsettled (`UnsettledOnce`), a reservation is unsettled exactly when a
 `reserved` row holds it and no `charged` row of its key follows that row (`mem_unsettled`); and
-that, whatever the rows, what a resume appends charges each unsettled reservation at its amount and
-leaves none unsettled (`spentOf_chargeUnsettled`, `unsettled_chargeUnsettled`). In every state a
+that, whatever the rows, what a resume appends, the latest reservation first, charges each
+unsettled reservation at its amount and leaves none unsettled (`spentOf_chargeUnsettled`,
+`unsettled_chargeUnsettled`). In every state a
 run reaches, its rows are such rows (`SpendKept`). An append that fails while the run goes on is
 left out of the description, and may leave a task two reservations with no charge after them: a
 `charged` row that a full disk refused. A `charged` row of the task's later round then settles
@@ -925,8 +938,32 @@ at `r + δ`, the most it may have cost, at most that and `δ` for each. Once the
 the queue defers every task as it would start it, with cause `run_spend`, and starts none
 (`queueEnv_spentOut`, `pass_spentOut_running`). No pass writes a journal row, and no end of a task
 with a deferred outcome (`pass_journal`, `done_deferred_journal`), so a later resume, which skips a
-task only on a row of its key that the run recorded of a finished attempt, runs a task the run
-spend cap deferred.
+task only on a row of its key that the run recorded of a finished attempt, does not skip a task
+the run spend cap deferred: the task starts when the resume lets it launch. With the same cap the
+resume begins spent out (`resume_spent_ge`) and defers it again (`queueEnv_spentOut`); a resume
+given a larger cap or none is outside the description (below).
+
+`Contraagent/Pipeline/Pipeline/SpendLog.lean` proves four more things of the spend log, each by
+one induction over the states of an invocation that follows the run spend cap and the spend log
+alone (`Reachable.spend_induction`). Within an invocation, the run spend cap holds but for `δ` for
+each launch that runs at once: when no prefix of the rows, from those the invocation began with
+on, leaves more than `m` reservations unsettled, the run spend cap moves by the escrow's steps with
+at most `m` reservations held at once (`Reachable.steps_held`), and what the run spent stays at
+most the larger of what it spent as the invocation began and the cap with `m` overshoots
+(`Reachable.runSpent_le_held`). Once the run spent its cap, it stays so, and no round launches:
+when rows of the log, from those the invocation began with on, leave no reservation unsettled and
+charge at least the cap, the log holds no row after them, neither the `reserved` row of a grant
+nor a `charged` row, and the run is spent out (`Reachable.spentOut_final`). With no cap, every row
+of the log is a `charged` row and no reservation is unsettled (`Reachable.uncapped_charged`,
+`Reachable.uncapped_unsettled`), so a resume, given a cap or none, counts only the rounds that
+ended, and nothing of a launch that the end cut (`resume_uncapped`). When a full disk let only the
+first `k` of a resume's charges reach the disk, so that its invocation did not begin, the next
+resume finds unsettled the reservations whose charges did not reach the disk, and counts what the
+first resume would have begun with (`resume_cut_charges`), whatever the rows: the resume appends
+the charges the latest reservation first, and a charge settles the last reservation of its key, so
+the first `k` charges settle the last `k` reservations (`unsettled_take_charges`,
+`take_charges_counted`), even of a task that holds two after a `charged` row that a full disk
+refused while the run went on.
 
 `Contraagent/Pipeline/Pipeline/Arrivals.lean` proves that the arrivals log records what each
 `Arrivals` gave. In every state an invocation reaches, the log's rows are those it held as the
@@ -1118,6 +1155,9 @@ in a few places on purpose. None of them changes a theorem:
 - A marker that cannot be removed is left out: the code says and counts it, and it stays
   (`Run._unmark`); the description removes it. A row of the task follows the place it holds, so
   the next resume finds the attempt finished, and removes it.
+- A spend log that cannot be read at all, as the resume reads it, is left out: the description
+  has no I/O error of a whole read. The code raises `ContraagentError` as the run opens
+  (`Run._open_spend`), and no invocation begins.
 - A log of arrivals that cannot be read at all, as the resume reads it, is left out: the
   description has no I/O error of a whole read. The code goes on with no record, so each `Arrivals`
   chooses in the order its items arrive, which is what an `Arrivals` given no record does

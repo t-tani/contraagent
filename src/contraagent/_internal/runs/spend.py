@@ -134,11 +134,14 @@ def parse(lines: Iterable[str]) -> Spent:
 def charge_open(log: str | os.PathLike[str], found: Spent) -> Spent:
     """`found`, what `read` read of the log at `log` as an invocation of its run begins, with
     each reservation that has no charge after it charged at its amount: a `charged` row is
-    appended for each, and the `Spent` returned counts them and has none open. Called with the
-    run lock held, once the log's cut last line was ended (`files.end_line`). `OSError` when
-    the rows cannot be appended: the invocation does not begin, and the next one finds the
-    same reservations open, or those of the rows the append did not write whole."""
+    appended for each, the latest reservation first, and the `Spent` returned counts them and
+    has none open. A charge settles the last open reservation of its key, so the charges of any
+    first rows of the append settle the reservations they name. Called with the run lock held,
+    once the log's cut last line was ended (`files.end_line`). `OSError` when the rows cannot be
+    appended: the invocation does not begin, and the next one finds the same reservations open,
+    or those of the rows the append did not write whole."""
     if found.open:
-        rows = [json.dumps({"key": key, "charged": amount, "at": times.now_iso()}, ensure_ascii=False) for key, amount in found.open]
+        latest_first = reversed(found.open)
+        rows = [json.dumps({"key": key, "charged": amount, "at": times.now_iso()}, ensure_ascii=False) for key, amount in latest_first]
         append_lines(log, rows, fsync=True)
     return Spent(found.spent + sum(amount for _, amount in found.open), [], found.unread)
