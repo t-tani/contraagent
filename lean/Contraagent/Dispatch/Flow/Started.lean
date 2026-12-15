@@ -1008,6 +1008,7 @@ theorem Reachable.waits_decided {replay : List (Key × Nat)} {s : FlowDriverStat
   | nextAsk call id _ ih => exact ih.calm (AsksOnly.calm (nextAsk_only _ call id))
   | closeAsks id _ ih => exact ih.calm (AsksOnly.calm (closeAsks_only _ id))
   | answer key number _ ih => exact ih.calm (AsksOnly.calm (answer_only _ key number))
+  | answerLost key number _ ih => exact ih.calm (AsksOnly.calm (answerLost_only _ key number))
   | closeQuestions ready _ ih => exact ih.calm (AsksOnly.calm (closeQuestions_only _ ready))
 
 /-- In every record the driver reaches, an `Arrivals` that waits is not one whose next read would

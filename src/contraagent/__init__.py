@@ -26,7 +26,7 @@ from contraagent._internal.backends.process import LaunchError
 from contraagent._internal.contracts.input_file import InputFile
 from contraagent._internal.contracts.rows import Rows
 from contraagent._internal.contracts.validators import CommandValidator, Validator
-from contraagent._internal.dispatch.flow import Arrivals, EmittedRows, TaskDeferred, TaskFailed, arrivals, time_box
+from contraagent._internal.dispatch.flow import Arrivals, Ask, Asks, EmittedRows, TaskDeferred, TaskFailed, arrivals, time_box
 from contraagent._internal.dispatch.interceptors import ResultEnricher, TaskScope
 from contraagent._internal.dispatch.records import (
     Changes,
@@ -64,6 +64,8 @@ from contraagent._internal.routing.quota import QuotaRule
 __all__ = [
     "AgentTask",
     "Arrivals",
+    "Ask",
+    "Asks",
     "Changes",
     "CheckReport",
     "CommandValidator",

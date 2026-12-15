@@ -126,6 +126,21 @@ def emitted_counts(run_dir: Path) -> EmittedCount:
     return count
 
 
+def asks_counts(run_dir: Path) -> EmittedCount:
+    """The counts of questions a resume reads of the emitted rows logs of the run in `run_dir`
+    (`asksCounts`): of the life `life` of the task `key`, the number of questions it asked, when
+    the life has an `ended` row (`runs.emitted.asks_count_of`), as the log is when asked; None
+    when it has none, the task has no log, or the log cannot be read."""
+
+    def count(key: str, life: int) -> int | None:
+        try:
+            return emitted.asks_count_of(emitted.path_of(run_dir, key), life)
+        except OSError:
+            return None
+
+    return count
+
+
 def named_life(row: Mapping[str, Any]) -> int | None:
     """The life of its task's emitted rows that a journal row names (`emitted_life`), a whole
     number; None for a row that names none, as of a kind that emits no rows or of an earlier
@@ -154,6 +169,14 @@ def skipped_emitted(last: Mapping[str, Mapping[str, Any]], key: str, emitted_cou
     life = named_life(row) if row is not None else None
     count = emitted_count(key, life) if life is not None and emitted_count is not None else None
     return count if count is not None else 0
+
+
+def skipped_asks(last: Mapping[str, Mapping[str, Any]], key: str, asks_count: EmittedCount | None) -> int:
+    """How many questions a resume gives the flow of the task `key`, which it skips
+    (`skippedResult`), counted as `skipped_emitted` counts its rows (`asks_count`, `asksCounts`),
+    so the flow gets the questions that were recorded, before the result; 0 for a row that names
+    no life."""
+    return skipped_emitted(last, key, asks_count)
 
 
 def finished_before(row: dict[str, Any] | None, task: Task, fingerprint: str | None = None) -> bool:

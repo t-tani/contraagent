@@ -290,11 +290,11 @@ theorem Guarded.quiet {q : QueueState} {key : Key} {L X : List NoticeRow} (h : G
 
 /-- An answer. -/
 theorem Guarded.sendAnswer {q : QueueState} {key : Key} {L X : List NoticeRow} (h : Guarded q key L X)
-    (question : Nat) (text : String) (ended : Bool) :
-    ∃ added, (Notices.sendAnswer question text ended L).1 = L ++ added
+    (life question : Nat) (text : String) (ended : Bool) :
+    ∃ added, (Notices.sendAnswer life question text ended L).1 = L ++ added
       ∧ (∀ session point numbers, NoticeRow.handed session point numbers ∉ added)
       ∧ Guarded q key (L ++ added) (X ++ added) := by
-  have shape : ∃ added, (Notices.sendAnswer question text ended L).1 = L ++ added
+  have shape : ∃ added, (Notices.sendAnswer life question text ended L).1 = L ++ added
       ∧ Notices.life added = 0 ∧ ∀ session point numbers, NoticeRow.handed session point numbers ∉ added := by
     unfold Notices.sendAnswer
     split
@@ -305,15 +305,15 @@ theorem Guarded.sendAnswer {q : QueueState} {key : Key} {L X : List NoticeRow} (
   obtain ⟨added, is, lives, quiet⟩ := shape
   refine ⟨added, is, quiet, h.quiet added lives fun ended => ?_⟩
   rw [← is]
-  exact sendAnswer_closed_stays _ _ _ ended
+  exact sendAnswer_closed_stays _ _ _ _ ended
 
 /-- The tool's handing of an answer. -/
 theorem Guarded.handAnswer {q : QueueState} {key : Key} {L X : List NoticeRow} (h : Guarded q key L X)
-    (session : String) (question : Nat) :
-    ∃ added, (Notices.handAnswer session question L).1 = L ++ added
+    (session : String) (life question : Nat) :
+    ∃ added, (Notices.handAnswer session life question L).1 = L ++ added
       ∧ (∀ session point numbers, NoticeRow.handed session point numbers ∉ added)
       ∧ Guarded q key (L ++ added) (X ++ added) := by
-  have shape : ∃ added, (Notices.handAnswer session question L).1 = L ++ added
+  have shape : ∃ added, (Notices.handAnswer session life question L).1 = L ++ added
       ∧ Notices.life added = 0 ∧ ∀ session point numbers, NoticeRow.handed session point numbers ∉ added := by
     unfold Notices.handAnswer
     split
@@ -326,7 +326,7 @@ theorem Guarded.handAnswer {q : QueueState} {key : Key} {L X : List NoticeRow} (
   obtain ⟨added, is, lives, quiet⟩ := shape
   refine ⟨added, is, quiet, h.quiet added lives fun ended => ?_⟩
   rw [← is]
-  exact handAnswer_closed_stays _ _ ended
+  exact handAnswer_closed_stays _ _ _ ended
 
 /-- A new life. -/
 theorem Guarded.reopen {q : QueueState} {key : Key} {L X : List NoticeRow} (h : Guarded q key L X) :
@@ -593,29 +593,29 @@ theorem KeptLife.send {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife c
     exact ⟨added, is, handed.quiet _ quiet, guarded'⟩
 
 theorem KeptLife.sendAnswer {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s) (key : Key)
-    (question : Nat) (text : String) (ended : Bool) :
-    KeptLife cfg (s.withNotices cfg key fun log => (Notices.sendAnswer question text ended log).1) := by
+    (life question : Nat) (text : String) (ended : Bool) :
+    KeptLife cfg (s.withNotices cfg key fun log => (Notices.sendAnswer life question text ended log).1) := by
   refine h.withNotices key _ (fun log => ?_) fun N X _ handed guarded => ?_
-  · rcases Notices.sendAnswer_appends question text ended log with same | ⟨row, more⟩
+  · rcases Notices.sendAnswer_appends life question text ended log with same | ⟨row, more⟩
     · exact ⟨[], by simp [same]⟩
     · exact ⟨[row], more⟩
-  · obtain ⟨added, is, quiet, guarded'⟩ := guarded.sendAnswer question text ended
+  · obtain ⟨added, is, quiet, guarded'⟩ := guarded.sendAnswer life question text ended
     exact ⟨added, is, handed.quiet _ quiet, guarded'⟩
 
 theorem KeptLife.handAnswer {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s) (key : Key)
-    (session : String) (question : Nat) :
-    KeptLife cfg (s.withNotices cfg key fun log => (Notices.handAnswer session question log).1) := by
+    (session : String) (life question : Nat) :
+    KeptLife cfg (s.withNotices cfg key fun log => (Notices.handAnswer session life question log).1) := by
   refine h.withNotices key _ (fun log => ?_) fun N X _ handed guarded => ?_
-  · rcases Notices.handAnswer_appends session question log with same | ⟨row, more⟩
+  · rcases Notices.handAnswer_appends session life question log with same | ⟨row, more⟩
     · exact ⟨[], by simp [same]⟩
     · exact ⟨[row], more⟩
-  · obtain ⟨added, is, quiet, guarded'⟩ := guarded.handAnswer session question
+  · obtain ⟨added, is, quiet, guarded'⟩ := guarded.handAnswer session life question
     exact ⟨added, is, handed.quiet _ quiet, guarded'⟩
 
 /-- What `KeptLife` and `QueuedLogged` say is kept by the steps about the questions. -/
 theorem keptLife_asksKeep (cfg : PipelineConfig) : AsksKeep cfg fun s => KeptLife cfg s ∧ QueuedLogged s :=
   ⟨fun _ _ _ h => ⟨h.1.same rfl rfl rfl rfl, h.2⟩,
-    fun _ key number _ _ h => ⟨h.1.sendAnswer key number _ _, h.2.withNotices key _⟩⟩
+    fun _ key number _ _ h => ⟨h.1.sendAnswer key _ number _ _, h.2.withNotices key _⟩⟩
 
 /-- A notice of flow code: a new life, or none, then a send. -/
 theorem KeptLife.notify {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s) (key : Key) (text : String) :
@@ -913,19 +913,19 @@ theorem Reachable.keptLife {cfg : PipelineConfig} {began : PipelineState} {ids :
     intro apart
     exact ⟨(ih start apart).1.rows rfl ((ih start apart).1.1.withEmitted cfg _ _) fun _ kept => kept.same rfl rfl,
       (ih start apart).2⟩
-  | pollAsk key reached _ _ ih =>
+  | pollAsk key written reached _ _ ih =>
     intro apart
-    exact (keptLife_asksKeep cfg).pollAsk reached.logsEnded (ih start apart) key
-  | handAnswer key session number reached _ _ ih =>
+    exact (keptLife_asksKeep cfg).pollAsk reached.logsEnded (ih start apart) key written
+  | handAnswer key session life number reached _ _ ih =>
     intro apart
     obtain ⟨kept, logged⟩ := ih start apart
-    exact ⟨kept.handAnswer key session number, logged.withNotices key _⟩
+    exact ⟨kept.handAnswer key session life number, logged.withNotices key _⟩
   | answer key number text reached ih =>
     intro apart
     exact (keptLife_asksKeep cfg).answer reached.logsEnded (ih start apart) key number text
-  | closeQuestions ready reached ih =>
+  | closeQuestions ready lost reached ih =>
     intro apart
-    exact (keptLife_asksKeep cfg).closeQuestions reached.logsEnded (ih start apart) ready
+    exact (keptLife_asksKeep cfg).closeQuestions reached.logsEnded (ih start apart) ready lost
   | iterateAsks env _ _ reached _ ih =>
     intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | nextAsk env _ _ reached ih =>
@@ -1187,10 +1187,10 @@ theorem Reachable.lastRows_began {cfg : PipelineConfig} {began : PipelineState} 
   | reserve _ _ _ _ ih => exact ih
   | settle _ _ _ _ ih => exact ih
   | question _ _ _ _ _ _ _ ih => exact ih
-  | @pollAsk _ _ s key _ _ _ ih => rw [pollAsk_step cfg s key]; exact ih
-  | handAnswer _ _ _ _ _ _ ih => exact ih
+  | @pollAsk _ _ s key written _ _ _ ih => rw [pollAsk_step cfg s key written]; exact ih
+  | handAnswer _ _ _ _ _ _ _ ih => exact ih
   | @answer _ _ s key number text _ ih => rw [answer_step cfg s key number text]; exact ih
-  | @closeQuestions _ _ s ready _ ih => rw [closeQuestions_step cfg s ready]; exact ih
+  | @closeQuestions _ _ s ready lost _ ih => rw [closeQuestions_step cfg s ready lost]; exact ih
   | resume _ _ => rfl
   | _ => rename_i ih; exact (drive_lastRows cfg _ _ _ _).trans ih
 

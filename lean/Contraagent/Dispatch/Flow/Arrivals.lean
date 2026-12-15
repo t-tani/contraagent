@@ -2268,6 +2268,7 @@ theorem Reachable.arrivalsHold {replay : List (Key × Nat)} {s : FlowDriverState
   | nextAsk call id _ ih => exact ih.quiet (AsksOnly.quiet (nextAsk_only _ call id))
   | closeAsks id _ ih => exact ih.quiet (AsksOnly.quiet (closeAsks_only _ id))
   | answer key number _ ih => exact ih.quiet (AsksOnly.quiet (answer_only _ key number))
+  | answerLost key number _ ih => exact ih.quiet (AsksOnly.quiet (answerLost_only _ key number))
   | closeQuestions ready _ ih => exact ih.quiet (AsksOnly.quiet (closeQuestions_only _ ready))
 
 /-! ## What an `Arrivals` gives -/

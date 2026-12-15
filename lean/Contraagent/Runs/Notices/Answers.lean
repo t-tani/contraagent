@@ -6,7 +6,8 @@ import Contraagent.Runs.Notices.Caps
 
 Of the description of a task's notices, in every log they reach (`Reachable`): the answers to
 the questions the task's coding agent asked through the tool `ask`, each a notice of flow code
-that names its question (`sendAnswer`), and the tool's handing of them (`handAnswer`).
+that names its question by the question's life in the emitted rows log and its number
+(`sendAnswer`), and the tool's handing of them (`handAnswer`).
 
 No take hands an answer, at any point, so no hook hands one and no round of a Python task's
 iteration does (`take_plain`, `Reachable.handed_plain`): every number a `handed` row holds is of a
@@ -14,16 +15,19 @@ notice that answers no question. An answer is handed only by the tool, as an `an
 only an answer of flow code sent in the life of that row, before it, while that life went on
 (`Reachable.answered_own`): to a session of the life that asked. The tool records the handing of
 each answer to each session once (`Reachable.answers_handed_once`). A life holds one answer of
-each question at most (`Reachable.answered_once`): a second answer to a question the current life
-answered changes nothing (`sendAnswer_again`). An answer to a life that ended is refused and
+each question, one emitted life and number, at most (`Reachable.answered_once`): a second answer to
+a question the current life answered changes nothing (`sendAnswer_again`). An answer to a life that ended is refused and
 recorded with its question (`sendAnswer_ended`), and none is handed once the life ended
 (`handAnswer_closed`). Flow code sent a notice to a life that holds an answer
 (`notified_of_answer`, `Reachable.notified_answered`), so the run's journal row of an attempt of
 that life says `notified`. While the life goes on and holds an answer to a question, the tool
 hands it as it asks (`handAnswer_found`): a wait for an answer whose answer came ends at the
-tool's next read. A new session is told only answers of its life that a session was handed, each
-with its question, one of each question (`Reachable.toldAnswers_own`,
-`Reachable.toldAnswers_once`).
+tool's next read. The tool hands only an answer that names the emitted life and the number it asks
+for (`handAnswer_names`), so an answer to a question of an earlier emitted life, kept in the
+current life of a notices log the run could not close, is never handed for a later life's question
+of the same number. A new session is told only answers of its life that a session was handed, to
+questions of its emitted life, each with its question, one of each question
+(`Reachable.toldAnswers_own`, `Reachable.toldAnswers_once`).
 -/
 
 namespace Contraagent.Notices
@@ -74,16 +78,16 @@ theorem lt_of_notices {log : List NoticeRow} {n : Nat} {notice : Notice} (at_ : 
 
 /-- The answer of the current life to a question is a notice of flow code sent in the current
 life that names the question. -/
-theorem answerOf_some {question n : Nat} {log : List NoticeRow} (found : answerOf question log = some n) :
-    n < sentCount log ∧ (notices log)[n]? = some ⟨.flow, life log, some question⟩ := by
+theorem answerOf_some {life question n : Nat} {log : List NoticeRow} (found : answerOf life question log = some n) :
+    n < sentCount log ∧ (notices log)[n]? = some ⟨.flow, Notices.life log, some (life, question)⟩ := by
   unfold answerOf at found
   have mem := List.mem_of_find?_eq_some found
   have holds := List.find?_some found
   exact ⟨List.mem_range.mp mem, by simpa using holds⟩
 
 /-- No notice of the current life answers a question that `answerOf` finds no answer to. -/
-theorem answerOf_none {question : Nat} {log : List NoticeRow} (none_ : answerOf question log = none) :
-    ∀ n : Nat, (notices log)[n]? ≠ some (⟨.flow, life log, some question⟩ : Notice) := by
+theorem answerOf_none {life question : Nat} {log : List NoticeRow} (none_ : answerOf life question log = none) :
+    ∀ n : Nat, (notices log)[n]? ≠ some (⟨.flow, Notices.life log, some (life, question)⟩ : Notice) := by
   intro n at_
   have lt := lt_of_notices at_
   unfold answerOf at none_
@@ -94,7 +98,7 @@ theorem answerOf_none {question : Nat} {log : List NoticeRow} (none_ : answerOf 
 sent before it in the life of the row, which had not ended. -/
 def AnsweredOwn (log : List NoticeRow) : Prop :=
   ∀ before after session n, log = before ++ .answered session n :: after →
-    closed before = false ∧ ∃ q, (notices before)[n]? = some ⟨.flow, life before, some q⟩
+    closed before = false ∧ ∃ q, (notices before)[n]? = some ⟨.flow, Notices.life before, some q⟩
 
 theorem AnsweredOwn.quiet {log : List NoticeRow} (h : AnsweredOwn log) (extra : List NoticeRow)
     (none_ : ∀ s n, NoticeRow.answered s n ∉ extra) : AnsweredOwn (log ++ extra) := by
@@ -145,14 +149,14 @@ theorem Reachable.answeredOwn {log : List NoticeRow} (h : Reachable log) : Answe
     split
     · exact ih.quiet _ (by simp)
     · exact ih
-  | sendAnswer log question text ended _ ih =>
+  | sendAnswer log life question text ended _ ih =>
     unfold Notices.sendAnswer
     split
     · exact ih
     · split
       · exact ih.quiet _ (by simp)
       · exact ih.quiet _ (by simp)
-  | handAnswer log session question _ ih =>
+  | handAnswer log session life question _ ih =>
     unfold Notices.handAnswer
     split
     · exact ih
@@ -165,7 +169,7 @@ theorem Reachable.answeredOwn {log : List NoticeRow} (h : Reachable log) : Answe
         · intro before after s m is
           rcases split_last is.symm with ⟨rfl, same, rfl⟩ | ⟨rest, rfl, earlier⟩
           · cases same
-            exact ⟨by simpa using open_, question, (answerOf_some found).2⟩
+            exact ⟨by simpa using open_, (life, question), (answerOf_some found).2⟩
           · exact ih before rest s m earlier
 
 /-- An answer is handed only by the tool `ask`, as an `answered` row, and only an answer of flow
@@ -174,7 +178,7 @@ life that asked. -/
 theorem Reachable.answered_own {log before after : List NoticeRow} {session : String} {n : Nat}
     (h : Reachable log) (is : log = before ++ .answered session n :: after) :
     closed before = false ∧ n < sentCount before
-      ∧ ∃ q, (notices log)[n]? = some ⟨.flow, life before, some q⟩ := by
+      ∧ ∃ q, (notices log)[n]? = some ⟨.flow, Notices.life before, some q⟩ := by
   obtain ⟨open_, q, at_⟩ := h.answeredOwn before after session n is
   have lt := lt_of_notices at_
   refine ⟨open_, lt, q, ?_⟩
@@ -183,20 +187,22 @@ theorem Reachable.answered_own {log before after : List NoticeRow} {session : St
 
 /-! ## Each question is answered once in a life -/
 
-/-- How many notices of `log` are answers of the life `l` to the question `q`. -/
-def answersTo (log : List NoticeRow) (l q : Nat) : Nat :=
+/-- How many notices of `log` are answers of the life `l` to the question `q`, named by its life in
+the emitted rows log and its number. -/
+def answersTo (log : List NoticeRow) (l : Nat) (q : Nat × Nat) : Nat :=
   (notices log).count ⟨.flow, l, some q⟩
 
-theorem answersTo_quiet (log extra : List NoticeRow) (quiet : sentCount extra = 0) (l q : Nat) :
+theorem answersTo_quiet (log extra : List NoticeRow) (quiet : sentCount extra = 0) (l : Nat) (q : Nat × Nat) :
     answersTo (log ++ extra) l q = answersTo log l q := by
   unfold answersTo
   rw [notices_append]
-  have : noticesFrom (life log) extra = [] := by
+  have : noticesFrom (Notices.life log) extra = [] := by
     rw [← List.length_eq_zero_iff, length_noticesFrom, quiet]
   simp [this]
 
 /-- A life holds one answer of each question at most. -/
-theorem Reachable.answered_once {log : List NoticeRow} (h : Reachable log) (l q : Nat) : answersTo log l q ≤ 1 := by
+theorem Reachable.answered_once {log : List NoticeRow} (h : Reachable log) (l : Nat) (q : Nat × Nat) :
+    answersTo log l q ≤ 1 := by
   induction h with
   | empty => simp [answersTo, notices, noticesFrom]
   | send log sender text maxNotices maxLength _ ih =>
@@ -231,7 +237,7 @@ theorem Reachable.answered_once {log : List NoticeRow} (h : Reachable log) (l q 
     split
     · rw [answersTo_quiet _ _ (by simp [sentCount])]; exact ih
     · exact ih
-  | sendAnswer log question text ended _ ih =>
+  | sendAnswer log life question text ended _ ih =>
     unfold Notices.sendAnswer
     split
     · exact ih
@@ -241,19 +247,19 @@ theorem Reachable.answered_once {log : List NoticeRow} (h : Reachable log) (l q 
       · unfold answersTo at ih ⊢
         rw [notices_append]
         simp only [noticesFrom, List.count_append, List.count_cons, List.count_nil]
-        by_cases same : (⟨.flow, life log, some question⟩ : Notice) = ⟨.flow, l, some q⟩
+        by_cases same : (⟨.flow, Notices.life log, some (life, question)⟩ : Notice) = ⟨.flow, l, some q⟩
         · simp only [Notice.mk.injEq, Option.some.injEq, true_and] at same
           obtain ⟨rfl, rfl⟩ := same
-          have none_ : answerOf question log = none := by simpa using fresh
-          have zero : (notices log).count ⟨.flow, life log, some question⟩ = 0 := by
+          have none_ : answerOf life question log = none := by simpa using fresh
+          have zero : (notices log).count ⟨.flow, Notices.life log, some (life, question)⟩ = 0 := by
             rw [List.count_eq_zero]
             intro mem
             obtain ⟨n, lt, at_⟩ := List.getElem_of_mem mem
             exact answerOf_none none_ n (by rw [List.getElem?_eq_getElem lt, at_])
           simp [zero]
         · simp [same, ih]
-  | handAnswer log session question _ ih =>
-    rcases handAnswer_appends session question log with same | ⟨row, more⟩
+  | handAnswer log session life question _ ih =>
+    rcases handAnswer_appends session life question log with same | ⟨row, more⟩
     · rw [same]; exact ih
     · rw [more, answersTo_quiet _ _ ?_]
       · exact ih
@@ -267,39 +273,56 @@ theorem Reachable.answered_once {log : List NoticeRow} (h : Reachable log) (l q 
             · rw [List.append_cancel_left_eq] at more; rw [← more]; rfl
 
 /-- A second answer to a question the current life answered changes nothing. -/
-theorem sendAnswer_again (question : Nat) (text : String) (ended : Bool) (log : List NoticeRow)
-    {n : Nat} (answered : answerOf question log = some n) : sendAnswer question text ended log = (log, none) := by
+theorem sendAnswer_again (life question : Nat) (text : String) (ended : Bool) (log : List NoticeRow)
+    {n : Nat} (answered : answerOf life question log = some n) : sendAnswer life question text ended log = (log, none) := by
   simp [sendAnswer, answered]
 
 /-- An answer to a life that ended is refused, and recorded with its question. -/
-theorem sendAnswer_ended (question : Nat) (text : String) (ended : Bool) (log : List NoticeRow)
-    (fresh : answerOf question log = none) (over : ended = true ∨ closed log = true) :
-    sendAnswer question text ended log = (log ++ [.refused .ended text none (some question)], none) := by
+theorem sendAnswer_ended (life question : Nat) (text : String) (ended : Bool) (log : List NoticeRow)
+    (fresh : answerOf life question log = none) (over : ended = true ∨ closed log = true) :
+    sendAnswer life question text ended log = (log ++ [.refused .ended text none (some (life, question))], none) := by
   rcases over with e | c
   · simp [sendAnswer, fresh, e]
   · simp [sendAnswer, fresh, c]
 
 /-- An answer to a question of a life that goes on and holds no answer to it is sent, numbered
 by the notices sent before it, and is the answer of the current life to the question. -/
-theorem sendAnswer_sent (question : Nat) (text : String) (log : List NoticeRow)
-    (fresh : answerOf question log = none) (running : closed log = false) :
-    sendAnswer question text false log = (log ++ [.sent .flow text (some question)], some (sentCount log)) := by
+theorem sendAnswer_sent (life question : Nat) (text : String) (log : List NoticeRow)
+    (fresh : answerOf life question log = none) (running : closed log = false) :
+    sendAnswer life question text false log = (log ++ [.sent .flow text (some (life, question))], some (sentCount log)) := by
   simp [sendAnswer, fresh, running]
 
 /-! ## The tool hands the answer -/
 
 /-- No answer is handed once the current life ended. -/
-theorem handAnswer_closed (session : String) (question : Nat) (log : List NoticeRow) (ended : closed log = true) :
-    handAnswer session question log = (log, none) := by
+theorem handAnswer_closed (session : String) (life question : Nat) (log : List NoticeRow) (ended : closed log = true) :
+    handAnswer session life question log = (log, none) := by
   simp [handAnswer, ended]
 
 /-- While the current life goes on and holds an answer to the question, the tool hands it as it
 asks: its wait ends. -/
-theorem handAnswer_found (session : String) (question : Nat) (log : List NoticeRow) (running : closed log = false)
-    {n : Nat} (found : answerOf question log = some n) : (handAnswer session question log).2 = some n := by
+theorem handAnswer_found (session : String) (life question : Nat) (log : List NoticeRow) (running : closed log = false)
+    {n : Nat} (found : answerOf life question log = some n) : (handAnswer session life question log).2 = some n := by
   unfold handAnswer
   simp only [running, Bool.false_eq_true, ↓reduceIte, found]
   split <;> rfl
+
+/-- The tool hands a session only an answer that names the life and the number it asks for: an
+answer of flow code of the current life to that question of that emitted life. So an answer to
+a question of an earlier emitted life, which a notices log the run could not close keeps in its
+current life, is never handed for a question of a later emitted life with the same number. -/
+theorem handAnswer_names (session : String) (life question : Nat) (log : List NoticeRow) {n : Nat}
+    (handed : (handAnswer session life question log).2 = some n) :
+    (notices log)[n]? = some ⟨.flow, Notices.life log, some (life, question)⟩ := by
+  unfold handAnswer at handed
+  split at handed
+  · cases handed
+  · split at handed
+    · cases handed
+    · rename_i m found
+      have same : m = n := by split at handed <;> exact Option.some.inj handed
+      subst same
+      exact (answerOf_some found).2
 
 theorem answersHandedTo_append (session : String) (a b : List NoticeRow) :
     answersHandedTo session (a ++ b) = answersHandedTo session a ++ answersHandedTo session b := by
@@ -351,14 +374,14 @@ theorem Reachable.answers_handed_once {log : List NoticeRow} (h : Reachable log)
     split
     · exact quiet _ _ (by simp) ih
     · exact ih
-  | sendAnswer log question text ended _ ih =>
+  | sendAnswer log life question text ended _ ih =>
     unfold Notices.sendAnswer
     split
     · exact ih
     · split
       · exact quiet _ _ (by simp) ih
       · exact quiet _ _ (by simp) ih
-  | handAnswer log s question _ ih =>
+  | handAnswer log s life question _ ih =>
     unfold Notices.handAnswer
     split
     · exact ih
@@ -384,15 +407,15 @@ theorem Reachable.answers_handed_once {log : List NoticeRow} (h : Reachable log)
 /-! ## A life that got an answer is notified -/
 
 /-- Flow code sent a notice to a life that holds an answer. -/
-theorem notified_of_answer {question n : Nat} {log : List NoticeRow} (found : answerOf question log = some n) :
+theorem notified_of_answer {life question n : Nat} {log : List NoticeRow} (found : answerOf life question log = some n) :
     notified log = true := by
   rw [notified_iff]
-  exact ⟨some question, List.mem_of_getElem? (answerOf_some found).2⟩
+  exact ⟨some (life, question), List.mem_of_getElem? (answerOf_some found).2⟩
 
 /-- In every log the notices reach, a current life that holds an answer of flow code, sent, is one
 flow code sent a notice: the run's journal row of an attempt of that life says `notified`. -/
-theorem Reachable.notified_answered {log : List NoticeRow} (q : Nat)
-    (held : (⟨.flow, life log, some q⟩ : Notice) ∈ notices log) : notified log = true := by
+theorem Reachable.notified_answered {log : List NoticeRow} (q : Nat × Nat)
+    (held : (⟨.flow, Notices.life log, some q⟩ : Notice) ∈ notices log) : notified log = true := by
   rw [notified_iff]
   exact ⟨some q, held⟩
 
@@ -430,37 +453,42 @@ theorem two_le_count_of_getElem? {α : Type} [BEq α] [LawfulBEq α] :
         have := ih at_n at_m (fun eq => differ (by rw [eq]))
         split <;> omega
 
-/-- Each answer a new session is told is an answer of flow code of the current life to the
-question it is told with, that the tool handed a session. -/
-theorem toldAnswers_own {log : List NoticeRow} {q n : Nat} (told : (q, n) ∈ toldAnswers log) :
-    (notices log)[n]? = some ⟨.flow, life log, some q⟩ ∧ answerHanded log n = true := by
+/-- Each answer a new session of the emitted life `life` is told is an answer of flow code of the
+current life to the question of that emitted life it is told with, that the tool handed a
+session. -/
+theorem toldAnswers_own {life q n : Nat} {log : List NoticeRow} (told : (q, n) ∈ toldAnswers life log) :
+    (notices log)[n]? = some ⟨.flow, Notices.life log, some (life, q)⟩ ∧ answerHanded log n = true := by
   unfold toldAnswers at told
   obtain ⟨m, _, is⟩ := List.mem_filterMap.mp told
   split at is
-  · rename_i l q' found
+  · rename_i l asked q' found
     split at is
     · rename_i fits
       cases is
       simp only [Bool.and_eq_true, beq_iff_eq] at fits
-      rw [fits.1] at found
+      rw [fits.1.1, fits.1.2] at found
       exact ⟨found, fits.2⟩
     · cases is
   · cases is
 
 /-- A new session is told one answer of each question at most. -/
-theorem Reachable.toldAnswers_once {log : List NoticeRow} (h : Reachable log) {q n m : Nat}
-    (first : (q, n) ∈ toldAnswers log) (second : (q, m) ∈ toldAnswers log) : n = m := by
+theorem Reachable.toldAnswers_once {log : List NoticeRow} (h : Reachable log) {life q n m : Nat}
+    (first : (q, n) ∈ toldAnswers life log) (second : (q, m) ∈ toldAnswers life log) : n = m := by
   obtain ⟨at_n, _⟩ := toldAnswers_own first
   obtain ⟨at_m, _⟩ := toldAnswers_own second
   refine Classical.byContradiction fun differ => ?_
-  have once := h.answered_once (life log) q
+  have once := h.answered_once (Notices.life log) (life, q)
   unfold answersTo at once
-  have two : 2 ≤ (notices log).count ⟨.flow, life log, some q⟩ :=
+  have two : 2 ≤ (notices log).count ⟨.flow, Notices.life log, some (life, q)⟩ :=
     two_le_count_of_getElem? at_n at_m differ
   omega
 
 /-- info: 'Contraagent.Notices.Reachable.answered_once' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Reachable.answered_once
+
+/-- info: 'Contraagent.Notices.handAnswer_names' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms handAnswer_names
 
 end Contraagent.Notices

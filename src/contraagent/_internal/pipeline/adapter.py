@@ -19,7 +19,7 @@ from typing import Any
 
 from contraagent._internal.backends import plugin_files
 from contraagent._internal.backends.base import Backend, exit_dir, safe_label
-from contraagent._internal.contracts.calls import CallEmits, CallFile, CallOutput, call_prompt, inline_prompt, schema_ref_of
+from contraagent._internal.contracts.calls import CallAsks, CallEmits, CallFile, CallOutput, call_prompt, inline_prompt, schema_ref_of
 from contraagent._internal.contracts.contract import OutputContract
 from contraagent._internal.contracts.input_file import OUT, with_absolute_paths
 from contraagent._internal.contracts.validators import CommandValidator
@@ -29,7 +29,7 @@ from contraagent._internal.pipeline.graph import Node
 from contraagent._internal.platform import envvars
 from contraagent._internal.plugins.scaffold import DEFAULT_SETTINGS
 from contraagent._internal.routing.kind_config import KindConfig
-from contraagent._internal.runs import emitted, layout
+from contraagent._internal.runs import emitted, layout, notices
 
 
 def checked_mcp_servers(key: str, given: object) -> dict[str, dict[str, Any]]:
@@ -109,6 +109,7 @@ class SpecAdapter(TaskAdapter):
             output=output,
             cwd=str((task.cwd or self.cwd).resolve()),
             emits=self._emits(task),
+            asks=self._asks(task),
         )
 
     def _emits(self, task: Task) -> CallEmits | None:
@@ -124,6 +125,25 @@ class SpecAdapter(TaskAdapter):
             json_schema=spec.emits.model_json_schema(),
             schema_ref=schema_ref_of(spec.emits),
             max_emitted=cap,
+        )
+
+    def _asks(self, task: Task) -> CallAsks | None:
+        """What the call file says of the questions the task asks (`agent_task(asks=)`): its
+        emitted rows log and its notices log, the schemas of a question and of an answer, where
+        to import the question's model, and its kind's `max_asks`. None for a kind that asks
+        none."""
+        spec = self._node(task).spec
+        if spec.asks is None or spec.answers is None:
+            return None
+        cap = self.kind_config(task).max_asks if self.kind_config is not None else spec.config.get("max_asks")
+        run_dir = self.calls_dir.parent
+        return CallAsks(
+            log=str(emitted.path_of(run_dir, task.key).resolve()),
+            notices=str(notices.path_of(run_dir, task.key).resolve()),
+            json_schema=spec.asks.model_json_schema(),
+            schema_ref=schema_ref_of(spec.asks),
+            answers_json_schema=spec.answers.model_json_schema(),
+            max_asks=cap,
         )
 
     # --- TaskAdapter -------------------------------------------------------

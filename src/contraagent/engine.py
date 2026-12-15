@@ -6,7 +6,19 @@ own builds on them directly.
 """
 
 from contraagent._internal.contracts.contract import Before, Check, InputContract, OutputContract, run_until_valid
-from contraagent._internal.dispatch.flow import Answer, FlowCall, FlowDriver, Holds, MarkOf, OnArrival, OnFlowCall, RowValue, WaitsFor
+from contraagent._internal.dispatch.flow import (
+    Answer,
+    FlowCall,
+    FlowDriver,
+    Holds,
+    MarkOf,
+    OnAnswer,
+    OnArrival,
+    OnFlowCall,
+    QuestionValue,
+    RowValue,
+    WaitsFor,
+)
 from contraagent._internal.dispatch.queue import (
     BetweenPasses,
     ClaimCapacity,
@@ -56,12 +68,14 @@ __all__ = [
     "InputContract",
     "JournalEstimates",
     "MarkOf",
+    "OnAnswer",
     "OnArrival",
     "OnEvent",
     "OnFlowCall",
     "OnResult",
     "OutputContract",
     "PythonTaskRunner",
+    "QuestionValue",
     "RecordedArrival",
     "CredentialRests",
     "Rest",

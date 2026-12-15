@@ -98,8 +98,8 @@ through the monitor's API, which is public.
 | `spend.jsonl` | what each launch round reserved of the run spend cap before it launched, and what it cost, over every invocation of the run | yes: `spend.schema.json` |
 | `arrivals.jsonl` | the order in which each `Arrivals` of the flow code gave its items, which a resume follows | yes: `arrivals.schema.json` |
 | `cursor.json` | a resume cursor (`CursorStore`), when a pipeline keeps one | yes: `cursor.schema.json` |
-| `emitted/<key>.jsonl` | the rows a task emitted while it ran, by life | yes: `emitted.schema.json` |
-| `notices/<key>.jsonl` | the notices sent to a task, each handing of them to a session, and the refused notices of flow code | yes: `notices.schema.json` |
+| `emitted/<key>.jsonl` | the rows a task emitted while it ran and the questions it asked, by life | yes: `emitted.schema.json` |
+| `notices/<key>.jsonl` | the notices sent to a task, the answers to its questions among them, each handing of them to a session, and the refused notices and answers of flow code | yes: `notices.schema.json` |
 | `calls/<key>.json` | the call file an agent task's launch was given | yes: the model `contraagent.backends.CallFile` |
 | `out/` | the tasks' outputs, at the paths their kinds' `output_name` gives | yes: each one's schema is its task's output; for rows, each line's is the row's model |
 | `out/<...>.message.txt` | the whole final message beside an output taken out of it (`unwrap`) | yes: plain text |

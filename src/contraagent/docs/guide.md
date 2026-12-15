@@ -58,12 +58,13 @@ for another port).
 
 ## Decisions
 
-| Question | Answer |
+| Decision | Choice |
 |---|---|
 | Agent task or Python task? | Python when code can do it deterministically (preparing inputs, merging results); an agent task for reading, judging, writing. |
 | Output: a model, `str` or rows? | A model for anything a task or a program reads next; `str` for a document; `Rows[Row]` for a list that grows as the agent works, one row per line, which the flow receives at the task's end. → [Contracts](contracts.md#rows) |
 | Work that can start on part of a task's work? | The task emits rows while it runs (`emits=Model`), and the flow starts the work on each row as it comes (`pending.emitted()`); leaving `async with` cancels a task called with `.options(cancellable=True)` once the flow has enough. → [Tasks](tasks.md#rows-a-task-emits-while-it-runs) |
 | A running task told of something? | A notice: `pending.notify(text)` from flow code, `contraagent notice send` from a person. → [Tasks](tasks.md#notices) |
+| A running agent task that needs flow code to do something before it goes on? | A question: its kind declares `asks=` and `answers=` models, the task asks and waits (the stub agent asks with `contraagent.testing.asks`), and flow code reads each question (`pending.asks()`), does the work, in a Python task for example, and sends the answer (`ask.answer`). Work that need not wait is an emitted row and a notice. → [Tasks](tasks.md#questions-a-task-asks-flow-code) |
 | Input from a person while the run goes on? | A Python task that reads its notices (`contraagent.notices()`) and emits each as a row, which the flow reads. → [Tasks](tasks.md#a-python-task-that-reads-its-notices) |
 | A long task that may run out of time? | `partial_on=["timeout", "stalled"]` keeps what it wrote when that passes its checks, as a partial result. → [Contracts](contracts.md#a-launch-stopped-for-its-time) |
 | A server that several tasks use? | A service that a claim name stands for (`Pipeline(services=)`); the runner starts and stops it. → [Tasks](tasks.md#services-a-server-that-the-tasks-of-a-claim-share) |
@@ -106,7 +107,7 @@ for another port).
   `Event`. They are not refused, but a branch on what finished first takes another
   path on a resume. A flow that decides by what finished first reads the tasks through
   `contraagent.arrivals`, which records that order for a resume, as
-  [Choosing by arrival order](tasks.md#choosing-by-arrival-order) says. A flow call that waits for what nothing will answer is closed
+  [Choosing by arrival order](tasks.md#choosing-by-arrival-order) says. A flow call that waits for what can never come is closed
   once no task is left to run, with an error that names the line where it waits.
 - A failed task stops the rest of the flow call that awaits it, also work that does
   not need its output. One flow call per unit, gathered with

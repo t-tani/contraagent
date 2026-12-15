@@ -926,7 +926,7 @@ class AgentRunner:
             call = CallFile.read(path)
         except (OSError, ValueError):  # the adapter's call file: the launch reports what is wrong with it
             return launch
-        if call.emits is None:
+        if call.emits is None:  # a kind that only asks questions: the server comes with its `ask` tool
             return launch
         servers = plugin_files.mcp_servers(launch.mcp_config) if launch.mcp_config else {}
         python = launch.env.get(envvars.PYTHON) or sys.executable

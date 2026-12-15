@@ -136,13 +136,16 @@ know. pi with the same ChatGPT login, Claude Code and omp report the models' lis
 
 `max_emitted` (in a task table or `agent_task(...)`) caps the rows a task of a kind that
 emits rows may emit, its hops and attempts in one invocation of the run together; a Python
-task's kind takes it from `@python_task(max_emitted=)` alone. `max_notices` and
+task's kind takes it from `@python_task(max_emitted=)` alone. `max_asks` (in a task table or
+`agent_task(...)`) caps the questions a task of a kind that asks questions may ask in one
+life, counted as `max_emitted` counts rows. `max_notices` and
 `max_notice_length` (in a task table, `agent_task(...)` or `[defaults]`) cap the notices
 flow code sends one task: how many one life of the task holds, a person's with flow code's,
 and how many characters one has. A Python task's kind takes these two from
 `@python_task(max_notices=, max_notice_length=)`, else from `[defaults]`, since a task table
 configures agent tasks only.
-[Rows a task emits](tasks.md#rows-a-task-emits-while-it-runs) and
+[Rows a task emits](tasks.md#rows-a-task-emits-while-it-runs),
+[the cap of questions](tasks.md#the-cap-and-the-records) and
 [Notices from flow code](tasks.md#notices-from-flow-code) say what a refusal does.
 
 `max_turns` caps a launch's turns. A turn is one response of the launch's model,

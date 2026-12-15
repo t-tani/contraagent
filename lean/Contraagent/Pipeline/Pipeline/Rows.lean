@@ -353,13 +353,13 @@ theorem Reachable.starts {cfg : PipelineConfig} {began : PipelineState} {ids : L
   | reserve _ _ _ _ ih => exact ih
   | settle _ _ _ _ ih => exact ih
   | question key _ _ _ _ _ _ ih => exact ih.later rfl (extends_withEmitted _ _ _)
-  | @pollAsk _ _ s key _ _ _ ih =>
-    exact ih.later (by rw [pollAsk_step cfg s key]) (pollAsk_step cfg s key).extends
-  | handAnswer key _ _ _ _ _ ih => exact ih.later rfl (extends_withNotices _ _ _)
+  | @pollAsk _ _ s key written _ _ _ ih =>
+    exact ih.later (by rw [pollAsk_step cfg s key written]) (pollAsk_step cfg s key written).extends
+  | handAnswer key _ _ _ _ _ _ ih => exact ih.later rfl (extends_withNotices _ _ _)
   | @answer _ _ s key number text _ ih =>
     exact ih.later (by rw [answer_step cfg s key number text]) (answer_step cfg s key number text).extends
-  | @closeQuestions _ _ s ready _ ih =>
-    exact ih.later (by rw [closeQuestions_step cfg s ready]) (closeQuestions_step cfg s ready).extends
+  | @closeQuestions _ _ s ready lost _ ih =>
+    exact ih.later (by rw [closeQuestions_step cfg s ready lost]) (closeQuestions_step cfg s ready lost).extends
   | iterateAsks env _ _ _ _ ih => exact ih.drive env _ _
   | nextAsk env _ _ _ ih => exact ih.drive env _ _
   | closeAsks env _ _ ih => exact ih.drive env _ _
@@ -1348,19 +1348,19 @@ theorem Reachable.rows {cfg : PipelineConfig} {began : PipelineState} {ids : Lis
       (fun _ => lifeAsks_ask _ _ _ _ _) fun _ => Or.inl fresh
     rw [lifeRows_ask]
     exact Nat.le_refl _
-  | @pollAsk _ _ s key reached runs unbegun ih =>
+  | @pollAsk _ _ s key written reached runs unbegun ih =>
     intro apart
-    rw [show (s.pollAsk cfg key).queue = s.queue by rw [pollAsk_step cfg s key]]
-    exact (ih reached apart).asksStep (pollAsk_step cfg s key) (reached.pollAsk key runs unbegun).logsEnded
-  | handAnswer key session number reached _ _ ih => intro apart; exact (ih reached apart).withNotices _ _
+    rw [show (s.pollAsk cfg key written).queue = s.queue by rw [pollAsk_step cfg s key written]]
+    exact (ih reached apart).asksStep (pollAsk_step cfg s key written) (reached.pollAsk key written runs unbegun).logsEnded
+  | handAnswer key session life number reached _ _ ih => intro apart; exact (ih reached apart).withNotices _ _
   | @answer _ _ s key number text reached ih =>
     intro apart
     rw [show (s.answer cfg key number text).queue = s.queue by rw [answer_step cfg s key number text]]
     exact (ih reached apart).asksStep (answer_step cfg s key number text) (reached.answer key number text).logsEnded
-  | @closeQuestions _ _ s ready reached ih =>
+  | @closeQuestions _ _ s ready lost reached ih =>
     intro apart
-    rw [show (s.closeQuestions cfg ready).queue = s.queue by rw [closeQuestions_step cfg s ready]]
-    exact (ih reached apart).asksStep (closeQuestions_step cfg s ready) (reached.closeQuestions ready).logsEnded
+    rw [show (s.closeQuestions cfg ready lost).queue = s.queue by rw [closeQuestions_step cfg s ready lost]]
+    exact (ih reached apart).asksStep (closeQuestions_step cfg s ready lost) (reached.closeQuestions ready lost).logsEnded
   | @iterateAsks _ _ s env call key reached _ ih =>
     intro apart
     exact RowsOk.drive cfg env _

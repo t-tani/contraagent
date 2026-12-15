@@ -2,6 +2,34 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$comment": "One line of `notices/<key>.jsonl`, the log of one task, in a run directory of run format 1.",
   "$defs": {
+    "AnswerHanded": {
+      "description": "The `ask` tool handed a session of the task the answer to its question: the first time that\nsession asked for it once the answer was sent.",
+      "properties": {
+        "answered": {
+          "description": "the number of the notice that is the answer",
+          "minimum": 0,
+          "title": "Answered",
+          "type": "integer"
+        },
+        "session": {
+          "description": "the session of its coding agent that was handed it",
+          "title": "Session",
+          "type": "string"
+        },
+        "at": {
+          "description": "when the line was written, in ISO 8601",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "answered",
+        "session",
+        "at"
+      ],
+      "title": "AnswerHanded",
+      "type": "object"
+    },
     "NoticeRefused": {
       "description": "A notice of flow code that was not sent: neither numbered nor handed. A person's refused\nnotice is not recorded, since the command tells the person.",
       "properties": {
@@ -34,6 +62,18 @@
           "description": "the whole text's length in characters, when `text` holds only its first characters; absent otherwise",
           "title": "Length"
         },
+        "answers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuestionNamed"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "of a refused answer, the question it answered; absent otherwise"
+        },
         "at": {
           "description": "when the line was written, in ISO 8601",
           "title": "At",
@@ -52,19 +92,31 @@
       "description": "A notice sent to the task, numbered from 0 by its place among the `sent` lines.",
       "properties": {
         "sent": {
-          "description": "the notice's text",
+          "description": "the notice's text; of an answer, its JSON, or `no_reader` or `no_answer` when the run sent it with no value",
           "title": "Sent",
           "type": "string"
         },
         "sender": {
           "default": "person",
-          "description": "who sent it: `person` (`contraagent notice send`) or `flow` (`Pending.notify`)",
+          "description": "who sent it: `person` (`contraagent notice send`) or `flow` (`Pending.notify`, `Ask.answer`)",
           "enum": [
             "person",
             "flow"
           ],
           "title": "Sender",
           "type": "string"
+        },
+        "answers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuestionNamed"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "of an answer, the question it answers; absent for any other notice"
         },
         "at": {
           "description": "when the line was written, in ISO 8601",
@@ -163,6 +215,29 @@
       ],
       "title": "NoticesReopened",
       "type": "object"
+    },
+    "QuestionNamed": {
+      "description": "The question an answer answers: the life of the task's emitted rows it was asked in, and its\nnumber among the questions of that life (an `asked` line of `emitted/<key>.jsonl`).",
+      "properties": {
+        "life": {
+          "description": "the life of the emitted rows the question was asked in",
+          "minimum": 0,
+          "title": "Life",
+          "type": "integer"
+        },
+        "number": {
+          "description": "the question's number in that life",
+          "minimum": 0,
+          "title": "Number",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "life",
+        "number"
+      ],
+      "title": "QuestionNamed",
+      "type": "object"
     }
   },
   "anyOf": [
@@ -180,8 +255,11 @@
     },
     {
       "$ref": "#/$defs/NoticesReopened"
+    },
+    {
+      "$ref": "#/$defs/AnswerHanded"
     }
   ],
-  "description": "One line of `runs/<run>/notices/<key>.jsonl`, the notices of the task of `<key>` (`<key>`\nas a file name: `runs.layout.file_name`): a notice sent, a handing, a refused notice of flow\ncode, or a life that ended or began. A reader passes over a line of another shape.",
+  "description": "One line of `runs/<run>/notices/<key>.jsonl`, the notices of the task of `<key>` (`<key>`\nas a file name: `runs.layout.file_name`): a notice sent (an answer to a question too), a\nhanding, a refused notice of flow code, a life that ended or began, or an answer handed. A\nreader passes over a line of another shape.",
   "title": "NoticeLogRow"
 }

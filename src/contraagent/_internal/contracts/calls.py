@@ -10,7 +10,9 @@ skills, hooks); what changes per task is data. The runner writes that data to
      "output": {"path": ".../out/summarize/alpha.json", "format": "json", "from": "file",
                 "json_schema": {...}, "schema_ref": {...}, "commands": [...], "preserve": [...]},
      "emits": {"log": ".../emitted/summarize-alpha.jsonl", "json_schema": {...},
-               "schema_ref": {...}, "max_emitted": 20}}
+               "schema_ref": {...}, "max_emitted": 20},
+     "asks": {"log": ".../emitted/summarize-alpha.jsonl", "notices": ".../notices/summarize-alpha.jsonl",
+              "json_schema": {...}, "schema_ref": {...}, "answers_json_schema": {...}, "max_asks": 5}}
 
 The same file is what the plugin's Stop hook reads (`contraagent call validate`,
 found through `CONTRAAGENT_CALL`), so the agent checks its output against the
@@ -18,6 +20,9 @@ same schema and the same command validators the runner checks after the launch.
 `emits` is there for a task whose kind emits rows while it runs (`agent_task(emits=)`):
 contraagent's own MCP server (`contraagent call serve`, `contracts.mcp_server`) reads it
 to check each row the agent emits through its `emit` tool and to append it to the log.
+`asks` is there for a task whose kind asks flow code questions (`agent_task(asks=)`): the same
+server reads it to check each question the agent asks through its `ask` tool, to append it to
+the emitted rows log, and to read flow code's answer from the task's notices log.
 """
 
 from __future__ import annotations
@@ -88,6 +93,29 @@ class CallEmits(RecordModel):
     max_emitted: int | None = None
 
 
+class CallAsks(RecordModel):
+    """The questions a task's coding agent asks flow code while it runs (`agent_task(asks=)`):
+    what the `ask` tool of contraagent's MCP server checks each one against, where it appends it
+    and reads its answer, the schema of an answer, and how many questions a life of the task may
+    hold."""
+
+    #: The task's emitted rows log (`runs.emitted`, `emitted/<key>.jsonl`), absolute: the `ask`
+    #: tool appends each question to it; the agent never writes it.
+    log: str
+    #: The task's notices log (`runs.notices`, `notices/<key>.jsonl`), absolute: the `ask` tool
+    #: reads flow code's answer from it.
+    notices: str
+    #: The JSON Schema of one question, the `ask` tool's `inputSchema`.
+    json_schema: dict[str, Any] = Field(default_factory=dict)
+    #: The question's model to import, which checks each question; None when it cannot be
+    #: imported from another process (`schema_ref_of`), and then no question is asked.
+    schema_ref: SchemaRef | None = None
+    #: The JSON Schema of one answer, which the `ask` tool tells the agent.
+    answers_json_schema: dict[str, Any] = Field(default_factory=dict)
+    #: The most questions a life of the task may hold (its kind's `max_asks`); None: no cap.
+    max_asks: int | None = None
+
+
 class CallFile(RecordModel):
     """One agent task's call: who it is, what it is given, what it must leave behind."""
 
@@ -107,6 +135,8 @@ class CallFile(RecordModel):
     cwd: str = ""
     #: The rows it emits while it runs, for a kind that declares them (`agent_task(emits=)`); None for any other.
     emits: CallEmits | None = None
+    #: The questions it asks flow code while it runs, for a kind that declares them (`agent_task(asks=)`); None for any other.
+    asks: CallAsks | None = None
 
     def write(self, path: Path) -> Path:
         path = Path(path)

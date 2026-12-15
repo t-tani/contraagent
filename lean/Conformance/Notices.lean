@@ -26,10 +26,11 @@ open Contraagent
 /-- One step. `op`: `send` (with `text`, and `sender`, `maxNotices` and `maxLength` when
 given: a person's notice under no cap otherwise), `take` (with `session` and `point`), `ask`
 (a round of a Python task's iteration, with `session`), `notified` (whether flow code sent the
-current life a notice; it changes nothing), `close`, `reopen`, `answer` (an answer to
-`question` with `text`; `ended`: the run knows the life that asked ended), `handAnswer` (the
-tool `ask` of `session` asks for the answer to `question`) or `toldAnswers` (what a new session
-is told of the answers; it changes nothing). -/
+current life a notice; it changes nothing), `close`, `reopen`, `answer` (an answer to the
+question `question` of the emitted life `life` with `text`; `ended`: the run knows the life that
+asked ended), `handAnswer` (the tool `ask` of `session` asks for the answer to the question
+`question` of the emitted life `life`) or `toldAnswers` (what a new session of the emitted life
+`life` is told of the answers; it changes nothing). `life` is 0 when it is missing. -/
 structure Step where
   op : String
   text : Option String := none
@@ -39,6 +40,7 @@ structure Step where
   session : Option String := none
   point : Option String := none
   question : Option Nat := none
+  life : Option Nat := none
   ended : Option Bool := none
   deriving FromJson
 
@@ -69,18 +71,23 @@ def refusalName : NoticeRefusal → String
   | .full => "full"
   | .long => "long"
 
+/-- The question an answer names, as JSON: its life in the emitted rows log and its number. -/
+def questionJson (q : Nat × Nat) : Json :=
+  Json.arr #[toJson q.1, toJson q.2]
+
 /-- A row as JSON: a person's notice names no sender, and a refused one its length only when
 the row holds its first characters only. -/
 def rowJson : NoticeRow → Json
   | .sent .person text none => Json.arr #["sent", text]
   | .sent .flow text none => Json.arr #["sent", text, "flow"]
-  | .sent .person text (some q) => Json.arr #["sent", text, "person", toJson q]
-  | .sent .flow text (some q) => Json.arr #["sent", text, "flow", toJson q]
+  | .sent .person text (some q) => Json.arr #["sent", text, "person", questionJson q]
+  | .sent .flow text (some q) => Json.arr #["sent", text, "flow", questionJson q]
   | .handed session point numbers => Json.arr #["handed", session, pointName point, Json.arr (numbers.map toJson).toArray]
   | .refused reason text none none => Json.arr #["refused", refusalName reason, text]
   | .refused reason text (some length) none => Json.arr #["refused", refusalName reason, text, toJson length]
   | .refused reason text length (some q) =>
-    Json.arr #["refused", refusalName reason, text, (match length with | some n => toJson n | none => Json.null), toJson q]
+    Json.arr #["refused", refusalName reason, text, (match length with | some n => toJson n | none => Json.null),
+      questionJson q]
   | .closed => Json.arr #["closed"]
   | .reopened => Json.arr #["reopened"]
   | .answered session number => Json.arr #["answered", session, toJson number]
@@ -99,13 +106,13 @@ def play (log : List NoticeRow) (step : Step) : List NoticeRow × Json :=
     (log, Json.mkObj [("handed", Json.arr (numbers.map toJson).toArray), ("ended", toJson ended)])
   | "notified" => (log, toJson (Notices.notified log))
   | "answer" =>
-    let (log, number) := Notices.sendAnswer (step.question.getD 0) (step.text.getD "") (step.ended.getD false) log
+    let (log, number) := Notices.sendAnswer (step.life.getD 0) (step.question.getD 0) (step.text.getD "") (step.ended.getD false) log
     (log, match number with | some n => toJson n | none => Json.null)
   | "handAnswer" =>
-    let (log, number) := Notices.handAnswer (step.session.getD "") (step.question.getD 0) log
+    let (log, number) := Notices.handAnswer (step.session.getD "") (step.life.getD 0) (step.question.getD 0) log
     (log, match number with | some n => toJson n | none => Json.null)
   | "toldAnswers" =>
-    (log, Json.arr ((Notices.toldAnswers log).map fun (q, n) => Json.arr #[toJson q, toJson n]).toArray)
+    (log, Json.arr ((Notices.toldAnswers (step.life.getD 0) log).map fun (q, n) => Json.arr #[toJson q, toJson n]).toArray)
   | "reopen" => (Notices.reopen log, Json.null)
   | _ => (Notices.close log, Json.null)
 

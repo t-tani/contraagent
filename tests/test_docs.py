@@ -928,6 +928,51 @@ def test_the_pages_example_goes_on_from_the_pages_its_first_attempt_emitted(tmp_
     assert [(r["seq"], r["attempt"]) for r in emitted if "seq" in r] == [(0, 0), (1, 1), (2, 1)]
 
 
+def test_the_ask_example_runs_the_tests_a_review_asks_for_and_a_resume_runs_the_answered_review_again(tmp_path, monkeypatch):
+    """The tasks topic's questions: each review asks flow code to run one test, waits, and writes
+    its review from the answer. A resume runs both reviews again, for they got an answer, and
+    skips the test runs, whose params are the same."""
+    from contraagent import Pipeline
+    from contraagent.docs.examples.ask import flow
+    from contraagent.testing import StubAgent, asks
+
+    monkeypatch.chdir(tmp_path)  # run_tests runs pytest in the process's current directory
+    (tmp_path / "tests").mkdir()
+    test_file = "def test_hit():\n    assert True\n\n\ndef test_expiry():\n    assert False\n"
+    (tmp_path / "tests" / "test_cache.py").write_text(test_file, encoding="utf-8")
+    answers: list[tuple[str, bool]] = []
+
+    def review(launch):
+        def write(outcome):
+            answers.append((launch.unit, outcome["passed"]))
+            return flow.Review(approve=outcome["passed"], notes=[] if outcome["passed"] else ["test_expiry fails"])
+
+        test = "test_hit" if launch.unit == "c1" else "test_expiry"
+        return asks(flow.RunTests(tests=f"tests/test_cache.py::{test}"), write)
+
+    agent = StubAgent({"review": review})
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    report = pipeline.run(flow.review_all, ["c1", "c2"])
+    assert report.ok, report.failed
+    assert report.value == {"c1": True, "c2": False} and sorted(answers) == [("c1", True), ("c2", False)]
+    assert {k: r.stop for k, r in report.results.items() if k.startswith("python:")} == {
+        "python:run_tests-c1-0": "completed",
+        "python:run_tests-c2-0": "completed",
+    }
+    sent = [json.loads(line) for line in (report.run_dir / "notices" / "review-c2.jsonl").read_text().splitlines()]
+    assert [(json.loads(r["sent"])["passed"], r["sender"], r["answers"]["number"]) for r in sent if "sent" in r] == [(False, "flow", 0)]
+    assert all(r["notified"] for r in _journal(report.run_dir) if r["key"].startswith("review-"))
+
+    again = pipeline.run(flow.review_all, ["c1", "c2"], resume=True)
+    assert again.ok and again.value == report.value
+    assert {k: r.stop for k, r in again.results.items()} == {
+        "review-c1": "completed",
+        "review-c2": "completed",
+        "python:run_tests-c1-0": "skipped",
+        "python:run_tests-c2-0": "skipped",
+    }
+
+
 def _arrival_rows(run_dir: Path) -> list[dict]:
     log = run_dir / "arrivals.jsonl"
     return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []

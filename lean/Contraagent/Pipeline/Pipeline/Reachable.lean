@@ -13,7 +13,8 @@ does with the events it reported (`withQueue`); a step of a task while it runs, 
 notices or emits rows, and the queue's poll of those rows; a question a running task asks
 (`question`), the queue's poll of it (`pollAsk`), the tool's handing of an answer to a running task
 (`handAnswer`), an answer of flow code (`answer`), and the run's close of the questions nothing
-else will answer (`closeQuestions`); a round of a running task's launch,
+else will answer (`closeQuestions`), each answer with no value written or not (`pollAsk`'s
+`written`, `closeQuestions`'s `lost`); a round of a running task's launch,
 which reserves under the run spend cap before the launch (`reserve`) or settles after it
 (`settle`); a notice that a person sends, under no cap, or that flow code sends (`notify`); or a
 resume. The journal row of a result the queue reports reaches the disk whole,
@@ -51,10 +52,11 @@ time; its need is not below 0 (`Reserves`). A settle is of a launch of a running
 least nothing, and under a cap settles a reservation the task holds (`Settles`).
 
 A question is asked, polled and its answer handed only while its task runs and has what it needs
-to start, as a row is emitted (`question`, `pollAsk`, `handAnswer`). Flow code answers any
-question of any key (`answer`): the driver refuses what it was not given. The run closes the
-questions with any answer of whether a callback of the flow loop is ready (`closeQuestions`), as
-it closes the flow calls (`closeStuck`).
+to start, as a row is emitted (`question`, `pollAsk`, `handAnswer`); the tool asks for the answer
+to a question of any emitted life. Flow code answers any question of any key (`answer`): the
+driver refuses what it was not given. The run closes the questions with any answer of whether a
+callback of the flow loop is ready (`closeQuestions`), as it closes the flow calls (`closeStuck`).
+The append of an answer with no value may fail at any poll and for any question closed.
 
 A task whose kind emits rows and whose life of them could not begin as it started (`unbegun`)
 does not start: the run's runner (`_Marking`) returns `launch_failed` before the coding agent or
@@ -182,16 +184,16 @@ inductive Reachable (cfg : PipelineConfig) : PipelineState → List Task → Pip
       (session : String) (same : Nat → Bool) : Reachable cfg began ids s → s.runs key = true → s.unbegun cfg key = false →
       Reachable cfg began ids
         (s.withEmitted cfg key fun log => (Emitted.ask (cfg.maxAsks key) attempt session same log).1)
-  | pollAsk {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key) :
+  | pollAsk {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key) (written : Bool) :
       Reachable cfg began ids s → s.runs key = true → s.unbegun cfg key = false →
-      Reachable cfg began ids (s.pollAsk cfg key)
+      Reachable cfg began ids (s.pollAsk cfg key written)
   | handAnswer {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key) (session : String)
-      (number : Nat) : Reachable cfg began ids s → s.runs key = true → s.unbegun cfg key = false →
-      Reachable cfg began ids (s.withNotices cfg key fun log => (Notices.handAnswer session number log).1)
+      (life number : Nat) : Reachable cfg began ids s → s.runs key = true → s.unbegun cfg key = false →
+      Reachable cfg began ids (s.withNotices cfg key fun log => (Notices.handAnswer session life number log).1)
   | answer {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key) (number : Nat) (text : String) :
       Reachable cfg began ids s → Reachable cfg began ids (s.answer cfg key number text)
-  | closeQuestions {began : PipelineState} {ids : List Task} {s : PipelineState} (ready : Bool) :
-      Reachable cfg began ids s → Reachable cfg began ids (s.closeQuestions cfg ready)
+  | closeQuestions {began : PipelineState} {ids : List Task} {s : PipelineState} (ready : Bool)
+      (lost : List (Key × Nat)) : Reachable cfg began ids s → Reachable cfg began ids (s.closeQuestions cfg ready lost)
   | iterateAsks {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
       (call : FlowCallPath) (key : Key) : Reachable cfg began ids s → key ∈ s.graph.nodes.map (·.key) →
       Reachable cfg began ids (s.drive cfg env (s.driver.iterateAsks call key).1)

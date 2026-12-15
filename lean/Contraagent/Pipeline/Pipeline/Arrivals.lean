@@ -444,13 +444,13 @@ theorem Reachable.arrivalsKept {cfg : PipelineConfig} {began : PipelineState} {i
   | personNotice _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | notify _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | question _ _ _ _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  | @pollAsk _ _ s key _ _ _ ih =>
-    exact ih.frame (by rw [pollAsk_step cfg s key]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
-  | handAnswer _ _ _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | @pollAsk _ _ s key written _ _ _ ih =>
+    exact ih.frame (by rw [pollAsk_step cfg s key written]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
+  | handAnswer _ _ _ _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | @answer _ _ s key number text _ ih =>
     exact ih.frame (by rw [answer_step cfg s key number text]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
-  | @closeQuestions _ _ s ready _ ih =>
-    exact ih.frame (by rw [closeQuestions_step cfg s ready]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
+  | @closeQuestions _ _ s ready lost _ ih =>
+    exact ih.frame (by rw [closeQuestions_step cfg s ready lost]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
   | iterateAsks env _ _ _ _ ih =>
     exact ih.driveKeeps env (FlowDriverState.AsksOnly.quiet (FlowDriverState.iterateAsks_only _ _ _)).toKeeps _
   | nextAsk env _ _ _ ih =>
@@ -489,10 +489,10 @@ theorem Reachable.arrivals_began {cfg : PipelineConfig} {began : PipelineState} 
   | personNotice _ _ _ ih => exact ih
   | notify _ _ _ ih => exact ih
   | question _ _ _ _ _ _ _ ih => exact ih
-  | @pollAsk _ _ s key _ _ _ ih => rw [pollAsk_step cfg s key]; exact ih
-  | handAnswer _ _ _ _ _ _ ih => exact ih
+  | @pollAsk _ _ s key written _ _ _ ih => rw [pollAsk_step cfg s key written]; exact ih
+  | handAnswer _ _ _ _ _ _ _ ih => exact ih
   | @answer _ _ s key number text _ ih => rw [answer_step cfg s key number text]; exact ih
-  | @closeQuestions _ _ s ready _ ih => rw [closeQuestions_step cfg s ready]; exact ih
+  | @closeQuestions _ _ s ready lost _ ih => rw [closeQuestions_step cfg s ready lost]; exact ih
   | _ => rename_i ih
          exact ⟨(drive_arrivals cfg _ _ _ _).records.trans ih.1, (drive_arrivals cfg _ _ _ _).replay.trans ih.2⟩
 
@@ -603,10 +603,10 @@ theorem Reachable.started_logged {cfg : PipelineConfig} {began : PipelineState} 
   | personNotice _ _ _ ih => exact ih
   | notify _ _ _ ih => exact ih
   | question _ _ _ _ _ _ _ ih => exact ih
-  | @pollAsk _ _ s key _ _ _ ih => rw [pollAsk_step cfg s key]; exact ih
-  | handAnswer _ _ _ _ _ _ ih => exact ih
+  | @pollAsk _ _ s key written _ _ _ ih => rw [pollAsk_step cfg s key written]; exact ih
+  | handAnswer _ _ _ _ _ _ _ ih => exact ih
   | @answer _ _ s key number text _ ih => rw [answer_step cfg s key number text]; exact ih
-  | @closeQuestions _ _ s ready _ ih => rw [closeQuestions_step cfg s ready]; exact ih
+  | @closeQuestions _ _ s ready lost _ ih => rw [closeQuestions_step cfg s ready lost]; exact ih
   | iterateAsks env _ _ _ _ ih => exact started_drive env _ (same ih rfl)
   | nextAsk env _ _ _ ih => exact started_drive env _ (same ih rfl)
   | closeAsks env _ _ ih => exact started_drive env _ (same ih rfl)

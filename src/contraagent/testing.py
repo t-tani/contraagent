@@ -39,6 +39,11 @@ A reply is one of:
   coding agent does, which checks each one and appends it to the task's emitted rows log
   or refuses it; `writes_example()` emits the example of a row first, unless the task
   emitted one already;
+* for a task whose kind asks flow code questions (`agent_task(asks=)`), `asks(question,
+  then)`: the launch asks `question`, which is appended to the task's emitted rows log, waits
+  for flow code's answer in the task's notices log, and goes on with the reply
+  `then(answer)` returns (another `asks(...)` asks the next question); `answer` is the
+  answer's JSON, or None when the run answered with no value;
 * `rate_limited(retry_after_s)`: a 429 (a quota refusal, with the cool-off it states), which
   moves the task to its next hop;
 * a callable `(StubLaunch) -> reply`: decided per launch;
@@ -79,6 +84,7 @@ from contraagent._internal.testing import (
     StubAgent,
     StubLaunch,
     StubTask,
+    asks,
     fails,
     rate_limited,
     writes,
@@ -91,6 +97,7 @@ __all__ = [
     "StubAgent",
     "StubLaunch",
     "StubTask",
+    "asks",
     "fails",
     "rate_limited",
     "writes",

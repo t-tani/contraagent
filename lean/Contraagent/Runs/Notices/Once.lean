@@ -43,10 +43,10 @@ inductive Reachable : List NoticeRow → Prop
       Reachable log → Reachable (take session point log).1
   | close (log : List NoticeRow) : Reachable log → Reachable (close log)
   | reopen (log : List NoticeRow) : Reachable log → Reachable (reopen log)
-  | sendAnswer (log : List NoticeRow) (question : Nat) (text : String) (ended : Bool) :
-      Reachable log → Reachable (sendAnswer question text ended log).1
-  | handAnswer (log : List NoticeRow) (session : String) (question : Nat) :
-      Reachable log → Reachable (handAnswer session question log).1
+  | sendAnswer (log : List NoticeRow) (life question : Nat) (text : String) (ended : Bool) :
+      Reachable log → Reachable (sendAnswer life question text ended log).1
+  | handAnswer (log : List NoticeRow) (session : String) (life question : Nat) :
+      Reachable log → Reachable (handAnswer session life question log).1
 
 /-- The rows that handed `session` a notice, at any point. -/
 def rows (session : String) : List NoticeRow → Nat
@@ -243,8 +243,8 @@ theorem reopen_appends (log : List NoticeRow) : reopen log = log ∨ ∃ row, re
   · exact .inr ⟨_, rfl⟩
   · exact .inl rfl
 
-theorem sendAnswer_appends (question : Nat) (text : String) (ended : Bool) (log : List NoticeRow) :
-    (sendAnswer question text ended log).1 = log ∨ ∃ row, (sendAnswer question text ended log).1 = log ++ [row] := by
+theorem sendAnswer_appends (life question : Nat) (text : String) (ended : Bool) (log : List NoticeRow) :
+    (sendAnswer life question text ended log).1 = log ∨ ∃ row, (sendAnswer life question text ended log).1 = log ++ [row] := by
   unfold sendAnswer
   split
   · exact .inl rfl
@@ -252,8 +252,8 @@ theorem sendAnswer_appends (question : Nat) (text : String) (ended : Bool) (log 
     · exact .inr ⟨_, rfl⟩
     · exact .inr ⟨_, rfl⟩
 
-theorem handAnswer_appends (session : String) (question : Nat) (log : List NoticeRow) :
-    (handAnswer session question log).1 = log ∨ ∃ row, (handAnswer session question log).1 = log ++ [row] := by
+theorem handAnswer_appends (session : String) (life question : Nat) (log : List NoticeRow) :
+    (handAnswer session life question log).1 = log ∨ ∃ row, (handAnswer session life question log).1 = log ++ [row] := by
   unfold handAnswer
   split
   · exact .inl rfl
@@ -282,8 +282,8 @@ theorem Reachable.drop_last {next : List NoticeRow} (h : Reachable next) :
   | take log session point h ih => exact h.drop_last_of ih (take_appends session point log)
   | close log h ih => exact h.drop_last_of ih (close_appends log)
   | reopen log h ih => exact h.drop_last_of ih (reopen_appends log)
-  | sendAnswer log question text ended h ih => exact h.drop_last_of ih (sendAnswer_appends question text ended log)
-  | handAnswer log session question h ih => exact h.drop_last_of ih (handAnswer_appends session question log)
+  | sendAnswer log life question text ended h ih => exact h.drop_last_of ih (sendAnswer_appends life question text ended log)
+  | handAnswer log session life question h ih => exact h.drop_last_of ih (handAnswer_appends session life question log)
 
 /-- Every prefix of a reached log is reached: what is proved of the current life of every
 reached log holds of each earlier life as it ended. -/
@@ -462,17 +462,17 @@ theorem Prefixes.reopen {log : List NoticeRow} (h : Prefixes log) : Prefixes (re
   · exact h.next
   · exact h
 
-theorem Prefixes.sendAnswer {log : List NoticeRow} (h : Prefixes log) (question : Nat) (text : String) (ended : Bool) :
-    Prefixes (sendAnswer question text ended log).1 := by
+theorem Prefixes.sendAnswer {log : List NoticeRow} (h : Prefixes log) (life question : Nat) (text : String) (ended : Bool) :
+    Prefixes (sendAnswer life question text ended log).1 := by
   unfold Notices.sendAnswer
   split
   · exact h
   · split
-    · exact h.quiet _ (by simp [life]) (fun _ => by simp [handedTo, rows])
-    · exact h.quiet _ (by simp [life]) (fun _ => by simp [handedTo, rows])
+    · exact h.quiet _ (by simp [Notices.life]) (fun _ => by simp [handedTo, rows])
+    · exact h.quiet _ (by simp [Notices.life]) (fun _ => by simp [handedTo, rows])
 
-theorem Prefixes.handAnswer {log : List NoticeRow} (h : Prefixes log) (session : String) (question : Nat) :
-    Prefixes (handAnswer session question log).1 := by
+theorem Prefixes.handAnswer {log : List NoticeRow} (h : Prefixes log) (session : String) (life question : Nat) :
+    Prefixes (handAnswer session life question log).1 := by
   unfold Notices.handAnswer
   split
   · exact h
@@ -480,7 +480,7 @@ theorem Prefixes.handAnswer {log : List NoticeRow} (h : Prefixes log) (session :
     · exact h
     · split
       · exact h
-      · exact h.quiet _ (by simp [life]) (fun _ => by simp [handedTo, rows])
+      · exact h.quiet _ (by simp [Notices.life]) (fun _ => by simp [handedTo, rows])
 
 theorem Reachable.prefixes {log : List NoticeRow} (h : Reachable log) : Prefixes log := by
   induction h with
@@ -489,8 +489,8 @@ theorem Reachable.prefixes {log : List NoticeRow} (h : Reachable log) : Prefixes
   | take log session point _ ih => exact ih.take session point
   | close log _ ih => exact ih.close
   | reopen log _ ih => exact ih.reopen
-  | sendAnswer log question text ended _ ih => exact ih.sendAnswer question text ended
-  | handAnswer log session question _ ih => exact ih.handAnswer session question
+  | sendAnswer log life question text ended _ ih => exact ih.sendAnswer life question text ended
+  | handAnswer log session life question _ ih => exact ih.handAnswer session life question
 
 /-- The numbers handed to a session increase. -/
 theorem Reachable.handed_increasing {log : List NoticeRow} (h : Reachable log) (session : String) :
@@ -580,14 +580,14 @@ theorem Reachable.handedEligible {log : List NoticeRow} (h : Reachable log) : Ha
     split
     · exact ih.append _ (by intro _ _ _ is; cases is)
     · exact ih
-  | sendAnswer log question text ended _ ih =>
+  | sendAnswer log life question text ended _ ih =>
     unfold Notices.sendAnswer
     split
     · exact ih
     · split
       · exact ih.append _ (by intro _ _ _ is; cases is)
       · exact ih.append _ (by intro _ _ _ is; cases is)
-  | handAnswer log session question _ ih =>
+  | handAnswer log session life question _ ih =>
     unfold Notices.handAnswer
     split
     · exact ih
@@ -607,7 +607,7 @@ theorem Reachable.handed_eligible {log before after : List NoticeRow} {session :
 where flow code that ran again sent its notices again. -/
 theorem Reachable.no_stale_flow {log before after : List NoticeRow} {session : String} {point : NoticePoint}
     {numbers : List Nat} (h : Reachable log) (is : log = before ++ .handed session point numbers :: after)
-    {n : Nat} (held : n ∈ numbers) {sent : Nat} {answers : Option Nat}
+    {n : Nat} (held : n ∈ numbers) {sent : Nat} {answers : Option (Nat × Nat)}
     (flow : (notices log)[n]? = some ⟨.flow, sent, answers⟩) : sent = life before := by
   have := h.handed_eligible is held
   unfold eligibleIn at this

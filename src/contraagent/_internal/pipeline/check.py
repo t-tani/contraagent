@@ -243,8 +243,8 @@ def _check_services(services: dict[str, Any], graph: Graph, declarations: list[A
 def _check_task_tables(pipeline: Pipeline, specs: dict[str, Any], report: CheckReport) -> None:
     """The task tables against the run's kinds, created and reachable (a warning each, as a
     run logs them): one naming no kind, one naming a Python task kind, whose
-    `max_concurrent` would bound nothing, and one whose `max_emitted` caps a kind that
-    emits no rows."""
+    `max_concurrent` would bound nothing, one whose `max_emitted` caps a kind that emits no
+    rows, and one whose `max_asks` caps a kind that asks no questions."""
     python = {kind for kind, spec in specs.items() if spec.executor == "python"}
     agents = {kind: spec for kind, spec in specs.items() if spec.executor == "agent"}
     tables = pipeline.config.task_tables([])
@@ -257,6 +257,13 @@ def _check_task_tables(pipeline: Pipeline, specs: dict[str, Any], report: CheckR
         if spec.emits is None
         for name in dict.fromkeys((kind, spec.base_kind))
         if name and "max_emitted" in tables.get(name, {})
+    ]
+    report.warnings += [
+        f"routing: [tasks.{name}] max_asks caps the questions a task asks, and kind {kind} declares none (agent_task(asks=)); ignored"
+        for kind, spec in agents.items()
+        if spec.asks is None
+        for name in dict.fromkeys((kind, spec.base_kind))
+        if name and "max_asks" in tables.get(name, {})
     ]
 
 
@@ -350,18 +357,25 @@ def _mcp_errors(pipeline: Pipeline, graph: Graph, run_dir: Path) -> list[str]:
 
 
 #: Who imports a model of an agent task in a process of its own, by the part it is the model of.
-_IMPORTER = {"output": "the in-session hook", "emits": "contraagent's MCP server"}
+_IMPORTER = {
+    "output": "the in-session hook",
+    "emits": "contraagent's MCP server",
+    "asks": "contraagent's MCP server",
+    "answers": "flow code's answers",
+}
 #: Between a kind and the part in the name of a model the import probe is given (`<kind>\t<part>`).
 _PART = "\t"
 
 
 def _schema_errors(specs: dict[str, Any]) -> list[str]:
-    """Output schemas, and schemas of the rows a task emits (`emits`), that the call file
-    cannot carry, or that the in-session hook or contraagent's MCP server cannot import."""
+    """Output schemas, and schemas of the rows a task emits (`emits`) and of its questions and
+    answers (`asks`, `answers`), that the call file cannot carry, or that the in-session hook or
+    contraagent's MCP server cannot import."""
     errs: list[str] = []
     refs: dict[str, dict[str, Any]] = {}
     for kind, spec in specs.items():
-        for part, schema in (("output", spec.output_schema), ("emits", getattr(spec, "emits", None))):
+        parts = ("emits", "asks", "answers")
+        for part, schema in (("output", spec.output_schema), *((part, getattr(spec, part, None)) for part in parts)):
             if schema is None:
                 continue
             try:

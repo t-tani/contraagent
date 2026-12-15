@@ -333,7 +333,7 @@ def refusalOfCode : Nat → NoticeRefusal
   | 1 => .full
   | _ => .long
 
-def noticeCode : NoticeRow → Nat × String × Nat × List Nat × Option Nat × Option Nat
+def noticeCode : NoticeRow → Nat × String × Nat × List Nat × Option Nat × Option (Nat × Nat)
   | .sent sender text answers => (0, text, senderCode sender, [], none, answers)
   | .handed session point numbers => (1, session, pointCode point, numbers, none, none)
   | .refused reason text length answers => (2, text, refusalCode reason, [], length, answers)
@@ -341,7 +341,7 @@ def noticeCode : NoticeRow → Nat × String × Nat × List Nat × Option Nat ×
   | .reopened => (4, "", 0, [], none, none)
   | .answered session number => (5, session, number, [], none, none)
 
-def noticeOfCode : Nat × String × Nat × List Nat × Option Nat × Option Nat → NoticeRow
+def noticeOfCode : Nat × String × Nat × List Nat × Option Nat × Option (Nat × Nat) → NoticeRow
   | (0, text, sender, _, _, answers) => .sent (senderOfCode sender) text answers
   | (1, session, point, numbers, _, _) => .handed session (pointOfCode point) numbers
   | (2, text, reason, _, length, answers) => .refused (refusalOfCode reason) text length answers
@@ -668,20 +668,24 @@ def strAt (items : Array Json) (i : Nat) : Option String :=
 def natAt (items : Array Json) (i : Nat) : Option Nat :=
   (items[i]?).bind fun j => j.getNat?.toOption
 
+/-- The question an answer names, `[life, number]`, at place `i`; none when it is missing or null. -/
+def questionAt (items : Array Json) (i : Nat) : Option (Nat × Nat) :=
+  (items[i]?).bind fun j => (FromJson.fromJson? j : Except String (Nat × Nat)).toOption
+
 def noticeOfJson (j : Json) : Option NoticeRow :=
   match j.getArr? with
   | .error _ => none
   | .ok items =>
     match strAt items 0 with
     | some "sent" => (strAt items 1).map fun text =>
-      .sent (if strAt items 2 == some "flow" then .flow else .person) text (natAt items 3)
+      .sent (if strAt items 2 == some "flow" then .flow else .person) text (questionAt items 3)
     | some "handed" =>
       match strAt items 1, strAt items 2, (items[3]?).bind fun j => (FromJson.fromJson? j : Except String (List Nat)).toOption with
       | some session, some point, some numbers => some (.handed session (Conformance.Notices.pointOf point) numbers)
       | _, _, _ => none
     | some "refused" =>
       let reason : NoticeRefusal := match strAt items 1 with | some "ended" => .ended | some "full" => .full | _ => .long
-      (strAt items 2).map fun text => .refused reason text (natAt items 3) (natAt items 4)
+      (strAt items 2).map fun text => .refused reason text (natAt items 3) (questionAt items 4)
     | some "closed" => some .closed
     | some "reopened" => some .reopened
     | some "answered" =>
@@ -776,10 +780,14 @@ the fields `Conformance.Flow.Op` names), a call of the queue (`pass`, `done` wit
 `waitS`, `giveUp`), a step of a running task (`take` with `key`, `session` and `point`; `ask`;
 `emit` with `key`, `attempt` and `session`; `poll` with `key`; `reserve` with `key` and `need`;
 `settle` with `key` and `cost`; `question` with `key`, `attempt`, `session` and `same`, the
-numbers of the questions of the life that have the value of the one asked; `pollAsk` with `key`;
-`handAnswer` with `key`, `session` and `question`), a notice (`person` and `notify`, with `key` and
-`text`), an answer of flow code (`answer`, with `key`, `question` and `text`), the close of the
-questions (`closeQuestions`, with `flag`: a callback is ready), a call of the driver about the
+numbers of the questions of the life that have the value of the one asked; `pollAsk` with `key`
+and `written`, whether the answer with no value it sends was written, true when it is missing;
+`handAnswer` with `key`, `session`, `life`, the life of the emitted rows the question was asked in,
+0 when it is missing, and `question`), a notice (`person` and `notify`, with `key` and `text`), an
+answer of flow code (`answer`, with `key`, `question` and `text`; `answerFailed`, one the run could
+not send), the close of the questions (`closeQuestions`, with `flag`: a callback is ready, and
+`lost`: the questions, each `[key, number]`, whose answer with no value could not be written, none
+when it is missing), a call of the driver about the
 questions (`iterateAsks` with `call` and `key`, `nextAsk` and `closeAsks` with `asks`, the id of an
 `Asks`, and `call` for a read), or `resume` (with `config`, the configuration of the new
 invocation, and `appending`). -/
@@ -814,6 +822,9 @@ structure StepSpec where
   found : Option FoundSpec
   same : Option (List Nat) := none
   question : Option Nat := none
+  life : Option Nat := none
+  written : Option Bool := none
+  lost : Option (List (String × Nat)) := none
   asks : Option Nat := none
   deriving FromJson
 
@@ -994,17 +1005,19 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
         | .ok number => toJson number
         | .error refusal => toJson (Conformance.Emitted.refusalName refusal),
       premises := runningPremises p step.key }
-  | "pollAsk" => { state := s.pollAsk cfg step.key, premises := runningPremises p step.key }
+  | "pollAsk" => { state := s.pollAsk cfg step.key (step.written.getD true), premises := runningPremises p step.key }
   | "handAnswer" =>
-    let handed := Notices.handAnswer step.session (step.question.getD 0) (s.noticesOf cfg step.key)
-    { state := s.withNotices cfg step.key fun log => (Notices.handAnswer step.session (step.question.getD 0) log).1,
+    let handed := Notices.handAnswer step.session (step.life.getD 0) (step.question.getD 0) (s.noticesOf cfg step.key)
+    { state := s.withNotices cfg step.key fun log =>
+        (Notices.handAnswer step.session (step.life.getD 0) (step.question.getD 0) log).1,
       answer := match handed.2 with | some n => toJson n | none => Json.null,
       premises := runningPremises p step.key }
   | "answer" =>
     { state := s.answer cfg step.key (step.question.getD 0) step.text,
       answer := toJson (s.driver.answer step.key (step.question.getD 0)).2 }
+  | "answerFailed" => { state := s.answerFailed }
   | "closeQuestions" =>
-    { state := s.closeQuestions cfg step.flag,
+    { state := s.closeQuestions cfg step.flag (step.lost.getD []),
       answer := Json.arr (((if s.polledAll cfg then (s.driver.closeQuestions step.flag).2 else []).map fun q =>
         Json.arr #[toJson q.1, toJson q.2]).toArray) }
   | "iterateAsks" =>

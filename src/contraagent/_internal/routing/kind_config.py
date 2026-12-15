@@ -42,6 +42,9 @@ class KindConfig:
     #: The most rows a task of the kind may emit in one life (`agent_task(emits=)`,
     #: `runs.emitted.emit`): every hop and attempt of it in one invocation of the run. None: no cap.
     max_emitted: int | None = None
+    #: The most questions a task of the kind may ask in one life (`agent_task(asks=)`,
+    #: `runs.emitted.ask`): every hop and attempt of it in one invocation of the run. None: no cap.
+    max_asks: int | None = None
     stall_s: float | None = None
     max_concurrent: int | None = None
     settings: str = ""
@@ -134,6 +137,7 @@ TASK_TABLE_KEYS: dict[str, type | tuple[type, ...]] = {
     "max_budget_usd": (int, float),
     "max_spend_usd": (int, float),
     "max_emitted": int,
+    "max_asks": int,
     "stall_s": (int, float),
     "context_budget": int,
     "context_warn_pct": int,

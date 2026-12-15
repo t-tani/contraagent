@@ -26,10 +26,11 @@ change. In every record the driver reaches whose `resultKeys` hold no key twice,
 - every question that got an answer was given, and got one answer only (`Reachable.answered_given`,
   `Reachable.answered_once`).
 
-Every call but `asked`, `answer` and `closeQuestions` keeps the questions noted answered, and
-those three only add to them (`give_answered`, `followUp_answered`, `asked_answered`,
+Every call but `asked`, `answer`, `closeQuestions` and `answerLost` keeps the questions noted
+answered; the first three only add to them (`give_answered`, `followUp_answered`, `asked_answered`,
 `answer_answered`, `closeQuestions_answered`): the run sends an answer only as the driver notes its
-question, which `PipelineState.Reachable.answer_handed` rests on.
+question, which `PipelineState.Reachable.answer_handed` rests on. `answerLost` takes back the mark of
+one question whose answer the run could not write, and keeps every other (`answerLost_answered`).
 
 A second answer, or one to a question flow code was not given, raises and changes nothing
 (`answer_refused`); an `Asks` is read only in the flow call that created it (`nextAsk_refused`).
@@ -624,6 +625,13 @@ theorem AsksAgree.answer {s : FlowDriverState} (h : AsksAgree s) (key : Key) (nu
       simp [mem] at this
     · exact h.once
 
+/-- The run takes back the mark of a question whose answer it could not write: every question
+still noted answered was noted before, so it was given, and none is noted twice. -/
+theorem AsksAgree.answerLost {s : FlowDriverState} (h : AsksAgree s) (key : Key) (number : Nat) :
+    AsksAgree (s.answerLost key number) :=
+  ⟨fun a mem => (h.asks a mem).transfer (fun _ => rfl) (fun _ => rfl), h.results,
+    fun q mem => h.answered q (List.mem_of_mem_erase mem), h.once.erase _⟩
+
 /-- The questions of `key` the driver closes are given, and got no answer. -/
 theorem mem_unanswered {s : FlowDriverState} {key : Key} {n : Nat} (mem : n ∈ s.unanswered key) :
     n < s.asksGivenOf key ∧ (key, n) ∉ s.answered := by
@@ -815,6 +823,7 @@ theorem Reachable.asksAgree {replay : List (Key × Nat)} {s : FlowDriverState} (
   | nextAsk call id _ ih => exact tamed ih (AsksOnly.frame (nextAsk_only _ call id)).toSameRows (·.nextAsk call id)
   | closeAsks id _ ih => exact tamed ih (AsksOnly.frame (closeAsks_only _ id)).toSameRows (·.closeAsks id)
   | answer key number _ ih => exact tamed ih (AsksOnly.frame (answer_only _ key number)).toSameRows (·.answer key number)
+  | answerLost key number _ ih => exact tamed ih (AsksOnly.frame (answerLost_only _ key number)).toSameRows (·.answerLost key number)
   | @closeQuestions s ready reached ih =>
     have keys := reached.keys
     have openOnce : s.«open».Nodup := by
@@ -1077,6 +1086,14 @@ theorem answer_answered (s : FlowDriverState) (key : Key) (number : Nat) :
 /-- The close of the questions notes answered every question it closes. -/
 theorem closeQuestions_answered (s : FlowDriverState) (ready : Bool) :
     (s.closeQuestions ready).1.answered = s.answered ++ (s.closeQuestions ready).2 := rfl
+
+/-- The run takes back the mark of a question whose answer it could not write: every other
+question noted answered stays noted, and that one is no longer noted answered, so it is among the
+unanswered questions of its key again. -/
+theorem answerLost_answered {s : FlowDriverState} (h : AsksAgree s) (key : Key) (number : Nat) :
+    (∀ q ∈ s.answered, q ≠ (key, number) → q ∈ (s.answerLost key number).answered)
+      ∧ (key, number) ∉ (s.answerLost key number).answered := by
+  refine ⟨fun q mem ne => (List.mem_erase_of_ne ne).mpr mem, h.once.not_mem_erase⟩
 
 /-- A question flow code's answer is taken for was not noted answered. -/
 theorem answer_unnoted (s : FlowDriverState) (key : Key) (number : Nat) (taken : (s.answer key number).2 = true) :

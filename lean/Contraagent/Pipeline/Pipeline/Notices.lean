@@ -122,8 +122,8 @@ structure NoticesKeep (Q : Key → List NoticeRow → Prop) : Prop where
   take : ∀ key session point log, Q key log → Q key (Notices.take session point log).1
   close : ∀ key log, Q key log → Q key (Notices.close log)
   reopen : ∀ key log, Q key log → Q key (Notices.reopen log)
-  sendAnswer : ∀ key question text ended log, Q key log → Q key (Notices.sendAnswer question text ended log).1
-  handAnswer : ∀ key session question log, Q key log → Q key (Notices.handAnswer session question log).1
+  sendAnswer : ∀ key life question text ended log, Q key log → Q key (Notices.sendAnswer life question text ended log).1
+  handAnswer : ∀ key session life question log, Q key log → Q key (Notices.handAnswer session life question log).1
 
 /-- The notices logs of a state, each of which has the property. -/
 def Holds (cfg : PipelineConfig) (Q : Key → List NoticeRow → Prop) (s : PipelineState) : Prop :=
@@ -228,26 +228,34 @@ theorem Holds.taskCall {cfg : PipelineConfig} {Q : Key → List NoticeRow → Pr
 theorem Holds.sendAnswer {cfg : PipelineConfig} {Q : Key → List NoticeRow → Prop} {s : PipelineState} (h : Holds cfg Q s)
     (ended : s.LogsEnded) (keeps : NoticesKeep Q) (key : Key) (number : Nat) (text : String) :
     Holds cfg Q (s.sendAnswer cfg key number text) :=
-  h.withNotices ended key _ (Notices.sendAnswer_grows _ _ _) (keeps.sendAnswer key _ _ _ _ (h key))
+  h.withNotices ended key _ (Notices.sendAnswer_grows _ _ _ _) (keeps.sendAnswer key _ _ _ _ _ (h key))
 
-theorem Holds.sendEach {cfg : PipelineConfig} {Q : Key → List NoticeRow → Prop} (keeps : NoticesKeep Q) (text : String) :
+theorem Holds.closeEach {cfg : PipelineConfig} {Q : Key → List NoticeRow → Prop} (keeps : NoticesKeep Q)
+    (lost : List (Key × Nat)) :
     ∀ (qs : List (Key × Nat)) (s : PipelineState), Holds cfg Q s → s.LogsEnded →
-      Holds cfg Q (qs.foldl (fun t q => t.sendAnswer cfg q.1 q.2 text) s) := by
+      Holds cfg Q (qs.foldl (PipelineState.closeOne cfg lost) s) := by
   intro qs
   induction qs with
   | nil => intro s h _; exact h
   | cons q rest ih =>
     intro s h ended
-    exact ih _ (h.sendAnswer ended keeps q.1 q.2 text) (ended.withNotices cfg q.1 _)
+    unfold PipelineState.closeOne
+    rw [List.foldl_cons]
+    split
+    · exact ih _ h (ended.same rfl rfl)
+    · exact ih _ (h.sendAnswer ended keeps q.1 q.2 _) (ended.withNotices cfg q.1 _)
 
 theorem Holds.pollAsk {cfg : PipelineConfig} {Q : Key → List NoticeRow → Prop} {s : PipelineState} (h : Holds cfg Q s)
-    (ended : s.LogsEnded) (keeps : NoticesKeep Q) (key : Key) : Holds cfg Q (s.pollAsk cfg key) := by
+    (ended : s.LogsEnded) (keeps : NoticesKeep Q) (key : Key) (written : Bool) :
+    Holds cfg Q (s.pollAsk cfg key written) := by
   unfold PipelineState.pollAsk
   split
   · exact h
   · split
     · split
-      · exact Holds.sendAnswer (s := { s with driver := (s.driver.asked key).1 }) h (ended.same rfl rfl) keeps _ _ _
+      · split
+        · exact Holds.sendAnswer (s := { s with driver := (s.driver.asked key).1 }) h (ended.same rfl rfl) keeps _ _ _
+        · exact h
       · exact h
     · exact h
 
@@ -260,11 +268,12 @@ theorem Holds.answer {cfg : PipelineConfig} {Q : Key → List NoticeRow → Prop
   · exact h
 
 theorem Holds.closeQuestions {cfg : PipelineConfig} {Q : Key → List NoticeRow → Prop} {s : PipelineState}
-    (h : Holds cfg Q s) (ended : s.LogsEnded) (keeps : NoticesKeep Q) (ready : Bool) :
-    Holds cfg Q (s.closeQuestions cfg ready) := by
+    (h : Holds cfg Q s) (ended : s.LogsEnded) (keeps : NoticesKeep Q) (ready : Bool) (lost : List (Key × Nat)) :
+    Holds cfg Q (s.closeQuestions cfg ready lost) := by
   unfold PipelineState.closeQuestions
   split
-  · exact Holds.sendEach (s := { s with driver := (s.driver.closeQuestions ready).1 }) keeps _ _ h (ended.same rfl rfl)
+  · exact Holds.closeEach (cfg := cfg) keeps lost _ { s with driver := (s.driver.closeQuestions ready).1 } h
+      (ended.same rfl rfl)
   · exact h
 
 theorem poll_noticesOf {cfg : PipelineConfig} (s : PipelineState) (key other : Key) : (s.poll cfg key).noticesOf cfg other = s.noticesOf cfg other := by
@@ -321,12 +330,12 @@ theorem Reachable.keeps {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | reserve _ _ _ _ ih => exact ih start
   | settle _ _ _ _ ih => exact ih start
   | question _ _ _ _ _ _ _ ih => exact ih start
-  | pollAsk key reached _ _ ih => exact (ih start).pollAsk reached.logsEnded keeps key
-  | handAnswer key session number reached _ _ ih =>
-    exact (ih start).withNotices reached.logsEnded key _ (Notices.handAnswer_grows session number)
-      (keeps.handAnswer key session number _ (ih start key))
+  | pollAsk key written reached _ _ ih => exact (ih start).pollAsk reached.logsEnded keeps key written
+  | handAnswer key session life number reached _ _ ih =>
+    exact (ih start).withNotices reached.logsEnded key _ (Notices.handAnswer_grows session life number)
+      (keeps.handAnswer key session life number _ (ih start key))
   | answer key number text reached ih => exact (ih start).answer reached.logsEnded keeps key number text
-  | closeQuestions ready reached ih => exact (ih start).closeQuestions reached.logsEnded keeps ready
+  | closeQuestions ready lost reached ih => exact (ih start).closeQuestions reached.logsEnded keeps ready lost
   | iterateAsks env _ _ reached _ ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | nextAsk env _ _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | closeAsks env _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
@@ -384,12 +393,12 @@ answer appends hands no notice. -/
 theorem appended_not_handed {L : List NoticeRow} {row : NoticeRow} {P Q : Prop}
     (made : (∃ sender text maxNotices maxLength, L ++ [row] = (Notices.send sender text maxNotices maxLength L).1)
       ∨ L ++ [row] = Notices.close L ∨ L ++ [row] = Notices.reopen L
-      ∨ (∃ question text ended, L ++ [row] = (Notices.sendAnswer question text ended L).1)
-      ∨ (P ∧ Q ∧ ∃ session question, L ++ [row] = (Notices.handAnswer session question L).1)) :
+      ∨ (∃ life question text ended, L ++ [row] = (Notices.sendAnswer life question text ended L).1)
+      ∨ (P ∧ Q ∧ ∃ session life question, L ++ [row] = (Notices.handAnswer session life question L).1)) :
     ∀ session point numbers, row ≠ NoticeRow.handed session point numbers := by
   intro session point numbers same
   subst same
-  rcases made with ⟨sender, text, _, _, is⟩ | is | is | ⟨question, text, ended, is⟩ | ⟨_, _, s', question, is⟩
+  rcases made with ⟨sender, text, _, _, is⟩ | is | is | ⟨life, question, text, ended, is⟩ | ⟨_, _, s', life, question, is⟩
   · unfold Notices.send at is
     split at is
     · simp at is
@@ -475,8 +484,8 @@ theorem Reachable.after {cfg : PipelineConfig} {began : PipelineState} {ids : Li
       fun _ _ _ _ held => held.imp id fun after => after.take _ _,
       fun _ _ held => held.imp id fun after => after.close,
       fun _ _ held => held.imp id fun after => after.reopen,
-      fun _ _ _ _ _ held => held.imp id fun after => after.sendAnswer _ _ _,
-      fun _ _ _ _ held => held.imp id fun after => after.handAnswer _ _⟩
+      fun _ _ _ _ _ _ held => held.imp id fun after => after.sendAnswer _ _ _ _,
+      fun _ _ _ _ _ held => held.imp id fun after => after.handAnswer _ _ _⟩
   refine h.keeps keeps (fun other => ?_) key
   rcases h.began_closed other with none | closed
   · exact .inl none
@@ -558,7 +567,7 @@ theorem Invocations.flow_same_invocation {cfg : PipelineConfig}
     (chain : Invocations cfg done began) {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) {key : Key} {A B C D : List NoticeRow} {text session : String}
     {point : NoticePoint} {numbers : List Nat}
-    {answers : Option Nat} (sent : s.noticesOf cfg key = A ++ .sent .flow text answers :: B)
+    {answers : Option (Nat × Nat)} (sent : s.noticesOf cfg key = A ++ .sent .flow text answers :: B)
     (handed : s.noticesOf cfg key = C ++ .handed session point numbers :: D)
     (held : Notices.sentCount A ∈ numbers) :
     ∀ b ∈ began :: done.map (·.1), A.length < (b.noticesOf cfg key).length ↔ C.length < (b.noticesOf cfg key).length := by

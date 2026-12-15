@@ -50,8 +50,8 @@ theorem send_quiet (sender : NoticeSender) (text : String) (maxNotices maxLength
     · exact ⟨[.refused _ _ _ _], rfl, by simp [Quiet]⟩
 
 /-- An answer appends a sent answer, a refused one, or nothing: no row that hands a notice. -/
-theorem sendAnswer_quiet (question : Nat) (text : String) (ended : Bool) (log : List NoticeRow) :
-    ∃ more, (Notices.sendAnswer question text ended log).1 = log ++ more ∧ Quiet more := by
+theorem sendAnswer_quiet (life question : Nat) (text : String) (ended : Bool) (log : List NoticeRow) :
+    ∃ more, (Notices.sendAnswer life question text ended log).1 = log ++ more ∧ Quiet more := by
   unfold Notices.sendAnswer
   split
   · exact ⟨[], by simp, by simp [Quiet]⟩
@@ -277,7 +277,7 @@ theorem poll_logs (cfg : PipelineConfig) (s : PipelineState) (key : Key) :
 life could not begin. -/
 theorem unrunAll_asksKeep (cfg : PipelineConfig) (began : PipelineState) : AsksKeep cfg (UnrunAll cfg began) :=
   ⟨fun _ _ _ h => h.same rfl rfl rfl, fun _ key number _ ended h =>
-    h.withNotices ended key _ (Notices.sendAnswer_grows _ _ _) fun _ => sendAnswer_quiet number _ _ _⟩
+    h.withNotices ended key _ (Notices.sendAnswer_grows _ _ _ _) fun _ => sendAnswer_quiet _ number _ _ _⟩
 
 /-- In every state a run reaches, `Unrun` of every key whose life could not begin in the current
 invocation. -/
@@ -333,12 +333,12 @@ theorem Reachable.unrunAll {cfg : PipelineConfig} {began : PipelineState} {ids :
   | question key attempt session same reached _ begun ih =>
     exact ih.withEmitted reached.logsEnded key _ (Emitted.ask_prefix _ attempt session same) fun un => by
       rw [begun] at un; cases un
-  | pollAsk key reached _ _ ih => exact (unrunAll_asksKeep cfg _).pollAsk reached.logsEnded ih key
-  | handAnswer key session number reached _ begun ih =>
-    exact ih.withNotices reached.logsEnded key _ (Notices.handAnswer_grows session number) fun un => by
+  | pollAsk key written reached _ _ ih => exact (unrunAll_asksKeep cfg _).pollAsk reached.logsEnded ih key written
+  | handAnswer key session life number reached _ begun ih =>
+    exact ih.withNotices reached.logsEnded key _ (Notices.handAnswer_grows session life number) fun un => by
       rw [begun] at un; cases un
   | answer key number text reached ih => exact (unrunAll_asksKeep cfg _).answer reached.logsEnded ih key number text
-  | closeQuestions ready reached ih => exact (unrunAll_asksKeep cfg _).closeQuestions reached.logsEnded ih ready
+  | closeQuestions ready lost reached ih => exact (unrunAll_asksKeep cfg _).closeQuestions reached.logsEnded ih ready lost
   | iterateAsks env _ _ reached _ ih => exact ih.drive reached.logsEnded env _ _
   | nextAsk env _ _ reached ih => exact ih.drive reached.logsEnded env _ _
   | closeAsks env _ reached ih => exact ih.drive reached.logsEnded env _ _

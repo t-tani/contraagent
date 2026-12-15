@@ -630,6 +630,7 @@ theorem Reachable.emittedAgree {replay : List (Key × Nat)} {s : FlowDriverState
   | nextAsk call id _ ih => exact ih.tame (AsksOnly.tame (nextAsk_only _ call id))
   | closeAsks id _ ih => exact ih.tame (AsksOnly.tame (closeAsks_only _ id))
   | answer key number _ ih => exact ih.tame (AsksOnly.tame (answer_only _ key number))
+  | answerLost key number _ ih => exact ih.tame (AsksOnly.tame (answerLost_only _ key number))
   | closeQuestions ready _ ih => exact ih.tame (AsksOnly.tame (closeQuestions_only _ ready))
 
 /-! ## The rows each `EmittedRows` gets -/
@@ -920,6 +921,7 @@ theorem Reachable.ids_numbered {replay : List (Key × Nat)} {s : FlowDriverState
   | nextAsk call id _ ih => exact framed (AsksOnly.frame (nextAsk_only _ call id)) ih
   | closeAsks id _ ih => exact framed (AsksOnly.frame (closeAsks_only _ id)) ih
   | answer key number _ ih => exact framed (AsksOnly.frame (answer_only _ key number)) ih
+  | answerLost key number _ ih => exact framed (AsksOnly.frame (answerLost_only _ key number)) ih
   | closeQuestions ready _ ih => exact framed (AsksOnly.frame (closeQuestions_only _ ready)) ih
 
 /-- Each `EmittedRows` has an id below the id of the next, and no two have the same id. -/

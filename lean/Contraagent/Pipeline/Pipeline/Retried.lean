@@ -143,10 +143,10 @@ theorem Reachable.results_kept {cfg : PipelineConfig} {began : PipelineState} {i
   | reserve _ _ _ _ ih => exact ih
   | settle _ _ _ _ ih => exact ih
   | question _ _ _ _ _ _ _ ih => exact ih
-  | @pollAsk _ _ s key _ _ _ ih => rw [pollAsk_step cfg s key]; exact ih
-  | handAnswer _ _ _ _ _ _ ih => exact ih
+  | @pollAsk _ _ s key written _ _ _ ih => rw [pollAsk_step cfg s key written]; exact ih
+  | handAnswer _ _ _ _ _ _ _ ih => exact ih
   | @answer _ _ s key number text _ ih => rw [answer_step cfg s key number text]; exact ih
-  | @closeQuestions _ _ s ready _ ih => rw [closeQuestions_step cfg s ready]; exact ih
+  | @closeQuestions _ _ s ready lost _ ih => rw [closeQuestions_step cfg s ready lost]; exact ih
   | resume _ _ _ _ _ _ => intro _ _ mem; cases mem
   | _ => rename_i ih; exact ih.drive _ _ _
 

@@ -119,6 +119,10 @@ class TaskTable(_TaskRouting):
     max_emitted: Annotated[StrictInt, Field(ge=1)] | None = Field(
         None, description="the most rows a task of a kind that emits rows (`agent_task(emits=)`) may emit, its hops and attempts together"
     )
+    max_asks: Annotated[StrictInt, Field(ge=1)] | None = Field(
+        None,
+        description="the most questions a task of a kind that asks them (`agent_task(asks=)`) may ask, its hops and attempts together",
+    )
     stall_s: StrictInt | StrictFloat | None = None
     context_budget: StrictInt | None = None
     context_warn_pct: WarnPct | None = None

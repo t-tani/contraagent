@@ -70,7 +70,16 @@ from contraagent._internal.execution.changes import EXCLUDE
 from contraagent._internal.execution.python_tasks import recording
 from contraagent._internal.execution.recording import MAX_FILE_MB, UNDECLARED, Recorder, Replay, undeclared_warnings
 from contraagent._internal.execution.resume_from import EarlierRun
-from contraagent._internal.execution.run import EmittedCount, Run, emitted_counts, named_life, resume_skip, skipped_emitted
+from contraagent._internal.execution.run import (
+    EmittedCount,
+    Run,
+    asks_counts,
+    emitted_counts,
+    named_life,
+    resume_skip,
+    skipped_asks,
+    skipped_emitted,
+)
 from contraagent._internal.execution.runner import AgentRunner, RetryingRunner
 from contraagent._internal.execution.services import Service, Services
 from contraagent._internal.pipeline.adapter import SpecAdapter
@@ -229,6 +238,20 @@ class _Wiring:
     * The value of a row (`row_value`): the row, read from the task's log (the current life of a
       task that ran, the recorded life of one a resume skipped), as an instance of the model its
       kind emits.
+    * The questions (`Pipeline.lean`'s `pollAsk`, `answer`, `closeQuestions`): the poll gives the
+      driver each question of the same lives that it was not given (`FlowDriver.asked`), and
+      answers at once, with no value (`runs.notices.NO_READER`), one that no flow call reads. The
+      count of questions a result gives the driver (`asked`) is taken as that of its rows. The
+      value of a question (`question_value`) is read as a row's is, under the model its kind asks
+      with. Flow code's answer (`answer`, `Ask.answer`) is appended to the task's notices log
+      (`runs.notices.send_answer`) before the driver notes the question answered: to the life
+      that asked, when that life began in this invocation, goes on and holds the question
+      (`live`), refused and recorded otherwise; the answer names the question by the life of the
+      emitted rows it was asked in (`question_life`) and its number. After the driver settles,
+      once the poll gave it every row and question of each running task (`polled_all`), the
+      questions the driver closes (`FlowDriver.close_questions`) are answered with no value
+      (`runs.notices.NO_ANSWER`). An answer with no value that cannot be written leaves its
+      question with no answer (`FlowDriver.answer_lost`), for a later close to answer.
     * A notice of flow code (`notify`), under its kind's caps (`notice_caps`). Before the driver
       gives the queue the tasks the flow's first step created (`attach`), a notice to one of them
       begins its new life first, as the queue's `queued` does once it takes the task.
@@ -240,8 +263,8 @@ class _Wiring:
       (`FlowDriver.started`, `Pipeline.lean`'s `started`).
 
     `last`: each key's last journal row as the invocation began, which the resume's skip reads
-    (empty for a run that does not resume); `emitted_count`: what the resume reads of the
-    emitted rows logs (`emitted_counts`)."""
+    (empty for a run that does not resume); `emitted_count` and `asks_count`: what the resume
+    reads of the emitted rows logs (`emitted_counts`, `asks_counts`)."""
 
     def __init__(
         self,
@@ -250,9 +273,10 @@ class _Wiring:
         config: PipelineConfig,
         last: Mapping[str, Mapping[str, Any]],
         emitted_count: EmittedCount,
+        asks_count: EmittedCount,
     ) -> None:
         self._run, self._graph, self._config = run, graph, config
-        self._last, self._emitted_count = last, emitted_count
+        self._last, self._emitted_count, self._asks_count = last, emitted_count, asks_count
         # The `Arrivals` a row of which could not be written, by flow call id and number.
         self._lost: set[tuple[str, int]] = set()
         self.driver: FlowDriver | None = None
@@ -281,7 +305,9 @@ class _Wiring:
     async def _between_passes(self) -> bool:
         assert self.driver is not None
         self.poll()
-        return await self.driver.settle()
+        running = await self.driver.settle()
+        self.close_questions()
+        return running
 
     def _log(self, key: str) -> emitted.EmittedLog:
         """The emitted rows log of `key`, kept: each pass reads only what was appended to it."""
@@ -313,7 +339,7 @@ class _Wiring:
             if key in self._finished or key not in running:
                 continue
             try:
-                held = len(self._read(key))
+                held, asked = len(self._read(key)), len(self._log(key).told_asks())
             except OSError as exc:
                 if key not in self._unread:  # said once until it reads again
                     self._unread.add(key)
@@ -323,6 +349,25 @@ class _Wiring:
             for _ in range(self._polled.get(key, 0), held):
                 self.driver.emitted(key)
             self._polled[key] = max(held, self._polled.get(key, 0))
+            self._poll_asks(key, asked)
+
+    def _poll_asks(self, key: str, asked: int) -> None:
+        """Give the driver each of the `asked` questions of the current life of `key` that it was
+        not given yet (`Pipeline.lean`'s `pollAsk`), one at a time, and answer at once with no
+        value (`runs.notices.NO_READER`) each that no flow call reads."""
+        assert self.driver is not None
+        while self.driver.asks_given(key) < asked:
+            if not self.poll_ask(key):  # the driver takes no question of a key it gave the result of
+                return
+
+    def poll_ask(self, key: str) -> bool:
+        """Give the driver the next question of `key` (`Pipeline.lean`'s `pollAsk`), answered at
+        once with no value when no flow call reads it. Whether the driver took it."""
+        assert self.driver is not None
+        number = self.driver.asks_given(key)
+        if self.driver.asked(key):
+            self._send_mark(key, number, notices.NO_READER)
+        return self.driver.asks_given(key) > number
 
     def count(self, result: TaskResult) -> int:
         """How many rows `result` counts (`Pipeline.lean`'s `resultOf`)."""
@@ -339,6 +384,126 @@ class _Wiring:
             return len(self._read(key))
         except OSError:  # its rows are those the poll found
             return self._polled.get(key, 0)
+
+    def asked(self, result: TaskResult) -> int:
+        """How many questions `result` counts (`Pipeline.lean`'s `resultOf`), as `count` counts its
+        rows; called after `count`, which notes the result."""
+        assert self.driver is not None
+        key = result.task.key
+        if result.stop == STOP_DUPLICATE_KEY:
+            return 0
+        if result.stop == STOP_SKIPPED:
+            return skipped_asks(self._last, key, self._asks_count)
+        life = self._run._lives.get(key)
+        if life is None:
+            return 0
+        try:
+            return len(self._log(key).asks_of(life))
+        except OSError:  # its questions are those the poll gave
+            return self.driver.asks_given(key)
+
+    def question_value(self, key: str, number: int) -> Any:
+        """The question of `number` of the task of `key`, as an instance of its kind's `asks`
+        model, read from the JSON its log holds as JSON (`model_validate_json`), as `row_value`
+        reads a row: of the life that began in this invocation, or of the recorded life of a task
+        a resume skipped. ContraagentError when the log no longer holds it or it does not read
+        under the model."""
+        log = self._log(key)
+        life = named_life(self._last.get(key) or {}) if key in self._skipped else self._run._lives.get(key)
+        try:
+            question = (log.asks_of(life) if life is not None else ())[number]
+        except (OSError, IndexError) as exc:
+            raise ContraagentError(f"{key}: question {number} cannot be read from {log.path.as_posix()}: {exc}") from exc
+        model = self._graph.asks_model(key)
+        if model is None:
+            return question.question
+        try:
+            return model.model_validate_json(json.dumps(question.question, ensure_ascii=False))
+        except ValidationError as exc:
+            raise ContraagentError(f"{key}: question {number} does not read as {model.__name__}: {exc}") from exc
+
+    def live(self, key: str, number: int) -> bool:
+        """Whether question `number` of the task of `key` is one an answer reaches (`Pipeline.lean`'s
+        `questionLive`): of the life of its emitted rows that began in this invocation, which goes
+        on and holds the question. An answer to any other is refused and recorded, as of a life that
+        ended: of a task a resume skipped, or of a task that ended. OSError when the log cannot be
+        read."""
+        life = self._run._lives.get(key)
+        if life is None:
+            return False
+        log = self._log(key)
+        return not log.complete(life) and number < len(log.asks_of(life))
+
+    def question_life(self, key: str) -> int:
+        """The life of the emitted rows of `key` whose questions the driver gives (`Pipeline.lean`'s
+        `questionLife`): the one that began in this invocation; else, of a task a resume skipped,
+        the one its last journal row names; else 0."""
+        life = self._run._lives.get(key)
+        if life is None:
+            life = named_life(self._last.get(key) or {})
+        return life if life is not None else 0
+
+    def _send_answer(self, key: str, number: int, text: str) -> None:
+        """Send the answer `text` to question `number` of the task of `key` (`Pipeline.lean`'s
+        `sendAnswer`): to the task's notices log, naming the question by its life
+        (`question_life`) and its number, refused and recorded when no life waits for it
+        (`live`). OSError when it cannot be written."""
+        log = notices.path_of(self._run.dir, key)
+        notices.send_answer(log, self.question_life(key), number, text, ended=not self.live(key, number))
+
+    def _send_mark(self, key: str, number: int, text: str) -> bool:
+        """Send an answer with no value, `NO_READER` or `NO_ANSWER`, to a question the driver noted
+        answered as it closed it or found no reader of it. One that cannot be written the run says
+        and counts, and the driver takes back the mark (`FlowDriver.answer_lost`), so the question
+        has no answer and a later close answers it. Whether it was written."""
+        assert self.driver is not None
+        try:
+            self._send_answer(key, number, text)
+        except OSError as exc:
+            self.driver.answer_lost(key, number)
+            self._run._record_failed(layout.NOTICES, exc, key, notices.path_of(self._run.dir, key))
+            return False
+        return True
+
+    def answer(self, key: str, number: int, value: Any) -> None:
+        """Send flow code's answer `value` to question `number` of the task of `key` (`Ask.answer`,
+        `Pipeline.lean`'s `answer`): its JSON, by alias as the agent is given its schema, appended
+        to the task's notices log, on disk, before the driver notes the question answered. TypeError for a value that is not an instance of
+        the kind's `answers` model; OSError when the log cannot be written (a full disk), and the
+        question stays unanswered."""
+        model = self._graph.answers_model(key)
+        if model is None or not isinstance(value, model):
+            name = model.__name__ if model is not None else "the model of its kind's answers= "
+            raise TypeError(f"{key}: an answer to its questions is an instance of {name}, not {value!r}")
+        self._send_answer(key, number, value.model_dump_json(by_alias=True))
+
+    def polled_all(self) -> bool:
+        """Whether the poll gave the driver every row and every question of each task the queue
+        holds as running whose life began in this invocation (`Pipeline.lean`'s `polledAll`), as
+        the logs are now. A log that cannot be read is not known to be."""
+        assert self.driver is not None
+        running = {task.key for task in self._queue._running.values()} if self._queue is not None else set()
+        for key in running:
+            if key not in self._run._lives:
+                continue
+            try:
+                rows, asked = len(self._log(key).told()), len(self._log(key).told_asks())
+            except OSError:
+                return False
+            if rows != self._polled.get(key, 0) or asked > self.driver.asks_given(key):
+                return False
+        return True
+
+    def close_questions(self) -> None:
+        """Answer the questions nothing else will answer (`Pipeline.lean`'s `closeQuestions`): once
+        the poll gave the driver every row and question of each running task (`polled_all`), each
+        question the driver closes (`FlowDriver.close_questions`) gets an answer with no value
+        (`runs.notices.NO_ANSWER`), in that order."""
+        assert self.driver is not None
+        if not self.polled_all():
+            return
+        for key, number in self.driver.close_questions():
+            self._send_mark(key, number, notices.NO_ANSWER)
 
     def row_value(self, key: str, number: int) -> Any:
         """The row of `number` of the task of `key`, as an instance of its kind's model, read
@@ -941,7 +1106,7 @@ class Pipeline:
             # run's copied into it.
             last = earlier.last_rows if earlier is not None else run.journal.last_rows() if resume else {}
             counts = emitted_counts(run.dir)
-            wiring = _Wiring(run, graph, self.config, last, counts)
+            wiring = _Wiring(run, graph, self.config, last, counts, asks_counts(run.dir))
             driver = FlowDriver(
                 waits_for=graph.waits_for,
                 answer=graph.answer,
@@ -954,6 +1119,8 @@ class Pipeline:
                 records=run._arrival_records() if resume or earlier is not None else None,
                 on_arrival=wiring.arrival,
                 mark_of=wiring.mark_of,
+                question_value=wiring.question_value,
+                on_answer=wiring.answer,
             )
             run._on_start = lambda task: driver.started(task.key)
             wiring.driver = driver
@@ -966,7 +1133,8 @@ class Pipeline:
 
             def follow_up(result: TaskResult) -> list[Task]:
                 graph.record(result)
-                return driver.follow_up(result, emitted=wiring.count(result))
+                emitted = wiring.count(result)
+                return driver.follow_up(result, emitted=emitted, asked=wiring.asked(result))
 
             with graph.building(), driver.driving(), never_awaited() as forgotten:
                 try:

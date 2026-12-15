@@ -133,7 +133,7 @@ theorem After.send {G L : List NoticeRow} (h : After G L) (sender : NoticeSender
         rfl
       · right
         simp only [life_append] at later ⊢
-        simp [life]
+        simp [Notices.life]
         omega
 
 theorem After.take {G L : List NoticeRow} (h : After G L) (session : String) (point : NoticePoint) :
@@ -180,33 +180,33 @@ theorem After.ask {G L : List NoticeRow} (h : After G L) (session : String) : Af
   rw [(ask_take session L).1]
   exact h.take session .asked
 
-theorem After.sendAnswer {G L : List NoticeRow} (h : After G L) (question : Nat) (text : String) (ended : Bool) :
-    After G (sendAnswer question text ended L).1 := by
+theorem After.sendAnswer {G L : List NoticeRow} (h : After G L) (life question : Nat) (text : String) (ended : Bool) :
+    After G (sendAnswer life question text ended L).1 := by
   obtain ⟨added, rfl, current, handed⟩ := h
   unfold Notices.sendAnswer
   split
   · exact ⟨added, rfl, current, handed⟩
   · split
-    · refine ⟨added ++ [.refused .ended text none (some question)], by simp, ?_, handed.quiet _ (by simp)⟩
+    · refine ⟨added ++ [.refused .ended text none (some (life, question))], by simp, ?_, handed.quiet _ (by simp)⟩
       rcases current with ended | later
       · left
         rw [closed_append_row, ended]
         rfl
       · right
         simp only [life_append] at later ⊢
-        simp [life]
+        simp [Notices.life]
         omega
     · rename_i open_
-      refine ⟨added ++ [.sent .flow text (some question)], by simp, ?_, handed.quiet _ (by simp)⟩
+      refine ⟨added ++ [.sent .flow text (some (life, question))], by simp, ?_, handed.quiet _ (by simp)⟩
       rcases current with ended | later
       · simp [ended] at open_
       · right
         simp only [life_append] at later ⊢
-        simp [life]
+        simp [Notices.life]
         omega
 
-theorem After.handAnswer {G L : List NoticeRow} (h : After G L) (session : String) (question : Nat) :
-    After G (handAnswer session question L).1 := by
+theorem After.handAnswer {G L : List NoticeRow} (h : After G L) (session : String) (life question : Nat) :
+    After G (handAnswer session life question L).1 := by
   obtain ⟨added, rfl, current, handed⟩ := h
   unfold Notices.handAnswer
   split
@@ -222,7 +222,7 @@ theorem After.handAnswer {G L : List NoticeRow} (h : After G L) (session : Strin
         · simp [ended] at open_
         · right
           simp only [life_append] at later ⊢
-          simp [life]
+          simp [Notices.life]
           omega
 
 /-- A notice that `G` holds and that a row after `G` hands, in a log the notices reach, is a
@@ -266,7 +266,7 @@ theorem closed_close (log : List NoticeRow) : closed (close log) = true := by
 /-- The notice of a `sent` row is numbered by the notices sent before it, from its sender and
 in the life of the row. -/
 theorem notices_at_sent (before after : List NoticeRow) (sender : NoticeSender) (text : String)
-    (answers : Option Nat) :
+    (answers : Option (Nat × Nat)) :
     (notices (before ++ .sent sender text answers :: after))[sentCount before]? = some ⟨sender, life before, answers⟩ := by
   rw [notices_append]
   have : (notices before).length = sentCount before := by rw [notices, length_noticesFrom]

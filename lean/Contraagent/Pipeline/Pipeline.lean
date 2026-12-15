@@ -99,14 +99,18 @@ the queue's poll gives the driver the rows the task emitted that it did not give
 of its kind (`max_asks`), and the queue's poll gives the driver each question of the task's life
 that the driver was not given (`pollAsk`); when no flow call reads the task's questions, the run
 answers the question at once with no value (`Notices.noReader`). Flow code answers a question it
-was given (`answer`), and the run sends the answer to the task's notices log: to the life that
+was given (`answer`), and the run sends the answer to the task's notices log, naming the question
+by the life of the emitted rows it was asked in (`questionLife`) and its number: to the life that
 asked, when that life began in the current invocation, goes on and holds the question; refused
 and recorded otherwise (`questionLive`), as of a task a resume skipped. The tool hands the answer
-to the session that asks for it (`Notices.handAnswer`). When every flow call waits and every task
+to the session that asks for it, when it names the life and the number the session asks of
+(`Notices.handAnswer`). When every flow call waits and every task
 the driver queued that is still to give its result waits for answers to its questions, and the
 poll gave the driver every row and every question of each running task, the run answers every
 question that got no answer with no value (`closeQuestions`, `Notices.noAnswer`), before it closes
-any flow call (`FlowDriverState.closeStuck`). A person or flow code may send a task a notice at any time: a person under no cap,
+any flow call (`FlowDriverState.closeStuck`). An answer with no value whose append fails (a full
+disk) leaves its question with no answer: the driver takes back its mark
+(`FlowDriverState.answerLost`), and a later close answers it. A person or flow code may send a task a notice at any time: a person under no cap,
 flow code under the caps of the task's kind (`notify`). Before the queue reported the task
 queued in the current invocation, no session of it ran in the invocation, and the `queued`
 event will begin a new life when the current one ended; a notice of flow code then begins that
@@ -154,7 +158,10 @@ and real time; the values of rows and notices, and the JSON of their lines; an a
 notices log, an emitted rows log, the spend log or the arrivals log that fails while the run
 goes on, which leaves a line cut short that no reader reads as a row, so a begin of a life that
 fails is described as one that writes its `began` row whole or nothing
-(`PipelineEnv.beginFails`, `PipelineEnv.beganWritten`); a marker that cannot be written, which
+(`PipelineEnv.beginFails`, `PipelineEnv.beganWritten`), an answer of flow code whose append
+fails as a step that changes nothing (`answerFailed`), and an answer with no value whose append
+fails as one that appends nothing while the driver takes back its mark (`pollAsk`'s `written`,
+`closeQuestions`'s `lost`); a marker that cannot be written, which
 keeps its task from starting, and one that cannot be removed, which stays; a journal row whose
 append raised once every byte of it reached the disk, which the code notes as not written; the
 marker written in the runner's thread as the task begins to run, after the pass that started it;
@@ -614,23 +621,38 @@ def questionLive (s : PipelineState) (cfg : PipelineConfig) (key : Key) (number 
   | some life =>
     !Emitted.complete life (s.emittedOf cfg key) && decide (number < (Emitted.asksOf life (s.emittedOf cfg key)).length)
 
+/-- The life of the emitted rows of `key` whose questions the driver gives (`_Wiring.question_life`):
+the life that began in the current invocation (`lifeOf`); else, of a task a resume skipped, the
+life its last journal row as the invocation began names (`lastRows`); else 0. An answer names its
+question by this life and its number. -/
+def questionLife (s : PipelineState) (cfg : PipelineConfig) (key : Key) : Nat :=
+  match s.lifeOf cfg key with
+  | some life => life
+  | none => ((s.lastRows.find? (·.key == key)).bind (·.emittedLife)).getD 0
+
 /-- The run sends the answer `text` to question `number` of the task of `key` to the task's
-notices log (`Notices.sendAnswer`): to the life that asked, when it is one an answer reaches
-(`questionLive`); refused and recorded otherwise. -/
+notices log (`Notices.sendAnswer`), naming the question by its life (`questionLife`) and its
+number: to the life that asked, when it is one an answer reaches (`questionLive`); refused and
+recorded otherwise. -/
 def sendAnswer (s : PipelineState) (cfg : PipelineConfig) (key : Key) (number : Nat) (text : String) : PipelineState :=
-  s.withNotices cfg key fun log => (Notices.sendAnswer number text (!s.questionLive cfg key number) log).1
+  s.withNotices cfg key fun log =>
+    (Notices.sendAnswer (s.questionLife cfg key) number text (!s.questionLive cfg key number) log).1
 
 /-- The queue's poll finds a question of the task of `key` (`pollAsk`): when the life of its
 emitted rows began in the current invocation and holds a question the driver was not given, the
 driver gets the first of those (`FlowDriver.asked`); when no flow call reads the task's
-questions, the run answers it at once with no value (`Notices.noReader`). -/
-def pollAsk (s : PipelineState) (cfg : PipelineConfig) (key : Key) : PipelineState :=
+questions, the run answers it at once with no value (`Notices.noReader`). `written`: whether the
+append of that answer returned. When it failed (a full disk), the log gains nothing and the driver
+takes back its mark (`FlowDriver.answer_lost`), so the question has no answer. -/
+def pollAsk (s : PipelineState) (cfg : PipelineConfig) (key : Key) (written : Bool) : PipelineState :=
   match s.polled.lookup key with
   | none => s
   | some _ =>
     if s.driver.asksGivenOf key < lifeAsks (s.emittedOf cfg key) then
       if (s.driver.asked key).2 then
-        { s with driver := (s.driver.asked key).1 }.sendAnswer cfg key (s.driver.asksGivenOf key) Notices.noReader
+        if written then
+          { s with driver := (s.driver.asked key).1 }.sendAnswer cfg key (s.driver.asksGivenOf key) Notices.noReader
+        else { s with driver := (s.driver.asked key).1.answerLost key (s.driver.asksGivenOf key) }
       else { s with driver := (s.driver.asked key).1 }
     else s
 
@@ -642,6 +664,13 @@ def answer (s : PipelineState) (cfg : PipelineConfig) (key : Key) (number : Nat)
     { s with driver := (s.driver.answer key number).1 }.sendAnswer cfg key number text
   else s
 
+/-- Flow code answers a question, and the run cannot send the answer (`_Wiring.answer` raises): the
+append to the task's notices log failed (a full disk), or the value is not an instance of the
+kind's model of an answer. The run appends the answer before the driver notes the question
+answered (`FlowDriver._answer_question`), so the driver notes nothing and the log gains no row:
+nothing changes, and `Ask.answer` raises to flow code, which may answer again. -/
+def answerFailed (s : PipelineState) : PipelineState := s
+
 /-- Whether the poll gave the driver every row and every question of each task that runs: no row
 and no question of a running task is still to reach the driver. -/
 def polledAll (s : PipelineState) (cfg : PipelineConfig) : Bool :=
@@ -652,15 +681,23 @@ def polledAll (s : PipelineState) (cfg : PipelineConfig) : Bool :=
       decide (count = lifeRows (s.emittedOf cfg e.task.key))
         && decide (lifeAsks (s.emittedOf cfg e.task.key) ≤ s.driver.asksGivenOf e.task.key)
 
+/-- The run sends the question `q` the driver closed an answer with no value (`Notices.noAnswer`,
+`_Wiring._send_mark`); when its append failed (`q ∈ lost`, a full disk), the log gains nothing
+and the driver takes back its mark (`FlowDriver.answer_lost`). -/
+def closeOne (cfg : PipelineConfig) (lost : List (Key × Nat)) (s : PipelineState) (q : Key × Nat) : PipelineState :=
+  if lost.contains q then { s with driver := s.driver.answerLost q.1 q.2 }
+  else s.sendAnswer cfg q.1 q.2 Notices.noAnswer
+
 /-- The run answers the questions nothing else will answer (`_close_questions`): once the poll
 gave the driver every row and every question of each running task (`polledAll`), the driver
 closes the questions no answer reached when nothing but an answer may answer a flow call
 (`FlowDriver.closeQuestions`), and the run sends each of them an answer with no value
-(`Notices.noAnswer`), in that order. -/
-def closeQuestions (s : PipelineState) (cfg : PipelineConfig) (ready : Bool) : PipelineState :=
+(`Notices.noAnswer`), in that order (`closeOne`). `lost`: the questions whose answer's append
+failed, which keep no answer. -/
+def closeQuestions (s : PipelineState) (cfg : PipelineConfig) (ready : Bool) (lost : List (Key × Nat)) :
+    PipelineState :=
   if s.polledAll cfg then
-    (s.driver.closeQuestions ready).2.foldl (fun t q => t.sendAnswer cfg q.1 q.2 Notices.noAnswer)
-      { s with driver := (s.driver.closeQuestions ready).1 }
+    (s.driver.closeQuestions ready).2.foldl (closeOne cfg lost) { s with driver := (s.driver.closeQuestions ready).1 }
   else s
 
 /-- The rows of the spend log, as its readers read them: the complete lines that parse. -/
@@ -814,9 +851,9 @@ def NoticesNext (cfg : PipelineConfig) (s : PipelineState) (key : Key) (next : L
   ∨ (∃ sender text maxNotices maxLength, next = (Notices.send sender text maxNotices maxLength (s.noticesOf cfg key)).1)
   ∨ next = Notices.close (s.noticesOf cfg key)
   ∨ next = Notices.reopen (s.noticesOf cfg key)
-  ∨ (∃ question text ended, next = (Notices.sendAnswer question text ended (s.noticesOf cfg key)).1)
+  ∨ (∃ life question text ended, next = (Notices.sendAnswer life question text ended (s.noticesOf cfg key)).1)
   ∨ (s.runs key = true ∧ s.unbegun cfg key = false
-      ∧ ∃ session question, next = (Notices.handAnswer session question (s.noticesOf cfg key)).1)
+      ∧ ∃ session life question, next = (Notices.handAnswer session life question (s.noticesOf cfg key)).1)
 
 /-- Whether the rows `next` are what a change of the emitted rows log of `key` that the run
 makes in `s` makes of the log's rows: a new life of a key whose kind emits rows; an emit while a

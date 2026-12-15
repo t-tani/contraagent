@@ -433,21 +433,49 @@ class LifeEnded(RecordModel):
     at: str = _at()
 
 
-class EmittedLogRow(RootModel[LifeBegan | RowEmitted | LifeEnded]):
+class QuestionAsked(RecordModel):
+    """A question the task's coding agent asked flow code in a life, through the `ask` tool,
+    checked against the model its kind declares (`agent_task(asks=)`). A question with the JSON of
+    one the life holds is not written again: the tool waits for the answer to that one."""
+
+    life: int = Field(ge=0, description="the life it was asked in")
+    asked: Literal[True]
+    number: int = Field(ge=0, description="its number among the questions of the life, from 0, apart from the rows")
+    attempt: int = Field(ge=0, description="the attempt of the task that asked it, from 0")
+    session: str = Field(description="the session of its coding agent that asked it")
+    question: dict[str, Any] = Field(description="the question's JSON, an instance of the model its kind declares")
+    at: str = _at()
+
+
+class EmittedLogRow(RootModel[LifeBegan | RowEmitted | LifeEnded | QuestionAsked]):
     """One line of `runs/<run>/emitted/<key>.jsonl`, the rows the task of `<key>` emitted while
-    it ran (`<key>` as a file name: `runs.layout.file_name`): a life began, a row, or a life
-    ended. A reader passes over a line of another shape."""
+    it ran and the questions its coding agent asked (`<key>` as a file name:
+    `runs.layout.file_name`): a life began, a row, a life ended, or a question. A reader passes
+    over a line of another shape."""
 
 
 #: Why a refused notice of flow code was not sent (`runs.notices.Refusal`).
 _NOTICE_REFUSALS = "`ended`: the task's current life ended; `full`: it holds `max_notices` notices; `long`: past `max_notice_length`"
 
 
+class QuestionNamed(RecordModel):
+    """The question an answer answers: the life of the task's emitted rows it was asked in, and its
+    number among the questions of that life (an `asked` line of `emitted/<key>.jsonl`)."""
+
+    life: int = Field(ge=0, description="the life of the emitted rows the question was asked in")
+    number: int = Field(ge=0, description="the question's number in that life")
+
+
 class NoticeSent(RecordModel):
     """A notice sent to the task, numbered from 0 by its place among the `sent` lines."""
 
-    sent: str = Field(description="the notice's text")
-    sender: Sender = Field("person", description="who sent it: `person` (`contraagent notice send`) or `flow` (`Pending.notify`)")
+    sent: str = Field(
+        description="the notice's text; of an answer, its JSON, or `no_reader` or `no_answer` when the run sent it with no value"
+    )
+    sender: Sender = Field(
+        "person", description="who sent it: `person` (`contraagent notice send`) or `flow` (`Pending.notify`, `Ask.answer`)"
+    )
+    answers: QuestionNamed | None = Field(None, description="of an answer, the question it answers; absent for any other notice")
     at: str = _at()
 
 
@@ -473,6 +501,16 @@ class NoticeRefused(RecordModel):
     length: int | None = Field(
         None, ge=0, description="the whole text's length in characters, when `text` holds only its first characters; absent otherwise"
     )
+    answers: QuestionNamed | None = Field(None, description="of a refused answer, the question it answered; absent otherwise")
+    at: str = _at()
+
+
+class AnswerHanded(RecordModel):
+    """The `ask` tool handed a session of the task the answer to its question: the first time that
+    session asked for it once the answer was sent."""
+
+    answered: int = Field(ge=0, description="the number of the notice that is the answer")
+    session: str = Field(description="the session of its coding agent that was handed it")
     at: str = _at()
 
 
@@ -493,10 +531,11 @@ class NoticesReopened(RecordModel):
     at: str = _at()
 
 
-class NoticeLogRow(RootModel[NoticeSent | NoticesHanded | NoticeRefused | NoticesClosed | NoticesReopened]):
+class NoticeLogRow(RootModel[NoticeSent | NoticesHanded | NoticeRefused | NoticesClosed | NoticesReopened | AnswerHanded]):
     """One line of `runs/<run>/notices/<key>.jsonl`, the notices of the task of `<key>` (`<key>`
-    as a file name: `runs.layout.file_name`): a notice sent, a handing, a refused notice of flow
-    code, or a life that ended or began. A reader passes over a line of another shape."""
+    as a file name: `runs.layout.file_name`): a notice sent (an answer to a question too), a
+    handing, a refused notice of flow code, a life that ended or began, or an answer handed. A
+    reader passes over a line of another shape."""
 
 
 # --- the spend log -----------------------------------------------------------

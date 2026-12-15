@@ -21,7 +21,8 @@ import sys
 def pending(path: str, session: str) -> bool:
     """Whether the notices log at `path` holds a notice that `session` was not handed yet and
     that is eligible in the task's current life (a person's, or one flow code sent in that
-    life), while the current life has not ended. A log that cannot be read is said to hold one,
+    life, but never an answer to a question, which only the tool `ask` hands), while the
+    current life has not ended. A log that cannot be read is said to hold one,
     so that the take reads it."""
     try:
         with open(path, "rb") as f:
@@ -30,7 +31,7 @@ def pending(path: str, session: str) -> bool:
         return False
     except OSError:
         return True
-    sent: list[tuple[str, int]] = []  # each notice's sender and life, by its number
+    sent: list[tuple[str, int, bool]] = []  # each notice's sender, life and whether it answers a question, by its number
     handed: set[int] = set()
     life, closed = 0, False
     for line in lines:
@@ -41,7 +42,7 @@ def pending(path: str, session: str) -> bool:
         if not isinstance(row, dict):
             continue
         if isinstance(row.get("sent"), str):
-            sent.append(("flow" if row.get("sender") == "flow" else "person", life))
+            sent.append(("flow" if row.get("sender") == "flow" else "person", life, row.get("answers") is not None))
         elif isinstance(row.get("handed"), list):
             if str(row.get("session", "")) == session:
                 handed.update(n for n in row["handed"] if isinstance(n, int) and not isinstance(n, bool))
@@ -53,7 +54,10 @@ def pending(path: str, session: str) -> bool:
             life, closed = life + 1, False
     if closed:
         return False
-    return any(number not in handed and (sender == "person" or sent_in == life) for number, (sender, sent_in) in enumerate(sent))
+    return any(
+        number not in handed and not answer and (sender == "person" or sent_in == life)
+        for number, (sender, sent_in, answer) in enumerate(sent)
+    )
 
 
 def main() -> int:

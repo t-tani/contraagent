@@ -112,7 +112,9 @@ so loops and branches are ordinary code, and `asyncio.gather` runs flows at the 
 time. A task can also
 [emit rows while it runs](src/contraagent/docs/tasks.md#rows-a-task-emits-while-it-runs),
 which the flow acts on as they come, and flow code or a person can send a running task
-[notices](src/contraagent/docs/tasks.md#notices).
+[notices](src/contraagent/docs/tasks.md#notices). An agent task can also
+[ask flow code a question](src/contraagent/docs/tasks.md#questions-a-task-asks-flow-code)
+and wait for the answer, such as the outcome of tests that it may not run itself.
 
 `contraagent check` reports every problem in the pipeline and launches nothing. With
 `--stub`, `contraagent run` runs the whole flow on a stub agent, which writes each

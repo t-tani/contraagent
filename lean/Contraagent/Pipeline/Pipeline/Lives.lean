@@ -303,18 +303,18 @@ theorem Reachable.since {cfg : PipelineConfig} {began : PipelineState} {ids : Li
       rw [is]
       simp only [Emitted.currentLife_asked]
       exact ih.polled key has
-  | @pollAsk _ _ s key reached runs unbegun ih =>
-    have ended := (reached.pollAsk key runs unbegun).logsEnded
-    rw [pollAsk_step cfg s key] at ended ⊢
+  | @pollAsk _ _ s key written reached runs unbegun ih =>
+    have ended := (reached.pollAsk key written runs unbegun).logsEnded
+    rw [pollAsk_step cfg s key written] at ended ⊢
     exact ⟨ih.grows, ih.polled, ended⟩
-  | handAnswer key _ _ _ _ _ ih => exact ih.withNotices _ _
+  | handAnswer key _ _ _ _ _ _ ih => exact ih.withNotices _ _
   | @answer _ _ s key number text reached ih =>
     have ended := (reached.answer key number text).logsEnded
     rw [answer_step cfg s key number text] at ended ⊢
     exact ⟨ih.grows, ih.polled, ended⟩
-  | @closeQuestions _ _ s ready reached ih =>
-    have ended := (reached.closeQuestions ready).logsEnded
-    rw [closeQuestions_step cfg s ready] at ended ⊢
+  | @closeQuestions _ _ s ready lost reached ih =>
+    have ended := (reached.closeQuestions ready lost).logsEnded
+    rw [closeQuestions_step cfg s ready lost] at ended ⊢
     exact ⟨ih.grows, ih.polled, ended⟩
   | iterateAsks env _ _ _ _ ih => exact ih.drive env _ _
   | nextAsk env _ _ _ ih => exact ih.drive env _ _

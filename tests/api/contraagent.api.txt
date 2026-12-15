@@ -28,6 +28,8 @@ class AgentTask[ParamsT: BaseModel | None, Out]
         base_kind: str = '',
         outside_state: OutsideState | None = None,
         emits: type[BaseModel] | None = None,
+        asks: type[BaseModel] | None = None,
+        answers: type[BaseModel] | None = None,
     ) -> None
     @overload
     def __call__(self: AgentTask[None, Out], unit: str = '', /) -> Pending[Out]
@@ -36,6 +38,8 @@ class AgentTask[ParamsT: BaseModel | None, Out]
     @overload
     def __call__(self, unit: str, params: ParamsT, /) -> Pending[Out]
     def __call__(self, *args: Any, **keywords: Any) -> Pending[Out]
+    answers: type[BaseModel] | None = None
+    asks: type[BaseModel] | None = None
     base_kind: str = ''
     changes: tuple[str, ...] = ()
     claims: tuple[str, ...] = ()
@@ -84,6 +88,22 @@ class Arrivals
     async def aclose(self) -> None
     def add(self, source: Any) -> None
     @property state: ArrivalsState
+
+class Ask[Question]
+    def __init__(self) -> None
+    def answer(self, value: Any) -> None
+    @property key: str
+    @property number: int
+    @property question: Question
+
+class Asks[Question]
+    def __init__(self) -> None
+    async def aclose(self) -> None
+    @property id: int
+    @property key: str
+    @property numbers: tuple[int, ...]
+    @property state: EmittedState
+    @property taken: int
 
 class Changes(RecordModel)
     created: tuple[str, ...] = ()
@@ -272,6 +292,7 @@ class Partial[Out]
 
 class Pending[Out]
     def __init__(self) -> None
+    def asks(self) -> Asks[Any]
     def emitted(self) -> EmittedRows[Any]
     def input_file(self) -> InputFile
     @property key: str
@@ -713,6 +734,8 @@ def agent_task(
     output: type[OutT] | None = None,
     params: type[ParamsT] | None = None,
     emits: type[BaseModel] | None = None,
+    asks: type[BaseModel] | None = None,
+    answers: type[BaseModel] | None = None,
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -743,6 +766,7 @@ def agent_task(
     max_budget_usd: float | None = None,
     max_spend_usd: float | None = None,
     max_emitted: int | None = None,
+    max_asks: int | None = None,
     max_notices: int | None = None,
     max_notice_length: int | None = None,
     stall_s: float | None = None,
@@ -765,6 +789,8 @@ def agent_task(
     output: Any,
     params: type[ParamsT] | None = None,
     emits: type[BaseModel] | None = None,
+    asks: type[BaseModel] | None = None,
+    answers: type[BaseModel] | None = None,
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -795,6 +821,7 @@ def agent_task(
     max_budget_usd: float | None = None,
     max_spend_usd: float | None = None,
     max_emitted: int | None = None,
+    max_asks: int | None = None,
     max_notices: int | None = None,
     max_notice_length: int | None = None,
     stall_s: float | None = None,
@@ -817,6 +844,8 @@ def agent_task(
     output: type[OutT] | None = None,
     params: type[ParamsT] | None = None,
     emits: type[BaseModel] | None = None,
+    asks: type[BaseModel] | None = None,
+    answers: type[BaseModel] | None = None,
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -847,6 +876,7 @@ def agent_task(
     max_budget_usd: float | None = None,
     max_spend_usd: float | None = None,
     max_emitted: int | None = None,
+    max_asks: int | None = None,
     max_notices: int | None = None,
     max_notice_length: int | None = None,
     stall_s: float | None = None,
@@ -869,6 +899,8 @@ def agent_task(
     output: Any,
     params: type[ParamsT] | None = None,
     emits: type[BaseModel] | None = None,
+    asks: type[BaseModel] | None = None,
+    answers: type[BaseModel] | None = None,
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -899,6 +931,7 @@ def agent_task(
     max_budget_usd: float | None = None,
     max_spend_usd: float | None = None,
     max_emitted: int | None = None,
+    max_asks: int | None = None,
     max_notices: int | None = None,
     max_notice_length: int | None = None,
     stall_s: float | None = None,
@@ -920,6 +953,8 @@ def agent_task(
     output: Any = None,
     params: Any = None,
     emits: Any = None,
+    asks: Any = None,
+    answers: Any = None,
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -950,6 +985,7 @@ def agent_task(
     max_budget_usd: float | None = None,
     max_spend_usd: float | None = None,
     max_emitted: int | None = None,
+    max_asks: int | None = None,
     max_notices: int | None = None,
     max_notice_length: int | None = None,
     stall_s: float | None = None,
@@ -1094,6 +1130,7 @@ class KindConfig
         max_budget_usd: float | None = None,
         max_spend_usd: float | None = None,
         max_emitted: int | None = None,
+        max_asks: int | None = None,
         stall_s: float | None = None,
         max_concurrent: int | None = None,
         settings: str = '',
@@ -1126,6 +1163,7 @@ class KindConfig
     keep_failed_changes: bool = False
     light: bool = False
     def limits(self) -> Limits
+    max_asks: int | None = None
     max_budget_usd: float | None = None
     max_concurrent: int | None = None
     max_continuations: int = 0
@@ -1361,6 +1399,15 @@ class Backend(abc.ABC)
     wire: ModuleType | None = None
     def zero_cost_problem(self, credential: Credential, model: str) -> str | None
 
+class CallAsks(RecordModel)
+    answers_json_schema: dict[str, Any] = Field(default_factory=dict)
+    json_schema: dict[str, Any] = Field(default_factory=dict)
+    log: str
+    max_asks: int | None = None
+    model_config: ConfigDict = ConfigDict(extra='ignore')
+    notices: str
+    schema_ref: SchemaRef | None = None
+
 class CallEmits(RecordModel)
     json_schema: dict[str, Any] = Field(default_factory=dict)
     log: str
@@ -1369,6 +1416,7 @@ class CallEmits(RecordModel)
     schema_ref: SchemaRef | None = None
 
 class CallFile(RecordModel)
+    asks: CallAsks | None = None
     cwd: str = ''
     emits: CallEmits | None = None
     key: str
@@ -2236,12 +2284,18 @@ class FlowDriver
         records: Mapping[tuple[str, int], Sequence[RecordedArrival]] | None = None,
         on_arrival: OnArrival | None = None,
         mark_of: MarkOf | None = None,
+        question_value: QuestionValue | None = None,
+        on_answer: OnAnswer | None = None,
     ) -> None
     def add(self, task: Task) -> None
     def alive(self) -> bool
+    def answer_lost(self, key: str, number: int) -> None
     def arrivals(self, *sources: Any) -> Arrivals
+    def asked(self, key: str) -> bool
+    def asks_given(self, key: str) -> int
     def attach(self, queue: WorkQueue) -> None
     calls: dict[str, FlowCall]
+    def close_questions(self) -> list[tuple[str, int]]
     @property current: FlowCall | None
     done: dict[str, TaskResult]
     def driving(self) -> Generator[FlowDriver]
@@ -2249,8 +2303,9 @@ class FlowDriver
     async def finish(self) -> None
     def finish_here(self) -> None
     def flow_errors(self) -> list[FlowCall]
-    def follow_up(self, result: TaskResult, *, emitted: int = 0) -> list[Task]
+    def follow_up(self, result: TaskResult, *, emitted: int = 0, asked: int = 0) -> list[Task]
     def iterate(self, item: Any) -> EmittedRows[Any]
+    def iterate_asks(self, item: Any) -> Asks[Any]
     past_grace: Callable[[], bool] | None
     def received(self, call: FlowCall | None) -> frozenset[str]
     def run(self, queue: WorkQueue, *flows: Coroutine[Any, Any, Any]) -> dict[str, Any]
@@ -2261,6 +2316,7 @@ class FlowDriver
     def start(self, flow: Coroutine[Any, Any, Any]) -> FlowCall
     def started(self, key: str) -> None
     def time_boxes(self, call: FlowCall | None) -> tuple[TimeBox, ...]
+    def unanswered(self, key: str) -> list[int]
     def unawaited(self, value: Any = None) -> tuple[str, ...]
     def wait(self, item: Any) -> Coroutine[Any, Any, Any]
 
@@ -2317,6 +2373,9 @@ class JournalEstimates
 
 class MarkOf(Protocol)
     def __call__(self, key: str, row: int | None, /) -> str | int | None
+
+class OnAnswer(Protocol)
+    def __call__(self, key: str, number: int, answer: Any, /) -> None
 
 class OnArrival(Protocol)
     def __call__(self, row: ArrivalRow, /) -> None
@@ -2377,6 +2436,9 @@ class PythonTaskRunner
     def contracts(self, task: Task) -> tuple[list[Any], list[Any]]
     def deferral(self, task: Task) -> Deferral | None
     def run(self, task: Task) -> TaskResult
+
+class QuestionValue(Protocol)
+    def __call__(self, key: str, number: int, /) -> Any
 
 class RecordedArrival(NamedTuple)
     item: ArrivalItem
@@ -4068,17 +4130,21 @@ class Reply
         context_window: int | None = None,
         safety_stops: tuple[SafetyStop, ...] = (),
         emits: tuple[Any, ...] = (),
+        question: Any = None,
+        then: Callable[[Any], Any] | None = None,
     ) -> None
     context_window: int | None = None
     cost_usd: float | None = None
     emits: tuple[Any, ...] = ()
     output: Any = _UNSET
     peak_context: int | None = None
+    question: Any = None
     quota: QuotaReading | None = None
     quota_refusal: QuotaRefusal | None = None
     reason: str = ''
     safety_stops: tuple[SafetyStop, ...] = ()
     stop: Stop = Stop.COMPLETED
+    then: Callable[[Any], Any] | None = None
 
 class StubAgent(Backend)
     def __init__(
@@ -4169,6 +4235,8 @@ class StubTask
     params: dict[str, Any] = field(repr=False)
     run: str
     unit: str
+
+def asks(question: Any, then: Callable[[Any], Any]) -> Reply
 
 def fails(
     stop: Stop = Stop.ERROR,

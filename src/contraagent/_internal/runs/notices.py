@@ -33,28 +33,51 @@ is its session: it is handed them when its function asks (`ask`, at `asked`), an
 iteration ends once the current life ended. Once the current life ended, nothing is sent or
 handed in it.
 
+An answer is a notice of flow code too: the answer to a question the task's coding agent asked
+through the MCP tool `ask` (`runs/emitted.py`), which flow code sends with `Ask.answer`, or which
+the run sends with no value (`NO_READER`, `NO_ANSWER`) (`send_answer`). It names the question
+it answers (`answers`) by the life of the task's emitted rows the question was asked in and its
+number there: the lives of the notices log and those of the emitted rows log are counted apart,
+and a notices log that the run could not close as it opened goes on into the next invocation
+with the answers of the earlier one, which name questions of an earlier life. Its text is the
+answer's JSON or one of those two marks, and a life holds one answer of each question at most: a
+second one changes nothing. It is under no cap of
+the notices (the kind's `max_asks` bounds the answers) and it counts for `notified`, so a resume
+runs again a task whose life got one. No take hands it, at any point, so no hook does: only the
+tool `ask` of a session of the life it was sent in hands it, as the session asks for the answer
+to its question, of that life and number (`hand_answer`, an `answered` row, once to each
+session). A new session is told the answers the sessions of its life were handed so far to the
+questions of the emitted rows' current life (`told_answers`), beside those questions
+(`emitted.told_asks`). An answer to a life that ended is refused and recorded with
+its question: once the current life ended, or when the caller knows the life that asked ended
+(`ended`), as of a task a resume skipped.
+
 Each change appends one row under the lock of the run's notices (`files.folder_locked`, on
 `notices/.lock`, so a reader of a log is never refused it), with the row on disk when it
 returns, so the hooks of one launch that run at once (Codex runs the hooks of parallel tool
 calls together) and the senders in other processes and on the flow loop change a log one
 after another, and a power loss takes back no notice that `send` numbered and no handing that
-a hook reported. A row is one of five; a `sent` row that names no sender is a person's:
+a hook reported. A row is one of six; a `sent` row that names no sender is a person's:
 
     {"sent": "<text>", "sender": "flow", "at": "..."}   a notice, numbered by its place among the sent rows
     {"handed": [0, 1], "session": "0.1a2b3c", "point": "turn", "at": "..."}
     {"refused": "full", "text": "<text>", "at": "..."}  a notice of flow code that was not sent, and why
     {"closed": true, "at": "..."}                       the current life ended
     {"reopened": true, "at": "..."}                     a new life began
+    {"answered": 3, "session": "0.1a2b3c", "at": "..."} the tool `ask` handed the session the answer numbered 3
 
 A `refused` row of a text longer than `max_length` holds its first `max_length` characters
-and the whole text's length (`"length": 5230`).
+and the whole text's length (`"length": 5230`). A `sent` row of an answer, and a `refused` row
+of one, name the question it answers (`"answers": {"life": 0, "number": 0}`).
 
 A notice handed to a hook counts as handed: whether the model read it is not recorded.
 `lean/Contraagent/Runs/Notices.lean` describes this module. `Runs/Notices/Once.lean` proves
 that each session is handed each notice once, in the order sent, only in a life it is
 eligible in, and every notice eligible in its life that was sent before it takes;
-`Runs/Notices/Caps.lean` what the caps refuse and what a refusal records of a text, and
-`Runs/Notices/Notified.lean` what `notified` says.
+`Runs/Notices/Caps.lean` what the caps refuse and what a refusal records of a text,
+`Runs/Notices/Notified.lean` what `notified` says, and `Runs/Notices/Answers.lean` that no take
+hands an answer, that the tool hands only an answer of the session's own life, once to each
+session, and that a life holds one answer of each question at most.
 """
 
 from __future__ import annotations
@@ -79,23 +102,33 @@ Sender = Literal["person", "flow"]
 #: may hold, or the text is longer than a notice may be.
 Refusal = Literal["ended", "full", "long"]
 REFUSALS: tuple[Refusal, ...] = get_args(Refusal)
+#: The text of the answer the run sends to a question when no flow call read the task's
+#: questions as it came (`noReader`): no JSON, so no answer of flow code has it.
+NO_READER = "no_reader"
+#: The text of the answer the run sends to a question nothing could answer any more, as every
+#: flow call waited and every task still to finish waited for answers (`noAnswer`).
+NO_ANSWER = "no_answer"
 
 
 @dataclass(frozen=True)
 class Notice:
     """One notice: its number, from 0 in the order sent, its text, who sent it, the life
-    of the task it was sent in, and when (as its row records it; '' when it records none)."""
+    of the task it was sent in, and when (as its row records it; '' when it records none).
+    `answers`: the question it answers, for an answer of flow code, as the life of the task's
+    emitted rows it was asked in and its number there; None for any other notice."""
 
     number: int
     text: str
     sender: Sender = "person"
     life: int = 0
     at: str = ""
+    answers: tuple[int, int] | None = None
 
     def eligible(self, life: int) -> bool:
-        """Whether the sessions of life `life` are handed it: a person's in every life, flow
-        code's only in the life it was sent in."""
-        return self.sender == "person" or self.life == life
+        """Whether the sessions of life `life` are handed it as they take their notices: a
+        person's in every life, flow code's only in the life it was sent in; never an answer,
+        which the tool `ask` alone hands (`hand_answer`)."""
+        return self.answers is None and (self.sender == "person" or self.life == life)
 
 
 @dataclass(frozen=True)
@@ -115,7 +148,8 @@ class Refused:
     `text` is what the log holds of its text (`recorded`): the first `max_length` characters
     of a longer one, whose whole length `length` holds; else the whole text, and `length` is
     None. `life` is the life of the task it was refused in, `sent_before` how many notices
-    were sent before it (its place among them), `at` when."""
+    were sent before it (its place among them), `at` when; `answers` the question a refused
+    answer answered, as a `Notice`'s, None for any other notice."""
 
     reason: Refusal
     text: str
@@ -123,28 +157,66 @@ class Refused:
     life: int = 0
     sent_before: int = 0
     at: str = ""
+    answers: tuple[int, int] | None = None
+
+
+@dataclass(frozen=True)
+class Answered:
+    """The tool `ask` handed the session `session` the answer numbered `number`, and when."""
+
+    number: int
+    session: str
+    at: str
 
 
 @dataclass(frozen=True)
 class NoticeLog:
     """What a task's notices log holds: the notices sent, each handing, each refused notice of
-    flow code, the task's current life (the number of `reopened` rows) and whether it ended."""
+    flow code, the task's current life (the number of `reopened` rows), whether it ended, and
+    each handing of an answer by the tool `ask`."""
 
     notices: tuple[Notice, ...] = ()
     handings: tuple[Handing, ...] = ()
     refused: tuple[Refused, ...] = ()
     life: int = 0
     closed: bool = False
+    answered: tuple[Answered, ...] = ()
 
     @property
     def held(self) -> int:
-        """How many notices the current life holds: those sent since the last `reopened` row."""
-        return sum(1 for n in self.notices if n.life == self.life)
+        """How many notices the current life holds: those sent since the last `reopened` row
+        that answer no question, for the kind's `max_asks` bounds the answers."""
+        return sum(1 for n in self.notices if n.life == self.life and n.answers is None)
 
     @property
     def notified(self) -> bool:
-        """Whether flow code sent the current life a notice that was not refused."""
+        """Whether flow code sent the current life a notice that was not refused, an answer
+        too."""
         return any(n.sender == "flow" and n.life == self.life for n in self.notices)
+
+    def answer_of(self, life: int, question: int) -> Notice | None:
+        """The answer of the current life to the question `question` of the emitted rows' life
+        `life` (`answerOf`): a notice of flow code sent in the current life that names that life
+        and number; None when there is none."""
+        return next(
+            (n for n in self.notices if n.sender == "flow" and n.life == self.life and n.answers == (life, question)),
+            None,
+        )
+
+    def answers_handed_to(self, session: str) -> list[int]:
+        """The numbers of the answers the tool `ask` handed to `session`, in that order."""
+        return [a.number for a in self.answered if a.session == session]
+
+    def told_answers(self, life: int) -> list[Notice]:
+        """The answers a new session of the task is told as it starts (`toldAnswers`), beside
+        the questions of the emitted rows' life `life`: each answer of the current life to a
+        question of `life` that a session was handed, in the order sent."""
+        handed = {a.number for a in self.answered}
+        return [
+            n
+            for n in self.notices
+            if n.sender == "flow" and n.answers is not None and n.answers[0] == life and n.life == self.life and n.number in handed
+        ]
 
     def handed_to(self, session: str) -> list[int]:
         """The numbers of the notices handed to `session`, in the order they were handed."""
@@ -180,23 +252,41 @@ def parse(rows: Sequence[Mapping]) -> NoticeLog:
     notices: list[Notice] = []
     handings: list[Handing] = []
     refused: list[Refused] = []
+    answered: list[Answered] = []
     life, closed = 0, False
     for row in rows:
         if isinstance(row.get("sent"), str):
             sender: Sender = "flow" if row.get("sender") == "flow" else "person"
-            notices.append(Notice(len(notices), row["sent"], sender, life, str(row.get("at", ""))))
+            at = str(row.get("at", ""))
+            notices.append(Notice(len(notices), row["sent"], sender, life, at, _question(row.get("answers"))))
         elif isinstance(row.get("handed"), list):
             numbers = tuple(n for n in row["handed"] if isinstance(n, int) and not isinstance(n, bool))
             handings.append(Handing(numbers, str(row.get("session", "")), str(row.get("point", "")), str(row.get("at", ""))))
         elif (reason := row.get("refused")) in REFUSALS and isinstance(row.get("text"), str):
-            length = row.get("length")
-            whole = length if isinstance(length, int) and not isinstance(length, bool) else None
-            refused.append(Refused(reason, row["text"], whole, life, len(notices), str(row.get("at", ""))))
+            whole = _whole(row.get("length"))
+            at = str(row.get("at", ""))
+            refused.append(Refused(reason, row["text"], whole, life, len(notices), at, _question(row.get("answers"))))
         elif row.get("closed") is True:
             closed = True
         elif row.get("reopened") is True:
             life, closed = life + 1, False
-    return NoticeLog(tuple(notices), tuple(handings), tuple(refused), life, closed)
+        elif (number := _whole(row.get("answered"))) is not None:
+            answered.append(Answered(number, str(row.get("session", "")), str(row.get("at", ""))))
+    return NoticeLog(tuple(notices), tuple(handings), tuple(refused), life, closed, tuple(answered))
+
+
+def _question(value: object) -> tuple[int, int] | None:
+    """The question an answer's row names (`{"life": 0, "number": 0}`), as its life and number;
+    None for a row that names none, or names one in another shape."""
+    if not isinstance(value, Mapping):
+        return None
+    life, number = _whole(value.get("life")), _whole(value.get("number"))
+    return (life, number) if life is not None and number is not None else None
+
+
+def _whole(value: object) -> int | None:
+    """`value` when it is a whole number (an `int`, not a `bool`, not below 0); else None."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
 def read(log: str | os.PathLike[str]) -> NoticeLog:
@@ -241,6 +331,48 @@ def send(
             kept, length = recorded(text, max_length)
             _append(path, {"refused": reason, "text": kept, **({"length": length} if length is not None else {})})
         return None
+
+
+def send_answer(log: str | os.PathLike[str], life: int, question: int, text: str, *, ended: bool = False) -> int | None:
+    """Send the answer `text` to the question numbered `question` of the emitted rows' life
+    `life` (`send_answer`; `text` is the answer's JSON, or `NO_READER` or `NO_ANSWER`): its
+    number, a notice of flow code that names the question, under no cap. None when it is not
+    sent: when the current life holds an answer to the question already, nothing is written;
+    when the current life ended, or the caller knows the life that asked ended (`ended`), the
+    answer is refused and recorded, whole, with its question."""
+    path = Path(log)
+    named = {"life": life, "number": question}
+    with _locked(path) as now:
+        if now.answer_of(life, question) is not None:
+            return None
+        if ended or now.closed:
+            _append(path, {"refused": "ended", "text": text, "answers": named})
+            return None
+        _append(path, {"sent": text, "sender": "flow", "answers": named})
+        return len(now.notices)
+
+
+def hand_answer(log: str | os.PathLike[str], session: str, life: int, question: int) -> Notice | None:
+    """The tool `ask` of `session` asks for the answer to the question numbered `question` of the
+    emitted rows' life `life` (`hand_answer`): the answer of the current life that names that
+    question, which it hands the session, recording the handing (`answered`) the first time;
+    None while there is none, and once the current life ended. An answer to a question of
+    another life, of the same number, is never handed."""
+    path = Path(log)
+    if not path.exists():  # an empty log: no answer yet
+        return None
+    with _locked(path) as now:
+        if now.closed:
+            return None
+        answer = now.answer_of(life, question)
+        if answer is not None and answer.number not in now.answers_handed_to(session):
+            _append(path, {"answered": answer.number, "session": session})
+        return answer
+
+
+def told_answers(log: str | os.PathLike[str], life: int) -> list[Notice]:
+    """`NoticeLog.told_answers` of the log at `log`."""
+    return read(log).told_answers(life)
 
 
 def _hand(path: Path, session: str, point: Point) -> tuple[list[Notice], bool]:

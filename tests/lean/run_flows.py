@@ -3,9 +3,11 @@
 
 A flow is made as data, as `tests/lean/flow_scenarios.py` makes one: steps that call tasks,
 await them alone or together, read their emitted rows to their end or leave them early, read
-the rows and results of several of them through an `Arrivals`, send them notices, and run part
-of the flow in a child flow call. Its tasks are agent tasks the stub agent plays, which write
-their output, emit rows, fail, fail once and are retried, and cost what the script says, and
+the rows and results of several of them through an `Arrivals`, send them notices, read and
+answer their questions, leave them unread or hold them open while the flow awaits the task, and
+run part of the flow in a child flow call. Its tasks are agent tasks the stub agent plays, which
+write their output, emit rows, ask questions and wait for the answers, fail, fail once and are
+retried, and cost what the script says, and
 Python tasks that return, fail, emit rows and read a notice of flow code. A run has a size of
 its own, some kinds of it cancellable, and sometimes a run spend cap, under which tasks are
 deferred once the run spent it; and it is resumed, with the same cap or a larger one. `run`
@@ -24,7 +26,7 @@ from pydantic import BaseModel
 import contraagent
 from contraagent import Pipeline, PipelineConfig, TaskDeferred, TaskFailed, agent_task, python_task
 from contraagent.backends import Stop
-from contraagent.testing import StubAgent, fails, writes
+from contraagent.testing import StubAgent, asks, fails, writes
 
 BUDGET = {"max_turns": 5, "timeout_s": 60}
 
@@ -37,8 +39,17 @@ class Row(BaseModel):
     i: int
 
 
+class Question(BaseModel):
+    i: int
+
+
+class Answer(BaseModel):
+    i: int
+
+
 work = agent_task("work", instructions="Work.", output=Count, max_budget_usd=0.5, **BUDGET)
 rows = agent_task("rows", instructions="Emit rows.", output=Count, emits=Row, max_budget_usd=0.5, **BUDGET)
+asking = agent_task("asking", instructions="Ask.", output=Count, asks=Question, answers=Answer, max_budget_usd=0.5, **BUDGET)
 
 
 @python_task
@@ -72,9 +83,18 @@ def _reply(script: list[Any]) -> Any:
             return fails(Stop.ERROR, emits=made)
         if kind == "api":
             return fails(Stop.API_ERROR)
+        if kind == "asks":  # ask `emitted` questions, one after the other, each once answered
+            return _asks(0, emitted, cost)
         return writes({"n": 1}, cost_usd=cost, emits=made)
 
     return reply
+
+
+def _asks(i: int, count: int, cost: float) -> Any:
+    """Ask the questions `i` to `count - 1` in turn, then write."""
+    if i >= count:
+        return writes({"n": 1}, cost_usd=cost)
+    return asks(Question(i=i), lambda answer: _asks(i + 1, count, cost))
 
 
 def scenario(rng: random.Random) -> dict[str, Any]:
@@ -85,9 +105,11 @@ def scenario(rng: random.Random) -> dict[str, Any]:
         if tasks and rng.random() < 0.25:
             return rng.choice(list(tasks))
         name = f"t{len(tasks)}"
-        kind = rng.choice(["work", "work", "rows", "pywork", "pyrows"])
+        kind = rng.choice(["work", "work", "rows", "pywork", "pyrows", "asking"])
         spec: dict[str, Any] = {"kind": kind, "cancellable": rng.random() < 0.4}
-        if kind in ("work", "rows"):
+        if kind == "asking":
+            spec["script"] = [["asks", 0.25, rng.randint(1, 2)]]
+        elif kind in ("work", "rows"):
             script = []
             for _ in range(rng.choice([1, 1, 2])):
                 ending = rng.choice(["writes", "writes", "writes", "fails", "api"])
@@ -105,7 +127,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
     def steps(depth: int) -> list[Any]:
         out: list[Any] = []
         for _ in range(rng.randint(1, 4)):
-            what = rng.choice(["wait", "wait", "gather", "read", "merge", "notify"] + (["child"] if depth else []))
+            what = rng.choice(["wait", "wait", "gather", "read", "merge", "notify", "ask"] + (["child"] if depth else []))
             if what == "wait":
                 out.append(["wait", task()])
             elif what == "gather":
@@ -117,6 +139,8 @@ def scenario(rng: random.Random) -> dict[str, Any]:
                 out.append(["merge", sources, rng.choice(["all", "break"]), rng.randint(1, 3)])
             elif what == "notify":
                 out.append(["notify", task(), f"notice {rng.randint(0, 99)}"])
+            elif what == "ask":
+                out.append(["ask", task(), rng.choice(["answer", "answer", "unread", "hold"])])
             else:
                 out.append(["child", steps(depth - 1), rng.random() < 0.8])
         return out
@@ -144,6 +168,8 @@ def _flow(sc: dict[str, Any]) -> Any:
             return work.options(**options)(name) if options else work(name)
         if kind == "rows":
             return rows.options(**options)(name) if options else rows(name)
+        if kind == "asking":
+            return asking.options(**options)(name) if options else asking(name)
         if kind == "pywork":
             return pywork.options(**options)(name, fail=spec["fail"]) if options else pywork(name, fail=spec["fail"])
         return (pyrows.options(**options) if options else pyrows)(name, count=spec["count"], listen=spec["listen"])
@@ -200,6 +226,22 @@ def _flow(sc: dict[str, Any]) -> Any:
                 await arrived.aclose()
             elif what == "notify":
                 pending(step[1]).notify(step[2])
+            elif what == "ask":
+                # Read the task's questions and answer each, read none, or hold them open while
+                # the flow awaits the task, which waits for the answers (closed with no value).
+                p = pending(step[1])
+                if tasks[step[1]]["kind"] != "asking" or step[2] == "unread":
+                    await wait(step[1])
+                    continue
+                async with p.asks() as questions:
+                    if step[2] == "hold":
+                        await wait(step[1])
+                    async for ask in questions:
+                        try:
+                            ask.answer(Answer(i=ask.question.i))
+                        except RuntimeError:  # the run answered it with no value
+                            pass
+                await wait(step[1])
             else:
                 child = asyncio.create_task(run(step[1], made))
                 if step[2]:

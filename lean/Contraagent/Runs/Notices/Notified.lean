@@ -96,11 +96,11 @@ theorem notified_send (sender : NoticeSender) (text : String) (maxNotices maxLen
 
 /-- An answer that is sent sets `notified`; one that changes nothing or is refused leaves it as
 it was. -/
-theorem notified_sendAnswer (question : Nat) (text : String) (ended : Bool) (log : List NoticeRow) :
-    notified (sendAnswer question text ended log).1
-      = (notified log || ((answerOf question log).isNone && !ended && !closed log)) := by
+theorem notified_sendAnswer (life question : Nat) (text : String) (ended : Bool) (log : List NoticeRow) :
+    notified (sendAnswer life question text ended log).1
+      = (notified log || ((answerOf life question log).isNone && !ended && !closed log)) := by
   unfold Notices.sendAnswer
-  cases answered : answerOf question log with
+  cases answered : answerOf life question log with
   | some n => simp
   | none =>
     by_cases refused : (ended || closed log) = true
@@ -112,8 +112,8 @@ theorem notified_sendAnswer (question : Nat) (text : String) (ended : Bool) (log
       simp [refused.1, refused.2]
 
 /-- The tool's handing of an answer sends nothing: `notified` is as it was. -/
-theorem notified_handAnswer (session : String) (question : Nat) (log : List NoticeRow) :
-    notified (handAnswer session question log).1 = notified log := by
+theorem notified_handAnswer (session : String) (life question : Nat) (log : List NoticeRow) :
+    notified (handAnswer session life question log).1 = notified log := by
   unfold Notices.handAnswer
   split
   · rfl

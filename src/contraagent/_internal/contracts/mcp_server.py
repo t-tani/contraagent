@@ -17,6 +17,13 @@ cap (`max_emitted`), and the tool answers its number; when the log refuses it (`
 `ended`, `full`), the tool says why, in words the agent can act on (`Emitter.emit`). The stub
 agent (`contraagent.testing`) emits its scripted rows through the same `Emitter`.
 
+A task whose kind asks flow code questions (`agent_task(asks=)`) has the server too. Its
+`Asker` checks a question under the question's model (the call file's `asks.schema_ref`) and
+appends it to the task's emitted rows log (`runs.emitted.EmittedLog.ask`, which answers the
+number of a question the life holds with the same JSON instead of appending it again), and
+reads flow code's answer from the task's notices log (`runs.notices.hand_answer`). The stub agent
+asks its scripted questions through it.
+
 The protocol is the base protocol of MCP over stdio, one JSON-RPC message per line, and the
 tools of it: `tools/list` and `tools/call`, with `ping`. It uses no tasks extension, no
 elicitation and no sampling, and sends no request or notification of its own. It speaks both
@@ -45,7 +52,7 @@ from pydantic import BaseModel, ValidationError
 from contraagent._internal.contracts.calls import CallFile, imported_schema
 from contraagent._internal.contracts.contract import describe_errors
 from contraagent._internal.platform import envvars
-from contraagent._internal.runs import emitted
+from contraagent._internal.runs import emitted, notices
 
 #: The server's name among a launch's MCP servers.
 SERVER = "contraagent"
@@ -54,6 +61,10 @@ EMIT = "emit"
 #: The `emit` tool as Claude Code names an MCP tool (`mcp__<server>__<tool>`), the form
 #: `Launch.allowed_tools` takes it in.
 EMIT_TOOL = f"mcp__{SERVER}__{EMIT}"
+#: Its tool that asks flow code a question and waits for the answer, and the same as Claude Code
+#: names it.
+ASK = "ask"
+ASK_TOOL = f"mcp__{SERVER}__{ASK}"
 
 #: The revision of MCP that names its version in each request's `_meta`, with no handshake.
 MODERN = "2026-07-28"
@@ -97,11 +108,14 @@ def server_table(python: str, call: str | os.PathLike[str], session: str, attemp
 @dataclass(frozen=True)
 class Answer:
     """What the `emit` tool answers one call: its text, whether it is a refusal (`isError`),
-    and the number of the row it emitted (None when it emitted none)."""
+    and the number of the row it emitted (None when it emitted none); for `Asker.ask`, the
+    number of the question whose answer to wait for."""
 
     text: str
     error: bool
     seq: int | None = None
+    #: For `Asker.ask`: the life of the task's emitted rows the question is of.
+    life: int | None = None
 
 
 class Emitter:
@@ -125,6 +139,13 @@ class Emitter:
         `CONTRAAGENT_CALL`), `CONTRAAGENT_SESSION` and `CONTRAAGENT_ATTEMPT`. `ValueError`
         when one is missing or the call file declares no emitted rows; `OSError` when the
         call file cannot be read."""
+        loaded, session, attempt = cls.read_env(env, call)
+        return cls(loaded, session=session, attempt=attempt)
+
+    @staticmethod
+    def read_env(env: Mapping[str, str], call: str | os.PathLike[str] | None = None) -> tuple[CallFile, str, int]:
+        """The call file, the session and the attempt of the session `env` names (`server_table`):
+        `ValueError` when one is missing; `OSError` when the call file cannot be read."""
         path = call or env.get(envvars.CALL)
         session, attempt = env.get(envvars.SESSION, ""), env.get(envvars.ATTEMPT, "")
         missing = [name for name, value in ((envvars.CALL, path), (envvars.SESSION, session), (envvars.ATTEMPT, attempt)) if not value]
@@ -137,7 +158,7 @@ class Emitter:
             loaded = CallFile.read(Path(str(path)))
         except ValidationError as exc:
             raise ValueError(f"{path}: not a call file: {exc}") from None
-        return cls(loaded, session=session, attempt=int(attempt))
+        return loaded, session, int(attempt)
 
     def tool(self) -> dict[str, Any]:
         """The `emit` tool as `tools/list` lists it: its `inputSchema` the schema of one row."""
@@ -202,6 +223,97 @@ class Emitter:
         if isinstance(seq, int):
             return Answer(f"Emitted as row {seq}.", False, seq)
         return Answer("The row was not emitted: " + REFUSED[seq].format(cap=self.emits.max_emitted), True)
+
+
+#: The words of each refusal of a question (`runs.emitted.Refusal`), after "The question was not
+#: asked: ". `{cap}` is the kind's `max_asks`.
+ASK_REFUSED: Mapping[emitted.Refusal, str] = {
+    "not_begun": "the run takes no questions from this task now. Go on with the task without an answer.",
+    "ended": "the run has ended this task, so it answers no more questions. Stop: your work on this task is over.",
+    "full": "this task has asked {cap} questions, the most it may (`max_asks`). Ask no more, and go on with the task.",
+}
+
+
+class Asker:
+    """What the `ask` tool of one session of a task does with the log: the call file's `asks`,
+    the session and the attempt whose questions it asks. `ask` appends a question and answers
+    its number; `answer` reads flow code's answer to it."""
+
+    def __init__(self, call: CallFile, *, session: str, attempt: int) -> None:
+        if call.asks is None:
+            raise ValueError(f"the call file of {call.key} declares no questions (agent_task(asks=))")
+        self.call = call
+        self.asks = call.asks
+        self.session = session
+        self.attempt = attempt
+        self._model: type[BaseModel] | str | None = None
+        # The log, kept by its place: each question reads only what was appended since the one before.
+        self._log = emitted.EmittedLog(call.asks.log)
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str], call: str | os.PathLike[str] | None = None) -> Asker:
+        """The tool of the session `env` names, as `Emitter.from_env` reads it. `ValueError` when
+        one is missing or the call file declares no questions; `OSError` when the call file
+        cannot be read."""
+        loaded, session, attempt = Emitter.read_env(env, call)
+        return cls(loaded, session=session, attempt=attempt)
+
+    def model(self) -> type[BaseModel] | str:
+        """The question's model, imported once; or why it cannot be imported here."""
+        if self._model is None:
+            ref = self.asks.schema_ref
+            if ref is None:
+                self._model = "the model of a question is defined in a script or inside a function, where no other process can import it"
+            else:
+                found = imported_schema(ref)
+                self._model = found if isinstance(found, type) else f"{ref.module}.{ref.qualname} cannot be imported here: {found}"
+        return self._model
+
+    def ask(self, arguments: Any) -> Answer:
+        """Ask the question `arguments`: checked under the question's model, then appended to the
+        emitted rows log, as the JSON its model gives (by alias), under the cap; a question with
+        the same JSON as one the life holds is that one. The number of the question whose answer
+        to wait for (`Answer.seq`) with the life it is of (`Answer.life`), or a refusal that says
+        why."""
+        model = self.model()
+        if isinstance(model, str):
+            return Answer(f"The question was not asked: contraagent cannot check the questions of this task ({model}).", True)
+        try:
+            question = model.model_validate_json(json.dumps(arguments, ensure_ascii=False))
+        except (ValidationError, TypeError, ValueError) as exc:
+            errors = describe_errors(exc) if isinstance(exc, ValidationError) else [str(exc)]
+            lines = "\n".join(f"- {error}" for error in errors)
+            return Answer(
+                "The question was not asked: it does not match the schema of a question (`asks.json_schema` in the call file):\n"
+                f"{lines}\nCorrect the question and call `ask` again.",
+                True,
+            )
+        try:
+            number = self._log.ask(
+                question.model_dump(mode="json", by_alias=True),
+                max_asks=self.asks.max_asks,
+                attempt=self.attempt,
+                session=self.session,
+            )
+        except OSError as exc:
+            again = "Call `ask` again with the same question."
+            return Answer(f"The question was not asked: contraagent could not write it ({exc}). {again}", True)
+        if isinstance(number, int):  # the current life holds it: no life begins while the task runs
+            return Answer(f"Asked as question {number}.", False, number, self._log.current_life())
+        return Answer("The question was not asked: " + ASK_REFUSED[number].format(cap=self.asks.max_asks), True)
+
+    def answer(self, life: int, number: int) -> notices.Notice | None:
+        """Flow code's answer to the question of `number` of the life `life` of the emitted rows,
+        handed to this session (`runs.notices.hand_answer`, recorded the first time): its text is the answer's
+        JSON, or `runs.notices.NO_READER` or `NO_ANSWER` when the run answered with no value. None
+        while there is none, and once the task's current life ended (`ended`). `OSError` when the
+        notices log cannot be read or written."""
+        return notices.hand_answer(self.asks.notices, self.session, life, number)
+
+    def ended(self) -> bool:
+        """Whether the task's current life ended, so no answer will be handed in it. `OSError`
+        when the notices log cannot be read."""
+        return notices.read(self.asks.notices).closed
 
 
 class RequestError(Exception):

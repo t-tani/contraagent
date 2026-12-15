@@ -726,13 +726,13 @@ theorem Reachable.spendSince {cfg : PipelineConfig} {began : PipelineState} {ids
   | personNotice _ _ _ ih => exact ih.frame (SpendFrame.same rfl rfl rfl)
   | notify _ _ _ ih => exact ih.frame (SpendFrame.same rfl rfl rfl)
   | question _ _ _ _ _ _ _ ih => exact ih.frame (SpendFrame.same rfl rfl rfl)
-  | @pollAsk _ _ s key _ _ _ ih =>
-    exact ih.frame (by rw [pollAsk_step cfg s key]; exact SpendFrame.same rfl rfl rfl)
-  | handAnswer _ _ _ _ _ _ ih => exact ih.frame (SpendFrame.same rfl rfl rfl)
+  | @pollAsk _ _ s key written _ _ _ ih =>
+    exact ih.frame (by rw [pollAsk_step cfg s key written]; exact SpendFrame.same rfl rfl rfl)
+  | handAnswer _ _ _ _ _ _ _ ih => exact ih.frame (SpendFrame.same rfl rfl rfl)
   | @answer _ _ s key number text _ ih =>
     exact ih.frame (by rw [answer_step cfg s key number text]; exact SpendFrame.same rfl rfl rfl)
-  | @closeQuestions _ _ s ready _ ih =>
-    exact ih.frame (by rw [closeQuestions_step cfg s ready]; exact SpendFrame.same rfl rfl rfl)
+  | @closeQuestions _ _ s ready lost _ ih =>
+    exact ih.frame (by rw [closeQuestions_step cfg s ready lost]; exact SpendFrame.same rfl rfl rfl)
   | iterateAsks env _ _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | nextAsk env _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | closeAsks env _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)

@@ -38,8 +38,10 @@ that answer (`Notices.noReader`). Flow code answers each question once: a second
 a question it was not given, raises and changes nothing (`answer`). When every flow call waits
 and every task that is still to give its result waits for answers to its questions, nothing
 else may answer a flow call (`answerableBesides`), and the driver closes every question no answer
-reached, with no value (`closeQuestions`); the run sends those answers (`Notices.noAnswer`). It
-does so before it closes a flow call (`closeStuck`), which it does only once no task is still to
+reached, with no value (`closeQuestions`); the run sends those answers (`Notices.noAnswer`). An
+answer with no value that the run could not write (a full disk) is taken back (`answerLost`), so its
+question has no answer again and a later close answers it. The driver closes the questions
+before it closes a flow call (`closeStuck`), which it does only once no task is still to
 give its result, so a flow call that waits for a task that waits for that flow call's answer
 does not keep the run waiting.
 
@@ -998,6 +1000,13 @@ def answer (s : FlowDriverState) (key : Key) (number : Nat) : FlowDriverState ×
       answered := if decide (number < s.asksGivenOf key) && !s.answered.contains (key, number) then
         s.answered ++ [(key, number)] else s.answered },
     decide (number < s.asksGivenOf key) && !s.answered.contains (key, number))
+
+/-- The run could not write the answer with no value it sends to a question the driver noted
+answered (`asked`, `closeQuestions`): the append to the task's notices log failed (a full disk).
+The driver takes back the mark (`FlowDriver.answer_lost`), so the question has no answer and a
+later close answers it. -/
+def answerLost (s : FlowDriverState) (key : Key) (number : Nat) : FlowDriverState :=
+  { s with answered := s.answered.erase (key, number) }
 
 /-- The questions of `key` given to the flow code that got no answer, in their order. -/
 def unanswered (s : FlowDriverState) (key : Key) : List Nat :=

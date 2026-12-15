@@ -230,7 +230,11 @@ answered at once (`asked_unread`). When nothing but an answer to a question may 
 the driver closes every question of a task still to give its result that got no answer
 (`closeQuestions_answers`), and `closeStuck` closes no flow call while a task the driver queued is
 still to give its result (`closeStuck_waits_for_open`), so the questions are closed before any flow
-call that waits for their task (`questions_before_calls`).
+call that waits for their task (`questions_before_calls`). When the run could not write the answer
+with no value of a question the driver noted answered, the driver takes back that mark
+(`answerLost`): every other question stays noted, and that one is among the unanswered questions of
+its task again (`answerLost_answered`), so a later close answers it; the laws above hold after it
+too.
 
 `Contraagent/Dispatch/Flow/Results.lean` proves, of every record the driver reaches whose
 queue gave it at most one result of each key, that every result given to the flow code counts
@@ -549,15 +553,20 @@ hands an answer, at any point, so no hook hands one and no round of a Python tas
 (`take_plain`, `Reachable.handed_plain`). An answer is handed only by the tool `ask`, as an
 `answered` row, and only an answer of flow code sent before that row, in the row's life, while that
 life went on: to a session of the life that asked (`Reachable.answered_own`). The tool records the
-handing of each answer to each session once (`Reachable.answers_handed_once`). A life holds one
-answer of each question at most (`Reachable.answered_once`), for a second answer to a question the
-life answered changes nothing (`sendAnswer_again`). An answer to a life that ended is refused and
-recorded with its question (`sendAnswer_ended`), and none is handed once the life ended
-(`handAnswer_closed`). A life that holds an answer is one that flow code sent a notice
-(`notified_of_answer`), so the journal row of an attempt of that life says `notified`. While the
-life goes on and holds an answer to a question, the tool hands it as it asks (`handAnswer_found`).
-A new session is told only answers of its life that a session was handed, one of each question
-(`toldAnswers_own`, `Reachable.toldAnswers_once`).
+handing of each answer to each session once (`Reachable.answers_handed_once`). An answer names its
+question by the life of the emitted rows log it was asked in and its number, since the lives of
+the two logs are counted apart. A life holds one answer of each question, one emitted life and
+number, at most (`Reachable.answered_once`), for a second answer to a question the life answered
+changes nothing (`sendAnswer_again`). An answer to a life that ended is refused and recorded with
+its question (`sendAnswer_ended`), and none is handed once the life ended (`handAnswer_closed`). A
+life that holds an answer is one that flow code sent a notice (`notified_of_answer`), so the
+journal row of an attempt of that life says `notified`. While the life goes on and holds an answer
+to a question, the tool hands it as it asks (`handAnswer_found`). The tool hands a session only an
+answer that names the emitted life and the number it asks for (`handAnswer_names`), so an answer
+to a question of an earlier emitted life, which a notices log the run could not close keeps in its
+current life, is never handed for a question of a later emitted life with the same number. A new
+session is told only answers of its life that a session was handed, to questions of its emitted
+life, one of each question (`toldAnswers_own`, `Reachable.toldAnswers_once`).
 
 `Contraagent/Runs/Emitted/Numbered.lean`, `Runs/Emitted/Lives.lean` and
 `Runs/Emitted/Ended.lean` prove, of a task's emitted rows, what the file holds in every log
@@ -1065,12 +1074,12 @@ not colliding, that row is the one row of the journal with that id
 
 `Contraagent/Pipeline/Pipeline/Asks.lean` proves what a run does with the questions a task asks
 and the answers flow code gives. Each answer that a key's notices log gained in an invocation
-answers the question it names, which the life of the key's emitted rows that began in the
-invocation holds, and a life holds one answer of each question at most
-(`Reachable.answers_asked`). An answer of flow code to a question the driver gave it that got no
-answer, of a life that goes on, is appended to the task's notices log with the text flow code gave,
-and the tool hands that notice, by its number, to any session of the life that asks
-(`Reachable.answer_handed`): the run sends an answer only as the driver notes its question
+names the life of the key's emitted rows that began in the invocation and a question that life
+holds, and a life holds one answer of each question at most (`Reachable.answers_asked`). An answer
+of flow code to a question the driver gave it that got no answer, of a life that goes on, is
+appended to the task's notices log with the text flow code gave, naming the question by its life
+(`questionLife`) and its number, and the tool hands that notice, by its number, to any session of
+the life that asks for that question (`Reachable.answer_handed`): the run sends an answer only as the driver notes its question
 answered (`Reachable.answersDriven`), and the current life of a log that goes on began in the
 invocation (`Reachable.after`), so it held no answer to the question before. A question that
 comes while no flow call reads its task's questions is answered at once, with no value
@@ -1078,10 +1087,19 @@ comes while no flow call reads its task's questions is answered at once, with no
 of a task a resume skipped, is recorded as refused, with its question, and sent to no life
 (`answer_not_live`, `Reachable.skipped_answers_refused`). When every flow call waits and every task
 still to give its result waits for answers to its questions, and the poll gave the driver every
-row and question of each running task, the close of the questions closes no flow call, leaves no
-question of those tasks with no answer, and puts an answer in the notices log of each life that
-goes on, which the tool hands as it asks (`Reachable.no_deadlock`). An answer is a notice of flow
-code, so the journal row of an attempt whose life got one says `notified` (`answered_notified`),
+row and question of each running task, the close of the questions, whose answers the run writes,
+closes no flow call, leaves no question of those tasks with no answer, and puts an answer in the
+notices log of each life that goes on, which the tool hands as it asks (`Reachable.no_deadlock`).
+Then a question the driver gave that got no answer is answered by the close
+(`Reachable.unanswered_closed`). An answer of flow code that the run could not send, its append
+refused by a full disk or its value not of the kind's model of an answer, changes nothing
+(`answerFailed`): its question keeps no answer, flow code may answer it again, and the close
+answers it (`Reachable.answerFailed_closed`). An answer with no value that the run could not write
+leaves its question with no answer in the driver, which takes back its mark: of a question no flow
+call reads, the notices logs gain nothing (`Reachable.markLost_closed`), and of a question the close
+closed, the close leaves it with no answer (`Reachable.closeLost_closed`); in both, a later close
+answers it once the run is quiescent and polled. An answer is
+a notice of flow code, so the journal row of an attempt whose life got one says `notified` (`answered_notified`),
 a resume never skips that task (`answered_not_skipped`), and the recorded life of every task a
 resume skipped got no answer (`Invocations.skipped_unanswered`). Of such a task, the questions its
 recorded life asked reach the flow code as that life asked them: the life the key's last row names
@@ -1208,11 +1226,18 @@ in a few places on purpose. None of them changes a theorem:
   to wait for answers when a question of it that the driver gave got no answer
   (`answerableBesides`). A task whose agent went on with its work after a window ended counts as
   waiting too, so the run may close its question with no value.
-- An append of a question or of an answer that a full disk refuses while the run goes on is left
-  out, as is every append to the notices logs and the emitted rows logs that fails while the run
-  goes on (`Pipeline/Pipeline.lean`). Nothing is proved of that path: the description does not say
-  that an answer whose append failed reaches the task, nor that the run closes a question whose
-  answer could not be written.
+- An answer of flow code that the run could not write, its append refused by a full disk or its
+  value not of the kind's model of an answer, is described: the code appends the answer before the
+  driver notes its question answered, so `PipelineState.answerFailed` is a step that changes
+  nothing, and `Reachable.answerFailed_closed` proves that the question stays open to the close of
+  the questions. An answer with no value that the run sends itself (`no_reader`, `no_answer`) and
+  that a full disk refuses is described too: the append writes nothing and the driver takes back
+  its mark (`pollAsk`'s `written`, `closeQuestions`'s `lost`, `FlowDriverState.answerLost`), and
+  `Reachable.markLost_closed` and `Reachable.closeLost_closed` prove that the question stays with
+  no answer until a later close answers it. An append of a question that a full disk refuses while
+  the run goes on is left out, as is every other append to the notices logs and the emitted rows
+  logs that fails while the run goes on (`Pipeline/Pipeline.lean`): the description does not say
+  that the run closes a question whose row could not be written.
 - A round of a launch reserves under the run spend cap and settles in the runner's thread, and
   a reservation that does not fit waits there for a settle of another launch. The description
   makes each reservation and each settle a step of a task that runs (`PipelineState.reserve`,
@@ -1472,12 +1497,26 @@ answers `waits`, and the row the code appends of a reservation or of a charge on
 changed is noted in that step. A reservation whose row a full disk refuses is given back and noted
 as no step, and a resume that cannot append its charges begins no invocation: what it wrote goes to
 the resume that follows. Each invocation is played with its own configuration, its run spend cap
-among them. The rows the run's teardown appends as a signal stops it (the notices logs it closes)
+among them. A read of an `Asks` made before the code attaches the driver, which waited, and which
+the attach fed with a question of a task a resume skipped, is noted with the question it got, since
+the description gives the question as the task call gives the task to the queue. The stub agent
+asks through `mcp_server.Asker`, and its question and its reads of the answer are noted from the
+calls that code makes: `EmittedLog.ask` as a `question` step and `runs.notices.hand_answer` as a
+`handAnswer` step, with the life of the question it asks of; an answer of flow code that the run
+could not send is noted as `answerFailed`, and an answer with no value that it could not write as
+the outside's answer of the step of the poll (`written`) or of the close (`lost`).
+The rows the run's teardown appends as a signal stops it (the notices logs it closes)
 are appended in the description by the resume that follows: they are compared there, and not as
-the invocation ends. A run that resumes from another (`resume_from`) is not played. Two more steps of the code are made otherwise, of what `Pipeline/Pipeline.lean` leaves out:
+the invocation ends. A run that resumes from another (`resume_from`) is not played, nor one in
+which a notices log could not be closed: the description's close always closes it. Two more steps of the code are made otherwise, of what `Pipeline/Pipeline.lean` leaves out:
 the journal rows of the attempts before the last of one running period are noted as left out, and
 a marker's place is counted without them; a marker, which the runner's thread writes as the task
-begins to run, is noted in the step of the pass that started the task. A test that changes the
+begins to run, is noted in the step of the pass that started the task. The journal row of an
+attempt that a fresh attempt followed (`RetryingRunner`'s `on_attempt`) marks no result that an
+`Arrivals` gives (`Journal.attempt_of`), so a result deferred after a retried attempt is marked with
+no attempt, as `markOf` says. When the running period ends in a deferral, that row is the key's
+last journal row in the code, which the description leaves out too; it is never ok, so no resume
+skips the task on it. A test that changes the
 run's files between two invocations, to make a write that a power loss cut, gives the resume files
 that no step reaches: the player plays the resume from the files as the code found them (`found`).
 A notice that a person sends with `contraagent notice send` from another process is noted as a step

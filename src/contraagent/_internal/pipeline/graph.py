@@ -97,7 +97,7 @@ from pydantic_core import PydanticSerializationError, to_jsonable_python
 from contraagent._internal.contracts.contract import OutputContract, check_file
 from contraagent._internal.contracts.input_file import BINDINGS, OUT, Bound, InputFile, bind, changed
 from contraagent._internal.contracts.rows import RowsFile, is_rows, row_of, rows_text
-from contraagent._internal.dispatch.flow import EmittedRows, TaskFailed, result_or_raise
+from contraagent._internal.dispatch.flow import Asks, EmittedRows, TaskFailed, result_or_raise
 from contraagent._internal.dispatch.flowloop import not_flow_code
 from contraagent._internal.dispatch.python_task import PythonTaskPayload
 from contraagent._internal.dispatch.records import Frame
@@ -149,7 +149,8 @@ class Pending[Out]:
     the run. A task is never given a `Pending` among its params: that raises TypeError.
 
     While the task runs, an async flow reads the rows it emits (`emitted`, for a kind that
-    declares `emits=`) and sends it notices (`notify`)."""
+    declares `emits=`), reads and answers the questions its coding agent asks (`asks`, for a
+    kind that declares `asks=`) and sends it notices (`notify`)."""
 
     _node: Node
     _graph: Graph
@@ -255,6 +256,38 @@ class Pending[Out]:
         if driver is None:
             raise RuntimeError(f"{self.key}: emitted rows are read in an async flow that Pipeline.run runs")
         return driver.iterate(self)
+
+    def asks(self) -> Asks[Any]:
+        """The questions the task asks while it runs (the stub agent asks with
+        `contraagent.testing.asks`), for flow code to read and answer as they come: `async for
+        ask in pending.asks()` gives each question once, an `Ask` whose `question` is an instance
+        of the model its kind declares (`agent_task(asks=)`), in the order the task asked them,
+        from the first, and ends once the task's result is given; `ask.answer(Answer(...))` sends
+        the answer, an instance of the kind's `answers=` model, which the session that asked is
+        handed. Each call returns a new `Asks`, which reads every question from the first. It
+        waits for no task and queues nothing: `await pending` gives the task's output. Open it in
+        the flow call that calls the task, before that flow call awaits anything, and read it in
+        that flow call: the run answers at once, with no value, a question that comes while no
+        flow call has an open `Asks` of its task. When every flow call waits and every task the
+        flow created that has not given its result yet, queued or running, has a question with
+        no answer, the run answers every question with no answer with no value, so a flow call
+        that awaits the task it must answer does not keep the run waiting. The questions of a
+        task a resume skips come as its skipped result comes, before the result is given.
+        `contraagent docs tasks` (questions) says more of a resume.
+
+        `async with pending.asks() as asks:` stops reading where the block ends; closing it
+        cancels nothing. TypeError for a task whose kind declares no `asks`; RuntimeError
+        outside the code of an async flow that a run drives."""
+        if getattr(self._node.spec, "asks", None) is None:
+            kind = self._node.spec.kind
+            raise TypeError(
+                f"{self.key}: its kind {kind!r} asks no questions; declare the models of a question and of its answer: "
+                f"agent_task({kind!r}, asks=Question, answers=Answer, ...)"
+            )
+        driver = self._graph.driver
+        if driver is None:
+            raise RuntimeError(f"{self.key}: questions are read in an async flow that Pipeline.run runs")
+        return driver.iterate_asks(self)
 
     def notify(self, text: str) -> None:
         """Send the running task a notice from flow code: `text`, which each session of its coding
@@ -686,10 +719,11 @@ class Graph:
         return node.output_path if node is not None else None
 
     def emits(self, task: Task) -> bool:
-        """Whether `task`'s kind declares emitted rows (`agent_task(emits=)`, `@python_task(emits=)`):
-        a life of them begins as it first starts in an invocation, and its journal row names the
-        life of them its attempt belongs to (journal `emitted_life`)."""
-        return self.emits_model(task.key) is not None
+        """Whether `task`'s kind declares emitted rows (`agent_task(emits=)`, `@python_task(emits=)`)
+        or questions (`agent_task(asks=)`), which its emitted rows log holds too: a life of them
+        begins as it first starts in an invocation, and its journal row names the life of them
+        its attempt belongs to (journal `emitted_life`)."""
+        return self.emits_model(task.key) is not None or self.asks_model(task.key) is not None
 
     def spec_of(self, key: str) -> Any:
         """The declaration of the task of `key` (an `AgentTask` or a `PythonTask`); None for a
@@ -702,6 +736,18 @@ class Graph:
         key of no task of the graph."""
         node = self._by_key.get(key)
         return getattr(node.spec, "emits", None) if node is not None else None
+
+    def asks_model(self, key: str) -> type[BaseModel] | None:
+        """The model of the questions the task of `key` asks; None for a kind that asks none, or
+        a key of no task of the graph."""
+        node = self._by_key.get(key)
+        return getattr(node.spec, "asks", None) if node is not None else None
+
+    def answers_model(self, key: str) -> type[BaseModel] | None:
+        """The model of the answers to the questions the task of `key` asks; None for a kind
+        that asks none, or a key of no task of the graph."""
+        node = self._by_key.get(key)
+        return getattr(node.spec, "answers", None) if node is not None else None
 
     def output_reads(self, task: Task) -> bool:
         """Whether `task`'s output file reads under its current output schema, as the flow

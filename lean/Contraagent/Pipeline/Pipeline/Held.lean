@@ -85,7 +85,7 @@ theorem FlowHeld.calm {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c) (row
   h.quiet row notReopened notFlow fun ended => .inl (by rwa [closed_append_other L row notClosed notReopened] at ended)
 
 /-- A notice of flow code, or an answer, sent while the current life goes on. -/
-theorem FlowHeld.flow {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c) (text : String) (answers : Option Nat)
+theorem FlowHeld.flow {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c) (text : String) (answers : Option (Nat × Nat))
     (open_ : Notices.closed L = false) : FlowHeld B (L ++ [.sent .flow text answers]) c := by
   obtain ⟨Y, Z, is, noFlow, noLife⟩ := h.split
   refine ⟨⟨Y, Z ++ [.sent .flow text answers], by rw [is]; simp, noFlow, by simpa using noLife⟩, fun _ ended => ?_⟩
@@ -133,8 +133,8 @@ theorem FlowHeld.send {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c) (sen
     · exact h.calm _ (by simp) (by simp) (by simp)
 
 /-- An answer: sent while the current life goes on, or refused and recorded. -/
-theorem FlowHeld.sendAnswer {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c) (question : Nat) (text : String)
-    (ended : Bool) : FlowHeld B (Notices.sendAnswer question text ended L).1 c := by
+theorem FlowHeld.sendAnswer {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c) (life question : Nat) (text : String)
+    (ended : Bool) : FlowHeld B (Notices.sendAnswer life question text ended L).1 c := by
   unfold Notices.sendAnswer
   split
   · exact h
@@ -142,11 +142,11 @@ theorem FlowHeld.sendAnswer {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c
     · exact h.calm _ (by simp) (by simp) (by simp)
     · rename_i open_
       simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at open_
-      exact h.flow text (some question) open_.2
+      exact h.flow text (some (life, question)) open_.2
 
 /-- The tool's handing of an answer. -/
 theorem FlowHeld.handAnswer {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c) (session : String)
-    (question : Nat) : FlowHeld B (Notices.handAnswer session question L).1 c := by
+    (life question : Nat) : FlowHeld B (Notices.handAnswer session life question L).1 c := by
   unfold Notices.handAnswer
   split
   · exact h
@@ -370,7 +370,7 @@ theorem FlowsHeld.taskCall {cfg : PipelineConfig} {began s : PipelineState} (h :
 /-- An answer and a change of the driver about the questions keep what `FlowHeld` says. -/
 theorem flowsHeld_asksKeep (cfg : PipelineConfig) (began : PipelineState) : AsksKeep cfg (FlowsHeld cfg began) :=
   ⟨fun _ _ _ h => h, fun _ key number text ended h =>
-    h.withNotices ended key _ (Notices.sendAnswer_grows _ _ _) ((h key).sendAnswer number text _)⟩
+    h.withNotices ended key _ (Notices.sendAnswer_grows _ _ _ _) ((h key).sendAnswer _ number text _)⟩
 
 /-- In every state an invocation reaches, when the ids `uuid4` made in it do not collide, every
 key's notices log holds what `FlowHeld` says, of the log the invocation began with and of the
@@ -496,15 +496,15 @@ theorem Reachable.flowsHeld {cfg : PipelineConfig} {began : PipelineState} {ids 
   | reserve _ _ _ _ ih => intro apart; exact ih apart
   | settle _ _ _ _ ih => intro apart; exact ih apart
   | question _ _ _ _ _ _ _ ih => intro apart; exact ih apart
-  | pollAsk key reached _ _ ih => intro apart; exact (flowsHeld_asksKeep cfg _).pollAsk reached.logsEnded (ih apart) key
-  | handAnswer key session number reached _ _ ih =>
+  | pollAsk key written reached _ _ ih => intro apart; exact (flowsHeld_asksKeep cfg _).pollAsk reached.logsEnded (ih apart) key written
+  | handAnswer key session life number reached _ _ ih =>
     intro apart
-    exact (ih apart).withNotices reached.logsEnded key _ (Notices.handAnswer_grows session number)
-      ((ih apart key).handAnswer session number)
+    exact (ih apart).withNotices reached.logsEnded key _ (Notices.handAnswer_grows session life number)
+      ((ih apart key).handAnswer session life number)
   | answer key number text reached ih =>
     intro apart; exact (flowsHeld_asksKeep cfg _).answer reached.logsEnded (ih apart) key number text
-  | closeQuestions ready reached ih =>
-    intro apart; exact (flowsHeld_asksKeep cfg _).closeQuestions reached.logsEnded (ih apart) ready
+  | closeQuestions ready lost reached ih =>
+    intro apart; exact (flowsHeld_asksKeep cfg _).closeQuestions reached.logsEnded (ih apart) ready lost
   | iterateAsks env call key reached holds ih =>
     intro apart
     exact (ih apart).drive reached.components.queue reached.logsEnded env _ _

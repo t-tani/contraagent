@@ -65,6 +65,61 @@
       "title": "LifeEnded",
       "type": "object"
     },
+    "QuestionAsked": {
+      "description": "A question the task's coding agent asked flow code in a life, through the `ask` tool,\nchecked against the model its kind declares (`agent_task(asks=)`). A question with the JSON of\none the life holds is not written again: the tool waits for the answer to that one.",
+      "properties": {
+        "life": {
+          "description": "the life it was asked in",
+          "minimum": 0,
+          "title": "Life",
+          "type": "integer"
+        },
+        "asked": {
+          "const": true,
+          "title": "Asked",
+          "type": "boolean"
+        },
+        "number": {
+          "description": "its number among the questions of the life, from 0, apart from the rows",
+          "minimum": 0,
+          "title": "Number",
+          "type": "integer"
+        },
+        "attempt": {
+          "description": "the attempt of the task that asked it, from 0",
+          "minimum": 0,
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "session": {
+          "description": "the session of its coding agent that asked it",
+          "title": "Session",
+          "type": "string"
+        },
+        "question": {
+          "additionalProperties": true,
+          "description": "the question's JSON, an instance of the model its kind declares",
+          "title": "Question",
+          "type": "object"
+        },
+        "at": {
+          "description": "when the line was written, in ISO 8601",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "life",
+        "asked",
+        "number",
+        "attempt",
+        "session",
+        "question",
+        "at"
+      ],
+      "title": "QuestionAsked",
+      "type": "object"
+    },
     "RowEmitted": {
       "description": "A row the task emitted into a life, checked against the model its kind declares\n(`agent_task(emits=)`, `@python_task(emits=)`); final once written.",
       "properties": {
@@ -124,8 +179,11 @@
     },
     {
       "$ref": "#/$defs/LifeEnded"
+    },
+    {
+      "$ref": "#/$defs/QuestionAsked"
     }
   ],
-  "description": "One line of `runs/<run>/emitted/<key>.jsonl`, the rows the task of `<key>` emitted while\nit ran (`<key>` as a file name: `runs.layout.file_name`): a life began, a row, or a life\nended. A reader passes over a line of another shape.",
+  "description": "One line of `runs/<run>/emitted/<key>.jsonl`, the rows the task of `<key>` emitted while\nit ran and the questions its coding agent asked (`<key>` as a file name:\n`runs.layout.file_name`): a life began, a row, a life ended, or a question. A reader passes\nover a line of another shape.",
   "title": "EmittedLogRow"
 }

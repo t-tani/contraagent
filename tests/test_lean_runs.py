@@ -41,6 +41,7 @@ run_flows = _load("run_flows")
 #: boxes, runners that raise, services, and a run that a signal stops.
 WIRING = (
     "tests/test_rows_and_notices.py",
+    "tests/test_asks.py",
     "tests/test_arrivals.py",
     "tests/test_run_spend_cap.py",
     "tests/test_spend_cap.py",

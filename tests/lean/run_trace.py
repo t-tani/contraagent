@@ -61,6 +61,8 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel
+
 import contraagent._internal.dispatch.code as code_module
 import contraagent._internal.dispatch.flow as flow_module
 import contraagent._internal.dispatch.queue as queue_module
@@ -202,6 +204,12 @@ STEP_FIELDS: dict[str, Any] = {
     "appending": None,
     "config": None,
     "found": None,
+    "same": [],
+    "question": None,
+    "asks": None,
+    "life": 0,
+    "written": True,
+    "lost": [],
 }
 
 
@@ -230,16 +238,27 @@ def notice_row(row: dict[str, Any]) -> list[Any]:
     """A row of a notices log as the player writes it (`Conformance.Notices.rowJson`)."""
     if isinstance(row.get("sent"), str):
         sender = row.get("sender", "person")
+        if "answers" in row:
+            return ["sent", row["sent"], sender, _named(row["answers"])]
         return ["sent", row["sent"]] if sender == "person" else ["sent", row["sent"], sender]
     if "handed" in row:
         return ["handed", row["session"], row["point"], row["handed"]]
     if "refused" in row:
+        if "answers" in row:
+            return ["refused", row["refused"], row["text"], row.get("length"), _named(row["answers"])]
         return ["refused", row["refused"], row["text"], *([row["length"]] if "length" in row else [])]
     if row.get("closed") is True:
         return ["closed"]
     if row.get("reopened") is True:
         return ["reopened"]
+    if "answered" in row:
+        return ["answered", row["session"], row["answered"]]
     return ["unknown", row]
+
+
+def _named(question: Any) -> Any:
+    """The question an answer's row names, as the player writes it: `[life, number]`."""
+    return [question.get("life"), question.get("number")] if isinstance(question, dict) else question
 
 
 def emitted_row(row: dict[str, Any]) -> list[Any]:
@@ -248,6 +267,8 @@ def emitted_row(row: dict[str, Any]) -> list[Any]:
         return ["began", row["life"]]
     if row.get("ended") is True:
         return ["ended", row["life"], row["count"]]
+    if row.get("asked") is True:
+        return ["asked", row["life"], row.get("number"), row.get("attempt"), row.get("session")]
     return ["emitted", row.get("life"), row.get("seq"), row.get("attempt"), row.get("session")]
 
 
@@ -505,6 +526,7 @@ class RunTrace:
         self.task_steps: dict[str, Step] = {}  # by task id: the task call that made it
         self.cancel_steps: dict[str, Step] = {}  # by key: the step that cancelled it before the attach
         self.max_emitted: dict[str, int | None] = {}
+        self.max_asks: dict[str, int | None] = {}
         self.caps: dict[str, tuple[int | None, int | None]] = {}
         self.complete = False
         self.outside: list[str] = []  # what the description does not describe, which the run met
@@ -669,6 +691,7 @@ LARGEST, CAUGHT = 300, 60
 NOT_DESCRIBED = "it resumes from another run (resume_from), which the description does not describe"
 NOT_NOTED = "it begins with a run directory that no noted invocation wrote"
 TOO_LARGE = f"it has more than {LARGEST} tasks"
+NOT_CLOSED = "a notices log could not be closed, which the description's close always does"
 
 
 _GRAPH_REFUSALS = {
@@ -909,7 +932,12 @@ def install(rec: Recorder) -> None:
 
         def changing(log: Any, real: Any = getattr(notices_log, name), name: str = name) -> Any:
             with rec.write("notices", key=keyed(log, "notices"), what=name):
-                return real(log)
+                try:
+                    return real(log)
+                except OSError:
+                    if name == "close" and rec.current is not None:
+                        rec.current.outside.append(NOT_CLOSED)
+                    raise
 
         rec._patch(notices_log, name, changing)
 
@@ -934,6 +962,77 @@ def install(rec: Recorder) -> None:
             return real_emit(self, row_json, max_emitted=max_emitted, attempt=attempt, session=session)
 
     rec._patch(emitted_log.EmittedLog, "emit", emit)
+
+    # --- the questions and their answers
+
+    real_ask = emitted_log.EmittedLog.ask
+
+    def ask(self: Any, question_json: Any, *, max_asks: Any, attempt: int, session: str) -> Any:
+        """A question of a running task (`question`): the outside's answer `same` is the question
+        of the life that has its value, which the code answered without appending a row."""
+        key = keyed(self.path, "emitted")
+        trace = rec.current
+        if trace is not None and key is not None:
+            trace.max_asks[key] = max_asks
+        with rec.step("question", "task", key=key or "", attempt=attempt, session=session) as step:
+            size = _size(self.path)
+            got = real_ask(self, question_json, max_asks=max_asks, attempt=attempt, session=session)
+            if step is not None:
+                step.fields["same"] = [got] if isinstance(got, int) and _size(self.path) == size else []
+            return got
+
+    rec._patch(emitted_log.EmittedLog, "ask", ask)
+
+    real_hand_answer = notices_log.hand_answer
+
+    def hand_answer(log: Any, session: str, life: int, question: int) -> Any:
+        with rec.step("handAnswer", "task", key=keyed(log, "notices") or "", session=session, life=life, question=question):
+            return real_hand_answer(log, session, life, question)
+
+    rec._patch(notices_log, "hand_answer", hand_answer)
+
+    real_send_answer = notices_log.send_answer
+
+    def send_answer(log: Any, life: int, question: int, text: str, *, ended: bool = False) -> Any:
+        keyed(log, "notices")  # written in the step of the answer, of the poll or of the close
+        return real_send_answer(log, life, question, text, ended=ended)
+
+    rec._patch(notices_log, "send_answer", send_answer)
+
+    real_send_mark = pipeline_module._Wiring._send_mark
+
+    def send_mark(self: Any, key: str, number: int, text: str) -> bool:
+        """An answer with no value that could not be written: the outside's answer of the step of
+        the poll (`written`) or of the close (`lost`)."""
+        written = real_send_mark(self, key, number, text)
+        step = rec.local_step()
+        if step is not None and not written:
+            if step.op == "pollAsk":
+                step.fields["written"] = False
+            elif step.op == "closeQuestions":
+                step.fields["lost"] = [*step.fields.get("lost", []), [key, number]]
+        return written
+
+    rec._patch(pipeline_module._Wiring, "_send_mark", send_mark)
+
+    real_poll_ask = pipeline_module._Wiring.poll_ask
+
+    def poll_ask(self: Any, key: str) -> bool:
+        with rec.step("pollAsk", "task", key=key):
+            return real_poll_ask(self, key)
+
+    rec._patch(pipeline_module._Wiring, "poll_ask", poll_ask)
+
+    real_close_questions = pipeline_module._Wiring.close_questions
+
+    def close_questions(self: Any) -> None:
+        assert self.driver is not None
+        with rec.step("closeQuestions", "driver", flag=bool(self.driver._loop.ready())) as step:
+            if step is not None:
+                step.answer = []  # none, unless the driver closes some (`TracedDriver.close_questions`)
+            real_close_questions(self)
+
+    rec._patch(pipeline_module._Wiring, "close_questions", close_questions)
 
     for name in ("begin", "finish"):
 
@@ -1443,6 +1542,55 @@ def install_driver(rec: Recorder) -> None:
             with rec.step("closeRows", "driver", rows=rows.id):
                 super()._close_rows(rows)
 
+        def iterate_asks(self, item: Any) -> Any:
+            task = self._waits_for(item)
+            with rec.step("iterateAsks", "driver", call=call_id(self), key=task.key) as step:
+                asks = super().iterate_asks(item)
+                if step is not None:
+                    step.answer = asks.id
+                return asks
+
+        def _next_ask(self, asks: Any) -> Any:
+            with rec.step("nextAsk", "driver", call=call_id(self), asks=asks.id) as step:
+                try:
+                    got = super()._next_ask(asks)
+                except RuntimeError:
+                    if step is not None:
+                        step.answer = "refused"
+                    raise
+                if step is not None:
+                    step.answer = "ended" if got is None else got if isinstance(got, int) else "waits"
+                return got
+
+        def _close_asks(self, asks: Any) -> None:
+            with rec.step("closeAsks", "driver", asks=asks.id):
+                super()._close_asks(asks)
+
+        def _answer_question(self, key: str, number: int, answer: Any) -> None:
+            """An answer of flow code (`answer`), with the text the run writes of it; one that the
+            run could not write, or whose value it refused, changes nothing (`answerFailed`)."""
+            text = answer.model_dump_json(by_alias=True) if isinstance(answer, BaseModel) else ""
+            with rec.step("answer", "driver", key=key, question=number, text=text) as step:
+                try:
+                    super()._answer_question(key, number, answer)
+                except RuntimeError:  # the driver refuses it
+                    if step is not None:
+                        step.answer = False
+                    raise
+                except Exception:
+                    if step is not None:
+                        step.op, step.answer = "answerFailed", None
+                    raise
+                if step is not None:
+                    step.answer = True
+
+        def close_questions(self) -> list[tuple[str, int]]:
+            closed = super().close_questions()
+            step = rec.local_step()
+            if step is not None and step.op == "closeQuestions":
+                step.answer = [list(q) for q in closed]
+            return closed
+
         def started(self, key: str) -> None:
             step = rec.local_step()
             if step is not None and step.kind == "queue":  # a step of its own, after the pass
@@ -1555,11 +1703,21 @@ def install_driver(rec: Recorder) -> None:
             trace = rec.current
             if trace is None:
                 return super().attach(queue)
+            # The `Asks` that wait as the queue takes the tasks of the outbox: one the attach feeds
+            # with a question of a task a resume skipped got it as the description's task call gives
+            # the task to the queue, before its read; its read is noted with the question it got.
+            waiting = {asks._id: asks._taken for asks in self._asks if asks._waits()}
             with rec.lock:
                 trace.snapshot(Step("attach", "write"))  # nothing is written between steps
                 trace.attaching = True
                 try:
                     super().attach(queue)
+                    for step in reversed(trace.steps):  # the last read of each `Asks` that waits
+                        if step.op != "nextAsk" or step.fields["asks"] not in waiting:
+                            continue
+                        asks, taken = self._asks[step.fields["asks"]], waiting.pop(step.fields["asks"])
+                        if step.answer == "waits" and not asks._waits() and asks._taken > taken:
+                            step.answer = taken
                 finally:
                     here = rec.local_step()
                     if here is not None:
@@ -1632,6 +1790,7 @@ def end_invocation(trace: RunTrace) -> None:
             },
             "emits": emits,
             "maxEmitted": [[k, v] for k, v in trace.max_emitted.items()],
+            "maxAsks": [[k, v] for k, v in trace.max_asks.items()],
             "maxNotices": [[k, c[0]] for k, c in trace.caps.items()],
             "maxLength": [[k, c[1]] for k, c in trace.caps.items()],
             "maxRunSpend": usd(spend.cap),
@@ -1655,6 +1814,9 @@ def driver_state(driver: Any) -> dict[str, Any]:
             [m._id, m._call.id, m._number, [{"key": i.key, "row": i.row} for i in m._taken], m._follows, m.state, m._waits()]
             for m in driver._arrivals
         ],
+        "asksGiven": dict(driver._asks_given),
+        "asksMade": [[a._id, a.key, list(a.numbers), a.state, a._waits()] for a in driver._asks],
+        "answered": [[key, number] for key, number in driver._answered],
     }
 
 
@@ -1940,6 +2102,9 @@ def _same_state(record: dict[str, Any], lean: dict[str, Any], code: dict[str, An
             "calls": (lean["calls"], driver["calls"]),
             "rows": (lean["rows"], driver["rows"]),
             "arrivalsMade": (lean["arrivalsMade"], driver["arrivalsMade"]),
+            "asksGiven": (dict(lean["asksGiven"]), driver["asksGiven"]),
+            "asksMade": (lean["asksMade"], driver["asksMade"]),
+            "answered": (lean["answered"], driver["answered"]),
         }
     for name, (a, b) in pairs.items():
         if a != b:
@@ -1976,7 +2141,7 @@ exe = _exe()
 def playable(traces: list[RunTrace]) -> list[Settled]:
     """The traces the player can play: of runs whose first invocation the recorder noted from its
     start."""
-    return [Settled(t) for t in traces if t.configs and not {NOT_DESCRIBED, NOT_NOTED, TOO_LARGE} & set(t.outside)]
+    return [Settled(t) for t in traces if t.configs and not {NOT_DESCRIBED, NOT_NOTED, TOO_LARGE, NOT_CLOSED} & set(t.outside)]
 
 
 def as_json(settled: Settled) -> dict[str, Any]:

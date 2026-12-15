@@ -372,6 +372,15 @@ whose pipeline is given `backends=stub.backends()` runs its Python tasks' functi
 rows and read notices as in any run, and the test sends notices with `contraagent notice send`
 from another process (`subprocess.run`), once the run's plan names the task.
 
+For a kind that [asks flow code questions](tasks.md#questions-a-task-asks-flow-code),
+`asks(question, then)` asks `question`, which is appended to the task's emitted rows log, and
+waits for the answer in the task's notices log. The launch then goes on with the reply that `then(answer)`
+returns, where `answer` is the answer's JSON, or None for an answer with no value; another
+`asks(...)` asks the next question. For the review of `examples/ask/flow.py`, a reply
+`asks(RunTests(tests="tests/test_cache.py"), lambda answer: Review(approve=bool(answer and answer["passed"]), notes=[]))`
+asks for the tests to be run and writes the review from the answer. A test whose pipeline is
+given `backends=stub.backends()` runs the Python task that answers.
+
 ::code{file="examples/demo/test_demo.py" from="def summary(launch):" to="@pytest.fixture"}
 
 Every launch is recorded (`stub.launches`, `stub.launches_of(key)`): which

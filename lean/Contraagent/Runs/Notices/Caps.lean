@@ -96,10 +96,10 @@ inductive Capped (m : Nat) : List NoticeRow → Prop
       Capped m log → Capped m (take session point log).1
   | close (log : List NoticeRow) : Capped m log → Capped m (close log)
   | reopen (log : List NoticeRow) : Capped m log → Capped m (reopen log)
-  | sendAnswer (log : List NoticeRow) (question : Nat) (text : String) (ended : Bool) :
-      Capped m log → Capped m (sendAnswer question text ended log).1
-  | handAnswer (log : List NoticeRow) (session : String) (question : Nat) :
-      Capped m log → Capped m (handAnswer session question log).1
+  | sendAnswer (log : List NoticeRow) (life question : Nat) (text : String) (ended : Bool) :
+      Capped m log → Capped m (sendAnswer life question text ended log).1
+  | handAnswer (log : List NoticeRow) (session : String) (life question : Nat) :
+      Capped m log → Capped m (handAnswer session life question log).1
 
 theorem Capped.reachable {m : Nat} {log : List NoticeRow} (h : Capped m log) : Reachable log := by
   induction h with
@@ -108,8 +108,8 @@ theorem Capped.reachable {m : Nat} {log : List NoticeRow} (h : Capped m log) : R
   | take log session point _ ih => exact .take log session point ih
   | close log _ ih => exact .close log ih
   | reopen log _ ih => exact .reopen log ih
-  | sendAnswer log question text ended _ ih => exact .sendAnswer log question text ended ih
-  | handAnswer log session question _ ih => exact .handAnswer log session question ih
+  | sendAnswer log life question text ended _ ih => exact .sendAnswer log life question text ended ih
+  | handAnswer log session life question _ ih => exact .handAnswer log session life question ih
 
 /-- When every send of a life passes the cap `maxNotices = some m`, the life holds at most
 `m` notices. -/
@@ -145,12 +145,12 @@ theorem Capped.held_le {m : Nat} {log : List NoticeRow} (h : Capped m log) : hel
     split
     · simp [held_append_row, holds]
     · exact ih
-  | sendAnswer log question text ended _ ih =>
+  | sendAnswer log life question text ended _ ih =>
     unfold Notices.sendAnswer
     split
     · exact ih
     · split <;> simpa [held_append_row, holds] using ih
-  | handAnswer log session question _ ih =>
+  | handAnswer log session life question _ ih =>
     unfold Notices.handAnswer
     split
     · exact ih

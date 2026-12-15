@@ -1,6 +1,6 @@
-"""The emitted rows of a task: the rows it emits one by one while it runs, the life of the task
-each of them belongs to, what a new session of the task is told of them, and what a resume
-reads of them (`emitted/<file_name(key)>.jsonl`).
+"""The emitted rows of a task: the rows it emits one by one while it runs, the questions its
+coding agent asks flow code, the life of the task each of them belongs to, what a new session of
+the task is told of them, and what a resume reads of them (`emitted/<file_name(key)>.jsonl`).
 
 A task whose kind declares emitted rows emits each through contraagent's MCP tool `emit`
 (an agent task) or `contraagent.emit` (a Python task), which checks the row against the
@@ -17,19 +17,33 @@ hop or attempt is a new session of the coding agent, which holds none of what th
 before it did; as it starts, it is told the rows of the current life (`told`), so that it
 does not emit them again, and a Python task's attempt reads them (`contraagent.emitted`).
 
+An agent task whose kind declares questions (`asks=`) asks each through contraagent's MCP tool
+`ask`, which checks it against the kind's schema before it reaches `ask` here and then waits
+for flow code's answer in the task's notices log (`runs/notices.py`). A question is a row of
+the log too, numbered from 0 among the questions of its life, apart from the emitted rows: it
+changes no number of a row and no count of an `ended` row. It is refused as an emit is, under
+the kind's cap `max_asks`. A question equal to one the life holds (their JSON compared in a
+canonical form, `same_json`) is not appended again: the tool waits for the answer to that one,
+so an agent that asks again with the same question once the tool's window passed waits for
+the same answer. A new session is told the questions of the current life (`told_asks`), and a
+resume gives the flow driver the count of the questions of a complete life (`asks_count_of`).
+
 Each change appends one row under the lock of the run's emitted rows (`files.folder_locked`,
 on `emitted/.lock`, so a reader of a log is never refused it), with the row on disk when it
 returns, so the tool calls of one launch that run at once and the run's own writes change a
 log one after another. Before it reads the log, a change ends a last line whose write was
 cut (`files.end_line`), so the rows it numbers by are what every later read reads. A row is
-one of three:
+one of four:
 
     {"life": 0, "began": true, "at": "..."}                                    the life 0 begins
     {"life": 0, "seq": 0, "attempt": 0, "session": "0.1a2b3c", "row": {...}, "at": "..."}
     {"life": 0, "ended": true, "count": 1, "at": "..."}                        the life 0 ended with 1 row
+    {"life": 0, "asked": true, "number": 0, "attempt": 0, "session": "0.1a2b3c", "question": {...}, "at": "..."}
 
 The second is the row numbered `seq` in its life, emitted by the session `session` of the
-attempt `attempt`; `row` is its JSON. A reader passes over a row of another shape.
+attempt `attempt`; `row` is its JSON. The fourth is the question numbered `number` among the
+questions of its life, asked by the session `session` of the attempt `attempt`; `question` is
+its JSON. A reader passes over a row of another shape.
 
 A holder that reads a log again and again keeps an `EmittedLog` of it, which reads only the
 lines appended since its last read, by the byte offset it reached, and reads the log again
@@ -39,7 +53,10 @@ attempt of a Python task each keep one. What it reads is what a read of the whol
 `lean/Contraagent/Runs/Emitted.lean` describes this module, and the files of
 `lean/Contraagent/Runs/Emitted/` prove that the rows of each life are numbered 0, 1, … in
 the order they were emitted, that a life ends once with the rows it holds, and that a new
-session is told every row of its life emitted before it started, each once, in order.
+session is told every row of its life emitted before it started, each once, in order;
+`Runs/Emitted/Asks.lean` proves that the questions of each life are numbered 0, 1, … in the
+order they were asked, under the cap, none after the life ended, and that a question asked
+again waits for the answer to the first.
 """
 
 from __future__ import annotations
@@ -90,6 +107,20 @@ class Ended:
     count: int
 
 
+@dataclass(frozen=True)
+class Asked:
+    """A question the task's coding agent asked, as its log holds it: the life it was asked
+    in, its number among the questions of that life, the attempt and the session that asked
+    it, its JSON and when."""
+
+    life: int
+    number: int
+    attempt: int
+    session: str
+    question: Any
+    at: str
+
+
 def path_of(run_dir: str | os.PathLike[str], key: str) -> Path:
     """The emitted rows log of task `key` in `run_dir`."""
     return Path(run_dir) / layout.emitted(key)
@@ -100,7 +131,7 @@ def _whole(value: object) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
-def _parse_row(row: Mapping[str, Any]) -> Began | Emitted | Ended | None:
+def _parse_row(row: Mapping[str, Any]) -> Began | Emitted | Ended | Asked | None:
     life = row.get("life")
     if not _whole(life):
         return None
@@ -109,12 +140,17 @@ def _parse_row(row: Mapping[str, Any]) -> Began | Emitted | Ended | None:
     if row.get("ended") is True:
         return Ended(life, row["count"]) if _whole(row.get("count")) else None
     seq, attempt, session = row.get("seq"), row.get("attempt"), row.get("session")
+    if row.get("asked") is True:
+        number = row.get("number")
+        if _whole(number) and _whole(attempt) and isinstance(session, str) and "question" in row:
+            return Asked(life, number, attempt, session, row["question"], str(row.get("at", "")))
+        return None
     if _whole(seq) and _whole(attempt) and isinstance(session, str) and "row" in row:
         return Emitted(life, seq, attempt, session, row["row"], str(row.get("at", "")))
     return None
 
 
-def parse(rows: Iterable[Mapping[str, Any]]) -> list[Began | Emitted | Ended]:
+def parse(rows: Iterable[Mapping[str, Any]]) -> list[Began | Emitted | Ended | Asked]:
     """The rows of an emitted rows log that `rows` hold, in their order; a row of another shape
     is passed over."""
     return [parsed for row in rows if (parsed := _parse_row(row)) is not None]
@@ -125,6 +161,18 @@ def _room(max_emitted: int | None, held: int) -> bool:
     return max_emitted is None or held < max_emitted
 
 
+def canonical(value: Any) -> str:
+    """The canonical form of a JSON value, by which two questions are compared: its keys sorted,
+    no spaces."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def same_json(a: Any, b: Any) -> bool:
+    """Whether two JSON values are the same question (the description's `same`): their canonical
+    forms are equal."""
+    return canonical(a) == canonical(b)
+
+
 def _append(log: Path, row: dict[str, Any]) -> None:
     append_lines(log, [json.dumps({**row, "at": times.now_iso()}, ensure_ascii=False)], fsync=True)
 
@@ -133,8 +181,8 @@ class EmittedLog:
     """One task's emitted rows log, read by its place (`files.read_on`): each read reads the
     complete lines appended since the one before, and keeps what the description reads of the
     log (`lean/Contraagent/Runs/Emitted.lean`): how many lives began (`lives`), the life the
-    last `began` row names (`currentLife`), the rows of each life (`rowsOf`) and the count of
-    its first `ended` row (`endsOf`). A log that was replaced or written anew is read again from
+    last `began` row names (`currentLife`), the rows of each life (`rowsOf`), the questions of
+    each life (`asksOf`) and the count of its first `ended` row (`endsOf`). A log that was replaced or written anew is read again from
     its start, and an absent one is empty. So a holder that reads one log again and again (the
     run's poll, the `emit` tool of a session, the attempt of a Python task) reads each row once,
     and N rows cost it time linear in N, where reading the whole log each time would cost N².
@@ -153,6 +201,7 @@ class EmittedLog:
         self._lives = 0
         self._current: int | None = None
         self._rows: dict[int, list[Emitted]] = {}
+        self._asks: dict[int, list[Asked]] = {}
         self._ends: dict[int, int] = {}
 
     def _read(self) -> None:
@@ -163,7 +212,7 @@ class EmittedLog:
         except FileNotFoundError:
             lines, place, again = [], None, True
         if again:
-            self._lives, self._current, self._rows, self._ends = 0, None, {}, {}
+            self._lives, self._current, self._rows, self._asks, self._ends = 0, None, {}, {}, {}
         self._place = place
         for row in parse(iter_rows(lines)):
             if isinstance(row, Began):
@@ -171,6 +220,8 @@ class EmittedLog:
                 self._current = row.life
             elif isinstance(row, Emitted):
                 self._rows.setdefault(row.life, []).append(row)
+            elif isinstance(row, Asked):
+                self._asks.setdefault(row.life, []).append(row)
             else:
                 self._ends.setdefault(row.life, row.count)
 
@@ -197,6 +248,19 @@ class EmittedLog:
             self._read()
             return () if self._current is None else self._rows.get(self._current, ())
 
+    def asks_of(self, life: int) -> Sequence[Asked]:
+        """The questions asked in `life` (`asksOf`), in the order of the log."""
+        with self._lock:
+            self._read()
+            return self._asks.get(life, ())
+
+    def told_asks(self) -> Sequence[Asked]:
+        """The questions a new session of the task is told as it starts (`toldAsks`), beside the
+        rows: those of the current life, in the order of the log; none when no life began."""
+        with self._lock:
+            self._read()
+            return () if self._current is None else self._asks.get(self._current, ())
+
     def complete(self, life: int) -> bool:
         """Whether `life` is complete (`complete`): it has an `ended` row. A life that the run's
         end cut has none."""
@@ -211,6 +275,14 @@ class EmittedLog:
         with self._lock:
             self._read()
             return self._ends.get(life)
+
+    def asks_count_of(self, life: int) -> int | None:
+        """What a resume gives the flow driver of the questions of a task it skips, whose last
+        journal row names `life` (`asksCountOf`): the number of questions of that life, when the
+        life is complete; None when it is not."""
+        with self._lock:
+            self._read()
+            return len(self._asks.get(life, ())) if life in self._ends else None
 
     # The changes, each one appended row under the lock.
 
@@ -251,6 +323,36 @@ class EmittedLog:
             _append(self.path, {"life": life, "seq": held, "attempt": attempt, "session": session, "row": row_json})
             return held
 
+    def ask(self, question_json: Any, *, max_asks: int | None, attempt: int, session: str) -> int | Refusal:
+        """Ask a question (`ask`, the MCP tool `ask`), whose JSON is `question_json`, of the
+        session `session` of the attempt `attempt` into the current life, under the cap
+        `max_asks` of the task's kind (None: no cap): the number of the question whose answer
+        the tool waits for, or why it is refused, as an emit is (`not_begun`, `ended`, `full`),
+        and nothing is written. When the life holds a question with the same JSON (`same_json`),
+        that question's number, and nothing is written; else the number of questions the life
+        held, and the question is appended under it."""
+        if not self.path.exists():
+            return "not_begun"
+        with self._locked():
+            life = self._current
+            if life is None:
+                return "not_begun"
+            if life in self._ends:
+                return "ended"
+            held = self._asks.get(life, [])
+            asked = canonical(question_json)
+            for question in held:
+                if canonical(question.question) == asked:
+                    return question.number
+            if not _room(max_asks, len(held)):
+                return "full"
+            number = len(held)
+            _append(
+                self.path,
+                {"life": life, "asked": True, "number": number, "attempt": attempt, "session": session, "question": question_json},
+            )
+            return number
+
     def finish(self) -> None:
         """End the current life (`finish`), with how many rows it emitted: nothing when no life
         began or the current life ended."""
@@ -278,6 +380,26 @@ def rows_of(log: str | os.PathLike[str], life: int) -> list[Emitted]:
 def told(log: str | os.PathLike[str]) -> list[Emitted]:
     """`EmittedLog.told` of the log at `log`."""
     return list(EmittedLog(log).told())
+
+
+def asks_of(log: str | os.PathLike[str], life: int) -> list[Asked]:
+    """`EmittedLog.asks_of` of the log at `log`."""
+    return list(EmittedLog(log).asks_of(life))
+
+
+def told_asks(log: str | os.PathLike[str]) -> list[Asked]:
+    """`EmittedLog.told_asks` of the log at `log`."""
+    return list(EmittedLog(log).told_asks())
+
+
+def asks_count_of(log: str | os.PathLike[str], life: int) -> int | None:
+    """`EmittedLog.asks_count_of` of the log at `log`."""
+    return EmittedLog(log).asks_count_of(life)
+
+
+def ask(log: str | os.PathLike[str], question_json: Any, *, max_asks: int | None, attempt: int, session: str) -> int | Refusal:
+    """`EmittedLog.ask` of the log at `log`."""
+    return EmittedLog(log).ask(question_json, max_asks=max_asks, attempt=attempt, session=session)
 
 
 def complete(log: str | os.PathLike[str], life: int) -> bool:

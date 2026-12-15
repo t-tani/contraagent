@@ -90,6 +90,7 @@ class Flow:
 
 FLOWS = [
     Flow("analysis", "flow", "analyse", {"bundles": ["q3", "q4"]}),
+    Flow("ask", "flow", "review_all", {"changes": ["c1", "c2"]}),
     Flow("before", "flow", "backlogs", {"topics": {"search": ["faster index"], "billing": ["invoices by email"]}}),
     Flow("cancel", "flow", "review", {"change": "c1"}),
     Flow("cancel", "flow", "review", {"change": "c1"}, scenario="block"),

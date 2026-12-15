@@ -394,10 +394,10 @@ theorem Reachable.unfinished_began {cfg : PipelineConfig} {began : PipelineState
   | notify _ _ _ ih => exact ih
   | resume _ _ _ _ _ _ => rfl
   | question _ _ _ _ _ _ _ ih => exact ih
-  | @pollAsk _ _ s key _ _ _ ih => rw [pollAsk_step cfg s key]; exact ih
-  | handAnswer _ _ _ _ _ _ ih => exact ih
+  | @pollAsk _ _ s key written _ _ _ ih => rw [pollAsk_step cfg s key written]; exact ih
+  | handAnswer _ _ _ _ _ _ _ ih => exact ih
   | @answer _ _ s key number text _ ih => rw [answer_step cfg s key number text]; exact ih
-  | @closeQuestions _ _ s ready _ ih => rw [closeQuestions_step cfg s ready]; exact ih
+  | @closeQuestions _ _ s ready lost _ ih => rw [closeQuestions_step cfg s ready lost]; exact ih
   | _ => rename_i ih; exact (extends_drive cfg _ _ _ _).unfinished.trans ih
 
 /-- The queue's poll leaves as it is whether the life of a key could not begin: it changes the
@@ -464,10 +464,10 @@ theorem Reachable.files {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | addSource env _ _ reached _ ih => exact keeps.drive env reached.unfinished_began (ih keeps start) _ _
   | started env _ reached _ ih => exact keeps.drive env reached.unfinished_began (ih keeps start) _ _
   | question _ _ _ _ _ _ _ ih => exact ih keeps start
-  | @pollAsk _ _ s key _ _ _ ih => rw [pollAsk_step cfg s key]; exact ih keeps start
-  | handAnswer _ _ _ _ _ _ ih => exact ih keeps start
+  | @pollAsk _ _ s key written _ _ _ ih => rw [pollAsk_step cfg s key written]; exact ih keeps start
+  | handAnswer _ _ _ _ _ _ _ ih => exact ih keeps start
   | @answer _ _ s key number text _ ih => rw [answer_step cfg s key number text]; exact ih keeps start
-  | @closeQuestions _ _ s ready _ ih => rw [closeQuestions_step cfg s ready]; exact ih keeps start
+  | @closeQuestions _ _ s ready lost _ ih => rw [closeQuestions_step cfg s ready lost]; exact ih keeps start
   | _ => rename_i reached ih; exact keeps.drive _ reached.unfinished_began (ih keeps start) _ _
 
 /-! ## The markers of the tasks that run -/
@@ -821,10 +821,10 @@ theorem Reachable.markersOnce {cfg : PipelineConfig} {began : PipelineState} {id
     exact (markersOnce_keeps cfg _).drive (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) env
       reached.unfinished_began ih _ _
   | question _ _ _ _ _ _ _ ih => exact ih
-  | @pollAsk _ _ s key _ _ _ ih => rw [pollAsk_step cfg s key]; exact ih
-  | handAnswer _ _ _ _ _ _ ih => exact ih
+  | @pollAsk _ _ s key written _ _ _ ih => rw [pollAsk_step cfg s key written]; exact ih
+  | handAnswer _ _ _ _ _ _ _ ih => exact ih
   | @answer _ _ s key number text _ ih => rw [answer_step cfg s key number text]; exact ih
-  | @closeQuestions _ _ s ready _ ih => rw [closeQuestions_step cfg s ready]; exact ih
+  | @closeQuestions _ _ s ready lost _ ih => rw [closeQuestions_step cfg s ready lost]; exact ih
   | _ =>
     rename_i reached ih
     exact (markersOnce_keeps cfg _).drive (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) _
@@ -1126,10 +1126,10 @@ theorem Reachable.markers_below {cfg : PipelineConfig} {began : PipelineState} {
       (Q := fun _ journal inflight _ _ => ∀ m ∈ inflight, m.2 ≤ (journalRows cfg.format journal).length) env
       reached.unfinished_began ih _ _
   | question _ _ _ _ _ _ _ ih => exact ih
-  | @pollAsk _ _ s key _ _ _ ih => rw [pollAsk_step cfg s key]; exact ih
-  | handAnswer _ _ _ _ _ _ ih => exact ih
+  | @pollAsk _ _ s key written _ _ _ ih => rw [pollAsk_step cfg s key written]; exact ih
+  | handAnswer _ _ _ _ _ _ _ ih => exact ih
   | @answer _ _ s key number text _ ih => rw [answer_step cfg s key number text]; exact ih
-  | @closeQuestions _ _ s ready _ ih => rw [closeQuestions_step cfg s ready]; exact ih
+  | @closeQuestions _ _ s ready lost _ ih => rw [closeQuestions_step cfg s ready lost]; exact ih
   | _ =>
     rename_i reached ih
     exact (markersBelow_keeps cfg _).drive

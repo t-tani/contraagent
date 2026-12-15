@@ -119,7 +119,7 @@ EMITTED_RANGE = "is not a whole number of 1 or more (contraagent docs routing, B
 
 
 def _is_emitted_cap(value: object) -> bool:
-    """A `max_emitted`: an int of 1 or more."""
+    """A `max_emitted` or a `max_asks`: an int of 1 or more."""
     return isinstance(value, int) and not isinstance(value, bool) and value >= 1
 
 
@@ -387,6 +387,8 @@ class PipelineConfig:
             _problem(errors, f"{self.source}: [tasks.{kind}].max_spend_usd = {table.pop('max_spend_usd')!r} {SPEND_RANGE}")
         if "max_emitted" in table and not _is_emitted_cap(table["max_emitted"]):
             _problem(errors, f"{self.source}: [tasks.{kind}].max_emitted = {table.pop('max_emitted')!r} {EMITTED_RANGE}")
+        if "max_asks" in table and not _is_emitted_cap(table["max_asks"]):
+            _problem(errors, f"{self.source}: [tasks.{kind}].max_asks = {table.pop('max_asks')!r} {EMITTED_RANGE}")
         if "max_corrections" in table and not _is_corrections(table["max_corrections"]):
             _problem(errors, f"{self.source}: [tasks.{kind}].max_corrections = {table.pop('max_corrections')!r} {CORRECTIONS_RANGE}")
         if "max_continuations" in table and not _is_continuations(table["max_continuations"]):

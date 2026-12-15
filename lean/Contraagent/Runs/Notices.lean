@@ -14,7 +14,8 @@ and numbered from 0 by its place among the notices sent. An answer is a notice o
 too: the answer to a question the task's coding agent asked through the tool `ask`
 (`Runs/Emitted.lean`), which flow code sends with `Ask.answer` (`sendAnswer`), or which the run
 sends with no value, as the text `noReader` or `noAnswer` (`Pipeline/Pipeline.lean`). It names the
-question it answers (`answers`), and a life holds one answer of each question at most. A send is refused when the task's
+question it answers (`answers`) by the life of the emitted rows log it was asked in and its
+number, and a life holds one answer of each question at most. A send is refused when the task's
 current life ended (`ended`), when the current life holds `maxNotices` notices already
 (`full`), or when the text is longer than `maxLength` (`long`); a cap that is `none` refuses
 nothing. A refused notice of flow code is recorded (`refused`), so the run shows that it was
@@ -34,11 +35,15 @@ on a resume sends its notices again, and a person's notice stays in force. As th
 a task's journal row, it records whether flow code sent the task's current life a notice
 (`notified`), and a resume runs a task again when its last row says so.
 
-An answer is handed only by the tool `ask`, to a session of the life it was sent in that
-asks for the answer to its question (`handAnswer`, an `answered` row), once to each session; no
-take hands it, at any point, so no hook does. A new session is told the answers the sessions of
-its life were handed so far (`toldAnswers`), beside the questions of the life
-(`Emitted.toldAsks`). An answer to a question of a life that ended is refused and recorded, as a
+The lives of the notices log and the lives of the emitted rows log are counted apart: a log the
+run could not close as it opened keeps an answer of an earlier invocation in its current life,
+while the emitted rows log began a new life whose questions are numbered from 0 again. So an
+answer names the question by both its emitted life and its number, and is handed only by the
+tool `ask`, to a session of the notices life it was sent in that asks for the answer to that
+question of that emitted life (`handAnswer`, an `answered` row), once to each session; no take
+hands it, at any point, so no hook does. A new session is told the answers the sessions of its
+life were handed so far to questions of its emitted life (`toldAnswers`), beside the questions of
+that life (`Emitted.toldAsks`). An answer to a question of a life that ended is refused and recorded, as a
 notice of flow code to an ended life is: by the log, once its current life ended, and by the run,
 which knows the life that asked the question ended (`ended`), as of a task a resume skipped. A
 refused answer names the question it answered.
@@ -91,9 +96,9 @@ inductive NoticeRefusal where
   deriving DecidableEq, Repr
 
 /-- A row of a task's notices log. `sent`: a notice from `sender`, numbered from 0 by its
-place among the sent rows; a row that names no sender is a person's. `answers`: the number of
-the question of the task's current life it answers, for an answer of flow code; `none` for any
-other notice. `handed`: the notices of those numbers handed to the session `session` at `point`,
+place among the sent rows; a row that names no sender is a person's. `answers`: the question
+it answers, for an answer of flow code, as the life of the emitted rows log the question was asked
+in and its number; `none` for any other notice. `handed`: the notices of those numbers handed to the session `session` at `point`,
 in that order. `refused`: a notice of flow code that was not sent, and why; it is neither
 numbered nor handed. Its `text` is what `recorded` keeps of the notice's text, and `length` the
 whole text's length when that is its first characters only; `answers` the question a refused
@@ -101,21 +106,21 @@ answer answered. `closed`: the task's current life ended; no notice is sent or h
 in that life. `reopened`: a new life of the task began. `answered`: the tool `ask` handed the
 session `session` the answer of number `number`. -/
 inductive NoticeRow where
-  | sent (sender : NoticeSender) (text : String) (answers : Option Nat)
+  | sent (sender : NoticeSender) (text : String) (answers : Option (Nat × Nat))
   | handed (session : String) (point : NoticePoint) (numbers : List Nat)
-  | refused (reason : NoticeRefusal) (text : String) (length : Option Nat) (answers : Option Nat)
+  | refused (reason : NoticeRefusal) (text : String) (length : Option Nat) (answers : Option (Nat × Nat))
   | closed
   | reopened
   | answered (session : String) (number : Nat)
   deriving DecidableEq, Repr
 
 /-- A notice as the log holds it (`Notice`): who sent it, in which life, and the question it
-answers, if it is an answer. Its number is its place among the notices; its text is left
+answers, if it is an answer, as the question's life in the emitted rows log and its number. Its number is its place among the notices; its text is left
 out. -/
 structure Notice where
   sender : NoticeSender
   life : Nat
-  answers : Option Nat := none
+  answers : Option (Nat × Nat) := none
   deriving DecidableEq, Repr
 
 /-- Whether a notice is eligible in life `life`, that is, handed to the sessions of that
@@ -292,23 +297,24 @@ def noReader : String := "no_reader"
 (`NO_ANSWER`). -/
 def noAnswer : String := "no_answer"
 
-/-- The number of the notice of the current life that answers `question` (`answer_of`): a
-notice of flow code sent in the current life that names the question; `none` when there is
-none. -/
-def answerOf (question : Nat) (log : List NoticeRow) : Option Nat :=
-  (List.range (sentCount log)).find? fun n => (notices log)[n]? == some ⟨.flow, life log, some question⟩
+/-- The number of the notice of the current life that answers the question `question` of the
+emitted life `life` (`answer_of`): a notice of flow code sent in the current life that names that
+life and that number; `none` when there is none. -/
+def answerOf (life question : Nat) (log : List NoticeRow) : Option Nat :=
+  (List.range (sentCount log)).find? fun n => (notices log)[n]? == some ⟨.flow, Notices.life log, some (life, question)⟩
 
-/-- Send the answer `text` to `question` (`send_answer`, for `Ask.answer`, and the run's
-answers with no value): with its number, a notice of flow code that names the question. A
-second answer to a question the current life answered changes nothing. An answer to a life
+/-- Send the answer `text` to the question `question` of the emitted life `life` (`send_answer`,
+for `Ask.answer`, and the run's answers with no value): with its number, a notice of flow code that
+names the life and the number. A second answer to a question the current life answered, the same
+emitted life and number, changes nothing. An answer to a life
 that ended is refused and recorded as a notice of flow code to an ended life is: once the
 current life ended, or when the run knows the life that asked the question ended (`ended`). An
 answer is under no cap of the notices: the cap of questions bounds the answers. -/
-def sendAnswer (question : Nat) (text : String) (ended : Bool) (log : List NoticeRow) :
+def sendAnswer (life question : Nat) (text : String) (ended : Bool) (log : List NoticeRow) :
     List NoticeRow × Option Nat :=
-  if (answerOf question log).isSome then (log, none)
-  else if ended || closed log then (log ++ [.refused .ended text none (some question)], none)
-  else (log ++ [.sent .flow text (some question)], some (sentCount log))
+  if (answerOf life question log).isSome then (log, none)
+  else if ended || closed log then (log ++ [.refused .ended text none (some (life, question))], none)
+  else (log ++ [.sent .flow text (some (life, question))], some (sentCount log))
 
 /-- The numbers of the answers the tool `ask` handed to `session`, in the order it handed
 them. -/
@@ -317,13 +323,14 @@ def answersHandedTo (session : String) : List NoticeRow → List Nat
   | .answered s n :: rest => (if s == session then [n] else []) ++ answersHandedTo session rest
   | _ :: rest => answersHandedTo session rest
 
-/-- The tool `ask` of the session `session` asks for the answer to `question` (`hand_answer`):
-the number of the answer of the current life to it, which it hands the session, recording the
-handing the first time; `none` while there is none, and once the current life ended. -/
-def handAnswer (session : String) (question : Nat) (log : List NoticeRow) : List NoticeRow × Option Nat :=
+/-- The tool `ask` of the session `session` asks for the answer to the question `question` of the
+emitted life `life` (`hand_answer`): the number of the answer of the current life that names that
+life and that number, which it hands the session, recording the handing the first time; `none`
+while there is none, and once the current life ended. -/
+def handAnswer (session : String) (life question : Nat) (log : List NoticeRow) : List NoticeRow × Option Nat :=
   if closed log then (log, none)
   else
-    match answerOf question log with
+    match answerOf life question log with
     | none => (log, none)
     | some n => if (answersHandedTo session log).contains n then (log, some n) else (log ++ [.answered session n], some n)
 
@@ -334,13 +341,14 @@ def answerHanded (log : List NoticeRow) (n : Nat) : Bool :=
     | _ => false
 
 /-- What the runner tells a new session of the task as it starts, beside the questions of its
-life (`Emitted.toldAsks`): each answer of the current life that a session was handed, as the
-question it answers and its number, in the order sent. -/
-def toldAnswers (log : List NoticeRow) : List (Nat × Nat) :=
+emitted life `life` (`Emitted.toldAsks`): each answer of the current life that a session was
+handed, to a question of the emitted life `life`, as the question's number and the answer's, in
+the order sent. -/
+def toldAnswers (life : Nat) (log : List NoticeRow) : List (Nat × Nat) :=
   (List.range (sentCount log)).filterMap fun n =>
     match ((notices log)[n]? : Option Notice) with
-    | some { sender := .flow, life := l, answers := some q } =>
-      if l == life log && answerHanded log n then some (q, n) else none
+    | some { sender := .flow, life := l, answers := some (asked, q) } =>
+      if l == Notices.life log && asked == life && answerHanded log n then some (q, n) else none
     | _ => none
 
 end Notices

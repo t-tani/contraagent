@@ -187,6 +187,10 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
     outside_state: OutsideState | None = None
     #: The model of the rows it emits while it runs (`agent_task(emits=)`); None: it emits none.
     emits: type[BaseModel] | None = None
+    #: The model of the questions its coding agent asks flow code (`agent_task(asks=)`), and that
+    #: of their answers (`agent_task(answers=)`); None: it asks none.
+    asks: type[BaseModel] | None = None
+    answers: type[BaseModel] | None = None
     #: Its call options (`options`); none for a declaration.
     _options: _CallOptions = dataclasses.field(default=_NO_OPTIONS, init=False, repr=False)
     #: The declaration `options` made it from; None for a declaration itself.
@@ -262,8 +266,9 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
         instructions, its role file's content, the skills of its plugins, its output schema,
         its validators, its params schema, its `changes` patterns, where its output arrives,
         whose output file it writes (`output_of`), the parts of it to keep (`preserve`), the name of
-        its `outside_state` function, the schema of the rows it emits (`emits`) and, for a light
-        launch, that it has no tools."""
+        its `outside_state` function, the schema of the rows it emits (`emits`), those of its
+        questions and their answers (`asks`, `answers`) and, for a light launch, that it has no
+        tools."""
         return _digest(self._defined())
 
     def differences(self, other: AgentTask[Any, Any]) -> list[str]:
@@ -307,6 +312,8 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
             **({"tools": list(self.tools)} if self.tools is not None else {}),
             **({"outside_state": _function_name(self.outside_state)} if self.outside_state is not None else {}),
             **({"emits": _schema(self.emits)} if self.emits is not None else {}),
+            **({"asks": _schema(self.asks)} if self.asks is not None else {}),
+            **({"answers": _schema(self.answers)} if self.answers is not None else {}),
         }
 
     @overload
@@ -442,6 +449,8 @@ def agent_task(
     output: type[OutT] | None = None,
     params: type[ParamsT] | None = None,
     emits: type[BaseModel] | None = None,
+    asks: type[BaseModel] | None = None,
+    answers: type[BaseModel] | None = None,
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -472,6 +481,7 @@ def agent_task(
     max_budget_usd: float | None = None,
     max_spend_usd: float | None = None,
     max_emitted: int | None = None,
+    max_asks: int | None = None,
     max_notices: int | None = None,
     max_notice_length: int | None = None,
     stall_s: float | None = None,
@@ -496,6 +506,8 @@ def agent_task(
     output: Any,  # a text output, `Annotated[str, Field(examples=[...])]`, is not a type
     params: type[ParamsT] | None = None,
     emits: type[BaseModel] | None = None,
+    asks: type[BaseModel] | None = None,
+    answers: type[BaseModel] | None = None,
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -526,6 +538,7 @@ def agent_task(
     max_budget_usd: float | None = None,
     max_spend_usd: float | None = None,
     max_emitted: int | None = None,
+    max_asks: int | None = None,
     max_notices: int | None = None,
     max_notice_length: int | None = None,
     stall_s: float | None = None,
@@ -550,6 +563,8 @@ def agent_task(
     output: type[OutT] | None = None,
     params: type[ParamsT] | None = None,
     emits: type[BaseModel] | None = None,
+    asks: type[BaseModel] | None = None,
+    answers: type[BaseModel] | None = None,
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -580,6 +595,7 @@ def agent_task(
     max_budget_usd: float | None = None,
     max_spend_usd: float | None = None,
     max_emitted: int | None = None,
+    max_asks: int | None = None,
     max_notices: int | None = None,
     max_notice_length: int | None = None,
     stall_s: float | None = None,
@@ -604,6 +620,8 @@ def agent_task(
     output: Any,  # a text output, `Annotated[str, Field(examples=[...])]`, is not a type
     params: type[ParamsT] | None = None,
     emits: type[BaseModel] | None = None,
+    asks: type[BaseModel] | None = None,
+    answers: type[BaseModel] | None = None,
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -634,6 +652,7 @@ def agent_task(
     max_budget_usd: float | None = None,
     max_spend_usd: float | None = None,
     max_emitted: int | None = None,
+    max_asks: int | None = None,
     max_notices: int | None = None,
     max_notice_length: int | None = None,
     stall_s: float | None = None,
@@ -657,6 +676,8 @@ def agent_task(
     output: Any = None,  # a type, or `Annotated[str, Field(examples=[...])]`, which is not one
     params: Any = None,  # a pydantic model, checked here
     emits: Any = None,  # a pydantic model, checked here
+    asks: Any = None,  # a pydantic model, checked here
+    answers: Any = None,  # a pydantic model, checked here
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -687,6 +708,7 @@ def agent_task(
     max_budget_usd: float | None = None,
     max_spend_usd: float | None = None,
     max_emitted: int | None = None,
+    max_asks: int | None = None,
     max_notices: int | None = None,
     max_notice_length: int | None = None,
     stall_s: float | None = None,
@@ -738,6 +760,12 @@ def agent_task(
     (`tools:`) names `mcp__contraagent__emit` among them, or this raises; a light launch
     (`tools=()`) has no MCP server, so it cannot emit rows. The model's schema is part of the
     kind's digest.
+    `asks`, `answers`: pydantic models, those of a question the task asks the flow while it runs
+    and of the flow's answer to it, given together. The task waits for the answer, which flow
+    code sends (`Pending.asks()`, `Ask.answer`; `contraagent docs tasks`, questions); the stub
+    agent asks with `contraagent.testing.asks`. Define the models at the top level of an
+    importable module, as an output model. A light launch (`tools=()`) cannot ask. Their schemas
+    are part of the kind's digest.
     `requires`: traits the credential it runs under must carry (`["zdr"]` for a
     task whose data may only go to a zero-data-retention organization). Which
     credential that is, is the config's to say; a route that does not satisfy
@@ -838,7 +866,9 @@ def agent_task(
     every attempt together: once its launches spent it, none launches again, and the task
     ends on its last launch's result. `max_emitted`: the most rows a task of a kind with `emits` may
     emit, its hops and attempts in one invocation of the run together; past it the `emit` tool
-    refuses a row and tells the agent to emit no more (None: no cap). `max_notices`: the most
+    refuses a row and tells the agent to emit no more (None: no cap). `max_asks`: the most
+    questions a task of a kind with `asks` may ask, counted as `max_emitted` counts rows; past
+    it a new question is refused (None: no cap). `max_notices`: the most
     notices one life of a task may hold, a person's and flow code's together, past which flow
     code's are refused (`Pending.notify`; a person's never are); `max_notice_length`: the most
     characters of one notice of flow code. Without them, `[defaults]`'s, else 100 and 4000.
@@ -888,6 +918,8 @@ def agent_task(
                         output=output,
                         params=params,
                         emits=emits,
+                        asks=asks,
+                        answers=answers,
                         plugin=_relative_to(base, path),
                         skills_from=shared_dirs,
                         role=role,
@@ -948,6 +980,7 @@ def agent_task(
     if checked_tools == () and skills_from:
         raise TypeError(f"agent_task({kind!r}): tools=() loads no skill: drop skills_from, or the tools=()")
     _check_emits(f"agent_task({kind!r})", emits, checked_tools, max_emitted)
+    _check_asks(f"agent_task({kind!r})", asks, answers, checked_tools, max_asks)
     if table:
         # The same checks a [tasks.<kind>] table gets, so a wrong value is an error here too.
         try:
@@ -998,6 +1031,8 @@ def agent_task(
         output_of=output_of,
         outside_state=outside_state,
         emits=emits,
+        asks=asks,
+        answers=answers,
     )
 
 
@@ -1015,6 +1050,27 @@ def _check_emits(where: str, emits: Any, tools: tuple[str, ...] | None, max_emit
         raise TypeError(
             f"{where}: tools=() (a light launch) has no MCP server, so it has no emit tool to emit rows through: "
             "drop emits, or the tools=()"
+        )
+
+
+def _check_asks(where: str, asks: Any, answers: Any, tools: tuple[str, ...] | None, max_asks: int | None) -> None:
+    """`asks` and `answers` as the declaration `where` gives them: both or neither, each a
+    pydantic model whose JSON Schema is an object (a question and an answer are each one JSON
+    object), on a launch with tools (a light launch has no MCP server);
+    `max_asks` only with them."""
+    if asks is None and answers is None:
+        if max_asks is not None:
+            raise TypeError(f"{where}: max_asks caps the questions a task asks: give asks= and answers=, or drop max_asks")
+        return
+    if asks is None or answers is None:
+        given, missing = ("asks", "answers") if answers is None else ("answers", "asks")
+        raise TypeError(f"{where}: {given}= is given without {missing}=: a kind that asks questions declares both models")
+    for name, model in (("asks", asks), ("answers", answers)):
+        if not (isinstance(model, type) and issubclass(model, BaseModel)) or issubclass(model, RootModel):
+            raise TypeError(f"{where}: {name} must be a pydantic model with fields (each is one JSON object), not {model!r}")
+    if tools == ():
+        raise TypeError(
+            f"{where}: tools=() (a light launch) has no MCP server, so it cannot ask questions: drop asks and answers, or the tools=()"
         )
 
 
