@@ -7,11 +7,14 @@ import Contraagent.Runs.Notices
 A scenario is what one task's notices log is told, in order: a notice sent, by a person or by
 flow code and under caps or none, the notices a session takes at a point, a round of a
 Python task's `contraagent.notices()`, the end of the task's current life, or the beginning
-of a new one; and it may ask whether flow code sent the current life a notice, as the run
-does when it writes the task's journal row. `runScenario` plays it on the specification and
-returns what each step answers (a notice's number, or none when it was refused; the numbers
-a take hands; the numbers a round of a Python task hands and whether its iteration ends;
-whether flow code sent the current life a notice) and the rows of the log after them. `tests/lean/notices_scenarios.py` plays the same scenario on
+of a new one, an answer to a question, and the tool `ask` of a session asking for the answer to a
+question; and it may ask whether flow code sent the current life a notice, as the run does when
+it writes the task's journal row, and what a new session is told of the answers. `runScenario`
+plays it on the specification and returns what each step answers (a notice's number, or none
+when it was refused; the numbers a take hands; the numbers a round of a Python task hands and
+whether its iteration ends; whether flow code sent the current life a notice; the number of an
+answer, or none; the answers a new session is told, each as its question and its number) and
+the rows of the log after them. `tests/lean/notices_scenarios.py` plays the same scenario on
 `runs/notices.py`.
 -/
 
@@ -23,7 +26,10 @@ open Contraagent
 /-- One step. `op`: `send` (with `text`, and `sender`, `maxNotices` and `maxLength` when
 given: a person's notice under no cap otherwise), `take` (with `session` and `point`), `ask`
 (a round of a Python task's iteration, with `session`), `notified` (whether flow code sent the
-current life a notice; it changes nothing), `close` or `reopen`. -/
+current life a notice; it changes nothing), `close`, `reopen`, `answer` (an answer to
+`question` with `text`; `ended`: the run knows the life that asked ended), `handAnswer` (the
+tool `ask` of `session` asks for the answer to `question`) or `toldAnswers` (what a new session
+is told of the answers; it changes nothing). -/
 structure Step where
   op : String
   text : Option String := none
@@ -32,6 +38,8 @@ structure Step where
   maxLength : Option Nat := none
   session : Option String := none
   point : Option String := none
+  question : Option Nat := none
+  ended : Option Bool := none
   deriving FromJson
 
 structure Scenario where
@@ -64,13 +72,18 @@ def refusalName : NoticeRefusal → String
 /-- A row as JSON: a person's notice names no sender, and a refused one its length only when
 the row holds its first characters only. -/
 def rowJson : NoticeRow → Json
-  | .sent .person text => Json.arr #["sent", text]
-  | .sent .flow text => Json.arr #["sent", text, "flow"]
+  | .sent .person text none => Json.arr #["sent", text]
+  | .sent .flow text none => Json.arr #["sent", text, "flow"]
+  | .sent .person text (some q) => Json.arr #["sent", text, "person", toJson q]
+  | .sent .flow text (some q) => Json.arr #["sent", text, "flow", toJson q]
   | .handed session point numbers => Json.arr #["handed", session, pointName point, Json.arr (numbers.map toJson).toArray]
-  | .refused reason text none => Json.arr #["refused", refusalName reason, text]
-  | .refused reason text (some length) => Json.arr #["refused", refusalName reason, text, toJson length]
+  | .refused reason text none none => Json.arr #["refused", refusalName reason, text]
+  | .refused reason text (some length) none => Json.arr #["refused", refusalName reason, text, toJson length]
+  | .refused reason text length (some q) =>
+    Json.arr #["refused", refusalName reason, text, (match length with | some n => toJson n | none => Json.null), toJson q]
   | .closed => Json.arr #["closed"]
   | .reopened => Json.arr #["reopened"]
+  | .answered session number => Json.arr #["answered", session, toJson number]
 
 /-- The log after `step`, and what `step` answers. -/
 def play (log : List NoticeRow) (step : Step) : List NoticeRow × Json :=
@@ -85,6 +98,14 @@ def play (log : List NoticeRow) (step : Step) : List NoticeRow × Json :=
     let (log, numbers, ended) := Notices.ask (step.session.getD "") log
     (log, Json.mkObj [("handed", Json.arr (numbers.map toJson).toArray), ("ended", toJson ended)])
   | "notified" => (log, toJson (Notices.notified log))
+  | "answer" =>
+    let (log, number) := Notices.sendAnswer (step.question.getD 0) (step.text.getD "") (step.ended.getD false) log
+    (log, match number with | some n => toJson n | none => Json.null)
+  | "handAnswer" =>
+    let (log, number) := Notices.handAnswer (step.session.getD "") (step.question.getD 0) log
+    (log, match number with | some n => toJson n | none => Json.null)
+  | "toldAnswers" =>
+    (log, Json.arr ((Notices.toldAnswers log).map fun (q, n) => Json.arr #[toJson q, toJson n]).toArray)
   | "reopen" => (Notices.reopen log, Json.null)
   | _ => (Notices.close log, Json.null)
 

@@ -260,11 +260,11 @@ theorem Guarded.send {q : QueueState} {key : Key} {L X : List NoticeRow} (h : Gu
       ∧ Notices.life added = 0 ∧ ∀ session point numbers, NoticeRow.handed session point numbers ∉ added := by
     unfold Notices.send
     split
-    · exact ⟨[.sent sender text], rfl, by simp [Notices.life], by simp⟩
+    · exact ⟨[.sent sender text none], rfl, by simp [Notices.life], by simp⟩
     · unfold Notices.refuse
       cases sender
       · exact ⟨[], by simp, by simp [Notices.life], by simp⟩
-      · exact ⟨[.refused _ _ _], rfl, by simp [Notices.life], by simp⟩
+      · exact ⟨[.refused _ _ _ _], rfl, by simp [Notices.life], by simp⟩
   obtain ⟨added, is, lives, quiet⟩ := shape
   refine ⟨added, is, quiet, ?_⟩
   rcases h with later | ⟨none, ended, notQueued⟩ | third
@@ -276,6 +276,57 @@ theorem Guarded.send {q : QueueState} {key : Key} {L X : List NoticeRow} (h : Gu
     rw [← is]
     exact send_closed_stays _ _ _ _ ended
   · exact .inr (.inr third)
+
+/-- Rows that hand nothing at any point and begin no life, and that leave an ended log ended. -/
+theorem Guarded.quiet {q : QueueState} {key : Key} {L X : List NoticeRow} (h : Guarded q key L X)
+    (added : List NoticeRow) (lives : Notices.life added = 0)
+    (stays : Notices.closed L = true → Notices.closed (L ++ added) = true) : Guarded q key (L ++ added) (X ++ added) := by
+  rcases h with later | ⟨none, ended, notQueued⟩ | third
+  · left
+    simp only [Notices.life_append]
+    omega
+  · exact .inr (.inl ⟨none, stays ended, notQueued⟩)
+  · exact .inr (.inr third)
+
+/-- An answer. -/
+theorem Guarded.sendAnswer {q : QueueState} {key : Key} {L X : List NoticeRow} (h : Guarded q key L X)
+    (question : Nat) (text : String) (ended : Bool) :
+    ∃ added, (Notices.sendAnswer question text ended L).1 = L ++ added
+      ∧ (∀ session point numbers, NoticeRow.handed session point numbers ∉ added)
+      ∧ Guarded q key (L ++ added) (X ++ added) := by
+  have shape : ∃ added, (Notices.sendAnswer question text ended L).1 = L ++ added
+      ∧ Notices.life added = 0 ∧ ∀ session point numbers, NoticeRow.handed session point numbers ∉ added := by
+    unfold Notices.sendAnswer
+    split
+    · exact ⟨[], by simp, by simp [Notices.life], by simp⟩
+    · split
+      · exact ⟨[_], rfl, by simp [Notices.life], by simp⟩
+      · exact ⟨[_], rfl, by simp [Notices.life], by simp⟩
+  obtain ⟨added, is, lives, quiet⟩ := shape
+  refine ⟨added, is, quiet, h.quiet added lives fun ended => ?_⟩
+  rw [← is]
+  exact sendAnswer_closed_stays _ _ _ ended
+
+/-- The tool's handing of an answer. -/
+theorem Guarded.handAnswer {q : QueueState} {key : Key} {L X : List NoticeRow} (h : Guarded q key L X)
+    (session : String) (question : Nat) :
+    ∃ added, (Notices.handAnswer session question L).1 = L ++ added
+      ∧ (∀ session point numbers, NoticeRow.handed session point numbers ∉ added)
+      ∧ Guarded q key (L ++ added) (X ++ added) := by
+  have shape : ∃ added, (Notices.handAnswer session question L).1 = L ++ added
+      ∧ Notices.life added = 0 ∧ ∀ session point numbers, NoticeRow.handed session point numbers ∉ added := by
+    unfold Notices.handAnswer
+    split
+    · exact ⟨[], by simp, by simp [Notices.life], by simp⟩
+    · split
+      · exact ⟨[], by simp, by simp [Notices.life], by simp⟩
+      · split
+        · exact ⟨[], by simp, by simp [Notices.life], by simp⟩
+        · exact ⟨[_], rfl, by simp [Notices.life], by simp⟩
+  obtain ⟨added, is, lives, quiet⟩ := shape
+  refine ⟨added, is, quiet, h.quiet added lives fun ended => ?_⟩
+  rw [← is]
+  exact handAnswer_closed_stays _ _ ended
 
 /-- A new life. -/
 theorem Guarded.reopen {q : QueueState} {key : Key} {L X : List NoticeRow} (h : Guarded q key L X) :
@@ -540,6 +591,31 @@ theorem KeptLife.send {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife c
     · exact ⟨[row], more⟩
   · obtain ⟨added, is, quiet, guarded'⟩ := guarded.send sender text maxNotices maxLength
     exact ⟨added, is, handed.quiet _ quiet, guarded'⟩
+
+theorem KeptLife.sendAnswer {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s) (key : Key)
+    (question : Nat) (text : String) (ended : Bool) :
+    KeptLife cfg (s.withNotices cfg key fun log => (Notices.sendAnswer question text ended log).1) := by
+  refine h.withNotices key _ (fun log => ?_) fun N X _ handed guarded => ?_
+  · rcases Notices.sendAnswer_appends question text ended log with same | ⟨row, more⟩
+    · exact ⟨[], by simp [same]⟩
+    · exact ⟨[row], more⟩
+  · obtain ⟨added, is, quiet, guarded'⟩ := guarded.sendAnswer question text ended
+    exact ⟨added, is, handed.quiet _ quiet, guarded'⟩
+
+theorem KeptLife.handAnswer {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s) (key : Key)
+    (session : String) (question : Nat) :
+    KeptLife cfg (s.withNotices cfg key fun log => (Notices.handAnswer session question log).1) := by
+  refine h.withNotices key _ (fun log => ?_) fun N X _ handed guarded => ?_
+  · rcases Notices.handAnswer_appends session question log with same | ⟨row, more⟩
+    · exact ⟨[], by simp [same]⟩
+    · exact ⟨[row], more⟩
+  · obtain ⟨added, is, quiet, guarded'⟩ := guarded.handAnswer session question
+    exact ⟨added, is, handed.quiet _ quiet, guarded'⟩
+
+/-- What `KeptLife` and `QueuedLogged` say is kept by the steps about the questions. -/
+theorem keptLife_asksKeep (cfg : PipelineConfig) : AsksKeep cfg fun s => KeptLife cfg s ∧ QueuedLogged s :=
+  ⟨fun _ _ _ h => ⟨h.1.same rfl rfl rfl rfl, h.2⟩,
+    fun _ key number _ _ h => ⟨h.1.sendAnswer key number _ _, h.2.withNotices key _⟩⟩
 
 /-- A notice of flow code: a new life, or none, then a send. -/
 theorem KeptLife.notify {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s) (key : Key) (text : String) :
@@ -833,6 +909,29 @@ theorem Reachable.keptLife {cfg : PipelineConfig} {began : PipelineState} {ids :
     intro apart
     obtain ⟨kept, logged⟩ := ih start apart
     exact ⟨{ kept with }, logged⟩
+  | question key attempt session same reached runs _ ih =>
+    intro apart
+    exact ⟨(ih start apart).1.rows rfl ((ih start apart).1.1.withEmitted cfg _ _) fun _ kept => kept.same rfl rfl,
+      (ih start apart).2⟩
+  | pollAsk key reached _ _ ih =>
+    intro apart
+    exact (keptLife_asksKeep cfg).pollAsk reached.logsEnded (ih start apart) key
+  | handAnswer key session number reached _ _ ih =>
+    intro apart
+    obtain ⟨kept, logged⟩ := ih start apart
+    exact ⟨kept.handAnswer key session number, logged.withNotices key _⟩
+  | answer key number text reached ih =>
+    intro apart
+    exact (keptLife_asksKeep cfg).answer reached.logsEnded (ih start apart) key number text
+  | closeQuestions ready reached ih =>
+    intro apart
+    exact (keptLife_asksKeep cfg).closeQuestions reached.logsEnded (ih start apart) ready
+  | iterateAsks env _ _ reached _ ih =>
+    intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
+  | nextAsk env _ _ reached ih =>
+    intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
+  | closeAsks env _ reached ih =>
+    intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | resume _ _ => intro _; exact start
 where
   /-- The queue holds each key's task with the one id its log tells of it as queued with. -/
@@ -1001,7 +1100,7 @@ theorem KeptLife.resume {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife
         · rw [zero] at mem; cases mem
         · rw [one, List.mem_singleton] at mem
           obtain ⟨written, held, whole⟩ := cutRow_of one
-          exact (cut.2.2.1 _ row written held whole).2 r rfl rfl session point numbers mem.symm
+          exact (cut.2.2.1 _ row written held whole).2.1 r rfl rfl session point numbers mem.symm
       obtain ⟨added, is', quiet⟩ := close_shape (s.noticesOf cfg r.task.key ++ cutRow cfg.noticeFormat env.noticesCut r.task.key)
       refine ⟨s.noticesOf cfg r.task.key, cutRow cfg.noticeFormat env.noticesCut r.task.key ++ added,
         ⟨r, _, _, _, _, rfl, rfl⟩, by rw [is']; simp, fun _ =>
@@ -1087,6 +1186,11 @@ theorem Reachable.lastRows_began {cfg : PipelineConfig} {began : PipelineState} 
   | notify _ _ _ ih => exact ih
   | reserve _ _ _ _ ih => exact ih
   | settle _ _ _ _ ih => exact ih
+  | question _ _ _ _ _ _ _ ih => exact ih
+  | @pollAsk _ _ s key _ _ _ ih => rw [pollAsk_step cfg s key]; exact ih
+  | handAnswer _ _ _ _ _ _ ih => exact ih
+  | @answer _ _ s key number text _ ih => rw [answer_step cfg s key number text]; exact ih
+  | @closeQuestions _ _ s ready _ ih => rw [closeQuestions_step cfg s ready]; exact ih
   | resume _ _ => rfl
   | _ => rename_i ih; exact (drive_lastRows cfg _ _ _ _).trans ih
 
@@ -1130,7 +1234,7 @@ theorem Invocations.skip_person_notices {cfg : PipelineConfig}
       ∧ s.noticesOf cfg task.key = N ++ rest ∧ Notices.Reachable N
       ∧ ∀ before after session point numbers, s.noticesOf cfg task.key = before ++ .handed session point numbers :: after →
           Notices.life before = Notices.life N → ∀ n ∈ numbers,
-            ∃ sent, (Notices.notices (s.noticesOf cfg task.key))[n]? = some ⟨.person, sent⟩ := by
+            ∃ sent, (Notices.notices (s.noticesOf cfg task.key))[n]? = some ⟨.person, sent, none⟩ := by
   have asked : (resumeSkip (s.resumeEnv cfg env) s.lastRows {} task).2 = true := skips
   obtain ⟨row, _, _, found, _, ok, _, _, _, _, _, notified, _⟩ := resumeSkip_sound _ _ _ task asked
   have rowKey : row.key = task.key := by simpa using List.find?_some found
@@ -1224,7 +1328,7 @@ theorem Invocations.skipped_person_notices {cfg : PipelineConfig}
         ∧ ∀ before after session point numbers,
             s.noticesOf cfg result.task.key = before ++ .handed session point numbers :: after →
             Notices.life before = Notices.life N → ∀ n ∈ numbers,
-              ∃ sent, (Notices.notices (s.noticesOf cfg result.task.key))[n]? = some ⟨.person, sent⟩ := by
+              ∃ sent, (Notices.notices (s.noticesOf cfg result.task.key))[n]? = some ⟨.person, sent, none⟩ := by
   obtain ⟨env, skips⟩ := h.skipped_accepted finished skipped
   exact ⟨env, skips, chain.skip_person_notices apart h env result.task skips⟩
 

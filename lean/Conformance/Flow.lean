@@ -6,13 +6,16 @@ import Contraagent.Dispatch.Flow
 
 A scenario is the calls a run of flows made on its driver, in order: Tasks created, tasks
 created and waited for, results of the queue, results and rows given, Tasks cancelled and
-ended, the driver's own steps, the emitted rows the queue found and flow code read, and the
-`Arrivals` flow code created, added sources to, read and closed.
+ended, the driver's own steps, the emitted rows the queue found and flow code read, the
+`Arrivals` flow code created, added sources to, read and closed, and the questions the queue
+found, which flow code read through an `Asks` and answered, and those the driver closed.
 `runScenario` plays them on the specification and returns what each call answers, then the
 tasks given to the queue, the keys cancelled on it, the state of each flow call and, when
 flow code read emitted rows, what each `EmittedRows` got; when flow code read through an
-`Arrivals`, what each gave and the rows the driver recorded. `tests/lean/flow_scenarios.py`
-runs the flows on `FlowDriver`, which makes those calls, and compares.
+`Arrivals`, what each gave and the rows the driver recorded; and when a call was about the
+questions, what each `Asks` gave, the questions that got an answer, and the ids of the `Asks`
+that wait before each call and after the last. `tests/lean/flow_scenarios.py` runs the flows on
+`FlowDriver`, which makes those calls, and compares.
 -/
 
 namespace Conformance.Flow
@@ -78,10 +81,14 @@ def nextArrival : NextArrival → Json
 /-- One call. `op`: `create` (with `parent`), `add` and `wait` (with `call`, `key`,
 `cancellable`), `waited` (a wait of `call` got a result that ended in `stop`; `flag`: the
 run is past its grace window), `result` (with `key`, `stop`, and `emitted`, how many rows
-the task emitted, 0 when it is missing), `give`, `cancelled` and `ended` (with `call`, and
+the task emitted, 0 when it is missing, and `asked`, how many questions it asked), `give`, `cancelled` and `ended` (with `call`, and
 `how`), `closeStuck` and `endStuck` (with `flag`: a callback is ready), `cancelRest`,
 `closeRest` or `attach`; `emitted` (a new row of `key`), `iterate` (flow code in `call`
-begins to read the rows of `key`), `nextRow` (flow code in `call`, the flow call that
+begins to read the rows of `key`), `asked` (a new question of `key`), `iterateAsks` (flow code in
+`call` begins to read the questions of `key`), `nextAsk` (flow code in `call`, the flow call that
+created the `Asks` when it is missing, asks the `Asks` of `asks` for its next question),
+`closeAsks` (with `asks`), `answer` (flow code answers question `question` of `key`),
+`closeQuestions` (with `flag`: a callback is ready), `nextRow` (flow code in `call`, the flow call that
 created the `EmittedRows` when it is missing, asks it for its next row) and `closeRows`
 (with `rows`, the id of an `EmittedRows`); `arrivals` (flow code in `call` creates an `Arrivals` of
 `sources`, given its record, `oracle`), `addSource` (with `arrivals`, the id of an `Arrivals`, and
@@ -105,6 +112,9 @@ structure Op where
   source : Option SourceSpec := none
   oracle : Option (List ItemSpec) := none
   marks : Option (List ItemSpec) := none
+  asked : Option Nat := none
+  asks : Option Nat := none
+  question : Option Nat := none
   deriving FromJson
 
 structure Scenario where
@@ -159,7 +169,8 @@ def step (sc : Scenario) (s : FlowDriverState) (op : Op) : FlowDriverState × Js
     let (s, cancels) := s.waited call op.stop op.flag
     (s, cancels)
   | "result" =>
-    (FlowDriverState.followUp sc.replay s { key := op.key, stop := op.stop, emitted := op.emitted.getD 0 }, Json.null)
+    (FlowDriverState.followUp sc.replay s
+      { key := op.key, stop := op.stop, emitted := op.emitted.getD 0, asked := op.asked.getD 0 }, Json.null)
   | "give" =>
     let (s, key) := s.give
     (s, match key with | some k => (k : Json) | none => Json.null)
@@ -198,6 +209,24 @@ def step (sc : Scenario) (s : FlowDriverState) (op : Op) : FlowDriverState × Js
     (s, nextArrival got)
   | "closeArrivals" => (s.closeArrivals (op.arrivals.getD 0), Json.null)
   | "started" => (s.started op.key, Json.null)
+  | "asked" =>
+    let (s, unread) := s.asked op.key
+    (s, unread)
+  | "iterateAsks" =>
+    let (s, id) := s.iterateAsks (call.getD []) op.key
+    (s, id)
+  | "nextAsk" =>
+    let id := op.asks.getD 0
+    let reader := call.getD (((s.asksMade.find? (·.id == id)).map (·.call)).getD [])
+    let (s, got) := s.nextAsk reader id
+    (s, nextRow got)
+  | "closeAsks" => (s.closeAsks (op.asks.getD 0), Json.null)
+  | "answer" =>
+    let (s, taken) := s.answer op.key (op.question.getD 0)
+    (s, taken)
+  | "closeQuestions" =>
+    let (s, closed) := s.closeQuestions op.flag
+    (s, Json.arr (closed.map fun q => Json.arr #[(q.1 : Json), (q.2 : Json)]).toArray)
   | _ => (s, "unknown call")
 
 /-- Play a scenario from its JSON: what each call answers, then the tasks given to the
@@ -213,12 +242,15 @@ def runScenario (text : String) : Json :=
   | .ok sc =>
     let waitingOf := fun (s : FlowDriverState) =>
       Json.arr ((s.arrivalsMade.filter (·.waiting)).map fun (a : Arrivals) => (a.id : Json)).toArray
-    let (s, answers, waits) := sc.ops.foldl
-      (fun (acc : FlowDriverState × Array Json × Array Json) op =>
+    let asksWaitingOf := fun (s : FlowDriverState) =>
+      Json.arr ((s.asksMade.filter (·.waiting)).map fun (a : Asks) => (a.id : Json)).toArray
+    let (s, answers, waits, asksWaits) := sc.ops.foldl
+      (fun (acc : FlowDriverState × Array Json × Array Json × Array Json) op =>
         let before := waitingOf acc.1
+        let asksBefore := asksWaitingOf acc.1
         let (s, answer) := step sc acc.1 op
-        (s, acc.2.1.push answer, acc.2.2.push before))
-      ({}, #[], #[])
+        (s, acc.2.1.push answer, acc.2.2.1.push before, acc.2.2.2.push asksBefore))
+      ({}, #[], #[], #[])
     let names := fun (keys : List String) => Json.arr (keys.map fun (key : String) => (key : Json)).toArray
     let shown := [("answers", Json.arr answers), ("sent", names s.sent.reverse), ("cancels", names s.cancels.reverse),
       ("states", Json.arr (s.calls.map fun call => Json.arr #[call.path.id, state call.state]).toArray),
@@ -231,8 +263,15 @@ def runScenario (text : String) : Json :=
       Json.arr #[a.id, a.call.id, a.number, Json.arr (a.taken.map itemJson).toArray, a.follows, arrivalsState a.state]
     let recorded := s.arrivalRows.reverse.map fun row =>
       Json.arr #[row.call, row.arrivals, row.place, itemJson row.item, markJson row.mark]
-    Json.mkObj (if made.isEmpty then shown
+    let shown := if made.isEmpty then shown
       else shown ++ [("arrivals", Json.arr made.toArray), ("arrivalRows", Json.arr recorded.toArray),
-        ("waits", Json.arr (waits.push (waitingOf s)))])
+        ("waits", Json.arr (waits.push (waitingOf s)))]
+    let questions := ["asked", "iterateAsks", "nextAsk", "closeAsks", "answer", "closeQuestions"]
+    Json.mkObj (if !sc.ops.any (fun op => questions.contains op.op) then shown
+      else shown ++
+        [("asks", Json.arr (s.asksMade.map fun a =>
+            Json.arr #[a.id, a.key, Json.arr (a.numbers.map fun (n : Nat) => (n : Json)).toArray, rowsState a.state]).toArray),
+         ("answered", Json.arr (s.answered.map fun q => Json.arr #[(q.1 : Json), (q.2 : Json)]).toArray),
+         ("asksWaits", Json.arr (asksWaits.push (asksWaitingOf s)))])
 
 end Conformance.Flow

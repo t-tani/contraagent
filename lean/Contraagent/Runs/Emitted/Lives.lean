@@ -24,6 +24,7 @@ def NamedFrom : Nat → Option Nat → List EmittedRow → Prop
   | begun, _, .began life :: rest => life = begun ∧ NamedFrom (begun + 1) (some life) rest
   | begun, current, .emitted life _ _ _ :: rest => current = some life ∧ NamedFrom begun current rest
   | begun, current, .ended life _ :: rest => current = some life ∧ NamedFrom begun current rest
+  | begun, current, .asked life _ _ _ :: rest => current = some life ∧ NamedFrom begun current rest
 
 theorem namedFrom_append (a b : List EmittedRow) :
     ∀ begun current, NamedFrom begun current (a ++ b)
@@ -38,9 +39,10 @@ theorem namedFrom_append (a b : List EmittedRow) :
       simp only [List.cons_append, NamedFrom, lives, lifeAfter, ih, next, and_assoc]
     | emitted => simp only [List.cons_append, NamedFrom, lives, lifeAfter, ih, and_assoc]
     | ended => simp only [List.cons_append, NamedFrom, lives, lifeAfter, ih, and_assoc]
+    | asked => simp only [List.cons_append, NamedFrom, lives, lifeAfter, ih, and_assoc]
 
 /-- Every row of the log names the life it should. -/
-theorem Reachable.named {capOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf log) :
+theorem Reachable.named {capOf askCapOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf askCapOf log) :
     NamedFrom 0 none log := by
   induction h with
   | now => trivial
@@ -57,17 +59,22 @@ theorem Reachable.named {capOf : Nat → Option Nat} {log : List EmittedRow} (h 
     · rw [same]; exact ih
     · rw [is, namedFrom_append]
       exact ⟨ih, by simpa [NamedFrom, currentLife] using current⟩
+  | @ask later attempt session same _ ih =>
+    rcases ask_log ((currentLife later).bind askCapOf) attempt session same later with same' | ⟨into, current, _, _, _, is⟩
+    · rw [same']; exact ih
+    · rw [is, namedFrom_append]
+      exact ⟨ih, by simpa [NamedFrom, currentLife] using current⟩
 
 /-- A `began` row names the next life: lives are numbered 0, 1, … in the order they began. -/
-theorem Reachable.began_next {capOf : Nat → Option Nat} {log pre post : List EmittedRow} {life : Nat}
-    (h : Reachable capOf log) (split : log = pre ++ .began life :: post) : life = lives pre := by
+theorem Reachable.began_next {capOf askCapOf : Nat → Option Nat} {log pre post : List EmittedRow} {life : Nat}
+    (h : Reachable capOf askCapOf log) (split : log = pre ++ .began life :: post) : life = lives pre := by
   have named := h.named
   rw [split, namedFrom_append] at named
   simpa [NamedFrom] using named.2.1
 
 /-- No life begins twice. -/
-theorem Reachable.began_once {capOf : Nat → Option Nat} {log pre post : List EmittedRow} {life : Nat}
-    (h : Reachable capOf log) (split : log = pre ++ .began life :: post) : EmittedRow.began life ∉ post := by
+theorem Reachable.began_once {capOf askCapOf : Nat → Option Nat} {log pre post : List EmittedRow} {life : Nat}
+    (h : Reachable capOf askCapOf log) (split : log = pre ++ .began life :: post) : EmittedRow.began life ∉ post := by
   intro again
   obtain ⟨between, after, is⟩ := List.append_of_mem again
   have first := h.began_next split
@@ -76,17 +83,17 @@ theorem Reachable.began_once {capOf : Nat → Option Nat} {log pre post : List E
   omega
 
 /-- An `emitted` row names the life of the last `began` row before it. -/
-theorem Reachable.emitted_current {capOf : Nat → Option Nat} {log pre post : List EmittedRow}
+theorem Reachable.emitted_current {capOf askCapOf : Nat → Option Nat} {log pre post : List EmittedRow}
     {life seq attempt : Nat} {session : String}
-    (h : Reachable capOf log) (split : log = pre ++ .emitted life seq attempt session :: post) :
+    (h : Reachable capOf askCapOf log) (split : log = pre ++ .emitted life seq attempt session :: post) :
     currentLife pre = some life := by
   have named := h.named
   rw [split, namedFrom_append] at named
   simpa [NamedFrom, currentLife] using named.2.1
 
 /-- An `ended` row names the life of the last `began` row before it. -/
-theorem Reachable.ended_current {capOf : Nat → Option Nat} {log pre post : List EmittedRow} {life count : Nat}
-    (h : Reachable capOf log) (split : log = pre ++ .ended life count :: post) : currentLife pre = some life := by
+theorem Reachable.ended_current {capOf askCapOf : Nat → Option Nat} {log pre post : List EmittedRow} {life count : Nat}
+    (h : Reachable capOf askCapOf log) (split : log = pre ++ .ended life count :: post) : currentLife pre = some life := by
   have named := h.named
   rw [split, namedFrom_append] at named
   simpa [NamedFrom, currentLife] using named.2.1
@@ -94,8 +101,8 @@ theorem Reachable.ended_current {capOf : Nat → Option Nat} {log pre post : Lis
 /-- A new life leaves the rows and the `ended` row of every earlier life as they were, in
 every later log: a reader of an earlier life reads the same rows afterwards, and a life the
 run's end cut stays cut. -/
-theorem Later.earlier_kept {capOf : Nat → Option Nat} {log later : List EmittedRow}
-    (h : Later capOf (Emitted.begin log).1 later) (life : Nat) (earlier : life < (Emitted.begin log).2) :
+theorem Later.earlier_kept {capOf askCapOf : Nat → Option Nat} {log later : List EmittedRow}
+    (h : Later capOf askCapOf (Emitted.begin log).1 later) (life : Nat) (earlier : life < (Emitted.begin log).2) :
     rowsOf life later = rowsOf life log ∧ endsOf life later = endsOf life log := by
   simp only [Emitted.begin] at earlier h
   suffices kept : (∃ current, currentLife later = some current ∧ lives log ≤ current) ∧ lives log < lives later
@@ -129,6 +136,14 @@ theorem Later.earlier_kept {capOf : Nat → Option Nat} {log later : List Emitte
       refine ⟨⟨current, by simpa using at_, past⟩, by simpa [lives] using more, ?_, ?_⟩
       · simpa [rowsOf] using rows
       · simpa [endsOf, apart] using ends
+  | @ask later attempt session same _ ih =>
+    obtain ⟨⟨current, at_, past⟩, more, rows, ends⟩ := ih
+    rcases ask_log ((currentLife later).bind askCapOf) attempt session same later with same' | ⟨into, now, _, _, _, is⟩
+    · rw [same']; exact ⟨⟨current, at_, past⟩, more, rows, ends⟩
+    · rw [is]
+      refine ⟨⟨current, by simpa using at_, past⟩, by simpa [lives] using more, ?_, ?_⟩
+      · simpa [rowsOf] using rows
+      · simpa [endsOf] using ends
 
 /-- info: 'Contraagent.Emitted.Reachable.named' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

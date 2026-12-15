@@ -333,37 +333,42 @@ def refusalOfCode : Nat → NoticeRefusal
   | 1 => .full
   | _ => .long
 
-def noticeCode : NoticeRow → Nat × String × Nat × List Nat × Option Nat
-  | .sent sender text => (0, text, senderCode sender, [], none)
-  | .handed session point numbers => (1, session, pointCode point, numbers, none)
-  | .refused reason text length => (2, text, refusalCode reason, [], length)
-  | .closed => (3, "", 0, [], none)
-  | .reopened => (4, "", 0, [], none)
+def noticeCode : NoticeRow → Nat × String × Nat × List Nat × Option Nat × Option Nat
+  | .sent sender text answers => (0, text, senderCode sender, [], none, answers)
+  | .handed session point numbers => (1, session, pointCode point, numbers, none, none)
+  | .refused reason text length answers => (2, text, refusalCode reason, [], length, answers)
+  | .closed => (3, "", 0, [], none, none)
+  | .reopened => (4, "", 0, [], none, none)
+  | .answered session number => (5, session, number, [], none, none)
 
-def noticeOfCode : Nat × String × Nat × List Nat × Option Nat → NoticeRow
-  | (0, text, sender, _, _) => .sent (senderOfCode sender) text
-  | (1, session, point, numbers, _) => .handed session (pointOfCode point) numbers
-  | (2, text, reason, _, length) => .refused (refusalOfCode reason) text length
-  | (3, _, _, _, _) => .closed
+def noticeOfCode : Nat × String × Nat × List Nat × Option Nat × Option Nat → NoticeRow
+  | (0, text, sender, _, _, answers) => .sent (senderOfCode sender) text answers
+  | (1, session, point, numbers, _, _) => .handed session (pointOfCode point) numbers
+  | (2, text, reason, _, length, answers) => .refused (refusalOfCode reason) text length answers
+  | (3, _, _, _, _, _) => .closed
+  | (5, session, number, _, _, _) => .answered session number
   | _ => .reopened
 
 instance : Numbers NoticeRow :=
   Numbers.via noticeCode noticeOfCode fun row => by
     cases row with
-    | sent sender _ => cases sender <;> rfl
+    | sent sender _ _ => cases sender <;> rfl
     | handed _ point _ => cases point <;> rfl
-    | refused reason _ _ => cases reason <;> rfl
+    | refused reason _ _ _ => cases reason <;> rfl
     | closed => rfl
     | reopened => rfl
+    | answered _ _ => rfl
 
 def emittedCode : EmittedRow → Nat × Nat × Nat × Nat × String
   | .began life => (0, life, 0, 0, "")
   | .emitted life seq attempt session => (1, life, seq, attempt, session)
   | .ended life count => (2, life, count, 0, "")
+  | .asked life number attempt session => (3, life, number, attempt, session)
 
 def emittedOfCode : Nat × Nat × Nat × Nat × String → EmittedRow
   | (0, life, _, _, _) => .began life
   | (1, life, seq, attempt, session) => .emitted life seq attempt session
+  | (3, life, number, attempt, session) => .asked life number attempt session
   | (_, life, count, _, _) => .ended life count
 
 instance : Numbers EmittedRow :=
@@ -428,8 +433,8 @@ structure QueueSpec where
   deriving FromJson
 
 /-- What an invocation of the run is built with (`PipelineConfig`): by key, the keys whose kind
-emits rows, the caps of their emitted rows and of the notices flow code sends them; the run spend
-cap. -/
+emits rows or asks questions, the caps of their emitted rows, of their questions and of the
+notices flow code sends them; the run spend cap. -/
 structure ConfigSpec where
   queue : QueueSpec
   emits : List String
@@ -437,6 +442,7 @@ structure ConfigSpec where
   maxNotices : List (String × Option Nat)
   maxLength : List (String × Option Nat)
   maxRunSpend : Option Int
+  maxAsks : Option (List (String × Option Nat)) := none
   deriving FromJson
 
 def ConfigSpec.config (c : ConfigSpec) : PipelineConfig where
@@ -454,6 +460,7 @@ def ConfigSpec.config (c : ConfigSpec) : PipelineConfig where
   maxNotices key := (c.maxNotices.lookup key).join
   maxLength key := (c.maxLength.lookup key).join
   maxRunSpend := c.maxRunSpend
+  maxAsks key := ((c.maxAsks.getD []).lookup key).join
 
 structure OriginSpec where
   createdFrom : List String
@@ -666,16 +673,21 @@ def noticeOfJson (j : Json) : Option NoticeRow :=
   | .error _ => none
   | .ok items =>
     match strAt items 0 with
-    | some "sent" => (strAt items 1).map fun text => .sent (if strAt items 2 == some "flow" then .flow else .person) text
+    | some "sent" => (strAt items 1).map fun text =>
+      .sent (if strAt items 2 == some "flow" then .flow else .person) text (natAt items 3)
     | some "handed" =>
       match strAt items 1, strAt items 2, (items[3]?).bind fun j => (FromJson.fromJson? j : Except String (List Nat)).toOption with
       | some session, some point, some numbers => some (.handed session (Conformance.Notices.pointOf point) numbers)
       | _, _, _ => none
     | some "refused" =>
       let reason : NoticeRefusal := match strAt items 1 with | some "ended" => .ended | some "full" => .full | _ => .long
-      (strAt items 2).map fun text => .refused reason text (natAt items 3)
+      (strAt items 2).map fun text => .refused reason text (natAt items 3) (natAt items 4)
     | some "closed" => some .closed
     | some "reopened" => some .reopened
+    | some "answered" =>
+      match strAt items 1, natAt items 2 with
+      | some session, some number => some (.answered session number)
+      | _, _ => none
     | _ => none
 
 def emittedOfJson (j : Json) : Option EmittedRow :=
@@ -689,6 +701,10 @@ def emittedOfJson (j : Json) : Option EmittedRow :=
       | some seq, some attempt, some session => some (.emitted life seq attempt session)
       | _, _, _ => none
     | some "ended", some life => (natAt items 2).map (.ended life)
+    | some "asked", some life =>
+      match natAt items 2, natAt items 3, strAt items 4 with
+      | some number, some attempt, some session => some (.asked life number attempt session)
+      | _, _, _ => none
     | _, _ => none
 
 def spendOfJson (j : Json) : Option SpendRow :=
@@ -759,8 +775,14 @@ def withFound (cfg : PipelineConfig) (s : PipelineState) (f : FoundSpec) : Pipel
 the fields `Conformance.Flow.Op` names), a call of the queue (`pass`, `done` with `id`, `outcome` and
 `waitS`, `giveUp`), a step of a running task (`take` with `key`, `session` and `point`; `ask`;
 `emit` with `key`, `attempt` and `session`; `poll` with `key`; `reserve` with `key` and `need`;
-`settle` with `key` and `cost`), a notice (`person` and `notify`, with `key` and `text`), or
-`resume` (with `config`, the configuration of the new invocation, and `appending`). -/
+`settle` with `key` and `cost`; `question` with `key`, `attempt`, `session` and `same`, the
+numbers of the questions of the life that have the value of the one asked; `pollAsk` with `key`;
+`handAnswer` with `key`, `session` and `question`), a notice (`person` and `notify`, with `key` and
+`text`), an answer of flow code (`answer`, with `key`, `question` and `text`), the close of the
+questions (`closeQuestions`, with `flag`: a callback is ready), a call of the driver about the
+questions (`iterateAsks` with `call` and `key`, `nextAsk` and `closeAsks` with `asks`, the id of an
+`Asks`, and `call` for a read), or `resume` (with `config`, the configuration of the new
+invocation, and `appending`). -/
 structure StepSpec where
   op : String
   env : EnvSpec
@@ -790,6 +812,9 @@ structure StepSpec where
   appending : Option ResultSpec
   config : Option ConfigSpec
   found : Option FoundSpec
+  same : Option (List Nat) := none
+  question : Option Nat := none
+  asks : Option Nat := none
   deriving FromJson
 
 structure TraceSpec where
@@ -833,8 +858,8 @@ def driven (p : Play) (env : PipelineEnv) (driver : FlowDriverState) (answer : J
     Played :=
   { state := p.state.drive p.cfg env driver, answer := answer, premises := premises }
 
-/-- The premises of a step of a running task (`take`, `ask`, `emit`, `poll`): its task runs and has
-what it needs to start. -/
+/-- The premises of a step of a running task (`take`, `ask`, `emit`, `poll`, `question`, `pollAsk`,
+`handAnswer`): its task runs and has what it needs to start. -/
 def runningPremises (p : Play) (key : Key) : List String :=
   (if p.state.runs key then [] else ["the task does not run"])
     ++ (if p.state.unbegun p.cfg key then ["the task's life of emitted rows did not begin"] else [])
@@ -960,6 +985,37 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
   | "person" =>
     { state := s.withNotices cfg step.key fun log => (Notices.send .person step.text none none log).1 }
   | "notify" => { state := s.notify cfg step.key step.text }
+  | "question" =>
+    let same := step.same.getD []
+    let asked := Emitted.ask (cfg.maxAsks step.key) step.attempt step.session same.contains (s.emittedOf cfg step.key)
+    { state := s.withEmitted cfg step.key fun log => (Emitted.ask (cfg.maxAsks step.key) step.attempt step.session
+        same.contains log).1,
+      answer := match asked.2 with
+        | .ok number => toJson number
+        | .error refusal => toJson (Conformance.Emitted.refusalName refusal),
+      premises := runningPremises p step.key }
+  | "pollAsk" => { state := s.pollAsk cfg step.key, premises := runningPremises p step.key }
+  | "handAnswer" =>
+    let handed := Notices.handAnswer step.session (step.question.getD 0) (s.noticesOf cfg step.key)
+    { state := s.withNotices cfg step.key fun log => (Notices.handAnswer step.session (step.question.getD 0) log).1,
+      answer := match handed.2 with | some n => toJson n | none => Json.null,
+      premises := runningPremises p step.key }
+  | "answer" =>
+    { state := s.answer cfg step.key (step.question.getD 0) step.text,
+      answer := toJson (s.driver.answer step.key (step.question.getD 0)).2 }
+  | "closeQuestions" =>
+    { state := s.closeQuestions cfg step.flag,
+      answer := Json.arr (((if s.polledAll cfg then (s.driver.closeQuestions step.flag).2 else []).map fun q =>
+        Json.arr #[toJson q.1, toJson q.2]).toArray) }
+  | "iterateAsks" =>
+    let (driver, id) := s.driver.iterateAsks (call.getD []) step.key
+    driven p env driver (toJson id) (if inGraph step.key then [] else ["a read of a task the graph does not hold"])
+  | "nextAsk" =>
+    let id := step.asks.getD 0
+    let reader := call.getD (((s.driver.asksMade.find? (·.id == id)).map (·.call)).getD [])
+    let (driver, got) := s.driver.nextAsk reader id
+    driven p env driver (Conformance.Flow.nextRow got)
+  | "closeAsks" => driven p env (s.driver.closeAsks (step.asks.getD 0)) Json.null
   | "found" =>
     match step.found with
     | some f => { state := withFound cfg s f, premises := [] }
@@ -1043,6 +1099,9 @@ def stepJson (cfg : PipelineConfig) (before : PipelineState) (played : Played) :
 def emittedRowsJson (rows : EmittedRows) : Json :=
   Json.arr #[toJson rows.id, toJson rows.key, toJson rows.numbers, Conformance.Flow.rowsState rows.state]
 
+def asksMadeJson (a : Asks) : Json :=
+  Json.arr #[toJson a.id, toJson a.key, toJson a.numbers, Conformance.Flow.rowsState a.state, toJson a.waiting]
+
 def arrivalsMadeJson (a : Arrivals) : Json :=
   Json.arr #[toJson a.id, toJson a.call.id, toJson a.number, Json.arr (a.taken.map Conformance.Flow.itemJson).toArray,
     toJson a.follows, Conformance.Flow.arrivalsState a.state, toJson a.waiting]
@@ -1057,7 +1116,8 @@ def keyedLogs {α : Type} (entries : List (Key × Log)) (format : RowFormat α) 
 results whose journal row could not be written, what the run spent and holds under its cap, and
 the driver's state: the results it gave the flow code with their stops, the rows it gave of each
 key, the keys it gave the queue and cancelled on it, each flow call's state, each `EmittedRows`
-and each `Arrivals`. -/
+and each `Arrivals`; and the questions it gave of each key, each `Asks` with whether it waits,
+and the questions that got an answer. -/
 def stateJson (cfg : PipelineConfig) (s : PipelineState) : Json :=
   let d := s.driver
   Json.mkObj
@@ -1074,7 +1134,10 @@ def stateJson (cfg : PipelineConfig) (s : PipelineState) : Json :=
      ("sent", toJson d.sent.reverse), ("cancels", toJson d.cancels.reverse),
      ("calls", Json.arr (d.calls.map fun c => Json.arr #[toJson c.path.id, toJson (Conformance.Flow.state c.state)]).toArray),
      ("rows", Json.arr (d.emittedRows.map emittedRowsJson).toArray),
-     ("arrivalsMade", Json.arr (d.arrivalsMade.map arrivalsMadeJson).toArray)]
+     ("arrivalsMade", Json.arr (d.arrivalsMade.map arrivalsMadeJson).toArray),
+     ("asksGiven", Json.arr (d.asksGiven.map fun g => Json.arr #[toJson g.1, toJson g.2]).toArray),
+     ("asksMade", Json.arr (d.asksMade.map asksMadeJson).toArray),
+     ("answered", Json.arr (d.answered.map fun q => Json.arr #[toJson q.1, toJson q.2]).toArray)]
 
 /-- Play a trace from its JSON: what each step reports, and the state as each invocation ended,
 or why the trace could not be played. -/

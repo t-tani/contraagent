@@ -24,8 +24,11 @@ A task that emits rows writes, as it ends, the `ended` row of its life in its em
 log, before its result reaches the flow driver, and its journal row names that life. A
 resume that skips the task gives the flow driver the number of rows of that life, as its
 `ended` row holds it (`Emitted.countOf`), so the flow code gets the rows that were
-recorded. A life with no `ended` row (a write was cut, or the disk was full) gives no
-count, so a task whose row names such a life is not skipped.
+recorded, and the number of questions it asked (`Emitted.asksCountOf`), so the flow code gets
+the questions that were recorded. A life with no `ended` row (a write was cut, or the disk was
+full) gives no count, so a task whose row names such a life is not skipped. An answer to a
+question is a notice of flow code (`Notices.sendAnswer`), so a task whose life got one is never
+skipped: what the task did after it read the answer may depend on it.
 
 As the run records an attempt's journal row, it reads the task's notices log as it is at that
 moment: whether flow code sent the current life of the task a notice (`Notices.notified`). The
@@ -74,12 +77,15 @@ began after its last row and did not finish, because the run ended
 (`journal.unfinished_keys`). `emittedCount key life`: what the emitted rows log of the key
 gives of `life` (`Emitted.countOf`): the number of rows of the life when it is complete,
 `none` when it has no `ended` row. It is read only for a row that names a life; the
-default is a run with no emitted rows log, in which no life is complete. -/
+default is a run with no emitted rows log, in which no life is complete. `asksCount key life`:
+what the log gives of the questions of `life` (`Emitted.asksCountOf`), read as `emittedCount`
+is. -/
 structure ResumeEnv where
   fingerprintOf : Kind → String → Key → List (String × String) → String
   reads : Task → Bool
   unfinished : Key → Bool := fun _ => false
   emittedCount : Key → Nat → Option Nat := fun _ _ => none
+  asksCount : Key → Nat → Option Nat := fun _ _ => none
 
 /-- Why a resume runs a task again whose last journal row is ok (journal `rerun`). -/
 inductive RerunReason where
@@ -273,13 +279,22 @@ the emitted rows log of the key as the resume reads it; empty for a key that has
 def emittedCounts (logOf : Key → List EmittedRow) (key : Key) (life : Nat) : Option Nat :=
   Emitted.countOf life (logOf key)
 
+/-- The counts of questions a resume reads of the run's emitted rows logs
+(`ResumeEnv.asksCount`): of the life `life` of the key `key`, what the key's log gives
+(`Emitted.asksCountOf`). -/
+def asksCounts (logOf : Key → List EmittedRow) (key : Key) (life : Nat) : Option Nat :=
+  Emitted.asksCountOf life (logOf key)
+
 /-- The result a resume gives the flow driver for a task it skips (`resume_skip`), given each
 key's last row (`rows`): of the task's key, `skipped`, with the count of the rows of the life
-that the key's last row names (`ResumeEnv.emittedCount`). The count is 0 for a task whose
-row names no life, as for a task whose kind emits no rows. -/
+that the key's last row names (`ResumeEnv.emittedCount`), and the count of its questions
+(`ResumeEnv.asksCount`). The counts are 0 for a task whose row names no life, as for a task
+whose kind emits no rows and asks no questions. -/
 def skippedResult (env : ResumeEnv) (rows : List JournalRow) (task : Task) : FlowResult :=
   { key := task.key, stop := Stop.skipped,
     emitted := ((rows.find? (·.key == task.key)).bind fun row =>
-      row.emittedLife.bind (env.emittedCount task.key)).getD 0 }
+      row.emittedLife.bind (env.emittedCount task.key)).getD 0
+    asked := ((rows.find? (·.key == task.key)).bind fun row =>
+      row.emittedLife.bind (env.asksCount task.key)).getD 0 }
 
 end Contraagent

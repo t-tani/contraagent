@@ -21,8 +21,27 @@ a new one (`emitted`), flow code begins to read a task's rows through a new `Emi
 no other, or stops reading (`closeRows`) in any flow call. Flow code reads the items of several
 sources in the order they arrive through an `Arrivals` (`contraagent.arrivals`): it creates one
 (`arrivals`), adds a source to it (`addSource`), asks it for its next item (`nextArrival`) in the
-flow call that created it, or closes it (`closeArrivals`). Which call comes when is the
-business of asyncio and of the flow code, and is not described.
+flow call that created it, or closes it (`closeArrivals`). A task whose kind declares questions
+asks them while it runs: the queue's poll finds a new one (`asked`), flow code begins to read a
+task's questions through a new `Asks` (`iterateAsks`, `Pending.asks()`), asks it for the next
+question (`nextAsk`) in the flow call that created it, closes it (`closeAsks`), or answers a
+question it was given (`answer`, `Ask.answer`); and the driver closes the questions nothing will
+answer (`closeQuestions`). Which call comes when is the business of asyncio and of the flow code,
+and is not described.
+
+The driver gives the flow code each question of a task as it comes, and, as the task's result
+comes, every question the result counts that it did not give yet (`followUp`), so every question
+is given before the result: an `Asks` gives the questions of its task one by one, in their order,
+from the first, and ends once the task's result was given. A question that comes while no flow
+call has an open `Asks` of its task is answered at once, with no value (`asked`): the run sends
+that answer (`Notices.noReader`). Flow code answers each question once: a second answer, or one to
+a question it was not given, raises and changes nothing (`answer`). When every flow call waits
+and every task that is still to give its result waits for answers to its questions, nothing
+else may answer a flow call (`answerableBesides`), and the driver closes every question no answer
+reached, with no value (`closeQuestions`); the run sends those answers (`Notices.noAnswer`). It
+does so before it closes a flow call (`closeStuck`), which it does only once no task is still to
+give its result, so a flow call that waits for a task that waits for that flow call's answer
+does not keep the run waiting.
 
 The driver records every item it gives the flow code, a row or a result, in the order it gives
 them (`gave`): an `Arrivals` takes that order as the order its items arrive. As it is created, it
@@ -43,8 +62,9 @@ described.
 
 Left out: a flow call's frontier and what reached it, which follow the callbacks of the
 event loop; whether a flow call is on record; the unawaited tasks; time boxes; the errors
-a flow call ends with; the value a wait gives (`answer`); the value of each emitted row,
-of which only the number of rows and their order are described; and the source and the value
+a flow call ends with; the value a wait gives; the value of each emitted row,
+of which only the number of rows and their order are described; the value of each question and
+of each answer, of which only the question's number is described; and the source and the value
 each item of an `Arrivals` is given with, of which only its task and its number are described.
 -/
 
@@ -90,11 +110,12 @@ inductive TaskEnd where
 /-- A result as the driver keeps it: the task's key, how it ended, and how many rows the
 task's life emitted in all (`emitted`): for a live result, those the run recorded by the
 time the task ended; for the result of a task skipped on a resume, those its recorded life
-had. -/
+had. `asked`: how many questions the task's life asked in all, counted as `emitted` is. -/
 structure FlowResult where
   key : Key
   stop : Stop
   emitted : Nat := 0
+  asked : Nat := 0
   deriving DecidableEq, Repr
 
 /-- Whether an `EmittedRows` still gives rows (`EmittedRows.state`): `open`; `ended`, once
@@ -113,6 +134,21 @@ order flow code created them. `key`: the task's. `call`: the flow call that crea
 got them; a row's number is its place among the rows its task emitted, from 0. `waiting`:
 its flow code waits for its next row. -/
 structure EmittedRows where
+  id : Nat
+  key : Key
+  call : FlowCallPath
+  taken : Nat := 0
+  numbers : List Nat := []
+  state : EmittedRowsState := .«open»
+  waiting : Bool := false
+  deriving DecidableEq, Repr
+
+/-- What flow code created to read a task's questions (`Asks`, what `Pending.asks()` returns),
+with what the driver decides by, as an `EmittedRows` is: `id`, its number, in the order flow code
+created them; `key`, the task's; `call`, the flow call that created it; `taken`, how many
+questions it gave; `numbers`, the numbers of the questions it gave, in the order it gave them; its
+state, which an `EmittedRows` has too; `waiting`, its flow code waits for its next question. -/
+structure Asks where
   id : Nat
   key : Key
   call : FlowCallPath
@@ -208,6 +244,17 @@ def EmittedRows.next (rows : EmittedRows) (count : Nat) (over : Bool) : EmittedR
   else if over then ({ rows with state := .ended, waiting := false }, .ended)
   else ({ rows with waiting := true }, .waits)
 
+/-- What asking `asks` for its next question does to it (`Asks.__anext__`), while `count`
+questions of its task were given to the flow code and `over` says whether the task's result
+was: as `EmittedRows.next` does to the rows, the question of number `row`. -/
+def Asks.next (asks : Asks) (count : Nat) (over : Bool) : Asks × NextRow :=
+  if asks.state != .«open» then (asks, .ended)
+  else if asks.taken < count then
+    ({ asks with taken := asks.taken + 1, numbers := asks.numbers ++ [asks.taken], waiting := false },
+      .row asks.taken)
+  else if over then ({ asks with state := .ended, waiting := false }, .ended)
+  else ({ asks with waiting := true }, .waits)
+
 /-- The driver's record (`FlowDriver`). `calls`: every flow call, in the order of their
 creation. `tops`: how many top flow calls were started. `running`: how many flow calls
 run. `done`: every result given to the flow code, by key. `queuedKeys`: every key the
@@ -228,7 +275,10 @@ order it was given. `arrivalsMade`: every `Arrivals` flow code created, in that 
 `arrivalsIds` how many: the id of the next. `arrivalRows`: each item an `Arrivals` gave while it
 did not follow its record, as the row the run records of it, the latest first. `startedKeys`: the
 keys whose tasks the queue started in the current invocation, as the run told the driver
-(`started`). -/
+(`started`). `asksGiven`: for each key, how many of its questions were given to the flow code.
+`asksMade`: every `Asks` flow code created, in that order, and `asksIds` how many: the id of the
+next. `answered`: each question that got an answer, by its key and its number, in the order they
+got it: from flow code, or from the driver with no value. -/
 structure FlowDriverState where
   calls : List FlowCall := []
   tops : Nat := 0
@@ -257,6 +307,10 @@ structure FlowDriverState where
   arrivalsIds : Nat := 0
   arrivalRows : List ArrivalRow := []
   startedKeys : List Key := []
+  asksGiven : List (Key × Nat) := []
+  asksMade : List Asks := []
+  asksIds : Nat := 0
+  answered : List (Key × Nat) := []
   deriving Repr
 
 namespace FlowDriverState
@@ -275,6 +329,30 @@ def isDone (s : FlowDriverState) (key : Key) : Bool :=
 /-- How many rows of `key` were given to the flow code. -/
 def rowsGiven (s : FlowDriverState) (key : Key) : Nat :=
   (s.emittedGiven.lookup key).getD 0
+
+/-- How many questions of `key` were given to the flow code. -/
+def asksGivenOf (s : FlowDriverState) (key : Key) : Nat :=
+  (s.asksGiven.lookup key).getD 0
+
+/-- Whether an `Asks` of `key` is open: a flow call reads the task's questions. -/
+def readsAsks (s : FlowDriverState) (key : Key) : Bool :=
+  s.asksMade.any fun asks => asks.key == key && asks.state == .«open»
+
+/-- The `Asks` of `key` once the questions of `key` given to the flow code went from `count` to
+more: each open one that waits got every question given before, and gets the next, number
+`count`. -/
+def feedAsks (made : List Asks) (key : Key) (count : Nat) : List Asks :=
+  made.map fun asks =>
+    if asks.key == key && asks.state == .«open» && asks.waiting && asks.taken == count then
+      { asks with taken := asks.taken + 1, numbers := asks.numbers ++ [asks.taken], waiting := false }
+    else asks
+
+/-- The record once the questions of `key` given to the flow code are at least `count`: when
+fewer were, they are `count`, and the `Asks` that wait get the next (`feedAsks`). -/
+def raiseAsks (s : FlowDriverState) (key : Key) (count : Nat) : FlowDriverState :=
+  { s with
+    asksGiven := if count ≤ s.asksGivenOf key then s.asksGiven else (key, count) :: s.asksGiven.filter (·.1 != key)
+    asksMade := if count ≤ s.asksGivenOf key then s.asksMade else feedAsks s.asksMade key (s.asksGivenOf key) }
 
 /-- Whether an `EmittedRows` of `key` is open. -/
 def readsRows (s : FlowDriverState) (key : Key) : Bool :=
@@ -315,6 +393,11 @@ def unwaitArrivals (made : List Arrivals) (affected : FlowCallPath → Bool) : L
 code an item of that task, and their flow code asks them again. -/
 def wake (s : FlowDriverState) (key : Key) : List Arrivals :=
   s.arrivalsMade.map fun a => if a.waiting && s.sourceOf a key then { a with waiting := false } else a
+
+/-- The `Asks` that the flow calls `affected` created no longer wait: their flow code was
+cancelled. They stay open. -/
+def unwaitAsks (made : List Asks) (affected : FlowCallPath → Bool) : List Asks :=
+  made.map fun asks => if affected asks.call then { asks with waiting := false } else asks
 
 /-- The `EmittedRows` that the flow calls `affected` created no longer wait: their flow
 code was cancelled. They stay open. -/
@@ -430,11 +513,13 @@ def waited (s : FlowDriverState) (call : Option FlowCallPath) (stop : Stop) (pas
   | none => (s, false)
 
 /-- The queue finished a task (`follow_up`): the result is kept for the flow code. That of
-a skipped task whose key has a place on a resume (`replay`) is kept by that place. -/
+a skipped task whose key has a place on a resume (`replay`) is kept by that place. Every question
+the result counts that was not given yet is given to the flow code (`raiseAsks`), before the
+result: as the result of a task a resume skipped comes, the questions its recorded life asked. -/
 def followUp (replay : List (Key × Nat)) (s : FlowDriverState) (result : FlowResult) : FlowDriverState :=
-  match (if result.stop == Stop.skipped then replay.lookup result.key else none) with
+  (match (if result.stop == Stop.skipped then replay.lookup result.key else none) with
   | some place => { s with replayed := s.replayed ++ [(place, s.arrived, result)], arrived := s.arrived + 1 }
-  | none => { s with results := s.results ++ [result] }
+  | none => { s with results := s.results ++ [result] }).raiseAsks result.key result.asked
 
 /-- Of two kept results of skipped tasks, each with its key's place on a resume and the
 order it came in, the one given first: the one with the lower place, and of two with one
@@ -459,8 +544,8 @@ def takeNext (s : FlowDriverState) : FlowDriverState :=
 /-- The flow code gets `result` (`_give`): the waits for its key end. But for the result of
 a refused duplicate, whose key's own result is still to come, the key is done, no longer
 open and has no creator, each open `EmittedRows` of the key that waits for a row
-ends, the result is given (`gave`), and each `Arrivals` that waits with a source of the key no
-longer waits (`wake`). -/
+ends, and so does each open `Asks` of the key that waits for a question, the result is given
+(`gave`), and each `Arrivals` that waits with a source of the key no longer waits (`wake`). -/
 def got (s : FlowDriverState) (result : FlowResult) : FlowDriverState :=
   if result.stop == Stop.duplicateKey then
     { s with given := result.key :: s.given, waiters := s.waiters.filter (·.1 != result.key) }
@@ -476,7 +561,11 @@ def got (s : FlowDriverState) (result : FlowResult) : FlowDriverState :=
           { rows with state := .ended, waiting := false }
         else rows
       gave := s.gave ++ [{ key := result.key }]
-      arrivalsMade := s.wake result.key }
+      arrivalsMade := s.wake result.key
+      asksMade := s.asksMade.map fun asks =>
+        if asks.key == result.key && asks.state == .«open» && asks.waiting then
+          { asks with state := .ended, waiting := false }
+        else asks }
 
 /-- Give the flow code the next row of `key` (`_give`): one more of its rows was given,
 each open `EmittedRows` of the key that waits for that row gets it, the row is given (`gave`),
@@ -507,10 +596,10 @@ def give (s : FlowDriverState) : FlowDriverState × Option Key :=
       else (s.takeNext.got result, some result.key)
 
 /-- The Task of a flow call was cancelled (`Task.cancel`): the wait it was in ends, with
-no result, and its `EmittedRows` and its `Arrivals` no longer wait. -/
+no result, and its `EmittedRows`, its `Arrivals` and its `Asks` no longer wait. -/
 def cancelled (s : FlowDriverState) (call : FlowCallPath) : FlowDriverState :=
   { s with waiters := s.waiters.filter (·.2 != call), emittedRows := unwaitRows s.emittedRows (· == call),
-           arrivalsMade := unwaitArrivals s.arrivalsMade (· == call) }
+           arrivalsMade := unwaitArrivals s.arrivalsMade (· == call), asksMade := unwaitAsks s.asksMade (· == call) }
 
 /-- Cancel the cancellable task of `key` on the queue (`queue.cancel`): it has no creator any
 more. Before the queue is attached, the cancel waits for it. -/
@@ -563,14 +652,19 @@ ends. -/
 def closeRowsOf (rows : List EmittedRows) (call : FlowCallPath) : List EmittedRows :=
   rows.map fun r => if r.call == call && r.state == .«open» then { r with state := .closed, waiting := false } else r
 
+/-- Every open `Asks` that the flow call `call` created is closed and no longer waits, as the flow
+call ends. -/
+def closeAsksOf (made : List Asks) (call : FlowCallPath) : List Asks :=
+  made.map fun asks => if asks.call == call && asks.state == .«open» then { asks with state := .closed, waiting := false } else asks
+
 /-- Every open `Arrivals` that the flow call `call` created is closed and no longer waits, as the
 flow call ends. -/
 def closeArrivalsOf (made : List Arrivals) (call : FlowCallPath) : List Arrivals :=
   made.map fun a => if a.call == call && a.state == .«open» then { a with state := .closed, waiting := false } else a
 
 /-- A flow call ends in `state` (`_end`): one flow call fewer runs, and each open
-`EmittedRows` and each open `Arrivals` it created is closed (`closeRowsOf`, `closeArrivalsOf`),
-which cancels no task by itself. When
+`EmittedRows`, each open `Arrivals` and each open `Asks` it created is closed (`closeRowsOf`,
+`closeArrivalsOf`, `closeAsksOf`), which cancels no task by itself. When
 the flow call is closed, each cancellable task it created or waited for is cancelled if
 nothing waits for it (`cancelUnwaited`), in the order of the keys. A flow call that had
 ended stays as it is. -/
@@ -582,7 +676,7 @@ def endCall (s : FlowDriverState) (call : FlowCallPath) (state : FlowCallState) 
     else
       let s := { (s.setCall call fun c => { c with state := state }) with
         running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
-        arrivalsMade := closeArrivalsOf s.arrivalsMade call }
+        arrivalsMade := closeArrivalsOf s.arrivalsMade call, asksMade := closeAsksOf s.asksMade call }
       if state == .closed then
         (found.cancellable.mergeSort fun a b => decide (a ≤ b)).foldl cancelUnwaited s
       else s
@@ -613,8 +707,8 @@ def answerable (s : FlowDriverState) (ready : Bool) : Bool :=
 
 /-- When the flows are quiescent and nothing is still to give a result, close every flow
 call that runs (`_close_stuck`): nothing will answer any of them. The flow calls closed
-are cancelled, so their waits end and their `EmittedRows` and their `Arrivals` no longer wait;
-whether any was. -/
+are cancelled, so their waits end and their `EmittedRows`, their `Arrivals` and their `Asks` no
+longer wait; whether any was. -/
 def closeStuck (s : FlowDriverState) (ready : Bool) : FlowDriverState × Bool :=
   if s.running == 0 || s.answerable ready then (s, false)
   else
@@ -624,7 +718,8 @@ def closeStuck (s : FlowDriverState) (ready : Bool) : FlowDriverState × Bool :=
         waiters := s.waiters.filter fun waiter => !stuck.contains waiter.2
         stuck := stuck
         emittedRows := unwaitRows s.emittedRows stuck.contains
-        arrivalsMade := unwaitArrivals s.arrivalsMade stuck.contains },
+        arrivalsMade := unwaitArrivals s.arrivalsMade stuck.contains
+        asksMade := unwaitAsks s.asksMade stuck.contains },
       true)
 
 /-- Once the flow calls that `closeStuck` cancelled had their turn (`_end_stuck`): those
@@ -635,13 +730,14 @@ def endStuck (s : FlowDriverState) (ready : Bool) : FlowDriverState :=
   else s.stuck.foldl (fun s path => s.endCall path .closed) { s with stuck := [] }
 
 /-- The run is over (`_cancel_rest`): every flow call that runs is closing, and every Task
-is cancelled, so no wait goes on and no `EmittedRows` and no `Arrivals` waits. -/
+is cancelled, so no wait goes on and no `EmittedRows`, no `Arrivals` and no `Asks` waits. -/
 def cancelRest (s : FlowDriverState) : FlowDriverState :=
   { s with
     calls := s.calls.map fun call => if call.state == .running then { call with closing := true } else call
     waiters := []
     emittedRows := unwaitRows s.emittedRows fun _ => true
-    arrivalsMade := unwaitArrivals s.arrivalsMade fun _ => true }
+    arrivalsMade := unwaitArrivals s.arrivalsMade fun _ => true
+    asksMade := unwaitAsks s.asksMade fun _ => true }
 
 /-- Every flow call that still runs ends `closed` (`_close_rest`). -/
 def closeRest (s : FlowDriverState) : FlowDriverState :=
@@ -851,6 +947,81 @@ def closeArrivals (s : FlowDriverState) (id : Nat) : FlowDriverState :=
   | none => s
   | some a => if a.state != .«open» then s else (a.sources.filterMap (s.pendingKey a)).foldl letGo (s.closedArrivals a)
 
+/-! ## Questions -/
+
+/-- The queue's poll found a new question that the running task of `key` asked (`asked`): it is
+given to the flow code at once, numbered by the questions of the key given before, and each
+`Asks` of the key that waits gets it (`raiseAsks`). When no flow call has an open `Asks` of the
+key, nothing reads it: it is answered at once, with no value, and the run sends that answer
+(`Notices.noReader`); whether it is. A question of a key whose result was given is not given. -/
+def asked (s : FlowDriverState) (key : Key) : FlowDriverState × Bool :=
+  ({ s with
+      asksGiven := if s.isDone key then s.asksGiven else (s.raiseAsks key (s.asksGivenOf key + 1)).asksGiven
+      asksMade := if s.isDone key then s.asksMade else (s.raiseAsks key (s.asksGivenOf key + 1)).asksMade
+      answered := if s.isDone key || s.readsAsks key then s.answered else s.answered ++ [(key, s.asksGivenOf key)] },
+    !s.isDone key && !s.readsAsks key)
+
+/-- Flow code begins to read the questions of a task (`Pending.asks()`), in the flow call
+`call`: a new `Asks`, open, with the next id, which gives the task's questions from the first.
+It does not wait for the task, so it gives the queue nothing and cancels nothing. With the id. -/
+def iterateAsks (s : FlowDriverState) (call : FlowCallPath) (key : Key) : FlowDriverState × Nat :=
+  ({ s with asksMade := s.asksMade ++ [{ id := s.asksIds, key := key, call := call }], asksIds := s.asksIds + 1 },
+    s.asksIds)
+
+/-- Flow code in the flow call `call` asks the `Asks` of `id` for its next question
+(`Asks.__anext__`): what `Asks.next` does to it, while the questions of its key given to the flow
+code are those `asksGiven` counts and the key's result was given or not; and what the flow code
+gets. An `Asks` is read in the flow call that created it: in another, the read is refused
+(`RuntimeError`) and nothing changes. With no `Asks` of that id, nothing changes and it ends. -/
+def nextAsk (s : FlowDriverState) (call : FlowCallPath) (id : Nat) : FlowDriverState × NextRow :=
+  ({ s with
+      asksMade := s.asksMade.map fun asks =>
+        if asks.id == id && asks.call == call then (asks.next (s.asksGivenOf asks.key) (s.isDone asks.key)).1 else asks },
+    match s.asksMade.find? (·.id == id) with
+    | none => .ended
+    | some asks => if asks.call != call then .refused else (asks.next (s.asksGivenOf asks.key) (s.isDone asks.key)).2)
+
+/-- Flow code closes the `Asks` of `id` (`Asks.aclose`, the exit of `async with`), in any flow
+call: one that is open is closed and no longer waits. It cancels no task: reading a task's
+questions is not waiting for it. -/
+def closeAsks (s : FlowDriverState) (id : Nat) : FlowDriverState :=
+  { s with
+    asksMade := s.asksMade.map fun asks =>
+      if asks.id == id && asks.state == .«open» then { asks with state := .closed, waiting := false } else asks }
+
+/-- Flow code answers the question `number` of the task of `key` (`Ask.answer`): once, for a
+question it was given that got no answer. The run sends the answer to the task's notices log
+(`Notices.sendAnswer`). A second answer, or an answer to a question it was not given, raises
+(`RuntimeError`) and changes nothing; whether the answer is taken. -/
+def answer (s : FlowDriverState) (key : Key) (number : Nat) : FlowDriverState × Bool :=
+  ({ s with
+      answered := if decide (number < s.asksGivenOf key) && !s.answered.contains (key, number) then
+        s.answered ++ [(key, number)] else s.answered },
+    decide (number < s.asksGivenOf key) && !s.answered.contains (key, number))
+
+/-- The questions of `key` given to the flow code that got no answer, in their order. -/
+def unanswered (s : FlowDriverState) (key : Key) : List Nat :=
+  (List.range (s.asksGivenOf key)).filter fun n => !s.answered.contains (key, n)
+
+/-- Whether something but an answer to a question may answer a flow call: a callback of the flow
+loop is ready (`ready`), a result or a row is kept, or a task the driver queued is still to give
+its result and waits for no answer to its questions (`answerable` with the tasks that wait for
+answers left out). -/
+def answerableBesides (s : FlowDriverState) (ready : Bool) : Bool :=
+  ready || !s.results.isEmpty || !s.replayed.isEmpty || !s.emittedKept.isEmpty
+    || s.«open».any fun key => (s.unanswered key).isEmpty
+
+/-- The questions nothing but an answer may answer, closed with no value (`_close_questions`):
+when nothing but an answer to a question may answer a flow call, every question given to the
+flow code of a task the driver queued that is still to give its result, and that got no answer,
+gets one, in the order of the keys and then of the numbers; the run sends those answers
+(`Notices.noAnswer`). With the questions closed: none, when something else may answer a flow
+call. -/
+def closeQuestions (s : FlowDriverState) (ready : Bool) : FlowDriverState × List (Key × Nat) :=
+  ({ s with
+      answered := s.answered ++
+        if s.answerableBesides ready then [] else s.«open».flatMap fun key => (s.unanswered key).map (key, ·) },
+    if s.answerableBesides ready then [] else s.«open».flatMap fun key => (s.unanswered key).map (key, ·))
 
 end FlowDriverState
 

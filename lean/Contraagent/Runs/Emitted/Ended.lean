@@ -23,6 +23,12 @@ theorem mem_rowsOf {rows : List EmittedRow} {life seq attempt : Nat} {session : 
   rw [is]
   simp [rowsOf]
 
+theorem mem_asksOf {rows : List EmittedRow} {life number attempt : Nat} {session : String}
+    (mem : EmittedRow.asked life number attempt session ∈ rows) : (number, attempt, session) ∈ asksOf life rows := by
+  obtain ⟨before, after, is⟩ := List.append_of_mem mem
+  rw [is]
+  simp [asksOf]
+
 theorem mem_endsOf {rows : List EmittedRow} {life count : Nat} (mem : EmittedRow.ended life count ∈ rows) :
     count ∈ endsOf life rows := by
   obtain ⟨before, after, is⟩ := List.append_of_mem mem
@@ -31,7 +37,7 @@ theorem mem_endsOf {rows : List EmittedRow} {life count : Nat} (mem : EmittedRow
 
 /-- What every log keeps of each life: no `ended` row, or one that holds the number of rows
 the life holds. -/
-theorem Reachable.ends {capOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf log)
+theorem Reachable.ends {capOf askCapOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf askCapOf log)
     (life : Nat) : endsOf life log = [] ∨ endsOf life log = [(rowsOf life log).length] := by
   induction h with
   | now => exact Or.inl rfl
@@ -54,14 +60,18 @@ theorem Reachable.ends {capOf : Nat → Option Nat} {log : List EmittedRow} (h :
         simp only [complete, Bool.not_eq_false', List.isEmpty_iff] at running
         exact Or.inr (by simp [endsOf, rowsOf, running])
       · simpa [rowsOf, endsOf, same] using ih
+  | @ask later attempt session same _ ih =>
+    rcases ask_log ((currentLife later).bind askCapOf) attempt session same later with same' | ⟨_, _, _, _, _, is⟩
+    · rw [same']; exact ih
+    · rw [is]; simpa [rowsOf, endsOf] using ih
 
 /-- A life has at most one `ended` row. -/
-theorem Reachable.ended_once {capOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf log)
+theorem Reachable.ended_once {capOf askCapOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf askCapOf log)
     (life : Nat) : (endsOf life log).length ≤ 1 := by
   rcases h.ends life with none_ | one <;> simp [*]
 
 /-- An `ended` row holds the number of rows its life holds. -/
-theorem Reachable.ended_count {capOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf log)
+theorem Reachable.ended_count {capOf askCapOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf askCapOf log)
     (life n : Nat) (ended : EmittedRow.ended life n ∈ log) : n = (rowsOf life log).length := by
   have counted := mem_endsOf ended
   rcases h.ends life with none_ | one
@@ -69,7 +79,7 @@ theorem Reachable.ended_count {capOf : Nat → Option Nat} {log : List EmittedRo
   · simpa [one] using counted
 
 /-- What a resume gives the flow driver is the number of rows of a complete life. -/
-theorem Reachable.countOf_rows {capOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf log)
+theorem Reachable.countOf_rows {capOf askCapOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf askCapOf log)
     (life n : Nat) (counted : countOf life log = some n) :
     complete life log = true ∧ n = (rowsOf life log).length := by
   rcases h.ends life with none_ | one
@@ -112,10 +122,24 @@ theorem finish_complete_kept (log : List EmittedRow) (life : Nat) (done : comple
       cases running
     simp [rowsOf, endsOf, apart]
 
+theorem ask_complete_kept (maxAsks : Option Nat) (attempt : Nat) (session : String) (same : Nat → Bool)
+    (log : List EmittedRow) (life : Nat) (done : complete life log = true) :
+    rowsOf life (ask maxAsks attempt session same log).1 = rowsOf life log
+      ∧ endsOf life (ask maxAsks attempt session same log).1 = endsOf life log
+      ∧ asksOf life (ask maxAsks attempt session same log).1 = asksOf life log := by
+  rcases ask_log maxAsks attempt session same log with same' | ⟨into, _, running, _, _, is⟩
+  · rw [same']; exact ⟨rfl, rfl, rfl⟩
+  · rw [is]
+    have apart : into ≠ life := by
+      intro same
+      rw [same, done] at running
+      cases running
+    simp [rowsOf, endsOf, asksOf, apart]
+
 /-- Once a life is complete, every later log holds the same rows of it and the same `ended`
 row. -/
-theorem Later.complete_kept {capOf : Nat → Option Nat} {log later : List EmittedRow} {life : Nat}
-    (done : complete life log = true) (h : Later capOf log later) :
+theorem Later.complete_kept {capOf askCapOf : Nat → Option Nat} {log later : List EmittedRow} {life : Nat}
+    (done : complete life log = true) (h : Later capOf askCapOf log later) :
     rowsOf life later = rowsOf life log ∧ endsOf life later = endsOf life log := by
   induction h with
   | now => exact ⟨rfl, rfl⟩
@@ -130,11 +154,34 @@ theorem Later.complete_kept {capOf : Nat → Option Nat} {log later : List Emitt
     have still : complete life later = true := by rw [complete, ih.2]; exact done
     obtain ⟨rows, ends⟩ := finish_complete_kept later life still
     exact ⟨rows.trans ih.1, ends.trans ih.2⟩
+  | @ask later attempt session same _ ih =>
+    have still : complete life later = true := by rw [complete, ih.2]; exact done
+    obtain ⟨rows, ends, _⟩ := ask_complete_kept ((currentLife later).bind askCapOf) attempt session same later life still
+    exact ⟨rows.trans ih.1, ends.trans ih.2⟩
+
+/-- Once a life is complete, every later log holds the same questions of it. -/
+theorem Later.complete_asks_kept {capOf askCapOf : Nat → Option Nat} {log later : List EmittedRow} {life : Nat}
+    (done : complete life log = true) (h : Later capOf askCapOf log later) : asksOf life later = asksOf life log := by
+  induction h with
+  | now => rfl
+  | begin _ ih => simpa [Emitted.begin, asksOf] using ih
+  | @emit later attempt session reached ih =>
+    rcases emit_log ((currentLife later).bind capOf) attempt session later with same | ⟨_, _, _, _, is⟩
+    · rw [same]; exact ih
+    · rw [is]; simpa [asksOf] using ih
+  | @finish later _ ih =>
+    rcases finish_log later with same | ⟨_, _, _, is⟩
+    · rw [same]; exact ih
+    · rw [is]; simpa [asksOf] using ih
+  | @ask later attempt session same reached ih =>
+    have still : complete life later = true := by
+      rw [complete, (Later.complete_kept done reached).2]; exact done
+    exact (ask_complete_kept ((currentLife later).bind askCapOf) attempt session same later life still).2.2.trans ih
 
 /-- Nothing of a life follows its `ended` row: no later row of the log names that life,
-neither an emitted row, nor another `ended` row, nor a `began` row. -/
-theorem Reachable.none_after_ended {capOf : Nat → Option Nat} {log pre post : List EmittedRow} {life n : Nat}
-    (h : Reachable capOf log) (split : log = pre ++ .ended life n :: post) : ∀ row ∈ post, row.life ≠ life := by
+neither an emitted row, nor another `ended` row, nor a `began` row, nor a question. -/
+theorem Reachable.none_after_ended {capOf askCapOf : Nat → Option Nat} {log pre post : List EmittedRow} {life n : Nat}
+    (h : Reachable capOf askCapOf log) (split : log = pre ++ .ended life n :: post) : ∀ row ∈ post, row.life ≠ life := by
   have first : log.take (pre.length + 1) = pre ++ [.ended life n] := by
     rw [split, show pre ++ .ended life n :: post = (pre ++ [.ended life n]) ++ post by simp]
     exact List.take_left' (by simp)
@@ -142,10 +189,12 @@ theorem Reachable.none_after_ended {capOf : Nat → Option Nat} {log pre post : 
     rw [first]
     simp [complete, endsOf]
   obtain ⟨rows, ends⟩ := Later.complete_kept done (Later.through_take h _ (Nat.zero_le _))
-  rw [first] at rows ends
-  rw [split] at rows ends
+  have asks := Later.complete_asks_kept done (Later.through_take h _ (Nat.zero_le _))
+  rw [first] at rows ends asks
+  rw [split] at rows ends asks
   have noRows : rowsOf life post = [] := by simpa [rowsOf] using rows
   have noEnds : endsOf life post = [] := by simpa [endsOf] using ends
+  have noAsks : asksOf life post = [] := by simpa [asksOf] using asks
   have current := h.ended_current split
   have begun : EmittedRow.began life ∈ pre := by
     rcases lifeAfter_some pre none life current with never | mem
@@ -172,10 +221,16 @@ theorem Reachable.none_after_ended {capOf : Nat → Option Nat} {log pre post : 
     have := mem_endsOf mem
     rw [noEnds] at this
     cases this
+  | asked l number attempt session =>
+    simp only [EmittedRow.life] at same
+    subst same
+    have := mem_asksOf mem
+    rw [noAsks] at this
+    cases this
 
 /-- What a resume gives the flow driver of a life stays the same in every later log. -/
-theorem Later.countOf_kept {capOf : Nat → Option Nat} {log later : List EmittedRow} {life n : Nat}
-    (counted : countOf life log = some n) (h : Later capOf log later) : countOf life later = some n := by
+theorem Later.countOf_kept {capOf askCapOf : Nat → Option Nat} {log later : List EmittedRow} {life n : Nat}
+    (counted : countOf life log = some n) (h : Later capOf askCapOf log later) : countOf life later = some n := by
   have done : complete life log = true := by
     cases ends : endsOf life log with
     | nil => simp [countOf, ends] at counted

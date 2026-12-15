@@ -25,7 +25,7 @@ theorem told_current (log : List EmittedRow) (life : Nat) (current : currentLife
   simp [told, current]
 
 /-- The rows a session is told are numbered 0, 1, …, n − 1 in the order it is told them. -/
-theorem Reachable.told_numbered {capOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf log) :
+theorem Reachable.told_numbered {capOf askCapOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf askCapOf log) :
     (told log).map (·.1) = List.range (told log).length := by
   cases current : currentLife log with
   | none => simp [told, current]
@@ -36,12 +36,12 @@ theorem Reachable.told_numbered {capOf : Nat → Option Nat} {log : List Emitted
 /-- Each row of a life, at the place `k` in the order of the log, is the row of an emit into
 that life that answered `k`: the emit was made at a log reached before (`before`), whose
 current life was that life, and the log was reached after it. -/
-theorem Reachable.rows_answered {capOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf log)
+theorem Reachable.rows_answered {capOf askCapOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf askCapOf log)
     (life : Nat) :
     ∀ (k seq attempt : Nat) (session : String), (rowsOf life log)[k]? = some (seq, attempt, session) →
-      seq = k ∧ ∃ before, Reachable capOf before ∧ currentLife before = some life
+      seq = k ∧ ∃ before, Reachable capOf askCapOf before ∧ currentLife before = some life
         ∧ (Emitted.emit ((currentLife before).bind capOf) attempt session before).2 = .ok k
-        ∧ Later capOf (Emitted.emit ((currentLife before).bind capOf) attempt session before).1 log := by
+        ∧ Later capOf askCapOf (Emitted.emit ((currentLife before).bind capOf) attempt session before).1 log := by
   induction h with
   | now => intro k seq attempt session at_; simp [rowsOf] at at_
   | @begin later _ ih =>
@@ -88,31 +88,41 @@ theorem Reachable.rows_answered {capOf : Nat → Option Nat} {log : List Emitted
       simp only [rowsOf_append, rowsOf, List.append_nil] at at_
       obtain ⟨numbered, before, reached, current, answered, after⟩ := ih k seq attempt session at_
       exact ⟨numbered, before, reached, current, answered, .finish after⟩
+  | @ask later attempt' session' same _ ih =>
+    intro k seq attempt session at_
+    rcases ask_log ((currentLife later).bind askCapOf) attempt' session' same later with same' | ⟨_, _, _, _, _, is⟩
+    · rw [same'] at at_
+      obtain ⟨numbered, before, reached, current, answered, after⟩ := ih k seq attempt session at_
+      exact ⟨numbered, before, reached, current, answered, .ask attempt' session' same after⟩
+    · rw [is] at at_
+      simp only [rowsOf_append, rowsOf, List.append_nil] at at_
+      obtain ⟨numbered, before, reached, current, answered, after⟩ := ih k seq attempt session at_
+      exact ⟨numbered, before, reached, current, answered, .ask attempt' session' same after⟩
 
 /-- Each row a session is told, numbered `k`, is the row of an emit into its life that
 answered `k` before the session started. -/
-theorem Reachable.told_answered {capOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf log)
+theorem Reachable.told_answered {capOf askCapOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf askCapOf log)
     {life k seq attempt : Nat} {session : String} (current : currentLife log = some life)
     (at_ : (told log)[k]? = some (seq, attempt, session)) :
-    seq = k ∧ ∃ before, Reachable capOf before ∧ currentLife before = some life
+    seq = k ∧ ∃ before, Reachable capOf askCapOf before ∧ currentLife before = some life
       ∧ (Emitted.emit ((currentLife before).bind capOf) attempt session before).2 = .ok k
-      ∧ Later capOf (Emitted.emit ((currentLife before).bind capOf) attempt session before).1 log := by
+      ∧ Later capOf askCapOf (Emitted.emit ((currentLife before).bind capOf) attempt session before).1 log := by
   rw [told_current log life current] at at_
   exact h.rows_answered life k seq attempt session at_
 
 /-- A session is told every row emitted into its life before it started: the row of an
 emit that answered `k` is the row numbered `k` that it is told. -/
-theorem Later.told_emitted {capOf : Nat → Option Nat} {before log : List EmittedRow} {maxEmitted : Option Nat}
+theorem Later.told_emitted {capOf askCapOf : Nat → Option Nat} {before log : List EmittedRow} {maxEmitted : Option Nat}
     {attempt : Nat} {session : String} {k life : Nat}
     (answered : (Emitted.emit maxEmitted attempt session before).2 = .ok k) (into : currentLife before = some life)
-    (h : Later capOf (Emitted.emit maxEmitted attempt session before).1 log) (current : currentLife log = some life) :
+    (h : Later capOf askCapOf (Emitted.emit maxEmitted attempt session before).1 log) (current : currentLife log = some life) :
     (told log)[k]? = some (k, attempt, session) := by
   rw [told_current log life current]
   exact h.numbered answered into
 
 /-- What one session was told is the first rows of what a later session of the same life is
 told. -/
-theorem Later.told_prefix {capOf : Nat → Option Nat} {log later : List EmittedRow} (h : Later capOf log later)
+theorem Later.told_prefix {capOf askCapOf : Nat → Option Nat} {log later : List EmittedRow} (h : Later capOf askCapOf log later)
     {life : Nat} (current : currentLife log = some life) (still : currentLife later = some life) :
     told log <+: told later := by
   rw [told_current log life current, told_current later life still]

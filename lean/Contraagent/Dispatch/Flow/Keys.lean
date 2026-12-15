@@ -408,7 +408,7 @@ theorem KeysOnce.endCall {s : FlowDriverState} (h : KeysOnce s) (call : FlowCall
     · simp only [over, Bool.false_eq_true, ↓reduceIte]
       have base : KeysOnce { (s.setCall call fun c => { c with state := state }) with
           running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
-          arrivalsMade := closeArrivalsOf s.arrivalsMade call } :=
+          arrivalsMade := closeArrivalsOf s.arrivalsMade call, asksMade := closeAsksOf s.asksMade call } :=
         h.congr rfl rfl rfl rfl rfl rfl rfl rfl (fun _ mem => mem) (fun _ mem => mem)
       by_cases closed : (state == FlowCallState.closed) = true
       · simp only [closed, ↓reduceIte]; exact base.cancelEach _
@@ -730,6 +730,10 @@ theorem KeysOnce.closeArrivals {s : FlowDriverState} (h : KeysOnce s) (id : Nat)
 theorem KeysOnce.started {s : FlowDriverState} (h : KeysOnce s) (key : Key) : KeysOnce (s.started key) :=
   h.congr rfl rfl rfl rfl rfl rfl rfl rfl (fun _ mem => mem) (fun _ mem => mem)
 
+/-- A call about the questions changes nothing the keys read. -/
+theorem KeysOnce.asksOnly {s t : FlowDriverState} (h : KeysOnce s) (only : AsksOnly s t) : KeysOnce t := by
+  rw [only]; exact { h with }
+
 /-! ## Every record the driver reaches -/
 
 theorem Reachable.keys {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s) : KeysOnce s := by
@@ -759,6 +763,12 @@ theorem Reachable.keys {replay : List (Key × Nat)} {s : FlowDriverState} (h : R
   | nextArrival env call id _ ih => exact ih.nextArrival env call id
   | closeArrivals id _ ih => exact ih.closeArrivals id
   | started key _ ih => exact ih.started key
+  | asked key _ ih => exact ih.asksOnly (asked_only _ key)
+  | iterateAsks call key _ ih => exact ih.asksOnly (iterateAsks_only _ call key)
+  | nextAsk call id _ ih => exact ih.asksOnly (nextAsk_only _ call id)
+  | closeAsks id _ ih => exact ih.asksOnly (closeAsks_only _ id)
+  | answer key number _ ih => exact ih.asksOnly (answer_only _ key number)
+  | closeQuestions ready _ ih => exact ih.asksOnly (closeQuestions_only _ ready)
 
 /-- The queue is given each key once: what it was given holds no key twice, in whatever
 order flow code created its tasks and waited for them. -/
@@ -950,7 +960,7 @@ theorem endCall_grows (s : FlowDriverState) (call : FlowCallPath) (state : FlowC
     · simp only [over, Bool.false_eq_true, ↓reduceIte]
       have base : Grows s { (s.setCall call fun c => { c with state := state }) with
           running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
-          arrivalsMade := closeArrivalsOf s.arrivalsMade call } := Grows.same rfl rfl rfl
+          arrivalsMade := closeArrivalsOf s.arrivalsMade call, asksMade := closeAsksOf s.asksMade call } := Grows.same rfl rfl rfl
       by_cases closed : (state == FlowCallState.closed) = true
       · simp only [closed, ↓reduceIte]; exact base.trans (cancelEach_grows _ _)
       · simp only [closed, Bool.false_eq_true, ↓reduceIte]; exact base

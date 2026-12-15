@@ -484,6 +484,12 @@ theorem Calm.still {s t : FlowDriverState} (quiet : Quiet s t) (rows : t.emitted
     (started : t.startedKeys = s.startedKeys) : Calm s t :=
   Calm.quiet quiet (fun _ _ _ => by rw [rows]) started
 
+/-- A call about the questions wakes no `Arrivals` and leaves each as it was. -/
+theorem AsksOnly.calm {s t : FlowDriverState} (only : AsksOnly s t) : Calm s t := by
+  have rows : t.emittedRows = s.emittedRows := by rw [only]
+  have started : t.startedKeys = s.startedKeys := by rw [only]
+  exact Calm.still only.quiet rows started
+
 /-- An `EmittedRows` that a call changes as `f` keeps the rows each `Arrivals` reads that `f` leaves
 as they were. -/
 theorem filter_reads_map (rows : List EmittedRows) (f : EmittedRows → EmittedRows) (b : Arrivals)
@@ -997,6 +1003,12 @@ theorem Reachable.waits_decided {replay : List (Key × Nat)} {s : FlowDriverStat
   | nextArrival env call id reached ih => exact ih.nextArrival reached.arrivalsHold.agree env call id
   | closeArrivals id reached ih => exact ih.calm (Calm.closeArrivals reached.arrivalsHold.agree id)
   | started key _ ih => exact ih.calm (Calm.started _ key)
+  | asked key _ ih => exact ih.calm (AsksOnly.calm (asked_only _ key))
+  | iterateAsks call key _ ih => exact ih.calm (AsksOnly.calm (iterateAsks_only _ call key))
+  | nextAsk call id _ ih => exact ih.calm (AsksOnly.calm (nextAsk_only _ call id))
+  | closeAsks id _ ih => exact ih.calm (AsksOnly.calm (closeAsks_only _ id))
+  | answer key number _ ih => exact ih.calm (AsksOnly.calm (answer_only _ key number))
+  | closeQuestions ready _ ih => exact ih.calm (AsksOnly.calm (closeQuestions_only _ ready))
 
 /-- In every record the driver reaches, an `Arrivals` that waits is not one whose next read would
 not wait (`goesOn`): the driver wakes it as soon as it can take an item or must leave its record. -/

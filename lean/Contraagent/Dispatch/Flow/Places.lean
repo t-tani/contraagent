@@ -266,6 +266,12 @@ theorem Reachable.rowsLaid {replay : List (Key × Nat)} {s : FlowDriverState} (h
   | nextArrival env call id reached ih => exact ih.nextArrival reached.arrivalsHold.agree env call id
   | closeArrivals id _ ih => exact ih.keeps (closeArrivals_quiet _ id).toKeeps
   | started key _ ih => exact ih.keeps (started_quiet _ key).toKeeps
+  | asked key _ ih => exact ih.keeps (AsksOnly.quiet (asked_only _ key)).toKeeps
+  | iterateAsks call key _ ih => exact ih.keeps (AsksOnly.quiet (iterateAsks_only _ call key)).toKeeps
+  | nextAsk call id _ ih => exact ih.keeps (AsksOnly.quiet (nextAsk_only _ call id)).toKeeps
+  | closeAsks id _ ih => exact ih.keeps (AsksOnly.quiet (closeAsks_only _ id)).toKeeps
+  | answer key number _ ih => exact ih.keeps (AsksOnly.quiet (answer_only _ key number)).toKeeps
+  | closeQuestions ready _ ih => exact ih.keeps (AsksOnly.quiet (closeQuestions_only _ ready)).toKeeps
 
 /-! ## What the rows laid give -/
 

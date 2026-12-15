@@ -112,7 +112,7 @@ theorem After.send {G L : List NoticeRow} (h : After G L) (sender : NoticeSender
       split at accepted
       · cases accepted
       · rename_i ended; simpa using ended
-    refine ⟨added ++ [.sent sender text], by simp, ?_, handed.quiet _ (by simp)⟩
+    refine ⟨added ++ [.sent sender text none], by simp, ?_, handed.quiet _ (by simp)⟩
     rcases current with ended | later
     · rw [open_] at ended; cases ended
     · right
@@ -124,7 +124,7 @@ theorem After.send {G L : List NoticeRow} (h : After G L) (sender : NoticeSender
     unfold refuse
     cases sender
     · exact ⟨added, rfl, current, handed⟩
-    · refine ⟨added ++ [.refused reason (recorded text maxLength).1 (recorded text maxLength).2], by simp, ?_,
+    · refine ⟨added ++ [.refused reason (recorded text maxLength).1 (recorded text maxLength).2 none], by simp, ?_,
         handed.quiet _ (by simp)⟩
       dsimp only
       rcases current with ended | later
@@ -180,13 +180,58 @@ theorem After.ask {G L : List NoticeRow} (h : After G L) (session : String) : Af
   rw [(ask_take session L).1]
   exact h.take session .asked
 
+theorem After.sendAnswer {G L : List NoticeRow} (h : After G L) (question : Nat) (text : String) (ended : Bool) :
+    After G (sendAnswer question text ended L).1 := by
+  obtain ⟨added, rfl, current, handed⟩ := h
+  unfold Notices.sendAnswer
+  split
+  · exact ⟨added, rfl, current, handed⟩
+  · split
+    · refine ⟨added ++ [.refused .ended text none (some question)], by simp, ?_, handed.quiet _ (by simp)⟩
+      rcases current with ended | later
+      · left
+        rw [closed_append_row, ended]
+        rfl
+      · right
+        simp only [life_append] at later ⊢
+        simp [life]
+        omega
+    · rename_i open_
+      refine ⟨added ++ [.sent .flow text (some question)], by simp, ?_, handed.quiet _ (by simp)⟩
+      rcases current with ended | later
+      · simp [ended] at open_
+      · right
+        simp only [life_append] at later ⊢
+        simp [life]
+        omega
+
+theorem After.handAnswer {G L : List NoticeRow} (h : After G L) (session : String) (question : Nat) :
+    After G (handAnswer session question L).1 := by
+  obtain ⟨added, rfl, current, handed⟩ := h
+  unfold Notices.handAnswer
+  split
+  · exact ⟨added, rfl, current, handed⟩
+  · rename_i open_
+    split
+    · exact ⟨added, rfl, current, handed⟩
+    · split
+      · exact ⟨added, rfl, current, handed⟩
+      · rename_i n _ _
+        refine ⟨added ++ [.answered session n], by simp, ?_, handed.quiet _ (by simp)⟩
+        rcases current with ended | later
+        · simp [ended] at open_
+        · right
+          simp only [life_append] at later ⊢
+          simp [life]
+          omega
+
 /-- A notice that `G` holds and that a row after `G` hands, in a log the notices reach, is a
 person's: a notice of flow code is handed only in the life it was sent in, and `G` holds only
 lives before the row's. -/
 theorem HandedAfter.person {G added : List NoticeRow} (h : HandedAfter G added) (reached : Reachable (G ++ added))
     {A B : List NoticeRow} {session : String} {point : NoticePoint} {numbers : List Nat}
     (is : added = A ++ .handed session point numbers :: B) {n : Nat} (held : n ∈ numbers)
-    (sentBefore : n < sentCount G) : ∃ sent, (notices (G ++ added))[n]? = some ⟨.person, sent⟩ := by
+    (sentBefore : n < sentCount G) : ∃ sent, (notices (G ++ added))[n]? = some ⟨.person, sent, none⟩ := by
   have later := h A session point numbers B is
   have log : G ++ added = (G ++ A) ++ .handed session point numbers :: B := by rw [is]; simp
   have inG : (notices (G ++ added))[n]? = (notices G)[n]? := by
@@ -197,11 +242,17 @@ theorem HandedAfter.person {G added : List NoticeRow} (h : HandedAfter G added) 
     have : n < (notices G).length := by rw [notices, length_noticesFrom]; exact sentBefore
     exact ⟨_, List.getElem?_eq_getElem this⟩
   have lives := noticesFrom_lives 0 G notice (List.mem_of_getElem? found)
-  obtain ⟨sender, sent⟩ := notice
+  have eligible_ := reached.handed_eligible log held
+  unfold eligibleIn at eligible_
+  rw [inG, found] at eligible_
+  obtain ⟨sender, sent, answers⟩ := notice
+  simp only [Notice.eligible, Bool.and_eq_true, Option.isNone_iff_eq_none] at eligible_
+  obtain ⟨none_, _⟩ := eligible_
+  subst none_
   cases sender with
   | person => exact ⟨sent, by rw [inG, found]⟩
   | flow =>
-    have stale := reached.no_stale_flow log held (sent := sent) (by rw [inG, found])
+    have stale := reached.no_stale_flow log held (sent := sent) (answers := none) (by rw [inG, found])
     simp only at lives
     omega
 
@@ -214,8 +265,9 @@ theorem closed_close (log : List NoticeRow) : closed (close log) = true := by
 
 /-- The notice of a `sent` row is numbered by the notices sent before it, from its sender and
 in the life of the row. -/
-theorem notices_at_sent (before after : List NoticeRow) (sender : NoticeSender) (text : String) :
-    (notices (before ++ .sent sender text :: after))[sentCount before]? = some ⟨sender, life before⟩ := by
+theorem notices_at_sent (before after : List NoticeRow) (sender : NoticeSender) (text : String)
+    (answers : Option Nat) :
+    (notices (before ++ .sent sender text answers :: after))[sentCount before]? = some ⟨sender, life before, answers⟩ := by
   rw [notices_append]
   have : (notices before).length = sentCount before := by rw [notices, length_noticesFrom]
   rw [List.getElem?_append_right (by omega), this, Nat.sub_self]

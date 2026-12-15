@@ -414,7 +414,7 @@ theorem endCall_cases (s : FlowDriverState) (call : FlowCallPath) (state : FlowC
         have same := cancelEach_same
           { (s.setCall call fun c => { c with state := state }) with
             running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
-            arrivalsMade := closeArrivalsOf s.arrivalsMade call }
+            arrivalsMade := closeArrivalsOf s.arrivalsMade call, asksMade := closeAsksOf s.asksMade call }
           (found.cancellable.mergeSort fun a b => decide (a ≤ b))
         exact ⟨same.1, same.2.1, same.2.2⟩
       · rw [ite_eq_right_of_eq_false _ _ (eq_false closed)]
@@ -608,6 +608,12 @@ theorem Reachable.numbered {replay : List (Key × Nat)} {s : FlowDriverState} (h
   | nextArrival env call id _ ih => exact ih.advanced (nextArrival_advanced _ env call id)
   | closeArrivals id _ ih => exact ih.closeArrivals id
   | started key _ ih => exact ih.same rfl rfl rfl
+  | asked key _ ih => exact ih.same rfl rfl rfl
+  | iterateAsks call key _ ih => exact ih.same rfl rfl rfl
+  | nextAsk call id _ ih => exact ih.same rfl rfl rfl
+  | closeAsks id _ ih => exact ih.same rfl rfl rfl
+  | answer key number _ ih => exact ih.same rfl rfl rfl
+  | closeQuestions ready _ ih => exact ih.same rfl rfl rfl
 
 /-- No two flow calls have one path, and so none have one id. -/
 theorem Reachable.calls_distinct {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s) :

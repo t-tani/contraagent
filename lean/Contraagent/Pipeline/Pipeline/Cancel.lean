@@ -130,6 +130,20 @@ theorem send_closed_stays (sender : NoticeSender) (text : String) (maxNotices ma
   · rw [Notices.closed_append_row, ended]
     rfl
 
+/-- An answer to a log that ended leaves it ended, and so does the tool's handing of one. -/
+theorem sendAnswer_closed_stays (question : Nat) (text : String) (ended : Bool) {log : List NoticeRow}
+    (over : Notices.closed log = true) : Notices.closed (Notices.sendAnswer question text ended log).1 = true := by
+  unfold Notices.sendAnswer
+  split
+  · exact over
+  · split
+    · rw [Notices.closed_append_row, over]; rfl
+    · rename_i open_; simp [over] at open_
+
+theorem handAnswer_closed_stays (session : String) (question : Nat) {log : List NoticeRow}
+    (over : Notices.closed log = true) : Notices.closed (Notices.handAnswer session question log).1 = true := by
+  rw [Notices.handAnswer_closed _ _ _ over]; exact over
+
 /-! ## A running task that a cancel marked -/
 
 /-- Every running task that a cancel marked has its key's notices log closed. -/
@@ -301,6 +315,12 @@ theorem CancelClosed.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : Ca
     exact CancelClosed.drive (s := { s with graph := (s.graphCall call decl unit asked after).1 }) h reached
       (ended.same rfl rfl) env _ _ once
 
+/-- An answer and a change of the driver about the questions keep every marked task's notices log
+closed. -/
+theorem cancelClosed_asksKeep (cfg : PipelineConfig) : AsksKeep cfg (CancelClosed cfg) :=
+  ⟨fun _ _ _ h => h, fun _ key _ _ ended h =>
+    h.withNotices ended key _ (Notices.sendAnswer_grows _ _ _) fun c => sendAnswer_closed_stays _ _ _ c⟩
+
 /-- In every state a run reaches, when the ids `uuid4` made in the current invocation do not
 collide, every running task that a cancel marked has its key's notices log closed. -/
 theorem Reachable.cancel_closed {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
@@ -438,6 +458,28 @@ theorem Reachable.cancel_closed {cfg : PipelineConfig} {began : PipelineState} {
     · exact ih apart e mem mark
   | reserve _ _ _ _ ih => intro apart; exact ih apart
   | settle _ _ _ _ ih => intro apart; exact ih apart
+  | question _ _ _ _ _ _ _ ih => intro apart; exact ih apart
+  | pollAsk key reached _ _ ih => intro apart; exact (cancelClosed_asksKeep cfg).pollAsk reached.logsEnded (ih apart) key
+  | handAnswer key session number reached _ _ ih =>
+    intro apart
+    exact (ih apart).withNotices reached.logsEnded key _ (Notices.handAnswer_grows session number)
+      fun ended => handAnswer_closed_stays _ _ ended
+  | answer key number text reached ih =>
+    intro apart; exact (cancelClosed_asksKeep cfg).answer reached.logsEnded (ih apart) key number text
+  | closeQuestions ready reached ih =>
+    intro apart; exact (cancelClosed_asksKeep cfg).closeQuestions reached.logsEnded (ih apart) ready
+  | iterateAsks env call key reached holds ih =>
+    intro apart
+    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
+      ((Reachable.iterateAsks env call key reached holds).queued_once apart)
+  | nextAsk env call id reached ih =>
+    intro apart
+    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
+      ((Reachable.nextAsk env call id reached).queued_once apart)
+  | closeAsks env id reached ih =>
+    intro apart
+    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
+      ((Reachable.closeAsks env id reached).queued_once apart)
   | resume _ _ _ _ _ => intro _ e mem; cases mem
 
 /-! ## What a cancel of a running task does -/

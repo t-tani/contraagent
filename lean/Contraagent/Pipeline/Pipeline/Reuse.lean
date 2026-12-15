@@ -98,7 +98,8 @@ notice, and every notice handed to any session of that life, in any invocation, 
 
 (c) for a count `n`: the row names no life of the key's emitted rows and `n` is 0, or it names a
 life that is complete in the key's log with `n` rows numbered 0, 1, …, n − 1; the driver got the
-skipped result that counts `n`, and no other result of `k`; the log shows no task of `k` start,
+skipped result that counts `n` rows and the questions of that life (`skipAsks`), and no other
+result of `k`; the log shows no task of `k` start,
 and no row of `k` was polled; the flow code was given at most `n` rows of `k`, and all `n` once
 `k` is done; and every `EmittedRows` of `k` that ended got the rows 0 to `n − 1`. -/
 theorem Invocations.skipped_reuses {cfg : PipelineConfig}
@@ -139,17 +140,17 @@ theorem Invocations.skipped_reuses {cfg : PipelineConfig}
           ∧ ∀ before after session point numbers,
               s.noticesOf cfg result.task.key = before ++ .handed session point numbers :: after →
               Notices.life before = Notices.life N → ∀ m ∈ numbers,
-                ∃ sent, (Notices.notices (s.noticesOf cfg result.task.key))[m]? = some ⟨.person, sent⟩)
+                ∃ sent, (Notices.notices (s.noticesOf cfg result.task.key))[m]? = some ⟨.person, sent, none⟩)
       -- (c) The driver gives the flow code the rows the recorded life holds.
       ∧ ∃ n, ((row.emittedLife = none ∧ n = 0)
             ∨ ∃ life, row.emittedLife = some life
               ∧ Emitted.countOf life (s.emittedOf cfg result.task.key) = some n
               ∧ Emitted.complete life (s.emittedOf cfg result.task.key) = true
               ∧ (Emitted.rowsOf life (s.emittedOf cfg result.task.key)).map (·.1) = List.range n)
-        ∧ ({ key := result.task.key, stop := Stop.skipped, emitted := n } : FlowResult)
-            ∈ s.driver.resultsOf result.task.key
+        ∧ ({ key := result.task.key, stop := Stop.skipped, emitted := n, asked := s.skipAsks cfg result.task.key }
+            : FlowResult) ∈ s.driver.resultsOf result.task.key
         ∧ (∀ r ∈ s.driver.resultsOf result.task.key,
-            r = { key := result.task.key, stop := Stop.skipped, emitted := n })
+            r = { key := result.task.key, stop := Stop.skipped, emitted := n, asked := s.skipAsks cfg result.task.key })
         ∧ (∀ task attempt running slots, QueueEvent.start task attempt running slots ∈ s.queue.log →
             task.key ≠ result.task.key)
         ∧ s.polled.lookup result.task.key = none

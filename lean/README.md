@@ -15,14 +15,14 @@ The modules are those of `src/contraagent/_internal/`.
 | Lean file | Describes | Holds |
 |---|---|---|
 | `Contraagent/Runs/Files.lean` | `runs/files.py` | a run's log: the bytes an append writes, what a write that was cut leaves, how a run ends the line it left as the run opens, the lines a reader reads, the rows a reader parses of them in the format of its rows, and what a reader that rests on it reads of no file or of one it cannot read |
-| `Contraagent/Runs/Notices.lean` | `runs/notices.py` | the notices of a task: which a person or flow code sends while it is queued or runs, which a cap refuses, which of them each session of its coding agent or its Python function is handed, at which point and in which of the task's lives, and whether flow code sent the current life a notice |
+| `Contraagent/Runs/Notices.lean` | `runs/notices.py` | the notices of a task: which a person or flow code sends while it is queued or runs, which a cap refuses, which of them each session of its coding agent or its Python function is handed, at which point and in which of the task's lives, and whether flow code sent the current life a notice; the answers of flow code to the task's questions, one of each question in a life, which only the tool `ask` hands, to a session of the life that asked |
 | `Contraagent/Runs/Spend.lean` | `runs/spend.py` | the rows of a run's spend log, a reservation under the run spend cap and the charge of a launch; what the rows charge, which reservations no charge settles, and what a resume appends of them |
-| `Contraagent/Runs/Emitted.lean` | `runs/emitted.py` | the rows a task emits while it runs: how the lives of the task are numbered, the life each row names and its number in that life, when an emit is refused, how a life ends, what a new session of the task is told of them, and what a resume reads of a life |
+| `Contraagent/Runs/Emitted.lean` | `runs/emitted.py` | the rows a task emits while it runs: how the lives of the task are numbered, the life each row names and its number in that life, when an emit is refused, how a life ends, what a new session of the task is told of them, and what a resume reads of a life; the questions its coding agent asks through the tool `ask`, numbered in each life apart from the rows, when one is refused or waits for the answer to one the life holds, what a new session is told of them, and what a resume reads of them |
 | `Contraagent/Runs/Arrivals.lean` | `runs/arrivals.py` | the rows of a run's arrivals log, each an item an `Arrivals` gave at its place, and the record a reader reads of them for the `Arrivals` of a flow call and a number |
 | `Contraagent/Dispatch/Records.lean` | `dispatch/records.py` | the cause of a deferral, a line of `services.jsonl`, a quota reading and why a credential rests |
 | `Contraagent/Dispatch/Task.lean` | `dispatch/task.py` | a task, its result, a time box, a deferral and the stop values |
 | `Contraagent/Dispatch/Queue.lean` | `dispatch/queue.py` | the work queue: what it accepts, what a pass starts and in which order, what it defers, retries and cancels, and how each task finishes |
-| `Contraagent/Dispatch/Flow.lean` | `dispatch/flow.py` | the flow driver's record: the numbers of each flow call, which task it gives the queue and when, the order in which it gives results and emitted rows to the flow code, which rows each `EmittedRows` gets, which item each `Arrivals` gives, from its record or in the order the items arrived, and which it records, how a flow call ends, which task it cancels, and when it closes the flow calls that nothing will answer |
+| `Contraagent/Dispatch/Flow.lean` | `dispatch/flow.py` | the flow driver's record: the numbers of each flow call, which task it gives the queue and when, the order in which it gives results and emitted rows to the flow code, which rows each `EmittedRows` gets, which item each `Arrivals` gives, from its record or in the order the items arrived, and which it records, which questions each `Asks` gives and which flow code may answer, how a flow call ends, which task it cancels, which question it answers at once because nothing reads it, and when it closes the questions and then the flow calls that nothing will answer |
 | `Contraagent/Backends/Launch.lean` | `backends/launch.py` | the stops a launch of a coding agent ends with; whether a task may launch again under its spend cap, and the cost cap of that launch; the run spend cap: what a launch reserves before it starts, whether it is granted, waits or finds the run spent out, what a settle charges, and the cost cap of a launch under its grant |
 | `Contraagent/Routing/Router.lean` | `routing/router.py` | the failover breaker: the route the next task runs on, what a 429 moves, the probe of the primary and what closes the breaker |
 | `Contraagent/Routing/Capacity.lean` | `routing/capacity.py` | a claim capacity sized by the host: how many tasks may hold a name, given the memory and cores one needs, what the running tasks hold and what the host reads |
@@ -32,9 +32,9 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Execution/Changes.lean` | `execution/changes.py` | whether two tasks' `changes` patterns may cover one file: how the code reads a pattern and folds it, the test of two folded segments and of two folded patterns, and of two working directories one under the other |
 | `Contraagent/Execution/Services.lean` | `execution/services.py` | the services of a run: when the service a claim name stands for starts, which tasks a start that raised fails and for how long, and what the run's end stops, in which order |
 | `Contraagent/Execution/Journal.lean` | `execution/journal.py` | the journal a resume reads: the rows of its log, each key's last row, each key's place in the journal, how an in-flight marker is read, and the tasks an attempt of which the run's end cut |
-| `Contraagent/Execution/Run.lean` | `execution/run.py` | what a resume skips, given each key's last journal row and the count of the rows its task emitted, and why it runs a finished task again; the journal row the run records for an attempt, with its id, from the task's notices as they are then and the life of its emitted rows that began in the invocation, and the result a resume gives the flow driver for a task it skips |
+| `Contraagent/Execution/Run.lean` | `execution/run.py` | what a resume skips, given each key's last journal row and the count of the rows its task emitted, and why it runs a finished task again, as it does a task whose life got an answer; the journal row the run records for an attempt, with its id, from the task's notices as they are then and the life of its emitted rows that began in the invocation, and the result a resume gives the flow driver for a task it skips, with the count of its rows and of its questions |
 | `Contraagent/Pipeline/Graph.lean` | `pipeline/graph.py` | what the graph decides of a task call: its key, its output file and the tasks it waits for, or why the call is refused; and the task it gives the queue for a task it holds |
-| `Contraagent/Pipeline/Pipeline.lean` | `pipeline/pipeline.py` | a run of `Pipeline.run_async`, which joins the queue, the flow driver, the graph, the notices, the emitted rows, the run spend cap and the journal: the reservations and settles of the launches of running tasks under the run spend cap, the rows they append to the spend log, and the deferral with cause `run_spend` once the run spent its cap; what a task call of flow code gives the graph, the driver and the queue, what the run does with each event the queue reports, what it gives the queue of each call of the driver, the poll of a running task's rows, which life of a task's emitted rows it begins, ends, counts and names in a journal row, and a task whose life could not begin, which does not start; the caps of the notices flow code sends a task, its kind's, and the new life a notice of flow code begins before its task is queued; the logs of the run, the journal, each task's notices and emitted rows, and the arrivals log, to which it appends the rows of each change, whole, but for a journal row whose append a full disk cuts short; the item of each `Arrivals` that the driver records, which it appends before the item reaches the flow code, or loses when a full disk refuses the append, with every later row of that `Arrivals` in the invocation, and the record it gives each new `Arrivals`; the in-flight marker each attempt writes, which a deferral leaves for a key whose attempt an earlier end cut, and the end and the deferral of a task leave when a journal row of the task could not be written; and what a resume reads of them after an end that may have cut the last append of each log, once it ends every log's line with no end, and the charges of the reservations it finds unsettled in the spend log |
+| `Contraagent/Pipeline/Pipeline.lean` | `pipeline/pipeline.py` | a run of `Pipeline.run_async`, which joins the queue, the flow driver, the graph, the notices, the emitted rows, the run spend cap and the journal: the reservations and settles of the launches of running tasks under the run spend cap, the rows they append to the spend log, and the deferral with cause `run_spend` once the run spent its cap; what a task call of flow code gives the graph, the driver and the queue, what the run does with each event the queue reports, what it gives the queue of each call of the driver, the poll of a running task's rows and questions, the answer it sends at once to a question nothing reads, the answers of flow code, which it sends to the notices log of the life that asked or records as refused, and the answers with no value it sends before it closes a flow call; which life of a task's emitted rows it begins, ends, counts and names in a journal row, and a task whose life could not begin, which does not start; the caps of the notices flow code sends a task, its kind's, and the new life a notice of flow code begins before its task is queued; the logs of the run, the journal, each task's notices and emitted rows, and the arrivals log, to which it appends the rows of each change, whole, but for a journal row whose append a full disk cuts short; the item of each `Arrivals` that the driver records, which it appends before the item reaches the flow code, or loses when a full disk refuses the append, with every later row of that `Arrivals` in the invocation, and the record it gives each new `Arrivals`; the in-flight marker each attempt writes, which a deferral leaves for a key whose attempt an earlier end cut, and the end and the deferral of a task leave when a journal row of the task could not be written; and what a resume reads of them after an end that may have cut the last append of each log, once it ends every log's line with no end, and the charges of the reservations it finds unsettled in the spend log |
 | `Contraagent/Hub/Segments.lean` | `hub/segments.py` | the hub's copies of a log: which lines it holds and which are durable, when an open segment is sealed, the order of a seal's steps, what a start recovers from the files, the objects and the index, and what `sweep` and `drop` delete |
 | `Contraagent/Hub/Relay.lean` | `hub/relay.py` | the relay's shipping of a run's logs: the lines of each request, what it takes from the hub's answer as its progress, and when it sends the run again or stops |
 | `Contraagent/Hub/Core.lean` | `hub/core.py` | the hub's retention: which runs, transcripts, heartbeats and blobs a prune removes and what it reports; the blobs and the file refs, and what the hub holds under one name, while a prune runs beside the relays; and what the hub answers a request for a run its retention removed |
@@ -213,6 +213,24 @@ one of that flow call and ends when that flow call is cancelled. Any flow call m
 `EmittedRows`. Each `EmittedRows` has an id of its
 own, below the id of the next (`Reachable.ids_distinct`): the ids are 0, 1, … in the order
 flow code created them, so `nextRow` and `closeRows` each act on one `EmittedRows`.
+
+`Contraagent/Dispatch/Flow/Asks.lean` proves the same of the questions a task asks, which an `Asks`
+reads. In every record the driver reaches whose results hold no key twice, every `Asks` gave the
+questions of its task numbered 0, 1, … in the order they were asked, each once, from the first,
+and none that was not given (`Reachable.asks_in_order`). Every question a result counts was given
+before the result, so the questions of a task a resume skipped come before its result
+(`Reachable.asked_before_result`). An `Asks` that ended gave every question given, and its task's
+result was given (`Reachable.asks_ended_saw_all`). One that waits gave every question given and its
+task's result was not given (`Reachable.asks_waiting`): the driver clears the waiting mark as it
+gives the next question or the result (`asked_feeds`, `got_ends_asks`). Every question that got an
+answer was given, and got one only (`Reachable.answered_given`, `Reachable.answered_once`); a
+second answer, or one to a question that was not given, raises and changes nothing
+(`answer_refused`). A question that comes while no flow call has an open `Asks` of its task is
+answered at once (`asked_unread`). When nothing but an answer to a question may answer a flow call,
+the driver closes every question of a task still to give its result that got no answer
+(`closeQuestions_answers`), and `closeStuck` closes no flow call while a task the driver queued is
+still to give its result (`closeStuck_waits_for_open`), so the questions are closed before any flow
+call that waits for their task (`questions_before_calls`).
 
 `Contraagent/Dispatch/Flow/Results.lean` proves, of every record the driver reaches whose
 queue gave it at most one result of each key, that every result given to the flow code counts
@@ -525,6 +543,22 @@ person's notice (`Reachable.handed_person`).
 `G` (`After`), so a notice that `G` holds and that a row after `G` hands is a person's
 (`HandedAfter.person`).
 
+`Contraagent/Runs/Notices/Answers.lean` proves, of the answers to the questions a task's coding
+agent asks, in every log the notices reach, also by answers and the handings of them, that no take
+hands an answer, at any point, so no hook hands one and no round of a Python task's iteration does
+(`take_plain`, `Reachable.handed_plain`). An answer is handed only by the tool `ask`, as an
+`answered` row, and only an answer of flow code sent before that row, in the row's life, while that
+life went on: to a session of the life that asked (`Reachable.answered_own`). The tool records the
+handing of each answer to each session once (`Reachable.answers_handed_once`). A life holds one
+answer of each question at most (`Reachable.answered_once`), for a second answer to a question the
+life answered changes nothing (`sendAnswer_again`). An answer to a life that ended is refused and
+recorded with its question (`sendAnswer_ended`), and none is handed once the life ended
+(`handAnswer_closed`). A life that holds an answer is one that flow code sent a notice
+(`notified_of_answer`), so the journal row of an attempt of that life says `notified`. While the
+life goes on and holds an answer to a question, the tool hands it as it asks (`handAnswer_found`).
+A new session is told only answers of its life that a session was handed, one of each question
+(`toldAnswers_own`, `Reachable.toldAnswers_once`).
+
 `Contraagent/Runs/Emitted/Numbered.lean`, `Runs/Emitted/Lives.lean` and
 `Runs/Emitted/Ended.lean` prove, of a task's emitted rows, what the file holds in every log
 they reach by any begins, emits and finishes, in any order. The numbers that the emitted
@@ -551,6 +585,22 @@ life that answered `k` before the session started (`Reachable.told_answered`), a
 row of every such emit is among them under its number (`Later.told_emitted`). What one
 session was told is the first rows of what a later session of the same life is told
 (`Later.told_prefix`).
+
+`Runs/Emitted/Asks.lean` proves what the log holds of the questions the tool `ask` appends. A
+question is appended into the current life, numbered by the questions that life held
+(`ask_number`), and refused when no life began, once the life ended, and past the cap of the kind
+(`ask_notBegun`, `ask_ended`, `ask_full`). A question with the value of one the life holds is not
+appended again, and the tool waits for the answer to that one (`ask_same`). A question changes no
+row, no `ended` row and no current life, so every theorem above about the rows holds as it is
+(`ask_rows_kept`). The numbers the questions of a life hold are 0, 1, …, n − 1 in the order of the
+file (`Reachable.asks_numbered`), and the question an ask numbered `n` is the `n`th question of its
+life in every later log (`Reachable.asked_numbered`). A life holds at most the questions its cap
+allows (`Reachable.asks_capped`), and no question follows its `ended` row
+(`Reachable.no_ask_after_ended`). A resume gives the number of questions of a complete life, the
+same in every later log, and nothing of a cut one (`Reachable.asksCount_asks`,
+`Later.asksCount_kept`, `asksCount_cut`). A new session is told the questions of its life, numbered
+0, 1, …, n − 1, and what one session was told is the first questions a later session of the same
+life is told (`Reachable.toldAsks_numbered`, `Later.toldAsks_prefix`).
 
 `Contraagent/Hub/Segments/Rows.lean` proves, of the hub's logs, that in every
 state the hub reaches, each index row names an object that is in the store
@@ -1013,6 +1063,35 @@ not colliding, that row is the one row of the journal with that id
 (`apart`, `here`) and of the journal rows (`apartIds`) are that the item is the next of one of the
 `Arrivals`'s sources, which flow code's determinism gives, and that the resume skipped its task.
 
+`Contraagent/Pipeline/Pipeline/Asks.lean` proves what a run does with the questions a task asks
+and the answers flow code gives. Each answer that a key's notices log gained in an invocation
+answers the question it names, which the life of the key's emitted rows that began in the
+invocation holds, and a life holds one answer of each question at most
+(`Reachable.answers_asked`). An answer of flow code to a question the driver gave it that got no
+answer, of a life that goes on, is appended to the task's notices log with the text flow code gave,
+and the tool hands that notice, by its number, to any session of the life that asks
+(`Reachable.answer_handed`): the run sends an answer only as the driver notes its question
+answered (`Reachable.answersDriven`), and the current life of a log that goes on began in the
+invocation (`Reachable.after`), so it held no answer to the question before. A question that
+comes while no flow call reads its task's questions is answered at once, with no value
+(`Reachable.unread_answered`). An answer to a question no life waits for, of a life that ended or
+of a task a resume skipped, is recorded as refused, with its question, and sent to no life
+(`answer_not_live`, `Reachable.skipped_answers_refused`). When every flow call waits and every task
+still to give its result waits for answers to its questions, and the poll gave the driver every
+row and question of each running task, the close of the questions closes no flow call, leaves no
+question of those tasks with no answer, and puts an answer in the notices log of each life that
+goes on, which the tool hands as it asks (`Reachable.no_deadlock`). An answer is a notice of flow
+code, so the journal row of an attempt whose life got one says `notified` (`answered_notified`),
+a resume never skips that task (`answered_not_skipped`), and the recorded life of every task a
+resume skipped got no answer (`Invocations.skipped_unanswered`). Of such a task, the questions its
+recorded life asked reach the flow code as that life asked them: the life the key's last row names
+is complete, its `m` questions are numbered 0, 1, …, m − 1, every result of the task counts `m`,
+the driver gave the flow code all `m` before the result, and every `Asks` of the task gave them in
+order from the first (`Reachable.skipped_asks`); across invocations, that row is one the journal
+held as the invocation began, which the run recorded of an attempt of the key
+(`Invocations.skipped_asks`). An `Asks` that waits never has its next question or its task's
+result to give (`Reachable.asks_waiting`).
+
 The argument that such a resume is sound has three points. Flow code is deterministic, so the
 tasks it creates, their params and the notices it sends follow from the rows and results it
 reads. The record of a skipped task is one result the task could give, for its inputs were those
@@ -1107,7 +1186,33 @@ in a few places on purpose. None of them changes a theorem:
   is of every append to these logs that fails while the run goes on (`Pipeline/Pipeline.lean`).
 - The poll at a pass gives the driver every new row of a running task at once. The
   description's `poll` gives one row, so one poll of the code is several `poll` steps in a row,
-  which `Reachable` allows.
+  which `Reachable` allows. The same holds of the questions and `pollAsk`.
+- The tool `ask` waits for an answer for a window of time, then tells the coding agent to call it
+  again with the same question. The window, the progress the tool sends while it waits, the early
+  end of a window when a notice comes, and the timeouts of the coding agents' MCP clients, which
+  the window stays under, are left out: the description has no clock in the tool. Each read of
+  the notices log that the tool makes is a `handAnswer` step, and a read once the answer is in the
+  log of a life that goes on hands it (`Notices.handAnswer_found`), so a wait that goes on across
+  windows ends at the first read after the answer came. A call again with the same question
+  appends nothing and waits for the same answer (`Emitted.ask_same`).
+- How the tool `ask` compares the value of a question with the questions its life holds is left
+  out. The description takes the comparison as the outside's answer (`same` of `Emitted.ask`): a
+  question with the value of one the life holds is that question, under its number.
+- That flow code opens `Pending.asks()` before the first question of its task comes rests on the
+  order of the event loop: the flow code runs until it is quiescent before the queue starts the
+  tasks it created. The description lets the queue start a task at any time. Either way, a
+  question that comes while no flow call reads its task's questions is answered at once with no
+  value (`Reachable.unread_answered`), so the task does not wait for an answer that nothing will
+  give.
+- Whether a coding agent is in a call of the tool `ask` is left out. The description takes a task
+  to wait for answers when a question of it that the driver gave got no answer
+  (`answerableBesides`). A task whose agent went on with its work after a window ended counts as
+  waiting too, so the run may close its question with no value.
+- An append of a question or of an answer that a full disk refuses while the run goes on is left
+  out, as is every append to the notices logs and the emitted rows logs that fails while the run
+  goes on (`Pipeline/Pipeline.lean`). Nothing is proved of that path: the description does not say
+  that an answer whose append failed reaches the task, nor that the run closes a question whose
+  answer could not be written.
 - A round of a launch reserves under the run spend cap and settles in the runner's thread, and
   a reservation that does not fit waits there for a settle of another launch. The description
   makes each reservation and each settle a step of a task that runs (`PipelineState.reserve`,
@@ -1270,7 +1375,10 @@ the Python package:
   answers, `closeArrivals`, and `started`, the run's word that the queue started a task), and then
   reports what each `Arrivals` gave, whether it follows its record and its state, the rows the
   driver recorded with their marks, and the `Arrivals` that wait before each call and after the
-  last (`waits`). Which
+  last (`waits`); and the calls of a flow that reads questions (`asked`, `iterateAsks`, `nextAsk`
+  with the flow call that reads, `closeAsks`, `answer`, `closeQuestions`, and the count of
+  questions a result carries), and then reports what each `Asks` gave, the questions that got an
+  answer, and the `Asks` that wait before each call and after the last (`asksWaits`). Which
   call comes when is decided by asyncio and by the flow code, and the specification
   does not describe it. A scenario of
   a prune is what a hub holds: runs with their activity and file refs, transcripts of
@@ -1339,7 +1447,10 @@ contraagent-lean pipeline` plays the steps on `PipelineState` through the functi
 uses (`Conformance/Pipeline.lean`), and reports after each step the same, with the premises of
 `Reachable` that the step does not meet; and as each invocation ends, the rows of every log, the
 markers, and the driver's results given, rows given, flow calls, `EmittedRows` and `Arrivals`
-(their items, whether they follow their record, and whether they wait). The player writes a row
+(their items, whether they follow their record, and whether they wait), the questions it gave of
+each key, each `Asks` with whether it waits, and the questions that got an answer. The player also
+plays a question of a running task, its poll, an answer of flow code, the tool's handing of an
+answer, the close of the questions, and the calls `iterateAsks`, `nextAsk` and `closeAsks`. The player writes a row
 of a log in a format of its own, whose laws it proves (`formatOf`), so the logs are compared by the
 rows their readers read. `tests/test_lean_runs.py` compares the two for the runs of the tests of
 the run's wiring, about 240 runs and 8700 steps, and for 40 random small flows over a stub agent, each

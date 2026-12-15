@@ -56,7 +56,7 @@ theorem endCall_waiting (s : FlowDriverState) (call : FlowCallPath) (state : Flo
     · simp only [over, Bool.false_eq_true, ↓reduceIte]
       have base : Waiting s { (s.setCall call fun c => { c with state := state }) with
           running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
-          arrivalsMade := closeArrivalsOf s.arrivalsMade call } :=
+          arrivalsMade := closeArrivalsOf s.arrivalsMade call, asksMade := closeAsksOf s.asksMade call } :=
         ⟨rfl, rfl, rfl, rfl, rfl⟩
       by_cases closed : (state == FlowCallState.closed) = true
       · simp only [closed, ↓reduceIte]; exact base.trans (cancelEach_waiting _ _)

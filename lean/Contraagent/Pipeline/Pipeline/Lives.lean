@@ -291,6 +291,34 @@ theorem Reachable.since {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | settle _ _ _ _ ih => exact { ih with }
   | personNotice key text _ ih => exact ih.withNotices _ _
   | notify key text _ ih => exact ih.withNotices _ _
+  | @question _ _ s key attempt session same _ _ _ ih =>
+    rcases Emitted.ask_log (cfg.maxAsks key) attempt session same (s.emittedOf cfg key) with same' | ⟨life, current, _, _, _, is⟩
+    · refine ih.withEmitted key _ (Emitted.ask_prefix _ attempt session same) [] (by rw [same', List.append_nil])
+        (fun _ _ mem => nomatch mem) fun has => ?_
+      rw [same']
+      exact ih.polled key has
+    · refine ih.withEmitted key _ (Emitted.ask_prefix _ attempt session same)
+        [.asked life (Emitted.asksOf life (s.emittedOf cfg key)).length attempt session]
+        (by rw [is]) (fun _ _ mem => by simp at mem) fun has => ?_
+      rw [is]
+      simp only [Emitted.currentLife_asked]
+      exact ih.polled key has
+  | @pollAsk _ _ s key reached runs unbegun ih =>
+    have ended := (reached.pollAsk key runs unbegun).logsEnded
+    rw [pollAsk_step cfg s key] at ended ⊢
+    exact ⟨ih.grows, ih.polled, ended⟩
+  | handAnswer key _ _ _ _ _ ih => exact ih.withNotices _ _
+  | @answer _ _ s key number text reached ih =>
+    have ended := (reached.answer key number text).logsEnded
+    rw [answer_step cfg s key number text] at ended ⊢
+    exact ⟨ih.grows, ih.polled, ended⟩
+  | @closeQuestions _ _ s ready reached ih =>
+    have ended := (reached.closeQuestions ready).logsEnded
+    rw [closeQuestions_step cfg s ready] at ended ⊢
+    exact ⟨ih.grows, ih.polled, ended⟩
+  | iterateAsks env _ _ _ _ ih => exact ih.drive env _ _
+  | nextAsk env _ _ _ ih => exact ih.drive env _ _
+  | closeAsks env _ _ ih => exact ih.drive env _ _
   | resume env appending _ _ _ _ => exact Since.fresh cfg _ rfl (resume_logsEnded cfg env appending _)
 
 /-- The state an invocation begins with is made of states its parts reach. -/

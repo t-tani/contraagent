@@ -94,6 +94,10 @@ structure Tame (s t : FlowDriverState) : Prop where
 theorem Tame.refl (s : FlowDriverState) : Tame s s :=
   ⟨rfl, rfl, fun _ mem => mem, rfl, fun rows mem => ⟨rows, mem, Or.inl rfl⟩⟩
 
+/-- A call about the questions changes nothing the emitted rows depend on. -/
+theorem AsksOnly.tame {s t : FlowDriverState} (only : AsksOnly s t) : Tame s t := by
+  rw [only]; exact { Tame.refl s with }
+
 /-- A record that differs only in what the emitted rows do not read. -/
 theorem Tame.same {s t : FlowDriverState} (done : t.done = s.done) (given : t.emittedGiven = s.emittedGiven)
     (queued : t.queuedKeys = s.queuedKeys) (kept : t.emittedKept = s.emittedKept)
@@ -270,7 +274,7 @@ theorem endCall_tame (s : FlowDriverState) (call : FlowCallPath) (state : FlowCa
     · simp only [over, Bool.false_eq_true, ↓reduceIte]
       have base : Tame s { (s.setCall call fun c => { c with state := state }) with
           running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
-          arrivalsMade := closeArrivalsOf s.arrivalsMade call } :=
+          arrivalsMade := closeArrivalsOf s.arrivalsMade call, asksMade := closeAsksOf s.asksMade call } :=
         ⟨rfl, rfl, fun _ mem => mem, rfl, closeRowsOf_tame s.emittedRows call⟩
       by_cases closed : (state == FlowCallState.closed) = true
       · simp only [closed, ↓reduceIte]; exact base.trans (cancelEach_tame _ _)
@@ -621,6 +625,12 @@ theorem Reachable.emittedAgree {replay : List (Key × Nat)} {s : FlowDriverState
   | nextArrival env call id _ ih => exact ih.advanced (nextArrival_advanced _ env call id)
   | closeArrivals id _ ih => exact ih.tame (closeArrivals_tame _ id)
   | started key _ ih => exact ih.tame (started_tame _ key)
+  | asked key _ ih => exact ih.tame (AsksOnly.tame (asked_only _ key))
+  | iterateAsks call key _ ih => exact ih.tame (AsksOnly.tame (iterateAsks_only _ call key))
+  | nextAsk call id _ ih => exact ih.tame (AsksOnly.tame (nextAsk_only _ call id))
+  | closeAsks id _ ih => exact ih.tame (AsksOnly.tame (closeAsks_only _ id))
+  | answer key number _ ih => exact ih.tame (AsksOnly.tame (answer_only _ key number))
+  | closeQuestions ready _ ih => exact ih.tame (AsksOnly.tame (closeQuestions_only _ ready))
 
 /-! ## The rows each `EmittedRows` gets -/
 
@@ -905,6 +915,12 @@ theorem Reachable.ids_numbered {replay : List (Key × Nat)} {s : FlowDriverState
   | nextArrival env call id _ ih => exact framed (nextArrival_frame _ env call id) ih
   | closeArrivals id _ ih => exact framed (closeArrivals_frame _ id) ih
   | started key _ ih => exact framed (started_frame _ key) ih
+  | asked key _ ih => exact framed (AsksOnly.frame (asked_only _ key)) ih
+  | iterateAsks call key _ ih => exact framed (AsksOnly.frame (iterateAsks_only _ call key)) ih
+  | nextAsk call id _ ih => exact framed (AsksOnly.frame (nextAsk_only _ call id)) ih
+  | closeAsks id _ ih => exact framed (AsksOnly.frame (closeAsks_only _ id)) ih
+  | answer key number _ ih => exact framed (AsksOnly.frame (answer_only _ key number)) ih
+  | closeQuestions ready _ ih => exact framed (AsksOnly.frame (closeQuestions_only _ ready)) ih
 
 /-- Each `EmittedRows` has an id below the id of the next, and no two have the same id. -/
 theorem Reachable.ids_distinct {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s) :

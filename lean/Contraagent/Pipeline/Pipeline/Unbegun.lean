@@ -9,8 +9,8 @@ written whole or not at all (`PipelineEnv.beganWritten`), the key gets no entry 
 the task does not start (`Run._begin_life`, `NotStarted`): the run's runner returns
 `launch_failed` before the task's coding agent or its Python function runs (`_Marking`). So,
 while a key's life has not begun in the invocation (`unbegun`), no session of its task takes
-notices, the task emits no row and the queue's poll finds nothing of it
-(`PipelineState.Reachable`), and its end is the queue's `done` with that outcome.
+notices or is handed an answer, the task emits no row and asks no question, and the queue's poll
+finds nothing of it (`PipelineState.Reachable`), and its end is the queue's `done` with that outcome.
 
 A key gains an entry in `polled` only as its life begins, and keeps it to the invocation's end.
 So a key whose life has not begun in a state of an invocation had none in any earlier state of
@@ -43,11 +43,21 @@ theorem send_quiet (sender : NoticeSender) (text : String) (maxNotices maxLength
     ∃ more, (Notices.send sender text maxNotices maxLength log).1 = log ++ more ∧ Quiet more := by
   unfold Notices.send
   split
-  · exact ⟨[.sent sender text], rfl, by simp [Quiet]⟩
+  · exact ⟨[.sent sender text none], rfl, by simp [Quiet]⟩
   · unfold Notices.refuse
     cases sender
     · exact ⟨[], by simp, by simp [Quiet]⟩
-    · exact ⟨[.refused _ _ _], rfl, by simp [Quiet]⟩
+    · exact ⟨[.refused _ _ _ _], rfl, by simp [Quiet]⟩
+
+/-- An answer appends a sent answer, a refused one, or nothing: no row that hands a notice. -/
+theorem sendAnswer_quiet (question : Nat) (text : String) (ended : Bool) (log : List NoticeRow) :
+    ∃ more, (Notices.sendAnswer question text ended log).1 = log ++ more ∧ Quiet more := by
+  unfold Notices.sendAnswer
+  split
+  · exact ⟨[], by simp, by simp [Quiet]⟩
+  · split
+    · exact ⟨[_], rfl, by simp [Quiet]⟩
+    · exact ⟨[_], rfl, by simp [Quiet]⟩
 
 /-- The end of a life appends a `closed` row or nothing. -/
 theorem close_quiet (log : List NoticeRow) : ∃ more, Notices.close log = log ++ more ∧ Quiet more :=
@@ -263,6 +273,12 @@ theorem poll_logs (cfg : PipelineConfig) (s : PipelineState) (key : Key) :
     · exact ⟨rfl, rfl⟩
     · exact ⟨rfl, rfl⟩
 
+/-- An answer and a change of the driver about the questions keep `Unrun` of every key whose
+life could not begin. -/
+theorem unrunAll_asksKeep (cfg : PipelineConfig) (began : PipelineState) : AsksKeep cfg (UnrunAll cfg began) :=
+  ⟨fun _ _ _ h => h.same rfl rfl rfl, fun _ key number _ ended h =>
+    h.withNotices ended key _ (Notices.sendAnswer_grows _ _ _) fun _ => sendAnswer_quiet number _ _ _⟩
+
 /-- In every state a run reaches, `Unrun` of every key whose life could not begin in the current
 invocation. -/
 theorem Reachable.unrunAll {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
@@ -314,6 +330,18 @@ theorem Reachable.unrunAll {cfg : PipelineConfig} {began : PipelineState} {ids :
       notifyChange_quiet cfg s key text _
   | reserve _ _ _ _ ih => exact ih.same rfl rfl rfl
   | settle _ _ _ _ ih => exact ih.same rfl rfl rfl
+  | question key attempt session same reached _ begun ih =>
+    exact ih.withEmitted reached.logsEnded key _ (Emitted.ask_prefix _ attempt session same) fun un => by
+      rw [begun] at un; cases un
+  | pollAsk key reached _ _ ih => exact (unrunAll_asksKeep cfg _).pollAsk reached.logsEnded ih key
+  | handAnswer key session number reached _ begun ih =>
+    exact ih.withNotices reached.logsEnded key _ (Notices.handAnswer_grows session number) fun un => by
+      rw [begun] at un; cases un
+  | answer key number text reached ih => exact (unrunAll_asksKeep cfg _).answer reached.logsEnded ih key number text
+  | closeQuestions ready reached ih => exact (unrunAll_asksKeep cfg _).closeQuestions reached.logsEnded ih ready
+  | iterateAsks env _ _ reached _ ih => exact ih.drive reached.logsEnded env _ _
+  | nextAsk env _ _ reached ih => exact ih.drive reached.logsEnded env _ _
+  | closeAsks env _ reached ih => exact ih.drive reached.logsEnded env _ _
   | resume env appending _ _ _ _ => exact UnrunAll.fresh cfg _
 
 /-- A task whose life could not begin was not run. In every state a run reaches, of a key whose

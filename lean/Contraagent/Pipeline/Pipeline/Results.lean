@@ -186,6 +186,14 @@ theorem Reachable.drawn {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | settle _ _ _ _ ih => exact ih
   | personNotice _ _ _ ih => exact ih
   | notify _ _ _ ih => exact ih
+  | question _ _ _ _ _ _ _ ih => exact ih
+  | pollAsk key _ _ _ ih => rw [pollAsk_step cfg _ key]; exact ih
+  | handAnswer _ _ _ _ _ _ ih => exact ih
+  | answer key number text _ ih => rw [answer_step cfg _ key number text]; exact ih
+  | closeQuestions ready _ ih => rw [closeQuestions_step cfg _ ready]; exact ih
+  | iterateAsks _ _ _ _ _ ih => rw [drive_graph]; exact ih
+  | nextAsk _ _ _ _ ih => rw [drive_graph]; exact ih
+  | closeAsks _ _ _ ih => rw [drive_graph]; exact ih
   | resume _ _ => rfl
 
 /-- In every state a run reaches, the ids `uuid4` made in the current invocation are of keys
@@ -913,6 +921,23 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | settle _ _ _ _ ih => intro apart; exact { ih apart with }
   | personNotice key text _ ih => intro apart; exact (ih apart).withNotices _ _
   | notify key text _ ih => intro apart; exact (ih apart).withNotices _ _
+  | question key attempt session same _ _ _ ih => intro apart; exact (ih apart).withEmitted _ _
+  | pollAsk key _ _ _ ih => intro apart; rw [pollAsk_step cfg _ key]; exact { ih apart with }
+  | handAnswer key session number _ _ _ ih => intro apart; exact (ih apart).withNotices _ _
+  | answer key number text _ ih => intro apart; rw [answer_step cfg _ key number text]; exact { ih apart with }
+  | closeQuestions ready _ ih => intro apart; rw [closeQuestions_step cfg _ ready]; exact { ih apart with }
+  | @iterateAsks _ _ s env call key _ _ ih =>
+    intro apart
+    exact (ih apart).driveSame env rfl (FlowDriverState.Grows.same rfl rfl rfl)
+      (FlowDriverState.AsksOnly.frame (FlowDriverState.iterateAsks_only _ _ _)).toSameRows
+  | @nextAsk _ _ s env call id _ ih =>
+    intro apart
+    exact (ih apart).driveSame env rfl (FlowDriverState.Grows.same rfl rfl rfl)
+      (FlowDriverState.AsksOnly.frame (FlowDriverState.nextAsk_only _ _ _)).toSameRows
+  | @closeAsks _ _ s env id _ ih =>
+    intro apart
+    exact (ih apart).driveSame env rfl (FlowDriverState.Grows.same rfl rfl rfl)
+      (FlowDriverState.AsksOnly.frame (FlowDriverState.closeAsks_only _ _)).toSameRows
   | resume _ _ => intro _; exact wired_fresh _ rfl rfl rfl rfl
 
 /-! ## The queue holds the graph's tasks, and each key's result reaches the driver once -/

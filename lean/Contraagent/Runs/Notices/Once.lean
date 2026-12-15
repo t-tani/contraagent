@@ -4,8 +4,8 @@ import Contraagent.Runs.Notices
 # Each session is handed each notice once, in order
 
 Of the description of a task's notices, in every log they reach (`Reachable`): from no log,
-by any sends, takes, closes and reopens, in any order, from any senders and sessions and
-under any caps, so also by hooks that run at once and senders that race them. Each takes its
+by any sends, takes, closes, reopens, answers and handings of an answer, in any order, from any
+senders and sessions and under any caps, so also by hooks that run at once and senders that race them. Each takes its
 turn under the key's lock. Every prefix of a log they reach is a log they reach
 (`Reachable.prefix`), so what is proved here of the current life holds of each earlier life
 as it ended.
@@ -32,8 +32,9 @@ all those sent that it was not handed yet, of either sender (`closed_first_life`
 
 namespace Contraagent.Notices
 
-/-- The logs a task's notices reach: from no log, by any sends, takes, closes and reopens, in
-any order, from any senders and sessions and under any caps. -/
+/-- The logs a task's notices reach: from no log, by any sends, takes, closes and reopens, and
+any answers and handings of answers, in any order, from any senders and sessions and under any
+caps. -/
 inductive Reachable : List NoticeRow → Prop
   | empty : Reachable []
   | send (log : List NoticeRow) (sender : NoticeSender) (text : String) (maxNotices maxLength : Option Nat) :
@@ -42,6 +43,10 @@ inductive Reachable : List NoticeRow → Prop
       Reachable log → Reachable (take session point log).1
   | close (log : List NoticeRow) : Reachable log → Reachable (close log)
   | reopen (log : List NoticeRow) : Reachable log → Reachable (reopen log)
+  | sendAnswer (log : List NoticeRow) (question : Nat) (text : String) (ended : Bool) :
+      Reachable log → Reachable (sendAnswer question text ended log).1
+  | handAnswer (log : List NoticeRow) (session : String) (question : Nat) :
+      Reachable log → Reachable (handAnswer session question log).1
 
 /-- The rows that handed `session` a notice, at any point. -/
 def rows (session : String) : List NoticeRow → Nat
@@ -172,23 +177,31 @@ theorem eligibleIn_next (log : List NoticeRow) (n : Nat) (h : eligibleIn (life l
   · rename_i notice found
     have held : notice ∈ notices log := List.mem_of_getElem? found
     have := (noticesFrom_lives 0 log notice held).2
-    unfold Notice.eligible at h ⊢
-    split at h
-    · rfl
-    · simp at h; omega
+    rcases notice with ⟨sender, l, answers⟩
+    cases sender <;> simp_all [Notice.eligible] <;> omega
   · contradiction
 
-/-- In the first life, before any reopen, every notice sent is eligible. -/
+/-- Whether notice `n` of `log` answers no question: every notice but an answer. A number no
+notice has does not. -/
+def plainIn (log : List NoticeRow) (n : Nat) : Bool :=
+  match (notices log)[n]? with
+  | some notice => notice.answers.isNone
+  | none => false
+
+/-- In the first life, before any reopen, every notice sent that answers no question is
+eligible. -/
 theorem eligibleIn_first_life (log : List NoticeRow) (first : life log = 0) (n : Nat) :
-    eligibleIn 0 log n = decide (n < sentCount log) := by
+    eligibleIn 0 log n = (decide (n < sentCount log) && plainIn log n) := by
   by_cases lt : n < sentCount log
-  · unfold eligibleIn
+  · unfold eligibleIn plainIn
     have long : n < (notices log).length := by rw [notices, length_noticesFrom]; exact lt
     rw [List.getElem?_eq_getElem long]
     have held : (notices log)[n] ∈ notices log := List.getElem_mem long
     have := (noticesFrom_lives 0 log _ held).2
-    simp only [Notice.eligible, lt, decide_true]
-    split <;> simp; omega
+    rcases notice : (notices log)[n] with ⟨sender, l, answers⟩
+    rw [notice, first] at this
+    change l ≤ 0 + 0 at this
+    cases sender <;> simp [Notice.eligible, lt] <;> omega
   · rw [eligibleIn_ge (by omega)]; simp [lt]
 
 theorem mem_eligible {life : Nat} {log : List NoticeRow} {n : Nat} :
@@ -230,6 +243,26 @@ theorem reopen_appends (log : List NoticeRow) : reopen log = log ∨ ∃ row, re
   · exact .inr ⟨_, rfl⟩
   · exact .inl rfl
 
+theorem sendAnswer_appends (question : Nat) (text : String) (ended : Bool) (log : List NoticeRow) :
+    (sendAnswer question text ended log).1 = log ∨ ∃ row, (sendAnswer question text ended log).1 = log ++ [row] := by
+  unfold sendAnswer
+  split
+  · exact .inl rfl
+  · split
+    · exact .inr ⟨_, rfl⟩
+    · exact .inr ⟨_, rfl⟩
+
+theorem handAnswer_appends (session : String) (question : Nat) (log : List NoticeRow) :
+    (handAnswer session question log).1 = log ∨ ∃ row, (handAnswer session question log).1 = log ++ [row] := by
+  unfold handAnswer
+  split
+  · exact .inl rfl
+  · split
+    · exact .inl rfl
+    · split
+      · exact .inl rfl
+      · exact .inr ⟨_, rfl⟩
+
 theorem Reachable.drop_last_of {log₀ next : List NoticeRow} (h : Reachable log₀)
     (ih : ∀ {log : List NoticeRow} {row : NoticeRow}, log₀ = log ++ [row] → Reachable log)
     (grows : next = log₀ ∨ ∃ row, next = log₀ ++ [row]) :
@@ -249,6 +282,8 @@ theorem Reachable.drop_last {next : List NoticeRow} (h : Reachable next) :
   | take log session point h ih => exact h.drop_last_of ih (take_appends session point log)
   | close log h ih => exact h.drop_last_of ih (close_appends log)
   | reopen log h ih => exact h.drop_last_of ih (reopen_appends log)
+  | sendAnswer log question text ended h ih => exact h.drop_last_of ih (sendAnswer_appends question text ended log)
+  | handAnswer log session question h ih => exact h.drop_last_of ih (handAnswer_appends session question log)
 
 /-- Every prefix of a reached log is reached: what is proved of the current life of every
 reached log holds of each earlier life as it ended. -/
@@ -427,6 +462,26 @@ theorem Prefixes.reopen {log : List NoticeRow} (h : Prefixes log) : Prefixes (re
   · exact h.next
   · exact h
 
+theorem Prefixes.sendAnswer {log : List NoticeRow} (h : Prefixes log) (question : Nat) (text : String) (ended : Bool) :
+    Prefixes (sendAnswer question text ended log).1 := by
+  unfold Notices.sendAnswer
+  split
+  · exact h
+  · split
+    · exact h.quiet _ (by simp [life]) (fun _ => by simp [handedTo, rows])
+    · exact h.quiet _ (by simp [life]) (fun _ => by simp [handedTo, rows])
+
+theorem Prefixes.handAnswer {log : List NoticeRow} (h : Prefixes log) (session : String) (question : Nat) :
+    Prefixes (handAnswer session question log).1 := by
+  unfold Notices.handAnswer
+  split
+  · exact h
+  · split
+    · exact h
+    · split
+      · exact h
+      · exact h.quiet _ (by simp [life]) (fun _ => by simp [handedTo, rows])
+
 theorem Reachable.prefixes {log : List NoticeRow} (h : Reachable log) : Prefixes log := by
   induction h with
   | empty => intro session; exact ⟨0, Nat.le_refl _, by simp [handedTo], by simp [handedTo], by simp [handedTo], Nat.le_refl _⟩
@@ -434,6 +489,8 @@ theorem Reachable.prefixes {log : List NoticeRow} (h : Reachable log) : Prefixes
   | take log session point _ ih => exact ih.take session point
   | close log _ ih => exact ih.close
   | reopen log _ ih => exact ih.reopen
+  | sendAnswer log question text ended _ ih => exact ih.sendAnswer question text ended
+  | handAnswer log session question _ ih => exact ih.handAnswer session question
 
 /-- The numbers handed to a session increase. -/
 theorem Reachable.handed_increasing {log : List NoticeRow} (h : Reachable log) (session : String) :
@@ -455,22 +512,6 @@ theorem Reachable.handed_prefix_life {log : List NoticeRow} (h : Reachable log) 
   unfold eligible
   rw [range_split k (sentCount log) le, List.filter_append]
   exact List.prefix_append _ _
-
-/-- In the first life, the notices handed to a session are the first ones sent, in the order
-they were sent: none twice, and none passed over for a later one. -/
-theorem Reachable.handed_prefix {log : List NoticeRow} (h : Reachable log) (first : life log = 0) (session : String) :
-    ∃ k, k ≤ sentCount log ∧ handedTo session log = List.range k := by
-  obtain ⟨k, le, _, below, same, _⟩ := h.prefixes session
-  refine ⟨k, le, ?_⟩
-  rw [first] at same
-  have all : ∀ l : List Nat, (∀ n ∈ l, n < k) → l.filter (eligibleIn 0 log) = l := by
-    intro l small
-    rw [List.filter_eq_self]
-    intro n held
-    rw [eligibleIn_first_life log first]
-    have := small n held
-    simp; omega
-  rwa [all _ below, all _ (fun n held => List.mem_range.mp held)] at same
 
 /-! ## Each number was handed in a life it is eligible in -/
 
@@ -539,6 +580,22 @@ theorem Reachable.handedEligible {log : List NoticeRow} (h : Reachable log) : Ha
     split
     · exact ih.append _ (by intro _ _ _ is; cases is)
     · exact ih
+  | sendAnswer log question text ended _ ih =>
+    unfold Notices.sendAnswer
+    split
+    · exact ih
+    · split
+      · exact ih.append _ (by intro _ _ _ is; cases is)
+      · exact ih.append _ (by intro _ _ _ is; cases is)
+  | handAnswer log session question _ ih =>
+    unfold Notices.handAnswer
+    split
+    · exact ih
+    · split
+      · exact ih
+      · split
+        · exact ih
+        · exact ih.append _ (by intro _ _ _ is; cases is)
 
 /-- Every number handed to a session at a row was eligible in the life of that row. -/
 theorem Reachable.handed_eligible {log before after : List NoticeRow} {session : String} {point : NoticePoint}
@@ -550,12 +607,13 @@ theorem Reachable.handed_eligible {log before after : List NoticeRow} {session :
 where flow code that ran again sent its notices again. -/
 theorem Reachable.no_stale_flow {log before after : List NoticeRow} {session : String} {point : NoticePoint}
     {numbers : List Nat} (h : Reachable log) (is : log = before ++ .handed session point numbers :: after)
-    {n : Nat} (held : n ∈ numbers) {sent : Nat} (flow : (notices log)[n]? = some ⟨.flow, sent⟩) :
-    sent = life before := by
+    {n : Nat} (held : n ∈ numbers) {sent : Nat} {answers : Option Nat}
+    (flow : (notices log)[n]? = some ⟨.flow, sent, answers⟩) : sent = life before := by
   have := h.handed_eligible is held
   unfold eligibleIn at this
   rw [flow] at this
-  simpa [Notice.eligible] using this
+  simp only [Notice.eligible, Bool.and_eq_true, beq_iff_eq] at this
+  exact this.2
 
 /-- A number handed to a session was handed at a row of the log. -/
 theorem mem_handedTo {session : String} {log : List NoticeRow} {n : Nat} (held : n ∈ handedTo session log) :
@@ -580,6 +638,38 @@ theorem mem_handedTo {session : String} {log : List NoticeRow} {n : Nat} (held :
       rw [skip] at held
       obtain ⟨before, point, ns, after, is, mem⟩ := ih held
       exact ⟨row :: before, point, ns, after, by simp [is], mem⟩
+
+/-- In the first life, the notices handed to a session are the first ones sent that answer no
+question, in the order they were sent: none twice, and none passed over for a later one. -/
+theorem Reachable.handed_prefix {log : List NoticeRow} (h : Reachable log) (first : life log = 0) (session : String) :
+    ∃ k, k ≤ sentCount log ∧ handedTo session log = (List.range k).filter (plainIn log) := by
+  obtain ⟨k, le, _, below, same, _⟩ := h.prefixes session
+  refine ⟨k, le, ?_⟩
+  rw [first] at same
+  have all : ∀ l : List Nat, (∀ n ∈ l, n < k) → l.filter (eligibleIn 0 log) = l.filter (plainIn log) := by
+    intro l small
+    apply List.filter_congr
+    intro n held
+    rw [eligibleIn_first_life log first]
+    have := small n held
+    simp only [Bool.and_eq_right_iff_imp, decide_eq_true_eq]
+    intro; omega
+  have plain : (handedTo session log).filter (plainIn log) = handedTo session log := by
+    rw [List.filter_eq_self]
+    intro n held
+    obtain ⟨pre, point, numbers, post, is, mem⟩ := mem_handedTo held
+    have := h.handed_eligible is mem
+    have lt := eligibleIn_lt this
+    unfold eligibleIn at this
+    unfold plainIn
+    split at this
+    · rename_i notice found
+      rw [found]
+      simp only [Notice.eligible, Bool.and_eq_true] at this
+      exact this.1
+    · contradiction
+  rw [all _ below, plain, all _ (fun n held => List.mem_range.mp held)] at same
+  exact same
 
 /-- A session first handed notices in the current life, as a fresh hop or attempt of it is,
 was handed the first notices eligible in that life, in the order sent: none twice, none of
@@ -725,21 +815,22 @@ theorem foldl_ends_first_life (log : List NoticeRow) (first : life log = 0) (end
 theorem closed_first_life (log : List NoticeRow) (first : life log = 0) : closed log = log.contains .closed := by
   simp [closed, foldl_ends_first_life log first]
 
-/-- In the first life, a session's pending notices are every notice sent that it was not
-handed yet, of any sender. -/
+/-- In the first life, a session's pending notices are every notice sent that answers no question
+and that it was not handed yet, of any sender. -/
 theorem pending_first_life (session : String) (log : List NoticeRow) (first : life log = 0) :
-    pending session log = (List.range (sentCount log)).filter fun n => !(handedTo session log).contains n := by
+    pending session log
+      = (List.range (sentCount log)).filter fun n => plainIn log n && !(handedTo session log).contains n := by
   unfold pending eligible
-  rw [first]
-  congr 1
-  rw [List.filter_eq_self]
+  rw [first, List.filter_filter]
+  apply List.filter_congr
   intro n held
   rw [eligibleIn_first_life log first]
-  simpa using held
+  simp [List.mem_range.mp held, Bool.and_comm]
 
 /-- A person's notice under no cap is sent unless the current life ended. -/
 theorem send_person (text : String) (log : List NoticeRow) :
-    send .person text none none log = if closed log then (log, none) else (log ++ [.sent .person text], some (sentCount log)) := by
+    send .person text none none log
+      = if closed log then (log, none) else (log ++ [.sent .person text none], some (sentCount log)) := by
   by_cases ended : closed log <;> simp [Notices.send, refusal, refuse, ended]
 
 /-- info: 'Contraagent.Notices.Reachable.handed_prefix_life' depends on axioms: [propext, Classical.choice, Quot.sound] -/

@@ -610,6 +610,12 @@ theorem Reachable.rowsShut {replay : List (Key × Nat)} {s : FlowDriverState} (h
   | nextArrival env call id reached ih => exact ih.nextArrival reached.arrivalsHold.agree env call id
   | closeArrivals id reached ih => exact ih.closeArrivals reached.arrivalsHold.agree id
   | started key _ ih => exact ih.wake key _ (fun r => r) (by rw [List.map_id']; rfl) (fun _ => rfl) (fun _ o => o)
+  | asked key _ ih => exact ih.same rfl rfl
+  | iterateAsks call key _ ih => exact ih.same rfl rfl
+  | nextAsk call id _ ih => exact ih.same rfl rfl
+  | closeAsks id _ ih => exact ih.same rfl rfl
+  | answer key number _ ih => exact ih.same rfl rfl
+  | closeQuestions ready _ ih => exact ih.same rfl rfl
 
 /-- In every record the driver reaches, an `EmittedRows` that an `Arrivals` that is not open reads is
 not open, so closing it, which an open `Arrivals` reading it no longer refuses, changes nothing. -/

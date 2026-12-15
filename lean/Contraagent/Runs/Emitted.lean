@@ -2,12 +2,15 @@
 # The emitted rows of a task
 
 What `src/contraagent/_internal/runs/emitted.py` decides: the rows a task emits one by one
-while it runs, the life of the task each of them belongs to, what a new session of the task
-is told of them, and what a resume reads of them. A task whose kind declares emitted rows (`emits=`) emits them through contraagent's
-MCP tool `emit` (an agent task) or `contraagent.emit` (a Python task). A task's emitted
-rows are one log of the run (`emitted/<key>.jsonl`), and every change of it appends one row
-under the lock of the run's emitted rows, as the notices log does, so the tool calls of
-one launch that run at once and the run's own writes change it one after another.
+while it runs, the questions its coding agent asks flow code, the life of the task each of them
+belongs to, what a new session of the task is told of them, and what a resume reads of them. A
+task whose kind declares emitted rows (`emits=`) emits them through contraagent's MCP tool
+`emit` (an agent task) or `contraagent.emit` (a Python task). An agent task whose kind declares
+questions (`asks=`) asks them through contraagent's MCP tool `ask`, which waits for flow code's
+answer (`Runs/Notices.lean`). A task's emitted rows and its questions are one log of the run
+(`emitted/<key>.jsonl`), and every change of it appends one row under the lock of the run's
+emitted rows, as the notices log does, so the tool calls of one launch that run at once and the
+run's own writes change it one after another.
 
 A life of a task is what one invocation of the run does of it. It begins as the task first
 starts in that invocation; when that begin fails, the task does not run, and a later start of it
@@ -20,16 +23,27 @@ ends the current life as the task ends, with any result, before the result reach
 driver. A life that the run's end cut has no `ended` row, so a reader tells a complete life
 from a cut one.
 
+A question is a row of the log too (`asked`), numbered from 0 among the questions of its life,
+apart from the emitted rows: a question changes no number of a row, and no count the `ended` row
+holds. The tool `ask` appends one into the current life under the cap of the kind (`max_asks`),
+refused as an emit is when no life began, when the life ended, or past the cap. A question equal
+to one the life holds is not appended again: the tool waits for the answer to that one, so that
+an agent that calls `ask` again with the same question, as the tool tells it to once its window
+passed, waits for the same answer.
+
 A fresh hop or attempt is a new session of the coding agent, which holds none of what the
 sessions before it did. As it starts, the runner tells it the rows its task emitted so far
-in the current life, so that it does not emit them again.
+in the current life, so that it does not emit them again, and the questions the life asked,
+with the answers handed so far (`Notices.toldAnswers`), so that it does not ask them again.
 
 Left out: the value of a row and its check against the schema of the kind's `emits=` (the
-tool refuses a row that does not check before it reaches this module), the words of the
-prompt around the rows a session is told, when a row was emitted, the stop the task ended
-with, a write that was cut (`Runs/Files.lean`), and how a holder that reads the log again
-and again reads it: by the byte offset it reached, which reads the rows a read of the whole
-log does (`EmittedLog`).
+tool refuses a row that does not check before it reaches this module), the value of a question
+and its check against the schema of the kind's `asks=`, and how the tool compares two questions'
+values (the comparison is the outside's answer, `same`: which questions of the life have the
+value of the one asked), the words of the prompt around the rows and the questions a session is
+told, when a row was emitted, the stop the task ended with, a write that was cut
+(`Runs/Files.lean`), and how a holder that reads the log again and again reads it: by the byte
+offset it reached, which reads the rows a read of the whole log does (`EmittedLog`).
 -/
 
 namespace Contraagent
@@ -37,11 +51,14 @@ namespace Contraagent
 /-- A row of a task's emitted rows log. `began`: the life `life` of the task begins; it is
 the current life up to the next `began` row. `emitted`: one row the task emitted into the
 life `life`, numbered `seq` in that life, by the session `session` of the attempt `attempt`.
-`ended`: the life `life` ended, having emitted `count` rows. -/
+`ended`: the life `life` ended, having emitted `count` rows. `asked`: one question the task
+asked in the life `life`, numbered `number` among the questions of that life, by the session
+`session` of the attempt `attempt`. -/
 inductive EmittedRow where
   | began (life : Nat)
   | emitted (life : Nat) (seq : Nat) (attempt : Nat) (session : String)
   | ended (life : Nat) (count : Nat)
+  | asked (life : Nat) (number : Nat) (attempt : Nat) (session : String)
   deriving DecidableEq, Repr
 
 /-- The life a row names. -/
@@ -49,14 +66,16 @@ def EmittedRow.life : EmittedRow → Nat
   | .began life => life
   | .emitted life _ _ _ => life
   | .ended life _ => life
+  | .asked life _ _ _ => life
 
-/-- Why an emit is refused. -/
+/-- Why an emit, or a question, is refused. -/
 inductive EmitRefusal where
   /-- No life of the task began. -/
   | notBegun
   /-- The current life ended: the task ended. -/
   | ended
-  /-- The current life holds as many rows as the kind allows (`max_emitted`). -/
+  /-- The current life holds as many rows as the kind allows (`max_emitted`), or as many
+  questions (`max_asks`). -/
   | full
   deriving DecidableEq, Repr
 
@@ -143,6 +162,48 @@ def finish (log : List EmittedRow) : List EmittedRow :=
   match currentLife log with
   | none => log
   | some life => if complete life log then log else log ++ [.ended life (rowsOf life log).length]
+
+/-! ## Questions -/
+
+/-- The questions asked in `life` (`asks_of`), in the order of the log: the number, the attempt
+and the session of each. -/
+def asksOf (life : Nat) : List EmittedRow → List (Nat × Nat × String)
+  | [] => []
+  | .asked l number attempt session :: rest =>
+    (if l = life then [(number, attempt, session)] else []) ++ asksOf life rest
+  | _ :: rest => asksOf life rest
+
+/-- Ask a question (`ask`, the MCP tool `ask`) of the session `session` of the attempt
+`attempt` into the current life, under the cap `maxAsks` (`max_asks`; `none`: no cap): the
+number of the question the tool waits for the answer to, or why it is refused, as an emit is.
+`same n`: whether the question of number `n` of the life has the value of the one asked, as the
+tool compares them. When one has, the tool waits for the answer to the first such, and appends
+nothing; else the question is numbered by the questions the life held. -/
+def ask (maxAsks : Option Nat) (attempt : Nat) (session : String) (same : Nat → Bool) (log : List EmittedRow) :
+    List EmittedRow × Except EmitRefusal Nat :=
+  match currentLife log with
+  | none => (log, .error .notBegun)
+  | some life =>
+    if complete life log then (log, .error .ended)
+    else
+      let held := (asksOf life log).length
+      match (List.range held).find? same with
+      | some number => (log, .ok number)
+      | none => if room maxAsks held then (log ++ [.asked life held attempt session], .ok held) else (log, .error .full)
+
+/-- What a resume gives the flow driver of the questions of a task it skips, whose last journal
+row names `life` (`asks_count_of`): the number of questions of that life, when the life is
+complete; `none` when it is not. -/
+def asksCountOf (life : Nat) (log : List EmittedRow) : Option Nat :=
+  if complete life log then some (asksOf life log).length else none
+
+/-- The questions the runner tells a new session of the task as it starts, a fresh hop or
+attempt, beside the rows (`told`): the questions of the current life, in the order of the log;
+nothing when no life began. -/
+def toldAsks (log : List EmittedRow) : List (Nat × Nat × String) :=
+  match currentLife log with
+  | none => []
+  | some life => asksOf life log
 
 end Emitted
 

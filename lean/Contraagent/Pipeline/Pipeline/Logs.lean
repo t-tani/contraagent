@@ -154,6 +154,9 @@ theorem endsOf_after {log added : List EmittedRow} {life : Nat}
       | emitted l seq attempt session =>
         simp only [Emitted.endsOf] at mem
         exact ih (fun c held => none c (List.mem_cons_of_mem _ held)) mem
+      | asked l number attempt session =>
+        simp only [Emitted.endsOf] at mem
+        exact ih (fun c held => none c (List.mem_cons_of_mem _ held)) mem
   rw [empty, List.append_nil]
 
 /-- A cut `ended` row of an emitted life leaves the life incomplete. When the row the run was

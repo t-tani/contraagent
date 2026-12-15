@@ -16,8 +16,9 @@ namespace FlowDriverState
 
 /-- A record the driver reaches from the empty one. `replay`: the place of each key on a
 resume. Flow code passes an `Arrivals` any sources and any record with any marks, the run tells
-the driver of any key as started (`started`) and answers any marks (`nextArrival`): the theorems
-of one call say what they need of them. -/
+the driver of any key as started (`started`) and answers any marks (`nextArrival`), the queue's
+poll finds a question of any key (`asked`), and flow code answers any question (`answer`): the
+theorems of one call say what they need of them. -/
 inductive Reachable (replay : List (Key × Nat)) : FlowDriverState → Prop
   | start : Reachable replay {}
   | createTop {s} : Reachable replay s → Reachable replay (s.create none).1
@@ -48,6 +49,34 @@ inductive Reachable (replay : List (Key × Nat)) : FlowDriverState → Prop
       Reachable replay (s.nextArrival env call id).1
   | closeArrivals {s} (id : Nat) : Reachable replay s → Reachable replay (s.closeArrivals id)
   | started {s} (key : Key) : Reachable replay s → Reachable replay (s.started key)
+  | asked {s} (key : Key) : Reachable replay s → Reachable replay (s.asked key).1
+  | iterateAsks {s} (call : FlowCallPath) (key : Key) : Reachable replay s → Reachable replay (s.iterateAsks call key).1
+  | nextAsk {s} (call : FlowCallPath) (id : Nat) : Reachable replay s → Reachable replay (s.nextAsk call id).1
+  | closeAsks {s} (id : Nat) : Reachable replay s → Reachable replay (s.closeAsks id)
+  | answer {s} (key : Key) (number : Nat) : Reachable replay s → Reachable replay (s.answer key number).1
+  | closeQuestions {s} (ready : Bool) : Reachable replay s → Reachable replay (s.closeQuestions ready).1
+
+/-- `t` is the record `s` with nothing changed but what the driver holds of the questions: the
+questions given, the `Asks`, the id of the next, and the questions answered. A call about the
+questions changes nothing else (`asked_only` and the like), so every property of the record that
+reads nothing of the questions holds after it as before. -/
+def AsksOnly (s t : FlowDriverState) : Prop :=
+  t = { s with asksGiven := t.asksGiven, asksMade := t.asksMade, asksIds := t.asksIds, answered := t.answered }
+
+theorem asked_only (s : FlowDriverState) (key : Key) : AsksOnly s (s.asked key).1 := rfl
+
+theorem iterateAsks_only (s : FlowDriverState) (call : FlowCallPath) (key : Key) :
+    AsksOnly s (s.iterateAsks call key).1 := rfl
+
+theorem nextAsk_only (s : FlowDriverState) (call : FlowCallPath) (id : Nat) : AsksOnly s (s.nextAsk call id).1 := rfl
+
+theorem closeAsks_only (s : FlowDriverState) (id : Nat) : AsksOnly s (s.closeAsks id) := rfl
+
+theorem answer_only (s : FlowDriverState) (key : Key) (number : Nat) : AsksOnly s (s.answer key number).1 := rfl
+
+theorem closeQuestions_only (s : FlowDriverState) (ready : Bool) : AsksOnly s (s.closeQuestions ready).1 := rfl
+
+theorem raiseAsks_only (s : FlowDriverState) (key : Key) (count : Nat) : AsksOnly s (s.raiseAsks key count) := rfl
 
 end FlowDriverState
 

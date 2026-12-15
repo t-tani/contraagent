@@ -95,7 +95,18 @@ run appended of it and the life of its rows that began in the invocation.
 
 While a task runs, its coding agent or its Python function takes notices and emits rows, and
 the queue's poll gives the driver the rows the task emitted that it did not give it before
-(`poll`). A person or flow code may send a task a notice at any time: a person under no cap,
+(`poll`). Its coding agent asks questions through the tool `ask` (`Emitted.ask`), under the cap
+of its kind (`max_asks`), and the queue's poll gives the driver each question of the task's life
+that the driver was not given (`pollAsk`); when no flow call reads the task's questions, the run
+answers the question at once with no value (`Notices.noReader`). Flow code answers a question it
+was given (`answer`), and the run sends the answer to the task's notices log: to the life that
+asked, when that life began in the current invocation, goes on and holds the question; refused
+and recorded otherwise (`questionLive`), as of a task a resume skipped. The tool hands the answer
+to the session that asks for it (`Notices.handAnswer`). When every flow call waits and every task
+the driver queued that is still to give its result waits for answers to its questions, and the
+poll gave the driver every row and every question of each running task, the run answers every
+question that got no answer with no value (`closeQuestions`, `Notices.noAnswer`), before it closes
+any flow call (`FlowDriverState.closeStuck`). A person or flow code may send a task a notice at any time: a person under no cap,
 flow code under the caps of the task's kind (`notify`). Before the queue reported the task
 queued in the current invocation, no session of it ran in the invocation, and the `queued`
 event will begin a new life when the current one ended; a notice of flow code then begins that
@@ -134,37 +145,44 @@ The journal, the markers, the notices, the emitted rows, the spend log and the a
 files of the run directory, and stay as they are across invocations. The notices and the emitted rows are held by
 key: a key with no entry has an empty log.
 
-Left out: how `task_of` computes what the graph's description leaves out of a task (its
-params, its fingerprint, its claims, its priority and its time boxes), which the outside
-answers as the task (`PipelineEnv.task`); the runner's hops and the rows of the
-attempts before the last of one running period (a resume reads each key's last row); the
-monitor's records (`plan.jsonl`, `deferred.jsonl`, the flow calls) and `launches.jsonl`, the
-routing plan, the services, threads and real time; the values of rows and notices, and the JSON
-of their lines; an append to a notices log, an emitted rows log, the spend log or the arrivals log
-that fails while the run goes on, which leaves a line cut short that no reader reads as a row, so a begin of a life
-that fails is described as one that writes its `began` row whole or nothing
+Left out: how `task_of` computes what the graph's description leaves out of a task (its params,
+its fingerprint, its claims, its priority and its time boxes), which the outside answers as the
+task (`PipelineEnv.task`); the runner's hops and the rows of the attempts before the last of one
+running period (a resume reads each key's last row); the monitor's records (`plan.jsonl`,
+`deferred.jsonl`, the flow calls) and `launches.jsonl`, the routing plan, the services, threads
+and real time; the values of rows and notices, and the JSON of their lines; an append to a
+notices log, an emitted rows log, the spend log or the arrivals log that fails while the run
+goes on, which leaves a line cut short that no reader reads as a row, so a begin of a life that
+fails is described as one that writes its `began` row whole or nothing
 (`PipelineEnv.beginFails`, `PipelineEnv.beganWritten`); a marker that cannot be written, which
 keeps its task from starting, and one that cannot be removed, which stays; a journal row whose
 append raised once every byte of it reached the disk, which the code notes as not written; the
-marker written in the runner's thread as the task begins to run, after the pass that started it; of a marker, what it holds but its place (`journal_rows`), such as the process that a marker written again as a
-deferral keeps it names no more; a marker that names no place, as one of an earlier release
-does; the time before the driver attaches to the queue, after the routing and the preflight, in
-which the tasks flow code creates wait in its outbox (the description begins attached); a notice
-of flow code to a task not queued yet as two appends, the new life and the send (`notify` makes
-them one change); the poll of a pass as one call (it is several `poll` steps); which round of
-which launch a reservation and a settle belong to, and the wait of a reservation that does not fit
-(`Execution/Runner.lean` describes the rounds; here a reservation and a settle are steps of a task
-that runs, and a wait changes nothing); a resume given another run spend cap (the description
-holds one cap for the run); the run's end, its signals and its teardown, which closes every
-notices log; and a run that resumes from another (`resume_from`). `lean/README.md` ("What stays
-outside the proofs") says why none of these changes a theorem.
+marker written in the runner's thread as the task begins to run, after the pass that started it;
+of a marker, what it holds but its place (`journal_rows`), such as the process that a marker
+written again as a deferral keeps it names no more; a marker that names no place, as one of an
+earlier release does; the time before the driver attaches to the queue, after the routing and
+the preflight, in which the tasks flow code creates wait in its outbox (the description begins
+attached); a notice of flow code to a task not queued yet as two appends, the new life and the
+send (`notify` makes them one change); the poll of a pass as one call (it is several `poll` and
+`pollAsk` steps); the window of the tool `ask`, the progress it sends while it waits and the
+timeouts of the coding agents' MCP clients (each read of the notices log that the tool makes is
+a `handAnswer` step); whether a coding agent is in a call of the tool `ask` (a task with a
+question the driver gave that got no answer is taken to wait for it); which round of which
+launch a reservation and a settle belong to, and the wait of a reservation that does not fit
+(`Execution/Runner.lean` describes the rounds; here a reservation and a settle are steps of a
+task that runs, and a wait changes nothing); a resume given another run spend cap (the
+description holds one cap for the run); the run's end, its signals and its teardown, which
+closes every notices log; and a run that resumes from another (`resume_from`). `lean/README.md`
+("What stays outside the proofs") says why none of these changes a theorem.
 -/
 
 namespace Contraagent
 
 /-- What a run is built with, fixed for the run. `queue`: the queue's configuration.
-`emits key`: whether the kind of the task of `key` declares emitted rows (`emits=`).
-`maxEmitted key`: the most rows a life of that task may hold (`max_emitted`). `maxNotices key`,
+`emits key`: whether the kind of the task of `key` declares emitted rows (`emits=`) or questions
+(`asks=`): whether the task has an emitted rows log, whose lives the run begins.
+`maxEmitted key`: the most rows a life of that task may hold (`max_emitted`); `maxAsks key`, the
+most questions (`max_asks`). `maxNotices key`,
 `maxLength key`: the caps of the notices flow code sends that task, its kind's (`notice_caps`).
 `maxRunSpend`: the run spend cap (`max_run_spend_usd`), `none` for none.
 `format`, `noticeFormat`, `emittedFormat`, `spendFormat`, `arrivalsFormat`: how a row of the journal,
@@ -179,6 +197,7 @@ structure PipelineConfig where
   arrivalsFormat : RowFormat ArrivalRow
   emits : Key → Bool
   maxEmitted : Key → Option Nat
+  maxAsks : Key → Option Nat := fun _ => none
   maxNotices : Key → Option Nat
   maxLength : Key → Option Nat
   maxRunSpend : Option Cost
@@ -282,6 +301,12 @@ def lifeRows (log : List EmittedRow) : Nat :=
   match Emitted.currentLife log with
   | none => 0
   | some life => (Emitted.rowsOf life log).length
+
+/-- The number of questions of the current life of an emitted rows log: 0 when no life began. -/
+def lifeAsks (log : List EmittedRow) : Nat :=
+  match Emitted.currentLife log with
+  | none => 0
+  | some life => (Emitted.asksOf life log).length
 
 /-- The keys a list that grows at its head gained, the oldest first: those of `after` before
 the entries of `before`. -/
@@ -438,6 +463,7 @@ def resumeEnv (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) : R
   reads := env.reads
   unfinished := s.unfinished.contains
   emittedCount := emittedCounts (s.emittedOf cfg)
+  asksCount := asksCounts (s.emittedOf cfg)
 
 /-- The queue's callbacks in a call of the queue: the outside's answers, a `follow_up` that
 queues nothing, the resume's `skip` over each key's last journal row as the invocation began,
@@ -452,13 +478,14 @@ def queueEnv (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) : Qu
 
 /-- The result the driver keeps of a task that finished (`FlowDriver.follow_up`): of a task a
 resume skipped, the result the resume gives (`skippedResult`); of any other, its key and its
-stop, with the rows of the current life of its emitted rows when that life began in the
-current invocation, and no row when it did not. -/
+stop, with the rows and the questions of the current life of its emitted rows when that life
+began in the current invocation, and none when it did not. -/
 def resultOf (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (result : TaskResult) : FlowResult :=
   if result.stop == Stop.skipped then skippedResult (s.resumeEnv cfg env) s.lastRows result.task
   else
     { key := result.task.key, stop := result.stop,
-      emitted := if (s.polled.lookup result.task.key).isSome then lifeRows (s.emittedOf cfg result.task.key) else 0 }
+      emitted := if (s.polled.lookup result.task.key).isSome then lifeRows (s.emittedOf cfg result.task.key) else 0
+      asked := if (s.polled.lookup result.task.key).isSome then lifeAsks (s.emittedOf cfg result.task.key) else 0 }
 
 /-- The run ends the current life of the emitted rows of `key` (`Emitted.finish`), when that
 life began in the current invocation. -/
@@ -576,6 +603,65 @@ def poll (s : PipelineState) (cfg : PipelineConfig) (key : Key) : PipelineState 
   | some count =>
     if count < lifeRows (s.emittedOf cfg key) then { s.withPolled key (count + 1) with driver := s.driver.emitted key }
     else s
+
+/-- Whether question `number` of the task of `key` is one an answer reaches (`_Wiring.live`): of
+the life of its emitted rows that began in the current invocation, which goes on and holds the
+question. An answer to any other is refused and recorded, as of a life that ended: of a task a
+resume skipped, whose life an earlier invocation began, or of a task that ended. -/
+def questionLive (s : PipelineState) (cfg : PipelineConfig) (key : Key) (number : Nat) : Bool :=
+  match s.lifeOf cfg key with
+  | none => false
+  | some life =>
+    !Emitted.complete life (s.emittedOf cfg key) && decide (number < (Emitted.asksOf life (s.emittedOf cfg key)).length)
+
+/-- The run sends the answer `text` to question `number` of the task of `key` to the task's
+notices log (`Notices.sendAnswer`): to the life that asked, when it is one an answer reaches
+(`questionLive`); refused and recorded otherwise. -/
+def sendAnswer (s : PipelineState) (cfg : PipelineConfig) (key : Key) (number : Nat) (text : String) : PipelineState :=
+  s.withNotices cfg key fun log => (Notices.sendAnswer number text (!s.questionLive cfg key number) log).1
+
+/-- The queue's poll finds a question of the task of `key` (`pollAsk`): when the life of its
+emitted rows began in the current invocation and holds a question the driver was not given, the
+driver gets the first of those (`FlowDriver.asked`); when no flow call reads the task's
+questions, the run answers it at once with no value (`Notices.noReader`). -/
+def pollAsk (s : PipelineState) (cfg : PipelineConfig) (key : Key) : PipelineState :=
+  match s.polled.lookup key with
+  | none => s
+  | some _ =>
+    if s.driver.asksGivenOf key < lifeAsks (s.emittedOf cfg key) then
+      if (s.driver.asked key).2 then
+        { s with driver := (s.driver.asked key).1 }.sendAnswer cfg key (s.driver.asksGivenOf key) Notices.noReader
+      else { s with driver := (s.driver.asked key).1 }
+    else s
+
+/-- Flow code answers question `number` of the task of `key` with `text` (`Ask.answer`,
+`_Wiring.answer`): the driver takes the answer once (`FlowDriver.answer`), and the run sends it
+(`sendAnswer`). An answer the driver refuses raises and changes nothing. -/
+def answer (s : PipelineState) (cfg : PipelineConfig) (key : Key) (number : Nat) (text : String) : PipelineState :=
+  if (s.driver.answer key number).2 then
+    { s with driver := (s.driver.answer key number).1 }.sendAnswer cfg key number text
+  else s
+
+/-- Whether the poll gave the driver every row and every question of each task that runs: no row
+and no question of a running task is still to reach the driver. -/
+def polledAll (s : PipelineState) (cfg : PipelineConfig) : Bool :=
+  s.queue.running.all fun e =>
+    match s.polled.lookup e.task.key with
+    | none => true
+    | some count =>
+      decide (count = lifeRows (s.emittedOf cfg e.task.key))
+        && decide (lifeAsks (s.emittedOf cfg e.task.key) ≤ s.driver.asksGivenOf e.task.key)
+
+/-- The run answers the questions nothing else will answer (`_close_questions`): once the poll
+gave the driver every row and every question of each running task (`polledAll`), the driver
+closes the questions no answer reached when nothing but an answer may answer a flow call
+(`FlowDriver.closeQuestions`), and the run sends each of them an answer with no value
+(`Notices.noAnswer`), in that order. -/
+def closeQuestions (s : PipelineState) (cfg : PipelineConfig) (ready : Bool) : PipelineState :=
+  if s.polledAll cfg then
+    (s.driver.closeQuestions ready).2.foldl (fun t q => t.sendAnswer cfg q.1 q.2 Notices.noAnswer)
+      { s with driver := (s.driver.closeQuestions ready).1 }
+  else s
 
 /-- The rows of the spend log, as its readers read them: the complete lines that parse. -/
 def spendOf (s : PipelineState) (cfg : PipelineConfig) : List SpendRow :=
@@ -719,24 +805,31 @@ def notify (cfg : PipelineConfig) (s : PipelineState) (key : Key) (text : String
 /-- Whether the rows `next` are what a change of the notices log of `key` that the run makes in
 `s` makes of the log's rows: a take of a session's notices, or a round of a Python task's
 iteration (`Notices.ask`, a take at `asked`), while a task of the key runs that has what it needs
-to start (`unbegun`); a send of a person or of flow code, under some caps; the end of a life; or a
-new life. -/
+to start (`unbegun`); a send of a person or of flow code, under some caps; the end of a life; a
+new life; an answer; or the tool's handing of an answer, while a task of the key runs that has
+what it needs to start. -/
 def NoticesNext (cfg : PipelineConfig) (s : PipelineState) (key : Key) (next : List NoticeRow) : Prop :=
   (s.runs key = true ∧ s.unbegun cfg key = false
       ∧ ∃ session point, next = (Notices.take session point (s.noticesOf cfg key)).1)
   ∨ (∃ sender text maxNotices maxLength, next = (Notices.send sender text maxNotices maxLength (s.noticesOf cfg key)).1)
   ∨ next = Notices.close (s.noticesOf cfg key)
   ∨ next = Notices.reopen (s.noticesOf cfg key)
+  ∨ (∃ question text ended, next = (Notices.sendAnswer question text ended (s.noticesOf cfg key)).1)
+  ∨ (s.runs key = true ∧ s.unbegun cfg key = false
+      ∧ ∃ session question, next = (Notices.handAnswer session question (s.noticesOf cfg key)).1)
 
 /-- Whether the rows `next` are what a change of the emitted rows log of `key` that the run
 makes in `s` makes of the log's rows: a new life of a key whose kind emits rows; an emit while a
-task of the key runs that has what it needs to start (`unbegun`), under the cap of its kind; or
-the end of a life that began in the current invocation (`finishLife`). -/
+task of the key runs that has what it needs to start (`unbegun`), under the cap of its kind; the
+end of a life that began in the current invocation (`finishLife`); or a question while a task of
+the key runs that has what it needs to start, under the cap of questions of its kind. -/
 def EmittedNext (cfg : PipelineConfig) (s : PipelineState) (key : Key) (next : List EmittedRow) : Prop :=
   (cfg.emits key = true ∧ next = (Emitted.begin (s.emittedOf cfg key)).1)
   ∨ (s.runs key = true ∧ s.unbegun cfg key = false
       ∧ ∃ attempt session, next = (Emitted.emit (cfg.maxEmitted key) attempt session (s.emittedOf cfg key)).1)
   ∨ ((s.polled.lookup key).isSome = true ∧ next = Emitted.finish (s.emittedOf cfg key))
+  ∨ (s.runs key = true ∧ s.unbegun cfg key = false
+      ∧ ∃ attempt session same, next = (Emitted.ask (cfg.maxAsks key) attempt session same (s.emittedOf cfg key)).1)
 
 /-- The record the run gives a new `Arrivals` of the flow call `call` (`recordOf`): what the arrivals
 log read as the invocation began holds for that flow call and the number of its next `Arrivals`. -/
@@ -784,13 +877,14 @@ emitted rows logs, the spend log and the arrivals log (`PipelineEnv.noticesCut`,
 `PipelineEnv.spendCut`, `PipelineEnv.arrivalsCut`), as the run was appending the journal row of the
 result `appending`: an append of one row at most to each log; and a row every byte of which reached the
 disk is one a change the run makes in `s` appends (`NoticesNext`, `EmittedNext`, `SpendNext`,
-`ArrivalsNext`). No take of the notices of the task whose row the run was appending is under way: an
-attempt's sessions end before its row is recorded. -/
+`ArrivalsNext`). No take of the notices of the task whose row the run was appending, and no handing of
+an answer to it, is under way: an attempt's sessions end before its row is recorded. -/
 def CutWrites (cfg : PipelineConfig) (s : PipelineState) (env : PipelineEnv) (appending : Option TaskResult) : Prop :=
   (env.noticesCut.map (·.1)).Nodup ∧ (env.emittedCut.map (·.1)).Nodup
   ∧ (∀ key row written, (key, row, written) ∈ env.noticesCut → (cfg.noticeFormat.render row).length ≤ written →
       s.NoticesNext cfg key (s.noticesOf cfg key ++ [row])
-        ∧ ∀ r, appending = some r → r.task.key = key → ∀ session point numbers, row ≠ .handed session point numbers)
+        ∧ (∀ r, appending = some r → r.task.key = key → ∀ session point numbers, row ≠ .handed session point numbers)
+        ∧ ∀ r, appending = some r → r.task.key = key → ∀ session n, row ≠ .answered session n)
   ∧ (∀ key row written, (key, row, written) ∈ env.emittedCut → (cfg.emittedFormat.render row).length ≤ written →
       s.EmittedNext cfg key (s.emittedOf cfg key ++ [row]))
   ∧ (∀ row written, env.spendCut = some (row, written) → (cfg.spendFormat.render row).length ≤ written →

@@ -443,6 +443,20 @@ theorem Reachable.arrivalsKept {cfg : PipelineConfig} {began : PipelineState} {i
   | settle _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | personNotice _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | notify _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | question _ _ _ _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | @pollAsk _ _ s key _ _ _ ih =>
+    exact ih.frame (by rw [pollAsk_step cfg s key]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
+  | handAnswer _ _ _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | @answer _ _ s key number text _ ih =>
+    exact ih.frame (by rw [answer_step cfg s key number text]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
+  | @closeQuestions _ _ s ready _ ih =>
+    exact ih.frame (by rw [closeQuestions_step cfg s ready]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
+  | iterateAsks env _ _ _ _ ih =>
+    exact ih.driveKeeps env (FlowDriverState.AsksOnly.quiet (FlowDriverState.iterateAsks_only _ _ _)).toKeeps _
+  | nextAsk env _ _ _ ih =>
+    exact ih.driveKeeps env (FlowDriverState.AsksOnly.quiet (FlowDriverState.nextAsk_only _ _ _)).toKeeps _
+  | closeAsks env _ _ ih =>
+    exact ih.driveKeeps env (FlowDriverState.AsksOnly.quiet (FlowDriverState.closeAsks_only _ _)).toKeeps _
   | resume env appending _ _ _ _ => exact resume_arrivalsKept cfg env _ appending
 
 /-- What a driver step takes the run to keeps the frame of the run: the driver's own call
@@ -474,6 +488,11 @@ theorem Reachable.arrivals_began {cfg : PipelineConfig} {began : PipelineState} 
   | settle _ _ _ _ ih => exact ih
   | personNotice _ _ _ ih => exact ih
   | notify _ _ _ ih => exact ih
+  | question _ _ _ _ _ _ _ ih => exact ih
+  | @pollAsk _ _ s key _ _ _ ih => rw [pollAsk_step cfg s key]; exact ih
+  | handAnswer _ _ _ _ _ _ ih => exact ih
+  | @answer _ _ s key number text _ ih => rw [answer_step cfg s key number text]; exact ih
+  | @closeQuestions _ _ s ready _ ih => rw [closeQuestions_step cfg s ready]; exact ih
   | _ => rename_i ih
          exact ⟨(drive_arrivals cfg _ _ _ _).records.trans ih.1, (drive_arrivals cfg _ _ _ _).replay.trans ih.2⟩
 
@@ -583,6 +602,14 @@ theorem Reachable.started_logged {cfg : PipelineConfig} {began : PipelineState} 
   | settle _ _ _ _ ih => exact ih
   | personNotice _ _ _ ih => exact ih
   | notify _ _ _ ih => exact ih
+  | question _ _ _ _ _ _ _ ih => exact ih
+  | @pollAsk _ _ s key _ _ _ ih => rw [pollAsk_step cfg s key]; exact ih
+  | handAnswer _ _ _ _ _ _ ih => exact ih
+  | @answer _ _ s key number text _ ih => rw [answer_step cfg s key number text]; exact ih
+  | @closeQuestions _ _ s ready _ ih => rw [closeQuestions_step cfg s ready]; exact ih
+  | iterateAsks env _ _ _ _ ih => exact started_drive env _ (same ih rfl)
+  | nextAsk env _ _ _ ih => exact started_drive env _ (same ih rfl)
+  | closeAsks env _ _ ih => exact started_drive env _ (same ih rfl)
   | resume _ _ _ _ _ _ => intro _ mem; cases mem
 
 /-! ## What the record holds -/
@@ -778,8 +805,9 @@ theorem startedOf_false {log : List QueueEvent} {key : Key}
   | _ => simp at its
 
 /-- A key whose results the driver keeps or gave include a skipped one has a skipped result. -/
-theorem skippedOf_of_mem {d : FlowDriverState} {key : Key} {n : Nat}
-    (mem : ({ key := key, stop := Stop.skipped, emitted := n } : FlowResult) ∈ d.resultsOf key) : d.skippedOf key = true := by
+theorem skippedOf_of_mem {d : FlowDriverState} {key : Key} {n m : Nat}
+    (mem : ({ key := key, stop := Stop.skipped, emitted := n, asked := m } : FlowResult) ∈ d.resultsOf key) :
+    d.skippedOf key = true := by
   obtain ⟨held, _⟩ := FlowDriverState.mem_resultsOf.mp mem
   unfold FlowDriverState.skippedOf
   simp only [Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true, beq_iff_eq]

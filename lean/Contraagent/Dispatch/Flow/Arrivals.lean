@@ -157,6 +157,10 @@ theorem Keeps.trans {s t u : FlowDriverState} (first : Keeps s t) (second : Keep
 theorem Quiet.refl (s : FlowDriverState) : Quiet s s :=
   ⟨Keeps.refl s, rfl, rfl, rfl, fun _ mem => mem, fun _ mem _ => mem⟩
 
+/-- A call about the questions changes nothing an `Arrivals` reads. -/
+theorem AsksOnly.quiet {s t : FlowDriverState} (only : AsksOnly s t) : Quiet s t := by
+  rw [only]; exact { Quiet.refl s with }
+
 theorem Quiet.trans {s t u : FlowDriverState} (first : Quiet s t) (second : Quiet t u) : Quiet s u :=
   ⟨first.toKeeps.trans second.toKeeps, second.sameGave.trans first.sameGave, second.given.trans first.given,
     second.sameDone.trans first.sameDone, fun key mem => second.opened key (first.opened key mem),
@@ -364,7 +368,7 @@ theorem endCall_quiet (s : FlowDriverState) (call : FlowCallPath) (state : FlowC
     · simp only [over, Bool.false_eq_true, ↓reduceIte]
       have base : Quiet s { (s.setCall call fun c => { c with state := state }) with
           running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
-          arrivalsMade := closeArrivalsOf s.arrivalsMade call } := by
+          arrivalsMade := closeArrivalsOf s.arrivalsMade call, asksMade := closeAsksOf s.asksMade call } := by
         refine Quiet.of ⟨fun a => if a.call == call && a.state == .«open» then { a with state := .closed, waiting := false }
           else a, fun a => ?_, rfl⟩ ⟨fun r => if r.call == call && r.state == .«open» then r.shut else r,
           fun r => ?_, rfl⟩ rfl rfl (nextNumber_setCall s call _ fun _ => ⟨rfl, rfl⟩) rfl rfl rfl rfl
@@ -2259,6 +2263,12 @@ theorem Reachable.arrivalsHold {replay : List (Key × Nat)} {s : FlowDriverState
       ih.waits.nextArrival ih.agree reached.keys reached.emittedAgree ih.gave ih.results env call id⟩
   | closeArrivals id _ ih => exact ih.quiet (closeArrivals_quiet _ id)
   | started key _ ih => exact ih.quiet (started_quiet _ key)
+  | asked key _ ih => exact ih.quiet (AsksOnly.quiet (asked_only _ key))
+  | iterateAsks call key _ ih => exact ih.quiet (AsksOnly.quiet (iterateAsks_only _ call key))
+  | nextAsk call id _ ih => exact ih.quiet (AsksOnly.quiet (nextAsk_only _ call id))
+  | closeAsks id _ ih => exact ih.quiet (AsksOnly.quiet (closeAsks_only _ id))
+  | answer key number _ ih => exact ih.quiet (AsksOnly.quiet (answer_only _ key number))
+  | closeQuestions ready _ ih => exact ih.quiet (AsksOnly.quiet (closeQuestions_only _ ready))
 
 /-! ## What an `Arrivals` gives -/
 
@@ -2656,7 +2666,7 @@ theorem endCall_cancels (s : FlowDriverState) (call : FlowCallPath) (state : Flo
         obtain ⟨within, cancels, toCancel⟩ := each (found.cancellable.mergeSort fun a b => decide (a ≤ b))
           { (s.setCall call fun c => { c with state := state }) with
             running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
-            arrivalsMade := closeArrivalsOf s.arrivalsMade call }
+            arrivalsMade := closeArrivalsOf s.arrivalsMade call, asksMade := closeAsksOf s.asksMade call }
         refine ⟨fun key mem => ?_, cancels, toCancel⟩
         rcases within key mem with old | sorted
         · exact Or.inl old

@@ -52,6 +52,10 @@ theorem Frame.trans {s t u : FlowDriverState} (first : Frame s t) (second : Fram
       second.emittedKept.trans first.emittedKept⟩,
     second.ids.trans first.ids, second.emittedIds.trans first.emittedIds⟩
 
+/-- A call about the questions leaves the results and the rows as they were. -/
+theorem AsksOnly.frame {s t : FlowDriverState} (only : AsksOnly s t) : Frame s t := by
+  rw [only]; exact { Frame.refl s with }
+
 /-- Rows changed in what is not their id keep their ids, in their order. -/
 theorem ids_map (rows : List EmittedRows) (change : EmittedRows → EmittedRows) (keeps : ∀ r, (change r).id = r.id) :
     (rows.map change).map (·.id) = rows.map (·.id) := by
@@ -145,7 +149,7 @@ theorem endCall_frame (s : FlowDriverState) (call : FlowCallPath) (state : FlowC
     · simp only [over, Bool.false_eq_true, ↓reduceIte]
       have base : Frame s { (s.setCall call fun c => { c with state := state }) with
           running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
-          arrivalsMade := closeArrivalsOf s.arrivalsMade call } :=
+          arrivalsMade := closeArrivalsOf s.arrivalsMade call, asksMade := closeAsksOf s.asksMade call } :=
         ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, closeRowsOf_ids _ _, rfl⟩
       by_cases closed : (state == FlowCallState.closed) = true
       · simp only [closed, ↓reduceIte]; exact base.trans (cancelEach_frame _ _)
