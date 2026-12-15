@@ -1105,6 +1105,19 @@ in a few places on purpose. None of them changes a theorem:
   `Arrivals` again; the description lets flow code ask again at any time and says nothing of when,
   so this changes no theorem. What it says is that an `Arrivals` that waits is never one whose read
   would go on (`Reachable.waiting_woken`).
+- A marker is written in the runner's thread as its task begins to run (`_Marking`), after the
+  queue's pass started the task; the description writes it in the pass, with the rows the
+  journal held then. A row the run appends between the two, as the queue ends another task,
+  is counted by the code's marker and not by the description's. A marker's place tells a resume
+  only whether a row of its key follows it, and no row of its key is appended between, so this
+  changes no theorem.
+- A journal row whose append raised after every byte of it reached the disk, as when its flush
+  fails, is left out: the description has no append that writes every byte and fails. The code
+  notes the row as one not written and keeps the task's marker, as for a row cut short; the next
+  resume reads the row, which follows the marker, and judges the task by it.
+- A marker that cannot be removed is left out: the code says and counts it, and it stays
+  (`Run._unmark`); the description removes it. A row of the task follows the place it holds, so
+  the next resume finds the attempt finished, and removes it.
 - A log of arrivals that cannot be read at all, as the resume reads it, is left out: the
   description has no I/O error of a whole read. The code goes on with no record, so each `Arrivals`
   chooses in the order its items arrive, which is what an `Arrivals` given no record does
@@ -1267,6 +1280,65 @@ the queue's size, the capacity of each claim name and one task for each key.
 With `CONTRAAGENT_TRACE=<folder>`, a test session notes every queue of its process,
 whichever tests it runs, and `uv run python tests/lean/trace.py <folder>` checks
 them; a session of every test notes about 1500 queues.
+
+A run joins the queue, the driver, the graph and the logs of its tasks, and no scenario of one
+part plays the joins. `tests/lean/run_trace.py` therefore notes, while a run of
+`Pipeline.run_async` runs, each step that `PipelineState.Reachable` makes one, in the order the run
+made them, with what the outside answered in it: each call of the queue (a pass, a task's end, the
+give-up, and the `extend` and the `cancel` the driver makes), with the events it reported and what
+its callbacks answered (the cap of each kind, the capacity of each claim name, the conflicts, the
+fingerprint as a task starts, the runner's deferral, the estimates), on a clock that stands still
+within the step; each task call of flow code, with what the graph and `task_of` made of it; each
+call of the driver and each of its own steps, with what it answered; each poll; each notice that a
+person or flow code sends, and each take; each emitted row; each reservation and settle under the
+run spend cap; and each resume, with the markers that do not read. After each step it reads what
+the run's files hold, as the code's readers read them: the rows each log gained, the markers
+written and removed, and what the run spent and holds under its cap. Its hooks wrap methods of
+the code, do what those do, and are in place only while a recorder is entered. `lake exe
+contraagent-lean pipeline` plays the steps on `PipelineState` through the functions `Reachable`
+uses (`Conformance/Pipeline.lean`), and reports after each step the same, with the premises of
+`Reachable` that the step does not meet; and as each invocation ends, the rows of every log, the
+markers, and the driver's results given, rows given, flow calls, `EmittedRows` and `Arrivals`
+(their items, whether they follow their record, and whether they wait). The player writes a row
+of a log in a format of its own, whose laws it proves (`formatOf`), so the logs are compared by the
+rows their readers read. `tests/test_lean_runs.py` compares the two for the runs of the tests of
+the run's wiring, about 240 runs and 8700 steps, and for 40 random small flows over a stub agent, each
+run and resumed (`tests/lean/run_flows.py`). With `CONTRAAGENT_TRACE=<folder>`, a test session notes
+every run of its process too, and `uv run python tests/lean/run_trace.py <folder>` checks them.
+
+Where the code makes a step of the description otherwise, as "What stays outside the proofs"
+lists, the noting follows the description. The tasks flow code creates before the code attaches
+the driver are given to the queue as the code attaches it: the events of each are noted in the
+step of the task call that made it, and those of each cancel in the step that cancelled, and the
+rows the logs gained up to the attach are compared together, since a notice of flow code to one
+of those tasks begins its life in the notice's step in the code and in the `queued` event in the
+description. An invocation that ends before the attach, its routing or its preflight having
+raised, is not played. A notice of flow code to a task not queued yet is one `notify` step; a
+poll of the code is one `poll` step for each row it gives the driver. The run tells the driver of a
+start inside the queue's pass; `started` is noted as a step of its own after the pass. A
+reservation and a settle are steps of the runner's thread; a round that waits is a reservation that
+answers `waits`, and the row the code appends of a reservation or of a charge once the escrow
+changed is noted in that step. A reservation whose row a full disk refuses is given back and noted
+as no step, and a resume that cannot append its charges begins no invocation: what it wrote goes to
+the resume that follows. Each invocation is played with its own configuration, its run spend cap
+among them. The rows the run's teardown appends as a signal stops it (the notices logs it closes)
+are appended in the description by the resume that follows: they are compared there, and not as
+the invocation ends. A run that resumes from another (`resume_from`) is not played. Two more steps of the code are made otherwise, of what `Pipeline/Pipeline.lean` leaves out:
+the journal rows of the attempts before the last of one running period are noted as left out, and
+a marker's place is counted without them; a marker, which the runner's thread writes as the task
+begins to run, is noted in the step of the pass that started the task. A test that changes the
+run's files between two invocations, to make a write that a power loss cut, gives the resume files
+that no step reaches: the player plays the resume from the files as the code found them (`found`).
+A notice that a person sends with `contraagent notice send` from another process is noted as a step
+of its own as the next step begins.
+
+Times are given to the player in microseconds. The description's default estimate is 300 of its
+unit, the code's 300 seconds, so an estimate that the code's callback does not know is given as the
+code's default. A marker's place is compared less the rows the journal gained between the pass
+that started its task and the marker's write. A marker that cannot be written, which `Pipeline/Pipeline.lean`
+leaves out, one that does not read, one that cannot be removed, and the marker of a task whose
+journal row reached the disk whole while its append raised are not compared. `tests/test_lean_runs.py`
+fails on any difference.
 
 A description leaves parts of its module out, and a fault in such a part is one
 that these comparisons do not see. `tests/test_hub_laws.py` therefore checks the

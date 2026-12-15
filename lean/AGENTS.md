@@ -33,6 +33,7 @@ lake exe contraagent-lean notices      # the same for a task's notices
 lake exe contraagent-lean emitted      # the same for a task's emitted rows
 lake exe contraagent-lean spend        # the same for the run spend cap and the run's spend log
 lake exe contraagent-lean trace        # checks the logs of queues that ran, one JSON line each, against what is proved of the queue
+lake exe contraagent-lean pipeline     # plays the steps of runs that ran, one JSON line each, on the description of a run
 ```
 
 Run these at the repository's root:
@@ -40,8 +41,10 @@ Run these at the repository's root:
 ```
 uv run pytest tests/test_lean.py tests/test_lean_scenarios.py   # needs no Lean: the files' names, the shared names, the committed scenarios
 uv run pytest -m lean -n0                                        # needs Lean: the committed files are current, fresh scenarios agree, and queues on threads report what is proved
-CONTRAAGENT_TRACE=<folder> uv run pytest ...                     # notes what every queue of the test process reports; any tests, also -m e2e and -m live
+CONTRAAGENT_TRACE=<folder> uv run pytest ...                     # notes what every queue and every run of the test process does; any tests, also -m e2e and -m live
 uv run python tests/lean/trace.py <folder>                       # needs Lean: checks what was noted against what is proved of the queue
+uv run python tests/lean/run_trace.py <folder>                   # needs Lean: plays each run noted on the description of a run and compares
+uv run pytest tests/test_lean_runs.py -n0                        # needs Lean: the runs of the wiring tests and of random flows, noted and played
 uv run python tests/lean/queue_scenarios.py                      # rewrites tests/lean/queue_scenarios.jsonl
 uv run python tests/lean/router_scenarios.py                     # rewrites tests/lean/router_scenarios.jsonl
 uv run python tests/lean/resume_scenarios.py                     # rewrites tests/lean/resume_scenarios.jsonl
@@ -164,6 +167,15 @@ uv run python tests/lean/notices_scenarios.py
 uv run python tests/lean/emitted_scenarios.py
 uv run python tests/lean/spend_scenarios.py
 ```
+
+A run of `Pipeline.run_async` is checked as it ran: `tests/lean/run_trace.py` notes each
+step of `PipelineState.Reachable` that the run made, with what the outside answered in it, and
+`lake exe contraagent-lean pipeline` plays the steps (`Conformance/Pipeline.lean`). A change of
+how the run joins its parts (`pipeline/pipeline.py`, `execution/run.py`, the logs of `runs/`)
+that the description does not make fails `tests/test_lean_runs.py`, and so does a change of
+`Pipeline/Pipeline.lean` that the code does not make. The hooks of `run_trace.py` wrap methods of
+the code by name: a method they wrap that is renamed, or that gains a step of the description,
+changes there too.
 
 A scenario of the flow driver holds the calls that a run of its flow made on the
 driver. A change of `dispatch/flow.py` that changes those calls makes the committed

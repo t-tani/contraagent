@@ -1,0 +1,240 @@
+"""Random small flows, run as runs over a stub agent, for the trace check of runs
+(`tests/lean/run_trace.py`).
+
+A flow is made as data, as `tests/lean/flow_scenarios.py` makes one: steps that call tasks,
+await them alone or together, read their emitted rows to their end or leave them early, read
+the rows and results of several of them through an `Arrivals`, send them notices, and run part
+of the flow in a child flow call. Its tasks are agent tasks the stub agent plays, which write
+their output, emit rows, fail, fail once and are retried, and cost what the script says, and
+Python tasks that return, fail, emit rows and read a notice of flow code. A run has a size of
+its own, some kinds of it cancellable, and sometimes a run spend cap, under which tasks are
+deferred once the run spent it; and it is resumed, with the same cap or a larger one. `run`
+runs a scenario; the caller holds the recorder that notes it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import random
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel
+
+import contraagent
+from contraagent import Pipeline, PipelineConfig, TaskDeferred, TaskFailed, agent_task, python_task
+from contraagent.backends import Stop
+from contraagent.testing import StubAgent, fails, writes
+
+BUDGET = {"max_turns": 5, "timeout_s": 60}
+
+
+class Count(BaseModel):
+    n: int
+
+
+class Row(BaseModel):
+    i: int
+
+
+work = agent_task("work", instructions="Work.", output=Count, max_budget_usd=0.5, **BUDGET)
+rows = agent_task("rows", instructions="Emit rows.", output=Count, emits=Row, max_budget_usd=0.5, **BUDGET)
+
+
+@python_task
+def pywork(unit: str, fail: bool = False) -> int:
+    if fail:
+        raise RuntimeError("the Python task fails")
+    return len(unit)
+
+
+@python_task(emits=Row)
+def pyrows(unit: str, count: int = 0, listen: bool = False) -> int:
+    """Emit `count` rows; with `listen`, then one row for the first notice it is sent."""
+    for i in range(count):
+        contraagent.emit(Row(i=i))
+    if listen:
+        for _ in contraagent.notices():
+            contraagent.emit(Row(i=100))
+            break
+    return count
+
+
+def _reply(script: list[Any]) -> Any:
+    """The reply of a task's n-th launch: the script's n-th, its last past its end."""
+
+    def reply(launch: Any) -> Any:
+        kind, cost, emitted = script[min(launch.n - 1, len(script) - 1)]
+        cap = launch.launch.limits.max_budget_usd
+        cost = min(cost, cap) if cap is not None else cost
+        made = [Row(i=i) for i in range(emitted)]
+        if kind == "fails":
+            return fails(Stop.ERROR, emits=made)
+        if kind == "api":
+            return fails(Stop.API_ERROR)
+        return writes({"n": 1}, cost_usd=cost, emits=made)
+
+    return reply
+
+
+def scenario(rng: random.Random) -> dict[str, Any]:
+    """A random scenario: the tasks, each with how it ends, and a flow of a few steps over them."""
+    tasks: dict[str, dict[str, Any]] = {}
+
+    def task() -> str:
+        if tasks and rng.random() < 0.25:
+            return rng.choice(list(tasks))
+        name = f"t{len(tasks)}"
+        kind = rng.choice(["work", "work", "rows", "pywork", "pyrows"])
+        spec: dict[str, Any] = {"kind": kind, "cancellable": rng.random() < 0.4}
+        if kind in ("work", "rows"):
+            script = []
+            for _ in range(rng.choice([1, 1, 2])):
+                ending = rng.choice(["writes", "writes", "writes", "fails", "api"])
+                script.append([ending, rng.choice([0.25, 0.5]), rng.randint(0, 3) if kind == "rows" else 0])
+            script.append(["writes", 0.25, rng.randint(0, 2) if kind == "rows" else 0])
+            spec["script"] = script
+        elif kind == "pywork":
+            spec["fail"] = rng.random() < 0.2
+        else:
+            spec["count"] = rng.randint(0, 3)
+            spec["listen"] = rng.random() < 0.3
+        tasks[name] = spec
+        return name
+
+    def steps(depth: int) -> list[Any]:
+        out: list[Any] = []
+        for _ in range(rng.randint(1, 4)):
+            what = rng.choice(["wait", "wait", "gather", "read", "merge", "notify"] + (["child"] if depth else []))
+            if what == "wait":
+                out.append(["wait", task()])
+            elif what == "gather":
+                out.append(["gather", [task() for _ in range(rng.randint(1, 3))]])
+            elif what == "read":
+                out.append(["read", task(), rng.choice(["all", "all", "break", "close"]), rng.randint(0, 2)])
+            elif what == "merge":
+                sources = [[rng.choice(["rows", "result"]), task()] for _ in range(rng.randint(1, 3))]
+                out.append(["merge", sources, rng.choice(["all", "break"]), rng.randint(1, 3)])
+            elif what == "notify":
+                out.append(["notify", task(), f"notice {rng.randint(0, 99)}"])
+            else:
+                out.append(["child", steps(depth - 1), rng.random() < 0.8])
+        return out
+
+    flow = steps(2)
+    capped = rng.random() < 0.4
+    return {
+        "tasks": tasks,
+        "flow": flow,
+        "maxConcurrent": rng.randint(1, 4),
+        "cap": rng.choice([0.5, 1.0, 1.5]) if capped else None,
+        "resumeCap": rng.choice(["same", "more", "none"]),
+    }
+
+
+def _flow(sc: dict[str, Any]) -> Any:
+    """The scenario's flow as an async flow function."""
+    tasks = sc["tasks"]
+
+    def call(name: str) -> Any:
+        spec = tasks[name]
+        kind = spec["kind"]
+        options = {"cancellable": True} if spec["cancellable"] else {}
+        if kind == "work":
+            return work.options(**options)(name) if options else work(name)
+        if kind == "rows":
+            return rows.options(**options)(name) if options else rows(name)
+        if kind == "pywork":
+            return pywork.options(**options)(name, fail=spec["fail"]) if options else pywork(name, fail=spec["fail"])
+        return (pyrows.options(**options) if options else pyrows)(name, count=spec["count"], listen=spec["listen"])
+
+    async def run(todo: list[Any], made: dict[str, Any]) -> None:
+        children: list[asyncio.Task[None]] = []
+
+        def pending(name: str) -> Any:
+            if name not in made:
+                made[name] = call(name)
+                if tasks[name].get("listen"):  # it waits for a notice: it is sent one at once
+                    made[name].notify("go")
+            return made[name]
+
+        async def wait(name: str) -> None:
+            try:
+                await pending(name)
+            except (TaskFailed, TaskDeferred):
+                pass
+
+        for step in todo:
+            what = step[0]
+            if what == "wait":
+                await wait(step[1])
+            elif what == "gather":
+                await asyncio.gather(*(wait(n) for n in step[1]))
+            elif what == "read":
+                p = pending(step[1])
+                if tasks[step[1]]["kind"] not in ("rows", "pyrows"):
+                    await wait(step[1])
+                    continue
+                got = 0
+                reading = p.emitted()
+                async for _ in reading:
+                    got += 1
+                    if step[2] != "all" and got >= step[3]:
+                        break
+                if step[2] == "close":
+                    await reading.aclose()
+            elif what == "merge":
+                sources = []
+                for how, name in step[1]:
+                    p = pending(name)
+                    sources.append(p.emitted() if how == "rows" and tasks[name]["kind"] in ("rows", "pyrows") else p)
+                try:
+                    arrived = contraagent.arrivals(*sources)
+                except (ValueError, TypeError):  # a source it cannot take: the flow goes on
+                    continue
+                got = 0
+                async for _ in arrived:
+                    got += 1
+                    if step[2] == "break" and got >= step[3]:
+                        break
+                await arrived.aclose()
+            elif what == "notify":
+                pending(step[1]).notify(step[2])
+            else:
+                child = asyncio.create_task(run(step[1], made))
+                if step[2]:
+                    children.append(child)
+        for child in children:
+            await child
+
+    async def flow() -> None:
+        made: dict[str, Any] = {}
+        await run(sc["flow"], made)
+
+    return flow
+
+
+def run(sc: dict[str, Any], root: Path) -> None:
+    """Run the scenario: once, and then a resume of it."""
+    script = {f"{spec['kind']}-{name}": _reply(spec["script"]) for name, spec in sc["tasks"].items() if "script" in spec}
+    stub = StubAgent(script, default=writes({"n": 1}, cost_usd=0.25))
+    flow = _flow(sc)
+
+    def pipeline(cap: float | None) -> Pipeline:
+        return Pipeline(
+            PipelineConfig({}),
+            backends=stub.backends(),
+            runs_dir=root / "runs",
+            cwd=root,
+            max_concurrent=sc["maxConcurrent"],
+            max_run_spend_usd=cap,
+            log=lambda line: None,
+        )
+
+    pipeline(sc["cap"]).run(flow, run_id="r")
+    cap = sc["cap"]
+    if cap is not None and sc["resumeCap"] == "more":
+        cap += 1.0
+    elif sc["resumeCap"] == "none":
+        cap = None
+    pipeline(cap).run(flow, run_id="r", resume=True)

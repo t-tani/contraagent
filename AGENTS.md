@@ -17,8 +17,9 @@ uv run pytest -m e2e          # the hub and relays as processes over Postgres an
 CONTRAAGENT_LIVE=1 uv run pytest -m live   # real coding agents; spends tokens
 (cd lean && lake build --wfail)            # the Lean specification, every proof (elan installs Lean)
 uv run pytest -m lean -n0                  # the code against the Lean specification on fresh scenarios (needs Lean)
-CONTRAAGENT_TRACE=<folder> uv run pytest   # notes what every queue of the tests reports; then, with Lean:
-uv run python tests/lean/trace.py <folder> # checks it against what the specification proves of the queue
+CONTRAAGENT_TRACE=<folder> uv run pytest   # notes what every queue and every run of the tests does; then, with Lean:
+uv run python tests/lean/trace.py <folder> # checks the queues against what the specification proves of the queue
+uv run python tests/lean/run_trace.py <folder>  # plays each run's steps on the description of a run and compares
 ```
 
 A committed file that a test compares against goes stale when its source changes;
@@ -39,6 +40,7 @@ the test names it. Rewrite it with:
 | the codex version | `uv run python tests/fixtures/codex/record.py` (spends a fraction of a cent), then `tests/test_codex_wire.py` |
 | the Claude Code version | `uv run python tests/fixtures/claude/record.py` (spends a fraction of a cent), then `tests/test_claude_wire.py` |
 | the agy version | `uv run python tests/fixtures/agy/record.py` (spends a little of the Google login's quota), then `tests/test_agy_wire.py` |
+| the wiring of a run (`pipeline/pipeline.py`, what it joins of `execution/run.py`, `runs/`, `dispatch/flow.py`, `dispatch/queue.py`) or `lean/Contraagent/Pipeline/Pipeline.lean` | nothing to rewrite: `uv run pytest tests/test_lean_runs.py -n0` (needs Lean) notes the runs of the wiring tests and of random flows (`tests/lean/run_trace.py`, `tests/lean/run_flows.py`) and plays them on the description; a method that `run_trace.py` wraps, renamed or given other arguments, changes there too |
 | a Lean description that scenarios play (`lean/Contraagent/Runs/Files.lean`, `Dispatch/Queue.lean`, `Dispatch/Flow.lean`, `Routing/Router.lean`, `Routing/Capacity.lean`, `Routing/Pool.lean`, `Routing/Quota.lean`, `Execution/Run.lean`, `Execution/Journal.lean`, `Execution/Runner.lean`, `Execution/Services.lean`, `Execution/Changes.lean`, `Pipeline/Graph.lean`, `Hub/Segments.lean`, `Hub/Relay.lean`, `Hub/Core.lean`, `Runs/Notices.lean`, `Runs/Emitted.lean`, `Runs/Spend.lean`, `Backends/Launch.lean`), or a generator of scenarios | `uv run python tests/lean/<part>_scenarios.py` for that part (`queue`, `flow`, `router`, `capacity`, `pool`, `rests`, `resume`, `attempt`, `services`, `graph`, `hub`, `relay`, `prune`, `blobs`, `logs`, `changes`, `notices`, `emitted`, `spend`; `tests/lean/*_scenarios.jsonl`; needs Lean), then `tests/test_lean_scenarios.py` |
 | a name the Lean specification shares with the code (a stop value of a task or of a launch) | `lake exe contraagent-lean vocabulary > ../tests/lean/vocabulary.json` in `lean/`; `tests/test_lean.py` reads it |
 

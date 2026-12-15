@@ -144,7 +144,9 @@ of their lines; an append to a notices log, an emitted rows log, the spend log o
 that fails while the run goes on, which leaves a line cut short that no reader reads as a row, so a begin of a life
 that fails is described as one that writes its `began` row whole or nothing
 (`PipelineEnv.beginFails`, `PipelineEnv.beganWritten`); a marker that cannot be written, which
-keeps its task from starting; of a marker, what it holds but its place (`journal_rows`), such as the process that a marker written again as a
+keeps its task from starting, and one that cannot be removed, which stays; a journal row whose
+append raised once every byte of it reached the disk, which the code notes as not written; the
+marker written in the runner's thread as the task begins to run, after the pass that started it; of a marker, what it holds but its place (`journal_rows`), such as the process that a marker written again as a
 deferral keeps it names no more; a marker that names no place, as one of an earlier release
 does; the time before the driver attaches to the queue, after the routing and the preflight, in
 which the tasks flow code creates wait in its outbox (the description begins attached); a notice
