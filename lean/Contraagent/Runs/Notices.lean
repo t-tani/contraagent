@@ -62,8 +62,8 @@ at none of these points.
 
 Left out: the text's meaning (only its length is read: no decision reads what a refusal
 records of it; the text of an answer is its value as JSON, or `noReader` or `noAnswer`, which is
-no JSON), how long the tool `ask` reads the log for an answer before it tells the agent to call
-it again (its window), when a notice was sent, the flow
+no JSON), what the tool `ask` tells a session whose question has no answer (to end its turn, and
+to call it again with the same question when the session goes on), when a notice was sent, the flow
 call that sent one and the causes and read positions it records, how each coding agent
 shows a notice to its model, and a write that was cut (`Runs/Files.lean`). A notice handed
 to a hook counts as handed: whether the model read it is not decided here.

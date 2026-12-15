@@ -21,20 +21,20 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Runs/Arrivals.lean` | `runs/arrivals.py` | the rows of a run's arrivals log, each an item an `Arrivals` gave at its place, and the record a reader reads of them for the `Arrivals` of a flow call and a number |
 | `Contraagent/Dispatch/Records.lean` | `dispatch/records.py` | the cause of a deferral, a line of `services.jsonl`, a quota reading and why a credential rests |
 | `Contraagent/Dispatch/Task.lean` | `dispatch/task.py` | a task, its result, a time box, a deferral and the stop values |
-| `Contraagent/Dispatch/Queue.lean` | `dispatch/queue.py` | the work queue: what it accepts, what a pass starts and in which order, what it defers, retries and cancels, and how each task finishes |
+| `Contraagent/Dispatch/Queue.lean` | `dispatch/queue.py` | the work queue: what it accepts, what a pass starts and in which order, what it defers, retries and cancels, how it holds a task that stopped to wait for an answer until the run wakes it, and how each task finishes |
 | `Contraagent/Dispatch/Flow.lean` | `dispatch/flow.py` | the flow driver's record: the numbers of each flow call, which task it gives the queue and when, the order in which it gives results and emitted rows to the flow code, which rows each `EmittedRows` gets, which item each `Arrivals` gives, from its record or in the order the items arrived, and which it records, which questions each `Asks` gives and which flow code may answer, how a flow call ends, which task it cancels, which question it answers at once because nothing reads it, and when it closes the questions and then the flow calls that nothing will answer |
 | `Contraagent/Backends/Launch.lean` | `backends/launch.py` | the stops a launch of a coding agent ends with; whether a task may launch again under its spend cap, and the cost cap of that launch; the run spend cap: what a launch reserves before it starts, whether it is granted, waits or finds the run spent out, what a settle charges, and the cost cap of a launch under its grant |
 | `Contraagent/Routing/Router.lean` | `routing/router.py` | the failover breaker: the route the next task runs on, what a 429 moves, the probe of the primary and what closes the breaker |
 | `Contraagent/Routing/Capacity.lean` | `routing/capacity.py` | a claim capacity sized by the host: how many tasks may hold a name, given the memory and cores one needs, what the running tasks hold and what the host reads |
 | `Contraagent/Routing/Pool.lean` | `routing/pool.py` | a credential pool: the member the next launch uses, in order or in a round robin, and how long a member rests after a 429 |
 | `Contraagent/Routing/Quota.lean` | `routing/quota.py` | the credential rests: which reading of a credential counts, when a cap or the quota rule rests it and until when, the grace window of the finishing kinds, when a pool rests, and a credential refused for the rest of the run |
-| `Contraagent/Execution/Runner.lean` | `execution/runner.py` | one attempt of an agent task on its kind's failover chain: the hops it launches on, the hops it passes over because their credential rests, when it is deferred, which launch's result is its own, when the task's spend cap ends it, and when the run spend cap ends it or defers it before its first launch, as a round begins or at its reservation; and whether a fresh attempt follows |
+| `Contraagent/Execution/Runner.lean` | `execution/runner.py` | one attempt of an agent task on its kind's failover chain: the hops it launches on, the hops it passes over because their credential rests, when it is deferred, which launch's result is its own, when the task's spend cap ends it, and when the run spend cap ends it or defers it before its first launch, as a round begins or at its reservation; when it ends with the stop `asked`; and whether a fresh attempt follows, or the attempt goes on once its answer came |
 | `Contraagent/Execution/Changes.lean` | `execution/changes.py` | whether two tasks' `changes` patterns may cover one file: how the code reads a pattern and folds it, the test of two folded segments and of two folded patterns, and of two working directories one under the other |
 | `Contraagent/Execution/Services.lean` | `execution/services.py` | the services of a run: when the service a claim name stands for starts, which tasks a start that raised fails and for how long, and what the run's end stops, in which order |
 | `Contraagent/Execution/Journal.lean` | `execution/journal.py` | the journal a resume reads: the rows of its log, each key's last row, each key's place in the journal, how an in-flight marker is read, and the tasks an attempt of which the run's end cut |
 | `Contraagent/Execution/Run.lean` | `execution/run.py` | what a resume skips, given each key's last journal row and the count of the rows its task emitted, and why it runs a finished task again, as it does a task whose life got an answer; the journal row the run records for an attempt, with its id, from the task's notices as they are then and the life of its emitted rows that began in the invocation, and the result a resume gives the flow driver for a task it skips, with the count of its rows and of its questions |
 | `Contraagent/Pipeline/Graph.lean` | `pipeline/graph.py` | what the graph decides of a task call: its key, its output file and the tasks it waits for, or why the call is refused; and the task it gives the queue for a task it holds |
-| `Contraagent/Pipeline/Pipeline.lean` | `pipeline/pipeline.py` | a run of `Pipeline.run_async`, which joins the queue, the flow driver, the graph, the notices, the emitted rows, the run spend cap and the journal: the reservations and settles of the launches of running tasks under the run spend cap, the rows they append to the spend log, and the deferral with cause `run_spend` once the run spent its cap; what a task call of flow code gives the graph, the driver and the queue, what the run does with each event the queue reports, what it gives the queue of each call of the driver, the poll of a running task's rows and questions, the answer it sends at once to a question nothing reads, the answers of flow code, which it sends to the notices log of the life that asked or records as refused, and the answers with no value it sends before it closes a flow call; which life of a task's emitted rows it begins, ends, counts and names in a journal row, and a task whose life could not begin, which does not start; the caps of the notices flow code sends a task, its kind's, and the new life a notice of flow code begins before its task is queued; the logs of the run, the journal, each task's notices and emitted rows, and the arrivals log, to which it appends the rows of each change, whole, but for a journal row whose append a full disk cuts short; the item of each `Arrivals` that the driver records, which it appends before the item reaches the flow code, or loses when a full disk refuses the append, with every later row of that `Arrivals` in the invocation, and the record it gives each new `Arrivals`; the in-flight marker each attempt writes, which a deferral leaves for a key whose attempt an earlier end cut, and the end and the deferral of a task leave when a journal row of the task could not be written; and what a resume reads of them after an end that may have cut the last append of each log, once it ends every log's line with no end, and the charges of the reservations it finds unsettled in the spend log |
+| `Contraagent/Pipeline/Pipeline.lean` | `pipeline/pipeline.py` | a run of `Pipeline.run_async`, which joins the queue, the flow driver, the graph, the notices, the emitted rows, the run spend cap and the journal: the reservations and settles of the launches of running tasks under the run spend cap, the rows they append to the spend log, and the deferral with cause `run_spend` once the run spent its cap; what a task call of flow code gives the graph, the driver and the queue, what the run does with each event the queue reports, what it gives the queue of each call of the driver, the poll of a running task's rows and questions, the answer it sends at once to a question nothing reads, the answers of flow code, which it sends to the notices log of the life that asked or records as refused, the wake of the task that waits for an answer as the answer is appended, and the answers with no value it sends to the questions the waiting tasks wait for once the flow is quiescent and only answers may let a task start; which life of a task's emitted rows it begins, ends, counts and names in a journal row, and a task whose life could not begin, which does not start; the caps of the notices flow code sends a task, its kind's, and the new life a notice of flow code begins before its task is queued; the logs of the run, the journal, each task's notices and emitted rows, and the arrivals log, to which it appends the rows of each change, whole, but for a journal row whose append a full disk cuts short; the item of each `Arrivals` that the driver records, which it appends before the item reaches the flow code, or loses when a full disk refuses the append, with every later row of that `Arrivals` in the invocation, and the record it gives each new `Arrivals`; the in-flight marker each attempt writes, which a deferral leaves for a key whose attempt an earlier end cut, and the end and the deferral of a task leave when a journal row of the task could not be written; and what a resume reads of them after an end that may have cut the last append of each log, once it ends every log's line with no end, and the charges of the reservations it finds unsettled in the spend log |
 | `Contraagent/Hub/Segments.lean` | `hub/segments.py` | the hub's copies of a log: which lines it holds and which are durable, when an open segment is sealed, the order of a seal's steps, what a start recovers from the files, the objects and the index, and what `sweep` and `drop` delete |
 | `Contraagent/Hub/Relay.lean` | `hub/relay.py` | the relay's shipping of a run's logs: the lines of each request, what it takes from the hub's answer as its progress, and when it sends the run again or stops |
 | `Contraagent/Hub/Core.lean` | `hub/core.py` | the hub's retention: which runs, transcripts, heartbeats and blobs a prune removes and what it reports; the blobs and the file refs, and what the hub holds under one name, while a prune runs beside the relays; and what the hub answers a request for a run its retention removed |
@@ -47,8 +47,8 @@ a task or a result is left out, and the first comment of each file says what.
 `Contraagent/Dispatch/Queue/Keys.lean` proves that no two tasks of one key are queued
 or running at once (`Reachable.keys_distinct`, `Reachable.running_keys_distinct`).
 It holds in every state the queue reaches (`Reachable`): from the empty queue, by
-any sequence of what the queue is told (`add`, `extend`, `cancel`), passes, ends of
-tasks and `giveUp`, at any times and with any answers of the callbacks. The proofs
+any sequence of what the queue is told (`add`, `extend`, `cancel`, `wake`), passes,
+ends of tasks and `giveUp`, at any times and with any answers of the callbacks. The proofs
 about the queue assume nothing of its runner. Of the task a runner gives as a task
 starts, the queue takes only the fingerprint (`QueueEnv.started`), so the task that
 starts has the id, the key, the dependencies and the claims the queue held it by
@@ -59,14 +59,15 @@ it comes after have finished (`Reachable.starts_after`): wherever the queue's lo
 shows a task starting, each key the task names in `after` is of a task that the log
 shows finished before, with any result.
 
-`Contraagent/Dispatch/Queue/Conflicts.lean` proves that no task runs beside one it
-conflicts with: while the conflict relation is `c` at every pass, of every two running
-tasks the one that started later does not conflict with the other
-(`ReachableApart.apart`), and with a relation that does not depend on the order of its
-two tasks, neither conflicts with the other (`ReachableApart.apart_both`). The relation is
+`Contraagent/Dispatch/Queue/Conflicts.lean` proves that no task runs or waits beside one it
+conflicts with: while the conflict relation is `c` at every pass, and `c` does not depend on the
+order of its two tasks, of every two tasks that run or whose attempt goes on (`QueueState.holding`:
+a task that waits for an answer, or was woken and did not run again, keeps its conflicts), neither
+conflicts with the other (`ReachableApart.apart`, `ReachableApart.apart_both`). The relation is
 assumed to read none of what a task's fingerprint completes as it starts
 (`ReadsNoFingerprint`): the code's reads each task's working directory and `changes`
-patterns by its key. The starvation guard counts a conflict too (`takes`), so the queue's
+patterns by its key, and whether two tasks' patterns may cover one file does not depend on which
+is asked first. The starvation guard counts a conflict too (`takes`), so the queue's
 other theorems, that no slot idles and that the queue ends, hold of it as they are.
 
 `Contraagent/Execution/Changes/Sound.lean` proves that the test of two tasks' `changes`
@@ -79,14 +80,17 @@ name, or cover one path, meet (`segMeet_sound`, `meet_sound`).
 
 `Contraagent/Dispatch/Queue/Capacity.lean` proves that a claim capacity is not
 passed: while the capacity of a claim name is the number `n` at every pass, at most
-`n` running tasks hold the name (`ReachableWithin.capacity`). Only a pass starts a
-task, and it starts one only while every name the task claims has room.
+`n` tasks that run or whose attempt goes on hold the name (`ReachableWithin.capacity`): a task
+that waits for an answer keeps its claims. Only a pass begins an attempt, and it begins one only
+while every name the task claims has room; a task whose attempt goes on runs again holding what it
+held, and everything else the queue does holds no task more (`HoldsLess`, `sweep_induct`).
 
 `Contraagent/Dispatch/Queue/Slots.lean` proves that the queue's size is not passed: in every
 state the queue reaches, at most as many tasks run as `max_concurrent`, or one when that is 0, for
 a throttled queue has one slot at least (`Reachable.running_le`). A pass starts a task only while
 fewer tasks run than its slots, and keeps the tasks that ran (`pass_running_prefix`); while the
-runner defers every task, a pass starts none (`pass_deferred_running`).
+runner defers every task, a pass begins no attempt: only a task whose attempt goes on runs again
+(`pass_deferred_running`).
 
 `Contraagent/Dispatch/Queue/Ids.lean` proves that each task finishes once. In every
 state the queue reaches, the log shows each task finished once at most
@@ -95,7 +99,7 @@ finish, every task the queue accepted has finished (`Reachable.accepted_finished
 
 `Contraagent/Dispatch/Queue/Starts.lean` proves that the log agrees with the attempts the
 queue counts (`QueueState.Starts`): it shows each queued or running task start as many
-times as its entry counts, so each task start its first attempt once at most, and never a
+times as its entry counts (a task that goes on after an answer reports `continued`, no start), so each task start its first attempt once at most, and never a
 task whose result is `skipped`, for a resume skips a task only while it has started no
 attempt. Every task whose result is `skipped` is one that `skip` accepted. Every function of
 the queue keeps this, when no runner returns the stop `skipped` and, for a pass, when the ids
@@ -125,7 +129,8 @@ is not the queue's to decide.
 
 `Contraagent/Dispatch/Queue/Runs.lean` proves that the log shows the key of every running task
 running (`Reachable.runs_logged`): of the events of the log that tell of a task of the key
-starting, of its result, of its end or of its deferral, the latest is a start (`runsIn`). The
+starting, of its result, of its end or of its deferral, the latest is a start or a `continued`,
+and a stop `asked` counts as an end (`runsIn`). The
 queue reports a start as the task joins those that run, and a result, an end or a deferral only
 of a key that no running task has, for it holds one task of each key (`KeysOnce`).
 
@@ -150,13 +155,49 @@ it is not startable, because a task it comes after has not finished or it waits 
 its retry, or what it needs is not free, or starting it would take what a task that
 waits for room still needs.
 
+`Contraagent/Dispatch/Queue/Asked.lean` proves what the queue does with a task that stopped to
+wait for an answer (the stop `asked`). Its entry is queued again with the question it waits for;
+a pass never starts an entry that waits, so every running entry that goes on after a question was
+woken first (`Reachable.running_answered`, `pass_started`), and a waiting entry holds no slot and
+no place under its kind's cap, which count running entries only (`Reachable.running_le` keeps its
+statement), but keeps its claims and its conflicts, which a start counts (`held`, `apart`). As it
+runs again it needs only a slot and a place under its kind's cap (`fits`); no time box, deferral
+of the runner or endgame stands in its way, for those decide whether an attempt may begin. A waiting
+entry waits for no retry and its dependencies are done, so once woken it is startable at any time
+(`Reachable.waiting_ready`, `Reachable.startable_of_answered`). `wake` changes nothing but the mark
+of the entries that wait for that question (`wake_fields`, `wake_tasks`, `wake_queued_same`), and
+after it no entry of the key waits for that question (`wake_waits`). The marks the queue holds come
+only from an `asked` end, and every other function keeps or drops them (`marks_pass`, `marks_done`,
+`marks_done_asked`, `marks_wake`, ...). The loop waits for answers (`.answers`) only while nothing
+runs, no retry is waited for, and every queued task waits for an answer, or for a task it comes
+after, or is kept from beginning an attempt only by what the waiting tasks hold (`heldByWaiting`),
+or by the starvation guard for such a task (`guardedByWaiting`, from a walk down the pass's order
+that begins nothing, `guardHolds`), one of them for an answer (`waitsForAnswers`), or every queued
+task's attempt goes on or is so held (`afterPass_answers`); while it waits, no task could begin an
+attempt now (`waitsForAnswers_held`), so the run closes no question while a task the flow queued
+could start (`PipelineState.closes_none_startable`); it
+stops only with nothing queued (`afterPass_stop`), so never while a task waits for an answer. With
+nothing running, a task held back only by what a task whose attempt goes on holds has what it needs
+free of the running tasks (`free_of_none_running`), so it lets the run close. The give-up defers
+only tasks that would begin an attempt and that more than the waiting tasks keeps back: its
+`no_capacity` counts the running tasks alone, and its cycle spares a task the waiting tasks block
+(`giveUpList_spares`); the loop gives up only when such a task is queued. A task whose attempt goes
+on is never given up. A cancel of a queued task whose attempt goes on ends that
+attempt once, with the stop `cancelled`: the log showed no result of the key since the attempt
+began, and the cancel adds the attempt's result, numbered with the attempt, and no other
+(`Reachable.cancel_goesOn_once`, in `GoesOn.lean`); a run that stopped `asked` after a cancel marked
+its task ends the same way, never `asked` (`Reachable.done_asked_cancelled_once`).
+
 `Contraagent/Dispatch/Queue/Ends.lean` proves that the queue ends. Every round of
 the queue's loop, a pass and then another pass, a task's end, the end of a retry
-wait or a give-up, takes at least one from a count of what the held tasks may still
-do, but for seven for each task the queue is newly given (`Round.lowers`). So a run
-in which the queue is given a bounded number of tasks has a bounded number of rounds
-(`Rounds.bounded`): from an empty queue, at most seven for each task
-(`Rounds.from_empty`), whatever the tasks' results are and whenever they end. A wait
+wait, a give-up or the wake of a task that waited for an answer, takes at least one
+from a count of what the held tasks may still do, but for seven for each task the
+queue is newly given and three for each time a task stopped to wait for an answer
+(`Round.lowers`, `askedCount`). So a run in which the queue is given a bounded number
+of tasks, which ask a bounded number of questions, has a bounded number of rounds
+(`Rounds.bounded`): from an empty queue, at most seven for each task and three for
+each stop `asked` (`Rounds.from_empty`), whatever the tasks' results are and whenever
+they end. A wait
 that ends with no task ended is no round, so the theorem assumes nothing of how long
 a task runs: it bounds what the queue does, not the time it takes.
 
@@ -226,15 +267,9 @@ gives the next question or the result (`asked_feeds`, `got_ends_asks`). Every qu
 answer was given, and got one only (`Reachable.answered_given`, `Reachable.answered_once`); a
 second answer, or one to a question that was not given, raises and changes nothing
 (`answer_refused`). A question that comes while no flow call has an open `Asks` of its task is
-answered at once (`asked_unread`). When nothing but an answer to a question may answer a flow call,
-the driver closes every question of a task still to give its result that got no answer
-(`closeQuestions_answers`), and `closeStuck` closes no flow call while a task the driver queued is
-still to give its result (`closeStuck_waits_for_open`), so the questions are closed before any flow
-call that waits for their task (`questions_before_calls`). When the run could not write the answer
-with no value of a question the driver noted answered, the driver takes back that mark
-(`answerLost`): every other question stays noted, and that one is among the unanswered questions of
-its task again (`answerLost_answered`), so a later close answers it; the laws above hold after it
-too.
+answered at once (`asked_unread`). `closeStuck` closes no flow call while a task the driver queued
+is still to give its result (`closeStuck_waits_for_open`), as a task that waits for an answer is: the
+run answers the questions such tasks wait for before (`PipelineState.Reachable.no_deadlock`).
 
 `Contraagent/Dispatch/Flow/Results.lean` proves, of every record the driver reaches whose
 queue gave it at most one result of each key, that every result given to the flow code counts
@@ -420,7 +455,13 @@ not get (`again_deferred`, `attemptsFrom_deferred`).
 `Contraagent/Execution/Runner/Attempts.lean` proves that the runner journals its kind's
 `retries` attempts of a task at most, those a fresh attempt follows (the task's result, its
 last attempt's, is the queue's to journal as it ends the task), that it ends with a result, and
-that the runner journals no deferred attempt.
+that the runner journals no deferred attempt. An attempt whose last launch ended its turn while
+the task's life held a question whose answer no session was handed ends with the stop `asked`
+(`AttemptResult.waiting`): no fresh attempt follows it, and the runner journals nothing more (`again_asked`,
+`attemptsFrom_asked`); once the answer came, that attempt goes on (`RetryConfig.continued`), and
+it and the attempts after it keep within `retries`, ending with a result (`continued_journaled`).
+The round that goes on is a run of the attempt that `continued` is given: its checks, which the
+code makes as of any round of the attempt's walk on its route, are outside the description (below).
 
 `Contraagent/Execution/Services/Once.lean` proves, of a run's services, that in
 every state the run reaches, `services.jsonl` shows at most one start that went well
@@ -792,7 +833,8 @@ in the invocation, or the count a resume gives of a skipped task, or none
 cap (`Reachable.rows_capped`). Then the driver's gives, the results and rows it gave flow code,
 are at most one result of each task the graph made and the rows of its cap; the rows the
 queue's poll gave the driver are at most the caps; and the queue was given at most the tasks
-the graph made, so its loop makes at most seven rounds for each (`Reachable.work_bounded`).
+the graph made, so its loop makes at most seven rounds for each, and three for each time a task
+stopped to wait for an answer (`Reachable.work_bounded`).
 Flow code bounds the rest itself: it must create a bounded number of tasks, each a task call
 the graph takes, and of flow calls; every other step of flow code is a call of one of its flow
 calls, or the end of one. With no cap, a task may emit rows for as long as it runs, so neither
@@ -883,16 +925,17 @@ ends the journal's line before it reads the journal, so every invocation begins 
 whose last line is ended and with no result whose row could not be written
 (`Reachable.began_tail`, `Reachable.began_failed`). In every state a run reaches, the markers
 hold one marker of each key (`Reachable.markersOnce`), at places no later than the rows the
-journal reads (`Reachable.markers_below`), and of every key of a running task whose life began
-or whose kind emits no rows, one from which on the journal, once its line is ended, holds no row
-of the key, unless a row of the key could not be written in the invocation
-(`Reachable.marked_running`); with no row that could not be written, the journal's
+journal reads (`Reachable.markers_below`), and of every key of a task that runs or waits, queued,
+for an answer, whose life began or whose kind emits no rows, one from which on the journal, once
+its line is ended, holds no row of the key, unless a row of the key could not be written in the
+invocation (`Reachable.marked_running`): a stop `asked` writes no row and leaves the marker; with no row that could not be written, the journal's
 last line is ended too, and no row of a running task's key follows its marker
 (`Reachable.marked`). The queue reports a task's start as it starts, and a result, an end or a
-deferral only of a key no task runs (`Reachable.runs_logged`). So, of a key no row of which
-could not be written in the invocation, the resume that follows names as cut the key of every
-task that ran as the invocation ended, its life begun or its kind one that emits no rows
-(`Reachable.running_unfinished`), and of a row of such a task whose append was cut before every
+deferral only of a key no task runs or waits for an answer (`Reachable.attempts_logged`,
+`Dispatch/Queue/GoesOn.lean`). So, of a key no row of which could not be written in the
+invocation, the resume that follows names as cut the key of every task that ran or waited for an
+answer as the invocation ended, its life begun or its kind one that emits no rows, and does not
+skip it (`Reachable.running_unfinished`, `Reachable.running_not_skipped`), and of a row of such a task whose append was cut before every
 byte of the row reached the disk (`Reachable.appending_unfinished`), unless its marker does not
 read and the journal holds no row of the key. Without the hypothesis on the rows that could not
 be written, these two and `Reachable.marked` are false. An attempt of a task ends with a stop the
@@ -994,8 +1037,9 @@ most the cap with `δ` for each task that may run at once (`Invocations.committe
 `Invocations.spent_le`): the settled launches of every invocation, with each launch a resume
 counted at its reservation `r`, cost at most the cap and `m` overshoots, and with each such launch
 at `r + δ`, the most it may have cost, at most that and `δ` for each. Once the run spent its cap,
-the queue defers every task as it would start it, with cause `run_spend`, and starts none
-(`queueEnv_spentOut`, `pass_spentOut_running`). No pass writes a journal row, and no end of a task
+the queue defers every task as it would begin an attempt, with cause `run_spend`, and begins none
+(`queueEnv_spentOut`, `pass_spentOut_running`); a task whose attempt goes on runs again, and its
+round reserves nothing (`reserve_spentOut`). No pass writes a journal row, and no end of a task
 with a deferred outcome (`pass_journal`, `done_deferred_journal`), so a later resume, which skips a
 task only on a row of its key that the run recorded of a finished attempt, does not skip a task
 the run spend cap deferred: the task starts when the resume lets it launch. With the same cap the
@@ -1085,20 +1129,9 @@ invocation (`Reachable.after`), so it held no answer to the question before. A q
 comes while no flow call reads its task's questions is answered at once, with no value
 (`Reachable.unread_answered`). An answer to a question no life waits for, of a life that ended or
 of a task a resume skipped, is recorded as refused, with its question, and sent to no life
-(`answer_not_live`, `Reachable.skipped_answers_refused`). When every flow call waits and every task
-still to give its result waits for answers to its questions, and the poll gave the driver every
-row and question of each running task, the close of the questions, whose answers the run writes,
-closes no flow call, leaves no question of those tasks with no answer, and puts an answer in the
-notices log of each life that goes on, which the tool hands as it asks (`Reachable.no_deadlock`).
-Then a question the driver gave that got no answer is answered by the close
-(`Reachable.unanswered_closed`). An answer of flow code that the run could not send, its append
-refused by a full disk or its value not of the kind's model of an answer, changes nothing
-(`answerFailed`): its question keeps no answer, flow code may answer it again, and the close
-answers it (`Reachable.answerFailed_closed`). An answer with no value that the run could not write
-leaves its question with no answer in the driver, which takes back its mark: of a question no flow
-call reads, the notices logs gain nothing (`Reachable.markLost_closed`), and of a question the close
-closed, the close leaves it with no answer (`Reachable.closeLost_closed`); in both, a later close
-answers it once the run is quiescent and polled. An answer is
+(`answer_not_live`, `Reachable.skipped_answers_refused`). An answer of flow code that the run
+could not send, its append refused by a full disk or its value not of the kind's model of an
+answer, changes nothing (`answerFailed`). An answer is
 a notice of flow code, so the journal row of an attempt whose life got one says `notified` (`answered_notified`),
 a resume never skips that task (`answered_not_skipped`), and the recorded life of every task a
 resume skipped got no answer (`Invocations.skipped_unanswered`). Of such a task, the questions its
@@ -1109,6 +1142,41 @@ order from the first (`Reachable.skipped_asks`); across invocations, that row is
 held as the invocation began, which the run recorded of an attempt of the key
 (`Invocations.skipped_asks`). An `Asks` that waits never has its next question or its task's
 result to give (`Reachable.asks_waiting`).
+
+`Contraagent/Pipeline/Pipeline/Waits.lean` proves what the run does with a task that waits for an
+answer. The tool `ask` never waits: a run of a task whose agent ended its turn while a question of
+its life had no answer ends with the stop `asked`, the queue holds the task, queued, marked as
+waiting, and runs it again, its attempt going on, once the mark is cleared. In every state an
+invocation reaches, of every task the queue holds, its key's notices log is open unless a cancel
+marked it, and of a task whose attempt asked question `n`, the life of its emitted rows that began
+in the invocation goes on and holds question `n`, and the notices log holds an answer to it exactly
+when the mark says the answer reached the task (`Reachable.awaits`). So no queued task waits for a
+question that has an answer (`Reachable.waiting_unanswered`), and a task runs again after a
+question only once the answer is in its notices log (`Reachable.continued_answered`). The step that
+leaves an answer to the question a queued task waits for in the log clears its mark, a wake that
+is a step of the run: an answer of flow code, an answer with no value at the poll, an answer of
+the close, or the handling of the asked end when flow code answered meanwhile; a pass may then
+start the task at any time (`sendAnswer_wakes`, `closeOne_wakes`, `Reachable.answer_wakes`,
+`Reachable.pollAsk_wakes`, `Reachable.answered_wakes`). A task that waits does not run, so it holds
+no slot, and holds no reservation under the run spend cap (`Reachable.waiting_holds_nothing`): the
+queue's bound on the tasks that run and the run's bound on what it spent keep their statements
+(`Reachable.running_le`, `Reachable.runSpent_le`). When the flow is quiescent and only answers may
+let a queued task start, also when a queued task cannot start only for a claim or a conflict that a
+waiting task holds, as when the task whose result a flow call awaits before it answers conflicts
+with the waiting one, the run answers with no value, in the order of the queue, the question each
+waiting task waits for:
+each whose append does not fail gets an answer, its task no longer waits and may start now, and no
+flow call is closed first, for the key of a queued task is open in the driver
+(`Reachable.no_deadlock`, `Reachable.queued_open`); the queue's loop then makes another pass or
+waits for answers, and never stops while a task waits (`close_never_stops`, `afterPass_waiting`).
+So a flow call that awaits the result of the task it must answer gets it after the task reads
+`no_answer`. An answer whose append fails, of flow code, at the poll or at the close, changes
+neither the queue nor the notices logs: its task still waits, its question has no answer, and a
+later close answers it (`answerFailed_waits`, `pollAsk_lost_waits`,
+`Reachable.closeAsked_lost_waits`). The invariant rests on the queue's
+`Contraagent/Dispatch/Queue/Out.lean`: a task the queue ended or deferred left it for good, so no
+event of an earlier task of a key ends the logs of a task the queue holds
+(`Reachable.ends_out`).
 
 The argument that such a resume is sound has three points. Flow code is deterministic, so the
 tasks it creates, their params and the notices it sends follow from the rows and results it
@@ -1205,14 +1273,23 @@ in a few places on purpose. None of them changes a theorem:
 - The poll at a pass gives the driver every new row of a running task at once. The
   description's `poll` gives one row, so one poll of the code is several `poll` steps in a row,
   which `Reachable` allows. The same holds of the questions and `pollAsk`.
-- The tool `ask` waits for an answer for a window of time, then tells the coding agent to call it
-  again with the same question. The window, the progress the tool sends while it waits, the early
-  end of a window when a notice comes, and the timeouts of the coding agents' MCP clients, which
-  the window stays under, are left out: the description has no clock in the tool. Each read of
-  the notices log that the tool makes is a `handAnswer` step, and a read once the answer is in the
-  log of a life that goes on hands it (`Notices.handAnswer_found`), so a wait that goes on across
-  windows ends at the first read after the answer came. A call again with the same question
-  appends nothing and waits for the same answer (`Emitted.ask_same`).
+- The tool `ask` never waits. When the life holds no answer to the question, it tells the coding
+  agent to end its turn, and to call it again with the same question when its session goes on.
+  What it tells the agent, and the prompt of the round in which the runner resumes the session
+  once the answer came, are left out; a call again with the same question appends nothing and
+  asks the answer to the same question (`Emitted.ask_same`), which the tool hands while the life
+  goes on (`Notices.handAnswer_found`). Whether a session of a fresh hop or attempt is told the
+  life's questions and their answers rests on `told` (`Emitted.toldAsks_current`,
+  `Notices.toldAnswers_own`).
+- How the runner finds, as the agent ends its turn, the question its attempt waits for is left
+  out: a runner returns the stop `asked` only of a question of the task's life that began in the
+  invocation and goes on (`StopsAsked`, a premise of the task's end). The code returns it of the
+  first question of that life, whichever session asked it, whose answer the notices log holds no
+  `answered` row of, leaving out the questions whose answer round the attempt already gave, so
+  that an agent that does not read an answer does not wait for it again. An answer that the log
+  holds already, appended after the tool `ask` told the agent to end its turn, or after the
+  runner read the log, is the run's to see: the run wakes the task at the `asked` event then
+  (`PipelineState.handle`), and the round that goes on is the answer round.
 - How the tool `ask` compares the value of a question with the questions its life holds is left
   out. The description takes the comparison as the outside's answer (`same` of `Emitted.ask`): a
   question with the value of one the life holds is that question, under its number.
@@ -1222,19 +1299,14 @@ in a few places on purpose. None of them changes a theorem:
   question that comes while no flow call reads its task's questions is answered at once with no
   value (`Reachable.unread_answered`), so the task does not wait for an answer that nothing will
   give.
-- Whether a coding agent is in a call of the tool `ask` is left out. The description takes a task
-  to wait for answers when a question of it that the driver gave got no answer
-  (`answerableBesides`). A task whose agent went on with its work after a window ended counts as
-  waiting too, so the run may close its question with no value.
 - An answer of flow code that the run could not write, its append refused by a full disk or its
   value not of the kind's model of an answer, is described: the code appends the answer before the
   driver notes its question answered, so `PipelineState.answerFailed` is a step that changes
-  nothing, and `Reachable.answerFailed_closed` proves that the question stays open to the close of
-  the questions. An answer with no value that the run sends itself (`no_reader`, `no_answer`) and
-  that a full disk refuses is described too: the append writes nothing and the driver takes back
-  its mark (`pollAsk`'s `written`, `closeQuestions`'s `lost`, `FlowDriverState.answerLost`), and
-  `Reachable.markLost_closed` and `Reachable.closeLost_closed` prove that the question stays with
-  no answer until a later close answers it. An append of a question that a full disk refuses while
+  nothing, and `answerFailed_waits` proves that the task still waits and its question stays open
+  to the run's close. An answer with no value that the run sends itself (`no_reader`, `no_answer`)
+  and that a full disk refuses is described too: the append writes nothing and the task still
+  waits (`pollAsk`'s `written`, `closeAsked`'s `lost`; `pollAsk_lost_waits`,
+  `Reachable.closeAsked_lost_waits`), so a later close answers it. An append of a question that a full disk refuses while
   the run goes on is left out, as is every other append to the notices logs and the emitted rows
   logs that fails while the run goes on (`Pipeline/Pipeline.lean`): the description does not say
   that the run closes a question whose row could not be written.
@@ -1257,8 +1329,19 @@ in a few places on purpose. None of them changes a theorem:
 - Every invocation of the description has the same run spend cap (`maxRunSpend`). The code lets
   a resume be given another, larger or none, to run the tasks that were deferred because the run
   spent its cap (`run_spend`).
+- The checks of the round that goes on once a waiting task's answer came are the runner's and are
+  left out: the run spend check before the round, the rest of the route's credential, and what the
+  router does with the round's 429 or its success, as of any round on the route the attempt walked.
+  `RetryConfig.continued` takes that round as one run of the attempt, and the queue holds the task
+  back from no round for them: a time box, a deferral and the endgame decide whether an attempt may
+  begin, and this one began. The run's bound on what it spent holds of the round all the same, for
+  it reserves under the cap before it launches (`reserve_spentOut`).
+- The runner's end of an attempt that goes on, as the queue cancels its task, is an answer of the
+  outside: it launches nothing, holds no reservation, and gives the attempt's launches to the
+  journal row of the `cancelled` result the queue records (`cancel`).
 - The run's end is not described: the signals that stop it, and its teardown, which stops the
-  agents and closes every notices log. The next invocation's resume closes every log too
+  agents and closes every notices log. A task that waits for an answer as the run is stopped keeps
+  no row; the next resume runs it again (`Reachable.running_unfinished`). The next invocation's resume closes every log too
   (`resume`), and a close leaves a closed log as it is, so that invocation begins with the logs
   the description gives it.
 - Time boxes are left out of the driver's description. A time box ends no flow call at its
@@ -1401,7 +1484,7 @@ the Python package:
   reports what each `Arrivals` gave, whether it follows its record and its state, the rows the
   driver recorded with their marks, and the `Arrivals` that wait before each call and after the
   last (`waits`); and the calls of a flow that reads questions (`asked`, `iterateAsks`, `nextAsk`
-  with the flow call that reads, `closeAsks`, `answer`, `closeQuestions`, and the count of
+  with the flow call that reads, `closeAsks`, `answer`, `waitsForTasks`, and the count of
   questions a result carries), and then reports what each `Asks` gave, the questions that got an
   answer, and the `Asks` that wait before each call and after the last (`asksWaits`). Which
   call comes when is decided by asyncio and by the flow code, and the specification

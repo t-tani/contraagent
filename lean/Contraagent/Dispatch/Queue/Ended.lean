@@ -274,7 +274,7 @@ theorem EndsRecorded.cancel (env : QueueEnv) {s : QueueState} (h : EndsRecorded 
     EndsRecorded (Contraagent.cancel env s key).1 := by
   unfold Contraagent.cancel
   split
-  · exact ((h.dequeue _).report _ fun _ _ no => by cases no).settle env _ _ (.inr ⟨0, List.mem_cons_self⟩)
+  · exact ((h.dequeue _).report _ fun _ _ no => by cases no).settle env _ _ (.inr ⟨_, List.mem_cons_self⟩)
   · split
     · exact h.same rfl fun _ mem => mem
     · exact h
@@ -344,7 +344,7 @@ theorem EndsRecorded.countThrottle {s : QueueState} (h : EndsRecorded s) (cfg : 
   · exact h.same rfl fun _ mem => mem
 
 /-- A task's end reports its result, then finishes it, or queues it again; a deferred one
-finishes as a deferral. -/
+finishes as a deferral, and an asked one is queued again with no result. -/
 theorem EndsRecorded.done (env : QueueEnv) {s : QueueState} (h : EndsRecorded s) (cfg : QueueConfig) (now : Time)
     (id : String) (outcome : Outcome) (waitS : Duration) :
     EndsRecorded (Contraagent.done cfg env now s id outcome waitS) := by
@@ -356,11 +356,18 @@ theorem EndsRecorded.done (env : QueueEnv) {s : QueueState} (h : EndsRecorded s)
       h.same rfl fun _ mem => mem
     dsimp only
     generalize hr : ({
-        task := e.task, ok := outcome.ok, stop := outcome.stop, cause := outcome.cause,
+        task := e.task, ok := outcome.ok && outcome.stop != Stop.asked,
+        stop := if outcome.stop == Stop.asked then Stop.cancelled else outcome.stop, cause := outcome.cause,
         retryable := outcome.retryable } : TaskResult) = result
     split
+    · exact (out.report _ fun _ _ no => by cases no).same rfl fun _ mem => mem
+    split
     · rename_i deferred
-      have stop : result.stop = Stop.deferred := by rw [← hr]; simpa using deferred
+      have stop : result.stop = Stop.deferred := by
+        have d : outcome.stop = Stop.deferred := by simpa using deferred
+        rw [← hr]
+        simp [d]
+        decide
       exact (out.report _ fun _ _ no => by cases no).settle env _ _ (.inl (.inr (.inl stop)))
     · have reported := out.report (.result result e.attempt) fun _ _ no => by cases no
       have counted := reported.countThrottle cfg now e.task outcome.stop
@@ -376,7 +383,7 @@ theorem EndsRecorded.done (env : QueueEnv) {s : QueueState} (h : EndsRecorded s)
 
 theorem EndsRecorded.giveUp (env : QueueEnv) {s : QueueState} (h : EndsRecorded s) :
     EndsRecorded (Contraagent.giveUp env s) := by
-  unfold Contraagent.giveUp
+  unfold Contraagent.giveUp Contraagent.giveUpList
   exact h.deferAll env _
 
 /-- In every state the queue reaches, every result that waits to finish has its `result` event
@@ -391,6 +398,7 @@ theorem Reachable.endsRecorded {cfg : QueueConfig} {s : QueueState} (h : Reachab
   | passed env now s _ ih => exact ih.pass env cfg now
   | ended env now s id outcome waitS _ ih => exact ih.done env cfg now id outcome waitS
   | gaveUp env s _ ih => exact ih.giveUp env
+  | woken s key question _ ih => exact ih.same rfl fun _ mem => mem
 
 /-- info: 'Contraagent.Reachable.endsRecorded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

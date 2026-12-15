@@ -158,7 +158,7 @@ theorem Reachable.spend_induction {cfg : PipelineConfig} (Q : PipelineState → 
   | started env _ reached _ ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | pass env reached ih =>
     exact keeps reached ih (withQueue_spend cfg env _ _).1 (withQueue_spend cfg env _ _).2
-  | done env _ _ _ reached _ _ _ _ _ ih =>
+  | done env _ _ _ reached _ _ _ _ _ _ ih =>
     exact keeps reached ih (withQueue_spend cfg env _ _).1 (withQueue_spend cfg env _ _).2
   | giveUp env reached ih =>
     exact keeps reached ih (withQueue_spend cfg env _ _).1 (withQueue_spend cfg env _ _).2
@@ -172,12 +172,12 @@ theorem Reachable.spend_induction {cfg : PipelineConfig} (Q : PipelineState → 
   | notify _ _ reached ih => exact keeps reached ih rfl rfl
   | question _ _ _ _ reached _ _ ih => exact keeps reached ih rfl rfl
   | @pollAsk _ _ s key written reached _ _ ih =>
-    exact keeps reached ih (by rw [pollAsk_step cfg s key written]) (by rw [pollAsk_step cfg s key written])
+    exact keeps reached ih (by rw [(pollAsk_step cfg s key written).shape]) (by rw [(pollAsk_step cfg s key written).shape])
   | handAnswer _ _ _ _ reached _ _ ih => exact keeps reached ih rfl rfl
   | @answer _ _ s key number text reached ih =>
-    exact keeps reached ih (by rw [answer_step cfg s key number text]) (by rw [answer_step cfg s key number text])
-  | @closeQuestions _ _ s ready lost reached ih =>
-    exact keeps reached ih (by rw [closeQuestions_step cfg s ready lost]) (by rw [closeQuestions_step cfg s ready lost])
+    exact keeps reached ih (by rw [(answer_step cfg s key number text).shape]) (by rw [(answer_step cfg s key number text).shape])
+  | @closeAsked _ _ s env ready now lost reached ih =>
+    exact keeps reached ih (by rw [(closeAsked_step cfg s env ready now lost).shape]) (by rw [(closeAsked_step cfg s env ready now lost).shape])
   | iterateAsks env _ _ reached _ ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | nextAsk env _ _ reached ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | closeAsks env _ reached ih => exact framed reached ih (drive_frame cfg env _ _ _)

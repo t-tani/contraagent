@@ -657,6 +657,7 @@ class TaskResult
         payload: Any = None,
         max_corrections: int | None = None,
         played: Played | None = None,
+        question: int | None = None,
     ) -> None
     @classmethod
     def cancelled(cls, task: Task, reason: str = '') -> TaskResult
@@ -675,6 +676,7 @@ class TaskResult
     ok: bool
     payload: Any = None
     played: Played | None = None
+    question: int | None = None
     reason: str = ''
     replayed: bool = False
     retryable: bool = True
@@ -1739,6 +1741,7 @@ class LaunchResult
         rounds: int | None = None,
         round_errors: list[list[str]] = list(),
         continuations: int = 0,
+        answer_rounds: int = 0,
         round_costs: list[float | None] = list(),
         unwrapped: bool = False,
         hook_errors: list[list[str]] = list(),
@@ -1749,6 +1752,7 @@ class LaunchResult
         usage_unknown: Literal['', 'calls', 'tokens'] = '',
     ) -> None
     agent: str = ''
+    answer_rounds: int = 0
     api_key_source: str = ''
     api_retries: int = 0
     argv: list[str] = field(default_factory=list)
@@ -2056,6 +2060,7 @@ class AgentRunner
     credentials: dict[str, Credential]
     cwd: Path
     def deferral(self, task: Task) -> Deferral | None
+    def end_asked(self, task: Task, asked: TaskResult) -> TaskResult
     enrichers: Sequence[ResultEnricher] = tuple(enrichers)
     env: dict[str, str]
     input_roots: dict[str, Path]
@@ -2289,13 +2294,12 @@ class FlowDriver
     ) -> None
     def add(self, task: Task) -> None
     def alive(self) -> bool
-    def answer_lost(self, key: str, number: int) -> None
     def arrivals(self, *sources: Any) -> Arrivals
     def asked(self, key: str) -> bool
     def asks_given(self, key: str) -> int
     def attach(self, queue: WorkQueue) -> None
     calls: dict[str, FlowCall]
-    def close_questions(self) -> list[tuple[str, int]]
+    def closed(self, key: str, number: int) -> None
     @property current: FlowCall | None
     done: dict[str, TaskResult]
     def driving(self) -> Generator[FlowDriver]
@@ -2316,9 +2320,9 @@ class FlowDriver
     def start(self, flow: Coroutine[Any, Any, Any]) -> FlowCall
     def started(self, key: str) -> None
     def time_boxes(self, call: FlowCall | None) -> tuple[TimeBox, ...]
-    def unanswered(self, key: str) -> list[int]
     def unawaited(self, value: Any = None) -> tuple[str, ...]
     def wait(self, item: Any) -> Coroutine[Any, Any, Any]
+    def waits_for_tasks(self) -> bool
 
 class FollowUp(Protocol)
     def __call__(self, result: TaskResult, /) -> list[Task]
@@ -2435,6 +2439,7 @@ class PythonTaskRunner
     def config(self, task: Task) -> RunnerConfig
     def contracts(self, task: Task) -> tuple[list[Any], list[Any]]
     def deferral(self, task: Task) -> Deferral | None
+    def end_asked(self, task: Task, asked: TaskResult) -> TaskResult
     def run(self, task: Task) -> TaskResult
 
 class QuestionValue(Protocol)
@@ -2473,6 +2478,7 @@ class RetryingRunner
     def cancel(self, task: Task) -> None
     def config(self, task: Task) -> KindConfig
     def deferral(self, task: Task) -> Deferral | None
+    def end_asked(self, task: Task, asked: TaskResult) -> TaskResult
     def run(self, task: Task) -> TaskResult
     def run_spent(self) -> Deferral | None
 
@@ -2726,6 +2732,7 @@ class WorkQueue
         finish_chance: FinishChance | None = None,
     )
     def add(self, task: Task) -> bool
+    def answered(self, key: str, question: int) -> None
     between_passes: BetweenPasses | None
     def cancel(self, key: str) -> bool
     def capacity(self, name: str) -> int
@@ -3493,6 +3500,7 @@ class JournalPage(Closed)
 
 class JournalRow(RecordModel)
     agent: str = ''
+    answer_rounds: int = 0
     attempt: int = 0
     attempt_id: str = ''
     changes: Changes | None = None

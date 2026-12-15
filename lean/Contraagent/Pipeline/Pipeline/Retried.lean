@@ -54,7 +54,7 @@ theorem resultsKept_one {retryOn : List Stop} {rest : List QueueEvent} {result :
 theorem ResultsKept.arrived {cfg : PipelineConfig} {s : PipelineState} (h : ResultsKept cfg.queue.retryOn s.queue.log)
     (env : PipelineEnv) {q : QueueState} (arrived : Arrived s.queue q) :
     ResultsKept cfg.queue.retryOn (s.withQueue cfg env q).queue.log := by
-  rw [withQueue_queue]
+  rw [withQueue_log]
   obtain ⟨added, log, quiet⟩ := arrived.quiet
   rw [log]
   exact h.append (resultsKept_quiet quiet)
@@ -63,16 +63,16 @@ theorem ResultsKept.arrived {cfg : PipelineConfig} {s : PipelineState} (h : Resu
 `cancelled`, which is not ok. -/
 theorem ResultsKept.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : ResultsKept cfg.queue.retryOn s.queue.log)
     (env : PipelineEnv) (key : Key) : ResultsKept cfg.queue.retryOn (s.cancelOne cfg env key).queue.log := by
-  have queue : (s.cancelOne cfg env key).queue = (cancel (s.queueEnv cfg env) s.queue key).1 := by
+  have queue : (s.cancelOne cfg env key).queue.log = (cancel (s.queueEnv cfg env) s.queue key).1.log := by
     unfold PipelineState.cancelOne
     dsimp only
-    split <;> exact withQueue_queue _ _ _ _
+    split <;> exact withQueue_log _ _ _ _
   rw [queue]
   cases found : s.queue.queued.find? (·.task.key == key) with
   | some e =>
     obtain ⟨_, ⟨rest, log, quiet⟩, _⟩ := cancel_queued (s.queueEnv cfg env) s.queue key found
-    rw [log, show rest ++ .result (TaskResult.cancelled e.task) 0 :: s.queue.log
-      = (rest ++ [.result (TaskResult.cancelled e.task) 0]) ++ s.queue.log by simp]
+    rw [log, show rest ++ .result (TaskResult.cancelled e.task) e.attemptOn :: s.queue.log
+      = (rest ++ [.result (TaskResult.cancelled e.task) e.attemptOn]) ++ s.queue.log by simp]
     exact h.append (resultsKept_one quiet fun no => by simp [TaskResult.cancelled] at no)
   | none =>
     cases runs : s.queue.running.any (·.task.key == key) with
@@ -110,8 +110,8 @@ theorem Reachable.results_kept {cfg : PipelineConfig} {began : PipelineState} {i
     rw [taskCall_refused refused]
     exact ih
   | pass env _ ih => exact ih.arrived env (Arrived.pass _ _ _ _)
-  | @done _ _ s env id outcome waitS _ _ _ kept _ _ ih =>
-    rw [withQueue_queue]
+  | @done _ _ s env id outcome waitS _ _ _ kept _ _ _ ih =>
+    rw [withQueue_log]
     cases found : s.queue.running.find? (·.task.id == id) with
     | none =>
       rw [done_none _ _ _ _ _ _ _ found]
@@ -121,11 +121,16 @@ theorem Reachable.results_kept {cfg : PipelineConfig} {began : PipelineState} {i
       · obtain ⟨added, log, quiet⟩ := (Arrived.done_deferred _ _ _ _ _ _ _ found deferred).quiet
         rw [log]
         exact ih.append (resultsKept_quiet quiet)
-      · obtain ⟨_, ⟨rest, log, quiet⟩, _⟩ :=
+      · by_cases asks : outcome.stop = Stop.asked ∧ e.cancelled = false
+        · obtain ⟨added, log, quiet⟩ := (Arrived.done_asked _ _ _ _ _ _ _ found asks.1 asks.2).quiet
+          rw [log]
+          exact ih.append (resultsKept_quiet quiet)
+        obtain ⟨_, ⟨rest, log, quiet⟩, _⟩ :=
           done_result cfg.queue (s.queueEnv cfg env) env.now s.queue id outcome waitS found deferred
+            (ends_of_not_asks asks)
         rw [log, show rest ++ .result (doneResult e outcome) e.attempt :: s.queue.log
           = (rest ++ [.result (doneResult e outcome) e.attempt]) ++ s.queue.log by simp]
-        exact ih.append (resultsKept_one quiet kept)
+        exact ih.append (resultsKept_one quiet (QueueState.doneResult_kept kept))
   | giveUp env _ ih => exact ih.arrived env (Arrived.giveUp _ _)
   | take _ _ _ _ _ _ ih => exact ih
   | ask _ _ _ _ _ ih => exact ih
@@ -143,10 +148,10 @@ theorem Reachable.results_kept {cfg : PipelineConfig} {began : PipelineState} {i
   | reserve _ _ _ _ ih => exact ih
   | settle _ _ _ _ ih => exact ih
   | question _ _ _ _ _ _ _ ih => exact ih
-  | @pollAsk _ _ s key written _ _ _ ih => rw [pollAsk_step cfg s key written]; exact ih
+  | @pollAsk _ _ s key written _ _ _ ih => rw [(pollAsk_step cfg s key written).shape]; exact ih
   | handAnswer _ _ _ _ _ _ _ ih => exact ih
-  | @answer _ _ s key number text _ ih => rw [answer_step cfg s key number text]; exact ih
-  | @closeQuestions _ _ s ready lost _ ih => rw [closeQuestions_step cfg s ready lost]; exact ih
+  | @answer _ _ s key number text _ ih => rw [(answer_step cfg s key number text).shape]; exact ih
+  | @closeAsked _ _ s env ready now lost _ ih => rw [(closeAsked_step cfg s env ready now lost).shape]; exact ih
   | resume _ _ _ _ _ _ => intro _ _ mem; cases mem
   | _ => rename_i ih; exact ih.drive _ _ _
 

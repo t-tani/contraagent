@@ -1,25 +1,45 @@
 """Questions that a running agent task asks flow code, and flow code's answers, joined as
 `lean/Contraagent/Pipeline/Pipeline.lean` says: a question reaches flow code through
 `Pending.asks()`, `Ask.answer` sends the answer to the task's notices log, a question that no
-flow call reads is answered at once with no value, the run closes the questions nothing else
-will answer before it closes any flow call, an answered task runs again on a resume, and a
-skipped task's questions reach flow code before its result."""
+flow call reads is answered at once with no value, a task whose question has no answer stops and
+waits, queued, holding no slot, until the answer comes, and then goes on with its attempt; the run
+answers with no value the questions the waiting tasks wait for when nothing else will, an
+answered task runs again on a resume, and a skipped task's questions reach flow code before its
+result."""
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import dataclasses
+import threading
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from pydantic import BaseModel, Field
 
-from contraagent import Ask, ConfigError, Pipeline, PipelineConfig, agent_task, python_task
+from contraagent import Ask, ConfigError, Pipeline, PipelineConfig, Task, TaskResult, agent_task, python_task
 from contraagent._internal.backends import plugin_files
 from contraagent._internal.backends.notice_hooks import notice as notice_hook
 from contraagent._internal.contracts import mcp_server
+from contraagent._internal.contracts.calls import CallFile
+from contraagent._internal.contracts.contract import answer_prompt
+from contraagent._internal.dispatch.queue import WorkQueue, going_on
+from contraagent._internal.dispatch.records import QuotaReading
+from contraagent._internal.dispatch.task import STOP_ASKED
+from contraagent._internal.execution.run import Run
+from contraagent._internal.execution.runner import AgentRunner
 from contraagent._internal.pipeline import pipeline as pipeline_module
 from contraagent._internal.platform import envvars
 from contraagent._internal.runs import emitted, files, layout, notices
-from contraagent.testing import StubAgent, StubLaunch, asks, writes
+from contraagent._internal.runs import spend as spend_log
+from contraagent.backends import Stop
+from contraagent.testing import StubAgent, StubLaunch, asks, fails, rate_limited, writes
 
 BUDGET = {"max_turns": 5, "timeout_s": 30}
 
@@ -86,7 +106,7 @@ def test_flow_code_reads_each_question_once_and_its_answer_reaches_the_task(tmp_
     log = rows(notices.path_of(report.run_dir, "review-a"))
     sent = [row for row in log if "sent" in row]
     assert [(row["answers"]["number"], row["sender"]) for row in sent] == [(0, "flow"), (1, "flow")]
-    assert [row["answered"] for row in log if "answered" in row] == [0, 1]
+    assert {row["answered"] for row in log if "answered" in row} == {0, 1}  # handed to each session that asked
     asked = [row for row in rows(emitted.path_of(report.run_dir, "review-a")) if row.get("asked")]
     assert [(row["number"], row["question"]) for row in asked] == [(0, {"command": "pytest"}), (1, {"command": "ruff"})]
     [row] = [r for r in files.read_rows(report.run_dir / layout.JOURNAL) if r["key"] == "review-a"]
@@ -186,13 +206,15 @@ def test_a_task_that_got_an_answer_runs_again_on_a_resume(tmp_path):
     pipeline(tmp_path, agent).run(flow, run_id="r")
     again = pipeline(tmp_path, agent).run(flow, run_id="r", resume=True)
     assert again.ok, again.failed
-    assert len(agent.launches_of("review-a")) == 2
+    # Each invocation: a launch for each question it waits on, and one that writes the verdict.
+    assert len(agent.launches_of("review-a")) == 6
 
 
 def test_a_skipped_task_s_questions_reach_flow_code_before_its_result_and_its_answers_are_refused(tmp_path, monkeypatch):
     # The task ends before the poll finds its questions: they reach the driver with its result, and
     # flow code's answers to them are refused, so the task got no answer and a resume skips it.
     monkeypatch.setattr(pipeline_module._Wiring, "poll_ask", lambda self, key: False)
+    monkeypatch.setattr(AgentRunner, "_unanswered", staticmethod(lambda launch, given: None))  # it does not wait for them
     order: list[str] = []
 
     async def flow():
@@ -328,12 +350,11 @@ def test_an_answer_is_the_json_of_the_schema_the_agent_is_given(tmp_path):
     assert got == [{"testsPassed": True}] and set(schema["properties"]) == {"testsPassed"}
 
 
-def test_a_launch_of_a_kind_that_only_asks_gets_no_server_it_cannot_start(tmp_path):
-    servers: list[object] = []
+def test_a_kind_that_only_asks_gets_the_server_and_its_answer_round_resumes_the_session(tmp_path):
+    seen: list[StubLaunch] = []
 
     def reply(launch: StubLaunch) -> object:
-        config = launch.launch.mcp_config
-        servers.append(plugin_files.mcp_servers(config).get(mcp_server.SERVER) if config else None)
+        seen.append(launch)
         return asks(Question(command="pytest"), lambda answer: Review(verdict=str(answer)))
 
     async def flow():
@@ -344,7 +365,16 @@ def test_a_launch_of_a_kind_that_only_asks_gets_no_server_it_cannot_start(tmp_pa
 
     report = pipeline(tmp_path, StubAgent({"asking": reply})).run(flow, run_id="r")
     assert report.ok, report.failed
-    assert servers == [None] and report.value == "{'passed': True, 'output': ''}"
+    assert report.value == "{'passed': True, 'output': ''}"
+    first, again = seen
+    table = plugin_files.mcp_servers(first.launch.mcp_config or "")[mcp_server.SERVER]
+    assert table["env"][envvars.SESSION] == first.launch.env[envvars.SESSION]
+    assert first.launch.allowed_tools == (mcp_server.ASK_TOOL,) and "`ask` tool" in first.prompt and not first.resumed
+    # The answer round: the same session, resumed with one sentence of its answer, on the same server.
+    assert again.resumed and again.launch.env[envvars.SESSION] == first.launch.env[envvars.SESSION]
+    assert again.prompt.endswith(answer_prompt(0)) and again.launch.mcp_config == first.launch.mcp_config
+    [row] = [r for r in files.read_rows(report.run_dir / layout.JOURNAL) if r["key"] == "asking-a"]
+    assert row["attempt"] == 0 and row["rounds"] == 2  # one attempt, whose session ran two rounds
 
 
 def test_an_answer_with_no_value_that_cannot_be_written_leaves_the_question_to_the_close(tmp_path, monkeypatch):
@@ -401,3 +431,508 @@ def test_an_answer_of_an_earlier_life_is_not_handed_to_a_later_question_of_the_s
     again = pipeline(tmp_path, agent).run(flow("second"), run_id="r", resume=True)
     assert again.ok, again.failed
     assert got == [{"passed": True, "output": "first"}, {"passed": True, "output": "second"}]
+
+
+def test_a_task_that_waits_for_an_answer_holds_no_slot(tmp_path):
+    """The answer needs a Python task, and the run has one slot: the review that waits gives it up."""
+
+    async def flow():
+        r = review("a")
+        async for ask in r.asks():
+            ran = await check(ask.question.command)
+            ask.answer(Answer(passed=ran.passed))
+        return (await r).verdict
+
+    def reply(launch: StubLaunch) -> object:
+        return asks(Question(command="pytest"), lambda answer: Review(verdict=str(answer)))
+
+    agent = StubAgent({"review": reply})
+    report = Pipeline(
+        PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, max_concurrent=1
+    ).run(flow, run_id="r")
+    assert report.ok, report.failed
+    assert report.value == "{'passed': True, 'output': ''}"
+    assert [launch.n for launch in agent.launches_of("review-a")] == [1, 2]
+
+
+def test_reviews_that_each_wait_for_a_check_all_finish(tmp_path):
+    async def review_change(change: str) -> str:
+        r = review(change)
+        async for ask in r.asks():
+            ran = await check.options(key=f"check-{change}-{ask.number}")(ask.question.command)
+            ask.answer(Answer(passed=ran.passed))
+        return (await r).verdict
+
+    async def flow():
+        return await asyncio.gather(*(review_change(change) for change in "abcd"))
+
+    report = pipeline(tmp_path, StubAgent({"review": reviews})).run(flow, run_id="r")
+    assert report.ok, report.failed
+    assert report.value == ["{'passed': True, 'output': ''} | {'passed': False, 'output': ''}"] * 4
+
+
+class _Asking:
+    """A runner whose task stops `asked` on question 3 on its first run, and ends well when it goes on."""
+
+    def __init__(self) -> None:
+        self.ran: list[int | None] = []
+
+    def config(self, task: Task) -> SimpleNamespace:
+        return SimpleNamespace(max_concurrent=None)
+
+    def run(self, task: Task) -> TaskResult:
+        waited = going_on()
+        self.ran.append(waited.question if waited is not None else None)
+        if waited is None:
+            return TaskResult(task=task, ok=False, stop=STOP_ASKED, question=3)
+        return TaskResult(task=task, ok=True, stop="completed")
+
+
+def test_the_queue_holds_a_task_that_asked_until_its_answer_and_counts_no_attempt():
+    runner = _Asking()
+    events: list[tuple] = []
+    results: list[tuple[str, int]] = []
+    q = WorkQueue(
+        runner,
+        on_event=lambda event, task, **fields: events.append((event, fields.get("attempt", fields.get("question")))),
+        on_result=lambda result, attempt: results.append((result.stop, attempt)),
+    )
+
+    async def main() -> None:
+        q.add(Task("ask", key="a"))
+        running = asyncio.ensure_future(q.run_async())
+        while ("asked", 3) not in events:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)  # it waits: the queue neither starts it nor gives up on it
+        assert not running.done() and runner.ran == [None]
+        q.answered("a", 2)  # an answer to another question wakes nothing
+        await asyncio.sleep(0.05)
+        assert runner.ran == [None]
+        q.answered("a", 3)
+        await running
+
+    asyncio.run(main())
+    assert runner.ran == [None, 3]
+    assert [e for e in events if e[0] != "end"] == [("queued", None), ("start", 1), ("asked", 3), ("continued", 1)]
+    assert results == [("completed", 1)]
+
+
+def test_an_attempt_that_goes_on_keeps_the_fingerprint_and_the_outside_state_it_started_with():
+    """The queue asks `starting` once, as the attempt begins: the run that goes on once the answer
+    came is of the task as it started, its fingerprint and outside state the attempt's first."""
+
+    class Runner(_Asking):
+        def __init__(self) -> None:
+            super().__init__()
+            self.starts = 0
+            self.seen: list[tuple[str, str]] = []
+
+        def starting(self, task: Task) -> Task:
+            self.starts += 1
+            return dataclasses.replace(task, fingerprint=f"fp{self.starts}", outside=f"out{self.starts}")
+
+        def run(self, task: Task) -> TaskResult:
+            self.seen.append((task.fingerprint, task.outside))
+            return super().run(task)
+
+    runner = Runner()
+    q = WorkQueue(runner)
+
+    async def main() -> None:
+        q.add(Task("ask", key="a", fingerprint_at_start=True))
+        running = asyncio.ensure_future(q.run_async())
+        while runner.ran != [None]:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
+        q.answered("a", 3)
+        await running
+
+    asyncio.run(main())
+    assert runner.ran == [None, 3] and runner.starts == 1 and runner.seen == [("fp1", "out1"), ("fp1", "out1")]
+
+
+def test_a_task_that_waits_when_the_invocation_ends_leaves_its_marker_and_no_row(tmp_path):
+    with Run("r", tmp_path / "runs") as run:
+        q = run.queue(_Asking())
+
+        async def main() -> None:
+            q.add(Task("ask", key="a"))
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(q.run_async(), 0.3)
+
+        asyncio.run(main())
+        rows_now = run.journal.count()
+    assert (tmp_path / "runs" / "r" / layout.task_entry(layout.INFLIGHT, "a")).exists()
+    assert rows_now == 0
+
+
+edit_a = agent_task("edit_a", instructions="Edit.", output=Review, asks=Question, answers=Answer, changes=["src/**"], **BUDGET)
+edit_b = agent_task("edit_b", instructions="Edit.", output=Review, changes=["src/**"], **BUDGET)
+
+
+def _edits(tmp_path: Path, then: Callable[[Any], Any]) -> tuple[StubAgent, dict[str, dict]]:
+    """`edit_a` asks; flow code runs `edit_b`, whose `changes` overlap `edit_a`'s, before it answers."""
+
+    def a(launch: StubLaunch) -> object:
+        return asks(Question(command="pytest"), then)
+
+    def b(launch: StubLaunch) -> object:
+        src = Path(launch.launch.cwd) / "src"
+        src.mkdir(exist_ok=True)
+        (src / "b.txt").write_text("b's work\n")
+        return writes(Review(verdict="b"))
+
+    async def flow():
+        t = edit_a("x")
+        async for ask in t.asks():
+            await edit_b("y")
+            with contextlib.suppress(RuntimeError):  # the close may have answered it
+                ask.answer(Answer(passed=True))
+        return (await t).verdict
+
+    agent = StubAgent({"edit_a": a, "edit_b": b})
+    report = pipeline(tmp_path, agent).run(flow, run_id="r")
+    return agent, {r["key"]: r for r in files.read_rows(report.run_dir / layout.JOURNAL)}
+
+
+def test_a_task_that_waits_keeps_its_conflicts_so_its_changes_are_its_own(tmp_path):
+    """`edit_b` may not run while `edit_a`'s attempt goes on: the close answers `edit_a`, which ends
+    before `edit_b` starts, and `edit_b`'s file is not among `edit_a`'s changes."""
+    agent, journal = _edits(tmp_path, lambda answer: Review(verdict="a"))
+    assert [launch.key for launch in agent.launches] == ["edit_a-x", "edit_a-x", "edit_b-y"]
+    assert "src/b.txt" not in str(journal["edit_a-x"].get("changes") or {})
+    assert journal["edit_b-y"]["stop"] == "completed"
+
+
+def test_a_failed_attempt_that_waited_removes_no_file_of_a_task_whose_changes_overlap(tmp_path):
+    _, journal = _edits(tmp_path, lambda answer: fails(reason="a gave up"))
+    assert journal["edit_a-x"]["stop"] != "completed"
+    assert (tmp_path / "src" / "b.txt").exists()
+
+
+def test_a_task_cancelled_while_it_waits_ends_its_attempt_with_its_launch(tmp_path):
+    """A cancellable task that waits is cancelled when flow code stops reading it: its attempt
+    ends `cancelled` without a launch, and its journal row holds the launch that asked."""
+
+    @python_task(kind="gate")
+    def gate(unit: str) -> str:
+        raise RuntimeError(f"{unit} is closed")
+
+    @python_task(kind="later")
+    def later(unit: str) -> str:
+        return unit
+
+    def reply(launch: StubLaunch) -> object:
+        src = Path(launch.launch.cwd) / "src"
+        src.mkdir(exist_ok=True)
+        (src / "half.txt").write_text("half done\n")
+        return asks(Question(command="pytest"), lambda answer: Review(verdict="done"))
+
+    got = asyncio.Event()
+
+    async def asker():
+        async for _ in edit_a.options(cancellable=True)("a").asks():
+            got.set()
+            await asyncio.Event().wait()  # holds the question, never answers
+
+    async def failer():
+        await got.wait()
+        await gate("door")
+
+    async def flow():
+        with contextlib.suppress(ExceptionGroup):
+            async with asyncio.TaskGroup() as group:
+                group.create_task(asker())
+                group.create_task(failer())
+        for i in range(3):
+            await later(str(i))
+        return "closed"
+
+    agent = StubAgent({"edit_a": reply})
+    report = pipeline(tmp_path, agent).run(flow, run_id="r")
+    assert report.value == "closed"
+    assert len(agent.launches_of("edit_a-a")) == 1
+    [row] = [r for r in files.read_rows(report.run_dir / layout.JOURNAL) if r["key"] == "edit_a-a"]
+    assert row["stop"] == "cancelled"
+    assert row.get("hops")
+
+
+def test_a_cancel_before_the_queue_takes_an_asked_result_ends_the_task_cancelled():
+    """The runner returned `asked`, and the task is cancelled before the queue takes the result:
+    the task does not wait, and its result is `cancelled`."""
+    ran, go = threading.Event(), threading.Event()
+    cancelled: list[bool] = []
+    results: list[tuple[str, int]] = []
+
+    class Runner(_Asking):
+        def run(self, task: Task) -> TaskResult:
+            if going_on() is None:
+                go.wait(5)
+                ran.set()
+            return super().run(task)
+
+        def cancel(self, task: Task) -> None:
+            pass
+
+    async def between() -> bool:
+        if q._running and not cancelled:
+            go.set()
+            ran.wait(5)
+            time.sleep(0.05)  # the runner returned; its result is on its way to the loop
+            cancelled.append(q.cancel("a"))
+        return False
+
+    q = WorkQueue(Runner(), on_result=lambda result, attempt: results.append((result.stop, attempt)), between_passes=between)
+    q.add(Task("ask", key="a"))
+    asyncio.run(asyncio.wait_for(q.run_async(), 5))
+    assert cancelled == [True]
+    assert results == [("cancelled", 1)]
+
+
+# --- the turn's end and the answer round, as rounds of the attempt's walk ----------------------
+
+
+class _SlowToEndItsTurn(StubAgent):
+    """A coding agent that, told to end its turn, takes a while to write its last message: long
+    enough for the run to give the question to flow code, or to answer it with no value, and to
+    append the answer before the turn ends."""
+
+    def run(self, launch):
+        result = super().run(launch)
+        path = CallFile.path_of(launch)
+        call = CallFile.read(path) if path is not None else None
+        if call is not None and call.asks is not None:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                log = emitted.EmittedLog(call.asks.log)
+                life = log.current_life()
+                asked = [a.number for a in log.asks_of(life)] if life is not None else []
+                held = notices.read(call.asks.notices)
+                if not asked or all(held.answer_of(life, n) is not None for n in asked):
+                    break
+                time.sleep(0.02)
+        return result
+
+
+def _row(report, key: str) -> dict:
+    [row] = [r for r in files.read_rows(report.run_dir / layout.JOURNAL) if r["key"] == key]
+    return row
+
+
+@pytest.mark.parametrize("reads", [True, False])
+@pytest.mark.parametrize("kind", ["review", "asking"])
+def test_an_answer_that_came_before_the_turn_ended_gets_its_answer_round(tmp_path, kind, reads):
+    """The answer is appended after the tool `ask` said "not yet" and before the agent ended its
+    turn: by flow code, or at once with no value when no flow call reads the task's questions. The
+    session was handed no answer, so the attempt waits, is woken at once, and its next round is
+    the answer round, not a correction."""
+    seen: list[StubLaunch] = []
+
+    def reply(launch: StubLaunch) -> object:
+        seen.append(launch)
+        return asks(Question(command="pytest"), lambda answer: Review(verdict=str(answer)))
+
+    task = review if kind == "review" else asking
+
+    async def flow():
+        r = task("a")
+        if reads:
+            async for ask in r.asks():
+                ask.answer(Answer(passed=True))
+        return (await r).verdict
+
+    report = pipeline(tmp_path, _SlowToEndItsTurn({kind: reply})).run(flow, run_id="r")
+    assert report.ok, report.failed
+    assert report.value == ("{'passed': True, 'output': ''}" if reads else "None")
+    first, again = seen
+    assert again.resumed and again.prompt.endswith(answer_prompt(0)), again.prompt[-300:]
+    row = _row(report, f"{kind}-a")
+    assert row["rounds"] == 2 and row["answer_rounds"] == 1 and row["round_errors"] == []
+
+
+def test_a_new_session_that_asks_a_question_of_an_earlier_session_again_waits_for_its_answer(tmp_path):
+    """A fresh attempt's session asks again a question that an earlier session of the life asked
+    and that has no answer: its turn's end waits for it, whichever session asked it."""
+    retried = agent_task("retried", instructions="Review.", output=Review, asks=Question, answers=Answer, max_corrections=0, **BUDGET)
+
+    def reply(launch: StubLaunch) -> object:
+        if launch.n == 1:  # the first session asks two questions, and ends its turn on the first
+            call = CallFile.read(CallFile.path_of(launch.launch))
+            session = launch.launch.env[envvars.SESSION]
+            mcp_server.Asker(call, session=session, attempt=0).ask({"command": "ruff"})
+            return asks(Question(command="pytest"), lambda answer: Review(verdict="unreachable"))
+        if launch.n == 2:  # its answer round fails: a fresh attempt follows
+            return fails(Stop.ERROR, "flaky")
+        return asks(Question(command="ruff"), lambda answer: Review(verdict=f"ruff: {answer}"))
+
+    async def flow():
+        t = retried("a")
+        async for ask in t.asks():
+            if ask.question.command == "pytest":
+                ask.answer(Answer(passed=True))  # the other is left to the run's close
+        return (await t).verdict
+
+    cfg = PipelineConfig({"tasks": {"retried": {"retries": 1}}})
+    agent = StubAgent({"retried": reply})
+    report = Pipeline(cfg, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None).run(flow, run_id="r")
+    assert report.ok, report.failed
+    assert report.value == "ruff: None"
+
+
+FALLBACK = {"defaults": {"fallbacks": [{"agent": "claude", "model": "m2"}]}}
+
+
+def test_an_answer_round_keeps_the_hops_and_the_spend_of_the_attempt(tmp_path):
+    """A hop failed over before the session that asked: the attempt's result, which its answer
+    round ends, holds that hop and its spend, and the asking hop goes on as one hop."""
+
+    def reply(launch: StubLaunch) -> object:
+        if launch.n == 1:
+            return writes(Review(verdict="x"), stop=Stop.ERROR, cost_usd=0.5)
+        return dataclasses.replace(asks(Question(command="pytest"), lambda answer: Review(verdict=str(answer))), cost_usd=0.25)
+
+    async def flow():
+        t = review("a")
+        async for ask in t.asks():
+            ask.answer(Answer(passed=True))
+        return (await t).verdict
+
+    agent = StubAgent({"review": reply})
+    report = Pipeline(
+        PipelineConfig(FALLBACK), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None
+    ).run(flow, run_id="r")
+    assert report.ok, report.failed
+    row = _row(report, "review-a")
+    assert [(h["route"].split()[1], h["stop"], h["cost_usd"]) for h in row["hops"]] == [("1/2", "error", 0.5), ("2/2", "completed", 0.25)]
+    assert row["cost_usd"] == pytest.approx(0.75) and row["rounds"] == 2 and row["answer_rounds"] == 1
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_an_answer_round_that_the_spend_cap_keeps_back_ends_on_the_attempt_s_launches(tmp_path, fallback):
+    capped = agent_task("capped", instructions="Review.", output=Review, asks=Question, answers=Answer, max_spend_usd=1.0, **BUDGET)
+
+    def reply(launch: StubLaunch) -> object:
+        return dataclasses.replace(asks(Question(command="pytest"), lambda answer: Review(verdict="x")), cost_usd=2.0)
+
+    async def flow():
+        t = capped("a")
+        async for ask in t.asks():
+            ask.answer(Answer(passed=True))
+        return await t
+
+    agent = StubAgent({"capped": reply})
+    cfg = PipelineConfig(FALLBACK if fallback else {})
+    report = Pipeline(cfg, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None).run(flow, run_id="r")
+    row = _row(report, "capped-a")
+    assert row["stop"] == "budget" and row["cost_usd"] == 2.0 and len(row["hops"]) == 1
+    assert row["reason"].endswith("no answer round launches: 2 USD of the task, max_spend_usd 1"), row["reason"]
+    assert len(agent.launches_of("capped-a")) == 1
+
+
+def test_an_answer_round_whose_reservation_is_not_written_fails_its_launch(tmp_path, monkeypatch):
+    budgeted = agent_task("budgeted", instructions="Review.", output=Review, asks=Question, answers=Answer, max_budget_usd=1, **BUDGET)
+    real, calls = spend_log.reserved, []
+
+    def second_fails(log, key, amount):
+        calls.append(key)
+        if len(calls) == 2:
+            raise OSError(28, "No space left on device")
+        real(log, key, amount)
+
+    monkeypatch.setattr(spend_log, "reserved", second_fails)
+
+    def reply(launch: StubLaunch) -> object:
+        return dataclasses.replace(asks(Question(command="pytest"), lambda answer: Review(verdict=str(answer))), cost_usd=0.25)
+
+    async def flow():
+        t = budgeted("a")
+        async for ask in t.asks():
+            ask.answer(Answer(passed=True))
+        return await t
+
+    agent = StubAgent({"budgeted": reply})
+    report = Pipeline(
+        PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, max_run_spend_usd=10
+    ).run(flow, run_id="r")
+    first = next(r for r in files.read_rows(report.run_dir / layout.JOURNAL) if r["key"] == "budgeted-a")
+    assert first["stop"] == "launch_failed" and "the run's spend log could not be written" in first["reason"]
+    assert first["cost_usd"] == 0.25 and first["hops"][0]["stop"] == "completed"  # the launch that asked
+
+
+def _quota(pct: float) -> QuotaReading:
+    now = datetime.now(UTC)
+    return QuotaReading(
+        five_hour_pct=pct,
+        five_hour_resets_at=(now + timedelta(hours=2)).isoformat(),
+        observed_at=now.isoformat(),
+        credential="personal",
+    )
+
+
+def _resting(tmp_path: Path, fallback: bool) -> PipelineConfig:
+    f = tmp_path / "p.toml"
+    text = '[credentials.personal]\ntype = "subscription"\nmax_five_hour_pct = 90\n\n[defaults]\ncredential = "personal"\n'
+    if fallback:
+        text += '\n[[defaults.fallbacks]]\nagent = "claude"\nmodel = "m2"\ncredential = "ambient"\n'
+    f.write_text(text)
+    return PipelineConfig.load(f)
+
+
+@pytest.mark.parametrize("fallback", [True, False])
+def test_an_answer_round_on_a_credential_that_rests_now_passes_its_hop_over(tmp_path, fallback):
+    """The launch that asked read its credential past its cap: the answer round does not resume
+    the session there. The attempt goes on as a fresh session on the next hop, told the question
+    and its answer; with no hop left, it is deferred."""
+    seen: list[StubLaunch] = []
+
+    def reply(launch: StubLaunch) -> object:
+        seen.append(launch)
+        quota = _quota(95) if launch.n == 1 else None
+        return dataclasses.replace(asks(Question(command="pytest"), lambda answer: Review(verdict=str(answer))), quota=quota)
+
+    async def flow():
+        t = review("a")
+        async for ask in t.asks():
+            ask.answer(Answer(passed=True))
+        return (await t).verdict
+
+    agent = StubAgent({"review": reply})
+    report = Pipeline(
+        _resting(tmp_path, fallback), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None
+    ).run(flow, run_id="r")
+    if not fallback:
+        assert [r.stop for r in report.results.values()] == ["deferred"] and len(seen) == 1
+        return
+    assert report.ok, report.failed
+    first, again = seen
+    assert not again.resumed and again.model == "m2" and again.launch.env[envvars.SESSION] != first.launch.env[envvars.SESSION]
+    row = _row(report, "review-a")
+    assert [h["route"].split()[1] for h in row["hops"]] == ["1/2", "2/2"] and row["answer_rounds"] == 0
+    assert row["skipped_hops"] and row["skipped_hops"][0]["credential"] == "personal"
+
+
+def test_an_answer_round_s_429_moves_the_breaker_and_the_task_to_the_next_hop(tmp_path):
+    def reply(launch: StubLaunch) -> object:
+        if launch.key == "review-a" and launch.resumed:
+            return rate_limited(retry_after_s=600)
+        return asks(Question(command="pytest"), lambda answer: Review(verdict=str(answer)))
+
+    async def flow():
+        t = review("a")
+        async for ask in t.asks():
+            ask.answer(Answer(passed=True))
+        await t
+        later = review("b")
+        async for ask in later.asks():
+            ask.answer(Answer(passed=False))
+        return (await later).verdict
+
+    agent = StubAgent({"review": reply})
+    report = Pipeline(
+        PipelineConfig(FALLBACK), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None
+    ).run(flow, run_id="r")
+    assert report.ok, report.failed
+    row = _row(report, "review-a")
+    assert [(h["route"].split()[1], h["stop"]) for h in row["hops"]] == [("1/2", "rate_limited"), ("2/2", "completed")]
+    # The breaker heard the 429: the next task starts on the second hop.
+    assert {launch.model for launch in agent.launches_of("review-b")} == {"m2"}

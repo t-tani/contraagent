@@ -353,7 +353,7 @@ def _sent_back(row: JournalRow) -> list[list[str]]:
     """The errors each correction of an attempt sent back: every objection of the stop hook,
     and the errors of each correction round (`round_errors` holds one more list after an
     attempt that failed its checks for good, or whose last launch failed)."""
-    rounds = (row.rounds or 1) - 1 - row.continuations
+    rounds = (row.rounds or 1) - 1 - row.continuations - row.answer_rounds
     return [*row.hook_errors, *row.round_errors[: max(rounds, 0)]]
 
 

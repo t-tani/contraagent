@@ -6,7 +6,7 @@ await them alone or together, read their emitted rows to their end or leave them
 the rows and results of several of them through an `Arrivals`, send them notices, read and
 answer their questions, leave them unread or hold them open while the flow awaits the task, and
 run part of the flow in a child flow call. Its tasks are agent tasks the stub agent plays, which
-write their output, emit rows, ask questions and wait for the answers, fail, fail once and are
+write their output, emit rows, ask questions and stop to wait for the answers, fail, fail once and are
 retried, and cost what the script says, and
 Python tasks that return, fail, emit rows and read a notice of flow code. A run has a size of
 its own, some kinds of it cancellable, and sometimes a run spend cap, under which tasks are

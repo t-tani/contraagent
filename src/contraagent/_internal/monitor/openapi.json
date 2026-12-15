@@ -3361,6 +3361,11 @@
             "title": "Continuations",
             "default": 0
           },
+          "answer_rounds": {
+            "type": "integer",
+            "title": "Answer Rounds",
+            "default": 0
+          },
           "round_errors": {
             "items": {
               "items": {

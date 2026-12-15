@@ -157,7 +157,7 @@ theorem CancelClosed.withQueue {cfg : PipelineConfig} {s : PipelineState} (h : C
     (moved : QueueState.Moved s.queue q) {fin : List QueueEvent} (final : q.log <:+ fin)
     (once : ∀ key, queuedOf key fin ≤ 1) : CancelClosed cfg (s.withQueue cfg env q) := by
   intro e mem mark
-  rw [withQueue_queue] at mem
+  rw [withQueue_running] at mem
   obtain ⟨old, held, _, okey, omark⟩ := moved.marked reached.unmarked mem mark
   have closed := h old held omark
   rw [withQueue_noticesOf cfg env s ended, ← okey]
@@ -177,7 +177,7 @@ theorem cancelOne_log (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineSt
   unfold PipelineState.cancelOne
   dsimp only
   have queued : s.queue.log <:+ (s.withQueue cfg env (cancel (s.queueEnv cfg env) s.queue key).1).queue.log := by
-    rw [withQueue_queue]
+    rw [withQueue_log]
     cases found : s.queue.queued.find? (·.task.key == key) with
     | some e => exact (QueueState.cancel_queued _ s.queue key found).1.log
     | none =>
@@ -209,7 +209,7 @@ theorem CancelClosed.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : C
     rw [notRunning] at final ⊢
     simp only [Bool.false_eq_true, ↓reduceIte] at final ⊢
     exact h.withQueue reached ended env (QueueState.cancel_queued _ s.queue key found).1
-      (by rwa [withQueue_queue] at final) once
+      (by rwa [withQueue_log] at final) once
   | none =>
     cases runs : s.queue.running.any (·.task.key == key) with
     | true =>
@@ -227,7 +227,7 @@ theorem CancelClosed.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : C
         dsimp only
         simp only [Nat.sub_self, List.take_zero, List.reverse_nil, List.foldl_nil]
         change e ∈ (s.withQueue cfg env _).queue.running at mem
-        rw [withQueue_queue] at mem
+        rw [withQueue_running] at mem
         obtain ⟨r, held, rfl⟩ := List.mem_map.mp mem
         by_cases isKey : (r.task.key == key) = true
         · simp only [isKey, ↓reduceIte] at other
@@ -245,7 +245,7 @@ theorem CancelClosed.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : C
       unfold addedEvents
       simp only [Nat.sub_self, List.take_zero, List.reverse_nil, List.foldl_nil]
       change e ∈ (s.withQueue cfg env _).queue.running at mem
-      rw [withQueue_queue] at mem
+      rw [withQueue_running] at mem
       exact h e mem mark
 
 theorem CancelClosed.cancelEach {cfg : PipelineConfig} (env : PipelineEnv) {fin : List QueueEvent}
@@ -264,8 +264,8 @@ theorem CancelClosed.cancelEach {cfg : PipelineConfig} (env : PipelineEnv) {fin 
       unfold PipelineState.cancelOne
       dsimp only
       split
-      · exact (withQueue_queue cfg env _ _).symm ▸ Contraagent.Reachable.cancelled _ _ _ reached
-      · exact (withQueue_queue cfg env _ _).symm ▸ Contraagent.Reachable.cancelled _ _ _ reached
+      · exact (withQueue_queue cfg env _ _).reachable (Contraagent.Reachable.cancelled _ _ _ reached)
+      · exact (withQueue_queue cfg env _ _).reachable (Contraagent.Reachable.cancelled _ _ _ reached)
     exact ih _ first queue (ended.cancelOne cfg env key) final
 
 theorem CancelClosed.drive {cfg : PipelineConfig} {s : PipelineState} (h : CancelClosed cfg s)
@@ -284,10 +284,9 @@ theorem CancelClosed.drive {cfg : PipelineConfig} {s : PipelineState} (h : Cance
       ((s.withDriver cfg env driver : PipelineState).withQueue cfg env
         (extend ((s.withDriver cfg env driver : PipelineState).queueEnv cfg env) s.queue
           (made.filter fun task => (newer s.driver.sent driver.sent).contains task.key)))
-    rw [withQueue_queue] at grew
+    rw [withQueue_log] at grew
     exact grew
-  · rw [withQueue_queue]
-    exact extended
+  · exact (withQueue_queue cfg env _ _).reachable extended
 
 theorem CancelClosed.withNotices {cfg : PipelineConfig} {s : PipelineState} (h : CancelClosed cfg s)
     (ended : s.LogsEnded) (key : Key) (change : List NoticeRow → List NoticeRow) (grows : ∀ log, log <+: change log)
@@ -319,7 +318,8 @@ theorem CancelClosed.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : Ca
 closed. -/
 theorem cancelClosed_asksKeep (cfg : PipelineConfig) : AsksKeep cfg (CancelClosed cfg) :=
   ⟨fun _ _ _ h => h, fun _ key _ _ ended h =>
-    h.withNotices ended key _ (Notices.sendAnswer_grows _ _ _ _) fun c => sendAnswer_closed_stays _ _ _ _ c⟩
+    h.withNotices ended key _ (Notices.sendAnswer_grows _ _ _ _) fun c => sendAnswer_closed_stays _ _ _ _ c,
+    wakeAnswered_of fun _ _ _ h => h⟩
 
 /-- In every state a run reaches, when the ids `uuid4` made in the current invocation do not
 collide, every running task that a cancel marked has its key's notices log closed. -/
@@ -402,19 +402,19 @@ theorem Reachable.cancel_closed {cfg : PipelineConfig} {began : PipelineState} {
   | @pass _ _ s env reached ih =>
     intro apart
     have once := (Reachable.pass env reached).queued_once apart
-    rw [withQueue_queue] at once
+    rw [withQueue_log] at once
     exact (ih apart).withQueue reached.components.queue reached.logsEnded env (QueueState.Arrived.pass _ _ _ _).toMoved
       (List.suffix_refl _) once
-  | @done _ _ s env id outcome waitS reached own unskipped plain launch settled ih =>
+  | @done _ _ s env id outcome waitS reached own unskipped plain launch settled asks ih =>
     intro apart
-    have once := (Reachable.done env id outcome waitS reached own unskipped plain launch settled).queued_once apart
-    rw [withQueue_queue] at once
+    have once := (Reachable.done env id outcome waitS reached own unskipped plain launch settled asks).queued_once apart
+    rw [withQueue_log] at once
     exact (ih apart).withQueue reached.components.queue reached.logsEnded env (QueueState.Moved.done _ _ _ _ _ _ _)
       (List.suffix_refl _) once
   | @giveUp _ _ s env reached ih =>
     intro apart
     have once := (Reachable.giveUp env reached).queued_once apart
-    rw [withQueue_queue] at once
+    rw [withQueue_log] at once
     exact (ih apart).withQueue reached.components.queue reached.logsEnded env (QueueState.Arrived.giveUp _ _).toMoved
       (List.suffix_refl _) once
   | take key session point reached runs _ ih =>
@@ -466,8 +466,8 @@ theorem Reachable.cancel_closed {cfg : PipelineConfig} {began : PipelineState} {
       fun ended => handAnswer_closed_stays _ _ _ ended
   | answer key number text reached ih =>
     intro apart; exact (cancelClosed_asksKeep cfg).answer reached.logsEnded (ih apart) key number text
-  | closeQuestions ready lost reached ih =>
-    intro apart; exact (cancelClosed_asksKeep cfg).closeQuestions reached.logsEnded (ih apart) ready lost
+  | closeAsked env ready now lost reached ih =>
+    intro apart; exact (cancelClosed_asksKeep cfg).closeAsked reached.logsEnded (ih apart) env ready now lost
   | iterateAsks env call key reached holds ih =>
     intro apart
     exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
@@ -502,7 +502,7 @@ theorem cancelOne_running (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipeli
   simp only [↓reduceIte]
   refine ⟨fun e mem its => ?_, ?_⟩
   · change e ∈ (s.withQueue cfg env (cancel (s.queueEnv cfg env) s.queue key).1).queue.running at mem
-    rw [withQueue_queue, QueueState.cancel_running _ s.queue key found running] at mem
+    rw [withQueue_running, QueueState.cancel_running _ s.queue key found running] at mem
     obtain ⟨r, _, rfl⟩ := List.mem_map.mp mem
     by_cases isKey : (r.task.key == key) = true
     · simp [isKey]
@@ -543,7 +543,7 @@ theorem Reachable.done_marked {cfg : PipelineConfig} {began : PipelineState} {id
   have queue := h.components.queue
   have mem : e ∈ s.queue.running := List.mem_of_find?_eq_some found
   obtain ⟨_, ⟨rest, log, quiet⟩, none⟩ :=
-    QueueState.done_result cfg.queue (s.queueEnv cfg env) env.now s.queue id outcome waitS found plain
+    QueueState.done_result cfg.queue (s.queueEnv cfg env) env.now s.queue id outcome waitS found plain (.inr mark)
   refine ⟨?_, ?_⟩
   · unfold PipelineState.withQueue
     rw [addedEvents_of (rest := rest ++ [.result (QueueState.doneResult e outcome) e.attempt]) (by rw [log]; simp)]
@@ -551,9 +551,17 @@ theorem Reachable.done_marked {cfg : PipelineConfig} {began : PipelineState} {id
       List.foldl_cons]
     rw [handleAll_journal cfg env _ _ fun event mem => quiet event (List.mem_reverse.mp mem)]
     rfl
-  · rw [withQueue_queue]
-    exact none (.inr mark) (queue.held_known (.inl ⟨e, List.mem_append_right _ mem, rfl⟩))
+  · have alone := none (.inr mark) (queue.held_known (.inl ⟨e, List.mem_append_right _ mem, rfl⟩))
       (queue.running_alone mem)
+    have woken := withQueue_queue cfg env s
+      (Contraagent.done cfg.queue (s.queueEnv cfg env) env.now s.queue id outcome waitS)
+    intro other held
+    rcases List.mem_append.mp held with queued | running
+    · obtain ⟨old, kept, task, _, _⟩ := woken.queued_from other queued
+      rw [← task]
+      exact alone old (List.mem_append_left _ kept)
+    · rw [woken.running] at running
+      exact alone other (List.mem_append_right _ running)
 
 /-- Once the queue holds a task's result, waiting to finish or finished, it holds no task of
 the task's key, queued or running, for the rest of the invocation, when the ids `uuid4` made in

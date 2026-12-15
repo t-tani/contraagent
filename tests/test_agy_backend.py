@@ -10,7 +10,7 @@ import pytest
 
 from contraagent import CredentialError
 from contraagent._internal.backends.agy import catalogue
-from contraagent._internal.backends.agy.backend import LIGHT_AGENT, agent_file, deny_rule, mcp_config
+from contraagent._internal.backends.agy.backend import LIGHT_AGENT, agent_file, deny_rule, mcp_config, server_name, server_words
 from contraagent._internal.backends.agy.hooks import STATE_ENV, command_line
 from contraagent._internal.plugins import hooks
 from contraagent.backends import AgyBackend, Launch, Stop, create_backend
@@ -492,6 +492,38 @@ def test_a_launch_is_run_read_and_leaves_no_conversation(fake, tmp_path):
     backend.discard_session(launch, kept.session_id)
     assert list((data / "conversations").iterdir()) == []
     backend.discard_session(launch, "../../etc")  # not an id: nothing is joined into a path
+
+
+def test_contraagent_s_mcp_server_is_named_apart_in_each_session(fake, tmp_path):
+    """agy keeps each MCP tool's description in a folder named after its server, which every
+    conversation shares: contraagent's own server, whose tools differ from task to task, takes the
+    session's name, which its first prompt tells, and its folder goes as the launch ends."""
+    backend, _, home = fake
+    servers = tmp_path / "servers.mcp.json"
+    servers.write_text(json.dumps({"mcpServers": {"contraagent": {"command": "py", "args": ["-m", "x"]}, "notes": {"url": "https://n"}}}))
+
+    def launch(session: str, **kw) -> Launch:
+        return Launch(prompt="ask", label="t", model="m", cwd=tmp_path, mcp_config=str(servers), env={"CONTRAAGENT_SESSION": session}, **kw)
+
+    first, other = launch("0.ab12cd"), launch("1.ef34ab")
+    argv = backend.argv(first)
+    named = json.loads((Path(flag(argv, "--add-dir")) / ".agents" / "mcp_config.json").read_text(encoding="utf-8"))["mcpServers"]
+    assert sorted(named) == ["contraagent-0-ab12cd", "notes"] and named["contraagent-0-ab12cd"]["args"] == ["-m", "x"]
+    allowed = json.loads(Path(flag(argv, "--settings")).read_text(encoding="utf-8"))["permissions"]["allow"]
+    assert "mcp(contraagent-0-ab12cd/*)" in allowed and "mcp(notes/*)" in allowed
+    assert backend.prepare(first).prompt.endswith(server_words("contraagent-0-ab12cd"))
+    assert server_name(other) == "contraagent-1-ef34ab"
+    # A later round of the session names it alike, and is not told again.
+    assert server_name(launch("0.ab12cd", resume="c1")) == "contraagent-0-ab12cd"
+    assert "contraagent-0-ab12cd" not in backend.prepare(launch("0.ab12cd", resume="c1")).prompt
+    # Outside a session of the runner, a server of that name stays as it is.
+    assert server_name(Launch(prompt="x", label="t", model="m", cwd=tmp_path)) is None
+    # What agy kept of the server's tools goes as the launch ends.
+    kept = home / ".gemini" / "antigravity-cli" / "mcp" / "contraagent-0-ab12cd"
+    kept.mkdir(parents=True)
+    (kept / "ask.json").write_text("{}")
+    backend.run(first)
+    assert not kept.exists()
 
 
 def test_a_long_prompt_reaches_agy_as_one_json_message_on_stdin(fake, tmp_path):

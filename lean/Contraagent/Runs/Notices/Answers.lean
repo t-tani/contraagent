@@ -21,8 +21,8 @@ recorded with its question (`sendAnswer_ended`), and none is handed once the lif
 (`handAnswer_closed`). Flow code sent a notice to a life that holds an answer
 (`notified_of_answer`, `Reachable.notified_answered`), so the run's journal row of an attempt of
 that life says `notified`. While the life goes on and holds an answer to a question, the tool
-hands it as it asks (`handAnswer_found`): a wait for an answer whose answer came ends at the
-tool's next read. The tool hands only an answer that names the emitted life and the number it asks
+hands it as it asks (`handAnswer_found`): a session that goes on once the answer came is handed it
+at the tool's next call. The tool hands only an answer that names the emitted life and the number it asks
 for (`handAnswer_names`), so an answer to a question of an earlier emitted life, kept in the
 current life of a notices log the run could not close, is never handed for a later life's question
 of the same number. A new session is told only answers of its life that a session was handed, to
@@ -300,7 +300,7 @@ theorem handAnswer_closed (session : String) (life question : Nat) (log : List N
   simp [handAnswer, ended]
 
 /-- While the current life goes on and holds an answer to the question, the tool hands it as it
-asks: its wait ends. -/
+asks. -/
 theorem handAnswer_found (session : String) (life question : Nat) (log : List NoticeRow) (running : closed log = false)
     {n : Nat} (found : answerOf life question log = some n) : (handAnswer session life question log).2 = some n := by
   unfold handAnswer

@@ -242,11 +242,17 @@ class Noted(FlowDriver):
         super()._answer_question(key, number, answer)
         self.answers[at] = True
 
-    def close_questions(self) -> list[tuple[str, int]]:
-        at = self.note("closeQuestions", call=None, flag=bool(self._loop.ready()))
-        closed = super().close_questions()
-        self.answers[at] = [[key, number] for key, number in closed]
-        return closed
+    def waits_for_tasks(self) -> bool:
+        at = self.note("waitsForTasks", call=None, flag=bool(self._loop.ready()))
+        quiet = super().waits_for_tasks()
+        self.answers[at] = quiet
+        return quiet
+
+    def closed(self, key: str, number: int) -> None:
+        # The run's close answers as flow code does (`FlowDriverState.answer`).
+        accepted = number < self.asks_given(key) and (key, number) not in self._answered
+        self.note("answer", accepted, call=None, key=key, question=number)
+        super().closed(key, number)
 
     def _source(self, source: Any) -> dict[str, Any]:
         if isinstance(source, flow_module.EmittedRows):
@@ -625,8 +631,10 @@ def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]
                         polled[key] = polled.get(key, 0) + found
                         for _ in range(found):
                             driver.asked(key)
-                if asks:
-                    driver.close_questions()
+                if asks and driver.waits_for_tasks():  # the run's close may answer a question with no value
+                    given = [(key, n) for key in sorted(asks) for n in range(driver.asks_given(key)) if (key, n) not in driver._answered]
+                    if given and rng.random() < 0.5:
+                        driver.closed(*rng.choice(given))
                 rng.shuffle(waits)
                 for key in waits[: rng.randint(1, len(waits))]:
                     flown = board.flying.pop(key)
@@ -660,7 +668,7 @@ def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]
         ]
         shown["arrivalRows"] = [[row.call, row.arrivals, row.place, _item(row.item), row.mark] for row in driver.recorded]
         shown["waits"] = [*driver.waits, driver.waiting()]
-    questions = ("asked", "iterateAsks", "nextAsk", "closeAsks", "answer", "closeQuestions")
+    questions = ("asked", "iterateAsks", "nextAsk", "closeAsks", "answer", "waitsForTasks")
     if any(op["op"] in questions for op in driver.ops):
         shown["asks"] = [[asks._id, asks.key, list(asks.numbers), asks.state] for asks in driver._asks]
         shown["answered"] = [[key, number] for key, number in driver._answered]

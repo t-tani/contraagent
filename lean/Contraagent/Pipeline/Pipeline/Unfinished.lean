@@ -2,6 +2,7 @@ import Contraagent.Pipeline.Pipeline.Notified
 import Contraagent.Pipeline.Pipeline.Retried
 import Contraagent.Dispatch.Queue.Runs
 import Contraagent.Runs.Files.Ended
+import Contraagent.Dispatch.Queue.GoesOn
 
 /-!
 # A resume finds the attempts the end cut
@@ -29,15 +30,20 @@ row that ending it would add is of a key a row of which could not be written; an
 of a task that runs, whose life began or whose kind emits no rows, the run directory holds a
 marker, at a place no later than the rows the journal reads, and the journal, once its line is
 ended, holds no row of the key from that place on, unless a row of the key could not be written
-in the invocation (`Reachable.marked_running`).
-The queue reports a task's start as the task joins those that run, and a result, an end or a
-deferral only of a key no running task has (`Reachable.runs_logged` of the queue), and the run
-handles them in that order. The run's handling of the queue's events, one by one, keeps this
+in the invocation (`Reachable.marked_running`). The same holds of every key of a task that waits,
+queued, for an answer with its attempt going on: a run of it ended with the stop `asked`, and the
+run keeps its marker while it waits and when it runs again (`handle` changes no file for `asked`
+and `continued`). The queue reports a task's start as the task joins those that run with a new
+attempt, and a result, an end or a deferral only of a key no running task and no such waiting
+task has, so its log shows an attempt of the key going on (`attemptIn`,
+`Reachable.attempts_logged` in `Pipeline/Pipeline/GoesOn.lean`), and the run handles them in that
+order. The run's handling of the queue's events, one by one, keeps this
 (`FilesKeep`). With no row that could not be written, the journal's last line is ended and no
 row of a running task's key follows its marker (`Reachable.marked`).
 
 So the resume that follows names as cut the key of every task that ran as the invocation ended,
-its life begun or its kind one that emits no rows (`Reachable.running_unfinished`), and the key
+or waited for an answer, its life begun or its kind one that emits no rows
+(`Reachable.running_unfinished`), and the key
 of a row of such a task whose append was cut before every byte of the row reached the disk
 (`Reachable.appending_unfinished`), unless its marker does not read and the journal holds no row
 of the key. These two assume that no row of the key could not be written in the invocation, as
@@ -49,8 +55,8 @@ and its newline ends the line, so the journal reads the earlier attempt's row af
 power loss follows: the resume finds that row after the marker, does not name the key as cut,
 and reads a row of the key.
 
-Such a row does not make a resume skip the task. Of every key of a task that runs, whose life
-began or whose kind emits no rows, every row that the journal reads after its marker, once its
+Such a row does not make a resume skip the task. Of every key of a task that runs or waits for an
+answer, whose life began or whose kind emits no rows, every row that the journal reads after its marker, once its
 line with no end is ended, is the row of a result of the key that the queue reported in the
 invocation, ok as that result is (`Reachable.revived`). The queue runs the task after that
 result, so it retried it, and the result is not ok (`Reachable.retried_failed`,
@@ -59,7 +65,8 @@ does not retry, and the queue holds no task of the id of a result it does not re
 resume's skip goes by the key's last row, which follows the marker when any row of the key does
 (`lastRow_after`), and only by an ok row. So, when the ids `uuid4` made in the invocation do not
 collide, the resume does not skip a task of the key of a task that ran as the invocation ended,
-its life begun or its kind one that emits no rows, whatever rows of it could not be written
+or waited for an answer, its life begun or its kind one that emits no rows, whatever rows of it
+could not be written
 (`Reachable.running_not_skipped`, with `unfinished_not_skipped` for a key it names as cut),
 unless the run was appending the row of that task's attempt, every byte of it reached the disk,
 and its marker reads. `Pipeline/Pipeline/Kept.lean` follows the results whose row could not be
@@ -273,6 +280,11 @@ theorem handle_deferred (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipeline
       ∧ (handle cfg env s (.deferred task cause)).failed = s.failed :=
   ⟨rfl, rfl, rfl⟩
 
+/-- An asked end changes nothing of the run but the queue: the task waits, its marker kept. -/
+theorem handle_asked (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (task : Task) (number : Nat) :
+    handle cfg env s (.asked task number) = { s with queue := (handle cfg env s (.asked task number)).queue } :=
+  wakeAnswered_shape s cfg task.key number
+
 theorem handle_unfinished (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (event : QueueEvent) :
     (handle cfg env s event).unfinished = s.unfinished :=
   (extends_handle cfg env s event).unfinished
@@ -308,7 +320,7 @@ theorem FilesKeep.withQueue {cfg : PipelineConfig} {U : List Key}
     (h : Q s.queue.log s.journal s.inflight s.failed (s.unbegun cfg)) (grew : s.queue.log <:+ q.log) :
     Q (s.withQueue cfg env q).queue.log (s.withQueue cfg env q).journal (s.withQueue cfg env q).inflight
       (s.withQueue cfg env q).failed ((s.withQueue cfg env q).unbegun cfg) := by
-  rw [withQueue_queue]
+  rw [withQueue_log]
   unfold PipelineState.withQueue
   rw [addedEvents_suffix grew]
   exact keeps.handleAll env _ { s with queue := q } _ u h
@@ -382,7 +394,7 @@ theorem Reachable.unfinished_began {cfg : PipelineConfig} {began : PipelineState
     rw [taskCall_refused refused]
     exact ih
   | pass env _ ih => exact (extends_withQueue cfg env _ _).unfinished.trans ih
-  | done env _ _ _ _ _ _ _ _ _ ih => exact (extends_withQueue cfg env _ _).unfinished.trans ih
+  | done env _ _ _ _ _ _ _ _ _ _ ih => exact (extends_withQueue cfg env _ _).unfinished.trans ih
   | giveUp env _ ih => exact (extends_withQueue cfg env _ _).unfinished.trans ih
   | take _ _ _ _ _ _ ih => exact ih
   | ask _ _ _ _ _ ih => exact ih
@@ -394,10 +406,10 @@ theorem Reachable.unfinished_began {cfg : PipelineConfig} {began : PipelineState
   | notify _ _ _ ih => exact ih
   | resume _ _ _ _ _ _ => rfl
   | question _ _ _ _ _ _ _ ih => exact ih
-  | @pollAsk _ _ s key written _ _ _ ih => rw [pollAsk_step cfg s key written]; exact ih
+  | @pollAsk _ _ s key written _ _ _ ih => rw [(pollAsk_step cfg s key written).shape]; exact ih
   | handAnswer _ _ _ _ _ _ _ ih => exact ih
-  | @answer _ _ s key number text _ ih => rw [answer_step cfg s key number text]; exact ih
-  | @closeQuestions _ _ s ready lost _ ih => rw [closeQuestions_step cfg s ready lost]; exact ih
+  | @answer _ _ s key number text _ ih => rw [(answer_step cfg s key number text).shape]; exact ih
+  | @closeAsked _ _ s env ready now lost _ ih => rw [(closeAsked_step cfg s env ready now lost).shape]; exact ih
   | _ => rename_i ih; exact (extends_drive cfg _ _ _ _).unfinished.trans ih
 
 /-- The queue's poll leaves as it is whether the life of a key could not begin: it changes the
@@ -433,7 +445,7 @@ theorem Reachable.files {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | refused env call decl unit asked after _ reached _ ih =>
     exact keeps.taskCall env reached.unfinished_began (ih keeps start) call decl unit asked after
   | pass env reached ih => exact keeps.withQueue env reached.unfinished_began (ih keeps start) (pass_suffix _ _ _ _)
-  | done env _ _ _ reached _ _ _ _ _ ih =>
+  | done env _ _ _ reached _ _ _ _ _ _ ih =>
     exact keeps.withQueue env reached.unfinished_began (ih keeps start) (done_suffix _ _ _ _ _ _ _)
   | giveUp env reached ih => exact keeps.withQueue env reached.unfinished_began (ih keeps start) (giveUp_suffix _ _)
   | take _ _ _ _ _ _ ih => exact ih keeps start
@@ -464,10 +476,10 @@ theorem Reachable.files {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | addSource env _ _ reached _ ih => exact keeps.drive env reached.unfinished_began (ih keeps start) _ _
   | started env _ reached _ ih => exact keeps.drive env reached.unfinished_began (ih keeps start) _ _
   | question _ _ _ _ _ _ _ ih => exact ih keeps start
-  | @pollAsk _ _ s key written _ _ _ ih => rw [pollAsk_step cfg s key written]; exact ih keeps start
+  | @pollAsk _ _ s key written _ _ _ ih => rw [(pollAsk_step cfg s key written).shape]; exact ih keeps start
   | handAnswer _ _ _ _ _ _ _ ih => exact ih keeps start
-  | @answer _ _ s key number text _ ih => rw [answer_step cfg s key number text]; exact ih keeps start
-  | @closeQuestions _ _ s ready lost _ ih => rw [closeQuestions_step cfg s ready lost]; exact ih keeps start
+  | @answer _ _ s key number text _ ih => rw [(answer_step cfg s key number text).shape]; exact ih keeps start
+  | @closeAsked _ _ s env ready now lost _ ih => rw [(closeAsked_step cfg s env ready now lost).shape]; exact ih keeps start
   | _ => rename_i reached ih; exact keeps.drive _ reached.unfinished_began (ih keeps start) _ _
 
 /-! ## The markers of the tasks that run -/
@@ -491,8 +503,8 @@ theorem Reachable.began_failed {cfg : PipelineConfig} {began : PipelineState} {i
 given the events of the queue the run handled (`seen`) and the keys whose life of emitted rows
 could not begin (`unbegun`). The journal's last line is ended unless an append was cut short.
 The row that ending that line would add is of a key a row of which could not be written. And of
-every key the log `seen` shows running whose life began, or whose kind emits no rows, the
-markers hold one, at a place no later than the rows the journal reads, from which on the
+every key the log `seen` shows an attempt of going on (`attemptIn`) whose life began, or whose
+kind emits no rows, the markers hold one, at a place no later than the rows the journal reads, from which on the
 journal, once its line is ended, holds no row of the key, unless a row of the key could not be
 written. A task whose life could not begin does not start, and writes no marker. -/
 structure JournalKept (cfg : PipelineConfig) (seen : List QueueEvent) (journal : Log) (inflight : List (Key × Nat))
@@ -500,7 +512,7 @@ structure JournalKept (cfg : PipelineConfig) (seen : List QueueEvent) (journal :
   tail : failed = [] → journal.tail = []
   cut : ∀ row ∈ (journalRows cfg.format journal.endLine).drop (journalRows cfg.format journal).length,
     failed.any (·.1 == row.key) = true
-  running : ∀ key, runsIn key seen = true → unbegun key = false →
+  running : ∀ key, attemptIn key seen = true → unbegun key = false →
     ∃ n, (key, n) ∈ inflight ∧ n ≤ (journalRows cfg.format journal).length
       ∧ ((∀ row ∈ (journalRows cfg.format journal.endLine).drop n, row.key ≠ key) ∨ failed.any (·.1 == key) = true)
 
@@ -511,7 +523,7 @@ theorem journalKept_keeps (cfg : PipelineConfig) (U : List Key) : FilesKeep cfg 
     obtain ⟨journal, failed, others, marked⟩ := handle_start cfg env s task attempt running slots
     rw [journal, failed]
     refine ⟨kept.tail, kept.cut, fun key runs begun => ?_⟩
-    simp only [runsIn, Bool.or_eq_true, beq_iff_eq] at runs
+    simp only [attemptIn, Bool.or_eq_true, beq_iff_eq] at runs
     by_cases same : task.key = key
     · subst same
       rcases marked with ⟨inflight, _⟩ | ⟨_, unbegun⟩
@@ -555,7 +567,7 @@ theorem journalKept_keeps (cfg : PipelineConfig) (U : List Key) : FilesKeep cfg 
         · simp only [failedWith, List.any_cons, kept.cut row old, Bool.or_true]
         · rw [new]
           simp [failedWith, PipelineState.rowOf, recordAttempt]
-    · simp only [runsIn, Bool.and_eq_true, bne_iff_ne, ne_eq] at runs
+    · simp only [attemptIn, Bool.and_eq_true, bne_iff_ne, ne_eq] at runs
       obtain ⟨n, mem, le, none⟩ := kept.running key runs.2 begun
       refine ⟨n, mem, Nat.le_trans le grew, ?_⟩
       rcases none with none | had
@@ -576,7 +588,7 @@ theorem journalKept_keeps (cfg : PipelineConfig) (U : List Key) : FilesKeep cfg 
     obtain ⟨journal, inflight, failed⟩ := handle_ended cfg env s r attempt
     rw [journal, inflight, failed]
     refine ⟨kept.tail, kept.cut, fun key runs begun => ?_⟩
-    simp only [runsIn, Bool.and_eq_true, bne_iff_ne, ne_eq] at runs
+    simp only [attemptIn, Bool.and_eq_true, bne_iff_ne, ne_eq] at runs
     obtain ⟨n, mem, le, none⟩ := kept.running key runs.2 begun
     refine ⟨n, ?_, le, none⟩
     split
@@ -586,7 +598,7 @@ theorem journalKept_keeps (cfg : PipelineConfig) (U : List Key) : FilesKeep cfg 
     obtain ⟨journal, inflight, failed⟩ := handle_deferred cfg env s task cause
     rw [journal, inflight, failed]
     refine ⟨kept.tail, kept.cut, fun key runs begun => ?_⟩
-    simp only [runsIn, Bool.and_eq_true, bne_iff_ne, ne_eq] at runs
+    simp only [attemptIn, Bool.and_eq_true, bne_iff_ne, ne_eq] at runs
     obtain ⟨n, mem, le, none⟩ := kept.running key runs.2 begun
     refine ⟨n, ?_, le, none⟩
     split
@@ -597,14 +609,18 @@ theorem journalKept_keeps (cfg : PipelineConfig) (U : List Key) : FilesKeep cfg 
   | retry task stop waitS => exact ⟨kept.tail, kept.cut, fun key runs => kept.running key runs⟩
   | throttle task slots => exact ⟨kept.tail, kept.cut, fun key runs => kept.running key runs⟩
   | finished r => exact ⟨kept.tail, kept.cut, fun key runs => kept.running key runs⟩
+  | continued task attempt running slots => exact ⟨kept.tail, kept.cut, fun key runs => kept.running key runs⟩
+  | asked task number =>
+    rw [handle_asked]
+    exact ⟨kept.tail, kept.cut, fun key runs => kept.running key runs⟩
 
-/-- The journal's last line is ended; and of every key the log `seen` shows running whose life
-began, or whose kind emits no rows, the markers hold one, at a place no later than the rows the
+/-- The journal's last line is ended; and of every key the log `seen` shows an attempt of going
+on (`attemptIn`) whose life began, or whose kind emits no rows, the markers hold one, at a place no later than the rows the
 journal reads, from which on the journal holds no row of the key. -/
 def MarkedRunning (cfg : PipelineConfig) (seen : List QueueEvent) (journal : Log) (inflight : List (Key × Nat))
     (unbegun : Key → Bool) : Prop :=
   journal.tail = []
-    ∧ ∀ key, runsIn key seen = true → unbegun key = false →
+    ∧ ∀ key, attemptIn key seen = true → unbegun key = false →
       ∃ n, (key, n) ∈ inflight ∧ n ≤ (journalRows cfg.format journal).length
         ∧ ∀ row ∈ (journalRows cfg.format journal).drop n, row.key ≠ key
 
@@ -627,7 +643,7 @@ theorem markedRunning_keeps (cfg : PipelineConfig) (U : List Key) :
     obtain ⟨tail, marked⟩ := marked whole
     rw [journal]
     refine ⟨tail, fun key runs begun => ?_⟩
-    simp only [runsIn, Bool.or_eq_true, beq_iff_eq] at runs
+    simp only [attemptIn, Bool.or_eq_true, beq_iff_eq] at runs
     by_cases same : task.key = key
     · subst same
       rcases started with ⟨inflight, _⟩ | ⟨_, unbegun⟩
@@ -650,7 +666,7 @@ theorem markedRunning_keeps (cfg : PipelineConfig) (U : List Key) :
       rw [journal, inflight]
       have rows := journalRows_record cfg s.journal (s.rowOf cfg env r) tail
       refine ⟨journalRows_whole_ended cfg.format s.journal _ appended, fun key runs begun => ?_⟩
-      simp only [runsIn, Bool.and_eq_true, bne_iff_ne, ne_eq] at runs
+      simp only [attemptIn, Bool.and_eq_true, bne_iff_ne, ne_eq] at runs
       obtain ⟨n, mem, le, none⟩ := running key runs.2 begun
       rw [Log.append_enough s.journal _ appended, rows]
       refine ⟨n, mem, by rw [List.length_append]; omega, fun row held => ?_⟩
@@ -666,7 +682,7 @@ theorem markedRunning_keeps (cfg : PipelineConfig) (U : List Key) :
     obtain ⟨tail, marked⟩ := marked whole
     rw [journal, inflight]
     refine ⟨tail, fun key runs begun => ?_⟩
-    simp only [runsIn, Bool.and_eq_true, bne_iff_ne, ne_eq] at runs
+    simp only [attemptIn, Bool.and_eq_true, bne_iff_ne, ne_eq] at runs
     obtain ⟨n, mem, le, none⟩ := marked key runs.2 begun
     refine ⟨n, ?_, le, none⟩
     split
@@ -678,7 +694,7 @@ theorem markedRunning_keeps (cfg : PipelineConfig) (U : List Key) :
     obtain ⟨tail, marked⟩ := marked whole
     rw [journal, inflight]
     refine ⟨tail, fun key runs begun => ?_⟩
-    simp only [runsIn, Bool.and_eq_true, bne_iff_ne, ne_eq] at runs
+    simp only [attemptIn, Bool.and_eq_true, bne_iff_ne, ne_eq] at runs
     obtain ⟨n, mem, le, none⟩ := marked key runs.2 begun
     refine ⟨n, ?_, le, none⟩
     split
@@ -689,27 +705,44 @@ theorem markedRunning_keeps (cfg : PipelineConfig) (U : List Key) :
   | retry task stop waitS => exact marked whole
   | throttle task slots => exact marked whole
   | finished r => exact marked whole
+  | continued task attempt running slots => exact marked whole
+  | asked task number =>
+    rw [handle_asked] at whole ⊢
+    exact marked whole
 
 /-- In every state an invocation reaches, what `JournalKept` says of the queue's log. -/
 theorem Reachable.journalKept {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) : JournalKept cfg s.queue.log s.journal s.inflight s.failed (s.unbegun cfg) := by
   refine h.files (journalKept_keeps cfg _) ⟨fun _ => h.began_tail, fun row held => ?_, fun _ runs => by
-    simp [runsIn] at runs⟩
+    simp [attemptIn] at runs⟩
   rw [Log.endLine_ended h.began_tail, List.drop_length] at held
   cases held
 
-/-- In every state an invocation reaches, of every key of a task that runs, whose life of
-emitted rows began or whose kind emits none (`unbegun`), the markers hold one, at a place no
-later than the rows the journal reads, from which on the journal holds no row of the key once
-its line with no end is ended, unless a row of the key could not be written in the invocation
-(`rowFailed`). A task whose life could not begin does not start, and writes no marker. -/
+/-- In every state an invocation reaches, the log shows an attempt going on of the key of every
+task that runs, and of every queued task whose attempt goes on while it waits for an answer
+(`Reachable.attempts_logged` of the queue). -/
+theorem Reachable.attempt_logged {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
+    (h : Reachable cfg began ids s) {e : QueueEntry}
+    (held : e ∈ s.queue.running ∨ (e ∈ s.queue.queued ∧ e.question.isSome = true)) :
+    attemptIn e.task.key s.queue.log = true := by
+  rcases held with mem | ⟨mem, asks⟩
+  · exact h.components.queue.attempts_logged.running e mem
+  · exact h.components.queue.attempts_logged.queued e mem asks
+
+/-- In every state an invocation reaches, of every key of a task that runs or waits, queued, for
+an answer with its attempt going on, whose life of emitted rows began or whose kind emits none
+(`unbegun`), the markers hold one, at a place no later than the rows the journal reads, from
+which on the journal holds no row of the key once its line with no end is ended, unless a row of
+the key could not be written in the invocation (`rowFailed`). A task whose life could not begin
+does not start, and writes no marker. -/
 theorem Reachable.marked_running {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) :
-    ∀ e ∈ s.queue.running, s.unbegun cfg e.task.key = false →
+    ∀ e, (e ∈ s.queue.running ∨ (e ∈ s.queue.queued ∧ e.question.isSome = true)) →
+      s.unbegun cfg e.task.key = false →
       ∃ n, (e.task.key, n) ∈ s.inflight ∧ n ≤ (journalRows cfg.format s.journal).length
         ∧ ((∀ row ∈ (journalRows cfg.format s.journal.endLine).drop n, row.key ≠ e.task.key)
           ∨ s.rowFailed e.task.key = true) :=
-  fun e mem begun => h.journalKept.running e.task.key (h.components.queue.runs_logged e mem) begun
+  fun _ held begun => h.journalKept.running _ (h.attempt_logged held) begun
 
 /-- In every state an invocation reaches in which no journal row could not be written, the
 journal's last line is ended, and of every key of a task that runs, whose life of emitted rows
@@ -731,7 +764,7 @@ theorem Reachable.marked {cfg : PipelineConfig} {began : PipelineState} {ids : L
           ∧ ∀ row ∈ (journalRows cfg.format s.journal).drop n, row.key ≠ e.task.key := by
   have tail := h.journalKept.tail whole
   refine ⟨tail, fun e mem begun => ?_⟩
-  obtain ⟨n, marked, le, none⟩ := h.marked_running e mem begun
+  obtain ⟨n, marked, le, none⟩ := h.marked_running e (.inl mem) begun
   refine ⟨n, marked, le, ?_⟩
   rcases none with none | failed
   · rw [Log.endLine_ended tail] at none
@@ -762,6 +795,7 @@ theorem markersOnce_keeps (cfg : PipelineConfig) (U : List Key) :
     split
     · exact once
     · exact once.sublist (List.Sublist.map _ List.filter_sublist)
+  | asked task number => rw [handle_asked]; exact once
   | _ => exact once
 
 /-- In every state a run reaches, the markers hold one marker of each key. -/
@@ -778,7 +812,7 @@ theorem Reachable.markersOnce {cfg : PipelineConfig} {began : PipelineState} {id
   | pass env reached ih =>
     exact (markersOnce_keeps cfg _).withQueue (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) env
       reached.unfinished_began ih (pass_suffix _ _ _ _)
-  | done env _ _ _ reached _ _ _ _ _ ih =>
+  | done env _ _ _ reached _ _ _ _ _ _ ih =>
     exact (markersOnce_keeps cfg _).withQueue (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) env
       reached.unfinished_began ih (done_suffix _ _ _ _ _ _ _)
   | giveUp env reached ih =>
@@ -821,10 +855,10 @@ theorem Reachable.markersOnce {cfg : PipelineConfig} {began : PipelineState} {id
     exact (markersOnce_keeps cfg _).drive (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) env
       reached.unfinished_began ih _ _
   | question _ _ _ _ _ _ _ ih => exact ih
-  | @pollAsk _ _ s key written _ _ _ ih => rw [pollAsk_step cfg s key written]; exact ih
+  | @pollAsk _ _ s key written _ _ _ ih => rw [(pollAsk_step cfg s key written).shape]; exact ih
   | handAnswer _ _ _ _ _ _ _ ih => exact ih
-  | @answer _ _ s key number text _ ih => rw [answer_step cfg s key number text]; exact ih
-  | @closeQuestions _ _ s ready lost _ ih => rw [closeQuestions_step cfg s ready lost]; exact ih
+  | @answer _ _ s key number text _ ih => rw [(answer_step cfg s key number text).shape]; exact ih
+  | @closeAsked _ _ s env ready now lost _ ih => rw [(closeAsked_step cfg s env ready now lost).shape]; exact ih
   | _ =>
     rename_i reached ih
     exact (markersOnce_keeps cfg _).drive (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) _
@@ -845,22 +879,22 @@ theorem RowOfResult.cons {seen : List QueueEvent} {row : JournalRow} (h : RowOfR
 /-- What holds of the rows of results whose append failed, given the events of the queue the
 run handled (`seen`). The row that ending the journal's line with no end would add is the row of
 a result `seen` tells of, of a key a row of which could not be written. And of every key the log
-`seen` shows running whose life began, or whose kind emits no rows, the markers hold one, at a
-place no later than the rows the journal reads, from which on every row of the key that the
+`seen` shows an attempt of going on (`attemptIn`) whose life began, or whose kind emits no rows,
+the markers hold one, at a place no later than the rows the journal reads, from which on every row of the key that the
 journal reads once its line is ended is such a row: the task's marker was written while that row
 was the journal's line with no end, and a later append of another key's row ended the line. -/
 structure JournalRevived (cfg : PipelineConfig) (seen : List QueueEvent) (journal : Log) (inflight : List (Key × Nat))
     (failed : List (Key × Option Nat)) (unbegun : Key → Bool) : Prop where
   cut : ∀ row ∈ (journalRows cfg.format journal.endLine).drop (journalRows cfg.format journal).length,
     RowOfResult seen row ∧ failed.any (·.1 == row.key) = true
-  running : ∀ key, runsIn key seen = true → unbegun key = false →
+  running : ∀ key, attemptIn key seen = true → unbegun key = false →
     ∃ n, (key, n) ∈ inflight ∧ n ≤ (journalRows cfg.format journal).length
       ∧ ∀ row ∈ (journalRows cfg.format journal.endLine).drop n, row.key = key →
         RowOfResult seen row ∧ failed.any (·.1 == key) = true
 
 theorem journalRevived_keeps (cfg : PipelineConfig) (U : List Key) : FilesKeep cfg U (JournalRevived cfg) := by
   intro env s event seen _ kept
-  have quiet : ∀ key, runsIn key seen = true → s.unbegun cfg key = false →
+  have quiet : ∀ key, attemptIn key seen = true → s.unbegun cfg key = false →
       ∃ n, (key, n) ∈ s.inflight ∧ n ≤ (journalRows cfg.format s.journal).length
         ∧ ∀ row ∈ (journalRows cfg.format s.journal.endLine).drop n, row.key = key →
           RowOfResult (event :: seen) row ∧ s.failed.any (·.1 == key) = true :=
@@ -874,7 +908,7 @@ theorem journalRevived_keeps (cfg : PipelineConfig) (U : List Key) : FilesKeep c
     obtain ⟨journal, failed, others, marked⟩ := handle_start cfg env s task attempt running slots
     rw [journal, failed]
     refine ⟨cut, fun key runs begun => ?_⟩
-    simp only [runsIn, Bool.or_eq_true, beq_iff_eq] at runs
+    simp only [attemptIn, Bool.or_eq_true, beq_iff_eq] at runs
     by_cases same : task.key = key
     · subst same
       rcases marked with ⟨inflight, _⟩ | ⟨_, unbegun⟩
@@ -915,7 +949,7 @@ theorem journalRevived_keeps (cfg : PipelineConfig) (U : List Key) : FilesKeep c
           exact ⟨of, by simp only [failedWith, List.any_cons, had, Bool.or_true]⟩
         · rw [new]
           exact ⟨own, by simp [failedWith, PipelineState.rowOf, recordAttempt]⟩
-    · simp only [runsIn, Bool.and_eq_true, bne_iff_ne, ne_eq] at runs
+    · simp only [attemptIn, Bool.and_eq_true, bne_iff_ne, ne_eq] at runs
       obtain ⟨n, mem, le, rows⟩ := quiet key runs.2 begun
       refine ⟨n, mem, Nat.le_trans le grew, fun row held its => ?_⟩
       rw [journalRows_endLine_append] at held
@@ -932,7 +966,7 @@ theorem journalRevived_keeps (cfg : PipelineConfig) (U : List Key) : FilesKeep c
     obtain ⟨journal, inflight, failed⟩ := handle_ended cfg env s r attempt
     rw [journal, inflight, failed]
     refine ⟨cut, fun key runs begun => ?_⟩
-    simp only [runsIn, Bool.and_eq_true, bne_iff_ne, ne_eq] at runs
+    simp only [attemptIn, Bool.and_eq_true, bne_iff_ne, ne_eq] at runs
     obtain ⟨n, mem, le, rows⟩ := quiet key runs.2 begun
     refine ⟨n, ?_, le, rows⟩
     split
@@ -942,7 +976,7 @@ theorem journalRevived_keeps (cfg : PipelineConfig) (U : List Key) : FilesKeep c
     obtain ⟨journal, inflight, failed⟩ := handle_deferred cfg env s task cause
     rw [journal, inflight, failed]
     refine ⟨cut, fun key runs begun => ?_⟩
-    simp only [runsIn, Bool.and_eq_true, bne_iff_ne, ne_eq] at runs
+    simp only [attemptIn, Bool.and_eq_true, bne_iff_ne, ne_eq] at runs
     obtain ⟨n, mem, le, rows⟩ := quiet key runs.2 begun
     refine ⟨n, ?_, le, rows⟩
     split
@@ -953,10 +987,15 @@ theorem journalRevived_keeps (cfg : PipelineConfig) (U : List Key) : FilesKeep c
   | retry task stop waitS => exact ⟨cut, fun key runs => quiet key runs⟩
   | throttle task slots => exact ⟨cut, fun key runs => quiet key runs⟩
   | finished r => exact ⟨cut, fun key runs => quiet key runs⟩
+  | continued task attempt running slots => exact ⟨cut, fun key runs => quiet key runs⟩
+  | asked task number =>
+    rw [handle_asked]
+    exact ⟨cut, fun key runs => quiet key runs⟩
 
-/-- In every state an invocation reaches, of every key of a task that runs, whose life of
-emitted rows began or whose kind emits none, the markers hold one, at a place no later than the
-rows the journal reads, from which on every row of the key that the journal reads once its line
+/-- In every state an invocation reaches, of every key of a task that runs or waits, queued, for
+an answer with its attempt going on, whose life of emitted rows began or whose kind emits none,
+the markers hold one, at a place no later than the rows the journal reads, from which on every
+row of the key that the journal reads once its line
 with no end is ended is the row of a result of the key that the queue reported in the
 invocation, ok as that result is, and a row of the key could not be written in the invocation.
 Such a row is one whose append failed after every byte of it but the newline reached the disk,
@@ -964,18 +1003,19 @@ before the task started again; the start marked the rows the journal read then, 
 count that line, and a later append of another key's row ended it. -/
 theorem Reachable.revived {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) :
-    ∀ e ∈ s.queue.running, s.unbegun cfg e.task.key = false →
+    ∀ e, (e ∈ s.queue.running ∨ (e ∈ s.queue.queued ∧ e.question.isSome = true)) →
+      s.unbegun cfg e.task.key = false →
       ∃ n, (e.task.key, n) ∈ s.inflight ∧ n ≤ (journalRows cfg.format s.journal).length
         ∧ ∀ row ∈ (journalRows cfg.format s.journal.endLine).drop n, row.key = e.task.key →
           s.rowFailed e.task.key = true
             ∧ ∃ r a, QueueEvent.result r a ∈ s.queue.log ∧ r.task.key = e.task.key ∧ r.ok = row.ok
               ∧ r.stop = row.stop := by
   have kept : JournalRevived cfg s.queue.log s.journal s.inflight s.failed (s.unbegun cfg) := by
-    refine h.files (journalRevived_keeps cfg _) ⟨fun row held => ?_, fun _ runs => by simp [runsIn] at runs⟩
+    refine h.files (journalRevived_keeps cfg _) ⟨fun row held => ?_, fun _ runs => by simp [attemptIn] at runs⟩
     rw [Log.endLine_ended h.began_tail, List.drop_length] at held
     cases held
-  intro e mem begun
-  obtain ⟨n, marked, le, rows⟩ := kept.running e.task.key (h.components.queue.runs_logged e mem) begun
+  intro e held begun
+  obtain ⟨n, marked, le, rows⟩ := kept.running e.task.key (h.attempt_logged held) begun
   refine ⟨n, marked, le, fun row held its => ?_⟩
   obtain ⟨⟨r, a, told, rkey, rok, rstop⟩, failed⟩ := rows row held its
   exact ⟨failed, r, a, told, rkey.trans its, rok, rstop⟩
@@ -1044,6 +1084,7 @@ theorem markersBelow_keeps (cfg : PipelineConfig) (U : List Key) :
     split at held
     · exact below m held
     · exact below m (List.mem_filter.mp held).1
+  | asked task number => rw [handle_asked]; exact below
   | _ => exact below
 
 /-- In every state a run reaches, the places the markers hold are no later than the rows the
@@ -1067,7 +1108,7 @@ theorem Reachable.markers_below {cfg : PipelineConfig} {began : PipelineState} {
     exact (markersBelow_keeps cfg _).withQueue
       (Q := fun _ journal inflight _ _ => ∀ m ∈ inflight, m.2 ≤ (journalRows cfg.format journal).length) env
       reached.unfinished_began ih (pass_suffix _ _ _ _)
-  | done env _ _ _ reached _ _ _ _ _ ih =>
+  | done env _ _ _ reached _ _ _ _ _ _ ih =>
     exact (markersBelow_keeps cfg _).withQueue
       (Q := fun _ journal inflight _ _ => ∀ m ∈ inflight, m.2 ≤ (journalRows cfg.format journal).length) env
       reached.unfinished_began ih (done_suffix _ _ _ _ _ _ _)
@@ -1126,10 +1167,10 @@ theorem Reachable.markers_below {cfg : PipelineConfig} {began : PipelineState} {
       (Q := fun _ journal inflight _ _ => ∀ m ∈ inflight, m.2 ≤ (journalRows cfg.format journal).length) env
       reached.unfinished_began ih _ _
   | question _ _ _ _ _ _ _ ih => exact ih
-  | @pollAsk _ _ s key written _ _ _ ih => rw [pollAsk_step cfg s key written]; exact ih
+  | @pollAsk _ _ s key written _ _ _ ih => rw [(pollAsk_step cfg s key written).shape]; exact ih
   | handAnswer _ _ _ _ _ _ _ ih => exact ih
-  | @answer _ _ s key number text _ ih => rw [answer_step cfg s key number text]; exact ih
-  | @closeQuestions _ _ s ready lost _ ih => rw [closeQuestions_step cfg s ready lost]; exact ih
+  | @answer _ _ s key number text _ ih => rw [(answer_step cfg s key number text).shape]; exact ih
+  | @closeAsked _ _ s env ready now lost _ ih => rw [(closeAsked_step cfg s env ready now lost).shape]; exact ih
   | _ =>
     rename_i reached ih
     exact (markersBelow_keeps cfg _).drive
@@ -1152,9 +1193,9 @@ theorem readMarker_key {rows : List JournalRow} {marker read : Key × Nat} {read
     · cases is; rfl
     · cases is
 
-/-- Every key whose task runs as an invocation ends, whose life of emitted rows began or whose
-kind emits none (`unbegun`), when no journal row of the key could not be written in the
-invocation, is one the resume names as cut (`unfinishedKeys`), so that it is not skipped
+/-- Every key whose task runs as an invocation ends, or waits, queued, for an answer with its
+attempt going on, whose life of emitted rows began or whose kind emits none (`unbegun`), when no
+journal row of the key could not be written in the invocation, is one the resume names as cut (`unfinishedKeys`), so that it is not skipped
 (`unfinished_not_skipped`), or one of which the journal the resume reads holds no row: unless
 the run was appending the row of that task's attempt, every byte of it reached the disk, and the
 task's marker reads. A task whose life could not begin did not start, and wrote no marker.
@@ -1170,7 +1211,8 @@ skip the task on it either (`Reachable.running_not_skipped`), with no hypothesis
 that could not be written. -/
 theorem Reachable.running_unfinished {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s)
-    (env : PipelineEnv) (appending : Option TaskResult) {e : QueueEntry} (runs : e ∈ s.queue.running)
+    (env : PipelineEnv) (appending : Option TaskResult) {e : QueueEntry}
+    (runs : e ∈ s.queue.running ∨ (e ∈ s.queue.queued ∧ e.question.isSome = true))
     (begun : s.unbegun cfg e.task.key = false) (whole : s.rowFailed e.task.key = false)
     (cut : ∀ r, appending = some r → r.task.key = e.task.key →
       env.written < (cfg.format.render (s.rowOf cfg env r)).length ∨ env.markerUnread e.task.key = true) :
@@ -1231,7 +1273,8 @@ theorem lastRow_after {rows : List JournalRow} {row : JournalRow} (last : row �
     exact absurd same (none other (List.mem_of_mem_drop held))
 
 /-- So a resume's skip, whatever else it reads, does not skip a task of the key of a task that
-ran as the invocation ended, its life begun or its kind one that emits no rows, unless the run
+ran as the invocation ended, or waited, queued, for an answer with its attempt going on, its life
+begun or its kind one that emits no rows, unless the run
 was appending the row of that task's attempt, every byte of it reached the disk, and the task's
 marker reads; when the ids `uuid4` made in the invocation do not collide. The key is one the
 resume names as cut (`unfinished_not_skipped`); or its marker does not read and the rows hold no
@@ -1244,7 +1287,8 @@ task after that result, so it retried it, and the result is not ok
 not skip the task. -/
 theorem Reachable.running_not_skipped {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup)
-    (env : PipelineEnv) (appending : Option TaskResult) {e : QueueEntry} (runs : e ∈ s.queue.running)
+    (env : PipelineEnv) (appending : Option TaskResult) {e : QueueEntry}
+    (runs : e ∈ s.queue.running ∨ (e ∈ s.queue.queued ∧ e.question.isSome = true))
     (begun : s.unbegun cfg e.task.key = false)
     (cut : ∀ r, appending = some r → r.task.key = e.task.key →
       env.written < (cfg.format.render (s.rowOf cfg env r)).length ∨ env.markerUnread e.task.key = true)
@@ -1292,7 +1336,11 @@ theorem Reachable.running_not_skipped {cfg : PipelineConfig} {began : PipelineSt
       rcases mem_drop_append below _ after with old | new
       · -- A row the journal held once its line was ended: of a result the queue retried.
         obtain ⟨_, r, a, told, rkey, rok, _⟩ := revived row old rowKey
-        have failed := h.retried_failed apart told (List.mem_append_right _ runs) rkey.symm
+        have held : e ∈ s.queue.queued ++ s.queue.running := by
+          rcases runs with mem | ⟨mem, _⟩
+          · exact List.mem_append_right _ mem
+          · exact List.mem_append_left _ mem
+        have failed := h.retried_failed apart told held rkey.symm
         rw [rok, ok] at failed
         cases failed
       · -- Not the row the run was appending: it did not reach the disk, or the marker reads.
@@ -1328,7 +1376,7 @@ theorem Reachable.appending_unfinished {cfg : PipelineConfig} {began : PipelineS
       ∨ ∀ row ∈ journalRows cfg.format (s.resume cfg env (some r)).journal, row.key ≠ r.task.key := by
   obtain ⟨e, runs, its⟩ := running
   rw [its] at begun whole ⊢
-  refine h.running_unfinished env (some r) runs begun whole fun r' is _ => ?_
+  refine h.running_unfinished env (some r) (.inl runs) begun whole fun r' is _ => ?_
   cases is
   exact .inl short
 
@@ -1394,7 +1442,7 @@ theorem Reachable.skipped_unrun {cfg : PipelineConfig} {earlier : PipelineState}
       (ended.resume cfg env appending).lastRows {} result.task).2 = true := by
     rw [← h.lastRows_began, ← h.unfinished_began]
     exact skips
-  rw [before.running_not_skipped apart env appending runs begun cut _ {} result.task same.symm] at accepted
+  rw [before.running_not_skipped apart env appending (.inl runs) begun cut _ {} result.task same.symm] at accepted
   cases accepted
 
 end PipelineState

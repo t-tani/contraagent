@@ -36,7 +36,7 @@ from pydantic import BaseModel, RootModel, TypeAdapter, ValidationError
 from typing_extensions import TypeVar  # a default (PEP 696) before Python 3.13
 
 from contraagent._internal.contracts.input_file import ROOTS
-from contraagent._internal.contracts.mcp_server import EMIT_TOOL
+from contraagent._internal.contracts.mcp_server import ASK_TOOL, EMIT_TOOL
 from contraagent._internal.contracts.mcp_server import SERVER as MCP_SERVER
 from contraagent._internal.contracts.pointers import schema_error, syntax_error
 from contraagent._internal.contracts.rows import is_rows, rows_file, rows_model
@@ -761,11 +761,14 @@ def agent_task(
     (`tools=()`) has no MCP server, so it cannot emit rows. The model's schema is part of the
     kind's digest.
     `asks`, `answers`: pydantic models, those of a question the task asks the flow while it runs
-    and of the flow's answer to it, given together. The task waits for the answer, which flow
-    code sends (`Pending.asks()`, `Ask.answer`; `contraagent docs tasks`, questions); the stub
-    agent asks with `contraagent.testing.asks`. Define the models at the top level of an
-    importable module, as an output model. A light launch (`tools=()`) cannot ask. Their schemas
-    are part of the kind's digest.
+    and of the flow's answer to it, given together. The coding agent asks through the `ask` tool
+    of contraagent's own MCP server, which returns at once; when the answer has not come, the
+    agent ends its turn, the task waits for the answer, which flow code sends (`Pending.asks()`,
+    `Ask.answer`), and then its session resumes in an answer round (`contraagent docs tasks`,
+    questions); the stub agent asks with `contraagent.testing.asks`. Define the models at the
+    top level of an importable module, as an output model. A role that names its tools
+    (`tools:`) names `mcp__contraagent__ask` among them, or this raises; a light launch
+    (`tools=()`) cannot ask. Their schemas are part of the kind's digest.
     `requires`: traits the credential it runs under must carry (`["zdr"]` for a
     task whose data may only go to a zero-data-retention organization). Which
     credential that is, is the config's to say; a route that does not satisfy
@@ -1005,8 +1008,8 @@ def agent_task(
     resolved_role = loaded.resolve_role(role) if loaded is not None else role
     if checked_tools == () and loaded is not None and resolved_role is None:
         raise TypeError(f"agent_task({kind!r}): tools=() takes its system prompt from the role, and {loaded.root} defines none")
-    if emits is not None and loaded is not None and resolved_role is not None:
-        problem = role_emit_problem(loaded, resolved_role)
+    if loaded is not None and resolved_role is not None:
+        problem = role_tools_problem(loaded, resolved_role, emits=emits is not None, asks=asks is not None)
         if problem:
             raise PluginError(f"agent_task({kind!r}): {problem}")
     return AgentTask(
@@ -1074,9 +1077,9 @@ def _check_asks(where: str, asks: Any, answers: Any, tools: tuple[str, ...] | No
         )
 
 
-#: The names in a role's `tools:` that allow the emit tool: the tool itself, every tool of
-#: contraagent's MCP server, and a pattern of them all.
-EMIT_ALLOWED = (EMIT_TOOL, f"mcp__{MCP_SERVER}", f"mcp__{MCP_SERVER}__*")
+#: The names in a role's `tools:` that allow every tool of contraagent's MCP server: the
+#: server, and a pattern of all its tools. A role that names neither names each tool it uses.
+SERVER_ALLOWED = (f"mcp__{MCP_SERVER}", f"mcp__{MCP_SERVER}__*")
 
 
 def role_tools(text: str) -> list[str] | None:
@@ -1102,19 +1105,29 @@ def role_tools(text: str) -> list[str] | None:
     return None
 
 
-def role_emit_problem(plugin: Plugin, role: str) -> str:
-    """Why the role `role` of `plugin` cannot emit rows, or ''. A role whose frontmatter names
-    its tools (`role_tools`) has those alone on Claude Code (opencode allows the emit tool
-    itself), so it names the emit tool too, or a name that allows it (`EMIT_ALLOWED`)."""
+def role_tools_problem(plugin: Plugin, role: str, *, emits: bool, asks: bool) -> str:
+    """Why the role `role` of `plugin` cannot use the tools of contraagent's MCP server its kind
+    needs, the `emit` tool when it emits rows (`emits`) and the `ask` tool when it asks
+    questions (`asks`), or ''. A role whose frontmatter names its tools (`role_tools`) has those
+    alone on Claude Code (opencode allows the server's tools itself), so it names each such
+    tool too, or a name that allows them all (`SERVER_ALLOWED`)."""
+    needed = [(tool, what) for tool, what, wanted in ((EMIT_TOOL, "emits rows", emits), (ASK_TOOL, "asks questions", asks)) if wanted]
+    if not needed:
+        return ""
     try:
         tools = role_tools(plugin.role_file(role).read_text(encoding="utf-8"))
     except OSError:
         return ""
-    if not tools or any(t in EMIT_ALLOWED for t in tools):
+    if not tools or any(t in SERVER_ALLOWED for t in tools):
         return ""
+    missing = [(tool, what) for tool, what in needed if tool not in tools]
+    if not missing:
+        return ""
+    through = " and ".join(f"{what} through the tool {tool}" for tool, what in missing)
+    names = ", ".join(tool for tool, _ in missing)
     return (
-        f"emits rows through the tool {EMIT_TOOL}, and its role {plugin.role_file(role).as_posix()} names its tools "
-        f"without it (tools: {', '.join(tools)}): add {EMIT_TOOL} to that list"
+        f"{through}, and its role {plugin.role_file(role).as_posix()} names its tools "
+        f"without {'it' if len(missing) == 1 else 'them'} (tools: {', '.join(tools)}): add {names} to that list"
     )
 
 

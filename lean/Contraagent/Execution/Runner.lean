@@ -19,6 +19,15 @@ the attempt ends, with the result of its last launch, or deferred when it launch
 a hop, so the attempt takes no probe it would not use. No fresh attempt follows a deferred
 attempt, nor one after which the run spent its cap (`AttemptResult.afterRunSpend`).
 
+A launch whose agent ended its turn while the task's life held a question whose answer no
+session was handed (`Launched.asked`) ends the attempt with the stop `asked` and the question's
+number (`AttemptResult.waiting`): the queue holds the task until the answer comes, and no fresh attempt
+follows. Once the answer came, the runner goes on with the same attempt (`RetryConfig.continued`):
+its session resumed, or, where it cannot be, a fresh session told the life's questions and their
+answers; the task's spend, its attempts and its life go on as they were. The prompt of the round
+that goes on is left out, and so is where its walk goes on: the code pins it to the hop it asked
+on and asks that hop's rests, the spend caps and the breaker as of any round.
+
 One round of the code's loop is `choose`, up to the launch, and `landed`, after it. Both
 take what the round reads from outside (`HopOutside`): whether the run spent its run spend cap
 as the round began, whether the task was cancelled, the clock, which credentials rest, what the
@@ -57,7 +66,9 @@ structure Hop where
 /-- What one launch on a route gave (`_run_once`), as the walk reads it. `signalled`: a
 signal from outside ended it (`_signalled`). `safetyStop`: it ended well with a safety stop
 its kind fails over on (`_safety_failover`). `retryAfterS`: the time a 429 stated. `cost`:
-what its rounds cost together, as its coding agent reports it. -/
+what its rounds cost together, as its coding agent reports it. `asked`: the number of a question
+of the task's life whose answer no session was handed as its agent ended its turn, but for those
+whose answer round the attempt gave (`_unanswered`), `none` when there is none. -/
 structure Launched where
   stop : String
   ok : Bool
@@ -65,11 +76,13 @@ structure Launched where
   safetyStop : Bool := false
   retryAfterS : Option Duration := none
   cost : Cost := 0
+  asked : Option Nat := none
   deriving Repr
 
 /-- The result of an attempt, with the fields of `TaskResult` the walk decides: the label
 of the route it ran on, each launch, and each hop passed over. A deferred result has stop
-`deferred`; `skippedHops` are the rests of its cause, or its `cause` is `run_spend`. -/
+`deferred`; `skippedHops` are the rests of its cause, or its `cause` is `run_spend`. A result with stop `asked` holds the number of the
+question whose answer the attempt waits for (`question`). -/
 structure AttemptResult where
   ok : Bool
   stop : String
@@ -78,7 +91,14 @@ structure AttemptResult where
   skippedHops : List SkippedHop := []
   retryable : Bool := true
   cause : Option DeferralCause := none
+  question : Option Nat := none
   deriving DecidableEq, Repr
+
+/-- The attempt's result once its last launch ended its turn while the question `asked` had no
+answer: the stop `asked`, with the question. A launch with no such question leaves it as it is. -/
+def AttemptResult.waiting (result : AttemptResult) : Option Nat → AttemptResult
+  | some n => { result with ok := false, stop := Stop.asked, question := some n }
+  | none => result
 
 /-- What one round of the walk reads from outside. `runSpent`: whether the run spent its run
 spend cap as the round begins (`RunSpend.spent_out`, which `_run_with_failover` asks first,
@@ -282,7 +302,8 @@ def movesOn (cfg : RouterConfig) (route : Route) (launched : Launched) : Bool :=
 /-- A round of the walk after its launch on `route`: the attempt's result when it ends
 here, else the walk for the next round. A failure other than a 429 moves the task alone to
 the next hop for its stop; a launch that neither failed over nor met a 429 ends the
-attempt, and tells the breaker when it ended well; a 429 moves the breaker, and the task
+attempt, and tells the breaker when it ended well (with the stop `asked` when its agent ended its
+turn while the task's life held a question whose answer no session was handed); a 429 moves the breaker, and the task
 goes on with the breaker, or by itself when it is on its own walk. -/
 def landed (cfg : RouterConfig) (out : HopOutside) (w : Walk) (route : Route) (s : RouterState) :
     RouterState × (AttemptResult ⊕ Walk) :=
@@ -295,7 +316,7 @@ def landed (cfg : RouterConfig) (out : HopOutside) (w : Walk) (route : Route) (s
     | none => (s, .inl (own (w.ended label) w.ran))
     | some next => (s, .inr { w with pinned := some next, walk := launched.movesAs })
   else if launched.stop != "rate_limited" then
-    (if launched.ok then cfg.succeeded s (some route) (some out.now) else s, .inl (w.ended label))
+    (if launched.ok then cfg.succeeded s (some route) (some out.now) else s, .inl ((w.ended label).waiting launched.asked))
   else
     let limited := cfg.rateLimited out.ended s (some route) launched.retryAfterS (some out.now)
     let w := { w with hops := w.hops + 1 }
@@ -362,11 +383,11 @@ structure RetryConfig where
 namespace RetryConfig
 
 /-- Whether a fresh attempt may follow an attempt that ended on `result`
-(`RetryingRunner.run`): not after one that ended well, was deferred, ended on a stop that
-another launch cannot change, or is not retryable, as one after which the task spent its
-spend cap or the run its run spend cap is not. -/
+(`RetryingRunner.run`): not after one that ended well, was deferred, waits for an answer
+(`asked`), ended on a stop that another launch cannot change, or is not retryable, as one after
+which the task spent its spend cap or the run its run spend cap is not. -/
 def again (cfg : RetryConfig) (result : AttemptResult) : Bool :=
-  !(result.stop == Stop.deferred || result.ok || notRetried.contains result.stop ||
+  !(result.stop == Stop.deferred || result.stop == Stop.asked || result.ok || notRetried.contains result.stop ||
     (result.stop == "max_turns" && cfg.sameTurnCap) || !result.retryable)
 
 /-- The attempts of a task from attempt `attempt` on, `left` of them at most: the
@@ -390,6 +411,13 @@ def attemptsFrom {σ : Type} (cfg : RetryConfig) (run : Nat → σ → σ × Att
 def attempts {σ : Type} (cfg : RetryConfig) (run : Nat → σ → σ × AttemptResult) (surroundings : σ) :
     σ × List AttemptResult × Option AttemptResult :=
   cfg.attemptsFrom run (1 + cfg.retries.toNat) 0 surroundings
+
+/-- The attempts of a task whose attempt `attempt` ended `asked` and whose answer came
+(`RetryingRunner.run` given the attempt that goes on): that attempt goes on, `run` resuming its
+session, and the fresh attempts after it are those `attempts` would have made after it. -/
+def continued {σ : Type} (cfg : RetryConfig) (run : Nat → σ → σ × AttemptResult) (attempt : Nat)
+    (surroundings : σ) : σ × List AttemptResult × Option AttemptResult :=
+  cfg.attemptsFrom run (1 + cfg.retries.toNat - attempt) attempt surroundings
 
 end RetryConfig
 

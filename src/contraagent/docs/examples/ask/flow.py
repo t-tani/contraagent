@@ -2,7 +2,7 @@
 
 `review` reads a change and runs no command itself. When it needs to know whether a test
 passes, it asks flow code a question (`asks=RunTests`) and waits for the answer
-(`answers=Outcome`). `review_change` reads the review's questions as they come
+(`answers=Outcome`), holding no slot. `review_change` reads the review's questions as they come
 (`pending.asks()`), runs the tests each one names in a Python task, `run_tests`, and sends
 the task's output back as the answer (`ask.answer`). It opens `asks()` in the flow call that
 calls the review, before that flow call awaits anything, so it reads the review's questions

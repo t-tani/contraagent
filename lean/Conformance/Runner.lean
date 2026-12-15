@@ -38,6 +38,7 @@ structure LaunchScript where
   safetyStop : Bool
   retryAfterS : Option Int
   cost : Int
+  asked : Option Nat := none
   deriving FromJson
 
 /-- A call of another task on the breaker during a launch. `op`: `rate_limited`,
@@ -88,11 +89,12 @@ structure Scenario where
   deriving FromJson
 
 def result (r : AttemptResult) : Json :=
-  Json.mkObj [("ok", r.ok), ("stop", r.stop), ("route", r.route),
+  Json.mkObj <| ([("ok", (r.ok : Json)), ("stop", r.stop), ("route", r.route),
     ("hops", Json.arr (r.hops.map fun hop => Json.arr #[hop.route, hop.stop, hop.cost]).toArray),
     ("skipped", Json.arr (r.skippedHops.map fun hop =>
       Json.arr #[hop.route, match hop.why with | .quota => "quota" | .refused => "refused"]).toArray),
     ("cause", match r.cause with | some cause => Json.str cause.cause | none => Json.null)]
+    ++ match r.question with | some n => [("question", (n : Json))] | none => [])
 
 /-- What another task's call does to the breaker at `now`. -/
 def meanwhile (cfg : RouterConfig) (now : Time) (s : RouterState) (call : Meanwhile) : RouterState :=
@@ -127,7 +129,7 @@ def outside (cfg : RouterConfig) (capped : Bool) (script : AttemptScript) (began
         match round.launch[place route]? with
         | some l =>
           { stop := l.stop, ok := l.stop == "completed", signalled := l.signalled, safetyStop := l.safetyStop,
-            retryAfterS := l.retryAfterS, cost := l.cost }
+            retryAfterS := l.retryAfterS, cost := l.cost, asked := l.asked }
         | none => { stop := "error", ok := false }
       meanwhile := fun s => round.meanwhile.foldl (meanwhile cfg (began + before + round.took)) s
       ended := began + before + round.took }

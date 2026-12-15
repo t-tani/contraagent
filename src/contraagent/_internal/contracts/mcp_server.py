@@ -17,12 +17,18 @@ cap (`max_emitted`), and the tool answers its number; when the log refuses it (`
 `ended`, `full`), the tool says why, in words the agent can act on (`Emitter.emit`). The stub
 agent (`contraagent.testing`) emits its scripted rows through the same `Emitter`.
 
-A task whose kind asks flow code questions (`agent_task(asks=)`) has the server too. Its
-`Asker` checks a question under the question's model (the call file's `asks.schema_ref`) and
+A task whose kind asks flow code questions (`agent_task(asks=)`) has the server too, with the
+tool `ask`, whose `inputSchema` is the JSON Schema of one question (the call file's
+`asks.json_schema`); a kind that both emits rows and asks has both tools. The tool never waits.
+Its `Asker` checks a question under the question's model (the call file's `asks.schema_ref`),
 appends it to the task's emitted rows log (`runs.emitted.EmittedLog.ask`, which answers the
 number of a question the life holds with the same JSON instead of appending it again), and
-reads flow code's answer from the task's notices log (`runs.notices.hand_answer`). The stub agent
-asks its scripted questions through it.
+reads flow code's answer from the task's notices log (`runs.notices.hand_answer`, which records
+the handing). When the answer is there, the tool returns it at once; else it tells the agent to
+end its turn, and to call `ask` again with the same question once its session resumes. The
+runner then finds the question with no answer (`calls.unanswered`) and the task waits for it, and the
+run resumes the session once the answer comes (`contraagent docs tasks`, questions). The stub
+agent asks its scripted questions through the same `Asker`.
 
 The protocol is the base protocol of MCP over stdio, one JSON-RPC message per line, and the
 tools of it: `tools/list` and `tools/call`, with `ping`. It uses no tasks extension, no
@@ -49,20 +55,20 @@ from typing import Any, BinaryIO
 
 from pydantic import BaseModel, ValidationError
 
+from contraagent._internal.backends import plugin_files
 from contraagent._internal.contracts.calls import CallFile, imported_schema
 from contraagent._internal.contracts.contract import describe_errors
 from contraagent._internal.platform import envvars
 from contraagent._internal.runs import emitted, notices
 
-#: The server's name among a launch's MCP servers.
-SERVER = "contraagent"
+#: The server's name among a launch's MCP servers (agy's launches name it apart, `AgyBackend`).
+SERVER = plugin_files.SERVER
 #: Its tool that emits a row.
 EMIT = "emit"
 #: The `emit` tool as Claude Code names an MCP tool (`mcp__<server>__<tool>`), the form
 #: `Launch.allowed_tools` takes it in.
 EMIT_TOOL = f"mcp__{SERVER}__{EMIT}"
-#: Its tool that asks flow code a question and waits for the answer, and the same as Claude Code
-#: names it.
+#: Its tool that asks flow code a question, and the same as Claude Code names it.
 ASK = "ask"
 ASK_TOOL = f"mcp__{SERVER}__{ASK}"
 
@@ -84,8 +90,12 @@ INVALID_PARAMS = -32602
 INTERNAL_ERROR = -32603
 UNSUPPORTED_VERSION = -32022
 
-#: What the server tells a client it is for (`instructions`).
-INSTRUCTIONS = "contraagent's tools for the task you run: `emit` emits one row of the task's results while you work."
+#: What the server tells a client it is for (`instructions`), by the tools it serves.
+INSTRUCTIONS = "contraagent's tools for the task you run."
+_TOOL_INSTRUCTIONS = {
+    "emit": "`emit` emits one row of the task's results while you work.",
+    "ask": "`ask` asks the flow that runs the task a question, and reads its answer once it came.",
+}
 
 #: The words of each refusal of the emitted rows log (`runs.emitted.Refusal`), after "The row
 #: was not emitted: ". `{cap}` is the kind's `max_emitted`.
@@ -107,15 +117,18 @@ def server_table(python: str, call: str | os.PathLike[str], session: str, attemp
 
 @dataclass(frozen=True)
 class Answer:
-    """What the `emit` tool answers one call: its text, whether it is a refusal (`isError`),
-    and the number of the row it emitted (None when it emitted none); for `Asker.ask`, the
-    number of the question whose answer to wait for."""
+    """What a tool answers one call: its text, whether it is a refusal (`isError`), and the
+    number of the row it emitted (None when it emitted none); for `Asker.ask`, the number of
+    the question asked (None when it was refused)."""
 
     text: str
     error: bool
     seq: int | None = None
     #: For `Asker.ask`: the life of the task's emitted rows the question is of.
     life: int | None = None
+    #: For `Asker.ask`: the text of the answer it handed, the answer's JSON or
+    #: `runs.notices.NO_READER` or `NO_ANSWER`; None when it handed none.
+    handed: str | None = None
 
 
 class Emitter:
@@ -233,11 +246,24 @@ ASK_REFUSED: Mapping[emitted.Refusal, str] = {
     "full": "this task has asked {cap} questions, the most it may (`max_asks`). Ask no more, and go on with the task.",
 }
 
+#: What the tool says of an answer with no value (`runs.notices.NO_READER`, `NO_ANSWER`), after
+#: "Your question {number} has no answer: ".
+NO_VALUE: Mapping[str, str] = {
+    notices.NO_READER: "the flow that runs this task reads none of its questions.",
+    notices.NO_ANSWER: "nothing in the run can answer it any more.",
+}
+
+#: What the tool says when the question has no answer yet. `{number}` is the question's number.
+NOT_YET = (
+    "Asked as question {number}. Flow code answers it, but not while this turn goes on. End your turn now: "
+    "make no more tool calls and write nothing more. The run resumes this session once the answer came; "
+    "then call `ask` again with the same question, and it returns the answer."
+)
+
 
 class Asker:
-    """What the `ask` tool of one session of a task does with the log: the call file's `asks`,
-    the session and the attempt whose questions it asks. `ask` appends a question and answers
-    its number; `answer` reads flow code's answer to it."""
+    """The `ask` tool of one session of a task: the call file's `asks`, the session and the
+    attempt whose questions it asks."""
 
     def __init__(self, call: CallFile, *, session: str, attempt: int) -> None:
         if call.asks is None:
@@ -258,6 +284,29 @@ class Asker:
         loaded, session, attempt = Emitter.read_env(env, call)
         return cls(loaded, session=session, attempt=attempt)
 
+    def tool(self) -> dict[str, Any]:
+        """The `ask` tool as `tools/list` lists it: its `inputSchema` the schema of one question."""
+        title = "Ask the flow a question"
+        return {
+            "name": ASK,
+            "title": title,
+            "description": (
+                "Ask the flow that runs this task one question, with the question's fields as the arguments. The tool "
+                "returns at once. When flow code has answered the question, it returns the answer, as JSON that matches "
+                "`asks.answers_json_schema` in the call file. Else it says so: then end your turn at once, and when "
+                "this session resumes, call `ask` again with the same question to read the answer. The same question "
+                "asked again is the same question, never a new one."
+            ),
+            "inputSchema": self.asks.json_schema or {"type": "object"},
+            "annotations": {
+                "title": title,
+                "readOnlyHint": False,
+                "destructiveHint": False,
+                "idempotentHint": True,
+                "openWorldHint": False,
+            },
+        }
+
     def model(self) -> type[BaseModel] | str:
         """The question's model, imported once; or why it cannot be imported here."""
         if self._model is None:
@@ -270,11 +319,14 @@ class Asker:
         return self._model
 
     def ask(self, arguments: Any) -> Answer:
-        """Ask the question `arguments`: checked under the question's model, then appended to the
-        emitted rows log, as the JSON its model gives (by alias), under the cap; a question with
-        the same JSON as one the life holds is that one. The number of the question whose answer
-        to wait for (`Answer.seq`) with the life it is of (`Answer.life`), or a refusal that says
-        why."""
+        """Ask the question `arguments` (`tools/call`), and never wait: checked under the
+        question's model, then appended to the emitted rows log, as the JSON its model gives (by
+        alias), under the cap; a question with the same JSON as one the life holds is that one.
+        When the task's notices log holds the answer to it, the answer is handed to this session
+        (`runs.notices.hand_answer`, recorded the first time) and returned: its JSON, said to be
+        flow code's answer to the question, or what an answer with no value means (`NO_VALUE`).
+        Else the tool tells the agent to end its turn and to ask again once its session resumes
+        (`NOT_YET`). A refusal says why."""
         model = self.model()
         if isinstance(model, str):
             return Answer(f"The question was not asked: contraagent cannot check the questions of this task ({model}).", True)
@@ -288,6 +340,7 @@ class Asker:
                 f"{lines}\nCorrect the question and call `ask` again.",
                 True,
             )
+        again = "Call `ask` again with the same question."
         try:
             number = self._log.ask(
                 question.model_dump(mode="json", by_alias=True),
@@ -296,24 +349,24 @@ class Asker:
                 session=self.session,
             )
         except OSError as exc:
-            again = "Call `ask` again with the same question."
             return Answer(f"The question was not asked: contraagent could not write it ({exc}). {again}", True)
-        if isinstance(number, int):  # the current life holds it: no life begins while the task runs
-            return Answer(f"Asked as question {number}.", False, number, self._log.current_life())
-        return Answer("The question was not asked: " + ASK_REFUSED[number].format(cap=self.asks.max_asks), True)
-
-    def answer(self, life: int, number: int) -> notices.Notice | None:
-        """Flow code's answer to the question of `number` of the life `life` of the emitted rows,
-        handed to this session (`runs.notices.hand_answer`, recorded the first time): its text is the answer's
-        JSON, or `runs.notices.NO_READER` or `NO_ANSWER` when the run answered with no value. None
-        while there is none, and once the task's current life ended (`ended`). `OSError` when the
-        notices log cannot be read or written."""
-        return notices.hand_answer(self.asks.notices, self.session, life, number)
-
-    def ended(self) -> bool:
-        """Whether the task's current life ended, so no answer will be handed in it. `OSError`
-        when the notices log cannot be read."""
-        return notices.read(self.asks.notices).closed
+        if not isinstance(number, int):
+            return Answer("The question was not asked: " + ASK_REFUSED[number].format(cap=self.asks.max_asks), True)
+        life = self._log.current_life()  # the life that holds it: no life begins while the task runs
+        if life is None:
+            return Answer("The question was not asked: " + ASK_REFUSED["not_begun"], True)
+        try:
+            answer = notices.hand_answer(self.asks.notices, self.session, life, number)
+        except OSError as exc:
+            return Answer(f"Asked as question {number}, and its answer could not be read ({exc}). {again}", True, number, life)
+        if answer is None:
+            return Answer(NOT_YET.format(number=number), False, number, life)
+        if answer.text in NO_VALUE:
+            why = NO_VALUE[answer.text]
+            text = f"Your question {number} has no answer: {why} Go on with the task without one, and do not ask it again."
+            return Answer(text, False, number, life, answer.text)
+        text = f"Flow code's answer to your question {number}, as JSON (`asks.answers_json_schema` in the call file):\n{answer.text}"
+        return Answer(text, False, number, life, answer.text)
 
 
 class RequestError(Exception):
@@ -335,11 +388,37 @@ def _server_info() -> dict[str, str]:
 
 class Server:
     """The MCP side of the server: one answer per request (`handle`), none for a notification.
+    It serves `emit` with `emitter` and `ask` with `asker`, each when given (`for_call`).
     `legacy` is the revision an `initialize` request selected; None before one."""
 
-    def __init__(self, emitter: Emitter) -> None:
+    def __init__(self, emitter: Emitter | None = None, asker: Asker | None = None) -> None:
+        if emitter is None and asker is None:
+            raise ValueError("the server serves `emit`, `ask` or both: give an Emitter or an Asker")
         self.emitter = emitter
+        self.asker = asker
         self.legacy: str | None = None
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str], call: str | os.PathLike[str] | None = None) -> Server:
+        """The server of the session `env` names (`server_table`): `emit` when its call file
+        declares emitted rows, `ask` when it declares questions. `ValueError` when one of the
+        session's names is missing or the call file declares neither; `OSError` when the call
+        file cannot be read."""
+        loaded, session, attempt = Emitter.read_env(env, call)
+        if loaded.emits is None and loaded.asks is None:
+            raise ValueError(f"the call file of {loaded.key} declares no emitted rows and no questions (agent_task(emits=, asks=))")
+        emitter = Emitter(loaded, session=session, attempt=attempt) if loaded.emits is not None else None
+        asker = Asker(loaded, session=session, attempt=attempt) if loaded.asks is not None else None
+        return cls(emitter, asker)
+
+    def instructions(self) -> str:
+        """What the server tells a client it is for: `INSTRUCTIONS`, then a word of each tool it serves."""
+        served = [_TOOL_INSTRUCTIONS[name] for name, tool in ((EMIT, self.emitter), (ASK, self.asker)) if tool is not None]
+        return " ".join((INSTRUCTIONS, *served))
+
+    def tools(self) -> list[dict[str, Any]]:
+        """The tools it serves, as `tools/list` lists them."""
+        return [tool.tool() for tool in (self.emitter, self.asker) if tool is not None]
 
     def handle(self, message: Any) -> dict[str, Any] | None:
         """The answer to one message as JSON-RPC: a result or an error for a request, None for
@@ -370,9 +449,9 @@ class Server:
         if method == "ping":
             result: dict[str, Any] = {}
         elif method == "server/discover":
-            result = {"supportedVersions": list(SUPPORTED), "capabilities": {"tools": {}}, "instructions": INSTRUCTIONS}
+            result = {"supportedVersions": list(SUPPORTED), "capabilities": {"tools": {}}, "instructions": self.instructions()}
         elif method == "tools/list":
-            result = {"tools": [self.emitter.tool()]}
+            result = {"tools": self.tools()}
         elif method == "tools/call":
             result = self._call(params)
         else:
@@ -392,7 +471,7 @@ class Server:
             "protocolVersion": self.legacy,
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": _server_info(),
-            "instructions": INSTRUCTIONS,
+            "instructions": self.instructions(),
         }
 
     def _modern(self, params: dict[str, Any]) -> bool:
@@ -413,10 +492,14 @@ class Server:
 
     def _call(self, params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name")
-        if name != EMIT:
-            raise RequestError(INVALID_PARAMS, f"Unknown tool: {name}")
         arguments = params.get("arguments")
-        answer = self.emitter.emit(arguments if arguments is not None else {})
+        arguments = arguments if arguments is not None else {}
+        if name == EMIT and self.emitter is not None:
+            answer = self.emitter.emit(arguments)
+        elif name == ASK and self.asker is not None:
+            answer = self.asker.ask(arguments)
+        else:
+            raise RequestError(INVALID_PARAMS, f"Unknown tool: {name}")
         return {"content": [{"type": "text", "text": answer.text}], "isError": answer.error}
 
 
@@ -446,11 +529,11 @@ def serve(server: Server, lines: Iterable[bytes], out: BinaryIO) -> None:
 
 
 def main(call: str | None = None, env: Mapping[str, str] | None = None) -> int:
-    """`contraagent call serve`: serve the `emit` tool of the session the environment names on
-    standard input and output until standard input closes. 2, with the reason on standard
-    error, when the session or its call file cannot be read."""
+    """`contraagent call serve`: serve the tools of the session the environment names
+    (`Server.from_env`) on standard input and output until standard input closes. 2, with the
+    reason on standard error, when the session or its call file cannot be read."""
     try:
-        emitter = Emitter.from_env(os.environ if env is None else env, call)
+        server = Server.from_env(os.environ if env is None else env, call)
     except (OSError, ValueError) as exc:
         sys.stderr.write(f"contraagent call serve: {exc}\n")
         return 2
@@ -458,5 +541,5 @@ def main(call: str | None = None, env: Mapping[str, str] | None = None) -> int:
     channel = os.fdopen(os.dup(sys.stdout.fileno()), "wb")
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())  # what anything else writes goes to standard error
     with channel:
-        serve(Server(emitter), sys.stdin.buffer, channel)
+        serve(server, sys.stdin.buffer, channel)
     return 0

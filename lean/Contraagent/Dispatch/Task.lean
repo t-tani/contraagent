@@ -44,11 +44,14 @@ def duplicateKey : Stop := "duplicate_key"
 def «partial» : Stop := "partial"
 /-- A cancellable task that no flow call waits for any longer. -/
 def cancelled : Stop := "cancelled"
+/-- Not an end: the agent ended its turn while a question its session asked had no answer. The
+attempt waits, queued, for the answer, and goes on once it comes. -/
+def asked : Stop := "asked"
 
 /-- The stop values `task.py` names (its `STOP_*` constants), in its order. -/
 def named : List Stop :=
   [completed, error, skipped, launchFailed, invalidInput, invalidOutput, deferred, duplicateKey,
-    «partial», cancelled]
+    «partial», cancelled, asked]
 
 end Stop
 

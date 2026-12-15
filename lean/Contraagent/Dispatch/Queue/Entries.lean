@@ -6,7 +6,8 @@ import Contraagent.Dispatch.Queue.Ids
 Of the description of the work queue: every task the queue holds, queued or running, after
 any of its functions, is a task it held before, with the same id, key and mark (`cancelled`),
 or a task of an id it did not know before, which its log tells of as queued and which is not
-marked. A task that waits for its retry was running and was not marked. The ids the queue
+marked. A task that waits for its retry, or for an answer after an asked end, was running and
+was not marked. The ids the queue
 knows stay known, and its log only grows (`Moved`). Every function but `done` and `cancel`
 reports no result (`Arrived`); `cancel` marks the running tasks of a key.
 
@@ -31,8 +32,8 @@ def New (s t : QueueState) (e : QueueEntry) : Prop :=
     ∃ task, task.id = e.task.id ∧ task.key = e.task.key ∧ QueueEvent.queued task ∈ t.log
 
 /-- Where a task that `t` holds queued came from, in `s`: a task `s` held queued, with the
-same id, key and mark; a task `s` held running and had not marked, which waits for its retry;
-or a new task. -/
+same id, key and mark; a task `s` held running and had not marked, which waits for its retry
+or for an answer; or a new task. -/
 def CameQueued (s t : QueueState) (e : QueueEntry) : Prop :=
   (∃ old ∈ s.queued, old.task.id = e.task.id ∧ old.task.key = e.task.key ∧ old.cancelled = e.cancelled)
   ∨ (∃ old ∈ s.running, old.task.id = e.task.id ∧ old.task.key = e.task.key ∧ old.cancelled = false
@@ -165,6 +166,10 @@ theorem Arrived.mapQueued (s : QueueState) (f : QueueEntry → QueueEntry)
   refine Arrived.keep (fun e mem => ?_) (fun e mem => ⟨e, mem, rfl, rfl, rfl⟩) (fun _ mem => mem) rfl
   obtain ⟨old, held, rfl⟩ := List.mem_map.mp mem
   exact ⟨old, held, (same old).1.symm, (same old).2.1.symm, (same old).2.2.symm⟩
+
+/-- An answer that reaches queued tasks keeps each task's id, key and mark. -/
+theorem Arrived.wake (s : QueueState) (key : Key) (question : Nat) : Arrived s (Contraagent.wake s key question) :=
+  Arrived.mapQueued s _ fun e => by split <;> exact ⟨rfl, rfl, rfl⟩
 
 /-! ## Finishing -/
 
@@ -397,7 +402,7 @@ theorem Arrived.countThrottle (cfg : QueueConfig) (now : Time) (task : Task) (st
   · exact Arrived.same rfl rfl rfl rfl
 
 theorem Arrived.giveUp (env : QueueEnv) (s : QueueState) : Arrived s (Contraagent.giveUp env s) := by
-  unfold Contraagent.giveUp
+  unfold Contraagent.giveUp Contraagent.giveUpList
   exact Arrived.deferAll env s _
 
 theorem Moved.report (s : QueueState) (event : QueueEvent) : Moved s (s.report event) :=
@@ -461,18 +466,44 @@ theorem Moved.accepted {s t : QueueState} (h : Moved s t)
     · exact from_old old held e oid okey
     · exact fresh.2.2
 
-/-- The result of a running task, as `done` records it. -/
-def doneResult (e : QueueEntry) (outcome : Outcome) : TaskResult :=
-  { task := e.task, ok := outcome.ok, stop := outcome.stop, cause := outcome.cause, retryable := outcome.retryable }
+/-- A result `done` records that no retry follows: its stop is no stop to retry, or a cancel marked
+the task, whose run stopped `asked` or not. -/
+theorem doneResult_retry {retryOn : List Stop} {e : QueueEntry} {outcome : Outcome}
+    (asks : ¬ (outcome.stop = Stop.asked ∧ e.cancelled = false)) (stop : retryOn.contains (doneResult e outcome).stop = false) :
+    retryOn.contains outcome.stop = false ∨ e.cancelled = true := by
+  by_cases a : outcome.stop = Stop.asked
+  · right
+    cases h : e.cancelled
+    · exact absurd ⟨a, h⟩ asks
+    · rfl
+  · left
+    unfold doneResult at stop
+    simpa [a] using stop
 
-/-- A task's end, of a task the queue runs, when it does not end `deferred`: the queue keeps
+/-- Whether `done` takes an end of `e` with `outcome` for an asked end: its stop is `asked`
+and no cancel marked the task. -/
+theorem done_asks_iff (outcome : Outcome) (e : QueueEntry) :
+    ((outcome.stop == Stop.asked) = true ∧ ¬ e.cancelled = true)
+      ↔ (outcome.stop = Stop.asked ∧ e.cancelled = false) := by
+  simp
+
+/-- An end that is not an asked end has a stop other than `asked`, or a cancel marked the task. -/
+theorem ends_of_not_asks {outcome : Outcome} {e : QueueEntry}
+    (asks : ¬ (outcome.stop = Stop.asked ∧ e.cancelled = false)) :
+    outcome.stop ≠ Stop.asked ∨ e.cancelled = true := by
+  by_cases asked : outcome.stop = Stop.asked
+  · exact .inr (by simpa using fun h => asks ⟨asked, h⟩)
+  · exact .inl asked
+
+/-- A task's end, of a task the queue runs, when it does not end `deferred` and is not an
+asked end (its stop is not `asked`, or a cancel marked it): the queue keeps
 what `Moved` says, and the events it adds to the log tell first of the task's result as the
 runner returned it, then of no other result. When the task is not retried, which it is not
 when its stop is not one to retry or a cancel marked it, and the queue holds no queued task of
 its id, the queue holds no task of its id afterwards. -/
 theorem done_result (cfg : QueueConfig) (env : QueueEnv) (now : Time) (s : QueueState) (id : String)
     (outcome : Outcome) (waitS : Duration) {e : QueueEntry} (found : s.running.find? (·.task.id == id) = some e)
-    (plain : outcome.stop ≠ Stop.deferred) :
+    (plain : outcome.stop ≠ Stop.deferred) (ends : outcome.stop ≠ Stop.asked ∨ e.cancelled = true) :
     Moved s (Contraagent.done cfg env now s id outcome waitS)
       ∧ (∃ rest, (Contraagent.done cfg env now s id outcome waitS).log
           = rest ++ .result (doneResult e outcome) e.attempt :: s.log ∧ ∀ event ∈ rest, event.records = false)
@@ -508,9 +539,16 @@ theorem done_result (cfg : QueueConfig) (env : QueueEnv) (now : Time) (s : Queue
       simp only [bne_iff_ne, ne_eq] at this
       rw [its]
       exact this
+  have notAsked : ¬ ((outcome.stop == Stop.asked) = true ∧ ¬ e.cancelled = true) := by
+    rw [done_asks_iff]
+    rintro ⟨asked, unmarked⟩
+    rcases ends with other | marked
+    · exact other asked
+    · simp [marked] at unmarked
   unfold Contraagent.done
   rw [found]
   dsimp only
+  rw [ite_eq_right notAsked]
   rw [differs]
   simp only [Bool.false_eq_true, ↓reduceIte]
   split
@@ -556,15 +594,40 @@ theorem Arrived.done_deferred (cfg : QueueConfig) (env : QueueEnv) (now : Time) 
     (outcome : Outcome) (waitS : Duration) {e : QueueEntry} (found : s.running.find? (·.task.id == id) = some e)
     (deferred : outcome.stop = Stop.deferred) : Arrived s (Contraagent.done cfg env now s id outcome waitS) := by
   have same : (outcome.stop == Stop.deferred) = true := by simpa using deferred
+  have notAsked : ¬ ((outcome.stop == Stop.asked) = true ∧ ¬ e.cancelled = true) := by
+    rw [done_asks_iff, deferred]
+    simp [Stop.deferred, Stop.asked]
   unfold Contraagent.done
   rw [found]
   dsimp only
+  rw [ite_eq_right notAsked]
   rw [same]
   simp only [↓reduceIte]
   have out : Arrived s { s with running := s.running.filter (·.task.id != id) } :=
     Arrived.keep (fun q held => ⟨q, held, rfl, rfl, rfl⟩)
       (fun r held => ⟨r, (List.mem_filter.mp held).1, rfl, rfl, rfl⟩) (fun _ held => held) rfl
   exact (out.trans (Arrived.report _ (.deferred e.task outcome.cause) rfl)).trans (Arrived.settle env _ _ _)
+
+/-- An asked end, of a task the queue runs and no cancel marked, reports no result: the task
+leaves those that run and waits, queued, first, for the answer. -/
+theorem Arrived.done_asked (cfg : QueueConfig) (env : QueueEnv) (now : Time) (s : QueueState) (id : String)
+    (outcome : Outcome) (waitS : Duration) {e : QueueEntry} (found : s.running.find? (·.task.id == id) = some e)
+    (asked : outcome.stop = Stop.asked) (unmarked : e.cancelled = false) :
+    Arrived s (Contraagent.done cfg env now s id outcome waitS) := by
+  have is : (outcome.stop == Stop.asked) = true ∧ ¬ e.cancelled = true :=
+    (done_asks_iff outcome e).mpr ⟨asked, unmarked⟩
+  unfold Contraagent.done
+  rw [found]
+  dsimp only
+  rw [ite_eq_left is]
+  have out : Arrived s { s with running := s.running.filter (·.task.id != id) } :=
+    Arrived.keep (fun q held => ⟨q, held, rfl, rfl, rfl⟩)
+      (fun r held => ⟨r, (List.mem_filter.mp held).1, rfl, rfl, rfl⟩) (fun _ held => held) rfl
+  have reported := out.trans (Arrived.report _ (.asked e.task outcome.question) rfl)
+  refine ⟨⟨fun q mem => ?_, reported.running, reported.known, reported.log⟩, reported.quiet⟩
+  rcases List.mem_cons.mp mem with rfl | old
+  · exact .inr (.inl ⟨e, List.mem_of_find?_eq_some found, rfl, rfl, unmarked, unmarked⟩)
+  · exact reported.queued q old
 
 /-- A task's end keeps what `Moved` says, whatever the runner returned. -/
 theorem Moved.done (cfg : QueueConfig) (env : QueueEnv) (now : Time) (s : QueueState) (id : String)
@@ -576,18 +639,10 @@ theorem Moved.done (cfg : QueueConfig) (env : QueueEnv) (now : Time) (s : QueueS
     exact Moved.refl s
   | some e =>
     by_cases deferred : outcome.stop = Stop.deferred
-    · have same : (outcome.stop == Stop.deferred) = true := by simpa using deferred
-      unfold Contraagent.done
-      rw [found]
-      dsimp only
-      rw [same]
-      simp only [↓reduceIte]
-      have out : Arrived s { s with running := s.running.filter (·.task.id != id) } :=
-        Arrived.keep (fun q held => ⟨q, held, rfl, rfl, rfl⟩)
-          (fun r held => ⟨r, (List.mem_filter.mp held).1, rfl, rfl, rfl⟩) (fun _ held => held) rfl
-      exact ((out.trans (Arrived.report _ (.deferred e.task outcome.cause) rfl)).trans
-        (Arrived.settle env _ _ _)).toMoved
-    · exact (done_result cfg env now s id outcome waitS found deferred).1
+    · exact (Arrived.done_deferred cfg env now s id outcome waitS found deferred).toMoved
+    · by_cases asks : outcome.stop = Stop.asked ∧ e.cancelled = false
+      · exact (Arrived.done_asked cfg env now s id outcome waitS found asks.1 asks.2).toMoved
+      · exact (done_result cfg env now s id outcome waitS found deferred (ends_of_not_asks asks)).1
 
 /-- A cancel of a key with a queued task: the queue keeps what `Moved` says; the events it adds
 to the log tell first of the task's result, `cancelled`, then of no other result; and when the
@@ -595,7 +650,7 @@ queue runs no task of the queued task's id, it holds no task of that id afterwar
 theorem cancel_queued (env : QueueEnv) (s : QueueState) (key : Key) {e : QueueEntry}
     (found : s.queued.find? (·.task.key == key) = some e) :
     Moved s (Contraagent.cancel env s key).1
-      ∧ (∃ rest, (Contraagent.cancel env s key).1.log = rest ++ .result (TaskResult.cancelled e.task) 0 :: s.log
+      ∧ (∃ rest, (Contraagent.cancel env s key).1.log = rest ++ .result (TaskResult.cancelled e.task) e.attemptOn :: s.log
           ∧ ∀ event ∈ rest, event.records = false)
       ∧ (e.task.id ∈ s.known → (∀ r ∈ s.running, r.task.id ≠ e.task.id) →
           ∀ other ∈ (Contraagent.cancel env s key).1.queued ++ (Contraagent.cancel env s key).1.running,
@@ -604,8 +659,8 @@ theorem cancel_queued (env : QueueEnv) (s : QueueState) (key : Key) {e : QueueEn
   rw [found]
   dsimp only
   have reported := (Arrived.dequeue s e.task.id).toMoved.trans
-    (Moved.report (s.dequeue e.task.id) (.result (TaskResult.cancelled e.task) 0))
-  have settled := Arrived.settle env ((s.dequeue e.task.id).report (.result (TaskResult.cancelled e.task) 0))
+    (Moved.report (s.dequeue e.task.id) (.result (TaskResult.cancelled e.task) e.attemptOn))
+  have settled := Arrived.settle env ((s.dequeue e.task.id).report (.result (TaskResult.cancelled e.task) e.attemptOn))
     (TaskResult.cancelled e.task) e.attempt
   refine ⟨reported.trans settled.toMoved, ?_, fun known none => ?_⟩
   · obtain ⟨rest, is, quiet⟩ := settled.quiet
@@ -665,6 +720,7 @@ theorem _root_.Contraagent.Reachable.accepted {cfg : QueueConfig} {s : QueueStat
   | passed env now s _ ih => exact (Arrived.pass _ env now s).accepted ih
   | ended env now s id outcome waitS _ ih => exact (Moved.done _ env now s id outcome waitS).accepted ih
   | gaveUp env s _ ih => exact (Arrived.giveUp env s).accepted ih
+  | woken s key question _ ih => exact (Arrived.wake s key question).accepted ih
 
 /-- In every state the queue reaches, no queued task is marked: only a running task is
 marked, and a marked task is not retried. -/
@@ -688,6 +744,7 @@ theorem _root_.Contraagent.Reachable.unmarked {cfg : QueueConfig} {s : QueueStat
   | passed env now s _ ih => exact (Arrived.pass _ env now s).unmarked ih
   | ended env now s id outcome waitS _ ih => exact (Moved.done _ env now s id outcome waitS).unmarked ih
   | gaveUp env s _ ih => exact (Arrived.giveUp env s).unmarked ih
+  | woken s key question _ ih => exact (Arrived.wake s key question).unmarked ih
 
 /-- In every state the queue reaches, a task of an id that it holds, or that its log tells of
 as queued, is of an id it knows; and a task it holds is held once, queued or running. -/

@@ -251,6 +251,10 @@ STOP_PARTIAL = "partial"
 # A task called with `cancellable=True` that no flow call waits for any longer (`WorkQueue.cancel`):
 # not launched, or its launch stopped; not ok, not retried, run again by a resume.
 STOP_CANCELLED = "cancelled"
+# Not an end: the agent ended its turn while the task's life held a question whose answer no
+# session was handed (`TaskResult.question`). The queue holds the task until the answer comes,
+# then the attempt goes on; never journaled.
+STOP_ASKED = "asked"
 
 
 #: Why a task ends `cancelled`, in one line.
@@ -313,6 +317,8 @@ class TaskResult:
     runner nor the queue's `retry_on` tries it again.
     `replayed`: True when the attempt was played from a recording, not launched or called.
     `played`: the recording a replayed attempt played (`Played`); None for any other attempt.
+    `question`: of a result with stop `asked`, the number of the question whose answer the attempt
+    waits for; None for any other result.
     `payload`: domain data a `ResultEnricher` attached; never read by this module.
     """
 
@@ -339,6 +345,7 @@ class TaskResult:
     # Fields new since 0.1.0 come last, so a positional argument keeps its place.
     max_corrections: int | None = None
     played: Played | None = None
+    question: int | None = None
 
     @classmethod
     def skipped(cls, task: Task) -> TaskResult:

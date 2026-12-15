@@ -99,11 +99,15 @@ class JournalRow(RecordModel):
     exit_code: int | None = None
     signal: int | None = None
     reason: str = ""
-    #: The rounds of the session: the first, its correction rounds and its continuation rounds
-    #: (1: on-contract the first time); None with no output contract and no continuation.
+    #: The rounds of the session: the first, its correction rounds, its continuation rounds and its
+    #: answer rounds (1: on-contract the first time); None with no output contract, no
+    #: continuation and no question.
     rounds: int | None = None
     #: The continuation rounds among `rounds`: each went on after a round stopped on `max_turns`.
     continuations: int = 0
+    #: The answer rounds among `rounds`: each resumed the session once flow code answered the
+    #: question its agent ended its turn on.
+    answer_rounds: int = 0
     #: The errors of each round that failed its output checks, in order, cut at 5 each:
     #: each was sent back as the next round; after `invalid_output`, the last is what still stood.
     round_errors: list[list[str]] = Field(default_factory=list)
@@ -265,6 +269,7 @@ class LaunchRow(RecordModel):
     stderr_tail: str = Field(description="the end of standard error, 300 characters")
     rounds: int | None
     continuations: int = 0
+    answer_rounds: int = 0
     round_errors: list[list[str]]
     round_costs: list[float | None]
     unwrapped: bool

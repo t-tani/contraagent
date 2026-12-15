@@ -10,7 +10,12 @@ directory of its own, made afresh in its scratch directory and added to the work
   symbolic link to a skill, and does not read a `skills.json` of an added folder.
 - `hooks.json`: the plugins' rendered hooks, each run through a bridge (`hooks.py`).
 - `mcp_config.json`: the launch's MCP servers (`Launch.mcp_config`), each allowed by a
-  permission rule, since nobody answers a prompt.
+  permission rule, since nobody answers a prompt. agy keeps the description of each MCP tool
+  in a folder named after its server that every conversation shares
+  (`~/.gemini/antigravity-cli/mcp/<server>/<tool>.json`), and the tools of contraagent's own
+  server differ from task to task (their schemas are the kind's rows and questions). So that
+  launch's server is named apart, `contraagent-<session>` (`server_name`), the prompt of the
+  session's first launch says so, and the folder is removed as the launch ends.
 - `agents/contraagent.md`: the system prompt of a light launch (`Launch.tools == ()`), as
   an agent of agy's own (`--agent`) with no tools, which takes none of the workspace's
   customizations.
@@ -194,6 +199,22 @@ def mcp_config(path: str) -> dict[str, dict]:
     return out
 
 
+def server_name(launch: Launch) -> str | None:
+    """The name of contraagent's own MCP server (`plugin_files.SERVER`) in a launch of a
+    session of contraagent's runner: the name and the session's id (`CONTRAAGENT_SESSION`), so
+    that the folder in which agy keeps the descriptions of its tools is the session's own. The
+    rounds of one session name it alike. None outside such a session: a server of that name is
+    then left as it is."""
+    session = launch.env.get(envvars.SESSION, "")
+    suffix = re.sub(r"[^0-9A-Za-z]+", "-", session).strip("-")
+    return f"{plugin_files.SERVER}-{suffix}" if suffix else None
+
+
+def server_words(name: str) -> str:
+    """What the first prompt of a session says of the name of contraagent's MCP server in it."""
+    return f"In this session, the MCP server `{plugin_files.SERVER}` is named `{name}`: call its tools under that name."
+
+
 def agent_file(system_prompt: str, added: str | None, structured: bool = False) -> str:
     """The file of the agent a light launch runs as: no tools, none of the workspace's
     customizations or MCP servers, and the system prompt (with `added` after it) as its
@@ -350,7 +371,19 @@ class AgyBackend(ResumeById, Backend):
         return self.scratch(launch.label, "hooks")
 
     def _mcp_servers(self, launch: Launch) -> dict[str, dict]:
-        return mcp_config(launch.mcp_config) if launch.mcp_config and launch.tools != () else {}
+        """The launch's MCP servers, contraagent's own named apart (`server_name`); none for a
+        light launch."""
+        servers = mcp_config(launch.mcp_config) if launch.mcp_config and launch.tools != () else {}
+        own = server_name(launch)
+        if own is not None and plugin_files.SERVER in servers:
+            servers = {own if name == plugin_files.SERVER else name: spec for name, spec in servers.items()}
+        return servers
+
+    def _own_server(self, launch: Launch) -> str | None:
+        """The name contraagent's own MCP server has in the launch (`server_name`), when the
+        launch brings that server; else None."""
+        own = server_name(launch)
+        return own if own is not None and own in self._mcp_servers(launch) else None
 
     def _light(self, launch: Launch) -> bool:
         """Whether `launch` runs with no tools, as the agent whose file is its system prompt."""
@@ -420,6 +453,9 @@ class AgyBackend(ResumeById, Backend):
         if self._light(launch):
             return context_in_prompt(launch, append=False)
         launch = context_in_prompt(launch)
+        own = self._own_server(launch)
+        if own is not None and not launch.resume:
+            launch = dataclasses.replace(launch, prompt=f"{launch.prompt}\n\n{server_words(own)}")
         if launch.system_prompt is None or launch.resume:
             return launch
         return dataclasses.replace(launch, prompt=f"{launch.system_prompt}\n\n{launch.prompt}", system_prompt=None)
@@ -487,9 +523,12 @@ class AgyBackend(ResumeById, Backend):
             return fold.feed_line(raw) or watch()
 
         message = json.dumps({"event": "user", "message": {"content": launch.prompt}}, ensure_ascii=False) + "\n"
+        own = self._own_server(launch)
         try:
             return run_process(argv, env, launch, sink=sink, stderr_sink=self.watch_stderr(launch), stdin_text=message)
         finally:
+            if own is not None:  # the descriptions agy wrote of its tools: no other launch reads them
+                shutil.rmtree(self._data_dir() / "mcp" / own, ignore_errors=True)
             if isinstance(fold, agy_wire.StreamReader) and fold.resume_missed:
                 self._remove_conversation(fold.session_id)
             else:

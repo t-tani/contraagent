@@ -40,9 +40,10 @@ at once (`Invocations.committed_le`, `Invocations.spent_le`): the settled launch
 invocation, with each launch a resume counted at its reservation `r`, cost at most the cap and `m`
 overshoots; with each such launch at `r + δ`, what it may have cost, at most that and `δ` for each.
 
-Once the run spent its cap, the queue defers every task as it would start it, with the cause
-`run_spend` (`queueEnv_spentOut`), and starts none (`pass_spentOut_running`); a reservation is
-granted nothing and changes nothing (`reserve_spentOut`). Neither a pass nor the end of a task
+Once the run spent its cap, the queue defers every task as it would begin an attempt, with the
+cause `run_spend` (`queueEnv_spentOut`), and begins none (`pass_spentOut_running`): a task whose
+attempt goes on runs again, but a reservation is granted nothing and changes nothing
+(`reserve_spentOut`), so it launches no round. Neither a pass nor the end of a task
 with a deferred outcome writes a journal row (`pass_journal`, `done_deferred_journal`), so a
 later resume, which skips a task only on a row of its key that the run recorded of a finished
 attempt, does not skip a task on account of a deferral, and runs it.
@@ -66,6 +67,7 @@ theorem handle_spend (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineSta
     split
     · split <;> exact ⟨rfl, rfl⟩
     · split <;> exact ⟨rfl, rfl⟩
+  | asked task number => rw [handle_asked]; exact ⟨rfl, rfl⟩
   | _ => exact ⟨rfl, rfl⟩
 
 theorem handleAll_spend (cfg : PipelineConfig) (env : PipelineEnv) :
@@ -113,16 +115,16 @@ theorem SpendFrame.withQueue (cfg : PipelineConfig) (env : PipelineEnv) (s : Pip
     (kept : s.queue.running <+: q.running) : SpendFrame s (s.withQueue cfg env q) := by
   obtain ⟨runSpend, spend⟩ := withQueue_spend cfg env s q
   refine ⟨runSpend, spend, fun key h => ?_⟩
-  rw [runs_iff, withQueue_queue] at *
+  rw [runs_iff, withQueue_running] at *
   obtain ⟨e, mem, rfl⟩ := List.mem_map.mp h
   exact List.mem_map.mpr ⟨e, kept.subset mem, rfl⟩
 
 theorem cancelOne_frame (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
     SpendFrame s (s.cancelOne cfg env key) := by
-  have queue : (s.cancelOne cfg env key).queue = (cancel (s.queueEnv cfg env) s.queue key).1 := by
+  have queue : (s.cancelOne cfg env key).queue.running = (cancel (s.queueEnv cfg env) s.queue key).1.running := by
     unfold PipelineState.cancelOne
     dsimp only
-    split <;> exact withQueue_queue _ _ _ _
+    split <;> exact withQueue_running _ _ _ _
   have spends : (s.cancelOne cfg env key).runSpend = s.runSpend ∧ (s.cancelOne cfg env key).spend = s.spend := by
     unfold PipelineState.cancelOne
     dsimp only
@@ -518,7 +520,7 @@ theorem SpendKept.done {cfg : PipelineConfig} {s : PipelineState} (h : SpendKept
   have was := h.running key mem
   rw [runs_iff] at was ⊢
   obtain ⟨e, inRunning, rfl⟩ := List.mem_map.mp was
-  rw [withQueue_queue]
+  rw [withQueue_running]
   rcases done_running cfg.queue (s.queueEnv cfg env) env.now s.queue id outcome waitS with same | fewer
   · rw [same]; exact List.mem_map.mpr ⟨e, inRunning, rfl⟩
   · rw [fewer]
@@ -714,7 +716,7 @@ theorem Reachable.spendSince {cfg : PipelineConfig} {began : PipelineState} {ids
   | closeArrivals env _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | started env _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | pass env _ ih => exact ih.frame (SpendFrame.withQueue cfg env _ (pass_running_prefix _ _ _ _))
-  | done env id outcome waitS _ _ _ _ _ settled ih => exact ih.done env id outcome waitS settled
+  | done env id outcome waitS _ _ _ _ _ settled _ ih => exact ih.done env id outcome waitS settled
   | giveUp env _ ih =>
     exact ih.frame (SpendFrame.withQueue cfg env _ (by rw [giveUp_running]; exact List.prefix_refl _))
   | take _ _ _ _ _ _ ih => exact ih.frame (SpendFrame.same rfl rfl rfl)
@@ -727,12 +729,12 @@ theorem Reachable.spendSince {cfg : PipelineConfig} {began : PipelineState} {ids
   | notify _ _ _ ih => exact ih.frame (SpendFrame.same rfl rfl rfl)
   | question _ _ _ _ _ _ _ ih => exact ih.frame (SpendFrame.same rfl rfl rfl)
   | @pollAsk _ _ s key written _ _ _ ih =>
-    exact ih.frame (by rw [pollAsk_step cfg s key written]; exact SpendFrame.same rfl rfl rfl)
+    exact ih.frame (by rw [(pollAsk_step cfg s key written).shape]; exact SpendFrame.same rfl rfl rfl)
   | handAnswer _ _ _ _ _ _ _ ih => exact ih.frame (SpendFrame.same rfl rfl rfl)
   | @answer _ _ s key number text _ ih =>
-    exact ih.frame (by rw [answer_step cfg s key number text]; exact SpendFrame.same rfl rfl rfl)
-  | @closeQuestions _ _ s ready lost _ ih =>
-    exact ih.frame (by rw [closeQuestions_step cfg s ready lost]; exact SpendFrame.same rfl rfl rfl)
+    exact ih.frame (by rw [(answer_step cfg s key number text).shape]; exact SpendFrame.same rfl rfl rfl)
+  | @closeAsked _ _ s env ready now lost _ ih =>
+    exact ih.frame (by rw [(closeAsked_step cfg s env ready now lost).shape]; exact SpendFrame.same rfl rfl rfl)
   | iterateAsks env _ _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | nextAsk env _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | closeAsks env _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
@@ -999,10 +1001,12 @@ theorem queueEnv_unspent (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipelin
     (s.queueEnv cfg env).deferral task = env.queue.deferral task := by
   simp [queueEnv, unspent]
 
-/-- Once the run spent its cap, a pass starts no task: the tasks that run are those that ran. -/
+/-- Once the run spent its cap, a pass begins no attempt: the tasks that run are those that ran, then
+tasks whose attempt goes on, whose runner checks the cap before each round (`reserve_spentOut`). -/
 theorem pass_spentOut_running (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState)
-    (spent : s.runSpend.spentOut = true) :
-    (Contraagent.pass cfg.queue (s.queueEnv cfg env) env.now s.queue).running = s.queue.running :=
+    (spent : s.runSpend.spentOut = true) : ∃ more : List QueueEntry,
+      (Contraagent.pass cfg.queue (s.queueEnv cfg env) env.now s.queue).running = s.queue.running ++ more
+        ∧ ∀ r ∈ more, r.question.isSome = true :=
   pass_deferred_running _ _ _ _ fun task => by rw [queueEnv_spentOut cfg env s spent task]; rfl
 
 /-- Once the run spent its cap, a reservation is granted nothing and changes nothing. -/

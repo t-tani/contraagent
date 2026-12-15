@@ -66,7 +66,7 @@ def _result(result: TaskResult) -> dict[str, Any]:
         "hops": [[hop.route, hop.stop, hop.cost_usd or 0] for hop in result.hops],
         "skipped": [[rest.route, "refused" if rest.stop else "quota"] for rest in rests],
         "cause": result.cause.cause if result.cause is not None and not rest else None,
-    }
+    } | ({"question": result.question} if result.question is not None else {})
 
 
 def play(scenario: dict[str, Any]) -> list[dict[str, Any]]:
@@ -138,6 +138,7 @@ def play(scenario: dict[str, Any]) -> list[dict[str, Any]]:
             if round_ is None:
                 return LaunchResult(label=launch.label, agent=self.name, stop=Stop.ERROR, ok=False, model=launch.model)
             given = round_["launch"][place[launch.model]]
+            walk["asked"] = given["asked"]  # what `_unanswered` finds as the agent ends its turn
             clock[0] += round_["took"]
             for call in round_["meanwhile"]:  # other tasks, on the same breaker
                 if call["op"] == "rate_limited":
@@ -231,6 +232,8 @@ def play(scenario: dict[str, Any]) -> list[dict[str, Any]]:
                 rests=Rests(),  # pyright: ignore[reportArgumentType]
             )
             runner._run_spend = escrow
+            runner._asks = lambda launch: True  # pyright: ignore[reportAttributeAccessIssue]
+            runner._unanswered = lambda launch, given: walk.get("asked")  # pyright: ignore[reportAttributeAccessIssue]
             journal: list[dict[str, Any]] = []
             retrying = Unhurried(Begun(), on_attempt=lambda result: journal.append(_result(result)))  # pyright: ignore[reportArgumentType]
             for number, task_script in enumerate(scenario["tasks"]):
@@ -257,6 +260,8 @@ def _round(rng: random.Random, n: int, calm: bool) -> dict[str, Any]:
                 "safetyStop": rng.random() < 0.1,
                 "retryAfterS": rng.choice([None, None, 0, 30, 5000]),
                 "cost": rng.choice([0, 1, 1, 2, 5]),
+                # A question of the session with no answer as the agent ends its turn (`Launched.asked`).
+                "asked": rng.choice([0, 2]) if stop == "completed" and rng.random() < 0.15 else None,
             }
             for _ in range(n)
         ],

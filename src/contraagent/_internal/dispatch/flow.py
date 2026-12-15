@@ -164,10 +164,11 @@ Rules:
   and only once that returned does the driver note the question answered, so an answer the run
   could not send leaves it unanswered; a second answer raises RuntimeError. A question that
   comes while no flow call has an open `Asks` of its task is answered at once by the run, with no
-  value (`asked` says so). When the flows are quiescent, no result or row is kept, and every
-  task the driver queued that is still to give its result waits for an answer to a question it
-  asked, nothing but an answer may answer a flow call: the run closes every question that got
-  no answer, with no value (`close_questions`), before any flow call is closed.
+  value (`asked` says so). A task that waits for an answer is queued again (`WorkQueue`), so it
+  is still to give its result, and no flow call is closed while it waits. When the flows are
+  quiescent and no result or row is kept, only a task may answer a flow call
+  (`waits_for_tasks`); the run then answers with no value the question each waiting task waits
+  for, when nothing else may let a queued task start, and notes each answered (`closed`).
 * A **time box** (`time_box(coroutine, deadline_s=, ...)`) runs the coroutine as a
   flow call with a deadline of its own, counted from its creation: every task created
   in it, or in a flow call it starts, carries its `TimeBox` (`Task.time_boxes`,
@@ -814,37 +815,18 @@ class FlowDriver:
                     fed = True
         return fed
 
-    def answer_lost(self, key: str, number: int) -> None:
-        """The run could not write the answer with no value it sends to the question of `number`
-        of `key` that the driver noted answered (`asked`, `close_questions`): the driver takes
-        back the mark, so the question has no answer, and a later close answers it."""
-        self._answered.pop((key, number), None)
+    def closed(self, key: str, number: int) -> None:
+        """The run answered question `number` of the task of `key` with no value, as it closed the
+        questions the waiting tasks wait for (`Pipeline.lean`'s `closeAsked`): noted answered, as
+        flow code's answer is, when the flow code was given it and it has no answer yet."""
+        if number < self.asks_given(key):
+            self._answered[(key, number)] = None
 
-    def unanswered(self, key: str) -> list[int]:
-        """The numbers of the questions of `key` given to the flow code that got no answer, in
-        their order."""
-        return [n for n in range(self.asks_given(key)) if (key, n) not in self._answered]
-
-    def _answerable_besides(self) -> bool:
-        """Whether something but an answer to a question may answer a flow call: a callback of
-        the flow loop is ready, a result or a row is kept, or a task the driver queued is still
-        to give its result and waits for no answer to its questions."""
-        return bool(
-            self._loop.ready() or self._results or self._replayed or self._kept or any(not self.unanswered(key) for key in self._open)
-        )
-
-    def close_questions(self) -> list[tuple[str, int]]:
-        """Close the questions nothing but an answer may answer (`_close_questions`): when
-        nothing else may answer a flow call (`_answerable_besides`), every question given to the
-        flow code of a task the driver queued that is still to give its result, and that got no
-        answer, is noted answered, in the order the keys were queued and then of the numbers;
-        the run answers each with no value. The questions closed: none, when something else may
-        answer a flow call."""
-        if self._answerable_besides():
-            return []
-        closed = [(key, n) for key in self._queued_keys if key in self._open for n in self.unanswered(key)]
-        self._answered.update(dict.fromkeys(closed))
-        return closed
+    def waits_for_tasks(self) -> bool:
+        """Whether the flow is quiescent and only a task may answer a flow call
+        (`_waits_for_tasks`): no callback of the flow loop is ready, and no result, replayed
+        result or row is kept to give."""
+        return not (self._loop.ready() or self._results or self._replayed or self._kept)
 
     def _wake_for(self, key: str) -> None:
         """A result or a row of `key` came: when a flow call waits for it, a wait of the queue

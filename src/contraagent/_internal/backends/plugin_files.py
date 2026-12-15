@@ -6,6 +6,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+#: The name of contraagent's own MCP server among a launch's MCP servers (`contracts.mcp_server`).
+SERVER = "contraagent"
+
 
 def mcp_servers(path: str | Path) -> dict[str, dict]:
     """The servers of a Claude Code `.mcp.json` (`mcpServers`), by name, as written; empty

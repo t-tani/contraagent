@@ -31,7 +31,7 @@ import importlib
 import json
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
@@ -43,7 +43,8 @@ from contraagent._internal.contracts.rows import row_of, rows_file
 from contraagent._internal.contracts.validators import CommandValidator
 from contraagent._internal.dispatch.records import RecordModel
 from contraagent._internal.platform import envvars
-from contraagent._internal.runs.emitted import Emitted
+from contraagent._internal.runs import emitted, notices
+from contraagent._internal.runs.emitted import Asked, Emitted
 from contraagent._internal.runs.files import read_document, write_document
 
 
@@ -250,6 +251,8 @@ def call_prompt(call_path: Path, call: CallFile, instructions: str = "") -> str:
             ]
     if call.emits is not None:
         lines += ["", emits_protocol(call)]
+    if call.asks is not None:
+        lines += ["", asks_protocol(call)]
     if instructions:
         lines = [instructions.rstrip(), "", *lines]
     return "\n".join(lines)
@@ -273,6 +276,54 @@ def emits_protocol(call: CallFile) -> str:
     if call.output is not None:
         text += " The rows do not take the place of the output: leave the output as well."
     return text
+
+
+def asks_protocol(call: CallFile) -> str:
+    """What the prompt of a task whose kind asks flow code questions (`call.asks`) says of them:
+    how to ask, that the tool never waits, what to do when it says the answer has not come, and
+    the cap."""
+    cap = call.asks.max_asks if call.asks is not None else None
+    text = (
+        "When you need the flow that runs this task to answer a question, ask it through the `ask` tool of the MCP "
+        "server `contraagent`, with the question's fields as the tool's arguments (`asks.json_schema` in the call "
+        "file is the schema of one question, `asks.answers_json_schema` that of an answer). The tool returns at "
+        "once. When the answer has come, it returns the answer. When it has not, end your turn at once, without "
+        "finishing the task: the run resumes this session once the answer comes, and you then call `ask` again "
+        "with the same question to read it. When the tool says a question has no answer, go on without one."
+    )
+    if cap is not None:
+        text += f" This task may ask {cap} {'question' if cap == 1 else 'questions'} at most."
+    return text
+
+
+def unanswered(call: CallFile, given: Collection[int] = ()) -> int | None:
+    """The number of the first question of the task's current life of emitted rows whose answer
+    no session of the life was handed (the notices log's `answered` rows), but for those in
+    `given`: the question a session that ended its turn waits for, whichever session of the life
+    asked it. Its answer may be in the log already, appended after the tool `ask` told the agent
+    to end its turn: the queue then wakes the task at once. `given` holds the questions whose
+    answer round the attempt already gave, so that an agent that does not read an answer does not
+    wait for it again. None when there is none, when the call file declares no questions, when
+    the current life ended, or when a log cannot be read."""
+    if call.asks is None:
+        return None
+    try:
+        log = emitted.EmittedLog(call.asks.log)
+        life = log.current_life()
+        if life is None or log.complete(life):
+            return None
+        asked = [a.number for a in log.asks_of(life) if a.number not in given]
+        held = notices.read(call.asks.notices) if asked else None
+    except (OSError, ValueError):
+        return None
+    if held is None or held.closed:
+        return None
+    handed = {a.number for a in held.answered}
+    for number in asked:
+        answer = held.answer_of(life, number)
+        if answer is None or answer.number not in handed:
+            return number
+    return None
 
 
 def cost_words(usd: float) -> str:
@@ -326,6 +377,35 @@ def told_words(told: Sequence[Emitted], budget: int = TOLD_CHARS) -> str:
     return "\n".join([head, *shown])
 
 
+#: How the questions a new session is told of begin (`told_asks_words`).
+TOLD_ASKS_HEADING = "Questions this task asked before this session started"
+
+
+def told_asks_words(asks: Sequence[Asked], answers: Sequence[notices.Notice]) -> str:
+    """What a new session of a task (a fresh hop or attempt, or a session that could not be
+    resumed) is told, after its prompt, of the questions the task asked so far in its current
+    life (`runs.emitted.told_asks`) and of the answers handed to them (`runs.notices.told_answers`):
+    each question with its number, and the answer handed to it when there is one; '' for none.
+    A question with no answer handed is asked again with the same JSON, which is that question,
+    never a new one."""
+    if not asks:
+        return ""
+    handed = {n.answers[1]: n.text for n in answers if n.answers is not None}
+    lines = []
+    for a in asks:
+        line = f"question {a.number}: {json.dumps(a.question, ensure_ascii=False)}"
+        text = handed.get(a.number)
+        if text is None:
+            line += " (no answer read yet: call `ask` with this same question to read its answer)"
+        elif text in (notices.NO_READER, notices.NO_ANSWER):
+            line += " (it has no answer: go on without one)"
+        else:
+            line += f" answered: {text}"
+        lines.append(line)
+    head = f"{TOLD_ASKS_HEADING}: an earlier session of this task asked them. Do not ask them again for another answer."
+    return "\n".join([head, *lines])
+
+
 def inline_prompt(call: CallFile, instructions: str = "") -> str:
     """The prompt of a light launch (`agent_task(tools=())`): the agent has no tool to read
     a call file with, so the call is in the prompt itself: its params as JSON with their
@@ -369,7 +449,10 @@ def validate_call(call_path: str | Path | None = None, stdin_text: str = "", env
     file in the same turn: a correction. `stop_hook_active` (this hook already blocked once)
     ends the loop: the runner checks again after the turn and resumes the
     session if it must. So does `CONTRAAGENT_CORRECTIONS_LEFT` at 0 (the task's
-    `max_corrections` are spent): the runner's check then ends the task. Freshness and
+    `max_corrections` are spent): the runner's check then ends the task. So does a task whose
+    life holds a question whose answer no session was handed (`unanswered`): its session ends its
+    turn to wait for the answer, or to be handed it in an answer round, and its output is checked
+    once a session ends its work. Freshness and
     the parts to keep (`output.preserve`) are the runner's to judge; the hook sees no "before".
     """
     env = dict(os.environ if env is None else env)
@@ -386,6 +469,8 @@ def validate_call(call_path: str | Path | None = None, stdin_text: str = "", env
     call = CallFile.read(Path(path))
     if call.output is None or call.output.from_ == "message":
         return 0, ""  # an output in the final message exists only after the turn: the runner checks it
+    if unanswered(call) is not None:
+        return 0, ""  # the task waits for an answer, or its session was not handed one yet: its output comes after it
     out = call.output
     schema = None
     if out.format in ("json", "jsonl") and out.schema_ref is not None:

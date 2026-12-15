@@ -7,8 +7,8 @@ import Contraagent.Dispatch.Flow.Calls
 A task whose kind declares questions asks them while it runs. The driver gives the flow code each
 question as the queue's poll finds it (`asked`), and, as the task's result comes, every question
 the result counts that it did not give yet (`followUp`). Flow code reads them through an `Asks`
-and answers each once (`answer`); the driver closes the questions nothing else will answer
-(`closeQuestions`).
+and answers each once (`answer`), and so does the run, with no value, for a question that nothing
+else will answer (`Pipeline/Pipeline.lean`'s `closeAsked`).
 
 `SameAsks`: every call but those about the questions, `followUp`, `got` and the calls that end or
 cancel flow calls leaves what the driver holds of the questions as it was; those say what they
@@ -26,20 +26,17 @@ change. In every record the driver reaches whose `resultKeys` hold no key twice,
 - every question that got an answer was given, and got one answer only (`Reachable.answered_given`,
   `Reachable.answered_once`).
 
-Every call but `asked`, `answer`, `closeQuestions` and `answerLost` keeps the questions noted
-answered; the first three only add to them (`give_answered`, `followUp_answered`, `asked_answered`,
-`answer_answered`, `closeQuestions_answered`): the run sends an answer only as the driver notes its
-question, which `PipelineState.Reachable.answer_handed` rests on. `answerLost` takes back the mark of
-one question whose answer the run could not write, and keeps every other (`answerLost_answered`).
+Every call but `asked` and `answer` keeps the questions noted answered, and those two only add to
+them (`give_answered`, `followUp_answered`, `asked_answered`, `answer_answered`): the run sends an
+answer only as the driver notes its question, which `PipelineState.Reachable.answer_handed` rests
+on.
 
 A second answer, or one to a question flow code was not given, raises and changes nothing
 (`answer_refused`); an `Asks` is read only in the flow call that created it (`nextAsk_refused`).
 A question that comes while no flow call reads its task's questions is answered at once
-(`asked_unread`). When nothing but an answer to a question may answer a flow call, the driver
-closes every question of a task still to give its result that got no answer, and after that none
-is unanswered (`closeQuestions_answers`); `closeStuck` closes no flow call while a task the driver
-queued is still to give its result (`closeStuck_waits_for_open`), so the questions are closed before
-any flow call that waits for their task (`Reachable.questions_before_calls`).
+(`asked_unread`). `closeStuck` closes no flow call while a task the driver queued is still to give
+its result (`closeStuck_waits_for_open`), as a task that waits for an answer is: the run's close of
+the questions comes first (`PipelineState.Reachable.no_deadlock`).
 -/
 
 namespace Contraagent
@@ -625,68 +622,6 @@ theorem AsksAgree.answer {s : FlowDriverState} (h : AsksAgree s) (key : Key) (nu
       simp [mem] at this
     · exact h.once
 
-/-- The run takes back the mark of a question whose answer it could not write: every question
-still noted answered was noted before, so it was given, and none is noted twice. -/
-theorem AsksAgree.answerLost {s : FlowDriverState} (h : AsksAgree s) (key : Key) (number : Nat) :
-    AsksAgree (s.answerLost key number) :=
-  ⟨fun a mem => (h.asks a mem).transfer (fun _ => rfl) (fun _ => rfl), h.results,
-    fun q mem => h.answered q (List.mem_of_mem_erase mem), h.once.erase _⟩
-
-/-- The questions of `key` the driver closes are given, and got no answer. -/
-theorem mem_unanswered {s : FlowDriverState} {key : Key} {n : Nat} (mem : n ∈ s.unanswered key) :
-    n < s.asksGivenOf key ∧ (key, n) ∉ s.answered := by
-  unfold unanswered at mem
-  obtain ⟨range, fresh⟩ := List.mem_filter.mp mem
-  exact ⟨List.mem_range.mp range, by simpa using fresh⟩
-
-theorem unanswered_nodup (s : FlowDriverState) (key : Key) : (s.unanswered key).Nodup :=
-  (List.nodup_range).filter _
-
-/-- The questions closed of the keys of `keys`, no key twice, each once. -/
-theorem closing_nodup (s : FlowDriverState) :
-    ∀ keys : List Key, keys.Nodup → (keys.flatMap fun key => (s.unanswered key).map (key, ·)).Nodup := by
-  intro keys
-  induction keys with
-  | nil => intro _; exact List.nodup_nil
-  | cons key rest ih =>
-    intro once
-    obtain ⟨fresh, restOnce⟩ := List.nodup_cons.mp once
-    rw [List.flatMap_cons]
-    have mapped : ((s.unanswered key).map (key, ·)).Nodup := by
-      unfold List.Nodup
-      rw [List.pairwise_map]
-      exact (unanswered_nodup s key).imp fun ne eq => ne (Prod.mk.inj eq).2
-    refine List.nodup_append.mpr ⟨mapped, ih restOnce, ?_⟩
-    intro q mem q' mem' same
-    subst same
-    obtain ⟨_, _, rfl⟩ := List.mem_map.mp mem
-    obtain ⟨other, held, inOther⟩ := List.mem_flatMap.mp mem'
-    obtain ⟨_, _, its⟩ := List.mem_map.mp inOther
-    exact fresh (by rw [(Prod.mk.inj its).1] at held; exact held)
-
-/-- The driver closes the questions nothing else will answer: of keys that occur once among the
-open ones. -/
-theorem AsksAgree.closeQuestions {s : FlowDriverState} (h : AsksAgree s) (ready : Bool) (once : s.«open».Nodup) :
-    AsksAgree (s.closeQuestions ready).1 := by
-  refine ⟨fun a mem => (h.asks a mem).transfer (fun _ => rfl) (fun _ => rfl), h.results, fun q mem => ?_, ?_⟩
-  · simp only [FlowDriverState.closeQuestions] at mem
-    rcases List.mem_append.mp mem with old | new
-    · exact h.answered q old
-    · split at new
-      · cases new
-      · obtain ⟨key, _, inKey⟩ := List.mem_flatMap.mp new
-        obtain ⟨n, held, rfl⟩ := List.mem_map.mp inKey
-        exact (mem_unanswered held).1
-  · simp only [FlowDriverState.closeQuestions]
-    split
-    · simpa using h.once
-    · refine List.nodup_append.mpr ⟨h.once, closing_nodup s _ once, ?_⟩
-      intro q mem q' new same
-      subst same
-      obtain ⟨key, _, inKey⟩ := List.mem_flatMap.mp new
-      obtain ⟨n, held, rfl⟩ := List.mem_map.mp inKey
-      exact (mem_unanswered held).2 mem
-
 /-- `Asks` of some flow calls no longer wait. -/
 theorem unwaitAsks_made (made : List Asks) (affected : FlowCallPath → Bool) :
     ∀ a ∈ unwaitAsks made affected, ∃ old ∈ made,
@@ -823,12 +758,6 @@ theorem Reachable.asksAgree {replay : List (Key × Nat)} {s : FlowDriverState} (
   | nextAsk call id _ ih => exact tamed ih (AsksOnly.frame (nextAsk_only _ call id)).toSameRows (·.nextAsk call id)
   | closeAsks id _ ih => exact tamed ih (AsksOnly.frame (closeAsks_only _ id)).toSameRows (·.closeAsks id)
   | answer key number _ ih => exact tamed ih (AsksOnly.frame (answer_only _ key number)).toSameRows (·.answer key number)
-  | answerLost key number _ ih => exact tamed ih (AsksOnly.frame (answerLost_only _ key number)).toSameRows (·.answerLost key number)
-  | @closeQuestions s ready reached ih =>
-    have keys := reached.keys
-    have openOnce : s.«open».Nodup := by
-      rw [keys.opened]; exact keys.once.filter _
-    exact tamed ih (AsksOnly.frame (closeQuestions_only _ ready)).toSameRows (·.closeQuestions ready openOnce)
 
 /-! ## What holds of the questions -/
 
@@ -944,30 +873,6 @@ theorem asked_unread (s : FlowDriverState) (key : Key) (undone : s.isDone key = 
 
 /-! ## No flow call waits for an answer nothing will give -/
 
-/-- When nothing but an answer to a question may answer a flow call, every question of a task the
-driver queued that is still to give its result gets an answer: none of them is left with none. -/
-theorem closeQuestions_answers (s : FlowDriverState) (ready : Bool) (quiet : s.answerableBesides ready = false) :
-    ∀ key ∈ s.«open», (s.closeQuestions ready).1.unanswered key = [] := by
-  intro key held
-  rw [List.eq_nil_iff_forall_not_mem]
-  intro n mem
-  obtain ⟨range, fresh⟩ := List.mem_filter.mp mem
-  have answered : (s.closeQuestions ready).1.answered
-      = s.answered ++ s.«open».flatMap (fun key => (s.unanswered key).map (key, ·)) := by
-    simp [FlowDriverState.closeQuestions, quiet]
-  have inNew : (key, n) ∈ (s.closeQuestions ready).1.answered := by
-    rw [answered]
-    by_cases old : (key, n) ∈ s.answered
-    · exact List.mem_append_left _ old
-    · refine List.mem_append_right _ (List.mem_flatMap.mpr ⟨key, held, List.mem_map.mpr ⟨n, ?_, rfl⟩⟩)
-      exact List.mem_filter.mpr ⟨range, by simpa using old⟩
-  simp [inNew] at fresh
-
-/-- Nothing changes the questions while something but an answer may answer a flow call. -/
-theorem closeQuestions_quiet (s : FlowDriverState) (ready : Bool) (loud : s.answerableBesides ready = true) :
-    s.closeQuestions ready = (s, []) := by
-  simp [FlowDriverState.closeQuestions, loud]
-
 /-- `closeStuck` closes no flow call while a task the driver queued is still to give its result. -/
 theorem closeStuck_waits_for_open (s : FlowDriverState) (ready : Bool) (waiting : s.«open» ≠ []) :
     s.closeStuck ready = (s, false) := by
@@ -977,27 +882,6 @@ theorem closeStuck_waits_for_open (s : FlowDriverState) (ready : Bool) (waiting 
     | nil => exact absurd hs waiting
     | cons _ _ => simp
   simp [FlowDriverState.closeStuck, this]
-
-/-- No flow call waits for an answer nothing will give. When every flow call waits and every task
-the driver queued that is still to give its result waits for answers to its questions, and one of
-them has a question with no answer: `closeStuck` closes no flow call, and the driver closes every
-question of those tasks, so that their waits end, after which a flow call that waits for one of
-those tasks is answered by its result, not closed. -/
-theorem questions_before_calls (s : FlowDriverState) (ready : Bool) (quiet : s.answerableBesides ready = false)
-    (asking : ∃ key ∈ s.«open», s.unanswered key ≠ []) :
-    s.closeStuck ready = (s, false)
-      ∧ (s.closeQuestions ready).2 ≠ []
-      ∧ ∀ key ∈ s.«open», (s.closeQuestions ready).1.unanswered key = [] := by
-  obtain ⟨key, held, some⟩ := asking
-  refine ⟨closeStuck_waits_for_open s ready (fun empty => by rw [empty] at held; cases held), ?_,
-    closeQuestions_answers s ready quiet⟩
-  simp only [FlowDriverState.closeQuestions, quiet, Bool.false_eq_true, ↓reduceIte]
-  intro empty
-  rw [List.flatMap_eq_nil_iff] at empty
-  have := empty key held
-  rw [List.map_eq_nil_iff] at this
-  exact some this
-
 
 /-! ## The questions noted answered only grow -/
 
@@ -1082,18 +966,6 @@ theorem answer_answered (s : FlowDriverState) (key : Key) (number : Nat) :
     simp only [show (decide (number < s.asksGivenOf key) && !s.answered.contains (key, number)) = true from taken,
       ↓reduceIte]
     exact List.mem_append_right _ List.mem_cons_self
-
-/-- The close of the questions notes answered every question it closes. -/
-theorem closeQuestions_answered (s : FlowDriverState) (ready : Bool) :
-    (s.closeQuestions ready).1.answered = s.answered ++ (s.closeQuestions ready).2 := rfl
-
-/-- The run takes back the mark of a question whose answer it could not write: every other
-question noted answered stays noted, and that one is no longer noted answered, so it is among the
-unanswered questions of its key again. -/
-theorem answerLost_answered {s : FlowDriverState} (h : AsksAgree s) (key : Key) (number : Nat) :
-    (∀ q ∈ s.answered, q ≠ (key, number) → q ∈ (s.answerLost key number).answered)
-      ∧ (key, number) ∉ (s.answerLost key number).answered := by
-  refine ⟨fun q mem ne => (List.mem_erase_of_ne ne).mpr mem, h.once.not_mem_erase⟩
 
 /-- A question flow code's answer is taken for was not noted answered. -/
 theorem answer_unnoted (s : FlowDriverState) (key : Key) (number : Nat) (taken : (s.answer key number).2 = true) :

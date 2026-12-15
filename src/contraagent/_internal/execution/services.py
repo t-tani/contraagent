@@ -329,6 +329,10 @@ class _Holding:
         if ask is not None:
             ask(task)
 
+    def end_asked(self, task: Task, asked: TaskResult) -> TaskResult:
+        ask: Any = getattr(self._runner, "end_asked", None)
+        return ask(task, asked) if ask is not None else TaskResult.cancelled(task)
+
     def run(self, task: Task) -> TaskResult:
         try:
             with self._services.held(task):

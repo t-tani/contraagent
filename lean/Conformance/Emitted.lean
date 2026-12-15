@@ -9,7 +9,7 @@ is emitted under a cap by a session of an attempt, a question is asked under a c
 of an attempt (with the numbers of the questions of the life that have its value), or the
 current life ends; and the lives a reader then asks about. `runScenario` plays it on the
 specification and returns what each step answers (the new life's number; a row's number, or why
-the emit was refused; the number of the question the tool waits for the answer to, or why it was
+the emit was refused; the number of the question the tool asks the answer to, or why it was
 refused), the rows of the log after them, what a session that starts after them is told, and
 what the readers read of each life asked about: its rows with their numbers, whether it is
 complete, and the count a resume gives; and, when a step asked a question, the questions a

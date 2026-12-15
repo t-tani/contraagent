@@ -3,10 +3,11 @@ import Contraagent.Dispatch.Queue.Runs
 /-!
 # A task's result, end and deferral follow its queued event
 
-Of the events of the queue's log that tell of a task's result, of its end or of its deferral,
-each follows an event that tells of a task of the same key as queued (`QueuedFirst`). The queue
+Of the events of the queue's log that tell of a task's result, of its end, of its deferral or
+of its asked end, each follows an event that tells of a task of the same key as queued (`QueuedFirst`). The queue
 puts a key in flight only as it reports a task of the key queued (`addCore`), so every key in
-flight is one its log tells of as queued. It reports a result, an end or a deferral only of a
+flight is one its log tells of as queued. It reports a result, an end, a deferral or an asked
+end only of a
 task it holds, queued, running, taken out of the queue to be deferred, or with a result that
 waits to finish, and the key of each is in flight (`KeysOnce`); a refused duplicate, whose key is
 the other task's, is not reported ended. Every function of `Queue.lean` keeps this
@@ -20,8 +21,8 @@ namespace Contraagent
 def QueuedIn (key : Key) (log : List QueueEvent) : Prop :=
   ∃ task, task.key = key ∧ QueueEvent.queued task ∈ log
 
-/-- Of a log, the latest event first: every event that tells of the result, the end or the
-deferral of a task follows one that tells of a task of its key as queued. -/
+/-- Of a log, the latest event first: every event that tells of the result, the end, the
+deferral or the asked end of a task follows one that tells of a task of its key as queued. -/
 def QueuedFirst : List QueueEvent → Prop
   | [] => True
   | event :: rest => (∀ key, event.endsKey = some key → QueuedIn key rest) ∧ QueuedFirst rest
@@ -324,9 +325,10 @@ theorem endsQueued_deferClosed (cfg : QueueConfig) (env : QueueEnv) (now : Time)
   unfold deferClosed
   refine endsQueued_deferAll env limbo s _ ?_ keys h
   intro e tw eq
-  simp at eq
-  obtain ⟨why, _, rfl⟩ := eq
-  rfl
+  split at eq
+  · cases eq
+  · obtain ⟨why, _, rfl⟩ := Option.map_eq_some_iff.mp eq
+    rfl
 
 theorem endsQueued_sweep (cfg : QueueConfig) (env : QueueEnv) (now : Time) (late : List (String × Deferral))
     (limbo : List Task) :
@@ -405,11 +407,11 @@ theorem endsQueued_done (cfg : QueueConfig) (env : QueueEnv) (now : Time) (limbo
       outQueued.report event fun key ends => by rw [its key ends]; exact told
     dsimp only
     split
+    · exact (ends _ fun key its => by simp [QueueEvent.endsKey] at its; exact its.symm).same rfl fun _ mem => mem
+    split
     · refine endsQueued_settle env limbo _ _ _ (keysOnce_limbo_push e.task _ _ rfl (keysOnce_of_report _ out)) ?_
       exact ends _ fun key its => by simp [QueueEvent.endsKey] at its; exact its.symm
-    · have result := ends (.result
-          { task := e.task, ok := outcome.ok, stop := outcome.stop, cause := outcome.cause, retryable := outcome.retryable }
-          e.attempt) fun key its => by simp [QueueEvent.endsKey] at its; exact its.symm
+    · have result := ends (.result (QueueState.doneResult e outcome) e.attempt) fun key its => by simp [QueueEvent.endsKey] at its; exact its.symm
       split
       · exact ((endsQueued_countThrottle cfg now e.task outcome.stop result).quiet _ rfl).same rfl fun _ mem => mem
       · exact endsQueued_settle env limbo _ _ _
@@ -419,19 +421,14 @@ theorem endsQueued_done (cfg : QueueConfig) (env : QueueEnv) (now : Time) (limbo
 
 theorem endsQueued_giveUp (env : QueueEnv) (limbo : List Task) (s : QueueState) (keys : KeysOnce s limbo)
     (h : EndsQueued s) : EndsQueued (giveUp env s) := by
-  unfold giveUp
+  unfold giveUp giveUpList
   dsimp only
-  split
-  · rw [map_eq_filterMap_some]
-    refine endsQueued_deferAll env limbo s _ ?_ keys h
-    intro e tw eq
-    simp at eq
-    rw [← eq]
-  · refine endsQueued_deferAll env limbo s _ ?_ keys h
-    intro e tw eq
-    repeat' split at eq
-    all_goals simp at eq
-    all_goals rw [← eq]
+  refine endsQueued_deferAll env limbo s _ ?_ keys h
+  intro e tw eq
+  split at eq
+  · cases eq
+  · obtain ⟨why, _, rfl⟩ := Option.map_eq_some_iff.mp eq
+    rfl
 
 end QueueState
 
@@ -449,6 +446,7 @@ theorem Reachable.endsQueued {cfg : QueueConfig} {s : QueueState} (reached : Rea
   | ended env now s id outcome waitS reached ih =>
     exact QueueState.endsQueued_done _ env now [] s id outcome waitS reached.keysOnce ih
   | gaveUp env s reached ih => exact QueueState.endsQueued_giveUp env [] s reached.keysOnce ih
+  | woken s key question _ ih => exact ih.same rfl fun _ mem => mem
 
 /-- In every state the queue reaches, every event of its log that tells of a task's result, its
 end or its deferral follows one that tells of a task of the same key as queued. -/

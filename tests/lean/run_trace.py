@@ -70,7 +70,7 @@ import contraagent._internal.execution.run as run_module
 import contraagent._internal.pipeline.pipeline as pipeline_module
 from contraagent._internal.backends.launch import RunSpend, SpendNotRecorded
 from contraagent._internal.dispatch.flowloop import FlowTask
-from contraagent._internal.dispatch.task import STOP_DEFERRED, Task, TaskResult, kind_name
+from contraagent._internal.dispatch.task import STOP_ASKED, STOP_DEFERRED, Task, TaskResult, kind_name
 from contraagent._internal.execution.journal import Journal
 from contraagent._internal.pipeline.graph import Graph, Pending, _writes_output
 from contraagent._internal.runs import arrivals as arrivals_log
@@ -141,7 +141,13 @@ def cause_json(cause: Any) -> dict[str, Any] | None:
 
 
 def outcome_json(result: TaskResult) -> dict[str, Any]:
-    return {"ok": bool(result.ok), "stop": result.stop, "cause": cause_json(result.cause), "retryable": bool(result.retryable)}
+    return {
+        "ok": bool(result.ok),
+        "stop": result.stop,
+        "cause": cause_json(result.cause),
+        "retryable": bool(result.retryable),
+        "question": result.question,
+    }
 
 
 def blank_env() -> dict[str, Any]:
@@ -720,8 +726,10 @@ def _event(name: str, task: Task, fields: dict[str, Any]) -> list[Any] | None:
     """An event of the queue as the player writes it (`Conformance.eventJson`)."""
     if name in ("queued", "duplicate_key_refused"):
         return [name, task.id]
-    if name == "start":
-        return ["start", task.id, fields["attempt"], fields["running"], int(fields["slots"])]
+    if name in ("start", "continued"):
+        return [name, task.id, fields["attempt"], fields["running"], int(fields["slots"])]
+    if name == "asked":
+        return ["asked", task.id, fields["question"]]
     if name == "retry":
         return ["retry", task.id, fields["stop"], us(fields["wait_s"])]
     if name == "throttle":
@@ -1009,8 +1017,8 @@ def install(rec: Recorder) -> None:
         if step is not None and not written:
             if step.op == "pollAsk":
                 step.fields["written"] = False
-            elif step.op == "closeQuestions":
-                step.fields["lost"] = [*step.fields.get("lost", []), [key, number]]
+            elif step.op == "closeAsked":
+                step.fields["lost"] = [*step.fields.get("lost", []), key]
         return written
 
     rec._patch(pipeline_module._Wiring, "_send_mark", send_mark)
@@ -1023,16 +1031,16 @@ def install(rec: Recorder) -> None:
 
     rec._patch(pipeline_module._Wiring, "poll_ask", poll_ask)
 
-    real_close_questions = pipeline_module._Wiring.close_questions
+    real_close_asked = pipeline_module._Wiring.close_asked
 
-    def close_questions(self: Any) -> None:
+    def close_asked(self: Any) -> None:
         assert self.driver is not None
-        with rec.step("closeQuestions", "driver", flag=bool(self.driver._loop.ready())) as step:
-            if step is not None:
-                step.answer = []  # none, unless the driver closes some (`TracedDriver.close_questions`)
-            real_close_questions(self)
+        with rec.step("closeAsked", "driver", flag=bool(self.driver._loop.ready())) as step:
+            if step is not None:  # the questions it closes: those the queued tasks wait for, when it closes
+                step.answer = [list(q) for q in self._queue._awaited()] if self.closes() else []
+            real_close_asked(self)
 
-    rec._patch(pipeline_module._Wiring, "close_questions", close_questions)
+    rec._patch(pipeline_module._Wiring, "close_asked", close_asked)
 
     for name in ("begin", "finish"):
 
@@ -1584,13 +1592,6 @@ def install_driver(rec: Recorder) -> None:
                 if step is not None:
                     step.answer = True
 
-        def close_questions(self) -> list[tuple[str, int]]:
-            closed = super().close_questions()
-            step = rec.local_step()
-            if step is not None and step.op == "closeQuestions":
-                step.answer = [list(q) for q in closed]
-            return closed
-
         def started(self, key: str) -> None:
             step = rec.local_step()
             if step is not None and step.kind == "queue":  # a step of its own, after the pass
@@ -1911,11 +1912,12 @@ class Settled:
 
     def _done(self, step: Step, rows: list[Step]) -> None:
         """The end of a running task: the journal row of its result, appended in the runner's
-        thread, is noted here; the rows of the attempts before it are left out."""
+        thread, is noted here; the rows of the attempts before it are left out. A result that is
+        deferred or `asked` has no row, so every row of the running period is left out."""
         if step.of.get("rowFailed") and not rows and not step.delta["journal"]:
             # The run's own record says the row could not be written, and no row reached the file.
             step.env["written"] = "none"
-        if rows and step.fields["outcome"]["stop"] != STOP_DEFERRED and not step.delta["journal"]:
+        if rows and step.fields["outcome"]["stop"] not in (STOP_DEFERRED, STOP_ASKED) and not step.delta["journal"]:
             last = rows.pop()
             step.delta = merged(last.delta, step.delta)
             step.env["written"] = last.of.get("written", "whole")

@@ -25,6 +25,8 @@ def QueueEvent.task : QueueEvent → Task
   | .duplicateKeyRefused task => task
   | .start task _ _ _ => task
   | .retry task _ _ => task
+  | .asked task _ => task
+  | .continued task _ _ _ => task
   | .throttle task _ => task
   | .deferred task _ => task
   | .result r _ => r.task
@@ -355,8 +357,9 @@ theorem Given.cancel {P : Task → Prop} {env : QueueEnv} (closed : env.Closed P
   · rename_i e found
     have mem : e ∈ s.queued := List.mem_of_find?_eq_some found
     have ok := h.queued e mem
-    have reported := (h.dequeue e.task.id).report (.result (TaskResult.cancelled e.task) 0) ok
-      (refused_result _ 0 stops_differ_cancelled)
+    have reported := (h.dequeue e.task.id).report
+      (.result (TaskResult.cancelled e.task) e.attemptOn) ok
+      (refused_result _ _ stops_differ_cancelled)
     exact (Keeps.same (h.dequeue e.task.id) rfl).trans
       (reported.trans (reported.1.settle closed _ e.attempt ok stops_differ_cancelled))
   · split
@@ -384,9 +387,11 @@ theorem Given.deferClosed {P : Task → Prop} {env : QueueEnv} (closed : env.Clo
   unfold Contraagent.deferClosed
   refine h.deferAll closed _ (h.selected _ ?_)
   intro e tw eq
-  simp at eq
-  obtain ⟨why, _, rfl⟩ := eq
-  rfl
+  split at eq
+  · simp at eq
+  · simp at eq
+    obtain ⟨why, _, rfl⟩ := eq
+    rfl
 
 theorem Given.sweep {P : Task → Prop} {env : QueueEnv} (closed : env.Closed P) (cfg : QueueConfig) (now : Time)
     (late : List (String × Deferral)) :
@@ -422,7 +427,11 @@ theorem Given.sweep {P : Task → Prop} {env : QueueEnv} (closed : env.Closed P)
                 (ih _ _ ((h.dequeue found.task.id).defer closed found.task _ ok).1))
           | (refine Given.startThen (k := fun t => Contraagent.sweep cfg env now late rest _ t) h found.task.id _ _
                 ?_ ?_ ?_ fun t g => ih _ t g
-             all_goals first | exact closed.started _ ok (by assumption) | exact ok | rfl)
+             all_goals first
+               | exact closed.started _ ok (by assumption)
+               | exact closed.started _ ok (‹_ ∧ _›).1
+               | exact ok
+               | rfl)
 
 theorem Given.pass {P : Task → Prop} {env : QueueEnv} (closed : env.Closed P) {s : QueueState} (h : Given P s)
     (cfg : QueueConfig) (now : Time) : Keeps P s (Contraagent.pass cfg env now s) := by
@@ -462,10 +471,19 @@ theorem Given.done {P : Task → Prop} {env : QueueEnv} (closed : env.Closed P) 
       h.fewer h.queued (fun r held => h.running r (List.mem_filter.mp held).1) rfl rfl rfl fun _ mem => mem
     dsimp only
     generalize hr : ({
-        task := e.task, ok := outcome.ok, stop := outcome.stop, cause := outcome.cause,
+        task := e.task, ok := outcome.ok && outcome.stop != Stop.asked,
+        stop := if outcome.stop == Stop.asked then Stop.cancelled else outcome.stop, cause := outcome.cause,
         retryable := outcome.retryable } : TaskResult) = result
     have its : P result.task := by rw [← hr]; exact ok
-    have plain : result.stop ≠ Stop.duplicateKey := by rw [← hr]; exact own
+    have plain : result.stop ≠ Stop.duplicateKey := by
+      rw [← hr]
+      dsimp only
+      split
+      · exact stops_differ_cancelled
+      · exact own
+    split
+    · have reported := out.report (.asked e.task outcome.question) ok rfl
+      exact (Keeps.same out rfl).trans (reported.trans (Keeps.same (reported.1.requeue _ ok) rfl))
     split
     · have reported := out.report (.deferred e.task outcome.cause) ok rfl
       exact (Keeps.same out rfl).trans (reported.trans (reported.1.settle closed _ _ its plain))
@@ -479,17 +497,24 @@ theorem Given.done {P : Task → Prop} {env : QueueEnv} (closed : env.Closed P) 
 
 theorem Given.giveUp {P : Task → Prop} {env : QueueEnv} (closed : env.Closed P) {s : QueueState} (h : Given P s) :
     Keeps P s (Contraagent.giveUp env s) := by
-  unfold Contraagent.giveUp
+  unfold Contraagent.giveUp Contraagent.giveUpList
   dsimp only
+  refine h.deferAll closed _ (h.selected _ ?_)
+  intro e tw eq
+  split at eq
+  · cases eq
+  · obtain ⟨why, _, rfl⟩ := Option.map_eq_some_iff.mp eq
+    rfl
+
+/-- An answer that reaches queued tasks keeps it: it changes no task. -/
+theorem Given.wake {P : Task → Prop} {s : QueueState} (h : Given P s) (key : Key) (question : Nat) :
+    Keeps P s (Contraagent.wake s key question) := by
+  refine Keeps.same (h.fewer ?_ h.running rfl rfl rfl fun _ mem => mem) rfl
+  intro q mem
+  obtain ⟨old, was, rfl⟩ := List.mem_map.mp mem
   split
-  · refine h.deferAll closed _ fun tw mem => ?_
-    obtain ⟨e, held, rfl⟩ := List.mem_map.mp mem
-    exact h.queued e held
-  · refine h.deferAll closed _ (h.selected _ ?_)
-    intro e tw eq
-    repeat' split at eq
-    all_goals simp at eq
-    all_goals rw [← eq]
+  · exact h.queued old was
+  · exact h.queued old was
 
 /-- An empty queue holds and reports nothing. -/
 theorem given_empty (P : Task → Prop) : Given P {} := by

@@ -23,7 +23,12 @@ patterns saw deleted. An attempt's entry, agent or Python, holds the rows it emi
 it ran (`emitted`, their JSON in the order emitted: the rows of the task's current life that
 the attempt emitted, `runs.emitted`); a replay emits them again, in order, as it plays the
 attempt (`runs.emitted.emit`), so the flow is given them as it was given the recorded ones.
-An entry of an earlier release holds none, and a replay of it emits none. A Python task attempt's entry holds how its call ended (stop, ok,
+An entry of an earlier release holds none, and a replay of it emits none. An agent task
+attempt's entry holds the questions it asked too (`asked`, their JSON in the order asked); a
+replay asks them again, in order, as it plays the attempt, so the flow is given them as it was
+given the recorded ones: the played launch ends its turn on a question that has no answer yet,
+the task waits for the answer as any task does, and its answer round plays the rest of the
+attempt. A Python task attempt's entry holds how its call ended (stop, ok,
 reason, and `retry_on`: whether it raised an exception of its task's `retry_on`) and the
 output file its return value was written to, which is what the flow receives, and what
 its call wrote with `contraagent.log` and `contraagent.save` (`pipeline_files.capturing`):
@@ -105,7 +110,7 @@ from contraagent._internal.errors import ContraagentError
 from contraagent._internal.execution.changes import EXCLUDE, compare, excluded, matcher, recent_digests, scan, scan_tree
 from contraagent._internal.execution.pipeline_files import Written, write_captured
 from contraagent._internal.platform import envvars
-from contraagent._internal.runs import emitted, layout
+from contraagent._internal.runs import emitted, layout, notices
 from contraagent._internal.runs.files import write_document
 from contraagent._internal.runs.times import now_iso
 
@@ -353,6 +358,7 @@ class Recorder:
             "deleted": deleted,
             "stream": stream,
             "emitted": self._emitted(task),
+            "asked": self._asked(task),
             "by_hash": by_hash,
         }
         self._keep(task, "agent", attempt)
@@ -404,6 +410,19 @@ class Recorder:
             )
             return []
         return [row.row for row in told if row.attempt == task.attempt]
+
+    def _asked(self, task: Task) -> list[Any]:
+        """The JSON of the questions `task`'s agent attempt asked, in their order: the questions of
+        its current life (`runs.emitted.told_asks`) that this attempt asked. A log that cannot be
+        read is said in a line, and the attempt is kept with none."""
+        log = emitted.path_of(self._run_dir, task.key)
+        try:
+            asked = emitted.told_asks(log)
+        except OSError as exc:
+            why = f"{type(exc).__name__}: {exc}"
+            self._log(f"[record] {task.key}: its questions cannot be read from {log.as_posix()} ({why}): kept with none")
+            return []
+        return [a.question for a in asked if a.attempt == task.attempt]
 
     def _store_bytes(self, task: Task, data: bytes, dst: Path, shown: str, by_hash: list[dict[str, Any]]) -> bool:
         """`_store` for content held in memory, shown in a line as `shown`."""
@@ -875,9 +894,41 @@ class Replay:
             session = launch.env.get(envvars.SESSION, "")
             _emit_again(Path(call.emits.log), rows, max_emitted=call.emits.max_emitted, attempt=task.attempt, session=session)
 
+    @staticmethod
+    def _ask_played(launch: Launch, task: Task, attempt: dict[str, Any]) -> bool:
+        """Ask again the questions the played agent attempt asked (`asked`), in their order, into
+        the log its call file names (`CallFile.asks`), as the session the launch is: what the
+        `ask` tool would have recorded, a question equal to one the life holds being that one.
+        False when one of them has no answer in the task's notices log yet: the launch then ends
+        its turn there, and the attempt goes on in an answer round once the answer came, which
+        asks them again. True when each has an answer, or was refused, and for a launch whose call
+        file names no questions. `OSError` when a log cannot be read or written."""
+        questions = attempt.get("asked") or ()
+        path = CallFile.path_of(launch)
+        if not questions or path is None:
+            return True
+        try:
+            call = CallFile.read(path)
+        except (OSError, ValueError):  # the adapter's call file: the launch reports what is wrong with it
+            return True
+        if call.asks is None:
+            return True
+        session = launch.env.get(envvars.SESSION, "")
+        log = emitted.EmittedLog(call.asks.log)  # each question reads only what the one before appended
+        for question in questions:
+            number = log.ask(question, max_asks=call.asks.max_asks, attempt=task.attempt, session=session)
+            life = log.current_life()
+            if not isinstance(number, int) or life is None:
+                return True  # refused: the recorded agent went on without an answer, and asked no more
+            if notices.hand_answer(call.asks.notices, session, life, number) is None:
+                return False
+        return True
+
     def play(self, launch: Launch, agent: str) -> LaunchResult:
         """The recorded result of the launch's task for its attempt, its files written and the
-        rows it emitted emitted again."""
+        rows it emitted emitted again, once each question it asked was asked again and has an
+        answer (`_ask_played`); until then a launch that ends its turn on a question, with
+        nothing written."""
         started = time.monotonic()
         key = launch.env.get(envvars.TASK, launch.label)
         with self._lock:
@@ -895,6 +946,32 @@ class Replay:
             )
         task = playing.task
         attempt = playing.attempts[min(task.attempt, len(playing.attempts) - 1)]
+        try:
+            answered = self._ask_played(launch, task, attempt)
+        except OSError as exc:
+            return LaunchResult(
+                label=launch.label,
+                agent=agent,
+                stop=Stop.ERROR,
+                ok=False,
+                model=launch.model,
+                credential=launch.credential.label,
+                stderr_tail=f"its recorded questions could not be asked again: {type(exc).__name__}: {exc}",
+                cost_usd=0.0,
+            )
+        if not answered:  # its turn ends on the question: the session goes on once the answer came
+            session = launch.env.get(envvars.SESSION, "") or launch.label
+            return LaunchResult(
+                label=launch.label,
+                agent=agent,
+                stop=Stop.COMPLETED,
+                ok=True,
+                model=launch.model,
+                credential=launch.credential.label,
+                wall_s=round(time.monotonic() - started, 3),
+                session_id=session,
+                cost_usd=0.0,
+            )
         files = playing.folder / str(attempt.get("files", ""))
         self._place(files, attempt, self._outputs(task), launch.cwd)
         try:

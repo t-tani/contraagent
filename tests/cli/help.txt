@@ -322,8 +322,8 @@ usage: contraagent call [-h] {validate,serve} ...
 positional arguments:
   {validate,serve}
     validate        check the output a call file names (a plugin's Stop hook)
-    serve           serve the emit tool of a task's session over stdio, as an MCP server (a
-                    launch's coding agent starts it)
+    serve           serve the emit and ask tools of a task's session over stdio, as an MCP server
+                    (a launch's coding agent starts it)
 
 options:
   -h, --help        show this help message and exit

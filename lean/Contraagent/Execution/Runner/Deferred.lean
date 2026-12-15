@@ -142,6 +142,13 @@ theorem ended_stop (w : Walk) (label : String) (launching : w.Launching) :
     exact launching.1 result held
   · exact (by decide : ("error" : String) ≠ Stop.deferred)
 
+/-- A result that waits for an answer is not deferred when the result it waits from is not. -/
+theorem waiting_stop (result : AttemptResult) (asked : Option Nat) (stop : result.stop ≠ Stop.deferred) :
+    (result.waiting asked).stop ≠ Stop.deferred := by
+  cases asked with
+  | none => exact stop
+  | some n => exact (by decide : Stop.asked ≠ Stop.deferred)
+
 /-- A round does not defer the attempt after its launch. -/
 theorem landed_ended (cfg : RouterConfig) (out : HopOutside) (w : Walk) (route : Route)
     (s s' : RouterState) (result : AttemptResult) (launching : w.Launching)
@@ -162,7 +169,7 @@ theorem landed_ended (cfg : RouterConfig) (out : HopOutside) (w : Walk) (route :
     by_cases limited : ((out.launch route w.spend).stop != "rate_limited") = true
     · simp only [limited, ↓reduceIte, Prod.mk.injEq, Sum.inl.injEq] at went
       rw [← went.2]
-      exact ended_stop _ _ after
+      exact waiting_stop _ _ (ended_stop _ _ after)
     · simp only [limited, Bool.false_eq_true, ↓reduceIte] at went
       have same : (w.launchedOn (cfg.labelOf route) (out.launch route w.spend)).pinned = w.pinned := rfl
       cases own : w.pinned with

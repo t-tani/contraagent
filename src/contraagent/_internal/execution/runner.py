@@ -40,7 +40,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -61,12 +61,14 @@ from contraagent._internal.backends.launch import (
 )
 from contraagent._internal.backends.process import signal_of, stop_requested, stopped_by
 from contraagent._internal.contracts import mcp_server
-from contraagent._internal.contracts.calls import CallFile, cost_words, told_words
-from contraagent._internal.contracts.contract import check_input, fold_spend, record_contracts, run_checked
+from contraagent._internal.contracts.calls import CallFile, cost_words, told_asks_words, told_words, unanswered
+from contraagent._internal.contracts.contract import Paused, answer_prompt, check_input, fold_spend, record_contracts, run_checked
 from contraagent._internal.dispatch.interceptors import ResultEnricher, TaskScope, enriched
+from contraagent._internal.dispatch.queue import continuing, going_on
 from contraagent._internal.dispatch.records import DeferralCause, Hop, Rest, SafetyStop, SkippedHop, TokenUsage
 from contraagent._internal.dispatch.task import (
     CANCELLED_REASON,
+    STOP_ASKED,
     STOP_CANCELLED,
     STOP_DEFERRED,
     STOP_PARTIAL,
@@ -157,10 +159,93 @@ def _fails_over(result: TaskResult) -> bool:
     return not _signalled(result.launch_result)
 
 
+def _waiting(result: TaskResult) -> TaskResult:
+    """The attempt's result once its last launch ended: with the stop `asked` when its agent ended
+    its turn while the task's life held a question whose answer no session was handed
+    (`TaskResult.question`, set by `_run_as`), else as it is (`Execution/Runner.lean`'s
+    `AttemptResult.waiting`)."""
+    return result if result.question is None else replace(result, ok=False, stop=STOP_ASKED)
+
+
 def _signalled(o: LaunchResult | None) -> int | None:
     """The signal that ended a launch from outside the runner (teardown, an interrupted
     run), or None: a launch the runner stopped itself (`LaunchResult.killed`) has none."""
     return signal_of(o.exit_code) if o is not None and not o.killed else None
+
+
+@dataclass
+class _Kept:
+    """What a task whose attempt waits for an answer (`STOP_ASKED`) keeps for its answer round:
+    the session its agent ended its turn in (`paused`, with the `backend`, the `route` and the
+    `credential` it ran on, and what a later round of it is told, `told`), None when no session
+    was kept; where the attempt's walk stood (`walk`); and the snapshots its attempt's enrichers
+    took as it began (`snapshots`), so that they see the attempt whole as it ends."""
+
+    session: _Session | None = None
+    walk: _Walk | None = None
+    snapshots: list[tuple[Any, Any]] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class _Session:
+    """A session kept for its answer round (`_Kept.session`)."""
+
+    backend: Backend
+    route: Route | None
+    credential: Credential
+    paused: Paused
+    told: Callable[[], str]
+
+    def discard(self) -> None:
+        """Give the session up: its answer round does not launch (`Paused.discard`)."""
+        self.paused.discard(self.backend)
+
+
+@dataclass(frozen=True)
+class _Walk:
+    """Where the walk of an attempt stood as its agent ended its turn on a question
+    (`STOP_ASKED`): what the attempt goes on from once the answer came. The hop it asked on
+    (`route`; None for a kind with no router), to which its answer round is pinned, and the stop
+    that moved the task there (`walk`, '' when the breaker picked it); its hops so far, the asking
+    hop last (`trail`); the spend of all its launches (`spent`) and of those before the asking hop
+    (`before`); the hops passed over (`skipped`); what earlier hops said of the task (`reason`);
+    the 429s on the hops the breaker picked (`rate_limits`); and the questions whose answer round
+    the attempt gave (`given`), which a turn's end no longer waits for (`calls.unanswered`)."""
+
+    route: Route | None
+    walk: str
+    trail: tuple[Hop, ...]
+    spent: LaunchResult | None
+    before: LaunchResult | None
+    skipped: tuple[SkippedHop, ...]
+    reason: str = ""
+    rate_limits: int = 0
+    given: frozenset[int] = frozenset()
+
+
+@dataclass(frozen=True)
+class _Going:
+    """An attempt that goes on once its answer came: the result it stopped `asked` with
+    (`waited`), the session it kept for its answer round (None when none was kept) and where its
+    walk stood (`walk`)."""
+
+    waited: TaskResult
+    session: _Session | None
+    walk: _Walk
+
+    @property
+    def question(self) -> int:
+        return self.waited.question if self.waited.question is not None else 0
+
+    @property
+    def prompt(self) -> str:
+        """What the answer round says to the session (`answer_prompt`)."""
+        return answer_prompt(self.question)
+
+    @property
+    def given(self) -> frozenset[int]:
+        """The questions whose answer round the attempt gave, this one's included."""
+        return self.walk.given | {self.question}
 
 
 def _hop(label: str, result: TaskResult, limits: Limits) -> Hop:
@@ -281,9 +366,12 @@ class AgentRunner:
         # is set stays: a later attempt of the same task is refused too.
         self._stops: dict[str, threading.Event] = {}
         self._stops_lock = threading.Lock()
-        # Where the MCP servers of the launches that emit rows go (`_emitting`), made at the first.
+        # Where the MCP servers of the launches that emit rows or ask go (`_emitting`), made at the first.
         self._mcp_dir: Path | None = None
         self._mcp_dir_lock = threading.Lock()
+        # By task id: what a task whose attempt waits for an answer keeps for its answer round.
+        self._kept: dict[str, _Kept] = {}
+        self._kept_lock = threading.Lock()
 
     # --- configuration -----------------------------------------------------
 
@@ -527,8 +615,23 @@ class AgentRunner:
         `TaskScope`, entered in order and exited in reverse; each
         `ResultEnricher` snapshots once before and enriches once after, the
         built-in one that records the task's changes first.
+
+        An attempt that ends with the stop `asked` is not over: its enrichers do not see it,
+        and its session and where its walk stood are kept (`_Kept`). The queue runs the task
+        again with that result in force (`going_on`) once the answer came: the attempt's walk
+        then goes on, its next round pinned to the hop it asked on, an answer round of the same
+        session (`_launch_on`), and its enrichers see it whole, from the snapshots taken as it
+        began. When the session cannot go on (its coding agent cannot resume it, its credential
+        rests now, or the session was not kept), a fresh session goes on with it, told the
+        rows, the questions and the answers of the task's current life, as a fresh hop is; on
+        the next hop when that hop's credential rests now.
         """
-        snapshots = [(e, e.snapshot(task)) for e in (self._changes, *self.enrichers)]
+        waited = going_on()
+        kept = self._take_kept(task) if waited is not None else None
+        if kept is not None and kept.snapshots:
+            snapshots = kept.snapshots
+        else:
+            snapshots = [(e, e.snapshot(task)) for e in (self._changes, *self.enrichers)]
         mark = self._stop_mark(task)
         # Every attempt of a task shares its spend (`RetryingRunner`); an attempt made on its own has one of its own.
         spend = spend_in_force()
@@ -542,13 +645,24 @@ class AgentRunner:
                 stack.enter_context(stopped_by(mark))
                 for scope in self.scopes:
                     stack.enter_context(scope(task))
-                result = self._run(task, spend)
+                result = self._run(task, spend, waited, kept)
             if mark.is_set() and not result.ok:  # its launch was stopped, or never started
                 result = replace(result, stop=STOP_CANCELLED, reason=CANCELLED_REASON, retryable=False, cause=None)
         finally:
             if not mark.is_set():
                 with self._stops_lock:
                     self._stops.pop(task.id, None)
+        if result.stop == STOP_ASKED:  # not over: its enrichers see it as it ends
+            with self._kept_lock:
+                self._kept.setdefault(task.id, _Kept()).snapshots = snapshots
+            return result
+        self._discard_kept(task)  # a session a launch kept whose attempt did not end there
+        return self._ended(task, snapshots, result)
+
+    def _ended(self, task: Task, snapshots: list[tuple[Any, Any]], result: TaskResult) -> TaskResult:
+        """The result of an attempt of `task` that ended with `result`: seen by its enrichers,
+        from the snapshots they took as it began, and with a note of a launch whose peak context
+        passed its kind's `context_warn_pct`."""
         result = enriched(snapshots, task, result)
         o = result.launch_result
         if o is not None and o.context_warned:
@@ -565,9 +679,58 @@ class AgentRunner:
         `run_process` (a backend that runs its process otherwise may run to its end), and none
         of it launches after; its attempt ends `cancelled`, unless it had already succeeded.
         A round of it that waits to reserve its share of the run spend cap (`RunSpend.reserve`)
-        is woken, and launches nothing. From any thread."""
+        is woken, and launches nothing. From any thread. An attempt that stopped `asked` before
+        the cancel came ends through `end_asked`."""
         self._stop_mark(task).set()
         self._run_spend.wake()
+
+    def end_asked(self, task: Task, asked: TaskResult) -> TaskResult:
+        """End the attempt of `task` that stopped `asked` (`asked`, the result it stopped with),
+        which the queue cancels (`WorkQueue.cancel`): no round of it launches, the session it
+        kept for its answer round is discarded, and its result is `cancelled`, with the launches
+        of the attempt so far. Its enrichers see it whole, from the snapshots they took as it
+        began, as they see any attempt that ends: the built-in one records the task's changes,
+        or removes the files of a failed attempt."""
+        kept = self._take_kept(task)
+        if kept is not None and kept.session is not None:
+            kept.session.discard()
+        with self._stops_lock:
+            self._stops.pop(task.id, None)
+        result = replace(asked, ok=False, stop=STOP_CANCELLED, reason=CANCELLED_REASON, retryable=False, cause=None, question=None)
+        return self._ended(asked.task, kept.snapshots, result) if kept is not None and kept.snapshots else result
+
+    def _take_kept(self, task: Task) -> _Kept | None:
+        """What the task kept for its answer round, taken: no other run of it finds it."""
+        with self._kept_lock:
+            return self._kept.pop(task.id, None)
+
+    def _keep_session(self, task: Task, session: _Session) -> None:
+        """Keep `session` for the task's answer round, in place of one it kept before."""
+        with self._kept_lock:
+            kept = self._kept.setdefault(task.id, _Kept())
+            earlier, kept.session = kept.session, session
+        if earlier is not None:
+            earlier.discard()
+
+    def _keep_walk(self, task: Task, walk: _Walk) -> None:
+        """Keep where the walk of the task's attempt stood as it asked, for its answer round."""
+        with self._kept_lock:
+            self._kept.setdefault(task.id, _Kept()).walk = walk
+
+    def _discard_kept(self, task: Task) -> None:
+        """Give up what the task kept for its answer round: its session is discarded."""
+        kept = self._take_kept(task)
+        if kept is not None and kept.session is not None:
+            kept.session.discard()
+
+    def _discard_sessions(self) -> None:
+        """Discard every session kept for an answer round: the run ends, and no task that
+        waits for an answer goes on in it (`Run.close`)."""
+        with self._kept_lock:
+            kept, self._kept = list(self._kept.values()), {}
+        for k in kept:
+            if k.session is not None:
+                k.session.discard()
 
     def _stop_mark(self, task: Task) -> threading.Event:
         with self._stops_lock:
@@ -605,7 +768,21 @@ class AgentRunner:
         )
         return TaskResult(task=task, launch_result=launch_result, ok=False, stop=stop.value, reason=reason[:240])
 
-    def _run(self, task: Task, spend: Spend) -> TaskResult:
+    def _run(self, task: Task, spend: Spend, waited: TaskResult | None = None, kept: _Kept | None = None) -> TaskResult:
+        """The attempt of `task`; with `waited`, the `asked` result it goes on from (`going_on`),
+        and what it `kept` for its answer round: its walk goes on from where it stood."""
+        if waited is None:
+            return self._fresh(task, spend)
+        walk = kept.walk if kept is not None else None
+        if walk is None:  # nothing kept of its walk: its hops and spend go on, on the hop the breaker picks
+            walk = _Walk(None, "", tuple(waited.hops), waited.launch_result, None, tuple(waited.skipped_hops))
+        going = _Going(waited, kept.session if kept is not None else None, walk)
+        router = self.router_for(task)
+        return self._alone(task, spend, going) if router is None else self._run_with_failover(task, router, spend, going)
+
+    def _fresh(self, task: Task, spend: Spend) -> TaskResult:
+        """The attempt of `task` on fresh sessions: its inputs checked, then a launch on the
+        route its router picks, failing over (`_run_with_failover`)."""
         self._record_contracts(task)
         missing = self.adapter.missing_params(task)
         if missing:
@@ -622,20 +799,103 @@ class AgentRunner:
             return self._refuse(task, Stop.INVALID_INPUT, f"invalid input: {'; '.join(bad)}")
         router = self.router_for(task)
         if router is None:
-            if not spend.admits() or spend.run_spent_out():
-                return self._spent_out(task, spend, None, None, [], [])
-            rest = self._rest(task, None)
-            if rest:
-                return self._passed_over(task, [SkippedHop(**r.to_dict()) for r in rest])
-            result = self._run_once(task, None, spend)
-            if result.stop == STOP_DEFERRED:  # nothing launched: the run spent its run spend cap
-                return result
-            o = result.launch_result
-            if o is not None:
-                label = Route(o.agent, o.model, o.credential).label(1, 1)
-                result = replace(result, route=label, hops=(_hop(label, result, self.limits(task)),))
-            return result
+            return self._alone(task, spend)
         return self._run_with_failover(task, router, spend)
+
+    def _alone(self, task: Task, spend: Spend, going: _Going | None = None) -> TaskResult:
+        """The attempt of `task` whose kind has no router: one launch, on no route. With
+        `going`, the attempt goes on once its answer came: the launch is the answer round of the
+        session it kept, or a fresh session's (`_launch_on`), after the attempt's launches so far.
+        A spend cap that is spent, or a credential that rests, keeps it from launching, as it
+        keeps a hop of a walk (`_spent_out`, `_passed_over`; `_unanswered_end`,
+        `_answer_passed_over` for an attempt that goes on)."""
+        session = going.session if going is not None else None
+        if not spend.admits() or spend.run_spent_out():
+            if going is None:
+                return self._spent_out(task, spend, None, None, [], [])
+            return self._unanswered_end(going.waited, session, spend.reached(), going.walk.skipped)
+        rest = self._rest(task, None)
+        if rest:
+            skipped = [SkippedHop(**r.to_dict()) for r in rest]
+            return self._passed_over(task, skipped) if going is None else self._answer_passed_over(task, going.waited, session, skipped)
+        given = going.given if going is not None else frozenset()
+        result, resumed = self._launch_on(task, None, spend, given, session, going.prompt if going is not None else "")
+        if result.stop == STOP_DEFERRED:  # nothing launched: the run spent its run spend cap
+            return result if going is None else self._unanswered_end(going.waited, None, spend.reached(), going.walk.skipped)
+        w = going.walk if going is not None else _Walk(None, "", (), None, None, ())
+        o = result.launch_result
+        # The asking session's hop goes on in its answer round: its launch holds the session's rounds.
+        trail, spent = (list(w.trail[:-1]), w.before) if resumed and o is not None else (list(w.trail), w.spent)
+        if o is not None:
+            label = Route(o.agent, o.model, o.credential).label(1, 1)
+            trail.append(_hop(label, result, self.limits(task)))
+            result = replace(result, route=label)
+        before = spent
+        if o is not None and spent is not None:
+            fold_spend(spent, o)  # the attempt's launches before it spent too
+        result = replace(
+            result,
+            launch_result=o if o is not None else spent,
+            hops=tuple(trail),
+            skipped_hops=w.skipped,
+            wall_s=round(sum(h.wall_s for h in trail), 1) if trail else result.wall_s,
+        )
+        if result.question is not None:
+            self._keep_walk(task, _Walk(None, "", tuple(trail), o, before, w.skipped, given=given))
+        return _waiting(result)
+
+    def _launch_on(
+        self, task: Task, route: Route | None, spend: Spend, given: frozenset[int], session: _Session | None, prompt: str
+    ) -> tuple[TaskResult, bool]:
+        """One launch of `task`'s attempt on `route`, and whether it was an answer round: that
+        of `session`, the session the attempt kept as its agent ended its turn on a question,
+        resumed with `prompt`, when it ran on `route` and goes on (`_goes_on`); else a fresh
+        session's, told the rows, the questions and the answers of the task's life
+        (`_emitting`), the kept session discarded. `given`: the questions whose answer round the
+        attempt gave (`_Walk.given`)."""
+        if session is not None and session.route == route and self._goes_on(task, session, prompt):
+            return self._run_as(task, route, session.credential, spend, session, prompt, given=given), True
+        if session is not None:
+            session.discard()
+            _logger.info(f"[answer] {task.key}: its session cannot go on; a fresh session is told its questions and answers")
+        return self._run_once(task, route, spend, given), False
+
+    def _goes_on(self, task: Task, session: _Session, prompt: str) -> bool:
+        """Whether `session` goes on in an answer round with `prompt`: its credential does not
+        rest (a pool member's may rest while its pool does not) and its coding agent can resume
+        it (`Backend.resumed`)."""
+        if self.rests is not None and self.rests.rests(
+            session.credential.label,
+            kind_name(task.kind),
+            self._accounts_on(task, session.route),
+            session.backend.name,
+            self._model_on(task, session.route),
+        ):
+            return False
+        return session.paused.resumes(session.backend, prompt)
+
+    @staticmethod
+    def _unanswered_end(waited: TaskResult, session: _Session | None, note: str, skipped: Sequence[SkippedHop]) -> TaskResult:
+        """The result of an attempt that goes on once its answer came when the task spent its
+        spend cap, or the run its run spend cap, before its next round launched: `waited`, the
+        result it asked with, with its hops and the spend of its launches, as `budget`, its
+        reason naming the cap; `session`, its answer round's, discarded."""
+        if session is not None:
+            session.discard()
+        reason = "; ".join(r for r in (waited.reason, f"no answer round launches: {note}" if note else "") if r)
+        return replace(waited, ok=False, stop=Stop.BUDGET.value, reason=reason, question=None, skipped_hops=tuple(skipped))
+
+    def _answer_passed_over(self, task: Task, waited: TaskResult, session: _Session | None, skipped: Sequence[SkippedHop]) -> TaskResult:
+        """The result of an attempt that goes on once its answer came when every hop it could
+        take rests: deferred when one of the rests is a quota rest, as a walk that launched
+        nothing is; else (its credentials were refused) `waited`, the result it asked with, with
+        its hops and its spend, failed `auth_failed`. `session`, its answer round's, discarded."""
+        if session is not None:
+            session.discard()
+        if _quota_rest(skipped):
+            return replace(TaskResult.deferred(task, _rest_deferral(skipped)), skipped_hops=tuple(skipped))
+        reason = "; ".join(_texts(skipped))[:240]
+        return replace(waited, ok=False, stop=Stop.AUTH_FAILED.value, reason=reason, question=None, skipped_hops=tuple(skipped))
 
     def _spent_out(
         self,
@@ -660,26 +920,46 @@ class AgentRunner:
         reason = "; ".join(r for r in (last.reason, f"no later hop launches: {note}" if note else "") if r)
         return self._own(replace(last, route=route, reason=reason), ran)
 
-    def _run_with_failover(self, task: Task, router: Router, spend: Spend) -> TaskResult:
+    def _run_with_failover(self, task: Task, router: Router, spend: Spend, going: _Going | None = None) -> TaskResult:
         """Walk `router`'s chain: a 429 moves the shared breaker for every task; any
         other failure (`_fails_over`) moves only this task to the next hop for its stop
         (`Route.takes`). A hop refused for its credential (`auth_failed`) after a hop that
         ran does not end the attempt on its own stop: the attempt ends on the stop of the
         last hop that ran (`_own`). Each hop first asks the task's spend cap and the run's: once
         the task spent its own or the run its run spend cap, the attempt ends (`_spent_out`),
-        as it does when the hop's first round finds the run spent out."""
-        hops = 0
-        prior_reason = ""  # what an earlier hop already said about this task
-        pinned = None  # this task's own walk after a failure other than a 429
-        walk = ""  # the stop that moved this task to `pinned`
-        trail: list[Hop] = []
-        spent: LaunchResult | None = None  # the hops so far: their tokens and cost
-        skipped: list[SkippedHop] = []  # the hops passed over without a launch (a resting credential)
+        as it does when the hop's first round finds the run spent out.
+
+        With `going`, the attempt goes on once its answer came, and its walk from where it stood
+        (`_Walk`): its next round is pinned to the hop it asked on, and is the answer round of
+        the session it kept, or a fresh session's when that session cannot go on
+        (`_launch_on`). It asks the rests, the spend caps and the breaker as any round of the
+        walk does: a hop whose credential rests now is passed over, the attempt going on as a
+        fresh session on the next, and the round's 429 or success reaches the breaker. Until
+        that round launches, a spent cap ends the attempt on the result it asked with
+        (`_unanswered_end`), as does a cancel, and every hop resting defers it
+        (`_answer_passed_over`)."""
+        w = going.walk if going is not None else _Walk(None, "", (), None, None, ())
+        hops = w.rate_limits
+        prior_reason = w.reason  # what an earlier hop already said about this task
+        pinned = w.route  # this task's own walk after a failure other than a 429, or its answer round's hop
+        walk = w.walk  # the stop that moved this task to `pinned`
+        trail: list[Hop] = list(w.trail)
+        spent: LaunchResult | None = w.spent  # the hops so far: their tokens and cost
+        skipped: list[SkippedHop] = list(w.skipped)  # the hops passed over without a launch (a resting credential)
         last: TaskResult | None = None
         ran: tuple[TaskResult, str] | None = None  # the last hop not refused for its credential, and its label
+        given = going.given if going is not None else frozenset()
+        session = going.session if going is not None else None  # its answer round's, until a round launches
+        waited = going.waited if going is not None else None  # the attempt as it asked, until a round launches
         while True:
             if not spend.admits() or spend.run_spent_out():  # the task or the run spent its cap: no later hop launches
+                if waited is not None:
+                    return self._unanswered_end(waited, session, spend.reached(), skipped)
                 return self._spent_out(task, spend, last, ran, trail, skipped)
+            if waited is not None and stop_requested():  # cancelled: its answer round does not launch
+                if session is not None:
+                    session.discard()
+                return replace(waited, ok=False, stop=STOP_CANCELLED, reason=CANCELLED_REASON, retryable=False, question=None)
             if last is not None and stop_requested():  # cancelled: no later hop launches
                 return self._own(last, ran)
             route = pinned if pinned is not None else router.pick()
@@ -688,6 +968,8 @@ class AgentRunner:
                 usable = self._usable(task, route, router, skipped, walk)
                 notes = _texts(skipped[seen:])
                 if usable is None:
+                    if waited is not None:  # every hop rests: deferred, or failed on refused credentials
+                        return self._answer_passed_over(task, waited, session, skipped)
                     if last is None:  # nothing launched: deferred, or failed on refused credentials
                         return self._passed_over(task, skipped)
                     reason = "; ".join([prior_reason, *notes] if prior_reason else notes)
@@ -699,6 +981,8 @@ class AgentRunner:
             if route is None:
                 # Every hop refused and the chain is spent: a plain error, not
                 # a silent stall.
+                if session is not None:
+                    session.discard()
                 result = self._refuse(task, Stop.RATE_LIMITED, "all hops rate limited")
                 return replace(result, reason=f"{kind_name(task.kind)}: all {len(router.routes)} hops rate limited", hops=tuple(trail))
             label = router.label_of(route)
@@ -706,21 +990,33 @@ class AgentRunner:
                 # Not this task's 429: the kind's breaker is still open after another task's.
                 _logger.info(f"[route] {task.key}: starting on {label}; {router.label_of(router.routes[0])} rests after a 429")
             started = router.now()
-            result = self._run_once(task, route, spend)
+            result, resumed = self._launch_on(task, route, spend, given, session, going.prompt if going is not None else "")
+            session = None
             if result.stop == STOP_DEFERRED:  # nothing launched on the hop: the run spent its run spend cap
+                if waited is not None:
+                    return self._unanswered_end(waited, None, spend.reached(), skipped)
                 return self._spent_out(task, spend, last, ran, trail, skipped)
+            if resumed and result.launch_result is not None:
+                # The asking session's hop goes on in its answer round: its launch holds the session's rounds.
+                trail.pop()
+                spent = w.before
+            waited = None
             trail.append(_hop(label, result, self.limits(task)))
             stopped = self._safety_failover(task, result)  # before the fold: this hop's own
             refused = result.stop == Stop.AUTH_FAILED and ran is not None
+            before = spent  # the hops before this one
             # Tokens and cost of the hops before this one belong to the attempt too.
-            if result.launch_result is not None:
-                if refused and spent is not None:
-                    fold_spend(result.launch_result, spent)  # into the launch of the hop that ran, which the attempt keeps
-                else:
-                    if spent is not None:
-                        fold_spend(spent, result.launch_result)
-                    spent = result.launch_result
+            if result.launch_result is None:
+                if spent is not None:  # it launched nothing: the spend of the hops before it stands
+                    result = replace(result, launch_result=spent)
+            elif refused and spent is not None:
+                fold_spend(result.launch_result, spent)  # into the launch of the hop that ran, which the attempt keeps
+            else:
+                if spent is not None:
+                    fold_spend(spent, result.launch_result)
+                spent = result.launch_result
             own_reason = result.reason
+            asked = result.question  # kept only by an attempt that ends on this launch (`_waiting`)
             # The attempt's time is every hop's, not only the last one's: a model
             # switch after a rate limit still spent the time before it.
             result = last = replace(
@@ -729,6 +1025,7 @@ class AgentRunner:
                 hops=tuple(trail),
                 wall_s=round(sum(h.wall_s for h in trail), 1),
                 reason=prior_reason or result.reason,
+                question=None,
             )
             if not refused and result.stop != Stop.AUTH_FAILED:
                 ran = (result, label)
@@ -757,7 +1054,10 @@ class AgentRunner:
             if result.stop != Stop.RATE_LIMITED:
                 if result.ok:  # a launch a signal ended, or one as another credential, says nothing of the route
                     router.succeeded(route, started=started)
-                return replace(result, route=label, reason=f"{prior_reason}; ran on {label}" if prior_reason else result.reason)
+                reason = f"{prior_reason}; ran on {label}" if prior_reason else result.reason
+                if asked is not None:  # its walk goes on from this hop once the answer came
+                    self._keep_walk(task, _Walk(route, walk, tuple(trail), spent, before, tuple(skipped), prior_reason, hops, given))
+                return _waiting(replace(result, route=label, reason=reason, question=asked))
             hops += 1
             nxt = router.rate_limited(
                 route,
@@ -816,19 +1116,19 @@ class AgentRunner:
             return []
         return [s for s in o.safety_stops if s.part in parts or s.part == "unread"]
 
-    def _run_once(self, task: Task, route: Route | None, spend: Spend) -> TaskResult:
+    def _run_once(self, task: Task, route: Route | None, spend: Spend, given: frozenset[int] = frozenset()) -> TaskResult:
         """One launch on one route; on a pool credential, as many as it takes to find a
-        member that is not rate limited (`_run_pooled`)."""
+        member that is not rate limited (`_run_pooled`). `given`: as `_run_as` takes it."""
         try:
             credential = self.credential_for(task, route)
         except KeyError as exc:
             return self._refuse(task, Stop.LAUNCH_FAILED, str(exc))
         pool = self.pools.get(credential.label) if isinstance(credential, Pool) else None
         if pool is not None:
-            return self._run_pooled(task, route, pool, spend)
-        return self._run_as(task, route, credential, spend)
+            return self._run_pooled(task, route, pool, spend, given)
+        return self._run_as(task, route, credential, spend, given=given)
 
-    def _run_pooled(self, task: Task, route: Route | None, pool, spend: Spend) -> TaskResult:
+    def _run_pooled(self, task: Task, route: Route | None, pool, spend: Spend, given: frozenset[int] = frozenset()) -> TaskResult:
         """Walk the pool's members on this route: a member that answers 429 cools down, one
         refused for its credential (`auth_failed`) rests on the route for the run, and the
         next one launches at once. With every member cooling or resting the result is the
@@ -860,7 +1160,7 @@ class AgentRunner:
                     last = replace(last, reason=reason)
                 return last
             prior = last.launch_result if last is not None else None
-            this = self._run_as(task, route, member, spend)
+            this = self._run_as(task, route, member, spend, given=given)
             if this.stop == STOP_DEFERRED:  # nothing launched: the run spent its run spend cap
                 return this if last is None else replace(last, reason="; ".join(r for r in (last.reason, spend.reached()) if r)[:240])
             last = replace(this, wall_s=this.wall_s + spent)
@@ -910,15 +1210,17 @@ class AgentRunner:
 
     def _emitting(self, task: Task, launch: Launch) -> Launch:
         """`launch`, a fresh session of `task`'s coding agent (`_noticed`), as one that emits
-        the task's rows, when its call file says the task emits rows (`CallFile.emits`) and it
-        is no light launch: contraagent's own MCP server among its MCP servers, after the
-        others, its `emit` tool started for this session and attempt (`mcp_server.server_table`)
-        and allowed (`Launch.allowed_tools`), and after its prompt the rows the task emitted so
-        far in its current life (`runs.emitted.told`), the latest that fit and where the rest
-        are (`told_words`), so that the new session emits none of them again. Any other launch
-        as it is. The servers are written to a file of the task's own in an owner-only
-        temporary directory, as `Pipeline(mcp_servers=)` writes them, since another server's
-        arguments may hold a secret."""
+        the task's rows or asks flow code questions, when its call file says the task does
+        (`CallFile.emits`, `CallFile.asks`) and it is no light launch: contraagent's own MCP
+        server among its MCP servers, after the others, started for this session and attempt
+        (`mcp_server.server_table`), its tools allowed (`Launch.allowed_tools`: `emit`, `ask`
+        or both), and after its prompt what the task did so far in its current life, so that
+        the new session does none of it again: the rows it emitted (`runs.emitted.told`), the
+        latest that fit and where the rest are (`told_words`), and the questions it asked with
+        the answers handed to them (`told_asks_words`). Any other launch as it is. The
+        servers are written to a file of the task's own in an owner-only temporary directory,
+        as `Pipeline(mcp_servers=)` writes them, since another server's arguments may hold a
+        secret."""
         path = CallFile.path_of(launch)
         if path is None or launch.tools == ():
             return launch
@@ -926,7 +1228,7 @@ class AgentRunner:
             call = CallFile.read(path)
         except (OSError, ValueError):  # the adapter's call file: the launch reports what is wrong with it
             return launch
-        if call.emits is None:  # a kind that only asks questions: the server comes with its `ask` tool
+        if call.emits is None and call.asks is None:
             return launch
         servers = plugin_files.mcp_servers(launch.mcp_config) if launch.mcp_config else {}
         python = launch.env.get(envvars.PYTHON) or sys.executable
@@ -936,20 +1238,42 @@ class AgentRunner:
                 self._mcp_dir = exit_dir("mcp-")
             config = self._mcp_dir / f"{safe_label(task.key)}.emit.mcp.json"
         plugin_files.write_mcp_servers(config, servers)
-        log = Path(call.emits.log)
-        try:
-            words = told_words(emitted.told(log))
-        except OSError as exc:  # a log that cannot be read must not fail the launch
-            failures.reporter()(layout.EMITTED, exc, task.key, log)
-            words = ""
+        allowed = [mcp_server.EMIT_TOOL] if call.emits is not None else []
+        told: list[str] = []
+        if call.emits is not None:
+            log = Path(call.emits.log)
+            try:
+                told.append(told_words(emitted.told(log)))
+            except OSError as exc:  # a log that cannot be read must not fail the launch
+                failures.reporter()(layout.EMITTED, exc, task.key, log)
+        if call.asks is not None:
+            allowed.append(mcp_server.ASK_TOOL)
+            log = Path(call.asks.log)
+            try:
+                asked = emitted.told_asks(log)
+                answers = notices.told_answers(call.asks.notices, asked[0].life) if asked else []
+                told.append(told_asks_words(asked, answers))
+            except OSError as exc:  # a log that cannot be read must not fail the launch
+                failures.reporter()(layout.EMITTED, exc, task.key, log)
+        words = "\n\n".join(w for w in told if w)
         return replace(
             launch,
             mcp_config=str(config),
-            allowed_tools=(*launch.allowed_tools, mcp_server.EMIT_TOOL),
+            allowed_tools=(*launch.allowed_tools, *allowed),
             prompt=f"{launch.prompt}\n\n{words}" if words else launch.prompt,
         )
 
-    def _run_as(self, task: Task, route: Route | None, credential: Credential, spend: Spend) -> TaskResult:
+    def _run_as(
+        self,
+        task: Task,
+        route: Route | None,
+        credential: Credential,
+        spend: Spend,
+        session: _Session | None = None,
+        prompt: str = "",
+        *,
+        given: frozenset[int] = frozenset(),
+    ) -> TaskResult:
         """One launch on one route as one credential. `ok`/`stop` come straight from the
         backend's `LaunchResult`, but for a launch stopped on one of its kind's `partial_on`
         whose outputs passed every check (`CheckedLaunch.partial`): ok, stop `partial`, its
@@ -959,10 +1283,17 @@ class AgentRunner:
         round's reservation could not be written to the run's spend log (`SpendNotRecorded`),
         it is `launch_failed`. A later round that a spend cap or the spend log kept back ends
         the launch on the rounds that ran, its reason saying why (`no later round launches:
-        ...`, `CheckedLaunch.unlaunched`)."""
-        backend = self.backend_for_route(task, route)
-        launch, told = self._noticed(task, self.launch(task, route, backend, credential))
-        launch = self._emitting(task, launch)
+        ...`, `CheckedLaunch.unlaunched`). With `session`, the launch is that session's answer
+        round, resumed with `prompt` (`_launch_on`). A launch whose agent ended its turn while the
+        task's life held a question whose answer no session was handed, but for those in `given`
+        (`_unanswered`), keeps its session for its answer round (`_keep_session`)."""
+        if session is None:
+            backend = self.backend_for_route(task, route)
+            launch, told = self._noticed(task, self.launch(task, route, backend, credential))
+            launch = self._emitting(task, launch)
+        else:
+            backend, launch, told = session.backend, session.paused.launch, session.told
+        asks = self._asks(launch)
         contracts = self.adapter.output_contracts(task)
         # With declared outputs the launch is resumed until every one holds,
         # or the kind's `max_corrections` are spent (then INVALID_OUTPUT, not ok).
@@ -978,12 +1309,17 @@ class AgentRunner:
                 spend=spend,
                 told=told,
                 cost_words=cost_words,
+                asked=(lambda: self._unanswered(launch, given)) if asks else None,
+                going_on=session.paused if session is not None else None,
+                prompt=prompt,
             )
         except NotReserved:
             return TaskResult.deferred(task, _run_spend_deferral(self._run_spend))
         except SpendNotRecorded as exc:
             return TaskResult.launch_failed(task, f"the run's spend log could not be written: {exc}"[:240])
         launch_result = checked.result
+        if checked.paused is not None:  # its attempt goes on in this session once the answer comes
+            self._keep_session(task, _Session(backend, route, credential, checked.paused, told))
         max_corrections = kc.max_corrections if contracts else None
         for i, reading in enumerate(launch_result.quota):  # whose account each quota reading is
             reading = launch_result.quota[i] = reading.model_copy(
@@ -1044,7 +1380,30 @@ class AgentRunner:
             round_errors=tuple(tuple(errors) for errors in launch_result.round_errors),
             max_corrections=max_corrections,
             retryable=launch_result.retryable,
+            question=checked.asked,
         )
+
+    @staticmethod
+    def _asks(launch: Launch) -> bool:
+        """Whether the agent of `launch` may ask flow code questions: its `ask` tool is allowed
+        (`_emitting`). Only then does the runner look for a question with no answer as the agent
+        ends its turn (`_unanswered`), and keep its session resumable."""
+        return mcp_server.ASK_TOOL in launch.allowed_tools
+
+    @staticmethod
+    def _unanswered(launch: Launch, given: frozenset[int]) -> int | None:
+        """As the agent of `launch` ended its turn: the first question of its task's current life
+        of emitted rows, whichever session asked it, whose answer no session of the life was
+        handed, but for those in `given`, the questions whose answer round the attempt gave
+        (`calls.unanswered`). None when there is none, or when its call file cannot be read."""
+        path = CallFile.path_of(launch)
+        if path is None:
+            return None
+        try:
+            call = CallFile.read(path)
+        except (OSError, ValueError):
+            return None
+        return unanswered(call, given)
 
 
 def backoff_s(base: float, attempt: int) -> float:
@@ -1069,6 +1428,13 @@ class RetryingRunner:
     (`max_run_spend_usd`). This sits beside the queue's own `retry_on`, which covers a launch
     that never ran.
 
+    An attempt that ends with the stop `asked` is no end: no fresh attempt follows it, nothing of
+    it is recorded, and its result goes to the queue, which holds the task until its answer
+    comes. The queue then runs the task again with that result in force (`going_on`): the
+    attempt goes on, as the runner's `run` of the same attempt (`Task.attempt`) with the same
+    `going_on` in force, and the attempts after it are those that would have followed it
+    (`Execution/Runner.lean`'s `RetryConfig.continued`); the task's `Spend` and notes go on.
+
     `max_concurrent_overrides` sizes a per-kind budget for one queue without
     mutating the shared `AgentRunner`. `on_attempt` sees the result of every attempt that a
     fresh attempt follows, as it follows, so a retried-then-completed task still leaves its full
@@ -1091,6 +1457,9 @@ class RetryingRunner:
         self._overrides = max_concurrent_overrides or {}
         self._on_attempt = on_attempt
         self._on_exhausted = on_exhausted
+        # By task id: the `Spend` and the notes of a task whose attempt waits for its answer.
+        self._waiting: dict[str, tuple[Spend, dict[str, Any]]] = {}
+        self._waiting_lock = threading.Lock()
 
     def config(self, task: Task) -> KindConfig:
         rc = self._runner.config(task)
@@ -1109,16 +1478,32 @@ class RetryingRunner:
         """Stop `task` (`AgentRunner.cancel`): no fresh attempt follows."""
         self._runner.cancel(task)
 
+    def end_asked(self, task: Task, asked: TaskResult) -> TaskResult:
+        """End the attempt of `task` that stopped `asked` (`AgentRunner.end_asked`): no fresh
+        attempt follows, and what the task kept for its answer round is given up."""
+        with self._waiting_lock:
+            self._waiting.pop(task.id, None)
+        return self._runner.end_asked(task, asked)
+
     def run(self, task: Task) -> TaskResult:
         rc = self._runner.config(task)
         attempts = 1 + max(0, rc.retries)
         last: TaskResult | None = None
-        notes: dict[str, Any] = {}  # every attempt's, for the one result the queue sees
-        spend = Spend(cap=rc.max_spend_usd)  # every attempt's launches together; the runner adds the run's
-        for attempt in range(attempts):
+        waited = going_on()  # the attempt that goes on, once its answer came
+        with self._waiting_lock:
+            kept = self._waiting.pop(task.id, None) if waited is not None else None
+        # Every attempt's launches together, the run's added by the runner; every attempt's notes.
+        spend, notes = kept if kept is not None else (Spend(cap=rc.max_spend_usd), {})
+        first = waited.task.attempt if waited is not None else 0
+        for attempt in range(first, max(attempts, first + 1)):
             task = replace(task, attempt=attempt)
-            with spending(spend):
+            with spending(spend), continuing(waited if attempt == first else None):
                 last = self._runner.run(task)
+            if last.stop == STOP_ASKED:  # no end: it goes on once its answer comes (`going_on`)
+                notes.update(last.notes)
+                with self._waiting_lock:
+                    self._waiting[task.id] = (spend, notes)
+                return replace(last, notes=dict(notes))
             same_cap = last.stop == Stop.MAX_TURNS and rc.max_turns_growth == 1
             again = not (last.ok or last.stop in NOT_RETRIED or same_cap or not last.retryable) and attempt + 1 < attempts
             if not spend.admits() or spend.run_spent_out():  # the task or the run spent its cap: no fresh attempt follows

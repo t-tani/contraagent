@@ -1,4 +1,5 @@
 import Contraagent.Dispatch.Queue.Ids
+import Contraagent.Dispatch.Queue.Capacity
 
 /-!
 # No slot idles
@@ -175,11 +176,22 @@ theorem pass_log (cfg : QueueConfig) (env : QueueEnv) (now : Time) (s : QueueSta
 /-! ## A pass that reports nothing -/
 
 /-- Why a queued task does not start while a slot is free: a task it comes after has not
-finished or it waits for its retry (it is not startable), or what it needs is not free, or
-starting it would take what a task that waits for room still needs. -/
+finished, it waits for its retry or for an answer (it is not startable), or what it needs is not
+free (`fits`), or it would begin an attempt that would take what a task that waits for room
+still needs. -/
 def HeldBack (env : QueueEnv) (now : Time) (s : QueueState) (q : QueueEntry) : Prop :=
-  startable now s q = false ∨ free env s q.task = false ∨
-    ∃ head : Task, free env s head = false ∧ takes env s q.task head = true
+  startable now s q = false ∨ fits env s q = false ∨
+    q.question.isNone = true ∧ ∃ head : Task, free env s head = false ∧ takes env s q.task head = true
+
+/-- What a queued task needs to run is not free, so neither is what it needs to begin. -/
+theorem free_false_of_fits {env : QueueEnv} {s : QueueState} {e : QueueEntry} (h : fits env s e = false) :
+    free env s e.task = false := by
+  unfold fits at h
+  split at h
+  · unfold free
+    rw [h]
+    rfl
+  · exact h
 
 /-- Going down the order without a report, with a slot free: each task of the order that
 is queued is closed by a time box or held back. -/
@@ -189,7 +201,7 @@ theorem sweep_quiet (cfg : QueueConfig) (env : QueueEnv) (now : Time) (late : Li
       (sweep cfg env now late order w s).log.length = s.log.length →
       s.running.length < slots cfg now s →
       ∀ e ∈ order, ∀ q, s.queued.find? (·.task.id == e.task.id) = some q →
-        (closed cfg now q.task).isSome = true ∨ HeldBack env now s q := by
+        (q.question.isNone = true ∧ (closed cfg now q.task).isSome = true) ∨ HeldBack env now s q := by
   intro order
   induction order with
   | nil => intro w s _ _ _ e mem; cases mem
@@ -206,34 +218,35 @@ theorem sweep_quiet (cfg : QueueConfig) (env : QueueEnv) (now : Time) (late : Li
       · exact ih w s guard quiet room e' later q' found'
     | some q =>
       simp only [found] at quiet
-      have ofHead : ((closed cfg now q.task).isSome = true ∨ HeldBack env now s q) →
-          (e' = e → (closed cfg now q'.task).isSome = true ∨ HeldBack env now s q') := by
+      have ofHead : ((q.question.isNone = true ∧ (closed cfg now q.task).isSome = true) ∨ HeldBack env now s q) →
+          (e' = e → (q'.question.isNone = true ∧ (closed cfg now q'.task).isSome = true) ∨ HeldBack env now s q') := by
         intro verdict same
         rw [same, found] at found'
         cases found'
         exact verdict
-      by_cases isClosed : (closed cfg now q.task).isSome = true
-      · simp only [isClosed, ↓reduceIte] at quiet
+      by_cases isClosed : (q.question.isNone = true ∧ (closed cfg now q.task).isSome = true)
+      · simp only [isClosed, and_self, ↓reduceIte] at quiet
         rcases List.mem_cons.mp mem with same | later
         · exact ofHead (Or.inl isClosed) same
         · exact ih w s guard quiet room e' later q' found'
-      · simp only [isClosed, Bool.false_eq_true, ↓reduceIte] at quiet
+      · simp only [isClosed, ↓reduceIte] at quiet
         by_cases canStart : startable now s q = true
         · simp only [canStart, not_true_eq_false, ↓reduceIte] at quiet
-          by_cases isFree : free env s q.task = true
+          by_cases isFree : fits env s q = true
           · simp only [isFree, not_true_eq_false, ↓reduceIte] at quiet
-            by_cases held : (w.guarded = true ∧ (Option.map (takes env s q.task) w.head).getD false = true)
+            by_cases held : (q.question.isNone = true ∧ w.guarded = true
+                ∧ (Option.map (takes env s q.task) w.head).getD false = true)
             · simp only [held, and_self, ↓reduceIte] at quiet
               rcases List.mem_cons.mp mem with same | later
-              · refine ofHead (Or.inr (Or.inr (Or.inr ?_))) same
+              · refine ofHead (Or.inr (Or.inr (Or.inr ⟨held.1, ?_⟩))) same
                 cases head : w.head with
                 | none => simp [head] at held
                 | some task =>
                   simp only [head, Option.map_some, Option.getD_some] at held
-                  exact ⟨task, guard task head, held.2⟩
+                  exact ⟨task, guard task head, held.2.2⟩
               · exact ih w s guard quiet room e' later q' found'
             · simp only [held, ↓reduceIte] at quiet
-              cases deferred : env.deferral q.task with
+              cases deferred : (if q.question.isSome = true then none else env.deferral q.task) with
               | some why =>
                 simp only [deferred] at quiet
                 refine absurd quiet (Nat.ne_of_gt (Nat.lt_of_lt_of_le ?_ (sweep_log cfg env now late rest _ _)))
@@ -243,9 +256,10 @@ theorem sweep_quiet (cfg : QueueConfig) (env : QueueEnv) (now : Time) (late : Li
                 refine absurd quiet (Nat.ne_of_gt (Nat.lt_of_lt_of_le ?_ (sweep_log cfg env now late rest _ _)))
                 simp [QueueState.report, QueueState.dequeue]
           · simp only [isFree] at quiet
-            have notFree : free env s q.task = false := by simpa using isFree
+            have notFits : fits env s q = false := by simpa using isFree
+            have notFree : free env s q.task = false := free_false_of_fits notFits
             rcases List.mem_cons.mp mem with same | later
-            · exact ofHead (Or.inr (Or.inr (Or.inl notFree))) same
+            · exact ofHead (Or.inr (Or.inr (Or.inl notFits))) same
             · cases head : w.head with
               | none =>
                 simp only [head] at quiet
@@ -300,6 +314,23 @@ theorem marked_notBefore (now : Time) (s : QueueState) (q : QueueEntry) :
   unfold marked
   split <;> rfl
 
+theorem marked_question (now : Time) (s : QueueState) (q : QueueEntry) : (marked now s q).question = q.question := by
+  unfold marked
+  split <;> rfl
+
+theorem marked_fits (env : QueueEnv) (now : Time) (s t : QueueState) (q : QueueEntry) :
+    fits env t (marked now s q) = fits env t q := by
+  unfold fits
+  rw [marked_question, marked_task]
+
+theorem markReady_holders (now : Time) (s : QueueState) : (markReady now s).holders = s.holders :=
+  holders_queued_map s (marked now s) fun q => ⟨marked_question now s q, marked_task now s q⟩
+
+theorem marked_waits (now : Time) (s : QueueState) (q : QueueEntry) :
+    (marked now s q).waits = q.waits := by
+  unfold marked
+  split <;> rfl
+
 /-- No slot idles. When a pass reports nothing, it started nothing and deferred nothing;
 when a slot was free then, every queued task was held back: it is not startable (a task it
 comes after has not finished, or it waits for its retry), or what it needs is not free, or
@@ -311,8 +342,8 @@ theorem Reachable.pass_quiet {cfg : QueueConfig} {s : QueueState} (reached : Rea
   unfold pass at quiet
   dsimp only at quiet
   -- Nothing was deferred for a closed time box: the log would be longer.
-  have none : (s.queued.filterMap fun q => (closed cfg now q.task).map fun why => (q.task, why)) = [] := by
-    cases tasks : s.queued.filterMap fun q => (closed cfg now q.task).map fun why => (q.task, why) with
+  have none : (s.queued.filterMap fun q => if q.question.isSome then Option.none else (closed cfg now q.task).map fun why => (q.task, why)) = [] := by
+    cases tasks : s.queued.filterMap fun q => if q.question.isSome then Option.none else (closed cfg now q.task).map fun why => (q.task, why) with
     | nil => rfl
     | cons tw rest =>
       have longer := deferAll_log_lt env s (tw :: rest) (by simp)
@@ -357,17 +388,23 @@ theorem Reachable.pass_quiet {cfg : QueueConfig} {s : QueueState} (reached : Rea
     _ found
   rcases verdict with isClosed | held
   · -- A queued task that a box closed would have been deferred.
-    rw [marked_task] at isClosed
-    have listed : (e.task, (closed cfg now e.task).get isClosed) ∈
-        s.queued.filterMap fun q => (closed cfg now q.task).map fun why => (q.task, why) :=
-      List.mem_filterMap.mpr ⟨e, mem, by simp⟩
+    rw [marked_task, marked_question] at isClosed
+    have plain : e.question.isSome = false := by
+      cases h : e.question
+      · rfl
+      · rw [h] at isClosed; simp at isClosed
+    have listed : (e.task, (closed cfg now e.task).get isClosed.2) ∈
+        s.queued.filterMap fun q => if q.question.isSome then Option.none else (closed cfg now q.task).map fun why => (q.task, why) :=
+      List.mem_filterMap.mpr ⟨e, mem, by simp [plain]⟩
     rw [none] at listed
     cases listed
   · have sameStart : startable now (markReady now s) (marked now s e) = startable now s e := by
       unfold startable
-      rw [marked_task, marked_notBefore]
+      rw [marked_task, marked_notBefore, marked_waits]
       rfl
-    rw [HeldBack, sameStart, marked_task] at held
+    have same := markReady_holders now s
+    rw [HeldBack, sameStart, marked_task, marked_question, fits_same same rfl, marked_fits] at held
+    simp only [free_same same rfl, takes_same same rfl] at held
     exact held
 
 /-- info: 'Contraagent.Reachable.pass_quiet' depends on axioms: [propext, Classical.choice, Quot.sound] -/

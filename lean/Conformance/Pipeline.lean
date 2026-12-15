@@ -514,10 +514,12 @@ structure OutcomeSpec where
   stop : String
   cause : Option CauseSpec
   retryable : Bool
+  question : Option Nat := none
   deriving FromJson
 
 def OutcomeSpec.outcome (o : OutcomeSpec) : Outcome :=
-  { ok := o.ok, stop := o.stop, cause := o.cause.map CauseSpec.cause', retryable := o.retryable }
+  { ok := o.ok, stop := o.stop, cause := o.cause.map CauseSpec.cause', retryable := o.retryable,
+    question := o.question.getD 0 }
 
 /-- What the runner gives as a task starts, of which the queue takes the fingerprint. -/
 structure StartSpec where
@@ -785,9 +787,10 @@ and `written`, whether the answer with no value it sends was written, true when 
 `handAnswer` with `key`, `session`, `life`, the life of the emitted rows the question was asked in,
 0 when it is missing, and `question`), a notice (`person` and `notify`, with `key` and `text`), an
 answer of flow code (`answer`, with `key`, `question` and `text`; `answerFailed`, one the run could
-not send), the close of the questions (`closeQuestions`, with `flag`: a callback is ready, and
-`lost`: the questions, each `[key, number]`, whose answer with no value could not be written, none
-when it is missing), a call of the driver about the
+not send), the close of the questions the waiting tasks wait for (`closeAsked`, with `flag`: a
+callback is ready, the time `env.now`, and `lost`: the keys whose answer with no value could not be
+written, none when it is missing; it answers the questions it closed, each `[key, number]`), a call
+of the driver about the
 questions (`iterateAsks` with `call` and `key`, `nextAsk` and `closeAsks` with `asks`, the id of an
 `Asks`, and `call` for a read), or `resume` (with `config`, the configuration of the new
 invocation, and `appending`). -/
@@ -824,7 +827,7 @@ structure StepSpec where
   question : Option Nat := none
   life : Option Nat := none
   written : Option Bool := none
-  lost : Option (List (String × Nat)) := none
+  lost : Option (List String) := none
   asks : Option Nat := none
   deriving FromJson
 
@@ -874,6 +877,21 @@ def driven (p : Play) (env : PipelineEnv) (driver : FlowDriverState) (answer : J
 def runningPremises (p : Play) (key : Key) : List String :=
   (if p.state.runs key then [] else ["the task does not run"])
     ++ (if p.state.unbegun p.cfg key then ["the task's life of emitted rows did not begin"] else [])
+
+/-- The premises of a poll of the task of `key`: it runs or its attempt goes on, and its life of
+emitted rows began. -/
+def polledPremises (p : Play) (key : Key) : List String :=
+  (if p.state.runs key || p.state.goesOn key then [] else ["the task neither runs nor waits for an answer"])
+    ++ (if p.state.unbegun p.cfg key then ["the task's life of emitted rows did not begin"] else [])
+
+/-- Whether the runner's outcome `asked` with question `number` of the task of `key` keeps its
+promise (`StopsAsked`): of the life that began in the invocation and goes on, a question it holds. -/
+def stopsAsked (s : PipelineState) (cfg : PipelineConfig) (key : Key) (number : Nat) : Bool :=
+  match s.lifeOf cfg key with
+  | none => false
+  | some life =>
+    !Emitted.complete life (s.emittedOf cfg key)
+      && decide (number < (Emitted.asksOf life (s.emittedOf cfg key)).length)
 
 /-- Play one step with the outside's answers `env`. -/
 def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
@@ -970,6 +988,8 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
                 && outcome.cause.isNone && outcome.retryable) then
               ["a task whose life of emitted rows did not begin ends otherwise than launch_failed"] else [])
             ++ (if s.runSpend.held.any (·.1 == e.task.key) then ["the task holds a reservation as it ends"] else [])
+            ++ (if outcome.stop == Stop.asked && !stopsAsked s cfg e.task.key outcome.question then
+              ["a task stops asked with a question its life does not hold open"] else [])
           | none => [])
     { state := s.withQueue cfg env (Contraagent.done cfg.queue (s.queueEnv cfg env) env.now s.queue step.id outcome step.waitS),
       premises := premises }
@@ -982,7 +1002,7 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
   | "emit" =>
     { state := s.withEmitted cfg step.key fun log => (Emitted.emit (cfg.maxEmitted step.key) step.attempt step.session log).1,
       premises := runningPremises p step.key }
-  | "poll" => { state := s.poll cfg step.key, premises := runningPremises p step.key }
+  | "poll" => { state := s.poll cfg step.key, premises := polledPremises p step.key }
   | "reserve" =>
     let premises := runningPremises p step.key
       ++ (if s.runSpend.held.any (·.1 == step.key) then ["the task holds a reservation"] else [])
@@ -1005,7 +1025,7 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
         | .ok number => toJson number
         | .error refusal => toJson (Conformance.Emitted.refusalName refusal),
       premises := runningPremises p step.key }
-  | "pollAsk" => { state := s.pollAsk cfg step.key (step.written.getD true), premises := runningPremises p step.key }
+  | "pollAsk" => { state := s.pollAsk cfg step.key (step.written.getD true), premises := polledPremises p step.key }
   | "handAnswer" =>
     let handed := Notices.handAnswer step.session (step.life.getD 0) (step.question.getD 0) (s.noticesOf cfg step.key)
     { state := s.withNotices cfg step.key fun log =>
@@ -1016,9 +1036,9 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
     { state := s.answer cfg step.key (step.question.getD 0) step.text,
       answer := toJson (s.driver.answer step.key (step.question.getD 0)).2 }
   | "answerFailed" => { state := s.answerFailed }
-  | "closeQuestions" =>
-    { state := s.closeQuestions cfg step.flag (step.lost.getD []),
-      answer := Json.arr (((if s.polledAll cfg then (s.driver.closeQuestions step.flag).2 else []).map fun q =>
+  | "closeAsked" =>
+    { state := s.closeAsked cfg env step.flag env.now (step.lost.getD []),
+      answer := Json.arr (((if s.closes cfg env step.flag env.now then PipelineState.awaited s.queue else []).map fun q =>
         Json.arr #[toJson q.1, toJson q.2]).toArray) }
   | "iterateAsks" =>
     let (driver, id) := s.driver.iterateAsks (call.getD []) step.key

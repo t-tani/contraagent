@@ -40,19 +40,38 @@ budget and ends the launch itself.
 | `disallowed_tools` taken | yes: whole tools and patterns | yes, by an extension of contraagent's own: whole tools, and patterns of a command (`Bash`), a path read or written (`Read`, `Write`, `Edit`, `MultiEdit`), a domain (`WebFetch(domain:...)`) or a skill (`Skill`); a pattern of another tool is refused | yes: whole tools, and patterns of a command, a path, a domain or a skill | yes: whole tools only | no, but for the tools of the launch's MCP servers: a denied tool is not offered (`disabled_tools`), and of a server denied whole (`mcp__<server>`) no tool is approved, so `codex exec` calls none; a route whose task denies another tool is refused | yes, by a deny rule of its permissions: a command or its prefix (`Bash`), a file or a directory read or written (`Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`), a domain (`WebFetch(domain:...)`) or an MCP tool; another tool, or a wildcard inside a pattern, is refused |
 | Quota readings read by contraagent before each launch (`usage_reading`) | no: in its stream, when a session starts or resumes | yes: `omp usage` | yes: for an `opencode-go` model, the OpenCode Go usage | yes: as opencode | no: in its stream, with each API call of a ChatGPT login | yes: `agy -p /usage`, for a Google login |
 | A launch's cost reported (`reports_cost`) | yes | yes | yes, at the prices of its model catalogue (`opencode models --verbose`) for the hop's credential: on a model it prices at 0, as it prices each OpenAI model with a ChatGPT login, each call reports 0, and a kind with a `max_spend_usd`, and every kind in a run with a `max_run_spend_usd`, is refused on it (`zero_cost_problem`) | yes | no: a kind with a `max_spend_usd`, and every kind in a run with a `max_run_spend_usd`, is refused on it | no: a kind with a `max_spend_usd`, and every kind in a run with a `max_run_spend_usd`, is refused on it |
+| A session resumed for a correction, continuation or answer round (`resumable`, `resumed`) | yes: `--resume <id>`, the session kept until the task no longer needs it (`discard_session`) | yes: in a session directory of the launch's own (`--session-dir`), `--resume <id>` | yes: in a database of the launch's own (`OPENCODE_DB`), `--session=<id>` | yes: in a session directory of the launch's own (`--session-dir`), `--session <id>` | yes: `codex exec resume <id>`, the session kept until the task no longer needs it | yes: `--conversation <id>`, the conversation kept until the task no longer needs it |
 | Cost of a resumed session (`cost_is_session_total`) | the session's so far | each launch's own | each launch's own | each launch's own | none reported | none reported |
 
-A kind that emits rows (`agent_task(emits=)`) has contraagent's own MCP server among
-the MCP servers of each launch, named `contraagent`, after the plugin's or those that
-`Pipeline(mcp_servers=)` returns. Its `emit` tool takes one row. Each coding agent starts
-the server as it starts the others of the launch, and the launch allows its tool where the
-agent asks before an MCP tool: Claude Code by `--allowedTools mcp__contraagent__emit`,
-opencode by the permission `contraagent_emit`, and Codex and agy as they allow every server
-of the launch; omp and pi ask no permission. On Claude Code a role that names its tools
-(`tools:`) has those tools alone, so the role of such a kind names `mcp__contraagent__emit`
-among them, which `agent_task` checks. A light
-launch has no MCP server, so a kind with `tools=()` cannot emit rows, and it loads no hook,
-so it is handed only the [notices](tasks.md#notices) sent before it starts.
+A kind that emits rows (`agent_task(emits=)`) or asks questions (`agent_task(asks=)`) has
+contraagent's own MCP server among the MCP servers of each launch, named `contraagent`, after
+the plugin's or those that `Pipeline(mcp_servers=)` returns. Its `emit` tool takes one row, and
+its `ask` tool one question; a launch has the tools its kind needs. On agy the server has a name
+of the session's own, `contraagent-<session>`, which the first prompt of the session gives:
+agy keeps the description of each MCP tool in a folder named after its server that all of its
+conversations share (`~/.gemini/antigravity-cli/mcp/`), and the tools of this server differ from
+kind to kind. The folder is removed as the launch ends. Each coding agent starts
+the server as it starts the others of the launch, and the launch allows its tools where the
+agent asks before an MCP tool: Claude Code by `--allowedTools mcp__contraagent__emit` and
+`mcp__contraagent__ask`, opencode by the permissions `contraagent_emit` and `contraagent_ask`,
+and Codex and agy as they allow every server of the launch; omp and pi ask no permission. On
+Claude Code a role that names its tools (`tools:`) has those tools alone, so the role of such a
+kind names `mcp__contraagent__emit` or `mcp__contraagent__ask` among them, as the kind needs,
+which `agent_task` checks. A light launch has no MCP server, so a kind with `tools=()` can
+neither emit rows nor ask, and it loads no hook, so it is handed only the
+[notices](tasks.md#notices) sent before it starts.
+
+The `ask` tool returns at once, so no agent's time limit for a tool call applies to it. A task
+whose question has no answer yet ends its turn, and its session resumes in an answer round once
+the answer comes, on the route it ran on, unless that route's credential rests by then
+([tasks](tasks.md#what-the-coding-agent-does)). Each coding agent resumes its
+session as the row above says. A resumed session reads its conversation again, so an answer
+round costs the input tokens of the conversation so far, a part of them at the price of cached
+input when the model's provider still holds the conversation in its prompt cache. The session that
+waits is kept where its agent keeps sessions, and removed once the task no longer needs it, or
+as the run ends. When a session cannot be resumed, as when the agent reported no session id,
+or its credential rests, the attempt goes on in a fresh session, which is told the task's
+questions and answers.
 
 On an agent whose stop hook does not continue the session (opencode, pi), the
 runner's check after the launch holds the output to its contract: an output that

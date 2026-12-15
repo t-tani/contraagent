@@ -15,6 +15,7 @@ import pytest
 from pydantic import BaseModel, Field, RootModel
 
 from contraagent import ConfigError, Pipeline, PipelineConfig, PluginError, agent_task
+from contraagent._internal.backends.agy.backend import server_name
 from contraagent._internal.contracts import mcp_server
 from contraagent._internal.contracts.calls import TOLD_CHARS, CallEmits, CallFile, SchemaRef, call_prompt, schema_ref_of, told_words
 from contraagent._internal.contracts.mcp_server import EMIT_TOOL, MODERN, SERVER, Emitter, Server
@@ -435,12 +436,13 @@ def test_each_coding_agent_takes_the_server_and_allows_its_tool(tmp_path):
     permission = config["permission"]
     assert permission["*"] == "deny" and permission["contraagent_emit"] == "allow"
     assert list(permission).index("contraagent_emit") > list(permission).index("*")
-    # agy: the server in the launch's own `mcp_config.json`, allowed by a permission rule.
+    # agy: the server in the launch's own `mcp_config.json` under the session's own name, allowed by a permission rule.
     agy = AgyBackend(base_env={"PATH": str(tmp_path), "HOME": str(Path.home())}).argv(launch)
     root = Path(agy[agy.index("--add-dir") + 1])
-    assert json.loads((root / ".agents" / "mcp_config.json").read_text(encoding="utf-8"))["mcpServers"][SERVER] == table
+    own = server_name(launch)
+    assert json.loads((root / ".agents" / "mcp_config.json").read_text(encoding="utf-8"))["mcpServers"][own] == table
     settings = json.loads(Path(agy[agy.index("--settings") + 1]).read_text(encoding="utf-8"))
-    assert f"mcp({SERVER}/*)" in settings["permissions"]["allow"]
+    assert f"mcp({own}/*)" in settings["permissions"]["allow"]
     # omp: a copy of the plugin whose `.mcp.json` holds the server; it asks no permission.
     omp = OmpBackend().argv(launch)
     mirror = Path(omp[omp.index("--plugin-dir") + 1])

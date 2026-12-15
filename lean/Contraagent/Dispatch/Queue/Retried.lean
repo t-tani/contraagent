@@ -6,7 +6,8 @@ import Contraagent.Dispatch.Queue.Entries
 The queue retries a result by its stop alone (`done`): a running task that ends with a stop of
 `retryOn` waits again, first in the queue, when the result is retryable, the task started one
 attempt, no box of it is past its deadline and no cancel marked it; every other result waits to
-finish, and its task is no longer queued or running. A cancel of a queued task takes it out of
+finish, and its task is no longer queued or running. An asked end of a task no cancel marked
+reports no result. A cancel of a queued task takes it out of
 the queue, and its result, `cancelled`, waits to finish. The queue takes no task of an id it
 knows (`Moved.unheld`). So in every state the queue reaches, of every `result` event its log
 tells of whose stop is not one to retry, the queue knows the task's id and holds no task of it,
@@ -106,12 +107,17 @@ theorem Reachable.unretried_unheld {cfg : QueueConfig} {s : QueueState} (h : Rea
     | some e =>
       by_cases deferred : outcome.stop = Stop.deferred
       · exact ih.arrived (Arrived.done_deferred _ env now s id outcome waitS found deferred)
-      · obtain ⟨moved, ⟨rest, log, quiet⟩, after⟩ := done_result _ env now s id outcome waitS found deferred
+      · by_cases asks : outcome.stop = Stop.asked ∧ e.cancelled = false
+        · exact ih.arrived (Arrived.done_asked _ env now s id outcome waitS found asks.1 asks.2)
+        obtain ⟨moved, ⟨rest, log, quiet⟩, after⟩ :=
+          done_result _ env now s id outcome waitS found deferred (ends_of_not_asks asks)
         have running : e ∈ s.running := List.mem_of_find?_eq_some found
         have known : e.task.id ∈ s.known := reached.held_known (.inl ⟨e, List.mem_append_right _ running, rfl⟩)
         exact ih.recorded moved log quiet fun stop =>
-          ⟨moved.known _ known, after (.inl stop) known (reached.running_alone running)⟩
+          ⟨by rw [doneResult_task]; exact moved.known _ known,
+            by rw [doneResult_task]; exact after (doneResult_retry asks stop) known (reached.running_alone running)⟩
   | gaveUp env s _ ih => exact ih.arrived (Arrived.giveUp env s)
+  | woken s key question _ ih => exact ih.arrived (Arrived.wake s key question)
 
 /-- In every state the queue reaches, a task it holds, queued or running, after a `result` event
 of its id is one it retried: the result's stop is one of `retryOn`. -/

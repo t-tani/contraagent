@@ -17,9 +17,8 @@ namespace FlowDriverState
 /-- A record the driver reaches from the empty one. `replay`: the place of each key on a
 resume. Flow code passes an `Arrivals` any sources and any record with any marks, the run tells
 the driver of any key as started (`started`) and answers any marks (`nextArrival`), the queue's
-poll finds a question of any key (`asked`), flow code answers any question (`answer`), and the
-run takes back the mark of any question whose answer it could not write (`answerLost`): the
-theorems of one call say what they need of them. -/
+poll finds a question of any key (`asked`), and flow code or the run answers any question
+(`answer`): the theorems of one call say what they need of them. -/
 inductive Reachable (replay : List (Key × Nat)) : FlowDriverState → Prop
   | start : Reachable replay {}
   | createTop {s} : Reachable replay s → Reachable replay (s.create none).1
@@ -55,8 +54,6 @@ inductive Reachable (replay : List (Key × Nat)) : FlowDriverState → Prop
   | nextAsk {s} (call : FlowCallPath) (id : Nat) : Reachable replay s → Reachable replay (s.nextAsk call id).1
   | closeAsks {s} (id : Nat) : Reachable replay s → Reachable replay (s.closeAsks id)
   | answer {s} (key : Key) (number : Nat) : Reachable replay s → Reachable replay (s.answer key number).1
-  | answerLost {s} (key : Key) (number : Nat) : Reachable replay s → Reachable replay (s.answerLost key number)
-  | closeQuestions {s} (ready : Bool) : Reachable replay s → Reachable replay (s.closeQuestions ready).1
 
 /-- `t` is the record `s` with nothing changed but what the driver holds of the questions: the
 questions given, the `Asks`, the id of the next, and the questions answered. A call about the
@@ -75,10 +72,6 @@ theorem nextAsk_only (s : FlowDriverState) (call : FlowCallPath) (id : Nat) : As
 theorem closeAsks_only (s : FlowDriverState) (id : Nat) : AsksOnly s (s.closeAsks id) := rfl
 
 theorem answer_only (s : FlowDriverState) (key : Key) (number : Nat) : AsksOnly s (s.answer key number).1 := rfl
-
-theorem answerLost_only (s : FlowDriverState) (key : Key) (number : Nat) : AsksOnly s (s.answerLost key number) := rfl
-
-theorem closeQuestions_only (s : FlowDriverState) (ready : Bool) : AsksOnly s (s.closeQuestions ready).1 := rfl
 
 theorem raiseAsks_only (s : FlowDriverState) (key : Key) (count : Nat) : AsksOnly s (s.raiseAsks key count) := rfl
 

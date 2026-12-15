@@ -25,9 +25,8 @@ flow call that created it, or closes it (`closeArrivals`). A task whose kind dec
 asks them while it runs: the queue's poll finds a new one (`asked`), flow code begins to read a
 task's questions through a new `Asks` (`iterateAsks`, `Pending.asks()`), asks it for the next
 question (`nextAsk`) in the flow call that created it, closes it (`closeAsks`), or answers a
-question it was given (`answer`, `Ask.answer`); and the driver closes the questions nothing will
-answer (`closeQuestions`). Which call comes when is the business of asyncio and of the flow code,
-and is not described.
+question it was given (`answer`, `Ask.answer`). Which call comes when is the business of asyncio
+and of the flow code, and is not described.
 
 The driver gives the flow code each question of a task as it comes, and, as the task's result
 comes, every question the result counts that it did not give yet (`followUp`), so every question
@@ -35,15 +34,11 @@ is given before the result: an `Asks` gives the questions of its task one by one
 from the first, and ends once the task's result was given. A question that comes while no flow
 call has an open `Asks` of its task is answered at once, with no value (`asked`): the run sends
 that answer (`Notices.noReader`). Flow code answers each question once: a second answer, or one to
-a question it was not given, raises and changes nothing (`answer`). When every flow call waits
-and every task that is still to give its result waits for answers to its questions, nothing
-else may answer a flow call (`answerableBesides`), and the driver closes every question no answer
-reached, with no value (`closeQuestions`); the run sends those answers (`Notices.noAnswer`). An
-answer with no value that the run could not write (a full disk) is taken back (`answerLost`), so its
-question has no answer again and a later close answers it. The driver closes the questions
-before it closes a flow call (`closeStuck`), which it does only once no task is still to
-give its result, so a flow call that waits for a task that waits for that flow call's answer
-does not keep the run waiting.
+a question it was not given, raises and changes nothing (`answer`). A task that waits for an
+answer stops and is queued again (`Dispatch/Queue.lean`), so it is still to give its result:
+`closeStuck` closes no flow call then. When the flow is quiescent and nothing but a task may answer
+a flow call (`waitsForTasks`), the run answers with no value the question each waiting task waits
+for (`Pipeline/Pipeline.lean`'s `closeAsked`), through `answer`, as flow code does.
 
 The driver records every item it gives the flow code, a row or a result, in the order it gives
 them (`gave`): an `Arrivals` takes that order as the order its items arrive. As it is created, it
@@ -1001,36 +996,11 @@ def answer (s : FlowDriverState) (key : Key) (number : Nat) : FlowDriverState ×
         s.answered ++ [(key, number)] else s.answered },
     decide (number < s.asksGivenOf key) && !s.answered.contains (key, number))
 
-/-- The run could not write the answer with no value it sends to a question the driver noted
-answered (`asked`, `closeQuestions`): the append to the task's notices log failed (a full disk).
-The driver takes back the mark (`FlowDriver.answer_lost`), so the question has no answer and a
-later close answers it. -/
-def answerLost (s : FlowDriverState) (key : Key) (number : Nat) : FlowDriverState :=
-  { s with answered := s.answered.erase (key, number) }
-
-/-- The questions of `key` given to the flow code that got no answer, in their order. -/
-def unanswered (s : FlowDriverState) (key : Key) : List Nat :=
-  (List.range (s.asksGivenOf key)).filter fun n => !s.answered.contains (key, n)
-
-/-- Whether something but an answer to a question may answer a flow call: a callback of the flow
-loop is ready (`ready`), a result or a row is kept, or a task the driver queued is still to give
-its result and waits for no answer to its questions (`answerable` with the tasks that wait for
-answers left out). -/
-def answerableBesides (s : FlowDriverState) (ready : Bool) : Bool :=
-  ready || !s.results.isEmpty || !s.replayed.isEmpty || !s.emittedKept.isEmpty
-    || s.«open».any fun key => (s.unanswered key).isEmpty
-
-/-- The questions nothing but an answer may answer, closed with no value (`_close_questions`):
-when nothing but an answer to a question may answer a flow call, every question given to the
-flow code of a task the driver queued that is still to give its result, and that got no answer,
-gets one, in the order of the keys and then of the numbers; the run sends those answers
-(`Notices.noAnswer`). With the questions closed: none, when something else may answer a flow
-call. -/
-def closeQuestions (s : FlowDriverState) (ready : Bool) : FlowDriverState × List (Key × Nat) :=
-  ({ s with
-      answered := s.answered ++
-        if s.answerableBesides ready then [] else s.«open».flatMap fun key => (s.unanswered key).map (key, ·) },
-    if s.answerableBesides ready then [] else s.«open».flatMap fun key => (s.unanswered key).map (key, ·))
+/-- Whether the flow is quiescent and only a task may answer a flow call (`_waits_for_tasks`): no
+callback of the flow loop is ready (`ready`), and the driver keeps no result, no replayed result
+and no row to give: `answerable` with the tasks still to give their results left out. -/
+def waitsForTasks (s : FlowDriverState) (ready : Bool) : Bool :=
+  !ready && s.results.isEmpty && s.replayed.isEmpty && s.emittedKept.isEmpty
 
 end FlowDriverState
 

@@ -206,6 +206,11 @@ theorem extends_handle (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineS
   | ended result attempt => exact ((extends_finishLife s _).trans (extends_withNotices _ _ _)).unmarkEnded _
   | deferred task cause => exact ((extends_finishLife s _).trans (extends_withNotices _ _ _)).unmarkDeferred _
   | finished result => exact Extends.same rfl rfl rfl
+  | asked task number =>
+    show Extends cfg s (s.wakeAnswered cfg task.key number)
+    rw [wakeAnswered_shape]
+    exact Extends.same rfl rfl rfl
+  | continued => exact Extends.refl s
   | duplicateKeyRefused => exact Extends.refl s
   | retry => exact Extends.refl s
   | throttle => exact Extends.refl s
@@ -258,9 +263,10 @@ theorem extends_emit {cfg : PipelineConfig} (s : PipelineState) (key : Key) (cap
 
 /-! ## The queue of a run keeps `Starts` -/
 
-/-- A step about the questions that changes only the driver's questions and the notices logs. -/
+/-- A step about the questions that changes only the driver's questions, the notices logs and
+whether the answers the queued tasks wait for came. -/
 theorem AsksStep.extends {cfg : PipelineConfig} {s t : PipelineState} (step : AsksStep s t) : Extends cfg s t := by
-  rw [step]; exact Extends.same rfl rfl rfl
+  rw [step.shape]; exact Extends.same rfl rfl rfl
 
 /-- `Starts` of the queue of `s`, with the resume's skip in `s` as what `skip` accepted. -/
 def QueueStarts (s : PipelineState) (cfg : PipelineConfig) : Prop :=
@@ -274,8 +280,15 @@ theorem queueEnv_accepted {cfg : PipelineConfig} (s : PipelineState) (env : Pipe
 theorem queueStarts_withQueue {s : PipelineState} {q : QueueState} (cfg : PipelineConfig)
     (h : q.Starts (s.Accepted cfg)) (env : PipelineEnv) : (s.withQueue cfg env q).QueueStarts cfg := by
   unfold QueueStarts
-  rw [withQueue_queue]
-  exact h.mono fun _ accepted => (extends_withQueue cfg env s q).accepted accepted
+  exact (withQueue_queue cfg env s q).keeps (fun _ key question starts => starts.wake key question)
+    (h.mono fun _ accepted => (extends_withQueue cfg env s q).accepted accepted)
+
+/-- A step that only wakes waiting tasks of the queue keeps it. -/
+theorem QueueStarts.woken {cfg : PipelineConfig} {s t : PipelineState} (h : s.QueueStarts cfg) (woken : Woken s.queue t.queue)
+    (ext : Extends cfg s t) : t.QueueStarts cfg := by
+  unfold QueueStarts
+  exact woken.keeps (fun _ key question starts => starts.wake key question)
+    (h.mono fun _ accepted => ext.accepted accepted)
 
 theorem QueueStarts.later {cfg : PipelineConfig} {s t : PipelineState} (h : s.QueueStarts cfg) (queue : t.queue = s.queue) (ext : Extends cfg s t) :
     t.QueueStarts cfg := by
@@ -341,7 +354,7 @@ theorem Reachable.starts {cfg : PipelineConfig} {began : PipelineState} {ids : L
   | started env _ _ _ ih => exact ih.drive env _ _
   | @pass _ _ s env reached ih =>
     exact queueStarts_withQueue cfg (ih.pass (queueEnv_accepted s env) reached.components.queue.idsOnce cfg.queue env.now) env
-  | @done _ _ s env id outcome waitS _ _ unskipped _ _ _ ih =>
+  | @done _ _ s env id outcome waitS _ _ unskipped _ _ _ _ ih =>
     exact queueStarts_withQueue cfg (ih.done (queueEnv_accepted s env) cfg.queue env.now id outcome waitS unskipped) env
   | @giveUp _ _ s env _ ih => exact queueStarts_withQueue cfg (ih.giveUp (queueEnv_accepted s env)) env
   | take key _ _ _ _ _ ih => exact ih.later rfl (extends_withNotices _ _ _)
@@ -354,12 +367,12 @@ theorem Reachable.starts {cfg : PipelineConfig} {began : PipelineState} {ids : L
   | settle _ _ _ _ ih => exact ih
   | question key _ _ _ _ _ _ ih => exact ih.later rfl (extends_withEmitted _ _ _)
   | @pollAsk _ _ s key written _ _ _ ih =>
-    exact ih.later (by rw [pollAsk_step cfg s key written]) (pollAsk_step cfg s key written).extends
+    exact ih.woken (pollAsk_step cfg s key written).woken (pollAsk_step cfg s key written).extends
   | handAnswer key _ _ _ _ _ _ ih => exact ih.later rfl (extends_withNotices _ _ _)
   | @answer _ _ s key number text _ ih =>
-    exact ih.later (by rw [answer_step cfg s key number text]) (answer_step cfg s key number text).extends
-  | @closeQuestions _ _ s ready lost _ ih =>
-    exact ih.later (by rw [closeQuestions_step cfg s ready lost]) (closeQuestions_step cfg s ready lost).extends
+    exact ih.woken (answer_step cfg s key number text).woken (answer_step cfg s key number text).extends
+  | @closeAsked _ _ s env ready now lost _ ih =>
+    exact ih.woken (closeAsked_step cfg s env ready now lost).woken (closeAsked_step cfg s env ready now lost).extends
   | iterateAsks env _ _ _ _ ih => exact ih.drive env _ _
   | nextAsk env _ _ _ ih => exact ih.drive env _ _
   | closeAsks env _ _ ih => exact ih.drive env _ _
@@ -874,6 +887,11 @@ theorem RowsOk.handle {cfg : PipelineConfig} {L seen : List QueueEvent} {s : Pip
         exact logOk.skipped_unstarted (within.subset (List.mem_cons_of_mem _ mem)) (stop.trans skipped)
           (within.subset List.mem_cons_self) its.symm
     · exact mono
+  | asked task number =>
+    show RowsOk cfg (.asked task number :: seen) (s.wakeAnswered cfg task.key number)
+    rw [wakeAnswered_shape]
+    exact mono.same rfl rfl rfl rfl rfl
+  | continued => exact mono
   | finished result =>
     refine h.followUp env result ?_ fun skipped => ?_
     · rw [List.eq_nil_iff_forall_not_mem]
@@ -904,7 +922,7 @@ theorem RowsOk.withQueue {cfg : PipelineConfig} {L : List QueueEvent} {s : Pipel
     (h : RowsOk cfg s.queue.log s) (env : PipelineEnv) (grew : s.queue.log <:+ q.log) (logOk : LogOk L)
     (within : (s.withQueue cfg env q).queue.log <:+ L) :
     RowsOk cfg (s.withQueue cfg env q).queue.log (s.withQueue cfg env q) := by
-  rw [withQueue_queue] at within ⊢
+  rw [withQueue_log] at within ⊢
   have log := addedEvents_suffix grew
   unfold PipelineState.withQueue
   rw [log] at within ⊢
@@ -917,7 +935,7 @@ theorem cancelOne_suffix (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipelin
   unfold PipelineState.cancelOne
   dsimp only
   have moved : s.queue.log <:+ (s.withQueue cfg env (cancel (s.queueEnv cfg env) s.queue key).1).queue.log := by
-    rw [withQueue_queue]
+    rw [withQueue_log]
     exact cancel_suffix _ _ _
   split
   · exact moved
@@ -1182,11 +1200,39 @@ theorem RowsOk.runs_unfinished {cfg : PipelineConfig} {ids : List Task} {s : Pip
   simp only [idCount] at bound
   omega
 
-/-- A step about the questions: the driver changes only in what it holds of the questions, and
-the notices logs only. -/
+/-- The same of a task whose attempt goes on while it waits, queued, for an answer. -/
+theorem RowsOk.goesOn_unfinished {cfg : PipelineConfig} {ids : List Task} {s : PipelineState}
+    (h : RowsOk cfg s.queue.log s) (wired : Wired ids s) (keys : ((PipelineState.drawn ids).map (·.2)).Nodup)
+    (once : IdsOnce s.queue []) {key : Key} (goes : s.goesOn key = true) : s.driver.resultsOf key = [] := by
+  rw [List.eq_nil_iff_forall_not_mem]
+  intro r held
+  obtain ⟨result, mem, its, _⟩ := h.came key r held
+  obtain ⟨e, queued, eKey⟩ : ∃ e ∈ s.queue.queued, e.task.key = key := by
+    unfold PipelineState.goesOn at goes
+    obtain ⟨e, mem, is⟩ := List.any_eq_true.mp goes
+    simp only [Bool.and_eq_true, beq_iff_eq] at is
+    exact ⟨e, mem, is.1⟩
+  have a := (wired.given.queued e queued).2.1.drawn
+  have b := (wired.given.log _ mem).1.2.1.drawn
+  change (result.task.id, result.task.key) ∈ PipelineState.drawn ids at b
+  rw [eKey] at a
+  rw [its] at b
+  have pairs := eq_of_nodup_map (·.2) keys a b rfl
+  simp only [Prod.mk.injEq] at pairs
+  have bound := (once e.task.id).2
+  have held : 1 ≤ s.queue.queued.countP (·.task.id == e.task.id) := one_le_countP_id e _ queued
+  have done : 1 ≤ finishedOf e.task.id s.queue.log := List.countP_pos_iff.mpr ⟨_, mem, by simp [pairs.1]⟩
+  have atMost : knownBound s.queue e.task.id ≤ 1 := by
+    unfold knownBound
+    split <;> omega
+  simp only [idCount] at bound
+  omega
+
+/-- A step about the questions: the driver changes only in what it holds of the questions, the
+notices logs and whether the answers the queued tasks wait for came. -/
 theorem RowsOk.asksStep {cfg : PipelineConfig} {log : List QueueEvent} {s t : PipelineState} (h : RowsOk cfg log s)
     (step : AsksStep s t) (ended : t.LogsEnded) : RowsOk cfg log t := by
-  rw [step] at ended ⊢
+  rw [step.shape] at ended ⊢
   exact ⟨h.given, h.polled, h.quiet, h.counts, h.came, h.started, h.polledOnce, ended, h.asked⟩
 
 theorem lifeRows_ask (cap : Option Nat) (attempt : Nat) (session : String) (same : Nat → Bool) (log : List EmittedRow) :
@@ -1314,7 +1360,7 @@ theorem Reachable.rows {cfg : PipelineConfig} {began : PipelineState} {ids : Lis
   | @pass _ _ s env reached ih =>
     intro apart
     exact (ih reached apart).withQueue env (pass_suffix _ _ _ _) (reachedRows.logOk apart) (List.suffix_refl _)
-  | @done _ _ s env id outcome waitS reached _ _ _ _ _ ih =>
+  | @done _ _ s env id outcome waitS reached _ _ _ _ _ _ ih =>
     intro apart
     exact (ih reached apart).withQueue env (done_suffix _ _ _ _ _ _ _) (reachedRows.logOk apart)
       (List.suffix_refl _)
@@ -1332,7 +1378,10 @@ theorem Reachable.rows {cfg : PipelineConfig} {began : PipelineState} {ids : Lis
   | @poll _ _ s key reached runs _ ih =>
     intro apart
     have rows := ih reached apart
-    have fresh := rows.runs_unfinished (reached.wired apart) reached.keys_drawn reached.components.queue.idsOnce runs
+    have fresh : s.driver.resultsOf key = [] := by
+      rcases runs with runs | goes
+      · exact rows.runs_unfinished (reached.wired apart) reached.keys_drawn reached.components.queue.idsOnce runs
+      · exact rows.goesOn_unfinished (reached.wired apart) reached.keys_drawn reached.components.queue.idsOnce goes
     have queue : (s.poll cfg key).queue = s.queue := by unfold PipelineState.poll; split <;> (try split) <;> rfl
     rw [queue]
     exact rows.poll key fresh
@@ -1350,17 +1399,17 @@ theorem Reachable.rows {cfg : PipelineConfig} {began : PipelineState} {ids : Lis
     exact Nat.le_refl _
   | @pollAsk _ _ s key written reached runs unbegun ih =>
     intro apart
-    rw [show (s.pollAsk cfg key written).queue = s.queue by rw [pollAsk_step cfg s key written]]
+    rw [(pollAsk_step cfg s key written).woken.log]
     exact (ih reached apart).asksStep (pollAsk_step cfg s key written) (reached.pollAsk key written runs unbegun).logsEnded
   | handAnswer key session life number reached _ _ ih => intro apart; exact (ih reached apart).withNotices _ _
   | @answer _ _ s key number text reached ih =>
     intro apart
-    rw [show (s.answer cfg key number text).queue = s.queue by rw [answer_step cfg s key number text]]
+    rw [(answer_step cfg s key number text).woken.log]
     exact (ih reached apart).asksStep (answer_step cfg s key number text) (reached.answer key number text).logsEnded
-  | @closeQuestions _ _ s ready lost reached ih =>
+  | @closeAsked _ _ s env ready now lost reached ih =>
     intro apart
-    rw [show (s.closeQuestions cfg ready lost).queue = s.queue by rw [closeQuestions_step cfg s ready lost]]
-    exact (ih reached apart).asksStep (closeQuestions_step cfg s ready lost) (reached.closeQuestions ready lost).logsEnded
+    rw [(closeAsked_step cfg s env ready now lost).woken.log]
+    exact (ih reached apart).asksStep (closeAsked_step cfg s env ready now lost) (reached.closeAsked env ready now lost).logsEnded
   | @iterateAsks _ _ s env call key reached _ ih =>
     intro apart
     exact RowsOk.drive cfg env _

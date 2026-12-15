@@ -3,8 +3,9 @@ import Contraagent.Dispatch.Queue.Reachable
 /-!
 # No task starts before the tasks it comes after have finished
 
-`StartsAfter` reads what the queue reported: each task it shows starting names in `after`
-only keys of tasks that the log shows finished earlier. `AfterDone` adds that every key the
+`StartsAfter` reads what the queue reported: each task it shows starting, or going on with its
+attempt after an answer (`continued`), names in `after` only keys of tasks that the log shows
+finished earlier. `AfterDone` adds that every key the
 queue holds as done is one of those. Every function of `Queue.lean` keeps it, so it holds
 in every state the queue reaches (`Reachable.starts_after`).
 
@@ -19,6 +20,13 @@ def QueueEvent.isStart : QueueEvent → Bool
   | .start _ _ _ _ => true
   | _ => false
 
+/-- Whether an event reports a task joining those that run: its start, or its going on with its
+attempt (`continued`). -/
+def QueueEvent.joins : QueueEvent → Bool
+  | .start _ _ _ _ => true
+  | .continued _ _ _ _ => true
+  | _ => false
+
 /-- The keys of the tasks a log shows finished: a refused duplicate is none, its key is the
 other task's. -/
 def finishedKeys (log : List QueueEvent) : List Key :=
@@ -26,13 +34,14 @@ def finishedKeys (log : List QueueEvent) : List Key :=
     | .finished result => if result.stop != Stop.duplicateKey then some result.task.key else none
     | _ => none
 
-/-- Every task a log shows starting comes after tasks that it shows finished before. The
-log holds the latest event first. -/
+/-- Every task a log shows starting or going on comes after tasks that it shows finished
+before. The log holds the latest event first. -/
 def StartsAfter : List QueueEvent → Prop
   | [] => True
   | event :: earlier =>
     (match event with
       | .start task _ _ _ => ∀ key ∈ task.after, key ∈ finishedKeys earlier
+      | .continued task _ _ _ => ∀ key ∈ task.after, key ∈ finishedKeys earlier
       | _ => True) ∧ StartsAfter earlier
 
 /-- Whether a log has it can be worked out: a log that a run recorded is checked so. -/
@@ -42,8 +51,10 @@ instance StartsAfter.decidable : (log : List QueueEvent) → Decidable (StartsAf
     have : Decidable (StartsAfter earlier) := StartsAfter.decidable earlier
     match event with
     | .start task _ _ _ => inferInstanceAs (Decidable ((∀ key ∈ task.after, key ∈ finishedKeys earlier) ∧ StartsAfter earlier))
-    | .queued _ | .duplicateKeyRefused _ | .retry _ _ _ | .throttle _ _ | .deferred _ _ | .result _ _ | .ended _ _
-    | .finished _ => inferInstanceAs (Decidable (True ∧ StartsAfter earlier))
+    | .continued task _ _ _ =>
+      inferInstanceAs (Decidable ((∀ key ∈ task.after, key ∈ finishedKeys earlier) ∧ StartsAfter earlier))
+    | .queued _ | .duplicateKeyRefused _ | .retry _ _ _ | .asked _ _ | .throttle _ _ | .deferred _ _ | .result _ _
+    | .ended _ _ | .finished _ => inferInstanceAs (Decidable (True ∧ StartsAfter earlier))
 
 /-- What the queue keeps: its log shows no task starting before the tasks it comes after
 finished, and every key it holds as done is of a task the log shows finished. -/
@@ -64,13 +75,13 @@ theorem AfterDone.congr {s s' : QueueState} (h : AfterDone s) (hl : s'.log = s.l
   rw [hl, hd]
   exact h
 
-/-- Reporting an event that is no start keeps it. -/
-theorem afterDone_report {s : QueueState} (event : QueueEvent) (other : event.isStart = false)
+/-- Reporting an event that is no start and no going on keeps it. -/
+theorem afterDone_report {s : QueueState} (event : QueueEvent) (other : event.joins = false)
     (h : AfterDone s) : AfterDone (s.report event) := by
   refine ⟨?_, fun key mem => finishedKeys_later event s.log key (h.2 key mem)⟩
   show StartsAfter (event :: s.log)
   refine ⟨?_, h.1⟩
-  cases event <;> simp_all [QueueEvent.isStart]
+  cases event <;> simp_all [QueueEvent.joins]
 
 /-- Reporting the start of a task whose dependencies are done keeps it. -/
 theorem afterDone_start {s : QueueState} (task : Task) (attempt running slots : Nat)
@@ -79,6 +90,15 @@ theorem afterDone_start {s : QueueState} (task : Task) (attempt running slots : 
   refine ⟨?_, fun key mem => finishedKeys_later _ s.log key (h.2 key mem)⟩
   show StartsAfter (QueueEvent.start task attempt running slots :: s.log)
   exact ⟨fun key mem => h.2 key (deps key mem), h.1⟩
+
+/-- Reporting the start of a task, or its going on, whose dependencies are done keeps it. -/
+theorem afterDone_begin {s : QueueState} (goesOn : Bool) (task : Task) (attempt running slots : Nat)
+    (deps : ∀ key ∈ task.after, key ∈ s.doneKeys) (h : AfterDone s) :
+    AfterDone (s.report (if goesOn then .continued task attempt running slots else .start task attempt running slots)) := by
+  refine ⟨?_, fun key mem => finishedKeys_later _ s.log key (h.2 key mem)⟩
+  cases goesOn
+  · exact ⟨fun key mem => h.2 key (deps key mem), h.1⟩
+  · exact ⟨fun key mem => h.2 key (deps key mem), h.1⟩
 
 theorem afterDone_push {s : QueueState} (result : TaskResult) (attempt : Nat) (h : AfterDone s) :
     AfterDone (s.push result attempt) :=
@@ -298,7 +318,7 @@ theorem deps_done_of_startable (now : Time) (s : QueueState) (e : QueueEntry)
     (ready : startable now s e = true) : ∀ key ∈ e.task.after, key ∈ s.doneKeys := by
   intro key mem
   simp only [startable, Bool.and_eq_true, List.all_eq_true] at ready
-  simpa using ready.1 key mem
+  simpa using ready.1.1 key mem
 
 /-- Going down the order keeps it: a task starts only when the keys it comes after are
 done. -/
@@ -332,7 +352,7 @@ theorem afterDone_sweep (cfg : QueueConfig) (env : QueueEnv) (now : Time)
               · split
                 · exact ih _ _ (afterDone_defer env _ _ _ (afterDone_dequeue _ h))
                 · apply ih
-                  refine (afterDone_start _ _ _ _ ?_ (afterDone_dequeue found.task.id h)).congr rfl rfl
+                  refine (afterDone_begin _ _ _ _ _ ?_ (afterDone_dequeue found.task.id h)).congr rfl rfl
                   intro key mem
                   apply deps
                   split at mem
@@ -369,6 +389,8 @@ theorem afterDone_done (cfg : QueueConfig) (env : QueueEnv) (now : Time) (s : Qu
   · exact h
   · dsimp only
     split
+    · exact afterDone_requeue _ (afterDone_report _ rfl (h.congr rfl rfl))
+    split
     · exact afterDone_settle env _ _ _ (afterDone_report _ rfl (h.congr rfl rfl))
     · split
       · apply afterDone_requeue
@@ -379,7 +401,7 @@ theorem afterDone_done (cfg : QueueConfig) (env : QueueEnv) (now : Time) (s : Qu
           (afterDone_countThrottle cfg now _ _ (afterDone_report _ rfl (h.congr rfl rfl)))
 
 theorem afterDone_giveUp (env : QueueEnv) (s : QueueState) (h : AfterDone s) : AfterDone (giveUp env s) := by
-  unfold giveUp
+  unfold giveUp giveUpList
   exact afterDone_deferAll env s _ h
 
 /-! ## Every state the queue reaches -/
@@ -394,6 +416,7 @@ theorem Reachable.afterDone {cfg : QueueConfig} {s : QueueState} (reached : Reac
   | passed env now s _ ih => exact afterDone_pass _ env now s ih
   | ended env now s id outcome waitS _ ih => exact afterDone_done _ env now s id outcome waitS ih
   | gaveUp env s _ ih => exact afterDone_giveUp env s ih
+  | woken s key question _ ih => exact ih.congr rfl rfl
 
 /-- A start that a log shows, with everything it shows before it: the keys the task comes
 after are of tasks that finished before. -/

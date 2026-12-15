@@ -214,6 +214,8 @@ theorem UnrunAll.handle {cfg : PipelineConfig} {began s : PipelineState} (h : Un
       fun _ => close_quiet _).same rfl rfl rfl
   | result => exact h.same rfl rfl rfl
   | finished => exact h.same rfl rfl rfl
+  | asked task number => rw [handle_asked]; exact h.same rfl rfl rfl
+  | continued => exact h
   | duplicateKeyRefused => exact h
   | retry => exact h
   | throttle => exact h
@@ -277,7 +279,8 @@ theorem poll_logs (cfg : PipelineConfig) (s : PipelineState) (key : Key) :
 life could not begin. -/
 theorem unrunAll_asksKeep (cfg : PipelineConfig) (began : PipelineState) : AsksKeep cfg (UnrunAll cfg began) :=
   ⟨fun _ _ _ h => h.same rfl rfl rfl, fun _ key number _ ended h =>
-    h.withNotices ended key _ (Notices.sendAnswer_grows _ _ _ _) fun _ => sendAnswer_quiet _ number _ _ _⟩
+    h.withNotices ended key _ (Notices.sendAnswer_grows _ _ _ _) fun _ => sendAnswer_quiet _ number _ _ _,
+    wakeAnswered_of fun _ _ _ h => h.same rfl rfl rfl⟩
 
 /-- In every state a run reaches, `Unrun` of every key whose life could not begin in the current
 invocation. -/
@@ -309,7 +312,7 @@ theorem Reachable.unrunAll {cfg : PipelineConfig} {began : PipelineState} {ids :
   | closeArrivals env _ reached ih => exact ih.drive reached.logsEnded env _ _
   | started env _ reached _ ih => exact ih.drive reached.logsEnded env _ _
   | pass env reached ih => exact ih.withQueue reached.logsEnded env _
-  | done env _ _ _ reached _ _ _ _ _ ih => exact ih.withQueue reached.logsEnded env _
+  | done env _ _ _ reached _ _ _ _ _ _ ih => exact ih.withQueue reached.logsEnded env _
   | giveUp env reached ih => exact ih.withQueue reached.logsEnded env _
   | take key session point reached _ begun ih =>
     exact ih.withNotices reached.logsEnded key _ (Notices.take_grows session point) fun un => by
@@ -338,7 +341,7 @@ theorem Reachable.unrunAll {cfg : PipelineConfig} {began : PipelineState} {ids :
     exact ih.withNotices reached.logsEnded key _ (Notices.handAnswer_grows session life number) fun un => by
       rw [begun] at un; cases un
   | answer key number text reached ih => exact (unrunAll_asksKeep cfg _).answer reached.logsEnded ih key number text
-  | closeQuestions ready lost reached ih => exact (unrunAll_asksKeep cfg _).closeQuestions reached.logsEnded ih ready lost
+  | closeAsked env ready now lost reached ih => exact (unrunAll_asksKeep cfg _).closeAsked reached.logsEnded ih env ready now lost
   | iterateAsks env _ _ reached _ ih => exact ih.drive reached.logsEnded env _ _
   | nextAsk env _ _ reached ih => exact ih.drive reached.logsEnded env _ _
   | closeAsks env _ reached ih => exact ih.drive reached.logsEnded env _ _

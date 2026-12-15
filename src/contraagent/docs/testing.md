@@ -373,10 +373,14 @@ rows and read notices as in any run, and the test sends notices with `contraagen
 from another process (`subprocess.run`), once the run's plan names the task.
 
 For a kind that [asks flow code questions](tasks.md#questions-a-task-asks-flow-code),
-`asks(question, then)` asks `question`, which is appended to the task's emitted rows log, and
-waits for the answer in the task's notices log. The launch then goes on with the reply that `then(answer)`
+`asks(question, then)` asks `question`, which is appended to the task's emitted rows log. When
+the task's notices log holds the answer, the launch goes on with the reply that `then(answer)`
 returns, where `answer` is the answer's JSON, or None for an answer with no value; another
-`asks(...)` asks the next question. For the review of `examples/ask/flow.py`, a reply
+`asks(...)` asks the next question. When it holds none yet, the launch ends its turn: the task
+stops `asked` and waits for the answer, and then goes on in an answer round of the same
+session (its `StubLaunch.resumed` is True) with the next reply of its script (a callable's next
+call, or a list's next reply), which asks the same question again and reads the answer. A task's only reply that is an `asks(...)`, or a callable that returns the same
+`asks(...)` on every launch, therefore plays a task that asks, waits and goes on. For the review of `examples/ask/flow.py`, a reply
 `asks(RunTests(tests="tests/test_cache.py"), lambda answer: Review(approve=bool(answer and answer["passed"]), notes=[]))`
 asks for the tests to be run and writes the review from the answer. A test whose pipeline is
 given `backends=stub.backends()` runs the Python task that answers.

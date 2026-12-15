@@ -17,7 +17,8 @@ made in it, and the caps (`Reachable.work_bounded`). The driver counts what it g
 code (`FlowDriverState.gives`: `give_gives` in `Dispatch/Flow/Work.lean`), and gave at most
 one result of each of those tasks and the rows of each cap. The queue's poll gave the driver
 at most the rows of each cap. The queue was given at most those tasks, so its loop makes at
-most seven rounds for each (`Rounds.from_empty` in `Dispatch/Queue/Ends.lean`).
+most seven rounds for each, and three for each run of a task that ended with the stop `asked`
+(`Rounds.from_empty` in `Dispatch/Queue/Ends.lean`).
 
 Flow code bounds the rest itself. The tasks the graph made are those of the task calls of flow
 code that the graph took, and the flow calls are those flow code created: flow code must create
@@ -198,15 +199,17 @@ ids `uuid4` made in the current invocation do not collide and each key's rows ha
 driver gave flow code at most one result of each task the graph made, and of each the rows of
 its cap (`FlowDriverState.gives` counts each `give` that gave something); the queue's poll gave
 the driver at most the rows of each cap; and the queue was given at most the tasks the graph
-made, so its loop made at most seven rounds for each of them. Flow code bounds the tasks the
-graph made, by its task calls, and the flow calls it creates. -/
+made, so its loop made at most seven rounds for each of them and three for each run of a task
+that ended with the stop `asked`, which its log tells of (`askedCount`). Flow code bounds the
+tasks the graph made, by its task calls, and the flow calls it creates. -/
 theorem Reachable.work_bounded {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup) (cap : Key → Nat)
     (capped : ∀ key, cfg.maxEmitted key = some (cap key)) :
     s.driver.gives ≤ s.graph.nodes.length + ((s.graph.nodes.map (·.key)).map cap).sum
       ∧ (s.polled.map (·.2)).sum ≤ ((s.graph.nodes.map (·.key)).map cap).sum
       ∧ s.queue.known.length ≤ s.graph.nodes.length
-      ∧ ∀ n now later, Rounds cfg.queue n (now, {}) (later, s.queue) → n ≤ 7 * s.graph.nodes.length := by
+      ∧ ∀ n now later, Rounds cfg.queue n (now, {}) (later, s.queue)
+          → n ≤ 7 * s.graph.nodes.length + 3 * askedCount s.queue := by
   have wired := h.wired apart
   have parts := h.components
   have rows := h.rows apart

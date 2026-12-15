@@ -262,7 +262,7 @@ theorem FlowsHeld.withQueue {cfg : PipelineConfig} {began s : PipelineState} (h 
     (grew : s.queue.log <:+ q.log) (once : ∀ key, queuedOf key q.log ≤ 1) :
     FlowsHeld cfg began (s.withQueue cfg env q) := by
   intro key
-  rw [withQueue_noticesOf cfg env s ended, withQueue_queue]
+  rw [withQueue_noticesOf cfg env s ended, withQueue_log]
   obtain ⟨rest, is⟩ := grew
   rw [addedEvents_of is.symm]
   have whole : rest.reverse.reverse ++ s.queue.log = q.log := by simp [is]
@@ -274,8 +274,7 @@ theorem FlowsHeld.withQueue {cfg : PipelineConfig} {began s : PipelineState} (h 
 theorem withQueue_cancel_reached {cfg : PipelineConfig} {s : PipelineState} (env : PipelineEnv) (key : Key)
     (reached : Contraagent.Reachable cfg.queue s.queue) :
     Contraagent.Reachable cfg.queue (s.withQueue cfg env (cancel (s.queueEnv cfg env) s.queue key).1).queue := by
-  rw [withQueue_queue]
-  exact Contraagent.Reachable.cancelled _ _ _ reached
+  exact (withQueue_queue cfg env _ _).reachable (Contraagent.Reachable.cancelled _ _ _ reached)
 
 /-- A cancel of the driver, as the run gives it to the queue. -/
 theorem FlowsHeld.cancelOne {cfg : PipelineConfig} {began s : PipelineState} (h : FlowsHeld cfg began s)
@@ -297,7 +296,7 @@ theorem FlowsHeld.cancelOne {cfg : PipelineConfig} {began s : PipelineState} (h 
       | true => rw [QueueState.cancel_running _ s.queue key found runs]; exact List.suffix_refl _
       | false => rw [QueueState.cancel_idle _ s.queue key found runs]; exact List.suffix_refl _
   have moved := h.withQueue ended env (Contraagent.Reachable.cancelled _ _ _ reached) grew fun key =>
-    Nat.le_trans (queuedOf_suffix key (by rw [withQueue_queue] at queued; exact queued.trans final)) (once key)
+    Nat.le_trans (queuedOf_suffix key (by rw [withQueue_log] at queued; exact queued.trans final)) (once key)
   unfold PipelineState.cancelOne
   dsimp only
   split
@@ -309,7 +308,7 @@ theorem FlowsHeld.cancelOne {cfg : PipelineConfig} {began s : PipelineState} (h 
     obtain ⟨task, _, tkey, told⟩ := reached.accepted e (List.mem_append_right _ running)
     have pos : 1 ≤ queuedOf key s.queue.log := queuedOf_pos told (tkey.trans its)
     refine moved.withNotices (ended.withQueue cfg env _) key _ Notices.close_grows ((moved key).close ?_)
-    rw [withQueue_queue]
+    rw [withQueue_log]
     exact Nat.le_trans pos (queuedOf_suffix key grew)
   · exact moved
 
@@ -345,13 +344,12 @@ theorem FlowsHeld.drive {cfg : PipelineConfig} {began s : PipelineState} (h : Fl
     ((s.withDriver cfg env driver : PipelineState).withQueue cfg env
       (extend ((s.withDriver cfg env driver : PipelineState).queueEnv cfg env) s.queue
         (made.filter fun task => (newer s.driver.sent driver.sent).contains task.key)))
-  rw [withQueue_queue] at grew
+  rw [withQueue_log] at grew
   refine FlowsHeld.cancelEach env once _ _ ?_ ?_ ((ended.same (t := (s.withDriver cfg env driver)) rfl rfl).withQueue
     cfg env _) (List.suffix_refl _)
   · refine FlowsHeld.withQueue (s := (s.withDriver cfg env driver)) h (ended.same rfl rfl) env extended
       (QueueState.Arrived.extend _ _ _).log fun key => Nat.le_trans (queuedOf_suffix key grew) (once key)
-  · rw [withQueue_queue]
-    exact extended
+  · exact (withQueue_queue cfg env _ _).reachable extended
 
 theorem FlowsHeld.taskCall {cfg : PipelineConfig} {began s : PipelineState} (h : FlowsHeld cfg began s)
     (reached : Contraagent.Reachable cfg.queue s.queue) (ended : s.LogsEnded) (env : PipelineEnv)
@@ -370,7 +368,8 @@ theorem FlowsHeld.taskCall {cfg : PipelineConfig} {began s : PipelineState} (h :
 /-- An answer and a change of the driver about the questions keep what `FlowHeld` says. -/
 theorem flowsHeld_asksKeep (cfg : PipelineConfig) (began : PipelineState) : AsksKeep cfg (FlowsHeld cfg began) :=
   ⟨fun _ _ _ h => h, fun _ key number text ended h =>
-    h.withNotices ended key _ (Notices.sendAnswer_grows _ _ _ _) ((h key).sendAnswer _ number text _)⟩
+    h.withNotices ended key _ (Notices.sendAnswer_grows _ _ _ _) ((h key).sendAnswer _ number text _),
+    wakeAnswered_of fun _ _ _ h => h⟩
 
 /-- In every state an invocation reaches, when the ids `uuid4` made in it do not collide, every
 key's notices log holds what `FlowHeld` says, of the log the invocation began with and of the
@@ -454,19 +453,19 @@ theorem Reachable.flowsHeld {cfg : PipelineConfig} {began : PipelineState} {ids 
   | @pass _ _ s env reached ih =>
     intro apart
     have once := (Reachable.pass env reached).queued_once apart
-    rw [withQueue_queue] at once
+    rw [withQueue_log] at once
     exact (ih apart).withQueue reached.logsEnded env (.passed _ _ _ reached.components.queue)
       (QueueState.Arrived.pass _ _ _ _).log once
-  | @done _ _ s env id outcome waitS reached own unskipped plain launch settled ih =>
+  | @done _ _ s env id outcome waitS reached own unskipped plain launch settled asks ih =>
     intro apart
-    have once := (Reachable.done env id outcome waitS reached own unskipped plain launch settled).queued_once apart
-    rw [withQueue_queue] at once
+    have once := (Reachable.done env id outcome waitS reached own unskipped plain launch settled asks).queued_once apart
+    rw [withQueue_log] at once
     exact (ih apart).withQueue reached.logsEnded env (.ended _ _ _ _ _ _ reached.components.queue)
       (QueueState.Moved.done _ _ _ _ _ _ _).log once
   | @giveUp _ _ s env reached ih =>
     intro apart
     have once := (Reachable.giveUp env reached).queued_once apart
-    rw [withQueue_queue] at once
+    rw [withQueue_log] at once
     exact (ih apart).withQueue reached.logsEnded env (.gaveUp _ _ reached.components.queue)
       (QueueState.Arrived.giveUp _ _).log once
   | take key session point reached runs _ ih =>
@@ -503,8 +502,8 @@ theorem Reachable.flowsHeld {cfg : PipelineConfig} {began : PipelineState} {ids 
       ((ih apart key).handAnswer session life number)
   | answer key number text reached ih =>
     intro apart; exact (flowsHeld_asksKeep cfg _).answer reached.logsEnded (ih apart) key number text
-  | closeQuestions ready lost reached ih =>
-    intro apart; exact (flowsHeld_asksKeep cfg _).closeQuestions reached.logsEnded (ih apart) ready lost
+  | closeAsked env ready now lost reached ih =>
+    intro apart; exact (flowsHeld_asksKeep cfg _).closeAsked reached.logsEnded (ih apart) env ready now lost
   | iterateAsks env call key reached holds ih =>
     intro apart
     exact (ih apart).drive reached.components.queue reached.logsEnded env _ _

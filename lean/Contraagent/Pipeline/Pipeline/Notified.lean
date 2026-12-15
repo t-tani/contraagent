@@ -168,6 +168,27 @@ def Guarded (q : QueueState) (key : Key) (L X : List NoticeRow) : Prop :=
   ∨ (∃ task, task.key = key ∧ QueueEvent.queued task ∈ q.log ∧ task.id ∈ q.known
       ∧ ∀ e ∈ q.queued ++ q.running, e.task.id ≠ task.id)
 
+/-- A wake of waiting tasks keeps it: the queue holds the same tasks, log and ids. -/
+theorem Guarded.woken {q t : QueueState} {key : Key} {L X : List NoticeRow} (h : Guarded q key L X)
+    (woken : Woken q t) : Guarded t key L X := by
+  have tasks : ∀ e ∈ t.queued ++ t.running, ∃ old ∈ q.queued ++ q.running, old.task = e.task := by
+    intro e mem
+    rcases List.mem_append.mp mem with qd | rn
+    · obtain ⟨old, held, task, _, _⟩ := woken.queued_from e qd
+      exact ⟨old, List.mem_append_left _ held, task⟩
+    · rw [woken.running] at rn
+      exact ⟨e, List.mem_append_right _ rn, rfl⟩
+  rcases h with life | ⟨none_, closed, zero⟩ | ⟨task, its, told, known, alone⟩
+  · exact .inl life
+  · refine .inr (.inl ⟨fun e mem => ?_, closed, by rw [woken.log]; exact zero⟩)
+    obtain ⟨old, held, task⟩ := tasks e mem
+    rw [← task]
+    exact none_ old held
+  · refine .inr (.inr ⟨task, its, by rw [woken.log]; exact told, by rw [woken.known]; exact known, fun e mem => ?_⟩)
+    obtain ⟨old, held, same⟩ := tasks e mem
+    rw [← same]
+    exact alone old held
+
 /-- A call of the queue that keeps what `Moved` says, and what the run does with the events it
 added. -/
 theorem Guarded.moved {q q' : QueueState} {key : Key} {L X : List NoticeRow} {events : List QueueEvent}
@@ -364,6 +385,10 @@ theorem handle_logged (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineSt
       split <;> (try split) <;> exact had
     | ended result attempt => exact withNotices_logged (s.finishLife cfg _) _ _ _ (.inl had)
     | deferred task cause => exact withNotices_logged (s.finishLife cfg _) _ _ _ (.inl had)
+    | asked task number =>
+      show ((s.wakeAnswered cfg task.key number).notices.lookup key).isSome = true
+      rw [wakeAnswered_shape]
+      exact had
     | _ => exact had
   · exact withNotices_logged _ _ _ _ (.inr its.symm)
 
@@ -396,7 +421,7 @@ def QueuedLogged (s : PipelineState) : Prop :=
 theorem QueuedLogged.withQueue {s : PipelineState} (h : QueuedLogged s) (cfg : PipelineConfig) (env : PipelineEnv)
     {q : QueueState} {rest : List QueueEvent} (log : q.log = rest ++ s.queue.log) : QueuedLogged (s.withQueue cfg env q) := by
   intro task mem
-  rw [withQueue_queue] at mem
+  rw [withQueue_log] at mem
   unfold PipelineState.withQueue
   rw [addedEvents_of log]
   refine handleAll_logged cfg env task.key _ _ ?_
@@ -444,6 +469,20 @@ theorem KeptRow.same {cfg : PipelineConfig} {s t : PipelineState} {R : JournalRo
   have look : t.noticesOf cfg R.key = s.noticesOf cfg R.key := by unfold noticesOf noticesLog; rw [notices]
   exact ⟨by rw [notices]; exact logged, N, X, recorded, by rw [look]; exact is, by rw [queue]; exact kept⟩
 
+/-- A row the run recorded, in a state with the same notices logs whose queue only woke waiting
+tasks. -/
+theorem KeptRow.woken {cfg : PipelineConfig} {s t : PipelineState} {R : JournalRow} (h : KeptRow cfg s R)
+    (woken : Woken s.queue t.queue) (notices : t.notices = s.notices) : KeptRow cfg t R := by
+  obtain ⟨logged, N, X, recorded, is, kept⟩ := h
+  have look : t.noticesOf cfg R.key = s.noticesOf cfg R.key := by unfold noticesOf noticesLog; rw [notices]
+  exact ⟨by rw [notices]; exact logged, N, X, recorded, by rw [look]; exact is,
+    fun ok => ⟨(kept ok).1, (kept ok).2.woken woken⟩⟩
+
+theorem KeptLife.woken {cfg : PipelineConfig} {s t : PipelineState} (h : KeptLife cfg s)
+    (journal : t.journal = s.journal) (woken : Woken s.queue t.queue) (notices : t.notices = s.notices)
+    (emitted : t.emitted = s.emitted) : KeptLife cfg t :=
+  h.rows journal (h.1.same notices emitted) fun _ kept => kept.woken woken notices
+
 theorem KeptLife.same {cfg : PipelineConfig} {s t : PipelineState} (h : KeptLife cfg s)
     (journal : t.journal = s.journal) (queue : t.queue = s.queue) (notices : t.notices = s.notices)
     (emitted : t.emitted = s.emitted) : KeptLife cfg t :=
@@ -477,9 +516,9 @@ theorem KeptRow.moved {cfg : PipelineConfig} {s : PipelineState} (ended : s.Logs
   refine ⟨?_, ?_⟩
   · unfold PipelineState.withQueue
     exact handleAll_logged cfg env _ _ _ (.inl logged)
-  · rw [withQueue_noticesOf cfg env s ended, withQueue_queue, added]
+  · rw [withQueue_noticesOf cfg env s ended, added]
     obtain ⟨X', grown, keptAfter⟩ := kept_moved moved log notices kept
-    exact ⟨N, X', recorded, grown, keptAfter⟩
+    exact ⟨N, X', recorded, grown, fun ok => ⟨(keptAfter ok).1, (keptAfter ok).2.woken (withQueue_queue cfg env s q)⟩⟩
 
 /-- A call of the queue that keeps what `Moved` says and adds no result to its log, with what
 the run does with the events it added. -/
@@ -535,12 +574,13 @@ theorem KeptLife.withResult {cfg : PipelineConfig} {s : PipelineState} (h : Kept
       have had := logged task told
       rw [tkey] at had
       exact handleAll_logged cfg env _ _ _ (.inl had)
-    · rw [rowKey, withQueue_noticesOf cfg env s ended, withQueue_queue, events]
+    · rw [rowKey, withQueue_noticesOf cfg env s ended, events]
       obtain ⟨added, grown, quietAdded⟩ := noticeStep_appends r.task.key rest.reverse (s.noticesOf cfg r.task.key)
       refine ⟨s.noticesOf cfg r.task.key, added, ⟨r, _, _, _, _, rfl, rfl⟩, ?_, fun plain => ?_⟩
       · simp only [List.foldl_cons, noticeStep]
         exact grown
-      · refine ⟨(Notices.HandedAfter.nil _).quiet _ quietAdded, .inr (.inr ⟨task, tkey, ?_, ?_, ?_⟩)⟩
+      · refine ⟨(Notices.HandedAfter.nil _).quiet _ quietAdded,
+          Guarded.woken (q := q) (.inr (.inr ⟨task, tkey, ?_, ?_, ?_⟩)) (withQueue_queue cfg env s q)⟩
         · rw [log]; exact List.mem_append_right _ (List.mem_cons_of_mem _ told)
         · rw [tid]; exact moved.known _ known
         · rw [tid]; exact after plain
@@ -615,7 +655,8 @@ theorem KeptLife.handAnswer {cfg : PipelineConfig} {s : PipelineState} (h : Kept
 /-- What `KeptLife` and `QueuedLogged` say is kept by the steps about the questions. -/
 theorem keptLife_asksKeep (cfg : PipelineConfig) : AsksKeep cfg fun s => KeptLife cfg s ∧ QueuedLogged s :=
   ⟨fun _ _ _ h => ⟨h.1.same rfl rfl rfl rfl, h.2⟩,
-    fun _ key number _ _ h => ⟨h.1.sendAnswer key _ number _ _, h.2.withNotices key _⟩⟩
+    fun _ key number _ _ h => ⟨h.1.sendAnswer key _ number _ _, h.2.withNotices key _⟩,
+    wakeAnswered_of fun _ _ _ h => ⟨h.1.woken rfl (.one _ _ _) rfl rfl, h.2⟩⟩
 
 /-- A notice of flow code: a new life, or none, then a send. -/
 theorem KeptLife.notify {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s) (key : Key) (text : String) :
@@ -712,7 +753,7 @@ theorem KeptLife.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : KeptL
     have alone : ∀ r ∈ s.queue.running, r.task.id ≠ e.task.id := fun r held same =>
       reached.running_alone held e queued same.symm
     refine ⟨h.withResult logged env moved log quiet ?_ known fun _ => none known alone,
-      logged.withQueue cfg env (rest := rest ++ [.result (TaskResult.cancelled e.task) 0]) (by rw [log]; simp)⟩
+      logged.withQueue cfg env (rest := rest ++ [.result (TaskResult.cancelled e.task) e.attemptOn]) (by rw [log]; simp)⟩
     obtain ⟨task, tid, tkey, told⟩ := reached.accepted e (List.mem_append_left _ queued)
     exact ⟨task, tid, tkey, told⟩
   | none =>
@@ -755,8 +796,8 @@ theorem KeptLife.cancelEach {cfg : PipelineConfig} (env : PipelineEnv) :
       unfold PipelineState.cancelOne
       dsimp only
       split
-      · exact (withQueue_queue cfg env _ _).symm ▸ Contraagent.Reachable.cancelled _ _ _ reached
-      · exact (withQueue_queue cfg env _ _).symm ▸ Contraagent.Reachable.cancelled _ _ _ reached
+      · exact (withQueue_queue cfg env _ _).reachable (Contraagent.Reachable.cancelled _ _ _ reached)
+      · exact (withQueue_queue cfg env _ _).reachable (Contraagent.Reachable.cancelled _ _ _ reached)
     exact ih _ first firstLogged queue
 
 /-- A call of the queue that keeps what `Arrived` says. -/
@@ -777,8 +818,7 @@ theorem KeptLife.drive {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife 
     (Arrived.extend ((s.withDriver cfg env driver : PipelineState).queueEnv cfg env)
       (made.filter fun task => (newer s.driver.sent driver.sent).contains task.key) s.queue)
   refine KeptLife.cancelEach env _ _ extended extendedLogged ?_
-  rw [withQueue_queue]
-  exact Contraagent.Reachable.extended _ _ _ reached
+  exact (withQueue_queue cfg env _ _).reachable (Contraagent.Reachable.extended _ _ _ reached)
 
 theorem KeptLife.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s)
     (logged : QueuedLogged s) (reached : Contraagent.Reachable cfg.queue s.queue) (env : PipelineEnv)
@@ -805,13 +845,16 @@ theorem KeptLife.done {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife c
   | some e =>
     by_cases deferred : outcome.stop = Stop.deferred
     · exact h.arrived logged env (Arrived.done_deferred _ _ _ _ _ _ _ found deferred)
-    · obtain ⟨moved, ⟨rest, log, quiet⟩, none⟩ :=
+    · by_cases asks : outcome.stop = Stop.asked ∧ e.cancelled = false
+      · exact h.arrived logged env (Arrived.done_asked _ _ _ _ _ _ _ found asks.1 asks.2)
+      obtain ⟨moved, ⟨rest, log, quiet⟩, none⟩ :=
         done_result cfg.queue (s.queueEnv cfg env) env.now s.queue id outcome waitS found deferred
+          (ends_of_not_asks asks)
       have running : e ∈ s.queue.running := List.mem_of_find?_eq_some found
       have known := reached.held_known (.inl ⟨e, List.mem_append_right _ running, rfl⟩)
       obtain ⟨task, tid, tkey, told⟩ := reached.accepted e (List.mem_append_right _ running)
       refine ⟨h.withResult logged env moved log quiet ⟨task, tid, tkey, told⟩ known
-        fun ok => none (.inl (kept ok)) known (reached.running_alone running),
+        fun ok => none (.inl (kept (QueueState.doneResult_ok ok))) known (reached.running_alone running),
         logged.withQueue cfg env (rest := rest ++ [.result (doneResult e outcome) e.attempt]) (by rw [log]; simp)⟩
 
 /-- In every state an invocation reaches, when the ids `uuid4` made in it do not collide and
@@ -857,7 +900,7 @@ theorem Reachable.keptLife {cfg : PipelineConfig} {began : PipelineState} {ids :
   | pass env reached ih =>
     intro apart
     exact (ih start apart).1.arrived (ih start apart).2 env (Arrived.pass _ _ _ _)
-  | done env id outcome waitS reached _ _ kept _ _ ih =>
+  | done env id outcome waitS reached _ _ kept _ _ _ ih =>
     intro apart
     exact (ih start apart).1.done (ih start apart).2 reached.components.queue env id outcome waitS kept
   | giveUp env reached ih =>
@@ -923,9 +966,9 @@ theorem Reachable.keptLife {cfg : PipelineConfig} {began : PipelineState} {ids :
   | answer key number text reached ih =>
     intro apart
     exact (keptLife_asksKeep cfg).answer reached.logsEnded (ih start apart) key number text
-  | closeQuestions ready lost reached ih =>
+  | closeAsked env ready now lost reached ih =>
     intro apart
-    exact (keptLife_asksKeep cfg).closeQuestions reached.logsEnded (ih start apart) ready lost
+    exact (keptLife_asksKeep cfg).closeAsked reached.logsEnded (ih start apart) env ready now lost
   | iterateAsks env _ _ reached _ ih =>
     intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | nextAsk env _ _ reached ih =>
@@ -1130,6 +1173,9 @@ theorem handle_lastRows (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipeline
   | start task attempt running slots =>
     simp only [handle]
     split <;> (try split) <;> rfl
+  | asked task number =>
+    show (s.wakeAnswered cfg task.key number).lastRows = _
+    rw [wakeAnswered_shape]
   | _ => rfl
 
 theorem handleAll_lastRows (cfg : PipelineConfig) (env : PipelineEnv) :
@@ -1171,7 +1217,7 @@ theorem Reachable.lastRows_began {cfg : PipelineConfig} {began : PipelineState} 
   | @refused _ _ s env call decl unit asked after why _ refused ih =>
     rw [taskCall_refused refused]; exact ih
   | pass env _ ih => exact (handleAll_lastRows cfg env _ _).trans ih
-  | done env _ _ _ _ _ _ _ _ _ ih => exact (handleAll_lastRows cfg env _ _).trans ih
+  | done env _ _ _ _ _ _ _ _ _ _ ih => exact (handleAll_lastRows cfg env _ _).trans ih
   | giveUp env _ ih => exact (handleAll_lastRows cfg env _ _).trans ih
   | take _ _ _ _ _ _ ih => exact ih
   | ask _ _ _ _ _ ih => exact ih
@@ -1187,10 +1233,10 @@ theorem Reachable.lastRows_began {cfg : PipelineConfig} {began : PipelineState} 
   | reserve _ _ _ _ ih => exact ih
   | settle _ _ _ _ ih => exact ih
   | question _ _ _ _ _ _ _ ih => exact ih
-  | @pollAsk _ _ s key written _ _ _ ih => rw [pollAsk_step cfg s key written]; exact ih
+  | @pollAsk _ _ s key written _ _ _ ih => rw [(pollAsk_step cfg s key written).shape]; exact ih
   | handAnswer _ _ _ _ _ _ _ ih => exact ih
-  | @answer _ _ s key number text _ ih => rw [answer_step cfg s key number text]; exact ih
-  | @closeQuestions _ _ s ready lost _ ih => rw [closeQuestions_step cfg s ready lost]; exact ih
+  | @answer _ _ s key number text _ ih => rw [(answer_step cfg s key number text).shape]; exact ih
+  | @closeAsked _ _ s env ready now lost _ ih => rw [(closeAsked_step cfg s env ready now lost).shape]; exact ih
   | resume _ _ => rfl
   | _ => rename_i ih; exact (drive_lastRows cfg _ _ _ _).trans ih
 

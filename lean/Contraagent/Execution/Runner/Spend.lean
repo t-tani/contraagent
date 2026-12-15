@@ -52,6 +52,11 @@ theorem Walk.Spends.same {w w' : Walk} {start : Spend} {cap δ : Cost} (h : w.Sp
   · rw [last, trail]; exact h.last_hops
   · rw [last, trail]; exact h.none_empty
 
+/-- A result that waits for an answer keeps the launches of the result it waits from. -/
+theorem AttemptResult.waiting_hops (result : AttemptResult) (asked : Option Nat) :
+    (result.waiting asked).hops = result.hops := by
+  cases asked <;> rfl
+
 theorem own_hops (result : AttemptResult) (ran : Option (AttemptResult × String)) :
     (own result ran).hops = result.hops := by
   unfold own
@@ -208,7 +213,7 @@ theorem landed_hops (cfg : RouterConfig) (out : HopOutside) (w : Walk) (route : 
       · cases went
     · split at went
       · simp only [Prod.mk.injEq, Sum.inl.injEq] at went
-        rw [← went.2]
+        rw [← went.2, AttemptResult.waiting_hops]
         exact ended after _ rfl
       · split at went
         · split at went

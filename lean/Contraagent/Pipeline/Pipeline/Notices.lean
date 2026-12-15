@@ -66,6 +66,10 @@ theorem handle_noticesOf (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipelin
       Notices.close_grows
   | deferred task cause =>
     exact withNotices_noticesOf (s := s.finishLife cfg task.key) (ended.finishLife cfg _) _ _ _ Notices.close_grows
+  | asked task number =>
+    show (s.wakeAnswered cfg task.key number).noticesOf cfg key = _
+    rw [wakeAnswered_shape]
+    rfl
   | _ => rfl
 
 theorem handleAll_noticesOf (cfg : PipelineConfig) (env : PipelineEnv) (key : Key) :
@@ -91,6 +95,9 @@ theorem handle_journal (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineS
   | start task attempt running slots =>
     simp only [handle]
     split <;> (try split) <;> rfl
+  | asked task number =>
+    show (s.wakeAnswered cfg task.key number).journal = _
+    rw [wakeAnswered_shape]
   | _ => rfl
 
 theorem handleAll_journal (cfg : PipelineConfig) (env : PipelineEnv) :
@@ -225,13 +232,20 @@ theorem Holds.taskCall {cfg : PipelineConfig} {Q : Key → List NoticeRow → Pr
   · exact Holds.drive (s := { s with graph := (s.graphCall call decl unit asked after).1 }) h (ended.same rfl rfl)
       keeps env _ _
 
+theorem Holds.wakeAnswered {cfg : PipelineConfig} {Q : Key → List NoticeRow → Prop} {s : PipelineState}
+    (h : Holds cfg Q s) (key : Key) (number : Nat) : Holds cfg Q (s.wakeAnswered cfg key number) := by
+  rw [wakeAnswered_shape]
+  exact h
+
 theorem Holds.sendAnswer {cfg : PipelineConfig} {Q : Key → List NoticeRow → Prop} {s : PipelineState} (h : Holds cfg Q s)
     (ended : s.LogsEnded) (keeps : NoticesKeep Q) (key : Key) (number : Nat) (text : String) :
-    Holds cfg Q (s.sendAnswer cfg key number text) :=
-  h.withNotices ended key _ (Notices.sendAnswer_grows _ _ _ _) (keeps.sendAnswer key _ _ _ _ _ (h key))
+    Holds cfg Q (s.sendAnswer cfg key number text) := by
+  unfold PipelineState.sendAnswer
+  exact (h.withNotices ended key _ (Notices.sendAnswer_grows _ _ _ _) (keeps.sendAnswer key _ _ _ _ _ (h key))).wakeAnswered
+    key number
 
 theorem Holds.closeEach {cfg : PipelineConfig} {Q : Key → List NoticeRow → Prop} (keeps : NoticesKeep Q)
-    (lost : List (Key × Nat)) :
+    (lost : List Key) :
     ∀ (qs : List (Key × Nat)) (s : PipelineState), Holds cfg Q s → s.LogsEnded →
       Holds cfg Q (qs.foldl (PipelineState.closeOne cfg lost) s) := by
   intro qs
@@ -242,8 +256,9 @@ theorem Holds.closeEach {cfg : PipelineConfig} {Q : Key → List NoticeRow → P
     unfold PipelineState.closeOne
     rw [List.foldl_cons]
     split
-    · exact ih _ h (ended.same rfl rfl)
-    · exact ih _ (h.sendAnswer ended keeps q.1 q.2 _) (ended.withNotices cfg q.1 _)
+    · exact ih _ h ended
+    · exact ih _ (Holds.sendAnswer (s := { s with driver := (s.driver.answer q.1 q.2).1 }) h (ended.same rfl rfl) keeps q.1 q.2 _)
+        ((ended.same (t := { s with driver := (s.driver.answer q.1 q.2).1 }) rfl rfl).sendAnswer cfg q.1 q.2 _)
 
 theorem Holds.pollAsk {cfg : PipelineConfig} {Q : Key → List NoticeRow → Prop} {s : PipelineState} (h : Holds cfg Q s)
     (ended : s.LogsEnded) (keeps : NoticesKeep Q) (key : Key) (written : Bool) :
@@ -253,9 +268,7 @@ theorem Holds.pollAsk {cfg : PipelineConfig} {Q : Key → List NoticeRow → Pro
   · exact h
   · split
     · split
-      · split
-        · exact Holds.sendAnswer (s := { s with driver := (s.driver.asked key).1 }) h (ended.same rfl rfl) keeps _ _ _
-        · exact h
+      · exact Holds.sendAnswer (s := { s with driver := (s.driver.asked key).1 }) h (ended.same rfl rfl) keeps _ _ _
       · exact h
     · exact h
 
@@ -267,13 +280,12 @@ theorem Holds.answer {cfg : PipelineConfig} {Q : Key → List NoticeRow → Prop
   · exact Holds.sendAnswer (s := { s with driver := (s.driver.answer key number).1 }) h (ended.same rfl rfl) keeps _ _ _
   · exact h
 
-theorem Holds.closeQuestions {cfg : PipelineConfig} {Q : Key → List NoticeRow → Prop} {s : PipelineState}
-    (h : Holds cfg Q s) (ended : s.LogsEnded) (keeps : NoticesKeep Q) (ready : Bool) (lost : List (Key × Nat)) :
-    Holds cfg Q (s.closeQuestions cfg ready lost) := by
-  unfold PipelineState.closeQuestions
+theorem Holds.closeAsked {cfg : PipelineConfig} {Q : Key → List NoticeRow → Prop} {s : PipelineState}
+    (h : Holds cfg Q s) (ended : s.LogsEnded) (keeps : NoticesKeep Q) (env : PipelineEnv) (ready : Bool) (now : Time) (lost : List Key) :
+    Holds cfg Q (s.closeAsked cfg env ready now lost) := by
+  unfold PipelineState.closeAsked
   split
-  · exact Holds.closeEach (cfg := cfg) keeps lost _ { s with driver := (s.driver.closeQuestions ready).1 } h
-      (ended.same rfl rfl)
+  · exact Holds.closeEach (cfg := cfg) keeps lost _ s h ended
   · exact h
 
 theorem poll_noticesOf {cfg : PipelineConfig} (s : PipelineState) (key other : Key) : (s.poll cfg key).noticesOf cfg other = s.noticesOf cfg other := by
@@ -313,7 +325,7 @@ theorem Reachable.keeps {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | closeArrivals env _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | started env _ reached _ ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | pass env reached ih => exact (ih start).withQueue reached.logsEnded keeps env _
-  | done env _ _ _ reached _ _ _ _ _ ih => exact (ih start).withQueue reached.logsEnded keeps env _
+  | done env _ _ _ reached _ _ _ _ _ _ ih => exact (ih start).withQueue reached.logsEnded keeps env _
   | giveUp env reached ih => exact (ih start).withQueue reached.logsEnded keeps env _
   | take key session point reached _ _ ih =>
     exact (ih start).withNotices reached.logsEnded key _ (Notices.take_grows session point)
@@ -335,7 +347,7 @@ theorem Reachable.keeps {cfg : PipelineConfig} {began : PipelineState} {ids : Li
     exact (ih start).withNotices reached.logsEnded key _ (Notices.handAnswer_grows session life number)
       (keeps.handAnswer key session life number _ (ih start key))
   | answer key number text reached ih => exact (ih start).answer reached.logsEnded keeps key number text
-  | closeQuestions ready lost reached ih => exact (ih start).closeQuestions reached.logsEnded keeps ready lost
+  | closeAsked env ready now lost reached ih => exact (ih start).closeAsked reached.logsEnded keeps env ready now lost
   | iterateAsks env _ _ reached _ ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | nextAsk env _ _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | closeAsks env _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _

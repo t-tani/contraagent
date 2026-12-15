@@ -1680,6 +1680,11 @@ export type components = {
              * @default 0
              */
             continuations?: number;
+            /**
+             * Answer Rounds
+             * @default 0
+             */
+            answer_rounds?: number;
             /** Round Errors */
             round_errors?: string[][];
             /** Max Corrections */

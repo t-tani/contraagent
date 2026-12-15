@@ -41,6 +41,7 @@ from contraagent._internal.dispatch.queue import (
     RunnerConfig,
     TaskRunner,
     WorkQueue,
+    going_on,
 )
 from contraagent._internal.dispatch.records import DeferralCause, Frame, QuotaReading, Rest, RestEvent, TimeBoxRecord
 from contraagent._internal.dispatch.task import STOP_PARTIAL, Task, TaskResult, TimeBox, fingerprint_of, kind_name
@@ -496,6 +497,8 @@ class Run:
         self._torn_down = False
         self._teardown_lock = threading.Lock()
         self._teardown_callbacks: list[Callable[[], None]] = []
+        # Called as the run closes (`close`): what its agent runners kept that must not outlive it.
+        self._closing: list[Callable[[], None]] = []
         self._restore_signals: Callable[[], None] | None = None
         self._writing: contextlib.AbstractContextManager | None = None
         self._failures_lock = threading.Lock()
@@ -521,6 +524,8 @@ class Run:
         self._spend = RunSpend()
         # Called with each task its queue starts (`start`): set by whoever drives the flows.
         self._on_start: Callable[[Task], None] | None = None
+        # Told of each `asked` event, with the task's key and the question (`_Wiring.wake_answered`).
+        self._on_asked: Callable[[str, int], None] | None = None
         self.journal.life_of = self._lives.get
         if lock:
             self._acquire()
@@ -723,7 +728,15 @@ class Run:
 
     def close(self) -> None:
         """Release the run lock (process exit releases it too), and put back the signal
-        handlers `stop_on_signals` replaced, after the teardown a signal started has ended."""
+        handlers `stop_on_signals` replaced, after the teardown a signal started has ended.
+        The sessions its agent runners kept for the answer rounds of tasks that still wait
+        are discarded (`AgentRunner._discard_sessions`)."""
+        closing, self._closing = self._closing, []
+        for close in closing:
+            try:
+                close()
+            except Exception:  # what cannot be removed stays behind; the run's end goes on
+                _logger.warning("[close] a session kept for an answer round could not be discarded", exc_info=True)
         if self._restore_signals is not None:
             self._restore_signals()
             self._restore_signals = None
@@ -990,6 +1003,9 @@ class Run:
         )
         runner._report = self._record_failed
         runner._run_spend = self._spend
+        # The sessions kept for answer rounds of tasks that still wait as the run ends go with it.
+        self._closing.append(runner._discard_sessions)
+        self.on_teardown(runner._discard_sessions)
         return runner
 
     def python_runner(
@@ -1170,9 +1186,12 @@ class Run:
         says (`handle`): `queued` records the plan and begins a new life of the task's notices
         (`runs.notices.reopen`); the first `start` of the task in this invocation begins a life
         of its emitted rows, when its kind emits rows (`_begin_life`; its marker is written as it
-        runs, `_Marking`), and a later `start` begins it when that one could not; `end` and
-        `deferred` end that life, close the task's notices, then remove its marker, or leave it
-        (`_keep_marker`, `_record_deferral`)."""
+        runs, `_Marking`), and a later `start` begins it when that one could not; `asked` keeps
+        the task's marker, its notices and its life of emitted rows, for its attempt goes on once
+        its answer comes, and the run wakes it at once when the answer is in its notices log
+        already (`_on_asked`); `continued` changes nothing; `end` and `deferred` end that life,
+        close the task's notices, then remove its marker, or leave it (`_keep_marker`,
+        `_record_deferral`)."""
         if event == "queued" and task is not None:
             self._record_plan(task)
             self._reopen_notices(task)
@@ -1200,6 +1219,13 @@ class Run:
             self._finish_life(task)
             self._close_notices(task)
             self._record_deferral(task, str(fields.get("reason") or ""), cause if isinstance(cause, DeferralCause) else None)
+        if event == "asked" and task is not None:
+            question = int(fields.get("question") or 0)
+            self._log(logging.INFO, f"[asked] {task.key}: waits for the answer to question {question}")
+            if self._on_asked is not None:
+                self._on_asked(task.key, question)
+        elif event == "continued" and task is not None:
+            self._log(logging.INFO, f"[continued] {task.key}: its answer came; its attempt goes on")
         if event == "duplicate_key_refused":
             self._log(logging.WARNING, f"[refused] {fields.get('key')}: already in flight")
         elif event == "retry" and task is not None:
@@ -1464,7 +1490,8 @@ class _Marking:
     file from a finished attempt's output. Nor does a task whose life of emitted rows could
     not begin (`Run._begin_life`). The queue journals that result, as any other. The queue's
     cancel of a running task closes its notices first (`on_cancel`), then asks `runner`'s
-    cancel, when it has one. Everything else is `runner`'s."""
+    cancel, when it has one. A task whose attempt goes on once its answer came (`going_on`) keeps
+    the marker its attempt began with. Everything else is `runner`'s."""
 
     def __init__(self, runner: TaskRunner, mark: Callable[[Task], None], on_cancel: Callable[[Task], None]) -> None:
         self._runner, self._mark, self._on_cancel = runner, mark, on_cancel
@@ -1481,6 +1508,8 @@ class _Marking:
             ask(task)
 
     def run(self, task: Task) -> TaskResult:
+        if going_on() is not None:  # its attempt goes on: the marker it began with stays
+            return self._runner.run(task)
         try:
             self._mark(task)
         except Exception as exc:

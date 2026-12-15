@@ -15,6 +15,12 @@ Time is virtual. The clock starts at `startAt`. A task that starts at `t` ends a
 its duration. When tasks run, the one that ends first ends next, the one that started first
 when two end together, and the clock moves to that time; when nothing runs and a task
 waits for its retry, the clock moves to the end of that wait.
+
+A run of a task ends with the scenario's outcome for that run: each start and each going on
+(`continued`) of the task is a run, counted from 1. An outcome with a `question` stops
+`asked`, waiting for the answer to that question. When nothing but answers may let a queued
+task start (`afterPass` says `answers`), the run's close answers: the player wakes every
+queued task that waits, in the queue's order, with the question it waits for, and goes on.
 -/
 
 namespace Conformance
@@ -44,11 +50,13 @@ structure ScenarioTask where
   timeBoxes : List ScenarioBox
   deriving FromJson
 
+/-- `question`: of the stop `asked`, the question whose answer the run waits for. -/
 structure ScenarioOutcome where
   stop : String
   ok : Bool
   retryable : Bool
   cause : Option String
+  question : Option Nat
   deriving FromJson
 
 /-- What the runner gives as a task starts: a fingerprint, and the id, the key, the
@@ -63,8 +71,8 @@ structure ScenarioStart where
 
 /-- `deadlineS`: the run's own deadline, counted from the start; `none`: no deadline.
 `claimCapacity`, `kindCaps`, `estimates` (by kind), `followUps` (by the id of the task
-whose result it follows), `outcomes` (by id, one for each attempt; `completed` beyond
-them), `durations` (by id; 1 when not given) and `cancels` (by the id of the task whose
+whose result it follows), `outcomes` (by id, one for each run of the task: each start and
+each going on; `completed` beyond them; with no `asked` outcome, one for each attempt), `durations` (by id; 1 when not given) and `cancels` (by the id of the task whose
 finish it follows: the keys to cancel before the next pass) and `starts` (by id: what the
 runner gives as the task starts) are lists of pairs. `skipPrints`: the fingerprints a resume
 skips. `conflicts`: the pairs of keys whose tasks may not run at once, either way round. -/
@@ -137,12 +145,28 @@ def Scenario.env (sc : Scenario) : QueueEnv :=
     followUp := fun result => ((sc.followUps.lookup result.task.id).getD []).filterMap sc.task?,
     fuel := 100000 }
 
-def Scenario.outcome (sc : Scenario) (id : String) (attempt : Nat) : Outcome :=
-  match ((sc.outcomes.lookup id).getD [])[attempt - 1]? with
+/-- The outcome of run `run` of the task of `id`, counted from 1. -/
+def Scenario.outcome (sc : Scenario) (id : String) (run : Nat) : Outcome :=
+  match ((sc.outcomes.lookup id).getD [])[run - 1]? with
   | some o =>
     { ok := o.ok, stop := o.stop, retryable := o.retryable,
-      cause := o.cause.map fun cause => { cause := cause } }
+      cause := o.cause.map fun cause => { cause := cause }, question := o.question.getD 0 }
   | none => { ok := true, stop := Stop.completed }
+
+/-- How many runs of the task of `id` the log shows: its starts and its goings on. -/
+def runsOf (id : String) (s : QueueState) : Nat :=
+  s.log.countP fun
+    | .start task _ _ _ => task.id == id
+    | .continued task _ _ _ => task.id == id
+    | _ => false
+
+/-- The run's close answers every queued task that waits for an answer, in the queue's order,
+with the question it waits for. -/
+def answerAll (s : QueueState) : QueueState :=
+  s.queued.foldl (fun s e =>
+    match e.question with
+    | some question => if e.waits then wake s e.task.key question else s
+    | none => s) s
 
 /-- A play under way: the clock, the queue, when each running task ends (in the order they
 started), and how many finished results the cancels were worked out for. -/
@@ -180,20 +204,20 @@ def turn (sc : Scenario) (p : Play) : Play × Bool :=
   let endsAt := p.endsAt ++ started.map fun e =>
     (e.task.id, p.now + (sc.durations.lookup e.task.id).getD 1)
   let p := { p with state := state, endsAt := endsAt, cancelsSeen := finished.length }
-  match afterPass p.now cancelled state with
+  match afterPass cfg env p.now cancelled state with
   | .again => (p, true)
   | .stop => (p, false)
   | .giveUp => ({ p with state := giveUp env state }, true)
+  | .answers => ({ p with state := answerAll state }, true)
   | .retryAt t => ({ p with now := t }, true)
   | .wait =>
     match firstToEnd endsAt with
     | none => (p, false)
     | some (id, t) =>
       let now := max p.now t
-      let attempt := ((state.running.find? (·.task.id == id)).map (·.attempt)).getD 1
       ({ p with
           now := now
-          state := done cfg env now state id (sc.outcome id attempt) sc.retryWaitS
+          state := done cfg env now state id (sc.outcome id (runsOf id state)) sc.retryWaitS
           endsAt := endsAt.filter (·.1 != id) }, true)
 
 def play (sc : Scenario) : Nat → Play → Except String QueueState
@@ -214,6 +238,9 @@ def eventJson : QueueEvent → Json
   | .start task attempt running slots =>
     Json.arr #["start", task.id, ToJson.toJson attempt, ToJson.toJson running, ToJson.toJson slots]
   | .retry task stop waitS => Json.arr #["retry", task.id, stop, ToJson.toJson waitS]
+  | .asked task question => Json.arr #["asked", task.id, ToJson.toJson question]
+  | .continued task attempt running slots =>
+    Json.arr #["continued", task.id, ToJson.toJson attempt, ToJson.toJson running, ToJson.toJson slots]
   | .throttle task slots => Json.arr #["throttle", task.id, ToJson.toJson slots]
   | .deferred task cause =>
     Json.arr #["deferred", task.id, optJson (cause.map (·.cause)), optJson (cause.bind (·.needS)),

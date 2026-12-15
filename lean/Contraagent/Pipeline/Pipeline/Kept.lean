@@ -273,6 +273,11 @@ theorem pendingKept_keeps (cfg : PipelineConfig) (U : List Key) (M : List (Key �
   | retry task stop waitS => exact fun L within ends => (before L within ends).quiet (.retry task stop waitS) rfl
   | throttle task slots => exact fun L within ends => (before L within ends).quiet (.throttle task slots) rfl
   | finished r => exact fun L within ends => (before L within ends).quiet (.finished r) rfl
+  | continued task attempt running slots =>
+    exact fun L within ends => (before L within ends).quiet (.continued task attempt running slots) rfl
+  | asked task number =>
+    rw [handle_asked]
+    exact fun L within ends => (before L within ends).quiet (.asked task number) rfl
 
 /-- In every state an invocation reaches, of the markers `M` that earlier invocations left:
 what `PendingCore` says, when it held as the invocation began. -/
@@ -363,6 +368,7 @@ theorem markersKept_keeps (cfg : PipelineConfig) (U : List Key) :
         intro same
         rw [← same] at notKept
         exact notKept (by rw [Bool.or_eq_true]; exact .inr (List.any_eq_true.mpr ⟨(key, some p), held, by simp⟩))
+  | asked task number => rw [handle_asked]; exact ⟨below, marked⟩
   | _ => exact ⟨below, marked⟩
 
 theorem Reachable.markersKept {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
@@ -554,7 +560,7 @@ theorem Invocations.skipped_followed {cfg : PipelineConfig} {done : List (Pipeli
     · rw [notCut] at cut; cases cut
     · exact absurd rowKey (none row hasRow)
   refine ⟨markersFollowed, fun e runs same begun => ?_, fun place failed => ?_⟩
-  · obtain ⟨n, marked, _⟩ := (chain.reached inv mem).marked_running e runs begun
+  · obtain ⟨n, marked, _⟩ := (chain.reached inv mem).marked_running e (.inl runs) begun
     exact ⟨n, same ▸ marked⟩
   · obtain ⟨q, marked, le⟩ := ((chain.reached inv mem).markersKept (chain.began_below inv mem)).2 _ place failed
     exact followed_mono le (markersFollowed q marked)

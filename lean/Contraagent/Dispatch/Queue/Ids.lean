@@ -668,9 +668,10 @@ theorem idsOnce_deferClosed (cfg : QueueConfig) (env : QueueEnv) (now : Time)
   unfold deferClosed
   apply idsOnce_deferAll env limbo s _ _ h
   intro e tw eq
-  simp at eq
-  obtain ⟨why, _, rfl⟩ := eq
-  rfl
+  split at eq
+  · cases eq
+  · obtain ⟨why, _, rfl⟩ := Option.map_eq_some_iff.mp eq
+    rfl
 
 /-- Going down the order keeps the ids once: a task that starts leaves the queue as it
 joins those that run, with the id it had. -/
@@ -744,9 +745,11 @@ theorem idsOnce_done (cfg : QueueConfig) (env : QueueEnv) (now : Time)
     rw [ide] at out
     dsimp only
     split
+    · exact idsOnce_limbo_enqueue e.task _ rfl (idsOnce_of_report _ rfl out)
+    split
     · apply idsOnce_settle env
       refine idsOnce_limbo_push e.task _ _ ?_ ?_
-      · rfl
+      · split <;> rfl
       · exact idsOnce_of_report _ rfl out
     · split
       · refine idsOnce_limbo_enqueue e.task _ ?_ ?_
@@ -756,25 +759,29 @@ theorem idsOnce_done (cfg : QueueConfig) (env : QueueEnv) (now : Time)
           exact idsOnce_of_report _ rfl out
       · apply idsOnce_settle env
         refine idsOnce_limbo_push e.task _ _ ?_ ?_
-        · rfl
+        · split <;> rfl
         · apply idsOnce_countThrottle
           exact idsOnce_of_report _ rfl out
 
+/-- An answer that reaches queued tasks changes no task, so it keeps the ids once. -/
+theorem idsOnce_wake (limbo : List Task) (s : QueueState) (key : Key) (question : Nat)
+    (h : IdsOnce s limbo) : IdsOnce (wake s key question) limbo := by
+  intro id
+  have := h id
+  unfold wake
+  rw [idCount_map_queued id s _ (by intro q; split <;> rfl)]
+  exact this
+
 theorem idsOnce_giveUp (env : QueueEnv) (limbo : List Task) (s : QueueState)
     (h : IdsOnce s limbo) : IdsOnce (giveUp env s) limbo := by
-  unfold giveUp
+  unfold giveUp giveUpList
   dsimp only
-  split
-  · rw [map_eq_filterMap_some]
-    apply idsOnce_deferAll env limbo s _ _ h
-    intro e tw eq
-    simp at eq
-    rw [← eq]
-  · apply idsOnce_deferAll env limbo s _ _ h
-    intro e tw eq
-    repeat' split at eq
-    all_goals simp at eq
-    all_goals rw [← eq]
+  apply idsOnce_deferAll env limbo s _ _ h
+  intro e tw eq
+  split at eq
+  · cases eq
+  · obtain ⟨why, _, rfl⟩ := Option.map_eq_some_iff.mp eq
+    rfl
 
 /-! ## Every state the queue reaches -/
 
@@ -790,6 +797,7 @@ theorem Reachable.idsOnce {cfg : QueueConfig} {s : QueueState} (reached : Reacha
   | passed env now s _ ih => exact idsOnce_pass _ env now [] s ih
   | ended env now s id outcome waitS _ ih => exact idsOnce_done _ env now [] s id outcome waitS ih
   | gaveUp env s _ ih => exact idsOnce_giveUp env [] s ih
+  | woken s key question _ ih => exact idsOnce_wake [] s key question ih
 
 /-- No task finishes twice: in every state the queue reaches, the log shows each task
 finished once at most. -/

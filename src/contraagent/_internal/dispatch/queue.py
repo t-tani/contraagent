@@ -4,22 +4,23 @@ One finished task wakes the ready tasks at the head of the queue. A task is
 ready when:
 
 * every `Task.after` key is done;
-* every name it claims (`Task.claims`) has room: fewer running tasks hold it
-  than its capacity (`claim_capacity`; 1 when no entry names it). A
+* every name it claims (`Task.claims`) has room: fewer tasks hold it than its
+  capacity, a running task or one whose attempt goes on (below) (`claim_capacity`; 1 when no entry names it). A
   `claim_capacity` key is a name or an `fnmatch` pattern (`topic:*`); a pattern
   gives each name it matches a capacity of its own, not one shared among them.
   A name's own entry outranks a pattern, and the longest matching pattern
   outranks the others. A capacity is a number, or a `ClaimCapacity` worked out
   each time the queue tries to start a task that claims the name, given how
-  many running tasks hold it (a `PerTask` entry, sized by the host's memory and
+  many tasks hold it (a `PerTask` entry, sized by the host's memory and
   cores). It is told each time the queue begins to try to start tasks (`refresh`)
-  and when each task that claims the name starts and ends. It may grow while tasks
+  and when each task that claims the name begins and ends an attempt. It may grow while tasks
   still run: the queue looks again each second while any task runs (`POLL_S`, the
   wait in `run_async`), not only when one finishes. A task's kind
   or unit locks nothing: tasks that claim nothing run together whatever they are;
 * the kind's own cap (`runner.config(task).max_concurrent`) has room;
-* no running task conflicts with it (`runner.conflicts(task, other)`, when the runner
-  has it): two tasks that conflict never run at once. A pipeline's tasks conflict when
+* no running task, nor one whose attempt goes on, conflicts with it
+  (`runner.conflicts(task, other)`, when the runner has it): two tasks that conflict never
+  run at once. A pipeline's tasks conflict when
   they work in one directory and their `changes` patterns may cover the same files.
 
 The schedule is a greedy list schedule: whenever a slot is free, the first
@@ -101,12 +102,36 @@ never recursively, so a long chain of skipped follow-ups costs no stack. The
 run continues while follow-ups queue work, deferred results included: a
 `follow_up` may answer a deferral with a `finishing_kinds` task.
 
+A runner's result with stop `asked` ends no attempt: the task's agent ended its turn while the
+task's life held a question whose answer no session was handed (`TaskResult.question`). The
+queue queues the task again, first, as a retry, but marked as waiting for the answer to that
+question: no pass starts it while the mark holds. Its attempt goes on: it keeps what makes a task exclusive, its claims
+and its conflicts, which a start counts as a running task's (`_holding`), and gives up what only
+bounds how much runs at once, its slot and its place under its kind's cap. The run tells the
+queue as it appends an answer to that question to the task's notices (`answered(key,
+question)`), which clears the mark and wakes the loop; a pass then starts the task again when a
+slot is free and its kind's cap has room, and its attempt goes on (`continued`): the queue counts
+no new attempt, asks neither `deferral` nor `starting`, defers it for no time box, and runs the
+runner's `run(task)` with the `asked` result it goes on from in force (`going_on()`). A task
+whose attempt goes on that `cancel` cancels, or whose run stopped `asked` after a cancel, ends
+that attempt through the runner's `end_asked(task, asked)`, when it has one: the runner launches
+nothing and gives the attempt's result, `cancelled`, with its launches; a runner without it gives
+`cancelled` with none. When nothing runs, no retry is waited for, and every queued task waits for
+an answer, or for a task it comes after, or is kept from beginning an attempt only by what the
+waiting tasks hold (`_held_by_waiting`), or by the starvation guard for such a task, one of them
+for an answer, nothing but an answer may let a task start (`_waits_for_answers`): the loop waits
+for `answered` (or a task added) instead of deferring them, and never ends while a task waits.
+It never gives up a task whose attempt goes on, nor one that only what the waiting tasks hold
+keeps back.
+
 The queue records nothing itself. It reports through callbacks:
 
-* `on_event(event, task, **fields)` for `queued`, `start`, `retry`, `throttle`,
-  `deferred`, `end`, `duplicate_key_refused` and `note` (a callback that raised, or
+* `on_event(event, task, **fields)` for `queued`, `start`, `retry`, `asked` (`question`),
+  `continued` (as `start`), `throttle`, `deferred`, `end`, `duplicate_key_refused` and `note`
+  (a callback that raised, or
   what a runner reports beside a result: `TaskResult.notes`);
-* `on_result(result, attempt)` for every result, discarded retries included;
+* `on_result(result, attempt)` for every result, discarded retries included (an `asked`
+  result is none: it ends no attempt);
 * `follow_up(result) -> list[Task]` for the follow-up work (on the queue's event
   loop; an exception there is reported as a `note` and isolated to that item). Its
   tasks are queued with `extend()`;
@@ -118,8 +143,8 @@ The queue records nothing itself. It reports through callbacks:
 
 The queue's loop is a coroutine (`run_async`) on an asyncio event loop; `run()` runs it
 on a new one. Each runner call (`TaskRunner.run`, synchronous) runs on a thread of the
-queue's own pool, at most `max_concurrent` at once. Every callback, and `add()` and
-`extend()`, run on the event loop's thread. A task added while the loop waits (by
+queue's own pool, at most `max_concurrent` at once. Every callback, and `add()`,
+`extend()`, `cancel()` and `answered()`, run on the event loop's thread. A task added while the loop waits (by
 another coroutine on the same event loop) wakes it: the task may start at once, not
 when a running task finishes.
 
@@ -142,7 +167,8 @@ cause as data (`on_event("deferred", task, reason=, cause=)`, a `DeferralCause`)
 `cancel(key)` cancels a task (`FlowDriver` calls it for a `Task.cancellable` task no flow
 call waits for any longer): one queued finishes `cancelled` at once, without launching,
 its result given to `on_result` as attempt 0: the result is the queue's own, not an
-attempt's. For one running, the
+attempt's; but one whose attempt goes on gives the result of that attempt (`end_asked`, above),
+as its number. For one running, the
 queue calls the runner's `cancel(task)` when it has one, as it asks `deferral` and
 `starting`: the runner stops what it can (an agent task's launch) and returns its
 result, `cancelled` or the one the task ended with first; the queue does not retry it.
@@ -151,18 +177,20 @@ result, `cancelled` or the one the task ended with first; the queue does not ret
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
 import fnmatch
 import random
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Generator, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import Any, Protocol
 
 from contraagent._internal.dispatch.entry import run_sync
 from contraagent._internal.dispatch.records import DeferralCause
-from contraagent._internal.dispatch.task import STOP_DEFERRED, STOP_DUPLICATE_KEY, Deferral, Task, TaskResult, TimeBox
+from contraagent._internal.dispatch.task import STOP_ASKED, STOP_DEFERRED, STOP_DUPLICATE_KEY, Deferral, Task, TaskResult, TimeBox
 
 #: The queue's own deferrals with no deadline in them (`Deferral.cause` names each): of a
 #: task that nothing can launch, when nothing runs and a pass started nothing (`_give_up`).
@@ -244,6 +272,33 @@ class OnResult(Protocol):
     after an attempt."""
 
     def __call__(self, result: TaskResult, attempt: int, /) -> None: ...
+
+
+_going_on: contextvars.ContextVar[TaskResult | None] = contextvars.ContextVar("going_on", default=None)
+
+
+def going_on() -> TaskResult | None:
+    """In a runner's `run(task)` that goes on with an attempt (`continued`): the result with stop
+    `asked` that the attempt returned before it waited for its answer (its `task`, `question`,
+    `route`, `launch_result`). None in a run that begins a new attempt."""
+    return _going_on.get()
+
+
+@contextlib.contextmanager
+def continuing(waited: TaskResult | None) -> Generator[None]:
+    """Run what it holds with `waited` in force (`going_on`): the `asked` result of the attempt
+    that goes on, or None for a new attempt."""
+    token = _going_on.set(waited)
+    try:
+        yield
+    finally:
+        _going_on.reset(token)
+
+
+def _run_going_on(runner: TaskRunner, task: Task, waited: TaskResult | None) -> TaskResult:
+    """`runner.run(task)` on a thread of the queue's pool, with `waited` in force (`going_on`)."""
+    with continuing(waited):
+        return runner.run(task)
 
 
 def _named(reason: str, box: TimeBox) -> str:
@@ -385,7 +440,7 @@ class WorkQueue:
         self._inflight_keys: set[str] = set()
         self._running: dict[asyncio.Future[TaskResult], Task] = {}
         self._cancelled: set[str] = set()  # by .id: running tasks `cancel` was called for
-        # Per claimed name: how many running tasks hold it.
+        # Per claimed name: how many tasks hold it (`_holding`: running, or whose attempt goes on).
         self._held: dict[str, int] = {}
         self._done: dict[str, TaskResult] = {}  # by .id
         self._done_keys: set[str] = set()  # by .key: what `after` checks
@@ -407,12 +462,113 @@ class WorkQueue:
         self._finished = 0
         # Set by `add()` and `wake()` while `run_async` runs: what wakes its wait.
         self._wake: asyncio.Event | None = None
+        # by .id: of a task whose attempt stopped `asked`, from that end to its next end, the
+        # result it stopped with (`TaskResult.question`: the question whose answer it waits for).
+        self._waited: dict[str, TaskResult] = {}
+        # by .id: the queued tasks of `_waited` that an answer to their question reached (`answered`).
+        self._woken: set[str] = set()
 
     def wake(self) -> None:
         """End the loop's current wait now, as an added task does: something outside the
         queue changed (what `between_passes` answers)."""
         if self._wake is not None:
             self._wake.set()
+
+    def answered(self, key: str, question: int) -> None:
+        """The run appended an answer to question `question` of the task of `key` to the task's
+        notices: a queued task of the key that waits for that answer waits no more, and a pass
+        may start it, its attempt going on. Wakes the loop's wait. Nothing else changes."""
+        for task in self._queued.values():
+            waited = self._waited.get(task.id)
+            if task.key == key and waited is not None and waited.question == question:
+                self._woken.add(task.id)
+        self.wake()
+
+    def _waits(self, task: Task) -> bool:
+        """Whether the queued `task` waits for the answer to a question: its attempt stopped
+        `asked`, and no answer to that question reached it yet."""
+        return task.id in self._waited and task.id not in self._woken
+
+    def _goes_on(self, task: Task) -> bool:
+        """Whether the attempt of the queued `task` goes on (`Queue.lean`'s `QueueEntry.question`):
+        a run of it stopped `asked`, and it did not run again since; it waits for its answer, or
+        was woken by it."""
+        return task.id in self._waited
+
+    def _holding(self) -> list[Task]:
+        """The tasks that hold what makes a task exclusive, their claims and their conflicts
+        (`Queue.lean`'s `holding`): those that run, then the queued tasks whose attempt goes on."""
+        return [*self._running.values(), *(t for t in self._queued.values() if self._goes_on(t))]
+
+    def _held_by_waiting(self, task: Task) -> bool:
+        """Whether only what the tasks whose attempt goes on hold keeps the queued `task` from
+        beginning an attempt (`Queue.lean`'s `heldByWaiting`): its dependencies are done, and
+        what it needs is free of the running tasks alone, but not of the tasks whose attempt goes
+        on, which hold a claim it needs or conflict with it."""
+        return (
+            not self._goes_on(task)
+            and all(d in self._done_keys for d in task.after)
+            and self._free(task, list(self._running.values()))
+            and not self._free(task)
+        )
+
+    def _waits_for_answers(self) -> bool:
+        """Whether nothing but answers may let a queued task start (`Queue.lean`'s
+        `waitsForAnswers`): a queued task waits for an answer, and each queued task waits for an
+        answer, or for a task it comes after, or only what the tasks whose attempt goes on hold
+        keeps it from beginning an attempt (`_held_by_waiting`), or the starvation guard holds it
+        back for such a task (`_guard_holds`). A task that could begin an attempt now keeps the
+        queue from waiting for answers."""
+        queued = list(self._queued.values())
+        if not any(self._waits(t) for t in queued):
+            return False
+        rest = [t for t in queued if not (self._waits(t) or not all(d in self._done_keys for d in t.after) or self._held_by_waiting(t))]
+        if not rest:
+            return True
+        guarded = {t.id for t, head in self._guard_holds(time.monotonic()) if self._held_by_waiting(head)}
+        return all(t.id in guarded for t in rest)
+
+    def _guard_holds(self, now: float) -> list[tuple[Task, Task]]:
+        """The queued tasks the starvation guard would hold back in a pass at `now`, each with the
+        task it holds a place for (`Queue.lean`'s `guardHolds`): the queue gone down in the
+        pass's order, as `_start_ready` goes down it, beginning and deferring nothing."""
+        ready = {**{t.id: now for t in self._queued.values() if self._startable(t, now)}, **self._ready_since}
+        memo: dict[str, float] = {}
+        late = self._late(memo, now)
+        order = self._order(list(self._queued.values()), memo, now, ready)
+        head: Task | None = None
+        guarded = False
+        held: list[tuple[Task, Task]] = []
+        for task in [t for t in order if t.id not in late] + [t for t in order if t.id in late]:
+            goes_on = self._goes_on(task)
+            if (not goes_on and self._closed(task, now) is not None) or not self._startable(task, now):
+                continue
+            if not self._fits(task):
+                if head is None:
+                    head = task
+                    guarded = self._overdue(task, now, ready) and self._possible(task)
+                continue
+            if head is not None and not goes_on and guarded and self._takes(task, head):
+                held.append((task, head))
+        return held
+
+    def _awaited(self) -> list[tuple[str, int]]:
+        """The questions the queued tasks wait for, by key and number, in the order of the
+        queue."""
+        return [(t.key, self._question_of(t)) for t in self._queued.values() if self._waits(t)]
+
+    def _going_on(self) -> set[str]:
+        """The keys of the queued tasks whose attempt goes on (`_goes_on`)."""
+        return {t.key for t in self._queued.values() if self._goes_on(t)}
+
+    def _question_of(self, task: Task) -> int:
+        waited = self._waited[task.id]
+        return waited.question if waited.question is not None else 0
+
+    def _retry_due(self) -> bool:
+        """Whether a queued task waits for its retry."""
+        now = time.monotonic()
+        return any(self._not_before.get(t.id, 0.0) > now for t in self._queued.values())
 
     # --- queueing -----------------------------------------------------------
 
@@ -453,18 +609,21 @@ class WorkQueue:
 
     def cancel(self, key: str) -> bool:
         """Cancel the task of `key` (see the module docstring): one queued finishes `cancelled`
-        now; for one running, the runner's `cancel(task)` is called, when it has one, and the
-        task is not retried. Whether a task of `key` was queued or running; one that finished,
-        or that the queue does not know, is left as it is."""
+        now, one whose attempt goes on with that attempt's result (`_end_asked`), its claims
+        released; for one running, the runner's `cancel(task)` is called, when it has one, and
+        the task is not retried. Whether a task of `key` was queued or running; one that
+        finished, or that the queue does not know, is left as it is."""
         for task in self._queued.values():
             if task.key == key:
                 self._dequeue(task)
-                result = TaskResult.cancelled(task)
-                if self._on_result is not None:
-                    try:
-                        self._on_result(result, 0)
-                    except Exception as exc:  # recording never stops progress
-                        self.on_event("note", task, record_failed=repr(exc)[:200])
+                waited = self._waited.pop(task.id, None)
+                self._woken.discard(task.id)
+                if waited is None:
+                    result, attempt = TaskResult.cancelled(task), 0
+                else:
+                    self._release(task)
+                    result, attempt = self._end_asked(task, waited), self._attempt.get(task.id, 0)
+                self._record(result, attempt)
                 self._settle(result)
                 return True
         for task in self._running.values():
@@ -537,18 +696,35 @@ class WorkQueue:
         return self.max_concurrent
 
     def _startable(self, task: Task, now: float) -> bool:
-        """Its dependencies are done and it is not waiting for a retry."""
-        return all(d in self._done_keys for d in task.after) and now >= self._not_before.get(task.id, 0.0)
+        """Its dependencies are done, it is not waiting for a retry, and it waits for no answer."""
+        return all(d in self._done_keys for d in task.after) and now >= self._not_before.get(task.id, 0.0) and not self._waits(task)
 
-    def _free(self, task: Task) -> bool:
-        """What it needs is free: a place under its kind's cap, every name it claims, and no
-        running task it conflicts with."""
+    def _under_cap(self, task: Task) -> bool:
+        """A place under its kind's cap: fewer running tasks of its kind than the cap. A task
+        that waits for an answer holds no place under it."""
         cap = self.runner.config(task).max_concurrent
-        if cap is not None and sum(1 for t in self._running.values() if t.kind == task.kind) >= cap:
+        return cap is None or sum(1 for t in self._running.values() if t.kind == task.kind) < cap
+
+    def _free(self, task: Task, holding: list[Task] | None = None) -> bool:
+        """What it needs is free: a place under its kind's cap, every name it claims, and no
+        task that holds its claims and its conflicts (`_holding`) that it conflicts with.
+        `holding`: those tasks, when not those of the queue (`_waits_for_answers` asks of the
+        running tasks alone)."""
+        if not self._under_cap(task):
             return False
-        if any(self._held.get(name, 0) >= self.capacity(name) for name in set(task.claims)):
+        if holding is None:
+            held, holding = self._held, self._holding()
+        else:
+            held = {name: sum(1 for t in holding if name in t.claims) for name in set(task.claims)}
+        if any(held.get(name, 0) >= self._capacity(name, held.get(name, 0)) for name in set(task.claims)):
             return False
-        return not any(self._conflicts(task, other) for other in self._running.values())
+        return not any(self._conflicts(task, other) for other in holding)
+
+    def _fits(self, task: Task) -> bool:
+        """What the queued `task` needs to run is free (`Queue.lean`'s `fits`): for one whose
+        attempt goes on, a place under its kind's cap, for it holds its claims and its
+        conflicts; for any other, what it needs (`_free`)."""
+        return self._under_cap(task) if self._goes_on(task) else self._free(task)
 
     def _conflicts(self, task: Task, other: Task) -> bool:
         """Whether `task` may not start while `other` runs: the runner's `conflicts`, when it
@@ -622,15 +798,21 @@ class WorkQueue:
                             await self._wait(set(), max(0.0, min(POLL_S, left)))
                             continue
                         # Nothing runs, and the pass started and finished nothing: what is
-                        # queued waits for a retry, or nothing can launch it.
+                        # queued waits for a retry, for answers, or nothing can launch it.
                         if await self._sleep_until_retry():
+                            continue
+                        # Until the run tells of an answer (`answered`): only answers may let a
+                        # task start, or no queued task would begin an attempt that more than
+                        # the tasks whose attempt goes on keeps back.
+                        if self._waits_for_answers() or not any(
+                            not self._goes_on(t) and not self._held_by_waiting(t) for t in self._queued.values()
+                        ):
+                            await self._wait(set(), POLL_S)
                             continue
                         self._give_up()
                         continue
                     for fut in await self._wait(set(self._running), POLL_S):
-                        task = self._running.pop(fut)
-                        self._release(task)
-                        self._on_done(task, fut)
+                        self._on_done(self._running.pop(fut), fut)
         finally:
             self._wake = None
         return self._summary(time.monotonic() - t0)
@@ -649,8 +831,9 @@ class WorkQueue:
         return {fut for fut in running if fut in done}
 
     def _defer_closed(self, now: float) -> None:
-        """Defer every queued task a time box no longer lets launch (`_closed`)."""
-        closed = [(t, why) for t in self._queued.values() if (why := self._closed(t, now)) is not None]
+        """Defer every queued task a time box no longer lets launch (`_closed`), but one whose
+        attempt goes on: a box decides whether an attempt may begin."""
+        closed = [(t, why) for t in self._queued.values() if not self._goes_on(t) and (why := self._closed(t, now)) is not None]
         for t, _ in closed:
             self._dequeue(t)
         for t, why in closed:
@@ -686,24 +869,28 @@ class WorkQueue:
                 stack.extend((d, False) for d in successors if d.key not in memo and d.key not in on_path)
         return memo[task.key]
 
-    def _overdue(self, task: Task, now: float) -> bool:
-        since = self._ready_since.get(task.id)
+    def _overdue(self, task: Task, now: float, ready: Mapping[str, float] | None = None) -> bool:
+        """Whether `task` waited `overdue_s` since it became startable; `ready`: when each task
+        did, when not `_ready_since`."""
+        since = (self._ready_since if ready is None else ready).get(task.id)
         return since is not None and now - since >= self.overdue_s
 
-    def _order(self, tasks: list[Task], memo: dict[str, float], now: float) -> list[Task]:
+    def _order(self, tasks: list[Task], memo: dict[str, float], now: float, ready: Mapping[str, float] | None = None) -> list[Task]:
         """The launch order (the module docstring). First the tasks in a time box's
         endgame: its finishing kinds first, then the smallest bottom level. Then
         overdue tasks, the longest waiting first (tasks that became startable
         together: the highest bottom level first); then the highest bottom level.
-        In each, the highest `priority` breaks a tie, then arrival."""
+        In each, the highest `priority` breaks a tie, then arrival. `ready`: when each task
+        became startable, when not `_ready_since`."""
+        since = self._ready_since if ready is None else ready
 
         def key(t: Task) -> tuple:
             seq = self._seq.get(t.id, 0)
             box = self._endgame_box(t, now)
             if box is not None:
                 return (0, 0 if t.kind in box.finishing_kinds else 1, self._blevel(t, memo), -t.priority, seq)
-            if self._overdue(t, now):
-                return (1, self._ready_since[t.id], -self._blevel(t, memo), -t.priority, seq)
+            if self._overdue(t, now, since):
+                return (1, since[t.id], -self._blevel(t, memo), -t.priority, seq)
             return (2, 0.0, -self._blevel(t, memo), -t.priority, seq)
 
         return sorted(tasks, key=key)
@@ -722,9 +909,9 @@ class WorkQueue:
         return entry if isinstance(entry, int) else entry.allowed(held)
 
     def capacity(self, name: str) -> int:
-        """How many running tasks may claim `name` at once, now: its own entry in
-        `claim_capacity`, else the longest pattern that matches it; 1 when none does.
-        A `ClaimCapacity` is asked with the number of running tasks that hold it."""
+        """How many tasks may hold `name` at once, now, those that run and those whose attempt
+        goes on: its own entry in `claim_capacity`, else the longest pattern that matches it; 1
+        when none does. A `ClaimCapacity` is asked with the number of tasks that hold it."""
         return self._capacity(name, self._held.get(name, 0))
 
     def _start_ready(self, loop: asyncio.AbstractEventLoop, pool: ThreadPoolExecutor) -> None:
@@ -752,30 +939,35 @@ class WorkQueue:
                 break
             if task.id not in self._queued:
                 continue  # finished since the order was made: a deferral in this pass let a resume skip it
-            if self._closed(task, now) is not None:
+            # A task whose answer came goes on with its attempt, the task it was, its claims
+            # held: no box, guard or deferral stands in its way. Any other begins a new attempt.
+            waited = self._waited.get(task.id)
+            if waited is None and self._closed(task, now) is not None:
                 continue  # queued by a deferral's follow-up; deferred on the next pass
             if not self._startable(task, now):
                 continue
-            if not self._free(task):
+            if not self._fits(task):
                 if head is None:
                     head = task
                     guarded = self._overdue(task, now) and self._possible(task)
                 continue
-            if guarded and head is not None and self._takes(task, head):
+            if waited is None and guarded and head is not None and self._takes(task, head):
                 continue  # the starvation guard
-            why = self._deferral(task)
+            why = self._deferral(task) if waited is None else None
             if why:  # the runner has no way to launch it now
                 self._dequeue(task)
                 self._defer(task, why)
                 continue
             self._dequeue(task)
-            if task.fingerprint_at_start:
+            if task.fingerprint_at_start and waited is None:
                 task = self._starting(task)  # `skip` was asked when its dependencies were done
-            attempt = self._attempt.get(task.id, 0) + 1
+            attempt = self._attempt.get(task.id, 0) + (1 if waited is None else 0)
             self._attempt[task.id] = attempt
-            self.on_event("start", task, attempt=attempt, running=len(self._running) + 1, slots=self.slots())
-            self._occupy(task)
-            self._running[loop.run_in_executor(pool, self.runner.run, task)] = task
+            event = "start" if waited is None else "continued"
+            self.on_event(event, task, attempt=attempt, running=len(self._running) + 1, slots=self.slots())
+            if waited is None:
+                self._occupy(task)
+            self._running[loop.run_in_executor(pool, _run_going_on, self.runner, task, waited)] = task
             started += 1
 
     def _skip_startable(self, tasks: Iterable[Task]) -> None:
@@ -798,13 +990,13 @@ class WorkQueue:
                 self._settle(TaskResult.skipped(started))
 
     def _late(self, memo: dict[str, float], now: float) -> dict[str, Deferral]:
-        """The late tasks, by `.id`, each with its deferral: startable, in a time box's
-        endgame before its deadline, not one of the box's finishing kinds (they have its
+        """The late tasks, by `.id`, each with its deferral: startable, of the tasks that would
+        begin an attempt, in a time box's endgame before its deadline, not one of the box's finishing kinds (they have its
         grace window), and with a finish chance below `FINISH_CHANCE`."""
         late: dict[str, Deferral] = {}
         for t in self._queued.values():
-            if not self._startable(t, now):
-                continue
+            if self._goes_on(t) or not self._startable(t, now):
+                continue  # the endgame displaces no attempt that goes on
             for box in self._boxes(t):
                 left = box.deadline_at - now
                 if left <= 0 or now < box.deadline_at - box.slack_s or t.kind in box.finishing_kinds:
@@ -843,6 +1035,8 @@ class WorkQueue:
             self._defer(t, late[t.id])
 
     def _occupy(self, task: Task) -> None:
+        """`task` begins an attempt: it holds the names it claims until the attempt ends
+        (`_release`), also while it waits for an answer."""
         for name in set(task.claims):
             self._held[name] = self._held.get(name, 0) + 1
             entry = self._entry(name)
@@ -850,6 +1044,7 @@ class WorkQueue:
                 entry.started(task.key)
 
     def _release(self, task: Task) -> None:
+        """The attempt of `task` ended: the names it claims are free of it."""
         for name in set(task.claims):
             self._held[name] -= 1
             if self._held[name] <= 0:
@@ -892,19 +1087,26 @@ class WorkQueue:
             res: TaskResult = fut.result()
         except Exception as exc:  # one task must not stop the driver
             res = TaskResult.launch_failed(task, f"exception: {exc!r}")
+        self._woken.discard(task.id)
+        if res.stop == STOP_ASKED:
+            if not cancelled:
+                # Not an end: the attempt waits, queued first, for the answer to its question,
+                # its claims held.
+                self._waited[task.id] = res
+                self._not_before.pop(task.id, None)
+                self._enqueue(task, first=True)
+                self.on_event("asked", task, question=res.question if res.question is not None else 0)
+                return
+            res = self._end_asked(task, res)  # a cancel came as it stopped: its attempt ends
+        self._waited.pop(task.id, None)
+        self._release(task)
         if res.stop == STOP_DEFERRED:  # started, then found no way to launch: never launched
             self.on_event("deferred", task, reason=res.reason, cause=res.cause)
             self._ready_since.pop(task.id, None)
             self.deferred.append(task)
             self._settle(res)
             return
-        if res.notes:
-            self.on_event("note", task, **res.notes)
-        if self._on_result is not None:
-            try:
-                self._on_result(res, self._attempt.get(task.id, 0))
-            except Exception as exc:  # recording never stops progress
-                self.on_event("note", task, record_failed=repr(exc)[:200])
+        self._record(res, self._attempt.get(task.id, 0))
         if res.stop in self.throttle_on:
             self._consec_throttled += 1
             if self._consec_throttled >= 2 and time.monotonic() >= self._throttled_until:
@@ -924,6 +1126,30 @@ class WorkQueue:
             self._enqueue(task, first=True)
             return
         self._settle(res)
+
+    def _record(self, res: TaskResult, attempt: int) -> None:
+        """Report what the runner noted beside `res` (`TaskResult.notes`), and give `res` to
+        `on_result` as attempt `attempt`."""
+        if res.notes:
+            self.on_event("note", res.task, **res.notes)
+        if self._on_result is not None:
+            try:
+                self._on_result(res, attempt)
+            except Exception as exc:  # recording never stops progress
+                self.on_event("note", res.task, record_failed=repr(exc)[:200])
+
+    def _end_asked(self, task: Task, asked: TaskResult) -> TaskResult:
+        """The result of the attempt of `task` that stopped `asked` (`asked`), ended by a
+        cancel: the runner's `end_asked(task, asked)`, when it has one, which launches nothing
+        and gives the attempt's result, `cancelled`, with its launches; else `cancelled`, with
+        none."""
+        ask = getattr(self.runner, "end_asked", None)
+        if ask is not None:
+            try:
+                return ask(task, asked)
+            except Exception as exc:  # a broken hook must not stop the queue: the task ends anyway
+                self.on_event("note", task, end_asked_failed=repr(exc)[:200])
+        return TaskResult.cancelled(task)
 
     def _settle(self, res: TaskResult) -> None:
         """Finish `res`, and every result its follow-ups settle in turn, from
@@ -988,16 +1214,21 @@ class WorkQueue:
         task that only waits for one of them stays queued: the deferral marks that key
         done, as any deferral does, so the next pass may start it. With no such task, every
         queued task waits for another: they wait for each other, and all are deferred
-        (`dependency_cycle`)."""
+        (`dependency_cycle`), but those that only what the tasks whose attempt goes on hold keeps
+        back (`_held_by_waiting`). `no_capacity` counts no task whose attempt goes on. A task
+        whose attempt goes on is never given up: the loop waits for its answer, and the run's
+        close answers it (`_waits_for_answers`). (`Queue.lean`'s `giveUpList`.)"""
+        fresh = [t for t in self._queued.values() if not self._goes_on(t)]
+        running = list(self._running.values())
         stuck: list[tuple[Task, Deferral]] = []
-        for t in self._queued.values():
+        for t in fresh:
             waits_for = [d for d in t.after if d not in self._done_keys]
             if any(d not in self._inflight_keys for d in waits_for):
                 stuck.append((t, _NOT_QUEUED))
-            elif not waits_for and not self._free(t):
+            elif not waits_for and not self._free(t, running):
                 stuck.append((t, _NO_CAPACITY))
         if not stuck:
-            stuck = [(t, _CYCLE) for t in self._queued.values()]
+            stuck = [(t, _CYCLE) for t in fresh if not self._held_by_waiting(t)]
         for t, _ in stuck:
             self._dequeue(t)
         for t, why in stuck:

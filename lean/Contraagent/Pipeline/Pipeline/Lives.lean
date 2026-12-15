@@ -188,6 +188,11 @@ theorem Since.handle {began s : PipelineState} (cfg : PipelineConfig) (h : Since
   | ended result attempt => exact ((h.finishLife _).withNotices _ _).unmarkEnded _
   | deferred task cause => exact ((h.finishLife _).withNotices _ _).unmarkDeferred _
   | finished result => exact h.same rfl rfl rfl
+  | asked task number =>
+    show Since cfg began (s.wakeAnswered cfg task.key number)
+    rw [wakeAnswered_shape]
+    exact h.same rfl rfl rfl
+  | continued => exact h
   | duplicateKeyRefused => exact h
   | retry => exact h
   | throttle => exact h
@@ -263,7 +268,7 @@ theorem Reachable.since {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | closeArrivals env _ _ ih => exact ih.drive env _ _
   | started env _ _ _ ih => exact ih.drive env _ _
   | pass env _ ih => exact ih.withQueue env _
-  | done env _ _ _ _ _ _ _ _ _ ih => exact ih.withQueue env _
+  | done env _ _ _ _ _ _ _ _ _ _ ih => exact ih.withQueue env _
   | giveUp env _ ih => exact ih.withQueue env _
   | take key _ _ _ _ _ ih => exact ih.withNotices _ _
   | ask key _ _ _ _ ih => exact ih.withNotices _ _
@@ -305,16 +310,16 @@ theorem Reachable.since {cfg : PipelineConfig} {began : PipelineState} {ids : Li
       exact ih.polled key has
   | @pollAsk _ _ s key written reached runs unbegun ih =>
     have ended := (reached.pollAsk key written runs unbegun).logsEnded
-    rw [pollAsk_step cfg s key written] at ended ⊢
+    rw [(pollAsk_step cfg s key written).shape] at ended ⊢
     exact ⟨ih.grows, ih.polled, ended⟩
   | handAnswer key _ _ _ _ _ _ ih => exact ih.withNotices _ _
   | @answer _ _ s key number text reached ih =>
     have ended := (reached.answer key number text).logsEnded
-    rw [answer_step cfg s key number text] at ended ⊢
+    rw [(answer_step cfg s key number text).shape] at ended ⊢
     exact ⟨ih.grows, ih.polled, ended⟩
-  | @closeQuestions _ _ s ready lost reached ih =>
-    have ended := (reached.closeQuestions ready lost).logsEnded
-    rw [closeQuestions_step cfg s ready lost] at ended ⊢
+  | @closeAsked _ _ s env ready now lost reached ih =>
+    have ended := (reached.closeAsked env ready now lost).logsEnded
+    rw [(closeAsked_step cfg s env ready now lost).shape] at ended ⊢
     exact ⟨ih.grows, ih.polled, ended⟩
   | iterateAsks env _ _ _ _ ih => exact ih.drive env _ _
   | nextAsk env _ _ _ ih => exact ih.drive env _ _

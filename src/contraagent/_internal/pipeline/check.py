@@ -44,7 +44,7 @@ from contraagent._internal.execution.services import env_clashes
 from contraagent._internal.pipeline.adapter import SpecAdapter
 from contraagent._internal.pipeline.graph import Graph, Node, called_as, kind_clash, pending_guidance
 from contraagent._internal.pipeline.reach import reachable
-from contraagent._internal.pipeline.spec import role_emit_problem
+from contraagent._internal.pipeline.spec import role_tools_problem
 from contraagent._internal.platform import envvars
 from contraagent._internal.routing.plan import RoutingError, RoutingPlan, check_task_tables
 
@@ -398,16 +398,19 @@ def _schema_errors(specs: dict[str, Any]) -> list[str]:
 
 
 def _emits_errors(specs: dict[str, Any]) -> list[str]:
-    """Kinds that emit rows (`emits`) on a launch that cannot: a light launch, which has no MCP
-    server, or a role that names its tools without the `emit` tool."""
+    """Kinds that emit rows (`emits`) or ask questions (`asks`) on a launch that cannot: a light
+    launch, which has no MCP server, or a role that names its tools without the `emit` or the
+    `ask` tool."""
     errs: list[str] = []
     for kind, spec in specs.items():
-        if getattr(spec, "emits", None) is None:
+        emits, asks = getattr(spec, "emits", None) is not None, getattr(spec, "asks", None) is not None
+        if not (emits or asks):
             continue
-        if spec.light:
+        if spec.light and emits:
             errs.append(f"{kind}: emits rows, and tools=() (a light launch) has no MCP server to emit them through")
-        elif spec.plugin is not None and spec.role is not None and (problem := role_emit_problem(spec.plugin, spec.role)):
-            errs.append(f"{kind}: {problem}")
+        elif spec.plugin is not None and spec.role is not None:
+            if problem := role_tools_problem(spec.plugin, spec.role, emits=emits, asks=asks):
+                errs.append(f"{kind}: {problem}")
     return errs
 
 

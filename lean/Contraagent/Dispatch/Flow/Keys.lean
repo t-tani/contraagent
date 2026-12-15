@@ -768,8 +768,6 @@ theorem Reachable.keys {replay : List (Key × Nat)} {s : FlowDriverState} (h : R
   | nextAsk call id _ ih => exact ih.asksOnly (nextAsk_only _ call id)
   | closeAsks id _ ih => exact ih.asksOnly (closeAsks_only _ id)
   | answer key number _ ih => exact ih.asksOnly (answer_only _ key number)
-  | answerLost key number _ ih => exact ih.asksOnly (answerLost_only _ key number)
-  | closeQuestions ready _ ih => exact ih.asksOnly (closeQuestions_only _ ready)
 
 /-- The queue is given each key once: what it was given holds no key twice, in whatever
 order flow code created its tasks and waited for them. -/

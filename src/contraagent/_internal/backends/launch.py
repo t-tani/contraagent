@@ -782,6 +782,9 @@ class LaunchResult:
     #: The continuation rounds among `rounds`: each resumed the session after a round that
     #: stopped on its turn cap (`run_checked(max_continuations=)`).
     continuations: int = 0
+    #: The answer rounds among `rounds`: each resumed the session once flow code answered the
+    #: question its agent ended its turn on (`run_checked(going_on=)`).
+    answer_rounds: int = 0
     #: What each round cost on its own, in order (None for a round that reported no cost):
     #: `cost_usd` is their sum. Empty without a contract.
     round_costs: list[float | None] = field(default_factory=list)
@@ -873,6 +876,7 @@ class LaunchResult:
             "stderr_tail": self.stderr_tail[-300:],
             "rounds": self.rounds,
             "continuations": self.continuations,
+            "answer_rounds": self.answer_rounds,
             "round_errors": [errors[:10] for errors in self.round_errors],
             "round_costs": list(self.round_costs),
             "unwrapped": self.unwrapped,

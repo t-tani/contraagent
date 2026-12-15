@@ -1,21 +1,28 @@
 import Contraagent.Dispatch.Queue.Idle
+import Contraagent.Dispatch.Queue.Starts
+import Contraagent.Dispatch.Queue.Entries
 
 /-!
 # The queue ends
 
 The loop of the queue makes a pass, and then makes another when the pass finished a task,
-waits for a running task to end, waits for a retry, or gives up what nothing can launch
-(`afterPass`). `Round` is one round of it. Every round lowers the queue's `load`, but for
-seven for each task the queue is newly given (`Round.lowers`). So a run of the loop in
-which the queue is given a bounded number of tasks has a bounded number of rounds
-(`Rounds.bounded`): from an empty queue, at most seven for each task.
+waits for a running task to end, waits for a retry, waits for an answer that a queued task
+waits for, or gives up what nothing can launch (`afterPass`). `Round` is one round of it.
+Every round lowers the queue's `load`, but for seven for each task the queue is newly given
+and three for each asked end (`Round.lowers`). A task may stop `asked` and go on any number
+of times, so the bound counts the asked ends its log tells of (`askedCount`). So a run of
+the loop in which the queue is given a bounded number of tasks, whose tasks stop `asked` a
+bounded number of times, has a bounded number of rounds (`Rounds.bounded`): from an empty
+queue, at most seven for each task and three for each asked end.
 
 The load counts what each task may still do. A queued task that has started no attempt may
 start, end, wait for its retry, be queued again, start again, end and finish; one that has
 started an attempt has less of that left; a running task has what follows its start; a
-result that waits to finish has one step. A task's end, a start, a deferral and the end of
-a retry wait each take at least one from it, and a follow-up adds at most six for a task
-the queue was not given before.
+result that waits to finish has one step. A queued task whose attempt stopped `asked` has
+what a running task on that attempt has, one step for its start and one more while no answer
+came. A task's end, a start, a deferral, an answer the task waits for and the end of a retry
+wait each take at least one from it, an asked end adds two, and a follow-up adds at most six
+for a task the queue was not given before.
 -/
 
 namespace Contraagent
@@ -34,8 +41,21 @@ def waitStep (now : Time) (e : QueueEntry) : Nat :=
   | some t => if t > now then 1 else 0
   | none => 0
 
+/-- What a queued task may still do, but for its retry wait. A task whose attempt waits for an
+answer, or whose answer came, goes on with that attempt as it starts again: it has what a
+running task on the attempt has, one step for its start, and one more while no answer came.
+Any other queued task has what `queuedSteps` counts. -/
+def heldSteps (e : QueueEntry) : Nat :=
+  match e.question with
+  | some _ => runningSteps e.attempt + 1 + (if e.answered then 0 else 1)
+  | none => queuedSteps e.attempt
+
+/-- What a queued task may still do, at `now`. -/
+def entrySteps (now : Time) (e : QueueEntry) : Nat :=
+  heldSteps e + waitStep now e
+
 def queuedLoad (now : Time) (l : List QueueEntry) : Nat :=
-  (l.map fun e => queuedSteps e.attempt + waitStep now e).sum
+  (l.map (entrySteps now)).sum
 
 def runningLoad (l : List QueueEntry) : Nat :=
   (l.map fun e => runningSteps e.attempt).sum
@@ -84,9 +104,20 @@ theorem queuedSteps_pos (attempt : Nat) : 3 ≤ queuedSteps attempt := by
   unfold queuedSteps
   split <;> omega
 
+theorem runningSteps_pos (attempt : Nat) : 2 ≤ runningSteps attempt := by
+  unfold runningSteps
+  repeat' split
+  all_goals omega
+
+theorem heldSteps_pos (e : QueueEntry) : 3 ≤ heldSteps e := by
+  have := queuedSteps_pos e.attempt
+  have := runningSteps_pos e.attempt
+  unfold heldSteps
+  split <;> omega
+
 theorem queuedLoad_cons (now : Time) (e : QueueEntry) (l : List QueueEntry) :
-    queuedLoad now (e :: l) = queuedSteps e.attempt + waitStep now e + queuedLoad now l := by
-  simp [queuedLoad]
+    queuedLoad now (e :: l) = heldSteps e + waitStep now e + queuedLoad now l := by
+  simp [queuedLoad, entrySteps]
 
 theorem queuedLoad_append (now : Time) (l l' : List QueueEntry) :
     queuedLoad now (l ++ l') = queuedLoad now l + queuedLoad now l' := by
@@ -114,7 +145,7 @@ theorem queuedLoad_filter_le (now : Time) (keep : QueueEntry → Bool) (l : List
 
 /-- Taking a queued task out of the queue takes its steps from the load. -/
 theorem queuedLoad_dequeue (now : Time) (e : QueueEntry) (l : List QueueEntry) (mem : e ∈ l) :
-    queuedLoad now (l.filter (·.task.id != e.task.id)) + queuedSteps e.attempt ≤ queuedLoad now l := by
+    queuedLoad now (l.filter (·.task.id != e.task.id)) + heldSteps e ≤ queuedLoad now l := by
   induction l with
   | nil => cases mem
   | cons a l ih =>
@@ -162,10 +193,10 @@ theorem runningLoad_unrun (e : QueueEntry) (l : List QueueEntry) (mem : e ∈ l)
         omega
       · omega
 
-/-- Marking queued entries, their attempts and their retry waits unchanged, changes no
-load. -/
+/-- Marking queued entries, what each may still do and their retry waits unchanged, changes
+no load. -/
 theorem queuedLoad_map (now : Time) (f : QueueEntry → QueueEntry) (l : List QueueEntry)
-    (same : ∀ e, (f e).attempt = e.attempt ∧ (f e).notBefore = e.notBefore) :
+    (same : ∀ e, heldSteps (f e) = heldSteps e ∧ (f e).notBefore = e.notBefore) :
     queuedLoad now (l.map f) = queuedLoad now l := by
   induction l with
   | nil => rfl
@@ -217,7 +248,7 @@ theorem moves_push (now : Time) (s : QueueState) (result : TaskResult) (attempt 
 
 /-- A queued task taken out of the queue: its steps leave the load. -/
 theorem moves_dequeue (now : Time) (s : QueueState) (e : QueueEntry) (mem : e ∈ s.queued) :
-    Moves now (queuedSteps e.attempt) 0 s (s.dequeue e.task.id) := by
+    Moves now (heldSteps e) 0 s (s.dequeue e.task.id) := by
   refine ⟨Nat.le_refl _, ?_⟩
   have out := queuedLoad_dequeue now e s.queued mem
   simp only [load, QueueState.dequeue, QueueState.finishedCount]
@@ -226,7 +257,7 @@ theorem moves_dequeue (now : Time) (s : QueueState) (e : QueueEntry) (mem : e �
 /-- A queued task out of the queue and a result among those that wait. -/
 theorem moves_dequeue_push (now : Time) (s : QueueState) (e : QueueEntry) (mem : e ∈ s.queued)
     (result : TaskResult) (attempt : Nat) : Drops now s ((s.dequeue e.task.id).push result attempt) := by
-  have steps := queuedSteps_pos e.attempt
+  have steps := heldSteps_pos e
   exact ((moves_dequeue now s e mem).trans (moves_push now _ result attempt)).weaken (by omega)
 
 theorem moves_skipStartable (env : QueueEnv) (now : Time) : ∀ (ids : List String) (s : QueueState),
@@ -273,7 +304,7 @@ theorem moves_addCore (env : QueueEnv) (now : Time) (s : QueueState) (task : Tas
       · refine ⟨?_, ?_⟩ <;> count_load
       · refine (Moves.trans ?_ (moves_skipStartable env now [task.id] _)).weaken (Nat.le_refl _)
         have fresh : queuedLoad now [({ task := task, seq := s.nextSeq } : QueueEntry)] = 6 := by
-          simp [queuedLoad, queuedSteps, waitStep]
+          simp [queuedLoad, entrySteps, heldSteps, queuedSteps, waitStep]
         refine ⟨?_, ?_⟩ <;>
           simp only [load, QueueState.report, QueueState.finishedCount, List.countP_cons, List.length_cons,
             queuedLoad_append, fresh, Bool.false_eq_true, ↓reduceIte, Nat.add_zero] <;> omega
@@ -361,7 +392,7 @@ theorem queuedLoad_selected (now : Time) (f : QueueEntry → Option (Task × Def
   | nil => simp [queuedLoad]
   | cons a l ih =>
     have rest := ih fun e mem tw eq => dropped e (List.mem_cons_of_mem a mem) tw eq
-    have steps := queuedSteps_pos a.attempt
+    have steps := heldSteps_pos a
     rw [List.filter_cons, queuedLoad_cons]
     cases fa : f a with
     | none =>
@@ -432,7 +463,7 @@ theorem moves_cancel (env : QueueEnv) (now : Time) (s : QueueState) (key : Key) 
   split
   · rename_i e found
     have mem : e ∈ s.queued := List.mem_of_find?_eq_some found
-    have steps := queuedSteps_pos e.attempt
+    have steps := heldSteps_pos e
     exact (((moves_dequeue now s e mem).trans (moves_report now _ _ rfl)).trans (moves_settle env now _ _ _)).weaken
       (by omega)
   · split
@@ -458,24 +489,40 @@ theorem moves_deferClosed (cfg : QueueConfig) (env : QueueEnv) (now : Time) (s :
   unfold deferClosed
   refine (moves_deferAll env now s _ ?_).weaken (by omega)
   intro e tw eq
-  simp at eq
-  obtain ⟨why, _, rfl⟩ := eq
-  rfl
+  split at eq
+  · cases eq
+  · obtain ⟨why, _, rfl⟩ := Option.map_eq_some_iff.mp eq
+    rfl
 
 theorem steps_start (attempt : Nat) : runningSteps (attempt + 1) + 1 ≤ queuedSteps attempt := by
   unfold runningSteps queuedSteps
   repeat' split
   all_goals omega
 
-/-- A queued task that starts: one step is taken. -/
+/-- A queued task that waits for no answer starts a new attempt, and takes a step. -/
+theorem steps_fresh (e : QueueEntry) (fresh : ¬ e.question.isSome = true) :
+    runningSteps (e.attempt + 1) + 1 ≤ heldSteps e := by
+  have := steps_start e.attempt
+  unfold heldSteps
+  split
+  · simp_all
+  · omega
+
+/-- A queued task whose attempt asked a question goes on with that attempt, and takes a step. -/
+theorem steps_goOn (e : QueueEntry) (goes : e.question.isSome = true) : runningSteps e.attempt + 1 ≤ heldSteps e := by
+  unfold heldSteps
+  split
+  · omega
+  · simp_all
+
+/-- A queued task that starts or goes on: one step is taken. -/
 theorem moves_started (now : Time) (s t : QueueState) (e entry : QueueEntry) (mem : e ∈ s.queued)
-    (attempt : entry.attempt = e.attempt + 1) (hq : t.queued = (s.dequeue e.task.id).queued)
+    (steps : runningSteps entry.attempt + 1 ≤ heldSteps e) (hq : t.queued = (s.dequeue e.task.id).queued)
     (hr : t.running = s.running ++ [entry]) (hs : t.settling = s.settling) (hk : t.known = s.known)
     (hf : t.finishedCount = s.finishedCount) : Moves now 1 0 s t := by
   have out := queuedLoad_dequeue now e s.queued mem
-  have steps := steps_start e.attempt
   refine ⟨by rw [hf]; exact Nat.le_refl _, ?_⟩
-  simp only [load, hq, hr, hs, hk, hf, QueueState.dequeue, runningLoad_append, runningLoad_cons, attempt]
+  simp only [load, hq, hr, hs, hk, hf, QueueState.dequeue, runningLoad_append, runningLoad_cons]
   simp only [runningLoad, List.map_nil, List.sum_nil]
   omega
 
@@ -503,14 +550,17 @@ theorem moves_sweep (cfg : QueueConfig) (env : QueueEnv) (now : Time) (late : Li
       · exact ih w s
       · rename_i _ found isFound
         have mem : found ∈ s.queued := List.mem_of_find?_eq_some isFound
-        have steps := queuedSteps_pos found.attempt
+        have steps := heldSteps_pos found
         repeat' split
         all_goals first
           | exact ih _ s
           | exact (((moves_dequeue now s found mem).trans (moves_defer env now _ _ _)).trans (ih _ _)).weaken (by omega)
           | (refine (Moves.trans (g := 1) (e := 0) (g' := 0) (e' := 0) ?_ (ih _ _)).weaken (by omega)
-             exact moves_started now s _ found _ mem rfl rfl rfl rfl rfl
-               (by simp [QueueState.finishedCount, QueueState.report, QueueState.dequeue]))
+             refine moves_started now s _ found _ mem ?_ rfl rfl rfl rfl
+               (by simp [QueueState.finishedCount, QueueState.report, QueueState.dequeue])
+             first
+               | exact steps_fresh found (by assumption)
+               | exact steps_goOn found (by assumption))
 
 theorem moves_pass (cfg : QueueConfig) (env : QueueEnv) (now : Time) (s : QueueState) :
     Drops now s (pass cfg env now s) := by
@@ -534,11 +584,6 @@ theorem steps_requeue (attempt : Nat) (again : attempt < 2) : queuedSteps attemp
   repeat' split
   all_goals omega
 
-theorem runningSteps_pos (attempt : Nat) : 2 ≤ runningSteps attempt := by
-  unfold runningSteps
-  repeat' split
-  all_goals omega
-
 theorem waitStep_le (now : Time) (e : QueueEntry) : waitStep now e ≤ 1 := by
   unfold waitStep
   repeat' split
@@ -552,86 +597,232 @@ theorem moves_unrun (now : Time) (s : QueueState) (e : QueueEntry) (mem : e ∈ 
   simp only [load, QueueState.finishedCount]
   omega
 
-/-- A task's end takes a step: the task finishes, or it is queued again with less left. -/
+/-- A task's end that is not an asked end takes a step: the task finishes, or it is queued
+again with less left. -/
 theorem moves_done (cfg : QueueConfig) (env : QueueEnv) (now : Time) (s : QueueState) (id : String)
-    (outcome : Outcome) (waitS : Duration) (e : QueueEntry) (found : s.running.find? (·.task.id == id) = some e) :
+    (outcome : Outcome) (waitS : Duration) (e : QueueEntry) (found : s.running.find? (·.task.id == id) = some e)
+    (ends : outcome.stop ≠ Stop.asked ∨ e.cancelled = true) :
     Moves now 1 0 s (done cfg env now s id outcome waitS) := by
   have mem : e ∈ s.running := List.mem_of_find?_eq_some found
   have ide : e.task.id = id := by simpa using List.find?_some found
   have out := moves_unrun now s e mem
   rw [ide] at out
   have atLeast := runningSteps_pos e.attempt
+  have notAsked : ¬ ((outcome.stop == Stop.asked) = true ∧ ¬ e.cancelled = true) := by
+    rw [QueueState.done_asks_iff]
+    rintro ⟨asked, unmarked⟩
+    rcases ends with other | marked
+    · exact other asked
+    · simp [marked] at unmarked
   unfold done
   rw [found]
   dsimp only
+  rw [ite_eq_right notAsked]
   split
   · exact ((out.trans (moves_report now _ _ rfl)).trans (moves_settle env now _ _ _)).weaken (by omega)
   · split
     · rename_i again
       have steps := steps_requeue e.attempt again.2.2.1
-      have wait := waitStep_le now { e with notBefore := some (now + waitS), readySince := none }
-      have before := ((out.trans (moves_report now _ (.result
-          { task := e.task, ok := outcome.ok, stop := outcome.stop, cause := outcome.cause, retryable := outcome.retryable }
-          e.attempt) rfl)).trans
+      have wait := waitStep_le now
+        { e with notBefore := some (now + waitS), readySince := none, question := none, answered := false }
+      have before := ((out.trans (moves_report now _ (.result (QueueState.doneResult e outcome) e.attempt) rfl)).trans
         (moves_countThrottle cfg now e.task outcome.stop _)).trans (moves_report now _ (.retry e.task outcome.stop waitS) rfl)
       obtain ⟨f, l⟩ := before
+      unfold QueueState.doneResult at f l
       refine ⟨f, ?_⟩
       simp only [load, queuedLoad_cons] at l ⊢
-      have requeued : queuedSteps ({ e with notBefore := some (now + waitS), readySince := none } : QueueEntry).attempt =
-          queuedSteps e.attempt := rfl
+      have requeued : heldSteps
+          ({ e with notBefore := some (now + waitS), readySince := none, question := none, answered := false } : QueueEntry)
+          = queuedSteps e.attempt := rfl
       rw [requeued]
-      have same : ∀ t : QueueState, ({ t with queued := { e with notBefore := some (now + waitS), readySince := none } :: t.queued } :
+      have same : ∀ t : QueueState, ({ t with queued :=
+          { e with notBefore := some (now + waitS), readySince := none, question := none, answered := false } :: t.queued } :
           QueueState).finishedCount = t.finishedCount := fun _ => rfl
       rw [same]
       omega
     · exact (((out.trans (moves_report now _ _ rfl)).trans (moves_countThrottle cfg now _ _ _)).trans
         (moves_settle env now _ _ _)).weaken (by omega)
 
-/-- A task's end adds nothing to the load, whichever task it names. -/
+/-- An asked end adds two to the load: the task waits, queued, for the answer, with what its
+attempt has left, a step for its start and one for the answer. -/
+theorem moves_done_asked (cfg : QueueConfig) (env : QueueEnv) (now : Time) (s : QueueState) (id : String)
+    (outcome : Outcome) (waitS : Duration) (e : QueueEntry) (found : s.running.find? (·.task.id == id) = some e)
+    (asked : outcome.stop = Stop.asked) (unmarked : e.cancelled = false) :
+    Moves now 0 2 s (done cfg env now s id outcome waitS) := by
+  have mem : e ∈ s.running := List.mem_of_find?_eq_some found
+  have ide : e.task.id = id := by simpa using List.find?_some found
+  have out := moves_unrun now s e mem
+  rw [ide] at out
+  have is := (QueueState.done_asks_iff outcome e).mpr ⟨asked, unmarked⟩
+  unfold done
+  rw [found]
+  dsimp only
+  rw [ite_eq_left is]
+  obtain ⟨f, l⟩ := out.trans (moves_report now _ (.asked e.task outcome.question) rfl)
+  refine ⟨f, ?_⟩
+  simp only [load, queuedLoad_cons] at l ⊢
+  have requeued : ∀ q : QueueEntry, q.question = some outcome.question → q.answered = false →
+      q.notBefore = none → q.attempt = e.attempt → heldSteps q + waitStep now q = runningSteps e.attempt + 2 := by
+    intro q asks unanswered waits attempt
+    simp [heldSteps, waitStep, asks, unanswered, waits, attempt]
+  rw [requeued { e with question := some outcome.question, answered := false, notBefore := none, readySince := none }
+    rfl rfl rfl rfl]
+  have same : ∀ (t : QueueState) (q : QueueEntry),
+      ({ t with queued := q :: t.queued } : QueueState).finishedCount = t.finishedCount := fun _ _ => rfl
+  rw [same]
+  omega
+
+/-- How many asked ends a queue's log tells of. -/
+def askedCount (s : QueueState) : Nat :=
+  s.log.countP fun
+    | .asked _ _ => true
+    | _ => false
+
+/-- A log that only grew tells of no fewer asked ends. -/
+theorem askedCount_le {s t : QueueState} (grew : s.log <:+ t.log) : askedCount s ≤ askedCount t :=
+  grew.sublist.countP_le
+
+/-- A task's end takes a step from the load, but for three for an asked end, which the log
+tells of. -/
+theorem moves_done_counted (cfg : QueueConfig) (env : QueueEnv) (now : Time) (s : QueueState) (id : String)
+    (outcome : Outcome) (waitS : Duration) (e : QueueEntry) (found : s.running.find? (·.task.id == id) = some e) :
+    Moves now (1 + 3 * askedCount s) (3 * askedCount (done cfg env now s id outcome waitS)) s
+      (done cfg env now s id outcome waitS) := by
+  by_cases asks : outcome.stop = Stop.asked ∧ e.cancelled = false
+  · have more : askedCount (done cfg env now s id outcome waitS) = askedCount s + 1 := by
+      have is := (QueueState.done_asks_iff outcome e).mpr asks
+      unfold done
+      rw [found]
+      dsimp only
+      rw [ite_eq_left is]
+      simp [askedCount, QueueState.report]
+    exact (moves_done_asked cfg env now s id outcome waitS e found asks.1 asks.2).weaken (by omega)
+  · have grew := askedCount_le (done_suffix cfg env now s id outcome waitS)
+    exact (moves_done cfg env now s id outcome waitS e found (QueueState.ends_of_not_asks asks)).weaken (by omega)
+
+/-- A task's end adds to the load at most three for an asked end, which the log tells of,
+whichever task it names. -/
 theorem drops_done (cfg : QueueConfig) (env : QueueEnv) (now : Time) (s : QueueState) (id : String)
-    (outcome : Outcome) (waitS : Duration) : Drops now s (done cfg env now s id outcome waitS) := by
+    (outcome : Outcome) (waitS : Duration) :
+    Moves now (3 * askedCount s) (3 * askedCount (done cfg env now s id outcome waitS)) s
+      (done cfg env now s id outcome waitS) := by
   cases found : s.running.find? (·.task.id == id) with
   | none =>
-    unfold done
-    rw [found]
-    exact Moves.refl now s
-  | some e => exact (moves_done cfg env now s id outcome waitS e found).weaken (by omega)
+    rw [QueueState.done_none cfg env now s id outcome waitS found]
+    exact (Moves.refl now s).weaken (by omega)
+  | some e => exact (moves_done_counted cfg env now s id outcome waitS e found).weaken (by omega)
 
-/-- Giving up what nothing can launch takes a step when a task is queued. -/
-theorem moves_giveUp (env : QueueEnv) (now : Time) (s : QueueState) (queued : s.queued ≠ []) :
+/-- An answer takes from the load of a task that waited for it the step of the answer, and
+adds nothing to the load of any other. -/
+theorem queuedLoad_wake_le (now : Time) (key : Key) (question : Nat) (l : List QueueEntry) :
+    queuedLoad now (l.map fun e =>
+      if e.task.key == key && e.question == some question then { e with answered := true } else e)
+      ≤ queuedLoad now l := by
+  induction l with
+  | nil => exact Nat.le_refl _
+  | cons e l ih =>
+    rw [List.map_cons, queuedLoad_cons, queuedLoad_cons]
+    split
+    · rename_i hit
+      simp only [Bool.and_eq_true, beq_iff_eq] at hit
+      have held : heldSteps { e with answered := true } ≤ heldSteps e := by
+        simp only [heldSteps, hit.2]
+        split <;> simp_all
+      have wait : waitStep now { e with answered := true } = waitStep now e := rfl
+      omega
+    · omega
+
+/-- An answer that a queued task waits for takes a step from the load. -/
+theorem queuedLoad_wake_lt (now : Time) (key : Key) (question : Nat) (l : List QueueEntry) (e : QueueEntry)
+    (mem : e ∈ l) (its : e.task.key = key) (asks : e.question = some question) (waits : e.waits = true) :
+    queuedLoad now (l.map fun e =>
+      if e.task.key == key && e.question == some question then { e with answered := true } else e) + 1
+      ≤ queuedLoad now l := by
+  induction l with
+  | nil => cases mem
+  | cons a l ih =>
+    rw [List.map_cons, queuedLoad_cons, queuedLoad_cons]
+    have rest := queuedLoad_wake_le now key question l
+    rcases List.mem_cons.mp mem with rfl | later
+    · have hit : (e.task.key == key && e.question == some question) = true := by simp [its, asks]
+      rw [ite_eq_left hit]
+      have unanswered : e.answered = false := by simpa [QueueEntry.waits, asks] using waits
+      have held : heldSteps { e with answered := true } + 1 ≤ heldSteps e := by
+        simp [heldSteps, asks, unanswered]
+      have wait : waitStep now { e with answered := true } = waitStep now e := rfl
+      omega
+    · have fewer := ih later
+      split
+      · rename_i hit
+        simp only [Bool.and_eq_true, beq_iff_eq] at hit
+        have held : heldSteps { a with answered := true } ≤ heldSteps a := by
+          simp only [heldSteps, hit.2]
+          split <;> simp_all
+        have wait : waitStep now { a with answered := true } = waitStep now a := rfl
+        omega
+      · omega
+
+/-- An answer adds nothing to the load. -/
+theorem load_wake_le (now : Time) (s : QueueState) (key : Key) (question : Nat) :
+    load now (wake s key question) ≤ load now s := by
+  have := queuedLoad_wake_le now key question s.queued
+  simp only [load, wake]
+  omega
+
+/-- An answer that a queued task waits for takes a step from the load. -/
+theorem load_wake_lt (now : Time) (s : QueueState) (key : Key) (question : Nat)
+    (waiting : ∃ e ∈ s.queued, e.task.key = key ∧ e.question = some question ∧ e.waits = true) :
+    load now (wake s key question) + 1 ≤ load now s := by
+  obtain ⟨e, mem, its, asks, waits⟩ := waiting
+  have := queuedLoad_wake_lt now key question s.queued e mem its asks waits
+  simp only [load, wake]
+  omega
+
+/-- The deferrals of the give-up take a step when a queued task would begin an attempt: of the
+tasks whose attempt does not go on, the stuck ones are deferred, or all when none is stuck. -/
+theorem moves_giveUp_of (env : QueueEnv) (now : Time) (s : QueueState) (stuck : QueueEntry → Option Deferral)
+    (held : QueueEntry → Bool) (cycle : Deferral) (begins : ∃ e ∈ s.queued, e.question = none ∧ held e = false) :
+    Moves now 1 0 s (deferAll env s (s.queued.filterMap fun e => if e.question.isSome then none else
+      ((if s.queued.all (fun q => q.question.isSome || (stuck q).isNone) then (if held e then none else some cycle)
+        else stuck e).map (e.task, ·)))) := by
+  refine (moves_deferAll env now s _ ?_).weaken ?_
+  · intro e tw eq
+    split at eq
+    · cases eq
+    · obtain ⟨why, _, rfl⟩ := Option.map_eq_some_iff.mp eq
+      rfl
+  · have one : 0 < (s.queued.filterMap fun e => if e.question.isSome then none else
+        ((if s.queued.all (fun q => q.question.isSome || (stuck q).isNone) then (if held e then none else some cycle)
+          else stuck e).map (e.task, ·))).length := by
+      apply List.length_pos_iff.mpr
+      intro empty
+      rw [List.filterMap_eq_nil_iff] at empty
+      obtain ⟨e, mem, none_, free_⟩ := begins
+      have atE := empty e mem
+      simp only [none_, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Option.map_eq_none_iff] at atE
+      split at atE
+      · simp [free_] at atE
+      · rename_i notAll
+        obtain ⟨q, qmem, qnone, notNone⟩ : ∃ x, x ∈ s.queued ∧ x.question = none ∧ ¬stuck x = none := by
+          simpa using notAll
+        have atQ := empty q qmem
+        cases hq : stuck q with
+        | none => exact absurd hq notNone
+        | some w =>
+          simp only [qnone, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, hq, Option.map_eq_none_iff] at atQ
+          split at atQ
+          · rename_i yes
+            exact absurd yes notAll
+          · cases atQ
+    omega
+
+/-- Giving up what nothing can launch takes a step when a queued task would begin an attempt that
+more than the tasks whose attempt goes on keeps back. -/
+theorem moves_giveUp (env : QueueEnv) (now : Time) (s : QueueState)
+    (begins : ∃ e ∈ s.queued, e.question = none ∧ heldByWaiting env s e = false) :
     Moves now 1 0 s (giveUp env s) := by
-  unfold giveUp
-  dsimp only
-  split
-  · rename_i none
-    rw [map_eq_filterMap_some]
-    refine (moves_deferAll env now s _ ?_).weaken ?_
-    · intro e tw eq
-      simp at eq
-      rw [← eq]
-    · have all : (s.queued.filterMap fun e => some (e.task, ({ cause := { cause := "dependency_cycle" } } : Deferral))).length
-          = s.queued.length := by
-        rw [← map_eq_filterMap_some, List.length_map]
-      have one : 0 < s.queued.length := List.length_pos_iff.mpr queued
-      omega
-  · rename_i stuck
-    refine (moves_deferAll env now s _ ?_).weaken ?_
-    · intro e tw eq
-      repeat' split at eq
-      all_goals simp at eq
-      all_goals rw [← eq]
-    · have one : 0 < (s.queued.filterMap fun e =>
-          if (e.task.after.filter fun key => !s.doneKeys.contains key).any fun key => !s.inflight.contains key then
-            some (e.task, ({ cause := { cause := "dependency_not_queued" } } : Deferral))
-          else if (e.task.after.filter fun key => !s.doneKeys.contains key).isEmpty && !free env s e.task then
-            some (e.task, { cause := { cause := "no_capacity" } })
-          else none).length := by
-        apply List.length_pos_iff.mpr
-        intro empty
-        apply stuck
-        rw [empty]
-        rfl
-      omega
+  unfold giveUp giveUpList
+  exact moves_giveUp_of env now s _ _ _ begins
 
 /-! ## The clock -/
 
@@ -731,30 +922,37 @@ theorem load_retry (now t : Time) (s : QueueState) (next : nextRetry now s = som
 
 /-- One round of the queue's loop from a time and a state: a pass, and then what the loop
 does (`afterPass`). It makes another pass, later, when the pass finished a task. It waits
-for a running task, which ends in some way. It waits to the end of a retry wait. Or it
+for a running task, which ends in some way. It waits to the end of a retry wait. It waits
+for an answer that a queued task waits for, which the run then tells it of (`wake`). Or it
 gives up what nothing can launch. The loop stops when `afterPass` says so: that is no
 round. The answers of the callbacks are any, at each step. -/
 inductive Round (cfg : QueueConfig) : Time × QueueState → Time × QueueState → Prop where
   | again (env : QueueEnv) (now later : Time) (s : QueueState) (passed : now ≤ later)
-      (verdict : afterPass now s (pass cfg env now s) = .again) : Round cfg (now, s) (later, pass cfg env now s)
+      (verdict : afterPass cfg env now s (pass cfg env now s) = .again) : Round cfg (now, s) (later, pass cfg env now s)
   | ended (env env' : QueueEnv) (now later : Time) (s : QueueState) (passed : now ≤ later)
-      (verdict : afterPass now s (pass cfg env now s) = .wait) (e : QueueEntry) (runs : e ∈ (pass cfg env now s).running)
+      (verdict : afterPass cfg env now s (pass cfg env now s) = .wait) (e : QueueEntry) (runs : e ∈ (pass cfg env now s).running)
       (outcome : Outcome) (waitS : Duration) :
       Round cfg (now, s) (later, done cfg env' later (pass cfg env now s) e.task.id outcome waitS)
   | retried (env : QueueEnv) (now t : Time) (s : QueueState)
-      (verdict : afterPass now s (pass cfg env now s) = .retryAt t) : Round cfg (now, s) (t, pass cfg env now s)
+      (verdict : afterPass cfg env now s (pass cfg env now s) = .retryAt t) : Round cfg (now, s) (t, pass cfg env now s)
   | gaveUp (env env' : QueueEnv) (now later : Time) (s : QueueState) (passed : now ≤ later)
-      (verdict : afterPass now s (pass cfg env now s) = .giveUp) :
+      (verdict : afterPass cfg env' now s (pass cfg env now s) = .giveUp) :
       Round cfg (now, s) (later, giveUp env' (pass cfg env now s))
+  | answered (env : QueueEnv) (now later : Time) (s : QueueState) (passed : now ≤ later)
+      (verdict : afterPass cfg env now s (pass cfg env now s) = .answers) (key : Key) (question : Nat)
+      (waiting : ∃ e ∈ (pass cfg env now s).queued, e.task.key = key ∧ e.question = some question ∧ e.waits = true) :
+      Round cfg (now, s) (later, wake (pass cfg env now s) key question)
 
 /-- A round takes a step from the load, but for seven for each task the queue is newly
-given in it. -/
+given in it and three for each asked end in it. -/
 theorem Round.lowers {cfg : QueueConfig} {now later : Time} {s s' : QueueState}
     (round : Round cfg (now, s) (later, s')) :
-    load later s' + 1 + 7 * s.known.length ≤ load now s + 7 * s'.known.length := by
+    load later s' + 1 + 7 * s.known.length + 3 * askedCount s
+      ≤ load now s + 7 * s'.known.length + 3 * askedCount s' := by
   cases round with
   | again env _ _ _ passed verdict =>
     obtain ⟨f, l⟩ := moves_pass cfg env now s
+    have asked := askedCount_le (pass_suffix cfg env now s)
     have time := load_later now later (pass cfg env now s) passed
     have more : (pass cfg env now s).finishedCount ≠ s.finishedCount := by
       unfold afterPass at verdict
@@ -765,16 +963,18 @@ theorem Round.lowers {cfg : QueueConfig} {now later : Time} {s s' : QueueState}
     omega
   | ended env env' _ _ _ passed verdict e runs outcome waitS =>
     obtain ⟨f, l⟩ := moves_pass cfg env now s
+    have asked := askedCount_le (pass_suffix cfg env now s)
     have time := load_later now later (pass cfg env now s) passed
     cases found : (pass cfg env now s).running.find? (·.task.id == e.task.id) with
     | none =>
       have := List.find?_eq_none.mp found e runs
       simp at this
     | some first =>
-      obtain ⟨f', l'⟩ := moves_done cfg env' later (pass cfg env now s) e.task.id outcome waitS first found
+      obtain ⟨f', l'⟩ := moves_done_counted cfg env' later (pass cfg env now s) e.task.id outcome waitS first found
       omega
   | retried env _ _ _ verdict =>
     obtain ⟨f, l⟩ := moves_pass cfg env now s
+    have asked := askedCount_le (pass_suffix cfg env now s)
     have next : nextRetry now (pass cfg env now s) = some later := by
       unfold afterPass at verdict
       repeat' split at verdict
@@ -785,22 +985,36 @@ theorem Round.lowers {cfg : QueueConfig} {now later : Time} {s s' : QueueState}
     omega
   | gaveUp env env' _ _ _ passed verdict =>
     obtain ⟨f, l⟩ := moves_pass cfg env now s
+    have asked := askedCount_le (pass_suffix cfg env now s)
+    have asked' := askedCount_le (giveUp_suffix env' (pass cfg env now s))
     have time := load_later now later (pass cfg env now s) passed
-    have queued : (pass cfg env now s).queued ≠ [] := by
+    have begins : ∃ e ∈ (pass cfg env now s).queued, e.question = none
+        ∧ heldByWaiting env' (pass cfg env now s) e = false := by
       unfold afterPass at verdict
-      intro empty
       repeat' split at verdict
       all_goals first
-        | (cases verdict; simp_all)
-        | cases verdict
-    obtain ⟨f', l'⟩ := moves_giveUp env' later (pass cfg env now s) queued
+        | (rename_i some_
+           obtain ⟨e, mem, isNone⟩ := List.any_eq_true.mp some_
+           simp only [Bool.and_eq_true, Bool.not_eq_true'] at isNone
+           exact ⟨e, mem, by simpa using isNone.1, isNone.2⟩)
+        | (cases verdict; done)
+    obtain ⟨f', l'⟩ := moves_giveUp env' later (pass cfg env now s) begins
+    omega
+  | answered env _ _ _ passed verdict key question waiting =>
+    obtain ⟨f, l⟩ := moves_pass cfg env now s
+    have asked := askedCount_le (pass_suffix cfg env now s)
+    have time := load_later now later (pass cfg env now s) passed
+    have woken := load_wake_lt later (pass cfg env now s) key question waiting
+    have same : askedCount (wake (pass cfg env now s) key question) = askedCount (pass cfg env now s) := rfl
+    have known : (wake (pass cfg env now s) key question).known = (pass cfg env now s).known := rfl
+    rw [same, known]
     omega
 
 /-- A run of the loop: rounds, and between them what is no round. Work outside the queue
-gives it tasks (`add`, `extend`) or cancels one (`cancel`). And a wait may end with more
-than one task ended: the first is its round's, each other is counted here. A wait that
-ends with no task ended, because its poll time passed or a task was given, changes
-nothing, and the loop makes its pass again. -/
+gives it tasks (`add`, `extend`), cancels one (`cancel`) or tells it of an answer (`wake`).
+And a wait may end with more than one task ended: the first is its round's, each other is
+counted here. A wait that ends with no task ended, because its poll time passed or a task was
+given, changes nothing, and the loop makes its pass again. -/
 inductive Rounds (cfg : QueueConfig) : Nat → Time × QueueState → Time × QueueState → Prop where
   | none (start : Time × QueueState) : Rounds cfg 0 start start
   | round (n : Nat) (start between after : Time × QueueState) :
@@ -812,13 +1026,16 @@ inductive Rounds (cfg : QueueConfig) : Nat → Time × QueueState → Time × Qu
       Rounds cfg n start (now, s) → Rounds cfg n start (now, extend env s tasks)
   | cancelled (n : Nat) (start : Time × QueueState) (now : Time) (s : QueueState) (env : QueueEnv) (key : Key) :
       Rounds cfg n start (now, s) → Rounds cfg n start (now, (cancel env s key).1)
+  | woken (n : Nat) (start : Time × QueueState) (now : Time) (s : QueueState) (key : Key) (question : Nat) :
+      Rounds cfg n start (now, s) → Rounds cfg n start (now, wake s key question)
 
 /-- The queue ends. A run of `n` rounds of the loop takes `n` from the load at least, but
-for seven for each task the queue is newly given: whatever the tasks' results are,
-whenever they end and whatever the callbacks answer. -/
+for seven for each task the queue is newly given and three for each asked end: whatever the
+tasks' results are, whenever they end and whatever the callbacks answer. -/
 theorem Rounds.bounded {cfg : QueueConfig} {n : Nat} {now later : Time} {s s' : QueueState}
     (run : Rounds cfg n (now, s) (later, s')) :
-    n + load later s' + 7 * s.known.length ≤ load now s + 7 * s'.known.length := by
+    n + load later s' + 7 * s.known.length + 3 * askedCount s
+      ≤ load now s + 7 * s'.known.length + 3 * askedCount s' := by
   generalize first : (now, s) = start at run
   generalize last : (later, s') = after at run
   induction run generalizing later s' with
@@ -844,20 +1061,32 @@ theorem Rounds.bounded {cfg : QueueConfig} {n : Nat} {now later : Time} {s s' : 
     cases last
     have before := ih rfl rfl
     obtain ⟨f, l⟩ := moves_extend env at_ tasks t
+    have asked := askedCount_le (extend_suffix env tasks t)
     omega
   | cancelled n _ at_ t env key _ ih =>
     subst first
     cases last
     have before := ih rfl rfl
     obtain ⟨f, l⟩ := moves_cancel env at_ t key
+    have asked := askedCount_le (cancel_suffix env t key)
+    omega
+  | woken n _ at_ t key question _ ih =>
+    subst first
+    cases last
+    have before := ih rfl rfl
+    have woken := load_wake_le at_ t key question
+    have same : askedCount (wake t key question) = askedCount t := rfl
+    have known : (wake t key question).known = t.known := rfl
+    rw [same, known]
     omega
 
 /-- From an empty queue, the loop makes at most seven rounds for each task the queue is
-given. -/
+given and three for each asked end its log tells of. -/
 theorem Rounds.from_empty {cfg : QueueConfig} {n : Nat} {now later : Time} {s' : QueueState}
-    (run : Rounds cfg n (now, {}) (later, s')) : n ≤ 7 * s'.known.length := by
+    (run : Rounds cfg n (now, {}) (later, s')) : n ≤ 7 * s'.known.length + 3 * askedCount s' := by
   have bound := run.bounded
-  simp [load, queuedLoad, runningLoad] at bound
+  simp [load, queuedLoad, runningLoad, askedCount] at bound
+  simp only [askedCount]
   omega
 
 /-- info: 'Contraagent.Rounds.bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/

@@ -40,10 +40,11 @@ A reply is one of:
   or refuses it; `writes_example()` emits the example of a row first, unless the task
   emitted one already;
 * for a task whose kind asks flow code questions (`agent_task(asks=)`), `asks(question,
-  then)`: the launch asks `question`, which is appended to the task's emitted rows log, waits
-  for flow code's answer in the task's notices log, and goes on with the reply
-  `then(answer)` returns (another `asks(...)` asks the next question); `answer` is the
-  answer's JSON, or None when the run answered with no value;
+  then)`: the launch asks `question`, which is appended to the task's emitted rows log. With
+  flow code's answer in the task's notices log, it goes on with the reply `then(answer)`
+  returns (another `asks(...)` asks the next question); `answer` is the answer's JSON, or None
+  when the run answered with no value. With none yet, it ends its turn: the task stops `asked`
+  and waits for the answer, and then goes on with its next reply, which asks again to read it;
 * `rate_limited(retry_after_s)`: a 429 (a quota refusal, with the cool-off it states), which
   moves the task to its next hop;
 * a callable `(StubLaunch) -> reply`: decided per launch;

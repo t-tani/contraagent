@@ -18,14 +18,13 @@ before it did; as it starts, it is told the rows of the current life (`told`), s
 does not emit them again, and a Python task's attempt reads them (`contraagent.emitted`).
 
 An agent task whose kind declares questions (`asks=`) asks each through contraagent's MCP tool
-`ask`, which checks it against the kind's schema before it reaches `ask` here and then waits
-for flow code's answer in the task's notices log (`runs/notices.py`). A question is a row of
+`ask`, which checks it against the kind's schema before it reaches `ask` here; flow code's
+answer comes in the task's notices log (`runs/notices.py`). A question is a row of
 the log too, numbered from 0 among the questions of its life, apart from the emitted rows: it
 changes no number of a row and no count of an `ended` row. It is refused as an emit is, under
 the kind's cap `max_asks`. A question equal to one the life holds (their JSON compared in a
-canonical form, `same_json`) is not appended again: the tool waits for the answer to that one,
-so an agent that asks again with the same question once the tool's window passed waits for
-the same answer. A new session is told the questions of the current life (`told_asks`), and a
+canonical form, `same_json`) is not appended again: it is that one, so an agent that asks
+again with the same question is given that one's answer. A new session is told the questions of the current life (`told_asks`), and a
 resume gives the flow driver the count of the questions of a complete life (`asks_count_of`).
 
 Each change appends one row under the lock of the run's emitted rows (`files.folder_locked`,
@@ -56,7 +55,7 @@ the order they were emitted, that a life ends once with the rows it holds, and t
 session is told every row of its life emitted before it started, each once, in order;
 `Runs/Emitted/Asks.lean` proves that the questions of each life are numbered 0, 1, … in the
 order they were asked, under the cap, none after the life ended, and that a question asked
-again waits for the answer to the first.
+again is the first, whose answer it is given.
 """
 
 from __future__ import annotations
@@ -327,7 +326,7 @@ class EmittedLog:
         """Ask a question (`ask`, the MCP tool `ask`), whose JSON is `question_json`, of the
         session `session` of the attempt `attempt` into the current life, under the cap
         `max_asks` of the task's kind (None: no cap): the number of the question whose answer
-        the tool waits for, or why it is refused, as an emit is (`not_begun`, `ended`, `full`),
+        the tool asks for, or why it is refused, as an emit is (`not_begun`, `ended`, `full`),
         and nothing is written. When the life holds a question with the same JSON (`same_json`),
         that question's number, and nothing is written; else the number of questions the life
         held, and the question is appended under it."""

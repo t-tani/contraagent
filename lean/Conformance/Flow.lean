@@ -87,9 +87,8 @@ the task emitted, 0 when it is missing, and `asked`, how many questions it asked
 begins to read the rows of `key`), `asked` (a new question of `key`), `iterateAsks` (flow code in
 `call` begins to read the questions of `key`), `nextAsk` (flow code in `call`, the flow call that
 created the `Asks` when it is missing, asks the `Asks` of `asks` for its next question),
-`closeAsks` (with `asks`), `answer` (flow code answers question `question` of `key`), `answerLost`
-(the run could not write the answer with no value to question `question` of `key`),
-`closeQuestions` (with `flag`: a callback is ready), `nextRow` (flow code in `call`, the flow call that
+`closeAsks` (with `asks`), `answer` (flow code or the run answers question `question` of `key`),
+`waitsForTasks` (with `flag`: a callback is ready; whether only a task may answer a flow call), `nextRow` (flow code in `call`, the flow call that
 created the `EmittedRows` when it is missing, asks it for its next row) and `closeRows`
 (with `rows`, the id of an `EmittedRows`); `arrivals` (flow code in `call` creates an `Arrivals` of
 `sources`, given its record, `oracle`), `addSource` (with `arrivals`, the id of an `Arrivals`, and
@@ -225,10 +224,7 @@ def step (sc : Scenario) (s : FlowDriverState) (op : Op) : FlowDriverState × Js
   | "answer" =>
     let (s, taken) := s.answer op.key (op.question.getD 0)
     (s, taken)
-  | "answerLost" => (s.answerLost op.key (op.question.getD 0), Json.null)
-  | "closeQuestions" =>
-    let (s, closed) := s.closeQuestions op.flag
-    (s, Json.arr (closed.map fun q => Json.arr #[(q.1 : Json), (q.2 : Json)]).toArray)
+  | "waitsForTasks" => (s, s.waitsForTasks op.flag)
   | _ => (s, "unknown call")
 
 /-- Play a scenario from its JSON: what each call answers, then the tasks given to the
@@ -268,7 +264,7 @@ def runScenario (text : String) : Json :=
     let shown := if made.isEmpty then shown
       else shown ++ [("arrivals", Json.arr made.toArray), ("arrivalRows", Json.arr recorded.toArray),
         ("waits", Json.arr (waits.push (waitingOf s)))]
-    let questions := ["asked", "iterateAsks", "nextAsk", "closeAsks", "answer", "answerLost", "closeQuestions"]
+    let questions := ["asked", "iterateAsks", "nextAsk", "closeAsks", "answer", "waitsForTasks"]
     Json.mkObj (if !sc.ops.any (fun op => questions.contains op.op) then shown
       else shown ++
         [("asks", Json.arr (s.asksMade.map fun a =>

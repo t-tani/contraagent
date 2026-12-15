@@ -8,7 +8,8 @@
   "deferred",
   "duplicate_key",
   "partial",
-  "cancelled"],
+  "cancelled",
+  "asked"],
  "launchStops":
  ["completed",
   "timeout",

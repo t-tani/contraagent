@@ -5,7 +5,9 @@ import Contraagent.Dispatch.Queue.After
 # A skipped task never starts, and a task starts its first attempt once
 
 The queue reports a task's start with the number of the attempt (`QueueEvent.start`), and
-keeps with each queued or running task the attempts it started (`QueueEntry.attempt`).
+keeps with each queued or running task the attempts it started (`QueueEntry.attempt`). A task
+that goes on with its attempt after an answer (`QueueEvent.continued`) starts no attempt, and
+its entry counts none more.
 `Starts ask` says that these agree with the log: the log shows each queued or running task
 start as many times as its entry counts, and a task whose id the queue does not know never;
 and the queue knows each id once.
@@ -370,6 +372,16 @@ theorem Starts.markReady {ask : Task → Prop} {s : QueueState} (h : Starts ask 
   · exact h.queued old was
   · exact h.queued old was
 
+/-- An answer that reaches queued tasks keeps it: it changes no task's id or attempts. -/
+theorem Starts.wake {ask : Task → Prop} {s : QueueState} (h : Starts ask s) (key : Key) (question : Nat) :
+    Starts ask (Contraagent.wake s key question) := by
+  refine h.same rfl ?_ h.running rfl (fun _ mem => mem)
+  intro q mem
+  obtain ⟨old, was, rfl⟩ := List.mem_map.mp mem
+  split
+  · exact h.queued old was
+  · exact h.queued old was
+
 theorem Starts.deferClosed {ask : Task → Prop} {env : QueueEnv} (asks : ∀ task, env.skip task = true → ask task)
     {s : QueueState} (h : Starts ask s) (cfg : QueueConfig) (now : Time) :
     Starts ask (Contraagent.deferClosed cfg env now s) :=
@@ -455,6 +467,22 @@ theorem Starts.start {ask : Task → Prop} {s : QueueState} (h : Starts ask s) (
     rw [counted, ite_eq_right other]
     exact h.finished r old skipped
 
+/-- A queued task goes on with its attempt (`continued`), and joins those that run with the
+attempts it counted. -/
+theorem Starts.goOn {ask : Task → Prop} {s : QueueState} (h : Starts ask s) {e : QueueEntry}
+    (mem : e ∈ s.queued) (task : Task) (attempt running slots : Nat) (entry : QueueEntry)
+    (entryId : entry.task.id = e.task.id) (entryAttempt : entry.attempt = e.attempt) :
+    Starts ask { (s.dequeue e.task.id).report (.continued task attempt running slots) with
+      running := ((s.dequeue e.task.id).report (.continued task attempt running slots)).running ++ [entry] } := by
+  have goes := (h.dequeue e.task.id).report (.continued task attempt running slots) rfl (fun _ no => by cases no)
+  refine goes.same rfl goes.queued (fun q held => ?_) rfl (fun _ m => m)
+  rcases List.mem_append.mp held with old | new
+  · exact goes.running q old
+  · simp only [List.mem_singleton] at new
+    subst new
+    rw [report_log, startsOf_other _ _ _ rfl, entryId, entryAttempt]
+    exact h.queued e mem
+
 theorem Starts.sweep {ask : Task → Prop} {env : QueueEnv} (asks : ∀ task, env.skip task = true → ask task)
     (cfg : QueueConfig) (now : Time) (late : List (String × Deferral)) :
     ∀ (order : List QueueEntry) (w : Sweep) (s : QueueState), Starts ask s → IdsOnce s [] →
@@ -481,6 +509,10 @@ theorem Starts.sweep {ask : Task → Prop} {env : QueueEnv} (asks : ∀ task, en
           | (refine ih _ _ (h.start ids mem _ ?_ _ _ _ ?_ rfl) ?_
              · first | exact env.started_id found.task | rfl
              · rfl
+             · refine idsOnce_limbo_run found.task _ ?_ (idsOnce_of_report _ rfl (idsOnce_dequeue_limbo ids found mem))
+               first | exact env.started_id found.task | rfl)
+          | (refine ih _ _ (h.goOn mem _ _ _ _ _ ?_ rfl) ?_
+             · first | exact env.started_id found.task | rfl
              · refine idsOnce_limbo_run found.task _ ?_ (idsOnce_of_report _ rfl (idsOnce_dequeue_limbo ids found mem))
                first | exact env.started_id found.task | rfl)
 
@@ -523,9 +555,23 @@ theorem Starts.done {ask : Task → Prop} {env : QueueEnv} (asks : ∀ task, env
       h.same rfl h.queued (fun r held => h.running r (List.mem_filter.mp held).1) rfl (fun _ m => m)
     dsimp only
     generalize hr : ({
-        task := e.task, ok := outcome.ok, stop := outcome.stop, cause := outcome.cause,
+        task := e.task, ok := outcome.ok && outcome.stop != Stop.asked,
+        stop := if outcome.stop == Stop.asked then Stop.cancelled else outcome.stop, cause := outcome.cause,
         retryable := outcome.retryable } : TaskResult) = result
-    have plain : result.stop ≠ Stop.skipped := by rw [← hr]; exact own
+    have plain : result.stop ≠ Stop.skipped := by
+      rw [← hr]
+      dsimp only
+      split
+      · exact stops_cancelled_skipped
+      · exact own
+    split
+    · have asked := out.report (.asked e.task outcome.question) rfl (fun _ no => by cases no)
+      refine asked.same rfl ?_ asked.running rfl (fun _ m => m)
+      intro q held
+      rcases List.mem_cons.mp held with rfl | old
+      · rw [report_log, startsOf_other _ _ _ rfl]
+        exact h.running e mem
+      · exact asked.queued q old
     split
     · exact (out.report _ rfl (fun _ no => by cases no)).settle asks _ _ fun no => absurd no plain
     · have counted := (out.report (.result result e.attempt) rfl (fun _ no => by cases no)).countThrottle cfg now
@@ -550,7 +596,7 @@ theorem Starts.done {ask : Task → Prop} {env : QueueEnv} (asks : ∀ task, env
 
 theorem Starts.giveUp {ask : Task → Prop} {env : QueueEnv} (asks : ∀ task, env.skip task = true → ask task)
     {s : QueueState} (h : Starts ask s) : Starts ask (Contraagent.giveUp env s) := by
-  unfold Contraagent.giveUp
+  unfold Contraagent.giveUp Contraagent.giveUpList
   exact h.deferAll asks _
 
 /-- An empty queue has started nothing. -/
@@ -734,7 +780,7 @@ theorem pass_suffix (cfg : QueueConfig) (env : QueueEnv) (now : Time) (s : Queue
   unfold pass
   dsimp only
   have closed := deferAll_suffix env s
-    (s.queued.filterMap fun e => (closed cfg now e.task).map fun why => (e.task, why))
+    (s.queued.filterMap fun e => if e.question.isSome then none else (closed cfg now e.task).map fun why => (e.task, why))
   exact closed.trans (sweep_suffix cfg env now _ _ _ (markReady now (deferClosed cfg env now s)))
 
 theorem countThrottle_suffix (cfg : QueueConfig) (now : Time) (task : Task) (stop : Stop) (s : QueueState) :
@@ -754,6 +800,8 @@ theorem done_suffix (cfg : QueueConfig) (env : QueueEnv) (now : Time) (s : Queue
   · exact List.suffix_refl _
   · dsimp only
     split
+    · exact List.suffix_cons _ _
+    split
     · refine List.IsSuffix.trans ?_ (settle_suffix env _ _ _); exact List.suffix_cons _ _
     · split
       · refine List.IsSuffix.trans ?_ (List.suffix_cons _ _)
@@ -764,8 +812,11 @@ theorem done_suffix (cfg : QueueConfig) (env : QueueEnv) (now : Time) (s : Queue
         exact List.suffix_cons _ _
 
 theorem giveUp_suffix (env : QueueEnv) (s : QueueState) : s.log <:+ (giveUp env s).log := by
-  unfold giveUp
+  unfold giveUp giveUpList
   exact deferAll_suffix env _ _
+
+theorem wake_suffix (s : QueueState) (key : Key) (question : Nat) : s.log <:+ (wake s key question).log :=
+  List.suffix_refl _
 
 /-- info: 'Contraagent.QueueState.Starts.done' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

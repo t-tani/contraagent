@@ -613,8 +613,6 @@ theorem Reachable.numbered {replay : List (Key × Nat)} {s : FlowDriverState} (h
   | nextAsk call id _ ih => exact ih.same rfl rfl rfl
   | closeAsks id _ ih => exact ih.same rfl rfl rfl
   | answer key number _ ih => exact ih.same rfl rfl rfl
-  | answerLost key number _ ih => exact ih.same rfl rfl rfl
-  | closeQuestions ready _ ih => exact ih.same rfl rfl rfl
 
 /-- No two flow calls have one path, and so none have one id. -/
 theorem Reachable.calls_distinct {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s) :

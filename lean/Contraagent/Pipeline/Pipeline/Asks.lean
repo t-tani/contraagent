@@ -10,8 +10,9 @@ task's notices log (`Notices.sendAnswer`), which the tool alone hands to a sessi
 that asked (`Notices.handAnswer`). The run joins the two logs and the driver: the queue's poll
 gives the driver each question of a running task (`pollAsk`), answering it at once when no flow
 call reads the task's questions; flow code answers a question it was given (`answer`); and when
-nothing but an answer may answer a flow call, the run answers every question no answer reached
-(`closeQuestions`).
+only a task may answer a flow call and every queued task waits for an answer or for a task it
+comes after, the run answers with no value the question each waiting task waits for
+(`closeAsked`).
 
 `Reachable.answers_asked`: in every state an invocation reaches, every answer that the notices
 log of a key gained in the invocation names the life of the key's emitted rows that began in the
@@ -39,20 +40,6 @@ invocation (`Reachable.after`), so the life held no answer to the question befor
 given to the flow code and answered at once (`Notices.noReader`); of a life that goes on, the tool
 hands that answer as its session asks.
 
-`Reachable.no_deadlock`: when every flow call waits and every task the driver queued that is still
-to give its result waits for answers to its questions, and the poll gave the driver every row and
-every question of each running task, the close of the questions closes no flow call
-(`FlowDriverState.closeStuck` changes nothing) and leaves no question of those tasks with no
-answer in the driver; and of each running task whose life goes on, the notices log then holds an
-answer to every question the poll gave, which the tool hands as its session asks for it
-(`Notices.handAnswer_found`): its wait ends.
-
-`Reachable.unanswered_closed`, `Reachable.answerFailed_closed`, `Reachable.markLost_closed`,
-`Reachable.closeLost_closed`: a question that keeps no answer, because the run could not send flow
-code's answer to it (`answerFailed`) or could not write its answer with no value (`pollAsk`'s
-`written`, `closeQuestions`'s `lost`, after which the driver takes back its mark), is answered by a
-later close of the questions once the run is quiescent and polled.
-
 `answer_not_live`, `Reachable.skipped_answers_refused`: an answer of flow code to a question of a
 life that ended, or of a task a resume skipped, is recorded refused with its question and sent to no
 life, so the tool hands it to no session; the notices log of a skipped task gains no answer in the
@@ -70,6 +57,22 @@ them in order, from the first.
 its task's result was not given: a wait whose next question or whose result came carries no waiting
 mark, for the driver clears it as it gives either (`FlowDriverState.asked_feeds`,
 `FlowDriverState.got_ends_asks`).
+
+A task whose agent ended its turn while its question had no answer waits, queued, for the answer
+(`Pipeline/Pipeline/Waits.lean`). In every state an invocation reaches, of every task the queue
+holds whose attempt asked a question, the key's life goes on and holds the question, the key's
+notices log is open unless a cancel marked the task, and the log holds an answer to the question
+exactly when the answer reached the task (`Reachable.awaits`). So no queued task waits for a
+question that has an answer (`Reachable.waiting_unanswered`), and a task runs again only once the
+answer is in its notices log (`Reachable.continued_answered`). The step that leaves an answer in the
+log wakes the tasks that wait for it, which a pass may then start (`sendAnswer_wakes`,
+`closeOne_wakes`, `Reachable.answer_wakes`, `Reachable.pollAsk_wakes`). A waiting task does not run
+and holds no reservation under the run spend cap (`Reachable.waiting_holds_nothing`). The run's
+close answers with no value each question a waiting task waits for, before it closes any flow call,
+so the task runs again and the flow call that awaits its result gets it (`Reachable.no_deadlock`),
+and the queue's loop does not stop while a task waits (`close_never_stops`, `afterPass_waiting`).
+An answer whose append fails changes nothing, and a later close answers its question
+(`answerFailed_waits`, `pollAsk_lost_waits`, `Reachable.closeAsked_lost_waits`).
 
 The theorems assume of the outside what the run's other theorems do: the ids `uuid4` made in the
 invocation do not collide.
@@ -257,6 +260,8 @@ theorem AnswerFrame.handle {cfg : PipelineConfig} {s : PipelineState} (ended : s
     have both := finished.trans closed
     exact ⟨both.notices, both.lives, both.ended.same rfl rfl⟩
   | finished result => exact AnswerFrame.same ended rfl rfl fun _ => rfl
+  | asked task number => rw [handle_asked]; exact AnswerFrame.same ended rfl rfl fun _ => rfl
+  | continued => exact AnswerFrame.refl s ended
   | duplicateKeyRefused => exact AnswerFrame.refl s ended
   | retry => exact AnswerFrame.refl s ended
   | throttle => exact AnswerFrame.refl s ended
@@ -396,11 +401,12 @@ theorem AnswersOk.withNotices {cfg : PipelineConfig} {began s : PipelineState} (
       rw [← rest] at mem
       exact h.2 other X isS text l q mem
 
-/-- The run sends an answer only to a question of the life of the key's emitted rows that began in
-the invocation, which goes on and holds the question. -/
-theorem AnswersOk.sendAnswer {cfg : PipelineConfig} {began s : PipelineState} (h : AnswersOk cfg began s)
+/-- The run appends an answer only to a question of the life of the key's emitted rows that began
+in the invocation, which goes on and holds the question. -/
+theorem AnswersOk.sendNotices {cfg : PipelineConfig} {began s : PipelineState} (h : AnswersOk cfg began s)
     (ended : s.LogsEnded) (key : Key) (number : Nat) (text : String) :
-    AnswersOk cfg began (s.sendAnswer cfg key number text) := by
+    AnswersOk cfg began (s.withNotices cfg key fun log =>
+      (Notices.sendAnswer (s.questionLife cfg key) number text (!s.questionLive cfg key number) log).1) := by
   refine h.withNotices ended key _ (Notices.sendAnswer_grows _ _ _ _) ?_
   unfold Notices.sendAnswer
   split
@@ -422,12 +428,22 @@ theorem AnswersOk.sendAnswer {cfg : PipelineConfig} {began s : PipelineState} (h
         rw [named]
         exact ⟨found, live.2⟩
 
+/-- The run sends an answer only to a question of the life of the key's emitted rows that began in
+the invocation, which goes on and holds the question; the wake of the task that waits for it
+changes no log. -/
+theorem AnswersOk.sendAnswer {cfg : PipelineConfig} {began s : PipelineState} (h : AnswersOk cfg began s)
+    (ended : s.LogsEnded) (key : Key) (number : Nat) (text : String) :
+    AnswersOk cfg began (s.sendAnswer cfg key number text) := by
+  rw [sendAnswer_shape]
+  exact h.sendNotices ended key number text
+
 /-- A change of the driver alone. -/
 theorem AnswersOk.withDriver {cfg : PipelineConfig} {began s : PipelineState} (h : AnswersOk cfg began s)
     (driver : FlowDriverState) : AnswersOk cfg began { s with driver := driver } := h
 
 theorem answersOk_asksKeep (cfg : PipelineConfig) (began : PipelineState) : AsksKeep cfg (AnswersOk cfg began) :=
-  ⟨fun _ d _ h => h.withDriver d, fun _ key number text ended h => h.sendAnswer ended key number text⟩
+  ⟨fun _ d _ h => h.withDriver d, fun _ key number text ended h => h.sendNotices ended key number text,
+    wakeAnswered_of fun _ _ _ h => h⟩
 
 /-- An emit keeps the current life, with the questions it holds. -/
 theorem emit_keeps (cap : Option Nat) (attempt : Nat) (session : String) (log : List EmittedRow) (life : Nat)
@@ -538,7 +554,7 @@ theorem Reachable.answersOk {cfg : PipelineConfig} {began : PipelineState} {ids 
   | nextAsk env _ _ reached ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
   | closeAsks env _ reached ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
   | pass env reached ih => exact ih.frame (AnswerFrame.withQueue reached.logsEnded env _)
-  | done env _ _ _ reached _ _ _ _ _ ih => exact ih.frame (AnswerFrame.withQueue reached.logsEnded env _)
+  | done env _ _ _ reached _ _ _ _ _ _ ih => exact ih.frame (AnswerFrame.withQueue reached.logsEnded env _)
   | giveUp env reached ih => exact ih.frame (AnswerFrame.withQueue reached.logsEnded env _)
   | take key session point reached _ _ ih =>
     exact ih.frame (AnswerFrame.withNotices reached.logsEnded key _ (Notices.take_grows session point)
@@ -567,7 +583,7 @@ theorem Reachable.answersOk {cfg : PipelineConfig} {began : PipelineState} {ids 
       (handAnswer_noAnswer session life number _))
   | pollAsk key written reached _ _ ih => exact (answersOk_asksKeep cfg _).pollAsk reached.logsEnded ih key written
   | answer key number text reached ih => exact (answersOk_asksKeep cfg _).answer reached.logsEnded ih key number text
-  | closeQuestions ready lost reached ih => exact (answersOk_asksKeep cfg _).closeQuestions reached.logsEnded ih ready lost
+  | closeAsked env ready now lost reached ih => exact (answersOk_asksKeep cfg _).closeAsked reached.logsEnded ih env ready now lost
   | resume _ _ _ _ _ _ => exact fresh _
 
 /-- Each answer answers exactly one question that the emitted rows log of the same life holds. In
@@ -645,20 +661,7 @@ theorem Invocations.skipped_unanswered {cfg : PipelineConfig}
     rw [← is, quiet] at this
     cases this
 
-/-! ## No flow call waits for an answer nothing will give -/
-
-/-- An answer of the current life to a question stays the current life's answer to it as rows that
-begin no life are appended. -/
-theorem answerOf_isSome_append {life question : Nat} {log : List NoticeRow} (extra : List NoticeRow)
-    (lives : Notices.life extra = 0) (found : (Notices.answerOf life question log).isSome = true) :
-    (Notices.answerOf life question (log ++ extra)).isSome = true := by
-  obtain ⟨n, is⟩ := Option.isSome_iff_exists.mp found
-  obtain ⟨lt, at_⟩ := Notices.answerOf_some is
-  unfold Notices.answerOf
-  rw [List.find?_isSome]
-  refine ⟨n, List.mem_range.mpr (by simp; omega), ?_⟩
-  rw [Notices.notices_prefix _ _ lt, at_]
-  simp [lives]
+/-! ## The answer a send appends -/
 
 /-- An answer the run sends to a question of a life that goes on, whose log goes on, is the life's
 answer to it afterwards: sent, or one the life held. -/
@@ -682,7 +685,7 @@ theorem sendAnswer_noticesOf {cfg : PipelineConfig} {s : PipelineState} (ended :
     ∃ extra, (s.sendAnswer cfg key number text).noticesOf cfg other = s.noticesOf cfg other ++ extra
       ∧ Notices.life extra = 0
       ∧ Notices.closed ((s.sendAnswer cfg key number text).noticesOf cfg other) = Notices.closed (s.noticesOf cfg other) := by
-  unfold PipelineState.sendAnswer
+  rw [noticesOf_sendAnswer]
   rw [noticesOf_change ended cfg key other _ (Notices.sendAnswer_grows _ _ _ _)]
   split
   · rename_i same; subst same
@@ -693,98 +696,6 @@ theorem sendAnswer_noticesOf {cfg : PipelineConfig} {s : PipelineState} (ended :
       · exact ⟨[_], rfl, rfl, by rw [Notices.closed_append_row]; rfl⟩
       · exact ⟨[_], rfl, rfl, by rw [Notices.closed_append_row]; rfl⟩
   · exact ⟨[], by simp, rfl, rfl⟩
-
-/-- An answer a notices log's current life holds stays its answer as the run sends more. -/
-theorem sendEach_stays {cfg : PipelineConfig} (text : String) (key : Key) (l n : Nat) :
-    ∀ (qs : List (Key × Nat)) (s : PipelineState), s.LogsEnded →
-      (Notices.answerOf l n (s.noticesOf cfg key)).isSome = true →
-        (Notices.answerOf l n ((qs.foldl (fun t q => t.sendAnswer cfg q.1 q.2 text) s).noticesOf cfg key)).isSome = true := by
-  intro qs
-  induction qs with
-  | nil => intro s _ held; exact held
-  | cons q rest ih =>
-    intro s ended held
-    refine ih _ (ended.withNotices cfg q.1 _) ?_
-    obtain ⟨extra, is, lives, _⟩ := sendAnswer_noticesOf (cfg := cfg) ended q.1 key q.2 text
-    rw [is]
-    exact answerOf_isSome_append extra lives held
-
-/-- What the run's answers to the questions the driver closed make of the notices logs: each
-question of a life that goes on, whose log goes on, holds an answer that names its life. -/
-theorem sendEach_answers (cfg : PipelineConfig) (text : String) :
-    ∀ (qs : List (Key × Nat)) (s : PipelineState), s.LogsEnded →
-      ∀ q ∈ qs, s.questionLive cfg q.1 q.2 = true → Notices.closed (s.noticesOf cfg q.1) = false →
-        (Notices.answerOf (s.questionLife cfg q.1) q.2
-          ((qs.foldl (fun t q => t.sendAnswer cfg q.1 q.2 text) s).noticesOf cfg q.1)).isSome = true := by
-  intro qs
-  induction qs with
-  | nil => intro _ _ q mem; cases mem
-  | cons first rest ih =>
-    intro s ended q mem live running
-    simp only [List.foldl_cons]
-    have endedT : (s.sendAnswer cfg first.1 first.2 text).LogsEnded := ended.withNotices cfg first.1 _
-    rcases List.mem_cons.mp mem with rfl | later
-    · refine sendEach_stays text q.1 _ q.2 rest _ endedT ?_
-      unfold PipelineState.sendAnswer
-      rw [noticesOf_change ended cfg q.1 q.1 _ (Notices.sendAnswer_grows _ _ _ _)]
-      simp only [↓reduceIte, live]
-      exact sendAnswer_answers _ q.2 text _ running
-    · refine ih _ endedT q later ?_ ?_
-      · exact live
-      · obtain ⟨_, _, _, closedT⟩ := sendAnswer_noticesOf (cfg := cfg) ended first.1 q.1 first.2 text
-        rw [closedT]; exact running
-
-/-- No flow call and no task wait for each other forever. In a state a run reaches, when nothing
-but an answer to a question may answer a flow call (every flow call waits, no callback of the flow
-loop is ready, nothing is kept to give, and every task the driver queued that is still to give its
-result has a question with no answer), the poll gave the driver every row and every question of
-each running task, and some such question is left with no answer:
-
-- `closeStuck` closes no flow call;
-- the close of the questions answers, in the driver, every question of every such task: none is
-  left with no answer;
-- of each question it closes whose life goes on and whose task's notices log goes on, the log
-  then holds an answer, which the tool `ask` hands to any session of that life that asks for it:
-  the wait of the task for the answer ends, and its result, once it comes, answers the flow call
-  that waits for it. -/
-theorem Reachable.no_deadlock {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
-    (h : Reachable cfg began ids s) (ready : Bool) (polled : s.polledAll cfg = true)
-    (quiet : s.driver.answerableBesides ready = false)
-    (asking : ∃ key ∈ s.driver.«open», s.driver.unanswered key ≠ []) :
-    s.driver.closeStuck ready = (s.driver, false)
-      ∧ (∀ key ∈ s.driver.«open», (s.closeQuestions cfg ready []).driver.unanswered key = [])
-      ∧ ∀ q ∈ (s.driver.closeQuestions ready).2, s.questionLive cfg q.1 q.2 = true →
-          Notices.closed (s.noticesOf cfg q.1) = false → ∀ session,
-            ((Notices.handAnswer session (s.questionLife cfg q.1) q.2
-              ((s.closeQuestions cfg ready []).noticesOf cfg q.1)).2).isSome = true := by
-  obtain ⟨stuck, _, answered⟩ := FlowDriverState.questions_before_calls s.driver ready quiet asking
-  have shape : s.closeQuestions cfg ready [] = (s.driver.closeQuestions ready).2.foldl
-      (fun t q => t.sendAnswer cfg q.1 q.2 Notices.noAnswer) { s with driver := (s.driver.closeQuestions ready).1 } := by
-    simp only [PipelineState.closeQuestions, polled, ite_true, closeOne_nil]
-  have driver : (s.closeQuestions cfg ready []).driver = (s.driver.closeQuestions ready).1 := by
-    rw [shape, sendEach_shape]
-  refine ⟨stuck, fun key held => by rw [driver]; exact answered key held, fun q mem live running session => ?_⟩
-  have ended : ({ s with driver := (s.driver.closeQuestions ready).1 } : PipelineState).LogsEnded :=
-    h.logsEnded.same rfl rfl
-  have holds := sendEach_answers cfg Notices.noAnswer _ _ ended q mem live running
-  rw [← shape] at holds
-  obtain ⟨n, found⟩ := Option.isSome_iff_exists.mp holds
-  -- The sends leave the log going on.
-  have stillOpen : Notices.closed ((s.closeQuestions cfg ready []).noticesOf cfg q.1) = false := by
-    have keeps : ∀ (qs : List (Key × Nat)) (t : PipelineState), t.LogsEnded → Notices.closed (t.noticesOf cfg q.1) = false →
-        Notices.closed ((qs.foldl (fun t q => t.sendAnswer cfg q.1 q.2 Notices.noAnswer) t).noticesOf cfg q.1) = false := by
-      intro qs
-      induction qs with
-      | nil => intro t _ c; exact c
-      | cons first rest ih =>
-        intro t endedT c
-        refine ih _ (endedT.withNotices cfg first.1 _) ?_
-        obtain ⟨_, _, _, closedT⟩ := sendAnswer_noticesOf (cfg := cfg) endedT first.1 q.1 first.2 Notices.noAnswer
-        rw [closedT]; exact c
-    rw [shape]
-    exact keeps _ _ ended running
-  rw [Notices.handAnswer_found session (s.questionLife cfg q.1) q.2 _ stillOpen found]
-  rfl
 
 /-! ## The questions of a skipped task -/
 
@@ -864,8 +775,8 @@ theorem Reachable.unread_answered {cfg : PipelineConfig} {began : PipelineState}
   have shape : s.pollAsk cfg key true
       = ({ s with driver := (s.driver.asked key).1 } : PipelineState).sendAnswer cfg key (s.driver.asksGivenOf key)
           Notices.noReader := by
-    simp only [PipelineState.pollAsk, found, more, ↓reduceIte, unreadAsked]
-  have driver : (s.pollAsk cfg key true).driver = (s.driver.asked key).1 := by rw [shape]; rfl
+    simp only [PipelineState.pollAsk, found, more, ↓reduceIte, unreadAsked, Bool.and_self]
+  have driver : (s.pollAsk cfg key true).driver = (s.driver.asked key).1 := by rw [shape, sendAnswer_shape]; rfl
   have ended : ({ s with driver := (s.driver.asked key).1 } : PipelineState).LogsEnded := h.logsEnded.same rfl rfl
   refine ⟨?_, ?_, fun live running session => ?_⟩
   · rw [driver]
@@ -879,8 +790,7 @@ theorem Reachable.unread_answered {cfg : PipelineConfig} {began : PipelineState}
   · have notices : (s.pollAsk cfg key true).noticesOf cfg key
         = (Notices.sendAnswer (s.questionLife cfg key) (s.driver.asksGivenOf key) Notices.noReader false
             (s.noticesOf cfg key)).1 := by
-      rw [shape]
-      unfold PipelineState.sendAnswer
+      rw [shape, noticesOf_sendAnswer]
       rw [noticesOf_change ended cfg key key _ (Notices.sendAnswer_grows _ _ _ _)]
       simp only [↓reduceIte]
       have : ({ s with driver := (s.driver.asked key).1 } : PipelineState).questionLive cfg key
@@ -913,7 +823,7 @@ theorem answer_not_live {cfg : PipelineConfig} {s : PipelineState} (ended : s.Lo
   split
   · have endedT : ({ s with driver := (s.driver.answer key number).1 } : PipelineState).LogsEnded :=
       ended.same rfl rfl
-    unfold PipelineState.sendAnswer
+    rw [noticesOf_sendAnswer]
     rw [noticesOf_change endedT cfg _ _ _ (Notices.sendAnswer_grows _ _ _ _)]
     have deadT : ({ s with driver := (s.driver.answer key number).1 } : PipelineState).questionLive cfg key number
         = false := dead
@@ -1034,28 +944,32 @@ theorem AnswersDriven.withDriver {cfg : PipelineConfig} {began s : PipelineState
   fun key X is text l q mem => sub _ (h key X is text l q mem)
 
 /-- The run's send of an answer appends to the log at most one answer sent, to the question it
-names. -/
+names, and none to a question of a life that ended. -/
 theorem sendAnswer_rows (life question : Nat) (text : String) (ended : Bool) (log : List NoticeRow) :
     ∃ extra, (Notices.sendAnswer life question text ended log).1 = log ++ extra
-      ∧ ∀ text' l q, NoticeRow.sent .flow text' (some (l, q)) ∈ extra → q = question := by
+      ∧ ∀ text' l q, NoticeRow.sent .flow text' (some (l, q)) ∈ extra → q = question ∧ ended = false := by
   unfold Notices.sendAnswer
   split
   · exact ⟨[], by simp, fun _ _ _ mem => nomatch mem⟩
   · split
     · exact ⟨[_], rfl, fun _ _ _ mem => by simp at mem⟩
-    · refine ⟨[_], rfl, fun _ l q mem => ?_⟩
+    · rename_i open_
+      refine ⟨[_], rfl, fun _ l q mem => ?_⟩
       simp only [List.mem_singleton, NoticeRow.sent.injEq, Option.some.injEq, Prod.mk.injEq] at mem
-      exact mem.2.2.2
+      simp only [Bool.or_eq_true, not_or] at open_
+      exact ⟨mem.2.2.2, by simpa using open_.1⟩
 
 theorem AnswersDriven.sendAnswer {cfg : PipelineConfig} {began s : PipelineState} (h : AnswersDriven cfg began s)
     (ok : AnswersOk cfg began s) (ended : s.LogsEnded) (key : Key) (number : Nat) (text : String)
-    (noted : (key, number) ∈ s.driver.answered) : AnswersDriven cfg began (s.sendAnswer cfg key number text) := by
+    (noted : s.questionLive cfg key number = true → (key, number) ∈ s.driver.answered) :
+    AnswersDriven cfg began (s.sendAnswer cfg key number text) := by
   intro other X' is text' l q mem
   obtain ⟨X, isS⟩ := ok.1 other
   obtain ⟨extra, rows, names⟩ :=
     sendAnswer_rows (s.questionLife cfg key) number text (!s.questionLive cfg key number) (s.noticesOf cfg key)
-  unfold PipelineState.sendAnswer at is
+  rw [noticesOf_sendAnswer] at is
   rw [noticesOf_change ended cfg key other _ (Notices.sendAnswer_grows _ _ _ _)] at is
+  rw [sendAnswer_shape]
   show (other, q) ∈ s.driver.answered
   by_cases same : other = key
   · subst same
@@ -1065,34 +979,14 @@ theorem AnswersDriven.sendAnswer {cfg : PipelineConfig} {began s : PipelineState
     rw [← rest] at mem
     rcases List.mem_append.mp mem with old | new
     · exact h other X isS text' l q old
-    · rw [names text' l q new]
-      exact noted
+    · obtain ⟨same, live⟩ := names text' l q new
+      rw [same]
+      exact noted (by simpa using live)
   · simp only [same, ↓reduceIte] at is
     rw [isS] at is
     have rest := List.append_cancel_left is
     rw [← rest] at mem
     exact h other X isS text' l q mem
-
-/-- A question the driver notes answered as nothing reads it, and whose answer the run could not
-write, leaves every question noted answered before noted answered. -/
-theorem asked_lost_answered (d : FlowDriverState) (key : Key) (unread : (d.asked key).2 = true) :
-    ∀ q ∈ d.answered, q ∈ ((d.asked key).1.answerLost key (d.asksGivenOf key)).answered := by
-  intro q mem
-  have quiet : (d.isDone key || d.readsAsks key) = false := by
-    simp only [FlowDriverState.asked, Bool.and_eq_true, Bool.not_eq_true'] at unread
-    simp [unread.1, unread.2]
-  have noted : (d.asked key).1.answered = d.answered ++ [(key, d.asksGivenOf key)] := by
-    show (if d.isDone key || d.readsAsks key then d.answered else d.answered ++ [(key, d.asksGivenOf key)]) = _
-    rw [quiet]; rfl
-  show q ∈ (d.asked key).1.answered.erase (key, d.asksGivenOf key)
-  rw [noted]
-  by_cases held : (key, d.asksGivenOf key) ∈ d.answered
-  · rw [List.erase_append_left _ held]
-    by_cases same : q = (key, d.asksGivenOf key)
-    · exact List.mem_append_right _ (by rw [same]; exact List.mem_singleton_self _)
-    · exact List.mem_append_left _ ((List.mem_erase_of_ne same).mpr mem)
-  · rw [List.erase_append_right _ held]
-    exact List.mem_append_left _ mem
 
 theorem AnswersDriven.pollAsk {cfg : PipelineConfig} {began s : PipelineState} (h : AnswersDriven cfg began s)
     (ok : AnswersOk cfg began s) (ended : s.LogsEnded) (key : Key) (written : Bool) :
@@ -1104,9 +998,8 @@ theorem AnswersDriven.pollAsk {cfg : PipelineConfig} {began s : PipelineState} (
   · split
     · split
       · rename_i unread
-        split
-        · exact (h.withDriver _ kept).sendAnswer (ok.withDriver _) (ended.same rfl rfl) key _ _ (noted unread)
-        · exact h.withDriver _ (asked_lost_answered s.driver key unread)
+        simp only [Bool.and_eq_true] at unread
+        exact (h.withDriver _ kept).sendAnswer (ok.withDriver _) (ended.same rfl rfl) key _ _ fun _ => noted unread.1
       · exact h.withDriver _ kept
     · exact h
 
@@ -1117,87 +1010,89 @@ theorem AnswersDriven.answer {cfg : PipelineConfig} {began s : PipelineState} (h
   unfold PipelineState.answer
   split
   · rename_i taken
-    exact (h.withDriver _ kept).sendAnswer (ok.withDriver _) (ended.same rfl rfl) key _ _ (noted taken)
+    exact (h.withDriver _ kept).sendAnswer (ok.withDriver _) (ended.same rfl rfl) key _ _ fun _ => noted taken
   · exact h
 
-/-- The close of the questions: each question it closes whose answer the run writes is noted
-answered as the answer is sent; one whose answer it could not write (`lost`) had no answer sent in
-the invocation, so the driver may take back its mark. -/
-theorem AnswersDriven.closeQuestions {cfg : PipelineConfig} {began s : PipelineState} (h : AnswersDriven cfg began s)
-    (ok : AnswersOk cfg began s) (ended : s.LogsEnded) (ready : Bool) (lost : List (Key × Nat)) :
-    AnswersDriven cfg began (s.closeQuestions cfg ready lost) := by
-  have each : ∀ (qs : List (Key × Nat)) (t : PipelineState), t.LogsEnded → AnswersOk cfg began t →
-      AnswersDriven cfg began t → (∀ q ∈ qs, lost.contains q = false → q ∈ t.driver.answered) →
-      (∀ q ∈ qs, lost.contains q = true → ∀ X, t.noticesOf cfg q.1 = began.noticesOf cfg q.1 ++ X →
-        ∀ text l, NoticeRow.sent .flow text (some (l, q.2)) ∉ X) →
-      AnswersDriven cfg began (qs.foldl (closeOne cfg lost) t) := by
-    intro qs
-    induction qs with
-    | nil => intro _ _ _ driven _ _; exact driven
-    | cons q rest ih =>
-      intro t endedT okT driven noted unsent
-      rw [List.foldl_cons]
-      cases inLost : lost.contains q
-      · have step : closeOne cfg lost t q = t.sendAnswer cfg q.1 q.2 Notices.noAnswer := by
-          simp only [closeOne, inLost, Bool.false_eq_true, ↓reduceIte]
-        rw [step]
-        refine ih _ (endedT.withNotices cfg q.1 _) (okT.sendAnswer endedT q.1 q.2 _)
-          (driven.sendAnswer okT endedT q.1 q.2 _ (noted q List.mem_cons_self inLost))
-          (fun q' mem out => noted q' (List.mem_cons_of_mem _ mem) out) ?_
-        intro q' mem inLost' X' is text l sent
-        obtain ⟨X, isT⟩ := okT.1 q'.1
-        obtain ⟨extra, rows, names⟩ :=
-          sendAnswer_rows (t.questionLife cfg q.1) q.2 Notices.noAnswer (!t.questionLive cfg q.1 q.2) (t.noticesOf cfg q.1)
-        unfold PipelineState.sendAnswer at is
-        rw [noticesOf_change endedT cfg q.1 q'.1 _ (Notices.sendAnswer_grows _ _ _ _)] at is
-        by_cases same : q'.1 = q.1
-        · simp only [same, ↓reduceIte] at is isT
-          rw [rows, isT, List.append_assoc] at is
-          have rest := List.append_cancel_left is
-          rw [← rest] at sent
-          rcases List.mem_append.mp sent with old | new
-          · exact unsent q' (List.mem_cons_of_mem _ mem) inLost' X (by rw [same]; exact isT) text l old
-          · have number := names text l q'.2 new
-            have : q' = q := Prod.ext same number
-            rw [this, inLost] at inLost'
-            cases inLost'
-        · simp only [same, ↓reduceIte] at is
-          rw [isT] at is
-          have rest := List.append_cancel_left is
-          rw [← rest] at sent
-          exact unsent q' (List.mem_cons_of_mem _ mem) inLost' X isT text l sent
-      · have step : closeOne cfg lost t q = { t with driver := t.driver.answerLost q.1 q.2 } := by
-          simp only [closeOne, inLost, ↓reduceIte]
-        rw [step]
-        refine ih _ (endedT.same rfl rfl) (okT.withDriver _) ?_ (fun q' mem out => ?_)
-          (fun q' mem inLost' => unsent q' (List.mem_cons_of_mem _ mem) inLost')
-        · intro key X is text l n sent
-          have old := driven key X is text l n sent
-          show (key, n) ∈ t.driver.answered.erase (q.1, q.2)
-          refine (List.mem_erase_of_ne fun same => ?_).mpr old
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj same
-          exact unsent q List.mem_cons_self inLost X is text l sent
-        · have ne : q' ≠ (q.1, q.2) := by
-            intro same
-            rw [same, inLost] at out
-            cases out
-          exact (List.mem_erase_of_ne ne).mpr (noted q' (List.mem_cons_of_mem _ mem) out)
-  unfold PipelineState.closeQuestions
+/-- The close of the questions the waiting tasks wait for: of each question whose answer the run
+sends to a life that goes on and holds it, the poll gave the driver the question, so the driver
+notes it answered as the answer is sent. -/
+theorem AnswersDriven.closeEach {cfg : PipelineConfig} {began : PipelineState} (lost : List Key) :
+    ∀ (qs : List (Key × Nat)) (s : PipelineState), AnswersDriven cfg began s → AnswersOk cfg began s → s.LogsEnded →
+      (∀ q ∈ qs, s.questionLive cfg q.1 q.2 = true → q.2 < s.driver.asksGivenOf q.1) →
+      AnswersDriven cfg began (qs.foldl (closeOne cfg lost) s) := by
+  intro qs
+  induction qs with
+  | nil => intro s h _ _ _; exact h
+  | cons q rest ih =>
+    intro s h ok ended given
+    rw [List.foldl_cons]
+    unfold closeOne
+    split
+    · exact ih s h ok ended fun q' mem => given q' (List.mem_cons_of_mem _ mem)
+    · obtain ⟨kept, noted⟩ := FlowDriverState.answer_answered s.driver q.1 q.2
+      have sent : ({ s with driver := (s.driver.answer q.1 q.2).1 } : PipelineState).questionLive cfg q.1 q.2 = true →
+          (q.1, q.2) ∈ (s.driver.answer q.1 q.2).1.answered := by
+        intro live
+        have below := given q List.mem_cons_self live
+        by_cases had : s.driver.answered.contains (q.1, q.2) = true
+        · exact kept _ (List.contains_iff_mem.mp had)
+        · have off : s.driver.answered.contains (q.1, q.2) = false := by simpa using had
+          refine noted ?_
+          show (decide (q.2 < s.driver.asksGivenOf q.1) && !s.driver.answered.contains (q.1, q.2)) = true
+          rw [off]
+          simpa using below
+      have answered : AnswersDriven cfg began
+          (({ s with driver := (s.driver.answer q.1 q.2).1 } : PipelineState).sendAnswer cfg q.1 q.2 Notices.noAnswer) :=
+        (h.withDriver (s.driver.answer q.1 q.2).1 kept).sendAnswer (ok.withDriver (s.driver.answer q.1 q.2).1)
+          (ended.same (t := { s with driver := (s.driver.answer q.1 q.2).1 }) rfl rfl) q.1 q.2 _ sent
+      have endedT : ({ s with driver := (s.driver.answer q.1 q.2).1 } : PipelineState).LogsEnded := ended.same rfl rfl
+      have okT : AnswersOk cfg began
+          (({ s with driver := (s.driver.answer q.1 q.2).1 } : PipelineState).sendAnswer cfg q.1 q.2 Notices.noAnswer) :=
+        (ok.withDriver (s.driver.answer q.1 q.2).1).sendAnswer endedT q.1 q.2 Notices.noAnswer
+      refine ih _ answered okT (endedT.sendAnswer cfg q.1 q.2 Notices.noAnswer) fun q' mem live => ?_
+      have same : ∀ key, (({ s with driver := (s.driver.answer q.1 q.2).1 } : PipelineState).sendAnswer cfg q.1 q.2
+          Notices.noAnswer).driver.asksGivenOf key = s.driver.asksGivenOf key := by
+        intro key
+        rw [sendAnswer_shape]
+        rfl
+      have stays : (({ s with driver := (s.driver.answer q.1 q.2).1 } : PipelineState).sendAnswer cfg q.1 q.2
+          Notices.noAnswer).questionLive cfg q'.1 q'.2 = s.questionLive cfg q'.1 q'.2 := by
+        rw [sendAnswer_shape]
+        rfl
+      rw [same]
+      rw [stays] at live
+      exact given q' (List.mem_cons_of_mem _ mem) live
+
+theorem AnswersDriven.closeAsked {cfg : PipelineConfig} {began s : PipelineState} (h : AnswersDriven cfg began s)
+    (ok : AnswersOk cfg began s) (ended : s.LogsEnded) (env : PipelineEnv) (ready : Bool) (now : Time) (lost : List Key) :
+    AnswersDriven cfg began (s.closeAsked cfg env ready now lost) := by
+  unfold PipelineState.closeAsked
   split
-  · refine each _ _ (ended.same rfl rfl) (ok.withDriver _)
-      (h.withDriver _ fun q mem => ?_) (fun q mem _ => ?_) (fun q mem _ X is text l sent => ?_)
-    · rw [FlowDriverState.closeQuestions_answered]
-      exact List.mem_append_left _ mem
-    · show q ∈ (s.driver.closeQuestions ready).1.answered
-      rw [FlowDriverState.closeQuestions_answered]
-      exact List.mem_append_right _ mem
-    · have closed : q ∈ (s.driver.closeQuestions ready).2 := mem
-      unfold FlowDriverState.closeQuestions at closed
-      split at closed
-      · cases closed
-      · obtain ⟨key, _, inKey⟩ := List.mem_flatMap.mp closed
-        obtain ⟨n, held, rfl⟩ := List.mem_map.mp inKey
-        exact (FlowDriverState.mem_unanswered held).2 (h key X is text l n sent)
+  · rename_i shut
+    refine AnswersDriven.closeEach lost _ s h ok ended fun q mem live => ?_
+    simp only [PipelineState.closes, Bool.and_eq_true] at shut
+    have all := shut.2
+    unfold polledAll at all
+    obtain ⟨e, held, is⟩ := List.mem_filterMap.mp mem
+    split at is
+    · rename_i waits
+      obtain ⟨n, its, pair⟩ := Option.map_eq_some_iff.mp is
+      rw [← pair] at live ⊢
+      have inFilter : e ∈ s.queue.running ++ s.queue.queued.filter (·.question.isSome) :=
+        List.mem_append_right _ (List.mem_filter.mpr ⟨held, by simp [its]⟩)
+      have bound := List.all_eq_true.mp all e inFilter
+      unfold questionLive lifeOf at live
+      cases looked : s.polled.lookup e.task.key with
+      | none => simp [looked] at live
+      | some count =>
+        simp only [looked, Option.bind_some] at live bound
+        unfold lifeAsks at bound
+        cases current : Emitted.currentLife (s.emittedOf cfg e.task.key) with
+        | none => simp [current] at live
+        | some life =>
+          simp only [current, Bool.and_eq_true, decide_eq_true_eq] at live bound
+          exact Nat.lt_of_lt_of_le live.2 bound.2
+    · cases is
   · exact h
 
 theorem handle_answered (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (event : QueueEvent) :
@@ -1207,6 +1102,7 @@ theorem handle_answered (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipeline
     simp only [handle]
     split <;> (try split) <;> rfl
   | finished result => exact FlowDriverState.followUp_answered _ _ _
+  | asked task number => rw [handle_asked]
   | _ => rfl
 
 theorem withQueue_answered (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (q : QueueState) :
@@ -1336,7 +1232,7 @@ theorem Reachable.answersDriven {cfg : PipelineConfig} {began : PipelineState} {
     exact ih.frame reached.answersOk (AnswerFrame.drive reached.logsEnded env _ _) (drive_answered cfg env _ _ _ rfl)
   | pass env reached ih =>
     exact ih.frame reached.answersOk (AnswerFrame.withQueue reached.logsEnded env _) (withQueue_answered cfg env _ _)
-  | done env _ _ _ reached _ _ _ _ _ ih =>
+  | done env _ _ _ reached _ _ _ _ _ _ ih =>
     exact ih.frame reached.answersOk (AnswerFrame.withQueue reached.logsEnded env _) (withQueue_answered cfg env _ _)
   | giveUp env reached ih =>
     exact ih.frame reached.answersOk (AnswerFrame.withQueue reached.logsEnded env _) (withQueue_answered cfg env _ _)
@@ -1371,7 +1267,7 @@ theorem Reachable.answersDriven {cfg : PipelineConfig} {began : PipelineState} {
       (handAnswer_noAnswer session life number _)) rfl
   | pollAsk key written reached _ _ ih => exact ih.pollAsk reached.answersOk reached.logsEnded key written
   | answer key number text reached ih => exact ih.answer reached.answersOk reached.logsEnded key number text
-  | closeQuestions ready lost reached ih => exact ih.closeQuestions reached.answersOk reached.logsEnded ready lost
+  | closeAsked env ready now lost reached ih => exact ih.closeAsked reached.answersOk reached.logsEnded env ready now lost
   | resume _ _ _ _ _ _ => exact fresh _
 
 /-- A notice of a log is of a `sent` row of the log, from its sender, naming its question. -/
@@ -1445,7 +1341,7 @@ theorem Reachable.answer_handed {cfg : PipelineConfig} {began : PipelineState} {
       = s.noticesOf cfg key ++ [.sent .flow text (some (s.questionLife cfg key, number))] := by
     unfold PipelineState.answer
     simp only [taken, ↓reduceIte]
-    unfold PipelineState.sendAnswer
+    rw [noticesOf_sendAnswer]
     rw [noticesOf_change ended cfg key key _ (Notices.sendAnswer_grows _ _ _ _)]
     simp only [↓reduceIte]
     have : ({ s with driver := (s.driver.answer key number).1 } : PipelineState).questionLive cfg key number = true := live
@@ -1485,199 +1381,11 @@ theorem Reachable.answer_handed {cfg : PipelineConfig} {began : PipelineState} {
 theorem Reachable.answerFailed {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) : Reachable cfg began ids s.answerFailed := h
 
-/-- A question the driver gave that got no answer, of a task the driver queued that is still to
-give its result, is answered by the close: once every flow call waits and every task still to give
-its result waits for answers to its questions, and the poll gave the driver every row and question
-of each running task, no flow call is closed (`closeStuck` closes none), and the close of the
-questions, whose answers with no value the run writes, notes it answered. -/
-theorem Reachable.unanswered_closed {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
-    {s : PipelineState} (h : Reachable cfg began ids s) (key : Key) (number : Nat) (ready : Bool)
-    (unanswered : number ∈ s.driver.unanswered key) (held : key ∈ s.driver.«open»)
-    (polled : s.polledAll cfg = true) (quiet : s.driver.answerableBesides ready = false) :
-    s.driver.closeStuck ready = (s.driver, false) ∧ (key, number) ∈ (s.closeQuestions cfg ready []).driver.answered := by
-  obtain ⟨stuck, closed, _⟩ := h.no_deadlock ready polled quiet ⟨key, held, List.ne_nil_of_mem unanswered⟩
-  refine ⟨stuck, ?_⟩
-  have driver : (s.closeQuestions cfg ready []).driver = (s.driver.closeQuestions ready).1 := by
-    simp only [PipelineState.closeQuestions, polled, ite_true, closeOne_nil]
-    rw [sendEach_shape]
-  have none := closed key held
-  rw [driver] at none ⊢
-  have given : number < s.driver.asksGivenOf key := (FlowDriverState.mem_unanswered unanswered).1
-  refine Classical.byContradiction fun fresh => ?_
-  have still : number ∈ (s.driver.closeQuestions ready).1.unanswered key := by
-    unfold FlowDriverState.unanswered
-    refine List.mem_filter.mpr ⟨List.mem_range.mpr given, ?_⟩
-    simpa using fresh
-  rw [none] at still
-  exact List.not_mem_nil still
-
-/-- An answer of flow code that the run could not send leaves its question open to the close
-(`answerFailed`): the run stays where it was, and the driver still holds the question with no
-answer, so flow code may answer it again. Once every flow call waits and every task still to give
-its result waits for answers to its questions, and the poll gave the driver every row and question
-of each running task, no flow call is closed (`closeStuck` closes none), and the close of the
-questions answers it, with no value: the driver notes it answered. -/
-theorem Reachable.answerFailed_closed {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
-    (h : Reachable cfg began ids s) (key : Key) (number : Nat) (ready : Bool)
-    (unanswered : number ∈ s.driver.unanswered key) (held : key ∈ s.driver.«open»)
-    (polled : s.answerFailed.polledAll cfg = true) (quiet : s.answerFailed.driver.answerableBesides ready = false) :
-    Reachable cfg began ids s.answerFailed
-      ∧ number ∈ s.answerFailed.driver.unanswered key
-      ∧ s.answerFailed.driver.closeStuck ready = (s.answerFailed.driver, false)
-      ∧ (key, number) ∈ (s.answerFailed.closeQuestions cfg ready []).driver.answered :=
-  ⟨h.answerFailed, unanswered, h.unanswered_closed key number ready unanswered held polled quiet⟩
-
-/-- The close of the questions keeps the questions given. -/
-theorem closeEach_asksGiven (cfg : PipelineConfig) (lost : List (Key × Nat)) :
-    ∀ (qs : List (Key × Nat)) (t : PipelineState),
-      (qs.foldl (closeOne cfg lost) t).driver.asksGiven = t.driver.asksGiven := by
-  intro qs
-  induction qs with
-  | nil => intro t; rfl
-  | cons q rest ih =>
-    intro t
-    rw [List.foldl_cons, ih]
-    unfold closeOne
-    split <;> rfl
-
-/-- A question whose answer the close could not write is noted answered no more often than it is
-still to be closed, so once the close ends it is not noted answered. -/
-theorem closeEach_lost (cfg : PipelineConfig) (lost : List (Key × Nat)) (q : Key × Nat) (failed : q ∈ lost) :
-    ∀ (qs : List (Key × Nat)) (t : PipelineState), t.driver.answered.count q ≤ qs.count q →
-      q ∉ (qs.foldl (closeOne cfg lost) t).driver.answered := by
-  intro qs
-  induction qs with
-  | nil =>
-    intro t few
-    simp only [List.count_nil, Nat.le_zero] at few
-    exact List.count_eq_zero.mp few
-  | cons first rest ih =>
-    intro t few
-    rw [List.foldl_cons]
-    refine ih _ ?_
-    unfold closeOne
-    split
-    · show (t.driver.answered.erase first).count q ≤ rest.count q
-      by_cases same : q = first
-      · subst same
-        rw [List.count_erase_self]
-        simp only [List.count_cons, beq_self_eq_true, ↓reduceIte] at few
-        omega
-      · rw [List.count_erase_of_ne same]
-        have : (first == q) = false := by simpa using fun eq => same eq.symm
-        simpa [List.count_cons, this] using few
-    · rename_i kept
-      have differ : (first == q) = false := by
-        refine beq_false_of_ne fun same => ?_
-        rw [same] at kept
-        exact kept (List.elem_iff.mpr failed)
-      show t.driver.answered.count q ≤ rest.count q
-      simpa [List.count_cons, differ] using few
-
-/-- A question the poll gave the flow code while no flow call read its task's questions, whose
-answer with no value (`Notices.noReader`) the run could not write, stays with no answer: the run
-reaches the state, the notices logs gain nothing, and the driver holds the question with no answer
-(`FlowDriverState.answerLost`). Once every flow call waits and every task still to give its result
-waits for answers to its questions, and the poll gave the driver every row and question of each
-running task, no flow call is closed and the close of the questions answers it. -/
-theorem Reachable.markLost_closed {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
-    {s : PipelineState} (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup) (key : Key)
-    (runs : s.runs key = true) (begun : s.unbegun cfg key = false)
-    (polledKey : (s.polled.lookup key).isSome = true)
-    (more : s.driver.asksGivenOf key < lifeAsks (s.emittedOf cfg key))
-    (undone : s.driver.isDone key = false) (unread : s.driver.readsAsks key = false) (ready : Bool) :
-    Reachable cfg began ids (s.pollAsk cfg key false)
-      ∧ (∀ other, (s.pollAsk cfg key false).noticesOf cfg other = s.noticesOf cfg other)
-      ∧ s.driver.asksGivenOf key ∈ (s.pollAsk cfg key false).driver.unanswered key
-      ∧ (key ∈ (s.pollAsk cfg key false).driver.«open» → (s.pollAsk cfg key false).polledAll cfg = true →
-          (s.pollAsk cfg key false).driver.answerableBesides ready = false →
-          (s.pollAsk cfg key false).driver.closeStuck ready = ((s.pollAsk cfg key false).driver, false)
-            ∧ (key, s.driver.asksGivenOf key) ∈ ((s.pollAsk cfg key false).closeQuestions cfg ready []).driver.answered) := by
-  obtain ⟨count, found⟩ := Option.isSome_iff_exists.mp polledKey
-  have unreadAsked := (FlowDriverState.asked_unread s.driver key undone unread).1
-  have shape : s.pollAsk cfg key false
-      = { s with driver := (s.driver.asked key).1.answerLost key (s.driver.asksGivenOf key) } := by
-    simp only [PipelineState.pollAsk, found, more, ↓reduceIte, unreadAsked, Bool.false_eq_true]
-  have reach : Reachable cfg began ids (s.pollAsk cfg key false) := h.pollAsk key false runs begun
-  have agree := h.components.driver.asksAgree (h.results_once apart)
-  have unanswered : s.driver.asksGivenOf key ∈ (s.pollAsk cfg key false).driver.unanswered key := by
-    rw [shape]
-    unfold FlowDriverState.unanswered
-    refine List.mem_filter.mpr ⟨List.mem_range.mpr ?_, ?_⟩
-    · have given : ((s.driver.asked key).1.answerLost key (s.driver.asksGivenOf key)).asksGivenOf key
-          = (s.driver.raiseAsks key (s.driver.asksGivenOf key + 1)).asksGivenOf key := by
-        simp [FlowDriverState.answerLost, FlowDriverState.asked, FlowDriverState.asksGivenOf, undone]
-      rw [given, FlowDriverState.asksGivenOf_raise]
-      simp
-    · have fresh : (key, s.driver.asksGivenOf key) ∉ s.driver.answered := fun mem =>
-        Nat.lt_irrefl _ (agree.answered _ mem)
-      have noted : (s.driver.asked key).1.answered = s.driver.answered ++ [(key, s.driver.asksGivenOf key)] := by
-        simp [FlowDriverState.asked, undone, unread]
-      have erased : ((s.driver.asked key).1.answerLost key (s.driver.asksGivenOf key)).answered = s.driver.answered := by
-        show (s.driver.asked key).1.answered.erase (key, s.driver.asksGivenOf key) = _
-        rw [noted, List.erase_append_right _ fresh]
-        simp
-      rw [erased]
-      simpa using fresh
-  refine ⟨reach, fun other => by rw [shape]; rfl, unanswered, fun held polled quiet => ?_⟩
-  exact reach.unanswered_closed key _ ready unanswered held polled quiet
-
-/-- A question the close of the questions closed, whose answer with no value
-(`Notices.noAnswer`) the run could not write (`lost`), stays with no answer: the driver takes back
-its mark (`FlowDriverState.answerLost`). Once every flow call waits and every task still to give
-its result waits for answers to its questions, and the poll gave the driver every row and question
-of each running task, no flow call is closed and a later close of the questions answers it. -/
-theorem Reachable.closeLost_closed {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
-    {s : PipelineState} (h : Reachable cfg began ids s) (first : Bool) (lost : List (Key × Nat)) (key : Key)
-    (number : Nat) (polledNow : s.polledAll cfg = true) (closed : (key, number) ∈ (s.driver.closeQuestions first).2)
-    (failed : (key, number) ∈ lost) (ready : Bool) :
-    Reachable cfg began ids (s.closeQuestions cfg first lost)
-      ∧ number ∈ (s.closeQuestions cfg first lost).driver.unanswered key
-      ∧ (key ∈ (s.closeQuestions cfg first lost).driver.«open» → (s.closeQuestions cfg first lost).polledAll cfg = true →
-          (s.closeQuestions cfg first lost).driver.answerableBesides ready = false →
-          (s.closeQuestions cfg first lost).driver.closeStuck ready = ((s.closeQuestions cfg first lost).driver, false)
-            ∧ (key, number) ∈ ((s.closeQuestions cfg first lost).closeQuestions cfg ready []).driver.answered) := by
-  have reach : Reachable cfg began ids (s.closeQuestions cfg first lost) := h.closeQuestions first lost
-  have shape : s.closeQuestions cfg first lost
-      = (s.driver.closeQuestions first).2.foldl (closeOne cfg lost) { s with driver := (s.driver.closeQuestions first).1 } := by
-    simp only [PipelineState.closeQuestions, polledNow, ite_true]
-  have was : number ∈ s.driver.unanswered key := by
-    have mem := closed
-    unfold FlowDriverState.closeQuestions at mem
-    split at mem
-    · cases mem
-    · obtain ⟨other, _, inKey⟩ := List.mem_flatMap.mp mem
-      obtain ⟨n, held, same⟩ := List.mem_map.mp inKey
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj same
-      exact held
-  obtain ⟨given, fresh⟩ := FlowDriverState.mem_unanswered was
-  have unanswered : number ∈ (s.closeQuestions cfg first lost).driver.unanswered key := by
-    unfold FlowDriverState.unanswered
-    refine List.mem_filter.mpr ⟨List.mem_range.mpr ?_, ?_⟩
-    · have same : (s.closeQuestions cfg first lost).driver.asksGiven = s.driver.asksGiven := by
-        rw [shape, closeEach_asksGiven]; rfl
-      unfold FlowDriverState.asksGivenOf
-      rw [same]
-      exact given
-    · have gone : (key, number) ∉ (s.closeQuestions cfg first lost).driver.answered := by
-        rw [shape]
-        refine closeEach_lost cfg lost _ failed _ _ ?_
-        show ((s.driver.closeQuestions first).1.answered).count (key, number) ≤ _
-        rw [FlowDriverState.closeQuestions_answered, List.count_append, List.count_eq_zero_of_not_mem fresh]
-        simp
-      simpa using gone
-  refine ⟨reach, unanswered, fun held polled quiet => ?_⟩
-  exact reach.unanswered_closed key number ready unanswered held polled quiet
-
 end PipelineState
 
 /-- info: 'Contraagent.PipelineState.Reachable.answers_asked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms PipelineState.Reachable.answers_asked
-
-/-- info: 'Contraagent.PipelineState.Reachable.no_deadlock' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms PipelineState.Reachable.no_deadlock
 
 /-- info: 'Contraagent.PipelineState.Reachable.skipped_asks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
@@ -1702,17 +1410,5 @@ end PipelineState
 /-- info: 'Contraagent.PipelineState.Invocations.skipped_asks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms PipelineState.Invocations.skipped_asks
-
-/-- info: 'Contraagent.PipelineState.Reachable.answerFailed_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms PipelineState.Reachable.answerFailed_closed
-
-/-- info: 'Contraagent.PipelineState.Reachable.markLost_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms PipelineState.Reachable.markLost_closed
-
-/-- info: 'Contraagent.PipelineState.Reachable.closeLost_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms PipelineState.Reachable.closeLost_closed
 
 end Contraagent

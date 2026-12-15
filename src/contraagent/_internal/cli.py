@@ -158,7 +158,7 @@ def parser(command: str | None = "") -> argparse.ArgumentParser:
     val.add_argument("--call", default=None, help="the call file (default: $CONTRAAGENT_CALL)")
     srv = csub.add_parser(
         "serve",
-        help="serve the emit tool of a task's session over stdio, as an MCP server (a launch's coding agent starts it)",
+        help="serve the emit and ask tools of a task's session over stdio, as an MCP server (a launch's coding agent starts it)",
         epilog="the session is $CONTRAAGENT_SESSION and the attempt $CONTRAAGENT_ATTEMPT; exit status 2 when one of them "
         "or the call file is missing, 0 when standard input closes",
     )

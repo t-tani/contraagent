@@ -89,6 +89,10 @@ theorem handle_graph (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineSta
   | start task attempt running slots =>
     simp only [handle]
     split <;> split <;> rfl
+  | asked task number =>
+    show (s.wakeAnswered cfg task.key number).graph = s.graph
+    unfold wakeAnswered
+    split <;> rfl
   | _ => rfl
 
 theorem handleAll_graph (cfg : PipelineConfig) (env : PipelineEnv) :
@@ -176,7 +180,7 @@ theorem Reachable.drawn {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | closeArrivals _ _ _ ih => rw [drive_graph]; exact ih
   | started _ _ _ _ ih => rw [drive_graph]; exact ih
   | pass _ _ ih => rw [withQueue_graph]; exact ih
-  | done _ _ _ _ _ _ _ _ _ _ ih => rw [withQueue_graph]; exact ih
+  | done _ _ _ _ _ _ _ _ _ _ _ ih => rw [withQueue_graph]; exact ih
   | giveUp _ _ ih => rw [withQueue_graph]; exact ih
   | take _ _ _ _ _ _ ih => exact ih
   | ask _ _ _ _ _ ih => exact ih
@@ -187,10 +191,10 @@ theorem Reachable.drawn {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | personNotice _ _ _ ih => exact ih
   | notify _ _ _ ih => exact ih
   | question _ _ _ _ _ _ _ ih => exact ih
-  | pollAsk key written _ _ _ ih => rw [pollAsk_step cfg _ key written]; exact ih
+  | pollAsk key written _ _ _ ih => rw [(pollAsk_step cfg _ key written).shape]; exact ih
   | handAnswer _ _ _ _ _ _ _ ih => exact ih
-  | answer key number text _ ih => rw [answer_step cfg _ key number text]; exact ih
-  | closeQuestions ready lost _ ih => rw [closeQuestions_step cfg _ ready lost]; exact ih
+  | answer key number text _ ih => rw [(answer_step cfg _ key number text).shape]; exact ih
+  | closeAsked env ready now lost _ ih => rw [(closeAsked_step cfg _ env ready now lost).shape]; exact ih
   | iterateAsks _ _ _ _ _ ih => rw [drive_graph]; exact ih
   | nextAsk _ _ _ _ ih => rw [drive_graph]; exact ih
   | closeAsks _ _ _ ih => rw [drive_graph]; exact ih
@@ -395,11 +399,12 @@ theorem resultOf_stop {cfg : PipelineConfig} (s : PipelineState) (env : Pipeline
     rfl
   · rfl
 
-/-- What handling one event does: the queue, the places and the graph stay as they were; a key
+/-- What handling one event does: the queue stays as it was but for a wake of a waiting task
+(`Woken`), the places and the graph stay as they were; a key
 gains a `polled` entry only at a start of its task; and the driver gets the
 result of a task that finished, and nothing else. -/
 theorem handle_parts (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (event : QueueEvent) :
-    (handle cfg env s event).queue = s.queue ∧ (handle cfg env s event).replay = s.replay
+    Woken s.queue (handle cfg env s event).queue ∧ (handle cfg env s event).replay = s.replay
       ∧ (∀ key, ((handle cfg env s event).polled.lookup key).isSome = true →
           (s.polled.lookup key).isSome = true
             ∨ ∃ task attempt running slots, event = .start task attempt running slots ∧ task.key = key)
@@ -407,38 +412,59 @@ theorem handle_parts (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineSta
             ∧ (handle cfg env s event).driver = FlowDriverState.followUp s.replay s.driver (s.resultOf cfg env result))
         ∨ ((∀ result, event ≠ .finished result) ∧ (handle cfg env s event).driver = s.driver)) := by
   cases event with
-  | finished result => exact ⟨rfl, rfl, fun _ held => Or.inl held, Or.inl ⟨result, rfl, rfl⟩⟩
+  | finished result => exact ⟨.refl, rfl, fun _ held => Or.inl held, Or.inl ⟨result, rfl, rfl⟩⟩
   | start task attempt running slots =>
     simp only [handle]
     split
-    · split <;> exact ⟨rfl, rfl, fun _ held => Or.inl held, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
+    · split <;> exact ⟨.refl, rfl, fun _ held => Or.inl held, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
     · split
-      · refine ⟨rfl, rfl, fun key held => ?_, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
+      · refine ⟨.refl, rfl, fun key held => ?_, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
         simp only [PipelineState.mark, PipelineState.withPolled, lookup_set] at held
         by_cases same : key = task.key
         · exact Or.inr ⟨task, attempt, running, slots, rfl, same.symm⟩
         · simp only [same, ↓reduceIte] at held
           exact Or.inl held
-      · exact ⟨rfl, rfl, fun _ held => Or.inl held, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
-  | queued => exact ⟨rfl, rfl, fun _ held => Or.inl held, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
-  | duplicateKeyRefused => exact ⟨rfl, rfl, fun _ held => Or.inl held, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
-  | retry => exact ⟨rfl, rfl, fun _ held => Or.inl held, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
-  | throttle => exact ⟨rfl, rfl, fun _ held => Or.inl held, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
-  | deferred => exact ⟨rfl, rfl, fun _ held => Or.inl held, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
-  | result => exact ⟨rfl, rfl, fun _ held => Or.inl held, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
-  | ended => exact ⟨rfl, rfl, fun _ held => Or.inl held, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
+      · exact ⟨.refl, rfl, fun _ held => Or.inl held, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
+  | queued => exact ⟨.refl, rfl, fun _ held => Or.inl held, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
+  | duplicateKeyRefused => exact ⟨.refl, rfl, fun _ held => Or.inl held, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
+  | retry => exact ⟨.refl, rfl, fun _ held => Or.inl held, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
+  | throttle => exact ⟨.refl, rfl, fun _ held => Or.inl held, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
+  | deferred => exact ⟨.refl, rfl, fun _ held => Or.inl held, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
+  | result => exact ⟨.refl, rfl, fun _ held => Or.inl held, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
+  | ended => exact ⟨.refl, rfl, fun _ held => Or.inl held, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
+  | continued => exact ⟨.refl, rfl, fun _ held => Or.inl held, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
+  | asked task number =>
+    simp only [handle, wakeAnswered]
+    split
+    · exact ⟨.one _ _ _, rfl, fun _ held => Or.inl held, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
+    · exact ⟨.refl, rfl, fun _ held => Or.inl held, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
 
 theorem handleAll_queue (cfg : PipelineConfig) (env : PipelineEnv) :
-    ∀ (events : List QueueEvent) (s : PipelineState), (events.foldl (handle cfg env) s).queue = s.queue := by
+    ∀ (events : List QueueEvent) (s : PipelineState), Woken s.queue (events.foldl (handle cfg env) s).queue := by
   intro events
   induction events with
-  | nil => intro s; rfl
-  | cons event rest ih => intro s; exact (ih _).trans (handle_parts cfg env s event).1
+  | nil => intro s; exact .refl
+  | cons event rest ih => intro s; exact (handle_parts cfg env s event).1.trans (ih _)
 
 /-- After a call of the queue, the run holds the queue the call returned. -/
 theorem withQueue_queue (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (q : QueueState) :
-    (s.withQueue cfg env q).queue = q :=
-  handleAll_queue cfg env _ _
+    Woken q (s.withQueue cfg env q).queue := by
+  unfold withQueue
+  exact handleAll_queue cfg env (addedEvents s.queue q) { s with queue := q }
+
+/-- `t` holds what `Given P` says when `q` does. -/
+theorem _root_.Contraagent.Woken.given {P : Task → Prop} {q t : QueueState} (h : Woken q t) (holds : q.Given P) : t.Given P := by
+  induction h with
+  | refl => exact holds
+  | wake key question _ ih => exact (ih.wake key question).1
+
+theorem withQueue_log (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (q : QueueState) :
+    (s.withQueue cfg env q).queue.log = q.log :=
+  (withQueue_queue cfg env s q).log
+
+theorem withQueue_running (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (q : QueueState) :
+    (s.withQueue cfg env q).queue.running = q.running :=
+  (withQueue_queue cfg env s q).running
 
 /-- What handling events, none of which tells of a refused duplicate, took the run from `s` to
 `t`: the queue, the places, the graph, what the driver gave the queue, whether it is attached
@@ -446,7 +472,7 @@ and the results it gave stay as they were; the results the driver keeps stay the
 the driver gets the keys of the tasks the events show finished; and a key gains a `polled`
 entry only at an event that shows its task start. -/
 structure Handled (s t : PipelineState) (events : List QueueEvent) : Prop where
-  queue : t.queue = s.queue
+  queue : Woken s.queue t.queue
   replay : t.replay = s.replay
   graph : t.graph = s.graph
   sent : t.driver.sent = s.driver.sent
@@ -466,7 +492,7 @@ theorem handleAll_parts (cfg : PipelineConfig) (env : PipelineEnv) :
   induction events with
   | nil =>
     intro s _ own
-    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, own, by simp [finishedKeys], fun _ held => Or.inl held⟩
+    exact ⟨.refl, rfl, rfl, rfl, rfl, rfl, rfl, own, by simp [finishedKeys], fun _ held => Or.inl held⟩
   | cons event rest ih =>
     intro s plain own
     obtain ⟨queue, replay, polled, how⟩ := handle_parts cfg env s event
@@ -492,7 +518,7 @@ theorem handleAll_parts (cfg : PipelineConfig) (env : PipelineEnv) :
       · refine ⟨rfl, rfl, rfl, rfl, own, ?_⟩
         rw [finishedKeys_other event other, finishedKeys, List.filterMap_nil, List.append_nil]
     have later := ih (handle cfg env s event) restPlain one.2.2.2.2.1
-    refine ⟨later.queue.trans queue, later.replay.trans replay, later.graph.trans (handle_graph cfg env s event),
+    refine ⟨queue.trans later.queue, later.replay.trans replay, later.graph.trans (handle_graph cfg env s event),
       later.sent.trans one.1, later.attached.trans one.2.1, later.done.trans one.2.2.1, later.given.trans one.2.2.2.1,
       later.own, ?_, ?_⟩
     · refine later.results.trans ?_
@@ -549,19 +575,26 @@ theorem wired_withQueue {cfg : PipelineConfig} {ids : List Task} {s : PipelineSt
     (given.log event (by rw [log]; exact List.mem_append_left _ (List.mem_reverse.mpr mem))).2
   have parts := handleAll_parts cfg env (addedEvents s.queue q) { s with queue := q } plain own
   unfold withQueue
-  refine ⟨by rw [parts.attached]; exact attached, by rw [parts.queue, parts.graph, parts.sent]; exact given,
-    by rw [parts.queue, parts.sent]; exact queued, ?_, parts.own, by rw [parts.graph, parts.sent]; exact held, ?_⟩
-  · rw [parts.queue]
+  refine ⟨by rw [parts.attached]; exact attached, by rw [parts.graph, parts.sent]; exact parts.queue.given given,
+    by rw [parts.queue.log, parts.sent]; exact queued, ?_, parts.own, by rw [parts.graph, parts.sent]; exact held, ?_⟩
+  · rw [parts.queue.log]
     refine parts.results.trans ?_
     rw [log, finishedKeys_append, finishedKeys_reverse]
     exact ((results.append_right _).trans List.perm_append_comm).trans
       (List.Perm.append_right _ (List.reverse_perm _).symm)
   · intro key has
-    rw [parts.queue]
+    rw [parts.queue.log]
     rcases parts.polled key has with old | ⟨task, attempt, running, slots, mem, its⟩
     · obtain ⟨task, attempt, running, slots, mem, its⟩ := started key old
       exact ⟨task, attempt, running, slots, grew.subset mem, its⟩
     · exact ⟨task, attempt, running, slots, by rw [log]; exact List.mem_append_left _ (List.mem_reverse.mpr mem), its⟩
+
+/-- A step about questions keeps it: the queue holds the same tasks. -/
+theorem Wired.asksStep {ids : List Task} {s t : PipelineState} (h : Wired ids s) (step : AsksStep s t) : Wired ids t := by
+  have given := step.woken.given h.given
+  rw [step.woken.shape] at given
+  rw [step.shape]
+  exact { h with given := given }
 
 theorem Wired.withQueue {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : Wired ids s)
     (env : PipelineEnv) {q : QueueState} (keeps : QueueState.Keeps (Made s.graph ids s.driver.sent) s.queue q) :
@@ -905,7 +938,7 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
     intro apart
     have wired := ih apart
     exact wired.withQueue env (wired.given.pass (queueEnv_closed cfg s env _ _ _) cfg.queue env.now)
-  | @done _ _ s env id outcome waitS _ own _ _ _ _ ih =>
+  | @done _ _ s env id outcome waitS _ own _ _ _ _ _ ih =>
     intro apart
     have wired := ih apart
     exact wired.withQueue env (wired.given.done (queueEnv_closed cfg s env _ _ _) cfg.queue env.now id outcome waitS own)
@@ -922,10 +955,10 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | personNotice key text _ ih => intro apart; exact (ih apart).withNotices _ _
   | notify key text _ ih => intro apart; exact (ih apart).withNotices _ _
   | question key attempt session same _ _ _ ih => intro apart; exact (ih apart).withEmitted _ _
-  | pollAsk key written _ _ _ ih => intro apart; rw [pollAsk_step cfg _ key written]; exact { ih apart with }
+  | pollAsk key written _ _ _ ih => intro apart; exact (ih apart).asksStep (pollAsk_step cfg _ key written)
   | handAnswer key session life number _ _ _ ih => intro apart; exact (ih apart).withNotices _ _
-  | answer key number text _ ih => intro apart; rw [answer_step cfg _ key number text]; exact { ih apart with }
-  | closeQuestions ready lost _ ih => intro apart; rw [closeQuestions_step cfg _ ready lost]; exact { ih apart with }
+  | answer key number text _ ih => intro apart; exact (ih apart).asksStep (answer_step cfg _ key number text)
+  | closeAsked env ready now lost _ ih => intro apart; exact (ih apart).asksStep (closeAsked_step cfg _ env ready now lost)
   | @iterateAsks _ _ s env call key _ _ ih =>
     intro apart
     exact (ih apart).driveSame env rfl (FlowDriverState.Grows.same rfl rfl rfl)

@@ -99,6 +99,7 @@ theorem handle_arrivals (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipeline
   | finished result =>
     exact ⟨rfl, rfl, (followUp_arrivals _ _ _).1, (followUp_arrivals _ _ _).2, rfl,
       FlowDriverState.followUp_startedKeys _ _ _, rfl⟩
+  | asked task number => rw [handle_asked]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | _ => exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem withQueue_arrivals (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (q : QueueState) :
@@ -425,7 +426,7 @@ theorem Reachable.arrivalsKept {cfg : PipelineConfig} {began : PipelineState} {i
   | closeArrivals env _ _ ih => exact ih.driveKeeps env (FlowDriverState.closeArrivals_quiet _ _).toKeeps _
   | started env _ _ _ ih => exact ih.driveKeeps env (FlowDriverState.started_quiet _ _).toKeeps _
   | pass env _ ih => exact ih.frame (withQueue_arrivals cfg env _ _)
-  | done env _ _ _ _ _ _ _ _ _ ih => exact ih.frame (withQueue_arrivals cfg env _ _)
+  | done env _ _ _ _ _ _ _ _ _ _ ih => exact ih.frame (withQueue_arrivals cfg env _ _)
   | giveUp env _ ih => exact ih.frame (withQueue_arrivals cfg env _ _)
   | take _ _ _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | ask _ _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -445,12 +446,12 @@ theorem Reachable.arrivalsKept {cfg : PipelineConfig} {began : PipelineState} {i
   | notify _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | question _ _ _ _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | @pollAsk _ _ s key written _ _ _ ih =>
-    exact ih.frame (by rw [pollAsk_step cfg s key written]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
+    exact ih.frame (by rw [(pollAsk_step cfg s key written).shape]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
   | handAnswer _ _ _ _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | @answer _ _ s key number text _ ih =>
-    exact ih.frame (by rw [answer_step cfg s key number text]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
-  | @closeQuestions _ _ s ready lost _ ih =>
-    exact ih.frame (by rw [closeQuestions_step cfg s ready lost]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
+    exact ih.frame (by rw [(answer_step cfg s key number text).shape]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
+  | @closeAsked _ _ s env ready now lost _ ih =>
+    exact ih.frame (by rw [(closeAsked_step cfg s env ready now lost).shape]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
   | iterateAsks env _ _ _ _ ih =>
     exact ih.driveKeeps env (FlowDriverState.AsksOnly.quiet (FlowDriverState.iterateAsks_only _ _ _)).toKeeps _
   | nextAsk env _ _ _ ih =>
@@ -471,7 +472,7 @@ theorem Reachable.arrivals_began {cfg : PipelineConfig} {began : PipelineState} 
   | @refused _ _ s env call decl unit asked after why _ refused ih =>
     rw [taskCall_refused refused]; exact ih
   | pass env _ ih => exact ⟨(withQueue_arrivals cfg env _ _).records.trans ih.1, (withQueue_arrivals cfg env _ _).replay.trans ih.2⟩
-  | done env _ _ _ _ _ _ _ _ _ ih =>
+  | done env _ _ _ _ _ _ _ _ _ _ ih =>
     exact ⟨(withQueue_arrivals cfg env _ _).records.trans ih.1, (withQueue_arrivals cfg env _ _).replay.trans ih.2⟩
   | giveUp env _ ih =>
     exact ⟨(withQueue_arrivals cfg env _ _).records.trans ih.1, (withQueue_arrivals cfg env _ _).replay.trans ih.2⟩
@@ -489,10 +490,10 @@ theorem Reachable.arrivals_began {cfg : PipelineConfig} {began : PipelineState} 
   | personNotice _ _ _ ih => exact ih
   | notify _ _ _ ih => exact ih
   | question _ _ _ _ _ _ _ ih => exact ih
-  | @pollAsk _ _ s key written _ _ _ ih => rw [pollAsk_step cfg s key written]; exact ih
+  | @pollAsk _ _ s key written _ _ _ ih => rw [(pollAsk_step cfg s key written).shape]; exact ih
   | handAnswer _ _ _ _ _ _ _ ih => exact ih
-  | @answer _ _ s key number text _ ih => rw [answer_step cfg s key number text]; exact ih
-  | @closeQuestions _ _ s ready lost _ ih => rw [closeQuestions_step cfg s ready lost]; exact ih
+  | @answer _ _ s key number text _ ih => rw [(answer_step cfg s key number text).shape]; exact ih
+  | @closeAsked _ _ s env ready now lost _ ih => rw [(closeAsked_step cfg s env ready now lost).shape]; exact ih
   | _ => rename_i ih
          exact ⟨(drive_arrivals cfg _ _ _ _).records.trans ih.1, (drive_arrivals cfg _ _ _ _).replay.trans ih.2⟩
 
@@ -519,7 +520,7 @@ theorem drive_log (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState)
   unfold drive
   dsimp only
   refine List.IsSuffix.trans ?_ (cancelEach_suffix cfg env _ _)
-  rw [withQueue_queue]
+  rw [withQueue_log]
   exact extend_suffix _ _ _
 
 /-- A call of the driver that adds no key started to those of the driver keeps each told of by the
@@ -574,17 +575,17 @@ theorem Reachable.started_logged {cfg : PipelineConfig} {began : PipelineState} 
   | @pass _ _ s env _ ih =>
     intro key mem
     rw [(withQueue_arrivals cfg env _ _).startedKeys] at mem
-    rw [withQueue_queue]
+    rw [withQueue_log]
     exact startedOf_suffix (pass_suffix _ _ _ _) (ih key mem)
-  | @done _ _ s env id outcome waitS _ _ _ _ _ _ ih =>
+  | @done _ _ s env id outcome waitS _ _ _ _ _ _ _ ih =>
     intro key mem
     rw [(withQueue_arrivals cfg env _ _).startedKeys] at mem
-    rw [withQueue_queue]
+    rw [withQueue_log]
     exact startedOf_suffix (done_suffix _ _ _ _ _ _ _) (ih key mem)
   | @giveUp _ _ s env _ ih =>
     intro key mem
     rw [(withQueue_arrivals cfg env _ _).startedKeys] at mem
-    rw [withQueue_queue]
+    rw [withQueue_log]
     exact startedOf_suffix (giveUp_suffix _ _) (ih key mem)
   | take _ _ _ _ _ _ ih => exact ih
   | ask _ _ _ _ _ ih => exact ih
@@ -603,10 +604,10 @@ theorem Reachable.started_logged {cfg : PipelineConfig} {began : PipelineState} 
   | personNotice _ _ _ ih => exact ih
   | notify _ _ _ ih => exact ih
   | question _ _ _ _ _ _ _ ih => exact ih
-  | @pollAsk _ _ s key written _ _ _ ih => rw [pollAsk_step cfg s key written]; exact ih
+  | @pollAsk _ _ s key written _ _ _ ih => rw [(pollAsk_step cfg s key written).shape]; exact ih
   | handAnswer _ _ _ _ _ _ _ ih => exact ih
-  | @answer _ _ s key number text _ ih => rw [answer_step cfg s key number text]; exact ih
-  | @closeQuestions _ _ s ready lost _ ih => rw [closeQuestions_step cfg s ready lost]; exact ih
+  | @answer _ _ s key number text _ ih => rw [(answer_step cfg s key number text).shape]; exact ih
+  | @closeAsked _ _ s env ready now lost _ ih => rw [(closeAsked_step cfg s env ready now lost).shape]; exact ih
   | iterateAsks env _ _ _ _ ih => exact started_drive env _ (same ih rfl)
   | nextAsk env _ _ _ ih => exact started_drive env _ (same ih rfl)
   | closeAsks env _ _ ih => exact started_drive env _ (same ih rfl)

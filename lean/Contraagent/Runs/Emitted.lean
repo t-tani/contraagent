@@ -6,8 +6,8 @@ while it runs, the questions its coding agent asks flow code, the life of the ta
 belongs to, what a new session of the task is told of them, and what a resume reads of them. A
 task whose kind declares emitted rows (`emits=`) emits them through contraagent's MCP tool
 `emit` (an agent task) or `contraagent.emit` (a Python task). An agent task whose kind declares
-questions (`asks=`) asks them through contraagent's MCP tool `ask`, which waits for flow code's
-answer (`Runs/Notices.lean`). A task's emitted rows and its questions are one log of the run
+questions (`asks=`) asks them through contraagent's MCP tool `ask`, which hands flow code's
+answer when the task's notices log holds it, and never waits (`Runs/Notices.lean`). A task's emitted rows and its questions are one log of the run
 (`emitted/<key>.jsonl`), and every change of it appends one row under the lock of the run's
 emitted rows, as the notices log does, so the tool calls of one launch that run at once and the
 run's own writes change it one after another.
@@ -27,9 +27,9 @@ A question is a row of the log too (`asked`), numbered from 0 among the question
 apart from the emitted rows: a question changes no number of a row, and no count the `ended` row
 holds. The tool `ask` appends one into the current life under the cap of the kind (`max_asks`),
 refused as an emit is when no life began, when the life ended, or past the cap. A question equal
-to one the life holds is not appended again: the tool waits for the answer to that one, so that
-an agent that calls `ask` again with the same question, as the tool tells it to once its window
-passed, waits for the same answer.
+to one the life holds is not appended again: the tool asks for the answer to that one, so that
+an agent that calls `ask` again with the same question, as the tool tells it to when its session
+goes on after the answer came, is handed that answer.
 
 A fresh hop or attempt is a new session of the coding agent, which holds none of what the
 sessions before it did. As it starts, the runner tells it the rows its task emitted so far
@@ -175,9 +175,9 @@ def asksOf (life : Nat) : List EmittedRow → List (Nat × Nat × String)
 
 /-- Ask a question (`ask`, the MCP tool `ask`) of the session `session` of the attempt
 `attempt` into the current life, under the cap `maxAsks` (`max_asks`; `none`: no cap): the
-number of the question the tool waits for the answer to, or why it is refused, as an emit is.
+number of the question the tool asks the answer to, or why it is refused, as an emit is.
 `same n`: whether the question of number `n` of the life has the value of the one asked, as the
-tool compares them. When one has, the tool waits for the answer to the first such, and appends
+tool compares them. When one has, the tool asks the answer to the first such, and appends
 nothing; else the question is numbered by the questions the life held. -/
 def ask (maxAsks : Option Nat) (attempt : Nat) (session : String) (same : Nat → Bool) (log : List EmittedRow) :
     List EmittedRow × Except EmitRefusal Nat :=

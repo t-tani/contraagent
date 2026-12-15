@@ -213,6 +213,10 @@ class _AsStarting:
         if ask is not None:
             ask(task)
 
+    def end_asked(self, task: Task, asked: TaskResult) -> TaskResult:
+        ask = getattr(self._runner, "end_asked", None)
+        return ask(task, asked) if ask is not None else TaskResult.cancelled(task)
+
     def run(self, task: Task) -> TaskResult:
         why = self._graph.refusal(task)
         if why:
@@ -226,7 +230,8 @@ class _Wiring:
     run's tasks; the `Run` begins and ends their lives as the queue reports each task.
 
     * The poll (`poll`, at each pass of the queue's loop, before the driver settles): each new
-      row of the current life of a task that the queue holds as running and whose life began in
+      row of the current life of a task that the queue holds as running, or queued with an
+      attempt that goes on once the answer it waits for came (`goesOn`), and whose life began in
       this invocation (`Run._lives`) goes to the driver (`FlowDriver.emitted`). A task that
       waits for its retry is not polled: its rows go to the driver once the retry runs, or with
       its result. Each log is kept by its place (`runs.emitted.EmittedLog`), so a pass reads only
@@ -238,7 +243,7 @@ class _Wiring:
     * The value of a row (`row_value`): the row, read from the task's log (the current life of a
       task that ran, the recorded life of one a resume skipped), as an instance of the model its
       kind emits.
-    * The questions (`Pipeline.lean`'s `pollAsk`, `answer`, `closeQuestions`): the poll gives the
+    * The questions (`Pipeline.lean`'s `pollAsk`, `answer`, `closeAsked`): the poll gives the
       driver each question of the same lives that it was not given (`FlowDriver.asked`), and
       answers at once, with no value (`runs.notices.NO_READER`), one that no flow call reads. The
       count of questions a result gives the driver (`asked`) is taken as that of its rows. The
@@ -247,11 +252,19 @@ class _Wiring:
       (`runs.notices.send_answer`) before the driver notes the question answered: to the life
       that asked, when that life began in this invocation, goes on and holds the question
       (`live`), refused and recorded otherwise; the answer names the question by the life of the
-      emitted rows it was asked in (`question_life`) and its number. After the driver settles,
-      once the poll gave it every row and question of each running task (`polled_all`), the
-      questions the driver closes (`FlowDriver.close_questions`) are answered with no value
-      (`runs.notices.NO_ANSWER`). An answer with no value that cannot be written leaves its
-      question with no answer (`FlowDriver.answer_lost`), for a later close to answer.
+      emitted rows it was asked in (`question_life`) and its number. The append of an answer
+      tells the queue (`WorkQueue.answered`), which wakes the task that waits for it; so does the
+      `asked` end of a task whose answer the log already holds (`wake_answered`). After the driver
+      settles, when the flow is quiescent and only a task may answer a flow call
+      (`FlowDriver.waits_for_tasks`), no task runs, no retry is waited for, every queued task
+      waits for an answer, or for a task it comes after, or is kept from beginning an attempt
+      only by what the waiting tasks hold, or by the starvation guard for such a task, one of
+      them for an answer (`WorkQueue._waits_for_answers`), and the poll gave the
+      driver every row and question of each task that runs or waits (`polled_all`), the question
+      each waiting task waits for is answered with no value (`runs.notices.NO_ANSWER`), in the
+      order of the queue (`close_asked`). An answer with
+      no value that cannot be written changes nothing: its task still waits, and a later close
+      answers it.
     * A notice of flow code (`notify`), under its kind's caps (`notice_caps`). Before the driver
       gives the queue the tasks the flow's first step created (`attach`), a notice to one of them
       begins its new life first, as the queue's `queued` does once it takes the task.
@@ -306,7 +319,7 @@ class _Wiring:
         assert self.driver is not None
         self.poll()
         running = await self.driver.settle()
-        self.close_questions()
+        self.close_asked()
         return running
 
     def _log(self, key: str) -> emitted.EmittedLog:
@@ -328,13 +341,20 @@ class _Wiring:
         self._rows[key] = rows
         return rows
 
+    def _polled_keys(self) -> set[str]:
+        """The keys of the tasks the poll reads: those the queue holds as running, and those it
+        holds queued with an attempt that goes on once its answer came (`goesOn`)."""
+        if self._queue is None:
+            return set()
+        return {task.key for task in self._queue._running.values()} | self._queue._going_on()
+
     def poll(self) -> None:
-        """Give the driver each row of a running task that it was not given yet (`Pipeline.lean`'s
-        `poll`): a task the queue holds as running, not one that waits for its retry. A log that
-        cannot be read now is said and counted once (`Run._record_failed`), and read again at the
-        next pass."""
+        """Give the driver each row of a task that runs, or whose attempt goes on once its answer
+        came, that it was not given yet (`Pipeline.lean`'s `poll`); not of one that waits for its
+        retry. A log that cannot be read now is said and counted once (`Run._record_failed`), and
+        read again at the next pass."""
         assert self.driver is not None
-        running = {task.key for task in self._queue._running.values()} if self._queue is not None else set()
+        running = self._polled_keys()
         for key in list(self._run._lives):
             if key in self._finished or key not in running:
                 continue
@@ -447,23 +467,41 @@ class _Wiring:
         """Send the answer `text` to question `number` of the task of `key` (`Pipeline.lean`'s
         `sendAnswer`): to the task's notices log, naming the question by its life
         (`question_life`) and its number, refused and recorded when no life waits for it
-        (`live`). OSError when it cannot be written."""
+        (`live`). Once it is appended, the queue is told (`WorkQueue.answered`, `wakeAnswered`),
+        so a task that waits for it may run again. OSError when it cannot be written."""
         log = notices.path_of(self._run.dir, key)
-        notices.send_answer(log, self.question_life(key), number, text, ended=not self.live(key, number))
+        live = self.live(key, number)
+        notices.send_answer(log, self.question_life(key), number, text, ended=not live)
+        if live and self._queue is not None:
+            self._queue.answered(key, number)
 
     def _send_mark(self, key: str, number: int, text: str) -> bool:
-        """Send an answer with no value, `NO_READER` or `NO_ANSWER`, to a question the driver noted
-        answered as it closed it or found no reader of it. One that cannot be written the run says
-        and counts, and the driver takes back the mark (`FlowDriver.answer_lost`), so the question
-        has no answer and a later close answers it. Whether it was written."""
-        assert self.driver is not None
+        """Send an answer with no value, `NO_READER` or `NO_ANSWER`. One that cannot be written
+        the run says and counts, and nothing changes: a task that waits for it still waits, and a
+        later close answers it. Whether it was written."""
         try:
             self._send_answer(key, number, text)
         except OSError as exc:
-            self.driver.answer_lost(key, number)
             self._run._record_failed(layout.NOTICES, exc, key, notices.path_of(self._run.dir, key))
             return False
         return True
+
+    def wake_answered(self, key: str, number: int) -> None:
+        """A run of the task of `key` ended with the stop `asked`, waiting for the answer to
+        question `number` (`Pipeline.lean`'s `handle`): when the task's notices log holds that
+        answer already, as flow code may have sent it while the run ended, the queue is told at
+        once (`WorkQueue.answered`). A log that cannot be read is said and counted; the task then
+        waits, and the run's close answers it."""
+        if self._queue is None:
+            return
+        log = notices.path_of(self._run.dir, key)
+        try:
+            held = notices.read(log)
+        except OSError as exc:
+            self._run._record_failed(layout.NOTICES, exc, key, log, done="read")
+            return
+        if held.answer_of(self.question_life(key), number) is not None:
+            self._queue.answered(key, number)
 
     def answer(self, key: str, number: int, value: Any) -> None:
         """Send flow code's answer `value` to question `number` of the task of `key` (`Ask.answer`,
@@ -478,12 +516,12 @@ class _Wiring:
         self._send_answer(key, number, value.model_dump_json(by_alias=True))
 
     def polled_all(self) -> bool:
-        """Whether the poll gave the driver every row and every question of each task the queue
-        holds as running whose life began in this invocation (`Pipeline.lean`'s `polledAll`), as
-        the logs are now. A log that cannot be read is not known to be."""
+        """Whether the poll gave the driver every row and every question of each task that runs or
+        whose attempt goes on (`_polled_keys`) whose life began in this invocation
+        (`Pipeline.lean`'s `polledAll`), as the logs are now. A log that cannot be read is not
+        known to be."""
         assert self.driver is not None
-        running = {task.key for task in self._queue._running.values()} if self._queue is not None else set()
-        for key in running:
+        for key in self._polled_keys():
             if key not in self._run._lives:
                 continue
             try:
@@ -494,16 +532,31 @@ class _Wiring:
                 return False
         return True
 
-    def close_questions(self) -> None:
-        """Answer the questions nothing else will answer (`Pipeline.lean`'s `closeQuestions`): once
-        the poll gave the driver every row and question of each running task (`polled_all`), each
-        question the driver closes (`FlowDriver.close_questions`) gets an answer with no value
-        (`runs.notices.NO_ANSWER`), in that order."""
+    def closes(self) -> bool:
+        """Whether the run closes the questions the queued tasks wait for (`Pipeline.lean`'s
+        `closes`): the flow is quiescent and only a task may answer a flow call
+        (`FlowDriver.waits_for_tasks`), no task runs, no retry is waited for, only answers may let
+        a queued task start (`WorkQueue._waits_for_answers`, which asks the queue's runner of
+        caps, claims and conflicts), and the poll gave the driver every row and every question of
+        each task that runs or waits (`polled_all`)."""
         assert self.driver is not None
-        if not self.polled_all():
+        queue = self._queue
+        if queue is None or queue._running or queue._retry_due() or not queue._waits_for_answers():
+            return False
+        return self.driver.waits_for_tasks() and self.polled_all()
+
+    def close_asked(self) -> None:
+        """Answer with no value the question each waiting task waits for (`Pipeline.lean`'s
+        `closeAsked`), when nothing else will (`closes`), in the order of the queue: the driver
+        notes it answered (`FlowDriver.closed`), and the answer (`runs.notices.NO_ANSWER`) is
+        appended to the task's notices log, which wakes the task. One whose append fails changes
+        nothing: its task still waits, and a later close answers it."""
+        assert self.driver is not None
+        if not self.closes() or self._queue is None:
             return
-        for key, number in self.driver.close_questions():
-            self._send_mark(key, number, notices.NO_ANSWER)
+        for key, number in self._queue._awaited():
+            if self._send_mark(key, number, notices.NO_ANSWER):
+                self.driver.closed(key, number)
 
     def row_value(self, key: str, number: int) -> Any:
         """The row of `number` of the task of `key`, as an instance of its kind's model, read
@@ -1123,6 +1176,7 @@ class Pipeline:
                 on_answer=wiring.answer,
             )
             run._on_start = lambda task: driver.started(task.key)
+            run._on_asked = wiring.wake_answered
             wiring.driver = driver
             graph.driver = driver
             graph.notify = wiring.notify

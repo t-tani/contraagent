@@ -3,10 +3,11 @@ import Contraagent.Dispatch.Queue.Keys
 /-!
 # A running task's latest word in the log is its start
 
-Of the events of the queue's log that tell of a task of a key starting, of its result, of its
-end or of its deferral, the latest is a start for the key of every running task (`runsIn`).
-The queue reports a start as the task joins those that run. It reports a task's result, end
-or deferral only when no task of its key runs: the task was taken out of those that run, or
+Of the events of the queue's log that tell of a task of a key starting or going on, of its
+result, of its end, of its deferral or of its asked end, the latest is a start or a going on
+(`continued`) for the key of every running task (`runsIn`). The queue reports a start or a
+going on as the task joins those that run. It reports a task's result, end, deferral or asked
+end only when no task of its key runs: the task was taken out of those that run, or
 was queued, taken out of the queue or waits to finish, and the queue holds one task of each
 key (`KeysOnce`). Every function of `Queue.lean` keeps it, so it holds in every state the
 queue reaches (`Reachable.runs_logged`).
@@ -15,11 +16,13 @@ queue reaches (`Reachable.runs_logged`).
 namespace Contraagent
 
 /-- Whether a log, the latest event first, shows a task of `key` running: of the events that
-tell of a task of the key starting, of its result, of its end or of its deferral, the latest
-is a start. -/
+tell of a task of the key starting or going on, of its result, of its end, of its deferral or
+of its asked end, the latest is a start or a going on (`continued`). -/
 def runsIn (key : Key) : List QueueEvent → Bool
   | [] => false
   | .start task _ _ _ :: rest => task.key == key || runsIn key rest
+  | .continued task _ _ _ :: rest => task.key == key || runsIn key rest
+  | .asked task _ :: rest => task.key != key && runsIn key rest
   | .result r _ :: rest => r.task.key != key && runsIn key rest
   | .ended r _ :: rest => r.task.key != key && runsIn key rest
   | .deferred task _ :: rest => task.key != key && runsIn key rest
@@ -29,9 +32,10 @@ def runsIn (key : Key) : List QueueEvent → Bool
   | .throttle _ _ :: rest => runsIn key rest
   | .finished _ :: rest => runsIn key rest
 
-/-- The key of the task an event tells of the result, the end or the deferral of. -/
+/-- The key of the task an event tells of the result, the end, the deferral or the asked end of. -/
 def QueueEvent.endsKey : QueueEvent → Option Key
   | .result r _ => some r.task.key
+  | .asked task _ => some task.key
   | .ended r _ => some r.task.key
   | .deferred task _ => some task.key
   | _ => none
@@ -328,9 +332,10 @@ theorem runsLogged_deferClosed (cfg : QueueConfig) (env : QueueEnv) (now : Time)
   unfold deferClosed
   refine runsLogged_deferAll env limbo s _ ?_ keys h
   intro e tw eq
-  simp at eq
-  obtain ⟨why, _, rfl⟩ := eq
-  rfl
+  split at eq
+  · cases eq
+  · obtain ⟨why, _, rfl⟩ := Option.map_eq_some_iff.mp eq
+    rfl
 
 theorem runsLogged_sweep (cfg : QueueConfig) (env : QueueEnv) (now : Time) (late : List (String × Deferral))
     (limbo : List Task) :
@@ -410,6 +415,8 @@ theorem runsLogged_done (cfg : QueueConfig) (env : QueueEnv) (now : Time) (limbo
       h.same rfl fun r held => ⟨r, (List.mem_filter.mp held).1, rfl⟩
     dsimp only
     split
+    · exact (outLogged.report _ (endsKey_free rfl out.limbo_free)).same rfl fun r held => ⟨r, held, rfl⟩
+    split
     · refine runsLogged_settle env limbo _ _ _ (keysOnce_limbo_push e.task _ _ rfl (keysOnce_of_report _ out)) ?_
       exact outLogged.report _ (endsKey_free rfl out.limbo_free)
     · split
@@ -422,25 +429,20 @@ theorem runsLogged_done (cfg : QueueConfig) (env : QueueEnv) (now : Time) (limbo
 
 theorem runsLogged_giveUp (env : QueueEnv) (limbo : List Task) (s : QueueState) (keys : KeysOnce s limbo)
     (h : RunsLogged s) : RunsLogged (giveUp env s) := by
-  unfold giveUp
+  unfold giveUp giveUpList
   dsimp only
-  split
-  · rw [map_eq_filterMap_some]
-    refine runsLogged_deferAll env limbo s _ ?_ keys h
-    intro e tw eq
-    simp at eq
-    rw [← eq]
-  · refine runsLogged_deferAll env limbo s _ ?_ keys h
-    intro e tw eq
-    repeat' split at eq
-    all_goals simp at eq
-    all_goals rw [← eq]
+  refine runsLogged_deferAll env limbo s _ ?_ keys h
+  intro e tw eq
+  split at eq
+  · cases eq
+  · obtain ⟨why, _, rfl⟩ := Option.map_eq_some_iff.mp eq
+    rfl
 
 end QueueState
 
 /-- In every state the queue reaches, the log shows the key of every running task running:
-of its events that start, end or defer a task of the key, or tell of its result, the latest
-is a start. -/
+of its events that start, go on with, end, defer or ask for a task of the key, or tell of its
+result, the latest is a start or a going on. -/
 theorem Reachable.runs_logged {cfg : QueueConfig} {s : QueueState} (reached : Reachable cfg s) :
     QueueState.RunsLogged s := by
   induction reached with
@@ -452,6 +454,7 @@ theorem Reachable.runs_logged {cfg : QueueConfig} {s : QueueState} (reached : Re
   | ended env now s id outcome waitS reached ih =>
     exact QueueState.runsLogged_done _ env now [] s id outcome waitS reached.keysOnce ih
   | gaveUp env s reached ih => exact QueueState.runsLogged_giveUp env [] s reached.keysOnce ih
+  | woken s key question _ ih => exact ih.same rfl fun e mem => ⟨e, mem, rfl⟩
 
 /-- info: 'Contraagent.Reachable.runs_logged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

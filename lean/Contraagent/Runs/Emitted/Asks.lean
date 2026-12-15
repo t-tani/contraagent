@@ -8,9 +8,9 @@ Of the description of a task's emitted rows, in every log they reach (`Reachable
 questions the tool `ask` appends (`Emitted.ask`).
 
 A question is appended into the current life, numbered by the questions that life held, and the
-tool waits for the answer to that number (`ask_number`); it is refused when no life began, once
+tool asks the answer to that number (`ask_number`); it is refused when no life began, once
 the life ended, and past the cap of the kind (`ask_notBegun`, `ask_ended`, `ask_full`). A question
-with the value of one the life holds is not appended again: the tool waits for the answer to that
+with the value of one the life holds is not appended again: the tool asks the answer to that
 one (`ask_same`). A question changes no row of any life, no `ended` row and no current life, so
 the questions are numbered apart from the rows (`ask_rows_kept`), and every theorem about the
 rows holds as it is. The numbers the questions of a life hold, in the order of the log, are 0,
@@ -29,7 +29,7 @@ namespace Contraagent.Emitted
 /-! ## A question -/
 
 /-- A question with the value of one the current life holds is not appended again: the tool
-waits for the answer to the first question of the life with that value. -/
+asks the answer to the first question of the life with that value. -/
 theorem ask_same (maxAsks : Option Nat) (attempt : Nat) (session : String) (same : Nat → Bool)
     (log : List EmittedRow) (life : Nat) (current : currentLife log = some life) (running : complete life log = false)
     {number : Nat} (found : (List.range (asksOf life log).length).find? same = some number) :
@@ -169,7 +169,7 @@ theorem ask_within (maxAsks : Option Nat) (attempt : Nat) (session : String) (sa
   · rw [current] at at_; cases at_; rw [kept]; exact within
   · rw [current] at at_; cases at_; rw [asks, number]; simp
 
-/-- The question an ask answers `n` for, the one the tool waits for the answer to, is the
+/-- The question an ask answers `n` for, the one the tool asks the answer to, is the
 question numbered `n` of its life in every later log. -/
 theorem Reachable.asked_numbered {capOf askCapOf : Nat → Option Nat} {log later : List EmittedRow}
     {maxAsks : Option Nat} {attempt : Nat} {session : String} {same : Nat → Bool} {n life : Nat}

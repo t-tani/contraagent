@@ -149,6 +149,12 @@ class PythonTaskRunner:
         if ask is not None:
             ask(task)
 
+    def end_asked(self, task: Task, asked: TaskResult) -> TaskResult:
+        """End the attempt of an agent task that stopped `asked` (`inner`'s `end_asked`, when it
+        has one; else `cancelled`): a Python task asks no question."""
+        ask = getattr(self._inner, "end_asked", None) if task.fn is None else None
+        return ask(task, asked) if ask is not None else TaskResult.cancelled(task)
+
     def contracts(self, task: Task) -> tuple[list[Any], list[Any]]:
         """(outputs, inputs) declared for `task`, by the task and by the adapter."""
         payload = task.payload

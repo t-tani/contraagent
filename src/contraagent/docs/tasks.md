@@ -227,7 +227,8 @@ resume uses its output. A flow call is closed when a sibling in its
 window (`Pipeline(deadline_s=, grace_s=)`), when it waits for what can never come, when flow code cancels its asyncio Task, or when
 the run ends before it returns. A task called with `.options(cancellable=True)` is cancelled once the flow call that
 created it and every flow call that waited for it were closed and no flow call
-waits for it. A queued one is not launched. A running agent task has its launch
+waits for it. A queued one is not launched. One that waits for an answer ends its attempt
+without a launch, as [Waiting for an answer](#waiting-for-an-answer) says. A running agent task has its launch
 stopped within a second, and no other hop, correction round or attempt of it
 launches; a backend that does not run its process through contraagent's
 `run_process` cannot be stopped, and its result is kept when it returns. A running
@@ -645,10 +646,10 @@ return_exceptions=True)`, or a child flow call for each item. When a flow call s
 waits while no task is queued or running and every other flow call waits too, what it
 waits for can never come. The run then closes it at once: `flow_calls.jsonl` records it
 `closed`, its error names the line where it waits, and a top flow call closed this
-way is in `RunReport.flow_errors`. Before it closes a flow call, the run sends an answer
-with no value to each question of a running task that nothing else would answer, as
-[Questions nothing else answers](#questions-nothing-else-answers) says, so that the task goes
-on to its result.
+way is in `RunReport.flow_errors`. A task that waits for an answer is still queued, so no
+flow call is closed while it waits: the run sends it an answer with no value when nothing else
+would answer it, as [Questions nothing else answers](#questions-nothing-else-answers) says, so
+that the task goes on to its result.
 
 A step of flow code between two `await`s that takes more than a second is logged:
 heavy work belongs in a Python task. The second counts flow code only, not what
@@ -1250,7 +1251,8 @@ reports a task table that sets it.
 A file is attributed to the task whose attempt ran when it changed, and a failed
 attempt removes the files it created. Two tasks whose patterns may cover the same
 files therefore never run at once: they **conflict**, and the queue starts neither
-while the other runs. Their patterns are compared, not the files, so `src/a*.py` and
+while the other runs, or while its attempt waits for an answer (see [Waiting for an
+answer](#waiting-for-an-answer)). Their patterns are compared, not the files, so `src/a*.py` and
 `src/*b.py` conflict, as `src/ab.py` fits both. They are read as a file system that
 tells names apart by neither case nor Unicode form reads them, with a `?` or a set
 read as `*`, so `Docs/**` and `docs/a.md` conflict too. Each pattern is relative to
@@ -1716,10 +1718,12 @@ rows in the same order; one that skips it gives the flow the rows it emitted.
 
 An agent task may need flow code to do something before it can go on: a review that may not
 run commands needs the tests run, or an agent needs an analysis that only another kind may
-make. The task then asks flow code a question while it runs, and waits for the answer. Flow
-code reads the question as it comes, does the work, in a Python task or in another agent task,
-and sends the answer, which the session that asked is handed, so it keeps what it learned before
-it asked. The stub agent asks questions with `contraagent.testing.asks`, as
+make. The task then asks flow code a question. Flow code reads the question as it comes, does
+the work, in a Python task or in another agent task, and sends the answer. A task whose agent
+ends its turn before the answer came stops and waits for it, queued, without its slot, and then
+goes on with the same attempt in the same session, as [What the coding agent
+does](#what-the-coding-agent-does) and [Waiting for an answer](#waiting-for-an-answer) say. The
+stub agent asks questions with `contraagent.testing.asks`, as
 [Testing](testing.md#test-the-stub-agent) shows. Work that can go on without the answer needs no question: the task emits a
 row and goes on, and flow code sends it a notice once it knows more, as [Notices from flow
 code](#notices-from-flow-code) shows. A resume never skips a task that got an answer, as
@@ -1731,7 +1735,9 @@ answer that has a value an instance of the second; each model has fields, since 
 JSON object. Define them at the top level of an importable module, as an output model:
 `contraagent check` reports a model that it cannot import. `agent_task` raises `TypeError` for
 one model without the other, and for a light launch (`tools=()`), which has no MCP server to
-ask through. The schemas of the two models are part of the kind's digest, and the call file
+ask through. A role that names its tools (`tools:`) names `mcp__contraagent__ask` among them,
+or `agent_task` raises `PluginError`, as for [rows a task emits](#rows-a-task-emits-while-it-runs).
+The schemas of the two models are part of the kind's digest, and the call file
 holds them (`asks`). In the example, a review that runs no command asks flow code to run the
 tests it names:
 
@@ -1758,8 +1764,9 @@ asks.aclose()` stops it at once. An `Asks` that a `break` leaves open closes as 
 ends. Closing it cancels nothing: the task runs on.
 
 `ask.answer(value)` sends the answer, an instance of the kind's `answers` model, and returns
-nothing. It does not wait: it appends the answer to the task's notices log and returns, and
-the session that asked is handed the answer as it asks for it. Flow
+nothing. It does not wait: it appends the answer to the task's notices log, which lets the
+task run again when it waits for that answer, and returns. A session of the life that asked is
+handed the answer as it asks for it. Flow
 code answers each question once. A second answer raises `RuntimeError`, as does an answer to a
 question that the run answered already with no value, as the next two sections say. A value
 that is not an instance of the `answers` model raises `TypeError`. When the notices log cannot
@@ -1771,9 +1778,107 @@ question of the review names in a Python task, whose output is the answer:
 
 ::code{file="examples/ask/flow.py" from="#: The command that runs tests" to="async def review_all("}
 
-The review waits while `run_tests` runs. `review_all` reviews several changes at once, each in
-a flow call of its own, which calls its review and reads the review's questions.
-[Testing](testing.md#test-the-stub-agent) shows how a test makes the stub agent ask.
+The review waits, holding no slot, while `run_tests` runs. `review_all` reviews several
+changes at once, each in a flow call of its own, which calls its review and reads the review's
+questions. [Testing](testing.md#test-the-stub-agent) shows how a test makes the stub agent ask.
+
+### What the coding agent does
+
+The coding agent asks through the `ask` tool of contraagent's own MCP server, which each launch
+of the kind has, as a kind that emits rows has the `emit` tool;
+[Coding agents](agents.md) says how each agent allows it. The tool's arguments are the
+question's fields, and the tool checks them against the `asks` model, as `emit` checks a row.
+The tool returns at once and never waits. When the task's notices log holds the answer to the
+question, the tool returns it: the answer's JSON, said to be flow code's answer to the question
+of that number. For an answer with no value, it says that the question has no answer and that
+the agent goes on without one. When the log holds no answer yet, the tool says that flow code
+answers it later, that the agent ends its turn now, and that it calls `ask` again with the same
+question once its session resumes. The prompt of the task says the same. A stop hook that
+checks the output lets the agent end its turn while the task's life holds a question whose
+answer no session was handed: the output is checked once a session ends its work.
+
+Once the answer comes, the run resumes the same session on the same route in an **answer
+round**. Its prompt says, in one sentence, that flow code answered the question of that number,
+and that `ask` with the same question reads it. An answer round is a round of the attempt, as a
+correction round and a continuation round are: the corrections that the attempt may still make
+(`max_corrections`), its continuation rounds, its spend and its tokens go on counted with those
+before it, and the journal row of the attempt counts it in `rounds` and in `answer_rounds`.
+
+The answer round is a round of the attempt's walk of its [failover chain](routing.md), on the
+hop that its session ran on. Before it launches, it asks what every round asks. When the
+task's spend cap or the run spend cap leaves no room, the attempt ends with the stop `budget`:
+its result is that of the launch that asked, with the hops and the cost of the attempt, and its
+reason names the cap. When the credential of the hop rests now, the hop is passed over, and the
+attempt goes on in a fresh session on the next hop. When every hop rests, the task is deferred,
+as a task is that launches nothing. A 429 of the answer round and its success reach the kind's
+breaker, and an answer round that fails moves the task to the next hop, as a launch of any hop
+does; the task's retries apply after the last hop.
+
+A resumed session reads its whole conversation again. Each answer round therefore costs the
+input tokens of the conversation so far, a large part of them at the price of cached input on
+an agent that caches it. A task that asks several questions one at a time pays this once for
+each answer round; a task that asks every question it has before it ends its turn pays it once,
+since the tool records each question and the agent may ask the next one before it ends its turn.
+
+When the session cannot go on, as when its agent cannot resume it or its credential rests
+now, the attempt goes on in a fresh session, as a fresh hop does. Its prompt tells it the rows that the task emitted in its current life, the questions it
+asked and the answers handed to them, so that it does none of that again, and it asks again,
+with the same JSON, the question that the task waited for, and reads the answer. Every coding
+agent that contraagent runs resumes a session, as [Coding agents](agents.md) says, so this
+happens only when the agent reported no session or the session cannot be found again. A fresh
+hop or a fresh attempt is told the same.
+
+### Waiting for an answer
+
+A task does not keep its place among the running tasks while it waits for an answer. When its
+agent ends its turn while the task's current life holds a question whose answer no session was
+handed, the run of the task ends with the stop `asked`. It does not matter which session asked
+the question: a fresh session may ask again the question of an earlier one. The answer may be
+in the task's notices log already, sent after the `ask` tool told the agent to end its turn, and
+the queue then starts the task again at once. The attempt does not wait again for a question
+whose answer round it gave: when the agent of that round does not read the answer, its output is
+checked as the round ends. This ends neither the task nor its attempt:
+the run writes no journal row for it, and the queue puts the task back at the head of the queue,
+marked as waiting for the answer to that question (`TaskResult.question` holds its number).
+While the mark holds, the queue does not start the task, and nothing of it runs. The task holds
+no slot, no place under its kind's cap and no part of the run spend cap, so other tasks start in
+its place, such as the task that does the work of the answer.
+
+The task still keeps what only its attempt may hold, for its attempt goes on. Each name it
+claims stays held, so a task that claims the same name waits for room as it would wait while the
+task runs. The files of its `changes` stay its own: a task whose `changes` may cover the same
+files does not start until the attempt ends, so each file is attributed to the attempt that
+changed it, as [Files a task changes](#files-a-task-changes) says. The work of the answer should
+therefore claim no name and change no file of the task that asks. When it does, it can start
+only after the attempt ends, so the run answers the question with no value, as [Questions
+nothing else answers](#questions-nothing-else-answers) says, and the work starts once the task
+that asked ended.
+
+The answer removes the mark. As the run appends an answer to that question to the task's
+notices log, flow code's or one with no value, the queue starts the task again once a slot is
+free and its kind's cap has room, and its attempt goes on in an answer round: the queue counts
+no new attempt, the progress log says `[continued]`, and the task's spend, its life of emitted
+rows and questions, and its notices go on as they were. A time box, a rest of a route and the
+run spend cap decide whether an attempt may begin, so none of them stops a task that waits: its
+time box may close and the run may spend its run spend cap while it waits, and the queue still
+starts it again once the answer came. Its answer round launches only while the task's spend cap
+and the run spend cap leave room, and only on a credential that does not rest, as any round of
+its walk does. The session that waited is kept on its coding agent while the task waits, and
+discarded once the task ends, or once the run ends while the task still waits. A
+question equal to one that its life asked before is that question, so the task that asks it
+again finds the answer. A task that waits for an answer and then waits again for the next
+question gives up its place each time.
+
+A cancel of a task that waits for an answer, `cancellable=True` and no flow call waiting for it
+any longer, ends its attempt at once. No round of it launches, and its session is discarded. Its
+result has the stop `cancelled`, and its journal row holds the launches that ran before the
+question. The files it created under its `changes` patterns are removed, as those of any failed
+attempt are. A cancel that comes as a running task ends its turn on a question ends the attempt in
+the same way.
+
+An invocation of the run that ends while a task waits, as on Ctrl-C, leaves no result of the
+task: its in-flight marker stays and the journal holds no row of it, so a resume runs the task
+again, as it runs every task that has no row of a finished attempt.
 
 ### Questions that no flow call reads
 
@@ -1791,21 +1896,23 @@ no value already, and an answer to one of them raises `RuntimeError`.
 
 A flow call can wait for a task while that task waits for the answer that the same flow call
 would send: it awaits the task before it reads the task's questions, or the work of the answer
-needs a task that waits too. Neither wait would end. The run therefore answers such questions
+needs a task that waits too, or a name or a file that the waiting task holds. Neither wait would
+end. The run therefore answers such questions
 itself. When no flow code is ready to run, no row, question or result is still to reach flow
-code, and every task the flow created that has not given its result yet, queued or running,
-has a question with no answer, the run
-answers each question with no answer, with no value; the task's notices log records it as
-`no_answer`. The run does so before it closes any flow call, so the tasks go on to their
-results, and the flow calls that wait for them get them. An answer with no value that cannot be
-written, as on a full disk, `no_reader` or `no_answer`, leaves its question with no answer, and
-a later close answers it. A flow call that still waits after
-that, for what can never come, is closed as [Flows that depend on
-results](#flows-that-depend-on-results) says.
+code, no task runs, no task waits for its retry, and each queued task waits for an answer, waits
+for a task that it comes after, or is kept from starting only by the claims and the files that
+the waiting tasks hold, or by the starvation guard (`overdue_s`) for such a task, one of them for
+an answer, the run answers the question that each waiting task waits for, with no value, in the order of
+the queue; the task's notices log records it as `no_answer`. The tasks then go on to their
+results, the tasks they kept from starting start once they ended, and the flow calls that wait
+for them get them. An answer with no value that cannot be written, as on a full disk,
+`no_reader` or `no_answer`, changes nothing: its task still waits, and the run answers it again
+later. A flow call that still waits after that, for what can never come, is closed as [Flows
+that depend on results](#flows-that-depend-on-results) says.
 
-While another task runs or is queued, the run answers nothing so, for that task's result may
-let flow code go on. A flow call that waits for the task it must answer then waits as long as
-the other tasks run. The answer with no value is given to the task as any answer is, and the
+While another task runs, waits for its retry or can start, the run answers nothing so, for that
+task's result may let flow code go on. A flow call that waits for the task it must answer then
+waits as long as the other tasks run. The answer with no value is given to the task as any answer is, and the
 task goes on without what it asked for. Flow code that wants the work done reads the questions
 in the flow call that calls the task, and awaits the task once the questions end, as
 `review_change` does.
@@ -1834,8 +1941,8 @@ a whole number of 1 or more; `[defaults]` does not. `agent_task` raises `TypeErr
 `max_asks` without the two models, and `contraagent check` warns of a `max_asks` in the task
 table of a kind that asks no questions. Past the cap, a new question is refused. A
 question with the same JSON as one that the life asked before, in the same session or in an
-earlier one, is no new question: nothing is recorded again, and the agent waits for the answer
-to the first. With no cap, a task may ask questions for as long as it runs. The tasks that
+earlier one, is no new question: nothing is recorded again, and the agent is given the answer
+to the first, when it has one. With no cap, a task may ask questions for as long as it runs. The tasks that
 flow code creates for the questions are tasks of the run as any other, so a [run spend
 cap](routing.md#budgets) bounds their cost with the rest of the run. The caps of notices
 (`max_notices`, `max_notice_length`) do not apply to answers: the cap of questions bounds

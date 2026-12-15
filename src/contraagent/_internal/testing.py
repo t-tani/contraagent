@@ -143,17 +143,17 @@ def fails(stop: Stop = Stop.ERROR, reason: str = "stub: scripted failure", *, em
 
 def asks(question: Any, then: Callable[[Any], Any]) -> Reply:
     """Ask flow code `question`, a pydantic model or its JSON (a dict), for a task whose kind asks
-    questions (`agent_task(asks=)`), and wait for the answer: the question is checked against the
-    kind's model and appended to the task's emitted rows log as a question of the launch's
-    session, or refused, the stub reads the task's notices log until the answer comes, and the
-    transcript shows the call and the answer. Then
-    the launch goes on with what `then(answer)` returns, a reply (another `asks(...)` asks the next
-    question) or a value to write: `answer` is the answer's JSON (a dict), or None when the run
-    answered with no value (no flow call read the task's questions, or nothing else could answer
-    it) or refused the question. A question equal to one the task's life asked before waits for
-    the answer to that one. The launch waits for the answer at most its `timeout_s`, and then
-    ends `timeout`; it fails when the run ends the task meanwhile, or when its kind asks no
-    questions."""
+    questions (`agent_task(asks=)`): the question is checked against the kind's model and
+    appended to the task's emitted rows log as a question of the launch's session, or refused, and
+    the transcript shows the call. When the task's notices log holds the answer, the launch goes
+    on with what `then(answer)` returns, a reply (another `asks(...)` asks the next question) or a
+    value to write: `answer` is the answer's JSON (a dict), or None when the run answered with no
+    value (no flow call read the task's questions, or nothing else could answer it) or refused
+    the question. Else the launch ends its turn there, writing nothing: the task stops with the
+    stop `asked` and waits, queued, for the answer. Once the answer came, its attempt goes on with
+    the next reply of its script (a list's next reply, or a callable's next call): `asks` with the
+    same question finds it, a question equal to one the task's life asked before being that one,
+    and reads the answer. It fails when its kind asks no questions."""
     return Reply(question=question, then=then)
 
 
@@ -177,7 +177,8 @@ class StubLaunch:
     role: str | None
     #: 1-based count of this task's replies in this run: correction rounds, retries, hops and replies within a launch all count.
     n: int
-    #: True for a resumed round: a correction round, sent the failed checks, or a continuation round.
+    #: True for a resumed round: a correction round, sent the failed checks, a continuation round,
+    #: or an answer round, sent that flow code answered its question.
     resumed: bool
     #: The launch's prompt, or for a reply within the launch what the stop hook said.
     prompt: str
@@ -315,8 +316,9 @@ class StubAgent(Backend):
         fixed = self._fixed_example(record) and reply.stop is Stop.COMPLETED and call.output is not None
         objections: list[list[str]] = []
         left = _corrections_left(launch)
+        waits = reply.then is not None  # the turn ended on a question with no answer: no stop hook objects
         # A stop hook's objection to the example would get the same value back.
-        while reply.stop is Stop.COMPLETED and not fixed and self._continues_on_stop_hook():
+        while reply.stop is Stop.COMPLETED and not fixed and not waits and self._continues_on_stop_hook():
             try:
                 said = self._stop_hooks(launch, active=bool(objections), deadline=started + launch.limits.timeout_s)
             except _PastTimeout:
@@ -370,7 +372,7 @@ class StubAgent(Backend):
         while reply.then is not None:
             answered = self._ask(launch, call, record, reply)
             if isinstance(answered, Reply):
-                return answered
+                return answered  # a failure, or `reply` itself: the turn ends on its question
             got = reply.then(answered[0])
             reply = got if isinstance(got, Reply) else writes(got)
             refused = self._emit_rows(launch, call, record, reply)
@@ -437,12 +439,10 @@ class StubAgent(Backend):
     def _ask(self, launch: Launch, call: CallFile, record: StubLaunch, reply: Reply) -> Reply | tuple[Any]:
         """Ask the question of `reply` (`asks`) through the code of the `ask` tool
         (`mcp_server.Asker`), as the launch's session (its `CONTRAAGENT_SESSION`, whose id begins
-        with its attempt), and wait for the answer, reading the task's notices log as the tool
-        does: the answer's JSON, or None for an answer with no value or a refused question, in a
-        tuple. A failing reply when the task's kind asks no questions (its call file has no
-        `asks`), when the run ended the task meanwhile, or when no answer came within the
-        launch's `timeout_s`."""
-        deadline = time.monotonic() + launch.limits.timeout_s
+        with its attempt), and read the answer in the task's notices log as the tool does: the
+        answer's JSON, or None for an answer with no value or a refused question, in a tuple;
+        `reply` itself when there is no answer yet, the launch then ending its turn on it. A
+        failing reply when the task's kind asks no questions (its call file has no `asks`)."""
         session = launch.env.get(envvars.SESSION, "")
         attempt = session.partition(".")[0]
         if call.asks is None or not attempt.isdigit():
@@ -454,19 +454,12 @@ class StubAgent(Backend):
             asked_before = self._asks[call.key] = self._asks.get(call.key, 0) + 1
         cid = f"{call.key}-{record.n}-ask-{asked_before}"
         asked = asker.ask(arguments)
-        if asked.seq is None or asked.life is None:
-            self._tool_call(launch, cid, mcp_server.ASK_TOOL, arguments, asked.text, True)
+        self._tool_call(launch, cid, mcp_server.ASK_TOOL, arguments, asked.text, asked.error)
+        if asked.error:
             return (None,)
-        while (answer := asker.answer(asked.life, asked.seq)) is None:
-            if asker.ended():
-                self._tool_call(launch, cid, mcp_server.ASK_TOOL, arguments, "the run ended this task", True)
-                return fails(reason=f"stub: the run ended {call.key} while it waited for the answer to question {asked.seq}")
-            if time.monotonic() > deadline:
-                self._tool_call(launch, cid, mcp_server.ASK_TOOL, arguments, "no answer yet", True)
-                return Reply(stop=Stop.TIMEOUT, reason=f"stub: no answer to question {asked.seq} came within the launch's timeout_s")
-            time.sleep(_ASK_POLL_S)
-        self._tool_call(launch, cid, mcp_server.ASK_TOOL, arguments, answer.text, False)
-        return (None if answer.text in (notices.NO_READER, notices.NO_ANSWER) else json.loads(answer.text),)
+        if asked.handed is None:  # no answer yet: the turn ends on the question
+            return reply
+        return (None if asked.handed in (notices.NO_READER, notices.NO_ANSWER) else json.loads(asked.handed),)
 
     def _stop_hooks_file(self) -> str | None:
         """The rendered hooks file whose Stop hooks the coding agent this stub plays runs,
@@ -640,7 +633,6 @@ def _corrections_left(launch: Launch) -> int:
 
 
 #: How often the stub reads the notices log for the answer it waits for.
-_ASK_POLL_S = 0.02
 
 
 class _PastTimeout(Exception):
@@ -696,6 +688,8 @@ def _text_of(value: Any, format: str = "json") -> str:
 
 
 def _describe(reply: Reply) -> str:
+    if reply.then is not None:
+        return "ended its turn to wait for the answer to its question"
     if reply.stop is not Stop.COMPLETED:
         return f"{reply.stop.value}: {reply.reason}"
     return "wrote the output" if reply.output is not _UNSET else "wrote nothing"

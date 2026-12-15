@@ -123,38 +123,58 @@ theorem pass_running_prefix (cfg : QueueConfig) (env : QueueEnv) (now : Time) (s
   rw [← same]
   exact sweep_running_prefix cfg env now _ _ _ _
 
-/-- Going down the order starts no task while the runner defers every task. -/
+/-- Going down the order begins no attempt while the runner defers every task: the tasks that run
+after it are those that ran, then tasks whose attempt goes on, which no deferral holds back. -/
 theorem sweep_deferred_running (cfg : QueueConfig) (env : QueueEnv) (now : Time) (late : List (String × Deferral))
     (deferred : ∀ task, (env.deferral task).isSome = true) :
-    ∀ (order : List QueueEntry) (w : Sweep) (s : QueueState), (sweep cfg env now late order w s).running = s.running := by
+    ∀ (order : List QueueEntry) (w : Sweep) (s : QueueState), ∃ more : List QueueEntry,
+      (sweep cfg env now late order w s).running = s.running ++ more ∧ ∀ r ∈ more, r.question.isSome = true := by
   intro order
   induction order with
-  | nil => intro w s; unfold sweep; rfl
+  | nil => intro w s; exact ⟨[], by unfold sweep; simp, by simp⟩
   | cons e rest ih =>
     intro w s
     unfold sweep
     split
     · split
-      · dsimp only
-        exact deferAll_running env s _
-      · rfl
+      · exact ⟨[], by simpa using deferAll_running env s _, by simp⟩
+      · exact ⟨[], by simp, by simp⟩
     · split
       · exact ih w s
-      · repeat' split
-        all_goals first
-          | exact ih _ s
-          | exact (ih _ _).trans (defer_running env _ _ _)
-          | (rename_i none_ _
-             exact absurd none_ (Option.isSome_iff_ne_none.mp (deferred _)))
+      · rename_i _ found isFound
+        split
+        · exact ih w s
+        split
+        · exact ih w s
+        split
+        · split <;> exact ih _ s
+        split
+        · exact ih w s
+        split
+        · obtain ⟨more, eq, cont⟩ := ih _ _
+          exact ⟨more, eq.trans (by rw [defer_running env _ _ _]; rfl), cont⟩
+        · rename_i none_
+          by_cases goes : found.question.isSome = true
+          · obtain ⟨more, eq, cont⟩ := ih _ _
+            refine ⟨_ :: more, by rw [eq, List.append_assoc]; rfl, ?_⟩
+            intro r mem
+            rcases List.mem_cons.mp mem with is | mem
+            · rw [is]
+              exact goes
+            · exact cont r mem
+          · simp only [goes, Bool.false_eq_true, ↓reduceIte] at none_
+            exact absurd none_ (Option.isSome_iff_ne_none.mp (deferred _))
 
-/-- A pass starts no task while the runner defers every task: the tasks that run are those that
-ran. -/
+/-- A pass begins no attempt while the runner defers every task: the tasks that run are those that
+ran, then tasks whose attempt goes on. -/
 theorem pass_deferred_running (cfg : QueueConfig) (env : QueueEnv) (now : Time) (s : QueueState)
-    (deferred : ∀ task, (env.deferral task).isSome = true) : (pass cfg env now s).running = s.running := by
+    (deferred : ∀ task, (env.deferral task).isSome = true) : ∃ more : List QueueEntry,
+      (pass cfg env now s).running = s.running ++ more ∧ ∀ r ∈ more, r.question.isSome = true := by
   unfold pass
   dsimp only
-  rw [sweep_deferred_running cfg env now _ deferred]
-  exact deferAll_running env s _
+  obtain ⟨more, eq, cont⟩ := sweep_deferred_running cfg env now _ deferred _ {} (markReady now (deferClosed cfg env now s))
+  exact ⟨more, eq.trans (by rw [show (markReady now (deferClosed cfg env now s)).running = s.running from
+    deferAll_running env s _]), cont⟩
 
 /-- In every state a queue reaches, at most as many tasks run as its size, or one when its size
 is 0. -/
@@ -171,6 +191,7 @@ theorem Reachable.running_le {cfg : QueueConfig} {s : QueueState} (reached : Rea
     · rw [same]; exact ih
     · rw [fewer]; exact Nat.le_trans (List.length_filter_le _ _) ih
   | gaveUp env s _ ih => rw [giveUp_running env s]; exact ih
+  | woken s key question _ ih => exact ih
 
 /-- info: 'Contraagent.Reachable.running_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
