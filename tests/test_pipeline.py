@@ -194,25 +194,27 @@ def test_on_attempt_gets_the_attempts_the_runner_does_not_return(tmp_path):
 def test_the_queue_journals_the_result_an_agent_runner_returns_as_it_ends_the_task(tmp_path):
     """The journal row of the result an agent task's runner returns is written as the queue ends
     the task, on the queue's thread, so the journal holds the rows in the order the queue ended the
-    tasks; those of the attempts before it are written as each fresh attempt follows."""
+    tasks; those of the attempts before it are written as each fresh attempt follows, and mark no
+    result (`followed`)."""
     backend = StubBackend(lambda launch, n: Stop.ERROR if n == 1 else Stop.COMPLETED)
     run, runner, _ = build(tmp_path, backend)
     runner.configs["read"] = runner.configs["read"].with_(retries=1, retry_backoff_base=0.0)
-    written: list[tuple[str, int, bool]] = []
-    record = run.record_attempt
+    written: list[tuple[str, int, bool, bool]] = []
+    record = run._journal_attempt
 
-    def recording(result):
-        written.append((result.task.key, result.task.attempt, threading.current_thread() is threading.main_thread()))
-        record(result)
+    def recording(result, *, followed):
+        written.append((result.task.key, result.task.attempt, threading.current_thread() is threading.main_thread(), followed))
+        record(result, followed=followed)
 
-    run.record_attempt = recording  # type: ignore[method-assign]
+    run._journal_attempt = recording  # type: ignore[method-assign]
     q = run.queue(RetryingRunner(runner, on_attempt=run.record_attempt), max_concurrent=1)
     q.add(Task("read", unit="u", key="read-u"))
     q.add(Task("write", unit="u", key="write-u", after=("read-u",)))
     q.run()
-    assert written == [("read-u", 0, False), ("read-u", 1, True), ("write-u", 0, True)]
-    rows = [(r["key"], r["attempt"], r["stop"]) for r in run.rows()]
-    assert rows == [("read-u", 0, "error"), ("read-u", 1, "completed"), ("write-u", 0, "completed")]
+    assert written == [("read-u", 0, False, True), ("read-u", 1, True, False), ("write-u", 0, True, False)]
+    rows = [(r["key"], r["attempt"], r["stop"], r["attempt_id"]) for r in run.rows()]
+    assert [row[:3] for row in rows] == [("read-u", 0, "error"), ("read-u", 1, "completed"), ("write-u", 0, "completed")]
+    assert run.journal.attempt_of("read-u") == rows[1][3]  # the row of the result the queue ended
 
 
 def test_the_queue_journals_the_result_of_an_agent_task_whose_runner_raised(tmp_path):

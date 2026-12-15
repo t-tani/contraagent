@@ -120,7 +120,7 @@ class Journal:
         #: begun. Set by the run; without it, no row names a life.
         self.life_of: Callable[[str], int | None] | None = None
         self._count: int | None = None  # the rows on disk, once counted (`count`)
-        # The id of the last row this process made of each key, by key (`attempt_of`).
+        # The id of the row this process made of the last result the queue ended, by key (`attempt_of`).
         self._attempts_here: dict[str, str] = {}
         self._cut = False  # an append raised: count the rows again after the next one
         self._count_lock = threading.Lock()
@@ -185,14 +185,19 @@ class Journal:
             **(self._row_extras(result) if self._row_extras else {}),
         )
 
-    def append(self, result: TaskResult, on_launch_error: Callable[[Exception], None] | None = None) -> JournalRow:
+    def append(
+        self, result: TaskResult, on_launch_error: Callable[[Exception], None] | None = None, *, followed: bool = False
+    ) -> JournalRow:
         """Append one row, plus the full `LaunchResult` when the attempt was an agent launch.
         Returns the row, on disk, and before it the output of an ok one. `on_launch_error(error)`:
-        the `LaunchResult` could not be written (the row was); without it, the error is raised."""
+        the `LaunchResult` could not be written (the row was); without it, the error is raised.
+        `followed`: a fresh attempt follows this one in the task's runner (`RetryingRunner`'s
+        `on_attempt`, a Python task's retry), so the row is of no result the queue ends, and
+        `attempt_of` does not name it."""
         row = self.row(result)
         if result.ok:
             self.flush_output(result.task)
-        self._append(row)
+        self._append(row, followed=followed)
         if result.launch_result is not None:
             try:
                 result.launch_result.record(self.launches_path)
@@ -206,9 +211,10 @@ class Journal:
         """Append a row made apart from an attempt (`Run.record_taken_over`)."""
         self._append(row)
 
-    def _append(self, row: JournalRow) -> None:
+    def _append(self, row: JournalRow, *, followed: bool = False) -> None:
         with self._count_lock:
-            self._attempts_here[row.key] = row.attempt_id  # the attempt the run gave, written or not
+            if not followed:  # the result the queue ended, written or not
+                self._attempts_here[row.key] = row.attempt_id
             held = self._held()
             try:
                 append_lines(self.path, [row.model_dump_json()], fsync=True)
@@ -226,9 +232,11 @@ class Journal:
         return self._count
 
     def attempt_of(self, key: str) -> str | None:
-        """The `attempt_id` of the last row this process made of `key` (`PipelineState.attempted`),
-        whether or not its append raised: what marks the result an `Arrivals` gives of the task
-        (`runs.arrivals`). None when it made none."""
+        """The `attempt_id` of the row this process made of the last result of `key` that the queue
+        ended (`PipelineState.attempted`), whether or not its append raised: what marks the result
+        an `Arrivals` gives of the task (`runs.arrivals`). Never the row of an attempt that a fresh
+        attempt followed in the task's runner (`append(followed=True)`): when that fresh attempt
+        launches nothing, the task is deferred, and that result has no row. None when it made none."""
         with self._count_lock:
             return self._attempts_here.get(key)
 

@@ -43,11 +43,11 @@ def failing_append(monkeypatch, key: str) -> list[str]:
     asked: list[str] = []
     append = Journal.append
 
-    def fake(self, result, on_launch_error=None):
+    def fake(self, result, on_launch_error=None, *, followed=False):
         asked.append(result.task.key)
         if result.task.key == key:
             raise OSError(28, "No space left on device")
-        return append(self, result, on_launch_error)
+        return append(self, result, on_launch_error, followed=followed)
 
     monkeypatch.setattr(Journal, "append", fake)
     return asked

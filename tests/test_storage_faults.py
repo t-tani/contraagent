@@ -429,7 +429,7 @@ def test_a_deferral_after_a_start_keeps_the_marker_only_of_a_task_whose_attempt_
     assert run(tmp_path, lambda: count("a"), resume=True).ok and calls == ["a"]
 
 
-def disk_full(self, result, on_launch_error=None):
+def disk_full(self, result, on_launch_error=None, *, followed=False):
     """`Journal.append` on a full disk."""
     raise OSError(errno.ENOSPC, "No space left on device")
 

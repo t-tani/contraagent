@@ -965,17 +965,19 @@ def install(rec: Recorder) -> None:
 
     real_journal_append = Journal.append
 
-    def journal_append(self: Any, result: TaskResult, on_launch_error: Any = None) -> Any:
+    def journal_append(self: Any, result: TaskResult, on_launch_error: Any = None, *, followed: bool = False) -> Any:
         touched("journal")
         size = _size(self.path)
+        rec._local.row = None
         with rec.write("journal", key=result.task.key, id=result.task.id) as step:
             failed = True
             try:
-                row = real_journal_append(self, result, on_launch_error)
+                row = real_journal_append(self, result, on_launch_error, followed=followed)
                 failed = False
                 return row
             finally:
-                row_id = self._attempts_here.get(result.task.key, "")
+                made = getattr(rec._local, "row", None)  # the row it made, written or not
+                row_id = made.attempt_id if made is not None else ""
                 line = getattr(rec._local, "line", 0)
                 grew = _size(self.path) - size
                 how = "whole" if grew >= line else "none" if grew <= 0 else "line" if grew >= line - 1 else "part"
@@ -990,10 +992,10 @@ def install(rec: Recorder) -> None:
 
     real_row_append = Journal._append
 
-    def row_append(self: Any, row: Any) -> None:
+    def row_append(self: Any, row: Any, *, followed: bool = False) -> None:
         rec._local.line = len(row.model_dump_json().encode("utf-8")) + 1
         rec._local.row = row
-        real_row_append(self, row)
+        real_row_append(self, row, followed=followed)
 
     rec._patch(Journal, "_append", row_append)
 
@@ -1024,22 +1026,22 @@ def install(rec: Recorder) -> None:
 
         rec._patch(run_module.Run, name, marking)
 
-    real_record = run_module.Run.record_attempt
+    real_record = run_module.Run._journal_attempt
 
-    def record_attempt(self: Any, result: TaskResult) -> None:
+    def journal_attempt(self: Any, result: TaskResult, *, followed: bool) -> None:
         trace = rec.current
         if trace is None or trace.run is not self:
-            return real_record(self, result)
+            return real_record(self, result, followed=followed)
         before = self._failures.get(layout.JOURNAL, 0)
         with rec.write("journal", key=result.task.key, id=result.task.id) as step:
-            real_record(self, result)
+            real_record(self, result, followed=followed)
             if step is not None and self._failures.get(layout.JOURNAL, 0) > before:
                 step.of["rowFailed"] = True  # the run's own record: its row could not be written
                 if step.kind == "write":
                     step.of.setdefault("written", "none")
         return None
 
-    rec._patch(run_module.Run, "record_attempt", record_attempt)
+    rec._patch(run_module.Run, "_journal_attempt", journal_attempt)
 
     real_teardown = run_module.Run.teardown
 

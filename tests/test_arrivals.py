@@ -6,6 +6,7 @@ and a resume follows (`runs.arrivals`)."""
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,8 @@ from contraagent._internal.backends.process import stop_requested
 from contraagent._internal.contracts import mcp_server
 from contraagent._internal.runs import arrivals as arrivals_log
 from contraagent._internal.runs import files, layout
-from contraagent.engine import ArrivalItem, ArrivalRow, FlowDriver, RecordedArrival
+from contraagent.backends import Stop
+from contraagent.engine import ArrivalItem, ArrivalRow, FlowDriver, RecordedArrival, RetryingRunner
 from contraagent.monitor import Monitor
 from contraagent.testing import StubAgent, fails, writes
 
@@ -836,6 +838,46 @@ def test_a_record_marks_each_result_with_the_attempt_id_of_its_journal_row(tmp_p
     [row] = log_rows(first.run_dir)
     [fixed] = [r for r in journal_rows(first.run_dir) if r["key"] == "fix-b"]
     assert len(fixed["attempt_id"]) == 32 and row["mark"] == fixed["attempt_id"]
+
+
+fund = agent_task("fund", instructions="Fund.", output=Report, max_budget_usd=0.5, **BUDGET)
+
+
+def test_a_result_deferred_after_a_retried_attempt_is_marked_with_no_attempt(tmp_path: Path, monkeypatch):
+    """The first attempt of `a` fails and a fresh one follows; while `a` waits for it, `b` spends
+    the rest of the run spend cap, so the fresh attempt launches nothing and `a` is deferred. The
+    flow gets that deferral, of which the run made no journal row: the record marks it with no
+    attempt, not with the attempt before it, whose row the journal holds."""
+    spend = tmp_path / "runs" / "r" / layout.SPEND
+    retrying = threading.Event()
+
+    def backoff(base: float, attempt: int) -> float:  # `a` waits for its fresh attempt until `b` spent
+        retrying.set()
+        assert wait_for(lambda: spend.exists() and any(r.get("key") == "fund-b" and "charged" in r for r in files.read_rows(spend)))
+        return 0.0
+
+    def spends(launch: Any) -> Any:
+        assert retrying.wait(10)
+        return writes(Report(count=1), cost_usd=1.0)
+
+    async def flow() -> int:
+        return len([item async for _, item in arrivals(fund("a"), fund("b"))])
+
+    monkeypatch.setattr(RetryingRunner, "backoff", staticmethod(backoff))
+    agent = StubAgent({"fund-a": [fails(Stop.API_ERROR), writes(Report(count=1))], "fund-b": spends})
+    run = Pipeline(
+        PipelineConfig({}),
+        runs_dir=tmp_path / "runs",
+        backends=agent.backends(),
+        cwd=tmp_path,
+        log=lambda line: None,
+        max_concurrent=2,
+        max_run_spend_usd=1.0,
+    ).run(flow, run_id="r")
+    assert run.value == 2
+    assert [(r["key"], r["stop"]) for r in journal_rows(run.run_dir)] == [("fund-a", "api_error"), ("fund-b", "completed")]
+    [funded] = [r for r in journal_rows(run.run_dir) if r["key"] == "fund-b"]
+    assert {r["key"]: r["mark"] for r in log_rows(run.run_dir)} == {"fund-b": funded["attempt_id"], "fund-a": None}
 
 
 def test_a_resume_after_a_resume_from_another_run_follows_only_the_attempts_the_record_names(tmp_path: Path):

@@ -841,10 +841,19 @@ class Run:
         (`_keep_marker`): the next resume finds no row of the task after the place the
         marker holds, and runs it again, or judges it by the row when the write left the
         whole of it on disk after all. A `LaunchResult` that cannot be written to
-        `launches.jsonl` gets the warning line only."""
+        `launches.jsonl` gets the warning line only.
+
+        A fresh attempt follows the attempt, so its row marks no result that flow code is given
+        (`Journal.attempt_of`): when the fresh attempt launches nothing, the task is deferred,
+        and the queue journals no row of it."""
+        self._journal_attempt(result, followed=True)
+
+    def _journal_attempt(self, result: TaskResult, *, followed: bool) -> None:
+        """Journal `result` as `record_attempt` says: of an attempt a fresh attempt follows in its
+        task's runner (`followed`), or of a result the queue ended (`_journal_queue_result`)."""
         key = result.task.key
         try:
-            row = self.journal.append(result, on_launch_error=lambda exc: self._record_failed(layout.LAUNCHES, exc, key))
+            row = self.journal.append(result, on_launch_error=lambda exc: self._record_failed(layout.LAUNCHES, exc, key), followed=followed)
         except Exception as exc:  # the task's result stands; the run fails at its end
             with self._failures_lock:
                 self._row_failed.add(key)
@@ -1130,8 +1139,8 @@ class Run:
         """Journal the result of each attempt the queue ends (`on_result`): the one an agent
         task's runner or a Python task's returned, the `launch_failed` the queue makes of a runner
         that raised, and the queue's own result of a task it cancelled while the task was queued
-        (attempt 0)."""
-        self.record_attempt(res)
+        (attempt 0). `Journal.attempt_of` names its row."""
+        self._journal_attempt(res, followed=False)
 
     def _on_event(self, event: str, task: Task | None, **fields) -> None:
         """What the run does with an event of its queue, as `lean/Contraagent/Pipeline/Pipeline.lean`
