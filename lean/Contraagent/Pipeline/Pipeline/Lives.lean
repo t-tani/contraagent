@@ -223,7 +223,7 @@ theorem Since.drive {cfg : PipelineConfig} {began s : PipelineState} (h : Since 
     (driver : FlowDriverState) (made : List Task) : Since cfg began (s.drive cfg env driver made) := by
   unfold PipelineState.drive
   dsimp only
-  exact Since.cancelEach cfg env _ _ ((h.same (t := { s with driver := driver }) rfl rfl rfl).withQueue env _)
+  exact Since.cancelEach cfg env _ _ ((h.same (t := (s.withDriver cfg env driver)) rfl rfl rfl).withQueue env _)
 
 theorem Since.taskCall {cfg : PipelineConfig} {began s : PipelineState} (h : Since cfg began s) (env : PipelineEnv)
     (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
@@ -257,6 +257,11 @@ theorem Reachable.since {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | iterate env _ _ _ _ ih => exact ih.drive env _ _
   | nextRow env _ _ _ ih => exact ih.drive env _ _
   | closeRows env _ _ ih => exact ih.drive env _ _
+  | arrivals env _ _ _ _ ih => exact ih.drive env _ _
+  | addSource env _ _ _ _ ih => exact ih.drive env _ _
+  | nextArrival env _ _ _ ih => exact ih.drive env _ _
+  | closeArrivals env _ _ ih => exact ih.drive env _ _
+  | started env _ _ _ ih => exact ih.drive env _ _
   | pass env _ ih => exact ih.withQueue env _
   | done env _ _ _ _ _ _ _ _ _ ih => exact ih.withQueue env _
   | giveUp env _ ih => exact ih.withQueue env _

@@ -104,7 +104,9 @@ for another port).
 - A flow awaits task calls and flow calls, with `await`, `asyncio.gather` and
   `asyncio.TaskGroup`; not `asyncio.wait`, `as_completed`, `shield`, `Queue` or
   `Event`. They are not refused, but a branch on what finished first takes another
-  path on a resume. A flow call that waits for what nothing will answer is closed
+  path on a resume. A flow that decides by what finished first reads the tasks through
+  `contraagent.arrivals`, which records that order for a resume, as
+  [Choosing by arrival order](tasks.md#choosing-by-arrival-order) says. A flow call that waits for what nothing will answer is closed
   once no task is left to run, with an error that names the line where it waits.
 - A failed task stops the rest of the flow call that awaits it, also work that does
   not need its output. One flow call per unit, gathered with
@@ -115,15 +117,18 @@ for another port).
 - Flow code does not call `Pipeline.run` or `asyncio.run`: both raise inside a
   flow. Async code outside a flow runs a pipeline with
   `await Pipeline(config).run_async(flow, ...)`.
-- Flow code does not branch on the order in which tasks finish
-  (`asyncio.as_completed`, `FIRST_COMPLETED`): a resumed run finishes them in
-  another order. `asyncio.gather(..., return_exceptions=True)`, inspected by
-  position, tolerates failures in the same way in every run.
+- Flow code does not branch on the order in which tasks finish through
+  `asyncio.as_completed` or `FIRST_COMPLETED`: a resumed run finishes them in
+  another order. A branch on that order goes through `contraagent.arrivals`, whose
+  order a resume gives again while the tasks are skipped.
+  `asyncio.gather(..., return_exceptions=True)`, inspected by position, tolerates
+  failures in the same way in every run.
 - Flow code does not branch on the order in which the rows of different tasks come,
   or a row against another task's result, either: a resume gives the rows of a task it
   skips one after another, before its result. The rows of one task come in their order
   in every run, so a decision from them, such as a `break` after the first ten, takes
-  the same path. A count that several flow calls share does not.
+  the same path. A count that several flow calls share does not; a count kept as the
+  items of one `contraagent.arrivals` come does.
 - An `EmittedRows` is read in the flow call that called `pending.emitted()`: one given
   to a child flow call raises `RuntimeError` there. The child calls
   `pending.emitted()` itself, and reads every row from the first.

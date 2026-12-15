@@ -366,6 +366,11 @@ theorem Reachable.done_given {replay : List (Key × Nat)} {s : FlowDriverState} 
   | @iterate s call key _ ih => exact same ih (iterate_frame s call key).1
   | nextRow call id _ ih => exact same ih (nextRow_frame _ call id).toSameRows
   | closeRows id _ ih => exact same ih (closeRows_frame _ id).toSameRows
+  | arrivals call oracle marks sources _ ih => exact same ih (arrivals_frame _ call oracle marks sources).toSameRows
+  | addSource id source _ ih => exact same ih (addSource_frame _ id source).toSameRows
+  | nextArrival env call id _ ih => exact same ih (nextArrival_frame _ env call id).toSameRows
+  | closeArrivals id _ ih => exact same ih (closeArrivals_frame _ id).toSameRows
+  | started key _ ih => exact same ih (started_frame _ key).toSameRows
 
 /-- In every record the driver reaches whose `resultKeys` hold no key twice, every result
 given counts no row that was not given, and of each key the driver keeps at most one result
@@ -418,6 +423,11 @@ theorem Reachable.single {replay : List (Key × Nat)} {s : FlowDriverState} (h :
   | @iterate s call key _ ih => exact same ih (iterate_frame s call key).1
   | nextRow call id _ ih => exact same ih (nextRow_frame _ call id).toSameRows
   | closeRows id _ ih => exact same ih (closeRows_frame _ id).toSameRows
+  | arrivals call oracle marks sources _ ih => exact same ih (arrivals_frame _ call oracle marks sources).toSameRows
+  | addSource id source _ ih => exact same ih (addSource_frame _ id source).toSameRows
+  | nextArrival env call id _ ih => exact same ih (nextArrival_frame _ env call id).toSameRows
+  | closeArrivals id _ ih => exact same ih (closeArrivals_frame _ id).toSameRows
+  | started key _ ih => exact same ih (started_frame _ key).toSameRows
 
 /-- In a record the driver reaches whose queue gave it at most one result of each key, every
 result given to the flow code counts no row that was not given to it. -/

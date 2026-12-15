@@ -352,7 +352,7 @@ theorem FilesKeep.drive {cfg : PipelineConfig} {U : List Key}
       ((s.drive cfg env driver made).unbegun cfg) := by
   unfold PipelineState.drive
   dsimp only
-  refine keeps.cancelEach env _ _ ?_ (keeps.withQueue env (s := { s with driver := driver }) u h (extend_suffix _ _ _))
+  refine keeps.cancelEach env _ _ ?_ (keeps.withQueue env (s := (s.withDriver cfg env driver)) u h (extend_suffix _ _ _))
   rw [(extends_withQueue cfg env _ _).unfinished]
   exact u
 
@@ -454,6 +454,9 @@ theorem Reachable.files {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | create env _ reached _ ih => exact keeps.drive env reached.unfinished_began (ih keeps start) _ _
   | wait env _ _ reached _ ih => exact keeps.drive env reached.unfinished_began (ih keeps start) _ _
   | iterate env _ _ reached _ ih => exact keeps.drive env reached.unfinished_began (ih keeps start) _ _
+  | arrivals env _ _ reached _ ih => exact keeps.drive env reached.unfinished_began (ih keeps start) _ _
+  | addSource env _ _ reached _ ih => exact keeps.drive env reached.unfinished_began (ih keeps start) _ _
+  | started env _ reached _ ih => exact keeps.drive env reached.unfinished_began (ih keeps start) _ _
   | _ => rename_i reached ih; exact keeps.drive _ reached.unfinished_began (ih keeps start) _ _
 
 /-! ## The markers of the tasks that run -/
@@ -794,6 +797,15 @@ theorem Reachable.markersOnce {cfg : PipelineConfig} {began : PipelineState} {id
   | iterate env _ _ reached _ ih =>
     exact (markersOnce_keeps cfg _).drive (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) env
       reached.unfinished_began ih _ _
+  | arrivals env _ _ reached _ ih =>
+    exact (markersOnce_keeps cfg _).drive (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) env
+      reached.unfinished_began ih _ _
+  | addSource env _ _ reached _ ih =>
+    exact (markersOnce_keeps cfg _).drive (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) env
+      reached.unfinished_began ih _ _
+  | started env _ reached _ ih =>
+    exact (markersOnce_keeps cfg _).drive (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) env
+      reached.unfinished_began ih _ _
   | _ =>
     rename_i reached ih
     exact (markersOnce_keeps cfg _).drive (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) _
@@ -1075,6 +1087,18 @@ theorem Reachable.markers_below {cfg : PipelineConfig} {began : PipelineState} {
       (Q := fun _ journal inflight _ _ => ∀ m ∈ inflight, m.2 ≤ (journalRows cfg.format journal).length) env
       reached.unfinished_began ih _ _
   | iterate env _ _ reached _ ih =>
+    exact (markersBelow_keeps cfg _).drive
+      (Q := fun _ journal inflight _ _ => ∀ m ∈ inflight, m.2 ≤ (journalRows cfg.format journal).length) env
+      reached.unfinished_began ih _ _
+  | arrivals env _ _ reached _ ih =>
+    exact (markersBelow_keeps cfg _).drive
+      (Q := fun _ journal inflight _ _ => ∀ m ∈ inflight, m.2 ≤ (journalRows cfg.format journal).length) env
+      reached.unfinished_began ih _ _
+  | addSource env _ _ reached _ ih =>
+    exact (markersBelow_keeps cfg _).drive
+      (Q := fun _ journal inflight _ _ => ∀ m ∈ inflight, m.2 ≤ (journalRows cfg.format journal).length) env
+      reached.unfinished_began ih _ _
+  | started env _ reached _ ih =>
     exact (markersBelow_keeps cfg _).drive
       (Q := fun _ journal inflight _ _ => ∀ m ∈ inflight, m.2 ≤ (journalRows cfg.format journal).length) env
       reached.unfinished_began ih _ _

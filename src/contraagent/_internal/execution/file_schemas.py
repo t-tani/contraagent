@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from contraagent._internal import docs
 from contraagent._internal.dispatch.records import RestEvent, ServiceEvent
 from contraagent._internal.execution.schemas import (
+    ArrivalsLogRow,
     Cursor,
     DeferredRow,
     EmittedLogRow,
@@ -51,6 +52,7 @@ RECORDS: dict[str, type[BaseModel]] = {
     layout.RESTS: RestEvent,
     layout.SERVICES: ServiceEvent,
     layout.SPEND: SpendLogRow,
+    layout.ARRIVALS: ArrivalsLogRow,
     layout.CURSOR: Cursor,
 }
 

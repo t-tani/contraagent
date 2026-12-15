@@ -79,6 +79,12 @@ class AgentTask[ParamsT: BaseModel | None, Out]
     unwrap: bool = False
     validators: tuple[Validator, ...]
 
+class Arrivals
+    def __init__(self) -> None
+    async def aclose(self) -> None
+    def add(self, source: Any) -> None
+    @property state: ArrivalsState
+
 class Changes(RecordModel)
     created: tuple[str, ...] = ()
     deleted: tuple[str, ...] = ()
@@ -959,6 +965,8 @@ def agent_task(
     max_continuations: int | None = None,
     max_turns_growth: float | None = None,
 ) -> AgentTask[Any, Any] | Implementations[Any, Any]
+
+def arrivals(*sources: Any) -> Arrivals
 
 def emit(row: BaseModel | Mapping[str, Any]) -> int
 
@@ -2027,6 +2035,17 @@ class AgentRunner
 class Answer(Protocol)
     def __call__(self, item: Any, result: TaskResult, /) -> Any
 
+class ArrivalItem(NamedTuple)
+    key: str
+    row: int | None = None
+
+class ArrivalRow(NamedTuple)
+    arrivals: int
+    call: str
+    item: ArrivalItem
+    mark: str | int | None = None
+    place: int
+
 @dataclass(frozen=True)
 class Before
     def __init__(
@@ -2214,9 +2233,13 @@ class FlowDriver
         replay: Mapping[str, int] | None = None,
         on_give: Callable[[TaskResult], None] | None = None,
         row_value: RowValue | None = None,
+        records: Mapping[tuple[str, int], Sequence[RecordedArrival]] | None = None,
+        on_arrival: OnArrival | None = None,
+        mark_of: MarkOf | None = None,
     ) -> None
     def add(self, task: Task) -> None
     def alive(self) -> bool
+    def arrivals(self, *sources: Any) -> Arrivals
     def attach(self, queue: WorkQueue) -> None
     calls: dict[str, FlowCall]
     @property current: FlowCall | None
@@ -2236,6 +2259,7 @@ class FlowDriver
     def settle_here(self) -> bool
     slow_step_s
     def start(self, flow: Coroutine[Any, Any, Any]) -> FlowCall
+    def started(self, key: str) -> None
     def time_boxes(self, call: FlowCall | None) -> tuple[TimeBox, ...]
     def unawaited(self, value: Any = None) -> tuple[str, ...]
     def wait(self, item: Any) -> Coroutine[Any, Any, Any]
@@ -2290,6 +2314,12 @@ class JournalEstimates
     def observe_attempt(self, row: dict[str, Any]) -> None
     def observe_plan(self, row: dict[str, Any]) -> None
     def tail(self, task: Task) -> float | None
+
+class MarkOf(Protocol)
+    def __call__(self, key: str, row: int | None, /) -> str | int | None
+
+class OnArrival(Protocol)
+    def __call__(self, row: ArrivalRow, /) -> None
 
 class OnEvent(Protocol)
     def __call__(self, event: str, task: Task | None, /, **fields: Any) -> None
@@ -2347,6 +2377,10 @@ class PythonTaskRunner
     def contracts(self, task: Task) -> tuple[list[Any], list[Any]]
     def deferral(self, task: Task) -> Deferral | None
     def run(self, task: Task) -> TaskResult
+
+class RecordedArrival(NamedTuple)
+    item: ArrivalItem
+    mark: str | int | None = None
 
 class Rest(RecordModel)
     account: str = ''
@@ -3385,6 +3419,7 @@ class JournalPage(Closed)
 class JournalRow(RecordModel)
     agent: str = ''
     attempt: int = 0
+    attempt_id: str = ''
     changes: Changes | None = None
     context_budget: int | None = None
     context_warned: bool = False

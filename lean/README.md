@@ -18,10 +18,11 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Runs/Notices.lean` | `runs/notices.py` | the notices of a task: which a person or flow code sends while it is queued or runs, which a cap refuses, which of them each session of its coding agent or its Python function is handed, at which point and in which of the task's lives, and whether flow code sent the current life a notice |
 | `Contraagent/Runs/Spend.lean` | `runs/spend.py` | the rows of a run's spend log, a reservation under the run spend cap and the charge of a launch; what the rows charge, which reservations no charge settles, and what a resume appends of them |
 | `Contraagent/Runs/Emitted.lean` | `runs/emitted.py` | the rows a task emits while it runs: how the lives of the task are numbered, the life each row names and its number in that life, when an emit is refused, how a life ends, what a new session of the task is told of them, and what a resume reads of a life |
+| `Contraagent/Runs/Arrivals.lean` | `runs/arrivals.py` | the rows of a run's arrivals log, each an item an `Arrivals` gave at its place, and the record a reader reads of them for the `Arrivals` of a flow call and a number |
 | `Contraagent/Dispatch/Records.lean` | `dispatch/records.py` | the cause of a deferral, a line of `services.jsonl`, a quota reading and why a credential rests |
 | `Contraagent/Dispatch/Task.lean` | `dispatch/task.py` | a task, its result, a time box, a deferral and the stop values |
 | `Contraagent/Dispatch/Queue.lean` | `dispatch/queue.py` | the work queue: what it accepts, what a pass starts and in which order, what it defers, retries and cancels, and how each task finishes |
-| `Contraagent/Dispatch/Flow.lean` | `dispatch/flow.py` | the flow driver's record: the numbers of each flow call, which task it gives the queue and when, the order in which it gives results and emitted rows to the flow code, which rows each `EmittedRows` gets, how a flow call ends, which task it cancels, and when it closes the flow calls that nothing will answer |
+| `Contraagent/Dispatch/Flow.lean` | `dispatch/flow.py` | the flow driver's record: the numbers of each flow call, which task it gives the queue and when, the order in which it gives results and emitted rows to the flow code, which rows each `EmittedRows` gets, which item each `Arrivals` gives, from its record or in the order the items arrived, and which it records, how a flow call ends, which task it cancels, and when it closes the flow calls that nothing will answer |
 | `Contraagent/Backends/Launch.lean` | `backends/launch.py` | the stops a launch of a coding agent ends with; whether a task may launch again under its spend cap, and the cost cap of that launch; the run spend cap: what a launch reserves before it starts, whether it is granted, waits or finds the run spent out, what a settle charges, and the cost cap of a launch under its grant |
 | `Contraagent/Routing/Router.lean` | `routing/router.py` | the failover breaker: the route the next task runs on, what a 429 moves, the probe of the primary and what closes the breaker |
 | `Contraagent/Routing/Capacity.lean` | `routing/capacity.py` | a claim capacity sized by the host: how many tasks may hold a name, given the memory and cores one needs, what the running tasks hold and what the host reads |
@@ -31,9 +32,9 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Execution/Changes.lean` | `execution/changes.py` | whether two tasks' `changes` patterns may cover one file: how the code reads a pattern and folds it, the test of two folded segments and of two folded patterns, and of two working directories one under the other |
 | `Contraagent/Execution/Services.lean` | `execution/services.py` | the services of a run: when the service a claim name stands for starts, which tasks a start that raised fails and for how long, and what the run's end stops, in which order |
 | `Contraagent/Execution/Journal.lean` | `execution/journal.py` | the journal a resume reads: the rows of its log, each key's last row, each key's place in the journal, how an in-flight marker is read, and the tasks an attempt of which the run's end cut |
-| `Contraagent/Execution/Run.lean` | `execution/run.py` | what a resume skips, given each key's last journal row and the count of the rows its task emitted, and why it runs a finished task again; the journal row the run records for an attempt, from the task's notices as they are then and the life of its emitted rows that began in the invocation, and the result a resume gives the flow driver for a task it skips |
+| `Contraagent/Execution/Run.lean` | `execution/run.py` | what a resume skips, given each key's last journal row and the count of the rows its task emitted, and why it runs a finished task again; the journal row the run records for an attempt, with its id, from the task's notices as they are then and the life of its emitted rows that began in the invocation, and the result a resume gives the flow driver for a task it skips |
 | `Contraagent/Pipeline/Graph.lean` | `pipeline/graph.py` | what the graph decides of a task call: its key, its output file and the tasks it waits for, or why the call is refused; and the task it gives the queue for a task it holds |
-| `Contraagent/Pipeline/Pipeline.lean` | `pipeline/pipeline.py` | a run of `Pipeline.run_async`, which joins the queue, the flow driver, the graph, the notices, the emitted rows, the run spend cap and the journal: the reservations and settles of the launches of running tasks under the run spend cap, the rows they append to the spend log, and the deferral with cause `run_spend` once the run spent its cap; what a task call of flow code gives the graph, the driver and the queue, what the run does with each event the queue reports, what it gives the queue of each call of the driver, the poll of a running task's rows, which life of a task's emitted rows it begins, ends, counts and names in a journal row, and a task whose life could not begin, which does not start; the caps of the notices flow code sends a task, its kind's, and the new life a notice of flow code begins before its task is queued; the logs of the run, the journal and each task's notices and emitted rows, to which it appends the rows of each change, whole, but for a journal row whose append a full disk cuts short; the in-flight marker each attempt writes, which a deferral leaves for a key whose attempt an earlier end cut, and the end and the deferral of a task leave when a journal row of the task could not be written; and what a resume reads of them after an end that may have cut the last append of each log, once it ends every log's line with no end, and the charges of the reservations it finds unsettled in the spend log |
+| `Contraagent/Pipeline/Pipeline.lean` | `pipeline/pipeline.py` | a run of `Pipeline.run_async`, which joins the queue, the flow driver, the graph, the notices, the emitted rows, the run spend cap and the journal: the reservations and settles of the launches of running tasks under the run spend cap, the rows they append to the spend log, and the deferral with cause `run_spend` once the run spent its cap; what a task call of flow code gives the graph, the driver and the queue, what the run does with each event the queue reports, what it gives the queue of each call of the driver, the poll of a running task's rows, which life of a task's emitted rows it begins, ends, counts and names in a journal row, and a task whose life could not begin, which does not start; the caps of the notices flow code sends a task, its kind's, and the new life a notice of flow code begins before its task is queued; the logs of the run, the journal, each task's notices and emitted rows, and the arrivals log, to which it appends the rows of each change, whole, but for a journal row whose append a full disk cuts short; the item of each `Arrivals` that the driver records, which it appends before the item reaches the flow code, or loses when a full disk refuses the append, with every later row of that `Arrivals` in the invocation, and the record it gives each new `Arrivals`; the in-flight marker each attempt writes, which a deferral leaves for a key whose attempt an earlier end cut, and the end and the deferral of a task leave when a journal row of the task could not be written; and what a resume reads of them after an end that may have cut the last append of each log, once it ends every log's line with no end, and the charges of the reservations it finds unsettled in the spend log |
 | `Contraagent/Hub/Segments.lean` | `hub/segments.py` | the hub's copies of a log: which lines it holds and which are durable, when an open segment is sealed, the order of a seal's steps, what a start recovers from the files, the objects and the index, and what `sweep` and `drop` delete |
 | `Contraagent/Hub/Relay.lean` | `hub/relay.py` | the relay's shipping of a run's logs: the lines of each request, what it takes from the hub's answer as its progress, and when it sends the run again or stops |
 | `Contraagent/Hub/Core.lean` | `hub/core.py` | the hub's retention: which runs, transcripts, heartbeats and blobs a prune removes and what it reports; the blobs and the file refs, and what the hub holds under one name, while a prune runs beside the relays; and what the hub answers a request for a run its retention removed |
@@ -230,6 +231,72 @@ does with the cancellation: one that goes on to wait again is ended by the drive
 that gives the flow code a row or a result raises `gives`, the results given and the rows
 given, by one, and one that gives nothing leaves it as it was (`give_gives`); no other
 function changes what it counts. So a bound on `gives` bounds the driver's own work.
+
+`Contraagent/Dispatch/Flow/Arrivals.lean` proves what an `Arrivals` gives, through which flow code
+reads the items of several sources in the order they arrive, in every record the driver reaches
+(`Reachable.arrivalsHold`). While an `Arrivals` follows its record, what it gave is the record's
+first items (`Reachable.follows`), so one that followed its record to its end gave the record,
+whatever order the driver gave the items in (`Reachable.oracle_determines`, `oracle_determines`).
+Every item it gave was given to the flow code and is of one of its sources, a result it has as a
+source or a row of the task of an `EmittedRows` it reads (`Reachable.taken_given`), and it gave none
+twice (`Reachable.taken_once`). An `EmittedRows` it reads is read by it alone, no read waits on it,
+and the rows of its task that it gave are the last rows that `EmittedRows` got, in the order they
+were emitted (`Reachable.rows_in_order`); a read of such an `EmittedRows` by flow code is refused
+(`nextRow_refused`), and `Reachable.numbers_in_order` still holds of it. An item it gives is, while
+it follows its record, the record's item at its place, available from the record: given to the flow
+code, and of a task whose result is a skipped one. Once it no longer follows its record, it is the
+first item the driver gave that is the next of one of its sources, which it did not give, and the
+driver records it with its place (`Reachable.nextArrival_item`). A read that waits while the
+`Arrivals` still follows its record waits for the record's item at its place, of a task that did
+not start in the invocation and gave no result, so the task is open (`Reachable.waits_undecided`).
+Every `Arrivals` that waits has a source whose task is open (`Reachable.arrivals_wait_open`), so when
+the driver closes the flow calls that nothing will answer, no `Arrivals` waits, and those of the
+flow calls it closed no longer wait (`Reachable.stuck_arrivals`). Closing an `Arrivals` cancels the
+task of each source on which it still waited that has a creator and that nothing waits for any
+more, and nothing else, each once and each a task given to the queue
+(`Reachable.closeArrivals_cancels`). The end of a flow call cancels nothing by closing its
+`EmittedRows` and its `Arrivals` (`endCall_cancels`). A flow call's id and a number name one
+`Arrivals`, for two flow calls of one id have one path (`FlowCallPath.id_inj` in
+`Flow/Calls.lean`). `Contraagent/Runs/Arrivals/Record.lean` proves what a reader reads of the
+arrivals log: rows of other `Arrivals` change nothing (`recordAfter_none`, `recordAfter_filter`,
+`recordAfter_own`), the rows read after others go on from the record they leave
+(`recordOf_append`), and once the record of an `Arrivals` ends at a place, for the row there is
+missing or is a line that is no row, every later row of it is skipped (`recordAfter_skips`, from
+`recordAfter_past`).
+
+`Contraagent/Dispatch/Flow/Places.lean` proves where the driver records the items of an `Arrivals`:
+the rows it recorded of one `Arrivals` are the items it gave from the place where it left its record,
+one at each place and in order, and before that place it gave the record's first items
+(`Reachable.rowsLaid`). A row the driver records is past each row it recorded before of the same
+`Arrivals` (`RowsLaid.newest`, `Reachable.nextArrival_rowsStep`), and what a reader reads of the
+record and of the first rows of an `Arrivals` is what it gave up to the place of the next row
+(`RowsLaid.recordAfter_take`).
+
+`Contraagent/Dispatch/Flow/Started.lean` proves what the run's word that a task started does, and
+what wakes an `Arrivals`. Only `started` adds a key to those the driver holds as started
+(`create_startedKeys`, `give_startedKeys` and one such theorem for each call, `started_keys`). The
+next read of an `Arrivals` would not wait, whatever marks the run answers (`goesOn`), when in the order
+its items arrive an item given is the next of one of its sources or every source ended, and, while it
+follows its record at an item the record names, that item is not the next of one of its sources, its
+task started, or its result was given; such a read does not wait (`goesOn_not_waits`). In every
+record the driver reaches, an `Arrivals` that waits is not such an `Arrivals`
+(`Reachable.waiting_woken`): what a read of it decides by changes only at a give of an item of a task
+it has a source of, at the run's word that such a task started, or as a source joins it, and each of
+these wakes it (`Reachable.waits_decided`, `Calm`).
+
+`Contraagent/Dispatch/Flow/Reads.lean` proves what flow code gets of an `Arrivals`, as
+`contraagent.arrivals` tells it. A read in a flow call other than the one that created it is refused
+and changes nothing (`nextArrival_refused`), and so is closing an `EmittedRows` while an open
+`Arrivals` reads it (`closeRows_refused`). An `Arrivals` that ends or is closed ends or closes each
+`EmittedRows` it reads (`Reachable.rowsShut`), so closing one of those afterwards changes nothing
+(`Reachable.closeRows_after`). A source it cannot take is refused and changes nothing
+(`addSource_refused`); one it can take joins it, after its sources, and wakes it
+(`addSource_joins`). Its iteration ends exactly once every source of it ended
+(`Reachable.nextArrival_ended_iff`). One that gave as many items as its record holds, or was given no
+record, gives its next item in the order its items arrive (`nextArrival_past`); one that follows its
+record at an item that cannot come from it chooses anew in that order (`nextArrival_anew`). The run's
+word that a task started wakes each `Arrivals` with a source of the task (`started_unwaits`), and one
+that follows its record at an item of that task chooses anew (`started_leaves`).
 
 A run therefore ends when its flow code creates a bounded number of tasks and of flow
 calls, and each kind that declares emitted rows caps them (`max_emitted`). A run bounds
@@ -860,6 +927,54 @@ with a deferred outcome (`pass_journal`, `done_deferred_journal`), so a later re
 task only on a row of its key that the run recorded of a finished attempt, runs a task the run
 spend cap deferred.
 
+`Contraagent/Pipeline/Pipeline/Arrivals.lean` proves that the arrivals log records what each
+`Arrivals` gave. In every state an invocation reaches, the log's rows are those it held as the
+invocation began and then the rows the driver recorded that the run wrote, in order: of each
+`Arrivals`, all of them, or, once the run lost one of its rows to a failed append (a full disk,
+`PipelineEnv.arrivalsFail`), those before that row's place, for the run writes no later row of it
+in the invocation (`Reachable.arrivalsKept`). Each `Arrivals` of the invocation was given the record
+that the log held for its flow call and number as the invocation began, as the resume read it; and
+while the run lost no row of it, what a reader reads of the log for that flow call and number now is
+what the `Arrivals` gave, once it gave an item while it did not follow its record, and else the record
+it was given, whose first items are those it gave (`Reachable.record_taken`). The run appends the row
+of each such item, every byte of it, before the item reaches the flow code. Once the run lost a row
+of an `Arrivals` at a place, the `Arrivals` gave the item there all the same, and what a reader reads
+begins with the items it gave before that place and holds nothing past them; only when no row of it
+reached the log in the invocation is it the record the `Arrivals` was given
+(`Reachable.record_lost`). A row the run was appending as the invocation ended is read by the next
+resume when every byte of it reached the disk, and else it is a line the reader cannot read, which
+changes the record as a lost row does (`Reachable.resume_records`). So the next resume follows the
+record up to that place: an `Arrivals` that gave as many items as its record holds is past its end and
+chooses anew in the order its items arrive (`FlowDriverState.nextArrival_past`). The queue's log tells
+of each key the driver holds as started as started (`Reachable.started_logged`), and an `Arrivals`
+that waits is not one whose next read would not wait (`Reachable.arrivals_woken`).
+
+Across invocations, an `Arrivals` takes the record of the earlier invocation in its order while the
+record's items can be had from it (`Invocations.arrivals_take_record`). When the record's item at its
+place is the next of one of the `Arrivals`'s sources and the resume skipped the item's task, the
+`Arrivals` gives that item, or waits for it until it is given, and still follows its record; or,
+when the item is a row past those the skipped result counts, which the record cannot give once that
+result was given, or the run marks another attempt than the record does, it stops following its
+record there and gives its next item in the order its items arrived, as
+`Reachable.nextArrival_item` says, which is sound. `Invocations.skipped_reuses` gives the rest: the
+task did not start in the invocation, its result is the skipped one, and once it is given, so are
+all the rows it counts. The mark of an item names its attempt: of a result, the id of the journal
+row of the attempt (`JournalRow.attemptId`, which the outside makes, `PipelineEnv.attemptId`), and of
+a row, the life of the rows. In the invocation that records, each row a read of an `Arrivals` has the
+run write names the attempt of the item the read gave the flow code then
+(`Reachable.arrivals_marked`): of a result, the id of the row the run made of the key's last attempt,
+written whole or not (`attempted`, `handle_result_attempted`), or of the row a resume skipped the
+task on. In the next invocation, an item the `Arrivals` gives from its record, still following it,
+is of the attempt the record marks, which is the attempt the resume skipped the task on: the id of
+the key's last journal row as the invocation began, for a result, and the life of emitted rows that
+row names, for a row (`Invocations.arrivals_same_attempt`). Joined, while a resume follows the
+record, the flow code reads what it read before: the attempt the recording invocation named for the
+result it gave is the attempt of the row the resume skipped the task on, and, the ids of the rows
+not colliding, that row is the one row of the journal with that id
+(`Invocations.arrivals_read_before`). The theorems' only hypotheses besides the ids of the tasks
+(`apart`, `here`) and of the journal rows (`apartIds`) are that the item is the next of one of the
+`Arrivals`'s sources, which flow code's determinism gives, and that the resume skipped its task.
+
 The argument that such a resume is sound has three points. Flow code is deterministic, so the
 tasks it creates, their params and the notices it sends follow from the rows and results it
 reads. The record of a skipped task is one result the task could give, for its inputs were those
@@ -875,9 +990,18 @@ point stays outside the proofs.
 Four things that the proofs of a run rest on are assumed, not proved.
 
 Flow code is deterministic between awaits: given the same rows and results in the same order,
-it creates the same tasks with the same params and sends the same notices. contraagent's flow
-loop has no clock, no threads and no I/O of its own, but the specification does not run flow
-code, so a sound resume needs this of the flow a user writes.
+it creates the same tasks with the same params and sends the same notices, and adds the same
+sources to each `Arrivals` in the same order. contraagent's flow loop has no clock, no threads and
+no I/O of its own, but the specification does not run flow code, so a sound resume needs this of
+the flow a user writes. Of an `Arrivals`, `Invocations.arrivals_take_record` takes it as a
+hypothesis at each place of the record: the record's item there is the next of one of the
+`Arrivals`'s sources (`offers`), as it was in the invocation that recorded it. Flow code that adds
+a source from another coroutine of the flow call, at a time that depends on when other items
+arrive, may add it later than in that invocation; the `Arrivals` then stops following its record
+there, and what it gives after is an order in which its items could arrive, which the run
+records. That flow code is correct for any order in which the items of an `Arrivals` arrive is a
+requirement on the flow a user writes, not something contraagent gives: the record only lets a
+resume take the path the run took.
 
 A runner keeps four promises, which are premises of a task's end
 (`PipelineState.Reachable.done`). It returns no outcome with the stop `duplicate_key` or
@@ -900,7 +1024,9 @@ holds (`Settles`).
 The ids `uuid4` makes for the tasks of one invocation do not collide. `PipelineState.Reachable`
 names the tasks the task calls made, with their ids, beside the state it reaches, and each theorem that needs them apart takes that as a
 hypothesis: of the current invocation, and, for a theorem across invocations, of each earlier
-one.
+one. Nor do the ids `uuid4` makes for the journal rows (`PipelineEnv.attemptId`): a theorem that
+names a row by its id takes as a hypothesis that no two rows of the journal have one id
+(`apartIds` of `Invocations.arrivals_read_before`).
 
 A coding agent goes past the cost cap of its launch by one API call at most, which costs at
 most `δ`: it reads its cost after each call and stops past its cap. The theorems about the spend
@@ -967,6 +1093,21 @@ in a few places on purpose. None of them changes a theorem:
   agents and closes every notices log. The next invocation's resume closes every log too
   (`resume`), and a close leaves a closed log as it is, so that invocation begins with the logs
   the description gives it.
+- Time boxes are left out of the driver's description. A time box ends no flow call at its
+  deadline: past it, each task created under it is deferred (`TaskDeferred` at its await) and the
+  flow code goes on, so no `Arrivals` is closed by a time box's clock. An `Arrivals` under a time
+  box ends as its flow call ends (`closeArrivalsOf`), which cancels nothing by itself.
+- The run tells the driver of each task the queue starts, at its `start` event (`started`, a step
+  of `PipelineState.Reachable` whose hypothesis is that the queue's log tells of the key as
+  started, `startedOf`), and the driver wakes each `Arrivals` that waits with a source of the task.
+  The code then has the next pass of the queue let the flow code run, so that it asks the
+  `Arrivals` again; the description lets flow code ask again at any time and says nothing of when,
+  so this changes no theorem. What it says is that an `Arrivals` that waits is never one whose read
+  would go on (`Reachable.waiting_woken`).
+- A log of arrivals that cannot be read at all, as the resume reads it, is left out: the
+  description has no I/O error of a whole read. The code goes on with no record, so each `Arrivals`
+  chooses in the order its items arrive, which is what an `Arrivals` given no record does
+  (`nextArrival_past`).
 - A run that resumes from another run (`resume_from`) is not described. It begins with the
   other run's last journal rows and copies of its files, and every theorem is of a run that
   begins with no file and of the invocations its own resumes begin.
@@ -1070,7 +1211,12 @@ the Python package:
   in `tests/lean/flow_scenarios.jsonl`). The player also plays the calls of a flow
   that reads emitted rows (`emitted`, `iterate`, `nextRow` with the flow call that reads,
   `closeRows`, and the count of rows a result carries), and then reports which rows each
-  `EmittedRows` got. Which
+  `EmittedRows` got; and the calls of a flow that reads through an `Arrivals` (`arrivals` with its
+  sources, its record and the record's marks, `addSource`, `nextArrival` with the marks the run
+  answers, `closeArrivals`, and `started`, the run's word that the queue started a task), and then
+  reports what each `Arrivals` gave, whether it follows its record and its state, the rows the
+  driver recorded with their marks, and the `Arrivals` that wait before each call and after the
+  last (`waits`). Which
   call comes when is decided by asyncio and by the flow code, and the specification
   does not describe it. A scenario of
   a prune is what a hub holds: runs with their activity and file refs, transcripts of

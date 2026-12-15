@@ -227,7 +227,7 @@ theorem extends_drive (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineSt
   unfold drive
   dsimp only
   refine Extends.trans ?_ (extends_cancelEach cfg env _ _)
-  exact (Extends.same (s := s) (t := { s with driver := driver }) rfl rfl rfl).trans (extends_withQueue cfg env _ _)
+  exact (Extends.same (s := s) (t := (s.withDriver cfg env driver)) rfl rfl rfl).trans (extends_withQueue cfg env _ _)
 
 theorem extends_poll {cfg : PipelineConfig} (s : PipelineState) (key : Key) : Extends cfg s (s.poll cfg key) := by
   unfold poll
@@ -284,7 +284,7 @@ theorem QueueStarts.drive {cfg : PipelineConfig} {s : PipelineState} (h : s.Queu
     (driver : FlowDriverState) (made : List Task) : (PipelineState.drive cfg env s driver made).QueueStarts cfg := by
   unfold PipelineState.drive
   dsimp only
-  have moved : ({ s with driver := driver } : PipelineState).QueueStarts cfg := h
+  have moved : (s.withDriver cfg env driver : PipelineState).QueueStarts cfg := h
   exact QueueStarts.cancelEach cfg env _ _
     (queueStarts_withQueue cfg (QueueState.Starts.extend (queueEnv_accepted (cfg := cfg) _ env) _ _ moved) env)
 
@@ -315,6 +315,11 @@ theorem Reachable.starts {cfg : PipelineConfig} {began : PipelineState} {ids : L
   | iterate env _ _ _ _ ih => exact ih.drive env _ _
   | nextRow env _ _ _ ih => exact ih.drive env _ _
   | closeRows env _ _ ih => exact ih.drive env _ _
+  | arrivals env _ _ _ _ ih => exact ih.drive env _ _
+  | addSource env _ _ _ _ ih => exact ih.drive env _ _
+  | nextArrival env _ _ _ ih => exact ih.drive env _ _
+  | closeArrivals env _ _ ih => exact ih.drive env _ _
+  | started env _ _ _ ih => exact ih.drive env _ _
   | @pass _ _ s env reached ih =>
     exact queueStarts_withQueue cfg (ih.pass (queueEnv_accepted s env) reached.components.queue.idsOnce cfg.queue env.now) env
   | @done _ _ s env id outcome waitS _ _ unskipped _ _ _ ih =>
@@ -815,18 +820,18 @@ theorem RowsOk.cancelEach {L : List QueueEvent} (cfg : PipelineConfig) (env : Pi
 
 /-- A call of the driver that took it to `driver`, with what the run gives the queue of it. -/
 theorem RowsOk.drive {L : List QueueEvent} {s : PipelineState} (cfg : PipelineConfig) (env : PipelineEnv)
-    {driver : FlowDriverState} (made : List Task) (h : RowsOk cfg s.queue.log { s with driver := driver })
+    {driver : FlowDriverState} (made : List Task) (h : RowsOk cfg s.queue.log (s.withDriver cfg env driver))
     (logOk : LogOk L) (within : (PipelineState.drive cfg env s driver made).queue.log <:+ L) :
     RowsOk cfg (PipelineState.drive cfg env s driver made).queue.log (PipelineState.drive cfg env s driver made) := by
   unfold PipelineState.drive at within ⊢
   dsimp only at within ⊢
   refine RowsOk.cancelEach cfg env logOk _ _ ?_ within
-  exact RowsOk.withQueue (s := { s with driver := driver }) h env (extend_suffix _ _ _) logOk
+  exact RowsOk.withQueue (s := (s.withDriver cfg env driver)) h env (extend_suffix _ _ _) logOk
     ((cancelEach_suffix cfg env _ _).trans within)
 
 /-- A call of the driver that gives and keeps the results and the rows as they were. -/
-theorem RowsOk.sameRows {cfg : PipelineConfig} {log : List QueueEvent} {s : PipelineState} (h : RowsOk cfg log s) {driver : FlowDriverState}
-    (same : FlowDriverState.SameRows s.driver driver) : RowsOk cfg log { s with driver := driver } := by
+theorem RowsOk.sameRows {cfg : PipelineConfig} {log : List QueueEvent} {s : PipelineState} (h : RowsOk cfg log s) {env : PipelineEnv} {driver : FlowDriverState}
+    (same : FlowDriverState.SameRows s.driver driver) : RowsOk cfg log (s.withDriver cfg env driver) := by
   have resultsOf : ∀ key, driver.resultsOf key = s.driver.resultsOf key := same.resultsOf
   have rows : ∀ key, driver.rowsGiven key = s.driver.rowsGiven key := same.rowsGiven
   refine ⟨fun key => ?_, h.polled, fun key has => ?_, fun key r held => ?_, fun key r held => ?_, h.started,
@@ -845,7 +850,7 @@ theorem RowsOk.sameRows {cfg : PipelineConfig} {log : List QueueEvent} {s : Pipe
 /-- The driver gives flow code a row or a result: each key keeps its rows given and kept, but
 the key of a row given before its result, whose result counts one more. -/
 theorem RowsOk.give {cfg : PipelineConfig} {log : List QueueEvent} {s : PipelineState} (h : RowsOk cfg log s) (once : s.driver.resultKeys.Nodup)
-    (own : s.driver.OwnResults) : RowsOk cfg log { s with driver := s.driver.give.1 } := by
+    {env : PipelineEnv} (own : s.driver.OwnResults) : RowsOk cfg log (s.withDriver cfg env s.driver.give.1) := by
   have sub := FlowDriverState.give_resultsOf s.driver own
   -- What a `give` does to the rows given and kept of each key.
   have moved : (∀ key, s.driver.give.1.rowsGiven key + s.driver.give.1.emittedKept.count key
@@ -1122,6 +1127,26 @@ theorem Reachable.rows {cfg : PipelineConfig} {began : PipelineState} {ids : Lis
   | @closeRows _ _ s env id reached ih =>
     intro apart
     exact RowsOk.drive cfg env _ ((ih reached apart).sameRows (FlowDriverState.closeRows_frame _ _).toSameRows)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | @arrivals _ _ s env call sources reached _ ih =>
+    intro apart
+    exact RowsOk.drive cfg env _ ((ih reached apart).sameRows (FlowDriverState.arrivals_frame _ _ _ _ _).toSameRows)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | @addSource _ _ s env id source reached _ ih =>
+    intro apart
+    exact RowsOk.drive cfg env _ ((ih reached apart).sameRows (FlowDriverState.addSource_frame _ _ _).toSameRows)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | @nextArrival _ _ s env call id reached ih =>
+    intro apart
+    exact RowsOk.drive cfg env _ ((ih reached apart).sameRows (FlowDriverState.nextArrival_frame _ _ _ _).toSameRows)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | @closeArrivals _ _ s env id reached ih =>
+    intro apart
+    exact RowsOk.drive cfg env _ ((ih reached apart).sameRows (FlowDriverState.closeArrivals_frame _ _).toSameRows)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | @started _ _ s env key reached _ ih =>
+    intro apart
+    exact RowsOk.drive cfg env _ ((ih reached apart).sameRows (FlowDriverState.started_frame _ _).toSameRows)
       (reachedRows.logOk apart) (List.suffix_refl _)
   | @pass _ _ s env reached ih =>
     intro apart

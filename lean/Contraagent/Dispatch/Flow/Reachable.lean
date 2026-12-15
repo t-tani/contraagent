@@ -15,7 +15,9 @@ namespace Contraagent
 namespace FlowDriverState
 
 /-- A record the driver reaches from the empty one. `replay`: the place of each key on a
-resume. -/
+resume. Flow code passes an `Arrivals` any sources and any record with any marks, the run tells
+the driver of any key as started (`started`) and answers any marks (`nextArrival`): the theorems
+of one call say what they need of them. -/
 inductive Reachable (replay : List (Key × Nat)) : FlowDriverState → Prop
   | start : Reachable replay {}
   | createTop {s} : Reachable replay s → Reachable replay (s.create none).1
@@ -39,6 +41,13 @@ inductive Reachable (replay : List (Key × Nat)) : FlowDriverState → Prop
   | iterate {s} (call : FlowCallPath) (key : Key) : Reachable replay s → Reachable replay (s.iterate call key).1
   | nextRow {s} (call : FlowCallPath) (id : Nat) : Reachable replay s → Reachable replay (s.nextRow call id).1
   | closeRows {s} (id : Nat) : Reachable replay s → Reachable replay (s.closeRows id)
+  | arrivals {s} (call : FlowCallPath) (oracle : List ArrivalItem) (marks : List (Option ArrivalMark))
+      (sources : List ArrivalSource) : Reachable replay s → Reachable replay (s.arrivals call oracle marks sources).1
+  | addSource {s} (id : Nat) (source : ArrivalSource) : Reachable replay s → Reachable replay (s.addSource id source)
+  | nextArrival {s} (env : ArrivalsEnv) (call : FlowCallPath) (id : Nat) : Reachable replay s →
+      Reachable replay (s.nextArrival env call id).1
+  | closeArrivals {s} (id : Nat) : Reachable replay s → Reachable replay (s.closeArrivals id)
+  | started {s} (key : Key) : Reachable replay s → Reachable replay (s.started key)
 
 end FlowDriverState
 

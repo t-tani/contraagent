@@ -5,23 +5,31 @@
 A scenario is a flow made as data (waits, tasks, `gather`, Tasks awaited or not, Tasks that
 are cancelled when one of them fails, failures caught or not, the emitted rows of tasks read to
 their end, left by a `break` or closed before it, each row starting work of its own, and asked
-for in a flow call other than the one that created them, which the driver refuses), how its
-tasks end, how many rows each emits and when the queue's poll finds them, the order in which
-their results come, and the calls that the run of that flow makes on its driver (`ops`), which
+for in a flow call other than the one that created them, which the driver refuses; the rows
+and results of several tasks read through an `Arrivals`, as a race that takes the first result
+that is ok, as a merge to its end that adds sources as items come, or as far as a few items and
+then left, closed by `async with` or at once, read or closed in another flow call), how its
+tasks end, how many rows each emits and when the queue's poll finds them, which tasks start in
+the invocation, the order in which their results come, on a resume the record of each
+`Arrivals` (`records`, made by a first invocation of the same flow and followed, cut short or
+changed) with the mark of the attempt of each item, and the attempt each skipped task gives
+(`skipMarks`), and the calls that the run of that flow makes on its driver (`ops`), which
 `scenarios` records by running it. `lean/Conformance/Flow.lean` has the fields of a call. The
 specification is played on the calls. `play` runs the flow again on `FlowDriver`, where no
 event loop runs and with a board in the queue's place, checks that it makes the same calls,
 and returns what the driver answered each, the tasks it gave the queue, the keys it cancelled,
-how each flow call ended and, when flow code read emitted rows, what each `EmittedRows` got
-(`lake exe contraagent-lean flow`). `tests/lean/flow_scenarios.jsonl` holds scenarios with
-what the specification answers for each; `tests/test_lean_scenarios.py` plays them on the
-code.
+how each flow call ended and, when flow code read emitted rows, what each `EmittedRows` got,
+and when it read through an `Arrivals`, what each gave, the rows the driver recorded with their
+marks, and which `Arrivals` waited before each call (`lake exe contraagent-lean flow`).
+`tests/lean/flow_scenarios.jsonl` holds scenarios with what the specification answers for each;
+`tests/test_lean_scenarios.py` plays them on the code.
 """
 
 from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
 import random
 from pathlib import Path
 from typing import Any
@@ -30,7 +38,8 @@ from contraagent import Task, TaskDeferred, TaskFailed, TaskResult
 from contraagent._internal.dispatch import flow as flow_module
 from contraagent._internal.dispatch import result_or_raise
 from contraagent._internal.dispatch.flowloop import FlowTask
-from contraagent.engine import FlowDriver
+from contraagent._internal.runs.arrivals import records
+from contraagent.engine import ArrivalItem, ArrivalRow, FlowDriver, RecordedArrival
 
 FILE = Path(__file__).with_name("flow_scenarios.jsonl")
 #: What `lake exe contraagent-lean` is asked to play.
@@ -77,21 +86,68 @@ class Board:
         return False
 
 
-class Noted(FlowDriver):
-    """A driver that notes each call made on it (`ops`) and what it answered (`answers`)."""
+def _item(item: Any, mark: Any = None, *, marked: bool = False) -> dict[str, Any]:
+    """An item of an `Arrivals` as the specification's player names it; with `marked`, with the
+    mark of its attempt too."""
+    return {"key": item.key, "row": item.row, **({"mark": mark} if marked else {})}
 
-    def __init__(self, past: bool, replay: dict[str, int]) -> None:
+
+def live_mark(key: str, row: int | None) -> str | int:
+    """The mark the scenario's run gives an item of a task that it does not skip: of its result,
+    as the id of an attempt; of its rows, as a life. Each key's is its own."""
+    number = sum(ord(c) * (i + 1) for i, c in enumerate(key))
+    return f"attempt-{number}" if row is None else 1000 + number
+
+
+class Noted(FlowDriver):
+    """A driver that notes each call made on it (`ops`) and what it answered (`answers`), and
+    the rows it records of the items its `Arrivals` give (`recorded`)."""
+
+    def __init__(
+        self,
+        past: bool,
+        replay: dict[str, int],
+        records: dict[tuple[str, int], list[Any]] | None = None,
+        skip_marks: dict[str, list[Any]] | None = None,
+    ) -> None:
         self.ops: list[dict[str, Any]] = []
         self.answers: list[Any] = []
         self.past = past
         self.quiet = False  # inside `_cancel_rest`: its cancels are its own
-        super().__init__(answer=self._answered, past_grace=self._past, replay=replay, on_give=self._given, row_value=self._row)
+        self.recorded: list[Any] = []
+        # The `Arrivals` that wait before each call, and the marks the run answered in the call.
+        self.waits: list[list[int]] = []
+        self.marked: list[dict[str, Any]] = []
+        self._skip_marks = skip_marks or {}
+        super().__init__(
+            answer=self._answered,
+            past_grace=self._past,
+            replay=replay,
+            on_give=self._given,
+            row_value=self._row,
+            records=records,
+            on_arrival=self.recorded.append,
+            mark_of=self._marked,
+        )
 
-    def note(self, op: str, answer: Any = None, **fields: Any) -> int:
+    def waiting(self) -> list[int]:
+        """The ids of the `Arrivals` whose flow code waits."""
+        return [made._id for made in self._arrivals if made._waits()]
+
+    def _marked(self, key: str, row: int | None) -> str | int:
+        """The mark of an item's attempt: of a skipped task, the scenario's; else its own."""
+        given = self._skip_marks.get(key) if key in self._replay else None
+        mark = (given[0] if row is None else given[1]) if given is not None else live_mark(key, row)
+        if not any(m["key"] == key and m["row"] == row for m in self.marked):
+            self.marked.append({"key": key, "row": row, "mark": mark})
+        return mark
+
+    def note(self, op: str, answer: Any = None, before: list[int] | None = None, **fields: Any) -> int:
         call = self.current
         blank = {"parent": None, "call": call.id if call is not None else None, "key": "", "cancellable": False}
         self.ops.append({"op": op, **blank, "stop": "", "how": "", "flag": False, **fields})
         self.answers.append(answer)
+        self.waits.append(self.waiting() if before is None else before)
         return len(self.answers) - 1
 
     def _past(self) -> bool:
@@ -128,23 +184,65 @@ class Noted(FlowDriver):
         return rows
 
     def _next_row(self, rows: Any) -> Any:
+        before = self.waiting()
         try:
             got = super()._next_row(rows)
         except RuntimeError:  # asked in a flow call other than the one that created `rows`
-            self.note("nextRow", "refused", rows=rows.id)
+            self.note("nextRow", "refused", before, rows=rows.id)
             raise
-        self.note("nextRow", "ended" if got is None else got if isinstance(got, int) else "waits", rows=rows.id)
+        self.note("nextRow", "ended" if got is None else got if isinstance(got, int) else "waits", before, rows=rows.id)
         return got
 
     def _close_rows(self, rows: Any) -> None:
         self.note("closeRows", rows=rows.id)
         super()._close_rows(rows)
 
+    def started(self, key: str) -> None:
+        self.note("started", call=None, key=key)
+        super().started(key)
+
+    def _source(self, source: Any) -> dict[str, Any]:
+        if isinstance(source, flow_module.EmittedRows):
+            return {"rows": source.id}
+        return {"result": self._waits_for(source).key}
+
+    def arrivals(self, *sources: Any) -> Any:
+        call = self.current
+        number = len(call._arrivals) if call is not None else 0
+        record = self._records.get((call.id, number), []) if call is not None else []
+        spec = [self._source(source) for source in sources]
+        at = self.note("arrivals", len(self._arrivals), sources=spec, oracle=[_item(item, mark, marked=True) for item, mark in record])
+        try:
+            return super().arrivals(*sources)
+        finally:
+            assert self._arrivals[-1]._id == self.answers[at]
+
+    def _add_source(self, made: Any, source: Any) -> None:
+        self.note("addSource", arrivals=made._id, source=self._source(source))
+        super()._add_source(made, source)
+
+    def _next_arrival(self, made: Any) -> Any:
+        before = self.waiting()
+        self.marked = []
+        try:
+            got = super()._next_arrival(made)
+        except RuntimeError:  # asked in a flow call other than the one that created `made`
+            self.note("nextArrival", "refused", before, arrivals=made._id, marks=[])
+            raise
+        answer = "ended" if got is None else "waits" if isinstance(got, asyncio.Future) else _item(made._taken[-1])
+        self.note("nextArrival", answer, before, arrivals=made._id, marks=self.marked)
+        return got
+
+    def _close_arrivals(self, made: Any) -> None:
+        self.note("closeArrivals", arrivals=made._id)
+        super()._close_arrivals(made)
+
     def _make_task(self, coro: Any, *, name: str | None = None, context: Any = None) -> Any:
+        before = self.waiting()
         task = super()._make_task(coro, name=name, context=context)
         made = self._made
         assert made is not None
-        self.note("create", made.id, call=None, parent=made.parent.id if made.parent is not None else None)
+        self.note("create", made.id, before, call=None, parent=made.parent.id if made.parent is not None else None)
         return task
 
     def add(self, task: Task) -> None:
@@ -198,7 +296,12 @@ class Noted(FlowDriver):
 
 def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Run the scenario's flow on a driver: the calls made on it, and what it showed."""
-    driver = Noted(scenario["pastGrace"], dict(scenario["replay"]))
+    given = scenario.get("records", [])
+    records = {
+        (call, number): [RecordedArrival(ArrivalItem(item["key"], item["row"]), item.get("mark")) for item in items]
+        for call, number, items in given
+    }
+    driver = Noted(scenario["pastGrace"], dict(scenario["replay"]), records, {key: marks for key, *marks in scenario.get("skipMarks", [])})
     board = Board([key for key, _ in scenario["own"]], driver.follow_up)
     stops: dict[str, str] = dict(scenario["own"])  # a key of the queue's own ends as the queue says
     emits: dict[str, int] = dict(scenario["emits"])  # how many rows the task of a key emits in its life
@@ -266,12 +369,81 @@ def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]
         for child in children:
             await child
 
+    async def borrow(arrived: Any, close: bool) -> None:
+        """Flow code in a flow call other than the one that created `arrived`: it asks it for its
+        next item, which the driver refuses, and then closes it when `close`."""
+        try:
+            await anext(arrived)
+        except RuntimeError:
+            pass
+        if close:
+            await arrived.aclose()
+
+    async def merge(step: list[Any]) -> None:
+        """Read the items of several sources through an `Arrivals`: each source the rows of a task
+        (`rows`) or its result (`result`), the task created first when `added`. `mode`: read to
+        the end (`all`); a race that returns at the first result that is ok, in `async with`
+        (`first`); as far as `count` items, then left by a `break` (`break`), closed by
+        `async with` (`with`) or at once (`close`). Each row starts work: none, or a source of a new
+        task named after it, its result (`add`) or its rows (`addrows`); each result is awaited
+        (`wait`) in the modes that do not race. With a
+        seventh item (`ask` or `close`), a Task of its own asks the `Arrivals` for an item
+        (`borrow`), and closes it when `close`."""
+        _, sources, mode, count, action, row_stop, *lent = step
+        given: list[Any] = []
+        for kind, key, stop, cancellable, added in sources:
+            made = task(key, stop, cancellable)
+            if added:
+                driver.add(made)
+            given.append(driver.iterate(made) if kind == "rows" else made)
+        try:
+            arrived = driver.arrivals(*given)
+        except ValueError:  # a source it cannot take: the flow code goes on without it
+            return
+        children: list[asyncio.Task[None]] = [asyncio.create_task(borrow(arrived, how == "close")) for how in lent]
+
+        async def take() -> None:
+            taken = 0
+            async for _, item in arrived:
+                result = isinstance(item, Task)
+                name = f"{item.key}.r" if result else str(item)
+                if mode == "first" and result:
+                    try:
+                        await driver.wait(item)
+                    except (TaskFailed, TaskDeferred):
+                        continue
+                    return
+                if action == "wait" and result:
+                    try:
+                        await driver.wait(item)
+                    except (TaskFailed, TaskDeferred):
+                        pass
+                elif action == "add" and not result:
+                    arrived.add(task(name, row_stop, True))
+                elif action == "addrows" and not result:
+                    arrived.add(driver.iterate(task(name, row_stop, True)))
+                taken += 1
+                if mode in ("break", "with", "close") and taken >= count:
+                    break
+
+        if mode in ("first", "with"):
+            async with arrived:
+                await take()
+        else:
+            await take()
+            if mode == "close":
+                await arrived.aclose()
+        for child in children:
+            await child
+
     async def run(todo: list[Any]) -> None:
         waiting: list[asyncio.Task[None]] = []
         for step in todo:
             name = step[0]
             if name == "read":
                 await read(step)
+            elif name == "merge":
+                await merge(step)
             elif name == "wait":
                 await driver.wait(task(step[1], step[2], step[3]))
             elif name == "add":
@@ -326,7 +498,9 @@ def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]
                 waits = list(board.flying)
                 if not waits:
                     break
-                for key in waits:  # a task that runs writes rows, and the poll finds some of them
+                for key in waits:  # some tasks start, and a task that runs writes rows, which the poll finds
+                    if key not in driver._replay and key not in driver._started and rng.random() < 0.5:
+                        driver.started(key)
                     if key in emits and key not in driver._replay:
                         written = board.written.get(key, 0) + rng.randint(0, emits[key] - board.written.get(key, 0))
                         board.written[key] = written
@@ -358,6 +532,13 @@ def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]
     }
     if driver._emitted_rows:
         shown["rows"] = [[rows.id, rows.key, list(rows.numbers), rows.state] for rows in driver._emitted_rows]
+    if driver._arrivals:
+        shown["arrivals"] = [
+            [made._id, made._call.id, made._number, [_item(item) for item in made._taken], made._follows, made.state]
+            for made in driver._arrivals
+        ]
+        shown["arrivalRows"] = [[row.call, row.arrivals, row.place, _item(row.item), row.mark] for row in driver.recorded]
+        shown["waits"] = [*driver.waits, driver.waiting()]
     return list(driver.ops), shown
 
 
@@ -386,11 +567,11 @@ def _steps(rng: random.Random, names: Any, used: list[str], depth: int, busy: bo
         return _steps(rng, names, used, depth - 1, busy)
 
     made: list[Any] = []
-    kinds = ["wait", "wait", "add", "read"]
+    kinds = ["wait", "wait", "add", "read", "merge"]
     if depth:
-        kinds = ["wait", "wait", "wait", "gather", "task", "group", "catch", "add", "keep", "never", "fail", "read", "read"]
+        kinds = ["wait", "wait", "wait", "gather", "task", "group", "catch", "add", "keep", "never", "fail", "read", "read", "merge"]
         if busy:
-            kinds += ["add", "add", "group", "task", "keep", "read"]
+            kinds += ["add", "add", "group", "task", "keep", "read", "merge"]
     for _ in range(rng.randint(1, 4)):
         kind = rng.choice(kinds)
         stop = rng.choices(["completed", "error", "deferred"], [55, 25, 20] if busy else [75, 15, 10])[0]
@@ -405,6 +586,18 @@ def _steps(rng: random.Random, names: Any, used: list[str], depth: int, busy: bo
             action = rng.choice(["none", "none", "wait", "add", "task"])
             row_stop = rng.choices(["completed", "error"], [85, 15])[0]
             made.append(["read", name(), stop, cancellable, rng.random() < 0.7, mode, rng.randint(0, 3), action, row_stop])
+        elif kind == "merge":
+            # Read the rows and results of a few tasks through an `Arrivals`, to the end, as a race,
+            # or as far as a few items; each item starting nothing, a wait or a new source.
+            sources = [
+                [rng.choice(["result", "result", "rows"]), name(), rng.choice([stop, "completed"]), cancellable, rng.random() < 0.7]
+                for _ in range(rng.randint(1, 3))
+            ]
+            mode = rng.choice(["all", "first", "break", "with", "close"])
+            action = rng.choice(["none", "none", "wait", "add", "addrows"])
+            row_stop = rng.choices(["completed", "error"], [85, 15])[0]
+            lent = [rng.choice(["ask", "close"])] if rng.random() < 0.1 else []
+            made.append(["merge", sources, mode, rng.randint(0, 3), action, row_stop, *lent])
         elif kind == "gather":
             items = [below() if rng.random() < 0.5 else ["wait", name(), stop, cancellable] for _ in range(rng.randint(1, 3))]
             made.append(["gather", items, rng.random() < 0.3])
@@ -517,22 +710,83 @@ def scenario(rng: random.Random) -> dict[str, Any]:
         how = rng.choice(["ask", "close"])
         reader = ["read", key, "completed", True, rng.random() < 0.7, mode, rng.randint(0, 2), "none", "completed", how]
         flow = [reader, *flow] if rng.random() < 0.5 else [["wait", key, "completed", True], reader, *flow]
+    # What random merges seldom reach, begun before the rest of the flow.
+    merging = rng.random()
+    if merging < 0.15:
+        # A race of two cancellable tasks: the first result that is ok wins, and leaving the
+        # `async with` cancels the other.
+        race = [["result", next(source), rng.choice(["completed", "completed", "error"]), True, True] for _ in range(2)]
+        flow = [["merge", race, "first", 0, "none", "completed"], *flow]
+    elif merging < 0.3:
+        # The rows of a few tasks, each row adding the result of a task of its own as a source.
+        rows = [["rows", next(source), "completed", True, True] for _ in range(rng.randint(1, 3))]
+        flow = [["merge", rows, rng.choice(["all", "with"]), rng.randint(1, 4), "add", rng.choice(["completed", "error"])], *flow]
+    elif merging < 0.4:
+        # A merge that a Task of its own asks for an item, which the driver refuses, and closes or not.
+        both = [["rows", next(source), "completed", True, True], ["result", next(source), "completed", True, True]]
+        flow = [["merge", both, rng.choice(["all", "break", "with"]), 1, "none", "completed", rng.choice(["ask", "close"])], *flow]
     keys = [f"t{i}" for i in range(count[0])]
-    skipped = [key for key in keys if rng.random() < 0.15]
-    rng.shuffle(skipped)
     own = [[key, rng.choice(["completed", "completed", "error"])] for key in [*keys, "own"] if rng.random() < 0.12]
     emits = [[key, rng.randint(1, 4)] for key in keys if rng.random() < 0.6]
-    made = {
+    made: dict[str, Any] = {
         "flow": flow,
         "order": rng.randrange(1 << 30),
         "pastGrace": rng.random() < 0.3,
         "lateAttach": rng.random() < 0.3,
-        "replay": [[key, place] for place, key in enumerate(skipped)],
+        "replay": [],
         "own": own,
         "emits": emits,
     }
+    # A resume of a flow that merges, after a first invocation of it: the record of each of its
+    # `Arrivals`, as the first invocation left it or changed, and the tasks of the record's items
+    # skipped more often than the others.
+    records: list[Any] = []
+    if '"merge"' in json.dumps(flow) and rng.random() < 0.6:
+        first = _run({**made, "records": [], "ops": []})[1]
+        records = _records(rng, first.get("arrivalRows", []))
+    named = {item["key"] for _, _, items in records for item in items}
+    skipped = [key for key in keys if rng.random() < (0.7 if key in named else 0.15)]
+    rng.shuffle(skipped)
+    made["replay"] = [[key, place] for place, key in enumerate(skipped)]
+    if records:
+        made["records"] = records
+        # The attempt each skipped task gives: mostly the one the first invocation marked, now and
+        # then another, as when a later invocation ran the task again.
+        made["skipMarks"] = [
+            [
+                key,
+                f"{live_mark(key, None)}{'-again' if rng.random() < 0.2 else ''}",
+                int(live_mark(key, 0)) + (1 if rng.random() < 0.1 else 0),
+            ]
+            for key in skipped
+        ]
     made["ops"] = _run({**made, "ops": []})[0]
     return made
+
+
+def _records(rng: random.Random, rows: list[Any]) -> list[Any]:
+    """The record of each `Arrivals` that the rows of a first invocation hold, as a reader reads
+    them (`runs.arrivals.records`), each kept as it is or changed: cut short, two items swapped,
+    an item of another task put in, or a row past those its task emitted."""
+    read = records(
+        [ArrivalRow(call, number, place, ArrivalItem(item["key"], item["row"]), mark) for call, number, place, item, mark in rows]
+    )
+    out: list[Any] = []
+    for (call, number), items in read.items():
+        kept = [_item(item, mark, marked=True) for item, mark in items]
+        change = rng.random()
+        if change < 0.15 and kept:
+            kept = kept[: rng.randrange(len(kept))]
+        elif change < 0.3 and len(kept) > 1:
+            i, j = rng.sample(range(len(kept)), 2)
+            kept[i], kept[j] = kept[j], kept[i]
+        elif change < 0.4:
+            kept.insert(rng.randint(0, len(kept)), {"key": "elsewhere", "row": None, "mark": "attempt-0"})
+        elif change < 0.5 and any(item["row"] is not None for item in kept):
+            at = next(i for i, item in enumerate(kept) if item["row"] is not None)
+            kept[at] = {**kept[at], "row": kept[at]["row"] + 5}
+        out.append([call, number, kept])
+    return out
 
 
 def scenarios(seed: int, count: int) -> list[dict[str, Any]]:

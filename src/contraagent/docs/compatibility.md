@@ -96,6 +96,7 @@ through the monitor's API, which is public.
 | `rests.jsonl` | each start and end of a credential's quota rest | yes: `rests.schema.json` |
 | `services.jsonl` | each start and stop of a service | yes: `services.schema.json` |
 | `spend.jsonl` | what each launch round reserved of the run spend cap before it launched, and what it cost, over every invocation of the run | yes: `spend.schema.json` |
+| `arrivals.jsonl` | the order in which each `Arrivals` of the flow code gave its items, which a resume follows | yes: `arrivals.schema.json` |
 | `cursor.json` | a resume cursor (`CursorStore`), when a pipeline keeps one | yes: `cursor.schema.json` |
 | `emitted/<key>.jsonl` | the rows a task emitted while it ran, by life | yes: `emitted.schema.json` |
 | `notices/<key>.jsonl` | the notices sent to a task, each handing of them to a session, and the refused notices of flow code | yes: `notices.schema.json` |
@@ -135,6 +136,7 @@ This release writes run format 1 and reads run format 1. A `run.json` without
 | `rests.jsonl` | `rests.schema.json` (one line) |
 | `services.jsonl` | `services.schema.json` (one line) |
 | `spend.jsonl` | `spend.schema.json` (one line) |
+| `arrivals.jsonl` | `arrivals.schema.json` (one line) |
 | `cursor.json` | `cursor.schema.json` |
 | `emitted/<key>.jsonl` | `emitted.schema.json` (one line) |
 | `notices/<key>.jsonl` | `notices.schema.json` (one line) |

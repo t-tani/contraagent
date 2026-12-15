@@ -17,16 +17,19 @@ each file a task fills in as the earlier run left it), `emitted/` (the rows each
 emitted, so a task the new run skips gives the flow the rows its recorded life emitted,
 in their order, before its result), `notices/` (the notices sent to each task, so that a
 person's notices stay in force for a task the new run runs again, as on a resume),
-`pipeline/` (the pipeline logs and documents) and `definitions/`. A copied log's last line
-cut short is ended, as a resume ends its own (`runs.emitted.end_line`,
+`pipeline/` (the pipeline logs and documents), `definitions/` and `arrivals.jsonl` (the order
+in which each `Arrivals` of the flow code gave its items, which the new run follows while the
+items come from tasks it skips). A copied log's last line cut short is ended, as a resume ends its own (`runs.emitted.end_line`,
 `runs.notices.end_line`), and a copied notices log whose life the earlier run left open is
 closed (`runs.notices.close`), as a resume closes its own: a notice of flow code is handed
 only in the invocation that sent it. As the flow is given the result of a task it skips
 (`take_over`), the task's contract record and call file are copied too, their paths into
 the earlier run directory made paths into the new one, and the new journal gets a row
-for it: stop `skipped`, the fingerprint and its parts and the life of its emitted rows
-(`emitted_life`) of the earlier run's row, and `resumed_from`, the earlier run's id. So the new run holds every record of the work it
-took over, and a resume of it, or a run that resumes from it, skips that work again.
+for it: stop `skipped`, the fingerprint and its parts, the life of its emitted rows
+(`emitted_life`) and the id of the attempt (`attempt_id`) of the earlier run's row, and
+`resumed_from`, the earlier run's id. So the new run holds every record of the work it took
+over, and a resume of it, or a run that resumes from it, skips that work again, and follows the
+order an `Arrivals` of the earlier run recorded while its items are of the attempts it took over.
 
 What the tasks left in the working directory is not copied: a run that resumes from
 another works in the working directory as it is, as a resume does. Transcripts and
@@ -47,10 +50,12 @@ from contraagent._internal.errors import ContraagentError
 from contraagent._internal.execution.journal import unfinished_keys, unread_warnings
 from contraagent._internal.platform.locks import locks
 from contraagent._internal.runs import emitted, layout, notices
-from contraagent._internal.runs.files import read_document, read_log, write_document
+from contraagent._internal.runs.files import end_line, read_document, read_log, write_document
 
 #: The folders copied into the new run directory as it starts.
 COPIED = (layout.OUT, layout.EMITTED, layout.NOTICES, layout.PIPELINE, layout.DEFINITIONS)
+#: The logs copied into the new run directory as it starts.
+COPIED_LOGS = (layout.ARRIVALS,)
 #: The folders of a task's own documents, copied as the flow is given its result.
 TAKEN_OVER = (layout.CONTRACTS, layout.CALLS)
 
@@ -134,15 +139,19 @@ class EarlierRun:
         return {"run_id": self.run_id, "run_uid": self.run_uid}
 
     def copy_into(self, run_dir: Path) -> None:
-        """Copy the earlier run's `COPIED` folders into `run_dir`, then let go of its lock.
-        A document that names a path in the earlier run directory names it in `run_dir`, the
-        cut last line of an emitted rows log or a notices log is ended, and each notices log's
-        current life is closed."""
+        """Copy the earlier run's `COPIED` folders and `COPIED_LOGS` into `run_dir`, then let go
+        of its lock. A document that names a path in the earlier run directory names it in
+        `run_dir`, the cut last line of a copied log is ended, and each notices log's current
+        life is closed."""
         try:
             for folder in COPIED:
                 source = self.dir / folder
                 if source.is_dir():
                     shutil.copytree(source, run_dir / folder, dirs_exist_ok=True)
+            for name in COPIED_LOGS:
+                if (self.dir / name).is_file():
+                    shutil.copyfile(self.dir / name, run_dir / name)
+                    end_line(run_dir / name)
             for path in (run_dir / layout.DEFINITIONS).glob("*.json"):
                 self._moved(path, path, run_dir)
             for log in sorted((run_dir / layout.EMITTED).glob("*.jsonl")):

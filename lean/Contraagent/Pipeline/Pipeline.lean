@@ -4,6 +4,7 @@ import Contraagent.Runs.Notices
 import Contraagent.Runs.Emitted
 import Contraagent.Runs.Files
 import Contraagent.Runs.Spend
+import Contraagent.Runs.Arrivals
 import Contraagent.Backends.Launch
 import Contraagent.Execution.Run
 import Contraagent.Execution.Journal
@@ -16,9 +17,10 @@ What `Pipeline.run_async` of `src/contraagent/_internal/pipeline/pipeline.py` jo
 queue (`Dispatch/Queue.lean`), the flow driver (`Dispatch/Flow.lean`), the task graph
 (`Pipeline/Graph.lean`), the notices of each task (`Runs/Notices.lean`), the emitted rows of
 each task (`Runs/Emitted.lean`), the run spend cap (`Backends/Launch.lean`) with its spend log
-(`Runs/Spend.lean`), and the journal (`Execution/Run.lean`, `Execution/Journal.lean`), with the
-in-flight markers that a resume reads beside it. The journal, each task's notices, each task's
-emitted rows and the spend log are logs of the run (`Runs/Files.lean`). The state of a run holds
+(`Runs/Spend.lean`), the arrivals log (`Runs/Arrivals.lean`), and the journal (`Execution/Run.lean`,
+`Execution/Journal.lean`), with the in-flight markers that a resume reads beside it. The journal, each
+task's notices, each task's emitted rows, the spend log and the arrivals log are logs of the run
+(`Runs/Files.lean`). The state of a run holds
 the state of each of these as its own description defines it, and changes it only through that
 description's functions. What the pipeline adds is the wiring between them, and the little state
 the wiring keeps.
@@ -79,10 +81,17 @@ journal row.
 
 The driver gives the queue what flow code created and cancelled: as it queues a task it
 extends the queue with it, and as it cancels a task it cancels it on the queue. After every
-call of the driver, the run gives the queue the task of each key the driver added to `sent`,
-as one `extend`, then the keys it added to `cancels`, each as one `cancel` (`drive`). A
-cancel of a task that runs closes the task's notices, so that a Python task's iteration of
-its notices ends.
+call of the driver, the run appends to the arrivals log the row of each item an `Arrivals` gave
+that the driver took to record, every byte of it, before the item reaches the flow code
+(`withDriver`); then it gives the queue the task of each key the driver added to `sent`, as one
+`extend`, then the keys it added to `cancels`, each as one `cancel` (`drive`). A cancel of a task
+that runs closes the task's notices, so that a Python task's iteration of its notices ends. The run
+gives a new `Arrivals` the record that the arrivals log held for its flow call and number as the
+invocation began, with its marks (`recordFor`, `marksFor`), and a read of an `Arrivals` the keys
+whose tasks the queue's log tells of as started in the invocation (`startedOf`) and the mark of the
+attempt each item is of (`markOf`): of a task the resume skipped, the place of its last journal row
+as the invocation began and the life that row names; of any other, the place of the journal row the
+run appended of it and the life of its rows that began in the invocation.
 
 While a task runs, its coding agent or its Python function takes notices and emits rows, and
 the queue's poll gives the driver the rows the task emitted that it did not give it before
@@ -108,7 +117,8 @@ of a task that ran; of a notices log, an emitted rows log or the spend log, one 
 run makes appends; the outside answers which rows, and how many of their bytes reached the disk
 (`Log.append`). The resume ends the line with no end of every log (`Log.endLine`,
 `Run._end_cut_lines`): a row whole but for its newline is read from then on, and the first bytes
-of a row are a line that is no row. It reads the journal's rows (`journalRows`), and of them
+of a row are a line that is no row. It reads the rows of the arrivals log once (`records`). It reads
+the journal's rows (`journalRows`), and of them
 each key's place, which the new driver orders the results of skipped tasks by (`places`), and
 each key's last row, read once, as `resume_skip` reads it (`lastRows`). It reads the in-flight
 markers, of which the outside answers those that do not read, and from them and the rows the
@@ -120,8 +130,8 @@ every invocation of the run. It begins a new queue, a new driver and a new graph
 builds again, and closes every notices log, before anything is queued. A journal that cannot be
 read stops the run (`Journal.read`, `foundRows`): no invocation begins.
 
-The journal, the markers, the notices, the emitted rows and the spend log are files of the run
-directory, and stay as they are across invocations. The notices and the emitted rows are held by
+The journal, the markers, the notices, the emitted rows, the spend log and the arrivals log are
+files of the run directory, and stay as they are across invocations. The notices and the emitted rows are held by
 key: a key with no entry has an empty log.
 
 Left out: how `task_of` computes what the graph's description leaves out of a task (its
@@ -130,8 +140,8 @@ answers as the task (`PipelineEnv.task`); the runner's hops and the rows of the
 attempts before the last of one running period (a resume reads each key's last row); the
 monitor's records (`plan.jsonl`, `deferred.jsonl`, the flow calls) and `launches.jsonl`, the
 routing plan, the services, threads and real time; the values of rows and notices, and the JSON
-of their lines; an append to a notices log, an emitted rows log or the spend log that fails while
-the run goes on, which leaves a line cut short that no reader reads as a row, so a begin of a life
+of their lines; an append to a notices log, an emitted rows log, the spend log or the arrivals log
+that fails while the run goes on, which leaves a line cut short that no reader reads as a row, so a begin of a life
 that fails is described as one that writes its `began` row whole or nothing
 (`PipelineEnv.beginFails`, `PipelineEnv.beganWritten`); a marker that cannot be written, which
 keeps its task from starting; of a marker, what it holds but its place (`journal_rows`), such as the process that a marker written again as a
@@ -155,15 +165,16 @@ namespace Contraagent
 `maxEmitted key`: the most rows a life of that task may hold (`max_emitted`). `maxNotices key`,
 `maxLength key`: the caps of the notices flow code sends that task, its kind's (`notice_caps`).
 `maxRunSpend`: the run spend cap (`max_run_spend_usd`), `none` for none.
-`format`, `noticeFormat`, `emittedFormat`, `spendFormat`: how a row of the journal, of a notices
-log, of an emitted rows log and of the spend log is written as a line of its log and read back
-(`RowFormat`). -/
+`format`, `noticeFormat`, `emittedFormat`, `spendFormat`, `arrivalsFormat`: how a row of the journal,
+of a notices log, of an emitted rows log, of the spend log and of the arrivals log is written as a
+line of its log and read back (`RowFormat`). -/
 structure PipelineConfig where
   queue : QueueConfig
   format : RowFormat JournalRow
   noticeFormat : RowFormat NoticeRow
   emittedFormat : RowFormat EmittedRow
   spendFormat : RowFormat SpendRow
+  arrivalsFormat : RowFormat ArrivalRow
   emits : Key → Bool
   maxEmitted : Key → Option Nat
   maxNotices : Key → Option Nat
@@ -185,7 +196,12 @@ write while the run goes on, and the append raises; a power loss cuts the write 
 read (`unfinished_keys`). `noticesCut`, `emittedCut`: as a resume follows a power loss, the rows
 the run was appending to notices logs and to emitted rows logs then, each with its key and how
 many bytes of the append reached the disk, one at most of each log; `spendCut`, the row the run
-was appending to the spend log then, with how many bytes of the append reached the disk.
+was appending to the spend log then, with how many bytes of the append reached the disk; `arrivalsCut`,
+the row the run was appending to the arrivals log then, with how many bytes of it reached the disk.
+`arrivalsFail`: the append of the rows of the arrivals log that the step makes fails while the run
+goes on (a full disk), so that none of them is a row of the log (`withDriver`).
+`attemptId result`: the id of the journal row the run makes of `result` in the step (`uuid4`); the
+ids of the rows the run makes do not collide, which a theorem that needs it takes as a hypothesis.
 `beginFails key`: of a task of `key` that starts in the step and whose life of emitted rows the
 run begins, whether that begin fails (`Run._begin_life`); `beganWritten key`: of a begin that
 fails, whether its `began` row reached the file whole before it failed, as when the flush after
@@ -203,6 +219,9 @@ structure PipelineEnv where
   noticesCut : List (Key × NoticeRow × Nat) := []
   emittedCut : List (Key × EmittedRow × Nat) := []
   spendCut : Option (SpendRow × Nat) := none
+  arrivalsCut : Option (ArrivalRow × Nat) := none
+  arrivalsFail : Bool := false
+  attemptId : TaskResult → String := fun _ => ""
   beginFails : Key → Bool := fun _ => false
   beganWritten : Key → Bool := fun _ => false
 
@@ -222,7 +241,13 @@ place in the journal as the current invocation began (`places`), which the drive
 results of skipped tasks by; `lastRows`, each key's last journal row as the current invocation
 began, which the resume's skip and the result of a skipped task read (`resume_skip`).
 `runSpend`: the run spend cap of the current invocation, with what the run spent and the
-reservations held. `spend`: the spend log, `spend.jsonl`. -/
+reservations held. `spend`: the spend log, `spend.jsonl`. `arrivals`: the arrivals log,
+`arrivals.jsonl`; `records`, its rows as the current invocation began, which give each new
+`Arrivals` its record (`recordOf`); `arrivalsLost`: each `Arrivals` a row of which the run could not
+write in the current invocation, by the id of its flow call and its number, with the place of that
+row; the run writes no later row of it. `attempted`: of each key, the id of the journal row the run
+made of its last attempt in the current invocation, whether or not the append wrote it whole
+(`Journal.attempt_of`), the latest first. -/
 structure PipelineState where
   queue : QueueState := {}
   driver : FlowDriverState := ({} : FlowDriverState).attach
@@ -238,6 +263,10 @@ structure PipelineState where
   lastRows : List JournalRow := []
   runSpend : RunSpend := {}
   spend : Log := {}
+  arrivals : Log := {}
+  records : List ArrivalRow := []
+  arrivalsLost : List (String × Nat × Nat) := []
+  attempted : List (Key × String) := []
   deriving Repr
 
 /-- What the graph decides of a task (`GraphNode.task`): its kind, its unit, its key, the tasks
@@ -256,6 +285,17 @@ def lifeRows (log : List EmittedRow) : Nat :=
 the entries of `before`. -/
 def newer (before after : List Key) : List Key :=
   (after.take (after.length - before.length)).reverse
+
+/-- The rows a list of rows that grows at its head gained, the oldest first. -/
+def newerRows (before after : List ArrivalRow) : List ArrivalRow :=
+  (after.take (after.length - before.length)).reverse
+
+/-- Whether the queue's log tells of a task of `key` as started (`start`): in the current invocation,
+for a resume begins the queue anew. -/
+def startedOf (log : List QueueEvent) (key : Key) : Bool :=
+  log.any fun
+    | .start task _ _ _ => task.key == key
+    | _ => false
 
 /-- The events a call of the queue added to its log, the oldest first: the log holds the
 latest event first. -/
@@ -380,8 +420,8 @@ def unbegun (s : PipelineState) (cfg : PipelineConfig) (key : Key) : Bool :=
 the file the task fills in, what the outside answers; the life of the key's emitted rows that
 began in the current invocation (`lifeOf`); and the key's notices log as it is. -/
 def rowOf (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (result : TaskResult) : JournalRow :=
-  recordAttempt result (env.filledAfter result.task) (env.filledFile result.task) (s.lifeOf cfg result.task.key)
-    (s.noticesOf cfg result.task.key)
+  recordAttempt result (env.attemptId result) (env.filledAfter result.task) (env.filledFile result.task)
+    (s.lifeOf cfg result.task.key) (s.noticesOf cfg result.task.key)
 
 /-- The run with `row` appended to the journal's log (`Journal.append`), of which `written` bytes
 reach the disk: all of them when the append returns, for it flushes the row first. -/
@@ -449,7 +489,8 @@ def handle (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) : Queu
     let row := s.rowOf cfg env result
     { s.record cfg row env.written with
       failed := if (s.journal.data [cfg.format.render row]).length ≤ env.written then s.failed
-        else s.failedWith result.task.key }
+        else s.failedWith result.task.key
+      attempted := (result.task.key, row.attemptId) :: s.attempted }
   | .ended result _ =>
     (((s.finishLife cfg result.task.key).withNotices cfg result.task.key Notices.close)).unmarkEnded result.task.key
   | .deferred task _ => ((s.finishLife cfg task.key).withNotices cfg task.key Notices.close).unmarkDeferred task.key
@@ -473,14 +514,37 @@ def cancelOne (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (ke
   let s := s.withQueue cfg env (cancel (s.queueEnv cfg env) s.queue key).1
   if marked then s.withNotices cfg key Notices.close else s
 
-/-- A call of the driver took it to `driver`, given the tasks `made` that its step made: the
-queue is extended with the task of `made` of each key the driver added to `sent`, then each
-key it added to `cancels` is cancelled on the queue. Only a task call makes a task. -/
+/-- The rows of the arrivals log that a call of the driver took it to `driver` to record: the items
+`Arrivals` gave that the driver took to record (`arrivalRows`), but those of an `Arrivals` a row of
+which the run could not write in the current invocation (`arrivalsLost`). -/
+def freshRows (s : PipelineState) (driver : FlowDriverState) : List ArrivalRow :=
+  (newerRows s.driver.arrivalRows driver.arrivalRows).filter fun row =>
+    !s.arrivalsLost.any fun lost => lost.1 == row.call && lost.2.1 == row.arrivals
+
+/-- The run holds the driver `driver`, the result of a call of the driver: the rows it took to
+record (`freshRows`) are appended to the arrivals log, every byte of them, before the item reaches
+the flow code; or, when the outside answers that the append fails while the run goes on
+(`PipelineEnv.arrivalsFail`, a full disk), none of them is, and the run writes no later row of
+their `Arrivals` in the invocation (`arrivalsLost`, with the place of the row it lost). -/
+abbrev withDriver (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (driver : FlowDriverState) :
+    PipelineState :=
+  { s with
+    driver := driver
+    arrivals := if env.arrivalsFail then s.arrivals
+      else s.arrivals.changeRows cfg.arrivalsFormat fun rows => rows ++ s.freshRows driver
+    arrivalsLost := if env.arrivalsFail then
+        s.arrivalsLost ++ (s.freshRows driver).map fun row => (row.call, row.arrivals, row.place)
+      else s.arrivalsLost }
+
+/-- A call of the driver took it to `driver`, given the tasks `made` that its step made: the run
+records the items the driver took to record (`withDriver`), then the queue is extended with the
+task of `made` of each key the driver added to `sent`, then each key it added to `cancels` is
+cancelled on the queue. Only a task call makes a task. -/
 def drive (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (driver : FlowDriverState)
     (made : List Task := []) : PipelineState :=
   let sent := newer s.driver.sent driver.sent
   let cancels := newer s.driver.cancels driver.cancels
-  let s := { s with driver := driver }
+  let s := s.withDriver cfg env driver
   let s := s.withQueue cfg env (extend (s.queueEnv cfg env) s.queue (made.filter fun task => sent.contains task.key))
   cancels.foldl (cancelOne cfg env) s
 
@@ -544,6 +608,13 @@ def spendRead (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) : L
   (s.spend.append (env.spendCut.map fun cut => cfg.spendFormat.render cut.1).toList
     ((env.spendCut.map (·.2)).getD 0)).endLine
 
+/-- The arrivals log as a resume reads it: the row the run was appending as the earlier invocation
+ended, of which the bytes `env.arrivalsCut` names reached the disk, then the end of the line with no
+end (`Log.endLine`). -/
+def arrivalsRead (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) : Log :=
+  (s.arrivals.append (env.arrivalsCut.map fun cut => cfg.arrivalsFormat.render cut.1).toList
+    ((env.arrivalsCut.map (·.2)).getD 0)).endLine
+
 /-- The in-flight markers as a resume reads them (`unfinished_keys`, `readMarker`), given the
 rows of the journal: a marker that does not read names its task by its file when a row has its
 key, and is placed after every row; one whose key no row has gives nothing. -/
@@ -562,7 +633,9 @@ of a row are a line that is no row. It reads the journal's rows and the in-fligh
 the markers of those keys and removes the rest (`_clear_inflight`). It reads the spend log, of
 which the bytes `env.spendCut` names of the row under way reached the disk (`spendRead`), appends
 a `charged` row of each reservation that no `charged` row settles, at its amount (`chargeUnsettled`),
-and begins the run spend cap with what the rows then charge and no reservation held. It begins a
+and begins the run spend cap with what the rows then charge and no reservation held. It reads the
+arrivals log, of which the bytes `env.arrivalsCut` names of the row under way reached the disk
+(`arrivalsRead`), once, and keeps its rows for the `Arrivals` of the invocation. It begins a
 new queue and a new driver, attached; a new graph; no attempt whose row could not be written;
 each key's place in the journal and each key's last journal row; nothing polled; and every
 notices log closed, before anything is queued. -/
@@ -588,7 +661,11 @@ def resume (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appen
       (entry.1, entry.2.endLine.changeRows cfg.noticeFormat Notices.close)
     emitted := (cutLogs cfg.emittedFormat s.emitted env.emittedCut).map fun entry => (entry.1, entry.2.endLine)
     spend := spend
-    runSpend := { cap := cfg.maxRunSpend, spent := spentOf (spend.rows cfg.spendFormat) } }
+    runSpend := { cap := cfg.maxRunSpend, spent := spentOf (spend.rows cfg.spendFormat) }
+    arrivals := s.arrivalsRead cfg env
+    records := (s.arrivalsRead cfg env).rows cfg.arrivalsFormat
+    arrivalsLost := []
+    attempted := [] }
 
 /-- Whether the task of `key` runs. -/
 def runs (s : PipelineState) (key : Key) : Bool :=
@@ -659,13 +736,54 @@ def EmittedNext (cfg : PipelineConfig) (s : PipelineState) (key : Key) (next : L
       ∧ ∃ attempt session, next = (Emitted.emit (cfg.maxEmitted key) attempt session (s.emittedOf cfg key)).1)
   ∨ ((s.polled.lookup key).isSome = true ∧ next = Emitted.finish (s.emittedOf cfg key))
 
+/-- The record the run gives a new `Arrivals` of the flow call `call` (`recordOf`): what the arrivals
+log read as the invocation began holds for that flow call and the number of its next `Arrivals`. -/
+def recordFor (s : PipelineState) (call : FlowCallPath) : List ArrivalItem :=
+  recordOf s.records call.id (s.driver.nextNumber call)
+
+/-- The marks of that record (`marksOf`), place by place. -/
+def marksFor (s : PipelineState) (call : FlowCallPath) : List (Option ArrivalMark) :=
+  marksOf s.records call.id (s.driver.nextNumber call)
+
+/-- Whether the queue's log tells of the task of `key` as finished with stop `skipped`: a resume
+skipped it in the current invocation. -/
+def skippedKey (s : PipelineState) (key : Key) : Bool :=
+  s.queue.log.any fun
+    | .finished result => result.task.key == key && result.stop == Stop.skipped
+    | _ => false
+
+/-- The mark of the attempt an item of an `Arrivals` is of, as the run knows it (`_Wiring.mark_of`):
+of a task the resume skipped, the id of its last journal row as the invocation began (`lastRows`),
+for its result, and the life that row names, for its rows; of any other, the id of the journal row
+the run made of its last attempt in the current invocation, written or not (`attempted`), for its
+result, and the life of its emitted rows that began in the current invocation (`lifeOf`), for its
+rows. -/
+def markOf (s : PipelineState) (cfg : PipelineConfig) (item : ArrivalItem) : Option ArrivalMark :=
+  if s.skippedKey item.key then
+    match item.row with
+    | some _ => ((s.lastRows.find? (·.key == item.key)).bind (·.emittedLife)).map .life
+    | none => (s.lastRows.find? (·.key == item.key)).map fun row => .attempt row.attemptId
+  else
+    match item.row with
+    | some _ => (s.lifeOf cfg item.key).map .life
+    | none => (s.attempted.lookup item.key).map .attempt
+
+/-- What the run answers a read of an `Arrivals`: the mark of each item (`markOf`). -/
+def arrivalsEnv (s : PipelineState) (cfg : PipelineConfig) : ArrivalsEnv :=
+  { markOf := s.markOf cfg }
+
+/-- Whether `row` is what a change of the arrivals log that the run makes in `s` appends: the row of
+an item a read of an `Arrivals` gives while it does not follow its record. -/
+def ArrivalsNext (cfg : PipelineConfig) (s : PipelineState) (row : ArrivalRow) : Prop :=
+  ∃ call id, newerRows s.driver.arrivalRows (s.driver.nextArrival (s.arrivalsEnv cfg) call id).1.arrivalRows = [row]
+
 /-- What a power loss may have cut as an invocation ended in `s`, of the notices logs, the
-emitted rows logs and the spend log (`PipelineEnv.noticesCut`, `PipelineEnv.emittedCut`,
-`PipelineEnv.spendCut`), as the run was appending the journal row of the result `appending`: an
-append of one row at most to each log; and a row every byte of which reached the disk is one a
-change the run makes in `s` appends (`NoticesNext`, `EmittedNext`, `SpendNext`). No take of the
-notices of the task whose row the run was appending is under way: an attempt's sessions end
-before its row is recorded. -/
+emitted rows logs, the spend log and the arrivals log (`PipelineEnv.noticesCut`, `PipelineEnv.emittedCut`,
+`PipelineEnv.spendCut`, `PipelineEnv.arrivalsCut`), as the run was appending the journal row of the
+result `appending`: an append of one row at most to each log; and a row every byte of which reached the
+disk is one a change the run makes in `s` appends (`NoticesNext`, `EmittedNext`, `SpendNext`,
+`ArrivalsNext`). No take of the notices of the task whose row the run was appending is under way: an
+attempt's sessions end before its row is recorded. -/
 def CutWrites (cfg : PipelineConfig) (s : PipelineState) (env : PipelineEnv) (appending : Option TaskResult) : Prop :=
   (env.noticesCut.map (·.1)).Nodup ∧ (env.emittedCut.map (·.1)).Nodup
   ∧ (∀ key row written, (key, row, written) ∈ env.noticesCut → (cfg.noticeFormat.render row).length ≤ written →
@@ -673,8 +791,10 @@ def CutWrites (cfg : PipelineConfig) (s : PipelineState) (env : PipelineEnv) (ap
         ∧ ∀ r, appending = some r → r.task.key = key → ∀ session point numbers, row ≠ .handed session point numbers)
   ∧ (∀ key row written, (key, row, written) ∈ env.emittedCut → (cfg.emittedFormat.render row).length ≤ written →
       s.EmittedNext cfg key (s.emittedOf cfg key ++ [row]))
-  ∧ ∀ row written, env.spendCut = some (row, written) → (cfg.spendFormat.render row).length ≤ written →
-      s.SpendNext cfg row
+  ∧ (∀ row written, env.spendCut = some (row, written) → (cfg.spendFormat.render row).length ≤ written →
+      s.SpendNext cfg row)
+  ∧ ∀ row written, env.arrivalsCut = some (row, written) → (cfg.arrivalsFormat.render row).length ≤ written →
+      s.ArrivalsNext cfg row
 
 end PipelineState
 

@@ -23,7 +23,9 @@ task's declared defaults, an `AgentRunner` with failover and retry, and a
 
 While a task runs, it and the flow cooperate through two logs of the run (`_Wiring`): the
 rows the task emits (`runs.emitted`), which the queue's loop polls at each pass and gives
-the flow driver, and the notices flow code sends it (`Pending.notify`, `runs.notices`).
+the flow driver, and the notices flow code sends it (`Pending.notify`, `runs.notices`). The
+order in which each `Arrivals` of the flow code gives its items goes to a third, the arrivals
+log (`runs.arrivals`), which a resume reads to give each `Arrivals` its record.
 `lean/Contraagent/Pipeline/Pipeline.lean` describes how the run joins the queue, the
 driver, the graph, those logs and the journal; the `Run` begins and ends the lives of the
 logs as the queue reports each task (`Run._on_event`).
@@ -86,7 +88,8 @@ from contraagent._internal.routing.plan import (
 )
 from contraagent._internal.routing.preflight import PreflightPolicy, PreflightStopped, check_policy
 from contraagent._internal.routing.quota import QuotaRule
-from contraagent._internal.runs import emitted, layout, notices
+from contraagent._internal.runs import arrivals, emitted, layout, notices
+from contraagent._internal.runs.arrivals import ArrivalRow
 from contraagent._internal.runs.emitted import Emitted
 from contraagent._internal.runs.names import check_portable, portable
 
@@ -231,16 +234,29 @@ class _Wiring:
     * A notice of flow code (`notify`), under its kind's caps (`notice_caps`). Before the driver
       gives the queue the tasks the flow's first step created (`attach`), a notice to one of them
       begins its new life first, as the queue's `queued` does once it takes the task.
+    * An item an `Arrivals` gives while it does not follow its record (`arrival`,
+      `Pipeline.lean`'s `withDriver`): its row is appended to the arrivals log, on disk, before
+      the item reaches the flow code; once a row of an `Arrivals` cannot be written, no later row
+      of it is (`arrivalsLost`). The mark of the attempt an item is of (`mark_of`,
+      `Pipeline.lean`'s `markOf`). The driver is told of each task the queue starts
+      (`FlowDriver.started`, `Pipeline.lean`'s `started`).
 
     `last`: each key's last journal row as the invocation began, which the resume's skip reads
     (empty for a run that does not resume); `emitted_count`: what the resume reads of the
     emitted rows logs (`emitted_counts`)."""
 
     def __init__(
-        self, run: Run, graph: Graph, config: PipelineConfig, last: Mapping[str, Mapping[str, Any]], emitted_count: EmittedCount
+        self,
+        run: Run,
+        graph: Graph,
+        config: PipelineConfig,
+        last: Mapping[str, Mapping[str, Any]],
+        emitted_count: EmittedCount,
     ) -> None:
         self._run, self._graph, self._config = run, graph, config
         self._last, self._emitted_count = last, emitted_count
+        # The `Arrivals` a row of which could not be written, by flow call id and number.
+        self._lost: set[tuple[str, int]] = set()
         self.driver: FlowDriver | None = None
         # By key whose life began in this invocation: how many of its rows the poll gave the driver.
         self._polled: dict[str, int] = {}
@@ -346,6 +362,36 @@ class _Wiring:
             return model.model_validate_json(json.dumps(row.row, ensure_ascii=False))
         except ValidationError as exc:
             raise ContraagentError(f"{key}: row {number} of its emitted rows does not read as {model.__name__}: {exc}") from exc
+
+    def arrival(self, row: ArrivalRow) -> None:
+        """Record an item an `Arrivals` gives while it does not follow its record, before the
+        item reaches the flow code. A row that cannot be written the run says and counts
+        (`record_failures`), and the item is given all the same; the run writes no later row of
+        that `Arrivals` in the invocation, so the record a later resume reads gives, up to that
+        place, the items this invocation gave."""
+        if (row.call, row.arrivals) in self._lost:  # its record ends at the row that was lost
+            return
+        log = arrivals.path_of(self._run.dir)
+        try:
+            arrivals.append(log, row)
+        except OSError as exc:
+            self._lost.add((row.call, row.arrivals))
+            self._run._record_failed(layout.ARRIVALS, exc, f"flow call {row.call}", log)
+
+    def mark_of(self, key: str, row: int | None) -> str | int | None:
+        """The attempt an item of an `Arrivals` is of (`Pipeline.lean`'s `markOf`): of a task a
+        resume skipped, the `attempt_id` of its last journal row as the invocation began, for its
+        result, and the life that row names, for its rows; of any other, the `attempt_id` of the
+        journal row this invocation made of it (`Journal.attempt_of`), written or not, for its
+        result, and the life of its emitted rows that began in this invocation, for its rows."""
+        if key in self._skipped:
+            last = self._last.get(key)
+            if last is None:
+                return None
+            return (str(last.get("attempt_id") or "") or None) if row is None else named_life(last)
+        if row is None:
+            return self._run.journal.attempt_of(key)
+        return self._run._lives.get(key)
 
     def notify(self, task: Task, text: str) -> None:
         """Send `task` a notice of flow code (`Pipeline.lean`'s `notify`): its log records it,
@@ -723,8 +769,8 @@ class Pipeline:
 
         `resume_from` names another run of the runs directory, which a new run id resumes
         from: it skips, by the same rule, every task that run finished, and runs the rest;
-        it starts from a copy of that run's `out/`, `emitted/`, `notices/`, `pipeline/` and
-        `definitions/`, and each task it skips gets a journal row naming that run
+        it starts from a copy of that run's `out/`, `emitted/`, `notices/`, `pipeline/`,
+        `definitions/` and `arrivals.jsonl`, and each task it skips gets a journal row naming that run
         (`resumed_from`). A run that does
         not exist, or that another process drives, is refused (`EarlierRunError`), and so is
         `resume_from` with `resume=True` or with a replay, or naming `run_id` itself
@@ -734,7 +780,10 @@ class Pipeline:
         and that cannot be written is said in a warning line of the run's log and counted in
         `RunReport.summary["record_failures"]`; the run and its tasks go on. So is an emitted
         rows log that the run cannot read as it looks for new rows; it reads it again at its
-        next pass. A journal row
+        next pass. So is a row of the arrivals log (`contraagent.arrivals`) that cannot be
+        written: the item is given all the same, the run writes no later row of that
+        `Arrivals`, and the next resume follows the record up to that place and chooses anew
+        from there. A journal row
         is different, since a resume reads the journal: the run goes on to its end, then
         raises `ContraagentError`, which names the journal and the first error, and leaves
         the run unfinished for a resume. A journal or a `run.json` that cannot be read, and
@@ -903,7 +952,12 @@ class Pipeline:
                 replay=earlier.places if earlier is not None else run.journal.places() if resume else None,
                 on_give=take_over if earlier is not None else None,
                 row_value=wiring.row_value,
+                # The record of each `Arrivals`, read once (the earlier run's, copied into this one).
+                records=run._arrival_records() if resume or earlier is not None else None,
+                on_arrival=wiring.arrival,
+                mark_of=wiring.mark_of,
             )
+            run._on_start = lambda task: driver.started(task.key)
             wiring.driver = driver
             graph.driver = driver
             graph.notify = wiring.notify

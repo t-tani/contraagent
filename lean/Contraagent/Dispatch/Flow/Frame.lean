@@ -119,6 +119,9 @@ theorem waited_frame (s : FlowDriverState) (call : Option FlowCallPath) (stop : 
 theorem cancelled_frame (s : FlowDriverState) (call : FlowCallPath) : Frame s (s.cancelled call) :=
   ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, unwaitRows_ids s.emittedRows (· == call), rfl⟩
 
+theorem started_frame (s : FlowDriverState) (key : Key) : Frame s (s.started key) :=
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
+
 theorem cancelUnwaited_frame (s : FlowDriverState) (key : Key) : Frame s (s.cancelUnwaited key) := by
   rcases cancelUnwaited_cases s key with eq | ⟨_, _, _, eq⟩ | ⟨_, _, _, eq⟩ <;> rw [eq]
   · exact Frame.refl s
@@ -141,7 +144,8 @@ theorem endCall_frame (s : FlowDriverState) (call : FlowCallPath) (state : FlowC
     · simp only [over, ↓reduceIte]; exact Frame.refl s
     · simp only [over, Bool.false_eq_true, ↓reduceIte]
       have base : Frame s { (s.setCall call fun c => { c with state := state }) with
-          running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call } :=
+          running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
+          arrivalsMade := closeArrivalsOf s.arrivalsMade call } :=
         ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, closeRowsOf_ids _ _, rfl⟩
       by_cases closed : (state == FlowCallState.closed) = true
       · simp only [closed, ↓reduceIte]; exact base.trans (cancelEach_frame _ _)
@@ -182,13 +186,66 @@ theorem nextRow_frame (s : FlowDriverState) (call : FlowCallPath) (id : Nat) : F
 theorem closeRows_frame (s : FlowDriverState) (id : Nat) : Frame s (s.closeRows id) := by
   have closed : Frame s (s.closedRows id) :=
     ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ids_map _ _ fun r => by (try dsimp only); split <;> rfl, rfl⟩
-  rcases closeRows_cases s id with eq | ⟨_, _, _, eq⟩ | ⟨rows, _, _, _, _, eq⟩ <;> rw [eq]
+  rcases closeRows_cases s id with eq | ⟨_, _, _, _, eq⟩ | ⟨rows, _, _, _, _, _, eq⟩ <;> rw [eq]
   · exact Frame.refl s
   · exact closed
   · refine closed.trans ?_
     rcases cancelTask_cases (s.closedRows id) rows.key with ⟨_, eq⟩ | ⟨_, eq⟩ <;> rw [eq]
       <;> exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
 
+
+
+theorem Advanced.frame {s t : FlowDriverState} (step : Advanced s t) : Frame s t := by
+  obtain ⟨_, _, f, each, rfl⟩ := step
+  refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ids_map _ _ fun rows => ?_, rfl⟩
+  rcases each rows with same | next
+  · rw [same]
+  · rw [next, next_id]
+
+theorem nextArrival_frame (s : FlowDriverState) (env : ArrivalsEnv) (call : FlowCallPath) (id : Nat) :
+    Frame s (s.nextArrival env call id).1 :=
+  (nextArrival_advanced s env call id).frame
+
+theorem setArrivals_frame (s : FlowDriverState) (id : Nat) (change : Arrivals → Arrivals) :
+    Frame s (s.setArrivals id change) :=
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
+
+theorem addSource_frame (s : FlowDriverState) (id : Nat) (source : ArrivalSource) :
+    Frame s (s.addSource id source) := by
+  rcases addSource_cases s id source with eq | ⟨a, key, _, _, _, _, eq⟩ <;> rw [eq]
+  · exact Frame.refl s
+  · exact (setArrivals_frame _ _ _).trans ((ownWaited_frame _ _ _).trans (enqueue_frame _ _))
+
+theorem addEach_frame (s : FlowDriverState) (id : Nat) (sources : List ArrivalSource) :
+    Frame s (sources.foldl (fun t source => t.addSource id source) s) := by
+  induction sources generalizing s with
+  | nil => exact Frame.refl s
+  | cons source rest ih => exact (addSource_frame s id source).trans (ih _)
+
+theorem arrivals_frame (s : FlowDriverState) (call : FlowCallPath) (oracle : List ArrivalItem) (marks : List (Option ArrivalMark))
+    (sources : List ArrivalSource) : Frame s (s.arrivals call oracle marks sources).1 := by
+  rcases arrivals_cases s call oracle marks sources with ⟨eq, _⟩ | ⟨found, _, eq⟩ <;> rw [eq]
+  · exact Frame.refl s
+  · exact Frame.trans (t := s.openArrivals call oracle marks found.arrivals) ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
+      (addEach_frame _ _ _)
+
+theorem letGo_frame (s : FlowDriverState) (key : Key) : Frame s (s.letGo key) := by
+  rcases letGo_cases s key with eq | ⟨_, _, eq⟩ <;> rw [eq]
+  · exact Frame.refl s
+  · rcases cancelTask_cases s key with ⟨_, eq⟩ | ⟨_, eq⟩ <;> rw [eq] <;> exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
+
+theorem letEach_frame (s : FlowDriverState) (keys : List Key) : Frame s (keys.foldl FlowDriverState.letGo s) := by
+  induction keys generalizing s with
+  | nil => exact Frame.refl s
+  | cons key rest ih => exact (letGo_frame s key).trans (ih _)
+
+theorem closedArrivals_frame (s : FlowDriverState) (a : Arrivals) : Frame s (s.closedArrivals a) :=
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ids_map _ _ fun r => by (try dsimp only); split <;> rfl, rfl⟩
+
+theorem closeArrivals_frame (s : FlowDriverState) (id : Nat) : Frame s (s.closeArrivals id) := by
+  rcases closeArrivals_cases s id with eq | ⟨a, _, _, eq⟩ <;> rw [eq]
+  · exact Frame.refl s
+  · exact (closedArrivals_frame s a).trans (letEach_frame _ _)
 /-- `iterate` gives and keeps the results and the rows as they were, and adds an
 `EmittedRows` of the next id. -/
 theorem iterate_frame (s : FlowDriverState) (call : FlowCallPath) (key : Key) :

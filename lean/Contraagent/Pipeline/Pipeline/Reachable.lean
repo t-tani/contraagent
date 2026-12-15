@@ -16,17 +16,21 @@ which reserves under the run spend cap before the launch (`reserve`) or settles 
 resume. The journal row of a result the queue reports reaches the disk whole,
 or, when a full disk cuts the write, in part, and the run goes on (`PipelineEnv.written`). A
 resume may follow a power loss that cut the appends under way: of the journal, the row of an
-attempt of a task that ran; of the notices logs, the emitted rows logs and the spend log, at most
-one row of each, which, when every byte of it reached the disk, is a row a change the run makes as
-the invocation ended appends (`CutWrites`); each as the outside answers it, with the bytes of it
-that reached the disk.
+attempt of a task that ran; of the notices logs, the emitted rows logs, the spend log and the
+arrivals log, at most one row of each, which, when every byte of it reached the disk, is a row a
+change the run makes as the invocation ended appends (`CutWrites`); each as the outside answers it,
+with the bytes of it that reached the disk.
 
 The driver is called with any arguments and in any order, under the driver's own condition
 on `create` (`FlowDriverState.Reachable`), but for four of its calls: only a task call adds a
 key (`add`), the queue alone gives the driver results (`followUp`) and rows (`emitted`),
 through the run's wiring, and the run attaches it once, as the invocation begins. Flow code
 waits for a task and reads its rows only through what a task call returned (`Pending`), so
-`wait` and `iterate` name a key of a task the graph holds. The task a task call gives the
+`wait` and `iterate` name a key of a task the graph holds, and so does each result source of an
+`Arrivals` (`arrivals`, `addSource`). The run gives a new `Arrivals` the record of its flow call
+and number that the arrivals log held as the invocation began, with its marks (`recordFor`,
+`marksFor`), and a read of an `Arrivals` the mark of each item (`arrivalsEnv`). The run tells the
+driver of each task the queue's log tells of as started (`started`). The task a task call gives the
 queue is any task the outside answers (`PipelineEnv.task`) of which the graph decides the
 kind, the unit, the key, the tasks it waits for and the id (`Task.graphPart`). A runner
 returns any outcome but `duplicate_key` and `skipped`, which the queue keeps for a task it
@@ -112,6 +116,22 @@ inductive Reachable (cfg : PipelineConfig) : PipelineState → List Task → Pip
       Reachable cfg began ids (s.drive cfg env (s.driver.nextRow call id).1)
   | closeRows {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
       (id : Nat) : Reachable cfg began ids s → Reachable cfg began ids (s.drive cfg env (s.driver.closeRows id))
+  | arrivals {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
+      (call : FlowCallPath) (sources : List ArrivalSource) : Reachable cfg began ids s →
+      (∀ key, ArrivalSource.result key ∈ sources → key ∈ s.graph.nodes.map (·.key)) →
+      Reachable cfg began ids (s.drive cfg env (s.driver.arrivals call (s.recordFor call) (s.marksFor call) sources).1)
+  | addSource {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
+      (id : Nat) (source : ArrivalSource) : Reachable cfg began ids s →
+      (∀ key, source = .result key → key ∈ s.graph.nodes.map (·.key)) →
+      Reachable cfg began ids (s.drive cfg env (s.driver.addSource id source))
+  | nextArrival {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
+      (call : FlowCallPath) (id : Nat) : Reachable cfg began ids s →
+      Reachable cfg began ids (s.drive cfg env (s.driver.nextArrival (s.arrivalsEnv cfg) call id).1)
+  | closeArrivals {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
+      (id : Nat) : Reachable cfg began ids s → Reachable cfg began ids (s.drive cfg env (s.driver.closeArrivals id))
+  | started {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
+      (key : Key) : Reachable cfg began ids s → startedOf s.queue.log key = true →
+      Reachable cfg began ids (s.drive cfg env (s.driver.started key))
   | pass {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) :
       Reachable cfg began ids s →
       Reachable cfg began ids (s.withQueue cfg env (Contraagent.pass cfg.queue (s.queueEnv cfg env) env.now s.queue))

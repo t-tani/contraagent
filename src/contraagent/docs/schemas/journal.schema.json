@@ -936,6 +936,11 @@
       "default": null,
       "title": "Emitted Life"
     },
+    "attempt_id": {
+      "default": "",
+      "title": "Attempt Id",
+      "type": "string"
+    },
     "flow_call": {
       "anyOf": [
         {

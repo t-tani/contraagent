@@ -9,7 +9,8 @@ that waits for what nothing will answer would keep it going for ever.
 `settle_ends`: when the driver closes the flow calls that nothing will answer, they have
 their turn, and none of their code creates a flow call or a task, no flow call runs after
 the settle, whatever their code does with the cancellation: one that ends is ended, and one
-that goes on to wait again is ended by the driver (`endStuck`).
+that goes on to wait again, on a task, an `EmittedRows` or an `Arrivals`, is ended by the driver
+(`endStuck`).
 
 That nothing will answer a flow call once the queue holds no task is a property of the run,
 which joins the queue and the driver: `Reachable.none_open` and `Reachable.settles` in
@@ -54,7 +55,8 @@ theorem endCall_waiting (s : FlowDriverState) (call : FlowCallPath) (state : Flo
     · simp only [over, ↓reduceIte]; exact Waiting.refl s
     · simp only [over, Bool.false_eq_true, ↓reduceIte]
       have base : Waiting s { (s.setCall call fun c => { c with state := state }) with
-          running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call } :=
+          running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
+          arrivalsMade := closeArrivalsOf s.arrivalsMade call } :=
         ⟨rfl, rfl, rfl, rfl, rfl⟩
       by_cases closed : (state == FlowCallState.closed) = true
       · simp only [closed, ↓reduceIte]; exact base.trans (cancelEach_waiting _ _)
@@ -109,14 +111,14 @@ theorem nextRow_waiting (s : FlowDriverState) (call : FlowCallPath) (id : Nat) :
   · exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 theorem closeRows_waiting (s : FlowDriverState) (id : Nat) : Waiting s (s.closeRows id) := by
-  rcases closeRows_cases s id with eq | ⟨_, _, _, eq⟩ | ⟨rows, _, _, _, _, eq⟩ <;> rw [eq]
+  rcases closeRows_cases s id with eq | ⟨_, _, _, _, eq⟩ | ⟨rows, _, _, _, _, _, eq⟩ <;> rw [eq]
   · exact Waiting.refl s
   · exact ⟨rfl, rfl, rfl, rfl, rfl⟩
   · rcases cancelTask_cases (s.closedRows id) rows.key with ⟨_, eq⟩ | ⟨_, eq⟩ <;> rw [eq] <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 theorem closeRows_calls (s : FlowDriverState) (id : Nat) :
     (s.closeRows id).calls = s.calls ∧ (s.closeRows id).tops = s.tops ∧ (s.closeRows id).running = s.running := by
-  rcases closeRows_cases s id with eq | ⟨_, _, _, eq⟩ | ⟨rows, _, _, _, _, eq⟩ <;> rw [eq]
+  rcases closeRows_cases s id with eq | ⟨_, _, _, _, eq⟩ | ⟨rows, _, _, _, _, _, eq⟩ <;> rw [eq]
   · exact ⟨rfl, rfl, rfl⟩
   · exact ⟨rfl, rfl, rfl⟩
   · rcases cancelTask_cases (s.closedRows id) rows.key with ⟨_, eq⟩ | ⟨_, eq⟩ <;> rw [eq] <;> exact ⟨rfl, rfl, rfl⟩
@@ -126,11 +128,40 @@ theorem nextRow_calls (s : FlowDriverState) (call : FlowCallPath) (id : Nat) :
       ∧ (s.nextRow call id).1.running = s.running := by
   rcases nextRow_cases s call id with eq | eq <;> rw [eq] <;> exact ⟨rfl, rfl, rfl⟩
 
+theorem Advanced.waiting {s t : FlowDriverState} (step : Advanced s t) :
+    Waiting s t ∧ t.calls = s.calls ∧ t.tops = s.tops ∧ t.running = s.running := by
+  obtain ⟨_, _, _, _, rfl⟩ := step
+  exact ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
+
+theorem letEach_waiting (s : FlowDriverState) (keys : List Key) :
+    Waiting s (keys.foldl FlowDriverState.letGo s)
+      ∧ (keys.foldl FlowDriverState.letGo s).calls = s.calls ∧ (keys.foldl FlowDriverState.letGo s).tops = s.tops
+      ∧ (keys.foldl FlowDriverState.letGo s).running = s.running := by
+  induction keys generalizing s with
+  | nil => exact ⟨Waiting.refl s, rfl, rfl, rfl⟩
+  | cons key rest ih =>
+    have step : Waiting s (s.letGo key) ∧ (s.letGo key).calls = s.calls ∧ (s.letGo key).tops = s.tops
+        ∧ (s.letGo key).running = s.running := by
+      rcases letGo_cases s key with eq | ⟨_, _, eq⟩ <;> rw [eq]
+      · exact ⟨Waiting.refl s, rfl, rfl, rfl⟩
+      · rcases cancelTask_cases s key with ⟨_, eq⟩ | ⟨_, eq⟩ <;> rw [eq] <;> exact ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
+    obtain ⟨wait, calls, tops, running⟩ := ih (s.letGo key)
+    exact ⟨step.1.trans wait, calls.trans step.2.1, tops.trans step.2.2.1, running.trans step.2.2.2⟩
+
+theorem closeArrivals_waiting (s : FlowDriverState) (id : Nat) :
+    Waiting s (s.closeArrivals id) ∧ (s.closeArrivals id).calls = s.calls ∧ (s.closeArrivals id).tops = s.tops
+      ∧ (s.closeArrivals id).running = s.running := by
+  rcases closeArrivals_cases s id with eq | ⟨a, _, _, eq⟩ <;> rw [eq]
+  · exact ⟨Waiting.refl s, rfl, rfl, rfl⟩
+  · obtain ⟨wait, calls, tops, running⟩ := letEach_waiting (s.closedArrivals a) (a.sources.filterMap (s.pendingKey a))
+    exact ⟨Waiting.trans (t := s.closedArrivals a) ⟨rfl, rfl, rfl, rfl, rfl⟩ wait, calls, tops, running⟩
+
 /-! ## A settle -/
 
 /-- What the flow calls that `closeStuck` cancelled do in their turn, when none of their
 code creates a flow call or a task: a wait is cancelled, a flow call ends, a wait that had
-its result goes on, or flow code asks an `EmittedRows` for its next row or closes one. -/
+its result goes on, or flow code asks an `EmittedRows` for its next row or closes one, or asks an
+`Arrivals` for its next item or closes one. -/
 inductive Unwinds : FlowDriverState → FlowDriverState → Prop
   | here (s : FlowDriverState) : Unwinds s s
   | cancelled {s t : FlowDriverState} (call : FlowCallPath) : Unwinds s t → Unwinds s (t.cancelled call)
@@ -139,6 +170,9 @@ inductive Unwinds : FlowDriverState → FlowDriverState → Prop
       Unwinds s (t.waited call stop past).1
   | nextRow {s t : FlowDriverState} (call : FlowCallPath) (id : Nat) : Unwinds s t → Unwinds s (t.nextRow call id).1
   | closeRows {s t : FlowDriverState} (id : Nat) : Unwinds s t → Unwinds s (t.closeRows id)
+  | nextArrival {s t : FlowDriverState} (env : ArrivalsEnv) (call : FlowCallPath) (id : Nat) : Unwinds s t →
+      Unwinds s (t.nextArrival env call id).1
+  | closeArrivals {s t : FlowDriverState} (id : Nat) : Unwinds s t → Unwinds s (t.closeArrivals id)
 
 /-- Every flow call that runs is one that `closeStuck` cancelled. -/
 def Covered (s : FlowDriverState) : Prop :=
@@ -194,6 +228,22 @@ theorem Unwinds.keeps {s t : FlowDriverState} (turn : Unwinds s t) (numbered : N
     refine ⟨still.same calls.1 calls.2.1 calls.2.2, ?_, same.trans here⟩
     intro after mem runs
     rw [calls.1] at mem
+    rw [here.2.2.2.1]
+    exact all after mem runs
+  | @nextArrival t env call id _ ih =>
+    obtain ⟨still, all, same⟩ := ih
+    obtain ⟨here, calls, tops, running⟩ := (nextArrival_advanced t env call id).waiting
+    refine ⟨still.same calls tops running, ?_, same.trans here⟩
+    intro after mem runs
+    rw [calls] at mem
+    rw [here.2.2.2.1]
+    exact all after mem runs
+  | @closeArrivals t id _ ih =>
+    obtain ⟨still, all, same⟩ := ih
+    obtain ⟨here, calls, tops, running⟩ := closeArrivals_waiting t id
+    refine ⟨still.same calls tops running, ?_, same.trans here⟩
+    intro after mem runs
+    rw [calls] at mem
     rw [here.2.2.2.1]
     exact all after mem runs
 

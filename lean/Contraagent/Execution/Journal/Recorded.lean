@@ -44,6 +44,55 @@ theorem lastRows_subset (rows : List JournalRow) : ∀ row ∈ lastRows rows, ro
       · exact List.mem_cons_self
       · exact List.mem_cons_of_mem _ (ih row later)
 
+/-- A key's place in the journal is the place of its last row: of the row `lastRows` keeps of it. -/
+theorem places_lastRow (rows : List JournalRow) {key : Key} {row : JournalRow}
+    (found : (lastRows rows).find? (·.key == key) = some row) :
+    ∃ place, (places rows).lookup key = some place ∧ rows[place]? = some row := by
+  suffices each : ∀ (index : Nat) (rows : List JournalRow), (lastRows rows).find? (·.key == key) = some row →
+      ∃ place, (placesFrom index rows).lookup key = some (index + place) ∧ rows[place]? = some row by
+    obtain ⟨place, looked, at_⟩ := each 0 rows found
+    exact ⟨place, by rw [Nat.zero_add] at looked; exact looked, at_⟩
+  intro index rows
+  induction rows generalizing index with
+  | nil => intro found; cases found
+  | cons first rest ih =>
+    intro found
+    unfold lastRows at found
+    unfold placesFrom
+    split
+    · rename_i later
+      rw [ite_eq_left later] at found
+      obtain ⟨place, looked, at_⟩ := ih (index + 1) found
+      exact ⟨place + 1, by rw [looked]; congr 1; omega, at_⟩
+    · rename_i last
+      rw [ite_eq_right last] at found
+      rw [List.find?_cons] at found
+      by_cases its : (first.key == key) = true
+      · rw [its] at found
+        cases found
+        refine ⟨0, ?_, rfl⟩
+        have same : (key == row.key) = true := by rw [beq_iff_eq] at its ⊢; exact its.symm
+        show (match key == row.key with
+          | true => some index
+          | false => List.lookup key (placesFrom (index + 1) rest)) = _
+        rw [same]
+        rfl
+      · rw [show (first.key == key) = false by simpa using its] at found
+        obtain ⟨place, looked, at_⟩ := ih (index + 1) found
+        have differ : (key == first.key) = false := by
+          rw [beq_eq_false_iff_ne]
+          intro same
+          exact its (by rw [beq_iff_eq]; exact same.symm)
+        refine ⟨place + 1, ?_, at_⟩
+        show (match key == first.key with
+          | true => some index
+          | false => List.lookup key (placesFrom (index + 1) rest)) = _
+        rw [differ]
+        dsimp only
+        rw [looked]
+        congr 1
+        omega
+
 /-- Every row a resume reads of a journal is one the run recorded, when the journal's log
 was only appended rows the run recorded. -/
 theorem journalRows_recorded (format : RowFormat JournalRow) {log : Log} {recorded : List JournalRow}

@@ -241,8 +241,8 @@ theorem UnrunAll.drive {cfg : PipelineConfig} {began s : PipelineState} (h : Unr
     UnrunAll cfg began (s.drive cfg env driver made) := by
   unfold PipelineState.drive
   dsimp only
-  have moved : ({ s with driver := driver } : PipelineState).LogsEnded := ended.same rfl rfl
-  exact UnrunAll.cancelEach env _ _ ((h.same (t := { s with driver := driver }) rfl rfl rfl).withQueue moved env _)
+  have moved : (s.withDriver cfg env driver : PipelineState).LogsEnded := ended.same rfl rfl
+  exact UnrunAll.cancelEach env _ _ ((h.same (t := (s.withDriver cfg env driver)) rfl rfl rfl).withQueue moved env _)
     (moved.withQueue cfg env _)
 
 theorem UnrunAll.taskCall {cfg : PipelineConfig} {began s : PipelineState} (h : UnrunAll cfg began s)
@@ -287,6 +287,11 @@ theorem Reachable.unrunAll {cfg : PipelineConfig} {began : PipelineState} {ids :
   | iterate env _ _ reached _ ih => exact ih.drive reached.logsEnded env _ _
   | nextRow env _ _ reached ih => exact ih.drive reached.logsEnded env _ _
   | closeRows env _ reached ih => exact ih.drive reached.logsEnded env _ _
+  | arrivals env _ _ reached _ ih => exact ih.drive reached.logsEnded env _ _
+  | addSource env _ _ reached _ ih => exact ih.drive reached.logsEnded env _ _
+  | nextArrival env _ _ reached ih => exact ih.drive reached.logsEnded env _ _
+  | closeArrivals env _ reached ih => exact ih.drive reached.logsEnded env _ _
+  | started env _ reached _ ih => exact ih.drive reached.logsEnded env _ _
   | pass env reached ih => exact ih.withQueue reached.logsEnded env _
   | done env _ _ _ reached _ _ _ _ _ ih => exact ih.withQueue reached.logsEnded env _
   | giveUp env reached ih => exact ih.withQueue reached.logsEnded env _

@@ -62,8 +62,10 @@ from contraagent._internal.routing.config import PerTask, PipelineConfig
 from contraagent._internal.routing.kind_config import KindConfig
 from contraagent._internal.routing.quota import CredentialRests, QuotaRule, caps_of
 from contraagent._internal.routing.router import Router
+from contraagent._internal.runs import arrivals as arrivals_log
 from contraagent._internal.runs import emitted, layout, notices
 from contraagent._internal.runs import spend as spend_log
+from contraagent._internal.runs.arrivals import RecordedArrival
 from contraagent._internal.runs.files import LogRows, append_lines, end_line, parse_rows, read_document, write_document
 from contraagent._internal.runs.names import check_portable
 from contraagent._internal.runs.source import DirectorySource, parse_info
@@ -393,6 +395,8 @@ class Run:
                                 it launched, and what it cost (`runs.spend`): every
                                 invocation of the run, so a resume counts what the earlier
                                 ones spent
+        arrivals.jsonl          the order in which each `Arrivals` of the flow code gave its
+                                items (`runs.arrivals`), which a resume follows
         inflight/<key>.json     one marker per running task, and of a task an attempt of which
                                 the run's end cut or whose journal row could not be written,
                                 until an attempt of it finishes
@@ -492,6 +496,8 @@ class Run:
         # What the run's launches spent, every invocation's, and its run spend cap (`RunSpend`):
         # read from the spend log as the run opens (`_open`), the cap set by `_cap_spend`.
         self._spend = RunSpend()
+        # Called with each task its queue starts (`start`): set by whoever drives the flows.
+        self._on_start: Callable[[Task], None] | None = None
         self.journal.life_of = self._lives.get
         if lock:
             self._acquire()
@@ -641,6 +647,23 @@ class Run:
                 f"({type(exc).__name__}: {exc}); resume the run when it can be written"
             ) from exc
         self._spend = RunSpend(None, spent, log)
+
+    def _arrival_records(self) -> dict[tuple[str, int], list[RecordedArrival]]:
+        """The record of each `Arrivals` of the run's earlier invocations, by the id of its flow
+        call and its number in that flow call, read once from the arrivals log (`runs.arrivals`)
+        before anything is queued, after the run ended the log's cut last line. A line that does
+        not read is a warning line. A log that cannot be read is said and counted
+        (`record_failures`), and the run goes on with no record: each `Arrivals` then gives its
+        items in the order they arrive, which is sound, and records them."""
+        log = arrivals_log.path_of(self.dir)
+        try:
+            found = arrivals_log.read(log)
+        except OSError as exc:
+            self._record_failed(layout.ARRIVALS, exc, path=log, done="read")
+            return {}
+        for n in found.unread:
+            self._log(logging.WARNING, f"[error] {log.as_posix()} line {n} does not read; the order it records is not followed")
+        return arrivals_log.records(found.rows)
 
     def _cap_spend(self, cap: float | None) -> RunSpend:
         """The run's spend (`RunSpend`) under the run spend cap `cap` for this invocation (None:
@@ -794,6 +817,8 @@ class Run:
                     "output_of_file": str(earlier.get("output_of_file") or ""),
                     # The life whose rows the flow was given (`skipped_emitted`), not the copied log's current one.
                     "emitted_life": named_life(earlier),
+                    # The attempt it takes over: an `Arrivals` that named it in that run's record follows it.
+                    "attempt_id": str(earlier.get("attempt_id") or ""),
                     "resumed_from": run_id,
                 }
             )
@@ -1118,6 +1143,8 @@ class Run:
             if event == "start":
                 if task.key not in self._lives:
                     self._begin_life(task)
+                if self._on_start is not None:
+                    self._on_start(task)
                 why = self.journal.reruns.get(task.key, "") if fields.get("attempt") == 1 else ""
                 # The credential its task call names, when that is in effect (the kind's is in `[route]`).
                 cred = f" credential={task.credential}" if task.credential else ""

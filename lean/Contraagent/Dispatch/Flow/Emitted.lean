@@ -32,10 +32,11 @@ the rows of a task that runs (`Reachable.stuck_reads_nothing`). `Reachable.close
 when flow code closes an `EmittedRows` before its end and the driver cancels the task, no
 flow call waited for the task any more, and the task was given to the queue.
 
-`nextRow_refused`: flow code reads an `EmittedRows` in the flow call that created it. A
-read in another flow call is refused and changes nothing, so a read that waits for a row is
-one of that flow call, and that flow call's cancellation (`cancelled`) ends it. Any flow call
-may close an `EmittedRows`.
+`nextRow_refused`: flow code reads an `EmittedRows` in the flow call that created it, and
+not one that an `Arrivals` reads in its place. A read in another flow call, or of such an
+`EmittedRows`, is refused and changes nothing, so a read that waits for a row is one of that flow
+call, and that flow call's cancellation (`cancelled`) ends it. Any flow call may close an
+`EmittedRows`.
 
 `Reachable.ids_distinct`: each `EmittedRows` has an id below the id of the next, and no two
 have the same id. The ids are 0, 1, … in the order flow code created them
@@ -240,6 +241,9 @@ theorem takeNext_tame (s : FlowDriverState) : Tame s s.takeNext := by
 theorem cancelled_tame (s : FlowDriverState) (call : FlowCallPath) : Tame s (s.cancelled call) :=
   ⟨rfl, rfl, fun _ mem => mem, rfl, unwaitRows_tame s.emittedRows (· == call)⟩
 
+theorem started_tame (s : FlowDriverState) (key : Key) : Tame s (s.started key) :=
+  Tame.same rfl rfl rfl rfl rfl
+
 theorem cancelTask_tame (s : FlowDriverState) (key : Key) : Tame s (s.cancelTask key) := by
   rcases cancelTask_cases s key with ⟨_, eq⟩ | ⟨_, eq⟩ <;> rw [eq] <;> exact Tame.same rfl rfl rfl rfl rfl
 
@@ -265,7 +269,8 @@ theorem endCall_tame (s : FlowDriverState) (call : FlowCallPath) (state : FlowCa
     · simp only [over, ↓reduceIte]; exact Tame.refl s
     · simp only [over, Bool.false_eq_true, ↓reduceIte]
       have base : Tame s { (s.setCall call fun c => { c with state := state }) with
-          running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call } :=
+          running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
+          arrivalsMade := closeArrivalsOf s.arrivalsMade call } :=
         ⟨rfl, rfl, fun _ mem => mem, rfl, closeRowsOf_tame s.emittedRows call⟩
       by_cases closed : (state == FlowCallState.closed) = true
       · simp only [closed, ↓reduceIte]; exact base.trans (cancelEach_tame _ _)
@@ -317,7 +322,7 @@ theorem closeRows_tame (s : FlowDriverState) (id : Nat) : Tame s (s.closeRows id
     by_cases its : (old.id == id) = true
     · rw [ite_eq_left its]; exact Or.inr (Or.inr rfl)
     · rw [ite_eq_right its]; exact Or.inl rfl
-  rcases closeRows_cases s id with eq | ⟨_, _, _, eq⟩ | ⟨rows, _, _, _, _, eq⟩ <;> rw [eq]
+  rcases closeRows_cases s id with eq | ⟨_, _, _, _, eq⟩ | ⟨rows, _, _, _, _, _, eq⟩ <;> rw [eq]
   · exact Tame.refl s
   · exact closed
   · exact closed.trans (cancelTask_tame _ _)
@@ -527,6 +532,66 @@ theorem EmittedAgree.nextRow {s : FlowDriverState} (h : EmittedAgree s) (call : 
     · rw [ite_eq_left its]; exact agree.next.same rfl rfl rfl
     · rw [ite_eq_right its]; exact agree.same rfl rfl rfl
 
+/-! ## The calls of an `Arrivals` -/
+
+/-- A read of an `Arrivals` keeps the emitted rows agreeing: each `EmittedRows` it changes, it
+changes as `EmittedRows.next` does. -/
+theorem EmittedAgree.advanced {s t : FlowDriverState} (h : EmittedAgree s) (step : Advanced s t) : EmittedAgree t := by
+  obtain ⟨_, _, f, each, rfl⟩ := step
+  refine ⟨?_, h.kept⟩
+  intro r mem
+  obtain ⟨old, held, rfl⟩ := List.mem_map.mp mem
+  have agree := h.rows old held
+  rcases each old with same | next
+  · rw [same]; exact agree.same rfl rfl rfl
+  · rw [next]; exact agree.next.same rfl rfl rfl
+
+theorem setArrivals_tame (s : FlowDriverState) (id : Nat) (change : Arrivals → Arrivals) :
+    Tame s (s.setArrivals id change) :=
+  Tame.same rfl rfl rfl rfl rfl
+
+theorem addSource_tame (s : FlowDriverState) (id : Nat) (source : ArrivalSource) : Tame s (s.addSource id source) := by
+  rcases addSource_cases s id source with eq | ⟨a, key, _, _, _, _, eq⟩ <;> rw [eq]
+  · exact Tame.refl s
+  · exact (setArrivals_tame _ _ _).trans ((ownWaited_tame _ _ _).trans (enqueue_tame _ _).1)
+
+theorem addEach_tame (s : FlowDriverState) (id : Nat) (sources : List ArrivalSource) :
+    Tame s (sources.foldl (fun t source => t.addSource id source) s) := by
+  induction sources generalizing s with
+  | nil => exact Tame.refl s
+  | cons source rest ih => exact (addSource_tame s id source).trans (ih _)
+
+theorem arrivals_tame (s : FlowDriverState) (call : FlowCallPath) (oracle : List ArrivalItem) (marks : List (Option ArrivalMark))
+    (sources : List ArrivalSource) : Tame s (s.arrivals call oracle marks sources).1 := by
+  rcases arrivals_cases s call oracle marks sources with ⟨eq, _⟩ | ⟨found, _, eq⟩ <;> rw [eq]
+  · exact Tame.refl s
+  · exact (Tame.same (s := s) (t := s.openArrivals call oracle marks found.arrivals) rfl rfl rfl rfl rfl).trans
+      (addEach_tame _ _ _)
+
+theorem letGo_tame (s : FlowDriverState) (key : Key) : Tame s (s.letGo key) := by
+  rcases letGo_cases s key with eq | ⟨_, _, eq⟩ <;> rw [eq]
+  · exact Tame.refl s
+  · exact cancelTask_tame s key
+
+theorem letEach_tame (s : FlowDriverState) (keys : List Key) : Tame s (keys.foldl FlowDriverState.letGo s) := by
+  induction keys generalizing s with
+  | nil => exact Tame.refl s
+  | cons key rest ih => exact (letGo_tame s key).trans (ih _)
+
+theorem closedArrivals_tame (s : FlowDriverState) (a : Arrivals) : Tame s (s.closedArrivals a) := by
+  refine ⟨rfl, rfl, fun _ mem => mem, rfl, ?_⟩
+  intro r mem
+  obtain ⟨old, held, rfl⟩ := List.mem_map.mp mem
+  refine ⟨old, held, ?_⟩
+  by_cases its : (a.reads old && old.state == .«open») = true
+  · rw [ite_eq_left its]; exact Or.inr (Or.inr rfl)
+  · rw [ite_eq_right its]; exact Or.inl rfl
+
+theorem closeArrivals_tame (s : FlowDriverState) (id : Nat) : Tame s (s.closeArrivals id) := by
+  rcases closeArrivals_cases s id with eq | ⟨a, _, _, eq⟩ <;> rw [eq]
+  · exact Tame.refl s
+  · exact (closedArrivals_tame s a).trans (letEach_tame _ _)
+
 /-! ## Every record the driver reaches -/
 
 theorem Reachable.emittedAgree {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s) :
@@ -551,6 +616,11 @@ theorem Reachable.emittedAgree {replay : List (Key × Nat)} {s : FlowDriverState
   | iterate call key _ ih => exact ih.iterate call key
   | nextRow call id _ ih => exact ih.nextRow call id
   | closeRows id _ ih => exact ih.tame (closeRows_tame _ id)
+  | arrivals call oracle marks sources _ ih => exact ih.tame (arrivals_tame _ call oracle marks sources)
+  | addSource id source _ ih => exact ih.tame (addSource_tame _ id source)
+  | nextArrival env call id _ ih => exact ih.advanced (nextArrival_advanced _ env call id)
+  | closeArrivals id _ ih => exact ih.tame (closeArrivals_tame _ id)
+  | started key _ ih => exact ih.tame (started_tame _ key)
 
 /-! ## The rows each `EmittedRows` gets -/
 
@@ -721,12 +791,12 @@ theorem Reachable.closeRows_cancels {replay : List (Key × Nat)} {s : FlowDriver
           ∧ key ∈ s.queuedKeys
           ∧ (((s.closeRows id).cancels = key :: s.cancels ∧ (s.closeRows id).toCancel = s.toCancel)
             ∨ ((s.closeRows id).cancels = s.cancels ∧ (s.closeRows id).toCancel = s.toCancel ++ [key])) := by
-  rcases closeRows_cases s id with eq | ⟨_, _, _, eq⟩ | ⟨rows, _, _, creator, unwaited, eq⟩
+  rcases closeRows_cases s id with eq | ⟨_, _, _, _, eq⟩ | ⟨rows, _, _, _, creator, unwaited, eq⟩
   · rw [eq]; exact Or.inl ⟨rfl, rfl⟩
   · rw [eq]; exact Or.inl ⟨rfl, rfl⟩
   · right
     simp only [FlowDriverState.waitedFor, FlowDriverState.readsRows, Bool.or_eq_false_iff] at unwaited
-    obtain ⟨noWaiter, noRows⟩ := unwaited
+    obtain ⟨⟨noWaiter, noRows⟩, _⟩ := unwaited
     have queued : rows.key ∈ s.queuedKeys := by
       obtain ⟨value, found⟩ := Option.isSome_iff_exists.mp creator
       exact (open_queued h.keys (h.keys.creators _ (lookup_mem rows.key value s.creators found))).1
@@ -755,11 +825,13 @@ theorem next_not_refused (rows : EmittedRows) (count : Nat) (over : Bool) : (row
     · split <;> nofun
 
 /-- Flow code that asks an `EmittedRows` for its next row in a flow call other than the one
-that created it is refused (`RuntimeError`), and only such a read is; a refused read changes
-nothing. So a read of an `EmittedRows` that gets a row, ends or waits is one of the flow call
-that created it, and `cancelled` of that flow call ends the wait. -/
+that created it, or of an `EmittedRows` that an `Arrivals` reads in its place, is refused
+(`RuntimeError`), and only such a read is; a refused read changes nothing. So a read of an
+`EmittedRows` that gets a row, ends or waits is one of the flow call that created it, and
+`cancelled` of that flow call ends the wait. -/
 theorem nextRow_refused (s : FlowDriverState) (call : FlowCallPath) (id : Nat) :
-    ((s.nextRow call id).2 = .refused ↔ ∃ rows, s.emittedRows.find? (·.id == id) = some rows ∧ rows.call ≠ call)
+    ((s.nextRow call id).2 = .refused ↔ ∃ rows, s.emittedRows.find? (·.id == id) = some rows
+        ∧ (rows.call ≠ call ∨ s.inArrivals id = true))
       ∧ ((s.nextRow call id).2 = .refused → (s.nextRow call id).1 = s) := by
   unfold FlowDriverState.nextRow
   split
@@ -768,15 +840,25 @@ theorem nextRow_refused (s : FlowDriverState) (call : FlowCallPath) (id : Nat) :
     rw [none] at found
     cases found
   · rename_i rows found
-    by_cases other : rows.call = call
-    · rw [ite_eq_right (by simp [other])]
+    by_cases other : rows.call = call ∧ s.inArrivals id = false
+    · rw [ite_eq_right (by simp [other.1, other.2])]
       refine ⟨⟨fun refused => absurd refused (next_not_refused _ _ _), fun ⟨r, held, differs⟩ => ?_⟩,
         fun refused => absurd refused (next_not_refused _ _ _)⟩
       rw [found] at held
       cases held
-      exact absurd other differs
-    · rw [ite_eq_left (by simp [other])]
-      exact ⟨⟨fun _ => ⟨rows, found, other⟩, fun _ => rfl⟩, fun _ => rfl⟩
+      rcases differs with differs | read
+      · exact absurd other.1 differs
+      · rw [other.2] at read; cases read
+    · have refused : (rows.call != call || s.inArrivals id) = true := by
+        by_cases same : rows.call = call
+        · have read : s.inArrivals id = true := by simpa [same] using other
+          simp [read]
+        · simp [same]
+      rw [ite_eq_left refused]
+      refine ⟨⟨fun _ => ⟨rows, found, ?_⟩, fun _ => rfl⟩, fun _ => rfl⟩
+      by_cases same : rows.call = call
+      · exact Or.inr (by simpa [same] using other)
+      · exact Or.inl same
 
 /-! ## Each `EmittedRows` has an id of its own -/
 
@@ -818,6 +900,11 @@ theorem Reachable.ids_numbered {replay : List (Key × Nat)} {s : FlowDriverState
     rw [ids, count, List.range_succ, ih]
   | nextRow call id _ ih => exact framed (nextRow_frame _ call id) ih
   | closeRows id _ ih => exact framed (closeRows_frame _ id) ih
+  | arrivals call oracle marks sources _ ih => exact framed (arrivals_frame _ call oracle marks sources) ih
+  | addSource id source _ ih => exact framed (addSource_frame _ id source) ih
+  | nextArrival env call id _ ih => exact framed (nextArrival_frame _ env call id) ih
+  | closeArrivals id _ ih => exact framed (closeArrivals_frame _ id) ih
+  | started key _ ih => exact framed (started_frame _ key) ih
 
 /-- Each `EmittedRows` has an id below the id of the next, and no two have the same id. -/
 theorem Reachable.ids_distinct {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s) :

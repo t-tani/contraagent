@@ -1,0 +1,48 @@
+{
+  "call": "examples/quorum/flow.py:quorum",
+  "config": false,
+  "flow": "quorum.quorum",
+  "kwargs": {
+    "units": [
+      "alpha",
+      "beta"
+    ]
+  },
+  "outputs": {
+    "survey/alpha.json": "59d46edd352b0c7d9422f35f9c05369182b80a19d81b2ea6b4c230bd45ef681f",
+    "survey/beta.json": "59d46edd352b0c7d9422f35f9c05369182b80a19d81b2ea6b4c230bd45ef681f",
+    "verify/alpha-1.json": "302a65cf14c3d555f8cb800f28835923a96f7c1dc4efd68362242e8f70d4d60c",
+    "verify/beta-1.json": "302a65cf14c3d555f8cb800f28835923a96f7c1dc4efd68362242e8f70d4d60c"
+  },
+  "report": {
+    "deferred": 0,
+    "failed": 0,
+    "flow_errors": [],
+    "ok": true,
+    "partial": 0
+  },
+  "scenario": "stub",
+  "tasks": {
+    "survey-alpha": {
+      "kind": "survey",
+      "stop": "completed",
+      "unit": "alpha"
+    },
+    "survey-beta": {
+      "kind": "survey",
+      "stop": "completed",
+      "unit": "beta"
+    },
+    "verify-alpha-1": {
+      "kind": "verify",
+      "stop": "completed",
+      "unit": "alpha-1"
+    },
+    "verify-beta-1": {
+      "kind": "verify",
+      "stop": "completed",
+      "unit": "beta-1"
+    }
+  },
+  "value": []
+}

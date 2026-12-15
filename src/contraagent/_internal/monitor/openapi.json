@@ -3437,6 +3437,11 @@
             ],
             "title": "Emitted Life"
           },
+          "attempt_id": {
+            "type": "string",
+            "title": "Attempt Id",
+            "default": ""
+          },
           "flow_call": {
             "anyOf": [
               {

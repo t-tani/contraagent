@@ -94,7 +94,7 @@ theorem ResultsKept.drive {cfg : PipelineConfig} {s : PipelineState} (h : Result
   unfold PipelineState.drive
   dsimp only
   exact ResultsKept.cancelEach env _ _
-    (ResultsKept.arrived (s := { s with driver := driver }) h env (Arrived.extend _ _ _))
+    (ResultsKept.arrived (s := (s.withDriver cfg env driver)) h env (Arrived.extend _ _ _))
 
 /-- In every state a run reaches, of every `result` event of the queue's log, an ok result has a
 stop the queue does not retry: a runner returns an ok outcome only with such a stop, and a

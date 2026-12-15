@@ -51,7 +51,8 @@ sent at least one notice to the life of the task that the attempt belongs to; th
 person sent do not count. `emittedLife`: the life of the task's emitted rows that the
 attempt belongs to, one that began in the invocation that recorded the row; `none` for a task
 that emits no rows, for one no life of which began in that invocation, and for a row of an
-earlier release. -/
+earlier release. `attemptId`: the row's own id (`attempt_id`, a `uuid4` made as the row is made; a
+row taken over from another run keeps the id of the row it copies), which names the attempt. -/
 structure JournalRow where
   key : Key
   ok : Bool
@@ -63,6 +64,7 @@ structure JournalRow where
   outputOfFile : String := ""
   notified : Bool := false
   emittedLife : Option Nat := none
+  attemptId : String := ""
   deriving Repr
 
 /-- What a resume asks outside the journal's last rows. `fingerprintOf kind unit key parts`:
@@ -243,14 +245,15 @@ def resumeSkip (env : ResumeEnv) (rows : List JournalRow) (s : ResumeState) (tas
 /-! ## What the run records of an attempt -/
 
 /-- The journal row the run records for an attempt (`record_attempt`, through
-`Journal.row`), of what a resume reads. `result`: how the attempt ended. `outputOfAfter`,
+`Journal.row`), of what a resume reads. `result`: how the attempt ended. `attemptId`: the row's id,
+as the outside makes it (`uuid4`). `outputOfAfter`,
 `outputOfFile`: the digest of the file the task fills in as the attempt left it, and that
 file (`Journal.filled_after`, `Journal.filled_file`); empty for a task that fills in none.
 `life`: the life of the task's emitted rows that the run began in the current invocation, as
 the run holds it (`Journal.life_of`, `Run._lives`); `none` when none began, as for a task whose
 kind emits no rows. `notices`: the task's notices log as the row is written. The row says
 whether flow code sent the task's current life a notice, and names `life`. -/
-def recordAttempt (result : TaskResult) (outputOfAfter outputOfFile : String) (life : Option Nat)
+def recordAttempt (result : TaskResult) (attemptId : String) (outputOfAfter outputOfFile : String) (life : Option Nat)
     (notices : List NoticeRow) : JournalRow where
   key := result.task.key
   ok := result.ok
@@ -262,6 +265,7 @@ def recordAttempt (result : TaskResult) (outputOfAfter outputOfFile : String) (l
   outputOfFile := outputOfFile
   notified := Notices.notified notices
   emittedLife := life
+  attemptId := attemptId
 
 /-- The counts a resume reads of the run's emitted rows logs (`ResumeEnv.emittedCount`): of
 the life `life` of the key `key`, what the key's log gives (`Emitted.countOf`). `logOf key`:

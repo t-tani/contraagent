@@ -1,0 +1,95 @@
+/-!
+# The record of the order in which an `Arrivals` gave its items
+
+What `src/contraagent/_internal/runs/arrivals.py` decides: the rows of a run's arrivals log
+(`arrivals.jsonl`), and the record a resume reads of them. Flow code reads the items of several
+sources in the order they arrive through an `Arrivals` (`contraagent.arrivals`, which
+`Dispatch/Flow.lean` describes), and the order is the one place where the flow's path depends on
+when a task finished. The run records it, so that a resume can give the flow code the same order.
+
+An `Arrivals` is named by the id of the flow call that created it and by its number among the
+`Arrivals` that flow call created, from 0; a flow call that runs again on a resume has the same id,
+and its code creates its `Arrivals` in the same order. An `Arrivals` that follows its record writes
+nothing; once it stops following it, it writes a row for each item it gives, with the item's place
+and the mark of the attempt the item is of, before the item reaches the flow code. A reader applies
+the rows of one `Arrivals` in order, each cutting the record to its place and then appending its
+item (`recordOf`) and its mark (`marksOf`): an invocation that followed the record for a while and
+then diverged keeps the record's items before the divergence. A row whose place is past the
+record's end is not applied, for a row before it could not be written: the record ends at the
+first place whose row is missing.
+A resume reads the log once as the invocation begins, after it ended the line with no end
+(`Log.endLine`).
+
+Left out: when a row was written, the JSON of its line, the monitor's view of the record, and a
+resume from another run (`resume_from`), which copies the log.
+-/
+
+namespace Contraagent
+
+/-- An item an `Arrivals` gives the flow code: a row a task emitted, by the task's key and the
+row's number among the rows the task emitted, from 0 (`row`); or the task's result (`row` is
+`none`). -/
+structure ArrivalItem where
+  key : String
+  row : Option Nat := none
+  deriving DecidableEq, Repr
+
+/-- The attempt an item of an `Arrivals` is of (`ArrivalRow.mark`): of a result, the id of the
+journal row of its attempt (`JournalRow.attemptId`, a string); of a row, the life of the task's
+emitted rows it is in (a number). -/
+inductive ArrivalMark where
+  | attempt (id : String)
+  | life (number : Nat)
+  deriving DecidableEq, Repr
+
+/-- A row of the arrivals log (`ArrivalRow`): the `Arrivals` that the flow call of id `call`
+created as its `arrivals`-th, from 0, gave `item` at the place `place`, from 0, of the items it
+gave. `mark`: the attempt the item is of, as the run knew it (`PipelineState.markOf`); `none` when
+not known. -/
+structure ArrivalRow where
+  call : String
+  arrivals : Nat
+  place : Nat
+  item : ArrivalItem
+  mark : Option ArrivalMark := none
+  deriving DecidableEq, Repr
+
+/-- The record of the `Arrivals` that the flow call `call` created as its `arrivals`-th, once the
+reader read one more row: a row of that `Arrivals` whose place is not past the record's end cuts
+the record to its place, then appends its item; any other row leaves it as it was. -/
+def ArrivalRow.apply (call : String) (arrivals : Nat) (record : List ArrivalItem) (row : ArrivalRow) :
+    List ArrivalItem :=
+  if row.call == call && row.arrivals == arrivals && decide (row.place ≤ record.length) then
+    record.take row.place ++ [row.item]
+  else record
+
+/-- The marks of the record of that `Arrivals`, once the reader read one more row, as `apply` reads
+its items: a row of it whose place is not past their end cuts them to its place, then appends its
+mark. -/
+def ArrivalRow.applyMark (call : String) (arrivals : Nat) (marks : List (Option ArrivalMark)) (row : ArrivalRow) :
+    List (Option ArrivalMark) :=
+  if row.call == call && row.arrivals == arrivals && decide (row.place ≤ marks.length) then
+    marks.take row.place ++ [row.mark]
+  else marks
+
+/-- The record of that `Arrivals` after the rows `rows`, from the record `record`. -/
+def recordAfter (record : List ArrivalItem) (rows : List ArrivalRow) (call : String) (arrivals : Nat) :
+    List ArrivalItem :=
+  rows.foldl (ArrivalRow.apply call arrivals) record
+
+/-- What a reader reads of the rows `rows` for the `Arrivals` that the flow call `call` created as
+its `arrivals`-th (`record_of`): its rows applied in order, from an empty record. -/
+def recordOf (rows : List ArrivalRow) (call : String) (arrivals : Nat) : List ArrivalItem :=
+  recordAfter [] rows call arrivals
+
+/-- The marks of the record of that `Arrivals` after the rows `rows`, from the marks `marks`. -/
+def marksAfter (marks : List (Option ArrivalMark)) (rows : List ArrivalRow) (call : String) (arrivals : Nat) :
+    List (Option ArrivalMark) :=
+  rows.foldl (ArrivalRow.applyMark call arrivals) marks
+
+/-- The marks a reader reads of the rows `rows` for that `Arrivals`, place by place beside its record
+(`record_of`): its rows applied in order, from none. -/
+def marksOf (rows : List ArrivalRow) (call : String) (arrivals : Nat) : List (Option ArrivalMark) :=
+  marksAfter [] rows call arrivals
+
+end Contraagent

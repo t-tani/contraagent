@@ -23,7 +23,7 @@ every run, whatever order its tasks finish in. `await helper()` runs in the same
 call. The flow call whose code runs is a context variable (`current`).
 
 A flow call is on record only once it does something a run shows: it creates a task
-(`add`, a task call) or a flow call, or it ends with an error of its own (one that is
+(`add`, a task call), a flow call or an `Arrivals`, or it ends with an error of its own (one that is
 not what `answer` raised at an await of a task, passing through unchanged: that task's
 own record says it) or the error the driver closed it with; a top flow call is on
 record from its start. So a Task that only awaits a task already created
@@ -57,9 +57,11 @@ whatever thread or callback of the event loop ran meanwhile, and every step foll
 from one result; the same holds of rows, which the drain gives before results. On
 a resume (`replay`), the results of skipped tasks are given before the results of tasks
 that ran, and of those that have come, the one the journal of the run's earlier attempts
-recorded first is given first. So a flow whose code depends on the order its tasks
-finish in (`as_completed`, a list it appends to as each await returns) takes on a
-resume the path it took. A
+recorded first is given first. A task that runs again on the resume finishes in its own
+time, so flow code that decides by the order its tasks finish in (`as_completed`, a list
+it appends to as each await returns) may take another path on a resume; it decides
+through an `Arrivals` instead, whose order the run records and a resume gives again while
+the items come from tasks it skips. A
 clock, a thread or I/O that flow code asks the flow loop for raises TypeError at its
 `await`; a future of another event loop raises asyncio's RuntimeError there.
 
@@ -82,6 +84,10 @@ the driver:
   returned, holds (a typed layer's references to tasks). Default: none.
 * `row_value(key, number) -> value`: what an `EmittedRows` gives for the row of that
   number (from 0) that the task of `key` emitted. Default: the number.
+* `on_arrival(row)`: an `Arrivals` that does not follow its record gives the flow code an
+  item, which `row` records at its place; called before the item reaches the flow code.
+* `mark_of(key, row) -> mark`: the attempt an item of an `Arrivals` is of (`MarkOf`). Default:
+  none, so that no item is taken from a record.
 
 Rules:
 
@@ -123,6 +129,28 @@ Rules:
   `EmittedRows` of it is open), whether or not the flow call that created it is closed.
   One left open (a `break` out of `async for`) closes as its flow call ends, which cancels
   nothing by itself.
+* Flow code reads the items of several sources in the order they arrive through an
+  `Arrivals` (`arrivals(*sources)`, `contraagent.arrivals`): a source is an `EmittedRows`, which
+  the `Arrivals` reads in its place (an item is a row), or what a wait waits for (its item is
+  the task's result). The driver records every row and result it gives the flow code, in the
+  order it gives them (`gave`), and an `Arrivals` takes that order as the order its items
+  arrive. As it is created, it is given the record of the order in which the `Arrivals` of the
+  same flow call and number gave its items in an earlier invocation (`records`, by the flow
+  call's id and the `Arrivals`'s number among those the flow call created, from 0), each item
+  with the mark of the attempt it is of. It follows the record while the item the record names at
+  its place is available from it: given to the flow code, of a task whose result is a skipped
+  one, and of the attempt the record marks (`mark_of`), so that its content is what the record's
+  invocation gave; it waits for that item while its task may still give it so. It stops
+  following the record at an item that is not the next of one of its sources, or that can no
+  longer be available from the record: its task started in this invocation (`started`), or its
+  result was given otherwise. From then on, and past the record's end, it gives the first item
+  the driver gave that it did not give, each recorded at its place (`on_arrival`) before it
+  reaches the flow code. A give of an item wakes each `Arrivals` that waits with a source of its
+  task, and its flow code asks it again. Closing an `Arrivals` before its end (`aclose`, the end
+  of `async with`) closes the `EmittedRows` it reads, and a `Task.cancellable` task with a
+  creator of a source it still waited on is cancelled when no flow call waits for it any more,
+  as closing an `EmittedRows` does; one left open closes as its flow call ends, which cancels
+  nothing by itself. `lean/Contraagent/Dispatch/Flow.lean` describes the rules.
 * A **time box** (`time_box(coroutine, deadline_s=, ...)`) runs the coroutine as a
   flow call with a deadline of its own, counted from its creation: every task created
   in it, or in a flow call it starts, carries its `TimeBox` (`Task.time_boxes`,
@@ -203,17 +231,18 @@ import re
 import sys
 import time
 import warnings
-from collections.abc import Awaitable, Callable, Coroutine, Generator, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import CodeType, FrameType, GeneratorType, TracebackType
 from typing import Any, Literal, NoReturn, Protocol
 
 from contraagent._internal.dispatch.code import contraagent_file, flow_code
 from contraagent._internal.dispatch.entry import run_sync
-from contraagent._internal.dispatch.flowloop import DRAIN_CODE, Cause, FlowLoop, FlowTask
+from contraagent._internal.dispatch.flowloop import DRAIN_CODE, Cause, FlowLoop, FlowTask, not_flow_code
 from contraagent._internal.dispatch.queue import GRACE_S, SLACK_SHARE, WorkQueue
 from contraagent._internal.dispatch.records import Frame
 from contraagent._internal.dispatch.task import STOP_DEFERRED, STOP_DUPLICATE_KEY, STOP_SKIPPED, Task, TaskResult, TimeBox
+from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, RecordedArrival
 
 _logger = logging.getLogger(__name__)
 
@@ -248,6 +277,21 @@ class RowValue(Protocol):
     (from 0) that the task of `key` emitted; by default the number itself."""
 
     def __call__(self, key: str, number: int, /) -> Any: ...
+
+
+class OnArrival(Protocol):
+    """`on_arrival(row)`: an `Arrivals` that does not follow its record gives the flow code an
+    item, which `row` records at its place; called before the item reaches the flow code."""
+
+    def __call__(self, row: ArrivalRow, /) -> None: ...
+
+
+class MarkOf(Protocol):
+    """`mark_of(key, row)`: the attempt an item of an `Arrivals` is of, as the run knows it: of the
+    result of the task of `key` (`row` None), the `attempt_id` of its journal row; of the row of
+    number `row` it emitted, the life of its emitted rows it is in; None when the run knows none."""
+
+    def __call__(self, key: str, row: int | None, /) -> str | int | None: ...
 
 
 class OnFlowCall(Protocol):
@@ -433,6 +477,9 @@ class FlowCall:
     _cancellable: set[str] = field(default_factory=set, init=False, repr=False)
     # The `EmittedRows` its code created, in that order: they close as it ends.
     _rows: list[EmittedRows[Any]] = field(default_factory=list, init=False, repr=False)
+    # The `Arrivals` its code created, in that order (the number of each is its place here):
+    # they close as it ends.
+    _arrivals: list[Arrivals] = field(default_factory=list, init=False, repr=False)
     # The top flow call it was started in (itself for a top flow call).
     _top: FlowCall | None = field(default=None, init=False, repr=False)
     # For a top flow call: how many of the flow calls started in it (itself included) run.
@@ -467,7 +514,12 @@ class FlowDriver:
     attempts (the index of its last journal row); the results of skipped tasks are given
     to the flow code in that order (see the module docstring). `on_give(result)` is called
     with each result as the flow code is given it, in that order. `row_value(key, number)`:
-    the value an `EmittedRows` gives for each row (see the module docstring).
+    the value an `EmittedRows` gives for each row (see the module docstring). `records`, on a
+    resume: the record of each `Arrivals` of an earlier invocation, by the id of its flow call
+    and its number in that flow call, each item with its mark; `on_arrival(row)`: an item an
+    `Arrivals` gives while it does not follow its record, before the item reaches the flow code;
+    `mark_of(key, row)`: the attempt an item is of (see the module docstring). `started(key)`: the
+    queue started the task of `key` in this invocation.
     """
 
     def __init__(
@@ -482,6 +534,9 @@ class FlowDriver:
         replay: Mapping[str, int] | None = None,
         on_give: Callable[[TaskResult], None] | None = None,
         row_value: RowValue | None = None,
+        records: Mapping[tuple[str, int], Sequence[RecordedArrival]] | None = None,
+        on_arrival: OnArrival | None = None,
+        mark_of: MarkOf | None = None,
     ) -> None:
         self._waits_for = waits_for or _task_itself
         self._on_give = on_give
@@ -535,6 +590,21 @@ class FlowDriver:
         # here), and the same by the key of the task whose rows each reads.
         self._emitted_rows: list[EmittedRows[Any]] = []
         self._rows_of: dict[str, list[EmittedRows[Any]]] = {}
+        # Each item given to the flow code, a row or a result, by its place in the order the
+        # driver gave them (`gave`): the order in which the items of an `Arrivals` arrive.
+        self._gave: dict[ArrivalItem, int] = {}
+        # The keys whose result is that of a task a resume skipped, and those the queue started
+        # in this invocation (`started`).
+        self._skipped: set[str] = set()
+        self._started: set[str] = set()
+        # The record of each `Arrivals` of an earlier invocation, by its flow call's id and number.
+        self._records: Mapping[tuple[str, int], Sequence[RecordedArrival]] = records or {}
+        self._on_arrival = on_arrival
+        self._mark_of: MarkOf = mark_of or (lambda key, row: None)
+        # Every `Arrivals` flow code created, in that order (the `id` of each is its place here),
+        # and the same by the key of each task it has a source of.
+        self._arrivals: list[Arrivals] = []
+        self._arrivals_of: dict[str, list[Arrivals]] = {}
         self._queue: WorkQueue | None = None
         self._main: asyncio.AbstractEventLoop | None = None
         self._driving = False
@@ -631,6 +701,8 @@ class FlowDriver:
         nothing itself: an empty list."""
         key = result.task.key
         place = self._replay.get(key) if result.stop == STOP_SKIPPED else None
+        if result.stop == STOP_SKIPPED:
+            self._skipped.add(key)
         kept = _Kept(result, emitted)
         if place is not None:
             heapq.heappush(self._replayed, (place, next(self._arrived), kept))
@@ -638,6 +710,15 @@ class FlowDriver:
             self._results.append(kept)
         self._wake_for(key)
         return []
+
+    def started(self, key: str) -> None:
+        """The queue started the task of `key` in this invocation: what it gives is new, so no
+        `Arrivals` takes an item of it from its record. Each `Arrivals` that waits with a source of
+        the task is woken, its flow call's frontier as it was, and its flow code asks it again at
+        the next drain, which comes soon: a wait of the queue that has begun ends."""
+        self._started.add(key)
+        if self._wake(key):
+            self._wake_soon()
 
     def emitted(self, key: str) -> None:
         """The queue's poll found a new row that the running task of `key` emitted: keep it
@@ -651,11 +732,20 @@ class FlowDriver:
     def _wake_for(self, key: str) -> None:
         """A result or a row of `key` came: when a flow call waits for it, a wait of the queue
         that has begun ends, so that the next pass settles."""
+        if (
+            any(not fut.done() for fut in self._waiters.get(key, ()))
+            or any(rows._waits() for rows in self._rows_of.get(key, ()))
+            or any(made._waits() for made in self._arrivals_of.get(key, ()))
+        ):
+            self._wake_soon()
+
+    def _wake_soon(self) -> None:
+        """End a wait of the queue that has begun, once the callback that runs now returns (the
+        queue's pass, which begins its wait before it yields), so that the next pass settles."""
         if self._queue is None or self._main is None or self._wake_due:
             return
-        if any(not fut.done() for fut in self._waiters.get(key, ())) or any(rows._waits() for rows in self._rows_of.get(key, ())):
-            self._wake_due = True
-            self._main.call_soon(self._wake_queue)
+        self._wake_due = True
+        self._main.call_soon(self._wake_queue)
 
     def _give(self, result: TaskResult) -> None:
         """Give one result to the flow code: record it and complete the futures that wait for
@@ -669,6 +759,7 @@ class FlowDriver:
             self.done[key] = result
             self._open.discard(key)
             self._creators.pop(key, None)
+            self._gave.setdefault(ArrivalItem(key), len(self._gave))
         with self._loop.caused_by(_Led((key,), frozenset((key,)))):
             for fut in self._waiters.pop(key, ()):
                 if not fut.done():  # one whose flow call was cancelled is done
@@ -677,16 +768,34 @@ class FlowDriver:
                 if rows._state == "open" and rows._waits():
                     rows._state = "ended"
                     rows._answer(None)
+        if own:
+            self._wake(key)
 
     def _give_row(self, key: str) -> None:
         """Give the flow code the next row of `key`: each open `EmittedRows` of the key that
         waits for that row gets it, its callback caused by the key."""
         number = self._rows_given.get(key, 0)
         self._rows_given[key] = number + 1
+        self._gave.setdefault(ArrivalItem(key, number), len(self._gave))
         with self._loop.caused_by(_Led((key,), frozenset((key,)))):
             for rows in self._rows_of.get(key, ()):
                 if rows._state == "open" and rows._waits() and rows._taken == number:
                     rows._answer(rows._take())
+        self._wake(key)
+
+    def _wake(self, key: str) -> bool:
+        """Each `Arrivals` that waits with a source of the task of `key` no longer waits: its flow
+        code asks it again, as an item of that task was given or the task started. The flow call
+        resumes with its frontier and what it received as they were: it receives an item only
+        as it takes it (`_take`), and the item it takes may be of another task. Whether any woke."""
+        woken = False
+        for made in self._arrivals_of.get(key, ()):
+            if made._waits():
+                call = made._call
+                with self._loop.caused_by(_Led(call.frontier, frozenset(call._received))):
+                    made._answer()
+                woken = True
+        return woken
 
     def _give_next(self) -> None:
         """Give the flow code the next row or result: a row that came, the first first; with
@@ -953,6 +1062,11 @@ class FlowDriver:
                 f"the EmittedRows of {rows.key} is read in the flow call that created it ({rows._call.id}): "
                 "make a new one in the flow call that reads the rows; each EmittedRows reads every row from the first"
             )
+        if rows._read_by is not None and rows._read_by._state == "open":
+            raise RuntimeError(
+                f"the EmittedRows of {rows.key} is read by the Arrivals it is a source of: read the rows through the Arrivals, "
+                "or make a new EmittedRows, which reads every row from the first"
+            )
         if rows._state != "open":
             return None
         if rows._taken < self._rows_given.get(rows.key, 0):
@@ -971,7 +1085,14 @@ class FlowDriver:
     def _close_rows(self, rows: EmittedRows[Any]) -> None:
         """Flow code closes `rows`: one that is open is closed, and a read that waits for its
         next row ends. A cancellable task with a creator that no flow call waits for any more
-        is cancelled: the flow code stopped reading its rows before their end."""
+        is cancelled: the flow code stopped reading its rows before their end. One that an open
+        `Arrivals` reads is closed through the `Arrivals` alone (RuntimeError); once that
+        `Arrivals` ended or was closed, so is the `EmittedRows`, and closing it changes nothing."""
+        if rows._read_by is not None and rows._read_by._state == "open":
+            raise RuntimeError(
+                f"the EmittedRows of {rows.key} is read by the Arrivals it is a source of, and closed through the Arrivals: "
+                "close the Arrivals (aclose, the end of async with)"
+            )
         if rows._state != "open":
             return
         rows._state = "closed"
@@ -981,11 +1102,217 @@ class FlowDriver:
             self._cancel_task(rows.key)
 
     def _waited_for(self, key: str) -> bool:
-        """Whether a flow call waits for the task of `key`: an await of it goes on, or an
-        `EmittedRows` of it is open."""
-        return any(not fut.done() for fut in self._waiters.get(key, ())) or any(
-            rows._state == "open" for rows in self._rows_of.get(key, ())
+        """Whether a flow call waits for the task of `key`: an await of it goes on, an
+        `EmittedRows` of it is open, or an open `Arrivals` waits for its result."""
+        return (
+            any(not fut.done() for fut in self._waiters.get(key, ()))
+            or any(rows._state == "open" for rows in self._rows_of.get(key, ()))
+            or any(made._awaits(key) for made in self._arrivals_of.get(key, ()))
         )
+
+    # --- arrivals ----------------------------------------------------------------
+
+    def arrivals(self, *sources: Any) -> Arrivals:
+        """A new `Arrivals` over `sources`, given the record of its flow call and number
+        (`records`): each source joins it as `Arrivals.add` adds one. Called in the code of a
+        flow call, which reads it (see the module docstring); RuntimeError elsewhere. A value that
+        is neither an `EmittedRows` nor what a wait waits for raises TypeError (`waits_for`'s)
+        before anything changes; a source it cannot take raises ValueError once every other
+        source joined it."""
+        call = _call.get()
+        if call is None or self.calls.get(call.id) is not call:
+            raise RuntimeError("contraagent.arrivals() is called in the code of an async flow that a run drives")
+        for source in sources:  # a value that is no source at all: nothing changes
+            if not isinstance(source, EmittedRows):
+                self._waits_for(source)
+        self._record(call)  # the monitor shows the order each `Arrivals` gave its items in
+        number = len(call._arrivals)
+        made = Arrivals._of(self, len(self._arrivals), call, number, tuple(self._records.get((call.id, number), ())))
+        self._arrivals.append(made)
+        call._arrivals.append(made)
+        refused: list[str] = []
+        for source in sources:
+            try:
+                self._join(made, source)
+            except ValueError as exc:
+                refused.append(str(exc))
+        if refused:
+            raise ValueError("; ".join(refused))
+        return made
+
+    def _add_source(self, made: Arrivals, source: Any) -> None:
+        """Flow code adds `source` to `made` (`Arrivals.add`): to one that is open, as `_join`
+        says; RuntimeError for one that is not."""
+        if made._state != "open":
+            raise RuntimeError(f"an Arrivals that is {made._state} takes no source: make a new one with contraagent.arrivals()")
+        self._join(made, source)
+        made._answer()  # an item of the new source may be given already: its flow code asks again
+
+    def _join(self, made: Arrivals, source: Any) -> None:
+        """`source` joins `made`: an `EmittedRows` that the flow call of `made` created, that no
+        `Arrivals` reads, on which no read waits, and of a task of which `made` reads no other
+        rows; or what a wait waits for (`waits_for`), whose result `made` does not have. Any
+        other raises ValueError, and nothing changes. As a wait does, the source's task is counted
+        among the own of the flow call of `made` (a cancellable one with a creator), and queued
+        when it is not."""
+        call = made._call
+        if isinstance(source, EmittedRows):
+            rows: EmittedRows[Any] = source
+            key, task = rows.key, None
+            if rows._driver is not self:
+                raise ValueError(f"the EmittedRows of {key} is of another run")
+            if rows._call is not call:
+                raise ValueError(
+                    f"the EmittedRows of {key} was made in flow call {rows._call.id}, not in {call.id}, which reads the Arrivals: "
+                    "make the EmittedRows in the flow call that reads it"
+                )
+            if rows._read_by is not None:
+                raise ValueError(f"the EmittedRows of {key} is a source of an Arrivals already: one Arrivals reads it")
+            if rows._waits():
+                raise ValueError(f"a read of the EmittedRows of {key} waits for its next row: an Arrivals reads it in its place")
+            if any(other._rows is not None and other.key == key for other in made._sources):
+                raise ValueError(f"the Arrivals reads the rows of {key} already, through another EmittedRows")
+            rows._read_by = made
+            made._sources.append(_Source(key, source, rows))
+        else:
+            task = self._waits_for(source)
+            key = task.key
+            if any(other._rows is None and other.key == key for other in made._sources):
+                raise ValueError(f"the Arrivals has the result of {key} as a source already")
+            made._sources.append(_Source(key, source))
+        self._used.add(key)
+        if made not in self._arrivals_of.setdefault(key, []):
+            self._arrivals_of[key].append(made)
+        if key in self._creators:
+            call._cancellable.add(key)
+        if task is not None:
+            self._enqueue(task, call)
+
+    def _next_arrival(self, made: Arrivals) -> _Source | asyncio.Future[None] | None:
+        """Flow code asks `made` for its next item: the source of the item it gets at once (the
+        item is its last, `Arrivals._taken`), a future that ends once flow code is to ask again,
+        or None at its end. It is read in the flow call that created it (RuntimeError in another).
+        One that is not open ends, as it is. While it follows its record and the record names an
+        item at its place: it gives that item when the item is the next of one of its sources and
+        available from the record (`_from_record`); it stops following the record when the item
+        is not the next of one of its sources or can no longer be available from it (`_lost`), and
+        goes on as one that does not; else it waits. One that does not follow its record, or is
+        past its end, gives its next item in the order its items arrived (`_live_next`)."""
+        call = _call.get()
+        if call is not made._call:
+            raise RuntimeError(
+                f"an Arrivals is read in the flow call that created it ({made._call.id}): "
+                "make it with contraagent.arrivals() in the flow call that reads it"
+            )
+        if made._state != "open":
+            return None
+        if not made._follows:
+            return self._live_next(made, False)
+        place = len(made._taken)
+        if place >= len(made._record):
+            return self._live_next(made, True)
+        item, mark = made._record[place]
+        offers = self._offers(made, item)
+        if offers and self._from_record(item, mark):
+            return self._take(made, item, True)
+        if not offers or self._lost(item, mark):
+            return self._live_next(made, False)
+        return made._wait(self._loop)
+
+    def _live_next(self, made: Arrivals, follows: bool) -> _Source | asyncio.Future[None] | None:
+        """The next item of `made` in the order its items arrived: the first item the driver gave
+        that is the next item of a source of `made`, which it gives as one that does not follow
+        its record; with none, its end once every source ended, and a wait before that.
+        `follows`: whether `made` still follows its record, past the record's end, as long as it
+        gives no item of its own."""
+        first: tuple[int, ArrivalItem] | None = None
+        for source in made._sources:
+            item = self._next_of(made, source)
+            place = self._gave.get(item) if item is not None else None
+            if item is not None and place is not None and (first is None or place < first[0]):
+                first = (place, item)
+        if first is not None:
+            return self._take(made, first[1], False)
+        made._follows = follows
+        if all(self._over(made, source) for source in made._sources):
+            made._state = "ended"
+            for source in made._sources:
+                if source._rows is not None and source._rows._state == "open":
+                    source._rows._state = "ended"
+            return None
+        return made._wait(self._loop)
+
+    def _take(self, made: Arrivals, item: ArrivalItem, follows: bool) -> _Source:
+        """`made` gives `item` at its place: a row is taken from the `EmittedRows` it reads of the
+        item's task. One it gives while it does not follow its record is recorded at its place
+        (`on_arrival`). The item resumes the flow call by its task's key, as a row given before
+        does."""
+        place = len(made._taken)
+        source = next(s for s in made._sources if s.key == item.key and (s._rows is not None) == (item.row is not None))
+        if source._rows is not None:
+            source._rows._take()
+        made._taken.append(item)
+        made._follows = follows
+        if not follows and self._on_arrival is not None:
+            with not_flow_code():  # contraagent's own work: the record on disk
+                self._on_arrival(ArrivalRow(made._call.id, made._number, place, item, self._mark_of(item.key, item.row)))
+        call = made._call
+        call.frontier, call._reached = (item.key,), {}
+        call._received.add(item.key)
+        self._loop.set_cause(_Led(call.frontier, frozenset(call._received)))
+        return source
+
+    def _next_of(self, made: Arrivals, source: _Source) -> ArrivalItem | None:
+        """The next item of `source`, a source of `made`: the next row of an open `EmittedRows`, a
+        result `made` did not give; None when it has none."""
+        if source._rows is not None:
+            return ArrivalItem(source.key, source._rows._taken) if source._rows._state == "open" else None
+        item = ArrivalItem(source.key)
+        return None if item in made._taken else item
+
+    def _offers(self, made: Arrivals, item: ArrivalItem) -> bool:
+        """Whether `item` is the next item of a source of `made`."""
+        return any(self._next_of(made, source) == item for source in made._sources if source.key == item.key)
+
+    def _over(self, made: Arrivals, source: _Source) -> bool:
+        """Whether `source`, a source of `made`, gives no more items: an `EmittedRows` that is not
+        open, or that got every row given once its task's result was given; a result `made` gave."""
+        rows = source._rows
+        if rows is not None:
+            return rows._state != "open" or (rows._taken >= self._rows_given.get(rows.key, 0) and rows.key in self.done)
+        return ArrivalItem(source.key) in made._taken
+
+    def _from_record(self, item: ArrivalItem, mark: str | int | None) -> bool:
+        """Whether `item`, which the record marks with `mark`, is available from the record: it was
+        given to the flow code, its task's result is that of a task a resume skipped, and the
+        attempt the skipped task gives (`mark_of`) is the one the record marks, so its content is
+        what the record's invocation gave."""
+        given = item.row < self._rows_given.get(item.key, 0) if item.row is not None else item.key in self.done
+        return given and item.key in self._skipped and mark is not None and self._mark_of(item.key, item.row) == mark
+
+    def _lost(self, item: ArrivalItem, mark: str | int | None) -> bool:
+        """Whether `item`, which the record marks with `mark`, can no longer be available from the
+        record: its task started in this invocation, so what it gives is new, or its result was
+        given and the item is not."""
+        return item.key in self._started or (item.key in self.done and not self._from_record(item, mark))
+
+    def _close_arrivals(self, made: Arrivals) -> None:
+        """Flow code closes `made`, in any flow call: one that is open is closed, and so is each
+        open `EmittedRows` it reads; a read of it that waits ends. Then the task of each source on
+        which it still waited, an open `EmittedRows` or a result it did not give, in the order of
+        its sources, is cancelled when it is cancellable, has a creator and no flow call waits for
+        it any more, as closing an `EmittedRows` cancels one."""
+        if made._state != "open":
+            return
+        pending = [source.key for source in made._sources if self._next_of(made, source) is not None]
+        made._state = "closed"
+        made._answer()
+        for source in made._sources:
+            if source._rows is not None and source._rows._state == "open":
+                source._rows._state = "closed"
+        for key in pending:
+            if key in self._creators and not self._waited_for(key):
+                self._cancel_task(key)
 
     def _enqueue(self, task: Task, call: FlowCall | None) -> None:
         if task.key in self._queued_keys or task.key in self.done:
@@ -1232,6 +1559,10 @@ class FlowDriver:
             if rows._state == "open":
                 rows._state = "closed"
                 rows._waiter = None  # its code does not run again: the read that waits stays as it is
+        for made in call._arrivals:  # the same
+            if made._state == "open":
+                made._state = "closed"
+                made._waiter = None
         if self._shows(call, state, error):
             self._record(call)
         top = call._top
@@ -1349,7 +1680,9 @@ class EmittedRows[Row]:
     `async with rows:` closes it as the block ends, `await rows.aclose()` at once: closing
     it before its end cancels a cancellable task (`.options(cancellable=True)`) that no
     flow call waits for any more. One left open, as a `break` leaves it, closes as its
-    flow call ends, and cancels nothing.
+    flow call ends, and cancels nothing. Given to an `Arrivals` (`contraagent.arrivals`), it is
+    read through the `Arrivals` alone, and closed through it while it is open: a read of it, or
+    closing it then, raises RuntimeError.
 
     `key`: the task's. `state`: `open`; `ended`, once it gave every row and the task's
     result was given; or `closed` before that. `taken`: how many rows it gave. `numbers`:
@@ -1365,6 +1698,8 @@ class EmittedRows[Row]:
     _state: EmittedState
     # The future of the row its flow code waits for; None when it does not wait.
     _waiter: asyncio.Future[int | None] | None
+    # The `Arrivals` it is a source of, which reads it in its place; None when it has none.
+    _read_by: Arrivals | None
 
     def __init__(self) -> None:
         raise TypeError("an EmittedRows is what reading a task's emitted rows returns; it is not built by hand")
@@ -1373,7 +1708,7 @@ class EmittedRows[Row]:
     def _of(cls, driver: FlowDriver, number: int, key: str, call: FlowCall) -> EmittedRows[Row]:
         rows = object.__new__(cls)
         rows._driver, rows._id, rows._key, rows._call = driver, number, key, call
-        rows._taken, rows._numbers, rows._state, rows._waiter = 0, [], "open", None
+        rows._taken, rows._numbers, rows._state, rows._waiter, rows._read_by = 0, [], "open", None, None
         return rows
 
     @property
@@ -1442,6 +1777,159 @@ class EmittedRows[Row]:
         waiter, self._waiter = self._waiter, None
         if waiter is not None and not waiter.done():
             waiter.set_result(number)
+
+
+ArrivalsState = Literal["open", "ended", "closed"]
+
+
+@dataclass(eq=False)
+class _Source:
+    """A source of an `Arrivals`: the task of `key`, through `given`, what flow code gave
+    (`Arrivals.add`): an `EmittedRows` (`rows`, its items the task's rows) or what a wait waits
+    for (its item the task's result)."""
+
+    key: str
+    given: Any
+    _rows: EmittedRows[Any] | None = None
+
+
+class Arrivals:
+    """The rows and the results of several tasks, as flow code reads them in the order they
+    arrive (`contraagent.arrivals(*sources)`): `async for source, item in arrived` gives each
+    item of each source once. A source is an `EmittedRows` (`Pending.emitted()`), whose items
+    are its task's rows, in their order, and `item` the row; or a `Pending`, whose item is its
+    task's result, once, and `item` the `Pending` itself, which `await` answers at once (its
+    output, or `TaskFailed` / `TaskDeferred`). It ends once every source ended: each
+    `EmittedRows` gave its last row and its task's result was given, and each `Pending`'s
+    result was given. `add(source)` adds a source while it is open, as a row or a result
+    suggests more work. It is read in the flow call that created it: RuntimeError in another.
+
+    The run records the order it gave the items in, and a resume gives the same order while the
+    items come from tasks the resume skips (`contraagent docs tasks`): flow code that is correct
+    for any order of arrival takes on a resume the path it took.
+
+    `async with contraagent.arrivals(...) as arrived:` closes it as the block ends, `await
+    arrived.aclose()` at once: closing it before its end closes each `EmittedRows` it reads, and
+    cancels the task of each source it still waited on, called with
+    `.options(cancellable=True)`, that no flow call waits for any more. One left open, as a
+    `break` leaves it, closes as its flow call ends, and cancels nothing.
+
+    `state`: `open`; `ended`, once every source ended and it gave every item; or `closed`
+    before that."""
+
+    _driver: FlowDriver
+    _id: int
+    _call: FlowCall
+    _number: int
+    _sources: list[_Source]
+    _taken: list[ArrivalItem]
+    _record: tuple[RecordedArrival, ...]
+    _follows: bool
+    _state: ArrivalsState
+    # The future its flow code waits on; None when it does not wait.
+    _waiter: asyncio.Future[None] | None
+
+    def __init__(self) -> None:
+        raise TypeError("an Arrivals is what contraagent.arrivals() returns; it is not built by hand")
+
+    @classmethod
+    def _of(cls, driver: FlowDriver, number: int, call: FlowCall, in_call: int, record: tuple[RecordedArrival, ...]) -> Arrivals:
+        made = object.__new__(cls)
+        made._driver, made._id, made._call, made._number, made._record = driver, number, call, in_call, record
+        made._sources, made._taken, made._follows, made._state, made._waiter = [], [], True, "open", None
+        return made
+
+    @property
+    def state(self) -> ArrivalsState:
+        return self._state
+
+    def __repr__(self) -> str:
+        return f"Arrivals({self._call.id}#{self._number}, {self._state}, taken={len(self._taken)})"
+
+    def add(self, source: Any) -> None:
+        """Add `source`, an `EmittedRows` or a `Pending`, to the sources: its items come from now
+        on, in the order they arrive. ValueError for a source it cannot take: an `EmittedRows`
+        made in another flow call, one that another `Arrivals` reads, one a read of which waits,
+        a second `EmittedRows` of one task, a second `Pending` of one task; RuntimeError once it
+        is closed or ended. Its task is queued when it is not, as an await queues it."""
+        self._driver._add_source(self, source)
+
+    def __aiter__(self) -> Arrivals:
+        return self
+
+    async def __anext__(self) -> tuple[Any, Any]:
+        while True:
+            got = self._driver._next_arrival(self)
+            if got is None:
+                raise StopAsyncIteration
+            if not isinstance(got, asyncio.Future):
+                break
+            try:
+                await got
+            finally:
+                if self._waiter is got:
+                    self._waiter = None
+        if got._rows is None:
+            return got.given, got.given
+        number = self._taken[-1].row
+        assert number is not None
+        return got.given, self._driver._row_value(got.key, number)
+
+    async def aclose(self) -> None:
+        """Stop reading the sources (see the class docstring); a read that waits ends."""
+        self._driver._close_arrivals(self)
+
+    async def __aenter__(self) -> Arrivals:
+        return self
+
+    async def __aexit__(self, typ: type[BaseException] | None, value: BaseException | None, tb: TracebackType | None) -> None:
+        await self.aclose()
+
+    def _waits(self) -> bool:
+        """Whether its flow code waits for its next item."""
+        return self._waiter is not None and not self._waiter.done()
+
+    def _awaits(self, key: str) -> bool:
+        """Whether it is open and waits for the result of `key`, which it has as a source."""
+        has = any(s._rows is None and s.key == key for s in self._sources)
+        return self._state == "open" and has and ArrivalItem(key) not in self._taken
+
+    def _wait(self, loop: FlowLoop) -> asyncio.Future[None]:
+        """Wait until flow code is to ask again: the future of that."""
+        self._waiter = loop.create_future()
+        return self._waiter
+
+    def _answer(self) -> None:
+        """Wake the read that waits: its flow code asks again."""
+        waiter, self._waiter = self._waiter, None
+        if waiter is not None and not waiter.done():
+            waiter.set_result(None)
+
+
+def arrivals(*sources: Any) -> Arrivals:
+    """The rows and the results of `sources`, each an `EmittedRows` (`Pending.emitted()`) or a
+    `Pending`, as flow code reads them in the order they arrive: an `Arrivals` (see its
+    docstring). Call it in the code of an async flow that a run drives (RuntimeError
+    elsewhere), and read it in the same flow call. TypeError for a value that is neither an
+    `EmittedRows` nor a `Pending`, before anything changes; ValueError for a source it cannot
+    take (`Arrivals.add`), once the others joined it.
+
+        async with contraagent.arrivals(fix_a, fix_b) as arrived:
+            async for _, done in arrived:
+                try:
+                    return await done  # the first to end ok; leaving the block cancels the other
+                except TaskFailed:
+                    continue
+
+    Flow code that decides by which item came first decides through it, never through
+    `asyncio.wait` or `as_completed`: the run records the order it gave, and a resume gives the
+    same order while the items come from tasks it skips, each of the attempt or the life the record
+    names
+    (`contraagent docs tasks`)."""
+    driver = _driver_here()
+    if driver is None or _call.get() is None:
+        raise RuntimeError("contraagent.arrivals() is called in the code of an async flow that a run drives")
+    return driver.arrivals(*sources)
 
 
 def failed_key(error: BaseException) -> str | None:

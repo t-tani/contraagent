@@ -926,3 +926,89 @@ def test_the_pages_example_goes_on_from_the_pages_its_first_attempt_emitted(tmp_
     assert sorted(launch.unit for launch in agent.launches) == ["api-1", "api-2", "api-3"]  # each page once
     emitted = [json.loads(line) for line in (report.run_dir / "emitted" / "python_fetch_pages-api.jsonl").read_text().splitlines()]
     assert [(r["seq"], r["attempt"]) for r in emitted if "seq" in r] == [(0, 0), (1, 1), (2, 1)]
+
+
+def _arrival_rows(run_dir: Path) -> list[dict]:
+    log = run_dir / "arrivals.jsonl"
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+
+
+def test_the_race_example_takes_the_first_attempt_that_ends_ok_and_a_resume_takes_it_again(tmp_path, monkeypatch):
+    """The tasks topic's race: the `rewrite` attempt ends first and is reviewed, the `minimal` one
+    is cancelled. On the resume `minimal` runs again and ends at once, but the record names
+    `rewrite`, which the resume skips: it is taken again, and its review is skipped."""
+    from contraagent import Pipeline
+    from contraagent._internal.backends.process import stop_requested
+    from contraagent.docs.examples.race import flow
+    from contraagent.testing import StubAgent, fails
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for args in (["init", "-q", "-b", "main"], ["config", "user.name", "t"], ["config", "user.email", "t@example.com"]):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    (repo / "cache.py").write_text("CACHE = {}\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-q", "-m", "start"], cwd=repo, check=True, capture_output=True)
+    monkeypatch.chdir(repo)
+    cwds: dict[str, str] = {}
+
+    def attempt(launch):
+        cwds[launch.unit] = Path(launch.launch.cwd).as_posix()
+        if launch.unit == "minimal":
+            assert _waits_for(stop_requested)  # cancelled once the other attempt won
+            return fails(reason="stub: stopped")
+        (Path(launch.launch.cwd) / "cache.py").write_text("CACHE = {}\n\n\ndef clear():\n    CACHE.clear()\n")
+        return {"summary": "Added clear().", "files": ["cache.py"]}
+
+    agent = StubAgent({"attempt": attempt, "review": {"approved": True, "note": ""}})
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=repo, log=lambda line: None)
+    report = pipeline.run(flow.fastest, "the cache is never cleared")
+    assert report.ok, report.failed
+    patch, review = report.value
+    assert patch.files == ["cache.py"] and review.approved
+    assert report.results["attempt-minimal"].stop == "cancelled" and report.results["review-rewrite"].stop == "completed"
+    trees = tmp_path / "repo.race"
+    assert cwds == {"minimal": (trees / "minimal").as_posix(), "rewrite": (trees / "rewrite").as_posix()}
+    assert "clear" in (trees / "rewrite" / "cache.py").read_text() and (repo / "cache.py").read_text() == "CACHE = {}\n"
+    recorded = _arrival_rows(report.run_dir)
+    assert [(r["place"], r["key"]) for r in recorded] == [(0, "attempt-rewrite")]
+
+    agent = StubAgent({"attempt": {"summary": "Cleared it.", "files": ["cache.py"]}, "review": {"approved": False, "note": "x"}})
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=repo, log=lambda line: None)
+    again = pipeline.run(flow.fastest, "the cache is never cleared", resume=True)
+    assert again.ok and again.value == report.value
+    assert again.results["attempt-rewrite"].stop == "skipped" and again.results["review-rewrite"].stop == "skipped"
+    assert _arrival_rows(again.run_dir) == recorded
+
+
+def test_the_quorum_example_keeps_the_first_real_findings_and_cancels_the_rest(tmp_path):
+    """The tasks topic's quorum: two surveys emit their findings and work on; each finding is
+    verified as it comes, and the second real verdict ends the reading, which cancels the
+    surveys. A resume runs the cancelled surveys again, so it chooses anew from their first
+    row: the arrivals log holds the rows of both invocations."""
+    from contraagent import Pipeline
+    from contraagent._internal.backends.process import stop_requested
+    from contraagent.docs.examples.quorum import flow
+    from contraagent.testing import StubAgent, fails
+
+    def survey(launch):
+        _emit_now(launch, [flow.Finding(id=f"{launch.unit}-{n}", where=f"src/{launch.unit}.py:{n}", summary="x") for n in (1, 2)])
+        assert _waits_for(stop_requested)  # cancelled once the quorum is reached
+        return fails(reason="stub: stopped")
+
+    def verify(launch):
+        return {"real": launch.unit.endswith("-2"), "reason": "checked"}
+
+    agent = StubAgent({"survey": survey, "verify": verify})
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    report = pipeline.run(flow.quorum, ["alpha", "beta"], enough=2)
+    assert report.ok, report.failed
+    assert sorted(report.value) == ["alpha-2", "beta-2"]
+    assert {report.results[f"survey-{unit}"].stop for unit in ("alpha", "beta")} == {"cancelled"}
+    before = _arrival_rows(report.run_dir)
+    assert {r["key"] for r in before if r["row"] is None} <= {f"verify-{u}-{n}" for u in ("alpha", "beta") for n in (1, 2)}
+
+    again = pipeline.run(flow.quorum, ["alpha", "beta"], enough=2, resume=True)
+    assert again.ok and sorted(again.value) == ["alpha-2", "beta-2"]
+    after = _arrival_rows(again.run_dir)
+    assert after[: len(before)] == before and after[len(before)]["place"] == 0  # chosen anew from the first item

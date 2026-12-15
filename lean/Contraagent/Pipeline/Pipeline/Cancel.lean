@@ -260,15 +260,15 @@ theorem CancelClosed.drive {cfg : PipelineConfig} {s : PipelineState} (h : Cance
     CancelClosed cfg (s.drive cfg env driver made) := by
   unfold PipelineState.drive at once ⊢
   dsimp only at once ⊢
-  have extended := Contraagent.Reachable.extended (({ s with driver := driver } : PipelineState).queueEnv cfg env) s.queue
+  have extended := Contraagent.Reachable.extended ((s.withDriver cfg env driver : PipelineState).queueEnv cfg env) s.queue
     (made.filter fun task => (newer s.driver.sent driver.sent).contains task.key) reached
-  refine CancelClosed.cancelEach env once _ _ ?_ ?_ (((ended.same (t := { s with driver := driver }) rfl rfl).withQueue
+  refine CancelClosed.cancelEach env once _ _ ?_ ?_ (((ended.same (t := (s.withDriver cfg env driver)) rfl rfl).withQueue
     cfg env _)) (List.suffix_refl _)
-  · refine CancelClosed.withQueue (s := { s with driver := driver }) h reached (ended.same rfl rfl) env
+  · refine CancelClosed.withQueue (s := (s.withDriver cfg env driver)) h reached (ended.same rfl rfl) env
       (QueueState.Arrived.extend _ _ _).toMoved ?_ once
     have grew := cancelEach_log cfg env (newer s.driver.cancels driver.cancels)
-      (({ s with driver := driver } : PipelineState).withQueue cfg env
-        (extend (({ s with driver := driver } : PipelineState).queueEnv cfg env) s.queue
+      ((s.withDriver cfg env driver : PipelineState).withQueue cfg env
+        (extend ((s.withDriver cfg env driver : PipelineState).queueEnv cfg env) s.queue
           (made.filter fun task => (newer s.driver.sent driver.sent).contains task.key)))
     rw [withQueue_queue] at grew
     exact grew
@@ -359,6 +359,26 @@ theorem Reachable.cancel_closed {cfg : PipelineConfig} {began : PipelineState} {
   | closeRows env id reached ih =>
     intro apart
     exact (ih apart).drive reached.components.queue reached.logsEnded env _ _ ((Reachable.closeRows env id reached).queued_once apart)
+  | arrivals env call sources reached holds ih =>
+    intro apart
+    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
+      ((Reachable.arrivals env call sources reached holds).queued_once apart)
+  | addSource env id source reached holds ih =>
+    intro apart
+    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
+      ((Reachable.addSource env id source reached holds).queued_once apart)
+  | nextArrival env call id reached ih =>
+    intro apart
+    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
+      ((Reachable.nextArrival env call id reached).queued_once apart)
+  | closeArrivals env id reached ih =>
+    intro apart
+    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
+      ((Reachable.closeArrivals env id reached).queued_once apart)
+  | started env key reached starts ih =>
+    intro apart
+    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
+      ((Reachable.started env key reached starts).queued_once apart)
   | @pass _ _ s env reached ih =>
     intro apart
     have once := (Reachable.pass env reached).queued_once apart

@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import threading
+import uuid
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -119,6 +120,8 @@ class Journal:
         #: begun. Set by the run; without it, no row names a life.
         self.life_of: Callable[[str], int | None] | None = None
         self._count: int | None = None  # the rows on disk, once counted (`count`)
+        # The id of the last row this process made of each key, by key (`attempt_of`).
+        self._attempts_here: dict[str, str] = {}
         self._cut = False  # an append raised: count the rows again after the next one
         self._count_lock = threading.Lock()
 
@@ -175,6 +178,7 @@ class Journal:
             output_of_file=self.filled_file(task) if self.filled_file is not None else "",
             notified=notices.notified(notices.path_of(run_dir, task.key)),
             emitted_life=self.life_of(task.key) if self.life_of is not None else None,
+            attempt_id=uuid.uuid4().hex,
             flow_call=task.origin.flow_call if task.origin is not None else None,
             replayed=result.replayed,
             played=result.played,
@@ -204,6 +208,7 @@ class Journal:
 
     def _append(self, row: JournalRow) -> None:
         with self._count_lock:
+            self._attempts_here[row.key] = row.attempt_id  # the attempt the run gave, written or not
             held = self._held()
             try:
                 append_lines(self.path, [row.model_dump_json()], fsync=True)
@@ -219,6 +224,13 @@ class Journal:
         if self._count is None or self._cut:
             self._count = len(self.rows())
         return self._count
+
+    def attempt_of(self, key: str) -> str | None:
+        """The `attempt_id` of the last row this process made of `key` (`PipelineState.attempted`),
+        whether or not its append raised: what marks the result an `Arrivals` gives of the task
+        (`runs.arrivals`). None when it made none."""
+        with self._count_lock:
+            return self._attempts_here.get(key)
 
     def count(self) -> int:
         """How many rows the journal holds: the place the next row gets (`places`). The rows

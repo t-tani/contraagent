@@ -112,6 +112,11 @@ theorem Reachable.rowKeys_once {replay : List (Key × Nat)} {s : FlowDriverState
   | @iterate s call key _ ih => exact same ih (iterate_frame s call key).1
   | nextRow call id _ ih => exact same ih (nextRow_frame _ call id).toSameRows
   | closeRows id _ ih => exact same ih (closeRows_frame _ id).toSameRows
+  | arrivals call oracle marks sources _ ih => exact same ih (arrivals_frame _ call oracle marks sources).toSameRows
+  | addSource id source _ ih => exact same ih (addSource_frame _ id source).toSameRows
+  | nextArrival env call id _ ih => exact same ih (nextArrival_frame _ env call id).toSameRows
+  | closeArrivals id _ ih => exact same ih (closeArrivals_frame _ id).toSameRows
+  | started key _ ih => exact same ih (started_frame _ key).toSameRows
 
 /-- Giving a row of `key` counts one more row given. -/
 theorem giveRow_gives (s : FlowDriverState) (key : Key) (once : (s.emittedGiven.map (·.1)).Nodup) :

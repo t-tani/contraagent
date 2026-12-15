@@ -366,8 +366,8 @@ and when the row is ok, each `handed` row of `X` is of a life after the recorded
 session of the key is handed a notice in the recorded life any more (`Guarded`). -/
 def KeptRow (cfg : PipelineConfig) (s : PipelineState) (R : JournalRow) : Prop :=
   (s.notices.lookup R.key).isSome = true ∧
-    ∃ N X, (∃ result filledAfter filledFile life, result.task.key = R.key
-        ∧ R = recordAttempt result filledAfter filledFile life N)
+    ∃ N X, (∃ result attempt filledAfter filledFile life, result.task.key = R.key
+        ∧ R = recordAttempt result attempt filledAfter filledFile life N)
       ∧ s.noticesOf cfg R.key = N ++ X
       ∧ (R.ok = true → Notices.HandedAfter N X ∧ Guarded s.queue R.key (N ++ X) X)
 
@@ -486,7 +486,7 @@ theorem KeptLife.withResult {cfg : PipelineConfig} {s : PipelineState} (h : Kept
       exact handleAll_logged cfg env _ _ _ (.inl had)
     · rw [rowKey, withQueue_noticesOf cfg env s ended, withQueue_queue, events]
       obtain ⟨added, grown, quietAdded⟩ := noticeStep_appends r.task.key rest.reverse (s.noticesOf cfg r.task.key)
-      refine ⟨s.noticesOf cfg r.task.key, added, ⟨r, _, _, _, rfl, rfl⟩, ?_, fun plain => ?_⟩
+      refine ⟨s.noticesOf cfg r.task.key, added, ⟨r, _, _, _, _, rfl, rfl⟩, ?_, fun plain => ?_⟩
       · simp only [List.foldl_cons, noticeStep]
         exact grown
       · refine ⟨(Notices.HandedAfter.nil _).quiet _ quietAdded, .inr (.inr ⟨task, tkey, ?_, ?_, ?_⟩)⟩
@@ -696,9 +696,9 @@ theorem KeptLife.drive {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife 
     KeptLife cfg (s.drive cfg env driver made) ∧ QueuedLogged (s.drive cfg env driver made) := by
   unfold PipelineState.drive
   dsimp only
-  obtain ⟨extended, extendedLogged⟩ := KeptLife.arrived (cfg := cfg) (s := { s with driver := driver })
+  obtain ⟨extended, extendedLogged⟩ := KeptLife.arrived (cfg := cfg) (s := (s.withDriver cfg env driver))
     (h.same rfl rfl rfl rfl) logged env
-    (Arrived.extend (({ s with driver := driver } : PipelineState).queueEnv cfg env)
+    (Arrived.extend ((s.withDriver cfg env driver : PipelineState).queueEnv cfg env)
       (made.filter fun task => (newer s.driver.sent driver.sent).contains task.key) s.queue)
   refine KeptLife.cancelEach env _ _ extended extendedLogged ?_
   rw [withQueue_queue]
@@ -768,6 +768,16 @@ theorem Reachable.keptLife {cfg : PipelineConfig} {began : PipelineState} {ids :
   | iterate env _ _ reached _ ih => intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | nextRow env _ _ reached ih => intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | closeRows env _ reached ih => intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
+  | arrivals env _ _ reached _ ih =>
+    intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
+  | addSource env _ _ reached _ ih =>
+    intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
+  | nextArrival env _ _ reached ih =>
+    intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
+  | closeArrivals env _ reached ih =>
+    intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
+  | started env _ reached _ ih =>
+    intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | pass env reached ih =>
     intro apart
     exact (ih start apart).1.arrived (ih start apart).2 env (Arrived.pass _ _ _ _)
@@ -994,7 +1004,7 @@ theorem KeptLife.resume {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife
           exact (cut.2.2.1 _ row written held whole).2 r rfl rfl session point numbers mem.symm
       obtain ⟨added, is', quiet⟩ := close_shape (s.noticesOf cfg r.task.key ++ cutRow cfg.noticeFormat env.noticesCut r.task.key)
       refine ⟨s.noticesOf cfg r.task.key, cutRow cfg.noticeFormat env.noticesCut r.task.key ++ added,
-        ⟨r, _, _, _, rfl, rfl⟩, by rw [is']; simp, fun _ =>
+        ⟨r, _, _, _, _, rfl, rfl⟩, by rw [is']; simp, fun _ =>
         ⟨((Notices.HandedAfter.nil _).quiet _ quietCut).quiet _ quiet,
           .inr (.inl ⟨fun _ mem => by simp [PipelineState.resume] at mem,
           by rw [← List.append_assoc, ← is']; exact Notices.closed_close _, rfl⟩)⟩⟩
@@ -1115,8 +1125,8 @@ theorem Invocations.skip_person_notices {cfg : PipelineConfig}
     (task : Task) (skips : (s.queueEnv cfg env).skip task = true) :
     ∃ row N rest, s.lastRows.find? (·.key == task.key) = some row ∧ row ∈ journalRows cfg.format began.journal
       ∧ row.notified = false
-      ∧ (∃ result filledAfter filledFile life, result.task.key = task.key
-          ∧ row = recordAttempt result filledAfter filledFile life N)
+      ∧ (∃ result attempt filledAfter filledFile life, result.task.key = task.key
+          ∧ row = recordAttempt result attempt filledAfter filledFile life N)
       ∧ s.noticesOf cfg task.key = N ++ rest ∧ Notices.Reachable N
       ∧ ∀ before after session point numbers, s.noticesOf cfg task.key = before ++ .handed session point numbers :: after →
           Notices.life before = Notices.life N → ∀ n ∈ numbers,
@@ -1132,7 +1142,7 @@ theorem Invocations.skip_person_notices {cfg : PipelineConfig}
     have read : row ∈ journalRows cfg.format (ended₀.resume cfg env₀ appending₀).journal :=
       lastRows_subset _ row inRows
     obtain ⟨_, handed, reachedLog, keptRows⟩ := (chain.keptLife apart).1
-    obtain ⟨logged, N, X, ⟨result, filledAfter, filledFile, life, resultKey, recorded⟩, notices, guarded⟩ :=
+    obtain ⟨logged, N, X, ⟨result, attempt, filledAfter, filledFile, life, resultKey, recorded⟩, notices, guarded⟩ :=
       keptRows row (journalRows_recorded cfg.format reachedLog row read)
     rw [rowKey] at logged notices
     -- This invocation began with the log closed, and wrote rows after it.
@@ -1154,7 +1164,7 @@ theorem Invocations.skip_person_notices {cfg : PipelineConfig}
       rw [whole] at reachedLog
       exact Notices.Reachable.prefix reachedLog
     refine ⟨row, N, X ++ Y, found, read, notified,
-      ⟨result, filledAfter, filledFile, life, resultKey.trans rowKey, recorded⟩, whole, reachedN,
+      ⟨result, attempt, filledAfter, filledFile, life, resultKey.trans rowKey, recorded⟩, whole, reachedN,
       fun before after session point numbers split sameLife n held => ?_⟩
     -- Every `handed` row after `N` is of a later life.
     have handedAll : Notices.HandedAfter N (X ++ Y) := by
@@ -1208,8 +1218,8 @@ theorem Invocations.skipped_person_notices {cfg : PipelineConfig}
       ∧ ∃ row N rest, s.lastRows.find? (·.key == result.task.key) = some row
         ∧ row ∈ journalRows cfg.format began.journal
         ∧ row.notified = false
-        ∧ (∃ r filledAfter filledFile life, r.task.key = result.task.key
-            ∧ row = recordAttempt r filledAfter filledFile life N)
+        ∧ (∃ r attempt filledAfter filledFile life, r.task.key = result.task.key
+            ∧ row = recordAttempt r attempt filledAfter filledFile life N)
         ∧ s.noticesOf cfg result.task.key = N ++ rest ∧ Notices.Reachable N
         ∧ ∀ before after session point numbers,
             s.noticesOf cfg result.task.key = before ++ .handed session point numbers :: after →

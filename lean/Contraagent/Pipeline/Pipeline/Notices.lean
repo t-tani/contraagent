@@ -207,8 +207,8 @@ theorem Holds.drive {cfg : PipelineConfig} {Q : Key → List NoticeRow → Prop}
     Holds cfg Q (s.drive cfg env driver made) := by
   unfold PipelineState.drive
   dsimp only
-  have moved : ({ s with driver := driver } : PipelineState).LogsEnded := ended.same rfl rfl
-  exact Holds.cancelEach keeps cfg env _ _ (Holds.withQueue (s := { s with driver := driver }) h moved keeps env _)
+  have moved : (s.withDriver cfg env driver : PipelineState).LogsEnded := ended.same rfl rfl
+  exact Holds.cancelEach keeps cfg env _ _ (Holds.withQueue (s := (s.withDriver cfg env driver)) h moved keeps env _)
     (moved.withQueue cfg env _)
 
 theorem Holds.taskCall {cfg : PipelineConfig} {Q : Key → List NoticeRow → Prop} {s : PipelineState} (h : Holds cfg Q s)
@@ -252,6 +252,11 @@ theorem Reachable.keeps {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | iterate env _ _ reached _ ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | nextRow env _ _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | closeRows env _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
+  | arrivals env _ _ reached _ ih => exact (ih start).drive reached.logsEnded keeps env _ _
+  | addSource env _ _ reached _ ih => exact (ih start).drive reached.logsEnded keeps env _ _
+  | nextArrival env _ _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
+  | closeArrivals env _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
+  | started env _ reached _ ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | pass env reached ih => exact (ih start).withQueue reached.logsEnded keeps env _
   | done env _ _ _ reached _ _ _ _ _ ih => exact (ih start).withQueue reached.logsEnded keeps env _
   | giveUp env reached ih => exact (ih start).withQueue reached.logsEnded keeps env _

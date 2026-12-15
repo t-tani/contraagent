@@ -144,7 +144,7 @@ theorem drive_frame (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineStat
   unfold drive
   dsimp only
   refine SpendFrame.trans ?_ (cancelEach_frame cfg env _ _)
-  refine SpendFrame.trans (SpendFrame.same (t := { s with driver := driver }) rfl rfl rfl) ?_
+  refine SpendFrame.trans (SpendFrame.same (t := (s.withDriver cfg env driver)) rfl rfl rfl) ?_
   refine SpendFrame.withQueue cfg env _ ?_
   rw [extend_running]
   exact List.prefix_refl _
@@ -386,7 +386,7 @@ theorem cutSpendRow_cases {cfg : PipelineConfig} {s : PipelineState} {env : Pipe
     dsimp only
     split
     · rename_i whole
-      exact Or.inr ⟨row, rfl, cut.2.2.2.2 row written spendCut whole⟩
+      exact Or.inr ⟨row, rfl, cut.2.2.2.2.1 row written spendCut whole⟩
     · exact Or.inl rfl
 
 /-- What a resume reads of the spend log reads first what the log read as the invocation ended. -/
@@ -708,6 +708,11 @@ theorem Reachable.spendSince {cfg : PipelineConfig} {began : PipelineState} {ids
   | iterate env _ _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | nextRow env _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | closeRows env _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
+  | arrivals env _ _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
+  | addSource env _ _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
+  | nextArrival env _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
+  | closeArrivals env _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
+  | started env _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | pass env _ ih => exact ih.frame (SpendFrame.withQueue cfg env _ (pass_running_prefix _ _ _ _))
   | done env id outcome waitS _ _ _ _ _ settled ih => exact ih.done env id outcome waitS settled
   | giveUp env _ ih =>

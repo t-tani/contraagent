@@ -426,14 +426,15 @@ from** run `docs`:
   row there is ok, with the same fingerprint, and the output still reads under its
   output schema. Every other task runs; one that the earlier run finished says why in
   `rerun`, as on a resume, and a divergence is logged the same way.
-- It starts from a copy of the earlier run's `out/`, `emitted/`, `notices/`, `pipeline/`
-  and `definitions/`, so the outputs, the files tasks fill in (`output_of`), the rows
-  tasks emitted, the notices sent to them and the pipeline's own records are as a resume
-  of that run would find them. A person's notices stay in force for a task the new run
+- It starts from a copy of the earlier run's `out/`, `emitted/`, `notices/`, `pipeline/`,
+  `definitions/` and `arrivals.jsonl`, so the outputs, the files tasks fill in
+  (`output_of`), the rows tasks emitted, the notices sent to them, the pipeline's own
+  records and the [arrival order](#choosing-by-arrival-order) of each `Arrivals` are as a
+  resume of that run would find them. A person's notices stay in force for a task the new run
   runs again; a notice of flow code is handed only in the invocation that sent it. Each task it skips gets the earlier
   run's contract record and call file, their paths into the earlier run directory made
   paths into the new one, and a journal row: stop `skipped`, the earlier row's
-  fingerprint and parts, and `resumed_from`, the earlier run's id. `run.json` names the
+  fingerprint, its parts and its `attempt_id`, and `resumed_from`, the earlier run's id. `run.json` names the
   earlier run (`resumed_from`: `run_id`, `run_uid`). The new run has a run uid of its own.
 - The flow is given the results of the tasks it skips in the order the earlier run's
   journal recorded them, and the new journal records them in that order, so a resume of
@@ -513,7 +514,9 @@ fails a task or a run. These are the plan, the flow calls, the deferrals, the re
 the service events, the launches, the transcripts, the contract records and the
 definitions, and the removal of a marker as its task ends. Each failed write is a
 warning line and a count in `RunReport.summary["record_failures"]`, and so is an emitted
-rows log that the run cannot read as it looks for new rows. A transcript that
+rows log that the run cannot read as it looks for new rows. So is a row of the arrivals log
+that cannot be written: the item is given all the same, and a later resume chooses anew from
+that place, as [What a resume does with the order](#what-a-resume-does-with-the-order) says. A transcript that
 fails ends for that launch, and its coding agent works on to its end.
 
 ## Flows that depend on results
@@ -564,13 +567,17 @@ on, and the report joins the units that got through (see
   `return_exceptions=True`: `gather` then waits for every item, and an item that
   failed is its exception. Inspect the items by position, as `analyse_bundle`
   does in [Flow calls, loops and layers](#flow-calls-loops-and-layers).
-- Flow code does not depend on the order in which tasks finish. A resume gives
-  the flow the results of the tasks it skips in the order the first run recorded
-  them, but a task that runs again finishes in its own time. A branch on
-  `asyncio.as_completed`, on `asyncio.wait(..., return_when=FIRST_COMPLETED)` or on
-  which exception `gather` raises first can then create other tasks, and a task
-  given other params is a [divergence](#the-flow). `gather(..., return_exceptions=True)`,
-  inspected by position, gives the same answer in every order.
+- Flow code depends on the order in which tasks finish only through
+  `contraagent.arrivals`. A resume gives the flow the results of the tasks it skips in
+  the order the first run recorded them, but a task that runs again finishes in its own
+  time. A branch on `asyncio.as_completed`, on
+  `asyncio.wait(..., return_when=FIRST_COMPLETED)` or on which exception `gather` raises
+  first can then create other tasks, and a task given other params is a
+  [divergence](#the-flow). A flow that decides by which task finished first reads them
+  through `contraagent.arrivals`, which records that order: [Choosing by arrival
+  order](#choosing-by-arrival-order) says what a resume does with it.
+  `gather(..., return_exceptions=True)`, inspected by position, gives the same answer in
+  every order.
 - Cancelling a flow call does not cancel the tasks it created: they run to
   their end, and their results are in the run, unless their call options give
   `cancellable=True` ([Call options](#call-options)). A flow call is cancelled when a
@@ -632,7 +639,8 @@ A flow waits for task calls and for flow calls, with `await`, `asyncio.gather` a
 `asyncio.TaskGroup`. It does not use `asyncio.wait`, `asyncio.as_completed`,
 `asyncio.shield`, `asyncio.Queue` or `asyncio.Event`. They run, but a branch on what
 finished first can take another path on a resume that runs a task again, and an `Event` that no flow code sets
-waits forever. A branch that tolerates failures uses `gather(...,
+waits forever. A branch on what finished first goes through `contraagent.arrivals`, which records
+the order. A branch that tolerates failures uses `gather(...,
 return_exceptions=True)`, or a child flow call for each item. When a flow call still
 waits while no task is queued or running and every other flow call waits too, nothing
 will answer it. The run then closes it at once: `flow_calls.jsonl` records it
@@ -1435,11 +1443,14 @@ to its end, as [Call options](#call-options) says.
 The rows of one task come in their order in every run. Nothing orders them against the rows
 or the results of other tasks: a resume gives the rows of a task it skips one after another,
 immediately before the task's result, where the first run gave them as the task worked,
-between the rows and the results of the tasks that ran meanwhile. So flow code decides from
-the rows of one task in their order, as `audit` does, and from the results it awaits, never
-from which came first: the row of one task or that of another, or a row or another task's
-result. A count of verdicts that several flow calls share, or a `break` once another task
-finished, takes another path on a resume, and creates other tasks.
+between the rows and the results of the tasks that ran meanwhile. So flow code that reads
+`pending.emitted()` decides from the rows of one task in their order, as `audit` does, and
+from the results it awaits. A flow that decides by which came first, the row of one task or
+that of another, or a row or another task's result, reads them through
+`contraagent.arrivals`, which records [the arrival order](#choosing-by-arrival-order) for a
+resume. `asyncio.wait`, `asyncio.as_completed`, a count of verdicts that several flow calls
+share, and a `break` once another task finished take another path on a resume, and create
+other tasks.
 
 `max_emitted` caps the rows of a task, its hops and attempts in one invocation of the run
 together: `agent_task(max_emitted=)` or `[tasks.<kind>] max_emitted` for an agent task,
@@ -1488,6 +1499,113 @@ the flow summarizes each page as it comes:
 ::code{file="examples/pages/flow.py" from="@python_task(emits=Page" to="summarize = agent_task("}
 
 ::code{file="examples/pages/flow.py" from="async def triage("}
+
+## Choosing by arrival order
+
+`contraagent.arrivals(*sources)` reads the emitted rows and the results of several tasks in
+the order they reach the flow call: their arrival order. A source is an `EmittedRows`
+(`pending.emitted()`), whose items are its task's rows, or a `Pending`, whose one item is its
+task's result. `async for source, item in arrived` gives each item once. For an `EmittedRows`,
+it gives the source and the row, an instance of the row's model. For a `Pending`, the source and the
+item are both that `Pending`, done, so `await item` gives its output at once, or raises `TaskFailed` or
+`TaskDeferred`. The rows of one task come in their order. `arrived.add(source)` adds a source
+while the `Arrivals` is open, so that the work an item calls for comes in the same order. The
+iteration ends once every source ended: each `EmittedRows` gave its last row and its task's
+result was given, and each `Pending`'s result was given.
+
+Two uses need the order. A race starts the same work in several ways at once, takes the first
+that ends ok, and cancels the others. Here two attempts at one fix each work in a git worktree
+of their own:
+
+::code{file="examples/race/flow.py" from="def tree_of(" to="class Fix("}
+
+::code{file="examples/race/flow.py" from="attempt = agent_task(" to="review = agent_task("}
+
+::code{file="examples/race/flow.py" from="async def fastest("}
+
+The kind of the attempts declares `changes`, and two tasks whose `changes` patterns may cover
+one file [never run at once](#files-a-task-changes): in one working directory the attempts
+would run one after the other, and not race. In two worktrees their patterns cover different
+files, so they run together.
+
+A quorum stops once enough verified items came from several tasks. Here surveys emit
+findings, a verify task of each finding joins the same `Arrivals`, and the flow stops once
+`enough` verdicts say real:
+
+::code{file="examples/quorum/flow.py" from="async def quorum("}
+
+`async with` closes the `Arrivals` where the block ends, and `await arrived.aclose()` closes it
+at once. Closing it before its end closes each `EmittedRows` it reads, and cancels the task of
+each source it still waited on, when that task was called with `.options(cancellable=True)`
+and no flow call waits for it any more, as leaving an `EmittedRows` does. An `Arrivals` that a
+`break` leaves open, outside `async with`, closes as its flow call ends, and cancels nothing by
+itself.
+
+The `Arrivals` is read in the flow call that created it: a read in another flow call raises
+`RuntimeError`, and so does a read of an `EmittedRows` that it reads, or closing one while the
+`Arrivals` is open: the `Arrivals` reads it and closes it. Once the `Arrivals` ended or was closed,
+so is the `EmittedRows`, and `async with` around both leaves without an error. A source it cannot take
+raises `ValueError` at `contraagent.arrivals` or `add`: an `EmittedRows` made in another flow
+call, one that another `Arrivals` reads or that a read waits on, a second `EmittedRows` of one
+task, or a second `Pending` of one task. `add` raises `RuntimeError` once the `Arrivals` ended
+or was closed.
+
+### What a resume does with the order
+
+The run records the arrival order of each `Arrivals` in `arrivals.jsonl`, by the id of its
+flow call and its number among the `Arrivals` that flow call created. Each line holds an item
+at its place: the task's key, the row's number or the result, and the attempt the result is of
+(the `attempt_id` of the attempt's journal row), or the life of the task's emitted rows the row
+is in. It is on disk before the item reaches the flow code. A resume reads the log once as
+it starts, and gives each `Arrivals` of the same flow call and number its record.
+
+The `Arrivals` follows the record while the recorded items come from tasks the resume skips,
+each of the attempt or the life the record names. It gives the recorded item at each place, and waits for
+it while its task is still to give it, whatever order the tasks end in on the resume. A skipped
+task gives the rows and the result of the attempt the run recorded of it, so each item the flow
+code is given while the `Arrivals` follows the record is the item of the same attempt, or of the
+same life, as the one it was given before: the flow code reads what it read before and takes the same path, and the tasks it
+creates from the items have the same params and are skipped in turn.
+
+From the first recorded item that cannot come so, the `Arrivals` chooses anew in the order the
+items arrive on the resume, and records each item from that place. An item cannot come from the
+record when its task runs again, since what the task emits is then new; when it is a row past
+those the skipped attempt emitted; when the task the resume skips gives another attempt, or
+another life, than the one the record names, as when a later invocation ran it again; or when
+the flow code did not add its source by then. An `Arrivals` that waits for a recorded item of a
+task that runs again goes on as soon as the task starts. In the
+race, the attempt that won is skipped, and the resume takes it again; the attempt that lost was
+cancelled, so it runs again, and is cancelled again. In the quorum, a survey cancelled before
+its end runs again: the resume follows the record up to the survey's first row, and chooses
+anew from there.
+
+A row that cannot be written, as on a full disk, is a warning line and a count in
+`RunReport.summary["record_failures"]`, and the item is given all the same; the run writes no
+later row of that `Arrivals` in the invocation. The record the next resume reads then gives the
+items this invocation gave up to that place, and nothing past it, so the resume follows it up to
+that place and chooses anew from there; only when the lost row was the first row the invocation
+wrote of that `Arrivals` is the record the one the invocation was given. A line of the log that
+does not read ends the record at its place in the same way. A log that cannot be read at all is
+said and counted the same way, and the run goes on with no record, so each `Arrivals` chooses in
+the order the items arrive. A run that resumes from another copies its `arrivals.jsonl`, and
+follows it.
+
+### What flow code keeps to
+
+Flow code that reads through an `Arrivals` must be correct for any arrival order. The record
+only lets a resume take the path the run took; a resume that chooses anew takes another path,
+which is one the run could have taken too. Two rules make the record useful:
+
+- Given the same items, the flow code adds the same sources in the same order, at the same
+  items. It decides from the items, never from a clock, a file or the state of another flow
+  call. An `Arrivals` that its own flow call reads, and whose sources are added as its items
+  come, keeps to this.
+- What the flow code decides from the order goes into the params of the tasks it creates, as
+  `fastest` gives the winning patch to `review`. A task whose params changed runs again on a
+  resume.
+
+`arrivals.schema.json` describes the lines of `arrivals.jsonl`, and
+[Compatibility](compatibility.md#run-formats-and-schemas) lists the schemas.
 
 ## Notices
 

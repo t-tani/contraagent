@@ -15,7 +15,9 @@ on the stub agent (`stub`: what `contraagent run --stub` does, no model called a
 Python task's function run; `approve`: the same, but the reviews approve; `block`: the
 same, one task at a time, and the security probe finds a blocking problem, so the probes
 still queued are cancelled; `git`: the same, in a git repository whose Python tasks of git
-run, as the worktrees example says to run it), or on the
+run, as the worktrees example says to run it; `serial`: the same, in a git repository whose
+`worktree` task runs, one task at a time, so the race's first attempt ends first and the other
+is cancelled before it launches), or on the
 stub that the example's own tests script (`demo`, `tutorial`: their Python tasks run,
 and some replies fail). A run is recorded as its `summary`: every task by key (kind,
 unit, final stop), each file under the run directory's `out/` by the SHA-256 of its
@@ -110,6 +112,8 @@ FLOWS = [
     Flow("missing", "flow", "reviews", {"units": {"alpha": ["a.md", "b.md"], "beta": ["c.md"]}}),
     Flow("outside", "flow", "topics", {"names": UNITS}),
     Flow("pages", "flow", "triage", {"project": "api"}),
+    Flow("quorum", "flow", "quorum", {"units": UNITS}),
+    Flow("race", "flow", "fastest", {"problem": "the cache is never cleared"}, scenario="serial"),
     Flow("partial", "flow", "topics", {"names": UNITS}),
     Flow("preserve", "flow", "reports", {"units": {"q3": ["Revenue", "Costs"]}}),
     Flow("retries", "flow", "topics", {"names": UNITS}),
@@ -179,6 +183,10 @@ def _pipeline(flow: Flow, work: Path) -> Pipeline:
     elif flow.scenario == "git":
         _repository(work)
         options["stub"] = StubAgent(default=writes_example(), execute=["worktree", "land", "remove_worktree"])
+    elif flow.scenario == "serial":
+        _repository(work)
+        options["stub"] = StubAgent(default=writes_example(), execute=["worktree"])
+        options["max_concurrent"] = 1  # the first attempt ends before the other launches
     elif flow.scenario == "demo":
         from contraagent.docs.examples.demo import test_demo
 

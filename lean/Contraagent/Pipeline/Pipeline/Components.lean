@@ -1,5 +1,6 @@
 import Contraagent.Pipeline.Pipeline.Reachable
 import Contraagent.Dispatch.Flow.Reachable
+import Contraagent.Dispatch.Flow.Arrivals
 import Contraagent.Dispatch.Queue.Reachable
 import Contraagent.Runs.Notices.Once
 import Contraagent.Runs.Emitted.Numbered
@@ -354,7 +355,7 @@ theorem LogsEnded.drive {s : PipelineState} (h : s.LogsEnded) (cfg : PipelineCon
     (driver : FlowDriverState) (made : List Task) : (s.drive cfg env driver made).LogsEnded := by
   unfold PipelineState.drive
   dsimp only
-  exact LogsEnded.cancelEach cfg env _ _ ((h.same (t := { s with driver := driver }) rfl rfl).withQueue cfg env _)
+  exact LogsEnded.cancelEach cfg env _ _ ((h.same (t := (s.withDriver cfg env driver)) rfl rfl).withQueue cfg env _)
 
 theorem LogsEnded.taskCall {s : PipelineState} (h : s.LogsEnded) (cfg : PipelineConfig) (env : PipelineEnv)
     (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
@@ -707,7 +708,7 @@ theorem Components.drive {cfg : PipelineConfig} {s : PipelineState} (h : Compone
     Components cfg (s.drive cfg env driver made) := by
   unfold PipelineState.drive
   dsimp only
-  have moved : Components cfg { s with driver := driver } :=
+  have moved : Components cfg (s.withDriver cfg env driver) :=
     ⟨h.queue, reached, h.graph, h.notices, h.emitted, h.noticesLogs, h.emittedLogs⟩
   exact Components.cancelEach env _ _ (moved.withQueue env (Contraagent.Reachable.extended _ _ _ moved.queue))
 
@@ -859,6 +860,11 @@ theorem Reachable.components {cfg : PipelineConfig} {began : PipelineState} {ids
   | iterate env call key _ _ ih => exact ih.drive env (ih.driver.iterate call key) _
   | nextRow env call id _ ih => exact ih.drive env (ih.driver.nextRow call id) _
   | closeRows env id _ ih => exact ih.drive env (ih.driver.closeRows id) _
+  | arrivals env call sources _ _ ih => exact ih.drive env (ih.driver.arrivals call _ _ sources) _
+  | addSource env id source _ _ ih => exact ih.drive env (ih.driver.addSource id source) _
+  | nextArrival env call id _ ih => exact ih.drive env (ih.driver.nextArrival _ call id) _
+  | closeArrivals env id _ ih => exact ih.drive env (ih.driver.closeArrivals id) _
+  | started env key _ _ ih => exact ih.drive env (ih.driver.started key) _
   | pass env _ ih => exact ih.withQueue env (.passed _ _ _ ih.queue)
   | done env id outcome waitS _ _ _ _ _ _ ih => exact ih.withQueue env (.ended _ _ _ _ _ _ ih.queue)
   | giveUp env _ ih => exact ih.withQueue env (.gaveUp _ _ ih.queue)

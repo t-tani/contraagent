@@ -175,6 +175,12 @@ class JournalRow(RecordModel):
     #: the task again when that life has no end. None for any other task, for one whose life
     #: could not begin (it did not start), and in a row of a release before it was recorded.
     emitted_life: int | None = None
+    #: An id of this attempt's own, which no other attempt has (a uuid4, as hex), made as its row
+    #: is: what marks a result an `Arrivals` gave (`arrivals.jsonl`'s `mark`), so that a resume
+    #: takes a result from the record only when the task it skips gives the same attempt. A row of
+    #: a task taken over from another run (`resumed_from`) keeps the id of the row it copies; empty
+    #: in a row of a release before it was recorded.
+    attempt_id: str = ""
     #: The flow call that created the task (`Origin.flow_call`); None for a task with no origin.
     flow_call: str | None = None
     #: The attempt was played from a recording (a replay), not launched or called: it spent nothing.
@@ -532,6 +538,31 @@ class SpendLogRow(RecordModel):
         if (self.reserved is None) == (self.charged is None):
             raise ValueError("a line of the spend log holds `reserved` or `charged`, one of the two")
         return self
+
+
+# --- the arrivals log --------------------------------------------------------
+
+
+class ArrivalsLogRow(RecordModel):
+    """One line of `runs/<run>/arrivals.jsonl`, the run's arrivals log (`runs.arrivals`): the
+    `Arrivals` that the flow call `call` created as its `arrivals`-th gave the flow code an item
+    at the place `place` of the items it gave, while it did not follow its record. A reader
+    applies the lines of one `Arrivals` in order, each cutting the record to its place and then
+    appending its item; the record is what a resume follows. A reader passes over a line of
+    another shape."""
+
+    call: str = Field(min_length=1, description="the id of the flow call that created the `Arrivals`")
+    arrivals: int = Field(ge=0, description="the number of the `Arrivals` among those its flow call created, from 0")
+    place: int = Field(ge=0, description="the place of the item among the items the `Arrivals` gave, from 0")
+    key: str = Field(min_length=1, description="the key of the task the item is of")
+    row: int | None = Field(ge=0, description="the number of the row the task emitted, from 0, for a row; null for the task's result")
+    mark: str | Annotated[int, Field(ge=0)] | None = Field(
+        description="the attempt a result is of, or the life a row is in: of a result, the `attempt_id` of the journal row "
+        "the run made of that attempt (of a task a resume skipped, of its last journal row), a string; of a row, the life "
+        "of the task's emitted rows it is in, a number; null when the run knew none. A resume takes the item from the "
+        "record only when the task it skips gives that attempt, or that life",
+    )
+    at: str = Field(description="when the line was written, in ISO 8601")
 
 
 # --- run.json --------------------------------------------------------------

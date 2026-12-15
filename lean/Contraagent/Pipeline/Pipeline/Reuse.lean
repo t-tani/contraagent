@@ -111,8 +111,8 @@ theorem Invocations.skipped_reuses {cfg : PipelineConfig}
       -- (a) The recorded attempt was under the inputs the fingerprint compares.
       ∧ (∃ recorded : List JournalRow, Log.Reachable began.journal (recorded.map cfg.format.render)
           ∧ row ∈ recorded ∧ cfg.format.render row ∈ began.journal.read
-          ∧ ∀ R ∈ recorded, ∃ r filledAfter filledFile life N,
-              R = recordAttempt r filledAfter filledFile life N)
+          ∧ ∀ R ∈ recorded, ∃ r attempt filledAfter filledFile life N,
+              R = recordAttempt r attempt filledAfter filledFile life N)
       ∧ (∃ made ∈ ids, result.task = made
           ∨ (made.fingerprintAtStart = true ∧ ∃ starting : QueueEnv, result.task = starting.started made))
       ∧ (∃ node ∈ s.graph.nodes, result.task.graphPart = node.task result.task.id)
@@ -133,8 +133,8 @@ theorem Invocations.skipped_reuses {cfg : PipelineConfig}
             ∃ r ∈ (journalRows cfg.format began.journal).drop place, r.key = result.task.key)
       -- (b) Its other inputs were a person's notices.
       ∧ row.notified = false
-      ∧ (∃ N rest, (∃ r filledAfter filledFile life, r.task.key = result.task.key
-            ∧ row = recordAttempt r filledAfter filledFile life N)
+      ∧ (∃ N rest, (∃ r attempt filledAfter filledFile life, r.task.key = result.task.key
+            ∧ row = recordAttempt r attempt filledAfter filledFile life N)
           ∧ s.noticesOf cfg result.task.key = N ++ rest ∧ Notices.Reachable N
           ∧ ∀ before after session point numbers,
               s.noticesOf cfg result.task.key = before ++ .handed session point numbers :: after →
@@ -182,10 +182,10 @@ theorem Invocations.skipped_reuses {cfg : PipelineConfig}
   -- The row is one an append of the journal was given whole.
   obtain ⟨_, handed, reachedLog, keptRows⟩ := (chain.keptLife apart).1
   have inHanded := journalRows_recorded cfg.format reachedLog row held
-  have allRecorded : ∀ R ∈ handed, ∃ r filledAfter filledFile life N,
-      R = recordAttempt r filledAfter filledFile life N := fun R mem => by
-    obtain ⟨_, N, _, ⟨r, filledAfter, filledFile, life, _, is⟩, _⟩ := keptRows R mem
-    exact ⟨r, filledAfter, filledFile, life, N, is⟩
+  have allRecorded : ∀ R ∈ handed, ∃ r attempt filledAfter filledFile life N,
+      R = recordAttempt r attempt filledAfter filledFile life N := fun R mem => by
+    obtain ⟨_, N, _, ⟨r, attempt, filledAfter, filledFile, life, _, is⟩, _⟩ := keptRows R mem
+    exact ⟨r, attempt, filledAfter, filledFile, life, N, is⟩
   -- Every marker of the key the resume read is followed by a row of the key.
   have markers : ∃ (ended : PipelineState) (env : PipelineEnv) (appending : Option TaskResult),
       began = ended.resume cfg env appending

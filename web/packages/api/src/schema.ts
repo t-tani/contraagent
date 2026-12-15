@@ -1700,6 +1700,11 @@ export type components = {
             notified?: boolean;
             /** Emitted Life */
             emitted_life?: number | null;
+            /**
+             * Attempt Id
+             * @default
+             */
+            attempt_id?: string;
             /** Flow Call */
             flow_call?: string | null;
             /**

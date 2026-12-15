@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "One line of `arrivals.jsonl` in a run directory of run format 1.",
+  "description": "One line of `runs/<run>/arrivals.jsonl`, the run's arrivals log (`runs.arrivals`): the\n`Arrivals` that the flow call `call` created as its `arrivals`-th gave the flow code an item\nat the place `place` of the items it gave, while it did not follow its record. A reader\napplies the lines of one `Arrivals` in order, each cutting the record to its place and then\nappending its item; the record is what a resume follows. A reader passes over a line of\nanother shape.",
+  "properties": {
+    "call": {
+      "description": "the id of the flow call that created the `Arrivals`",
+      "minLength": 1,
+      "title": "Call",
+      "type": "string"
+    },
+    "arrivals": {
+      "description": "the number of the `Arrivals` among those its flow call created, from 0",
+      "minimum": 0,
+      "title": "Arrivals",
+      "type": "integer"
+    },
+    "place": {
+      "description": "the place of the item among the items the `Arrivals` gave, from 0",
+      "minimum": 0,
+      "title": "Place",
+      "type": "integer"
+    },
+    "key": {
+      "description": "the key of the task the item is of",
+      "minLength": 1,
+      "title": "Key",
+      "type": "string"
+    },
+    "row": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the number of the row the task emitted, from 0, for a row; null for the task's result",
+      "title": "Row"
+    },
+    "mark": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the attempt a result is of, or the life a row is in: of a result, the `attempt_id` of the journal row the run made of that attempt (of a task a resume skipped, of its last journal row), a string; of a row, the life of the task's emitted rows it is in, a number; null when the run knew none. A resume takes the item from the record only when the task it skips gives that attempt, or that life",
+      "title": "Mark"
+    },
+    "at": {
+      "description": "when the line was written, in ISO 8601",
+      "title": "At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "call",
+    "arrivals",
+    "place",
+    "key",
+    "row",
+    "mark",
+    "at"
+  ],
+  "title": "ArrivalsLogRow",
+  "type": "object"
+}

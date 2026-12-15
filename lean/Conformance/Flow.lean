@@ -6,10 +6,12 @@ import Contraagent.Dispatch.Flow
 
 A scenario is the calls a run of flows made on its driver, in order: Tasks created, tasks
 created and waited for, results of the queue, results and rows given, Tasks cancelled and
-ended, the driver's own steps, and the emitted rows the queue found and flow code read.
+ended, the driver's own steps, the emitted rows the queue found and flow code read, and the
+`Arrivals` flow code created, added sources to, read and closed.
 `runScenario` plays them on the specification and returns what each call answers, then the
 tasks given to the queue, the keys cancelled on it, the state of each flow call and, when
-flow code read emitted rows, what each `EmittedRows` got. `tests/lean/flow_scenarios.py`
+flow code read emitted rows, what each `EmittedRows` got; when flow code read through an
+`Arrivals`, what each gave and the rows the driver recorded. `tests/lean/flow_scenarios.py`
 runs the flows on `FlowDriver`, which makes those calls, and compares.
 -/
 
@@ -17,6 +19,61 @@ namespace Conformance.Flow
 
 open Lean (FromJson ToJson Json)
 open Contraagent
+
+/-- A source of an `Arrivals`: the `EmittedRows` of `rows`, or the result of the task of `result`. -/
+structure SourceSpec where
+  rows : Option Nat := none
+  result : Option String := none
+  deriving FromJson
+
+/-- An item of an `Arrivals`: a row of the task of `key` (`row`), or its result (`row` is null); in a
+record, and in what the run answers of an item, with the mark of its attempt (`mark`): a string, the
+id of the journal row of a result's attempt; a number, the life of a row. -/
+structure ItemSpec where
+  key : String
+  row : Option Nat := none
+  mark : Option Json := none
+  deriving FromJson
+
+/-- A mark as a scenario writes it: a string for an attempt, a number for a life. -/
+def markOfJson (json : Json) : Option ArrivalMark :=
+  match json.getStr? with
+  | .ok id => some (.attempt id)
+  | .error _ =>
+    match json.getNat? with
+    | .ok n => some (.life n)
+    | .error _ => none
+
+def ItemSpec.markValue (spec : ItemSpec) : Option ArrivalMark :=
+  spec.mark.bind markOfJson
+
+def SourceSpec.source (spec : SourceSpec) : ArrivalSource :=
+  match spec.rows with
+  | some id => .rows id
+  | none => .result (spec.result.getD "")
+
+def ItemSpec.item (spec : ItemSpec) : ArrivalItem :=
+  { key := spec.key, row := spec.row }
+
+def itemJson (item : ArrivalItem) : Json :=
+  Json.mkObj [("key", item.key), ("row", match item.row with | some n => (n : Json) | none => Json.null)]
+
+def markJson : Option ArrivalMark → Json
+  | some (.attempt id) => id
+  | some (.life n) => n
+  | none => Json.null
+
+def arrivalsState : ArrivalsState → String
+  | .«open» => "open"
+  | .ended => "ended"
+  | .closed => "closed"
+
+/-- What flow code gets from `nextArrival`: the item, `ended`, `waits` or `refused`. -/
+def nextArrival : NextArrival → Json
+  | .item item => itemJson item
+  | .ended => "ended"
+  | .waits => "waits"
+  | .refused => "refused"
 
 /-- One call. `op`: `create` (with `parent`), `add` and `wait` (with `call`, `key`,
 `cancellable`), `waited` (a wait of `call` got a result that ended in `stop`; `flag`: the
@@ -26,7 +83,12 @@ the task emitted, 0 when it is missing), `give`, `cancelled` and `ended` (with `
 `closeRest` or `attach`; `emitted` (a new row of `key`), `iterate` (flow code in `call`
 begins to read the rows of `key`), `nextRow` (flow code in `call`, the flow call that
 created the `EmittedRows` when it is missing, asks it for its next row) and `closeRows`
-(with `rows`, the id of an `EmittedRows`). A flow call is named by its id. -/
+(with `rows`, the id of an `EmittedRows`); `arrivals` (flow code in `call` creates an `Arrivals` of
+`sources`, given its record, `oracle`), `addSource` (with `arrivals`, the id of an `Arrivals`, and
+`source`), `nextArrival` (flow code in `call`, the flow call that created the `Arrivals` when it is
+missing, asks it for its next item, and the run marks the items of `marks` with theirs, any other
+with none), `closeArrivals` (with `arrivals`) and `started` (the queue started the task of `key`).
+A flow call is named by its id. -/
 structure Op where
   op : String
   parent : Option String
@@ -38,6 +100,11 @@ structure Op where
   flag : Bool
   emitted : Option Nat
   rows : Option Nat
+  arrivals : Option Nat := none
+  sources : Option (List SourceSpec) := none
+  source : Option SourceSpec := none
+  oracle : Option (List ItemSpec) := none
+  marks : Option (List ItemSpec) := none
   deriving FromJson
 
 structure Scenario where
@@ -115,21 +182,43 @@ def step (sc : Scenario) (s : FlowDriverState) (op : Op) : FlowDriverState × Js
     let (s, got) := s.nextRow (reader s call (op.rows.getD 0)) (op.rows.getD 0)
     (s, nextRow got)
   | "closeRows" => (s.closeRows (op.rows.getD 0), Json.null)
+  | "arrivals" =>
+    let (s, id) := s.arrivals (call.getD []) ((op.oracle.getD []).map ItemSpec.item)
+      ((op.oracle.getD []).map (·.markValue)) ((op.sources.getD []).map SourceSpec.source)
+    (s, match id with | some i => (i : Json) | none => Json.null)
+  | "addSource" =>
+    (s.addSource (op.arrivals.getD 0) ((op.source.map SourceSpec.source).getD (.result "")), Json.null)
+  | "nextArrival" =>
+    let id := op.arrivals.getD 0
+    let reader := call.getD (((s.arrivalsOf id).map (·.call)).getD [])
+    let marks := op.marks.getD []
+    let env : ArrivalsEnv :=
+      { markOf := fun item => ((marks.find? fun m => m.key == item.key && m.row == item.row).bind (·.markValue)) }
+    let (s, got) := s.nextArrival env reader id
+    (s, nextArrival got)
+  | "closeArrivals" => (s.closeArrivals (op.arrivals.getD 0), Json.null)
+  | "started" => (s.started op.key, Json.null)
   | _ => (s, "unknown call")
 
 /-- Play a scenario from its JSON: what each call answers, then the tasks given to the
 queue and the keys cancelled on it, the first first, the state of each flow call and how
 many run; and, when flow code read emitted rows, each `EmittedRows`: its id, key, the
-numbers of the rows it got and its state. -/
+numbers of the rows it got and its state; and, when flow code read through an `Arrivals`, each
+`Arrivals`: its id, its flow call's id, its number, the items it gave, whether it follows its
+record and its state, then the rows the driver recorded, the first first, with their marks, and the
+ids of the `Arrivals` that wait before each call and after the last. -/
 def runScenario (text : String) : Json :=
   match Json.parse text >>= fun json => (FromJson.fromJson? json : Except String Scenario) with
   | .error message => Json.mkObj [("error", message)]
   | .ok sc =>
-    let (s, answers) := sc.ops.foldl
-      (fun (acc : FlowDriverState × Array Json) op =>
+    let waitingOf := fun (s : FlowDriverState) =>
+      Json.arr ((s.arrivalsMade.filter (·.waiting)).map fun (a : Arrivals) => (a.id : Json)).toArray
+    let (s, answers, waits) := sc.ops.foldl
+      (fun (acc : FlowDriverState × Array Json × Array Json) op =>
+        let before := waitingOf acc.1
         let (s, answer) := step sc acc.1 op
-        (s, acc.2.push answer))
-      ({}, #[])
+        (s, acc.2.1.push answer, acc.2.2.push before))
+      ({}, #[], #[])
     let names := fun (keys : List String) => Json.arr (keys.map fun (key : String) => (key : Json)).toArray
     let shown := [("answers", Json.arr answers), ("sent", names s.sent.reverse), ("cancels", names s.cancels.reverse),
       ("states", Json.arr (s.calls.map fun call => Json.arr #[call.path.id, state call.state]).toArray),
@@ -137,6 +226,13 @@ def runScenario (text : String) : Json :=
     let rows := s.emittedRows.map fun rows =>
       Json.arr #[rows.id, rows.key, Json.arr (rows.numbers.map fun (n : Nat) => (n : Json)).toArray,
         rowsState rows.state]
-    Json.mkObj (if rows.isEmpty then shown else shown ++ [("rows", Json.arr rows.toArray)])
+    let shown := if rows.isEmpty then shown else shown ++ [("rows", Json.arr rows.toArray)]
+    let made := s.arrivalsMade.map fun a =>
+      Json.arr #[a.id, a.call.id, a.number, Json.arr (a.taken.map itemJson).toArray, a.follows, arrivalsState a.state]
+    let recorded := s.arrivalRows.reverse.map fun row =>
+      Json.arr #[row.call, row.arrivals, row.place, itemJson row.item, markJson row.mark]
+    Json.mkObj (if made.isEmpty then shown
+      else shown ++ [("arrivals", Json.arr made.toArray), ("arrivalRows", Json.arr recorded.toArray),
+        ("waits", Json.arr (waits.push (waitingOf s)))])
 
 end Conformance.Flow
