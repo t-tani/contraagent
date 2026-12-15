@@ -50,6 +50,7 @@ from contraagent._internal.monitor.api import PanelBody
 from contraagent._internal.monitor.trends import Period
 from contraagent._internal.routing.preflight import PreflightRecord
 from contraagent._internal.routing.quota import QuotaCap
+from contraagent._internal.runs import arrivals as arrivals_log
 from contraagent._internal.runs import emitted, layout, notices
 from contraagent._internal.runs import spend as spend_log
 from contraagent._internal.runs.files import iter_rows, parse_rows
@@ -343,6 +344,7 @@ _ROW_RECORDS = (
     layout.RESTS,
     layout.SERVICES,
     layout.SPEND,
+    layout.ARRIVALS,
 )
 
 
@@ -971,6 +973,16 @@ class Monitor:
                     raised_at=_shown_flow([at], cwd)[0] if isinstance(at, dict) else None,
                     raised_by=by if isinstance(by, str) else None,
                     unawaited=[k for k in unawaited if isinstance(k, str)] if isinstance(unawaited, list) else [],
+                )
+        orders = arrivals_log.history(arrivals_log.parse(self.source.lines(run, layout.ARRIVALS)[0]).rows)
+        for (cid, number), record in sorted(orders.items(), key=lambda entry: entry[0][1]):
+            if cid in calls:
+                calls[cid].setdefault("arrivals", []).append(
+                    {
+                        "number": number,
+                        "items": [{"key": item.key, "row": item.row, "mark": mark} for item, mark in record.items],
+                        "chosen_anew": record.cut,
+                    }
                 )
         return list(calls.values())
 

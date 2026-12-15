@@ -34,3 +34,31 @@ export function unawaitedCount(n: number): string {
 /** The tooltip of unawaited tasks. */
 export const unawaitedTip = (): string =>
   msg('Tasks whose result no flow awaited, ordered a task after or returned (unawaited); they ran for their output files and changes');
+
+/** The row of one arrival order of a flow call (`FlowCallNode.arrivals`): numbered from 1 when the flow call has more than one. */
+export const arrivalOrderLabel = (number: number, many: boolean): string =>
+  many
+    ? msg(str`Arrival order ${number + 1}`)
+    : msg('Arrival order', { desc: 'The order in which the rows and results of several tasks reached a flow call' });
+
+/** What an arrival order is, as its tooltip says it. */
+export const arrivalOrderTip = (): string =>
+  msg('Order in which the emitted rows and results of several tasks reached the flow call, as the run recorded it (contraagent.arrivals)');
+
+/** An item of an arrival order: a row the task emitted, numbered from 1 as the task's emitted rows are, or the task's result. */
+export const arrivedItemText = (row: number | null | undefined): string =>
+  row === null || row === undefined
+    ? msg('result', { desc: 'An item of an arrival order: the result of a task' })
+    : msg(str`emitted row ${row + 1}`);
+
+/** The first item a resume chose anew in the order the items arrived. */
+export const chosenAnewText = (): string => msg('chosen anew on a resume');
+
+/** Why a resume chose the items anew from there, as its tooltip says it. */
+export const chosenAnewTip = (): string =>
+  msg(
+    'The recorded item at this place could not come from the tasks the resume skipped, so the items from here are in the order they arrived on the resume',
+  );
+
+/** The items of an arrival order past those shown: `+12`. */
+export const moreArrived = (n: number): string => msg(str`+${n}`);

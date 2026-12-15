@@ -20,6 +20,7 @@ from contraagent._internal.contracts import mcp_server
 from contraagent._internal.runs import arrivals as arrivals_log
 from contraagent._internal.runs import files, layout
 from contraagent.engine import ArrivalItem, ArrivalRow, FlowDriver, RecordedArrival
+from contraagent.monitor import Monitor
 from contraagent.testing import StubAgent, fails, writes
 
 
@@ -934,6 +935,8 @@ def test_a_resume_does_not_follow_a_record_with_a_result_a_later_invocation_made
     assert third.value == [("b", 1), ("a", 2)]
     after = log_rows(third.run_dir)
     assert after[:2] == recorded and [(r["place"], r["key"]) for r in after[2:]] == [(0, "fix-b"), (1, "fix-a")]
+    [call] = [c for c in Monitor(tmp_path / "runs").plan("r")["flow_calls"] if c["id"] == "0"]
+    assert call["arrivals"][0]["chosen_anew"] == 0
 
 
 async def three() -> list[str]:
@@ -1006,10 +1009,10 @@ def test_a_resume_of_a_quorum_follows_the_record_while_its_items_come_from_skipp
     assert all(launch.kind == "verify" for launch in agent.launches[launched:])  # a verify cancelled before may run again
 
 
-def test_a_resume_chooses_anew_from_the_first_row_of_a_survey_that_runs_again(tmp_path: Path):
+def test_a_resume_chooses_anew_from_the_first_row_of_a_survey_that_runs_again_and_the_monitor_shows_where(tmp_path: Path):
     """The surveys were cancelled before their end: the resume runs them again, and what they
     emit is new. The record names a row of one of them first, so the resume chooses anew from
-    the first item, and records each item from there."""
+    the first item, records each item from there, and the monitor shows that place."""
 
     def emits_then_waits(launch: Any) -> Any:
         _emit_now(launch, [Finding(id=f"{launch.unit}{n}") for n in (1, 2)])
@@ -1025,6 +1028,10 @@ def test_a_resume_chooses_anew_from_the_first_row_of_a_survey_that_runs_again(tm
     assert again.ok and len(again.value) == 2
     after = log_rows(again.run_dir)
     assert after[: len(before)] == before and after[len(before)]["place"] == 0
+    [call] = [c for c in Monitor(tmp_path / "runs").plan("r")["flow_calls"] if c["id"] == "0"]
+    [order] = call["arrivals"]
+    assert order["number"] == 0 and order["chosen_anew"] == 0
+    assert order["items"] == [{"key": r["key"], "row": r["row"], "mark": r["mark"]} for r in after[len(before) :]]
 
 
 def test_a_resume_ends_the_log_s_cut_line_and_passes_over_a_line_that_does_not_read(tmp_path: Path):

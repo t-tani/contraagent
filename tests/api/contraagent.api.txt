@@ -3222,6 +3222,18 @@ class AgentProcess(_Process)
 
 AnyTranscriptEvent = Annotated[Annotated[LaunchEvent, Tag('LaunchEvent')] | Annotated[MessageUpdateEvent, Tag('MessageUpdateEvent')] | Annotated[ToolStartEvent, Tag('ToolStartEvent')] | Annotated[ToolEndEvent, Tag('ToolEndEvent')] | Annotated[ToolCallEchoEvent, Tag('ToolCallEchoEvent')] | Annotated[ToolResultEchoEvent, Tag('ToolResultEchoEvent')] | Annotated[MessageEvent, Tag('MessageEvent')] | Annotated[SessionLineEvent, Tag('SessionLineEvent')] | Annotated[RetryEvent, Tag('RetryEvent')] | Annotated[OtherEvent, Tag('other')], Discriminator(_event_tag), WrapValidator(_lenient)]
 
+class ArrivalOrder(Closed)
+    chosen_anew: int | None = Field(None, description='the place, from 0, of the first item that a resume chose anew in the order the items arrived, because the recorded item at that place could not come from the tasks it skipped; null when no resume did')
+    items: list[ArrivalOrderItem] = Field(description='the items it gave, in order')
+    model_config: ConfigDict = ConfigDict(extra='forbid')
+    number: int = Field(description='its number among the `Arrivals` its flow call created, from 0')
+
+class ArrivalOrderItem(Closed)
+    key: str = Field(description='the key of the task the item is of')
+    mark: str | int | None = Field(None, description="the attempt a result is of, or the life a row is in: of a result, the `attempt_id` of its journal row; of a row, the life of the task's emitted rows it is in; null when the run knew none")
+    model_config: ConfigDict = ConfigDict(extra='forbid')
+    row: int | None = Field(None, description="the number of the row the task emitted, from 0; null for the task's result")
+
 class ContractField(Closed)
     model_config: ConfigDict = ConfigDict(extra='forbid')
     name: str
@@ -3336,6 +3348,7 @@ class FileView(Closed)
     truncated: bool = False
 
 class FlowCallNode(Closed)
+    arrivals: list[ArrivalOrder] = Field(default_factory=list, description='the arrival order of each `Arrivals` its code created that gave an item the run recorded, by number')
     error: str | None = Field(None, description='`<type>: <message>` of what it raised (or what cancelling it raised); else null')
     flow: list[Frame] = Field(default_factory=list, description="the flow path where the parent created it, with its loops' passes; empty for a top flow")
     function: str = Field(description='`module.qualname` of the async def function (or of a flow that does not wait)')

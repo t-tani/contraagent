@@ -1604,6 +1604,8 @@ which is one the run could have taken too. Two rules make the record useful:
   `fastest` gives the winning patch to `review`. A task whose params changed runs again on a
   resume.
 
+The monitor shows the arrival orders of each flow call: the items in order, each task with its
+emitted row or its result, and the first item a resume chose anew.
 `arrivals.schema.json` describes the lines of `arrivals.jsonl`, and
 [Compatibility](compatibility.md#run-formats-and-schemas) lists the schemas.
 

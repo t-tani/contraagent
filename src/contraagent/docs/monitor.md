@@ -107,8 +107,12 @@ earlier nodes by lineage. A flow that does not wait is one layer: its kinds.
 
 A function node's mark of a flow call that raised says where it stopped and which
 task's failure stopped it ("Stopped at flow.py:42 by the failure of prepare ·
-zeta"). Above the top layer, the tasks no flow awaited (`unawaited`) are listed: they
-ran for their output files and changes. When an earlier run of the same flow
+zeta"). The card of a function node's mark lists the [arrival order](tasks.md#choosing-by-arrival-order)
+of each `Arrivals` its flow call created (`FlowCallNode.arrivals`): the items in the order they
+reached it, each task with its emitted row or its result, and the first item a resume chose
+anew ("chosen anew on a resume"); those of the top flow call are above the top layer. Above
+the top layer, the tasks no flow awaited (`unawaited`) are listed: they ran for their output
+files and changes. When an earlier run of the same flow
 finished before this one started, the [forecast](concepts.md#the-monitor) is above the
 graph too ("Forecast: 7 more tasks | 4m 10s of task time | $0.62"), and each kind node
 shows the tasks it is expected to have beyond its own (+3 in a dotted outline): a

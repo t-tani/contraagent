@@ -58,6 +58,12 @@ export const graphStyles = [
     .forecast .expected-mark { display: inline-block; width: 18px; height: 10px; border: 1.5px dotted var(--line2); border-radius: var(--radius-pill); margin-right: 4px; }
     .unawaited { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 8px; }
     .card .down { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+    .arrived { margin: 0; padding-left: 1.6em; }
+    .arrived li + li { margin-top: 4px; }
+    .arrived li::marker { color: var(--text-muted); }
+    .arrived .more { list-style: none; color: var(--text-muted); }
+    .arrived .anew { color: var(--text-2); }
+    .arrivals { display: grid; grid-template-columns: fit-content(30%) minmax(0, 1fr); gap: 4px 12px; margin: 0 0 8px; }
 
     /* The outline: a column beside the graph, or a part above it on a narrow frame. */
     .whole, .whole > .g { display: flex; flex-direction: column; flex: auto; min-height: 0; min-width: 0; }

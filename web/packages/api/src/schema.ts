@@ -407,6 +407,50 @@ export type components = {
             plugin: string;
         };
         /**
+         * ArrivalOrder
+         * @description The arrival order of one `Arrivals` of a flow call (`contraagent.arrivals`): the items it gave,
+         *     in the order it gave them, as the run recorded it (`arrivals.jsonl`) and a resume follows it.
+         */
+        ArrivalOrder: {
+            /**
+             * Number
+             * @description its number among the `Arrivals` its flow call created, from 0
+             */
+            number: number;
+            /**
+             * Items
+             * @description the items it gave, in order
+             */
+            items: components["schemas"]["ArrivalOrderItem"][];
+            /**
+             * Chosen Anew
+             * @description the place, from 0, of the first item that a resume chose anew in the order the items arrived, because the recorded item at that place could not come from the tasks it skipped; null when no resume did
+             */
+            chosen_anew?: number | null;
+        };
+        /**
+         * ArrivalOrderItem
+         * @description An item an `Arrivals` gave the flow code (`arrivals.jsonl`): a row a task emitted, or the
+         *     task's result.
+         */
+        ArrivalOrderItem: {
+            /**
+             * Key
+             * @description the key of the task the item is of
+             */
+            key: string;
+            /**
+             * Row
+             * @description the number of the row the task emitted, from 0; null for the task's result
+             */
+            row?: number | null;
+            /**
+             * Mark
+             * @description the attempt a result is of, or the life a row is in: of a result, the `attempt_id` of its journal row; of a row, the life of the task's emitted rows it is in; null when the run knew none
+             */
+            mark?: string | number | null;
+        };
+        /**
          * BlocksBody
          * @description Bodies one under another: a panel of several parts.
          */
@@ -1142,6 +1186,11 @@ export type components = {
              * @description for a top flow call that ended: the keys of the tasks created in it or in the flow calls it started that nothing awaited, waited for with `after=` or returned; they ran all the same
              */
             unawaited?: string[];
+            /**
+             * Arrivals
+             * @description the arrival order of each `Arrivals` its code created that gave an item the run recorded, by number
+             */
+            arrivals?: components["schemas"]["ArrivalOrder"][];
         };
         /**
          * Forecast

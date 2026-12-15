@@ -92,6 +92,13 @@ describe('ca-pipeline-graph', () => {
     expect(root.querySelector('.unawaited')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('1 task not awaited report');
   });
 
+  it('shows the arrival order of the top flow call above the graph', async () => {
+    const plan = reviewRun({ a: 1, b: 1 }, { calls: true });
+    plan.flow_calls![0]!.arrivals = [{ number: 0, items: [{ key: 'report', row: null }], chosen_anew: null }];
+    const { root } = await graph(plan);
+    expect(root.querySelector('.arrivals')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Arrival order report result');
+  });
+
   it('selects a node or a mark on a click, and opens a kind node’s tasks on a double click', async () => {
     const { g, sent } = await graph(staticDemo());
     (g.querySelector('.node[data-id="kind:summarize"] .name') as HTMLElement).click();

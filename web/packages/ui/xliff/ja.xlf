@@ -3520,6 +3520,36 @@
   <source>Run cost limit reached</source>
   <target>実行全体の上限額を使い切った</target>
 </trans-unit>
+<trans-unit id="s1a46115dea3d129c">
+  <source>Arrival order <x id="0" equiv-text="${number + 1}"/></source>
+  <target>届いた順 <x id="0" equiv-text="${number + 1}"/></target>
+</trans-unit>
+<trans-unit id="sf859ea3488d1f858">
+  <source>Order in which the emitted rows and results of several tasks reached the flow call, as the run recorded it (contraagent.arrivals)</source>
+  <target>複数のタスクの途中結果と結果がこのフロー呼び出しに届いた順。実行が記録したもの（contraagent.arrivals）</target>
+</trans-unit>
+<trans-unit id="sd9cd8ba800a44719">
+  <source>emitted row <x id="0" equiv-text="${row + 1}"/></source>
+  <target><x id="0" equiv-text="${row + 1}"/> 件目の途中結果</target>
+</trans-unit>
+<trans-unit id="sb176bca0955bc5a3">
+  <source>chosen anew on a resume</source>
+  <target>再開後に選び直し</target>
+</trans-unit>
+<trans-unit id="s81ff0ffc1b973e8f">
+  <source>The recorded item at this place could not come from the tasks the resume skipped, so the items from here are in the order they arrived on the resume</source>
+  <target>記録にあるこの位置の項目は、再開時にスキップしたタスクからは得られなかった。ここから後は再開後に届いた順</target>
+</trans-unit>
+<trans-unit id="s9b51cd7cd76778c4">
+  <source>result</source>
+  <target>結果</target>
+  <note from="lit-localize">An item of an arrival order: the result of a task</note>
+</trans-unit>
+<trans-unit id="s3fef9d6b09c6f64e">
+  <source>Arrival order</source>
+  <target>届いた順</target>
+  <note from="lit-localize">The order in which the rows and results of several tasks reached a flow call</note>
+</trans-unit>
 </body>
 </file>
 </xliff>

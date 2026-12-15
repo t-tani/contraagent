@@ -13,7 +13,8 @@ import { doneOf, exceptions, executorWord, neighbours, notDone, stateWord, taskS
 import { executorIcon } from '../../../words/executor.js';
 import { fmtDur, kindUnit, listText, usd } from '../../../words/format.js';
 import { deadlineAtText, passCount, passLabel, passSpread, passesRan, timeBoxFacts, timeBoxTip } from '../../../words/index.js';
-import { stoppedAt, stoppedHere } from '../../../words/flow-calls.js';
+import { arrivalOrderLabel, stoppedAt, stoppedHere } from '../../../words/flow-calls.js';
+import { arrivedList, ordersOf } from './arrivals.js';
 import { taskChip } from '../../shared/task-chip.js';
 import { primary, select, tasksOf } from './actions.js';
 import type { PipelineHost } from './host.js';
@@ -91,6 +92,7 @@ function flowCallCard(h: PipelineHost, s: Of<'mark'>, flow: string) {
       ${c ? row(msg('Tasks', { id: 'tasks', desc: 'A count of tasks' }), html`${doneOf(c)}${notDone(c, h.live).map((t) => html`<div>${t}</div>`)}`) : nothing}
       ${m.error !== undefined ? row(msg('Error'), html`<span class="err">${m.error || msg('Flow call stopped with an error')}</span>`) : nothing}
       ${stopRow(h, m.key)}
+      ${arrivalRows(h, m.key)}
     </dl>
     ${actions(h, s, msg(str`Inside ${shortName(flow)}`))}`;
 }
@@ -189,4 +191,10 @@ function stoppedRow(h: PipelineHost, key: string) {
     msg('Stopped', { id: 'flow-call-stopped', desc: 'Where a flow call stopped, and the failure that stopped it' }),
     calls.map((f) => html`<div>${stoppedAt(f, h.run)}</div>`),
   );
+}
+
+/** A flow call's arrival orders (`FlowCallNode.arrivals`): a row each, its items in the order they reached the flow call. */
+function arrivalRows(h: PipelineHost, id: string) {
+  const orders = ordersOf(h, id);
+  return orders.map((order) => row(arrivalOrderLabel(order.number, orders.length > 1), arrivedList(h, order)));
 }

@@ -392,6 +392,32 @@ class JournalPage(Closed):
 TaskState = Literal["pending", "running", "done", "partial", "failed", "skipped", "blocked", "cancelled"]
 
 
+class ArrivalOrderItem(Closed):
+    """An item an `Arrivals` gave the flow code (`arrivals.jsonl`): a row a task emitted, or the
+    task's result."""
+
+    key: str = Field(description="the key of the task the item is of")
+    row: int | None = Field(None, description="the number of the row the task emitted, from 0; null for the task's result")
+    mark: str | int | None = Field(
+        None,
+        description="the attempt a result is of, or the life a row is in: of a result, the `attempt_id` of its journal row; "
+        "of a row, the life of the task's emitted rows it is in; null when the run knew none",
+    )
+
+
+class ArrivalOrder(Closed):
+    """The arrival order of one `Arrivals` of a flow call (`contraagent.arrivals`): the items it gave,
+    in the order it gave them, as the run recorded it (`arrivals.jsonl`) and a resume follows it."""
+
+    number: int = Field(description="its number among the `Arrivals` its flow call created, from 0")
+    items: list[ArrivalOrderItem] = Field(description="the items it gave, in order")
+    chosen_anew: int | None = Field(
+        None,
+        description="the place, from 0, of the first item that a resume chose anew in the order the items arrived, "
+        "because the recorded item at that place could not come from the tasks it skipped; null when no resume did",
+    )
+
+
 class FlowCallNode(Closed):
     """One flow call (`flow_calls.jsonl`): one run of an async flow (the top flow, or an asyncio Task
     its code created), or the flow itself."""
@@ -419,6 +445,10 @@ class FlowCallNode(Closed):
         default_factory=list,
         description="for a top flow call that ended: the keys of the tasks created in it or in the flow calls it started "
         "that nothing awaited, waited for with `after=` or returned; they ran all the same",
+    )
+    arrivals: list[ArrivalOrder] = Field(
+        default_factory=list,
+        description="the arrival order of each `Arrivals` its code created that gave an item the run recorded, by number",
     )
 
 

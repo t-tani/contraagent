@@ -30,6 +30,7 @@ import { getLocale } from '../../core/i18n.js';
 import { flushMemory, RememberedSet } from '../../core/memory.js';
 import { executorIcon } from '../../words/executor.js';
 import { go, leavePasses, open, primary, select, tasksOf } from './pipeline-graph/actions.js';
+import { arrivalsLine } from './pipeline-graph/arrivals.js';
 import { crumbs, forecastNote, missingLine, openControls, unawaitedLine, type OpenMode } from './pipeline-graph/crumbs.js';
 import type { PipelineHost } from './pipeline-graph/host.js';
 import { inspector } from './pipeline-graph/inspector.js';
@@ -499,7 +500,7 @@ export class CaPipelineGraph extends LitElement {
         .renderIcon=${renderIcon} .iconStyles=${iconStyles} .controls=${this.controls}
         @cae-select=${this.onSelect} @cae-activate=${this.onActivate} @cae-drill=${this.onDrill} @cae-view-change=${this.onView} @cae-toggle=${this.onToggle}
         @cae-sort=${(e: CustomEvent<{ id: string }>) => (this.sort = e.detail.id as MatrixSort)}>
-      <div slot="crumbs">${crumbs(this.h, splitLayer(this.segments).loop || !this.controls ? null : openControls(this.openMode(), (m) => this.setMode(m)))}${missingLine(this.missing)}${this.segments.join('/') === this.auto.join('/') ? html`${forecastNote(this.plan, this.forecast)}${unawaitedLine(this.h)}` : nothing}</div>
+      <div slot="crumbs">${crumbs(this.h, splitLayer(this.segments).loop || !this.controls ? null : openControls(this.openMode(), (m) => this.setMode(m)))}${missingLine(this.missing)}${this.segments.join('/') === this.auto.join('/') ? html`${forecastNote(this.plan, this.forecast)}${unawaitedLine(this.h)}${arrivalsLine(this.h)}` : nothing}</div>
       ${s ? inspector(this.h, s) : nothing}
     </cae-layered-graph>`;
   }

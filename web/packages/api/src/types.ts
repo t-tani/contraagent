@@ -61,6 +61,8 @@ export type TaskState = PlanNode['state'];
 export type Frame = S['Frame'];
 export type Loop = S['Loop'];
 export type FlowCallNode = S['FlowCallNode'];
+export type ArrivalOrder = S['ArrivalOrder'];
+export type ArrivalOrderItem = S['ArrivalOrderItem'];
 export type FlowState = FlowCallNode['state'];
 export type TimeBoxRecord = S['TimeBoxRecord'];
 /** The tasks a run is expected to create and has not yet, from an earlier run of its flow; a display only. */

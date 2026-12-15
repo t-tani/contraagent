@@ -124,6 +124,8 @@ wherever the UI shows a state or a count to the reader.
 | Sent by a person / Sent by flow code (who sent a notice) | 手動で送信 / フローのコードから送信 |
 | handed (a session of the task took a notice) / not handed yet / not handed | 伝達（「渡した」と書かない）: ツール呼び出しの後に伝達 / 未伝達 / 伝達されず |
 | not sent (a notice of flow code refused by a cap, or after the task ended) | 送信されず（「拒否」と書かない） |
+| arrival order (the order in which the emitted rows and results of several tasks reached a flow call) / emitted row N, result (its items) | 届いた順（「到着順」と書かない） / N 件目の途中結果, 結果 |
+| chosen anew on a resume (the first item a resume took in the order the items arrived, not from the record) | 再開後に選び直し |
 | Models (a run's use of each model, `Plan.models`), Share, Measure, Other models (the models past the sixth colour, folded into one part of the bar) | モデル別の内訳, 割合, 指標, その他のモデル |
 | identity (the credential an attempt authenticated as) | 認証情報 |
 | default (the built-in credential `ambient`: local credentials) | 既定 |
