@@ -828,8 +828,9 @@ class Run:
             self._record_failed(layout.JOURNAL, exc, key)
 
     def record_attempt(self, result: TaskResult) -> None:
-        """Journal one finished attempt, and say so in one progress line.
-        Pass as `RetryingRunner(on_attempt=run.record_attempt)`.
+        """Journal one finished attempt, and say so in one progress line. The queue of `queue`
+        journals the result of every task it ends; pass it as
+        `RetryingRunner(on_attempt=run.record_attempt)` for the attempts before the last.
 
         The row says whether flow code sent the task's current life a notice, and names the
         current life of its emitted rows for a task whose kind emits rows (`Journal.row`).
@@ -1047,9 +1048,12 @@ class Run:
         notices and emitted rows as the queue reports the task (`_on_event`), and a cancel of a
         running task closes its notices.
 
-        Agent tasks are journaled per attempt by `RetryingRunner(on_attempt=
-        run.record_attempt)`, so nothing is written twice; a task the queue cancels before it
-        launches is journaled here, as a Python task's attempts are. `resume=True` skips every
+        The queue journals the result of every task it ends (`on_result`): an agent task's, a
+        Python task's, a task's that the queue cancelled before it launched, and the
+        `launch_failed` the queue makes of a runner that raised, as it ends the task, so the
+        journal holds the rows in the order the queue ended the tasks. The attempts before an
+        agent task's last are journaled by `RetryingRunner(on_attempt=run.record_attempt)`, a
+        Python task's by the Python runner, as each fresh attempt follows. `resume=True` skips every
         task an earlier attempt finished, unless `skip` is given. `retry_on` and `throttle_on`
         default to the stops of a coding agent's failure (`api_error`, `no_output`,
         `launch_failed`) and of its rate limit (`rate_limited`); `estimate`, to what the
@@ -1066,7 +1070,7 @@ class Run:
                 emitted_count=emitted_counts(self.dir),
             )
         q = WorkQueue(
-            _Marking(runner, self._mark_started, on_refused=self.record_attempt, on_cancel=self._close_notices),
+            _Marking(runner, self._mark_started, on_cancel=self._close_notices),
             follow_up=follow_up,
             on_event=self._on_event,
             on_result=self._journal_queue_result,
@@ -1123,10 +1127,11 @@ class Run:
     # --- queue callbacks ---------------------------------------------------
 
     def _journal_queue_result(self, res: TaskResult, attempt: int) -> None:
-        """Journal what no runner journals: a Python task's attempts, and the queue's own
-        result of a task it cancelled while the task was queued (attempt 0)."""
-        if res.task.fn is not None or attempt == 0:
-            self.record_attempt(res)
+        """Journal the result of each attempt the queue ends (`on_result`): the one an agent
+        task's runner or a Python task's returned, the `launch_failed` the queue makes of a runner
+        that raised, and the queue's own result of a task it cancelled while the task was queued
+        (attempt 0)."""
+        self.record_attempt(res)
 
     def _on_event(self, event: str, task: Task | None, **fields) -> None:
         """What the run does with an event of its queue, as `lean/Contraagent/Pipeline/Pipeline.lean`
@@ -1425,19 +1430,12 @@ class _Marking:
     written does not run, and its result is a `launch_failed` that says why: were it to run
     and the process to end during it, a resume could not tell what it left in its output
     file from a finished attempt's output. Nor does a task whose life of emitted rows could
-    not begin (`Run._begin_life`). An agent task's result is journaled by
-    `on_refused` (a Python task's is journaled by the queue). The queue's cancel of a running
-    task closes its notices first (`on_cancel`), then asks `runner`'s cancel, when it has one.
-    Everything else is `runner`'s."""
+    not begin (`Run._begin_life`). The queue journals that result, as any other. The queue's
+    cancel of a running task closes its notices first (`on_cancel`), then asks `runner`'s
+    cancel, when it has one. Everything else is `runner`'s."""
 
-    def __init__(
-        self,
-        runner: TaskRunner,
-        mark: Callable[[Task], None],
-        on_refused: Callable[[TaskResult], None],
-        on_cancel: Callable[[Task], None],
-    ) -> None:
-        self._runner, self._mark, self._on_refused, self._on_cancel = runner, mark, on_refused, on_cancel
+    def __init__(self, runner: TaskRunner, mark: Callable[[Task], None], on_cancel: Callable[[Task], None]) -> None:
+        self._runner, self._mark, self._on_cancel = runner, mark, on_cancel
 
     def config(self, task: Task) -> RunnerConfig:
         return self._runner.config(task)
@@ -1455,10 +1453,7 @@ class _Marking:
             self._mark(task)
         except Exception as exc:
             why = str(exc) if isinstance(exc, NotStarted) else f"it could not be marked running ({type(exc).__name__}: {exc})"
-            refused = TaskResult.launch_failed(task, f"{why}; it did not start"[:300])
-            if task.fn is None:
-                self._on_refused(refused)
-            return refused
+            return TaskResult.launch_failed(task, f"{why}; it did not start"[:300])
         return self._runner.run(task)
 
     def __getattr__(self, name: str) -> Any:  # the hooks the queue asks `runner` for, if it has them

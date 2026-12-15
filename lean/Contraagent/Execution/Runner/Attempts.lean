@@ -3,16 +3,17 @@ import Contraagent.Execution.Runner
 /-!
 # The attempts of a task
 
-Of the description of `RetryingRunner.run`: a task gets one attempt and `retries` more at
-most (`attempts_journaled`), it always ends with a result (`attempts_result`), and the
-journal gets no deferred attempt, which launched nothing (`attempts_launched`).
+Of the description of `RetryingRunner.run`: the runner journals `retries` attempts of a task at
+most, those a fresh attempt follows, and the task's result, its last attempt's, is the queue's to
+journal (`attempts_journaled`); it always ends with a result (`attempts_result`); and the runner
+journals no deferred attempt, which launched nothing (`attempts_launched`).
 -/
 
 namespace Contraagent.RetryConfig
 
 theorem attemptsFrom_journaled {σ : Type} (cfg : RetryConfig) (run : Nat → σ → σ × AttemptResult) :
     ∀ (left attempt : Nat) (surroundings : σ),
-      (cfg.attemptsFrom run left attempt surroundings).2.1.length ≤ left ∧
+      (cfg.attemptsFrom run left attempt surroundings).2.1.length ≤ left - 1 ∧
         ∀ result ∈ (cfg.attemptsFrom run left attempt surroundings).2.1, result.stop ≠ Stop.deferred := by
   intro left
   induction left with
@@ -26,23 +27,29 @@ theorem attemptsFrom_journaled {σ : Type} (cfg : RetryConfig) (run : Nat → σ
     · rename_i launched
       have stop : (run attempt surroundings).2.stop ≠ Stop.deferred := by simpa using launched
       split
-      · obtain ⟨few, stops⟩ := ih (attempt + 1) (run attempt surroundings).1
-        refine ⟨by simpa using few, ?_⟩
-        intro result held
-        rcases List.mem_cons.mp held with first | later
-        · rw [first]; exact stop
-        · exact stops result later
-      · refine ⟨by simp, ?_⟩
-        intro result held
-        rw [List.mem_singleton.mp held]
-        exact stop
+      · rename_i again
+        have more : 0 < left := by simp at again; omega
+        obtain ⟨few, stops⟩ := ih (attempt + 1) (run attempt surroundings).1
+        revert few stops
+        rcases cfg.attemptsFrom run left (attempt + 1) (run attempt surroundings).1 with ⟨after, journaled, last⟩
+        intro few stops
+        refine ⟨?_, ?_⟩
+        · simp only [List.length_cons] at few ⊢
+          omega
+        · intro result held
+          rcases List.mem_cons.mp held with first | later
+          · rw [first]; exact stop
+          · exact stops result later
+      · simp
 
-/-- The journal gets one attempt of a task and `retries` more at most. -/
+/-- The runner journals `retries` attempts of a task at most: those a fresh attempt follows. -/
 theorem attempts_journaled {σ : Type} (cfg : RetryConfig) (run : Nat → σ → σ × AttemptResult)
-    (surroundings : σ) : (cfg.attempts run surroundings).2.1.length ≤ 1 + cfg.retries.toNat :=
-  (cfg.attemptsFrom_journaled run _ 0 surroundings).1
+    (surroundings : σ) : (cfg.attempts run surroundings).2.1.length ≤ cfg.retries.toNat := by
+  have := (cfg.attemptsFrom_journaled run (1 + cfg.retries.toNat) 0 surroundings).1
+  simp only [attempts]
+  omega
 
-/-- The journal gets no deferred attempt. -/
+/-- The runner journals no deferred attempt. -/
 theorem attempts_launched {σ : Type} (cfg : RetryConfig) (run : Nat → σ → σ × AttemptResult)
     (surroundings : σ) : ∀ result ∈ (cfg.attempts run surroundings).2.1, result.stop ≠ Stop.deferred :=
   (cfg.attemptsFrom_journaled run _ 0 surroundings).2

@@ -173,10 +173,10 @@ class Services:
         """The names `task` claims that stand for a service, in the order it claims them."""
         return [n for n in dict.fromkeys(task.claims) if claim_entry(self._services, n) is not None]
 
-    def wrap(self, runner: TaskRunner, on_failed: Callable[[TaskResult], None] | None = None) -> TaskRunner:
-        """`runner`, with each task holding the services it claims while it runs.
-        `on_failed(result)`: a task failed because a service did not start (to journal it)."""
-        return _Holding(self, runner, on_failed)
+    def wrap(self, runner: TaskRunner) -> TaskRunner:
+        """`runner`, with each task holding the services it claims while it runs; a task whose
+        service did not start fails `launch_failed`."""
+        return _Holding(self, runner)
 
     @contextmanager
     def held(self, task: Task) -> Generator[None]:
@@ -314,8 +314,8 @@ def _since(t0: float) -> float:
 class _Holding:
     """A runner whose tasks hold the services they claim while they run (`Services.wrap`)."""
 
-    def __init__(self, services: Services, runner: TaskRunner, on_failed: Callable[[TaskResult], None] | None) -> None:
-        self._services, self._runner, self._on_failed = services, runner, on_failed
+    def __init__(self, services: Services, runner: TaskRunner) -> None:
+        self._services, self._runner = services, runner
 
     def config(self, task: Task) -> RunnerConfig:
         return self._runner.config(task)
@@ -334,7 +334,4 @@ class _Holding:
             with self._services.held(task):
                 return self._runner.run(task)
         except ServiceFailed as exc:
-            result = TaskResult.launch_failed(task, str(exc))
-            if self._on_failed is not None:
-                self._on_failed(result)
-            return result
+            return TaskResult.launch_failed(task, str(exc))

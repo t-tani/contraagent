@@ -179,12 +179,11 @@ class RunReport:
 class _AsStarting:
     """The queue's runner: `runner`, but a task whose fingerprint is complete only when it
     starts is given as it starts by the graph (`Graph.starting`), and one whose outside
-    state could not be worked out then is refused (`invalid_input`), its agent task's result
-    journaled by `on_refused` (a Python task's is journaled by the queue). Which tasks may
-    not run at once is the graph's to say (`Graph.conflicts`)."""
+    state could not be worked out then is refused (`invalid_input`), which the queue journals
+    as any result. Which tasks may not run at once is the graph's to say (`Graph.conflicts`)."""
 
-    def __init__(self, graph: Graph, runner: Any, on_refused: Callable[[TaskResult], None]) -> None:
-        self._graph, self._runner, self._on_refused = graph, runner, on_refused
+    def __init__(self, graph: Graph, runner: Any) -> None:
+        self._graph, self._runner = graph, runner
 
     def config(self, task: Task) -> Any:
         return self._runner.config(task)
@@ -206,10 +205,7 @@ class _AsStarting:
     def run(self, task: Task) -> TaskResult:
         why = self._graph.refusal(task)
         if why:
-            refused = TaskResult(task=task, ok=False, stop=STOP_INVALID_INPUT, reason=why[:300], rounds=0)
-            if task.fn is None:
-                self._on_refused(refused)
-            return refused
+            return TaskResult(task=task, ok=False, stop=STOP_INVALID_INPUT, reason=why[:300], rounds=0)
         return self._runner.run(task)
 
 
@@ -1048,7 +1044,7 @@ class Pipeline:
                         self.overrides,
                         cwd or self.cwd,
                     )
-                    queue = run.queue(
+                    queue = run.queue(  # it journals the result of each task it ends
                         _AsStarting(
                             graph,
                             services.wrap(
@@ -1062,10 +1058,7 @@ class Pipeline:
                                     recorder,
                                     self.replay,
                                 ),
-                                # A Python task's result is journaled by the queue, an agent task's here.
-                                on_failed=lambda result: run.record_attempt(result) if result.task.fn is None else None,
                             ),
-                            on_refused=run.record_attempt,
                         ),
                         follow_up=follow_up,
                         resume=resume,

@@ -470,7 +470,7 @@ the driver no row, and the task's marker (`mark`); or, when the outside answers 
 fails (`PipelineEnv.beginFails`), no entry in `polled` and no marker, and the `began` row when
 it reached the file whole (`PipelineEnv.beganWritten`): the task does not start (`NotStarted`).
 `start` of any other task: its marker. `result`: the journal row of the
-attempt, appended (`on_result`, and the runner's `on_attempt` of the attempt), of which
+attempt, appended as the queue ends the attempt (`on_result`, `Run._journal_queue_result`), of which
 `env.written` bytes reach the disk; an append cut short raises, and the run notes the attempt
 (`failedWith`). `ended`, `deferred`: its emitted rows end (`finishLife`), then its notices
 (`Notices.close`), and its marker is removed; but the end leaves the marker of a key the row of

@@ -176,7 +176,63 @@ def test_retry_then_exhausted(tmp_path):
         Task("read", key="r", unit="u")
     )
     assert not res.ok and len(backend.launches) == 2 and seen == ["r"]
-    assert [row["attempt"] for row in run.rows()] == [0, 1]
+    assert [row["attempt"] for row in run.rows()] == [0]  # the attempt it returns is its caller's to journal
+
+
+def test_on_attempt_gets_the_attempts_the_runner_does_not_return(tmp_path):
+    """The result `RetryingRunner.run` returns is its caller's to record (the queue journals it,
+    `Run.queue`): `on_attempt` gets the attempts before it, each as a fresh attempt follows."""
+    backend = StubBackend(lambda launch, n: Stop.ERROR if n < 3 else Stop.COMPLETED)
+    _, runner, _ = build(tmp_path, backend)
+    runner.configs["read"] = runner.configs["read"].with_(retries=2, retry_backoff_base=0.0)
+    seen: list[tuple[int, str]] = []
+    res = RetryingRunner(runner, on_attempt=lambda r: seen.append((r.task.attempt, r.stop))).run(Task("read", key="r", unit="u"))
+    assert res.ok and res.task.attempt == 2
+    assert seen == [(0, "error"), (1, "error")]
+
+
+def test_the_queue_journals_the_result_an_agent_runner_returns_as_it_ends_the_task(tmp_path):
+    """The journal row of the result an agent task's runner returns is written as the queue ends
+    the task, on the queue's thread, so the journal holds the rows in the order the queue ended the
+    tasks; those of the attempts before it are written as each fresh attempt follows."""
+    backend = StubBackend(lambda launch, n: Stop.ERROR if n == 1 else Stop.COMPLETED)
+    run, runner, _ = build(tmp_path, backend)
+    runner.configs["read"] = runner.configs["read"].with_(retries=1, retry_backoff_base=0.0)
+    written: list[tuple[str, int, bool]] = []
+    record = run.record_attempt
+
+    def recording(result):
+        written.append((result.task.key, result.task.attempt, threading.current_thread() is threading.main_thread()))
+        record(result)
+
+    run.record_attempt = recording  # type: ignore[method-assign]
+    q = run.queue(RetryingRunner(runner, on_attempt=run.record_attempt), max_concurrent=1)
+    q.add(Task("read", unit="u", key="read-u"))
+    q.add(Task("write", unit="u", key="write-u", after=("read-u",)))
+    q.run()
+    assert written == [("read-u", 0, False), ("read-u", 1, True), ("write-u", 0, True)]
+    rows = [(r["key"], r["attempt"], r["stop"]) for r in run.rows()]
+    assert rows == [("read-u", 0, "error"), ("read-u", 1, "completed"), ("write-u", 0, "completed")]
+
+
+def test_the_queue_journals_the_result_of_an_agent_task_whose_runner_raised(tmp_path):
+    """A runner that raises ends its task `launch_failed` (`WorkQueue`); the journal records that
+    result as it records any other, and the queue's retry of it."""
+
+    class Raises:
+        def config(self, task):
+            return type("Config", (), {"max_concurrent": None})()
+
+        def run(self, task):
+            raise RuntimeError("the runner broke")
+
+    run = Run("r1", tmp_path / "runs", log=lambda line: None)
+    q = run.queue(Raises(), max_concurrent=1, retry_wait_s=0)
+    q.add(Task("write", unit="u", key="write-u"))
+    q.run()
+    rows = run.rows()
+    assert [(r["key"], r["stop"]) for r in rows] == [("write-u", "launch_failed"), ("write-u", "launch_failed")]
+    assert "the runner broke" in rows[-1]["reason"]
 
 
 def test_a_launch_stopped_on_its_turn_cap_gets_no_fresh_attempt(tmp_path):
@@ -189,15 +245,16 @@ def test_a_launch_stopped_on_its_turn_cap_gets_no_fresh_attempt(tmp_path):
 
 
 def test_an_on_attempt_that_raises_is_logged_and_the_result_stands(tmp_path, caplog):
-    backend = StubBackend(lambda launch, n: Stop.COMPLETED)
+    backend = StubBackend(lambda launch, n: Stop.ERROR if n == 1 else Stop.COMPLETED)
     _, runner, _ = build(tmp_path, backend)
+    runner.configs["write"] = runner.configs["write"].with_(retries=1, retry_backoff_base=0.0)
 
     def on_attempt(result):
         raise OSError(28, "No space left on device")
 
     with caplog.at_level(logging.WARNING, logger="contraagent"):
         res = RetryingRunner(runner, on_attempt=on_attempt).run(Task("write", key="w", unit="u"))
-    assert res.ok and len(backend.launches) == 1
+    assert res.ok and len(backend.launches) == 2  # the fresh attempt followed all the same
     [record] = [r for r in caplog.records if r.name == "contraagent._internal.execution.runner"]
     assert "[error] w: on_attempt raised" in record.getMessage() and record.exc_info is not None
 
@@ -428,7 +485,10 @@ def test_an_off_contract_input_is_refused_once_and_shown_as_not_run(tmp_path):
     run, runner, _ = build(tmp_path, backend)
     runner.adapter = Needs()
     runner.configs["read"] = runner.configs["read"].with_(retries=2, retry_backoff_base=0.0)
-    res = RetryingRunner(runner, on_attempt=run.record_attempt).run(Task("read", key="r", unit="u"))
+    q = run.queue(RetryingRunner(runner, on_attempt=run.record_attempt), max_concurrent=1)
+    q.add(Task("read", key="r", unit="u"))
+    q.run()
+    [res] = q.results
     assert res.stop == "invalid_input" and backend.launches == []  # refused before any launch
     assert len(run.rows()) == 1  # and not retried: the file will not appear by itself
     out = Monitor(run.runs_dir).outputs("r1")

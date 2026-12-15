@@ -1070,9 +1070,11 @@ class RetryingRunner:
     that never ran.
 
     `max_concurrent_overrides` sizes a per-kind budget for one queue without
-    mutating the shared `AgentRunner`. `on_attempt` sees EVERY attempt's result,
-    so a retried-then-completed task still leaves its full trail in the
-    journal. `on_exhausted` is told when the last attempt also failed.
+    mutating the shared `AgentRunner`. `on_attempt` sees the result of every attempt that a
+    fresh attempt follows, as it follows, so a retried-then-completed task still leaves its full
+    trail in the journal; the result `run` returns is its caller's to record (`Run.queue`'s
+    queue journals it as it ends the task, so the journal holds the tasks' rows in the order the
+    queue ended them). `on_exhausted` is told when the last attempt also failed.
     """
 
     #: The wait before a fresh attempt (`backoff_s`).
@@ -1128,6 +1130,13 @@ class RetryingRunner:
             last = replace(last, notes=dict(notes))
             if last.stop == STOP_DEFERRED:  # nothing launched: not an attempt, nothing to journal
                 return last
+            # A refusal was already tried on every route; an off-contract input is the same
+            # file on the next attempt; a refused credential rests for the run; the same turn
+            # cap stops the same work again. None is worth another launch.
+            if last.ok or last.stop in NOT_RETRIED or same_cap or not last.retryable or attempt + 1 >= attempts:
+                break
+            # A fresh attempt follows: this one is recorded here. The one returned is its
+            # caller's to record (the queue journals it as it ends the task, `Run.queue`).
             if self._on_attempt is not None:
                 try:
                     self._on_attempt(last)
@@ -1135,13 +1144,7 @@ class RetryingRunner:
                     # "the launch failed", which the queue would retry and re-run a
                     # completed task.
                     _logger.warning("[error] %s: on_attempt raised; the attempt's result stands", task.key, exc_info=True)
-            # A refusal was already tried on every route; an off-contract input is the same
-            # file on the next attempt; a refused credential rests for the run; the same turn
-            # cap stops the same work again. None is worth another launch.
-            if last.ok or last.stop in NOT_RETRIED or same_cap or not last.retryable:
-                break
-            if attempt + 1 < attempts:
-                time.sleep(self.backoff(rc.retry_backoff_base, attempt))
+            time.sleep(self.backoff(rc.retry_backoff_base, attempt))
         assert last is not None
         if not last.ok and last.stop != STOP_CANCELLED and self._on_exhausted is not None:
             self._on_exhausted(task, last)

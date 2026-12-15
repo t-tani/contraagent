@@ -370,10 +370,11 @@ def again (cfg : RetryConfig) (result : AttemptResult) : Bool :=
     (result.stop == "max_turns" && cfg.sameTurnCap) || !result.retryable)
 
 /-- The attempts of a task from attempt `attempt` on, `left` of them at most: the
-surroundings after them, each result the journal gets (`on_attempt`), in order, and the
-task's result, the last attempt's. `run` gives the result of each attempt by its number,
-and what the attempt did to the surroundings. A deferred attempt launched nothing: the
-journal does not get it. -/
+surroundings after them, the result of each attempt that a fresh attempt follows, which the
+runner journals as the fresh attempt follows (`on_attempt`), in order, and the task's result,
+the last attempt's, which is the queue's to journal as it ends the task (`Run.queue`). `run`
+gives the result of each attempt by its number, and what the attempt did to the surroundings.
+A deferred attempt launched nothing: nothing journals it. -/
 def attemptsFrom {σ : Type} (cfg : RetryConfig) (run : Nat → σ → σ × AttemptResult) :
     Nat → Nat → σ → σ × List AttemptResult × Option AttemptResult
   | 0, _, surroundings => (surroundings, [], none)
@@ -383,7 +384,7 @@ def attemptsFrom {σ : Type} (cfg : RetryConfig) (run : Nat → σ → σ × Att
     else if cfg.again result && left > 0 then
       let (surroundings, journaled, last) := cfg.attemptsFrom run left (attempt + 1) surroundings
       (surroundings, result :: journaled, last)
-    else (surroundings, [result], some result)
+    else (surroundings, [], some result)
 
 /-- The attempts of a task (`RetryingRunner.run`): one, and `retries` more at most. -/
 def attempts {σ : Type} (cfg : RetryConfig) (run : Nat → σ → σ × AttemptResult) (surroundings : σ) :

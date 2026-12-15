@@ -383,9 +383,10 @@ first reservation finds the run spent out launches nothing (`runWithFailover_spe
 and when it reached that reservation it ends deferred with cause `run_spend`
 (`runWithFailover_runSpent`); and no fresh attempt follows a deferred one, which the journal does
 not get (`again_deferred`, `attemptsFrom_deferred`).
-`Contraagent/Execution/Runner/Attempts.lean` proves that a task gets one attempt
-and its kind's `retries` more at most, that it ends with a result, and that the
-journal gets no deferred attempt.
+`Contraagent/Execution/Runner/Attempts.lean` proves that the runner journals its kind's
+`retries` attempts of a task at most, those a fresh attempt follows (the task's result, its
+last attempt's, is the queue's to journal as it ends the task), that it ends with a result, and
+that the runner journals no deferred attempt.
 
 `Contraagent/Execution/Services/Once.lean` proves, of a run's services, that in
 every state the run reaches, `services.jsonl` shows at most one start that went well
@@ -1185,8 +1186,8 @@ the Python package:
   run spent out (`HopOutside.grant`), and whether the run is spent out as each attempt
   ends. It is played on `RetryingRunner` and `AgentRunner` with coding agents that
   answer from the script and a run's escrow (`RunSpend`) set to give each answer where
-  the code asks it, and the results the journal gets,
-  each task's result and the breaker's switches are compared (`Conformance/Runner.lean`,
+  the code asks it, and the results the runner journals (`on_attempt`, of the attempts a fresh
+  attempt follows), each task's result and the breaker's switches are compared (`Conformance/Runner.lean`,
   `tests/lean/attempt_scenarios.py`, 60 scenarios in
   `tests/lean/attempt_scenarios.jsonl`). A scenario of the hub's logs is a list of
   appends, closes, ticks, reads, sweeps, drops and starts on three logs of two runs,
