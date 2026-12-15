@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-// A flow call's arrival order: its items in order, each a task's chip with its emitted row or
-// its result, the first item a resume chose anew, and a count past those listed.
+// A flow call's arrival order: its items in order, a line each (its place, its task, its emitted
+// row or its result), a divider before the first item a resume chose anew, and the count of the
+// items past those listed, which opens them.
 import type { Plan } from '@contraagent/api';
 import { render } from 'lit';
 import { describe, expect, it } from 'vitest';
@@ -15,9 +16,20 @@ const host = (plan: Plan): PipelineHost =>
   }) as unknown as PipelineHost;
 
 const text = (el: Element) => el.textContent?.replace(/\s+/g, ' ').trim();
+/** A line of the list: an item's parts, a space between two; a divider's words; a count's. */
+const line = (li: Element) =>
+  li.matches('.more')
+    ? text(li.querySelector('summary')!)
+    : [...li.children]
+        .map((c) => text(c))
+        .filter(Boolean)
+        .join(' ');
+/** The lines of the list as it is first drawn, and the lines each count opens. */
+const lines = (box: Element) => [...box.querySelectorAll('ol.arrived > li')].map(line);
+const opened = (box: Element) => [...box.querySelectorAll('.more')].map((m) => [...m.querySelectorAll('li')].map(line));
 
 describe('arrival orders', () => {
-  it('lists the items in order, names the first one a resume chose anew, and counts those past twelve', () => {
+  it('lists the items in order, puts a divider before the first one a resume chose anew, and folds those past twelve into their count', () => {
     const items = [
       { key: 'survey-a', row: 0 },
       { key: 'verify-a-0', row: null },
@@ -34,14 +46,17 @@ describe('arrival orders', () => {
     const [order] = ordersOf(h, '0');
     const box = document.createElement('div');
     render(arrivedList(h, order!), box);
-    const lines = [...box.querySelectorAll('li')].map(text);
-    expect(lines.slice(0, 3)).toEqual([
-      'survey · a emitted row 1',
-      'verify-a-0 result chosen anew on a resume',
-      'survey · a emitted row 2',
+    // A line an item: its place, its task, its emitted row or its result.
+    expect(lines(box).slice(0, 4)).toEqual([
+      '1 survey · a emitted row 1',
+      'Resumed run',
+      '2 verify-a-0 result',
+      '3 survey · a emitted row 2',
     ]);
-    expect(lines).toHaveLength(13);
-    expect(lines.at(-1)).toBe('+2');
+    expect(box.querySelector('li.anew')?.getAttribute('title')).toBe('chosen_anew');
+    expect(lines(box)).toHaveLength(14);
+    expect(lines(box).at(-1)).toBe('+2');
+    expect(opened(box)).toEqual([['13 survey · a emitted row 12', '14 survey · a emitted row 13']]);
     expect(ordersOf(h, '0.1')).toEqual([]);
   });
 
@@ -57,8 +72,7 @@ describe('arrival orders', () => {
     const h = host(plan);
     const box = document.createElement('div');
     render(arrivedList(h, ordersOf(h, '0')[0]!), box);
-    const lines = [...box.querySelectorAll('li')].map(text);
-    expect(lines.slice(12)).toEqual(['+3', 'survey · a emitted row 16 chosen anew on a resume', '+4']);
-    expect(box.querySelectorAll('li')[13]!.getAttribute('value')).toBe('16');
+    expect(lines(box).slice(12)).toEqual(['+3', 'Resumed run', '16 survey · a emitted row 16', '+4']);
+    expect(opened(box).map((o) => o.length)).toEqual([3, 4]);
   });
 });

@@ -82,7 +82,7 @@ wherever the UI shows a state or a count to the reader.
 |---|---|
 | done / done after retrying | 完了 / リトライ後に完了 |
 | partly done (a task or attempt whose output is only part of the work: a placeholder, or what a launch stopped for its time wrote; partial; neither done nor failed) | 一部のみ完了（「部分的に完了」「一部完了」は使わない） |
-| failed / not started | 失敗 / 未実行（文の中では「実行されていません」「実行されなかった」） |
+| failed / not started (a task that could not start: its input, or an earlier task that failed) | 失敗 / 実行不可（「未実行」は not run だけ） |
 | waiting / running / skipped | 待機中 / 実行中 / スキップ |
 | cancelled (a task stopped, or never started, because nothing waited for its result any longer) | 取り消し（「キャンセル」「中止」は使わない） |
 | status (a task's outcome: done, failed, not started, ...) | 状態 |
@@ -107,7 +107,7 @@ wherever the UI shows a state or a count to the reader.
 | task detail (the stream tab) | タスク詳細 |
 | scheduled tasks | 登録済みのタスク |
 | not running / finished | 実行中ではありません / 終了 |
-| Finished with 2 tasks failed / Finished with 3 tasks not started / Finished with 1 task not done (how a run that is not running ended) | 終了（失敗したタスク 2 件） / 終了（未実行のタスク 3 件） / 終了（未完了のタスク 1 件） |
+| Finished with 2 tasks failed / Finished with 3 tasks not started / Finished with 1 task not done (how a run that is not running ended) | 終了（失敗したタスク 2 件） / 終了（実行不可のタスク 3 件） / 終了（未完了のタスク 1 件） |
 | defined in Python code | Python コードで定義 |
 | custom view (a `monitor.Panel`: an extra view the pipeline's code adds) | カスタムビュー |
 | Show table / Show chart (a chart's switch to a table of its values, and back) | 表で表示 / グラフで表示 |
@@ -118,14 +118,13 @@ wherever the UI shows a state or a count to the reader.
 | First 5,000 of 12,000 lines (a code body cut short) | 全 12,000 行のうち先頭 5,000 行 |
 | No items (a tree body with no nodes) / No selection (a tree body's code pane with no node selected) | 項目なし / 未選択 |
 | custom column (`row_extras`: a journal column the pipeline's code adds; its name is the pipeline's, shown as written) | カスタム列 |
-| emitted rows (what a task emits one by one while it runs, before its output) / N emitted rows | 途中結果（「行」と訳さない） / 途中結果 N 件 |
-| First run / Resumed run (the rows or notices of one start of the run that ran the task) | 最初の実行 / 再開後 |
+| emitted rows (what a task emits one by one while it runs, before its output) / The run stopped before this task ended (a life of them the run stopped in) | 途中結果（「行」と訳さない） / タスクの終了前に実行が停止 |
+| First run / Resumed run (the rows or notices of one start of the run that ran the task; Resumed run also heads the part of an arrival order a resume chose anew) | 初回 / 再開後 |
 | notice (text sent to a task while it is queued or runs) / N notices | 通知 / 通知 N 件 |
-| Sent by a person / Sent by flow code (who sent a notice) | 手動で送信 / フローのコードから送信 |
-| handed (a session of the task took a notice) / not handed yet / not handed | 伝達（「渡した」と書かない）: ツール呼び出しの後に伝達 / 未伝達 / 伝達されず |
-| not sent (a notice of flow code refused by a cap, or after the task ended) | 送信されず（「拒否」と書かない） |
-| arrival order (the order in which the emitted rows and results of several tasks reached a flow call) / emitted row N, result (its items) | 届いた順（「到着順」と書かない） / N 件目の途中結果, 結果 |
-| chosen anew on a resume (the first item a resume took in the order the items arrived, not from the record) | 再開後に選び直し |
+| From a person / From flow code (who sent a notice; never 送信, as one of flow code may not be sent) | 手動 / フロー |
+| handed (a session of the task took a notice): with the prompt, with the next round's prompt, after tool calls, as the agent was about to stop, as the task asked / not handed yet / not handed | 配信（「伝達」「渡した」と書かない）: 最初のプロンプトで配信, 次のラウンドのプロンプトで配信, ツール呼び出し後に配信, 停止直前に配信, タスクが読み取り / 配信待ち / 未配信 |
+| not sent (a notice of flow code refused by a cap, or after the task ended) \| task ended, notice limit, length limit | 未送信（「拒否」と書かない） \| タスク終了済み, 件数の上限, 長さの上限 |
+| arrival order (the order in which a flow call received the emitted rows and results of several tasks) / emitted row N, result (its items) | 受け取った順（「届いた順」「到着順」と書かない） / 途中結果 #N, 最終結果（a task's outcome is 結果: not here） |
 | Models (a run's use of each model, `Plan.models`), Share, Measure, Other models (the models past the sixth colour, folded into one part of the bar) | モデル別の内訳, 割合, 指標, その他のモデル |
 | identity (the credential an attempt authenticated as) | 認証情報 |
 | default (the built-in credential `ambient`: local credentials) | 既定 |
@@ -154,7 +153,7 @@ wherever the UI shows a state or a count to the reader.
 | API request sent again (the agent's own resend after an API error) | 再送（「リトライ」は新しいセッションでの再試行だけ） |
 | aborted (stop `aborted`: stopped during a tool call) | ツール実行中に中止（「中断」はトランスクリプトで途中で切れた呼び出しだけ） |
 | cost limit reached (stop `budget`) | 料金の上限（「コスト」「予算」は使わない） |
-| run cost limit (the run spend cap: what every agent session of the run may cost together) / Run cost limit reached (a deferral) | 実行全体の上限額 / 実行全体の上限額を使い切った（一つのセッションの「料金の上限」とは別の語） |
+| run cost limit (the run spend cap: what every agent session of the run may cost together); $12.30 of the $20.00 run cost limit (the cost tile); $0.70 not reported (what the run counted of sessions that reported no cost); Run cost limit reached (a deferral) | 実行全体の料金上限（一つのセッションの「料金の上限」とは別の語。「上限額」「予算」と書かない）; $12.30 / 上限 $20.00; 未報告 $0.70; 実行全体の料金上限に達した |
 | Pipeline (the breadcrumb's first level: the layer the graph opens on) | パイプライン |
 | function (a node holding the tasks created in a function the flow called) | 関数 |
 | flow call (one run of a generator of the flow) | フロー呼び出し |
@@ -180,8 +179,8 @@ wherever the UI shows a state or a count to the reader.
 | Nested loop (a loop box inside another) | 入れ子のループ |
 | given output (a solid edge: `given_from`) / runs after (a dotted edge: `after` alone, order only) / created after result (a dashed edge: `created_from`) | 出力を受け取る / 完了を待つ / 結果を受けて作成 |
 | Unit: alpha / Clear highlight (the unit highlighted across layers) | ユニット: alpha / ハイライトを解除 |
-| not run (a task still waiting when the run ended; not the same as not started) | 実行されず |
-| counts by state in one row: 12 done \| 3 failed \| 2 not started (a count only; a cause has its own message) | 完了 12 件 \| 失敗 3 件 \| 未実行 2 件（状態の語が先、数と「件」が後） |
+| not run (a task still waiting when the run ended, or deferred; not the same as not started) / 1 not run | 未実行 / 未実行 1 件 |
+| counts by state in one row: 12 done \| 3 failed \| 2 not started (a count only; a cause has its own message) | 完了 12 件 \| 失敗 3 件 \| 実行不可 2 件（状態の語が先、数と「件」が後） |
 | N attempts / N tasks (a count) | 試行 N 回 / N タスク |
 | 29 of 31 tasks done / 5 of 31 tasks not done; review: 1 of 1 done | 31 タスク中 29 件完了 / 31 タスク中 5 件が未完了; review: 1 件中 1 件完了 |
 | Given output of / Runs after / Created after / Later tasks (the graph's table and a node's label) | 入力元 / 順序のみの依存先 / 作成元 / 後続タスク |
@@ -195,7 +194,7 @@ wherever the UI shows a state or a count to the reader.
 | outside state / the file it fills in (`output_of`) | 外部の状態 / 書き足す対象のファイル |
 | Loop at flow.py:130 / Nested loop at flow.py:130 (a loop named by where it is in the flow's code: file and first line; `line N` when the file is not known; also each loop's level in the breadcrumb) | flow.py:130 のループ / flow.py:130 の入れ子のループ（`line N` は「N 行目」） |
 | input X is missing because Y failed (why an input stopped a task) | 入力 X がありません（Y が失敗） |
-| input missing / input failed checks (why a task did not start; `not started (input missing)` for the stop `invalid_input`; both: `not started (input missing and input failed checks)`) | 入力ファイルなし / 入力ファイルに検証エラー（両方: 入力ファイルなし、入力ファイルに検証エラー）; 未実行（入力ファイルなし） |
+| input missing / input failed checks (why a task did not start; `not started (input missing)` for the stop `invalid_input`; both: `not started (input missing and input failed checks)`) | 入力ファイルなし / 入力ファイルに検証エラー（両方: 入力ファイルなし、入力ファイルに検証エラー）; 実行不可（入力ファイルなし） |
 | earlier task Y failed (why a task did not start: the failed task it waited for) | 依存先タスク Y が失敗 |
 | waits for output of Y / of N earlier tasks (why a waiting task has not run: the earlier tasks that have not finished) | 依存先タスク Y の出力待ち / 依存先タスク N 件の出力待ち |
 | not written (task failed) / not written yet (task running) (an output file's state, then its cause) | 書き込みなし（タスクが失敗） / 書き込み待ち（タスクが実行中） |
@@ -227,6 +226,9 @@ wherever the UI shows a state or a count to the reader.
 
 ## Style
 
+**A state is a short noun.** 未実行, 未配信, 未送信, 配信待ち, 実行不可, 開始失敗: never a form in 〜されず or
+〜できず. A reason stands after the state as one more fact: 「未送信 | タスク終了済み」.
+
 **Separators and symbols** are the same in every language (`web/AGENTS.md`, "Text the UI shows"):
 `·` only inside a task's name (「review · gamma」); facts in one row are
 separated by 「 | 」; 「→」 only for "changed to" or "then", never a link or a
@@ -236,7 +238,7 @@ button; ✓ ✕ ◌ only, always next to a word.
 what the monitor or contraagent does or will do, and never addresses the
 reader with what they can do: no 「〜します」「〜しません」「〜させます」
 「〜できます」「〜してください」「〜のためです」 about the system. Use a state,
-a count, a cause or a value: 「未実行: 入力 out/review/zeta.json がありません（review ·
+a count, a cause or a value: 「実行不可: 入力 out/review/zeta.json がありません（review ·
 zeta が未完了）」「トランスクリプトなし」「修正依頼 2 回」. How the system works
 belongs in the documentation. A tooltip may define a term in a short noun
 phrase or add a fact about this item, never a policy.

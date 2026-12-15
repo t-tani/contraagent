@@ -1,23 +1,23 @@
-// The notices of `ca-task-view`'s task, in the rest about it: a short timeline, each
-// notice's text and a line of facts (who sent it, when, and whether its sessions were
-// handed it, or why it was not sent).
+// The notices of `ca-task-view`'s task, in the rest about it: a short timeline, a notice its
+// text (two lines at most, the whole in its tooltip) with when it was sent at the end of the first,
+// then a line of who sent it and what became of it (the first session handed it and where, why it
+// was not sent, or that no session was handed it).
 import type { TaskNotice } from '@contraagent/api';
 import { html, nothing, type TemplateResult } from 'lit';
 import { facts, localTime } from '../../words/format.js';
 import {
   charactersText,
-  handedSessions,
+  handedMore,
   handedText,
   lifeHeading,
   noticesCount,
-  noticesTip,
   notHandedText,
   refusedText,
   refusedTip,
   senderText,
   senderTip,
 } from '../../words/emitted.js';
-import { isPy, stateOf, type TaskContext } from './context.js';
+import { stateOf, type TaskContext } from './context.js';
 
 /** Whether a notice: handed to a session (`handed`), not sent (`refused`), or not handed (`waiting`). */
 type NoticeState = 'handed' | 'refused' | 'waiting';
@@ -27,7 +27,11 @@ const stateOfNotice = (n: TaskNotice): NoticeState => (n.refused ? 'refused' : n
 /** The mark of a notice's state, hidden from a screen reader: the words after it say it. */
 const MARKS: Record<NoticeState, string> = { handed: '✓', refused: '✕', waiting: '◌' };
 
-/** What became of a notice, after its mark: the point it was first handed at (and to how many sessions), why it was not sent, or that no session was handed it yet. */
+/**
+ * What became of a notice, in words, and its tooltip: where the first session was handed it
+ * (`+1` for each other session; the tooltip a line per session: when, where, which), why it was
+ * not sent, or that no session was handed it.
+ */
 function outcome(c: TaskContext, n: TaskNotice, last: number): { text: string; tip: string } {
   if (n.refused) {
     const cut = n.length !== null && n.length !== undefined ? charactersText(n.length) : '';
@@ -36,9 +40,9 @@ function outcome(c: TaskContext, n: TaskNotice, last: number): { text: string; t
   const handed = n.handed ?? [];
   const first = handed[0];
   if (first) {
-    const sessions = new Set(handed.map((h) => h.session)).size;
+    const more = handed.length > 1 ? ` ${handedMore(handed.length - 1)}` : '';
     return {
-      text: facts(handedText(first.point), sessions > 1 ? handedSessions(sessions, isPy(c.detail)) : ''),
+      text: handedText(first.point) + more,
       tip: handed.map((h) => facts(localTime(h.at, true), handedText(h.point), h.session)).join('\n'),
     };
   }
@@ -54,16 +58,19 @@ export function noticesSection(c: TaskContext): TemplateResult | typeof nothing 
   if (!all.length) return nothing;
   const last = Math.max(...all.map((n) => n.life));
   return html`<section class="notices">
-    <h4 class="nh" title=${noticesTip()}>${noticesCount(all.length)}</h4>
+    <h4 class="nh">${noticesCount(all.length)}</h4>
     <ol class="ntl">
       ${all.map((n, i) => {
         const state = stateOfNotice(n);
         const { text, tip } = outcome(c, n, last);
         const life = last > 0 && n.life !== all[i - 1]?.life ? html`<li class="nlife meta">${lifeHeading(n.life)}</li>` : nothing;
         return html`${life}<li class="nt" data-state=${state}>
-          <div class="ntext" title=${n.text}>${n.text}${n.refused === 'long' ? '…' : ''}</div>
-          <div class="meta"><span title=${senderTip(n.sender)}>${senderText(n.sender)}</span> | <span title=${localTime(n.at, true)}>${localTime(n.at)}</span></div>
-          <div class="meta nout" title=${tip || nothing}><span class="mk" aria-hidden="true">${MARKS[state]}</span> ${text}</div>
+          <div class="nhead">
+            <span class="ntext" title=${n.text}>${n.text}${n.refused === 'long' ? '…' : ''}</span>
+            <span class="meta nat" title=${localTime(n.at, true)}>${localTime(n.at)}</span>
+          </div>
+          <div class="meta nl"><span class="nfrom" title=${senderTip(n.sender)}>${senderText(n.sender)}</span> | <span class="nout"
+              title=${tip || nothing}><span class="mk" aria-hidden="true">${MARKS[state]}</span> ${text}</span></div>
         </li>`;
       })}
     </ol>

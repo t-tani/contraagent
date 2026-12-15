@@ -1,7 +1,7 @@
 import { deriveRun, type JournalRow, type Stop } from '@contraagent/api';
 import type { StatTile } from '@contraagent/elements/tiles';
 import { describe, expect, it } from 'vitest';
-import { kpiAction, kpiTiles, kpis } from './kpi-tiles.js';
+import { kpiAction, kpiTiles, kpis, unreportedCost } from './kpi-tiles.js';
 
 const row = (key: string, extra: Partial<JournalRow> = {}): JournalRow => ({
   ts: '2026-10-11T10:00:00Z',
@@ -124,16 +124,25 @@ describe('kpiTiles', () => {
     expect(line(kpiTiles(journal, deriveRun(journal), { highestCost: false }).find((t) => t.id === 'cost'))).toBe('');
   });
 
-  it('says first what the run spent of its run cost limit, in the attention tone once it reached it', () => {
+  it('says first what the run counted against its run cost limit, in the attention tone once it reached it, and what of it no session reported', () => {
     const journal = [r('review-a', 'completed', { cost_usd: 1.5 })];
     const cost = (spent: number) =>
       kpiTiles(journal, deriveRun(journal), { highestCost: false, runSpend: { max_run_spend_usd: 20, spent_usd: spent } }).find(
         (t) => t.id === 'cost',
       );
-    expect(line(cost(12.3))).toBe('$12.30 of the $20.00 run cost limit');
-    expect(cost(12.3)?.sub?.[0]?.[0]).toEqual({ text: '$12.30 of the $20.00 run cost limit', tone: 'neutral' });
-    expect(cost(20.4)?.sub?.[0]?.[0]).toEqual({ text: '$20.40 of the $20.00 run cost limit', tone: 'attention' });
-    expect(cost(1)?.tip).toContain('max_run_spend_usd');
+    expect(line(cost(1.5))).toBe('$1.50 of the $20.00 run cost limit');
+    expect(cost(1.5)?.sub?.[0]?.[0]).toEqual({ text: '$1.50 of the $20.00 run cost limit', tone: 'neutral' });
+    expect(cost(1.5)?.tip).toContain('max_run_spend_usd');
+    expect(cost(1.5)?.tip).not.toContain('Not reported');
+    // The run counted $18.90 more than its sessions reported: sessions a cut run ended, at the limit each was given.
+    expect(cost(20.4)?.sub?.[0]).toEqual([
+      { text: '$20.40 of the $20.00 run cost limit', tone: 'attention' },
+      { text: '$18.90 not reported', tone: 'attention' },
+    ]);
+    expect(cost(20.4)?.tip).toContain('Not reported');
+    // While a task runs, its settled rounds are counted before its attempt reports them: no mark then.
+    expect(unreportedCost({ max_run_spend_usd: 20, spent_usd: 3 }, 1.5, false)).toBe(0);
+    expect(unreportedCost({ max_run_spend_usd: 20, spent_usd: 1.504 }, 1.5, true)).toBe(0);
   });
 
   it('counts done and done after retrying as done; skipped apart; a refusal then done is done', () => {

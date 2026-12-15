@@ -1,6 +1,7 @@
 // The arrival orders of a flow call (`FlowCallNode.arrivals`): the items each `Arrivals` of
-// its code gave, in order, as a task's chip with its emitted row or its result. A flow call's
-// mark shows its own in its card; the top flow call's are a line above the graph.
+// its code gave, in order, as a task's chip with its emitted row or its result, and a divider
+// where a resume chose anew. A flow call's mark shows its own in its card; the top flow call's
+// are a line above the graph.
 import type { ArrivalOrder, FlowCallNode } from '@contraagent/api';
 import { html, nothing } from 'lit';
 import {
@@ -15,34 +16,51 @@ import { kindUnit } from '../../../words/format.js';
 import { taskChip } from '../../shared/task-chip.js';
 import type { PipelineHost } from './host.js';
 
-/** How many items of an arrival order are listed; the rest are counted. */
+/** How many items of an arrival order are listed at first; the rest open from their count. */
 const SHOWN = 12;
 
 /** The arrival orders of the flow call `id`; none for a flow call that has none. */
 export const ordersOf = (h: PipelineHost, id: string): ArrivalOrder[] => h.plan.flow_calls?.find((f) => f.id === id)?.arrivals ?? [];
 
-/** One item: the task's chip, its emitted row or its result, and whether a resume chose anew from it; `place` numbers it. */
+/** One item, a line: its place, the task's name (a link to it), and its emitted row or its result. */
 function arrivedItem(h: PipelineHost, order: ArrivalOrder, place: number) {
   const item = order.items[place]!;
   const task = h.links.byKey.get(item.key);
   const chip = taskChip(h.el, task ? kindUnit(task) : item.key, task ?? { key: item.key });
-  const anew = place === order.chosen_anew ? html` <span class="anew" title=${chosenAnewTip()}>${chosenAnewText()}</span>` : nothing;
-  return html`<li value=${place + 1}>${chip} <span>${arrivedItemText(item.row)}</span>${anew}</li>`;
+  return html`<li class="ar"><span class="n">${place + 1}</span><span class="who">${chip}</span><span class="what">${arrivedItemText(item.row)}</span></li>`;
 }
 
+/** The item at `place`, after a divider when a resume chose anew from it: the items from there came in the resumed run's order. */
+function placed(h: PipelineHost, order: ArrivalOrder, place: number) {
+  const divider =
+    place === order.chosen_anew ? html`<li class="anew" title=${chosenAnewTip()}><span>${chosenAnewText()}</span></li>` : nothing;
+  return html`${divider}${arrivedItem(h, order, place)}`;
+}
+
+/** The items from place `from` to place `to` (not included), each in its place. */
+const items = (h: PipelineHost, order: ArrivalOrder, from: number, to: number) =>
+  Array.from({ length: Math.max(0, to - from) }, (_, i) => placed(h, order, from + i));
+
+/** The items from `from` to `to` folded: their count, which opens them. */
+const folded = (h: PipelineHost, order: ArrivalOrder, from: number, to: number) =>
+  to > from
+    ? html`<li class="more"><details><summary>${moreArrived(to - from)}</summary><ol>${items(h, order, from, to)}</ol></details></li>`
+    : nothing;
+
 /**
- * One arrival order's items, in order: the first `SHOWN`, then a count of the rest. The item a
- * resume chose anew from is always listed, in its place, with a count of the items around it.
+ * One arrival order's items, a line each, in order: the first `SHOWN`, then the count of the
+ * rest, which opens them. The item a resume chose anew from is always listed, in its place after
+ * its divider, between the counts of the items around it.
  */
 export function arrivedList(h: PipelineHost, order: ArrivalOrder) {
   const total = order.items.length;
   const anew = order.chosen_anew;
   const late = anew !== null && anew !== undefined && anew >= SHOWN && anew < total ? anew : null;
-  const shown = Array.from({ length: Math.min(SHOWN, total) }, (_, at) => arrivedItem(h, order, at));
-  const more = (n: number) => (n > 0 ? html`<li class="more">${moreArrived(n)}</li>` : nothing);
   const tail =
-    late === null ? more(total - shown.length) : html`${more(late - SHOWN)}${arrivedItem(h, order, late)}${more(total - late - 1)}`;
-  return html`<ol class="arrived" title=${arrivalOrderTip()}>${shown}${tail}</ol>`;
+    late === null
+      ? folded(h, order, SHOWN, total)
+      : html`${folded(h, order, SHOWN, late)}${placed(h, order, late)}${folded(h, order, late + 1, total)}`;
+  return html`<ol class="arrived" title=${arrivalOrderTip()}>${items(h, order, 0, Math.min(SHOWN, total))}${tail}</ol>`;
 }
 
 /** The arrival orders of the top flow calls, which no mark stands for: a line each, above the graph. */

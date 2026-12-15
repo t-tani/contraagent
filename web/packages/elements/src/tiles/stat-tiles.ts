@@ -28,7 +28,7 @@ const reducedMotion = () => globalThis.matchMedia?.('(prefers-reduced-motion: re
  * @csspart tile - each tile (`data-id` is its id, `data-tone` its tone)
  * @csspart label - a tile's label
  * @csspart value - a tile's value
- * @csspart sub - each line under the value
+ * @csspart sub - each line beside the value, or under it when there is no room beside it
  * @csspart action - a tile's link, over the whole tile
  */
 export class CaeStatTiles extends LitElement {
@@ -67,8 +67,10 @@ export class CaeStatTiles extends LitElement {
     const tone = t.tone ?? 'neutral';
     return html`<div class="tile" part="tile" data-tone=${toneAttr(tone)} data-id=${t.id} title=${t.tip ?? nothing}>
       <div class="label words" part="label" data-mark=${markOf(tone) ?? nothing}>${t.label}</div>
-      <div class="value" part="value">${typeof t.value === 'number' ? html`<cae-count .value=${t.value}></cae-count>` : t.value}</div>
-      ${(t.sub ?? []).map((line) => html`<div class="sub words" part="sub">${factLine(line)}</div>`)}
+      <div class="body">
+        <div class="value" part="value">${typeof t.value === 'number' ? html`<cae-count .value=${t.value}></cae-count>` : t.value}</div>
+        ${t.sub?.length ? html`<div class="subs">${t.sub.map((line) => html`<div class="sub words" part="sub">${factLine(line)}</div>`)}</div>` : nothing}
+      </div>
       ${
         t.action
           ? html`<a class="action" part="action" href="#" @click=${(e: Event) => {

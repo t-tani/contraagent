@@ -8,7 +8,6 @@ import {
   cutLifeText,
   emittedAtHeader,
   emittedAttemptHeader,
-  emittedCount,
   emittedNumberHeader,
   emittedValueHeader,
   lifeHeading,
@@ -36,7 +35,7 @@ function cell(v: unknown) {
   return html`<span class="ev jmono" title=${json.length > 80 ? json : nothing}>${json}</span>`;
 }
 
-/** One life's rows, the newest first; on a narrow view each row is a block of its fields, each named. */
+/** One life's rows, the newest first, each time with its date and the session that emitted the row in its tooltip; on a narrow view each row is a block of its fields, each named. */
 function lifeTable(life: EmittedLife) {
   const rows = life.rows;
   if (!rows.length) return html`<div class="meta">${noEmittedRows()}</div>`;
@@ -62,7 +61,7 @@ function lifeTable(life: EmittedLife) {
               : html`<td>${cell(r.row)}</td>`
           }
           ${attempts ? html`<td class="n" data-label=${emittedAttemptHeader()}>${r.attempt + 1}</td>` : nothing}
-          <td class="at" title=${localTime(r.at, true)}>${localTime(r.at)}</td>
+          <td class="at" title=${facts(localTime(r.at, true), r.session)}>${localTime(r.at)}</td>
         </tr>`,
       )}
     </tbody>
@@ -70,22 +69,26 @@ function lifeTable(life: EmittedLife) {
 }
 
 /**
- * The rows the task emitted: the latest life's table, and the earlier lives' under it, each
- * with its heading when there is more than one. A life with no end says so, unless it is the
- * current life of a task still running.
+ * The rows the task emitted: the latest life's table, and the earlier lives' under it. Each life
+ * has a heading line when there is more than one: which start of the run it was, and that the
+ * run stopped before the task ended, if it did; the number of the newest row, at the top, is how
+ * many it holds. A single life has that line only when the run stopped in it. A life with no end
+ * is not one that stopped while it is the current life of a task still running.
  */
 export function emittedPane(c: TaskContext): TemplateResult {
   const lives = [...c.emitted].reverse();
   const last = c.emitted[c.emitted.length - 1];
   const going = c.runLive && (stateOf(c) === 'running' || stateOf(c) === 'waiting');
   const cut = (l: EmittedLife) => !l.ended && !(going && l === last);
-  if (lives.length === 1 && last) {
-    return html`<div class="emitted">${lifeTable(last)}${cut(last) ? html`<div class="meta cut">${cutLifeText()}</div>` : nothing}</div>`;
-  }
+  const many = lives.length > 1;
   return html`<div class="emitted">
     ${lives.map(
       (l) => html`<section>
-        <h4 class="sect-h">${lifeHeading(l.life)}<span class="meta">${facts(emittedCount(l.rows.length), cut(l) ? cutLifeText() : '')}</span></h4>
+        ${
+          many || cut(l)
+            ? html`<div class="life">${many ? html`<h4 class="sect-h">${lifeHeading(l.life)}</h4>` : nothing}${cut(l) ? html`<span class="meta cut">${cutLifeText()}</span>` : nothing}</div>`
+            : nothing
+        }
         ${lifeTable(l)}
       </section>`,
     )}

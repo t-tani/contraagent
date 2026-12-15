@@ -193,8 +193,14 @@ function stoppedRow(h: PipelineHost, key: string) {
   );
 }
 
-/** A flow call's arrival orders (`FlowCallNode.arrivals`): a row each, its items in the order they reached the flow call. */
+/**
+ * A flow call's arrival orders (`FlowCallNode.arrivals`): each its label, and under it the whole
+ * width of the card for its items, in the order the flow call received them.
+ */
 function arrivalRows(h: PipelineHost, id: string) {
   const orders = ordersOf(h, id);
-  return orders.map((order) => row(arrivalOrderLabel(order.number, orders.length > 1), arrivedList(h, order)));
+  return orders.map(
+    (order) =>
+      html`<dt class="wide">${arrivalOrderLabel(order.number, orders.length > 1)}</dt><dd class="wide">${arrivedList(h, order)}</dd>`,
+  );
 }

@@ -2,12 +2,13 @@
 // and the notices sent to it (`TaskDetail.notices`, the run feed's `notices`).
 import type { NoticeRefusal, NoticeSender } from '@contraagent/api';
 import { msg, str } from '@lit/localize';
+import { facts } from './format.js';
 
 /** The task view that shows the rows a task emitted. */
 export const emittedRowsLabel = (): string => msg('Emitted rows');
 
-/** What emitted rows are, as the view's tooltip says it. */
-export const emittedRowsTip = (): string => msg('Rows the task emitted one by one while it ran, before its output (emits)');
+/** What emitted rows are, as the view's tooltip says it: a noun phrase and the code's name. */
+export const emittedRowsTip = (): string => msg('Rows emitted one by one before the task ended (emits)');
 
 /** A life of the task that holds no row. */
 export const noEmittedRows = (): string => msg('No emitted rows');
@@ -24,25 +25,24 @@ export const emittedNumberHeader = (): string => msg('Number', { desc: "Column: 
 /** The column of a row that is not a JSON object: its whole value. */
 export const emittedValueHeader = (): string => msg('Value', { desc: 'Column: the whole value of an emitted row that is not an object' });
 
-/** One life of a task's rows, when it has more than one: the first start of the run that ran it, or a later one. */
+/**
+ * One life of a task's rows or notices, when it has more than one: the first start of the run
+ * that ran it, or a later one. A resume's own part of an arrival order is headed the same way.
+ */
 export const lifeHeading = (life: number): string =>
-  life === 0 ? msg('First run', { desc: 'The rows or notices of the first start of the run that ran the task' }) : msg('Resumed run');
+  life === 0 ? msg('First run', { desc: 'The rows or notices of the first start of the run that ran the task' }) : resumedRunText();
+
+/** What came in a start of the run after a resume: a life of rows or notices, the rest of an arrival order. */
+export const resumedRunText = (): string => msg('Resumed run');
 
 /** A life that has no end: the run's process stopped while the task ran. */
 export const cutLifeText = (): string => msg('The run stopped before this task ended');
 
-/** `1 emitted row`, `3 emitted rows`. */
-export const emittedCount = (n: number): string => (n === 1 ? msg('1 emitted row') : msg(str`${n} emitted rows`));
-
 /** `1 notice`, `3 notices`: the heading of a task's notices. */
 export const noticesCount = (n: number): string => (n === 1 ? msg('1 notice') : msg(str`${n} notices`));
 
-/** What notices are, as their heading's tooltip says it. */
-export const noticesTip = (): string =>
-  msg('Text sent to the task while it was queued or ran, which its agent session is handed (contraagent notice send, Pending.notify)');
-
-/** Who sent a notice. */
-export const senderText = (sender: NoticeSender): string => (sender === 'flow' ? msg('Sent by flow code') : msg('Sent by a person'));
+/** Who sent a notice: a person, or the flow's code. */
+export const senderText = (sender: NoticeSender): string => (sender === 'flow' ? msg('From flow code') : msg('From a person'));
 
 /** How a sender sends, as its tooltip names it. */
 export const senderTip = (sender: NoticeSender): string => (sender === 'flow' ? 'Pending.notify' : 'contraagent notice send');
@@ -70,19 +70,18 @@ export function handedText(point: string): string {
 /** A notice no session was handed: one the task may still be handed (`pending`), or not. */
 export const notHandedText = (pending: boolean): string => (pending ? msg('not handed yet') : msg('not handed'));
 
-/** How many sessions a notice was handed to, when more than one: an agent task's agent sessions, a Python task's attempts. */
-export const handedSessions = (n: number, python: boolean): string => (python ? msg(str`${n} attempts`) : msg(str`${n} agent sessions`));
+/** The sessions a notice was handed to past the first: `+1`. */
+export const handedMore = (n: number): string => msg(str`+${n}`);
 
-/** Why a notice of flow code was not sent. */
+/** Why a notice of flow code was not sent, after the state: `not sent | task ended`. */
 export function refusedText(reason: NoticeRefusal): string {
-  switch (reason) {
-    case 'ended':
-      return msg('not sent: the task had ended');
-    case 'full':
-      return msg('not sent: the notice limit was reached');
-    default:
-      return msg('not sent: longer than the length limit');
-  }
+  const why =
+    reason === 'ended'
+      ? msg('task ended', { desc: 'Why a notice was not sent: its task had ended' })
+      : reason === 'full'
+        ? msg('notice limit', { desc: 'Why a notice was not sent: the task had as many notices as its kind allows' })
+        : msg('length limit', { desc: 'Why a notice was not sent: it was longer than its kind allows' });
+  return facts(msg('not sent', { desc: 'A notice of flow code that was refused' }), why);
 }
 
 /** The cap behind a refusal, as its tooltip names it. */

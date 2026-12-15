@@ -61,10 +61,10 @@ export const taskViewStyles = css`
   }
   .verdict[data-tone='failed'], .verdict[data-tone='attention'] { color: var(--tone); }
   .verdict[data-tone='muted'] { color: var(--text-muted); }
-  .whos { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+  .whos { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 4px; }
   /* the attempts: a line each, its mark in its status colour */
-  .runchips { display: grid; gap: 2px; margin-top: 10px; }
-  .spend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: var(--font-size-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .runchips { display: grid; gap: 0; margin-top: 6px; }
+  .spend { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 4px; font-size: var(--font-size-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
   .spend.quota { flex-direction: column; gap: 0; }
   .usage-wrap { overflow-x: auto; margin: 4px 0 12px; }
   /* sized to its content (a full-width table spreads a few numbers far apart); the wrap scrolls when it is wider */
@@ -91,7 +91,7 @@ export const taskViewStyles = css`
   .qlink { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; text-align: left; font: inherit; }
   .qlink:hover { text-decoration: underline; }
 
-  .tviews { flex: none; display: flex; flex-wrap: wrap; gap: 0 20px; margin: 4px 0 12px; border-bottom: 1px solid var(--line); }
+  .tviews { flex: none; display: flex; flex-wrap: wrap; gap: 0 20px; margin: 2px 0 8px; border-bottom: 1px solid var(--line); }
   /* a phone: the view tabs stay on one line, and scroll sideways when they do not fit */
   @container (max-width: 480px) {
     .tm-line { font-size: var(--font-size-md); }
@@ -118,19 +118,20 @@ export const taskViewStyles = css`
   .params td { vertical-align: top; }
   .from { color: var(--text-muted); white-space: nowrap; }
 
-  /* The emitted rows: a table, the newest row first, a column per field; a long value wraps, a JSON one stops at three lines. */
-  .emitted > section + section { margin-top: 8px; }
-  .emitted > section > .sect-h:first-child { margin-top: 0; }
+  /* The emitted rows: a table, the newest row first, a column per field; a long value wraps, a JSON one stops at three lines.
+     A life of rows, when there are several or the run stopped in it, opens with a line: its start of the run, then that the run stopped. */
+  .emitted > section + section { margin-top: 12px; }
+  .emitted .life { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; margin-bottom: 2px; }
+  .emitted .life .sect-h { margin: 0; }
   .erows { width: 100%; border-collapse: collapse; font-size: var(--font-size-sm); }
   .erows th { text-align: left; font-weight: 600; color: var(--text-muted); font-size: var(--font-size-xs); white-space: nowrap;
-    padding: 6px 10px; border-bottom: 1px solid var(--line2); vertical-align: bottom; }
-  .erows td { padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; color: var(--text); }
+    padding: 4px 8px; border-bottom: 1px solid var(--line2); vertical-align: bottom; }
+  .erows td { padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; color: var(--text); }
   .erows th:first-child, .erows td:first-child { padding-left: 2px; }
   .erows .n, .erows .at { color: var(--text-muted); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .erows .n { text-align: right; width: 1%; }
   .erows .at { width: 1%; }
   .erows .ev.jmono { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
-  .emitted .cut { margin-top: 8px; }
   /* a phone: each row a block, its number and time on the first line, then a line per field, its name before its value */
   @container (max-width: 560px) {
     .erows thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -145,18 +146,21 @@ export const taskViewStyles = css`
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-top: 0.15em; }
   }
 
-  /* The notices: a short timeline in the rest about the task, each text with a line of facts, its mark in its status colour. */
-  .notices { margin-top: 12px; }
-  .notices .nh { margin: 0 0 4px; font-size: var(--font-size-xs); font-weight: 600; color: var(--text-2); }
-  .ntl { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-  .nt { border-inline-start: 2px solid var(--line2); padding-inline-start: 8px; }
-  .nt .ntext { color: var(--text); font-size: var(--font-size-xs); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
-  .nt .meta { margin-top: 1px; font-variant-numeric: tabular-nums; }
+  /* The notices: a short timeline in the rest about the task, a notice its text (two lines at most, the time at the end of
+     the first), then who sent it and what became of it, its mark in its status colour. */
+  .notices { margin-top: 10px; }
+  .notices .nh { margin: 0 0 2px; font-size: var(--font-size-xs); font-weight: 600; color: var(--text-2); }
+  .ntl { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  .nt { min-width: 0; border-inline-start: 2px solid var(--line2); padding-inline-start: 6px; line-height: 1.4; }
+  .nt .nhead { display: flex; align-items: baseline; gap: 8px; }
+  .nt .ntext { flex: 1; min-width: 0; color: var(--text); font-size: var(--font-size-xs); overflow-wrap: anywhere; display: -webkit-box;
+    -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  .nt .nat { flex: none; }
+  .nt .meta { font-variant-numeric: tabular-nums; }
   .nt .mk { font-weight: 700; }
   .nt[data-state='handed'] .mk { color: var(--status-done); }
   .nt[data-state='refused'] .mk { color: var(--status-failed); }
   .nt[data-state='refused'] .ntext { color: var(--text-2); }
   .nt[data-state='waiting'] .mk { color: var(--text-muted); }
-  .nlife { margin-top: 2px; }
+  .nlife { margin-top: 2px; line-height: 1.4; }
 `;

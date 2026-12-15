@@ -96,7 +96,9 @@ describe('ca-pipeline-graph', () => {
     const plan = reviewRun({ a: 1, b: 1 }, { calls: true });
     plan.flow_calls![0]!.arrivals = [{ number: 0, items: [{ key: 'report', row: null }], chosen_anew: null }];
     const { root } = await graph(plan);
-    expect(root.querySelector('.arrivals')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Arrival order report result');
+    const line = root.querySelector('.arrivals')!;
+    expect(line.querySelector('.meta')?.textContent?.trim()).toBe('Arrival order');
+    expect([...line.querySelectorAll('li.ar > span')].map((part) => part.textContent?.trim())).toEqual(['1', 'report', 'result']);
   });
 
   it('selects a node or a mark on a click, and opens a kind node’s tasks on a double click', async () => {
