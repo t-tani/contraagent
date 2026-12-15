@@ -19,6 +19,7 @@ be resumed keeps its session in its `session_dir`, any other in memory.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -463,8 +464,48 @@ class OpencodeBackend(OpencodeKeyAccount, Backend):
         model (`limit.context`): exact. Read with `DEFAULT_ENV`, as a launch runs: no project
         config, so a provider that the `opencode.json` of this process's directory adds is not
         listed."""
-        out = self.run_catalogue(*catalogue.ARGS, env=DEFAULT_ENV)
-        return (catalogue.parse_models(out) or None) if out is not None else None
+        listing = self._listing({})
+        return (dict(listing.windows) or None) if listing is not None else None
+
+    def zero_cost_problem(self, credential: Credential, model: str) -> str | None:
+        """opencode reports what each call cost at the prices of its model catalogue (`cost` in
+        `opencode models --verbose`), so on a model the catalogue prices at 0 every call reports
+        a cost of 0. The prices depend on the login: with a ChatGPT login of the `openai`
+        provider, opencode prices each OpenAI model at 0, and with an OpenAI key at its list
+        price; a gateway's model of a provider opencode does not know has no price, so 0 too.
+        The catalogue is read as a launch as `credential` reads it, with the config and the
+        stored logins of its binding (`bind_credential`): once for each binding, kept for the
+        backend's life, and for a binding that adds nothing (`ambient`, an OAuth login) the
+        read of `models`. None when the catalogue cannot be read, does not list `model`, or the
+        credential cannot bind (the routing check says why)."""
+        if not model:
+            return None
+        try:
+            binding = self.bind_credential(credential, model, env=self._base_env, label="catalogue")
+        except CredentialError:
+            try:  # a secret that is not set here: the prices do not depend on its value
+                binding = self.bind_credential(credential, model, label="catalogue")
+            except CredentialError:
+                return None
+        listing = self._listing(binding.env)
+        if listing is None or model not in listing.unpriced:
+            return None
+        return (
+            f"opencode reports a cost of 0 for each call of {model} as credential {credential.label}: "
+            f"its model catalogue prices the model at 0 for that credential (opencode models --verbose)"
+        )
+
+    def _listing(self, env: Mapping[str, str]) -> catalogue.Listing | None:
+        """`opencode models --verbose` as a launch with `env` (a credential's binding) over
+        `DEFAULT_ENV` lists it, read once for each `env` and kept for the backend's life; None
+        when it cannot be read. Kept by a digest of `env`, which may hold a key."""
+        digest = hashlib.sha256(json.dumps(sorted(env.items())).encode()).hexdigest()[:16]
+
+        def read() -> catalogue.Listing | None:
+            out = self.run_catalogue(*catalogue.ARGS, env={**DEFAULT_ENV, **env})
+            return catalogue.parse(out) if out is not None else None
+
+        return self._once(f"_listing_{digest}", read)
 
 
 #: Providers opencode knows by name (the ones a gateway credential is likely to stand in

@@ -13,6 +13,7 @@ from contraagent.backends import ClaudeBackend, CodexBackend, OmpBackend, Stop
 from contraagent.config import Limits
 from contraagent.engine import RoutingPlan
 from contraagent.testing import StubAgent, writes
+from test_opencode_backend import ZERO_COST, priced_by_login
 
 BUDGET = {"max_turns": 5, "timeout_s": 60}
 
@@ -104,6 +105,39 @@ def test_routing_refuses_a_coding_agent_that_reports_no_cost_on_any_hop():
     ):
         RoutingPlan.build(config, ["w"], backends, declared={"w": {**BUDGET, "max_spend_usd": 5}})
     RoutingPlan.build(config, ["w"], backends, declared={"w": BUDGET})  # no cap: every hop is fine
+
+
+#: A kind on opencode whose failover hop is a model opencode's catalogue prices at 0 under
+#: the stored ChatGPT login (`priced_by_login`), and the same model with an OpenAI key.
+ZERO_HOP = {
+    "defaults": {"agent": "opencode", "model": "opencode/gpt-5.6-luna"},
+    "tasks": {"w": {"fallbacks": [{"agent": "opencode", "model": "openai/gpt-5.6-luna"}]}},
+    "credentials": {"key": {"type": "api_key", "provider": "openai", "key": "env:K"}},
+}
+
+
+def test_routing_refuses_a_route_that_reports_a_cost_of_0_under_a_spend_cap(tmp_path):
+    backend, _ = priced_by_login(tmp_path)
+    backends = {"opencode": backend}
+    with pytest.raises(RoutingError) as raised:
+        RoutingPlan.build(PipelineConfig(ZERO_HOP), ["w"], backends, declared={"w": {**BUDGET, "max_spend_usd": 5}})
+    assert raised.value.errors == [f"w hop 2/2 opencode/openai/gpt-5.6-luna: the task caps its spend (max_spend_usd 5), and {ZERO_COST}"]
+    # No spend cap: every hop is fine, as on Codex and agy also with a `max_budget_usd`, which does not hold there.
+    for declared in (BUDGET, {**BUDGET, "max_budget_usd": 5}):
+        RoutingPlan.build(PipelineConfig(ZERO_HOP), ["w"], backends, declared={"w": declared})
+    keyed = {**ZERO_HOP, "tasks": {"w": {"fallbacks": [{"agent": "opencode", "model": "openai/gpt-5.6-luna", "credential": "key"}]}}}
+    RoutingPlan.build(PipelineConfig(keyed), ["w"], backends, declared={"w": {**BUDGET, "max_spend_usd": 5}})  # the list price
+
+
+def test_check_reports_a_route_that_reports_a_cost_of_0_under_a_spend_cap(tmp_path):
+    backend, _ = priced_by_login(tmp_path)
+    task = count(max_spend_usd=1)
+    config = PipelineConfig({"defaults": {"agent": "opencode", "model": "openai/gpt-5.6-luna"}})
+    report = Pipeline(config, backends={"opencode": backend}, cwd=tmp_path).check(lambda: task("a"))
+    assert not report.ok and (
+        f"routing: count hop 1/1 opencode/openai/gpt-5.6-luna: the task caps its spend (max_spend_usd 1), and {ZERO_COST}" in report.errors
+    ), report.errors
+    assert Pipeline(config, backends={"opencode": backend}, cwd=tmp_path).check(lambda: count(max_budget_usd=1)("a")).ok
 
 
 def test_check_shows_the_kind_s_spend_cap(tmp_path):

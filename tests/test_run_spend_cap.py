@@ -25,6 +25,7 @@ from contraagent.config import KindConfig, Limits, Route
 from contraagent.engine import AgentRunner, RetryingRunner, Router, RoutingPlan, TaskAdapter
 from contraagent.monitor import Monitor
 from contraagent.testing import StubAgent, writes
+from test_opencode_backend import ZERO_COST, priced_by_login
 
 BUDGET = {"max_turns": 5, "timeout_s": 60}
 
@@ -680,6 +681,24 @@ def test_routing_refuses_a_coding_agent_that_reports_no_cost_for_every_kind_unde
         RoutingPlan.build(config, ["w"], backends, declared=declared)
     unchecked = PipelineConfig({"defaults": {"agent": "claude"}, "tasks": {"w": {"fallbacks": [{"agent": "codex", "model": "gpt-y"}]}}})
     RoutingPlan.build(unchecked, ["w"], backends, declared=declared)  # no cap: every hop is fine
+
+
+def test_routing_refuses_a_route_that_reports_a_cost_of_0_for_every_kind_under_a_run_spend_cap(tmp_path):
+    """opencode on a model its catalogue prices at 0 for the credential's login (`priced_by_login`):
+    the kind's own route, and the route of a task call that names such a credential."""
+    backend, _ = priced_by_login(tmp_path)
+    credentials = {"key": {"type": "api_key", "provider": "openai", "key": "env:K"}}
+    defaults = {"agent": "opencode", "model": "openai/gpt-5.6-luna", "max_run_spend_usd": 5}
+    declared = {"w": {**BUDGET, "max_budget_usd": 1}}
+    refusal = f"the run caps its spend (max_run_spend_usd 5), and {ZERO_COST}"
+    ambient = PipelineConfig({"defaults": defaults, "credentials": credentials})
+    with pytest.raises(RoutingError) as raised:
+        RoutingPlan.build(ambient, ["w"], {"opencode": backend}, declared=declared)
+    assert raised.value.errors == [f"w hop 1/1 opencode/openai/gpt-5.6-luna: {refusal}"]
+    keyed = PipelineConfig({"defaults": {**defaults, "credential": "key"}, "credentials": credentials})
+    plan = RoutingPlan.build(keyed, ["w"], {"opencode": backend}, declared=declared)  # an OpenAI key: the list price
+    assert plan.call_problems("w", "key") == []
+    assert plan.call_problems("w", "ambient") == [f"hop 1/1 opencode/openai/gpt-5.6-luna: {refusal}"]
 
 
 def test_a_kind_with_no_cost_cap_is_refused_under_a_run_spend_cap(tmp_path):

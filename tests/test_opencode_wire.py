@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from contraagent._internal.backends.opencode import catalogue
 from contraagent._internal.backends.opencode.wire import EventReader, normalize_event, refusal_in_log
 from contraagent.backends import Launch, Stop, normalize_stream_line
 
@@ -123,6 +124,16 @@ def test_a_recorded_launch_reports_its_peak_context(version):
     tokens = [e["part"]["tokens"] for e in events(version) if e.get("type") == "step_finish"]
     want = max(t["input"] + t["cache"]["read"] + t["cache"]["write"] for t in tokens)
     assert result.peak_context == want >= result.usage.resident > 0
+
+
+def test_a_launch_on_a_model_the_catalogue_prices_at_0_reports_0_for_each_call():
+    """The recording of 1.19.0 ran GPT-5.6 Luna through opencode's own OpenAI login (a ChatGPT
+    plan), and opencode's catalogue there prices that model at 0 (`models-verbose.txt`): each
+    call reports a cost of 0, whatever it used, so no cost cap could count it
+    (`OpencodeBackend.zero_cost_problem`)."""
+    result = read(events("1.19.0"))
+    assert result.cost_usd == 0 and all(c.input + c.output > 0 for c in result.usage.calls) and len(result.usage.calls) == 3
+    assert "openai/gpt-5.6-luna" in catalogue.parse((FIXTURES / "1.19.0" / "models-verbose.txt").read_text()).unpriced
 
 
 def test_a_launch_that_reports_no_call_has_no_peak_context():

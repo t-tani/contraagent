@@ -25,8 +25,9 @@ and `[defaults]` refuses it.
 
 Refused before anything launches: a kind with no turn or time budget anywhere,
 an effort the coding agent's CLI does not accept, an unknown agent in a chain,
-under a [run spend cap](#budgets) a kind with no cost cap or a hop on a coding agent that
-reports no cost, and any credential problem (below). A `[tasks.<name>]` table that names no task
+under a [spend cap or a run spend cap](#budgets) a hop on a coding agent that reports no cost
+or a hop that reports a cost of 0 for every call, under a run spend cap a kind with no cost
+cap, and any credential problem (below). A `[tasks.<name>]` table that names no task
 of the flow is reported, not fatal: one config file often serves several flows,
 but it may be a typo.
 
@@ -46,7 +47,8 @@ seconds above 0, so every launch has a deadline. `max_budget_usd` caps
 a launch's cost as the coding agent reports it: Claude Code enforces it itself;
 on omp, opencode and pi contraagent sums the cost the agent reports for each API
 call and ends the launch (`budget`) once it passes the cap; Codex and agy report no
-cost, so the cap does not hold there. [Coding agents](agents.md) has each agent's
+cost, so the cap does not hold there, nor on a hop that reports a cost of 0 for every call,
+which a paragraph below explains. [Coding agents](agents.md) has each agent's
 budgets in one table. Every key: the reference at the end.
 
 `max_spend_usd` (in a task table or `agent_task(...)`) caps what one task's launches cost
@@ -57,7 +59,8 @@ launches, and the task ends on the result of its last launch, its reason naming 
 (`4.1 USD of the task, max_spend_usd 4`). A coding agent reads its cost after each API
 call, so a task can go past its cap by what one call costs, but no further. Codex and agy
 report no cost, so a kind with a `max_spend_usd` is refused before anything launches
-when a hop of its chain runs on one of them. The spend counts the attempts of one run: a
+when a hop of its chain runs on one of them, or on a hop that reports a cost of 0 for every
+call. The spend counts the attempts of one run: a
 resume that runs the task again starts its spend from nothing.
 
 `max_run_spend_usd` (in `[defaults]`, or `Pipeline(max_run_spend_usd=)`, which outranks it)
@@ -110,8 +113,23 @@ A run spend cap needs a cost cap on every kind, and a cost on every launch. A ki
 neither `max_spend_usd` nor `max_budget_usd` is refused before anything launches, and
 `contraagent check` reports it: each round of it would reserve all that the run has left,
 so the run's launches would run one at a time. Codex and agy report no cost, so under a run
-spend cap a hop on one of them is refused for every kind. Each session's first prompt says
+spend cap a hop on one of them is refused for every kind, and so is a hop that reports a cost
+of 0 for every call. Each session's first prompt says
 what the session may spend, when its launch has a cost cap.
+
+A cost cap counts the cost that the coding agent reports, so a hop that reports a cost of 0
+for every call is treated as a hop on Codex or agy: it is refused before anything launches for
+a kind with a `max_spend_usd`, and for every kind under a run spend cap, and a `max_budget_usd`
+alone does not hold there. `contraagent check` reports the refusal
+(`the task caps its spend (max_spend_usd 4), and opencode reports a cost of 0 for each call of
+openai/gpt-5.6-luna as credential ambient: ...`). opencode reports what each call cost at the
+prices of its model catalogue (`opencode models --verbose`), which contraagent reads as a
+launch with the hop's credential reads it. With a ChatGPT login of the `openai` provider, the
+catalogue prices every OpenAI model at 0, so the hop is refused under a spend cap with the
+`ambient` credential and with a `subscription` credential of that login. With an OpenAI key
+(`api_key`) it prices them at their list prices, and the hop is accepted. The catalogue also
+prices opencode's free models at 0, and a model of a gateway whose provider opencode does not
+know. pi with the same ChatGPT login, Claude Code and omp report the models' list prices.
 
 `max_emitted` (in a task table or `agent_task(...)`) caps the rows a task of a kind that
 emits rows may emit, its hops and attempts in one invocation of the run together; a Python

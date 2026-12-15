@@ -149,7 +149,7 @@ def test_omp_s_catalogue_lists_each_model_s_window():
 def test_opencode_s_catalogue_lists_each_model_s_window():
     """`opencode models --verbose`, as opencode 1.19.0 prints it: `limit.context`, not `limit.input`."""
     models = opencode_models((FIXTURES / "opencode" / "1.19.0" / "models-verbose.txt").read_text())
-    assert models == {"opencode/gpt-5.6-luna": 1_050_000, "opencode-go/claude-haiku-5-5": 1_000_000}
+    assert models == {"opencode/gpt-5.6-luna": 1_050_000, "opencode-go/claude-haiku-5-5": 1_000_000, "openai/gpt-5.6-luna": 400_000}
     assert opencode_models("opencode/a\nopencode/b\n") == {"opencode/a": None, "opencode/b": None}  # the plain list
 
 

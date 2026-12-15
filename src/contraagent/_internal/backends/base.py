@@ -203,7 +203,8 @@ class Backend(abc.ABC):
     watched_limits: frozenset[str] = frozenset()
     #: Whether the coding agent reports what a launch cost (`LaunchResult.cost_usd`). A kind
     #: with a spend cap (`max_spend_usd`) is refused on a route of one that does not, before
-    #: anything launches: its launches' cost could not be counted.
+    #: anything launches: its launches' cost could not be counted. A route on which it reports
+    #: a cost of 0 for every call says so by `zero_cost_problem`.
     reports_cost: bool = True
     #: A plugin's rendered hooks file (`contraagent plugin render`) whose Stop hooks this agent
     #: runs as Claude Code does: one that exits 2 sends its words back and the agent continues
@@ -228,6 +229,20 @@ class Backend(abc.ABC):
         `Bash(rm:*)`), or None when it can. The routing check refuses a route whose
         agent cannot (`[tasks.<kind>].disallowed_tools`). By default it cannot."""
         return f"{cls.name} has no way to deny a tool {DENY_POINTER}" if denied else None
+
+    def zero_cost_problem(self, credential: Credential, model: str) -> str | None:
+        """Why a launch of `model` as `credential` reports a cost of 0 for every API call,
+        whatever the call used, or None when its calls report what they cost or the agent
+        cannot tell (the default). A spend cap counts the cost the agent reports, so the
+        routing check refuses such a route for a kind with a `max_spend_usd`, and for every kind
+        under a run spend cap (`max_run_spend_usd`), before anything launches, as it refuses an
+        agent that `reports_cost` no cost; a `max_budget_usd` does not hold there.
+
+        Asked of each route under a spend cap as a run is routed and by `contraagent check`:
+        an answer comes from local state, or from a read the backend keeps (its catalogue,
+        `models`). opencode's says that its model catalogue prices the model at 0 for the
+        credential's login."""
+        return None
 
     @abc.abstractmethod
     def argv(self, launch: Launch) -> list[str]:

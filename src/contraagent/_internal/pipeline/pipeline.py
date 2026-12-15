@@ -459,8 +459,9 @@ class Pipeline:
         are deferred (`run_spend`), to run on a resume with a larger cap or none. A resume counts
         what the earlier invocations spent (`spend.jsonl`); a run resumed from another
         (`resume_from`) starts from nothing. Every kind of the run needs a `max_spend_usd` or a
-        `max_budget_usd`, and runs only on coding agents that report a cost
-        (`contraagent docs routing`, Budgets).
+        `max_budget_usd`, and runs only on routes that report what each call cost: not on a
+        coding agent that reports no cost, nor on one that reports 0 for every call of the
+        route's model (`contraagent docs routing`, Budgets).
         `quota_rule(credential, reading)`: a reason the credential rests now, or None, given its
         latest quota reading (`QuotaReading`), or the reason and when the rest ends
         (`(reason, datetime)`); beside the config's own caps

@@ -1002,6 +1002,9 @@ class ReplayAgent(Backend):
     def _account_in(self, cwd: Path, credential: Credential, model: str = "") -> str:
         return self.real._account_in(cwd, credential, model) if self.real is not None else ""
 
+    def zero_cost_problem(self, credential: Credential, model: str) -> str | None:
+        return self.real.zero_cost_problem(credential, model) if self.real is not None else None
+
     def catalogue(self) -> set[str] | None:
         return self.real.catalogue() if self.real is not None else None
 

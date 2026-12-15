@@ -1351,6 +1351,7 @@ class Backend(abc.ABC)
     def watch_stderr(self, launch: Launch) -> Sink | None
     watched_limits: frozenset[str] = frozenset()
     wire: ModuleType | None = None
+    def zero_cost_problem(self, credential: Credential, model: str) -> str | None
 
 class CallEmits(RecordModel)
     json_schema: dict[str, Any] = Field(default_factory=dict)
@@ -1839,6 +1840,7 @@ class OpencodeBackend(OpencodeKeyAccount, Backend)
     def watch_stderr(self, launch: Launch) -> Sink | None
     watched_limits: frozenset[str] = frozenset({'max_budget_usd', 'context_budget'})
     wire: ModuleType | None = opencode_wire
+    def zero_cost_problem(self, credential: Credential, model: str) -> str | None
 
 class PiBackend(OpencodeKeyAccount, Backend)
     def __init__(
