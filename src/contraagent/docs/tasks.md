@@ -1812,7 +1812,10 @@ reason names the cap. When the credential of the hop rests now, the hop is passe
 attempt goes on in a fresh session on the next hop. When every hop rests, the task is deferred,
 as a task is that launches nothing. A 429 of the answer round and its success reach the kind's
 breaker, and an answer round that fails moves the task to the next hop, as a launch of any hop
-does; the task's retries apply after the last hop.
+does; the task's retries apply after the last hop. On a hop whose credential is a pool, the
+answer round is a round of the member its session ran on: a 429 cools that member down, and a
+refused credential rests it, as in any round of the hop, and the attempt goes on in a fresh
+session on the pool's next member before the hop counts as rate limited.
 
 A resumed session reads its whole conversation again. Each answer round therefore costs the
 input tokens of the conversation so far, a large part of them at the price of cached input on

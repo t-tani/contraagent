@@ -391,7 +391,10 @@ def test_a_new_run_uid_sends_the_run_again(runs):
 
 def write_task_logs(run: Path, key: str) -> tuple[Path, Path]:
     """Task `key`'s emitted rows (two, one life still going) and notices (one handed, one of
-    flow code refused), as a run writes them; their paths."""
+    flow code refused), as a run writes them, its call file saying that its kind emits rows;
+    their paths."""
+    call = run / layout.task_entry(layout.CALLS, key)
+    call.write_text(json.dumps({**json.loads(call.read_text()), "emits": {"log": "", "json_schema": {}}}))
     rows, notices = run / layout.emitted(key), run / layout.notices(key)
     rows.parent.mkdir(exist_ok=True)
     notices.parent.mkdir(exist_ok=True)

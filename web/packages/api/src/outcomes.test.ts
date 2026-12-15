@@ -75,6 +75,13 @@ describe('outcomeOf', () => {
     expect(problems(o).partial.map((t) => t.key)).toEqual(['a']);
   });
 
+  it('a task that waits for an answer is neither running nor waiting, whatever its earlier attempts did', () => {
+    expect(outcomeOf({ state: 'asked' }, [])).toBe('asked');
+    expect(outcomeOf({ state: 'asked' }, [row('a', 'error', 0)])).toBe('asked');
+    const o = taskOutcomes([], { nodes: [node('a', 'asked')], groups: [] });
+    expect(outcomeCounts(o)).toMatchObject({ asked: 1, waiting: 0, running: 0, total: 1 });
+  });
+
   it('without rows, the plan state decides', () => {
     expect(outcomeOf(undefined, [])).toBe('waiting');
     expect(outcomeOf({ state: 'blocked' }, [])).toBe('not_started');

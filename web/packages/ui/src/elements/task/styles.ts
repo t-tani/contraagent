@@ -146,6 +146,22 @@ export const taskViewStyles = css`
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-top: 0.15em; }
   }
 
+  /* The questions: the emitted rows' table, a question and its answer two lines of JSON at most, the answer's state and its
+     handing in words after a mark in its status colour, the handing kept on one line. */
+  .asks .ev.jmono { -webkit-line-clamp: 2; line-clamp: 2; }
+  .asks .ev.refused { color: var(--text-muted); }
+  .asks th.hd, .asks td.hd { width: 1%; white-space: nowrap; }
+  .asks td.hd { color: var(--text-2); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
+  .asks .st .mk { font-weight: 700; }
+  .asks .st[data-state='handed'] .mk { color: var(--status-done); }
+  .asks .st[data-state='refused'] .mk { color: var(--status-failed); }
+  .asks .st[data-state='waiting'] .mk { color: var(--text-muted); }
+  .asks .st[data-state='asked'] .mk { color: var(--status-attention); }
+  /* a phone: the handing is one more line of its row's block, as wide as the block */
+  @container (max-width: 560px) {
+    .asks td.hd { width: auto; }
+  }
+
   /* The notices: a short timeline in the rest about the task, a notice its text (two lines at most, the time at the end of
      the first), then who sent it and what became of it, its mark in its status colour. */
   .notices { margin-top: 10px; }

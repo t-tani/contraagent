@@ -34,10 +34,11 @@ export const retriedKeys = (rows: readonly JournalRow[]): Set<string> => new Set
 /**
  * The corrections of an attempt: each time its output's failed checks went back to the
  * agent session, by the stop hook within a round (`hook_errors`) or in a correction
- * round (`rounds` after the first). `max_corrections` bounds this count.
+ * round (`rounds` after the first, but the continuation rounds and the answer rounds).
+ * `max_corrections` bounds this count.
  */
-export const correctionCount = (r: Pick<JournalRow, 'rounds' | 'hook_errors'>): number =>
-  Math.max((r.rounds ?? 1) - 1, 0) + (r.hook_errors ?? []).length;
+export const correctionCount = (r: Pick<JournalRow, 'rounds' | 'hook_errors' | 'continuations' | 'answer_rounds'>): number =>
+  Math.max((r.rounds ?? 1) - 1 - (r.continuations ?? 0) - (r.answer_rounds ?? 0), 0) + (r.hook_errors ?? []).length;
 
 /** A row whose output was sent back to the agent at least once (a correction). */
 export const hadFixup = (r: JournalRow): boolean => correctionCount(r) > 0;

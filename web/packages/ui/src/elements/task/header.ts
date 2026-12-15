@@ -62,6 +62,7 @@ import { tagChips, type TranscriptTag } from '@contraagent/elements/transcript';
 import { correctionCount } from '../../adapters/filters.js';
 import { checkMessage } from '../../adapters/transcript/rounds.js';
 import { agentLabel, launchWho, whoTags, type Who } from '../../adapters/transcript/who.js';
+import { questionNumber } from '../../words/asks.js';
 import { correctionsOf, hadSession, isPy, notStartedWhy, stateOf, type TaskContext } from './context.js';
 import { noticesSection } from './notices.js';
 
@@ -77,7 +78,15 @@ const SHOWN_KEYS = new Set([
   'row_extras',
   'emitted',
   'notices',
+  'asks',
 ]);
+
+/** The question a task that waits for an answer waits on: its latest life's newest question with no answer, `Question #2 | {"tests": ...}`; '' when the run has not told it yet. */
+function awaitedQuestion(c: TaskContext): string {
+  const latest = Math.max(...c.asks.map((q) => q.life));
+  const q = c.asks.findLast((a) => a.life === latest && !a.answer);
+  return q ? facts(questionNumber(q.number + 1), JSON.stringify(q.question)) : '';
+}
 
 /** What happened to a task, as its header says it (`verdict`). */
 interface Verdict {
@@ -104,6 +113,8 @@ function verdict(c: TaskContext): Verdict {
   switch (state) {
     case 'running':
       return { head: msg('Running'), why: '', tone: 'neutral' };
+    case 'asked':
+      return { head: msg('Waiting for an answer'), why: awaitedQuestion(c), tone: 'attention' };
     case 'waiting': {
       const node = c.plan?.nodes.find((n) => n.key === c.detail.key);
       const why = node?.deferred ? deferredText(node.deferred_cause, node.deferred, deferredIn(c.plan, node.deferred_cause)) : '';

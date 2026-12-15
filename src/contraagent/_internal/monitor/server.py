@@ -23,7 +23,7 @@ one never holds the other endpoints back; the views a run feed sends are read of
 event loop.
   /api/openapi.json                  this contract as OpenAPI (also `openapi.json` here)
   /events?run=<run>                  SSE, RunEvent: journal / procs / plan / outputs / forecast / cursor / panel:<name>,
-                                     emitted / notices (a task's rows and notices), and `ready` once the first
+                                     emitted / notices / asks (a task's rows, notices and questions), and `ready` once the first
                                      round (the journal replay) is out
   /events/stream?run=&key=<key>      SSE, StreamMessage: one transcript, tailed live; `id:` is the line
                                      offset after each message, `Last-Event-ID` or `from=N` resumes there
@@ -96,11 +96,11 @@ from contraagent._internal.commandline import (
     base_path as _base_path,
 )
 from contraagent._internal.monitor import api, export
-from contraagent._internal.monitor.core import Monitor
+from contraagent._internal.monitor.core import Monitor, ask_timeline, notice_timeline
 from contraagent._internal.monitor.export import STATIC
 from contraagent._internal.monitor.trends import Period, PeriodError
 from contraagent._internal.monitor.views import VIEWS, View, serialize
-from contraagent._internal.runs import layout
+from contraagent._internal.runs import emitted, layout, notices
 from contraagent._internal.runs.names import BadName, is_plain
 from contraagent._internal.runs.source import LogPosition
 
@@ -201,7 +201,7 @@ async def run_feed(monitor: Monitor, run: str, is_disconnected: Callable[[], Awa
     included) and ends with `ready`. The journal goes row by row and the cursor is
     `null` for a run that keeps none; the other views are as their endpoints answer them
     (`VIEWS`). A task's emitted rows go by the feed's place in their log (`_TaskLogs`),
-    its notices whole."""
+    its notices and its questions whole."""
     jpos, replayed = 0, False
     sigs: dict[str, str] = {}
     logs = _TaskLogs()
@@ -256,39 +256,59 @@ async def run_feed(monitor: Monitor, run: str, is_disconnected: Callable[[], Awa
 
 
 class _TaskLogs:
-    """What one client's run feed sent of the tasks' emitted rows and notices: each log's
-    size when it was read, the place the feed read an emitted rows log up to, and each
-    task's notices as sent."""
+    """What one client's run feed sent of the tasks' emitted rows, notices and questions:
+    each log's size when it was read, the place the feed read an emitted rows log up to, the
+    questions read of it, and each task's notices and questions as sent."""
 
     def __init__(self) -> None:
         self.sizes: dict[str, int] = {}
         self.at: dict[str, LogPosition] = {}
         self.sent: dict[str, str] = {}
+        self.questions: dict[str, list[emitted.Asked]] = {}
+        self.asks_sent: dict[str, str] = {}
 
     def messages(self, monitor: Monitor, run: str, plan: dict[str, Any]) -> list[dict[str, str]]:
         """The messages of the logs that changed since the last call (`Monitor._task_logs`):
         `emitted` with the rows of the lines written since, under their lives
         (`Monitor._emitted_from`), every row the first time; `notices` with every notice of
-        the task, when they are not those sent. A log smaller than it was is another one,
-        read again from its start: a reader that adds only the rows it does not hold (by
-        life and seq) loses none and holds none twice."""
+        the task, when they are not those sent; `asks` with every question of a task that
+        asked any, each with its answer (`ask_timeline`), when its emitted rows log brought a
+        question or its notices log changed, and they are not those sent. A log smaller than
+        it was is another one, read again from its start: a reader that adds only the rows it
+        does not hold (by life and seq) loses none and holds none twice."""
         out = []
+        changed: dict[str, notices.NoticeLog | None] = {}  # the tasks whose questions may have changed, and their notices log as read
         for key, log, size in monitor._task_logs(run, plan):
             if self.sizes.get(log) == size:
                 continue
             if size < self.sizes.get(log, -1):
                 self.at.pop(log, None)
+                if log == layout.emitted(key):
+                    self.questions.pop(key, None)
             self.sizes[log] = size
             if log == layout.emitted(key):
-                lives, self.at[log] = monitor._emitted_from(run, key, self.at.get(log, LogPosition(0, 0)))
+                lives, questions, self.at[log] = monitor._emitted_from(run, key, self.at.get(log, LogPosition(0, 0)))
                 if lives:
                     out.append({"event": "emitted", "data": serialize(api.TaskEmitted, {"key": key, "lives": lives})})
+                if questions:
+                    self.questions.setdefault(key, []).extend(questions)
+                    changed.setdefault(key, None)
             else:
-                held = monitor._task_notices(run, key)
+                notice_log = monitor._notice_log(run, key)
+                held = notice_timeline(notice_log)
+                changed[key] = notice_log
                 text = serialize(api.TaskNotices, {"key": key, "notices": held})
                 if text != self.sent.get(key) and (held or key in self.sent):  # no message for a log of no notice
                     self.sent[key] = text
                     out.append({"event": "notices", "data": text})
+        for key, notice_log in changed.items():
+            if key not in self.questions:
+                continue
+            asked = ask_timeline(self.questions[key], notice_log if notice_log is not None else monitor._notice_log(run, key))
+            text = serialize(api.TaskAsks, {"key": key, "asks": asked})
+            if text != self.asks_sent.get(key):
+                self.asks_sent[key] = text
+                out.append({"event": "asks", "data": text})
         return out
 
 

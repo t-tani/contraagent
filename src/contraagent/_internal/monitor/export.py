@@ -247,6 +247,7 @@ def export(
                 "row_extras": row_extras(rows),
                 "emitted": monitor._task_emitted(run, key),
                 "notices": monitor._task_notices(run, key),
+                "asks": monitor._task_asks(run, key),
             }
             if monitor.task_detail_fn is not None:
                 try:

@@ -503,10 +503,13 @@ none. The forecast (`/api/runs/<run>/forecast`, `Forecast`) reads the run of the
 same flow (`run.json` `flow`) that finished last before this one started: by tail
 key, its tasks less those this run has created, with their wall time and cost. One
 task's detail (`/api/runs/<run>/task/<key>`, `TaskDetail`) holds the rows it emitted, by
-life (`emitted`), and its notices in the order of their log (`notices`); the run's live
-feed (`/events?run=`) sends each task's rows as they are emitted (`EmittedMessage`, every
-row on connect and then each new one) and its notices whole whenever they change
-(`NoticesMessage`). A file of flow code under the run's working directory (`run.json`
+life (`emitted`), its notices in the order of their log (`notices`), and the questions it
+asked, each with its answer and the sessions that were handed it (`asks`, `TaskAsk`); the
+run's live feed (`/events?run=`) sends each task's rows as they are emitted (`EmittedMessage`,
+every row on connect and then each new one), and its notices and its questions whole whenever
+they change (`NoticesMessage`, `AsksMessage`). While the run lives, a task that waits for the
+answer to its question has the plan state `asked`, and the list of runs counts it apart
+(`TaskCounts.asked`). A file of flow code under the run's working directory (`run.json`
 `cwd`) is given relative to it. Its page is built from two npm packages that
 work in any page or framework: `@contraagent/api` (the typed client, live feeds
 and store) and `@contraagent/ui` (the monitor and each of its views as web

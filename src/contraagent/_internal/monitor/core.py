@@ -414,7 +414,8 @@ class Monitor:
         self._digests: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}  # run -> (signature, digest)
         self._infos: dict[str, tuple] = {}  # run -> (run.json's stat, run.json)
         self._shapes: dict[str, tuple[tuple, dict]] = {}  # run -> (its plan's and journal's stats, `run_shape`)
-        self._run_rows: dict[str, tuple[tuple, dict[str, Any] | None]] = {}  # run -> (what its row was made of, the row)
+        # run -> (what its row was made of, the row, the notices logs its counts watch with their sizes)
+        self._run_rows: dict[str, tuple[tuple, dict[str, Any] | None, tuple[tuple[str, int], ...]]] = {}
         # The views kept between requests (`_kept`): (view, run) -> (what it was made of, the
         # value), and the lock of each, so one caller makes it at a time.
         self._views: OrderedDict[tuple[str, str], tuple[Any, Any, float]] = OrderedDict()  # ..., and when it was last checked
@@ -445,7 +446,8 @@ class Monitor:
 
     def runs(self) -> list[dict[str, Any]]:
         """One row per run directory, newest activity first. A run's row is made again
-        only when a record it is made of changed, or whether it runs, or what runs in it."""
+        only when a record it is made of changed, or whether it runs, or what runs in it, or
+        the notices log of a task it counts as waiting for an answer (`_awaiting_answers`)."""
         out: list[dict[str, Any]] = []
         live = self.liveness.live()
         unresponsive = self.liveness.unresponsive()
@@ -453,9 +455,10 @@ class Monitor:
             running = frozenset(_running_keys(self.liveness.snapshot(run))) if run in live else None
             sig = (tuple(self.source.stat(run, name) for name in _ROW_RECORDS), running)
             held = self._run_rows.get(run)
-            if held is None or held[0] != sig:
-                row = self._run_row(run, live=running is not None)
-                held = (sig, row)
+            if held is None or held[0] != sig or any(self.source.size(run, log) != size for log, size in held[2]):
+                watched: list[tuple[str, int]] = []
+                row = self._run_row(run, live=running is not None, watched=watched)
+                held = (sig, row, tuple(watched))
                 if row is not None and row["attempts"]:  # one with no journal row shows its latest activity
                     self._run_rows[run] = held
             if held[1] is not None:
@@ -463,9 +466,9 @@ class Monitor:
         out.sort(key=lambda r: r["last_ts"], reverse=True)
         return out
 
-    def _run_row(self, run: str, live: bool) -> dict[str, Any] | None:
+    def _run_row(self, run: str, live: bool, watched: list[tuple[str, int]] | None = None) -> dict[str, Any] | None:
         """A run's row of `runs`, but whether it runs or stopped reporting; None for a run
-        with nothing to show yet."""
+        with nothing to show yet. `watched`: as `_task_counts` takes it."""
         info = self.source.info(run) or {}
         n = ok = partial = not_run = 0
         cost: float | None = None
@@ -505,7 +508,7 @@ class Monitor:
             "ok": ok,
             "partial": partial,
             "not_run": not_run,
-            "tasks": self._task_counts(run, live=live),
+            "tasks": self._task_counts(run, live=live, watched=watched),
             "cost_usd": round(cost, 6) if cost is not None else None,
             "tokens": tokens,
             **_first_last(readings),
@@ -560,12 +563,13 @@ class Monitor:
             ]
         return out
 
-    def _task_counts(self, run: str, live: bool = False) -> dict[str, Any]:
+    def _task_counts(self, run: str, live: bool = False, watched: list[tuple[str, int]] | None = None) -> dict[str, Any]:
         """Tasks (not attempts) by how they ended, from the plan's states: the
-        same numbers the run's own page shows. Running tasks are looked up only
-        for a run that is `live`; a task deferred, or queued in a run that is not
-        live, is `not_run` (it will not run), and only a live run's queued tasks wait."""
-        names = ("total", "done", "partial", "failed", "not_started", "running", "waiting", "not_run", "skipped", "cancelled")
+        same numbers the run's own page shows. Running tasks, and those that wait for an
+        answer, are looked up only for a run that is `live`; a task deferred, or queued in a
+        run that is not live, is `not_run` (it will not run), and only a live run's queued
+        tasks wait. `watched`: as `_plan` takes it."""
+        names = ("total", "done", "partial", "failed", "not_started", "running", "asked", "waiting", "not_run", "skipped", "cancelled")
         counts: dict[str, int] = dict.fromkeys(names, 0)
         name = {
             "done": "done",
@@ -574,13 +578,15 @@ class Monitor:
             "blocked": "not_started",
             "skipped": "skipped",
             "cancelled": "cancelled",
+            "asked": "asked",
         }
-        running = _running_keys(self.liveness.snapshot(run)) if live else set()
+        snap = self.liveness.snapshot(run) if live else {}
+        running = _running_keys(snap)
         # Made here and not kept: the list of runs keeps the counts, not every run's plan.
-        for n in self._plan(run, {})["nodes"]:
+        for n in self._plan(run, {"alive": snap.get("alive")}, watched)["nodes"]:
             counts["total"] += 1
             state = name.get(n["state"], "waiting")
-            if state == "waiting" and n.get("key") in running:
+            if state in ("waiting", "asked") and n.get("key") in running:
                 state = "running"
             elif state == "waiting" and (n.get("deferred") or not live):
                 # Deferred, or queued in a run that is over: it will not run.
@@ -651,12 +657,22 @@ class Monitor:
 
     def plan(self, run: str, live: dict[str, Any] | None = None) -> dict[str, Any]:
         """`_plan`, made again only when a record it is made of changed (`_ROW_RECORDS`),
-        or what runs in the run (from `live`, the run's processes, else this host's). Every
-        caller (each client's feed, the run's endpoint, the list of runs) is given the same
-        value, which none changes."""
+        or what runs in the run, or whether it runs (from `live`, the run's processes, else
+        this host's), or the notices log of a task it holds as waiting for an answer
+        (`_awaiting_answers`). Every caller (each client's feed, the run's endpoint, the list
+        of runs) is given the same value, which none changes."""
         snap = live if live is not None else self.liveness.snapshot(run)
-        sig = (tuple(self.source.stat(run, name) for name in _ROW_RECORDS), frozenset(_running_keys(snap)))
-        return self._kept("plan", run, lambda made: made == sig, lambda previous: (sig, self._plan(run, snap)))
+        sig = (tuple(self.source.stat(run, name) for name in _ROW_RECORDS), frozenset(_running_keys(snap)), bool(snap.get("alive")))
+
+        def current(made: tuple[tuple, tuple[tuple[str, int], ...]]) -> bool:
+            return made[0] == sig and all(self.source.size(run, log) == size for log, size in made[1])
+
+        def make(previous: Any) -> tuple[tuple, dict[str, Any]]:
+            watched: list[tuple[str, int]] = []
+            value = self._plan(run, snap, watched)
+            return (sig, tuple(watched)), value
+
+        return self._kept("plan", run, current, make)
 
     def _kept(
         self, view: str, run: str, current: Callable[[Any], bool], make: Callable[[Any], tuple[Any, Any]], fresh_s: float = 0.0
@@ -706,12 +722,14 @@ class Monitor:
                 self._view_texts[key] = (value, text)
         return text
 
-    def _plan(self, run: str, live: dict[str, Any]) -> dict[str, Any]:
+    def _plan(self, run: str, live: dict[str, Any], watched: list[tuple[str, int]] | None = None) -> dict[str, Any]:
         """The pipeline as a graph: every task ever queued, its dependencies and
         state, plus the groups. `failed` is a task that ran and failed;
         `blocked` is one that did not start because an input was missing or
         off-contract (refused, `invalid_input`), or that waits for such a task
-        or a failed one: it shows where a failure stopped the work.
+        or a failed one: it shows where a failure stopped the work. In a run that is
+        alive (`live`, its processes), `asked` is a task that waits for the answer to a
+        question it asked (`_awaiting_answers`, whose notices logs go to `watched`).
 
         A run with no `plan.jsonl` (an older run, or one not made through
         `Run.queue`) falls back to the journal: finished tasks only, no edges.
@@ -779,6 +797,9 @@ class Monitor:
                     node["rerun"] = str(j["rerun"])
             nodes.append(node)
         by_key = {n["key"]: n for n in nodes}
+        if live.get("alive"):
+            for key in self._awaiting_answers(run, nodes, last, watched if watched is not None else []):
+                by_key[key]["state"] = "asked"
         _block_behind(nodes)
         depth = _levels(nodes, by_key)
         cwd = self._cwd(run)
@@ -986,6 +1007,39 @@ class Monitor:
                 )
         return list(calls.values())
 
+    def _awaiting_answers(
+        self, run: str, nodes: list[dict[str, Any]], last: Mapping[str, dict[str, Any]], watched: list[tuple[str, int]]
+    ) -> list[str]:
+        """The keys of the tasks that wait for the answer to a question (plan state `asked`):
+        of the nodes that do not run, each whose current life of emitted rows (the one its last
+        `began` row names) has not ended and holds a question to which its notices log holds no
+        answer, sent or refused, asked by an attempt that the journal holds no row of: past the
+        last attempt of the journal row that names that life (`emitted_life`). The notices log
+        of each, with its size before it was read, goes to `watched`: an answer appended to it
+        changes the task's state."""
+        logs = set(self.source.logs(run))
+        out: list[str] = []
+        for n in nodes:
+            key = n["key"]
+            log = layout.emitted(key)
+            if n["state"] == "running" or log not in logs:
+                continue
+            rows = emitted.parse(iter_rows(self.source.lines(run, log)[0]))
+            began = [r.life for r in rows if isinstance(r, emitted.Began)]
+            if not began or any(isinstance(r, emitted.Ended) and r.life == began[-1] for r in rows):
+                continue
+            life, j = began[-1], last.get(key)
+            done = int(j.get("attempt") or 0) if j is not None and j.get("emitted_life") == life else -1
+            asked = {(r.life, r.number) for r in rows if isinstance(r, emitted.Asked) and r.life == life and r.attempt > done}
+            if not asked:
+                continue
+            name = layout.notices(key)
+            size = self.source.size(run, name)
+            if not asked <= answered_questions(self._notice_log(run, key)):
+                out.append(key)
+                watched.append((name, size))
+        return out
+
     def _group_name(self, n: dict[str, Any]) -> str:
         """A node's group: the first of `groups` that lists its kind, else its base kind (an
         implementation kind's, `agent_task(implementations=)`), else its `Task.kind`."""
@@ -998,7 +1052,7 @@ class Monitor:
         place = {id(n): i for i, n in enumerate(nodes)}
 
         def tally(sid: str, label: str, members: list[dict[str, Any]]) -> dict[str, Any]:
-            states = ("done", "partial", "failed", "running", "pending", "skipped", "blocked", "cancelled")
+            states = ("done", "partial", "failed", "running", "asked", "pending", "skipped", "blocked", "cancelled")
             c = {s: sum(1 for n in members if n["state"] == s) for s in states}
             return {"id": sid, "label": label, "total": len(members), **c}
 
@@ -1056,6 +1110,7 @@ class Monitor:
             "row_extras": row_extras(rows),
             "emitted": self._task_emitted(run, key),
             "notices": self._task_notices(run, key),
+            "asks": self._task_asks(run, key),
         }
         if self.task_detail_fn is not None:
             try:
@@ -1174,13 +1229,37 @@ class Monitor:
         kind emits none."""
         return self._emitted_from(run, key, LogPosition(0, 0))[0]
 
-    def _emitted_from(self, run: str, key: str, at: LogPosition) -> tuple[list[dict[str, Any]], LogPosition]:
+    def _emitted_from(self, run: str, key: str, at: LogPosition) -> tuple[list[dict[str, Any]], list[emitted.Asked], LogPosition]:
         """The rows task `key` emitted after position `at` of its log, under their lives, each
-        life's end as it is then, and the position after the last complete line read: what
-        the run feed sends of a growing log (`api.EmittedMessage`)."""
+        life's end as it is then, the questions it asked there, and the position after the
+        last complete line read: what the run feed sends of a growing log
+        (`api.EmittedMessage`), and the questions it joins to their answers (`api.AsksMessage`)."""
         log = layout.emitted(check_name(key, "task key"))
         lines, after = self.source.lines_at(run, log, at)
-        return emitted_lives(lines), after
+        rows = emitted.parse(iter_rows(lines))
+        lives = emitted_lives(rows) if self._emits_rows(run, key) else []
+        return lives, [r for r in rows if isinstance(r, emitted.Asked)], after
+
+    def _emits_rows(self, run: str, key: str) -> bool:
+        """Whether task `key`'s kind emits rows: false when its call file says it emits none
+        (`emits`), as for a kind that only asks questions, whose emitted rows log holds lives
+        and questions but no row; true when no call file says (a Python task's)."""
+        try:
+            call = json.loads(self.source.document(run, layout.task_entry(layout.CALLS, key)) or "null")
+        except ValueError:
+            return True
+        return not isinstance(call, dict) or "emits" not in call or call["emits"] is not None
+
+    def _notice_log(self, run: str, key: str) -> notices.NoticeLog:
+        """Task `key`'s notices log as it is now; an empty one when there is none."""
+        lines, _ = self.source.lines(run, layout.notices(check_name(key, "task key")))
+        return notices.parse(list(iter_rows(lines)))
+
+    def _task_asks(self, run: str, key: str) -> list[dict[str, Any]]:
+        """The questions task `key` asked, each with its answer (`api.TaskAsk`): `[]` for a
+        task whose kind asks none."""
+        asked = self._emitted_from(run, key, LogPosition(0, 0))[1]
+        return ask_timeline(asked, self._notice_log(run, key)) if asked else []
 
     def _task_logs(self, run: str, plan: dict[str, Any] | None = None) -> list[tuple[str, str, int]]:
         """Every emitted rows log and notices log of the run's tasks, as (task key, layout name,
@@ -1206,7 +1285,7 @@ class Monitor:
             for node in plan["nodes"]:
                 key = node.get("key")
                 if isinstance(key, str) and key:
-                    keys.setdefault(layout.file_name(key), (key, node.get("state") in ("pending", "running")))
+                    keys.setdefault(layout.file_name(key), (key, node.get("state") in ("pending", "running", "asked")))
             out, now = [], {}
             for log in self.source.logs(run):
                 folder, _, file = log.partition("/")
@@ -1224,9 +1303,9 @@ class Monitor:
 
     def _task_notices(self, run: str, key: str) -> list[dict[str, Any]]:
         """The notices sent to task `key` and those of flow code refused, in the order of its
-        log (`api.TaskNotice`), each sent one with the sessions it was handed to."""
-        lines, _ = self.source.lines(run, layout.notices(check_name(key, "task key")))
-        return notice_timeline(notices.parse(list(iter_rows(lines))))
+        log (`api.TaskNotice`), each sent one with the sessions it was handed to; but the
+        answers, which `_task_asks` joins to their questions."""
+        return notice_timeline(self._notice_log(run, key))
 
     # --- contracts: the files tasks must leave behind ----------------------
 
@@ -1364,6 +1443,8 @@ class Monitor:
         if row is None:
             return ("running" if running else "pending"), None, []
         rounds = row.get("rounds")
+        if isinstance(rounds, int):  # the rounds of checks: a continuation round and an answer round check nothing
+            rounds -= int(row.get("continuations") or 0) + int(row.get("answer_rounds") or 0)
         errors = (row.get("round_errors") or [[]])[-1] if row.get("stop") == "invalid_output" else []
         if row.get("stop") == "invalid_input":
             # the task never started: one of its inputs was off-contract
@@ -1616,12 +1697,13 @@ class Monitor:
             self.source.keep(run, json.dumps({"signature": sig, "digest": dg}))
 
 
-def emitted_lives(lines: Iterable[str]) -> list[dict[str, Any]]:
-    """The lives an emitted rows log's `lines` name, in the order of their numbers, each with
-    the rows the lines hold and whether one of them ends it (`api.EmittedLife`): a life's
-    first `ended` line is its end, as `runs.emitted` reads it."""
+def emitted_lives(rows: Iterable[emitted.Began | emitted.Emitted | emitted.Ended | emitted.Asked]) -> list[dict[str, Any]]:
+    """The lives that the parsed lines of an emitted rows log (`rows`) name, in the order of
+    their numbers, each with the rows the lines hold and whether one of them ends it
+    (`api.EmittedLife`): a life's first `ended` line is its end, as `runs.emitted` reads it. A
+    question is no row (`ask_timeline`)."""
     lives: dict[int, dict[str, Any]] = {}
-    for got in emitted.parse(iter_rows(lines)):
+    for got in rows:
         life = lives.setdefault(got.life, {"life": got.life, "rows": [], "ended": False, "count": None})
         if isinstance(got, emitted.Emitted):
             life["rows"].append({"seq": got.seq, "attempt": got.attempt, "session": got.session, "at": got.at, "row": got.row})
@@ -1633,13 +1715,14 @@ def emitted_lives(lines: Iterable[str]) -> list[dict[str, Any]]:
 def notice_timeline(log: notices.NoticeLog) -> list[dict[str, Any]]:
     """A task's notices log as one list in the order of the log (`api.TaskNotice`): each
     notice sent, with the sessions it was handed to, and each refused notice of flow code at
-    its place among them."""
+    its place among them; but the answers, sent or refused, which are their questions'
+    (`ask_timeline`)."""
     handed: dict[int, list[dict[str, Any]]] = {}
     for h in log.handings:
         for n in h.numbers:
             handed.setdefault(n, []).append({"session": h.session, "point": h.point, "at": h.at})
     out: list[dict[str, Any]] = []
-    refused = sorted(log.refused, key=lambda r: r.sent_before)
+    refused = sorted((r for r in log.refused if r.answers is None), key=lambda r: r.sent_before)
     i = 0
     for n in [*log.notices, None]:
         place = len(log.notices) if n is None else n.number
@@ -1649,10 +1732,55 @@ def notice_timeline(log: notices.NoticeLog) -> list[dict[str, Any]]:
                 {"number": None, "text": r.text, "sender": "flow", "life": r.life, "at": r.at, "refused": r.reason, "length": r.length}
             )
             i += 1
-        if n is not None:
+        if n is not None and n.answers is None:
             sent = {"number": n.number, "text": n.text, "sender": n.sender, "life": n.life, "at": n.at}
             out.append({**sent, "handed": handed.get(n.number, [])})
     return out
+
+
+def _answer_value(text: str) -> dict[str, Any]:
+    """An answer's text as `api.TaskAnswer` holds it: the mark of an answer with no value
+    (`no_value`), else its JSON (`value`), or the text itself when it is no JSON."""
+    if text in (notices.NO_READER, notices.NO_ANSWER):
+        return {"value": None, "no_value": text}
+    try:
+        return {"value": json.loads(text), "no_value": None}
+    except ValueError:
+        return {"value": text, "no_value": None}
+
+
+def ask_timeline(asked: Iterable[emitted.Asked], log: notices.NoticeLog) -> list[dict[str, Any]]:
+    """A task's questions (`asked`, in the order of its emitted rows log), each with its answer
+    in its notices log (`api.TaskAsk`): the first notice sent that names the question's life and
+    number, with the sessions the `ask` tool handed it to; else the first refused one that names
+    them; else none."""
+    handed: dict[int, list[dict[str, Any]]] = {}
+    for a in log.answered:
+        handed.setdefault(a.number, []).append({"session": a.session, "at": a.at})
+    sent: dict[tuple[int, int], notices.Notice] = {}
+    for n in log.notices:
+        if n.answers is not None:
+            sent.setdefault(n.answers, n)
+    refused: dict[tuple[int, int], notices.Refused] = {}
+    for r in log.refused:
+        if r.answers is not None:
+            refused.setdefault(r.answers, r)
+    out: list[dict[str, Any]] = []
+    for q in asked:
+        answer: dict[str, Any] | None = None
+        if (n := sent.get((q.life, q.number))) is not None:
+            answer = {"number": n.number, **_answer_value(n.text), "at": n.at, "handed": handed.get(n.number, []), "refused": None}
+        elif (r := refused.get((q.life, q.number))) is not None:
+            answer = {"number": None, **_answer_value(r.text), "at": r.at, "handed": [], "refused": r.reason}
+        where = {"life": q.life, "number": q.number, "attempt": q.attempt, "session": q.session, "at": q.at}
+        out.append({**where, "question": q.question, "answer": answer})
+    return out
+
+
+def answered_questions(log: notices.NoticeLog) -> set[tuple[int, int]]:
+    """The questions a notices log holds an answer to, sent or refused, by the life of the
+    emitted rows they were asked in and their number there."""
+    return {n.answers for n in log.notices if n.answers is not None} | {r.answers for r in log.refused if r.answers is not None}
 
 
 def row_extras(rows: list[dict[str, Any]]) -> list[str]:

@@ -3542,6 +3542,73 @@
   <target>件数の上限</target>
   <note from="lit-localize">Why a notice was not sent: the task had as many notices as its kind allows</note>
 </trans-unit>
+<trans-unit id="s406d5cbcc1423304">
+  <source>Waiting for an answer</source>
+  <target>回答待ち</target>
+</trans-unit>
+<trans-unit id="s7b8795d4df1ee990">
+  <source>Questions to the flow code and their answers (asks)</source>
+  <target>フローへの質問と回答（asks）</target>
+</trans-unit>
+<trans-unit id="s893054af84e008f4">
+  <source>Asked at</source>
+  <target>時刻</target>
+</trans-unit>
+<trans-unit id="s0291df21479c8a3e">
+  <source>Question #<x id="0" equiv-text="${n}"/></source>
+  <target>質問 #<x id="0" equiv-text="${n}"/></target>
+</trans-unit>
+<trans-unit id="se08af661593eb9c2">
+  <source><x id="0" equiv-text="${n}"/> waiting for an answer</source>
+  <target>回答待ち <x id="0" equiv-text="${n}"/> 件</target>
+</trans-unit>
+<trans-unit id="s81b5ce1e7e4697f1">
+  <source>no reader</source>
+  <note from="lit-localize">An answer with no value: no part of the flow code read the questions of the task</note>
+  <target>受け手なし</target>
+</trans-unit>
+<trans-unit id="s366d0aec3ed672b8">
+  <source>no answer</source>
+  <note from="lit-localize">An answer with no value: nothing else in the run would answer the question</note>
+  <target>回答なし</target>
+</trans-unit>
+<trans-unit id="sa6a92648588602bf">
+  <source>Answer</source>
+  <note from="lit-localize">Column: the answer to a question</note>
+  <target>回答</target>
+</trans-unit>
+<trans-unit id="sb4f593d4c6b311a5">
+  <source>Question</source>
+  <note from="lit-localize">Column: the JSON of a question a task asked</note>
+  <target>質問</target>
+</trans-unit>
+<trans-unit id="s9cac74d0f01dab41">
+  <source>Handed</source>
+  <note from="lit-localize">Column: when an answer was handed to an agent session of the task that asked</note>
+  <target>配信</target>
+</trans-unit>
+<trans-unit id="s305c088da2474ea2">
+  <source>Questions</source>
+  <note from="lit-localize">Tab: the questions a task asked the flow code while it ran</note>
+  <target>質問</target>
+</trans-unit>
+<trans-unit id="outcome-asked">
+  <source>waiting for an answer</source>
+  <note from="lit-localize">The status of a task that stopped and waits, queued, for the answer to a question it asked the flow code</note>
+  <target>回答待ち</target>
+</trans-unit>
+<trans-unit id="seb2333eb90920455">
+  <source>answer round <x id="0" equiv-text="${r.answerNo}"/></source>
+  <target>回答ラウンド <x id="0" equiv-text="${r.answerNo}"/></target>
+</trans-unit>
+<trans-unit id="s2fbdac8f91a4c4f5">
+  <source>Answer round <x id="0" equiv-text="${r.answerNo}"/></source>
+  <target>回答ラウンド <x id="0" equiv-text="${r.answerNo}"/></target>
+</trans-unit>
+<trans-unit id="sb769651cca05c863">
+  <source>same agent session, after an answer</source>
+  <target>回答後の、同じエージェントのセッション</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

@@ -32,7 +32,7 @@ def test_a_run_s_row_is_made_again_only_when_a_record_of_it_changes(tmp_path, mo
     monitor = Monitor(runs)
     made: list[str] = []
     real = monitor._run_row
-    monkeypatch.setattr(monitor, "_run_row", lambda run, live: made.append(run) or real(run, live=live))
+    monkeypatch.setattr(monitor, "_run_row", lambda run, live, watched=None: made.append(run) or real(run, live=live, watched=watched))
     first = monitor.runs()
     assert sorted(made) == ["one", "two"] and {r["run"]: r["attempts"] for r in first} == {"one": 2, "two": 2}
     made.clear()

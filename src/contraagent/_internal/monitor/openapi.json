@@ -989,6 +989,28 @@
         "title": "AgentProcess",
         "description": "One live agent launch: the topmost process of a coding-agent CLI, found by its\n`CONTRAAGENT_*` environment; or, for an agent behind a library-call backend (no\nchild process), the run's own process, from its in-flight marker, with empty\n`cmd`, `full_cmd`, `role`, `model` and `plugin`."
       },
+      "AnswerHanding": {
+        "properties": {
+          "session": {
+            "type": "string",
+            "title": "Session",
+            "description": "the session: one session of the task's coding agent"
+          },
+          "at": {
+            "type": "string",
+            "title": "At",
+            "description": "when (ISO 8601); empty when its line records no time"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "session",
+          "at"
+        ],
+        "title": "AnswerHanding",
+        "description": "One time a session of the task was handed an answer, as its `ask` tool asked for it (an\n`answered` row)."
+      },
       "ArrivalOrder": {
         "properties": {
           "number": {
@@ -1068,6 +1090,26 @@
         ],
         "title": "ArrivalOrderItem",
         "description": "An item an `Arrivals` gave the flow code (`arrivals.jsonl`): a row a task emitted, or the\ntask's result."
+      },
+      "AsksMessage": {
+        "additionalProperties": false,
+        "description": "A task's questions with their answers, whole: on connect those of each task that asked\nany, then a task's again each time they changed (a question asked, or an answer sent,\nrefused or handed to a session).",
+        "properties": {
+          "event": {
+            "const": "asks",
+            "title": "Event",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/TaskAsks"
+          }
+        },
+        "required": [
+          "event",
+          "data"
+        ],
+        "title": "AsksMessage",
+        "type": "object"
       },
       "BlocksBody": {
         "properties": {
@@ -1662,7 +1704,7 @@
               }
             ],
             "title": "Rounds",
-            "description": "rounds it took to pass, when the journal recorded it"
+            "description": "rounds of checks it took to pass, the first and each correction round (not the continuation rounds and the answer rounds), when the journal recorded it"
           },
           "errors": {
             "items": {
@@ -4504,6 +4546,11 @@
             "type": "integer",
             "title": "Running"
           },
+          "asked": {
+            "type": "integer",
+            "title": "Asked",
+            "default": 0
+          },
           "pending": {
             "type": "integer",
             "title": "Pending"
@@ -4679,6 +4726,7 @@
             "enum": [
               "pending",
               "running",
+              "asked",
               "done",
               "partial",
               "failed",
@@ -5308,6 +5356,9 @@
           },
           {
             "$ref": "#/components/schemas/NoticesMessage"
+          },
+          {
+            "$ref": "#/components/schemas/AsksMessage"
           },
           {
             "$ref": "#/components/schemas/PanelMessage"
@@ -6096,6 +6147,160 @@
         "title": "TableColumn",
         "description": "A column of a table body: `id` names the key of each row it shows. `bar`: a bar in\nthe cell, as long as the value against the column's largest. `link`: the key of each\nrow that holds the URL the cell leads to (http or https; any other is no link)."
       },
+      "TaskAnswer": {
+        "properties": {
+          "number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number",
+            "description": "its number among the task's notices, from 0; null for a refused one"
+          },
+          "value": {
+            "title": "Value",
+            "description": "flow code's answer, an instance of the model its kind is answered with; null for an answer with no value"
+          },
+          "no_value": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "no_reader",
+                  "no_answer"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Value",
+            "description": "why the run sent it with no value: `no_reader`, no flow call read the task's questions as it came; `no_answer`, nothing else would answer it; null for flow code's answer"
+          },
+          "at": {
+            "type": "string",
+            "title": "At",
+            "description": "when it was sent or refused (ISO 8601); empty when its line records no time"
+          },
+          "handed": {
+            "items": {
+              "$ref": "#/components/schemas/AnswerHanding"
+            },
+            "type": "array",
+            "title": "Handed",
+            "description": "each session it was handed to, in the order handed"
+          },
+          "refused": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ended",
+                  "full",
+                  "long"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refused",
+            "description": "why it was not sent: `ended`, the life that asked had ended; null for an answer sent"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "number",
+          "at"
+        ],
+        "title": "TaskAnswer",
+        "description": "The answer to a question (`notices/<key>.jsonl`): flow code's, the run's with no value,\nor one refused."
+      },
+      "TaskAsk": {
+        "properties": {
+          "life": {
+            "type": "integer",
+            "title": "Life",
+            "description": "the life of the task's emitted rows it was asked in, from 0"
+          },
+          "number": {
+            "type": "integer",
+            "title": "Number",
+            "description": "its number among the questions of its life, from 0, in the order asked"
+          },
+          "attempt": {
+            "type": "integer",
+            "title": "Attempt",
+            "description": "the attempt of the task that asked it, from 0"
+          },
+          "session": {
+            "type": "string",
+            "title": "Session",
+            "description": "the session that asked it: one session of the task's coding agent"
+          },
+          "at": {
+            "type": "string",
+            "title": "At",
+            "description": "when it was asked (ISO 8601); empty when its line records no time"
+          },
+          "question": {
+            "title": "Question",
+            "description": "the question's JSON, an instance of the model its kind asks with"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskAnswer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "its answer; null while none was sent"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "life",
+          "number",
+          "attempt",
+          "session",
+          "at",
+          "question"
+        ],
+        "title": "TaskAsk",
+        "description": "A question the task's coding agent asked flow code (an `asked` row of\n`emitted/<key>.jsonl`), with its answer."
+      },
+      "TaskAsks": {
+        "additionalProperties": false,
+        "description": "Every question of one task, each with its answer.",
+        "properties": {
+          "key": {
+            "description": "the task's key",
+            "title": "Key",
+            "type": "string"
+          },
+          "asks": {
+            "items": {
+              "$ref": "#/components/schemas/TaskAsk"
+            },
+            "title": "Asks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "asks"
+        ],
+        "title": "TaskAsks",
+        "type": "object"
+      },
       "TaskCounts": {
         "properties": {
           "total": {
@@ -6123,6 +6328,12 @@
           "running": {
             "type": "integer",
             "title": "Running",
+            "default": 0
+          },
+          "asked": {
+            "type": "integer",
+            "title": "Asked",
+            "description": "queued in a live run, waiting for the answer to a question it asked (plan state `asked`); not in `waiting`",
             "default": 0
           },
           "waiting": {
@@ -6500,7 +6711,15 @@
             },
             "type": "array",
             "title": "Notices",
-            "description": "the notices sent to it and those of flow code refused, in the order of the log (the run feed's `notices`)"
+            "description": "the notices sent to it and those of flow code refused, in the order of the log, but the answers (the run feed's `notices`)"
+          },
+          "asks": {
+            "items": {
+              "$ref": "#/components/schemas/TaskAsk"
+            },
+            "type": "array",
+            "title": "Asks",
+            "description": "the questions it asked, in the order of the log, each with its answer; empty for a task whose kind asks none (the run feed's `asks`)"
           },
           "task_detail_error": {
             "anyOf": [
@@ -6882,7 +7101,7 @@
           "at"
         ],
         "title": "TaskNotice",
-        "description": "A notice sent to the task (`notices/<key>.jsonl`), or one of flow code that was\nrefused; in the order of the log."
+        "description": "A notice sent to the task (`notices/<key>.jsonl`), or one of flow code that was\nrefused; in the order of the log. An answer to a question is not one: it is the\nquestion's (`TaskAsk.answer`)."
       },
       "TaskNotices": {
         "additionalProperties": false,

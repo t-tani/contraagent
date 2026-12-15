@@ -22,6 +22,11 @@ export function outcomeLabel(o: Outcome): string {
       return msg('not started');
     case 'running':
       return msg('running');
+    case 'asked':
+      return msg('waiting for an answer', {
+        id: 'outcome-asked',
+        desc: 'The status of a task that stopped and waits, queued, for the answer to a question it asked the flow code',
+      });
     case 'waiting':
       return msg('waiting');
     case 'skipped':
@@ -59,6 +64,8 @@ export function stateCount(s: Outcome | 'not_run', n: number): string {
       return msg(str`${n} not started`);
     case 'running':
       return msg(str`${n} running`);
+    case 'asked':
+      return msg(str`${n} waiting for an answer`);
     case 'waiting':
       return msg(str`${n} waiting`);
     case 'skipped':

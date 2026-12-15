@@ -20,7 +20,7 @@ export const runLineAccounts = (state: RunState, summary: RunSummary) => (state.
 
 /**
  * The header's run line: tasks that ended well out of all tasks (not attempts),
- * the tasks that will not run, how long the run took, its cost and usage, running. Before the feed has
+ * the tasks that wait for an answer, the tasks that will not run, how long the run took, its cost and usage, running. Before the feed has
  * replayed, no count: the run list's figures only.
  */
 export function runLine(state: RunState, summary: RunSummary, derived: RunDerived = deriveRun(state.journal, state.plan)): string {
@@ -34,7 +34,9 @@ export function runLine(state: RunState, summary: RunSummary, derived: RunDerive
   const c = derived.counts;
   // Tasks deferred, or queued when the run ended: they will not run (the run list counts them).
   const notRun = summary.tasks.not_run ? stateCount('not_run', summary.tasks.not_run) : '';
-  return facts(msg(str`${c.doneTotal} of ${c.total} tasks done`), notRun, tail);
+  // Tasks that stopped to wait for the answer to a question: they hold no slot, so the processes do not show them.
+  const asked = c.asked ? stateCount('asked', c.asked) : '';
+  return facts(msg(str`${c.doneTotal} of ${c.total} tasks done`), asked, notRun, tail);
 }
 
 /** The history bar's count while a filter is on: the attempts shown of all, and the tasks shown that did not start ("12 of 23 attempts | 1 not started"). */

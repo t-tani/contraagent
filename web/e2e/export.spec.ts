@@ -63,9 +63,11 @@ test('an export opens with no server: its views, when it was written, and what i
   expect(asked.some((p) => p.startsWith('/data/runs/docs/'))).toBe(true);
 });
 
-test("an export holds a task's emitted rows and its notices", async ({ page }) => {
+test("an export holds a task's emitted rows, its notices and its questions", async ({ page }) => {
   await page.goto(`${ORIGIN}/?run=survey&tab=stream&key=survey-billing&view=emitted`);
   const view = page.locator('ca-task-view');
   await expect(view.locator('.erows tbody tr')).toHaveCount(3);
   await expect(view.locator('.notices .nt')).toHaveCount(2);
+  await page.goto(`${ORIGIN}/?run=asks&tab=stream&key=review-cache&view=asks`);
+  await expect(view.locator('.asks tbody tr')).toHaveCount(2);
 });

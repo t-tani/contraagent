@@ -83,6 +83,8 @@ export function outcomeTone(o: Outcome): Tone {
       return 'attention';
     case 'running':
       return 'running';
+    case 'asked':
+      return 'attention';
     case 'waiting':
     case 'skipped':
     case 'cancelled':
@@ -110,5 +112,5 @@ export function contractTone(s: ContractStatus | null | undefined): Tone {
   }
 }
 
-/** The mark of a task's outcome: a waiting task is ◌ too, though muted. */
-export const outcomeMark = (o: Outcome): Mark | null => (o === 'waiting' ? 'pending' : markOf(outcomeTone(o)));
+/** The mark of a task's outcome: a waiting task is ◌ too, though muted, and so is one that waits for an answer. */
+export const outcomeMark = (o: Outcome): Mark | null => (o === 'waiting' || o === 'asked' ? 'pending' : markOf(outcomeTone(o)));

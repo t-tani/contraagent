@@ -132,3 +132,28 @@ test("a task's emitted rows have a view of their own, and the notices sent to it
   await expect(view.getByRole('tab', { name: /Emitted rows/ })).toHaveCount(0);
   await expect(view.locator('.notices')).toHaveCount(0);
 });
+
+test("a task's questions have a view of their own, each with its answer, and its answers are no notices", async ({ page }) => {
+  await page.goto('/?run=asks&tab=stream&key=review-cache');
+  await feedReady(page);
+  const view = page.locator('ca-task-view');
+  const tab = view.getByRole('tab', { name: /Questions/ });
+  await expect(tab.locator('.badge')).toHaveText('2');
+  // Its answer rounds are no corrections, and no attempts of their own.
+  await expect(view.locator('.tm-static .tm-state')).toHaveText('Done');
+  await expect(view.locator('.runchip')).toHaveCount(1);
+  await tab.click();
+  await expect(page).toHaveURL(/view=asks/);
+  await expect(view.locator('.asks thead th')).toHaveText(['#Number', 'Question', 'Answer', 'Handed', 'Asked at']);
+  // The newest question first: the flow code's answer, handed to the session that asked.
+  const rows = view.locator('.asks tbody tr');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0).locator('td').nth(1)).toHaveText('{"tests":"tests/test_cache.py::test_eviction"}');
+  await expect(rows.nth(0).locator('td').nth(2)).toContainText('"passed":false');
+  await expect(rows.nth(0).locator('td.hd')).toContainText('✓');
+  await expect(view.locator('.notices')).toHaveCount(0);
+  // No flow call read the questions of the other review: the run answered with no value.
+  await page.goto('/?run=asks&tab=stream&key=review-docs&view=asks');
+  await expect(view.locator('.asks tbody tr td').nth(2)).toHaveText('no reader');
+  await expect(view.locator('.asks tbody tr td').nth(2).locator('span')).toHaveAttribute('title', 'no_reader');
+});

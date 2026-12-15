@@ -9,6 +9,7 @@ const counts = (c: Partial<NodeCounts>): NodeCounts => ({
   partial: 0,
   failed: 0,
   running: 0,
+  asked: 0,
   pending: 0,
   skipped: 0,
   blocked: 0,

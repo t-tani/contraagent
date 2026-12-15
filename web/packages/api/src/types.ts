@@ -109,6 +109,13 @@ export type NoticeHanding = S['NoticeHanding'];
 export type NoticeSender = TaskNotice['sender'];
 /** Why a notice of flow code was refused: the task's life ended, it held the most notices, or the text was too long. */
 export type NoticeRefusal = NonNullable<TaskNotice['refused']>;
+/** A question a task's coding agent asked flow code while it ran, with its answer; null while none was sent. */
+export type TaskAsk = S['TaskAsk'];
+/** The answer to a question: flow code's value, the run's with no value, or one refused, with each session it was handed to. */
+export type TaskAnswer = S['TaskAnswer'];
+export type AnswerHanding = S['AnswerHanding'];
+/** Why the run answered with no value: no flow call read the task's questions (`no_reader`), or nothing else would answer (`no_answer`). */
+export type AnswerNoValue = NonNullable<TaskAnswer['no_value']>;
 
 // --- transcripts -----------------------------------------------------------
 

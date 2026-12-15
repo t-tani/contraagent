@@ -13,7 +13,7 @@ import {
   lifeHeading,
   noEmittedRows,
 } from '../../../words/emitted.js';
-import { stateOf, type TaskContext } from '../context.js';
+import { goesOn, type TaskContext } from '../context.js';
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -78,7 +78,7 @@ function lifeTable(life: EmittedLife) {
 export function emittedPane(c: TaskContext): TemplateResult {
   const lives = [...c.emitted].reverse();
   const last = c.emitted[c.emitted.length - 1];
-  const going = c.runLive && (stateOf(c) === 'running' || stateOf(c) === 'waiting');
+  const going = goesOn(c);
   const cut = (l: EmittedLife) => !l.ended && !(going && l === last);
   const many = lives.length > 1;
   return html`<div class="emitted">

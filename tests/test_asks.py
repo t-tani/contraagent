@@ -936,3 +936,57 @@ def test_an_answer_round_s_429_moves_the_breaker_and_the_task_to_the_next_hop(tm
     assert [(h["route"].split()[1], h["stop"]) for h in row["hops"]] == [("1/2", "rate_limited"), ("2/2", "completed")]
     # The breaker heard the 429: the next task starts on the second hop.
     assert {launch.model for launch in agent.launches_of("review-b")} == {"m2"}
+
+
+POOL = """
+[credentials.sub-a]
+type = "subscription"
+
+[credentials.sub-b]
+type = "subscription"
+
+[credentials.subs]
+type = "pool"
+members = ["sub-a", "sub-b"]
+
+[defaults]
+credential = "subs"
+"""
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_an_answer_round_s_429_cools_its_pool_member_and_the_next_member_goes_on(tmp_path, fallback):
+    """The session that asked ran on the first member of a pool, whose answer round answers 429:
+    the member cools down in its pool, as after a 429 of any round of the hop, and the pool's
+    next member goes on with the attempt in a fresh session on the same hop, told the question
+    and its answer. A later task starts on that member too."""
+
+    def reply(launch: StubLaunch) -> object:
+        if launch.key == "review-a" and launch.resumed:
+            return rate_limited(retry_after_s=600)
+        return asks(Question(command="pytest"), lambda answer: Review(verdict=str(answer)))
+
+    async def flow():
+        t = review("a")
+        async for ask in t.asks():
+            ask.answer(Answer(passed=True))
+        await t
+        later = review("b")
+        async for ask in later.asks():
+            ask.answer(Answer(passed=False))
+        return (await later).verdict
+
+    f = tmp_path / "p.toml"
+    f.write_text(POOL + ('\n[[defaults.fallbacks]]\nagent = "claude"\nmodel = "m2"\n' if fallback else ""))
+    agent = StubAgent({"review": reply})
+    report = Pipeline(
+        PipelineConfig.load(f), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None
+    ).run(flow, run_id="r")
+    assert report.ok, report.failed
+    seen = [(launch.launch.credential.label, launch.resumed) for launch in agent.launches_of("review-a")]
+    assert seen == [("sub-a", False), ("sub-a", True), ("sub-b", False)]
+    row = _row(report, "review-a")
+    assert [(h["route"].split()[1], h["stop"]) for h in row["hops"]] == [("1/2" if fallback else "1/1", "completed")]
+    assert "pool subs: sub-a rate limited, ran on sub-b" in row["reason"]
+    # sub-a cools down in its pool: the next task starts on sub-b.
+    assert {launch.launch.credential.label for launch in agent.launches_of("review-b")} == {"sub-b"}

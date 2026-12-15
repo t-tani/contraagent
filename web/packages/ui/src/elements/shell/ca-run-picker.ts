@@ -28,7 +28,7 @@ const composing = (e: KeyboardEvent): boolean => e.isComposing || e.keyCode === 
 const optionId = (i: number) => `run-${i}`;
 
 /** The tasks a run's line counts after those done, by how they ended. */
-const COUNTED = ['failed', 'not_started', 'partial', 'skipped', 'cancelled', 'running', 'waiting', 'not_run'] as const;
+const COUNTED = ['failed', 'not_started', 'partial', 'skipped', 'cancelled', 'running', 'asked', 'waiting', 'not_run'] as const;
 
 const ago = (r: RunSummary) => {
   const t = Date.parse(r.last_ts || '');

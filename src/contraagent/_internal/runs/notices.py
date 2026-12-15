@@ -102,12 +102,15 @@ Sender = Literal["person", "flow"]
 #: may hold, or the text is longer than a notice may be.
 Refusal = Literal["ended", "full", "long"]
 REFUSALS: tuple[Refusal, ...] = get_args(Refusal)
+#: Why the run sent an answer with no value: no flow call read the task's questions as the
+#: question came, or nothing else would answer it. Each is the text of such an answer.
+NoValue = Literal["no_reader", "no_answer"]
 #: The text of the answer the run sends to a question when no flow call read the task's
 #: questions as it came (`noReader`): no JSON, so no answer of flow code has it.
-NO_READER = "no_reader"
+NO_READER: NoValue = "no_reader"
 #: The text of the answer the run sends to a question nothing could answer any more, as every
 #: flow call waited and every task still to finish waited for answers (`noAnswer`).
-NO_ANSWER = "no_answer"
+NO_ANSWER: NoValue = "no_answer"
 
 
 @dataclass(frozen=True)

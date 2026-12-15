@@ -48,11 +48,13 @@ export interface TryResult {
 }
 
 export interface RoundInfo {
-  kind: 'try' | 'fixup' | 'switch';
+  kind: 'try' | 'fixup' | 'switch' | 'answer';
   /** 1-based try number. */
   tryNo: number;
   /** 0 for a try's first answer, else the fix-up's number within its try. */
   fixupNo: number;
+  /** 0 for a round that went on after no question, else the answer round's number within its try: the same session resumed once the flow code answered the question it asked. */
+  answerNo: number;
   /** 0 for the try's first model, else the model switch's number within the try. */
   hopNo: number;
   /** The model of this round's hop, when the journal names it. */
@@ -62,9 +64,10 @@ export interface RoundInfo {
    * `rejected`: a later fix-up in the same try followed it (its output failed its checks);
    * `failed`: the try's last round, and the try failed;
    * `switched`: a model switch followed it (its model stopped, e.g. rate limited);
+   * `asked`: an answer round followed it (its agent ended its turn on a question);
    * null: not known yet (running).
    */
-  result: 'ok' | 'rejected' | 'failed' | 'switched' | null;
+  result: 'ok' | 'rejected' | 'failed' | 'switched' | 'asked' | null;
   /** For a switched round: how its model's session ended (a stop value). */
   switchedStop: string;
   /** For a switched round: the model the next session ran on ('' when the journal names none). */

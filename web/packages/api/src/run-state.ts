@@ -12,6 +12,7 @@ import type {
   Procs,
   RunFeedMessage,
   RunSummary,
+  TaskAsk,
   TaskNotice,
 } from './types.js';
 
@@ -34,6 +35,8 @@ export interface RunState {
   emitted: Readonly<Record<string, EmittedLife[]>>;
   /** Each task's notices, by task key, as the feed sent them last. */
   notices: Readonly<Record<string, TaskNotice[]>>;
+  /** Each task's questions with their answers, by task key, as the feed sent them last. */
+  asks: Readonly<Record<string, TaskAsk[]>>;
   /** The feed's replay is over (`ready`): a journal row after this is new. */
   ready: boolean;
 }
@@ -49,6 +52,7 @@ export function emptyRunState(): RunState {
     panels: {},
     emitted: {},
     notices: {},
+    asks: {},
     ready: false,
   };
 }
@@ -102,6 +106,9 @@ export function reduceRun(state: RunState, actions: readonly RunAction[]): RunSt
         break;
       case 'notices':
         next = { ...next, notices: { ...next.notices, [a.data.key]: a.data.notices } };
+        break;
+      case 'asks':
+        next = { ...next, asks: { ...next.asks, [a.data.key]: a.data.asks } };
         break;
       default:
         next = { ...next, panels: { ...next.panels, [a.event.slice('panel:'.length)]: a.data } };

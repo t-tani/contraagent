@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { roundLabel, roundMark, switchText } from '../../words/rounds.js';
+import { roundLabel, roundMark, roundWhy, switchText } from '../../words/rounds.js';
 import { classifyRounds } from './rounds.js';
 
 const launch = (prompt = 'go') => ({ prompt });
@@ -17,6 +17,16 @@ describe('rounds', () => {
       ],
     );
     expect(retried.map((r) => roundLabel(r, 2))).toEqual(['Attempt 1', 'Attempt 2', 'Attempt 2 | correction round 1']);
+  });
+
+  it('names an answer round, the same session once the flow code answered, and marks no failure on the round that asked', () => {
+    const answer =
+      'Flow code has answered your question 0: call `ask` again with the same question to read the answer, then go on with the task.';
+    const rounds = classifyRounds([launch(), launch(answer), launch(answer)], [{ attempt: 0, ok: true, stop: 'completed' }]);
+    expect(rounds.map((r) => roundLabel(r, 1))).toEqual(['Attempt 1', 'Answer round 1', 'Answer round 2']);
+    expect(rounds.map((r) => r.result)).toEqual(['asked', 'asked', 'ok']);
+    expect(roundMark(rounds[0]!, 'run')).toEqual(['', '', '']);
+    expect(roundWhy(rounds[1]!)).toBe('same agent session, after an answer');
   });
 
   it('says which model stopped, why, and which model came next', () => {

@@ -67,6 +67,8 @@ unit names, stop values such as `completed`, model and role names).
 | deadline / finishing time (the grace window after it) | 締め切り / 仕上げの猶予 |
 | a flow call's own deadline (time box): Past the deadline of `fn` | `fn` の締め切りを過ぎた (a time box is a deadline too: no other word) |
 | finishing kinds (the kinds that still launch past a deadline) | 仕上げの種別 |
+| question / answer (what an agent task asks flow code while it runs, and the reply) | 質問 / 回答（「問い」「答え」と書かない） |
+| answer round (a round of the same session once flow code answered its question) | 回答ラウンド |
 
 Tabs: overview 概要, tasks タスク, journal 実行履歴, outputs 出力, definitions
 定義, processes プロセス, stream タスク詳細. The tab list as a whole (its
@@ -223,6 +225,11 @@ wherever the UI shows a state or a count to the reader.
 | Retries: up to 2 / Retried exceptions (a Python task's `retries`, `retry_on`) | リトライ: 最大 2 回 / リトライ対象の例外 |
 | Must stay unchanged (`preserve`: JSON pointers to parts of the output file) | 変更禁止の箇所 |
 | output of draft (`output_of`: another kind's output file this task writes) | draft の出力 |
+| Questions (the task view of the questions a task asked) / Question, Answer, Handed, Asked at (its columns) | 質問 / 質問, 回答, 配信, 時刻 |
+| waiting for an answer (a task stopped until flow code answers its question; a question while its task goes on) / N waiting for an answer | 回答待ち / 回答待ち N 件 |
+| no reader / no answer (an answer the run sent with no value: no flow call read the task's questions; nothing else would answer it) | 受け手なし / 回答なし（「未回答」は使わない） |
+| Question #2 (a question named in the task's header, numbered from 1) | 質問 #2 |
+| Answer round 1 / same agent session, after an answer (a transcript's round) | 回答ラウンド 1 / 回答後の、同じエージェントのセッション |
 
 ## Style
 

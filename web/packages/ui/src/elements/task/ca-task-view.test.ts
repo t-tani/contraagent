@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // One task's detail: fetched for the task shown, then its header and the pane
 // of the view chosen.
-import type { ContractSpec, EmittedLife, JournalRow, MonitorClient, Plan, TaskDetail, TaskNotice } from '@contraagent/api';
+import type { ContractSpec, EmittedLife, JournalRow, MonitorClient, Plan, TaskAsk, TaskDetail, TaskNotice } from '@contraagent/api';
 import { describe, expect, it, vi } from 'vitest';
 import { emptyDetail } from '../../controllers/task-detail.js';
 import { localTime } from '../../words/format.js';
@@ -525,6 +525,80 @@ describe('ca-task-view', () => {
     el.notices = { 'review-a': [notices[0]!, notices[1]!, { ...notices[2]!, handed: [handed('final', '1.b')] }] };
     await el.updateComplete;
     expect(text(root(el).querySelectorAll('.notices .nout')[2])).toBe('✓ handed as the agent was about to stop');
+    el.remove();
+  });
+
+  it('shows the questions it asked on a view of their own, the newest first, each with its answer and when a session was handed it', async () => {
+    const at = (s: number) => `2026-10-11T00:00:0${s}`;
+    const ask = (number: number, answer: TaskAsk['answer']): TaskAsk => ({
+      life: 0,
+      number,
+      attempt: 0,
+      session: '0.a',
+      at: at(number),
+      question: { tests: `t${number}` },
+      answer,
+    });
+    const handed = (session: string, s: number) => ({ session, at: at(s) });
+    const asks = [
+      ask(0, { number: 0, value: { passed: true }, at: at(1), handed: [handed('0.a', 2), handed('1.b', 3)] }),
+      ask(1, { number: 1, value: null, no_value: 'no_reader', at: at(2), handed: [handed('0.a', 3)] }),
+      ask(2, { number: 2, value: { passed: false }, at: at(3), handed: [] }),
+      ask(3, null),
+    ];
+    // The run lives and the task waits for the answer to its fourth question.
+    const plan = { nodes: [{ key: 'review-a', kind: 'review', unit: 'a', after: [], state: 'asked' }], groups: [] } as unknown as Plan;
+    const { client } = fakeClient({ 'review-a': { ...review, rows: [], asks } });
+    const el = await view({ client, taskKey: 'review-a', view: 'asks', plan, live: true });
+    expect([...root(el).querySelectorAll('.tview')].map(text)).toEqual(['Transcript', 'Questions4', 'Input2', 'Output1', 'Definition']);
+    expect(text(root(el).querySelector('.tm-state'))).toBe('Waiting for an answer');
+    expect(text(root(el).querySelector('.verdict'))).toBe('Question #4 | {"tests":"t3"}');
+    expect([...root(el).querySelectorAll('.asks th')].map(text)).toEqual(['#Number', 'Question', 'Answer', 'Handed', 'Asked at']);
+    const cells = () => [...root(el).querySelectorAll('.asks tbody tr')].map((tr) => [...tr.querySelectorAll('td')].slice(0, 4).map(text));
+    expect(cells()).toEqual([
+      ['4', '{"tests":"t3"}', '◌ waiting for an answer', ''],
+      ['3', '{"tests":"t2"}', '{"passed":false}', '◌ not handed yet'],
+      ['2', '{"tests":"t1"}', 'no reader', `✓ ${localTime(at(3))}`],
+      ['1', '{"tests":"t0"}', '{"passed":true}', `✓ ${localTime(at(2))} +1`],
+    ]);
+    // The whole JSON in a tooltip; each session the answer was handed to, in the handing's tooltip.
+    expect(root(el).querySelector('.asks tbody tr:last-child td:nth-child(3) .ev')?.getAttribute('title')).toBe('{\n  "passed": true\n}');
+    expect(root(el).querySelector('.asks tbody tr:last-child td.hd .st')?.getAttribute('title')?.split('\n')).toHaveLength(2);
+    // The run feed's questions replace the detail's: the answer came, and the task is queued to go on.
+    el.asks = { 'review-a': [...asks.slice(0, 3), ask(3, { number: 3, value: { passed: true }, at: at(4), handed: [] }), ask(4, null)] };
+    el.live = false;
+    await el.updateComplete;
+    expect(text(root(el).querySelector('.tview.sel'))).toBe('Questions5');
+    // The run is over: an answer no session was handed stays so, and a question with no answer has none.
+    expect(cells().slice(0, 2)).toEqual([
+      ['5', '{"tests":"t4"}', '—', ''],
+      ['4', '{"tests":"t3"}', '{"passed":true}', '◌ not handed'],
+    ]);
+    el.remove();
+  });
+
+  it('says why an answer was not sent, and has no view of questions for a task that asked none', async () => {
+    const refused: TaskAsk = {
+      life: 0,
+      number: 0,
+      attempt: 0,
+      session: '0.a',
+      at: '',
+      question: { tests: 't0' },
+      answer: { number: null, value: { passed: false }, at: '', handed: [], refused: 'ended' },
+    };
+    const { client } = fakeClient({
+      'review-a': { ...review, asks: [refused] },
+      'review-b': { ...review, key: 'review-b', rows: [row('review-b')] },
+    });
+    const el = await view({ client, taskKey: 'review-a', view: 'asks' });
+    expect(text(root(el).querySelector('.asks td.hd'))).toBe('✕ not sent | task ended');
+    expect(root(el).querySelector('.asks .ev.refused')).not.toBeNull();
+    el.taskKey = 'review-b';
+    await vi.waitFor(() => expect(text(root(el).querySelector('.tm-name'))).toBe('review · b'));
+    await el.updateComplete;
+    expect([...root(el).querySelectorAll('.tview')].map(text)).not.toContain('Questions');
+    expect(text(root(el).querySelector('.tview.sel'))).toBe('Transcript');
     el.remove();
   });
 

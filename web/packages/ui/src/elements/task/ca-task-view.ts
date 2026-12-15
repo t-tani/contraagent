@@ -6,6 +6,7 @@ import {
   type LaunchEvent,
   type MonitorClient,
   type Plan,
+  type TaskAsk,
   type TaskDetail,
   type TaskNotice,
   type TaskOutcome,
@@ -30,13 +31,16 @@ import { noTranscript } from './panes/transcript.js';
 import { inputPane, outputPane } from './panes/io.js';
 import { definitionPane } from './panes/definition.js';
 import { emittedPane } from './panes/emitted.js';
+import { asksPane } from './panes/asks.js';
 import { emittedRowsLabel, emittedRowsTip } from '../../words/emitted.js';
+import { asksLabel, asksTip } from '../../words/asks.js';
 import { taskViewStyles } from './styles.js';
 
 /** Each view's tab label, in the current locale (call at render time). */
 const viewLabel = (): Record<TaskView, string> => ({
   transcript: msg('Transcript'),
   emitted: emittedRowsLabel(),
+  asks: asksLabel(),
   input: msg('Input'),
   output: msg('Output', { id: 'view-output', desc: 'Tab: the files a task wrote' }),
   definition: msg('Definition'),
@@ -46,6 +50,7 @@ const viewLabel = (): Record<TaskView, string> => ({
 const TRANSCRIPT_MODE: Record<TaskView, CaTranscript['mode']> = {
   transcript: 'full',
   emitted: 'none',
+  asks: 'none',
   input: 'tabs',
   output: 'none',
   definition: 'none',
@@ -56,7 +61,8 @@ const TRANSCRIPT_MODE: Record<TaskView, CaTranscript['mode']> = {
  * about it (who ran it, every finished attempt, the notices sent to it), beside the
  * views on a wide view and under the facts line, while open, on a narrow one; and
  * the views of it: the transcript (live), the rows it emitted (live, for a task
- * that emits rows), its input (params, upstream outputs, declared inputs, the
+ * that emits rows), the questions it asked the flow code with their answers (live,
+ * for a task that asked one), its input (params, upstream outputs, declared inputs, the
  * prompt), its output (files against their contracts, the result, who uses it)
  * and its definition. Sends `ca-navigate` with `view` or `round`, and
  * `ca-open-task` for a linked task.
@@ -91,6 +97,8 @@ export class CaTaskView extends LitElement {
   @property({ attribute: false }) emitted: Readonly<Record<string, EmittedLife[]>> = {};
   /** Each task's notices, by task key, as the run feed brings them (`RunState.notices`): this task's replace its detail's. Optional. */
   @property({ attribute: false }) notices: Readonly<Record<string, TaskNotice[]>> = {};
+  /** Each task's questions with their answers, by task key, as the run feed brings them (`RunState.asks`): this task's replace its detail's. Optional. */
+  @property({ attribute: false }) asks: Readonly<Record<string, TaskAsk[]>> = {};
 
   private readonly detail = new TaskDetailController(this);
   @query('ca-transcript') private transcriptEl?: CaTranscript;
@@ -118,9 +126,15 @@ export class CaTaskView extends LitElement {
     if (from.some((x, i) => x !== this.lives.from[i])) this.lives = { from, value: mergeEmitted(d?.emitted ?? [], fed ?? []) };
   }
 
-  /** The view shown: a Python task has no transcript, so it opens on its output; a task that emits no rows has no view of them. */
+  /** The questions the task asked: the run feed's, else its detail's. */
+  private asksOf(d: TaskDetail): readonly TaskAsk[] {
+    return this.asks[d.key] ?? d.asks ?? [];
+  }
+
+  /** The view shown: a Python task has no transcript, so it opens on its output; a task that emits no rows, or asked no question, has no view of them. */
   private shownView(d: TaskDetail): TaskView {
-    const view = this.view === 'emitted' && !this.lives.value.length ? 'transcript' : this.view;
+    const none = (this.view === 'emitted' && !this.lives.value.length) || (this.view === 'asks' && !this.asksOf(d).length);
+    const view = none ? 'transcript' : this.view;
     return view === 'transcript' && isPy(d) && !d.stream ? 'output' : view;
   }
 
@@ -151,6 +165,7 @@ export class CaTaskView extends LitElement {
       replayMarks: this.replayMarks,
       emitted: this.lives.value,
       notices: this.notices[key] ?? d.notices ?? [],
+      asks: this.asksOf(d),
       runLive: this.live,
     };
     const view = this.shownView(d);
@@ -188,8 +203,10 @@ export class CaTaskView extends LitElement {
     const io = d.io;
     const py = isPy(d) && !d.stream;
     const lives = this.lives.value;
+    const asks = this.asksOf(d);
     const n: Partial<Record<TaskView, number>> = {
       emitted: lives.reduce((sum, l) => sum + l.rows.length, 0),
+      asks: asks.length,
       input:
         new Set([
           ...io.inputs.map((o) => o.path),
@@ -198,14 +215,16 @@ export class CaTaskView extends LitElement {
         ]).size + Object.keys(io.params).length,
       output: io.outputs.length,
     };
-    const shown = TASK_VIEWS.filter((id) => !(py && id === 'transcript') && (id !== 'emitted' || lives.length));
+    const shown = TASK_VIEWS.filter(
+      (id) => !(py && id === 'transcript') && (id !== 'emitted' || lives.length) && (id !== 'asks' || asks.length),
+    );
     // Tab comes into the list on the selected view; the arrow keys, Home and End move between the views.
     this.viewFocus.current = Math.max(0, shown.indexOf(view));
     return html`<div class="tviews" role="tablist" aria-label=${msg('Task detail')} data-scroll="x">
       ${shown.map((id) => {
         const label = viewLabel()[id];
         return html`<button type="button" role="tab" id=${`tv-${id}`} aria-selected=${id === view ? 'true' : 'false'} aria-controls="tv-body" class="tview ${id === view ? 'sel' : ''}"
-          title=${id === 'emitted' ? emittedRowsTip() : nothing} @click=${() => emit(this, 'ca-navigate', { view: id })}>
+          title=${id === 'emitted' ? emittedRowsTip() : id === 'asks' ? asksTip() : nothing} @click=${() => emit(this, 'ca-navigate', { view: id })}>
           ${label}${n[id] ? html`<span class="badge">${n[id]}</span>` : nothing}
         </button>`;
       })}
@@ -214,6 +233,7 @@ export class CaTaskView extends LitElement {
 
   private renderPane(c: TaskContext, view: TaskView) {
     if (view === 'emitted') return emittedPane(c);
+    if (view === 'asks') return asksPane(c);
     if (view === 'input') return inputPane(c);
     if (view === 'output') return outputPane(c);
     return definitionPane(c);

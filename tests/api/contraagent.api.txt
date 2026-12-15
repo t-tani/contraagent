@@ -3289,6 +3289,11 @@ class AgentProcess(_Process)
     role: str = Field(description="the role it runs as, from the prompt's TELEMETRY line; empty when none")
     unit: str
 
+class AnswerHanding(Closed)
+    at: str = Field(description='when (ISO 8601); empty when its line records no time')
+    model_config: ConfigDict = ConfigDict(extra='forbid')
+    session: str = Field(description="the session: one session of the task's coding agent")
+
 AnyTranscriptEvent = Annotated[Annotated[LaunchEvent, Tag('LaunchEvent')] | Annotated[MessageUpdateEvent, Tag('MessageUpdateEvent')] | Annotated[ToolStartEvent, Tag('ToolStartEvent')] | Annotated[ToolEndEvent, Tag('ToolEndEvent')] | Annotated[ToolCallEchoEvent, Tag('ToolCallEchoEvent')] | Annotated[ToolResultEchoEvent, Tag('ToolResultEchoEvent')] | Annotated[MessageEvent, Tag('MessageEvent')] | Annotated[SessionLineEvent, Tag('SessionLineEvent')] | Annotated[RetryEvent, Tag('RetryEvent')] | Annotated[OtherEvent, Tag('other')], Discriminator(_event_tag), WrapValidator(_lenient)]
 
 class ArrivalOrder(Closed)
@@ -3302,6 +3307,11 @@ class ArrivalOrderItem(Closed)
     mark: str | int | None = Field(None, description="the attempt a result is of, or the life a row is in: of a result, the `attempt_id` of its journal row; of a row, the life of the task's emitted rows it is in; null when the run knew none")
     model_config: ConfigDict = ConfigDict(extra='forbid')
     row: int | None = Field(None, description="the number of the row the task emitted, from 0; null for the task's result")
+
+class AsksMessage(Closed)
+    data: TaskAsks
+    event: Literal['asks']
+    model_config: ConfigDict = ConfigDict(extra='forbid')
 
 class ContractField(Closed)
     model_config: ConfigDict = ConfigDict(extra='forbid')
@@ -3331,7 +3341,7 @@ class ContractSpec(Open)
     preserve: list[str] = Field(default_factory=list, description='output: JSON pointers to the parts of the file the task keeps as they were (`*`: every member)')
     producer: str | None = Field(None, description='input: the key of the task whose output it is')
     required: bool | None = None
-    rounds: int | None = Field(None, description='rounds it took to pass, when the journal recorded it')
+    rounds: int | None = Field(None, description='rounds of checks it took to pass, the first and each correction round (not the continuation rounds and the answer rounds), when the journal recorded it')
     schema_name: str
     schema_ref: str = ''
     status: ContractStatus | None = None
@@ -3656,6 +3666,7 @@ class Plan(Closed)
     services: list[ServiceSpan] = Field(default_factory=list, description='each start of a service of the run (`services.jsonl`), with its stop, in start order')
 
 class PlanGroup(Closed)
+    asked: int = 0
     blocked: int
     cancelled: int = 0
     done: int
@@ -3761,7 +3772,7 @@ class RetryEvent(TranscriptEvent)
     model_config: ConfigDict = ConfigDict(extra='allow')
     type: Literal['auto_retry_start']
 
-RunEvent = JournalMessage | ProcsMessage | PlanMessage | OutputsMessage | ForecastMessage | CursorMessage | EmittedMessage | NoticesMessage | PanelMessage | ReadyMessage
+RunEvent = JournalMessage | ProcsMessage | PlanMessage | OutputsMessage | ForecastMessage | CursorMessage | EmittedMessage | NoticesMessage | AsksMessage | PanelMessage | ReadyMessage
 
 class RunSpendCap(Closed)
     max_run_spend_usd: float = Field(description="the run spend cap of the run's latest invocation (`run.json`): the most every launch of the run may cost together, in USD")
@@ -3833,7 +3844,32 @@ class Substitution(RecordModel)
     to_agent: str
     to_model: str
 
+class TaskAnswer(Closed)
+    at: str = Field(description='when it was sent or refused (ISO 8601); empty when its line records no time')
+    handed: list[AnswerHanding] = Field(default_factory=list, description='each session it was handed to, in the order handed')
+    model_config: ConfigDict = ConfigDict(extra='forbid')
+    no_value: AnswerNoValue | None = Field(None, description="why the run sent it with no value: `no_reader`, no flow call read the task's questions as it came; `no_answer`, nothing else would answer it; null for flow code's answer")
+    number: int | None = Field(description="its number among the task's notices, from 0; null for a refused one")
+    refused: NoticeRefusal | None = Field(None, description='why it was not sent: `ended`, the life that asked had ended; null for an answer sent')
+    value: Any = Field(None, description="flow code's answer, an instance of the model its kind is answered with; null for an answer with no value")
+
+class TaskAsk(Closed)
+    answer: TaskAnswer | None = Field(None, description='its answer; null while none was sent')
+    at: str = Field(description='when it was asked (ISO 8601); empty when its line records no time')
+    attempt: int = Field(description='the attempt of the task that asked it, from 0')
+    life: int = Field(description="the life of the task's emitted rows it was asked in, from 0")
+    model_config: ConfigDict = ConfigDict(extra='forbid')
+    number: int = Field(description='its number among the questions of its life, from 0, in the order asked')
+    question: Any = Field(description="the question's JSON, an instance of the model its kind asks with")
+    session: str = Field(description="the session that asked it: one session of the task's coding agent")
+
+class TaskAsks(Closed)
+    asks: list[TaskAsk]
+    key: str = Field(description="the task's key")
+    model_config: ConfigDict = ConfigDict(extra='forbid')
+
 class TaskCounts(Closed)
+    asked: int = Field(0, description='queued in a live run, waiting for the answer to a question it asked (plan state `asked`); not in `waiting`')
     cancelled: int = 0
     done: int
     failed: int
@@ -3874,13 +3910,14 @@ class TaskDefinition(Open)
     validators: list[str] = Field(default_factory=list)
 
 class TaskDetail(Open)
+    asks: list[TaskAsk] = Field(default_factory=list, description="the questions it asked, in the order of the log, each with its answer; empty for a task whose kind asks none (the run feed's `asks`)")
     definition: TaskDefinition | None
     emitted: list[EmittedLife] = Field(default_factory=list, description="the rows it emitted, by life; empty for a task whose kind emits none (the run feed's `emitted`)")
     io: TaskIO
     key: str = Field(description='the task key asked for')
     launches: list[TaskLaunch] = Field(description='its launches running now; empty once it has finished (finished attempts are `rows`)')
     model_config: ConfigDict = ConfigDict(extra='allow')
-    notices: list[TaskNotice] = Field(default_factory=list, description="the notices sent to it and those of flow code refused, in the order of the log (the run feed's `notices`)")
+    notices: list[TaskNotice] = Field(default_factory=list, description="the notices sent to it and those of flow code refused, in the order of the log, but the answers (the run feed's `notices`)")
     row_extras: list[str] = Field(default_factory=list, description="the columns of `rows` that are the pipeline's own (`Run(row_extras=)`), in the order they first appear")
     rows: list[JournalRow]
     stream: str | None = Field(description="the transcript's task key for /stream and /events/stream, null when it has none")

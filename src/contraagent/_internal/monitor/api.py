@@ -61,6 +61,7 @@ from contraagent._internal.dispatch.records import (
 from contraagent._internal.execution.schemas import JournalRow, PlanRow, QuotaReading
 from contraagent._internal.routing.preflight import PreflightRecord
 from contraagent._internal.routing.quota import QuotaCap
+from contraagent._internal.runs.notices import NoValue as AnswerNoValue
 from contraagent._internal.runs.notices import Refusal as NoticeRefusal
 from contraagent._internal.runs.notices import Sender as NoticeSender
 
@@ -134,6 +135,9 @@ class TaskCounts(Closed):
     failed: int
     not_started: int
     running: int = 0
+    asked: int = Field(
+        0, description="queued in a live run, waiting for the answer to a question it asked (plan state `asked`); not in `waiting`"
+    )
     waiting: int
     not_run: int = 0
     skipped: int
@@ -388,8 +392,10 @@ class JournalPage(Closed):
 #: placeholder a resume makes again). `blocked`: did not start (refused for a missing or
 #: off-contract input, or waiting behind a failed or blocked task). `cancelled`: its last
 #: result was `cancelled` (called with `.options(cancellable=True)` and waited for by no
-#: flow call any longer: not launched, or its launch stopped).
-TaskState = Literal["pending", "running", "done", "partial", "failed", "skipped", "blocked", "cancelled"]
+#: flow call any longer: not launched, or its launch stopped). `asked`: in a live run, queued
+#: and waiting for the answer to a question it asked (its run stopped `asked`): a question of
+#: its current life, asked after its last journal row, to which its notices log holds no answer.
+TaskState = Literal["pending", "running", "asked", "done", "partial", "failed", "skipped", "blocked", "cancelled"]
 
 
 class ArrivalOrderItem(Closed):
@@ -510,6 +516,7 @@ class PlanGroup(Closed):
     partial: int = 0
     failed: int
     running: int
+    asked: int = 0
     pending: int
     skipped: int
     blocked: int
@@ -664,7 +671,11 @@ class ContractSpec(Open):
     file: FileView
     fields: list[ContractField]
     status: ContractStatus | None = None
-    rounds: int | None = Field(None, description="rounds it took to pass, when the journal recorded it")
+    rounds: int | None = Field(
+        None,
+        description="rounds of checks it took to pass, the first and each correction round (not the continuation rounds "
+        "and the answer rounds), when the journal recorded it",
+    )
     errors: list[str] = Field(default_factory=list)
 
 
@@ -973,7 +984,8 @@ class NoticeHanding(Closed):
 
 class TaskNotice(Closed):
     """A notice sent to the task (`notices/<key>.jsonl`), or one of flow code that was
-    refused; in the order of the log."""
+    refused; in the order of the log. An answer to a question is not one: it is the
+    question's (`TaskAsk.answer`)."""
 
     number: int | None = Field(description="its number, from 0 in the order sent; null for a refused one")
     text: str = Field(description="its text; of a refused one longer than the cap, its first characters (`length`)")
@@ -987,6 +999,47 @@ class TaskNotice(Closed):
         "`long`, it was longer than `max_notice_length`; null for a notice sent",
     )
     length: int | None = Field(None, description="a refused text's whole length in characters, when `text` holds only its first ones")
+
+
+class AnswerHanding(Closed):
+    """One time a session of the task was handed an answer, as its `ask` tool asked for it (an
+    `answered` row)."""
+
+    session: str = Field(description="the session: one session of the task's coding agent")
+    at: str = Field(description="when (ISO 8601); empty when its line records no time")
+
+
+class TaskAnswer(Closed):
+    """The answer to a question (`notices/<key>.jsonl`): flow code's, the run's with no value,
+    or one refused."""
+
+    number: int | None = Field(description="its number among the task's notices, from 0; null for a refused one")
+    value: Any = Field(
+        None, description="flow code's answer, an instance of the model its kind is answered with; null for an answer with no value"
+    )
+    no_value: AnswerNoValue | None = Field(
+        None,
+        description="why the run sent it with no value: `no_reader`, no flow call read the task's questions as it came; "
+        "`no_answer`, nothing else would answer it; null for flow code's answer",
+    )
+    at: str = Field(description="when it was sent or refused (ISO 8601); empty when its line records no time")
+    handed: list[AnswerHanding] = Field(default_factory=list, description="each session it was handed to, in the order handed")
+    refused: NoticeRefusal | None = Field(
+        None, description="why it was not sent: `ended`, the life that asked had ended; null for an answer sent"
+    )
+
+
+class TaskAsk(Closed):
+    """A question the task's coding agent asked flow code (an `asked` row of
+    `emitted/<key>.jsonl`), with its answer."""
+
+    life: int = Field(description="the life of the task's emitted rows it was asked in, from 0")
+    number: int = Field(description="its number among the questions of its life, from 0, in the order asked")
+    attempt: int = Field(description="the attempt of the task that asked it, from 0")
+    session: str = Field(description="the session that asked it: one session of the task's coding agent")
+    at: str = Field(description="when it was asked (ISO 8601); empty when its line records no time")
+    question: Any = Field(description="the question's JSON, an instance of the model its kind asks with")
+    answer: TaskAnswer | None = Field(None, description="its answer; null while none was sent")
 
 
 class TaskDetail(Open):
@@ -1008,7 +1061,13 @@ class TaskDetail(Open):
     )
     notices: list[TaskNotice] = Field(
         default_factory=list,
-        description="the notices sent to it and those of flow code refused, in the order of the log (the run feed's `notices`)",
+        description="the notices sent to it and those of flow code refused, in the order of the log, but the answers "
+        "(the run feed's `notices`)",
+    )
+    asks: list[TaskAsk] = Field(
+        default_factory=list,
+        description="the questions it asked, in the order of the log, each with its answer; "
+        "empty for a task whose kind asks none (the run feed's `asks`)",
     )
     task_detail_error: str | None = None
 
@@ -1596,6 +1655,13 @@ class TaskNotices(Closed):
     notices: list[TaskNotice]
 
 
+class TaskAsks(Closed):
+    """Every question of one task, each with its answer."""
+
+    key: str = Field(description="the task's key")
+    asks: list[TaskAsk]
+
+
 class EmittedMessage(Closed):
     """A task's emitted rows: on connect every row of each task that emits rows, then the
     rows each one emits after the previous message of it, under their lives, with each
@@ -1612,6 +1678,15 @@ class NoticesMessage(Closed):
 
     event: Literal["notices"]
     data: TaskNotices
+
+
+class AsksMessage(Closed):
+    """A task's questions with their answers, whole: on connect those of each task that asked
+    any, then a task's again each time they changed (a question asked, or an answer sent,
+    refused or handed to a session)."""
+
+    event: Literal["asks"]
+    data: TaskAsks
 
 
 class FeedReady(Closed):
@@ -1645,6 +1720,7 @@ RunEvent = (
     | CursorMessage
     | EmittedMessage
     | NoticesMessage
+    | AsksMessage
     | PanelMessage
     | ReadyMessage
 )

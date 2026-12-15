@@ -407,6 +407,23 @@ export type components = {
             plugin: string;
         };
         /**
+         * AnswerHanding
+         * @description One time a session of the task was handed an answer, as its `ask` tool asked for it (an
+         *     `answered` row).
+         */
+        AnswerHanding: {
+            /**
+             * Session
+             * @description the session: one session of the task's coding agent
+             */
+            session: string;
+            /**
+             * At
+             * @description when (ISO 8601); empty when its line records no time
+             */
+            at: string;
+        };
+        /**
          * ArrivalOrder
          * @description The arrival order of one `Arrivals` of a flow call (`contraagent.arrivals`): the items it gave,
          *     in the order it gave them, as the run recorded it (`arrivals.jsonl`) and a resume follows it.
@@ -449,6 +466,20 @@ export type components = {
              * @description the attempt a result is of, or the life a row is in: of a result, the `attempt_id` of its journal row; of a row, the life of the task's emitted rows it is in; null when the run knew none
              */
             mark?: string | number | null;
+        };
+        /**
+         * AsksMessage
+         * @description A task's questions with their answers, whole: on connect those of each task that asked
+         *     any, then a task's again each time they changed (a question asked, or an answer sent,
+         *     refused or handed to a session).
+         */
+        AsksMessage: {
+            /**
+             * Event
+             * @constant
+             */
+            event: "asks";
+            data: components["schemas"]["TaskAsks"];
         };
         /**
          * BlocksBody
@@ -737,7 +768,7 @@ export type components = {
             status?: ("valid" | "invalid" | "refused" | "pending" | "failed" | "running") | null;
             /**
              * Rounds
-             * @description rounds it took to pass, when the journal recorded it
+             * @description rounds of checks it took to pass, the first and each correction round (not the continuation rounds and the answer rounds), when the journal recorded it
              */
             rounds?: number | null;
             /** Errors */
@@ -2244,6 +2275,11 @@ export type components = {
             failed: number;
             /** Running */
             running: number;
+            /**
+             * Asked
+             * @default 0
+             */
+            asked?: number;
             /** Pending */
             pending: number;
             /** Skipped */
@@ -2358,7 +2394,7 @@ export type components = {
              * State
              * @enum {string}
              */
-            state: "pending" | "running" | "done" | "partial" | "failed" | "skipped" | "blocked" | "cancelled";
+            state: "pending" | "running" | "asked" | "done" | "partial" | "failed" | "skipped" | "blocked" | "cancelled";
             /**
              * Level
              * @description depth in the dependency graph, 0 for a task that waits for nothing
@@ -2660,7 +2696,7 @@ export type components = {
          * RunEvent
          * @description One message of /events?run=
          */
-        RunEvent: components["schemas"]["JournalMessage"] | components["schemas"]["ProcsMessage"] | components["schemas"]["PlanMessage"] | components["schemas"]["OutputsMessage"] | components["schemas"]["ForecastMessage"] | components["schemas"]["CursorMessage"] | components["schemas"]["EmittedMessage"] | components["schemas"]["NoticesMessage"] | components["schemas"]["PanelMessage"] | components["schemas"]["ReadyMessage"];
+        RunEvent: components["schemas"]["JournalMessage"] | components["schemas"]["ProcsMessage"] | components["schemas"]["PlanMessage"] | components["schemas"]["OutputsMessage"] | components["schemas"]["ForecastMessage"] | components["schemas"]["CursorMessage"] | components["schemas"]["EmittedMessage"] | components["schemas"]["NoticesMessage"] | components["schemas"]["AsksMessage"] | components["schemas"]["PanelMessage"] | components["schemas"]["ReadyMessage"];
         /**
          * RunSpendCap
          * @description A run's run spend cap and what the run spent of it.
@@ -3119,6 +3155,95 @@ export type components = {
             tip?: string | null;
         };
         /**
+         * TaskAnswer
+         * @description The answer to a question (`notices/<key>.jsonl`): flow code's, the run's with no value,
+         *     or one refused.
+         */
+        TaskAnswer: {
+            /**
+             * Number
+             * @description its number among the task's notices, from 0; null for a refused one
+             */
+            number: number | null;
+            /**
+             * Value
+             * @description flow code's answer, an instance of the model its kind is answered with; null for an answer with no value
+             */
+            value?: unknown;
+            /**
+             * No Value
+             * @description why the run sent it with no value: `no_reader`, no flow call read the task's questions as it came; `no_answer`, nothing else would answer it; null for flow code's answer
+             */
+            no_value?: ("no_reader" | "no_answer") | null;
+            /**
+             * At
+             * @description when it was sent or refused (ISO 8601); empty when its line records no time
+             */
+            at: string;
+            /**
+             * Handed
+             * @description each session it was handed to, in the order handed
+             */
+            handed?: components["schemas"]["AnswerHanding"][];
+            /**
+             * Refused
+             * @description why it was not sent: `ended`, the life that asked had ended; null for an answer sent
+             */
+            refused?: ("ended" | "full" | "long") | null;
+        };
+        /**
+         * TaskAsk
+         * @description A question the task's coding agent asked flow code (an `asked` row of
+         *     `emitted/<key>.jsonl`), with its answer.
+         */
+        TaskAsk: {
+            /**
+             * Life
+             * @description the life of the task's emitted rows it was asked in, from 0
+             */
+            life: number;
+            /**
+             * Number
+             * @description its number among the questions of its life, from 0, in the order asked
+             */
+            number: number;
+            /**
+             * Attempt
+             * @description the attempt of the task that asked it, from 0
+             */
+            attempt: number;
+            /**
+             * Session
+             * @description the session that asked it: one session of the task's coding agent
+             */
+            session: string;
+            /**
+             * At
+             * @description when it was asked (ISO 8601); empty when its line records no time
+             */
+            at: string;
+            /**
+             * Question
+             * @description the question's JSON, an instance of the model its kind asks with
+             */
+            question: unknown;
+            /** @description its answer; null while none was sent */
+            answer?: components["schemas"]["TaskAnswer"] | null;
+        };
+        /**
+         * TaskAsks
+         * @description Every question of one task, each with its answer.
+         */
+        TaskAsks: {
+            /**
+             * Key
+             * @description the task's key
+             */
+            key: string;
+            /** Asks */
+            asks: components["schemas"]["TaskAsk"][];
+        };
+        /**
          * TaskCounts
          * @description A run's tasks (not attempts) by how they ended. `not_started`: refused for
          *     an input, or waiting behind a task that failed; `running`: running now (in a
@@ -3146,6 +3271,12 @@ export type components = {
              * @default 0
              */
             running?: number;
+            /**
+             * Asked
+             * @description queued in a live run, waiting for the answer to a question it asked (plan state `asked`); not in `waiting`
+             * @default 0
+             */
+            asked?: number;
             /** Waiting */
             waiting: number;
             /**
@@ -3292,9 +3423,14 @@ export type components = {
             emitted?: components["schemas"]["EmittedLife"][];
             /**
              * Notices
-             * @description the notices sent to it and those of flow code refused, in the order of the log (the run feed's `notices`)
+             * @description the notices sent to it and those of flow code refused, in the order of the log, but the answers (the run feed's `notices`)
              */
             notices?: components["schemas"]["TaskNotice"][];
+            /**
+             * Asks
+             * @description the questions it asked, in the order of the log, each with its answer; empty for a task whose kind asks none (the run feed's `asks`)
+             */
+            asks?: components["schemas"]["TaskAsk"][];
             /** Task Detail Error */
             task_detail_error?: string | null;
         } & {
@@ -3415,7 +3551,8 @@ export type components = {
         /**
          * TaskNotice
          * @description A notice sent to the task (`notices/<key>.jsonl`), or one of flow code that was
-         *     refused; in the order of the log.
+         *     refused; in the order of the log. An answer to a question is not one: it is the
+         *     question's (`TaskAsk.answer`).
          */
         TaskNotice: {
             /**

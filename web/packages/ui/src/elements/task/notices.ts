@@ -17,7 +17,7 @@ import {
   senderText,
   senderTip,
 } from '../../words/emitted.js';
-import { stateOf, type TaskContext } from './context.js';
+import { goesOn, type TaskContext } from './context.js';
 
 /** Whether a notice: handed to a session (`handed`), not sent (`refused`), or not handed (`waiting`). */
 type NoticeState = 'handed' | 'refused' | 'waiting';
@@ -46,10 +46,8 @@ function outcome(c: TaskContext, n: TaskNotice, last: number): { text: string; t
       tip: handed.map((h) => facts(localTime(h.at, true), handedText(h.point), h.session)).join('\n'),
     };
   }
-  // A notice the task's current life may still hand: the run goes on, and the task is queued or runs.
-  const state = stateOf(c);
-  const open = c.runLive && n.life === last && (state === 'running' || state === 'waiting');
-  return { text: notHandedText(open), tip: '' };
+  // A notice the task's current life may still hand: the run goes on, and the task is queued, runs or waits for an answer.
+  return { text: notHandedText(goesOn(c) && n.life === last), tip: '' };
 }
 
 /** The task's notices, oldest first: nothing for a task sent none. A later start of the run that ran the task again begins with its heading. */

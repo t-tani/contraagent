@@ -51,6 +51,7 @@ describe('layerGraph: a static flow', () => {
       partial: 0,
       failed: 1,
       running: 0,
+      asked: 0,
       pending: 0,
       skipped: 0,
       blocked: 0,

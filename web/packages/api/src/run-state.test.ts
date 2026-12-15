@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { JOURNAL_CAP, emptyRunState, isBad, liveActivities, mergeEmitted, reduceRun, runStarts, type RunAction } from './run-state.js';
-import type { EmittedLife, JournalRow, Plan, Procs, Stop, TaskNotice } from './types.js';
+import type { EmittedLife, JournalRow, Plan, Procs, Stop, TaskAsk, TaskNotice } from './types.js';
 
 const row = (key: string, stop: Stop = 'completed'): JournalRow => ({
   ts: `2026-10-11T00:00:${key}`,
@@ -53,6 +53,22 @@ describe('reduceRun', () => {
       [1, [0], false, null],
     ]);
     expect(s.notices['s-a']?.map((n) => n.text)).toEqual(['one', 'two']);
+  });
+
+  it("replaces a task's questions whole as the feed sends them, an answer that came since with them", () => {
+    const ask = (number: number, answered: boolean): TaskAsk => ({
+      life: 0,
+      number,
+      attempt: 0,
+      session: '0.a',
+      at: '',
+      question: { tests: `t${number}` },
+      answer: answered ? { number, value: { passed: true }, at: '', handed: [] } : null,
+    });
+    let s = reduceRun(emptyRunState(), [{ event: 'asks', data: { key: 'r-a', asks: [ask(0, true), ask(1, false)] } }]);
+    expect(s.asks['r-a']?.map((q) => !!q.answer)).toEqual([true, false]);
+    s = reduceRun(s, [{ event: 'asks', data: { key: 'r-a', asks: [ask(0, true), ask(1, true)] } }]);
+    expect(s.asks['r-a']?.map((q) => !!q.answer)).toEqual([true, true]);
   });
 
   it('merges rows that come out of order into their place, and leaves a life it does not change as it was', () => {

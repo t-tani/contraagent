@@ -852,9 +852,16 @@ class AgentRunner:
         resumed with `prompt`, when it ran on `route` and goes on (`_goes_on`); else a fresh
         session's, told the rows, the questions and the answers of the task's life
         (`_emitting`), the kept session discarded. `given`: the questions whose answer round the
-        attempt gave (`_Walk.given`)."""
+        attempt gave (`_Walk.given`). An answer round on a member of a credential pool that
+        answers 429, or whose credential is refused, is one member of the hop's walk of its pool
+        (`_run_pooled`), as in any round of the hop: the member cools down or rests, and the
+        pool's next member goes on in a fresh session."""
         if session is not None and session.route == route and self._goes_on(task, session, prompt):
-            return self._run_as(task, route, session.credential, spend, session, prompt, given=given), True
+            result = self._run_as(task, route, session.credential, spend, session, prompt, given=given)
+            pool = self._pool_on(task, route)
+            if pool is not None and result.stop in (Stop.RATE_LIMITED, Stop.AUTH_FAILED):
+                result = self._run_pooled(task, route, pool, spend, given, ran=(session.credential, result))
+            return result, True
         if session is not None:
             session.discard()
             _logger.info(f"[answer] {task.key}: its session cannot go on; a fresh session is told its questions and answers")
@@ -1128,14 +1135,34 @@ class AgentRunner:
             return self._run_pooled(task, route, pool, spend, given)
         return self._run_as(task, route, credential, spend, given=given)
 
-    def _run_pooled(self, task: Task, route: Route | None, pool, spend: Spend, given: frozenset[int] = frozenset()) -> TaskResult:
+    def _pool_on(self, task: Task, route: Route | None) -> CredentialPool | None:
+        """The credential pool `task` launches as on `route`; None when its credential is no
+        pool, or is unknown."""
+        try:
+            credential = self.credential_for(task, route)
+        except KeyError:
+            return None
+        return self.pools.get(credential.label) if isinstance(credential, Pool) else None
+
+    def _run_pooled(
+        self,
+        task: Task,
+        route: Route | None,
+        pool: CredentialPool,
+        spend: Spend,
+        given: frozenset[int] = frozenset(),
+        ran: tuple[Credential, TaskResult] | None = None,
+    ) -> TaskResult:
         """Walk the pool's members on this route: a member that answers 429 cools down, one
         refused for its credential (`auth_failed`) rests on the route for the run, and the
         next one launches at once. With every member cooling or resting the result is the
         last member's, and the route's own failover (the Router) takes over. A member after
         the first launches only while the task's spend cap admits it and the run did not spend
         its run spend cap; a member whose first round finds the run spent out launches nothing
-        (`deferred`), and the pool ends on the member before it, if one launched."""
+        (`deferred`), and the pool ends on the member before it, if one launched. `ran`: a
+        member that launched on the route already, the answer round of the session kept on it
+        (`_launch_on`), and its result, from which the walk goes on as from a member it
+        launched."""
         tried: dict[str, str] = {}  # each member that launched and did not run: its label, and `rate limited` or `refused`
         last: TaskResult | None = None
         spent = 0.0  # time on members that did not run, counted in the result
@@ -1149,23 +1176,27 @@ class AgentRunner:
             else set()
         )
         while True:
-            if last is not None and (not spend.admits() or spend.run_spent_out()):  # no other member launches
-                return replace(last, reason="; ".join(r for r in (last.reason, spend.reached()) if r)[:240])
-            member = pool.pick(model, exclude=[*tried, *resting])
-            if member is None:
-                if last is None:
-                    last = self._refuse(task, Stop.RATE_LIMITED, f"every member of pool {pool.name} is cooling down")
-                if tried:
-                    reason = (f"pool {pool.name}: {_tried(tried)}" + (f"; {last.reason}" if last.reason else ""))[:240]
-                    last = replace(last, reason=reason)
-                return last
-            prior = last.launch_result if last is not None else None
-            this = self._run_as(task, route, member, spend, given=given)
-            if this.stop == STOP_DEFERRED:  # nothing launched: the run spent its run spend cap
-                return this if last is None else replace(last, reason="; ".join(r for r in (last.reason, spend.reached()) if r)[:240])
-            last = replace(this, wall_s=this.wall_s + spent)
-            if prior is not None and last.launch_result is not None:
-                fold_spend(prior, last.launch_result)  # members that did not run spent tokens too
+            if ran is not None:
+                member, last = ran
+                ran = None
+            else:
+                if last is not None and (not spend.admits() or spend.run_spent_out()):  # no other member launches
+                    return replace(last, reason="; ".join(r for r in (last.reason, spend.reached()) if r)[:240])
+                member = pool.pick(model, exclude=[*tried, *resting])
+                if member is None:
+                    if last is None:
+                        last = self._refuse(task, Stop.RATE_LIMITED, f"every member of pool {pool.name} is cooling down")
+                    if tried:
+                        reason = (f"pool {pool.name}: {_tried(tried)}" + (f"; {last.reason}" if last.reason else ""))[:240]
+                        last = replace(last, reason=reason)
+                    return last
+                prior = last.launch_result if last is not None else None
+                this = self._run_as(task, route, member, spend, given=given)
+                if this.stop == STOP_DEFERRED:  # nothing launched: the run spent its run spend cap
+                    return this if last is None else replace(last, reason="; ".join(r for r in (last.reason, spend.reached()) if r)[:240])
+                last = replace(this, wall_s=this.wall_s + spent)
+                if prior is not None and last.launch_result is not None:
+                    fold_spend(prior, last.launch_result)  # members that did not run spent tokens too
             if last.stop not in (Stop.RATE_LIMITED, Stop.AUTH_FAILED):
                 if tried:
                     note = f"pool {pool.name}: {_tried(tried)}, ran on {member.label}"

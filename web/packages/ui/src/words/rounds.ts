@@ -7,16 +7,19 @@ import { stopLabel } from './stop.js';
 import type { RoundInfo } from '../core/events.js';
 
 /**
- * "Attempt 1", "Correction round 1", "Model switch"; with more than one attempt,
- * "Attempt 2 | correction round 1" and "Attempt 2 | model switch". `name` is the name of
- * the round's attempt (`attemptNames`: "Attempt 1 | resumed run" in a resumed run).
+ * "Attempt 1", "Correction round 1", "Model switch", "Answer round 1"; with more than one
+ * attempt, "Attempt 2 | correction round 1", "Attempt 2 | model switch" and "Attempt 2 |
+ * answer round 1". `name` is the name of the round's attempt (`attemptNames`: "Attempt 1 |
+ * resumed run" in a resumed run).
  */
 export function roundLabel(r: RoundInfo, tries: number, name = attemptLabel(r.tryNo - 1)): string {
   if (tries > 1) {
+    if (r.answerNo) return facts(name, msg(str`answer round ${r.answerNo}`));
     if (r.fixupNo) return facts(name, msg(str`correction round ${r.fixupNo}`));
     if (r.hopNo) return facts(name, msg('model switch'));
     return name;
   }
+  if (r.answerNo) return msg(str`Answer round ${r.answerNo}`);
   if (r.fixupNo) return msg(str`Correction round ${r.fixupNo}`);
   if (r.hopNo) return msg('Model switch');
   return attemptLabel(0);
@@ -24,6 +27,7 @@ export function roundLabel(r: RoundInfo, tries: number, name = attemptLabel(r.tr
 
 /** One phrase on what this round was, for its prompt's heading; `resumed`: its attempt is the first of a resumed run. */
 export function roundWhy(r: RoundInfo, resumed = false): string {
+  if (r.answerNo) return msg('same agent session, after an answer');
   if (r.fixupNo) return msg('same agent session, after failed checks');
   if (r.hopNo) return msg('new agent session on the next model');
   if (r.tryNo > 1 && resumed) return msg('new agent session in the resumed run');

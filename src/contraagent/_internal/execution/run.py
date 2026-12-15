@@ -1189,7 +1189,8 @@ class Run:
         runs, `_Marking`), and a later `start` begins it when that one could not; `asked` keeps
         the task's marker, its notices and its life of emitted rows, for its attempt goes on once
         its answer comes, and the run wakes it at once when the answer is in its notices log
-        already (`_on_asked`); `continued` changes nothing; `end` and `deferred` end that life,
+        already (`_on_asked`); the marker is written again without this process while the task
+        waits, and with it once `continued` (`_mark_waiting`); `end` and `deferred` end that life,
         close the task's notices, then remove its marker, or leave it (`_keep_marker`,
         `_record_deferral`)."""
         if event == "queued" and task is not None:
@@ -1222,10 +1223,12 @@ class Run:
         if event == "asked" and task is not None:
             question = int(fields.get("question") or 0)
             self._log(logging.INFO, f"[asked] {task.key}: waits for the answer to question {question}")
+            self._mark_waiting(task, waiting=True)
             if self._on_asked is not None:
                 self._on_asked(task.key, question)
         elif event == "continued" and task is not None:
             self._log(logging.INFO, f"[continued] {task.key}: its answer came; its attempt goes on")
+            self._mark_waiting(task, waiting=False)
         if event == "duplicate_key_refused":
             self._log(logging.WARNING, f"[refused] {fields.get('key')}: already in flight")
         elif event == "retry" and task is not None:
@@ -1466,6 +1469,17 @@ class Run:
             path = self.dir / layout.task_entry(layout.INFLIGHT, task.key)
             with self._never_fails(layout.INFLIGHT, task.key, path):
                 self._write_marker(task, rows, running=False)
+
+    def _mark_waiting(self, task: Task, *, waiting: bool) -> None:
+        """A task that waits for an answer (`asked`) runs nothing: the in-flight marker this
+        process wrote as it started, which stays for a resume, is written again without the
+        process, so that the monitor does not show the task running, and with it again as its
+        attempt goes on (`continued`), holding the same rows (`journal_rows`). One that cannot
+        be written is said and counted (`_never_fails`)."""
+        if (rows := self._marked.get(task.key)) is not None:
+            path = self.dir / layout.task_entry(layout.INFLIGHT, task.key)
+            with self._never_fails(layout.INFLIGHT, task.key, path):
+                self._write_marker(task, rows, running=not waiting)
 
     def _unmark(self, task: Task) -> None:
         """Remove `task`'s in-flight marker, as the task ends. One that cannot be removed is

@@ -183,6 +183,7 @@ def test_the_contract_is_served_and_describes_the_live_feeds(tmp_path):
         "CursorMessage",
         "EmittedMessage",
         "NoticesMessage",
+        "AsksMessage",
         "PanelMessage",
         "ReadyMessage",
     }
@@ -418,6 +419,7 @@ def test_the_run_list_counts_tasks_as_the_run_page_does(demo_runs):
         "failed": 1,
         "not_started": 0,
         "running": 0,
+        "asked": 0,
         "waiting": 0,
         "not_run": 0,
         "skipped": 0,
@@ -613,6 +615,8 @@ def test_a_task_s_emitted_rows_and_notices_are_in_its_detail_and_come_by_the_run
     monkeypatch.setattr(server, "TICK_S", 0.01)
     shutil.copytree(demo_runs / "docs", tmp_path / "docs")
     run, key = tmp_path / "docs", "review-gamma"
+    call = run / "calls" / f"{key}.json"  # its kind emits rows
+    call.write_text(json.dumps({**json.loads(call.read_text()), "emits": {"log": "", "json_schema": {}}}))
     (run / "emitted").mkdir()
     rows = run / "emitted" / "review-gamma.jsonl"
     rows.write_text(
@@ -688,6 +692,106 @@ def test_a_task_s_emitted_rows_and_notices_are_in_its_detail_and_come_by_the_run
         },
     )
     assert new_notices[0] == "notices" and [h["point"] for h in new_notices[1]["notices"][2]["handed"]] == ["turn", "final"]
+
+
+def _lines(*rows: dict) -> str:
+    return "".join(json.dumps(row) + "\n" for row in rows)
+
+
+def test_a_task_s_questions_hold_their_answers_and_a_task_waits_for_one_while_the_run_lives(demo_runs, tmp_path, monkeypatch):
+    """The detail holds each question with its answer: flow code's, handed to a session, one with
+    no value, one refused and none yet; the notices leave the answers out. While the run lives, a
+    task whose current life holds a question with no answer waits for it (plan state `asked`,
+    counted as such), and the answer appended to its notices log ends the wait; the feed sends the
+    questions whole on connect and again as the answer comes."""
+    monkeypatch.setattr(server, "TICK_S", 0.01)
+    monkeypatch.setattr(core, "TASK_LOGS_S", 0.0)
+    shutil.copytree(demo_runs / "docs", tmp_path / "docs")
+    run, key = tmp_path / "docs", "review-gamma"
+    (run / "emitted").mkdir()
+    asked = {"asked": True, "attempt": 0, "session": "0.a1"}
+    (run / "emitted" / f"{key}.jsonl").write_text(
+        _lines(
+            {"life": 0, "began": True, "at": "2026-10-13T00:00:01+00:00"},
+            {"life": 0, "number": 0, **asked, "question": {"command": "pytest"}, "at": "2026-10-13T00:00:02+00:00"},
+            {"life": 0, "number": 1, **asked, "question": {"command": "ruff"}, "at": "2026-10-13T00:00:03+00:00"},
+            {"life": 0, "number": 2, **asked, "question": {"command": "mypy"}, "at": "2026-10-13T00:00:04+00:00"},
+            {"life": 0, "ended": True, "count": 0, "at": "2026-10-13T00:00:09+00:00"},
+            {"life": 1, "began": True, "at": "2026-10-14T00:00:01+00:00"},
+            {"life": 1, "number": 0, **asked, "question": {"command": "pytest"}, "at": "2026-10-14T00:00:02+00:00"},
+        ),
+        newline="\n",
+    )
+    log = run / "notices" / f"{key}.jsonl"
+    log.parent.mkdir(exist_ok=True)
+    log.write_text(
+        _lines(
+            {"sent": "Look at the tests too.", "at": "2026-10-13T00:00:02+00:00"},
+            {"sent": '{"passed": true}', "sender": "flow", "answers": {"life": 0, "number": 0}, "at": "2026-10-13T00:00:05+00:00"},
+            {"answered": 1, "session": "0.a1", "at": "2026-10-13T00:00:06+00:00"},
+            {"sent": "no_reader", "sender": "flow", "answers": {"life": 0, "number": 1}, "at": "2026-10-13T00:00:07+00:00"},
+            {"closed": True, "at": "2026-10-13T00:00:09+00:00"},
+            {"refused": "ended", "text": '{"passed": false}', "answers": {"life": 0, "number": 2}, "at": "2026-10-13T00:00:10+00:00"},
+            {"reopened": True, "at": "2026-10-14T00:00:01+00:00"},
+        ),
+        newline="\n",
+    )
+    snap = empty_snapshot("docs", json.loads((run / "run.json").read_text()), True)
+    mon = Monitor(tmp_path, liveness=StaticLiveness(DirectorySource(tmp_path), live=["docs"], snapshots={"docs": snap}))
+    detail = json.loads(client_for(mon).get(f"/api/runs/docs/task/{key}").text)
+    assert [(n["number"], n["text"]) for n in detail["notices"]] == [(0, "Look at the tests too.")]
+    handed = [{"session": "0.a1", "at": "2026-10-13T00:00:06+00:00"}]
+    answers = [
+        {"number": 1, "value": {"passed": True}, "no_value": None, "at": "2026-10-13T00:00:05+00:00", "handed": handed, "refused": None},
+        {"number": 2, "value": None, "no_value": "no_reader", "at": "2026-10-13T00:00:07+00:00", "handed": [], "refused": None},
+        {"number": None, "value": {"passed": False}, "no_value": None, "at": "2026-10-13T00:00:10+00:00", "handed": [], "refused": "ended"},
+        None,
+    ]
+    assert [(q["life"], q["number"]) for q in detail["asks"]] == [(0, 0), (0, 1), (0, 2), (1, 0)]
+    assert [q["answer"] for q in detail["asks"]] == answers
+    assert detail["emitted"] == []  # its kind emits no rows: its call file says so
+    assert mon.task_detail("docs", "write-gamma")["asks"] == []
+
+    def state(m: Monitor) -> str:
+        return next(n for n in m.plan("docs")["nodes"] if n["key"] == key)["state"]
+
+    assert state(mon) == "asked"
+    [row] = [r for r in mon.runs() if r["run"] == "docs"]
+    [before] = [r for r in Monitor(demo_runs).runs() if r["run"] == "docs"]
+    assert row["tasks"]["asked"] == 1 and row["tasks"]["done"] == before["tasks"]["done"] - 1
+    assert state(Monitor(tmp_path, liveness=StaticLiveness(DirectorySource(tmp_path), live=[]))) == "done"  # the run does not live
+
+    async def feed() -> tuple[list[dict], list[str]]:
+        async def connected() -> bool:
+            return False
+
+        got: list[dict] = []
+        states: list[str] = []
+        async for msg in server.run_feed(mon, "docs", connected):
+            if msg["event"] == "asks":
+                got.append(json.loads(msg["data"]))
+            if msg["event"] == "plan":
+                states.append(next(n for n in json.loads(msg["data"])["nodes"] if n["key"] == key)["state"])
+            if msg["event"] == "ready":
+                with open(log, "a", encoding="utf-8", newline="\n") as f:
+                    f.write(_lines({"sent": '{"passed": false}', "sender": "flow", "answers": {"life": 1, "number": 0}}))
+            if len(got) == 2 and states[-1] == "done":
+                return got, states
+        raise AssertionError("the feed ended")
+
+    got, states = asyncio.run(asyncio.wait_for(feed(), 30))
+    assert got[0] == {"key": key, "asks": detail["asks"]}
+    assert got[1]["asks"][3]["answer"] == {
+        "number": 3,
+        "value": {"passed": False},
+        "no_value": None,
+        "at": "",
+        "handed": [],
+        "refused": None,
+    }
+    assert states == ["asked", "done"]
+    [row] = [r for r in mon.runs() if r["run"] == "docs"]
+    assert row["tasks"]["asked"] == 0
 
 
 def test_the_run_feed_sends_a_notice_refused_to_a_task_that_ended(demo_runs, tmp_path, monkeypatch):
