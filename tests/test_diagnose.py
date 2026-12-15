@@ -80,7 +80,10 @@ def test_the_demo_run_names_what_to_change(tmp_path, monkeypatch):
     assert found.kinds["score"].partial == 1 and not found.kinds["score"].signs
     text = str(found)
     assert text.startswith("✗ docs-1, 7 kinds, 25 tasks: 23 passed, 1 partial, 1 failed")
-    assert "  nothing to change in score, revise, write_note, report" in text
+    # The kinds come in the order the journal first names them, and the demo's units run at
+    # once, so the order of the kinds that end together changes from run to run.
+    [quiet] = [line for line in text.splitlines() if line.startswith("  nothing to change in ")]
+    assert sorted(quiet.removeprefix("  nothing to change in ").split(", ")) == ["report", "revise", "score", "write_note"]
     assert f"      transcript: {Path(report.run_dir).as_posix()}/streams/summarize-delta.stream.jsonl" in text
 
 
