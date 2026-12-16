@@ -1489,7 +1489,7 @@ class PythonTask[**P, Out]:
         self, unit: str, kwargs: dict[str, Any], *, cwd: Path | None = None, roots: Mapping[str, Path] | None = None
     ) -> dict[str, Any]:
         """The function's arguments: `kwargs` and the unit for a `unit` parameter, each
-        checked and converted against its parameter's annotation (`_ParamTypes`); an input
+        checked and converted against its parameter's annotation; an input
         file's relative path is made absolute under `cwd`, the working directory, or, for a
         file of an input root, under the root's directory in `roots` (by name, `out` among
         them). `InvalidInput` when one does not match, or names a root not in `roots`."""

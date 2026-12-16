@@ -988,7 +988,7 @@ class Run:
         """Release the run lock (process exit releases it too), and put back the signal
         handlers `stop_on_signals` replaced, after the teardown a signal started has ended.
         The sessions its agent runners kept for the answer rounds of tasks that still wait
-        are discarded (`AgentRunner._discard_sessions`)."""
+        are discarded."""
         closing, self._closing = self._closing, []
         for close in closing:
             try:
@@ -1145,8 +1145,8 @@ class Run:
 
         A row that cannot be written does not raise: a warning line names the file and the
         error, and `Pipeline.run` raises at the end of the run, since a resume would run the
-        task again. The task's in-flight marker then stays at its end and at a deferral
-        (`_keep_marker`): the next resume finds no row of the task after the place the
+        task again. The task's in-flight marker then stays at its end and at a deferral: the
+        next resume finds no row of the task after the place the
         marker holds, and runs it again, or judges it by the row when the write left the
         whole of it on disk after all. A `LaunchResult` that cannot be written to
         `launches.jsonl` gets the warning line only.
@@ -1368,10 +1368,9 @@ class Run:
         finish_chance: FinishChance | None = None,
     ) -> WorkQueue:
         """A `WorkQueue` over `runner` that records the plan, puts each task's in-flight
-        marker on disk before the task runs (`_Marking`) and journals Python tasks; every
-        other argument is the `WorkQueue`'s. It begins and ends the lives of each task's
-        notices and emitted rows as the queue reports the task (`_on_event`), and a cancel of a
-        running task closes its notices.
+        marker on disk before the task runs and journals Python tasks; every other argument is
+        the `WorkQueue`'s. It begins and ends the lives of each task's notices and emitted rows
+        as the queue reports the task, and a cancel of a running task closes its notices.
 
         The queue journals the result of every task it ends (`on_result`): an agent task's, a
         Python task's, a task's that the queue cancelled before it launched, and the
@@ -1915,7 +1914,8 @@ class Run:
         """Record the processes that `worker` reports of task `key`'s running launch, its own
         host's (`remote/<key>.json`); None, as the launch ends, removes the record. The monitor
         shows them in place of the processes of this host, which a launch on a worker has none
-        of. A record that cannot be written or removed is said and counted (`_never_fails`)."""
+        of. A record that cannot be written or removed is said in a warning and counted, and
+        `Pipeline.run` raises at the end of the run."""
         path = self.dir / layout.task_entry(layout.REMOTE, key)
         with self._never_fails(layout.REMOTE, key, path):
             if processes is None:
@@ -1926,8 +1926,8 @@ class Run:
 
     def note_worker(self, row: dict[str, Any]) -> None:
         """Record a worker's hello on one connection (`workers.jsonl`, a `WorkerRow`): what it
-        tells of its host and each item of its canary. A row that cannot be written is said and
-        counted (`_never_fails`)."""
+        tells of its host and each item of its canary. A row that cannot be written is said in a
+        warning and counted, and `Pipeline.run` raises at the end of the run."""
         with self._never_fails(layout.WORKERS, str(row.get("worker", ""))):
             self._append(layout.WORKERS, WorkerRow.model_validate(row).model_dump(mode="json"))
 

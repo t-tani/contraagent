@@ -139,7 +139,7 @@ class Task:
     `estimate_s`: expected wall time, used to order the ready set.
     `tail_s`: expected wall time of the work that follows this task but is
     not queued yet (a flow creates it from this task's result); the queue's
-    bottom level counts it like a successor (see `WorkQueue._blevel`).
+    bottom level counts it like a successor.
     `priority`: a tie-breaker in the queue's order, higher first: it orders tasks
     the bottom level, overdue waiting and the deadlines leave equal, never
     against them. Scheduling, not work: no part of the fingerprint.

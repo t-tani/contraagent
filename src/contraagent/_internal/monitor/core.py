@@ -450,7 +450,7 @@ class Monitor:
     def runs(self) -> list[dict[str, Any]]:
         """One row per run directory, newest activity first. A run's row is made again
         only when a record it is made of changed, or whether it runs, or what runs in it, or
-        the notices log of a task it counts as waiting for an answer (`_awaiting_answers`)."""
+        the notices log of a task it counts as waiting for an answer."""
         out: list[dict[str, Any]] = []
         live = self.liveness.live()
         unresponsive = self.liveness.unresponsive()
@@ -658,11 +658,12 @@ class Monitor:
         return out
 
     def plan(self, run: str, live: dict[str, Any] | None = None) -> dict[str, Any]:
-        """`_plan`, made again only when a record it is made of changed (`_ROW_RECORDS`),
-        or what runs in the run, or whether it runs (from `live`, the run's processes, else
-        this host's), or the notices log of a task it holds as waiting for an answer
-        (`_awaiting_answers`). Every caller (each client's feed, the run's endpoint, the list
-        of runs) is given the same value, which none changes."""
+        """The pipeline of `run` as a graph: every task ever queued, its dependencies and its
+        state, and the groups. It is made again only when a record it is made of changed, or
+        what runs in the run, or whether it runs (from `live`, the run's processes, else this
+        host's), or the notices log of a task it holds as waiting for an answer. Every caller
+        (each client's feed, the run's endpoint, the list of runs) is given the same value,
+        which none changes."""
         snap = live if live is not None else self.liveness.snapshot(run)
         sig = (tuple(self.source.stat(run, name) for name in _ROW_RECORDS), frozenset(_running_keys(snap)), bool(snap.get("alive")))
 
@@ -1335,8 +1336,9 @@ class Monitor:
     # --- contracts: the files tasks must leave behind ----------------------
 
     def outputs(self, run: str) -> dict[str, Any]:
-        """`_outputs`, made again only when the journal, `run.json` or the contract records
-        changed, what runs in the run, or one of the files the contracts name (their sizes
+        """Every declared `OutputContract` and `InputContract` of `run`: its file, the model it
+        must satisfy, and where it stands. It is made again only when the journal, `run.json` or
+        the contract records changed, what runs in the run, or one of the files the contracts name (their sizes
         and modification times). Every caller is given the same value, which none changes."""
         running = frozenset(_running_keys(self.liveness.snapshot(run)))
         sig = (tuple(self.source.stat(run, name) for name in _OUTPUT_RECORDS), running)

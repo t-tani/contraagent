@@ -658,11 +658,10 @@ class AgentRunner:
         built-in one that records the task's changes first.
 
         An attempt that ends with the stop `asked` is not over: its enrichers do not see it,
-        and its session and where its walk stood are kept (`_Kept`). The queue runs the task
-        again with that result in force (`going_on`) once the answer came: the attempt's walk
-        then goes on, its next round pinned to the hop it asked on, an answer round of the same
-        session (`_launch_on`), and its enrichers see it whole, from the snapshots taken as it
-        began. When the session cannot go on (its coding agent cannot resume it, its credential
+        and its session and where its walk stood are kept. Once the answer came, the queue runs
+        the task again with that result: the attempt's walk then goes on, its next round pinned
+        to the hop it asked on, an answer round of the same session, and its enrichers see it
+        whole, from the snapshots taken as it began. When the session cannot go on (its coding agent cannot resume it, its credential
         rests now, or the session was not kept), a fresh session goes on with it, told the
         rows, the questions and the answers of the task's current life, as a fresh hop is; on
         the next hop when that hop's credential rests now.
@@ -1524,10 +1523,9 @@ class RetryingRunner:
 
     An attempt that ends with the stop `asked` is no end: no fresh attempt follows it, nothing of
     it is recorded, and its result goes to the queue, which holds the task until its answer
-    comes. The queue then runs the task again with that result in force (`going_on`): the
-    attempt goes on, as the runner's `run` of the same attempt (`Task.attempt`) with the same
-    `going_on` in force, and the attempts after it are those that would have followed it
-    (`Execution/Runner.lean`'s `RetryConfig.continued`); the task's `Spend` and notes go on.
+    comes. The queue then runs the task again with that result: the attempt goes on, as the
+    runner's `run` of the same attempt (`Task.attempt`), and the attempts after it are those
+    that would have followed it; the task's `Spend` and notes go on.
 
     `max_concurrent_overrides` sizes a per-kind budget for one queue without
     mutating the shared `AgentRunner`. `on_attempt` sees the result of every attempt that a

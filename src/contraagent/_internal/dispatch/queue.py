@@ -611,9 +611,10 @@ class WorkQueue:
 
     def cancel(self, key: str) -> bool:
         """Cancel the task of `key` (see the module docstring): one queued finishes `cancelled`
-        now, one whose attempt goes on with that attempt's result (`_end_asked`), its claims
-        released; for one running, the runner's `cancel(task)` is called, when it has one, and
-        the task is not retried. Whether a task of `key` was queued or running; one that
+        now, one that waits for an answer (`asked`) ends its attempt without a launch (the
+        runner's `end_asked(task, result)`, when it has one), its claims released; for one
+        running, the runner's `cancel(task)` is called, when it has one, and the task is not
+        retried. Whether a task of `key` was queued or running; one that
         finished, or that the queue does not know, is left as it is."""
         for task in self._queued.values():
             if task.key == key:
