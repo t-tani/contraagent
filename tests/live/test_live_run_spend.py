@@ -409,9 +409,9 @@ def test_a_coding_agent_that_reports_no_cost_is_refused_under_a_run_spend_cap(ws
 @pytest.mark.parametrize("agent", PRICED)
 def test_a_route_that_reports_a_cost_of_0_is_refused_under_a_spend_cap(ws, agent):
     """opencode on its own OpenAI login, as Codex and agy: refused for a kind with a spend cap
-    (`max_spend_usd`) and for every kind under a run spend cap, before anything launches; a kind
-    with no cost cap, or with a `max_budget_usd` alone, in a run with no run spend cap, is
-    accepted."""
+    (`max_spend_usd`), for a kind that caps a launch's cost (`max_budget_usd`), and for every kind
+    under a run spend cap, before anything launches; a kind with no cost cap, in a run with no run
+    spend cap, is accepted."""
     only(agent)
     why = zero_cost(ws, agent)
     if why is None:
@@ -421,9 +421,10 @@ def test_a_route_that_reports_a_cost_of_0_is_refused_under_a_spend_cap(ws, agent
     note, count = kinds(ws, agent)
     free = agent_task(f"free_{agent}", plugin=ws / "plugins" / "note", output=Note, max_turns=8, timeout_s=300, retries=0, **route)
     uncapped = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, log=print)
-    for task in (free, note):  # no cost cap, and a `max_budget_usd` alone
-        checked = uncapped.check(lambda task=task: task("a"))
-        assert checked.ok, checked.errors
+    checked = uncapped.check(lambda: free("a"))  # no cost cap
+    assert checked.ok, checked.errors
+    checked = uncapped.check(lambda: note("a"))  # a `max_budget_usd` alone
+    assert not checked.ok and [e for e in checked.errors if "max_budget_usd" in e and why in e], checked.errors
     checked = uncapped.check(lambda: count("a"))  # the kind's spend cap
     own = f"the task caps its spend (max_spend_usd {COUNT_SPEND:g}), and {why}"
     assert not checked.ok and [e for e in checked.errors if own in e], checked.errors
