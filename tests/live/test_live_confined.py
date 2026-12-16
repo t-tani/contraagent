@@ -49,9 +49,17 @@ from pydantic import BaseModel  # noqa: E402
 
 from contraagent import Pipeline, PipelineConfig, agent_task  # noqa: E402
 
-#: The routes: the cheapest model of each, with an API key the worker reads from its environment.
+#: The routes: the cheapest model of each, with a credential the worker reads from its environment:
+#: Claude Code's long-lived OAuth token (`claude setup-token`) when `CLAUDE_CODE_OAUTH_TOKEN` is set,
+#: else an API key.
 ROUTES = {
-    "claude": ("claude-haiku-5-5", {"type": "api_key", "provider": "anthropic", "key": "env:ANTHROPIC_API_KEY"}, "api.anthropic.com"),
+    "claude": (
+        "claude-haiku-5-5",
+        {"type": "oauth_token", "provider": "anthropic", "token": "env:CLAUDE_CODE_OAUTH_TOKEN"}
+        if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")
+        else {"type": "api_key", "provider": "anthropic", "key": "env:ANTHROPIC_API_KEY"},
+        "api.anthropic.com",
+    ),
     "codex": ("gpt-5.6-luna", {"type": "api_key", "provider": "openai", "key": "env:OPENAI_API_KEY"}, "api.openai.com"),
 }
 
@@ -144,7 +152,8 @@ def _run(tmp_path: Path, cache: Path, agent: str, confined: bool) -> tuple[Seen,
 def test_a_confined_coding_agent_reaches_its_api_through_the_egress_and_runs_what_it_starts_inside(
     agent: str, tmp_path: Path, outside_tmp: Path
 ):
-    key = ROUTES[agent][1]["key"].removeprefix("env:")
+    credential = ROUTES[agent][1]
+    key = str(credential.get("key") or credential.get("token")).removeprefix("env:")
     if not os.environ.get(key):
         pytest.skip(f"{key} is not set")
     open_seen, open_row, _ = _run(tmp_path, outside_tmp, agent, confined=False)
