@@ -1303,7 +1303,7 @@
   <target>コーディングエージェントが使ったエージェント定義（agents/&lt;role&gt;.md）</target>
 </trans-unit>
 <trans-unit id="sf7b714930ed98b54">
-  <source>unknown (<x id="0" equiv-text="${stop}"/>)</source>
+  <source>unknown (<x id="0" equiv-text="${status}"/>)</source>
   <target>不明（<x id="0" equiv-text="${stop}"/>）</target>
 </trans-unit>
 <trans-unit id="se7102b7d5942a59c">
@@ -3631,6 +3631,14 @@
   <source>id reused</source>
   <note from="lit-localize">Why a notice was not sent: in the same run of the task, flow code had sent a notice of the same id with another text</note>
   <target>ID の重複</target>
+</trans-unit>
+<trans-unit id="sd3b3eeecfb710611">
+  <source>Worker <x id="0" equiv-text="${l.worker}"/></source>
+  <target>ワーカー <x id="0" equiv-text="${workers(e)}"/></target>
+</trans-unit>
+<trans-unit id="s8d833a9135946757">
+  <source>Worker</source>
+  <target>ワーカー</target>
 </trans-unit>
 </body>
 </file>

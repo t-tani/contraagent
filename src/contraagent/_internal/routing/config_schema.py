@@ -71,8 +71,27 @@ class _Routing(_Table):
     model: str | None = None
     effort: str | None = None
     credential: str | None = Field(None, description='a `[credentials.<name>]`; without it, "ambient"')
+    worker: str | None = Field(None, description="a `[workers.<name>]` its launches run on; without it, this host")
     model_failover: StrictBool | None = None
     fallbacks: list[FallbackTable] | None = Field(None, description="the failover chain; block order is hop order")
+
+
+class WorkerTable(_Table):
+    """`[workers.<name>]`: a worker, on another host or in a container, that the kinds naming it
+    run their launches on."""
+
+    command: list[str] = Field(
+        description="the command that starts the worker with the connection on its stdin and stdout, "
+        'such as ["ssh", "host", "contraagent", "worker"]'
+    )
+    exclude: list[str] | None = Field(
+        None, description="the paths of a task's working directory its copies leave out, patterns as a task's `changes`"
+    )
+    grace_s: float | None = Field(None, ge=0, description="seconds past a launch's timeout_s the run waits for the worker's end (30)")
+    kill_grace_s: float | None = Field(
+        None, ge=0, description="seconds the run waits for the worker to stop a launch it ended, before it cuts the connection (30)"
+    )
+    start_timeout_s: float | None = Field(None, ge=0, description="seconds the worker may take to answer once its command starts (120)")
 
 
 class DefaultsTable(_Routing):
@@ -145,6 +164,7 @@ class PipelineFile(_Table):
     credentials: dict[str, AnyCredential] | None = Field(
         None, description="identities a launch may authenticate as, by name; `ambient` is built in"
     )
+    workers: dict[str, WorkerTable] | None = Field(None, description="the workers the kinds that name one run their launches on, by name")
     pipeline: dict[str, dict[str, Any]] | None = Field(None, description="the pipeline tables: a pipeline's own, never checked")
 
 

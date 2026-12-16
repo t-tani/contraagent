@@ -125,12 +125,57 @@ def snapshot(source: DirectorySource, run: str, scan: Callable[[], dict[int, dic
     # Work inside the run's own process: Python tasks, and agent tasks whose
     # backend is a library call (no child process to find; known only by marker).
     seen = {lc["key"] for lc in out["launches"]}
+    remote = _remote(source, run)
     for m in _inflight(source, run, info):
         if m.pop("executor") == "python":
             out["python_tasks"].append(m)
         elif m["key"] not in seen:
-            out["launches"].append({**m, "cmd": "", "full_cmd": "", "children": [], "role": "", "model": "", "plugin": ""})
+            launch = {**m, "cmd": "", "full_cmd": "", "children": [], "role": "", "model": "", "plugin": ""}
+            out["launches"].append({**launch, **remote.get(m["key"], {})})
     return out
+
+
+def _remote(source: DirectorySource, run: str) -> dict[str, dict]:
+    """The launches a worker runs, by task key, as the processes it last reported of each
+    (`remote/<key>.json`): the topmost process, its tree three levels deep, and the worker.
+    Its pids are those of the worker's host."""
+    out: dict[str, dict] = {}
+    for text in source.folder(run, layout.REMOTE):
+        try:
+            doc = json.loads(text)
+            procs = [p for p in doc["processes"] if isinstance(p, dict)]
+            key, worker = str(doc["key"]), str(doc["worker"])
+        except (ValueError, KeyError, TypeError):
+            continue
+        if not procs:
+            out[key] = {"worker": worker}
+            continue
+        by_ppid: dict[int, list[dict]] = {}
+        for p in procs[1:]:
+            by_ppid.setdefault(int(p["ppid"]), []).append(p)
+        top = _remote_node(procs[0], by_ppid, 0)
+        out[key] = {
+            "worker": worker,
+            "pid": top["pid"],
+            "age_s": top["age_s"],
+            "cmd": top["cmd"],
+            "full_cmd": top["full_cmd"],
+            "children": top["children"],
+            "model": _flag(top["full_cmd"], "--model"),
+        }
+    return out
+
+
+def _remote_node(p: dict, by_ppid: dict[int, list[dict]], depth: int) -> dict:
+    """A process a worker reported, with what it started, three levels deep."""
+    kids = by_ppid.get(int(p["pid"]), []) if depth < 3 else []
+    return {
+        "pid": int(p["pid"]),
+        "age_s": int(p["age_s"]),
+        "cmd": _short(str(p["cmd"])),
+        "full_cmd": str(p["cmd"]),
+        "children": [_remote_node(c, by_ppid, depth + 1) for c in kids],
+    }
 
 
 def _inflight(source: DirectorySource, run: str, info: dict) -> list[dict]:

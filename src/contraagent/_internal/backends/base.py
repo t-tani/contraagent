@@ -569,6 +569,14 @@ class Backend(abc.ABC):
             launch, prompt=prompt, resume=prior.session_id or "", preamble=None, context_files=(), prompt_via_stdin=None
         )
 
+    def settle(self, launch: Launch, kept: bool) -> str:
+        """The hop that `launch` started has ended, its result kept (`kept`: ok, or its kind keeps
+        a failed attempt's changes) or not. A backend whose launches run in a copy of the
+        working directory (a worker's) writes back the changes under `Launch.changes` of a kept
+        hop here. Returns why the hop fails (a change it could not write back), '' when it does
+        not. Default: nothing to settle."""
+        return ""
+
     def discard_session(self, launch: Launch, session_id: str) -> None:
         """Delete a session `resumable` kept only so it could be resumed.
 

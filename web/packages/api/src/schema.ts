@@ -372,9 +372,10 @@ export type components = {
         /**
          * AgentProcess
          * @description One live agent launch: the topmost process of a coding-agent CLI, found by its
-         *     `CONTRAAGENT_*` environment; or, for an agent behind a library-call backend (no
-         *     child process), the run's own process, from its in-flight marker, with empty
-         *     `cmd`, `full_cmd`, `role`, `model` and `plugin`.
+         *     `CONTRAAGENT_*` environment; for a launch on a worker, the topmost process the worker
+         *     reports, on the worker's host (`worker`); or, for an agent behind a library-call
+         *     backend (no child process), the run's own process, from its in-flight marker, with
+         *     empty `cmd`, `full_cmd`, `role`, `model` and `plugin`.
          */
         AgentProcess: {
             /** Pid */
@@ -405,6 +406,12 @@ export type components = {
             model: string;
             /** Plugin */
             plugin: string;
+            /**
+             * Worker
+             * @description the worker that runs it (`[workers.<name>]`), whose host's processes `pid` and `children` are, as the worker last reported them; empty for this host
+             * @default
+             */
+            worker?: string;
         };
         /**
          * AnswerHanding
@@ -1487,6 +1494,11 @@ export type components = {
              */
             credential?: string;
             /**
+             * Worker
+             * @default
+             */
+            worker?: string;
+            /**
              * Stop
              * @default
              */
@@ -1684,6 +1696,12 @@ export type components = {
              * @default
              */
             credential?: string;
+            /**
+             * Worker
+             * @description the worker its last launch ran on (`[workers.<name>]`); empty for the run's host
+             * @default
+             */
+            worker?: string;
             /**
              * Route
              * @default
@@ -3552,7 +3570,8 @@ export type components = {
         };
         /**
          * TaskLaunch
-         * @description A live launch of the task (a child process, or an in-process marker with empty plugin/model/role/cmd).
+         * @description A live launch of the task (a child process, a launch on a worker as the worker reports it, or an
+         *     in-process marker with empty plugin/model/role/cmd).
          */
         TaskLaunch: {
             /** Key */
@@ -3576,6 +3595,12 @@ export type components = {
              * @description the full command line, cut at 600 characters
              */
             cmd: string;
+            /**
+             * Worker
+             * @description the worker that runs it, on whose host `pid` is; empty for this host
+             * @default
+             */
+            worker?: string;
         };
         /**
          * TaskNotice

@@ -840,9 +840,10 @@ class ProcNode(_Process):
 
 class AgentProcess(_Process):
     """One live agent launch: the topmost process of a coding-agent CLI, found by its
-    `CONTRAAGENT_*` environment; or, for an agent behind a library-call backend (no
-    child process), the run's own process, from its in-flight marker, with empty
-    `cmd`, `full_cmd`, `role`, `model` and `plugin`."""
+    `CONTRAAGENT_*` environment; for a launch on a worker, the topmost process the worker
+    reports, on the worker's host (`worker`); or, for an agent behind a library-call
+    backend (no child process), the run's own process, from its in-flight marker, with
+    empty `cmd`, `full_cmd`, `role`, `model` and `plugin`."""
 
     key: str
     kind: str
@@ -850,6 +851,11 @@ class AgentProcess(_Process):
     role: str = Field(description="the role it runs as, from the prompt's TELEMETRY line; empty when none")
     model: str
     plugin: str
+    worker: str = Field(
+        "",
+        description="the worker that runs it (`[workers.<name>]`), whose host's processes `pid` and `children` are, "
+        "as the worker last reported them; empty for this host",
+    )
 
 
 class InflightPythonTask(Closed):
@@ -881,7 +887,8 @@ class Procs(Closed):
 
 
 class TaskLaunch(Closed):
-    """A live launch of the task (a child process, or an in-process marker with empty plugin/model/role/cmd)."""
+    """A live launch of the task (a child process, a launch on a worker as the worker reports it, or an
+    in-process marker with empty plugin/model/role/cmd)."""
 
     key: str | None
     kind: str | None
@@ -892,6 +899,7 @@ class TaskLaunch(Closed):
     model: str | None
     role: str | None
     cmd: str = Field(description="the full command line, cut at 600 characters")
+    worker: str = Field("", description="the worker that runs it, on whose host `pid` is; empty for this host")
 
 
 #: How a task is joined to an earlier one, by the plan row of the later: `given_from`, it was

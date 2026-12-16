@@ -369,6 +369,12 @@
       "title": "Agent",
       "type": "string"
     },
+    "worker": {
+      "default": "",
+      "description": "the worker that ran it (`[workers.<name>]`); absent for the run's host",
+      "title": "Worker",
+      "type": "string"
+    },
     "cli_version": {
       "title": "Cli Version",
       "type": "string"

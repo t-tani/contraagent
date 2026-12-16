@@ -780,6 +780,12 @@ class Run:
         longer live even while this process stays up (to serve a monitor, say)."""
         self.update_info(finished_at=now_iso())
 
+    @property
+    def uid(self) -> str:
+        """The run's `run_uid`: the id no other run has, on any host, kept by a resume."""
+        info = self._info() or {}
+        return str(info.get("run_uid") or self.run_id)
+
     def update_info(self, **fields: Any) -> None:
         """Merge `fields` into run.json (what the monitor shows about this run)."""
         info = self._info() or {}
@@ -991,6 +997,7 @@ class Run:
         scopes: Sequence[TaskScope] = (),
         enrichers: Sequence[ResultEnricher] = (),
         rests: CredentialRests | None = None,
+        on_worker: Callable[[str, Backend], Backend] | None = None,
     ) -> AgentRunner:
         """An `AgentRunner` whose launches are attributed to this run and recorded under it, each
         launch round in the run's spend log (`spend.jsonl`) too; every argument is the
@@ -1012,6 +1019,7 @@ class Run:
             scopes=scopes,
             enrichers=enrichers,
             rests=rests,
+            on_worker=on_worker,
         )
         runner._report = self._record_failed
         runner._run_spend = self._spend
@@ -1504,6 +1512,19 @@ class Run:
             path = self.dir / layout.task_entry(layout.INFLIGHT, task.key)
             with self._never_fails(layout.INFLIGHT, task.key, path):
                 self._write_marker(task, rows, running=not waiting)
+
+    def note_remote(self, key: str, worker: str, processes: list[dict[str, Any]] | None) -> None:
+        """Record the processes that `worker` reports of task `key`'s running launch, its own
+        host's (`remote/<key>.json`); None, as the launch ends, removes the record. The monitor
+        shows them in place of the processes of this host, which a launch on a worker has none
+        of. A record that cannot be written or removed is said and counted (`_never_fails`)."""
+        path = self.dir / layout.task_entry(layout.REMOTE, key)
+        with self._never_fails(layout.REMOTE, key, path):
+            if processes is None:
+                path.unlink(missing_ok=True)
+                return
+            path.parent.mkdir(exist_ok=True)
+            write_document(path, json.dumps({"key": key, "worker": worker, "at": now_iso(), "processes": processes}))
 
     def _unmark(self, task: Task) -> None:
         """Remove `task`'s in-flight marker, as the task ends. One that cannot be removed is

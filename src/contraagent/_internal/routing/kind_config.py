@@ -36,15 +36,6 @@ class KindConfig:
     max_turns: int = 50
     timeout_s: float = 600
     max_budget_usd: float | None = None
-    #: The spend cap of each task of the kind: the most its launches may cost together, every
-    #: round of every hop of every attempt (`Spend`). None: no cap.
-    max_spend_usd: float | None = None
-    #: The most rows a task of the kind may emit in one life (`agent_task(emits=)`,
-    #: `runs.emitted.emit`): every hop and attempt of it in one invocation of the run. None: no cap.
-    max_emitted: int | None = None
-    #: The most questions a task of the kind may ask in one life (`agent_task(asks=)`,
-    #: `runs.emitted.ask`): every hop and attempt of it in one invocation of the run. None: no cap.
-    max_asks: int | None = None
     stall_s: float | None = None
     max_concurrent: int | None = None
     settings: str = ""
@@ -86,6 +77,17 @@ class KindConfig:
     #: `max_turns * max_turns_growth ** n` turns, rounded up (`AgentRunner.limits`). At 1 an
     #: attempt that ended on `max_turns` gets no fresh attempt (`RetryingRunner`).
     max_turns_growth: float = 1.0
+    #: The spend cap of each task of the kind: the most its launches may cost together, every
+    #: round of every hop of every attempt (`Spend`). None: no cap.
+    max_spend_usd: float | None = None
+    #: The `[workers.<name>]` this kind's launches run on; "" for this host.
+    worker: str = ""
+    #: The most rows a task of the kind may emit in one life (`agent_task(emits=)`,
+    #: `runs.emitted.emit`): every hop and attempt of it in one invocation of the run. None: no cap.
+    max_emitted: int | None = None
+    #: The most questions a task of the kind may ask in one life (`agent_task(asks=)`,
+    #: `runs.emitted.ask`): every hop and attempt of it in one invocation of the run. None: no cap.
+    max_asks: int | None = None
 
     @property
     def partial_stops(self) -> frozenset[Stop]:

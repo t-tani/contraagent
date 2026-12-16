@@ -218,6 +218,7 @@ class Hop(RecordModel)
     timeout_s: float | None = None
     usage: TokenUsage | None = None
     wall_s: float = 0.0
+    worker: str = ''
 
 class Implementations[ParamsT: BaseModel | None, Out](Mapping[str, AgentTask[ParamsT, Out]])
     def __init__(self, kind: str, tasks: Mapping[str, AgentTask[ParamsT, Out]]) -> None
@@ -414,6 +415,7 @@ class PipelineConfig
     def table(self, name: str) -> dict[str, Any]
     def task_tables(self, errors: list[str] | None = None) -> dict[str, dict[str, Any]]
     def unknown_tables(self, errors: list[str] | None = None) -> None
+    def workers(self) -> dict[str, WorkerSpec]
 
 class Played(RecordModel)
     fingerprint: str = ''
@@ -767,6 +769,7 @@ def agent_task(
     model: str | None = None,
     effort: str | None = None,
     credential: str | None = None,
+    worker: str | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
@@ -822,6 +825,7 @@ def agent_task(
     model: str | None = None,
     effort: str | None = None,
     credential: str | None = None,
+    worker: str | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
@@ -877,6 +881,7 @@ def agent_task(
     model: str | None = None,
     effort: str | None = None,
     credential: str | None = None,
+    worker: str | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
@@ -932,6 +937,7 @@ def agent_task(
     model: str | None = None,
     effort: str | None = None,
     credential: str | None = None,
+    worker: str | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
@@ -986,6 +992,7 @@ def agent_task(
     model: str | None = None,
     effort: str | None = None,
     credential: str | None = None,
+    worker: str | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
@@ -1138,9 +1145,6 @@ class KindConfig
         max_turns: int = 50,
         timeout_s: float = 600,
         max_budget_usd: float | None = None,
-        max_spend_usd: float | None = None,
-        max_emitted: int | None = None,
-        max_asks: int | None = None,
         stall_s: float | None = None,
         max_concurrent: int | None = None,
         settings: str = '',
@@ -1160,6 +1164,10 @@ class KindConfig
         max_corrections: int = DEFAULT_MAX_CORRECTIONS,
         max_continuations: int = 0,
         max_turns_growth: float = 1.0,
+        max_spend_usd: float | None = None,
+        worker: str = '',
+        max_emitted: int | None = None,
+        max_asks: int | None = None,
     ) -> None
     agent: str = 'claude'
     @classmethod
@@ -1195,6 +1203,7 @@ class KindConfig
     stall_s: float | None = None
     timeout_s: float = 600
     def with_(self, **changes: Any) -> KindConfig
+    worker: str = ''
 
 @dataclass(frozen=True)
 class Limits
@@ -1285,6 +1294,24 @@ class Vertex(Credential)
     project: str
     region: str
     type: Literal['vertex'] = 'vertex'
+
+@dataclass(frozen=True)
+class WorkerSpec
+    def __init__(
+        self,
+        name: str,
+        command: tuple[str, ...],
+        exclude: tuple[str, ...] = (),
+        grace_s: float = 30.0,
+        kill_grace_s: float = 30.0,
+        start_timeout_s: float = 120.0,
+    ) -> None
+    command: tuple[str, ...]
+    exclude: tuple[str, ...] = ()
+    grace_s: float = 30.0
+    kill_grace_s: float = 30.0
+    name: str
+    start_timeout_s: float = 120.0
 
 class WorkloadIdentity(Credential)
     federation_rule_id: str
@@ -1398,6 +1425,7 @@ class Backend(abc.ABC)
     def run_catalogue(self, *args: str, env: dict[str, str] | None = None) -> str | None
     def scratch(self, label: str, which: str, create: bool = True) -> Path
     def scratch_parent(self) -> Path | None
+    def settle(self, launch: Launch, kept: bool) -> str
     signals: Signals = Signals(stderr_stops=frozenset())
     stop_hooks_file: str | None = None
     @classmethod
@@ -1673,9 +1701,11 @@ class Launch
         session_dir: Path | None = None,
         out_dir: Path | None = None,
         input_roots: tuple[Path, ...] = (),
+        changes: tuple[str, ...] = (),
     ) -> None
     allowed_tools: tuple[str, ...] = ()
     append_system_prompt: str | None = None
+    changes: tuple[str, ...] = ()
     context_files: tuple[str, ...] = ()
     credential: Credential = AMBIENT
     cwd: Path = field(default_factory=Path.cwd)
@@ -1761,6 +1791,7 @@ class LaunchResult
         context_window: int | None = None,
         retryable: bool = True,
         usage_unknown: Literal['', 'calls', 'tokens'] = '',
+        worker: str = '',
     ) -> None
     agent: str = ''
     answer_rounds: int = 0
@@ -1815,6 +1846,7 @@ class LaunchResult
     usage_unknown: Literal['', 'calls', 'tokens'] = ''
     wall_s: float = 0.0
     web_queries: list[str] = field(default_factory=list)
+    worker: str = ''
 
 class LimitsWatch
     def __init__(self, limits: Limits, watched: frozenset[str], fold: EventFold)
@@ -2060,6 +2092,7 @@ class AgentRunner
         scopes: Sequence[TaskScope] = (),
         enrichers: Sequence[ResultEnricher] = (),
         rests: CredentialRests | None = None,
+        on_worker: Callable[[str, Backend], Backend] | None = None,
     )
     def account_of(self, backend: Backend, credential: Credential, model: str) -> str
     adapter: TaskAdapter
@@ -2087,6 +2120,7 @@ class AgentRunner
     def limits(self, task: Task) -> Limits
     model
     model_failover
+    on_worker
     pools: dict[str, CredentialPool]
     rests
     def router_for(self, task: Task) -> Router | None
@@ -2615,6 +2649,7 @@ class Run
         scopes: Sequence[TaskScope] = (),
         enrichers: Sequence[ResultEnricher] = (),
         rests: CredentialRests | None = None,
+        on_worker: Callable[[str, Backend], Backend] | None = None,
     ) -> AgentRunner
     def close(self) -> None
     config
@@ -2638,6 +2673,7 @@ class Run
     def finish(self) -> None
     def install_signal_handlers(self) -> None
     journal: Journal
+    def note_remote(self, key: str, worker: str, processes: list[dict[str, Any]] | None) -> None
     def on_teardown(self, callback: Callable[[], None]) -> None
     def progress(self, line: str, *, warning: bool = False) -> None
     def python_runner(
@@ -2696,6 +2732,7 @@ class Run
     runs_dir: Path
     def stop_on_signals(self) -> None
     def teardown(self) -> None
+    @property uid: str
     def update_info(self, **fields: Any) -> None
 
 class RunnerConfig(Protocol)
@@ -3314,6 +3351,7 @@ class AgentProcess(_Process)
     plugin: str
     role: str = Field(description="the role it runs as, from the prompt's TELEMETRY line; empty when none")
     unit: str
+    worker: str = Field('', description="the worker that runs it (`[workers.<name>]`), whose host's processes `pid` and `children` are, as the worker last reported them; empty for this host")
 
 class AnswerHanding(Closed)
     at: str = Field(description='when (ISO 8601); empty when its line records no time')
@@ -3588,6 +3626,7 @@ class JournalRow(RecordModel)
     usage_unknown: Literal['', 'calls', 'tokens'] = ''
     wall_s: float = 0.0
     web_queries: list[str] = Field(default_factory=list)
+    worker: str = Field('', description="the worker its last launch ran on (`[workers.<name>]`); empty for the run's host")
 
 class KeptKind(RecordModel)
     agent: str
@@ -3990,6 +4029,7 @@ class TaskLaunch(Closed)
     plugin: str | None
     role: str | None
     unit: str | None
+    worker: str = Field('', description='the worker that runs it, on whose host `pid` is; empty for this host')
 
 class TaskNotice(Closed)
     at: str = Field(description='when it was sent or refused (ISO 8601); empty when its line records no time')

@@ -178,6 +178,8 @@ class Hop(RecordModel):
     model: str = ""
     #: The `[credentials.<name>]` this hop authenticated as (a hop may change it).
     credential: str = ""
+    #: The worker it ran on (`[workers.<name>]`); "" for this host.
+    worker: str = ""
     stop: str = ""
     wall_s: float = 0.0
     #: The turns the hop's launch made (its rounds' summed); None when its reader could not count them.

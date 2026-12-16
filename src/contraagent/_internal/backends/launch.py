@@ -486,6 +486,11 @@ class Launch:
     every tool of the launch's MCP servers beforehand, but those `Limits.disallowed_tools`
     denies (`denied_mcp_tools`).
 
+    `changes` are the task's `changes` patterns, relative to `cwd`: the files the task may
+    change beside its output. A backend that runs the agent in a copy of `cwd` (a worker's)
+    brings back the changes under them (`Backend.settle`); the others leave them to the
+    run's own record of changes.
+
     `input_roots` are the directories of the run's input roots (`Pipeline(input_roots=)`),
     where the agent reads the input files its call file names by their absolute paths: a
     coding agent that reads only under its working directory by default is allowed to read
@@ -526,6 +531,7 @@ class Launch:
     session_dir: Path | None = None
     out_dir: Path | None = None
     input_roots: tuple[Path, ...] = ()
+    changes: tuple[str, ...] = ()
 
 
 def allowed_mcp_tools(launch: Launch, server: str) -> list[str]:
@@ -809,6 +815,8 @@ class LaunchResult:
     #: no tokens could be read, so `usage` is empty. Codex writes each call's tokens, the
     #: context window and the plan's usage only in its rollout file (`CodexBackend`).
     usage_unknown: Literal["", "calls", "tokens"] = ""
+    #: The worker that ran it (`[workers.<name>]`); "" for this host.
+    worker: str = ""
 
     @property
     def peak_context(self) -> int | None:
@@ -835,6 +843,7 @@ class LaunchResult:
             "ok": self.ok,
             "exit": self.exit_code,
             "agent": self.agent,
+            **({"worker": self.worker} if self.worker else {}),
             "cli_version": self.cli_version,
             "argv": _short_argv(self.argv),
             "model": self.model,

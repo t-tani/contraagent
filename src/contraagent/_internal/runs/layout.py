@@ -80,6 +80,8 @@ CONTRACTS = "contracts"
 DEFINITIONS = "definitions"
 CALLS = "calls"
 INFLIGHT = "inflight"
+#: The folder of the processes a worker reports of a task's running launch (`Run.note_remote`).
+REMOTE = "remote"
 PIPELINE = "pipeline"
 OUT = "out"
 
@@ -88,7 +90,7 @@ OUT = "out"
 TASK_LOGS = (EMITTED, NOTICES)
 
 #: The folders whose `*.json` files are documents, one per entry.
-FOLDERS = (CONTRACTS, DEFINITIONS, CALLS, INFLIGHT, PIPELINE)
+FOLDERS = (CONTRACTS, DEFINITIONS, CALLS, INFLIGHT, REMOTE, PIPELINE)
 
 #: The suffix of a task's transcript in `STREAMS`.
 STREAM_SUFFIX = ".stream.jsonl"

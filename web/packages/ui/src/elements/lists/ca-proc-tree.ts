@@ -1,5 +1,5 @@
-import type { ProcNode, Procs } from '@contraagent/api';
-import { localized, msg } from '@lit/localize';
+import type { AgentProcess, ProcNode, Procs } from '@contraagent/api';
+import { localized, msg, str } from '@lit/localize';
 import { LitElement, css, html, nothing, type TemplateResult } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 import { starts } from '@contraagent/elements';
@@ -33,20 +33,25 @@ export class CaProcTree extends LitElement {
 
   override render() {
     const root = this.procs?.tree[0];
-    if (!root) return html`<div class="meta">${msg('No running processes')}</div>`;
-    return html`<div class="ptree2">${this.node(root, 0)}</div>`;
+    // A launch on a worker runs on the worker's host: its processes, as the worker reports them, under its name.
+    const remote = (this.procs?.launches ?? []).filter((l) => l.worker && l.full_cmd);
+    if (!root && !remote.length) return html`<div class="meta">${msg('No running processes')}</div>`;
+    return html`<div class="ptree2">
+      ${root ? this.node(root, 0) : nothing}
+      ${remote.map((l) => html`<div class="meta">${msg(str`Worker ${l.worker}`)}</div>${this.node(l, 1, `${l.worker}:`)}`)}
+    </div>`;
   }
 
-  private node(n: ProcNode, d: number): TemplateResult {
+  private node(n: ProcNode | AgentProcess, d: number, host = ''): TemplateResult {
     const cmd = n.full_cmd || n.cmd || '';
     const label = (n.cmd || cmd).split(' ').slice(0, 3).join(' ');
     const llm = /\b(claude|omp)\b/.test(cmd);
     return html`<div class="pt-n ${llm ? 'llm' : ''} ${d ? '' : 'root'}" style="--d:${d}" title=${cmd}>
         <span class="pt-pid">${n.pid}</span>
         <span class="pt-cmd">${n.key ? html`<b>${kindUnit(n)}</b> ` : nothing}${label.length > 70 ? `${label.slice(0, 70)}…` : label}</span>
-        <cae-elapsed class="pt-age" .since=${starts.at(`p:${n.pid}`, n.age_s)}></cae-elapsed>
+        <cae-elapsed class="pt-age" .since=${starts.at(`p:${host}${n.pid}`, n.age_s)}></cae-elapsed>
       </div>
-      ${(n.children ?? []).map((c) => this.node(c, d + 1))}`;
+      ${(n.children ?? []).map((c) => this.node(c, d + 1, host))}`;
   }
 }
 

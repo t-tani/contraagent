@@ -2,14 +2,16 @@
 
 $ contraagent --help
 usage: contraagent [-h] [--version]
-                   {monitor,relay,hub,plugin,notice,call,recording,check,run,diagnose,docs} ...
+                   {monitor,relay,hub,worker,plugin,notice,call,recording,check,run,diagnose,docs}
+                   ...
 
 positional arguments:
-  {monitor,relay,hub,plugin,notice,call,recording,check,run,diagnose,docs}
+  {monitor,relay,hub,worker,plugin,notice,call,recording,check,run,diagnose,docs}
     monitor             live web monitor for runs (see `contraagent monitor --help`)
     relay               ship this host's runs to a hub (see `contraagent relay --help`)
     hub                 receive every host's runs and serve their monitor (see `contraagent hub
                         --help`)
+    worker              run a run's launches on this host, over a connection the run started
     plugin              agent-task plugins: the implementation of an agent task
     notice              notices to a running task (contraagent docs tasks, Notices)
     call                agent-task call files
@@ -222,6 +224,17 @@ options:
   --dry-run             remove nothing; report what would be removed
   --blob-grace-hours H  hours a blob no run references is kept after it was stored (default: 24)
   --json                print the report as JSON
+
+$ contraagent worker --help
+usage: contraagent worker [-h]
+
+Run the launches of one connection of a run on this host. The run starts this command with the
+connection on its stdin and stdout (the command of [workers.<name>] in its config, such as ssh
+HOST contraagent worker); it is not run by hand. It runs on Linux and macOS, with the coding
+agents the run's tasks name on its PATH, as their own logins.
+
+options:
+  -h, --help  show this help message and exit
 
 $ contraagent plugin --help
 usage: contraagent plugin [-h] {new,lint,render,hook} ...

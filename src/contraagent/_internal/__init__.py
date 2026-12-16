@@ -36,6 +36,9 @@ Layers, bottom up (each imports only the ones above it in this list):
                 `KindConfig` and failover `Router`, with a preflight
 * `execution/`  `AgentRunner` (one task, with failover), `RetryingRunner`, `PythonTaskRunner`,
                 `TaskAdapter`, `Run` (journal, lock, plan, resume), `CursorStore`
+* `remote/`     coding agents run by a worker on another host or in a container: the
+                connection to it (`Connection`), what comes back from its copy of a working
+                directory (`Mirror`) and its decisions on its host (`WorkerFile`)
 * `plugins/`    an agent task's implementation, as the coding agent loads it;
                 hooks declared once and rendered into each agent's own hook system
 * `pipeline/`   `agent_task`, `@python_task`, `Pipeline`: the API a pipeline is written in

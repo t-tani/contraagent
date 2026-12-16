@@ -41,7 +41,7 @@ written are in `web/AGENTS.md`.
 | rows (`ContractSpec.format` `jsonl`: a JSON Lines output, `schema_name` `Rows[Row]`) | JSON Lines, one object of schema `Row` per line; N rows (the lines that parse) | JSON Lines（1 行ごとに JSON オブジェクト、スキーマ `Row`）; N 行 |
 | wall, wall_s | time | 所要時間 |
 | launch | agent session | エージェントのセッション |
-| worker, max_concurrent | running at once | 同時実行 |
+| slot (`max_workers`, `max_concurrent`) | running at once | 同時実行 |
 | journal (tab) | history | 実行履歴 |
 | plan | scheduled tasks | 登録済みのタスク |
 | stream (tab) | task detail | タスク詳細 |
@@ -53,6 +53,7 @@ written are in `web/AGENTS.md`.
 | `Plan.models` (`ModelUsage`: what the agent sessions spent on each model, each hop on its own; the measures cost, tokens, time, agent sessions) | Models; Share; Measure; Other models (past six); the measures in their own words (Cost, Tokens, Time, Agent sessions) | モデル別の内訳; 割合; 指標; その他のモデル |
 | credential (`JournalRow.credential`, per hop) | identity | 認証情報 |
 | the built-in credential `ambient` | default; tooltip: local credentials (ambient) | 既定 |
+| worker (`JournalRow.worker`, `Hop.worker`: the `[workers.<name>]` a launch ran on), shown only in a run where an attempt ran on one | Worker `name`; a column: Worker; the run's own host: none | ワーカー |
 | a task with no unit (`unit` empty), as a row of units | No unit; tooltip: tasks that run once per run, not once per unit | ユニットなし |
 | `claims` (names a task holds while it runs) | Locks (before the names; tooltip: Names this task holds while it runs (claims)) | ロック; tooltip: 実行中にこのタスクが占有する名前（claims） |
 | a service (`Plan.services`, `ServiceSpan`, `services.jsonl`) and its state | Services (tooltip: A long-lived helper that the tasks holding one lock share (services.jsonl)); running, stopped, did not start, stop not recorded; Started `time` in `duration` \| Stopped `time` \| The run ended, The run was stopped by a signal \| Stop failed | サービス; 稼働中, 停止, 開始失敗, 停止の記録なし; `time` に開始（`duration`） \| `time` に停止 \| 実行が終了した, 実行がシグナルで停止された \| 停止でエラー |

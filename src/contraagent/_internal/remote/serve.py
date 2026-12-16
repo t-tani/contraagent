@@ -1,0 +1,500 @@
+"""`contraagent worker`: run the launches of one run's connection on this host.
+
+The run starts this process with a command whose stdin and stdout are the connection (`ssh
+host contraagent worker`, `docker run --rm -i image contraagent worker`). It reads the frames of
+`frames.py` on stdin and writes its own on stdout; nothing else may write there. It decides by
+`WorkerFile` over the file of the run's workers on this host (`records.json`, under its lock),
+and does what that decides: it starts each launch's coding agent with the agent's own backend
+(`Backend.run`, in a thread of its own), sends what the agent prints as it prints it, stops the
+process groups, and tells the run that a launch ended once no process of its group is alive,
+with the launch's result and the files the run asked back.
+
+When its stdin ends, the worker stops every group it started, waits for them to end, and exits.
+A worker that starts kills the groups that a worker before it of the same run left alive.
+
+The worker's own directory is `<cache>/contraagent/workers/<run uid>/<worker name>/`
+(`$XDG_CACHE_HOME`, else `~/.cache`): the file of records and its lock, the contents the run put
+(`blobs/<connection>/`), and the copies the launches work in (`w/<workspace>/`), each made
+afresh for a launch that starts a session and kept for the rounds that resume it. A worker that
+ends removes its copies and the contents it was put; the file of records stays for the next.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+import shutil
+import signal
+import sys
+import threading
+import time
+from collections.abc import Generator
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import IO, Any
+
+from contraagent._internal.backends import create_backend, live_processes
+from contraagent._internal.backends.base import Backend
+from contraagent._internal.backends.launch import LaunchResult, Stop
+from contraagent._internal.backends.process import stopped_by
+from contraagent._internal.platform import processes
+from contraagent._internal.platform.locks import locks
+from contraagent._internal.remote import frames
+from contraagent._internal.remote.mirror import declared_by
+from contraagent._internal.remote.worker import GroupEnded, Kill, Refused, Term, WorkerFile, WorkerRecord
+
+#: How often the worker kills what is due and looks for groups that have ended, in seconds.
+TICK_S = 0.25
+#: Every how many ticks the worker tells the run the processes of its launches.
+PS_TICKS = 8
+#: The most processes of one launch the worker tells the run of.
+PS_MAX = 50
+#: How long after a worker asks a group to stop it kills it, in seconds.
+KILL_AFTER_S = 10.0
+
+
+def worker_root(env: dict[str, str] | None = None) -> Path:
+    """Where this host keeps the workers' directories."""
+    env = dict(os.environ if env is None else env)
+    return Path(env.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "contraagent" / "workers"
+
+
+# --- process groups ------------------------------------------------------------------------
+
+
+@dataclass
+class _Group:
+    """The process group of a launch this worker started: unknown until its agent process
+    registers (`spawned`); `stop` is the launch's stop mark (`stopped_by`)."""
+
+    thread: threading.Thread | None = None
+    pgid: int | None = None
+    start: int | None = None
+    stop: threading.Event = field(default_factory=threading.Event)
+
+    def spawned(self, proc: Any) -> None:
+        self.pgid, self.start = proc.pid, processes.start_ticks(proc.pid)
+
+    def to_json(self) -> dict[str, Any]:
+        return {"pgid": self.pgid, "start": self.start}
+
+
+def _group_alive(pgid: int | None, start: int | None) -> bool:
+    """Whether a process of group `pgid`, whose leader started at `start`, is alive. A leader
+    that is gone leaves the group to the processes it started: POSIX gives no other group that
+    number while one of them lives. A worker runs on POSIX alone (`run`)."""
+    if pgid is None or sys.platform == "win32":
+        return False
+    if processes.alive(pgid):
+        return start is not None and processes.start_ticks(pgid) == start
+    try:
+        os.killpg(pgid, 0)
+    except (ProcessLookupError, PermissionError):
+        return False
+    return True
+
+
+def alive(group: Any) -> bool:
+    """Whether a group the file names is alive: one of this worker's, or a record's as the file holds it."""
+    if isinstance(group, _Group):
+        if group.pgid is None:
+            return group.thread is not None and group.thread.is_alive()
+        return _group_alive(group.pgid, group.start)
+    if isinstance(group, dict):
+        return _group_alive(group.get("pgid"), group.get("start"))
+    return False
+
+
+def _signal(group: Any, kill: bool) -> None:
+    """Ask a group to stop (`SIGTERM`), or kill it (`kill`: `SIGKILL`), when it is still the
+    group the file names."""
+    if sys.platform == "win32":
+        return
+    if isinstance(group, _Group):
+        group.stop.set()  # a launch not started yet starts no process
+        pgid, start = group.pgid, group.start
+    elif isinstance(group, dict):
+        pgid, start = group.get("pgid"), group.get("start")
+    else:
+        return
+    if isinstance(pgid, int) and _group_alive(pgid, start):
+        with contextlib.suppress(OSError):
+            os.killpg(pgid, signal.SIGKILL if kill else signal.SIGTERM)
+
+
+# --- the file of records -------------------------------------------------------------------
+
+
+def _record_json(r: WorkerRecord) -> dict[str, Any]:
+    group = r.group.to_json() if isinstance(r.group, _Group) else r.group
+    return {"incarnation": r.incarnation, "id": r.id, "workspace": r.workspace, "group": group, "kill_at": r.kill_at}
+
+
+class _File:
+    """The file of the run's workers on this host, read and written under its lock."""
+
+    def __init__(self, directory: Path, mine: dict[tuple[int, int], _Group]) -> None:
+        directory.mkdir(parents=True, exist_ok=True)
+        self.path = directory / "records.json"
+        self.lock_path = directory / "records.lock"
+        self.mine = mine
+        self._threads = threading.Lock()
+
+    @contextlib.contextmanager
+    def held(self) -> Generator[WorkerFile]:
+        with self._threads:
+            fd = os.open(self.lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                locks.lock(fd)
+                state = self._read()
+                yield state
+                self._write(state)
+            finally:
+                os.close(fd)
+
+    def _read(self) -> WorkerFile:
+        state = WorkerFile(kill_after_s=KILL_AFTER_S)
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return state
+        state.current = int(data.get("current", 0))
+        state.closed = [int(i) for i in data.get("closed", [])]
+        state.seen = [(int(i), int(d)) for i, d in data.get("seen", [])]
+        for r in data.get("records", []):
+            key = (int(r["incarnation"]), int(r["id"]))
+            group = self.mine.get(key, r.get("group"))
+            state.records.append(WorkerRecord(key[0], key[1], str(r["workspace"]), group, r.get("kill_at")))
+        return state
+
+    def _write(self, state: WorkerFile) -> None:
+        data = {
+            "current": state.current,
+            "closed": state.closed,
+            "seen": [list(s) for s in state.seen],
+            "records": [_record_json(r) for r in state.records],
+        }
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data), encoding="utf-8", newline="\n")
+        os.replace(tmp, self.path)
+
+
+# --- the worker ----------------------------------------------------------------------------
+
+
+class Worker:
+    """One connection's worker: it reads frames on `inp` and writes its own on `out`."""
+
+    def __init__(self, inp: IO[bytes], out: IO[bytes], root: Path | None = None) -> None:
+        self.inp = inp
+        self.out = out
+        self.root = root or worker_root()
+        self._write = threading.Lock()
+        self._mine: dict[tuple[int, int], _Group] = {}
+        self._results: dict[int, dict[str, Any]] = {}
+        self._ended: set[int] = set()
+        self._backends: dict[str, Backend] = {}
+        self._done = threading.Lock()
+        self._incarnation = 0
+        self._directory = self.root
+        self._file: _File | None = None
+        self._closing = threading.Event()
+        self._copies: set[str] = set()  # the copies this worker made, removed as it ends
+        #: What each copy's working directory held when it was made: each file's digest, by its path.
+        self._made: dict[str, dict[str, str]] = {}
+
+    def send(self, frame: dict[str, Any]) -> None:
+        """Write `frame` to the run; nothing when the connection is gone."""
+        with self._write:
+            with contextlib.suppress(OSError, ValueError):
+                frames.write_frame(self.out, frame)
+
+    # --- the life of a connection ---
+
+    def serve(self) -> int:
+        """Answer one connection until its end; the process's exit status."""
+        hello = frames.read_frame(self.inp)
+        if hello is None:
+            return 0
+        if hello.get("t") != "hello" or hello.get("protocol") != frames.PROTOCOL or hello.get("version") != _version():
+            self.send({"t": "error", "message": f"this worker speaks protocol {frames.PROTOCOL} of contraagent {_version()}"})
+            return 2
+        self._incarnation = int(hello["incarnation"])
+        self._directory = self.root / _part(str(hello["run"])) / _part(str(hello["name"]))
+        self._file = _File(self._directory, self._mine)
+        with self._file.held() as state:
+            self._act(state.start(self._incarnation, alive))
+        workspaces = self._directory / "w"
+        workspaces.mkdir(parents=True, exist_ok=True)
+        self.send({"t": "hello", "protocol": frames.PROTOCOL, "version": _version(), "workspaces": workspaces.as_posix()})
+        ticker = threading.Thread(target=self._tick, daemon=True)
+        ticker.start()
+        try:
+            while (frame := frames.read_frame(self.inp)) is not None:
+                self._take(frame)
+        except (OSError, ValueError) as exc:
+            self.send({"t": "error", "message": f"the worker could not read a frame: {exc}"})
+        self._closing.set()
+        with self._file.held() as state:
+            self._act(state.eof(time.monotonic(), self._incarnation))
+        while any(key[0] == self._incarnation for key in self._mine):
+            time.sleep(TICK_S)
+        for workspace in self._copies:  # nothing of a launch runs any longer
+            shutil.rmtree(self._directory / "w" / workspace, ignore_errors=True)
+        shutil.rmtree(self._blobs(), ignore_errors=True)
+        return 0
+
+    def _blobs(self) -> Path:
+        """The contents the run put on this connection: a connection of its own does not share them."""
+        return self._directory / "blobs" / str(self._incarnation)
+
+    def _take(self, frame: dict[str, Any]) -> None:
+        kind = frame["t"]
+        if kind == "put":
+            self._put(frame)
+        elif kind == "launch":
+            self._launch(frame)
+        elif kind == "cancel":
+            assert self._file is not None
+            with self._file.held() as state:
+                self._act(state.cancel(time.monotonic(), self._incarnation, int(frame["id"])))
+
+    def _tick(self) -> None:
+        assert self._file is not None
+        ticks = 0
+        while True:
+            time.sleep(TICK_S)
+            ticks += 1
+            if ticks % PS_TICKS == 0:
+                self._report_processes()
+            with self._file.held() as state:
+                now = time.monotonic()
+                self._act(state.tick(now, alive))
+                self._act(state.reap(self._incarnation, alive))
+            if self._closing.is_set() and not any(key[0] == self._incarnation for key in self._mine):
+                return
+
+    def _act(self, events: list[Any]) -> None:
+        """Do what the file decided."""
+        for event in events:
+            if isinstance(event, Term):
+                _signal(event.group, kill=False)
+            elif isinstance(event, Kill):
+                _signal(event.group, kill=True)
+            elif isinstance(event, Refused):
+                self._finished(event.id, {"t": "ended", "id": event.id, "stop": Stop.LAUNCH_FAILED.value, "result": None, "files": {}})
+                self._group_ended(event.id)
+            elif isinstance(event, GroupEnded):
+                self._mine.pop((event.incarnation, event.id), None)
+                self._group_ended(event.id)
+
+    def _group_ended(self, id: int) -> None:
+        with self._done:
+            self._ended.add(id)
+        self._send_ended(id)
+
+    def _finished(self, id: int, frame: dict[str, Any]) -> None:
+        with self._done:
+            self._results[id] = frame
+        self._send_ended(id)
+
+    def _report_processes(self) -> None:
+        """Tell the run the processes of each of its launches that run here: each group's leader
+        and what it started, at most `PS_MAX` of them."""
+        running = {key[1]: g for key, g in list(self._mine.items()) if key[0] == self._incarnation and g.pgid is not None}
+        if not running:
+            return
+        now = time.time()
+        procs = processes.scan()
+        children: dict[int, list[Any]] = {}
+        for p in procs.values():
+            children.setdefault(p.ppid, []).append(p)
+        report: dict[str, list[dict[str, Any]]] = {}
+        for id, group in running.items():
+            leader = procs.get(group.pgid) if group.pgid is not None else None
+            found, todo = [], [leader] if leader is not None else []
+            while todo and len(found) < PS_MAX:
+                p = todo.pop(0)
+                found.append({"pid": p.pid, "ppid": p.ppid, "cmd": p.cmd[:600], "age_s": round(now - p.started)})
+                todo += sorted(children.get(p.pid, []), key=lambda c: c.pid)
+            report[str(id)] = found
+        self.send({"t": "ps", "launches": report})
+
+    def _send_ended(self, id: int) -> None:
+        """Tell the run that launch `id` ended, once its group has ended and its result is there."""
+        with self._done:
+            if id not in self._ended or id not in self._results:
+                return
+            self._ended.discard(id)
+            frame = self._results.pop(id)
+        self.send(frame)
+
+    # --- the frames ---
+
+    def _put(self, frame: dict[str, Any]) -> None:
+        data = frames.decode(frame["data"])
+        sha = hashlib.sha256(data).hexdigest()
+        if sha != frame.get("sha"):
+            raise ValueError("a put whose content is not its SHA-256")
+        blobs = self._blobs()
+        blobs.mkdir(parents=True, exist_ok=True)
+        (blobs / sha).write_bytes(data)
+
+    def _launch(self, frame: dict[str, Any]) -> None:
+        assert self._file is not None
+        id = int(frame["id"])
+        workspace = _part(str(frame["workspace"]))
+        place = self._directory / "w" / workspace
+        self._copies.add(workspace)
+        if frame.get("fresh"):
+            shutil.rmtree(place, ignore_errors=True)
+        place.mkdir(parents=True, exist_ok=True)
+        if frame.get("fresh"):
+            self._made[workspace] = {rel[4:]: sha for rel, sha, _ in frame.get("files", []) if rel.startswith("cwd/")}
+        for rel, sha, mode in frame.get("files", []):
+            target = _inside(place, rel)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(self._blobs() / _part(sha), target)
+            os.chmod(target, int(mode) & 0o777)
+        for rel in [*frame.get("dirs", []), *(str(Path(r).parent) for r in frame.get("returns", []))]:
+            _inside(place, rel).mkdir(parents=True, exist_ok=True)
+        launch = frames.launch_from_json(frame["launch"])
+        launch = replace(launch, stream_path=place / ".stream", env={**launch.env, "CONTRAAGENT_PYTHON": sys.executable})
+        group = _Group()
+
+        def spawn() -> _Group:
+            self._mine[(self._incarnation, id)] = group
+            group.thread = threading.Thread(
+                target=self._run,
+                args=(id, str(frame["agent"]), launch, place, list(frame.get("returns", [])), group, self._made.get(workspace, {})),
+                daemon=True,
+            )
+            group.thread.start()
+            return group
+
+        with self._file.held() as state:
+            self._act(state.launch(self._incarnation, id, workspace, spawn))
+
+    def _run(self, id: int, agent: str, launch: Any, place: Path, returns: list[str], group: _Group, made: dict[str, str]) -> None:
+        try:  # a round that resumes a session appends to the transcript of the rounds before
+            offset = launch.stream_path.stat().st_size
+        except OSError:
+            offset = 0
+        ran = threading.Event()
+        tail = threading.Thread(target=self._tail, args=(id, launch.stream_path, offset, ran), daemon=True)
+        tail.start()
+        try:
+            backend = self._backend(agent)
+            with live_processes.observed(lambda proc: self._spawned(group, proc)), stopped_by(group.stop):
+                result = backend.run(launch)
+        except Exception as exc:  # a launch that could not run is a launch that failed
+            result = LaunchResult(label=launch.label, agent=agent, stop=Stop.LAUNCH_FAILED, stderr_tail=f"worker: {exc}")
+        ran.set()
+        tail.join()
+        files: dict[str, str | None] = {}
+        for rel in returns:
+            try:
+                files[rel] = frames.encode(_inside(place, rel).read_bytes())
+            except OSError:
+                files[rel] = None
+        changes = _changes(Path(launch.cwd), launch.changes, made) if launch.changes else []
+        ended = {"t": "ended", "id": id, "stop": result.stop.value, "result": frames.result_to_json(result), "files": files}
+        self._finished(id, {**ended, "changes": changes})
+
+    def _spawned(self, group: _Group, proc: Any) -> None:
+        """A launch's agent process started: its group goes to the file at once, so a worker that
+        dies now leaves the group named for the next one to kill."""
+        group.spawned(proc)
+        assert self._file is not None
+        with self._file.held():
+            pass
+
+    def _tail(self, id: int, path: Path, offset: int, ran: threading.Event) -> None:
+        """Send what the launch's agent prints as it prints it, from `offset` of its transcript,
+        until the launch has run (`ran`)."""
+        while True:
+            done = ran.is_set()
+            try:
+                with open(path, "rb") as f:
+                    f.seek(offset)
+                    data = f.read()
+            except OSError:
+                data = b""
+            if data:
+                offset += len(data)
+                self.send({"t": "lines", "id": id, "data": frames.encode(data)})
+            if done:
+                return
+            time.sleep(TICK_S)
+
+    def _backend(self, agent: str) -> Backend:
+        if agent not in self._backends:
+            self._backends[agent] = create_backend(agent)
+        return self._backends[agent]
+
+
+def _changes(cwd: Path, patterns: tuple[str, ...], made: dict[str, str]) -> list[list[Any]]:
+    """What changed in a copy's working directory since it was made, under a task's `changes`
+    patterns: `[path, digest, content]` of each file created or changed, `[path, None, None]` of
+    each removed."""
+    declared = declared_by(patterns)
+    out: list[list[Any]] = []
+    now: set[str] = set()
+    for top, dirs, names in os.walk(cwd):
+        here = Path(top)
+        dirs[:] = sorted(d for d in dirs if not (here / d).is_symlink())
+        for name in sorted(names):
+            path = here / name
+            rel = path.relative_to(cwd).as_posix()
+            if path.is_symlink() or not path.is_file() or not declared(rel):
+                continue
+            now.add(rel)
+            data = path.read_bytes()
+            sha = hashlib.sha256(data).hexdigest()
+            if made.get(rel) != sha:
+                out.append([rel, sha, frames.encode(data)])
+    out += [[rel, None, None] for rel in sorted(made) if rel not in now and declared(rel)]
+    return out
+
+
+def _version() -> str:
+    from importlib.metadata import version
+
+    return version("contraagent")
+
+
+def _part(name: str) -> str:
+    """`name` as one path component: anything but letters, digits and `-_.` replaced by `_`."""
+    safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in name)
+    return safe if safe not in ("", ".", "..") else "_"
+
+
+def _inside(place: Path, rel: str) -> Path:
+    """`rel` under `place`, refused when it leaves it."""
+    target = (place / rel).resolve()
+    if not target.is_relative_to(place.resolve()):
+        raise ValueError(f"a path that leaves the launch's directory: {rel}")
+    return target
+
+
+def add_arguments(ap: argparse.ArgumentParser) -> None:
+    ap.description = (
+        "Run the launches of one connection of a run on this host. The run starts this command "
+        "with the connection on its stdin and stdout (the command of [workers.<name>] in its config, "
+        "such as ssh HOST contraagent worker); it is not run by hand. It runs on Linux and macOS, "
+        "with the coding agents the run's tasks name on its PATH, as their own logins."
+    )
+
+
+def run(args: argparse.Namespace) -> int:
+    """Serve the connection on this process's stdin and stdout."""
+    if sys.platform == "win32":
+        sys.stderr.write("contraagent worker runs on Linux and macOS\n")
+        return 2
+    out = sys.stdout.buffer
+    sys.stdout = sys.stderr  # nothing but frames goes to the connection
+    signal.signal(signal.SIGTERM, lambda *_: sys.stdin.buffer.close())
+    return Worker(sys.stdin.buffer, out).serve()

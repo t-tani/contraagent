@@ -39,9 +39,18 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Hub/Segments.lean` | `hub/segments.py` | the hub's copies of a log: which lines it holds and which are durable, when an open segment is sealed, the order of a seal's steps, what a start recovers from the files, the objects and the index, and what `sweep` and `drop` delete |
 | `Contraagent/Hub/Relay.lean` | `hub/relay.py` | the relay's shipping of a run's logs: the lines of each request, what it takes from the hub's answer as its progress, and when it sends the run again or stops |
 | `Contraagent/Hub/Core.lean` | `hub/core.py` | the hub's retention: which runs, transcripts, heartbeats and blobs a prune removes and what it reports; the blobs and the file refs, and what the hub holds under one name, while a prune runs beside the relays; and what the hub answers a request for a run its retention removed |
+| `Contraagent/Remote/Connection.lean` | `remote/connection.py` | the connection to a worker: the launches it sends, which frame of the worker ends which, the deadline on the run's own clock, a cancel and a cut |
+| `Contraagent/Remote/Mirror.lean` | `remote/mirror.py` | which changes of a worker's copy of a working directory are written back, and when |
+| `Contraagent/Remote/Worker.lean` | `remote/worker.py` | a worker's file of records on its host: which launch it starts or refuses, when it stops a group, and when it tells its connection that a launch ended |
 
 A description holds the fields that its module decides by. What only travels with
 a task or a result is left out, and the first comment of each file says what.
+
+The descriptions take it that only the pipeline's process writes a run's records. A task's
+coding agent runs as the same user and can write them too
+([What a task's coding agent can reach](../src/contraagent/docs/security.md#what-a-tasks-coding-agent-can-reach));
+what it writes there is not described. A write that a full disk or a lost power cut short
+is described (`Runs/Files.lean`).
 
 ## What is proved
 
@@ -1724,6 +1733,34 @@ in a few places on purpose. None of them changes a theorem:
   other run's last journal rows and copies of its files, and every theorem is of a run that
   begins with no file and of the invocations its own resumes begin.
 
+`Contraagent/Remote/Connection/Safe.lean` proves, whatever frames the worker sends and
+whenever, that each launch number is sent once (`Reachable.ids_distinct`); that no two
+launches of one task, and no two in one working directory, are unreleased at once
+(`Reachable.keys_apart`, `Reachable.workspaces_apart`); that a launch whose deadline a tick
+passed is released, or the connection cut, by the first tick the kill grace later
+(`Reachable.settles`); and that a launch the connection ended itself, at its deadline, on a
+cancel or at a cut, is never reported, so the runner takes no output and no change of it
+(`Reachable.ended_here_unreported`).
+
+`Contraagent/Remote/Mirror/WriteBack.lean` proves, whatever the worker reports, that a
+write-back changes a path only through a reported change of a path that stays in the
+directory and that the task's patterns declare (`writeBack_declared`); that it writes only
+over files that hold what they held when the copy was made (`writeBack_checked`); that a
+failed attempt of a kind that does not keep a failed attempt's changes writes nothing
+(`MirrorState.finish_dropped`); and that a copy is written back once
+(`MirrorState.finish_once`). `Contraagent/Remote/Mirror/Apart.lean` proves that the
+write-backs of two tasks whose patterns the test finds apart end, in either order, as each
+would alone, and leave the same directory (`writeBacks_commute`), on a file system that takes
+two names for one file only when they are the same folded.
+
+`Contraagent/Remote/Worker/Host.lean` proves, beside the host's operating system as
+`HostPlay` takes it and while the coding agent cannot reach the worker, that a working
+directory has at most one live group (`Reachable.workspace_alone`); that a launch starts once
+(`Reachable.started_once`); that a launch the worker told its connection ended has no live
+group (`Reachable.ended_dead`); that a worker that starts leaves no group of the run alive
+(`start_none_alive`); and that once a worker's connection ended, a tick the kill time later
+leaves no group it started alive (`Reachable.eof_none_alive`).
+
 ## How it is checked against the code
 
 `tests/test_lean.py` and `tests/test_lean_scenarios.py` run with the other tests of
@@ -1740,8 +1777,8 @@ the Python package:
   task graph,
   the host's room, a credential pool, the credential rests, a run's services, the
   attempts of agent tasks, the hub's logs, the relay, the hub's retention, the
-  test of two tasks' `changes` patterns, and the run spend cap with its spend log
-  answer what their specifications do. A scenario of the breaker is a chain of routes and a list of
+  test of two tasks' `changes` patterns, the run spend cap with its spend log, a connection to a
+  worker, the write-backs of its copies and a run's workers on a host answer what their specifications do. A scenario of the breaker is a chain of routes and a list of
   calls of a `Router`, each at a time the scenario gives (`Conformance/Router.lean`,
   `tests/lean/router_scenarios.py`, 100 scenarios in
   `tests/lean/router_scenarios.jsonl`). A scenario of a resume is the rows of a
@@ -1767,7 +1804,17 @@ the Python package:
   `tests/lean/changes_scenarios.py`, 300 scenarios in
   `tests/lean/changes_scenarios.jsonl`). `tests/test_conflicts.py` holds the reading of
   a pattern to `Path.glob`'s: of random pairs of patterns over a tree of files, every
-  pair that covers a file of both, as `scan` finds them, is found to meet. A scenario of the graph is some declarations
+  pair that covers a file of both, as `scan` finds them, is found to meet. A scenario of a
+  connection to a worker is its grace and kill grace and a list of calls, the worker's frames
+  among them, for launches sent and never sent (`Conformance/Connection.lean`,
+  `tests/lean/connection_scenarios.py`, 120 scenarios in `tests/lean/connection_scenarios.jsonl`).
+  A scenario of the write-backs is a set of paths, a file system that tells case apart or not,
+  and copies made, writes from outside and attempts that end with the worker's report
+  (`Conformance/Mirror.lean`, `tests/lean/mirror_scenarios.py`, 120 scenarios in
+  `tests/lean/mirror_scenarios.jsonl`). A scenario of the workers on a host is a list of their
+  calls and of groups that end on their own (`Conformance/Worker.lean`,
+  `tests/lean/worker_scenarios.py`, 120 scenarios in `tests/lean/worker_scenarios.jsonl`).
+  A scenario of the graph is some declarations
   and a list of task calls, each by a flow call (`Conformance/Graph.lean`,
   `tests/lean/graph_scenarios.py`, 150 scenarios in
   `tests/lean/graph_scenarios.jsonl`). A scenario of the host's room is some needs

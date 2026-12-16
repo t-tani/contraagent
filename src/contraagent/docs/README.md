@@ -134,6 +134,7 @@ and the [documentation site](https://t-tani.github.io/contraagent/) print the qu
 - [Checking and testing](testing.md): `contraagent check`, a stub run of the whole flow on the outputs' examples (with some or all Python tasks executed), record and replay, and flows tested on a stub agent.
 - [Improving a pipeline from its runs](improving.md): what a run's records say to change, kind by kind (`contraagent diagnose`), a change tried on the tasks it changes, two runs compared, and a change checked on other units.
 - [The monitor](monitor.md): the live view of runs, the monitor behind a reverse proxy, and an export of it that needs no server.
+- [Workers: coding agents on another host](workers.md): a kind's launches on another host or in a container, the queue and the checks staying here: starting a worker, what goes and what comes back, what it does not do yet, and what keeps this host apart.
 - [Many hosts: the hub](hub.md): every host's runs in one monitor: `contraagent hub` and `contraagent relay`.
 - [Operating a hub](hub-operations.md): set up with compose, connect hosts, tokens, retention, backups, upgrades, troubleshooting.
 - [Compatibility](compatibility.md): what is public, what a release may change, deprecation, every file of a run directory and which are public, and the formats and JSON Schemas of the files a run writes and of the config file.
