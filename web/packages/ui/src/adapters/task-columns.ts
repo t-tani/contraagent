@@ -9,6 +9,7 @@ import { outcomeMark, outcomeTone } from '../lib/tone.js';
 import { executorIcon } from '../words/executor.js';
 import { facts, fmtDur, localTime, tokenCount } from '../words/format.js';
 import { costWords } from '../words/cost.js';
+import { cancelReason } from '../words/cancel.js';
 import {
   deferredText,
   deferredTip,
@@ -45,6 +46,7 @@ function cause(t: TaskRow, ctx: TaskColumnsContext): string {
   if (t.outcome === 'partial') return runRelative(t.attempts[t.attempts.length - 1]?.reason ?? '', ctx.run);
   if (t.outcome === 'waiting' && t.deferred) return deferredText(t.deferredCause, t.deferred, t.deferredIn);
   if (t.outcome === 'waiting') return waitCause(t.waits_for.map((k) => ctx.outcomes.get(k) ?? { kind: k }));
+  if (t.outcome === 'cancelled') return cancelReason(t.cancelled);
   return '';
 }
 

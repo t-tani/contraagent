@@ -498,12 +498,16 @@ def test_a_python_task_turns_a_person_s_notices_into_rows_ends_when_cancelled_an
     first = pipeline(tmp_path, StubAgent()).run(_decided, run_id="r")
     person.join()
     assert first.ok and first.value == [Decision(approve=True), Decision(approve=False, note="no")] and ran == ["approvals"]
-    assert first.results["python:approvals"].stop == "completed"  # its notices ended as the flow stopped reading
+    # Its notices ended as the flow stopped reading, which cancelled it: the flow gets the cancel,
+    # and the journal the attempt, which ended as its notices did.
+    given = first.results["python:approvals"]
+    assert (given.stop, given.reason) == ("cancelled", "unawaited")
     assert notices.read(notices.path_of(run_dir, "python:approvals")).closed
     [row] = [r for r in journal(run_dir) if r["key"] == "python:approvals"]
-    assert row["emitted_life"] == 0 and row["notified"] is False and row["ok"]
+    assert row["emitted_life"] == 0 and row["notified"] is False and row["ok"] and row["stop"] == "completed"
     again = pipeline(tmp_path, StubAgent()).run(_decided, run_id="r", resume=True)
     assert again.ok and again.value == first.value and ran == ["approvals"]  # skipped: its rows replayed, in order
+    assert again.results["python:approvals"].reason == "unawaited"
 
 
 _INBOX = """

@@ -227,7 +227,8 @@ resume uses its output. A flow call is closed when a sibling in its
 window (`Pipeline(deadline_s=, grace_s=)`), when it waits for what can never come, when flow code cancels its asyncio Task, or when
 the run ends before it returns. A task called with `.options(cancellable=True)` is cancelled once the flow call that
 created it and every flow call that waited for it were closed and no flow call
-waits for it. A queued one is not launched. One that waits for an answer ends its attempt
+waits for it, for the reason `unawaited`, as a cancel of flow code is
+([Cancelling a task](#cancelling-a-task)). A queued one is not launched. One that waits for an answer ends its attempt
 without a launch, as [Waiting for an answer](#waiting-for-an-answer) says. A running agent task has its launch
 stopped within a second, and no other hop, correction round or attempt of it
 launches; a backend that does not run its process through contraagent's
@@ -236,7 +237,9 @@ Python task runs to its end and keeps its result: its function runs on a thread,
 which cannot be stopped. A cancelled task ends with stop `cancelled`: not ok, not
 retried, and not a failure (`RunReport.cancelled`, never `RunReport.failed`). The
 files it created under its `changes` patterns are removed as those of a failed
-attempt are, and a resume runs it again when the flow creates it.
+attempt are. A resume does not start it again. What the end of a run stops is no
+cancel: a task that no flow call waits for as the run ends is not cancelled, and a
+resume runs it.
 
 Cancellation is for work whose answer is no longer needed when nobody waits for
 it: several probes of one change, of which the first blocking finding settles the
@@ -905,6 +908,39 @@ the top columns and, inside that, revises each until `verify` accepts it.
 
 The parsers claim `heavy` (`claims=["heavy"]`), so one runs at a time. The monitor draws each flow call as a node that opens its own
 layer, and the nodes a loop created in a box (a nested loop is a box inside it).
+
+## Cancelling a task
+
+Flow code cancels a task through what its task call returned: `pending.cancel(reason)`, with a
+line of text that says why. The run writes the cancel to its cancels log (`cancels.jsonl`), on
+disk, before it stops the task, so the cancel is a fact of the run. A queued task leaves the
+queue and never starts. A running agent task has its launch stopped, and a running Python task
+runs to its end. Flow code that awaits the task gets the cancel once the task ended:
+`TaskFailed` with the stop `cancelled`, whose `result.reason` is the reason. The cancel wins over
+the task's own result: an attempt that ended ok as the cancel came is in the journal as it ended,
+and its output never reaches flow code. Any task can be cancelled so, with or without
+`.options(cancellable=True)`. The monitor shows a cancelled task with its reason.
+
+::code{file="examples/cancel/flow.py" from="async def review_security_first("}
+
+`cancel` returns True when the cancel holds. It returns False and changes nothing when the
+task's result came first, and while the run stops (an interrupt, or the end of the run). A
+second cancel of a task records nothing, the first reason stays, and it returns True, as a cancel
+of a task the run recorded a cancel of does in every invocation. On a resume, a cancel of a task
+the resume skips returns False: its result came from the earlier invocation. A cancel that cannot be
+written, as on a full disk, raises `OSError`: nothing is cancelled, and the task goes on.
+
+A cancel holds in every later invocation of the run. A resume does not start a cancelled task
+again: it gives flow code the rows the task emitted before its cancel, in their order, through
+`pending.emitted()` or an `Arrivals`, as it gives those of a task it skips, and then the same cancel,
+with the recorded reason. So an `Arrivals` follows its record across the cancel. A run that resumes
+from another copies its cancels log, and keeps its cancels too.
+
+The same holds when the run ended while a cancelled task still ran, as a Python task does until
+its end. Before it starts anything, the resume records that attempt in the journal as the cancel,
+and ends the life of the rows the task emitted in it; then it gives those rows and the cancel. When
+it cannot write them, as on a full disk, the resume stops with an error before it starts any task
+or runs flow code, and the next resume records them.
 
 ## Failures: the run keeps going
 
@@ -1596,9 +1632,8 @@ another life, than the one the record names, as when a later invocation ran it a
 the flow code did not add its source by then. An `Arrivals` that waits for a recorded item of a
 task that runs again goes on as soon as the task starts. In the
 race, the attempt that won is skipped, and the resume takes it again; the attempt that lost was
-cancelled, so it runs again, and is cancelled again. In the quorum, a survey cancelled before
-its end runs again: the resume follows the record up to the survey's first row, and chooses
-anew from there.
+cancelled, and the resume does not start it. In the quorum, a survey cancelled before its end
+is not started again: the resume gives the rows it emitted, then its cancel, and follows the record.
 
 A row that cannot be written, as on a full disk, is a warning line and a count in
 `RunReport.summary["record_failures"]`, and the item is given all the same; the run writes no
@@ -2017,8 +2052,8 @@ task's placeholder output, or what an agent task wrote before its launch was
 stopped, its reason the launch's stop; a resume runs it again), `invalid_output` (still off-contract
 after every correction round), `invalid_input` (nothing launched), a budget
 (`timeout`, `max_turns`, `budget`), `rate_limited` with no hop left,
-`cancelled` (called with `.options(cancellable=True)` and waited for by no flow call
-any longer; see [Call options](#call-options)), and the rest of
+`cancelled` (cancelled by flow code, or called with `.options(cancellable=True)` and
+waited for by no flow call any longer; see [Cancelling a task](#cancelling-a-task)), and the rest of
 `contraagent.backends.Stop`, each with its meaning in its docstring.
 
 A run that is stopped stops its agents. Each agent runs in a session of its own, so

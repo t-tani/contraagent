@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "One line of `cancels.jsonl` in a run directory of run format 1.",
+  "description": "One line of `runs/<run>/cancels.jsonl`, the run's cancels log (`runs.cancels`): the run\ncancelled the task of `key` for `reason`, flow code's (`Pending.cancel(reason)`) or `unawaited`\n(a task called with `.options(cancellable=True)` that no flow call waits for any more). The run\nappends it before it tells the queue, and one line of a key at most; a reader takes a key's\nfirst line. Every later invocation of the run cancels the task of the key as it is queued, so\nit never starts again. A reader passes over a line of another shape.",
+  "properties": {
+    "key": {
+      "description": "the key of the task cancelled",
+      "minLength": 1,
+      "title": "Key",
+      "type": "string"
+    },
+    "reason": {
+      "description": "why: the reason flow code gave, or `unawaited`",
+      "minLength": 1,
+      "title": "Reason",
+      "type": "string"
+    },
+    "at": {
+      "description": "when the line was written, in ISO 8601",
+      "title": "At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "key",
+    "reason",
+    "at"
+  ],
+  "title": "CancelsLogRow",
+  "type": "object"
+}

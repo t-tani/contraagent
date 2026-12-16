@@ -12,7 +12,8 @@ import type { DeferralCause, JournalRow, Plan, PlanNode, TaskState } from './typ
  * - `not_started`: it never ran: an input was missing or off-contract, or it waits behind a task that failed.
  * - `running`, `waiting` (queued, not started yet), `skipped`.
  * - `asked`: queued, waiting for the answer to a question it asked (plan state `asked`); its attempt goes on once the answer came.
- * - `cancelled`: its last attempt was cancelled (stop `cancelled`): no flow call waited for it any longer; not failed.
+ * - `cancelled`: the run cancelled it (plan state `cancelled`: flow code cancelled it, or no flow call waited for it any
+ *   longer), whatever its last attempt ended with, or its last attempt was cancelled (stop `cancelled`); not failed.
  */
 export type Outcome =
   | 'done'
@@ -44,6 +45,8 @@ export interface TaskOutcome {
   deferredCause: DeferralCause | null;
   /** For a task deferred by a flow call's own deadline (`time_box`): that flow call's function (`module.qualname`); '' otherwise. */
   deferredIn: string;
+  /** For a task the run cancelled: why, as the run recorded it (`PlanNode.cancelled`); '' when it was not. */
+  cancelled: string;
 }
 
 /** The function of the flow call whose own deadline (`time_box`) deferred a task (`cause.flow_call`); '' for the run's deadline or another cause. */
@@ -67,7 +70,7 @@ export const isLaunched = (r: JournalRow): boolean => r.stop !== 'invalid_input'
  * (`invalid_input`) is not a failed attempt, so "not started, then done" is `done`.
  */
 export function outcomeOf(node: Pick<PlanNode, 'state'> | undefined, attempts: readonly JournalRow[]): Outcome {
-  if (node?.state === 'running' || node?.state === 'asked') return node.state;
+  if (node?.state === 'running' || node?.state === 'asked' || node?.state === 'cancelled') return node.state;
   const last = attempts[attempts.length - 1];
   if (!last) return node?.state === 'blocked' ? 'not_started' : 'waiting';
   if (last.stop === 'skipped') return 'skipped';
@@ -147,6 +150,7 @@ export function taskOutcomes(journal: readonly JournalRow[], plan: Plan): Map<st
       deferred: node?.deferred ?? '',
       deferredCause: node?.deferred_cause ?? null,
       deferredIn: deferredBy(node?.deferred_cause),
+      cancelled: node?.cancelled ?? '',
     });
   }
   // A task that did not start: follow what it waits for to the task that actually failed.

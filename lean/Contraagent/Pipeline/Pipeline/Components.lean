@@ -436,9 +436,9 @@ theorem cancelTask_cases (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipelin
         PipelineState.tellCancel cfg env { s with cancels := s.cancels.changeRows cfg.cancelFormat (Cancels.add key reason) } key := by
   unfold PipelineState.cancelTask
   split
-  · exact Or.inl rfl
-  split
   · exact Or.inr (Or.inl rfl)
+  split
+  · exact Or.inl rfl
   split
   · exact Or.inl rfl
   split
@@ -574,6 +574,23 @@ theorem logOf_map (logs : List (Key × Log)) (change : Log → Log) (key : Key) 
   rw [lookup_map_snd]
   cases logs.lookup key <;> rfl
 
+theorem logOf_mapKey (logs : List (Key × Log)) (change : Key → Log → Log) (key : Key) :
+    logOf (logs.map fun entry => (entry.1, change entry.1 entry.2)) key
+      = match logs.lookup key with
+        | some log => change key log
+        | none => {} := by
+  unfold logOf
+  induction logs with
+  | nil => rfl
+  | cons entry rest ih =>
+    obtain ⟨k, log⟩ := entry
+    by_cases same : key = k
+    · subst same
+      simp only [List.map_cons, List.lookup, beq_self_eq_true, Option.getD_some]
+    · have differs : (key == k) = false := by simpa using same
+      simp only [List.map_cons, List.lookup, differs]
+      exact ih
+
 /-- A resume closes the notices log of every key, once it ended the line that the cut appends
 left: the rows it reads are those of the log, and the row of the cut append of the key's log,
 when every byte of it reached the disk, with the life closed. A key with no log keeps none, and
@@ -611,27 +628,69 @@ theorem resume_noticesOf (cfg : PipelineConfig) (env : PipelineEnv) (appending :
     rw [none]
     rfl
 
+/-- The notices log of `key` as a resume reads it, before it closes it (`cutNoticed`): the rows of the
+log, and the row of the cut append of the log, when every byte of it reached the disk. -/
+theorem cutNoticed_noticesOf (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key)
+    (ended : (s.noticesLog key).tail = []) (nodup : (env.noticesCut.map (·.1)).Nodup) :
+    (s.cutNoticed cfg env).noticesOf cfg key = s.noticesOf cfg key ++ cutRow cfg.noticeFormat env.noticesCut key := by
+  have log : (s.cutNoticed cfg env).noticesLog key
+      = match (cutLogs cfg.noticeFormat s.notices env.noticesCut).lookup key with
+        | some log => log.endLine
+        | none => {} := by
+    show logOf ((cutLogs cfg.noticeFormat s.notices env.noticesCut).map fun entry => (entry.1, entry.2.endLine)) key = _
+    exact logOf_map _ (fun log => log.endLine) key
+  unfold noticesOf
+  rw [log]
+  cases found : (cutLogs cfg.noticeFormat s.notices env.noticesCut).lookup key with
+  | some cutLog =>
+    have is : cutLog = logOf (cutLogs cfg.noticeFormat s.notices env.noticesCut) key := by
+      unfold logOf; rw [found]; rfl
+    dsimp only
+    rw [is]
+    exact cutLogs_rows cfg.noticeFormat (noticeRow_nonempty cfg.noticeFormat) _ _ nodup key ended
+  | none =>
+    obtain ⟨none, uncut⟩ := lookup_cutLogs cfg.noticeFormat _ _ key found
+    have empty : s.noticesLog key = {} := by
+      unfold noticesLog logOf
+      rw [none]
+      rfl
+    rw [empty]
+    simp [cutRow, uncut]
+
 /-- A resume ends the line of every emitted rows log that the cut appends left: the rows it reads
 are those of the log, and the row of the cut append of the key's log, when every byte of it
 reached the disk. -/
 theorem resume_emittedOf (cfg : PipelineConfig) (env : PipelineEnv) (appending : Option TaskResult)
     (s : PipelineState) (key : Key) (ended : (s.emittedLog key).tail = []) (nodup : (env.emittedCut.map (·.1)).Nodup) :
-    (s.resume cfg env appending).emittedOf cfg key = s.emittedOf cfg key ++ cutRow cfg.emittedFormat env.emittedCut key := by
+    (s.resume cfg env appending).emittedOf cfg key
+      = if (s.resumeCut cfg env appending).any (·.task.key == key) then
+          Emitted.finish (s.emittedOf cfg key ++ cutRow cfg.emittedFormat env.emittedCut key)
+        else s.emittedOf cfg key ++ cutRow cfg.emittedFormat env.emittedCut key := by
   have log : (s.resume cfg env appending).emittedLog key
       = match (cutLogs cfg.emittedFormat s.emitted env.emittedCut).lookup key with
-        | some log => log.endLine
+        | some log => resumedLog cfg ((s.resumeCut cfg env appending).any (·.task.key == key)) log
         | none => {} := by
-    show logOf ((cutLogs cfg.emittedFormat s.emitted env.emittedCut).map fun entry => (entry.1, entry.2.endLine)) key = _
-    exact logOf_map _ (fun log => log.endLine) key
+    show logOf ((cutLogs cfg.emittedFormat s.emitted env.emittedCut).map fun entry =>
+      (entry.1, resumedLog cfg ((s.resumeCut cfg env appending).any (·.task.key == entry.1)) entry.2)) key = _
+    exact logOf_mapKey _ (fun k log => resumedLog cfg ((s.resumeCut cfg env appending).any (·.task.key == k)) log) key
   unfold emittedOf
   rw [log]
   cases found : (cutLogs cfg.emittedFormat s.emitted env.emittedCut).lookup key with
   | some cutLog =>
     have is : cutLog = logOf (cutLogs cfg.emittedFormat s.emitted env.emittedCut) key := by
       unfold logOf; rw [found]; rfl
+    have plain := cutLogs_rows cfg.emittedFormat (emittedRow_nonempty cfg.emittedFormat) _ _ nodup key ended
+    rw [← is] at plain
     dsimp only
-    rw [is]
-    exact cutLogs_rows cfg.emittedFormat (emittedRow_nonempty cfg.emittedFormat) _ _ nodup key ended
+    unfold resumedLog
+    split
+    · have grows : cutLog.endLine.rows cfg.emittedFormat <+: Emitted.finish (cutLog.endLine.rows cfg.emittedFormat) := by
+        rcases Emitted.finish_log (cutLog.endLine.rows cfg.emittedFormat) with same | ⟨_, _, _, is⟩
+        · rw [same]; exact List.prefix_refl _
+        · rw [is]; exact List.prefix_append _ _
+      rw [Log.changeRows_rows cfg.emittedFormat _ (Log.endLine_tail _) _ grows, plain]
+      rfl
+    · exact plain
   | none =>
     obtain ⟨none, uncut⟩ := lookup_cutLogs cfg.emittedFormat _ _ key found
     have empty : s.emittedLog key = {} := by
@@ -639,7 +698,11 @@ theorem resume_emittedOf (cfg : PipelineConfig) (env : PipelineEnv) (appending :
       rw [none]
       rfl
     rw [empty]
-    simp [cutRow, uncut]
+    have noRow : cutRow cfg.emittedFormat env.emittedCut key = [] := by simp [cutRow, uncut]
+    rw [noRow]
+    try rw [found]
+    dsimp only
+    split <;> rfl
 
 /-- After a resume, every notices log and every emitted rows log has its last line ended. -/
 theorem resume_logsEnded (cfg : PipelineConfig) (env : PipelineEnv) (appending : Option TaskResult)
@@ -652,10 +715,13 @@ theorem resume_logsEnded (cfg : PipelineConfig) (env : PipelineEnv) (appending :
     · exact Log.changeRows_ended _ _ (Log.endLine_tail _) _
     · rfl
   · show (logOf ((cutLogs cfg.emittedFormat s.emitted env.emittedCut).map fun entry =>
-      (entry.1, entry.2.endLine)) key).tail = []
-    rw [logOf_map _ (fun log => log.endLine)]
+      (entry.1, resumedLog cfg ((s.resumeCut cfg env appending).any (·.task.key == entry.1)) entry.2)) key).tail = []
+    rw [logOf_mapKey _ (fun k log => resumedLog cfg ((s.resumeCut cfg env appending).any (·.task.key == k)) log)]
     split
-    · exact Log.endLine_tail _
+    · unfold resumedLog
+      split
+      · exact Log.changeRows_ended _ _ (Log.endLine_tail _) _
+      · exact Log.endLine_tail _
     · rfl
 
 /-! ## The parts of a run -/
@@ -1228,16 +1294,21 @@ theorem Components.resume {cfg : PipelineConfig} {s : PipelineState} (h : Compon
     · rw [closed]; exact .close _ before
     · rw [none]; exact .empty
   · rw [resume_emittedOf cfg env appending s key (h.emittedLogs key).1 emittedOnce]
-    rcases cutRow_cases cfg.emittedFormat env.emittedCut key with none | ⟨row, one⟩
-    · rw [none, List.append_nil]; exact h.emitted key
-    · rw [one]
-      obtain ⟨written, held, whole⟩ := cutRow_of one
-      rcases emittedValid key row written held whole with ⟨_, is⟩ | ⟨_, _, attempt, session, is⟩ | ⟨_, is⟩
-        | ⟨_, _, attempt, session, same, is⟩
-      · rw [is]; exact .begin (h.emitted key)
-      · rw [is, emit_capped]; exact .emit attempt session (h.emitted key)
-      · rw [is]; exact .finish (h.emitted key)
-      · rw [is, ask_capped]; exact .ask attempt session same (h.emitted key)
+    have cutReached : Emitted.Reachable (fun _ => cfg.maxEmitted key) (fun _ => cfg.maxAsks key)
+        (s.emittedOf cfg key ++ cutRow cfg.emittedFormat env.emittedCut key) := by
+      rcases cutRow_cases cfg.emittedFormat env.emittedCut key with none | ⟨row, one⟩
+      · rw [none, List.append_nil]; exact h.emitted key
+      · rw [one]
+        obtain ⟨written, held, whole⟩ := cutRow_of one
+        rcases emittedValid key row written held whole with ⟨_, is⟩ | ⟨_, _, attempt, session, is⟩ | ⟨_, is⟩
+          | ⟨_, _, attempt, session, same, is⟩
+        · rw [is]; exact .begin (h.emitted key)
+        · rw [is, emit_capped]; exact .emit attempt session (h.emitted key)
+        · rw [is]; exact .finish (h.emitted key)
+        · rw [is, ask_capped]; exact .ask attempt session same (h.emitted key)
+    split
+    · exact .finish cutReached
+    · exact cutReached
   · refine ⟨(resume_logsEnded cfg env appending s).1 key, ?_⟩
     show ∃ given : List NoticeRow, Log.Reachable (logOf ((cutLogs cfg.noticeFormat s.notices env.noticesCut).map
       fun entry => (entry.1, entry.2.endLine.changeRows cfg.noticeFormat Notices.close)) key) _
@@ -1254,8 +1325,8 @@ theorem Components.resume {cfg : PipelineConfig} {s : PipelineState} (h : Compon
       exact ⟨_, closed⟩
   · refine ⟨(resume_logsEnded cfg env appending s).2 key, ?_⟩
     show ∃ given : List EmittedRow, Log.Reachable (logOf ((cutLogs cfg.emittedFormat s.emitted env.emittedCut).map
-      fun entry => (entry.1, entry.2.endLine)) key) _
-    rw [logOf_map _ (fun log => log.endLine)]
+      fun entry => (entry.1, resumedLog cfg ((s.resumeCut cfg env appending).any (·.task.key == entry.1)) entry.2)) key) _
+    rw [logOf_mapKey _ (fun k log => resumedLog cfg ((s.resumeCut cfg env appending).any (·.task.key == k)) log)]
     cases found : (cutLogs cfg.emittedFormat s.emitted env.emittedCut).lookup key with
     | none => exact ⟨[], .start⟩
     | some cutLog =>
@@ -1264,7 +1335,12 @@ theorem Components.resume {cfg : PipelineConfig} {s : PipelineState} (h : Compon
       obtain ⟨given, reached⟩ := (h.emittedLogs key).2
       obtain ⟨more, cutReached⟩ := cutLogs_reachable cfg.emittedFormat env.emittedCut s.emitted emittedOnce key reached
       rw [← is] at cutReached
-      exact ⟨_, cutReached.ended⟩
+      dsimp only
+      unfold resumedLog
+      split
+      · obtain ⟨_, closed⟩ := Log.Reachable.changeRows cfg.emittedFormat cutReached.ended Emitted.finish
+        exact ⟨_, closed⟩
+      · exact ⟨_, cutReached.ended⟩
 
 /-- Every state a run reaches is made of states its parts reach. -/
 theorem Reachable.components {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}

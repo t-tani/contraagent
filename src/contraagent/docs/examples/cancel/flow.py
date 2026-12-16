@@ -6,6 +6,11 @@ Their probes are called with `.options(cancellable=True)`, so a probe still queu
 not launched and a running one has its launch stopped: no flow call waits for their
 answers any longer. A probe called without the option would run to its end, and its
 answer would be in the run.
+
+`review_security_first` does the same in one flow call: it queues every probe, reads the
+security probe's answer first, and when it blocks the change, cancels the other probes
+itself, with the reason (`Pending.cancel`). The run records each cancel, and a resume
+does not start those probes again.
 """
 
 from __future__ import annotations
@@ -58,4 +63,18 @@ async def review(change: str) -> str:
         probes.append(asyncio.create_task(ask(change, name, question, probes)))
     answers = await asyncio.gather(*probes, return_exceptions=True)
     blocked = [answer for answer in answers if isinstance(answer, Finding) and answer.blocking]
+    return f"blocked: {blocked[0].note}" if blocked else "clear"
+
+
+async def review_security_first(change: str) -> str:
+    probes = {
+        name: probe.options(key=f"probe-{change}-{name}")(change, ProbeParams(question=question)) for name, question in QUESTIONS.items()
+    }
+    security = await probes.pop("security")
+    if security.blocking:
+        for other in probes.values():
+            other.cancel(f"the security probe blocks the change: {security.note}")
+        return f"blocked: {security.note}"
+    findings = [await other for other in probes.values()]
+    blocked = [finding for finding in findings if finding.blocking]
     return f"blocked: {blocked[0].note}" if blocked else "clear"

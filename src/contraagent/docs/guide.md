@@ -135,11 +135,14 @@ for another port).
   `pending.emitted()` itself, and reads every row from the first.
 - A `break` out of `async for row in pending.emitted()` stops reading and cancels
   nothing: the task runs to its end. To stop a task whose rows the flow no longer
-  needs, call it with `.options(cancellable=True)` and read its rows inside
-  `async with pending.emitted() as rows:`.
+  needs, cancel it, `pending.cancel(reason)`, or call it with
+  `.options(cancellable=True)` and read its rows inside `async with pending.emitted()
+  as rows:`. A cancel holds on a resume: the task does not run again, and the resume
+  gives the rows it emitted before its cancel, then the cancel.
 - A Python task that reads its notices (`contraagent.notices()`) runs until its life
-  of notices ends, and the run waits for it. A flow that never cancels it, by leaving
-  `async with` on its rows, keeps the run going until someone stops it. In a stub run
+  of notices ends, and the run waits for it. A flow that never cancels it, by
+  `pending.cancel(reason)` or by leaving `async with` on its rows, keeps the run going
+  until someone stops it. In a stub run
   it is played and ends at once, unless `--execute` names its kind.
 - A Python task runs once, as one task, and does not await tasks. Work that waits
   on tasks belongs in a flow, with its Python steps as separate Python tasks.

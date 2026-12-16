@@ -65,14 +65,14 @@ theorem cancelTask_cancels (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipel
         ∧ s.resultHeld key = false ∧ s.cancelOf cfg key = none ∧ s.stopping = false ∧ env.cancelFails key = false) := by
   unfold cancelTask
   split
-  · exact Or.inl rfl
-  split
   · exact Or.inl (tellCancel_cancels cfg env s key)
   split
   · exact Or.inl rfl
   split
   · exact Or.inl rfl
-  · rename_i held recorded stopping fails
+  split
+  · exact Or.inl rfl
+  · rename_i recorded held stopping fails
     refine Or.inr ⟨tellCancel_cancels cfg env _ key, by simpa using held, by simpa using recorded,
       by simpa using stopping, by simpa using fails⟩
 
@@ -249,14 +249,14 @@ theorem Reasons.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : Reaso
     (env : PipelineEnv) (key : Key) (reason : String) : Reasons cfg (s.cancelTask cfg env key reason).1 := by
   unfold PipelineState.cancelTask
   split
-  · exact h
-  split
   · exact h.tellCancel env key
   split
   · exact h
   split
   · exact h
-  rename_i held recorded _ _
+  split
+  · exact h
+  rename_i recorded held _ _
   have heldFalse : s.resultHeld key = false := by simpa using held
   have none_ : s.cancelOf cfg key = none := by simpa using recorded
   have rows : ({ s with cancels := s.cancels.changeRows cfg.cancelFormat (Cancels.add key reason) } : PipelineState).cancelsOf cfg

@@ -140,7 +140,7 @@ theorem Reachable.results_kept {cfg : PipelineConfig} {began : PipelineState} {i
             (ends_of_not_asks asks)
         rw [log, show rest ++ .result (doneResult e outcome) e.attempt :: s.queue.log
           = (rest ++ [.result (doneResult e outcome) e.attempt]) ++ s.queue.log by simp]
-        exact ih.append (resultsKept_one quiet (QueueState.doneResult_kept kept))
+        exact ih.append (resultsKept_one quiet (QueueState.doneResult_kept fun ok => kept (.inl ok)))
   | giveUp env _ ih => exact ih.arrived env (Arrived.giveUp _ _)
   | take _ _ _ _ _ _ ih => exact ih
   | ask _ _ _ _ _ ih => exact ih

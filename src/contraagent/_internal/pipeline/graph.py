@@ -150,7 +150,7 @@ class Pending[Out]:
 
     While the task runs, an async flow reads the rows it emits (`emitted`, for a kind that
     declares `emits=`), reads and answers the questions its coding agent asks (`asks`, for a
-    kind that declares `asks=`) and sends it notices (`notify`)."""
+    kind that declares `asks=`), sends it notices (`notify`) and cancels it (`cancel`)."""
 
     _node: Node
     _graph: Graph
@@ -328,6 +328,36 @@ class Pending[Out]:
         if driver is None:
             raise RuntimeError(f"{self.key}: notices are sent in a flow that Pipeline.run runs")
         return driver.notify(self._graph.task_of(self._node), text, id)
+
+    def cancel(self, reason: str) -> bool:
+        """Cancel the task for `reason`, a line of text that says why: the run records the cancel
+        in its cancels log (`cancels.jsonl`), on disk, before it stops the task, and the cancel
+        holds from then on, in this invocation and in every resume of the run. A task that is
+        queued leaves the queue and never starts; one that runs is stopped, every process of it,
+        before its result comes. `await pending` then raises `TaskFailed` with stop `cancelled`,
+        and `pending.result.reason` is `reason`, whatever the task's last attempt ended with: an
+        attempt that ended ok as the cancel came is journaled as it ended, and its output never
+        reaches flow code. A resume does not start the task again, and flow code that awaits it
+        gets the same cancel with the recorded reason.
+
+        True when the cancel holds, recorded now or by an earlier cancel of the task, in this
+        invocation or an earlier one, whose reason stays: a second cancel records nothing, and a
+        cancel of a task the run recorded a cancel of answers True in every invocation. False when
+        it changes nothing: the task's result came first, as it does on a resume for a task the
+        resume skips, or the run is stopping (an interrupt, or the end of the run), which records no
+        cancel, so a resume runs the task again. The task need not be cancellable
+        (`.options(cancellable=True)` is the cancel the run makes by itself, for the reason
+        `unawaited`, of a task no flow call waits for any more).
+
+        TypeError for a reason that is not a string or is empty; OSError when the cancel could not
+        be recorded (a full disk): nothing was cancelled, the task goes on, and flow code may
+        cancel it again; RuntimeError outside a flow a run drives."""
+        if not isinstance(reason, str) or not reason.strip():
+            raise TypeError(f"{self.key}: a cancel's reason is a text with something in it, not {reason!r}")
+        driver = self._graph.driver
+        if driver is None:
+            raise RuntimeError(f"{self.key}: a task is cancelled in a flow that Pipeline.run runs")
+        return driver.cancel(self.key, reason)
 
     def __await__(self) -> Generator[Any, None, Out]:
         """Wait for the task in an async flow: its checked output (`Graph.answer`)."""
@@ -872,6 +902,11 @@ class Graph:
         if node.task is None:
             node.task = self._task(node)
         return node.task
+
+    def task_of_key(self, key: str) -> Task | None:
+        """The task of the node of `key` (`task_of`); None for a key the graph holds no node of."""
+        node = self._by_key.get(key)
+        return self.task_of(node) if node is not None else None
 
     def reached(self, spec: Any) -> None:
         """Make a reachable agent kind one of the run's (`agent_specs`) before any task of it

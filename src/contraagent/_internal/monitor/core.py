@@ -51,6 +51,7 @@ from contraagent._internal.monitor.trends import Period
 from contraagent._internal.routing.preflight import PreflightRecord
 from contraagent._internal.routing.quota import QuotaCap
 from contraagent._internal.runs import arrivals as arrivals_log
+from contraagent._internal.runs import cancels as cancels_log
 from contraagent._internal.runs import emitted, layout, notices
 from contraagent._internal.runs import spend as spend_log
 from contraagent._internal.runs.files import iter_rows, parse_rows
@@ -730,6 +731,9 @@ class Monitor:
         or a failed one: it shows where a failure stopped the work. In a run that is
         alive (`live`, its processes), `asked` is a task that waits for the answer to a
         question it asked (`_awaiting_answers`, whose notices logs go to `watched`).
+        `cancelled` is a task the run cancelled (`cancels.jsonl`, whatever its last attempt
+        ended with: the flow got the cancel), or one whose last attempt ended `cancelled`; its
+        `cancelled` field holds the reason the cancels log records.
 
         A run with no `plan.jsonl` (an older run, or one not made through
         `Run.queue`) falls back to the journal: finished tasks only, no edges.
@@ -762,11 +766,14 @@ class Monitor:
             if j is None or str(j.get("ts", "")) < str(d.get("ts", "")):
                 deferred[d.get("key", "")] = d
         running = _running_keys(live)
+        cancelled = cancels_log.reasons(cancels_log.parse(self.source.lines(run, layout.CANCELS)[0]).rows)
         nodes: list[dict[str, Any]] = []
         for r in rows:
             j = last.get(r["key"])
             if r["key"] in running:
                 state = "running"
+            elif r["key"] in cancelled:
+                state = "cancelled"  # the run recorded the cancel: the flow got it, whatever the attempt ended with
             elif j is None:
                 state = "pending"
             elif j.get("stop") == "skipped":
@@ -776,10 +783,12 @@ class Monitor:
             elif j.get("stop") == "partial":
                 state = "partial"  # ok, its output a placeholder a resume makes again
             elif j.get("stop") == "cancelled":
-                state = "cancelled"  # no flow call waited for it any longer
+                state = "cancelled"
             else:
                 state = "done" if j.get("ok") else "failed"
             node = {**r, "state": state}
+            if r["key"] in cancelled:
+                node["cancelled"] = cancelled[r["key"]]
             if state == "pending" and r["key"] in deferred:
                 d = deferred[r["key"]]
                 node["deferred"] = str(d.get("reason") or "")

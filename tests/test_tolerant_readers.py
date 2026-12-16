@@ -135,6 +135,9 @@ EXTRA_ROWS = {
             "why": "canary item 2 (a rename over a read-only file) gave no outcome, not EBUSY",
         },
     ],
+    layout.CANCELS: [
+        {"key": "review-later", "reason": "enough found", "at": "2026-10-15T10:47:50+00:00"},
+    ],
 }
 
 

@@ -55,6 +55,11 @@ const journal = [
 ];
 
 describe('outcomeOf', () => {
+  it('a task the run cancelled is cancelled, whatever its last attempt ended with', () => {
+    expect(outcomeOf({ state: 'cancelled' }, [row('a', 'completed')])).toBe('cancelled');
+    expect(outcomeOf({ state: 'cancelled' }, [])).toBe('cancelled');
+  });
+
   it('a refusal is not a failed attempt: not started, then done, is done', () => {
     expect(outcomeOf({ state: 'done' }, [row('a', 'invalid_input', 0), row('a', 'completed', 1)])).toBe('done');
   });
@@ -122,6 +127,15 @@ describe('planOutcome', () => {
 
 describe('taskOutcomes', () => {
   const o = taskOutcomes(journal, plan);
+
+  it('carries the reason the run recorded of a cancel', () => {
+    const cancelled = taskOutcomes([row('probe-q', 'completed')], {
+      nodes: [{ ...node('probe-q', 'cancelled'), cancelled: 'the review found enough' }],
+      groups: [],
+    });
+    expect(cancelled.get('probe-q')).toMatchObject({ outcome: 'cancelled', cancelled: 'the review found enough' });
+    expect(o.get('review-g')?.cancelled).toBe('');
+  });
 
   it('names what happened to each task', () => {
     expect(Object.fromEntries([...o].map(([k, t]) => [k, t.outcome]))).toEqual({

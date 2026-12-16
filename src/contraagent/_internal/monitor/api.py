@@ -127,8 +127,9 @@ class TaskCounts(Closed):
     """A run's tasks (not attempts) by how they ended. `not_started`: refused for
     an input, or waiting behind a task that failed; `running`: running now (in a
     live run); `waiting`: queued in a live run; `not_run`: deferred, or queued in a
-    run that is no longer live (it will not run); `cancelled`: cancelled once no flow
-    call waited for it (called with `.options(cancellable=True)`)."""
+    run that is no longer live (it will not run); `cancelled`: cancelled by flow code
+    (`Pending.cancel`), or once no flow call waited for it (called with
+    `.options(cancellable=True)`)."""
 
     total: int
     done: int
@@ -399,9 +400,10 @@ class JournalPage(Closed):
 
 #: `failed`: ran and failed. `partial`: its last result was `partial` (ok, its output a
 #: placeholder a resume makes again). `blocked`: did not start (refused for a missing or
-#: off-contract input, or waiting behind a failed or blocked task). `cancelled`: its last
-#: result was `cancelled` (called with `.options(cancellable=True)` and waited for by no
-#: flow call any longer: not launched, or its launch stopped). `asked`: in a live run, queued
+#: off-contract input, or waiting behind a failed or blocked task). `cancelled`: the run
+#: cancelled it (`cancels.jsonl`: flow code's `Pending.cancel`, or called with
+#: `.options(cancellable=True)` and waited for by no flow call any longer), whatever its last
+#: attempt ended with, or its last result was `cancelled`. `asked`: in a live run, queued
 #: and waiting for the answer to a question it asked (its run stopped `asked`): a question of
 #: its current life, asked after its last journal row, to which its notices log holds no answer.
 TaskState = Literal["pending", "running", "asked", "done", "partial", "failed", "skipped", "blocked", "cancelled"]
@@ -491,6 +493,11 @@ class PlanNode(PlanRow):
     )
     deferred_cause: DeferralCause | None = Field(
         None, description="the same as data; null when it was not deferred, or the run recorded no cause"
+    )
+    cancelled: str = Field(
+        "",
+        description="why the run cancelled it (`cancels.jsonl`): the reason flow code gave (`Pending.cancel`), or `unawaited` "
+        "(called with `.options(cancellable=True)`, and no flow call waited for it any longer); empty when it was not",
     )
     rerun: str = Field(
         "",

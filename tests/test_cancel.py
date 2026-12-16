@@ -4,6 +4,7 @@ runs to its end whatever happens to the flow call that created it; one called wi
 created it or waited for it was closed."""
 
 import asyncio
+import errno
 import json
 import os
 import sys
@@ -13,11 +14,16 @@ import time
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, TaskFailed, agent_task, python_task
+import contraagent
+from contraagent import ContraagentError, Pipeline, TaskFailed, agent_task, python_task
+from contraagent._internal.backends.process import stop_requested
+from contraagent._internal.execution import journal as journal_module
+from contraagent._internal.execution.journal import Journal
+from contraagent._internal.runs import emitted
 from contraagent.backends import ClaudeBackend
 from contraagent.config import Limits
 from contraagent.monitor import Monitor
-from contraagent.testing import StubAgent
+from contraagent.testing import StubAgent, fails
 from fake_cli import write_fake_cli
 
 
@@ -185,8 +191,10 @@ def test_a_queued_cancellable_task_is_cancelled_and_never_launched(tmp_path):
     assert report.value == "closed"
     assert agent.launches == []
     result = report.results["probe-q"]
-    assert result.stop == "cancelled" and not result.ok
+    assert result.stop == "cancelled" and not result.ok and result.reason == "unawaited"
     assert report.cancelled == [result] and result not in report.failed
+    [cancel] = [json.loads(line) for line in (report.run_dir / "cancels.jsonl").read_text().splitlines()]
+    assert (cancel["key"], cancel["reason"]) == ("probe-q", "unawaited")
     [row] = [row for row in journal(report) if row["key"] == "probe-q"]
     assert row["stop"] == "cancelled" and not row["ok"]
     assert row["fingerprint"] == result.task.fingerprint and row["fingerprint_parts"] == result.task.fingerprint_parts
@@ -198,12 +206,14 @@ def test_a_queued_cancellable_task_is_cancelled_and_never_launched(tmp_path):
     [run] = monitor.runs()
     assert run["tasks"]["cancelled"] == 1 and run["tasks"]["failed"] == 1  # the gate failed
 
-    async def calm():  # the resume runs it again: a cancelled task is not ok
-        return await probe.options(cancellable=True)("q")
+    async def calm():  # the cancel is recorded: the resume does not start the task, and gives the cancel
+        try:
+            return await probe.options(cancellable=True)("q")
+        except TaskFailed as failed:
+            return f"{failed.stop}: {failed.result.reason}"
 
     again = pipeline(tmp_path, agent).run(calm, run_id="r", resume=True)
-    assert again.ok and again.results["probe-q"].stop == "completed"  # not skipped: run again, as a failed task is
-    assert [launch.unit for launch in agent.launches] == ["q"]
+    assert again.value == "cancelled: unawaited" and agent.launches == []
 
 
 def test_a_task_a_live_flow_call_waits_for_is_not_cancelled(tmp_path):
@@ -278,7 +288,7 @@ def test_a_flow_call_that_waits_only_later_finds_the_task_cancelled(tmp_path):
     assert [result.task.key for result in report.cancelled] == ["probe-q"]
 
 
-def test_a_running_python_task_runs_to_its_end_when_it_is_cancelled(tmp_path, monkeypatch):
+def test_a_running_python_task_runs_to_its_end_when_it_is_cancelled_and_the_flow_gets_the_cancel(tmp_path, monkeypatch):
     from contraagent.engine import WorkQueue
 
     started, release = threading.Event(), threading.Event()
@@ -322,8 +332,10 @@ def test_a_running_python_task_runs_to_its_end_when_it_is_cancelled(tmp_path, mo
 
     report = pipeline(tmp_path, StubAgent()).run(flow)
     assert report.value == "closed" and cancelled == ["python:slow-s"]
-    result = report.results["python:slow-s"]
-    assert result.ok and result.stop == "completed" and report.cancelled == []
+    result = report.results["python:slow-s"]  # the cancel wins: the run gives the cancel, not the value
+    assert (result.ok, result.stop, result.reason) == (False, "cancelled", "unawaited") and report.cancelled == [result]
+    [row] = [row for row in journal(report) if row["key"] == "python:slow-s"]
+    assert row["ok"] and row["stop"] == "completed"  # the attempt ran to its end, journaled as it ended
 
 
 SLOW_CLAUDE = r"""
@@ -410,3 +422,405 @@ def test_the_example_s_first_blocking_finding_cancels_the_probes_still_queued(tm
 
     clear = pipeline(tmp_path / "clear", StubAgent({"probe": {"blocking": False, "note": "nothing found"}})).run(flow.review, "c2")
     assert clear.value == "clear" and clear.cancelled == []
+
+
+def test_the_example_s_security_probe_cancels_the_others_with_its_reason_and_a_resume_keeps_them_cancelled(tmp_path):
+    """The tasks topic's example of a cancel of flow code: one slot, so the security probe runs
+    first; its blocking finding cancels the other probes, queued, with the reason, and a
+    resume launches none of them."""
+    from contraagent.docs.examples.cancel import flow
+
+    agent = StubAgent(
+        {
+            "probe-c1-security": {"blocking": True, "note": "the token is in the query string"},
+            "probe": {"blocking": False, "note": "nothing found"},
+        }
+    )
+    report = pipeline(tmp_path, agent, max_concurrent=1).run(flow.review_security_first, "c1", run_id="r")
+    assert report.value == "blocked: the token is in the query string"
+    assert [launch.key for launch in agent.launches] == ["probe-c1-security"]
+    reason = "the security probe blocks the change: the token is in the query string"
+    assert {r.task.key: r.reason for r in report.cancelled} == {"probe-c1-data": reason, "probe-c1-license": reason}
+    again = pipeline(tmp_path, agent, max_concurrent=1).run(flow.review_security_first, "c1", run_id="r", resume=True)
+    assert again.value == report.value and len(agent.launches) == 1
+
+
+# --- a cancel of flow code, with a reason ------------------------------------------------------
+
+
+def _waits(ready, timeout: float = 30.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while not ready():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.02)
+    return True
+
+
+def cancel_rows(run_dir) -> list[tuple[str, str]]:
+    log = run_dir / "cancels.jsonl"
+    return [(row["key"], row["reason"]) for row in map(json.loads, log.read_text().splitlines())] if log.exists() else []
+
+
+async def reason_of(pending) -> str:
+    """What flow code gets of a task it awaits: its output's text, or the cancel with its reason."""
+    try:
+        return (await pending).text
+    except TaskFailed as failed:
+        return f"{failed.stop}: {failed.result.reason}"
+
+
+def test_a_cancel_is_recorded_before_the_queue_is_told_and_flow_code_gets_it_with_its_reason(tmp_path, monkeypatch):
+    from contraagent.engine import WorkQueue
+
+    run_dir = tmp_path / "runs" / "r"
+    told: list[tuple[str, list[tuple[str, str]]]] = []
+    cancel = WorkQueue.cancel
+
+    def noted(self, key):
+        told.append((key, cancel_rows(run_dir)))  # what the cancels log holds as the queue is told
+        return cancel(self, key)
+
+    monkeypatch.setattr(WorkQueue, "cancel", noted)
+
+    async def flow():
+        await first("ready")  # the queue runs
+        pending = probe("q")
+        return pending.cancel("the review found enough"), await reason_of(pending)
+
+    agent = StubAgent({"probe": answered})
+    report = pipeline(tmp_path, agent).run(flow, run_id="r")
+    assert report.value == (True, "cancelled: the review found enough") and agent.launches == []
+    assert told == [("probe-q", [("probe-q", "the review found enough")])]
+    result = report.results["probe-q"]
+    assert (result.stop, result.reason) == ("cancelled", "the review found enough") and report.cancelled == [result]
+    [node] = [n for n in Monitor(tmp_path / "runs").plan("r")["nodes"] if n["key"] == "probe-q"]
+    assert (node["state"], node["cancelled"]) == ("cancelled", "the review found enough")
+
+
+def test_a_cancel_that_cannot_be_recorded_raises_and_changes_nothing(tmp_path, monkeypatch):
+    from contraagent._internal.runs import files
+
+    write_all = files.write_all
+
+    def full(fd, data):  # the disk is full as the cancel's row is half written
+        if b'"reason": "out of room"' not in data:
+            return write_all(fd, data)
+        write_all(fd, data[: len(data) // 2])
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(files, "write_all", full)
+
+    async def flow():
+        await first("ready")
+        pending = probe("q")
+        try:
+            pending.cancel("out of room")
+        except OSError as exc:
+            raised = exc.errno
+        return raised, await reason_of(pending)
+
+    report = pipeline(tmp_path, StubAgent({"probe": answered})).run(flow, run_id="r")
+    assert report.value == (errno.ENOSPC, "q") and report.ok  # the task went on, and flow code got its output
+    assert (tmp_path / "runs" / "r" / "cancels.jsonl").read_bytes() == b""  # the half row was taken back
+
+
+def test_a_cancel_before_the_attach_of_a_task_the_resume_skips_is_late_and_records_nothing(tmp_path):
+    """Flow code that cancels, in its first step, a task the first run finished: the resume skips
+    the task as the queue is attached, so the cancel answers False, as a cancel after the result
+    does, and flow code gets the output."""
+
+    async def flow(cancel: bool):
+        pending = probe("q")
+        said = pending.cancel("cancelled before the attach") if cancel else None
+        return said, await reason_of(pending)
+
+    agent = StubAgent({"probe": answered})
+    assert pipeline(tmp_path, agent).run(flow, False, run_id="r").value == (None, "q")
+    again = pipeline(tmp_path, agent).run(flow, True, run_id="r", resume=True)
+    assert again.value == (False, "q") and len(agent.launches) == 1
+    assert cancel_rows(again.run_dir) == [] and again.results["probe-q"].stop == "skipped"
+
+
+def test_a_cancel_after_the_result_came_is_late_and_changes_nothing(tmp_path):
+    async def flow():
+        pending = probe("q")
+        value = await reason_of(pending)
+        return value, pending.cancel("too late")
+
+    report = pipeline(tmp_path, StubAgent({"probe": answered})).run(flow, run_id="r")
+    assert report.value == ("q", False) and report.results["probe-q"].ok
+    assert cancel_rows(report.run_dir) == []
+
+
+def test_a_second_cancel_records_nothing_and_answers_as_the_first_in_every_invocation(tmp_path):
+    """The first cancel ends the queued task at once; the second one still answers True, for the
+    log records the cancel, and so does the same cancel on a resume."""
+
+    async def flow():
+        pending = probe("q")
+        return pending.cancel("first"), pending.cancel("second"), await reason_of(pending)
+
+    report = pipeline(tmp_path, StubAgent({"probe": answered})).run(flow, run_id="r")
+    assert report.value == (True, True, "cancelled: first")
+    assert cancel_rows(report.run_dir) == [("probe-q", "first")]
+    again = pipeline(tmp_path, StubAgent({"probe": answered})).run(flow, run_id="r", resume=True)
+    assert again.value == report.value and cancel_rows(again.run_dir) == [("probe-q", "first")]
+
+
+def test_the_cancel_wins_over_an_attempt_that_ends_ok_as_it_comes(tmp_path):
+    """A running Python task cannot be stopped: it ends ok after the cancel. Its attempt is
+    journaled as it ended, and flow code gets the cancel, never its value."""
+    started, release = threading.Event(), threading.Event()
+
+    @python_task
+    def slow(unit: str) -> int:
+        started.set()
+        assert release.wait(30), "the cancel never came"
+        return 7
+
+    @python_task
+    def door(unit: str) -> None:
+        assert started.wait(30)
+
+    async def flow():
+        pending = slow("s")
+        await door("d")  # the slow task runs
+        said = pending.cancel("enough found")
+        release.set()
+        try:
+            return said, await pending
+        except TaskFailed as failed:
+            return said, failed.stop, failed.result.reason
+
+    report = pipeline(tmp_path, StubAgent()).run(flow, run_id="r")
+    assert report.value == (True, "cancelled", "enough found")
+    [row] = [row for row in journal(report) if row["key"] == "python:slow-s"]
+    assert row["ok"] and row["stop"] == "completed"
+    assert report.results["python:slow-s"].stop == "cancelled"
+
+
+def test_flow_code_gets_the_cancel_only_after_the_task_stopped(tmp_path):
+    started = threading.Event()
+    stopped: list[str] = []
+
+    def runs_until_stopped(launch):
+        started.set()
+        assert _waits(stop_requested), "the launch was never stopped"
+        stopped.append(launch.unit)
+        return fails(reason="stub: stopped")
+
+    @python_task
+    def door(unit: str) -> None:
+        assert started.wait(30)
+
+    async def flow():
+        pending = probe("q")
+        await door("d")  # the agent task runs
+        pending.cancel("no longer needed")
+        reason = await reason_of(pending)
+        return list(stopped), reason
+
+    report = pipeline(tmp_path, StubAgent({"probe": runs_until_stopped})).run(flow, run_id="r")
+    assert report.value == (["q"], "cancelled: no longer needed")
+    [row] = [row for row in journal(report) if row["key"] == "probe-q"]
+    assert row["stop"] == "cancelled"  # the runner's end of the stopped attempt
+
+
+def test_a_resume_never_starts_a_cancelled_task_and_gives_the_recorded_reason(tmp_path):
+    async def flow(cancel: bool):
+        pending = probe("q")
+        if cancel:
+            pending.cancel("the first run had enough")
+        return await reason_of(pending)
+
+    agent = StubAgent({"probe": answered})
+    first_run = pipeline(tmp_path, agent).run(flow, True, run_id="r")
+    assert first_run.value == "cancelled: the first run had enough"
+    again = pipeline(tmp_path, agent).run(flow, False, run_id="r", resume=True)
+    assert again.value == "cancelled: the first run had enough" and agent.launches == []
+    assert again.results["probe-q"].reason == "the first run had enough"
+    assert cancel_rows(again.run_dir) == [("probe-q", "the first run had enough")]
+
+
+def test_what_the_end_of_a_run_stops_is_no_cancel_and_a_resume_runs_it_again(tmp_path):
+    """An interrupt leaves the queue; the run's end closes the flow calls, and the cancellable
+    task no flow call waits for any more is not cancelled: the run records nothing."""
+    breaks = [True]
+
+    @python_task
+    def boom(unit: str) -> str:
+        if breaks[0]:
+            raise KeyboardInterrupt  # leaves the queue, as an interrupt does
+        return unit
+
+    async def flow():
+        gated = boom("x")
+        return (await probe.options(cancellable=True, after=[gated])("q")).text
+
+    agent = StubAgent({"probe": answered})
+    with pytest.raises(KeyboardInterrupt):
+        pipeline(tmp_path, agent).run(flow, run_id="r")
+    assert cancel_rows(tmp_path / "runs" / "r") == [] and agent.launches == []
+    breaks[0] = False
+    again = pipeline(tmp_path, agent).run(flow, run_id="r", resume=True)
+    assert again.value == "q" and [launch.unit for launch in agent.launches] == ["q"]
+
+
+def test_notices_sent_to_a_cancelled_task_are_refused_ended(tmp_path):
+    async def flow():
+        await first("ready")
+        pending = probe("q")
+        held = pending.notify("look at the tests first")  # held: the task has not started
+        pending.cancel("not needed")
+        later = pending.notify("and at the docs")
+        return await held.outcome(), await later.outcome(), await reason_of(pending)
+
+    report = pipeline(tmp_path, StubAgent({"probe": answered})).run(flow, run_id="r")
+    assert report.value == ("ended", "ended", "cancelled: not needed")
+
+
+# --- the attempt of a cancelled task that the end of the run cut --------------------------------
+
+
+class Row(BaseModel):
+    i: int
+
+
+def journal_text(run_dir) -> str:
+    log = run_dir / "journal.jsonl"
+    return log.read_text() if log.exists() else ""
+
+
+def cut_survey(started: list[str]):
+    """A Python task that emits two rows, then reads its notices until its cancel closes them, and
+    then ends the run as an interrupt does, while it still runs: its attempt leaves no row."""
+
+    @python_task(emits=Row)
+    def survey(unit: str) -> int:
+        started.append(unit)
+        contraagent.emit(Row(i=0))
+        contraagent.emit(Row(i=1))
+        for _ in contraagent.notices():
+            pass
+        raise KeyboardInterrupt
+
+    return survey
+
+
+def survey_flow(survey):
+    async def flow():
+        pending = survey("s")
+        seen = []
+        async for row in pending.emitted():
+            seen.append(row.i)
+            if len(seen) == 2:
+                pending.cancel("two are enough")
+        try:
+            await pending
+        except TaskFailed as failed:
+            return seen, failed.result.reason
+        return seen, "not cancelled"
+
+    return flow
+
+
+def test_a_resume_records_the_cut_attempt_of_a_cancelled_task_and_gives_its_rows_then_the_cancel(tmp_path):
+    """The end of the run cuts the attempt of a task after its cancel: the resume records the attempt
+    as the cancel, naming the life its rows went to, closes that life, and gives the rows, then the
+    cancel, without starting the task again."""
+    started: list[str] = []
+    flow = survey_flow(cut_survey(started))
+    with pytest.raises(KeyboardInterrupt):
+        pipeline(tmp_path, StubAgent({})).run(flow, run_id="r")
+    run_dir = tmp_path / "runs" / "r"
+    [(key, _)] = cancel_rows(run_dir)
+    assert started == ["s"] and key not in journal_text(run_dir)
+    again = pipeline(tmp_path, StubAgent({})).run(flow, run_id="r", resume=True)
+    assert again.value == ([0, 1], "two are enough") and started == ["s"]
+    [row] = [row for row in journal(again) if row["key"] == key]
+    assert (row["stop"], row["ok"], row["reason"], row["emitted_life"]) == ("cancelled", False, "two are enough", 0)
+    assert emitted.EmittedLog(emitted.path_of(run_dir, key)).count_of(0) == 2  # the life it ran in, closed
+    assert not (run_dir / "inflight").exists() or not list((run_dir / "inflight").iterdir())
+    assert {r.task.key: r.reason for r in again.cancelled} == {key: "two are enough"}
+
+
+@pytest.mark.parametrize("fails", ["row", "close"])
+def test_a_resume_that_cannot_record_the_cut_attempt_of_a_cancelled_task_starts_nothing(tmp_path, monkeypatch, fails):
+    """The row of the cut attempt, or the close of its life, cannot be written: the resume stops with
+    an error before it starts any task or runs flow code. The next resume records the attempt, and
+    closes its life once."""
+    started: list[str] = []
+    flow = survey_flow(cut_survey(started))
+    with pytest.raises(KeyboardInterrupt):
+        pipeline(tmp_path, StubAgent({})).run(flow, run_id="r")
+    run_dir = tmp_path / "runs" / "r"
+    rows = journal_text(run_dir)
+    ran: list[bool] = []
+
+    async def counted():
+        ran.append(True)
+        return await flow()
+
+    def full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with monkeypatch.context() as m:
+        m.setattr(*((Journal, "append_row", full) if fails == "row" else (emitted.EmittedLog, "finish", full)))
+        with pytest.raises(ContraagentError, match="cut attempt of the cancelled task.*No space left"):
+            pipeline(tmp_path, StubAgent({})).run(counted, run_id="r", resume=True)
+    assert ran == [] and started == ["s"] and journal_text(run_dir) == rows
+    again = pipeline(tmp_path, StubAgent({})).run(flow, run_id="r", resume=True)
+    assert again.value == ([0, 1], "two are enough") and started == ["s"]
+    [(key, _)] = cancel_rows(run_dir)
+    assert [row["stop"] for row in journal(again) if row["key"] == key] == ["cancelled"]
+    ended = [row for row in map(json.loads, emitted.path_of(run_dir, key).read_text().splitlines()) if row.get("ended")]
+    assert [(row["life"], row["count"]) for row in ended] == [(0, 2)]
+
+
+def test_an_attempt_an_earlier_end_cut_before_the_cancel_is_not_recorded_as_the_cancel(tmp_path, monkeypatch):
+    """The first run's end cuts an attempt of a task that no cancel came before. The second
+    cancels the task as it is queued, and cannot write that row: the in-flight marker of the cut
+    attempt stays, and the resume wrote it again without the process that ran it. So the third
+    does not take that attempt for one the cancel came before: it cancels the task as it is
+    queued, and gives no row of the cut attempt."""
+    started: list[str] = []
+
+    @python_task(emits=Row)
+    def dies(unit: str) -> int:
+        started.append(unit)
+        contraagent.emit(Row(i=0))
+        raise KeyboardInterrupt
+
+    async def flow(cancel: bool):
+        pending = dies("s")
+        if cancel:
+            pending.cancel("not needed")
+        seen = [row.i async for row in pending.emitted()]
+        try:
+            await pending
+        except TaskFailed as failed:
+            return seen, failed.result.reason
+        return seen, "not cancelled"
+
+    with pytest.raises(KeyboardInterrupt):
+        pipeline(tmp_path, StubAgent({})).run(flow, False, run_id="r")
+    run_dir = tmp_path / "runs" / "r"
+    [marker] = (run_dir / "inflight").iterdir()
+    key = json.loads(marker.read_text())["key"]
+    real = journal_module.append_lines
+
+    def refused(path, lines, **kwargs):
+        if any(json.loads(line)["key"] == key for line in lines):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(path, lines, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(journal_module, "append_lines", refused)
+        with pytest.raises(ContraagentError):
+            pipeline(tmp_path, StubAgent({})).run(flow, True, run_id="r", resume=True)
+    assert "pid" not in json.loads(marker.read_text())
+    again = pipeline(tmp_path, StubAgent({})).run(flow, True, run_id="r", resume=True)
+    assert again.value == ([], "not needed") and started == ["s"]
+    [row] = [row for row in journal(again) if row["key"] == key]
+    assert (row["stop"], row["emitted_life"]) == ("cancelled", None)

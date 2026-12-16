@@ -250,7 +250,7 @@ theorem called_out {cfg : PipelineConfig} {began : PipelineState} {ids : List Ta
     have uRecorded : (u.cancelOf cfg node.key).isSome = true := by rw [cancelOf_same uCancels]; exact recorded
     have one : u.cancelOne cfg env node.key = u.tellCancel cfg env node.key := by
       unfold PipelineState.cancelOne PipelineState.cancelTask
-      simp [late, uRecorded]
+      simp [uRecorded]
     rw [one] at ht tLog
     -- The queue's cancel leaves no task of the id.
     have cReached := Contraagent.Reachable.cancelled (u.queueEnv cfg env) u.queue node.key uReached
@@ -293,16 +293,13 @@ theorem called_out {cfg : PipelineConfig} {began : PipelineState} {ids : List Ta
     rw [← ht]
     exact (quiet_cancelEach cfg env _ _).1.out _ uOut
   · -- The driver holds the key's result: the queue finished the task.
-    have one : u.cancelOne cfg env node.key = u := by
-      unfold PipelineState.cancelOne PipelineState.cancelTask
-      simp [late]
-    rw [one] at ht
     obtain ⟨r, heldR⟩ : ∃ r, r ∈ u.driver.resultsOf node.key := by
       unfold resultHeld at late
       obtain ⟨r, mem, its⟩ := List.any_eq_true.mp late
       refine ⟨r, FlowDriverState.mem_resultsOf.mpr ⟨?_, by simpa using its⟩⟩
       simpa [or_assoc] using mem
-    have tHeld : r ∈ t.driver.resultsOf node.key := by rw [← ht]; exact cancelEach_keeps_result cfg env _ _ heldR
+    have tHeld : r ∈ t.driver.resultsOf node.key := by
+      rw [← ht]; exact cancelEach_keeps_result cfg env (node.key :: newer s.driver.cancels d.cancels) _ heldR
     have inKeys : node.key ∈ t.driver.resultKeys := by
       obtain ⟨mem, its⟩ := FlowDriverState.mem_resultsOf.mp tHeld
       unfold FlowDriverState.resultKeys

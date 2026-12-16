@@ -2489,6 +2489,12 @@ export type components = {
             /** @description the same as data; null when it was not deferred, or the run recorded no cause */
             deferred_cause?: components["schemas"]["DeferralCause"] | null;
             /**
+             * Cancelled
+             * @description why the run cancelled it (`cancels.jsonl`): the reason flow code gave (`Pending.cancel`), or `unawaited` (called with `.options(cancellable=True)`, and no flow call waited for it any longer); empty when it was not
+             * @default
+             */
+            cancelled?: string;
+            /**
              * Rerun
              * @description why a resume ran it again although an earlier attempt of the run had finished it (its outside state changed, ...), from its last journal row; empty when no earlier attempt had
              * @default
@@ -3328,8 +3334,9 @@ export type components = {
          * @description A run's tasks (not attempts) by how they ended. `not_started`: refused for
          *     an input, or waiting behind a task that failed; `running`: running now (in a
          *     live run); `waiting`: queued in a live run; `not_run`: deferred, or queued in a
-         *     run that is no longer live (it will not run); `cancelled`: cancelled once no flow
-         *     call waited for it (called with `.options(cancellable=True)`).
+         *     run that is no longer live (it will not run); `cancelled`: cancelled by flow code
+         *     (`Pending.cancel`), or once no flow call waited for it (called with
+         *     `.options(cancellable=True)`).
          */
         TaskCounts: {
             /** Total */

@@ -8,6 +8,8 @@ own builds on them directly.
 from contraagent._internal.contracts.contract import Before, Check, InputContract, OutputContract, run_until_valid
 from contraagent._internal.dispatch.flow import (
     Answer,
+    CancelOf,
+    CancelRecord,
     FlowCall,
     FlowDriver,
     Holds,
@@ -55,6 +57,8 @@ __all__ = [
     "ArrivalRow",
     "Before",
     "BetweenPasses",
+    "CancelOf",
+    "CancelRecord",
     "Check",
     "ClaimCapacity",
     "Cursor",

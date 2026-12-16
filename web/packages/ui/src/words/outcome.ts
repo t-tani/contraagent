@@ -34,7 +34,7 @@ export function outcomeLabel(o: Outcome): string {
     case 'cancelled':
       return msg('cancelled', {
         id: 'outcome-cancelled',
-        desc: 'The status of a task that was stopped, or never started, because no part of the pipeline waited for its result any longer (cancelled)',
+        desc: 'The status of a task that was stopped, or never started, because the flow code cancelled it or no part of the pipeline waited for its result any longer (cancelled)',
       });
   }
 }

@@ -4,6 +4,7 @@
 // same thing for the same state. The mapping is listed in packages/ui/WORDS.md.
 export * from './asks.js';
 export * from './attempts.js';
+export * from './cancel.js';
 export * from './causes.js';
 export * from './changes.js';
 export * from './claims.js';

@@ -6,6 +6,7 @@
   returns. `open_log` and `write_all` are its parts, for a writer that holds a log open.
   A last line cut short (a write that failed, a process killed as it wrote) is ended by
   the next write, so it spoils no line but itself. `end_line` ends it at once.
+  `append_or_none`: lines appended on disk, or, when the write fails, none.
 * `folder_locked`: the lock of a folder of logs that several writers change, one change
   after another (the tasks' notices, their emitted rows).
 * `read_lines` (by line number) and `lines_at` (by byte offset, for a reader that keeps
@@ -152,6 +153,31 @@ def append_lines(path: str | os.PathLike[str], lines: Iterable[str], *, fsync: b
                 flush_folder(Path(path).parent)
     finally:
         os.close(log.fd)
+
+
+def append_or_none(path: str | os.PathLike[str], lines: Iterable[str]) -> None:
+    """Append `lines` to the log `path` as `append_lines` does with `fsync`, or nothing: when the
+    write or its flush fails (a full disk), the log is truncated back to the length it had, which
+    needs no room, and the error is raised. A reader then reads the log as it was. A power loss
+    during the write may still leave the first bytes of `lines`, a last line cut short."""
+    data = "".join(line if line.endswith("\n") else line + "\n" for line in lines).encode()
+    if not data:
+        return
+    with _append_lock:
+        log = open_log(path)
+        try:
+            try:
+                write_all(log.fd, log.lead + data)
+                flush_file(log.fd)
+                if not log.size:
+                    flush_folder(Path(path).parent)
+            except OSError:
+                with contextlib.suppress(OSError):  # the error raised is the write's
+                    os.ftruncate(log.fd, log.size)
+                    flush_file(log.fd)
+                raise
+        finally:
+            os.close(log.fd)
 
 
 def end_line(path: str | os.PathLike[str]) -> bool:

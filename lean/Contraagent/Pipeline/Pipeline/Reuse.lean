@@ -125,11 +125,14 @@ theorem Invocations.skipped_reuses {cfg : PipelineConfig}
       ∧ (∃ made ∈ ids, result.task = made
           ∨ (made.fingerprintAtStart = true ∧ ∃ starting : QueueEnv, result.task = starting.started made))
       ∧ (∃ node ∈ s.graph.nodes, result.task.graphPart = node.task result.task.id)
-      ∧ (∃ env judgedTask fingerprint, (s.queueEnv cfg env).skip result.task = true
-          ∧ judged (s.resumeEnv cfg env) s.lastRows row result.task = some (judgedTask, fingerprint)
-          ∧ row.fingerprint = fingerprint ∧ row.ok = true ∧ row.stop ≠ Stop.«partial»
-          ∧ result.task.rerunOnResume = false ∧ s.unfinished.contains result.task.key = false
-          ∧ env.reads result.task = true)
+      ∧ ((∃ env judgedTask fingerprint, (s.queueEnv cfg env).skip result.task = true
+            ∧ judged (s.resumeEnv cfg env) s.lastRows row result.task = some (judgedTask, fingerprint)
+            ∧ row.fingerprint = fingerprint ∧ row.ok = true ∧ row.stop ≠ Stop.«partial»
+            ∧ result.task.rerunOnResume = false ∧ s.unfinished.contains result.task.key = false
+            ∧ env.reads result.task = true)
+          -- or the task is one whose cancel the run recorded, which the resume gives from its record
+          ∨ (s.cancelReplays cfg result.task.key = true ∧ s.unfinished.contains result.task.key = false
+            ∧ (row.ok = true ∨ row.stop = Stop.cancelled)))
       ∧ (∃ (ended : PipelineState) (env : PipelineEnv) (appending : Option TaskResult),
           began = ended.resume cfg env appending
           ∧ ∀ place, (result.task.key, place) ∈ markersRead env (journalRows cfg.format began.journal) ended.inflight →
@@ -169,10 +172,25 @@ theorem Invocations.skipped_reuses {cfg : PipelineConfig}
             rows.numbers = List.range n := by
   obtain ⟨env, skips, row, N, rest, found, held, recorded, notices, reachedN, _, handedIn⟩ :=
     chain.skipped_handed_recorded apart h finished skipped
-  obtain ⟨judgedRow, judgedTask, fingerprint, judgedFound, same, ok, whole, kept, rerun, reads, uncut, _⟩ :=
-    resumeSkip_sound (s.resumeEnv cfg env) s.lastRows {} result.task skips
-  rw [found] at judgedFound
-  obtain rfl := Option.some.inj judgedFound
+  obtain ⟨skipRow, skipFound, uncut, okOrCancelled⟩ := queueEnv_skip_row s env result.task skips
+  rw [found] at skipFound
+  obtain rfl := Option.some.inj skipFound
+  have aPart : (∃ env judgedTask fingerprint, (s.queueEnv cfg env).skip result.task = true
+        ∧ judged (s.resumeEnv cfg env) s.lastRows row result.task = some (judgedTask, fingerprint)
+        ∧ row.fingerprint = fingerprint ∧ row.ok = true ∧ row.stop ≠ Stop.«partial»
+        ∧ result.task.rerunOnResume = false ∧ s.unfinished.contains result.task.key = false
+        ∧ env.reads result.task = true)
+      ∨ (s.cancelReplays cfg result.task.key = true ∧ s.unfinished.contains result.task.key = false
+        ∧ (row.ok = true ∨ row.stop = Stop.cancelled)) := by
+    cases replays : s.cancelReplays cfg result.task.key
+    · have resumed : (resumeSkip (s.resumeEnv cfg env) s.lastRows {} result.task).2 = true := by
+        simpa [queueEnv, replays] using skips
+      obtain ⟨judgedRow, judgedTask, fingerprint, judgedFound, same, ok, whole, kept, rerun, reads, uncut', _⟩ :=
+        resumeSkip_sound (s.resumeEnv cfg env) s.lastRows {} result.task resumed
+      rw [found] at judgedFound
+      obtain rfl := Option.some.inj judgedFound
+      exact .inl ⟨env, judgedTask, fingerprint, skips, same, kept, ok, whole, rerun, uncut', reads⟩
+    · exact .inr ⟨rfl, uncut, okOrCancelled⟩
   obtain ⟨⟨rowsRow, rowsFound, none_, some_⟩, given, each, unstarted, unpolled, within, whole', _, ended⟩ :=
     h.skipped_rows here finished skipped
   rw [found] at rowsFound
@@ -209,30 +227,75 @@ theorem Invocations.skipped_reuses {cfg : PipelineConfig}
       refine Classical.byContradiction fun noRow => ?_
       have none_since : ∀ r ∈ (journalRows cfg.format (ended₀.resume cfg env₀ appending₀).journal).drop place,
           r.key ≠ result.task.key := fun r mem same => noRow ⟨r, mem, same⟩
-      have uncut' : (s.resumeEnv cfg env).unfinished = (unfinishedKeys
-          (journalRows cfg.format (ended₀.resume cfg env₀ appending₀).journal)
-          (markersRead env₀ (journalRows cfg.format (ended₀.resume cfg env₀ appending₀).journal)
-            ended₀.inflight)).contains := by
-        show s.unfinished.contains = _
+      -- A marker no row follows names the key as cut, and the skip goes only by an uncut key.
+      have listed : result.task.key ∈ unfinishedKeys (journalRows cfg.format (ended₀.resume cfg env₀ appending₀).journal)
+          (markersRead env₀ (journalRows cfg.format (ended₀.resume cfg env₀ appending₀).journal) ended₀.inflight) := by
+        refine List.mem_map.mpr ⟨(result.task.key, place), List.mem_filter.mpr ⟨marked, ?_⟩, rfl⟩
+        simp only [Bool.not_eq_true', List.any_eq_false, beq_iff_eq]
+        exact fun r mem => none_since r mem
+      have cutNow : s.unfinished.contains result.task.key = true := by
         rw [h.unfinished_began]
-        rfl
-      have notSkipped := unfinished_not_skipped (s.resumeEnv cfg env)
-        (journalRows cfg.format (ended₀.resume cfg env₀ appending₀).journal) s.lastRows _ {} result.task place
-        marked none_since
-      have read : { s.resumeEnv cfg env with unfinished := (unfinishedKeys
-          (journalRows cfg.format (ended₀.resume cfg env₀ appending₀).journal)
-          (markersRead env₀ (journalRows cfg.format (ended₀.resume cfg env₀ appending₀).journal)
-            ended₀.inflight)).contains } = s.resumeEnv cfg env := by
-        rw [← uncut']
-      rw [read] at notSkipped
-      have : (resumeSkip (s.resumeEnv cfg env) s.lastRows {} result.task).2 = true := skips
-      rw [this] at notSkipped
-      cases notSkipped
+        exact List.contains_iff_mem.mpr listed
+      rw [cutNow] at uncut
+      cases uncut
   exact ⟨row, found, held, ⟨handed, reachedLog, inHanded, Log.Reachable.rows_whole cfg.format reachedLog held,
       allRecorded⟩, called, made,
-    ⟨env, judgedTask, fingerprint, skips, same, kept, ok, whole, rerun, uncut, reads⟩, markers,
+    aPart, markers,
     chain.skipped_followed h finished skipped, ⟨N, rest, recorded, notices, reachedN, handedIn⟩,
     s.skipCount cfg result.task.key, named, got, each, unstarted, unpolled, within, whole', ended⟩
+
+/-- What a resume gives the flow code of a task the queue skipped, as one that finished before or as
+one whose cancel the run recorded (`cancelReplays`) alike: the key's last journal row as the
+invocation began names no life of its emitted rows and the count is 0, or a life that is complete in
+the key's log with its `n` rows numbered 0, 1, …, n − 1; the driver got the skipped result that
+counts those `n` rows and the questions of that life, with the reason of the cancel the cancels log
+records of the key, and no other result of it; the log shows no task of the key start, and no row of
+it was polled; the flow code was given at most `n` rows of the key, and all `n` once its result was
+given; and every `EmittedRows` of the key that ended got the rows 0 to `n − 1`. So a resume gives the
+flow code the rows of the life the key's record names, in their order, before the result, which flow
+code reads as the cancel with its reason when the cancels log records one. -/
+theorem Invocations.skipped_given {cfg : PipelineConfig}
+    {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState}
+    (chain : Invocations cfg done began) (apart : ∀ inv ∈ done, (inv.2.1.map (·.id)).Nodup)
+    {ids : List Task} {s : PipelineState} (h : Reachable cfg began ids s)
+    (here : (ids.map (·.id)).Nodup) {result : TaskResult}
+    (finished : QueueEvent.finished result ∈ s.queue.log) (skipped : result.stop = Stop.skipped) :
+    ∃ row, s.lastRows.find? (·.key == result.task.key) = some row ∧ row ∈ journalRows cfg.format began.journal
+      ∧ ∃ n, ((row.emittedLife = none ∧ n = 0)
+            ∨ ∃ life, row.emittedLife = some life
+              ∧ Emitted.countOf life (s.emittedOf cfg result.task.key) = some n
+              ∧ Emitted.complete life (s.emittedOf cfg result.task.key) = true
+              ∧ (Emitted.rowsOf life (s.emittedOf cfg result.task.key)).map (·.1) = List.range n)
+        ∧ ({ key := result.task.key, stop := Stop.skipped, emitted := n, asked := s.skipAsks cfg result.task.key,
+              reason := s.cancelOf cfg result.task.key } : FlowResult) ∈ s.driver.resultsOf result.task.key
+        ∧ (∀ r ∈ s.driver.resultsOf result.task.key,
+            r = { key := result.task.key, stop := Stop.skipped, emitted := n, asked := s.skipAsks cfg result.task.key,
+                  reason := s.cancelOf cfg result.task.key })
+        ∧ (∀ task attempt running slots, QueueEvent.start task attempt running slots ∈ s.queue.log →
+            task.key ≠ result.task.key)
+        ∧ s.polled.lookup result.task.key = none
+        ∧ s.driver.rowsGiven result.task.key ≤ n
+        ∧ (s.driver.isDone result.task.key = true → s.driver.rowsGiven result.task.key = n)
+        ∧ ∀ rows ∈ s.driver.emittedRows, rows.key = result.task.key → rows.state = .ended →
+            rows.numbers = List.range n := by
+  obtain ⟨env, _, row, _, _, found, held, _⟩ := chain.skipped_handed_recorded apart h finished skipped
+  obtain ⟨⟨rowsRow, rowsFound, none_, some_⟩, given, each, unstarted, unpolled, within, whole', _, ended⟩ :=
+    h.skipped_rows here finished skipped
+  rw [found] at rowsFound
+  obtain rfl := Option.some.inj rowsFound
+  have named : (row.emittedLife = none ∧ s.skipCount cfg result.task.key = 0)
+      ∨ ∃ life, row.emittedLife = some life
+        ∧ Emitted.countOf life (s.emittedOf cfg result.task.key) = some (s.skipCount cfg result.task.key)
+        ∧ Emitted.complete life (s.emittedOf cfg result.task.key) = true
+        ∧ (Emitted.rowsOf life (s.emittedOf cfg result.task.key)).map (·.1)
+          = List.range (s.skipCount cfg result.task.key) := by
+    cases names : row.emittedLife with
+    | none => exact .inl ⟨rfl, none_ names⟩
+    | some life => exact .inr ⟨life, rfl, some_ life names⟩
+  have got := given env
+  rw [withCancel_eq s rfl, skippedResult_count] at got
+  exact ⟨row, found, held, s.skipCount cfg result.task.key, named, got, each, unstarted, unpolled, within, whole',
+    ended⟩
 
 end PipelineState
 

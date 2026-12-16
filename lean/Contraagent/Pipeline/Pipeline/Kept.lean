@@ -113,7 +113,7 @@ theorem Reachable.endedRecorded {cfg : PipelineConfig} {began : PipelineState} {
   have ends := h.components.queue.endsRecorded
   refine endedRecorded_of _ _ ends.first fun r a told skipped => ?_
   obtain ⟨env, skips⟩ := h.skipped_accepted (ends.finished r a told) skipped
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, uncut, _⟩ := resumeSkip_sound (s.resumeEnv cfg env) s.lastRows {} r.task skips
+  obtain ⟨_, _, uncut, _⟩ := queueEnv_skip_row s env r.task skips
   exact uncut
 
 /-! ## The markers earlier invocations left, within an invocation -/
@@ -434,9 +434,9 @@ theorem Invocations.pending {cfg : PipelineConfig} {done : List (PipelineState �
     have endedLe := (journalRows_endLine_prefix cfg.format ended.journal).length_le
     have grown : (journalRows cfg.format ended.journal).length
         ≤ (journalRows cfg.format (ended.resume cfg env appending).journal).length := by
-      rw [rows, List.length_append]; omega
+      rw [rows, List.length_append, List.length_append]; omega
     have endedJ : (ended.resume cfg env appending).journal.endLine = (ended.resume cfg env appending).journal :=
-      Log.endLine_ended (Log.endLine_tail _)
+      Log.endLine_ended (Log.changeRows_ended _ _ (Log.endLine_tail _) _)
     -- What the resume reads of a marker the invocation left, at its place or before it.
     have stored : ∀ {key : Key} {place p : Nat}, (key, p) ∈ ended.inflight → place ≤ p →
         Followed cfg.format (ended.resume cfg env appending).journal key place
@@ -460,17 +460,24 @@ theorem Invocations.pending {cfg : PipelineConfig} {done : List (PipelineState �
         rcases now with followed | ⟨_, p, marked, at_⟩ | none
         · unfold Followed at followed ⊢
           rw [rows]
-          exact .inl (followed_append _ followed)
+          exact .inl (followed_append _ (followed_append _ followed))
         · exact stored marked at_
         · unfold Followed
           rw [rows]
           by_cases added : ∃ row ∈ appendedRows cfg env ended appending, row.key = m.1
           · obtain ⟨row, new, its⟩ := added
-            exact .inl (its ▸ followed_new (Nat.le_trans le endedLe) new)
-          · refine .inr (.inr fun row held' same => ?_)
-            rcases List.mem_append.mp held' with old | new
-            · exact none row old same
-            · exact added ⟨row, new, same⟩
+            exact .inl (its ▸ followed_append _ (followed_new (Nat.le_trans le endedLe) new))
+          · by_cases recorded : ∃ row ∈ (ended.resumeCut cfg env appending).map (ended.cutRowOf cfg env), row.key = m.1
+            · obtain ⟨row, new, its⟩ := recorded
+              have within : m.2 ≤ (journalRows cfg.format ended.journal.endLine ++ appendedRows cfg env ended appending).length := by
+                rw [List.length_append]; have := Nat.le_trans le endedLe; omega
+              exact .inl (its ▸ followed_new within new)
+            · refine .inr (.inr fun row held' same => ?_)
+              rcases List.mem_append.mp held' with held' | cutMem
+              · rcases List.mem_append.mp held' with old | new
+                · exact none row old same
+                · exact added ⟨row, new, same⟩
+              · exact recorded ⟨row, cutMem, same⟩
     · have old := (List.mem_filter.mp held).1
       exact Nat.le_trans (below m old) grown
 
@@ -541,8 +548,7 @@ theorem Invocations.skipped_followed {cfg : PipelineConfig} {done : List (Pipeli
         ∃ row ∈ (journalRows cfg.format began.journal).drop place, row.key = result.task.key := by
   intro inv mem
   obtain ⟨env, skips⟩ := h.skipped_accepted finished skipped
-  obtain ⟨row, _, _, found, _, _, _, _, _, _, uncut, _⟩ :=
-    resumeSkip_sound (s.resumeEnv cfg env) s.lastRows {} result.task skips
+  obtain ⟨row, found, uncut, _⟩ := queueEnv_skip_row s env result.task skips
   have notCut : began.unfinished.contains result.task.key = false := by
     rw [← h.unfinished_began]; exact uncut
   have rowKey : row.key = result.task.key := by simpa using List.find?_some found

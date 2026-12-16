@@ -965,7 +965,7 @@ or a row at its place (an outcome: `Reachable.arrivals_take_outcome`; a deadline
 by then, the source of that item, so that the item is
 the next of one of its sources (`offers`, which flow code's determinism gives: the flow code adds
 the same sources in the same order as it did in the invocation that recorded the item), and the
-resume skipped the item's task (`Invocations.skipped_reuses`): the `Arrivals` was given the record
+resume skipped the item's task (`Invocations.skipped_given`): the `Arrivals` was given the record
 the resume read for its flow call and number; the run marks the item with the attempt the skip
 gives, the place of the key's last journal row as the invocation began, a row the resume read, for
 a result, and the life that row names, for a row; and when its flow code asks it for its next item,
@@ -1005,8 +1005,8 @@ theorem Invocations.arrivals_take_record {cfg : PipelineConfig}
             ∨ ¬(a.markAt.isSome ∧ s.markOf cfg item = a.markAt)))) := by
   have agree := h.components.driver.arrivalsHold.agree
   have found := arrivalsOf_held agree mem
-  obtain ⟨row, rowFound, rowRead, _, _, _, _, _, _, _, n, _, inResults, every, unstarted, _, _, whole, _⟩ :=
-    chain.skipped_reuses apart h here finished skipped
+  obtain ⟨row, rowFound, rowRead, n, _, inResults, every, unstarted, _, _, whole, _⟩ :=
+    chain.skipped_given apart h here finished skipped
   have skippedKeyIs : s.skippedKey item.key = true := its ▸ skippedKey_of finished skipped
   rw [its] at inResults every unstarted whole rowFound
   have notStarted : startedOf s.queue.log item.key = false := startedOf_false unstarted

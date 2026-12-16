@@ -55,6 +55,7 @@ import { safetyStopCount, safetyStopLine, safetyStopTip } from '../../words/safe
 import { customColumnTip, customValues } from '../../words/row-extras.js';
 import { divergenceTip, divergenceWord, rerunLine, rerunOf } from '../../words/rerun.js';
 import { stoppedAt } from '../../words/flow-calls.js';
+import { cancelReason } from '../../words/cancel.js';
 import { isStop, type Tone } from '../../lib/tone.js';
 import { executorIcon } from '../../words/executor.js';
 import '@contraagent/elements/json-tree/define';
@@ -122,15 +123,17 @@ function verdict(c: TaskContext): Verdict {
     }
     case 'skipped':
       return { head: msg('Skipped'), why: '', tone: 'muted' };
-    case 'cancelled':
+    case 'cancelled': {
+      const node = c.plan?.nodes.find((n) => n.key === c.detail.key);
       return {
         head: msg('Cancelled', {
           id: 'verdict-cancelled',
-          desc: 'A task stopped because no part of the pipeline waited for its result any longer',
+          desc: 'A task stopped, or never started, because the flow code cancelled it or no part of the pipeline waited for its result any longer',
         }),
-        why: runRelative(last?.reason, c.run),
+        why: cancelReason(node?.cancelled) || runRelative(last?.reason, c.run),
         tone: 'muted',
       };
+    }
     case 'not_started':
       return { head: msg('Not started'), why: notStartedWhy(c), tone: 'attention' };
     case 'partial': {

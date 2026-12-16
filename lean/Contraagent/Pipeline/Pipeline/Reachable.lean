@@ -52,9 +52,9 @@ queue is any task the outside answers (`PipelineEnv.task`) of which the graph de
 kind, the unit, the key, the tasks it waits for and the id (`Task.graphPart`). A runner
 returns any outcome but `duplicate_key` and `skipped`, which the queue keeps for a task it
 refused and for a task a resume skipped: a runner reports how its task ended, and no launch
-ends with either stop (`launchStops_not_own`). And an outcome that is ok has a stop the queue
-does not retry (`QueueConfig.retryOn`): the run retries the stops of `RETRY_ON` (`api_error`,
-`no_output`, `launch_failed`), and no ok result has one of them. The queue retries by the stop
+ends with either stop (`launchStops_not_own`). And an outcome that is ok, or `cancelled`, has a stop
+the queue does not retry (`QueueConfig.retryOn`): the run retries the stops of `RETRY_ON`
+(`api_error`, `no_output`, `launch_failed`), and no ok result has one of them, nor is `cancelled` one. The queue retries by the stop
 alone, so this is the runner's promise, not the queue's. A runner also settles the reservation of
 each round of its task's launches before it returns the task's outcome, so a task that ends holds
 no reservation under the run spend cap.
@@ -197,7 +197,7 @@ inductive Reachable (cfg : PipelineConfig) : PipelineState → List Task → Pip
   | done {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
       (id : String) (outcome : Outcome) (waitS : Duration) : Reachable cfg began ids s →
       outcome.stop ≠ Stop.duplicateKey → outcome.stop ≠ Stop.skipped →
-      (outcome.ok = true → cfg.queue.retryOn.contains outcome.stop = false) →
+      (outcome.ok = true ∨ outcome.stop = Stop.cancelled → cfg.queue.retryOn.contains outcome.stop = false) →
       (∀ e ∈ s.queue.running, e.task.id = id → s.unbegun cfg e.task.key = true →
         outcome = { ok := false, stop := Stop.launchFailed }) →
       (∀ e ∈ s.queue.running, e.task.id = id → e.task.key ∉ s.runSpend.held.map (·.1)) →

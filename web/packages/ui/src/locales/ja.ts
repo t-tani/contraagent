@@ -9,7 +9,8 @@
     /* eslint-disable @typescript-eslint/no-explicit-any */
 
     export const templates = {
-      'col-runs': `実行`,
+      'cancel-unawaited': `待つフロー呼び出しがなくなった`,
+'col-runs': `実行`,
 'definition-output': `出力`,
 'edge-after': `完了を待つ`,
 'edge-created': `結果を受けて作成`,

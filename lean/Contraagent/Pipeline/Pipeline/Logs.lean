@@ -164,10 +164,12 @@ appending to the emitted rows log of `key`, as the invocation that reached `ende
 `ended` row of the key's current life (`Emitted.finish`), and fewer bytes of it than the row
 reached the disk: in every state of the invocation the resume begins, the life has no `ended`
 row, so its count is not known, and the resume's skip does not skip a task of the key whose last
-journal row names the life (`emittedCut_reruns`). -/
+journal row names the life (`emittedCut_reruns`). Of a key whose cut attempt of a cancelled task the
+resume records, closing its life (`cutCancels`), this theorem says nothing. -/
 theorem Reachable.cut_ended_reruns {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {ended : PipelineState} (h : Reachable cfg began ids ended) (env : PipelineEnv) (appending : Option TaskResult)
     (cut : ended.CutWrites cfg env appending) {key : Key} {row : EmittedRow} {written : Nat}
+    (uncancelled : (ended.resumeCut cfg env appending).any (·.task.key == key) = false)
     (held : (key, row, written) ∈ env.emittedCut)
     (ending : ended.emittedOf cfg key ++ [row] = Emitted.finish (ended.emittedOf cfg key))
     (short : written < (cfg.emittedFormat.render row).length) :
@@ -187,8 +189,9 @@ theorem Reachable.cut_ended_reruns {cfg : PipelineConfig} {began : PipelineState
     refine ⟨life, current, by rw [rowIs]; rfl, fun {ids' t} next => ?_⟩
     -- The resume reads the rows the log held: the cut row is no row.
     have resumed : (ended.resume cfg env appending).emittedOf cfg key = ended.emittedOf cfg key := by
-      rw [resume_emittedOf cfg env appending ended key (h.logsEnded.2 key) cut.2.1,
-        cutRow_short (format := cfg.emittedFormat) cut.2.1 held short, List.append_nil]
+      rw [resume_emittedOf cfg env appending ended key (h.logsEnded.2 key) cut.2.1]
+      simp only [uncancelled, Bool.false_eq_true, ↓reduceIte]
+      rw [cutRow_short (format := cfg.emittedFormat) cut.2.1 held short, List.append_nil]
     -- The invocation the resume begins ends only lives it began, and the life began before.
     obtain ⟨added, grown, own⟩ := next.ends_own_lives key
     have beganBefore : EmittedRow.began life ∈ (ended.resume cfg env appending).emittedOf cfg key := by

@@ -25,7 +25,8 @@ While a task runs, it and the flow cooperate through two logs of the run (`_Wiri
 rows the task emits (`runs.emitted`), which the queue's loop polls at each pass and gives
 the flow driver, and the notices flow code sends it (`Pending.notify`, `runs.notices`). The
 order in which each `Arrivals` of the flow code gives its items goes to a third, the arrivals
-log (`runs.arrivals`), which a resume reads to give each `Arrivals` its record.
+log (`runs.arrivals`), which a resume reads to give each `Arrivals` its record, and each cancel
+of a task to a fourth, the cancels log (`runs.cancels`), before the queue is told.
 `lean/Contraagent/Pipeline/Pipeline.lean` describes how the run joins the queue, the
 driver, the graph, those logs and the journal; the `Run` begins and ends the lives of the
 logs as the queue reports each task (`Run._on_event`).
@@ -38,7 +39,7 @@ import functools
 import inspect
 import json
 import os
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import GeneratorType
@@ -50,7 +51,15 @@ from contraagent._internal.backends import Backend, create_backend, known_agents
 from contraagent._internal.backends.launch import SPEND_RANGE, is_spend_cap
 from contraagent._internal.contracts.input_file import checked_roots, missing_roots
 from contraagent._internal.dispatch.entry import run_sync
-from contraagent._internal.dispatch.flow import SECOND_RUN, FlowCall, FlowDriver, driven_here, generator_flow_error, never_awaited
+from contraagent._internal.dispatch.flow import (
+    SECOND_RUN,
+    FlowCall,
+    FlowDriver,
+    as_cancelled,
+    driven_here,
+    generator_flow_error,
+    never_awaited,
+)
 from contraagent._internal.dispatch.interceptors import ResultEnricher, TaskScope
 from contraagent._internal.dispatch.queue import GRACE_S, OVERDUE_S, RETRY_WAIT_S, THROTTLE_S, WorkQueue
 from contraagent._internal.dispatch.task import (
@@ -102,7 +111,7 @@ from contraagent._internal.routing.plan import (
 )
 from contraagent._internal.routing.preflight import PreflightPolicy, PreflightStopped, check_policy
 from contraagent._internal.routing.quota import QuotaRule
-from contraagent._internal.runs import arrivals, emitted, files, layout, notices
+from contraagent._internal.runs import arrivals, cancels, emitted, files, layout, notices
 from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, NoticeMark
 from contraagent._internal.runs.emitted import Emitted
 from contraagent._internal.runs.names import check_portable, portable
@@ -144,8 +153,9 @@ class RunReport:
 
     A deferred task (stop `deferred`: its last attempt launched nothing and spent nothing; an
     attempt before it that failed and was retried may have) is not a failure: it is
-    in `deferred`, never in `failed`; nor is a cancelled one (stop `cancelled`, called with
-    `.options(cancellable=True)` and waited for by no flow call any longer), in `cancelled`.
+    in `deferred`, never in `failed`; nor is a cancelled one (stop `cancelled`: flow code cancelled
+    it, `Pending.cancel`, or it was called with `.options(cancellable=True)` and waited for by no
+    flow call any longer), in `cancelled`.
     `ok` is True when no task failed and there is no flow
     error: no top flow call raised, and no flow call raised an exception of its own. A
     flow that catches `TaskDeferred` and returns is ok; a `TaskDeferred` the flow does not
@@ -184,8 +194,9 @@ class RunReport:
 
     @property
     def cancelled(self) -> list[TaskResult]:
-        """The cancelled tasks' results (stop `cancelled`): called with `.options(cancellable=True)`,
-        and waited for by no flow call any longer; not launched, or their launch stopped."""
+        """The cancelled tasks' results (stop `cancelled`, the cancel's reason as `reason`): flow code
+        cancelled them (`Pending.cancel`), or they were called with `.options(cancellable=True)` and
+        waited for by no flow call any longer (`unawaited`); not launched, or their launch stopped."""
         return [r for r in self.results.values() if r.stop == STOP_CANCELLED]
 
     @property
@@ -302,9 +313,26 @@ class _Wiring:
       (`FlowDriver.started`, `Pipeline.lean`'s `started`), after the run wrote the notices it
       held for it.
 
+    * A cancel (`cancel`, `Pipeline.lean`'s `cancelTask`), flow code's (`Pending.cancel`) or the
+      driver's of a cancellable task no flow call waits for any more (`runs.cancels.UNAWAITED`):
+      late, and nothing, once the driver was given the task's result; else the run appends its
+      row to the cancels log (`runs.cancels`), on disk, before the driver tells the queue, and
+      none for a key the log has a row of. An append that fails leaves the log as it was and
+      raises: nothing is cancelled. From the stop of the run (`stop`: a signal's teardown, or the
+      end of the queue's run, before the driver ends its flow calls) to the end of the invocation,
+      it records no cancel, so what the teardown stops is no cancel, and a resume runs it again.
+      Flow code gets the cancel of a key the log has a row of, with the recorded reason, in
+      place of whatever the queue reported (`Pipeline.lean`'s `withCancel`): the driver keeps the
+      queue's result and gives the cancel (`dispatch.flow.as_cancelled`), and the graph records
+      the cancel (`with_cancel`), which `Pending.result` and the report read; the journal row
+      records the attempt as it ended. A task the driver queues whose
+      key the log has a row of, recorded in this invocation or an earlier one (`cancel_of`), is
+      cancelled as it is queued (`FlowDriver`), so it never starts.
+
     `last`: each key's last journal row as the invocation began, which the resume's skip reads
     (empty for a run that does not resume); `emitted_count` and `asks_count`: what the resume
-    reads of the emitted rows logs (`emitted_counts`, `asks_counts`)."""
+    reads of the emitted rows logs (`emitted_counts`, `asks_counts`); `cancelled`: the reason of
+    each cancel the cancels log recorded as the invocation began, by key (`Run._cancel_reasons`)."""
 
     def __init__(
         self,
@@ -314,8 +342,20 @@ class _Wiring:
         last: Mapping[str, Mapping[str, Any]],
         emitted_count: EmittedCount,
         asks_count: EmittedCount,
+        cancelled: Mapping[str, str],
     ) -> None:
         self._run, self._graph, self._config = run, graph, config
+        # The reason of each cancel the cancels log records, by key, and the keys it recorded as the
+        # invocation began; whether the run stops.
+        self._cancels: dict[str, str] = dict(cancelled)
+        self._earlier = frozenset(cancelled)
+        self._stopping = False
+        #: The keys of the tasks an attempt of which the end of an earlier invocation cut, which a
+        #: resume does not give from their record (`replays`).
+        self.unfinished: Collection[str] = ()
+        #: On a resume, the skip the queue will apply as it is given each task (`resume_skip`, with
+        #: nothing noted of reruns), which `late` asks before the attach; None for a fresh run.
+        self.skips: Callable[[Task], bool] | None = None
         self._last, self._emitted_count, self._asks_count = last, emitted_count, asks_count
         # The `Arrivals` a row of which could not be written, by flow call id and number.
         self._lost: set[tuple[str, int]] = set()
@@ -344,9 +384,9 @@ class _Wiring:
     def attach(self, driver: FlowDriver, queue: WorkQueue) -> None:
         """Attach `driver` to `queue` (`FlowDriver.attach`), and poll at each pass of the queue's
         loop, before the driver settles."""
+        self._queue = queue
         driver.attach(queue)
         queue.between_passes = self._between_passes
-        self._queue = queue
 
     async def _between_passes(self) -> bool:
         assert self.driver is not None
@@ -672,6 +712,73 @@ class _Wiring:
         self.read_notices(key)
         return len(self._notes) - 1
 
+    def cancel(self, key: str, reason: str) -> bool:
+        """The run's record of the cancel of the task of `key` for `reason` (`FlowDriver`'s
+        `cancel_record`, `Pipeline.lean`'s `cancelTask`): whether the queue is to be told. True for a
+        key the cancels log has a row of, with no row appended, whatever else holds, so the reply is
+        the same in every invocation; else False, and nothing recorded, when the cancel is late
+        (`late`) or the run is stopping; else True once the cancel's row is on disk. `OSError` when it
+        cannot be written: the log is as it was, and nothing is cancelled."""
+        if key in self._cancels:
+            return True
+        if self.late(key):
+            return False
+        if self._stopping:
+            return False
+        cancels.append(cancels.path_of(self._run.dir), cancels.CancelRow(key, reason))
+        self._cancels[key] = reason
+        return True
+
+    def replays(self, task: Task) -> bool:
+        """Whether a resume gives `task` from its record as cancelled (`Pipeline.lean`'s
+        `cancelReplays`): the cancels log recorded its cancel as the invocation began, no attempt of
+        it that the end of an earlier invocation cut came after its last journal row, and that row
+        records an attempt that ended ok or `cancelled`, and names no life of its emitted rows or one
+        whose `ended` row the log holds. The queue skips such a task as it skips one that finished
+        before (`resume_skip`), so it does not start and no row is journaled: the driver gets the
+        result a resume gives a task it skips, the rows of the life the row names, in their order,
+        and flow code gets the cancel with its recorded reason (`with_cancel`, `FlowDriver`)."""
+        key = task.key
+        row = self._last.get(key)
+        if key not in self._earlier or key in self.unfinished or row is None:
+            return False
+        if not (row.get("ok") or row.get("stop") == STOP_CANCELLED):
+            return False
+        life = named_life(row)
+        return life is None or self._emitted_count(key, life) is not None
+
+    def late(self, key: str) -> bool:
+        """Whether a cancel of the task of `key` is late (`cancel`): the driver was given its result,
+        or will be as the queue is attached. Before the attach the driver holds the tasks flow code
+        created, and holds each cancel for the queue until it attaches (`FlowDriver.attach`); the
+        queue skips, as it is given them, the tasks a resume skips (`skips`, the rule the queue
+        applies, asked of the task the graph made of the key), and the driver then holds their
+        result (`Pipeline.lean`'s `drive`, which gives the queue each task as its task call makes
+        it), so a cancel of such a task is late, and records nothing."""
+        if key in self._finished:
+            return True
+        if self._queue is not None or self.skips is None:
+            return False
+        task = self._graph.task_of_key(key)
+        return task is not None and not task.fingerprint_at_start and self.skips(task)
+
+    def cancel_of(self, key: str) -> str | None:
+        """The reason of the cancel of the task of `key` that the cancels log records, in this
+        invocation or an earlier one (`Pipeline.lean`'s `cancelOf`); None when it records none."""
+        return self._cancels.get(key)
+
+    def with_cancel(self, result: TaskResult) -> TaskResult:
+        """The result flow code gets of a task that finished (`Pipeline.lean`'s `withCancel`): of a
+        key whose cancel the cancels log records, the cancel, `cancelled` with the recorded reason,
+        whatever the queue reported; of any other key, `result`."""
+        reason = self._cancels.get(result.task.key)
+        return as_cancelled(result, reason) if reason is not None else result
+
+    def stop(self) -> None:
+        """The run begins to stop (`Pipeline.lean`'s `stop`): a signal's teardown, or the end of the
+        queue's run. It records no cancel from now on to the end of the invocation."""
+        self._stopping = True
+
     def holds(self, key: str) -> bool:
         """Whether the run holds a notice of flow code to the task of `key` rather than write it
         (`Pipeline.lean`'s `holds`): the queue reported no end of the task in this invocation, and
@@ -795,6 +902,13 @@ class _Wiring:
         in the order sent: those whose log the poll reads."""
         keys = (note.key for handle, note in enumerate(self._notes) if note.ticket is not None and self.outcome_of(handle) is None)
         return list(dict.fromkeys(keys))
+
+
+def _or_replayed(replays: Callable[[Task], bool], skip: Callable[[Task], bool]) -> Callable[[Task], bool]:
+    """The queue's skip on a resume (`Pipeline.lean`'s `queueEnv`): a task the resume gives from its
+    record as cancelled (`_Wiring.replays`), and one it skips as finished before (`resume_skip`),
+    which is not asked of the first."""
+    return lambda task: replays(task) or skip(task)
 
 
 @dataclass
@@ -1347,7 +1461,7 @@ class Pipeline:
             # run's copied into it.
             last = earlier.last_rows if earlier is not None else run.journal.last_rows() if resume else {}
             counts = emitted_counts(run.dir)
-            wiring = _Wiring(run, graph, self.config, last, counts, asks_counts(run.dir))
+            wiring = _Wiring(run, graph, self.config, last, counts, asks_counts(run.dir), run._cancel_reasons())
             driver = FlowDriver(
                 waits_for=graph.waits_for,
                 answer=graph.answer,
@@ -1364,10 +1478,17 @@ class Pipeline:
                 on_answer=wiring.answer,
                 notify=wiring.notify,
                 outcome_of=wiring.outcome_of,
+                cancel_record=wiring.cancel,
+                cancel_of=wiring.cancel_of,
             )
             run._on_start = wiring.started
             run._on_end = wiring.ended
             run._on_closed = wiring.read_notices
+            run._on_stop = wiring.stop
+            if resume or earlier is not None:  # what the queue will skip, which a cancel before the attach asks
+                wiring.unfinished = earlier.unfinished if earlier is not None else run._unfinished
+                peek = resume_skip(last, None, graph.output_reads, unfinished=wiring.unfinished, emitted_count=counts)
+                wiring.skips = lambda task: wiring.replays(task) or peek(task)
             run._on_asked = wiring.wake_answered
             wiring.driver = driver
             graph.driver = driver
@@ -1377,7 +1498,7 @@ class Pipeline:
             run.journal.emits = graph.emits
 
             def follow_up(result: TaskResult) -> list[Task]:
-                graph.record(result)
+                graph.record(wiring.with_cancel(result))  # the journal row is the attempt's; flow code gets the cancel
                 emitted = wiring.count(result)
                 return driver.follow_up(result, emitted=emitted, asked=wiring.asked(result))
 
@@ -1481,13 +1602,16 @@ class Pipeline:
                         ),
                         follow_up=follow_up,
                         resume=resume,
-                        skip=resume_skip(
-                            last,
-                            run.journal.reruns,
-                            graph.output_reads,
-                            warn=lambda line: run.progress(line, warning=True),
-                            unfinished=earlier.unfinished if earlier is not None else run._unfinished,
-                            emitted_count=counts,
+                        skip=_or_replayed(
+                            wiring.replays,
+                            resume_skip(
+                                last,
+                                run.journal.reruns,
+                                graph.output_reads,
+                                warn=lambda line: run.progress(line, warning=True),
+                                unfinished=wiring.unfinished,
+                                emitted_count=counts,
+                            ),
                         )
                         if resume or earlier is not None
                         else None,
@@ -1499,6 +1623,7 @@ class Pipeline:
                     wiring.attach(driver, queue)  # the tasks created so far are queued
                     summary = await queue.run_async()
                 finally:
+                    wiring.stop()  # what the end of the run stops is no cancel
                     try:
                         _teardown.settle()  # a signal's teardown stops the services first, as `interrupted`
                         services.close()

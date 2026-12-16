@@ -1027,7 +1027,12 @@ async def quorum(enough: int = 2) -> list[str]:
         async for _, item in arrived:
             if isinstance(item, Finding):
                 arrived.add(verify.options(cancellable=True)(item.id))
-            elif (await item).real:
+                continue
+            try:  # a verify an earlier invocation cancelled stays cancelled
+                verdict = await item
+            except TaskFailed:
+                continue
+            if verdict.real:
                 real.append(item.unit)
                 if len(real) == enough:
                     break
@@ -1048,24 +1053,27 @@ def test_a_resume_of_a_quorum_follows_the_record_while_its_items_come_from_skipp
     again = pipeline(tmp_path, agent).run(quorum, run_id="r", resume=True)
     assert again.ok and again.value == first.value
     assert log_rows(again.run_dir) == recorded  # every item it took came from the record
-    assert all(launch.kind == "verify" for launch in agent.launches[launched:])  # a verify cancelled before may run again
+    assert agent.launches[launched:] == []  # each task finished ok, and is skipped, or was cancelled, which holds
 
 
 def test_a_resume_chooses_anew_from_the_first_row_of_a_survey_that_runs_again_and_the_monitor_shows_where(tmp_path: Path):
-    """The surveys were cancelled before their end: the resume runs them again, and what they
-    emit is new. The record names a row of one of them first, so the resume chooses anew from
-    the first item, records each item from there, and the monitor shows that place."""
+    """The surveys failed after they emitted their rows: the resume runs them again, and what
+    they emit is new. The record names a row of one of them first, so the resume chooses anew
+    from the first item, records each item from there, and the monitor shows that place. One
+    task at a time, so both surveys end before any verify runs, and none is cancelled."""
 
-    def emits_then_waits(launch: Any) -> Any:
+    breaks = [True]  # in the first run
+
+    def emits_then_fails(launch: Any) -> Any:
         _emit_now(launch, [Finding(id=f"{launch.unit}{n}") for n in (1, 2)])
-        assert wait_for(stop_requested)
-        return fails(reason="stub: stopped")
+        return fails(reason="stub: the survey broke off") if breaks[0] else writes(Report(count=2))
 
-    agent = StubAgent({"survey": emits_then_waits, "verify": writes(Verdict(real=True))})
-    first = pipeline(tmp_path, agent).run(quorum, run_id="r")
-    assert first.ok and len(first.value) == 2
-    assert {first.results[f"survey-{u}"].stop for u in "ab"} == {"cancelled"}
+    agent = StubAgent({"survey": emits_then_fails, "verify": writes(Verdict(real=True))})
+    one_at_a_time = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, max_concurrent=1)
+    first = one_at_a_time.run(quorum, run_id="r")
+    assert len(first.value) == 2 and sorted(result.task.key for result in first.failed) == ["survey-a", "survey-b"]
     before = log_rows(first.run_dir)
+    breaks[0] = False
     again = pipeline(tmp_path, agent).run(quorum, run_id="r", resume=True)
     assert again.ok and len(again.value) == 2
     after = log_rows(again.run_dir)
@@ -1118,3 +1126,33 @@ def test_the_journal_keeps_the_attempt_id_of_a_row_whose_append_raised(tmp_path:
         log.append(ok)
     assert log.attempt_of("k") not in (None, first.attempt_id)
     assert [row["attempt_id"] for row in files.read_rows(tmp_path / "journal.jsonl")] == [first.attempt_id]
+
+
+def test_a_resume_gives_the_rows_a_cancelled_task_emitted_then_its_cancel(tmp_path: Path):
+    """Flow code reads two rows of a survey and cancels it: the first run gives the two rows, then the
+    cancel. The resume does not start the survey again; it gives the same two rows, in their order,
+    then the same cancel, so the flow reads what it read before."""
+
+    def emits_then_waits(launch: Any) -> Any:
+        _emit_now(launch, [Finding(id=f"{launch.unit}{n}") for n in (1, 2)])
+        assert wait_for(stop_requested)
+        return fails(reason="stub: stopped")
+
+    async def flow() -> tuple[list[str], str]:
+        pending = survey("a")
+        seen: list[str] = []
+        async for finding in pending.emitted():
+            seen.append(finding.id)
+            if len(seen) == 2:
+                pending.cancel("two are enough")
+        try:
+            await pending
+        except TaskFailed as failed:
+            return seen, failed.result.reason
+        return seen, "not cancelled"
+
+    agent = StubAgent({"survey": emits_then_waits})
+    first = pipeline(tmp_path, agent).run(flow, run_id="r")
+    assert first.value == (["a1", "a2"], "two are enough")
+    again = pipeline(tmp_path, agent).run(flow, run_id="r", resume=True)
+    assert again.value == first.value and len(agent.launches) == 1

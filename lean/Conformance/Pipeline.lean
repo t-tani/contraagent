@@ -23,7 +23,7 @@ reported, the rows each log gained, the in-flight markers written and removed, w
 and holds under its cap, the rows the cancels log gained when it gained any, and which premises of
 `Reachable` the step does not meet; and after the last step of each invocation, the rows of every
 log, the markers and the driver's state, each result it gave with the reason of its cancel when it
-is one.
+is one, and the rows of the cancels log (`cancelRows`, apart from the driver's own `cancels`).
 `tests/lean/run_trace.py` compares that with what the code's run did and wrote.
 
 A row of a log is written here as the numbers of its fields (`Numbers`), each number as base-200
@@ -1059,7 +1059,8 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
     let premises :=
       (if entry.isNone then ["no running task of the id"] else [])
       ++ (if outcome.stop == Stop.duplicateKey || outcome.stop == Stop.skipped then ["the runner returned a stop of the queue's own"] else [])
-      ++ (if outcome.ok && cfg.queue.retryOn.contains outcome.stop then ["an ok outcome with a stop the queue retries"] else [])
+      ++ (if (outcome.ok || outcome.stop == Stop.cancelled) && cfg.queue.retryOn.contains outcome.stop then
+          ["an ok or cancelled outcome with a stop the queue retries"] else [])
       ++ (match entry with
           | some e =>
             (if s.unbegun cfg e.task.key && !(outcome.ok == false && outcome.stop == Stop.launchFailed
@@ -1294,7 +1295,7 @@ def stateJson (cfg : PipelineConfig) (s : PipelineState) : Json :=
      ("asksGiven", Json.arr (d.asksGiven.map fun g => Json.arr #[toJson g.1, toJson g.2]).toArray),
      ("asksMade", Json.arr (d.asksMade.map asksMadeJson).toArray),
      ("answered", Json.arr (d.answered.map fun q => Json.arr #[toJson q.1, toJson q.2]).toArray)] ++ notes
-      ++ (if (s.cancelsOf cfg).isEmpty then [] else [("cancels", Json.arr ((s.cancelsOf cfg).map cancelJson).toArray)])
+      ++ [("cancelRows", Json.arr ((s.cancelsOf cfg).map cancelJson).toArray)]
 
 /-- Play a trace from its JSON: what each step reports, and the state as each invocation ended,
 or why the trace could not be played. -/

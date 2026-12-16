@@ -141,9 +141,10 @@ task's life emitted in all (`emitted`): for a live result, those the run recorde
 time the task ended; for the result of a task skipped on a resume, those its recorded life
 had. `asked`: how many questions the task's life asked in all, counted as `emitted` is. `reason`:
 of a task whose cancel the run recorded (`Pipeline/Pipeline.lean`'s `cancelTask`), the cancel's reason;
-`none` for any other. Flow code reads a result with a reason as the cancel (`TaskCancelled`, with the
-reason), in place of the task's result, whatever stop the queue reported; the stop stays the queue's,
-and the rows and the questions the result counts come before it. -/
+`none` for any other. Flow code reads a result with a reason as the cancel, in place of the task's
+result, whatever stop the queue reported: `TaskFailed` with the stop `cancelled`, and the reason in its
+`result.reason`. The stop kept here stays the queue's, and the rows and the questions the result counts
+come before it. -/
 structure FlowResult where
   key : Key
   stop : Stop

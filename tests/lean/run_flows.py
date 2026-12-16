@@ -4,14 +4,16 @@
 A flow is made as data, as `tests/lean/flow_scenarios.py` makes one: steps that call tasks,
 await them alone or together, read their emitted rows to their end or leave them early, read
 the rows and results of several of them through an `Arrivals`, send them notices, read and
-answer their questions, leave them unread or hold them open while the flow awaits the task, and
-run part of the flow in a child flow call. Its tasks are agent tasks the stub agent plays, which
-write their output, emit rows, ask questions and stop to wait for the answers, fail, fail once and are
-retried, and cost what the script says, and
-Python tasks that return, fail, emit rows and read a notice of flow code. A run has a size of
+answer their questions, leave them unread or hold them open while the flow awaits the task,
+cancel them with a reason (`Pending.cancel`), and run part of the flow in a child flow call. Its
+tasks are agent tasks the stub agent plays, which write their output, emit rows, ask questions
+and stop to wait for the answers, fail, fail once and are retried, and cost what the script says,
+and Python tasks that return, fail, emit rows and read a notice of flow code. A run has a size of
 its own, some kinds of it cancellable, and sometimes a run spend cap, under which tasks are
-deferred once the run spent it; and it is resumed, with the same cap or a larger one. `run`
-runs a scenario; the caller holds the recorder that notes it.
+deferred once the run spent it; and it is resumed, with the same cap or a larger one. Some runs
+end as an interrupt ends them, while a task the flow cancelled still runs (`pycut`): the resume
+records that attempt as the cancel. `run` runs a scenario; the caller holds the recorder that
+notes it.
 """
 
 from __future__ import annotations
@@ -71,6 +73,23 @@ def pyrows(unit: str, count: int = 0, listen: bool = False) -> int:
     return count
 
 
+#: Whether `pycut` ends the run: in the first invocation of a run, not in its resume.
+_cutting = [False]
+
+
+@python_task(emits=Row)
+def pycut(unit: str, count: int = 1) -> int:
+    """Emit `count` rows, then read its notices until its cancel closes them; then, in the first
+    invocation, end the run as an interrupt does, while it still runs: its attempt leaves no row."""
+    for i in range(count):
+        contraagent.emit(Row(i=i))
+    for _ in contraagent.notices():
+        pass
+    if _cutting[0]:
+        raise KeyboardInterrupt
+    return count
+
+
 def _reply(script: list[Any]) -> Any:
     """The reply of a task's n-th launch: the script's n-th, its last past its end."""
 
@@ -127,7 +146,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
     def steps(depth: int) -> list[Any]:
         out: list[Any] = []
         for _ in range(rng.randint(1, 4)):
-            what = rng.choice(["wait", "wait", "gather", "read", "merge", "notify", "ask"] + (["child"] if depth else []))
+            what = rng.choice(["wait", "wait", "gather", "read", "merge", "notify", "ask", "cancel"] + (["child"] if depth else []))
             if what == "wait":
                 out.append(["wait", task()])
             elif what == "gather":
@@ -144,11 +163,19 @@ def scenario(rng: random.Random) -> dict[str, Any]:
                 out.append(["notify", task(), f"notice {rng.randint(0, 1)}", ided, rng.choice(["none", "outcome"])])
             elif what == "ask":
                 out.append(["ask", task(), rng.choice(["answer", "answer", "unread", "hold"])])
+            elif what == "cancel":
+                # A cancel of one of two reasons, so that a second cancel of a task gives another;
+                # then nothing, or a wait for the task, which gives the cancel.
+                out.append(["cancel", task(), rng.choice(["enough", "not needed"]), rng.choice(["none", "wait"])])
             else:
                 out.append(["child", steps(depth - 1), rng.random() < 0.8])
         return out
 
     flow = steps(2)
+    if rng.random() < 0.3:  # the flow cancels a task that runs, and the run ends while it still runs
+        name = f"t{len(tasks)}"
+        tasks[name] = {"kind": "pycut", "cancellable": False, "count": rng.randint(1, 3)}
+        flow.insert(rng.randint(0, len(flow)), ["cut", name, rng.choice(["enough", "not needed"])])
     capped = rng.random() < 0.4
     return {
         "tasks": tasks,
@@ -175,6 +202,8 @@ def _flow(sc: dict[str, Any]) -> Any:
             return asking.options(**options)(name) if options else asking(name)
         if kind == "pywork":
             return pywork.options(**options)(name, fail=spec["fail"]) if options else pywork(name, fail=spec["fail"])
+        if kind == "pycut":
+            return pycut(name, count=spec["count"])
         return (pyrows.options(**options) if options else pyrows)(name, count=spec["count"], listen=spec["listen"])
 
     async def run(todo: list[Any], made: dict[str, Any]) -> None:
@@ -234,6 +263,20 @@ def _flow(sc: dict[str, Any]) -> Any:
                 sent = pending(step[1]).notify(step[2], id=step[3] if len(step) > 3 else None)
                 if len(step) > 4 and step[4] == "outcome":
                     await sent.outcome()
+            elif what == "cancel":
+                pending(step[1]).cancel(step[2])
+                if step[3] == "wait":
+                    await wait(step[1])
+            elif what == "cut":
+                # Read the task's rows; once it emitted them all, it runs: cancel it, and the
+                # first invocation ends. A resume gives the rows, then the cancel.
+                p = pending(step[1])
+                got = 0
+                async for _ in p.emitted():
+                    got += 1
+                    if got == tasks[step[1]]["count"]:
+                        p.cancel(step[2])
+                await wait(step[1])
             elif what == "ask":
                 # Read the task's questions and answer each, read none, or hold them open while
                 # the flow awaits the task, which waits for the answers (closed with no value).
@@ -281,7 +324,14 @@ def run(sc: dict[str, Any], root: Path) -> None:
             log=lambda line: None,
         )
 
-    pipeline(sc["cap"]).run(flow, run_id="r")
+    _cutting[0] = True
+    try:
+        pipeline(sc["cap"]).run(flow, run_id="r")
+    except KeyboardInterrupt:
+        if not any(spec["kind"] == "pycut" for spec in sc["tasks"].values()):
+            raise
+    finally:
+        _cutting[0] = False
     cap = sc["cap"]
     if cap is not None and sc["resumeCap"] == "more":
         cap += 1.0

@@ -677,6 +677,22 @@ class SpendLogRow(RecordModel):
         return self
 
 
+# --- the cancels log ---------------------------------------------------------
+
+
+class CancelsLogRow(RecordModel):
+    """One line of `runs/<run>/cancels.jsonl`, the run's cancels log (`runs.cancels`): the run
+    cancelled the task of `key` for `reason`, flow code's (`Pending.cancel(reason)`) or `unawaited`
+    (a task called with `.options(cancellable=True)` that no flow call waits for any more). The run
+    appends it before it tells the queue, and one line of a key at most; a reader takes a key's
+    first line. Every later invocation of the run cancels the task of the key as it is queued, so
+    it never starts again. A reader passes over a line of another shape."""
+
+    key: str = Field(min_length=1, description="the key of the task cancelled")
+    reason: str = Field(min_length=1, description="why: the reason flow code gave, or `unawaited`")
+    at: str = Field(description="when the line was written, in ISO 8601")
+
+
 # --- the arrivals log --------------------------------------------------------
 
 

@@ -10,6 +10,7 @@ is ok and carries the task's `fingerprint`.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import logging
 import os
@@ -44,7 +45,16 @@ from contraagent._internal.dispatch.queue import (
     going_on,
 )
 from contraagent._internal.dispatch.records import DeferralCause, Frame, QuotaReading, Rest, RestEvent, TimeBoxRecord
-from contraagent._internal.dispatch.task import STOP_DEFERRED, STOP_PARTIAL, Task, TaskResult, TimeBox, fingerprint_of, kind_name
+from contraagent._internal.dispatch.task import (
+    STOP_CANCELLED,
+    STOP_DEFERRED,
+    STOP_PARTIAL,
+    Task,
+    TaskResult,
+    TimeBox,
+    fingerprint_of,
+    kind_name,
+)
 from contraagent._internal.errors import ContraagentError
 from contraagent._internal.execution import teardown as _teardown
 from contraagent._internal.execution.adapter import TaskAdapter
@@ -54,7 +64,13 @@ from contraagent._internal.execution.journal import Journal, unfinished_keys, un
 from contraagent._internal.execution.pipeline_files import writing_into
 from contraagent._internal.execution.python_tasks import PythonTaskRunner
 from contraagent._internal.execution.runner import AgentRunner
-from contraagent._internal.execution.schemas import DeferredRow, FlowCallRow, PlanRow, WorkerRow
+from contraagent._internal.execution.schemas import (
+    DeferredRow,
+    FlowCallRow,
+    JournalRow,
+    PlanRow,
+    WorkerRow,
+)
 from contraagent._internal.platform import processes
 from contraagent._internal.platform.flushing import flush_folder
 from contraagent._internal.platform.locks import locks
@@ -64,10 +80,11 @@ from contraagent._internal.routing.kind_config import KindConfig
 from contraagent._internal.routing.quota import CredentialRests, QuotaRule, caps_of
 from contraagent._internal.routing.router import Router
 from contraagent._internal.runs import arrivals as arrivals_log
+from contraagent._internal.runs import cancels as cancels_log
 from contraagent._internal.runs import emitted, layout, notices
 from contraagent._internal.runs import spend as spend_log
 from contraagent._internal.runs.arrivals import RecordedArrival
-from contraagent._internal.runs.files import LogRows, append_lines, end_line, parse_rows, read_document, write_document
+from contraagent._internal.runs.files import LogRows, append_lines, end_line, parse_rows, read_document, read_log, write_document
 from contraagent._internal.runs.names import check_portable
 from contraagent._internal.runs.source import DirectorySource, parse_info
 from contraagent._internal.runs.times import iso_of, now_iso
@@ -426,6 +443,8 @@ class Run:
         arrivals.jsonl          the order in which each `Arrivals` of the flow code gave its
                                 items (`runs.arrivals`), which a resume follows
         workers.jsonl           each worker's hello, once per connection (`note_worker`)
+        cancels.jsonl           each task the run cancelled, with the reason (`runs.cancels`):
+                                every later invocation cancels it as it is queued
         inflight/<key>.json     one marker per running task, and of a task an attempt of which
                                 the run's end cut or whose journal row could not be written,
                                 until an attempt of it finishes
@@ -521,6 +540,11 @@ class Run:
         # (`_begin_life`): only those lives does it end, only theirs are polled, and a journal
         # row names no other (`Journal.life_of`).
         self._lives: dict[str, int] = {}
+        # The number of each running task's latest start in this invocation, or of the continue
+        # of its attempt once its answer came, from 0, in the order the queue reported them:
+        # the order of the tasks that run (`_close_cut_cancels`).
+        self._starts: dict[str, int] = {}
+        self._start_numbers = itertools.count()
         # The tasks whose life of emitted rows could not begin as they started, with why
         # (`_begin_life`): they do not start (`_mark_started`).
         self._unbegun: dict[str, str] = {}
@@ -536,6 +560,8 @@ class Run:
         self._on_end: Callable[[Task, str], None] | None = None
         # Told of the key of each running task whose notices a cancel closed (`_Wiring.read_notices`).
         self._on_closed: Callable[[str], None] | None = None
+        # Told as a teardown begins, before it stops anything (`_Wiring.stop`).
+        self._on_stop: Callable[[], None] | None = None
         self.journal.life_of = self._lives.get
         if lock:
             self._acquire()
@@ -552,14 +578,16 @@ class Run:
         last line of each log whose write was cut is ended before the logs are read
         (`_end_cut_lines`), so what is read then is what every later read reads; then every
         notices log the earlier invocations left open is closed (`_close_notices_left`), before
-        anything is queued. Then the run's spend is read from its spend log (`_open_spend`)."""
+        anything is queued. Then the run's spend is read from its spend log (`_open_spend`), and
+        a resume records the attempts of cancelled tasks that the end of the earlier invocation
+        cut (`_close_cut_cancels`) before it clears the in-flight markers (`_clear_inflight`)."""
         if fresh:  # rows another process wrote before this one held the lock
             self._refuse_existing(self.journal.read())
         previous = self._info() or {}
         self._check_format(previous)
         if lock:
             self._end_cut_lines()
-            self._close_notices_left()
+            self._close_notices_left(queued=not fresh)
             self._open_spend()
         journal = self.journal.read()
         for line in unread_warnings(self.journal.path, journal):
@@ -567,6 +595,8 @@ class Run:
         # The tasks an attempt of which began in an earlier attempt of this run and did not
         # finish (`unfinished_keys`): a resume runs them again.
         self._unfinished: frozenset[str] = unfinished_keys(self.dir, journal.rows)
+        if lock and not fresh and self._close_cut_cancels():
+            self._unfinished = unfinished_keys(self.dir, self.journal.read().rows)
         if lock:
             self._clear_inflight()
         uid = previous.get("run_uid")
@@ -609,10 +639,16 @@ class Run:
         lock held, no other process runs a task of it. The marker of a task whose attempt
         did not finish (`_unfinished`) stays until the task starts again, which writes it
         anew, and a deferral of the task leaves it (`_record_deferral`): a resume that does
-        not run the task to its end leaves the next one to run it again."""
+        not run the task to its end leaves the next one to run it again. A marker that stays
+        is written again without the process that ran its attempt (`_without_process`), for
+        none runs it now: a marker that names a process is of an attempt that ran as the
+        latest invocation ended (`_close_cut_cancels`). A marker that cannot be removed or
+        written again is said and counted (`_never_fails`)."""
         keep = {layout.task_entry(layout.INFLIGHT, key) for key in self._unfinished}
         for path in (self.dir / layout.INFLIGHT).glob("*.json"):
             if path.relative_to(self.dir).as_posix() in keep:
+                with self._never_fails(layout.INFLIGHT, path=path):
+                    _without_process(path)
                 continue
             with self._never_fails(layout.INFLIGHT, path=path):
                 path.unlink(missing_ok=True)
@@ -643,17 +679,27 @@ class Run:
             with self._never_fails(layout.PIPELINE, path=log):
                 end_line(log)
 
-    def _close_notices_left(self) -> None:
+    def _close_notices_left(self, *, queued: bool = False) -> None:
         """Close every task's notices log (`runs.notices.close`): as the run opens, the lives an
         earlier invocation left open (a task deferred, or running as it ended), so that no notice
         of flow code sent in one invocation is handed in the next, whose flow code sends its own;
         and at its teardown, so that a Python task that reads its notices ends. At the teardown
         the log of each task this process started is closed too, made when there is none: a
         Python task that was never sent a notice asks a log that does not exist, and its
-        iteration ends only once the log says its life ended. A log that cannot be closed is
-        said and counted (`_never_fails`)."""
+        iteration ends only once the log says its life ended. As the run opens (`queued`), so is
+        the log of each task an earlier invocation queued (`plan.jsonl`) and left with none: its
+        first life began as it was queued, and the end of that invocation, by an error that left
+        the queue or a signal, closed no log of it. A log that cannot be closed is said and
+        counted (`_never_fails`)."""
         logs = set((self.dir / layout.NOTICES).glob("*.jsonl"))
         logs |= {notices.path_of(self.dir, key) for key in list(self._marked)}
+        if queued:
+            try:
+                plan = read_log(self.dir / layout.PLAN).rows
+            except OSError as exc:  # the logs of the tasks it names stay as they are
+                self._record_failed(layout.PLAN, exc, path=self.dir / layout.PLAN, done="read")
+                plan = []
+            logs |= {notices.path_of(self.dir, row["key"]) for row in plan if isinstance(row.get("key"), str) and row["key"]}
         for log in sorted(logs):
             with self._never_fails(layout.NOTICES, path=log):
                 notices.close(log)
@@ -685,6 +731,100 @@ class Run:
                 f"({type(exc).__name__}: {exc}); resume the run when it can be written"
             ) from exc
         self._spend = RunSpend(None, spent, log)
+
+    def _close_cut_cancels(self) -> list[tuple[str, str]]:
+        """Record the attempts of cancelled tasks that the end of the earlier invocation cut
+        (`Pipeline.lean`'s `cutCancels`): of each key the resume names as cut whose cancel the
+        cancels log records, and whose in-flight marker names the process that ran the attempt,
+        so that the attempt ran as that invocation ended (`_write_marker`, `_clear_inflight`).
+        The cancel came before the cut, so the attempt's outcome is the cancel. In the order the
+        attempts started (`_starts`), the life of the task's emitted rows that the attempt ran in
+        is closed with the count of its complete rows (`EmittedLog.finish`), and the journal
+        gets the attempt's row, `cancelled`, with the cancel's reason, naming that life, which
+        the marker names. From then on the task is one a resume gives from its record
+        (`pipeline._Wiring.replays`). Before anything starts: a marker that does not read, a
+        cancels log that cannot be read, or a close or a row that cannot be written raises
+        `ContraagentError`, and the run does not begin; the next resume records what this one
+        did not, and a life this one closed stays as it is. The id of each task and the attempt
+        id of its row, in order."""
+        if not self._unfinished:
+            return []
+        log = cancels_log.path_of(self.dir)
+        try:
+            reasons = cancels_log.reasons(cancels_log.read(log).rows)
+        except OSError as exc:
+            raise ContraagentError(
+                f"cannot read {log.as_posix()} ({type(exc).__name__}: {exc}); the attempts of cancelled tasks "
+                "that the end of the run cut would not be recorded, so the run is left as it is"
+            ) from exc
+        cut: list[tuple[int, str, dict[str, Any]]] = []
+        for key in sorted(k for k in self._unfinished if k in reasons):
+            path = self.dir / layout.task_entry(layout.INFLIGHT, key)
+            try:
+                marker = json.loads(read_document(path))
+                if not isinstance(marker, dict):
+                    raise ValueError("not a JSON object")
+            except (OSError, ValueError) as exc:
+                raise ContraagentError(
+                    f"cannot read the in-flight marker {path.as_posix()} of the cancelled task {key} "
+                    f"({type(exc).__name__}: {exc}); remove it, and the resume cancels the task as it is queued"
+                ) from exc
+            if marker.get("pid"):  # else no attempt of it ran as the invocation ended
+                number = marker.get("start_number")
+                cut.append((number if type(number) is int else -1, key, marker))
+        written: list[tuple[str, str]] = []
+        for _, key, marker in sorted(cut, key=lambda c: (c[0], c[1])):
+            try:
+                emitted.EmittedLog(emitted.path_of(self.dir, key)).finish()
+                held = notices.read(notices.path_of(self.dir, key))
+                life = marker.get("life")
+                row = JournalRow(
+                    ts=now_iso(),
+                    run_id=self.run_id,
+                    run_group=self.journal.run_group,
+                    key=key,
+                    attempt=int(marker.get("attempt") or 0),
+                    kind=str(marker.get("kind") or ""),
+                    executor="python" if marker.get("executor") == "python" else "agent",
+                    unit=str(marker.get("unit") or ""),
+                    stop=STOP_CANCELLED,
+                    ok=False,
+                    reason=reasons[key],
+                    fingerprint=str(marker.get("fingerprint") or ""),
+                    fingerprint_parts=dict(marker.get("fingerprint_parts") or {}),
+                    outside=str(marker.get("outside") or ""),
+                    notified=held.notified,
+                    emitted_life=life if type(life) is int else None,
+                    notices_life=held.life,
+                    attempt_id=uuid.uuid4().hex,
+                    flow_call=marker.get("flow_call"),
+                )
+                self.journal.append_row(row)
+            except (OSError, ValueError) as exc:
+                raise ContraagentError(
+                    f"cannot record the cut attempt of the cancelled task {key} ({type(exc).__name__}: {exc}); "
+                    "resume the run when the run directory can be written"
+                ) from exc
+            written.append((str(marker.get("id") or ""), row.attempt_id))
+        return written
+
+    def _cancel_reasons(self) -> dict[str, str]:
+        """The reason of each cancel the run's invocations recorded, by key, read once from the
+        cancels log (`runs.cancels`) before anything is queued, after the run ended the log's cut
+        last line: a task of one of these keys is cancelled as it is queued, and never starts. A
+        line that does not read is a warning line, and no cancel. A log that cannot be read raises
+        `ContraagentError`, as a journal does: a task it records as cancelled would start again."""
+        log = cancels_log.path_of(self.dir)
+        try:
+            found = cancels_log.read(log)
+        except OSError as exc:
+            raise ContraagentError(
+                f"cannot read {log.as_posix()} ({type(exc).__name__}: {exc}); the tasks it records as cancelled "
+                "would start again, so the run is left as it is"
+            ) from exc
+        for n in found.unread:
+            self._log(logging.WARNING, f"[error] {log.as_posix()} line {n} does not read; it records no cancel")
+        return cancels_log.reasons(found.rows)
 
     def _arrival_records(self) -> dict[tuple[str, int], list[RecordedArrival]]:
         """The record of each `Arrivals` of the run's earlier invocations, by the id of its flow
@@ -830,6 +970,11 @@ class Run:
             self._torn_down = True
         finally:
             self._teardown_lock.release()
+        if self._on_stop is not None:
+            try:
+                self._on_stop()
+            except Exception as exc:  # teardown never raises
+                _logger.warning("[teardown] %s", exc)
         _teardown.run(*self._teardown_callbacks)
 
     def stop_on_signals(self) -> None:
@@ -1220,6 +1365,7 @@ class Run:
             self._reopen_notices(task)
         elif event in ("start", "end") and task is not None:
             if event == "start":
+                self._starts[task.key] = next(self._start_numbers)
                 if task.key not in self._lives:
                     self._begin_life(task)
                 if self._on_start is not None:
@@ -1254,6 +1400,7 @@ class Run:
                 self._on_asked(task.key, question)
         elif event == "continued" and task is not None:
             self._log(logging.INFO, f"[continued] {task.key}: its answer came; its attempt goes on")
+            self._starts[task.key] = next(self._start_numbers)
             self._mark_waiting(task, waiting=False)
         if event == "duplicate_key_refused":
             self._log(logging.WARNING, f"[refused] {fields.get('key')}: already in flight")
@@ -1483,6 +1630,17 @@ class Run:
             "executor": task.executor,
             "started_at": now_iso(),
             "journal_rows": rows,
+            # What a resume records of the attempt when the run's end cuts it after its cancel
+            # (`_close_cut_cancels`): the life of its emitted rows, and the number of its start
+            # among those of the invocation, which orders the rows.
+            "id": task.id,
+            "attempt": task.attempt,
+            "life": self._lives.get(task.key),
+            "start_number": self._starts.get(task.key),
+            "fingerprint": task.fingerprint,
+            "fingerprint_parts": dict(task.fingerprint_parts),
+            "outside": task.outside,
+            "flow_call": task.origin.flow_call if task.origin is not None else None,
             **process,
         }
         write_document(path, json.dumps(marker), fsync=True)
@@ -1547,6 +1705,19 @@ class Run:
 class NotStarted(Exception):
     """Why a task does not start (`Run._mark_started`): a record that a resume rests on could
     not be written as it would start."""
+
+
+def _without_process(path: Path) -> None:
+    """Write the in-flight marker at `path` again without the process that ran its attempt
+    (`pid`, `start_ticks`, `Run._write_marker`), on disk when this returns. One that does not
+    read, or names no process, stays as it is."""
+    try:
+        marker = json.loads(read_document(path))
+    except ValueError:
+        return
+    if isinstance(marker, dict) and ("pid" in marker or "start_ticks" in marker):
+        kept = {name: value for name, value in marker.items() if name not in ("pid", "start_ticks")}
+        write_document(path, json.dumps(kept), fsync=True)
 
 
 class _Marking:

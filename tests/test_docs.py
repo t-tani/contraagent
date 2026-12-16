@@ -901,13 +901,14 @@ def test_the_inbox_example_turns_a_person_s_notices_into_decisions_and_ends_once
     sender.join()
     assert report.ok, report.failed
     assert len(sent) == 3 and report.value == {"alpha": "alpha starts faster."}
-    assert report.results["python:inbox"].stop == "completed"  # its notices ended as the flow left the block
+    inbox = report.results["python:inbox"]  # its notices ended as the flow left the block, which cancelled it
+    assert (inbox.stop, inbox.reason) == ("cancelled", "unawaited")
     [kept] = [json.loads(line) for line in (run_dir / "pipeline" / "inbox.jsonl").read_text(encoding="utf-8").splitlines()]
     assert kept["text"] == "yes, release it"
 
     again = pipeline.run(flow.release, ["alpha", "beta"], resume=True)
     assert again.ok and again.value == report.value  # the inbox skipped: its rows given again, in their order
-    assert {r.stop for r in again.results.values()} == {"skipped"}
+    assert {key: r.stop for key, r in again.results.items()} == {key: "skipped" for key in again.results} | {"python:inbox": "cancelled"}
 
 
 def test_the_pages_example_goes_on_from_the_pages_its_first_attempt_emitted(tmp_path, monkeypatch):
@@ -1039,8 +1040,9 @@ def test_the_race_example_takes_the_first_attempt_that_ends_ok_and_a_resume_take
 def test_the_quorum_example_keeps_the_first_real_findings_and_cancels_the_rest(tmp_path):
     """The tasks topic's quorum: two surveys emit their findings and work on; each finding is
     verified as it comes, and the second real verdict ends the reading, which cancels the
-    surveys. A resume runs the cancelled surveys again, so it chooses anew from their first
-    row: the arrivals log holds the rows of both invocations."""
+    surveys. The cancels hold on a resume: the surveys do not run again, and the resume gives the
+    rows each emitted before, then its cancel, so the quorum follows its record and keeps the same
+    findings."""
     from contraagent import Pipeline
     from contraagent._internal.backends.process import stop_requested
     from contraagent.docs.examples.quorum import flow
@@ -1063,7 +1065,8 @@ def test_the_quorum_example_keeps_the_first_real_findings_and_cancels_the_rest(t
     before = _arrival_rows(report.run_dir)
     assert {r["key"] for r in before if r["row"] is None} <= {f"verify-{u}-{n}" for u in ("alpha", "beta") for n in (1, 2)}
 
+    launched = len(agent.launches)
     again = pipeline.run(flow.quorum, ["alpha", "beta"], enough=2, resume=True)
-    assert again.ok and sorted(again.value) == ["alpha-2", "beta-2"]
-    after = _arrival_rows(again.run_dir)
-    assert after[: len(before)] == before and after[len(before)]["place"] == 0  # chosen anew from the first item
+    assert again.ok and sorted(again.value) == sorted(report.value) and agent.launches[launched:] == []
+    assert {again.results[f"survey-{unit}"].reason for unit in ("alpha", "beta")} == {"unawaited"}
+    assert _arrival_rows(again.run_dir) == before  # every item came from the record

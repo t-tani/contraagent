@@ -9,7 +9,7 @@ from pathlib import Path
 
 import contraagent._internal.dispatch.task as task_module
 from contraagent._internal.backends.launch import Stop
-from contraagent._internal.runs import notices
+from contraagent._internal.runs import cancels, notices
 
 ROOT = Path(__file__).resolve().parents[1]
 SPECIFICATION = ROOT / "lean" / "Contraagent"
@@ -89,6 +89,15 @@ def test_the_refusals_and_the_outcomes_of_a_notice_are_those_notices_py_names():
         "`NoticeOutcome`, as Conformance/Notices.lean names them) and `Refusal`, `Outcome` of runs/notices.py differ; "
         "after changing the Lean file, rewrite tests/lean/vocabulary.json in lean/: "
         "lake exe contraagent-lean vocabulary > ../tests/lean/vocabulary.json"
+    )
+
+
+def test_the_reason_of_a_cancel_the_run_makes_by_itself_is_the_one_cancels_py_names():
+    vocabulary = json.loads(VOCABULARY.read_text(encoding="utf-8"))
+    assert vocabulary["cancelReasons"] == [cancels.UNAWAITED], (
+        "the reason of the cancel of a task no flow call waits for in lean/Contraagent/Runs/Cancels.lean "
+        "(`unawaitedReason`) and `UNAWAITED` of runs/cancels.py differ; after changing the Lean file, rewrite "
+        "tests/lean/vocabulary.json in lean/: lake exe contraagent-lean vocabulary > ../tests/lean/vocabulary.json"
     )
 
 

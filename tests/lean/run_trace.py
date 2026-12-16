@@ -3,15 +3,17 @@ of a run and compared with what the code's run did and wrote.
 
 `lean/Contraagent/Pipeline/Pipeline.lean` describes how a run joins the work queue, the flow
 driver, the task graph, the logs of its tasks' notices and emitted rows, the spend log, the
-arrivals log, the journal and the in-flight markers: `PipelineState.Reachable` lists its steps.
+arrivals log, the cancels log, the journal and the in-flight markers: `PipelineState.Reachable`
+lists its steps.
 `Recorder` notes, while a run runs, each such step in the order the run made it, with what the
 outside answered in it: each call of the queue (a pass, a task's end, the give-up, and the
 `extend` and `cancel` the driver makes) with the events it reported and the answers of its
 callbacks; each call of the driver that flow code made and each of its own steps; each task call;
 each poll; each notice sent or taken; each emitted row; each reservation and settle of the run
-spend cap; each resume. After each step it reads what the code's run holds: the rows each log
-gained as the code's readers read them, the markers written and removed, what the run spent and
-holds under its cap, and what the driver answered. `lake exe contraagent-lean pipeline` plays the
+spend cap; each cancel of flow code (`cancel`); the stop of the run (`stop`); each resume. After
+each step it reads what the code's run holds: the rows each log gained as the code's readers read
+them, the markers written and removed, what the run spent and holds under its cap, and what the
+driver answered. `lake exe contraagent-lean pipeline` plays the
 steps on `PipelineState` (`lean/Conformance/Pipeline.lean`), and `differences` compares the two.
 
     CONTRAAGENT_TRACE=<folder> uv run pytest ...   # notes every run of the session too (tests/conftest.py)
@@ -22,7 +24,8 @@ lists ("The description of a run ... differs from pipeline.py on purpose", and "
 against the code", which says how each is noted). In brief:
 
 * As the code attaches the driver, the queue's events of each task flow code created before are
-  noted in the step of the task call that made it, and of each cancel in the step that cancelled;
+  noted in the step of the task call that made it, and of each cancel in the step that cancelled,
+  or, of a task whose cancel the cancels log recorded, in the step of the task call that made it;
   the rows the logs gained up to the attach are compared together. An invocation that ends before
   the attach is not played.
 * A notice of flow code that the run holds is written as the queue reports its task's start, end
@@ -42,6 +45,9 @@ against the code", which says how each is noted). In brief:
   thread, is noted in the step of the pass that started its task.
 * The rows a teardown appends are compared in the resume that follows; files a test changed
   between two invocations are given to the player as found (`found`).
+* The driver keeps the result the queue reported of a key the cancels log records, and flow
+  code gets the cancel in its place; each result given is noted with the reason the log records
+  of its key (`given_json`), as the description keeps it.
 
 Each hook wraps a method of the code by name and does what the method does; they are in place only
 while a `Recorder` is entered. Their code is marked as contraagent's own (`_own`), so that a hook in
@@ -78,6 +84,7 @@ from contraagent._internal.dispatch.task import STOP_ASKED, STOP_DEFERRED, Task,
 from contraagent._internal.execution.journal import Journal
 from contraagent._internal.pipeline.graph import Graph, Pending, _writes_output
 from contraagent._internal.runs import arrivals as arrivals_log
+from contraagent._internal.runs import cancels as cancels_log
 from contraagent._internal.runs import emitted as emitted_log
 from contraagent._internal.runs import layout
 from contraagent._internal.runs import notices as notices_log
@@ -177,6 +184,7 @@ def blank_env() -> dict[str, Any]:
         "beginFails": [],
         "beganWritten": [],
         "placeFails": [],
+        "cancelFails": [],
     }
 
 
@@ -222,6 +230,7 @@ STEP_FIELDS: dict[str, Any] = {
     "written": True,
     "lost": [],
     "handle": None,
+    "reason": None,
 }
 
 
@@ -313,8 +322,8 @@ def marker_of(run_dir: Path, key: str) -> int | None | str:
 
 class Holding:
     """What the code's run holds of the run directory `run_dir`: the journal, each key's notices
-    and emitted rows, the spend log, the arrivals log and each key's marker, as the code's readers
-    read them. A read reads again only what the hooks touched since (`touch`), and of a log the
+    and emitted rows, the spend log, the arrivals log, the cancels log and each key's marker, as the
+    code's readers read them. A read reads again only what the hooks touched since (`touch`), and of a log the
     lines appended since; a full read reads every file."""
 
     def __init__(self, run_dir: Path) -> None:
@@ -333,7 +342,8 @@ class Holding:
                 self.touch(*what)
 
     def touch(self, *what: str) -> None:
-        """A hook writes the file of `what` (`journal`, `spend`, `arrivals`, or a folder and a key)."""
+        """A hook writes the file of `what` (`journal`, `spend`, `arrivals`, `cancels`, or a folder and a
+        key)."""
         self._dirty.setdefault(what, set()).add(threading.get_ident())
 
     def _log(self, path: Path, row_of: Callable[[dict[str, Any]], Any]) -> list[Any]:
@@ -407,6 +417,8 @@ class Holding:
             state["spend"] = self._log(spend_log.path_of(d), _spend_row)
         if due("arrivals"):
             state["arrivals"] = self._log(arrivals_log.path_of(d), _arrival_row)
+        if due("cancels"):
+            state["cancels"] = self._log(cancels_log.path_of(d), _cancel_row)
         self._state = state
         return state
 
@@ -451,6 +463,17 @@ def _arrival_row(row: dict[str, Any]) -> list[Any] | None:
     return [parsed.call, parsed.arrivals, parsed.place, item_json(parsed.item), mark_json(parsed.mark)] if parsed else None
 
 
+def _cancel_row(row: dict[str, Any]) -> list[Any] | None:
+    parsed = cancels_log._parse(json.dumps(row))
+    return [parsed.key, parsed.reason] if parsed else None
+
+
+def _found_cancel(row: dict[str, Any]) -> dict[str, Any] | None:
+    """A row of the cancels log as the player reads a found one (`cancelOfJson`)."""
+    parsed = cancels_log._parse(json.dumps(row))
+    return {"key": parsed.key, "reason": parsed.reason} if parsed else None
+
+
 def found_spec(trace: Any, found: dict[str, Any]) -> dict[str, Any]:
     """The files of a run directory as a resume found them, as the player reads them (`FoundSpec`):
     the journal rows by their attempt ids, filtered by the rows the description leaves out when
@@ -463,6 +486,10 @@ def found_spec(trace: Any, found: dict[str, Any]) -> dict[str, Any]:
         "emitted": [[k, log(rows, emitted_log.path_of(d, k), emitted_row)] for k, rows in found["emitted"].items()],
         "spend": log(found["spend"], spend_log.path_of(d), _spend_row),
         "arrivals": log(found["arrivals"], arrivals_log.path_of(d), _arrival_row),
+        "cancels": {
+            "rows": [{"key": key, "reason": reason} for key, reason in found["cancels"]],
+            "tail": _tail(cancels_log.path_of(d), _found_cancel),
+        },
         "inflight": [[k, v if isinstance(v, int) else 0] for k, v in found["inflight"].items()],
     }
 
@@ -482,6 +509,7 @@ def delta(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
         "emitted": keyed(before["emitted"], after["emitted"]),
         "spend": gained(before["spend"], after["spend"]),
         "arrivals": gained(before["arrivals"], after["arrivals"]),
+        "cancels": gained(before["cancels"], after["cancels"]),
         "marked": {k: v for k, v in after["inflight"].items() if before["inflight"].get(k) != v},
         "unmarked": [k for k in before["inflight"] if k not in after["inflight"]],
     }
@@ -496,12 +524,22 @@ def merged(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
         "emitted": keyed(a["emitted"], b["emitted"]),
         "spend": a["spend"] + b["spend"],
         "arrivals": a["arrivals"] + b["arrivals"],
+        "cancels": a["cancels"] + b["cancels"],
         "marked": {**a["marked"], **b["marked"]},
         "unmarked": a["unmarked"] + [k for k in b["unmarked"] if k not in a["unmarked"]],
     }
 
 
-EMPTY_DELTA: dict[str, Any] = {"journal": [], "notices": {}, "emitted": {}, "spend": [], "arrivals": [], "marked": {}, "unmarked": []}
+EMPTY_DELTA: dict[str, Any] = {
+    "journal": [],
+    "notices": {},
+    "emitted": {},
+    "spend": [],
+    "arrivals": [],
+    "cancels": [],
+    "marked": {},
+    "unmarked": [],
+}
 
 
 # --- the steps ------------------------------------------------------------------------------
@@ -883,6 +921,19 @@ def install(rec: Recorder) -> None:
 
     rec._patch(run_module.Run, "_open", _open)
 
+    real_close_cut = run_module.Run._close_cut_cancels
+
+    def close_cut_cancels(self: Any) -> list[tuple[str, str]]:
+        """The rows a resume writes of the cut attempts of cancelled tasks (`resumeCut`), in its
+        step: the attempt id of each is the outside's answer, by the id of its task."""
+        written = real_close_cut(self)
+        step = rec.local_step()
+        if step is not None:
+            step.env["attemptIds"].update(dict(written))
+        return written
+
+    rec._patch(run_module.Run, "_close_cut_cancels", close_cut_cancels)
+
     real_graph_init = Graph.__init__
 
     @functools.wraps(real_graph_init)
@@ -1043,6 +1094,33 @@ def install(rec: Recorder) -> None:
             step.env["placeFails"].append(task.key)
 
     rec._patch(pipeline_module._Wiring, "place", place)
+
+    real_wiring_cancel = pipeline_module._Wiring.cancel
+
+    def wiring_cancel(self: Any, key: str, reason: str) -> bool:
+        """The run's record of a cancel, part of the step it is made in: one whose append fails is the
+        outside's answer of that step (`cancelFails`)."""
+        touched("cancels")
+        try:
+            return real_wiring_cancel(self, key, reason)
+        except OSError:
+            step = rec.local_step()
+            if step is not None:
+                step.env["cancelFails"].append(key)
+            raise
+
+    rec._patch(pipeline_module._Wiring, "cancel", wiring_cancel)
+
+    real_stop = pipeline_module._Wiring.stop
+
+    def wiring_stop(self: Any) -> None:
+        """The stop of the run (`stop`): a step of its own, the first time."""
+        if self._stopping or rec.current is None:
+            return real_stop(self)
+        with rec.step("stop", "driver"):
+            return real_stop(self)
+
+    rec._patch(pipeline_module._Wiring, "stop", wiring_stop)
 
     real_wiring_init = pipeline_module._Wiring.__init__
 
@@ -1494,7 +1572,11 @@ def install_queue(rec: Recorder) -> None:
     def cancel(queue: WorkQueue, key: str) -> bool:
         trace = rec.current
         if traced(queue) and trace is not None and trace.attaching:
-            switch(trace, trace.cancel_steps.get(key))
+            step = trace.cancel_steps.get(key)
+            if step is None:  # a cancel the log recorded: in the step of the task call that gave the task
+                task = next((t for t in queue._queued.values() if t.key == key), None)
+                step = trace.task_steps.get(task.id) if task is not None else None
+            switch(trace, step)
         return real_cancel(queue, key)
 
     rec._patch(WorkQueue, "cancel", cancel)
@@ -1809,12 +1891,34 @@ def install_driver(rec: Recorder) -> None:
             with rec.step("closeRest", "driver"):
                 super()._close_rest()
 
-        def _cancel_task(self, key: str) -> None:
+        def _note_cancel(self, key: str, step: Step | None, was: str | None) -> None:
+            """Before the attach, a cancel that this step recorded: the queue's events of it, as the
+            code attaches, are this step's. Of a key recorded before, they are the task call's."""
             trace = rec.current
-            step = rec.local_step()
-            if self._queue is None and trace is not None and step is not None:
+            if self._queue is None and trace is not None and step is not None and was is None and self._cancel_of(key) is not None:
                 trace.cancel_steps[key] = step
+
+        def cancel(self, key: str, reason: str) -> bool:
+            """A cancel of flow code (`cancel`): it answers `recorded`, `late`, `stopping` or `failed`."""
+            with rec.step("cancel", "driver", key=key, reason=reason) as step:
+                was = self._cancel_of(key)
+                try:
+                    told = super().cancel(key, reason)
+                except OSError:
+                    if step is not None:
+                        step.answer = "failed"
+                    raise
+                self._note_cancel(key, step, was)
+                if step is not None:
+                    wiring = rec.current.wiring if rec.current is not None else None
+                    late = wiring is not None and wiring.late(key)
+                    step.answer = "recorded" if told else "late" if late else "stopping"
+                return told
+
+        def _cancel_task(self, key: str) -> None:
+            was = self._cancel_of(key)
             super()._cancel_task(key)
+            self._note_cancel(key, rec.local_step(), was)
 
         def attach(self, queue: Any) -> None:
             trace = rec.current
@@ -1934,7 +2038,7 @@ def end_invocation(trace: RunTrace) -> None:
     state = trace.holding.now(full=True)
     trace.ended = state
     if trace.driver is not None:
-        state = {**state, "driver": driver_state(trace.driver)}
+        state = {**state, "driver": driver_state(trace.driver, trace)}
         wiring = trace.wiring
         if wiring is not None and any(note.id is not None for note in wiring._notes):
             state["driver"]["notes"] = notes_state(trace, wiring)
@@ -1978,10 +2082,17 @@ def notes_state(trace: RunTrace, wiring: Any) -> list[list[Any]]:
     return out
 
 
-def driver_state(driver: Any) -> dict[str, Any]:
+def given_json(trace: RunTrace, key: str, result: TaskResult) -> list[Any]:
+    """A result the driver gave the flow code, as the player writes it (`givenJson`): its key and
+    the stop the queue reported, and of a key the cancels log records, the reason."""
+    reason = trace.wiring.cancel_of(key) if trace.wiring is not None else None
+    return [key, result.stop] if reason is None else [key, result.stop, reason]
+
+
+def driver_state(driver: Any, trace: RunTrace) -> dict[str, Any]:
     """The driver's state that the description holds too."""
     return {
-        "given": [[k, r.stop] for k, r in driver.done.items()],
+        "given": [given_json(trace, k, r) for k, r in driver.done.items()],
         "rowsGiven": dict(driver._rows_given),
         "calls": [[c.id, c.state] for c in driver.calls.values()],
         "rows": [[r.id, r.key, list(r.numbers), r.state] for r in driver._emitted_rows],
@@ -2035,6 +2146,8 @@ class Settled:
                 continue
             if step.op == "resume":
                 step.delta = merged(merged(torn, aborted.delta if aborted is not None else EMPTY_DELTA), step.delta)
+                if aborted is not None:  # the rows it wrote before it stopped have their attempt ids
+                    step.env["attemptIds"] = {**aborted.env["attemptIds"], **step.env["attemptIds"]}
                 torn, aborted = EMPTY_DELTA, None
             if step.kind == "write":
                 self._write(step, pending)
@@ -2154,6 +2267,7 @@ def _lean_delta(step: dict[str, Any]) -> dict[str, Any]:
         "emitted": dict(step["emitted"]),
         "spend": step["spend"],
         "arrivals": step["arrivals"],
+        "cancels": step.get("cancels", []),
         "marked": dict(step["marked"]),
         "unmarked": step["unmarked"],
     }
@@ -2169,7 +2283,7 @@ def _code_delta(settled: Settled, delta: dict[str, Any], less: dict[str, int]) -
 
 def _same_delta(a: dict[str, Any], b: dict[str, Any]) -> list[str]:
     out = []
-    for name in ("journal", "notices", "emitted", "spend", "arrivals", "marked"):
+    for name in ("journal", "notices", "emitted", "spend", "arrivals", "cancels", "marked"):
         if a[name] != b[name]:
             out.append(f"{name}: {_shown(name, a[name], b[name])}")
     if sorted(a["unmarked"]) != sorted(b["unmarked"]):
@@ -2258,6 +2372,7 @@ def _same_state(record: dict[str, Any], lean: dict[str, Any], code: dict[str, An
         "emitted": (dict(lean["emitted"]), code["emitted"]),
         "spend": (_by_key(lean["spend"]), _by_key(code["spend"])),
         "arrivals": (lean["arrivals"], code["arrivals"]),
+        "cancels": (lean["cancelRows"], code["cancels"]),
         "inflight": (
             {k: v for k, v in lean["inflight"] if k not in unmarkable},
             {
@@ -2363,7 +2478,7 @@ def _untorn(state: dict[str, Any], torn: dict[str, Any]) -> dict[str, Any]:
     out = dict(state)
     for name in ("notices", "emitted"):
         out[name] = {k: kept for k, rows in state[name].items() if (kept := cut(rows, torn[name].get(k, [])))}
-    for name in ("journal", "spend", "arrivals"):
+    for name in ("journal", "spend", "arrivals", "cancels"):
         out[name] = cut(state[name], torn[name])
     return out
 

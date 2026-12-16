@@ -248,8 +248,10 @@ STOP_DEFERRED = "deferred"
 STOP_DUPLICATE_KEY = "duplicate_key"
 # A Python task that returned a `Partial`: ok, its output a placeholder; a resume runs it again.
 STOP_PARTIAL = "partial"
-# A task called with `cancellable=True` that no flow call waits for any longer (`WorkQueue.cancel`):
-# not launched, or its launch stopped; not ok, not retried, run again by a resume.
+# A task the run cancelled (`WorkQueue.cancel`): flow code cancelled it (`Pending.cancel`), or it was
+# called with `cancellable=True` and no flow call waits for it any longer; not launched, or its launch
+# stopped; not ok, not retried. A pipeline records the cancel (`runs.cancels`), and a resume does
+# not start the task again.
 STOP_CANCELLED = "cancelled"
 # Not an end: the agent ended its turn while the task's life held a question whose answer no
 # session was handed (`TaskResult.question`). The queue holds the task until the answer comes,
@@ -257,7 +259,8 @@ STOP_CANCELLED = "cancelled"
 STOP_ASKED = "asked"
 
 
-#: Why a task ends `cancelled`, in one line.
+#: Why a task ends `cancelled`, in one line, as the queue and the runner give it; a pipeline gives
+#: flow code the cancel's own reason in its place.
 CANCELLED_REASON = "cancelled: no flow call waits for it any longer"
 
 

@@ -317,6 +317,7 @@ class Partial[Out]
 class Pending[Out]
     def __init__(self) -> None
     def asks(self) -> Asks[Any]
+    def cancel(self, reason: str) -> bool
     def emitted(self) -> EmittedRows[Any]
     def input_file(self) -> InputFile
     @property key: str
@@ -2234,6 +2235,12 @@ class Before
 class BetweenPasses(Protocol)
     def __call__(self) -> Awaitable[bool]
 
+class CancelOf(Protocol)
+    def __call__(self, key: str, /) -> str | None
+
+class CancelRecord(Protocol)
+    def __call__(self, key: str, reason: str, /) -> bool
+
 @dataclass
 class Check
     def __init__(
@@ -2409,6 +2416,8 @@ class FlowDriver
         on_answer: OnAnswer | None = None,
         notify: Notify | None = None,
         outcome_of: OutcomeOf | None = None,
+        cancel_record: CancelRecord | None = None,
+        cancel_of: CancelOf | None = None,
     ) -> None
     def add(self, task: Task) -> None
     def alive(self) -> bool
@@ -2417,6 +2426,7 @@ class FlowDriver
     def asks_given(self, key: str) -> int
     def attach(self, queue: WorkQueue) -> None
     calls: dict[str, FlowCall]
+    def cancel(self, key: str, reason: str) -> bool
     def closed(self, key: str, number: int) -> None
     @property current: FlowCall | None
     def decided(self, handles: Iterable[int], known: Iterable[tuple[str, int]]) -> None
@@ -3828,6 +3838,7 @@ class PlanNode(PlanRow)
     after: list[str] = Field(default_factory=list, description='task keys it waits for')
     attempts: int = 1
     base_kind: str = Field('', description="an implementation kind's base kind (`agent_task(implementations=)`), its group unless `groups` lists it; else empty")
+    cancelled: str = Field('', description='why the run cancelled it (`cancels.jsonl`): the reason flow code gave (`Pending.cancel`), or `unawaited` (called with `.options(cancellable=True)`, and no flow call waited for it any longer); empty when it was not')
     claims: list[str] = Field(default_factory=list, description="the names it holds while it runs, its kind's `claims` filled in")
     created_from: list[str] = Field(default_factory=list, description="keys of the results that reached its flow call between that flow call's previous resume and the one in which it created the task")
     credential: str = Field('', description='the credential its call options name (`.options(credential=)`), which every route of its kind ran it as; empty when it names none, or a run-wide override outranks it')

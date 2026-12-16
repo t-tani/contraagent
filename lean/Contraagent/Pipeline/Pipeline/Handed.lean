@@ -482,7 +482,8 @@ theorem QueuedLogged.withNotices {cfg : PipelineConfig} {s : PipelineState} (h :
 
 /-- Of a row the run gave the journal: the key has a notices log; the run recorded the row
 from a log `N` of the key (`recordAttempt`), and the key's log is `N` with rows `X` after it;
-and when the row is ok, each row of `X` that hands a session a notice or an answer is of a life
+and when the row is ok or `cancelled`, so that the queue does not run the task again in its life,
+each row of `X` that hands a session a notice or an answer is of a life
 after the recorded one, and no session of the key is handed anything in the recorded life any more
 (`Guarded`). -/
 def KeptRow (cfg : PipelineConfig) (s : PipelineState) (R : JournalRow) : Prop :=
@@ -490,7 +491,7 @@ def KeptRow (cfg : PipelineConfig) (s : PipelineState) (R : JournalRow) : Prop :
     ∃ N X, (∃ result attempt filledAfter filledFile life, result.task.key = R.key
         ∧ R = recordAttempt result attempt filledAfter filledFile life N)
       ∧ s.noticesOf cfg R.key = N ++ X
-      ∧ (R.ok = true → Notices.HandedAfter N X ∧ Guarded s.queue R.key (N ++ X) X)
+      ∧ (R.ok = true ∨ R.stop = Stop.cancelled → Notices.HandedAfter N X ∧ Guarded s.queue R.key (N ++ X) X)
 
 /-- The journal's log is one that appends reached from an empty file, each written whole or cut
 (`Log.Reachable`), and of every row an append was given, what `KeptRow` says. A resume reads
@@ -538,12 +539,12 @@ it added, do to the notices log of the key of a recorded row. -/
 theorem kept_moved {cfg : PipelineConfig} {s : PipelineState} {q : QueueState} {events : List QueueEvent}
     (moved : Moved s.queue q) (log : q.log = events.reverse ++ s.queue.log) {R : JournalRow} {N X : List NoticeRow}
     (notices : s.noticesOf cfg R.key = N ++ X)
-    (kept : R.ok = true → Notices.HandedAfter N X ∧ Guarded s.queue R.key (N ++ X) X)
+    (kept : R.ok = true ∨ R.stop = Stop.cancelled → Notices.HandedAfter N X ∧ Guarded s.queue R.key (N ++ X) X)
     {next : List NoticeRow} (steps : NoticeSteps R.key events (s.noticesOf cfg R.key) next) :
     ∃ X', next = N ++ X'
-      ∧ (R.ok = true → Notices.HandedAfter N X' ∧ Guarded q R.key (N ++ X') X') := by
+      ∧ (R.ok = true ∨ R.stop = Stop.cancelled → Notices.HandedAfter N X' ∧ Guarded q R.key (N ++ X') X') := by
   rw [notices] at steps
-  by_cases plain : R.ok = true
+  by_cases plain : R.ok = true ∨ R.stop = Stop.cancelled
   · obtain ⟨handed, guarded⟩ := kept plain
     obtain ⟨added, grown, quietAdded, guardedAfter⟩ := guarded.moved moved log steps
     refine ⟨X ++ added, by rw [grown, List.append_assoc], fun _ => ⟨handed.quiet _ quietAdded, ?_⟩⟩
@@ -589,7 +590,7 @@ theorem KeptLife.withResult {cfg : PipelineConfig} {s : PipelineState} (h : Kept
     (quiet : ∀ event ∈ rest, event.records = false)
     (accepted : ∃ task, task.id = r.task.id ∧ task.key = r.task.key ∧ QueueEvent.queued task ∈ s.queue.log)
     (known : r.task.id ∈ s.queue.known)
-    (after : r.ok = true → ∀ e ∈ q.queued ++ q.running, e.task.id ≠ r.task.id) :
+    (after : r.ok = true ∨ r.stop = Stop.cancelled → ∀ e ∈ q.queued ++ q.running, e.task.id ≠ r.task.id) :
     KeptLife cfg (s.withQueue cfg env q) := by
   have events : addedEvents s.queue q = .result r attempt :: rest.reverse := by
     rw [addedEvents_of (rest := rest ++ [.result r attempt]) (by rw [log]; simp)]
@@ -648,7 +649,7 @@ theorem KeptLife.withNotices {cfg : PipelineConfig} {s : PipelineState} (h : Kep
   split
   · rename_i same
     subst same
-    by_cases plain : R.ok = true
+    by_cases plain : R.ok = true ∨ R.stop = Stop.cancelled
     · obtain ⟨handed, guarded⟩ := kept plain
       obtain ⟨added, is', handed', guarded'⟩ := keeps N X notices handed guarded
       refine ⟨N, X ++ added, recorded, by rw [notices, is', List.append_assoc], fun _ => ⟨handed', ?_⟩⟩
@@ -892,7 +893,7 @@ theorem KeptLife.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : KeptLi
 does not retry. -/
 theorem KeptLife.done {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s) (logged : QueuedLogged s)
     (reached : Contraagent.Reachable cfg.queue s.queue) (env : PipelineEnv) (id : String) (outcome : Outcome)
-    (waitS : Duration) (kept : outcome.ok = true → cfg.queue.retryOn.contains outcome.stop = false) :
+    (waitS : Duration) (kept : outcome.ok = true ∨ outcome.stop = Stop.cancelled → cfg.queue.retryOn.contains outcome.stop = false) :
     KeptLife cfg (s.withQueue cfg env (Contraagent.done cfg.queue (s.queueEnv cfg env) env.now s.queue id outcome waitS))
       ∧ QueuedLogged (s.withQueue cfg env (Contraagent.done cfg.queue (s.queueEnv cfg env) env.now s.queue id outcome waitS)) := by
   cases found : s.queue.running.find? (·.task.id == id) with
@@ -907,11 +908,26 @@ theorem KeptLife.done {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife c
       obtain ⟨moved, ⟨rest, log, quiet⟩, none⟩ :=
         done_result cfg.queue (s.queueEnv cfg env) env.now s.queue id outcome waitS found deferred
           (ends_of_not_asks asks)
+      -- An ok or `cancelled` result is not retried: its stop is one the queue does not retry, or the
+      -- queue cancelled the task, as of an `asked` end the queue records as `cancelled`.
+      have stopped : (doneResult e outcome).ok = true ∨ (doneResult e outcome).stop = Stop.cancelled →
+          cfg.queue.retryOn.contains outcome.stop = false ∨ e.cancelled = true := by
+        intro ended
+        rcases ended with ok | cancelled
+        · exact .inl (kept (.inl (QueueState.doneResult_ok ok)))
+        · by_cases wasAsked : outcome.stop = Stop.asked
+          · rcases ends_of_not_asks asks with no | yes
+            · exact absurd wasAsked no
+            · exact .inr yes
+          · have : outcome.stop = Stop.cancelled := by
+              unfold doneResult at cancelled
+              simpa [wasAsked] using cancelled
+            exact .inl (kept (.inr this))
       have running : e ∈ s.queue.running := List.mem_of_find?_eq_some found
       have known := reached.held_known (.inl ⟨e, List.mem_append_right _ running, rfl⟩)
       obtain ⟨task, tid, tkey, told⟩ := reached.accepted e (List.mem_append_right _ running)
       refine ⟨h.withResult logged env moved log quiet ⟨task, tid, tkey, told⟩ known
-        fun ok => none (.inl (kept (QueueState.doneResult_ok ok))) known (reached.running_alone running),
+        (fun ended => none (stopped ended) known (reached.running_alone running)),
         logged.withQueue cfg env (rest := rest ++ [.result (doneResult e outcome) e.attempt]) (by rw [log]; simp)⟩
 
 /-- In every state an invocation reaches, when the ids `uuid4` made in it do not collide and
@@ -1230,9 +1246,8 @@ theorem KeptLife.resume {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife
     KeptLife cfg (s.resume cfg env appending) ∧ QueuedLogged (s.resume cfg env appending) := by
   refine ⟨?_, fun _ mem => by cases mem⟩
   obtain ⟨ended, handed, journal, kept⟩ := h
-  refine ⟨resume_logsEnded cfg env appending s, handed ++ (appending.map fun r => s.rowOf cfg env r).toList, ?_,
-    fun R mem => ?_⟩
-  · show Log.Reachable (s.journal.append _ env.written).endLine _
+  have before : Log.Reachable ((s.journal.append ((appending.map fun r => cfg.format.render (s.rowOf cfg env r)).toList)
+      env.written).endLine) ((handed ++ (appending.map fun r => s.rowOf cfg env r).toList).map cfg.format.render) := by
     have same : (appending.map fun r => cfg.format.render (s.rowOf cfg env r)).toList
         = (appending.map fun r => s.rowOf cfg env r).toList.map cfg.format.render := by
       cases appending <;> rfl
@@ -1240,6 +1255,39 @@ theorem KeptLife.resume {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife
     refine (journal.append _ _ fun line held => ?_).ended
     obtain ⟨row, _, rfl⟩ := List.mem_map.mp held
     exact cfg.format.plain row
+  -- The rows of the cut attempts of cancelled tasks the resume appends after them, whole.
+  have written : Log.Reachable (s.resume cfg env appending).journal
+      ((handed ++ (appending.map fun r => s.rowOf cfg env r).toList
+        ++ (s.resumeCut cfg env appending).map (s.cutRowOf cfg env)).map cfg.format.render) := by
+    show Log.Reachable (Log.changeRows cfg.format _ fun rows =>
+      rows ++ (s.resumeCut cfg env appending).map (s.cutRowOf cfg env)) _
+    unfold Log.changeRows
+    dsimp only
+    rw [List.drop_left, List.map_append]
+    exact before.append _ _ (cfg.format.plain_each _)
+  refine ⟨resume_logsEnded cfg env appending s,
+    handed ++ (appending.map fun r => s.rowOf cfg env r).toList ++ (s.resumeCut cfg env appending).map (s.cutRowOf cfg env),
+    written, fun R mem => ?_⟩
+  rcases List.mem_append.mp mem with mem | cutMem
+  case inr =>
+    -- The row of the cut attempt of a cancelled task, recorded from its notices log as the resume
+    -- reads it, which the resume closes.
+    obtain ⟨e, cutE, rfl⟩ := List.mem_map.mp cutMem
+    have isRunning : e ∈ s.queue.running := (List.mem_filter.mp cutE).1
+    obtain ⟨task, _, tkey, told⟩ := reached.accepted e (List.mem_append_right _ isRunning)
+    have had : (s.notices.lookup e.task.key).isSome = true := by rw [← tkey]; exact logged task told
+    have rowKey : (s.cutRowOf cfg env e).key = e.task.key := rfl
+    refine ⟨by rw [rowKey]; exact resume_logged cfg env appending s had, ?_⟩
+    rw [rowKey, resume_noticesOf_logged cfg env appending s (ended.1 _) cut.1 had]
+    obtain ⟨added, is', quiet⟩ := close_hands_none (s.noticesOf cfg e.task.key ++ cutRow cfg.noticeFormat env.noticesCut e.task.key)
+    refine ⟨s.noticesOf cfg e.task.key ++ cutRow cfg.noticeFormat env.noticesCut e.task.key, added,
+      ⟨TaskResult.cancelled e.task, env.attemptId (TaskResult.cancelled e.task), env.filledAfter e.task,
+        env.filledFile e.task, (s.cutNoticed cfg env).lifeOf cfg e.task.key, rfl, ?_⟩, is', fun _ =>
+        ⟨(Notices.HandedAfter.nil _).quiet _ quiet,
+          .inr (.inl ⟨fun _ mem => by simp [PipelineState.resume] at mem, by rw [← is']; exact Notices.closed_close _, rfl⟩)⟩⟩
+    show recordAttempt (TaskResult.cancelled e.task) _ _ _ _ ((s.cutNoticed cfg env).noticesOf cfg e.task.key) = _
+    rw [cutNoticed_noticesOf cfg env s e.task.key (ended.1 _) cut.1]
+    rfl
   rcases List.mem_append.mp mem with old | new
   · exact (kept R old).resume ended cut oneId
   · -- The row the run was appending as the invocation ended.
@@ -1419,8 +1467,7 @@ theorem Invocations.skip_handed_recorded {cfg : PipelineConfig}
           (∃ later, N = before ++ handing :: later)
             ∧ ∀ n ∈ Notices.handedBy handing, n < Notices.sentCount before
               ∧ (Notices.notices (s.noticesOf cfg task.key))[n]? = (Notices.notices N)[n]? := by
-  have asked : (resumeSkip (s.resumeEnv cfg env) s.lastRows {} task).2 = true := skips
-  obtain ⟨row, _, _, found, _, ok, _⟩ := resumeSkip_sound _ _ _ task asked
+  obtain ⟨row, found, _, ok⟩ := queueEnv_skip_row s env task skips
   have rowKey : row.key = task.key := by simpa using List.find?_some found
   have inRows : row ∈ s.lastRows := List.mem_of_find?_eq_some found
   rw [h.lastRows_began] at inRows

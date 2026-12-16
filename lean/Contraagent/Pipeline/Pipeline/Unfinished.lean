@@ -1,5 +1,6 @@
 import Contraagent.Pipeline.Pipeline.Handed
 import Contraagent.Pipeline.Pipeline.Retried
+import Contraagent.Pipeline.Pipeline.CancelledUnheld
 import Contraagent.Dispatch.Queue.Runs
 import Contraagent.Runs.Files.Ended
 import Contraagent.Dispatch.Queue.GoesOn
@@ -526,7 +527,7 @@ theorem Reachable.began_tail {cfg : PipelineConfig} {began : PipelineState} {ids
     (h : Reachable cfg began ids s) : began.journal.tail = [] := by
   rcases h.began_resumed with rfl | ⟨_, _, _, _, _, _, _, _, rfl⟩
   · rfl
-  · exact Log.endLine_tail _
+  · exact Log.changeRows_ended _ _ (Log.endLine_tail _) _
 
 /-- Every invocation begins with no result whose row could not be written. -/
 theorem Reachable.began_failed {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
@@ -1080,15 +1081,26 @@ def appendedRows (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) 
 
 /-- The rows a resume reads: those the journal reads once its line with no end is ended, and the
 row the run was appending, when every byte of it reached the disk, its newline perhaps not,
-which the resume ends. -/
+which the resume ends; then the rows it writes of the cut attempts of cancelled tasks (`cutCancels`). -/
 theorem resume_rows (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appending : Option TaskResult) :
     journalRows cfg.format (s.resume cfg env appending).journal
+      = journalRows cfg.format s.journal.endLine ++ appendedRows cfg env s appending
+        ++ (s.resumeCut cfg env appending).map (s.cutRowOf cfg env) := by
+  have before : journalRows cfg.format
+      (s.journal.append (appending.map fun r => cfg.format.render (s.rowOf cfg env r)).toList env.written).endLine
       = journalRows cfg.format s.journal.endLine ++ appendedRows cfg env s appending := by
-  cases appending with
-  | none =>
-    show journalRows cfg.format (s.journal.append [] env.written).endLine = _
-    simp [Log.append, appendedRows]
-  | some r => exact journalRows_endLine_append cfg.format s.journal _ env.written
+    cases appending with
+    | none =>
+      show journalRows cfg.format (s.journal.append [] env.written).endLine = _
+      simp [Log.append, appendedRows]
+    | some r => exact journalRows_endLine_append cfg.format s.journal _ env.written
+  show journalRows cfg.format (Log.changeRows cfg.format _ fun rows =>
+    rows ++ (s.resumeCut cfg env appending).map (s.cutRowOf cfg env)) = _
+  unfold journalRows
+  rw [Log.changeRows_rows cfg.format _ (Log.endLine_tail _)
+    (fun rows => rows ++ (s.resumeCut cfg env appending).map (s.cutRowOf cfg env)) (List.prefix_append _ _)]
+  unfold journalRows at before
+  rw [before]
 
 /-- The row the run was appending is read only when the bytes of it reached the disk. -/
 theorem appendedRows_short (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (r : TaskResult)
@@ -1184,7 +1196,7 @@ theorem Reachable.markers_below {cfg : PipelineConfig} {began : PipelineState} {
     intro m held
     have grown : (journalRows cfg.format s.journal).length
         ≤ (journalRows cfg.format (s.resume cfg env appending).journal).length := by
-      rw [resume_rows, List.length_append]
+      rw [resume_rows, List.length_append, List.length_append]
       have := (journalRows_endLine_prefix cfg.format s.journal).length_le
       omega
     exact Nat.le_trans (ih m (List.mem_filter.mp held).1) grown
@@ -1280,7 +1292,8 @@ theorem Reachable.running_unfinished {cfg : PipelineConfig} {began : PipelineSta
     (runs : e ∈ s.queue.running ∨ (e ∈ s.queue.queued ∧ e.question.isSome = true))
     (begun : s.unbegun cfg e.task.key = false) (whole : s.rowFailed e.task.key = false)
     (cut : ∀ r, appending = some r → r.task.key = e.task.key →
-      env.written < (cfg.format.render (s.rowOf cfg env r)).length ∨ env.markerUnread e.task.key = true) :
+      env.written < (cfg.format.render (s.rowOf cfg env r)).length ∨ env.markerUnread e.task.key = true)
+    (uncancelled : ∀ c ∈ s.resumeCut cfg env appending, c.task.key ≠ e.task.key) :
     e.task.key ∈ (s.resume cfg env appending).unfinished
       ∨ ∀ row ∈ journalRows cfg.format (s.resume cfg env appending).journal, row.key ≠ e.task.key := by
   obtain ⟨n, mem, le, none⟩ := h.marked_running e runs begun
@@ -1306,10 +1319,14 @@ theorem Reachable.running_unfinished {cfg : PipelineConfig} {began : PipelineSta
       by simp [readMarker, unread]⟩, ?_⟩, rfl⟩
     simp only [Bool.not_eq_true', List.any_eq_false, beq_iff_eq]
     intro row held
-    rw [rows] at held
+    rw [rows, List.append_assoc] at held
     rcases mem_drop_append below _ held with old | new
     · exact none row old
-    · cases appending with
+    · rcases List.mem_append.mp new with new | cutNew
+      case inr =>
+        obtain ⟨c, cutC, rfl⟩ := List.mem_map.mp cutNew
+        exact uncancelled c cutC
+      cases appending with
       | none => cases new
       | some r =>
         intro same
@@ -1348,8 +1365,90 @@ row, the one the skip goes by, follows it too (`lastRow_after`). That row is not
 was appending, and so is one the journal held once its line with no end was ended, the row of a
 result of the key the queue reported in the invocation (`Reachable.revived`). The queue runs the
 task after that result, so it retried it, and the result is not ok
-(`Reachable.retried_failed`): the skip, which goes only by an ok row (`resumeSkip_sound`), does
-not skip the task. -/
+(`Reachable.retried_failed`), nor `cancelled` (`Reachable.retried_uncancelled`): so no row of the
+key the resume reads is an ok or a `cancelled` one, by which a skip of the task would go. -/
+theorem Reachable.running_unreplayable {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
+    {s : PipelineState} (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup)
+    (env : PipelineEnv) (appending : Option TaskResult) {e : QueueEntry}
+    (runs : e ∈ s.queue.running ∨ (e ∈ s.queue.queued ∧ e.question.isSome = true))
+    (begun : s.unbegun cfg e.task.key = false)
+    (cut : ∀ r, appending = some r → r.task.key = e.task.key →
+      env.written < (cfg.format.render (s.rowOf cfg env r)).length ∨ env.markerUnread e.task.key = true)
+    (task : Task) (key : task.key = e.task.key) (row : JournalRow)
+    (found : (s.resume cfg env appending).lastRows.find? (·.key == task.key) = some row)
+    (uncut : (s.resume cfg env appending).unfinished.contains task.key = false)
+    (ok : row.ok = true ∨ (row.stop = Stop.cancelled ∧ ∀ c ∈ s.resumeCut cfg env appending, c.task.key ≠ task.key)) :
+    False := by
+  have isLast : row ∈ Contraagent.lastRows (journalRows cfg.format (s.resume cfg env appending).journal) :=
+    List.mem_of_find?_eq_some found
+  have rowKey : row.key = e.task.key := by
+    have its := List.find?_some found
+    simp only [beq_iff_eq] at its
+    exact its.trans key
+  have notCut : e.task.key ∉ (s.resume cfg env appending).unfinished := fun listed => by
+    have contained : (s.resume cfg env appending).unfinished.contains task.key = true := by
+      rw [key]; exact List.contains_iff_mem.mpr listed
+    have uncut : (s.resume cfg env appending).unfinished.contains task.key = false := uncut
+    rw [contained] at uncut
+    cases uncut
+  exfalso
+  obtain ⟨n, mem, le, revived⟩ := h.revived e runs begun
+  have rows := resume_rows cfg env s appending
+  apply notCut
+  show e.task.key ∈ unfinishedKeys (journalRows cfg.format (s.resume cfg env appending).journal)
+    (markersRead env (journalRows cfg.format (s.resume cfg env appending).journal) s.inflight)
+  by_cases unread : env.markerUnread e.task.key = true
+  · -- A marker that does not read is placed after every row, for the rows hold one of its key.
+    apply unfinishedKeys_after_every_row
+    have has : (journalRows cfg.format (s.resume cfg env appending).journal).any (·.key == e.task.key) = true :=
+      List.any_eq_true.mpr ⟨row, lastRows_subset _ row isLast, by simp [rowKey]⟩
+    exact mem_markersRead.mpr ⟨(e.task.key, n), mem, by simp [readMarker, unread, has]⟩
+  · refine List.mem_map.mpr ⟨(e.task.key, n), List.mem_filter.mpr ⟨mem_markersRead.mpr ⟨(e.task.key, n), mem,
+      by simp [readMarker, unread]⟩, ?_⟩, rfl⟩
+    simp only [Bool.not_eq_true', List.any_eq_false, beq_iff_eq]
+    intro other held same
+    -- The key's last row follows the marker too.
+    have after := lastRow_after isLast ⟨other, held, same.trans rowKey.symm⟩
+    have below : n ≤ (journalRows cfg.format s.journal.endLine).length :=
+      Nat.le_trans le (journalRows_endLine_prefix cfg.format s.journal).length_le
+    rw [rows, List.append_assoc] at after
+    rcases mem_drop_append below _ after with old | new
+    · -- A row the journal held once its line was ended: of a result the queue retried.
+      obtain ⟨_, r, a, told, rkey, rok, rstop⟩ := revived row old rowKey
+      have held : e ∈ s.queue.queued ++ s.queue.running := by
+        rcases runs with mem | ⟨mem, _⟩
+        · exact List.mem_append_right _ mem
+        · exact List.mem_append_left _ mem
+      rcases ok with ok | ⟨cancelled, _⟩
+      · have failed := h.retried_failed apart told held rkey.symm
+        rw [rok, ok] at failed
+        cases failed
+      · exact h.retried_uncancelled apart told held rkey.symm (rstop.trans cancelled)
+    · rcases List.mem_append.mp new with new | cutNew
+      case inr =>
+        -- A row the resume wrote of the cut attempt of a cancelled task: not ok, and of no key the
+        -- hypothesis names.
+        obtain ⟨c, cutC, rfl⟩ := List.mem_map.mp cutNew
+        rcases ok with ok | ⟨_, notCut⟩
+        · have notOk : (s.cutRowOf cfg env c).ok = false := rfl
+          rw [notOk] at ok
+          cases ok
+        · exact notCut c cutC (rowKey.trans key.symm)
+      -- Not the row the run was appending: it did not reach the disk, or the marker reads.
+      cases appending with
+      | none => cases new
+      | some r =>
+        have isRow : row = s.rowOf cfg env r := by
+          simp only [appendedRows, reachedRow] at new
+          split at new
+          · exact List.mem_singleton.mp new
+          · cases new
+        rcases cut r rfl (by rw [← rowKey, isRow]; rfl) with short | unread'
+        · rw [appendedRows_short cfg env s r short] at new
+          cases new
+        · exact unread unread'
+
+/-- The same of the resume's skip: it does not skip such a task. -/
 theorem Reachable.running_not_skipped {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup)
     (env : PipelineEnv) (appending : Option TaskResult) {e : QueueEntry}
@@ -1365,62 +1464,7 @@ theorem Reachable.running_not_skipped {cfg : PipelineConfig} {began : PipelineSt
   | false => rfl
   | true =>
     obtain ⟨row, _, _, found, _, ok, _, _, _, _, uncut, _⟩ := resumeSkip_sound _ _ decided task skips
-    have isLast : row ∈ Contraagent.lastRows (journalRows cfg.format (s.resume cfg env appending).journal) :=
-      List.mem_of_find?_eq_some found
-    have rowKey : row.key = e.task.key := by
-      have its := List.find?_some found
-      simp only [beq_iff_eq] at its
-      exact its.trans key
-    have notCut : e.task.key ∉ (s.resume cfg env appending).unfinished := fun listed => by
-      have contained : (s.resume cfg env appending).unfinished.contains task.key = true := by
-        rw [key]; exact List.contains_iff_mem.mpr listed
-      have uncut : (s.resume cfg env appending).unfinished.contains task.key = false := uncut
-      rw [contained] at uncut
-      cases uncut
-    exfalso
-    obtain ⟨n, mem, le, revived⟩ := h.revived e runs begun
-    have rows := resume_rows cfg env s appending
-    apply notCut
-    show e.task.key ∈ unfinishedKeys (journalRows cfg.format (s.resume cfg env appending).journal)
-      (markersRead env (journalRows cfg.format (s.resume cfg env appending).journal) s.inflight)
-    by_cases unread : env.markerUnread e.task.key = true
-    · -- A marker that does not read is placed after every row, for the rows hold one of its key.
-      apply unfinishedKeys_after_every_row
-      have has : (journalRows cfg.format (s.resume cfg env appending).journal).any (·.key == e.task.key) = true :=
-        List.any_eq_true.mpr ⟨row, lastRows_subset _ row isLast, by simp [rowKey]⟩
-      exact mem_markersRead.mpr ⟨(e.task.key, n), mem, by simp [readMarker, unread, has]⟩
-    · refine List.mem_map.mpr ⟨(e.task.key, n), List.mem_filter.mpr ⟨mem_markersRead.mpr ⟨(e.task.key, n), mem,
-        by simp [readMarker, unread]⟩, ?_⟩, rfl⟩
-      simp only [Bool.not_eq_true', List.any_eq_false, beq_iff_eq]
-      intro other held same
-      -- The key's last row follows the marker too.
-      have after := lastRow_after isLast ⟨other, held, same.trans rowKey.symm⟩
-      have below : n ≤ (journalRows cfg.format s.journal.endLine).length :=
-        Nat.le_trans le (journalRows_endLine_prefix cfg.format s.journal).length_le
-      rw [rows] at after
-      rcases mem_drop_append below _ after with old | new
-      · -- A row the journal held once its line was ended: of a result the queue retried.
-        obtain ⟨_, r, a, told, rkey, rok, _⟩ := revived row old rowKey
-        have held : e ∈ s.queue.queued ++ s.queue.running := by
-          rcases runs with mem | ⟨mem, _⟩
-          · exact List.mem_append_right _ mem
-          · exact List.mem_append_left _ mem
-        have failed := h.retried_failed apart told held rkey.symm
-        rw [rok, ok] at failed
-        cases failed
-      · -- Not the row the run was appending: it did not reach the disk, or the marker reads.
-        cases appending with
-        | none => cases new
-        | some r =>
-          have isRow : row = s.rowOf cfg env r := by
-            simp only [appendedRows, reachedRow] at new
-            split at new
-            · exact List.mem_singleton.mp new
-            · cases new
-          rcases cut r rfl (by rw [← rowKey, isRow]; rfl) with short | unread'
-          · rw [appendedRows_short cfg env s r short] at new
-            cases new
-          · exact unread unread'
+    exact (h.running_unreplayable apart env appending runs begun cut task key row found uncut (.inl ok)).elim
 
 /-- The key of a row whose append was cut as an invocation ended, before every byte of the row
 reached the disk, is one the resume names as cut, or one of which the journal the resume reads
@@ -1436,12 +1480,13 @@ theorem Reachable.appending_unfinished {cfg : PipelineConfig} {began : PipelineS
     {s : PipelineState} (h : Reachable cfg began ids s)
     (env : PipelineEnv) {r : TaskResult} (running : ∃ e ∈ s.queue.running, r.task = e.task)
     (begun : s.unbegun cfg r.task.key = false) (whole : s.rowFailed r.task.key = false)
-    (short : env.written < (cfg.format.render (s.rowOf cfg env r)).length) :
+    (short : env.written < (cfg.format.render (s.rowOf cfg env r)).length)
+    (uncancelled : ∀ c ∈ s.resumeCut cfg env (some r), c.task.key ≠ r.task.key) :
     r.task.key ∈ (s.resume cfg env (some r)).unfinished
       ∨ ∀ row ∈ journalRows cfg.format (s.resume cfg env (some r)).journal, row.key ≠ r.task.key := by
   obtain ⟨e, runs, its⟩ := running
-  rw [its] at begun whole ⊢
-  refine h.running_unfinished env (some r) (.inl runs) begun whole fun r' is _ => ?_
+  rw [its] at begun whole uncancelled ⊢
+  refine h.running_unfinished env (some r) (.inl runs) begun whole (fun r' is _ => ?_) uncancelled
   cases is
   exact .inl short
 
@@ -1471,8 +1516,8 @@ theorem Reachable.whole_row_finished {cfg : PipelineConfig} {began : PipelineSta
   show s.rowOf cfg env r ∈ (journalRows cfg.format (s.resume cfg env (some r)).journal).drop place
   rw [rows]
   simp only [appendedRows, reachedRow, whole, ↓reduceIte]
-  rw [List.drop_append_of_le_length below]
-  exact List.mem_append_right _ List.mem_cons_self
+  rw [List.append_assoc, List.drop_append_of_le_length below]
+  exact List.mem_append_right _ (List.mem_append_left _ List.mem_cons_self)
 
 /-- A task that the queue skips in an invocation did not run as the invocation before it
 ended, when the ids `uuid4` made in that invocation did not collide, but for an attempt whose
@@ -1480,12 +1525,16 @@ row the run was appending then, every byte of which reached the disk, its newlin
 of a marker that reads: every task of its key that the queue ran then is one whose life could not
 begin (`unbegun`), which did not start, or that attempt. The queue's skip is the resume's
 (`Reachable.skipped_accepted`), which does not skip such a key (`Reachable.running_not_skipped`),
-whatever rows of it could not be written. -/
+whatever rows of it could not be written; nor does the skip of a task whose cancel the run recorded
+(`cancelReplays`), which goes by an ok or `cancelled` row, as the resume's goes by an ok one
+(`Reachable.running_unreplayable`), but for the cut attempt of a cancelled task, which the resume
+records as `cancelled` (`cutCancels`): that task ran as the invocation ended, and is replayed. -/
 theorem Reachable.skipped_unrun {cfg : PipelineConfig} {earlier : PipelineState} {drawn : List Task}
     {ended : PipelineState} (before : Reachable cfg earlier drawn ended) (apart : (drawn.map (·.id)).Nodup)
     (env : PipelineEnv) (appending : Option TaskResult)
     {ids : List Task} {s : PipelineState} (h : Reachable cfg (ended.resume cfg env appending) ids s)
-    {result : TaskResult} (finished : QueueEvent.finished result ∈ s.queue.log) (skipped : result.stop = Stop.skipped) :
+    {result : TaskResult} (finished : QueueEvent.finished result ∈ s.queue.log) (skipped : result.stop = Stop.skipped)
+    (uncancelled : ∀ c ∈ ended.resumeCut cfg env appending, c.task.key ≠ result.task.key) :
     ∀ e ∈ ended.queue.running, e.task.key = result.task.key → ended.unbegun cfg e.task.key = false →
       ∃ r, appending = some r ∧ r.task.key = result.task.key
         ∧ (cfg.format.render (ended.rowOf cfg env r)).length ≤ env.written
@@ -1503,12 +1552,46 @@ theorem Reachable.skipped_unrun {cfg : PipelineConfig} {earlier : PipelineState}
       | true => rfl
       | false =>
         exact absurd ⟨r, is, key.trans same, by omega, by rw [← same]; exact unread⟩ none
-  have accepted : (resumeSkip { s.resumeEnv cfg env' with unfinished := (ended.resume cfg env appending).unfinished.contains }
-      (ended.resume cfg env appending).lastRows {} result.task).2 = true := by
-    rw [← h.lastRows_began, ← h.unfinished_began]
-    exact skips
-  rw [before.running_not_skipped apart env appending (.inl runs) begun cut _ {} result.task same.symm] at accepted
-  cases accepted
+  obtain ⟨row, found, uncut, ok⟩ := queueEnv_skip_row s env' result.task skips
+  rw [h.lastRows_began] at found
+  rw [h.unfinished_began] at uncut
+  exact before.running_unreplayable apart env appending (.inl runs) begun cut result.task same.symm row found uncut
+    (ok.imp_right fun cancelled => ⟨cancelled, uncancelled⟩)
+
+/-! ## The cut attempts of cancelled tasks -/
+
+/-- As a resume begins, it records the cut attempt of each cancelled task (`cutCancels`): the journal
+it reads holds, after the rows it read, the row of that attempt as the cancel, `cancelled`, naming
+the life of the task's emitted rows that began in the invocation that ended, and the task's emitted
+rows log has that life closed with the count of its complete rows (`Emitted.finish`). The cancel came
+before the cut, so the attempt's outcome is the cancel, and from then on the key is one a resume
+gives from its record (`cancelReplays`). -/
+theorem resume_cut_recorded (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState)
+    (appending : Option TaskResult) (ended : s.LogsEnded) (nodup : (env.emittedCut.map (·.1)).Nodup)
+    {e : QueueEntry} (cut : e ∈ s.resumeCut cfg env appending) :
+    s.cutRowOf cfg env e ∈ journalRows cfg.format (s.resume cfg env appending).journal
+      ∧ (s.cutRowOf cfg env e).stop = Stop.cancelled
+      ∧ (s.cutRowOf cfg env e).emittedLife = s.lifeOf cfg e.task.key
+      ∧ (s.resume cfg env appending).emittedOf cfg e.task.key
+        = Emitted.finish (s.emittedOf cfg e.task.key ++ cutRow cfg.emittedFormat env.emittedCut e.task.key) := by
+  refine ⟨?_, rfl, rfl, ?_⟩
+  · rw [resume_rows]
+    exact List.mem_append_right _ (List.mem_map.mpr ⟨e, cut, rfl⟩)
+  · rw [resume_emittedOf cfg env appending s e.task.key (ended.2 _) nodup]
+    have listed : (s.resumeCut cfg env appending).any (·.task.key == e.task.key) = true :=
+      List.any_eq_true.mpr ⟨e, cut, by simp⟩
+    simp only [listed, ↓reduceIte]
+
+/-- Every invocation a resume began, began after the resume wrote the rows of the cut attempts of
+cancelled tasks and closed their lives (`CutWrites`): when they cannot be written, the resume stops
+with an error before it starts any task or gives flow code anything, and no invocation begins. -/
+theorem Reachable.began_cut_written {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
+    {s : PipelineState} (h : Reachable cfg began ids s) :
+    began = initial cfg ∨ ∃ (ended : PipelineState) (env : PipelineEnv) (appending : Option TaskResult),
+      began = ended.resume cfg env appending ∧ env.cutCancelsFail = false := by
+  rcases h.began_resumed with first | ⟨_, _, ended₀, env₀, appending₀, _, _, cut₀, is⟩
+  · exact .inl first
+  · exact .inr ⟨ended₀, env₀, appending₀, is, cut₀.2.2.2.2.2.2⟩
 
 end PipelineState
 

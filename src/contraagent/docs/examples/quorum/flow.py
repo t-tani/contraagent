@@ -10,9 +10,8 @@ that the verdicts come in that order too. Once `enough` verdicts say real, it le
 Which findings are verified first, and so which are kept, depends on the order the rows and
 verdicts come in. The run records that order, and a resume gives it again while the items come
 from tasks the resume skips, so the same findings are kept, and the tasks created from them are
-skipped. A survey cancelled before its end runs again on a resume, and what it emits is new: the
-resume follows the record up to its first row, and from there takes the items in the order they
-arrive.
+skipped. A survey cancelled before its end stays cancelled on a resume: it does not run again, and
+the resume gives the rows it emitted before, then its cancel, so the resume follows the record.
 """
 
 from __future__ import annotations

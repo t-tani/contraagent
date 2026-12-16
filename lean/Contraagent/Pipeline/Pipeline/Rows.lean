@@ -110,6 +110,21 @@ theorem resultOf_run {cfg : PipelineConfig} (s : PipelineState) (env : PipelineE
 theorem queueEnv_skip {cfg : PipelineConfig} (s : PipelineState) (env : PipelineEnv) :
     ∀ task, (s.queueEnv cfg env).skip task = true → s.Counted cfg task.key := by
   intro task skips
+  cases replays : s.cancelReplays cfg task.key
+  case true =>
+    unfold cancelReplays at replays
+    simp only [Bool.and_eq_true] at replays
+    have found := replays.2
+    revert found
+    cases f : s.lastRows.find? (·.key == task.key) with
+    | none => simp
+    | some row =>
+      intro found
+      refine ⟨row, f, fun life names => ?_⟩
+      simp only [Option.any_some, names, Option.all_some, Bool.and_eq_true] at found
+      exact found.2
+  have skips : (resumeSkip (s.resumeEnv cfg env) s.lastRows {} task).2 = true := by
+    simpa [queueEnv, replays] using skips
   obtain ⟨row, _, _, found, _, _, _, _, _, _, _, known⟩ :=
     resumeSkip_sound (s.resumeEnv cfg env) s.lastRows {} task skips
   refine ⟨row, found, fun life names => ?_⟩
@@ -120,6 +135,30 @@ theorem queueEnv_skip {cfg : PipelineConfig} (s : PipelineState) (env : Pipeline
     have count : Emitted.countOf life (s.emittedOf cfg task.key) = some n := counted
     simp [count]
 
+/-- What the queue's skip of a task gives of its key's last journal row as the invocation began, of a
+task that finished before and of one whose cancel the run recorded (`cancelReplays`) alike: there is
+one, no attempt that the end of an earlier invocation cut came after it, and it records an attempt
+that ended ok or `cancelled`. -/
+theorem queueEnv_skip_row {cfg : PipelineConfig} (s : PipelineState) (env : PipelineEnv) (task : Task)
+    (skips : (s.queueEnv cfg env).skip task = true) :
+    ∃ row, s.lastRows.find? (·.key == task.key) = some row ∧ s.unfinished.contains task.key = false
+      ∧ (row.ok = true ∨ row.stop = Stop.cancelled) := by
+  cases replays : s.cancelReplays cfg task.key
+  · have skips : (resumeSkip (s.resumeEnv cfg env) s.lastRows {} task).2 = true := by
+      simpa [queueEnv, replays] using skips
+    obtain ⟨row, _, _, found, _, ok, _, _, _, _, uncut, _⟩ := resumeSkip_sound _ _ _ task skips
+    exact ⟨row, found, uncut, .inl ok⟩
+  · unfold cancelReplays at replays
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at replays
+    obtain ⟨⟨_, uncut⟩, found⟩ := replays
+    revert found
+    cases f : s.lastRows.find? (·.key == task.key) with
+    | none => simp
+    | some row =>
+      intro found
+      simp only [Option.any_some, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at found
+      exact ⟨row, rfl, uncut, found.1⟩
+
 /-! ## Each key's log of emitted rows grows -/
 
 /-- `t` reads the journal's last rows `s` reads and the keys whose attempts the end of the
@@ -129,15 +168,17 @@ structure Extends (cfg : PipelineConfig) (s t : PipelineState) : Prop where
   lastRows : t.lastRows = s.lastRows
   unfinished : t.unfinished = s.unfinished
   emitted : ∀ key, ∃ extra, t.emittedOf cfg key = s.emittedOf cfg key ++ extra
+  replays : t.replays = s.replays
 
 theorem Extends.same {cfg : PipelineConfig} {s t : PipelineState} (lastRows : t.lastRows = s.lastRows) (unfinished : t.unfinished = s.unfinished)
-    (emitted : t.emitted = s.emitted) : Extends cfg s t :=
-  ⟨lastRows, unfinished, fun key => ⟨[], by simp [emittedOf, emittedLog, emitted]⟩⟩
+    (emitted : t.emitted = s.emitted) (replays : t.replays = s.replays) : Extends cfg s t :=
+  ⟨lastRows, unfinished, fun key => ⟨[], by simp [emittedOf, emittedLog, emitted]⟩, replays⟩
 
-theorem Extends.refl {cfg : PipelineConfig} (s : PipelineState) : Extends cfg s s := Extends.same rfl rfl rfl
+theorem Extends.refl {cfg : PipelineConfig} (s : PipelineState) : Extends cfg s s := Extends.same rfl rfl rfl rfl
 
 theorem Extends.trans {cfg : PipelineConfig} {s t u : PipelineState} (first : Extends cfg s t) (second : Extends cfg t u) : Extends cfg s u := by
-  refine ⟨second.lastRows.trans first.lastRows, second.unfinished.trans first.unfinished, fun key => ?_⟩
+  refine ⟨second.lastRows.trans first.lastRows, second.unfinished.trans first.unfinished, fun key => ?_,
+    second.replays.trans first.replays⟩
   obtain ⟨a, ha⟩ := first.emitted key
   obtain ⟨b, hb⟩ := second.emitted key
   exact ⟨a ++ b, by rw [hb, ha, List.append_assoc]⟩
@@ -157,46 +198,70 @@ theorem Extends.accepted {cfg : PipelineConfig} {s t : PipelineState} (ext : Ext
       asksCount := asksCounts (t.emittedOf cfg) } := by
     unfold resumeEnv
     rw [ext.unfinished]
-  show (resumeSkip (t.resumeEnv cfg env) t.lastRows {} task).2 = true
-  rw [read, ext.lastRows]
-  show (resumeSkip { s.resumeEnv cfg env with emittedCount := emittedCounts (t.emittedOf cfg) } s.lastRows {} task).2 = true
-  refine resumeSkip_counted _ _ _ _ _ (fun life n counted => ?_) skips
-  obtain ⟨extra, is⟩ := ext.emitted task.key
-  show Emitted.countOf life (t.emittedOf cfg task.key) = some n
-  rw [is]
-  exact Emitted.countOf_append extra counted
+  show (t.cancelReplays cfg task.key || (resumeSkip (t.resumeEnv cfg env) t.lastRows {} task).2) = true
+  cases replays : s.cancelReplays cfg task.key
+  · have skips : (resumeSkip (s.resumeEnv cfg env) s.lastRows {} task).2 = true := by
+      simpa [queueEnv, replays] using skips
+    refine Bool.or_eq_true_iff.mpr (Or.inr ?_)
+    rw [read, ext.lastRows]
+    show (resumeSkip { s.resumeEnv cfg env with emittedCount := emittedCounts (t.emittedOf cfg) } s.lastRows {} task).2 = true
+    refine resumeSkip_counted _ _ _ _ _ (fun life n counted => ?_) skips
+    obtain ⟨extra, is⟩ := ext.emitted task.key
+    show Emitted.countOf life (t.emittedOf cfg task.key) = some n
+    rw [is]
+    exact Emitted.countOf_append extra counted
+  · refine Bool.or_eq_true_iff.mpr (Or.inl ?_)
+    unfold cancelReplays at replays ⊢
+    rw [ext.replays, ext.lastRows, ext.unfinished]
+    simp only [Bool.and_eq_true] at replays ⊢
+    refine ⟨replays.1, ?_⟩
+    obtain ⟨extra, is⟩ := ext.emitted task.key
+    rw [is]
+    have known := replays.2
+    revert known
+    cases s.lastRows.find? (·.key == task.key) with
+    | none => simp
+    | some row =>
+      simp only [Option.any_some]
+      cases row.emittedLife with
+      | none => simp
+      | some life =>
+        simp only [Option.all_some]
+        cases c : Emitted.countOf life (s.emittedOf cfg task.key) with
+        | none => simp
+        | some n => intro known; rw [Emitted.countOf_append extra c]; simpa [c] using known
 
 theorem extends_withEmitted {cfg : PipelineConfig} (s : PipelineState) (key : Key)
     (change : List EmittedRow → List EmittedRow) : Extends cfg s (s.withEmitted cfg key change) :=
-  ⟨rfl, rfl, fun other => emittedOf_withEmitted_extends s cfg key other change⟩
+  ⟨rfl, rfl, fun other => emittedOf_withEmitted_extends s cfg key other change, rfl⟩
 
 theorem extends_withNotices {cfg : PipelineConfig} (s : PipelineState) (key : Key) (change : List NoticeRow → List NoticeRow) :
     Extends cfg s (s.withNotices cfg key change) :=
-  Extends.same rfl rfl rfl
+  Extends.same rfl rfl rfl rfl
 
 /-- A notice of flow code changes no emitted rows. -/
 theorem extends_notify {cfg : PipelineConfig} (s : PipelineState) (key : Key) (id : Option String) (text : String) :
     Extends cfg s (s.notify cfg key id text) := by
-  rcases notify_cases cfg s key id text with is | is <;> rw [is] <;> exact Extends.same rfl rfl rfl
+  rcases notify_cases cfg s key id text with is | is <;> rw [is] <;> exact Extends.same rfl rfl rfl rfl
 
 theorem extends_finishLife {cfg : PipelineConfig} (s : PipelineState) (key : Key) : Extends cfg s (s.finishLife cfg key) :=
   extends_withEmitted s key _
 
 theorem Extends.mark {cfg : PipelineConfig} {s t : PipelineState} (h : Extends cfg s t) (key : Key) (rows : Nat) : Extends cfg s (t.mark key rows) :=
-  h.trans (Extends.same rfl rfl rfl)
+  h.trans (Extends.same rfl rfl rfl rfl)
 
 theorem Extends.place {cfg : PipelineConfig} {s t : PipelineState} (h : Extends cfg s t) (key : Key) {fails : Bool} :
     Extends cfg s (t.place cfg key fails) :=
-  h.trans (Extends.same rfl rfl rfl)
+  h.trans (Extends.same rfl rfl rfl rfl)
 
 theorem Extends.unmark {cfg : PipelineConfig} {s t : PipelineState} (h : Extends cfg s t) (key : Key) : Extends cfg s (t.unmark key) :=
-  h.trans (Extends.same rfl rfl rfl)
+  h.trans (Extends.same rfl rfl rfl rfl)
 
 theorem Extends.unmarkEnded {cfg : PipelineConfig} {s t : PipelineState} (h : Extends cfg s t) (key : Key) : Extends cfg s (t.unmarkEnded key) :=
-  h.trans (Extends.same rfl rfl rfl)
+  h.trans (Extends.same rfl rfl rfl rfl)
 
 theorem Extends.unmarkDeferred {cfg : PipelineConfig} {s t : PipelineState} (h : Extends cfg s t) (key : Key) : Extends cfg s (t.unmarkDeferred key) :=
-  h.trans (Extends.same rfl rfl rfl)
+  h.trans (Extends.same rfl rfl rfl rfl)
 
 theorem extends_handle (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (event : QueueEvent) :
     Extends cfg s (handle cfg env s event) := by
@@ -210,16 +275,16 @@ theorem extends_handle (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineS
       · exact (Extends.refl s).place _
     refine (Extends.mark ?_ _ _).place _
     split
-    · exact (extends_withEmitted s task.key (fun log => (Emitted.begin log).1)).trans (Extends.same rfl rfl rfl)
+    · exact (extends_withEmitted s task.key (fun log => (Emitted.begin log).1)).trans (Extends.same rfl rfl rfl rfl)
     · exact Extends.refl s
-  | result result attempt => exact Extends.same rfl rfl rfl
+  | result result attempt => exact Extends.same rfl rfl rfl rfl
   | ended result attempt => exact (((extends_finishLife s _).trans (extends_withNotices _ _ _)).unmarkEnded _).place _
   | deferred task cause => exact (((extends_finishLife s _).trans (extends_withNotices _ _ _)).unmarkDeferred _).place _
-  | finished result => exact Extends.same rfl rfl rfl
+  | finished result => exact Extends.same rfl rfl rfl rfl
   | asked task number =>
     show Extends cfg s (s.wakeAnswered cfg task.key number)
     rw [wakeAnswered_shape]
-    exact Extends.same rfl rfl rfl
+    exact Extends.same rfl rfl rfl rfl
   | continued => exact Extends.refl s
   | duplicateKeyRefused => exact Extends.refl s
   | retry => exact Extends.refl s
@@ -235,20 +300,20 @@ theorem extends_handleAll (cfg : PipelineConfig) (env : PipelineEnv) :
 theorem extends_withQueue (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (q : QueueState) :
     Extends cfg s (s.withQueue cfg env q) := by
   unfold withQueue
-  exact (Extends.same (s := s) (t := { s with queue := q }) rfl rfl rfl).trans (extends_handleAll cfg env _ _)
+  exact (Extends.same (s := s) (t := { s with queue := q }) rfl rfl rfl rfl).trans (extends_handleAll cfg env _ _)
 
 theorem extends_tellCancel (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
     Extends cfg s (s.tellCancel cfg env key) := by
   unfold tellCancel
   dsimp only
   split
-  · exact ((extends_withQueue cfg env s _).trans (extends_withNotices _ key Notices.close)).trans (Extends.same rfl rfl rfl)
+  · exact ((extends_withQueue cfg env s _).trans (extends_withNotices _ key Notices.close)).trans (Extends.same rfl rfl rfl rfl)
   · exact extends_withQueue cfg env s _
 
 theorem extends_cancelTask (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
     Extends cfg s (s.cancelTask cfg env key reason).1 :=
   cancelTask_induct (Extends cfg s ·) (Extends.refl s) fun c =>
-    (Extends.same (s := s) (t := { s with cancels := c }) rfl rfl rfl).trans (extends_tellCancel cfg env _ key)
+    (Extends.same (s := s) (t := { s with cancels := c }) rfl rfl rfl rfl).trans (extends_tellCancel cfg env _ key)
 
 theorem extends_cancelOne (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
     Extends cfg s (s.cancelOne cfg env key) :=
@@ -266,14 +331,14 @@ theorem extends_drive (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineSt
   unfold drive
   dsimp only
   refine Extends.trans ?_ (extends_cancelEach cfg env _ _)
-  exact (Extends.same (s := s) (t := (s.withDriver cfg env driver)) rfl rfl rfl).trans (extends_withQueue cfg env _ _)
+  exact (Extends.same (s := s) (t := (s.withDriver cfg env driver)) rfl rfl rfl rfl).trans (extends_withQueue cfg env _ _)
 
 theorem extends_poll {cfg : PipelineConfig} (s : PipelineState) (key : Key) : Extends cfg s (s.poll cfg key) := by
   unfold poll
   split
   · exact Extends.refl s
   · split
-    · exact Extends.same rfl rfl rfl
+    · exact Extends.same rfl rfl rfl rfl
     · exact Extends.refl s
 
 theorem extends_emit {cfg : PipelineConfig} (s : PipelineState) (key : Key) (cap : Option Nat) (attempt : Nat) (session : String) :
@@ -285,7 +350,7 @@ theorem extends_emit {cfg : PipelineConfig} (s : PipelineState) (key : Key) (cap
 /-- A step about the questions that changes only the driver's questions, the notices logs and
 whether the answers the queued tasks wait for came. -/
 theorem AsksStep.extends {cfg : PipelineConfig} {s t : PipelineState} (step : AsksStep s t) : Extends cfg s t := by
-  rw [step.shape]; exact Extends.same rfl rfl rfl
+  rw [step.shape]; exact Extends.same rfl rfl rfl rfl
 
 /-- `Starts` of the queue of `s`, with the resume's skip in `s` as what `skip` accepted. -/
 def QueueStarts (s : PipelineState) (cfg : PipelineConfig) : Prop :=
@@ -321,13 +386,13 @@ theorem QueueStarts.tellCancel {cfg : PipelineConfig} {s : PipelineState} (h : s
   unfold PipelineState.tellCancel
   dsimp only
   split
-  · exact moved.later rfl ((extends_withNotices _ key Notices.close).trans (Extends.same rfl rfl rfl))
+  · exact moved.later rfl ((extends_withNotices _ key Notices.close).trans (Extends.same rfl rfl rfl rfl))
   · exact moved
 
 theorem QueueStarts.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : s.QueueStarts cfg) (env : PipelineEnv)
     (key : Key) (reason : String) : (s.cancelTask cfg env key reason).1.QueueStarts cfg :=
   cancelTask_induct (·.QueueStarts cfg) h fun c =>
-    QueueStarts.tellCancel (s := { s with cancels := c }) (h.later rfl (Extends.same rfl rfl rfl)) env key
+    QueueStarts.tellCancel (s := { s with cancels := c }) (h.later rfl (Extends.same rfl rfl rfl rfl)) env key
 
 theorem QueueStarts.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : s.QueueStarts cfg) (env : PipelineEnv)
     (key : Key) : (s.cancelOne cfg env key).QueueStarts cfg :=
@@ -412,7 +477,7 @@ theorem Reachable.starts {cfg : PipelineConfig} {began : PipelineState} {ids : L
     · exact ih.drive env _ _
   | clock env _ ih => exact ih.drive env _ _
   | dueRecorded env _ ih => exact ih.drive env _ _
-  | readNotices _ _ ih => exact ih.later rfl (Extends.same rfl rfl rfl)
+  | readNotices _ _ ih => exact ih.later rfl (Extends.same rfl rfl rfl rfl)
   | cancelTask env key reason _ _ ih => exact ih.cancelTask env key reason
   | resume env appending _ _ _ _ => exact QueueState.starts_empty (Accepted _ cfg)
 

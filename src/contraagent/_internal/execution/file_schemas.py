@@ -22,6 +22,7 @@ from contraagent._internal import docs
 from contraagent._internal.dispatch.records import RestEvent, ServiceEvent
 from contraagent._internal.execution.schemas import (
     ArrivalsLogRow,
+    CancelsLogRow,
     Cursor,
     DeferredRow,
     EmittedLogRow,
@@ -55,6 +56,7 @@ RECORDS: dict[str, type[BaseModel]] = {
     layout.SPEND: SpendLogRow,
     layout.ARRIVALS: ArrivalsLogRow,
     layout.WORKERS: WorkerRow,
+    layout.CANCELS: CancelsLogRow,
     layout.CURSOR: Cursor,
 }
 
