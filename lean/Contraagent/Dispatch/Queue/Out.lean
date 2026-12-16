@@ -398,6 +398,50 @@ theorem _root_.Contraagent.Reachable.ends_out {cfg : QueueConfig} {s : QueueStat
 
 end QueueState
 
+/-- In every state the queue reaches, a task the log tells of as queued and the queue holds neither
+queued nor running left it: a result of it waits to finish, or the log tells of it finished. -/
+theorem _root_.Contraagent.Reachable.out_of_accepted {cfg : QueueConfig} {s : QueueState} (h : Contraagent.Reachable cfg s)
+    {task : Task} (told : QueueEvent.queued task ∈ s.log) (unheld : ∀ e ∈ s.queued ++ s.running, e.task.id ≠ task.id) :
+    s.Out task.id := by
+  have bound := (h.idsOnce task.id).1
+  have accepted : 1 ≤ acceptedOf task.id s.log := List.countP_pos_iff.mpr ⟨_, told, by simp⟩
+  have queued : s.queued.countP (·.task.id == task.id) = 0 :=
+    List.countP_eq_zero.mpr fun e mem same => unheld e (List.mem_append_left _ mem) (by simpa using same)
+  have running : s.running.countP (·.task.id == task.id) = 0 :=
+    List.countP_eq_zero.mpr fun e mem same => unheld e (List.mem_append_right _ mem) (by simpa using same)
+  unfold idCount at bound
+  simp only [List.countP_nil, Nat.add_zero, queued, running, Nat.zero_add] at bound
+  by_cases settled : 0 < s.settling.countP (·.result.task.id == task.id)
+  · obtain ⟨p, held, its⟩ := List.countP_pos_iff.mp settled
+    exact .inl ⟨p, held, by simpa using its⟩
+  · have : 0 < finishedOf task.id s.log := by omega
+    obtain ⟨event, told, its⟩ := List.countP_pos_iff.mp this
+    cases event with
+    | finished r => exact .inr ⟨r, told, by simpa using its⟩
+    | _ => simp at its
+
+/-- The queue given one task whose id it does not know and whose key is not in flight tells of it as
+queued. -/
+theorem extend_one_queued (env : QueueEnv) (s : QueueState) (task : Task) (unknown : task.id ∉ s.known)
+    (free : task.key ∉ s.inflight) : QueueEvent.queued task ∈ (extend env s [task]).log := by
+  have added : QueueEvent.queued task ∈ (addCore env s task).1.log := by
+    unfold addCore
+    simp only [List.contains_iff_mem, unknown, free, ↓reduceIte]
+    split
+    · simp [QueueState.push, QueueState.report]
+    · exact (QueueState.Arrived.skipStartable env _ _).log.subset (by simp [QueueState.report])
+  have accepted : (addCore env s task).2 = true := by
+    unfold addCore
+    simp only [List.contains_iff_mem, unknown, free, ↓reduceIte]
+    split <;> rfl
+  unfold extend
+  simp only [List.contains_iff_mem, unknown, ↓reduceIte]
+  unfold add
+  dsimp only
+  rw [accepted]
+  simp only [extend]
+  exact (QueueState.Arrived.drain env env.fuel _).log.subset added
+
 /-- info: 'Contraagent.Reachable.deferred_out' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Reachable.deferred_out

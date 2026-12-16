@@ -280,13 +280,13 @@ theorem withQueue_cancel_reached {cfg : PipelineConfig} {s : PipelineState} (env
   exact (withQueue_queue cfg env _ _).reachable (Contraagent.Reachable.cancelled _ _ _ reached)
 
 /-- A cancel of the driver, as the run gives it to the queue. -/
-theorem FlowsHeld.cancelOne {cfg : PipelineConfig} {began s : PipelineState} (h : FlowsHeld cfg began s)
+theorem FlowsHeld.tellCancel {cfg : PipelineConfig} {began s : PipelineState} (h : FlowsHeld cfg began s)
     (reached : Contraagent.Reachable cfg.queue s.queue) (ended : s.LogsEnded) (env : PipelineEnv) (key : Key)
-    {fin : List QueueEvent} (final : (s.cancelOne cfg env key).queue.log <:+ fin) (once : ∀ key, queuedOf key fin ≤ 1) :
-    FlowsHeld cfg began (s.cancelOne cfg env key) := by
+    {fin : List QueueEvent} (final : (s.tellCancel cfg env key).queue.log <:+ fin) (once : ∀ key, queuedOf key fin ≤ 1) :
+    FlowsHeld cfg began (s.tellCancel cfg env key) := by
   have queued : (s.withQueue cfg env (cancel (s.queueEnv cfg env) s.queue key).1).queue.log
-      <:+ (s.cancelOne cfg env key).queue.log := by
-    unfold PipelineState.cancelOne
+      <:+ (s.tellCancel cfg env key).queue.log := by
+    unfold PipelineState.tellCancel
     dsimp only
     split
     · exact List.suffix_refl _
@@ -300,7 +300,7 @@ theorem FlowsHeld.cancelOne {cfg : PipelineConfig} {began s : PipelineState} (h 
       | false => rw [QueueState.cancel_idle _ s.queue key found runs]; exact List.suffix_refl _
   have moved := h.withQueue ended env (Contraagent.Reachable.cancelled _ _ _ reached) grew fun key =>
     Nat.le_trans (queuedOf_suffix key (by rw [withQueue_log] at queued; exact queued.trans final)) (once key)
-  unfold PipelineState.cancelOne
+  unfold PipelineState.tellCancel
   dsimp only
   split
   · rename_i marked
@@ -315,6 +315,20 @@ theorem FlowsHeld.cancelOne {cfg : PipelineConfig} {began s : PipelineState} (h 
     exact Nat.le_trans pos (queuedOf_suffix key grew)
   · exact moved
 
+theorem FlowsHeld.cancelTask {cfg : PipelineConfig} {began s : PipelineState} (h : FlowsHeld cfg began s)
+    (reached : Contraagent.Reachable cfg.queue s.queue) (ended : s.LogsEnded) (env : PipelineEnv) (key : Key)
+    (reason : String) {fin : List QueueEvent} (final : (s.cancelTask cfg env key reason).1.queue.log <:+ fin)
+    (once : ∀ key, queuedOf key fin ≤ 1) : FlowsHeld cfg began (s.cancelTask cfg env key reason).1 := by
+  revert final
+  exact cancelTask_induct (fun t => t.queue.log <:+ fin → FlowsHeld cfg began t) (fun _ => h) fun c final =>
+    FlowsHeld.tellCancel (s := { s with cancels := c }) h reached (ended.same rfl rfl) env key final once
+
+theorem FlowsHeld.cancelOne {cfg : PipelineConfig} {began s : PipelineState} (h : FlowsHeld cfg began s)
+    (reached : Contraagent.Reachable cfg.queue s.queue) (ended : s.LogsEnded) (env : PipelineEnv) (key : Key)
+    {fin : List QueueEvent} (final : (s.cancelOne cfg env key).queue.log <:+ fin) (once : ∀ key, queuedOf key fin ≤ 1) :
+    FlowsHeld cfg began (s.cancelOne cfg env key) :=
+  h.cancelTask reached ended env key unawaitedReason final once
+
 theorem FlowsHeld.cancelEach {cfg : PipelineConfig} {began : PipelineState} (env : PipelineEnv) {fin : List QueueEvent}
     (once : ∀ key, queuedOf key fin ≤ 1) :
     ∀ (keys : List Key) (s : PipelineState), FlowsHeld cfg began s → Contraagent.Reachable cfg.queue s.queue →
@@ -327,13 +341,7 @@ theorem FlowsHeld.cancelEach {cfg : PipelineConfig} {began : PipelineState} (env
     intro s h reached ended final
     simp only [List.foldl_cons] at final ⊢
     have first := h.cancelOne reached ended env key ((cancelEach_log cfg env rest _).trans final) once
-    have queue : Contraagent.Reachable cfg.queue (s.cancelOne cfg env key).queue := by
-      unfold PipelineState.cancelOne
-      dsimp only
-      split
-      · exact withQueue_cancel_reached env key reached
-      · exact withQueue_cancel_reached env key reached
-    exact ih _ first queue (ended.cancelOne cfg env key) final
+    exact ih _ first (cancelTask_queue env reached key unawaitedReason) (ended.cancelOne cfg env key) final
 
 theorem FlowsHeld.drive {cfg : PipelineConfig} {began s : PipelineState} (h : FlowsHeld cfg began s)
     (reached : Contraagent.Reachable cfg.queue s.queue) (ended : s.LogsEnded) (env : PipelineEnv) (driver : FlowDriverState)
@@ -343,7 +351,8 @@ theorem FlowsHeld.drive {cfg : PipelineConfig} {began s : PipelineState} (h : Fl
   dsimp only at once ⊢
   have extended := Contraagent.Reachable.extended ((s.withDriver cfg env driver : PipelineState).queueEnv cfg env) s.queue
     (made.filter fun task => (newer s.driver.sent driver.sent).contains task.key) reached
-  have grew := cancelEach_log cfg env (newer s.driver.cancels driver.cancels)
+  have grew := cancelEach_log cfg env
+    ((newer s.driver.sent driver.sent).filter (fun key => (s.cancelOf cfg key).isSome) ++ newer s.driver.cancels driver.cancels)
     ((s.withDriver cfg env driver : PipelineState).withQueue cfg env
       (extend ((s.withDriver cfg env driver : PipelineState).queueEnv cfg env) s.queue
         (made.filter fun task => (newer s.driver.sent driver.sent).contains task.key)))
@@ -498,6 +507,7 @@ theorem Reachable.flowsHeld {cfg : PipelineConfig} {began : PipelineState} {ids 
     · exact (ih apart).withNotices reached.logsEnded key _ (Notices.notify_grows _ _ _ _ _)
         ((ih apart key).notify _ _ _ _ _)
   | reserve _ _ _ _ ih => intro apart; exact ih apart
+  | stop _ ih => intro apart; exact ih apart
   | settle _ _ _ _ ih => intro apart; exact ih apart
   | question _ _ _ _ _ _ _ ih => intro apart; exact ih apart
   | pollAsk key written reached _ _ ih => intro apart; exact (flowsHeld_asksKeep cfg _).pollAsk reached.logsEnded (ih apart) key written
@@ -526,6 +536,10 @@ theorem Reachable.flowsHeld {cfg : PipelineConfig} {began : PipelineState} {ids 
     exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
       ((Reachable.awaitOutcome env call i note reached held holds).queued_once apart)
   | readNotices key reached ih => intro apart; exact ih apart
+  | cancelTask env key reason reached held ih =>
+    intro apart
+    exact (ih apart).cancelTask reached.components.queue reached.logsEnded env key reason (List.suffix_refl _)
+      ((Reachable.cancelTask env key reason reached held).queued_once apart)
   | resume _ _ _ _ _ => intro _ key; exact FlowHeld.start _ _
 
 /-! ## The notices of flow code of an invocation are handed in it -/

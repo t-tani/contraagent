@@ -59,7 +59,8 @@ flow code reads the rows and the result that were recorded, from the queue's log
   resume does not compare.
 - The row names no life of the key's emitted rows, and the count is 0; or a life that is
   complete in the key's log, whose `n` rows are numbered 0, 1, …, n − 1 in the file. The driver
-  got the result the resume gives, which counts `n`, and no other result of the key; the task
+  got the result the resume gives, which counts `n`, with the reason of the cancel the run recorded
+  of the key when it recorded one (`Reachable.reasons`), and no other result of the key; the task
   never started in the invocation, and no row of the key was polled; the flow code was given at
   most `n` rows of the key, and all `n` once the key's result was given; and every
   `EmittedRows` of the key that ended got the rows 0 to `n − 1`
@@ -105,8 +106,8 @@ compares none of them;
 
 (c) for a count `n`: the row names no life of the key's emitted rows and `n` is 0, or it names a
 life that is complete in the key's log with `n` rows numbered 0, 1, …, n − 1; the driver got the
-skipped result that counts `n` rows and the questions of that life (`skipAsks`), and no other
-result of `k`; the log shows no task of `k` start,
+skipped result that counts `n` rows and the questions of that life (`skipAsks`), with the reason the
+cancels log records of `k`, and no other result of `k`; the log shows no task of `k` start,
 and no row of `k` was polled; the flow code was given at most `n` rows of `k`, and all `n` once
 `k` is done; and every `EmittedRows` of `k` that ended got the rows 0 to `n − 1`. -/
 theorem Invocations.skipped_reuses {cfg : PipelineConfig}
@@ -154,10 +155,11 @@ theorem Invocations.skipped_reuses {cfg : PipelineConfig}
               ∧ Emitted.countOf life (s.emittedOf cfg result.task.key) = some n
               ∧ Emitted.complete life (s.emittedOf cfg result.task.key) = true
               ∧ (Emitted.rowsOf life (s.emittedOf cfg result.task.key)).map (·.1) = List.range n)
-        ∧ ({ key := result.task.key, stop := Stop.skipped, emitted := n, asked := s.skipAsks cfg result.task.key }
-            : FlowResult) ∈ s.driver.resultsOf result.task.key
+        ∧ ({ key := result.task.key, stop := Stop.skipped, emitted := n, asked := s.skipAsks cfg result.task.key,
+              reason := s.cancelOf cfg result.task.key } : FlowResult) ∈ s.driver.resultsOf result.task.key
         ∧ (∀ r ∈ s.driver.resultsOf result.task.key,
-            r = { key := result.task.key, stop := Stop.skipped, emitted := n, asked := s.skipAsks cfg result.task.key })
+            r = { key := result.task.key, stop := Stop.skipped, emitted := n, asked := s.skipAsks cfg result.task.key,
+                  reason := s.cancelOf cfg result.task.key })
         ∧ (∀ task attempt running slots, QueueEvent.start task attempt running slots ∈ s.queue.log →
             task.key ≠ result.task.key)
         ∧ s.polled.lookup result.task.key = none
@@ -185,7 +187,7 @@ theorem Invocations.skipped_reuses {cfg : PipelineConfig}
     | none => exact .inl ⟨rfl, none_ names⟩
     | some life => exact .inr ⟨life, rfl, some_ life names⟩
   have got := given env
-  rw [skippedResult_count] at got
+  rw [withCancel_eq s rfl, skippedResult_count] at got
   obtain ⟨⟨_, called, made⟩, _⟩ := (h.wired here).given.log _ finished
   -- The row is one an append of the journal was given whole.
   obtain ⟨_, handed, reachedLog, keptRows⟩ := (chain.keptLife apart).1

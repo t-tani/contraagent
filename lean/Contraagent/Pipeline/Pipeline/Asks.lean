@@ -313,9 +313,9 @@ theorem AnswerFrame.withQueue {cfg : PipelineConfig} {s : PipelineState} (ended 
   have moved : AnswerFrame cfg s { s with queue := q } := AnswerFrame.same ended rfl rfl fun _ => rfl
   exact moved.trans (AnswerFrame.handleAll env _ _ moved.ended)
 
-theorem AnswerFrame.cancelOne {cfg : PipelineConfig} {s : PipelineState} (ended : s.LogsEnded) (env : PipelineEnv)
-    (key : Key) : AnswerFrame cfg s (s.cancelOne cfg env key) := by
-  unfold PipelineState.cancelOne
+theorem AnswerFrame.tellCancel {cfg : PipelineConfig} {s : PipelineState} (ended : s.LogsEnded) (env : PipelineEnv)
+    (key : Key) : AnswerFrame cfg s (s.tellCancel cfg env key) := by
+  unfold PipelineState.tellCancel
   dsimp only
   have queued := AnswerFrame.withQueue (cfg := cfg) ended env (cancel (s.queueEnv cfg env) s.queue key).1
   split
@@ -326,6 +326,16 @@ theorem AnswerFrame.cancelOne {cfg : PipelineConfig} {s : PipelineState} (ended 
     · exact ⟨[], by simp, fun _ _ _ mem => nomatch mem⟩
     · exact ⟨[.closed], rfl, by simp [NoAnswer]⟩
   · exact queued
+
+theorem AnswerFrame.cancelTask {cfg : PipelineConfig} {s : PipelineState} (ended : s.LogsEnded) (env : PipelineEnv)
+    (key : Key) (reason : String) : AnswerFrame cfg s (s.cancelTask cfg env key reason).1 :=
+  cancelTask_induct (AnswerFrame cfg s ·) (AnswerFrame.refl s ended) fun c =>
+    (AnswerFrame.same (t := { s with cancels := c }) ended rfl rfl fun _ => rfl).trans
+      (AnswerFrame.tellCancel (s := { s with cancels := c }) (ended.same rfl rfl) env key)
+
+theorem AnswerFrame.cancelOne {cfg : PipelineConfig} {s : PipelineState} (ended : s.LogsEnded) (env : PipelineEnv)
+    (key : Key) : AnswerFrame cfg s (s.cancelOne cfg env key) :=
+  AnswerFrame.cancelTask ended env key unawaitedReason
 
 theorem AnswerFrame.cancelEach {cfg : PipelineConfig} (env : PipelineEnv) :
     ∀ (keys : List Key) (s : PipelineState), s.LogsEnded →
@@ -595,6 +605,7 @@ theorem Reachable.answersOk {cfg : PipelineConfig} {began : PipelineState} {ids 
   | closeAsks env _ reached ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
   | awaitOutcome env _ _ _ reached _ _ ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
   | readNotices _ reached ih => exact ih.frame (AnswerFrame.same reached.logsEnded rfl rfl fun _ => rfl)
+  | cancelTask env key reason reached _ ih => exact ih.frame (AnswerFrame.cancelTask reached.logsEnded env key reason)
   | pass env reached ih => exact ih.frame (AnswerFrame.withQueue reached.logsEnded env _)
   | done env _ _ _ reached _ _ _ _ _ _ ih => exact ih.frame (AnswerFrame.withQueue reached.logsEnded env _)
   | giveUp env reached ih => exact ih.frame (AnswerFrame.withQueue reached.logsEnded env _)
@@ -613,6 +624,7 @@ theorem Reachable.answersOk {cfg : PipelineConfig} {began : PipelineState} {ids 
       fun life is => ask_keeps _ attempt session same _ life (lifeOf_current is))
   | poll key reached _ _ ih => exact ih.frame (AnswerFrame.poll reached.logsEnded key)
   | reserve _ _ reached _ ih => exact ih.frame (AnswerFrame.same reached.logsEnded rfl rfl fun _ => rfl)
+  | stop reached ih => exact ih.frame (AnswerFrame.same reached.logsEnded rfl rfl fun _ => rfl)
   | settle _ _ reached _ ih => exact ih.frame (AnswerFrame.same reached.logsEnded rfl rfl fun _ => rfl)
   | personNotice key text reached ih =>
     exact ih.frame (AnswerFrame.withNotices reached.logsEnded key _ (Notices.send_grows _ _ _ _)
@@ -734,7 +746,7 @@ theorem Reachable.skipped_asks {cfg : PipelineConfig} {began : PipelineState} {i
     obtain ⟨env₀, _⟩ := (h.starts.finished result finished skipped).2
     have held := got env₀
     have := before result.task.key _ held
-    rwa [skippedResult_count] at this
+    rwa [withCancel_asked, skippedResult_count] at this
   refine ⟨⟨row, found, fun names => ?_, fun life names => ?_⟩, counted, given, fun a mem its => ?_,
     fun a mem its ended => ?_⟩
   · simp [skipAsks, found, names]
@@ -1166,6 +1178,19 @@ theorem withQueue_answered (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipel
     | cons event rest ih => intro s; rw [List.foldl_cons, ih, handle_answered]
   exact each _ _
 
+theorem tellCancel_answered (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
+    (s.tellCancel cfg env key).driver.answered = s.driver.answered := by
+  unfold tellCancel
+  dsimp only
+  split
+  · exact withQueue_answered cfg env s _
+  · exact withQueue_answered cfg env s _
+
+theorem cancelTask_answered (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
+    (s.cancelTask cfg env key reason).1.driver.answered = s.driver.answered :=
+  cancelTask_induct (·.driver.answered = s.driver.answered) rfl fun c =>
+    tellCancel_answered cfg env { s with cancels := c } key
+
 theorem cancelEach_answered (cfg : PipelineConfig) (env : PipelineEnv) :
     ∀ (keys : List Key) (s : PipelineState), (keys.foldl (cancelOne cfg env) s).driver.answered = s.driver.answered := by
   intro keys
@@ -1174,11 +1199,7 @@ theorem cancelEach_answered (cfg : PipelineConfig) (env : PipelineEnv) :
   | cons key rest ih =>
     intro s
     rw [List.foldl_cons, ih]
-    unfold cancelOne
-    dsimp only
-    split
-    · exact withQueue_answered cfg env s _
-    · exact withQueue_answered cfg env s _
+    exact cancelTask_answered cfg env s key unawaitedReason
 
 theorem drive_answered (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (d : FlowDriverState)
     (made : List Task) (same : d.answered = s.driver.answered) :
@@ -1286,6 +1307,9 @@ theorem Reachable.answersDriven {cfg : PipelineConfig} {began : PipelineState} {
       (drive_answered cfg env _ _ _ (FlowDriverState.awaitOutcome_only _ _ _ _ _).asks.2.2.2)
   | readNotices _ reached ih =>
     exact ih.frame reached.answersOk (AnswerFrame.same reached.logsEnded rfl rfl fun _ => rfl) rfl
+  | cancelTask env key reason reached _ ih =>
+    exact ih.frame reached.answersOk (AnswerFrame.cancelTask reached.logsEnded env key reason)
+      (cancelTask_answered cfg env _ key reason)
   | pass env reached ih =>
     exact ih.frame reached.answersOk (AnswerFrame.withQueue reached.logsEnded env _) (withQueue_answered cfg env _ _)
   | done env _ _ _ reached _ _ _ _ _ _ ih =>
@@ -1309,6 +1333,8 @@ theorem Reachable.answersDriven {cfg : PipelineConfig} {began : PipelineState} {
   | poll key reached _ _ ih =>
     exact ih.frame reached.answersOk (AnswerFrame.poll reached.logsEnded key) (poll_answered _ cfg key)
   | reserve _ _ reached _ ih =>
+    exact ih.frame reached.answersOk (AnswerFrame.same reached.logsEnded rfl rfl fun _ => rfl) rfl
+  | stop reached ih =>
     exact ih.frame reached.answersOk (AnswerFrame.same reached.logsEnded rfl rfl fun _ => rfl) rfl
   | settle _ _ reached _ ih =>
     exact ih.frame reached.answersOk (AnswerFrame.same reached.logsEnded rfl rfl fun _ => rfl) rfl

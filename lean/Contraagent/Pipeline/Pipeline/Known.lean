@@ -419,9 +419,9 @@ theorem Moves.withQueue {cfg : PipelineConfig} (env : PipelineEnv) {s : Pipeline
   have first := Moves.quiet (t := { s with queue := q }) within (NotesStep.same rfl rfl).1 rfl rfl (.refl _) rfl
   exact first.trans (Moves.handleAll env _ _ first.steps.within (ended.same rfl rfl))
 
-theorem Moves.cancelOne {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (within : ReadWithin cfg s)
-    (ended : s.LogsEnded) (key : Key) : Moves cfg s (s.cancelOne cfg env key) := by
-  unfold PipelineState.cancelOne
+theorem Moves.tellCancel {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (within : ReadWithin cfg s)
+    (ended : s.LogsEnded) (key : Key) : Moves cfg s (s.tellCancel cfg env key) := by
+  unfold PipelineState.tellCancel
   dsimp only
   have queued := Moves.withQueue env within ended (cancel (s.queueEnv cfg env) s.queue key).1
   split
@@ -429,6 +429,16 @@ theorem Moves.cancelOne {cfg : PipelineConfig} (env : PipelineEnv) {s : Pipeline
       (NotesStep.withNotices (ended.withQueue cfg env _) key Notices.close Notices.close_grows).1 rfl rfl (.refl _) rfl
     exact (queued.trans closed).trans (Moves.readNotices closed.steps.within key)
   · exact queued
+
+theorem Moves.cancelTask {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (within : ReadWithin cfg s)
+    (ended : s.LogsEnded) (key : Key) (reason : String) : Moves cfg s (s.cancelTask cfg env key reason).1 :=
+  cancelTask_induct (Moves cfg s ·) (Moves.quiet within (NotesKept.refl cfg s) rfl rfl (.refl _) rfl) fun c =>
+    have first := Moves.quiet (t := { s with cancels := c }) within (NotesStep.same rfl rfl).1 rfl rfl (.refl _) rfl
+    first.trans (Moves.tellCancel (s := { s with cancels := c }) env first.steps.within (ended.same rfl rfl) key)
+
+theorem Moves.cancelOne {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (within : ReadWithin cfg s)
+    (ended : s.LogsEnded) (key : Key) : Moves cfg s (s.cancelOne cfg env key) :=
+  Moves.cancelTask env within ended key unawaitedReason
 
 theorem Moves.cancelEach {cfg : PipelineConfig} (env : PipelineEnv) :
     ∀ (keys : List Key) (s : PipelineState), ReadWithin cfg s → s.LogsEnded →
@@ -566,6 +576,7 @@ theorem Reachable.outcomeWaits {cfg : PipelineConfig} {began : PipelineState} {i
   | awaitOutcome env call i note reached held holds ih =>
     exact (Moves.drive env ih.within reached.logsEnded _ _ fun h => h.awaitOutcome env call held holds).waits ih
   | readNotices key reached ih => exact (Moves.readNotices ih.within key).waits ih
+  | cancelTask env key reason reached _ ih => exact (Moves.cancelTask env ih.within reached.logsEnded key reason).waits ih
   | pass env reached ih => exact (Moves.withQueue env ih.within reached.logsEnded _).waits ih
   | done env _ _ _ reached _ _ _ _ _ _ ih => exact (Moves.withQueue env ih.within reached.logsEnded _).waits ih
   | giveUp env reached ih => exact (Moves.withQueue env ih.within reached.logsEnded _).waits ih
@@ -587,6 +598,8 @@ theorem Reachable.outcomeWaits {cfg : PipelineConfig} {began : PipelineState} {i
     exact (Moves.quiet ih.within (NotesStep.withEmitted _ key _).1 rfl rfl (.refl _) rfl).waits ih
   | reserve key need reached _ ih =>
     exact (Moves.quiet ih.within (NotesStep.reserve _ key need).1 rfl rfl (.refl _) rfl).waits ih
+  | @stop _ _ s reached ih =>
+    exact (Moves.quiet (t := s.stop) ih.within (NotesStep.same rfl rfl).1 rfl rfl (.refl _) rfl).waits ih
   | settle key cost reached _ ih =>
     exact (Moves.quiet ih.within (NotesStep.settle _ key cost).1 rfl rfl (.refl _) rfl).waits ih
   | @poll _ _ s key reached _ _ ih =>
@@ -784,12 +797,12 @@ theorem EndsDecided.withQueue {cfg : PipelineConfig} (env : PipelineEnv) {s : Pi
     exact (h key old).learns ((Moves.withQueue env within ended q).steps.learns within)
       (Nat.le_of_eq (withQueue_notes_length cfg env s ended q))
 
-theorem EndsDecided.cancelOne {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (h : EndsDecided cfg s)
+theorem EndsDecided.tellCancel {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (h : EndsDecided cfg s)
     (within : ReadWithin cfg s) (ended : s.LogsEnded) (tickets : TicketsSent cfg s) (key : Key) :
-    EndsDecided cfg (s.cancelOne cfg env key) := by
+    EndsDecided cfg (s.tellCancel cfg env key) := by
   have queued := h.withQueue env within ended tickets (cancel_suffix (s.queueEnv cfg env) s.queue key)
   have moved := Moves.withQueue env within ended (cancel (s.queueEnv cfg env) s.queue key).1
-  unfold PipelineState.cancelOne
+  unfold PipelineState.tellCancel
   dsimp only
   split
   · have closing := Moves.quiet (cfg := cfg) moved.steps.within
@@ -797,6 +810,19 @@ theorem EndsDecided.cancelOne {cfg : PipelineConfig} (env : PipelineEnv) {s : Pi
     have both := closing.trans (Moves.readNotices closing.steps.within key)
     exact queued.learns (both.steps.learns moved.steps.within) (Nat.le_refl _) rfl
   · exact queued
+
+theorem EndsDecided.cancelTask {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (h : EndsDecided cfg s)
+    (within : ReadWithin cfg s) (ended : s.LogsEnded) (tickets : TicketsSent cfg s) (key : Key) (reason : String) :
+    EndsDecided cfg (s.cancelTask cfg env key reason).1 :=
+  cancelTask_induct (EndsDecided cfg ·) h fun c =>
+    have first := Moves.quiet (t := { s with cancels := c }) within (NotesStep.same rfl rfl).1 rfl rfl (.refl _) rfl
+    EndsDecided.tellCancel (s := { s with cancels := c }) env (h.learns (first.steps.learns within) (Nat.le_refl _) rfl)
+      first.steps.within (ended.same rfl rfl) tickets key
+
+theorem EndsDecided.cancelOne {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (h : EndsDecided cfg s)
+    (within : ReadWithin cfg s) (ended : s.LogsEnded) (tickets : TicketsSent cfg s) (key : Key) :
+    EndsDecided cfg (s.cancelOne cfg env key) :=
+  h.cancelTask env within ended tickets key unawaitedReason
 
 theorem EndsDecided.cancelEach {cfg : PipelineConfig} (env : PipelineEnv) :
     ∀ (keys : List Key) (s : PipelineState), EndsDecided cfg s → ReadWithin cfg s → s.LogsEnded → TicketsSent cfg s →
@@ -996,6 +1022,10 @@ theorem Reachable.endsDecided {cfg : PipelineConfig} {began : PipelineState} {id
     intro apart
     exact (ih apart).learns ((Steps.quiet (NotesStep.reserve _ key need).1 rfl reached.outcomeWaits.within).learns
       reached.outcomeWaits.within) (Nat.le_refl _) rfl
+  | @stop _ _ s reached ih =>
+    intro apart
+    exact (ih apart).learns ((Steps.quiet (s := s) (t := s.stop) (NotesStep.same rfl rfl).1 rfl reached.outcomeWaits.within).learns
+      reached.outcomeWaits.within) (Nat.le_refl _) rfl
   | settle key cost reached _ ih =>
     intro apart
     exact (ih apart).learns ((Steps.quiet (NotesStep.settle _ key cost).1 rfl reached.outcomeWaits.within).learns
@@ -1010,6 +1040,9 @@ theorem Reachable.endsDecided {cfg : PipelineConfig} {began : PipelineState} {id
       · split <;> exact ⟨rfl, rfl, rfl⟩
     exact (ih apart).learns ((Steps.quiet (NotesStep.poll s key).1 same.2.1 reached.outcomeWaits.within).learns
       reached.outcomeWaits.within) (Nat.le_of_eq (by rw [same.1])) (by rw [same.2.2])
+  | cancelTask env key reason reached _ ih =>
+    intro apart
+    exact (ih apart).cancelTask env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent key reason
   | readNotices key reached ih =>
     intro apart
     exact (ih apart).learns ((Steps.readNotices reached.outcomeWaits.within key).learns reached.outcomeWaits.within)

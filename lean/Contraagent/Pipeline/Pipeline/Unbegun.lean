@@ -261,6 +261,21 @@ theorem UnrunAll.withQueue {cfg : PipelineConfig} {began s : PipelineState} (h :
     (ended : s.LogsEnded) (env : PipelineEnv) (q : QueueState) : UnrunAll cfg began (s.withQueue cfg env q) :=
   UnrunAll.handleAll env _ _ (h.same rfl rfl rfl) (ended.same rfl rfl)
 
+theorem UnrunAll.tellCancel {cfg : PipelineConfig} {began s : PipelineState} (h : UnrunAll cfg began s)
+    (ended : s.LogsEnded) (env : PipelineEnv) (key : Key) : UnrunAll cfg began (s.tellCancel cfg env key) := by
+  unfold PipelineState.tellCancel
+  dsimp only
+  split
+  · exact (h.withQueue ended env _).withNotices (ended.withQueue cfg env _) key _ Notices.close_grows
+      fun _ => close_quiet _
+  · exact h.withQueue ended env _
+
+theorem UnrunAll.cancelTask {cfg : PipelineConfig} {began s : PipelineState} (h : UnrunAll cfg began s)
+    (ended : s.LogsEnded) (env : PipelineEnv) (key : Key) (reason : String) :
+    UnrunAll cfg began (s.cancelTask cfg env key reason).1 :=
+  cancelTask_induct (UnrunAll cfg began ·) h fun c =>
+    UnrunAll.tellCancel (s := { s with cancels := c }) (h.same rfl rfl rfl) (ended.same rfl rfl) env key
+
 theorem UnrunAll.cancelEach {cfg : PipelineConfig} {began : PipelineState} (env : PipelineEnv) :
     ∀ (keys : List Key) (s : PipelineState), UnrunAll cfg began s → s.LogsEnded →
       UnrunAll cfg began (keys.foldl (PipelineState.cancelOne cfg env) s) := by
@@ -269,13 +284,7 @@ theorem UnrunAll.cancelEach {cfg : PipelineConfig} {began : PipelineState} (env 
   | nil => intro s h _; exact h
   | cons key rest ih =>
     intro s h ended
-    refine ih _ ?_ (ended.cancelOne cfg env key)
-    unfold PipelineState.cancelOne
-    dsimp only
-    split
-    · exact (h.withQueue ended env _).withNotices (ended.withQueue cfg env _) key _ Notices.close_grows
-        fun _ => close_quiet _
-    · exact h.withQueue ended env _
+    exact ih _ (h.cancelTask ended env key unawaitedReason) (ended.cancelOne cfg env key)
 
 theorem UnrunAll.drive {cfg : PipelineConfig} {began s : PipelineState} (h : UnrunAll cfg began s)
     (ended : s.LogsEnded) (env : PipelineEnv) (driver : FlowDriverState) (made : List Task) :
@@ -359,6 +368,7 @@ theorem Reachable.unrunAll {cfg : PipelineConfig} {began : PipelineState} {ids :
       send_quiet .person text none none _
   | @notify _ _ s key id text reached ih => exact ih.notify reached.logsEnded key id text
   | reserve _ _ _ _ ih => exact ih.same rfl rfl rfl
+  | stop _ ih => exact ih.same rfl rfl rfl
   | settle _ _ _ _ ih => exact ih.same rfl rfl rfl
   | question key attempt session same reached _ begun ih =>
     exact ih.withEmitted reached.logsEnded key _ (Emitted.ask_prefix _ attempt session same) fun un => by
@@ -374,6 +384,7 @@ theorem Reachable.unrunAll {cfg : PipelineConfig} {began : PipelineState} {ids :
   | closeAsks env _ reached ih => exact ih.drive reached.logsEnded env _ _
   | awaitOutcome env _ _ _ reached _ _ ih => exact ih.drive reached.logsEnded env _ _
   | readNotices _ _ ih => exact ih
+  | cancelTask env key reason reached _ ih => exact ih.cancelTask reached.logsEnded env key reason
   | resume env appending _ _ _ _ => exact UnrunAll.fresh cfg _
 
 /-- A task whose life could not begin was not run. In every state a run reaches, of a key whose

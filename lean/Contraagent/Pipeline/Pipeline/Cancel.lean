@@ -6,8 +6,8 @@ import Contraagent.Pipeline.Pipeline.Notices
 A Python task's function runs on a thread, which cannot be stopped; it reads its notices with
 `contraagent.notices()`, whose iteration ends once the task's current life ended
 (`Notices.ask`). When the driver cancels a task that the queue runs, the queue marks it
-(`cancel`), and the run closes the task's notices log (`cancelOne`): the life ends
-(`cancelOne_running`).
+(`cancel`), and the run closes the task's notices log (`tellCancel`): the life ends
+(`tellCancel_running`).
 
 The log then stays closed as long as the marked task runs (`Reachable.cancel_closed`): only a
 task of the key that is queued begins a new life, and in an invocation a key is queued once at most
@@ -136,9 +136,9 @@ theorem CancelClosed.withQueue {cfg : PipelineConfig} {s : PipelineState} (h : C
   have := once old.task.key
   omega
 
-theorem cancelOne_log (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
-    s.queue.log <:+ (s.cancelOne cfg env key).queue.log := by
-  unfold PipelineState.cancelOne
+theorem tellCancel_log (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
+    s.queue.log <:+ (s.tellCancel cfg env key).queue.log := by
+  unfold PipelineState.tellCancel
   dsimp only
   have queued : s.queue.log <:+ (s.withQueue cfg env (cancel (s.queueEnv cfg env) s.queue key).1).queue.log := by
     rw [withQueue_log]
@@ -152,6 +152,30 @@ theorem cancelOne_log (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineSt
   · exact queued
   · exact queued
 
+theorem cancelTask_log (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
+    s.queue.log <:+ (s.cancelTask cfg env key reason).1.queue.log :=
+  cancelTask_induct (s.queue.log <:+ ·.queue.log) (List.suffix_refl _) fun c => tellCancel_log cfg env { s with cancels := c } key
+
+theorem cancelOne_log (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
+    s.queue.log <:+ (s.cancelOne cfg env key).queue.log :=
+  cancelTask_log cfg env s key unawaitedReason
+
+/-- A cancel of the run leaves a queue the queue's description reaches. -/
+theorem tellCancel_queue {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState}
+    (reached : Contraagent.Reachable cfg.queue s.queue) (key : Key) :
+    Contraagent.Reachable cfg.queue (s.tellCancel cfg env key).queue := by
+  unfold PipelineState.tellCancel
+  dsimp only
+  split
+  · exact (withQueue_queue cfg env _ _).reachable (Contraagent.Reachable.cancelled _ _ _ reached)
+  · exact (withQueue_queue cfg env _ _).reachable (Contraagent.Reachable.cancelled _ _ _ reached)
+
+theorem cancelTask_queue {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState}
+    (reached : Contraagent.Reachable cfg.queue s.queue) (key : Key) (reason : String) :
+    Contraagent.Reachable cfg.queue (s.cancelTask cfg env key reason).1.queue :=
+  cancelTask_induct (fun t => Contraagent.Reachable cfg.queue t.queue) reached fun c =>
+    tellCancel_queue (s := { s with cancels := c }) env reached key
+
 theorem cancelEach_log (cfg : PipelineConfig) (env : PipelineEnv) :
     ∀ (keys : List Key) (s : PipelineState), s.queue.log <:+ (keys.foldl (PipelineState.cancelOne cfg env) s).queue.log := by
   intro keys
@@ -160,12 +184,12 @@ theorem cancelEach_log (cfg : PipelineConfig) (env : PipelineEnv) :
   | cons key rest ih => intro s; exact (cancelOne_log cfg env s key).trans (ih _)
 
 /-- A cancel of the driver, as the run gives it to the queue. -/
-theorem CancelClosed.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : CancelClosed cfg s)
+theorem CancelClosed.tellCancel {cfg : PipelineConfig} {s : PipelineState} (h : CancelClosed cfg s)
     (reached : Contraagent.Reachable cfg.queue s.queue) (ended : s.LogsEnded) (env : PipelineEnv) (key : Key)
     {fin : List QueueEvent}
-    (final : (s.cancelOne cfg env key).queue.log <:+ fin) (once : ∀ key, queuedOf key fin ≤ 1) :
-    CancelClosed cfg (s.cancelOne cfg env key) := by
-  unfold PipelineState.cancelOne at final ⊢
+    (final : (s.tellCancel cfg env key).queue.log <:+ fin) (once : ∀ key, queuedOf key fin ≤ 1) :
+    CancelClosed cfg (s.tellCancel cfg env key) := by
+  unfold PipelineState.tellCancel at final ⊢
   dsimp only at final ⊢
   cases found : s.queue.queued.find? (·.task.key == key) with
   | some e =>
@@ -207,6 +231,22 @@ theorem CancelClosed.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : C
       rw [withQueue_running] at mem
       exact h e mem mark
 
+theorem CancelClosed.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : CancelClosed cfg s)
+    (reached : Contraagent.Reachable cfg.queue s.queue) (ended : s.LogsEnded) (env : PipelineEnv) (key : Key)
+    (reason : String) {fin : List QueueEvent}
+    (final : (s.cancelTask cfg env key reason).1.queue.log <:+ fin) (once : ∀ key, queuedOf key fin ≤ 1) :
+    CancelClosed cfg (s.cancelTask cfg env key reason).1 := by
+  revert final
+  exact cancelTask_induct (fun t => t.queue.log <:+ fin → CancelClosed cfg t) (fun _ => h) fun c final =>
+    CancelClosed.tellCancel (s := { s with cancels := c }) h reached (ended.same rfl rfl) env key final once
+
+theorem CancelClosed.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : CancelClosed cfg s)
+    (reached : Contraagent.Reachable cfg.queue s.queue) (ended : s.LogsEnded) (env : PipelineEnv) (key : Key)
+    {fin : List QueueEvent}
+    (final : (s.cancelOne cfg env key).queue.log <:+ fin) (once : ∀ key, queuedOf key fin ≤ 1) :
+    CancelClosed cfg (s.cancelOne cfg env key) :=
+  h.cancelTask reached ended env key unawaitedReason final once
+
 theorem CancelClosed.cancelEach {cfg : PipelineConfig} (env : PipelineEnv) {fin : List QueueEvent}
     (once : ∀ key, queuedOf key fin ≤ 1) :
     ∀ (keys : List Key) (s : PipelineState), CancelClosed cfg s → Contraagent.Reachable cfg.queue s.queue →
@@ -219,13 +259,7 @@ theorem CancelClosed.cancelEach {cfg : PipelineConfig} (env : PipelineEnv) {fin 
     intro s h reached ended final
     simp only [List.foldl_cons] at final ⊢
     have first := h.cancelOne reached ended env key ((cancelEach_log cfg env rest _).trans final) once
-    have queue : Contraagent.Reachable cfg.queue (s.cancelOne cfg env key).queue := by
-      unfold PipelineState.cancelOne
-      dsimp only
-      split
-      · exact (withQueue_queue cfg env _ _).reachable (Contraagent.Reachable.cancelled _ _ _ reached)
-      · exact (withQueue_queue cfg env _ _).reachable (Contraagent.Reachable.cancelled _ _ _ reached)
-    exact ih _ first queue (ended.cancelOne cfg env key) final
+    exact ih _ first (cancelTask_queue env reached key unawaitedReason) (ended.cancelOne cfg env key) final
 
 theorem CancelClosed.drive {cfg : PipelineConfig} {s : PipelineState} (h : CancelClosed cfg s)
     (reached : Contraagent.Reachable cfg.queue s.queue) (ended : s.LogsEnded) (env : PipelineEnv) (driver : FlowDriverState)
@@ -239,7 +273,8 @@ theorem CancelClosed.drive {cfg : PipelineConfig} {s : PipelineState} (h : Cance
     cfg env _)) (List.suffix_refl _)
   · refine CancelClosed.withQueue (s := (s.withDriver cfg env driver)) h reached (ended.same rfl rfl) env
       (QueueState.Arrived.extend _ _ _).toMoved ?_ once
-    have grew := cancelEach_log cfg env (newer s.driver.cancels driver.cancels)
+    have grew := cancelEach_log cfg env
+      ((newer s.driver.sent driver.sent).filter (fun key => (s.cancelOf cfg key).isSome) ++ newer s.driver.cancels driver.cancels)
       ((s.withDriver cfg env driver : PipelineState).withQueue cfg env
         (extend ((s.withDriver cfg env driver : PipelineState).queueEnv cfg env) s.queue
           (made.filter fun task => (newer s.driver.sent driver.sent).contains task.key)))
@@ -406,6 +441,7 @@ theorem Reachable.cancel_closed {cfg : PipelineConfig} {began : PipelineState} {
     · exact (ih apart).withNotices reached.logsEnded key _ (Notices.notify_grows _ _ _ _ _)
         fun ended => by rw [Notices.notify_closed]; exact ended
   | reserve _ _ _ _ ih => intro apart; exact ih apart
+  | stop _ ih => intro apart; exact ih apart
   | settle _ _ _ _ ih => intro apart; exact ih apart
   | question _ _ _ _ _ _ _ ih => intro apart; exact ih apart
   | pollAsk key written reached _ _ ih => intro apart; exact (cancelClosed_asksKeep cfg).pollAsk reached.logsEnded (ih apart) key written
@@ -434,23 +470,27 @@ theorem Reachable.cancel_closed {cfg : PipelineConfig} {began : PipelineState} {
     exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
       ((Reachable.awaitOutcome env call i note reached held holds).queued_once apart)
   | readNotices key reached ih => intro apart; exact ih apart
+  | cancelTask env key reason reached held ih =>
+    intro apart
+    exact (ih apart).cancelTask reached.components.queue reached.logsEnded env key reason (List.suffix_refl _)
+      ((Reachable.cancelTask env key reason reached held).queued_once apart)
   | resume _ _ _ _ _ => intro _ e mem; cases mem
 
 /-! ## What a cancel of a running task does -/
 
 /-- A cancel of a key whose task runs: the queue marks each running task of the key, and the
 run ends the current life of the key's notices. -/
-theorem cancelOne_running (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (ended : s.LogsEnded)
+theorem tellCancel_running (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (ended : s.LogsEnded)
     (key : Key) (runs : s.cancelsRunning key = true) :
-    (∀ e ∈ (s.cancelOne cfg env key).queue.running, e.task.key = key → e.cancelled = true)
-      ∧ Notices.closed ((s.cancelOne cfg env key).noticesOf cfg key) = true := by
+    (∀ e ∈ (s.tellCancel cfg env key).queue.running, e.task.key = key → e.cancelled = true)
+      ∧ Notices.closed ((s.tellCancel cfg env key).noticesOf cfg key) = true := by
   have found : s.queue.queued.find? (·.task.key == key) = none := by
     simp only [cancelsRunning, Bool.and_eq_true, Option.isNone_iff_eq_none] at runs
     exact runs.1
   have running : s.queue.running.any (·.task.key == key) = true := by
     simp only [cancelsRunning, Bool.and_eq_true] at runs
     exact runs.2
-  unfold PipelineState.cancelOne
+  unfold PipelineState.tellCancel
   dsimp only
   rw [runs]
   simp only [↓reduceIte]

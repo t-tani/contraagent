@@ -381,6 +381,22 @@ theorem Holds.withQueue {cfg : PipelineConfig} {Q : Key → List NoticeRow → P
   intro key
   exact keeps.steps key (withQueue_noticesOf cfg env s ended q key) (h key)
 
+theorem Holds.tellCancel {Q : Key → List NoticeRow → Prop} (keeps : NoticesKeep Q) (cfg : PipelineConfig)
+    (env : PipelineEnv) {s : PipelineState} (h : Holds cfg Q s) (ended : s.LogsEnded) (key : Key) :
+    Holds cfg Q (s.tellCancel cfg env key) := by
+  unfold PipelineState.tellCancel
+  dsimp only
+  have queued := h.withQueue ended keeps env (cancel (s.queueEnv cfg env) s.queue key).1
+  split
+  · exact (queued.withNotices (ended.withQueue cfg env _) key _ Notices.close_grows (keeps.close key _ (queued key)) :)
+  · exact queued
+
+theorem Holds.cancelTask {Q : Key → List NoticeRow → Prop} (keeps : NoticesKeep Q) (cfg : PipelineConfig)
+    (env : PipelineEnv) {s : PipelineState} (h : Holds cfg Q s) (ended : s.LogsEnded) (key : Key) (reason : String) :
+    Holds cfg Q (s.cancelTask cfg env key reason).1 :=
+  cancelTask_induct (Holds cfg Q ·) h fun c =>
+    Holds.tellCancel keeps cfg env (s := { s with cancels := c }) h (ended.same rfl rfl) key
+
 theorem Holds.cancelEach {Q : Key → List NoticeRow → Prop} (keeps : NoticesKeep Q) (cfg : PipelineConfig)
     (env : PipelineEnv) : ∀ (keys : List Key) (s : PipelineState), Holds cfg Q s → s.LogsEnded →
       Holds cfg Q (keys.foldl (PipelineState.cancelOne cfg env) s) := by
@@ -389,13 +405,7 @@ theorem Holds.cancelEach {Q : Key → List NoticeRow → Prop} (keeps : NoticesK
   | nil => intro s h _; exact h
   | cons key rest ih =>
     intro s h ended
-    refine ih _ ?_ (ended.cancelOne cfg env key)
-    unfold PipelineState.cancelOne
-    dsimp only
-    have queued := h.withQueue ended keeps env (cancel (s.queueEnv cfg env) s.queue key).1
-    split
-    · exact (queued.withNotices (ended.withQueue cfg env _) key _ Notices.close_grows (keeps.close key _ (queued key)) :)
-    · exact queued
+    exact ih _ (Holds.cancelTask keeps cfg env h ended key unawaitedReason) (ended.cancelOne cfg env key)
 
 theorem Holds.drive {cfg : PipelineConfig} {Q : Key → List NoticeRow → Prop} {s : PipelineState} (h : Holds cfg Q s)
     (ended : s.LogsEnded) (keeps : NoticesKeep Q) (env : PipelineEnv) (driver : FlowDriverState) (made : List Task) :
@@ -526,6 +536,7 @@ theorem Reachable.keeps {cfg : PipelineConfig} {began : PipelineState} {ids : Li
     · exact (ih start).withNotices reached.logsEnded key _ (Notices.notify_grows _ _ _ _ _)
         (keeps.notify key _ _ _ _ _ _ (noticeLife_side s cfg key) (ih start key))
   | reserve _ _ _ _ ih => exact ih start
+  | stop _ ih => exact ih start
   | settle _ _ _ _ ih => exact ih start
   | question _ _ _ _ _ _ _ ih => exact ih start
   | pollAsk key written reached _ _ ih => exact (ih start).pollAsk reached.logsEnded keeps key written
@@ -539,6 +550,7 @@ theorem Reachable.keeps {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | closeAsks env _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | awaitOutcome env _ _ _ reached _ _ ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | readNotices _ _ ih => exact ih start
+  | cancelTask env key reason reached _ ih => exact Holds.cancelTask keeps cfg env (ih start) reached.logsEnded key reason
   | resume _ _ _ _ _ => exact start
 
 /-! ## The invocations of a run -/

@@ -167,20 +167,26 @@ theorem withQueue_arrivals (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipel
     | cons event rest ih => intro s; exact (handle_arrivals cfg env s event).trans (ih _)
   exact ArrivalsFrame.trans (t := { s with queue := q }) ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (each _ _)
 
+theorem tellCancel_arrivals (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
+    ArrivalsFrame s (s.tellCancel cfg env key) := by
+  unfold tellCancel
+  dsimp only
+  split
+  · refine ArrivalsFrame.readNotices ?_ cfg key
+    exact (withQueue_arrivals cfg env s _).trans ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  · exact withQueue_arrivals cfg env s _
+
+theorem cancelTask_arrivals (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
+    ArrivalsFrame s (s.cancelTask cfg env key reason).1 :=
+  cancelTask_induct (ArrivalsFrame s ·) (ArrivalsFrame.refl s) fun c =>
+    ArrivalsFrame.trans (t := { s with cancels := c }) ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (tellCancel_arrivals cfg env _ key)
+
 theorem cancelEach_arrivals (cfg : PipelineConfig) (env : PipelineEnv) :
     ∀ (keys : List Key) (s : PipelineState), ArrivalsFrame s (keys.foldl (cancelOne cfg env) s) := by
   intro keys
   induction keys with
   | nil => intro s; exact ArrivalsFrame.refl s
-  | cons key rest ih =>
-    intro s
-    refine ArrivalsFrame.trans ?_ (ih _)
-    unfold cancelOne
-    dsimp only
-    split
-    · refine ArrivalsFrame.readNotices ?_ cfg key
-      exact (withQueue_arrivals cfg env s _).trans ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-    · exact withQueue_arrivals cfg env s _
+  | cons key rest ih => intro s; exact (cancelTask_arrivals cfg env s key unawaitedReason).trans (ih _)
 
 /-- A call of the driver, past the rows it records: what the run gives the queue of it leaves the
 arrivals log as it was. -/
@@ -504,6 +510,7 @@ theorem Reachable.arrivalsKept {cfg : PipelineConfig} {began : PipelineState} {i
           (unfold FlowDriverState.emitted; split <;> rfl)
       · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | reserve _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | stop _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | settle _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | personNotice _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | notify key id text _ ih =>
@@ -527,6 +534,7 @@ theorem Reachable.arrivalsKept {cfg : PipelineConfig} {began : PipelineState} {i
   | awaitOutcome env _ _ _ _ _ _ ih =>
     exact ih.driveKeeps env (FlowDriverState.OutcomesOnly.quiet (FlowDriverState.awaitOutcome_only _ _ _ _ _)).toKeeps _
   | readNotices key _ ih => exact ih.frame (readNotices_arrivals _ cfg key)
+  | cancelTask env key reason _ _ ih => exact ih.frame (cancelTask_arrivals cfg env _ key reason)
   | resume env appending _ _ _ _ => exact resume_arrivalsKept cfg env _ appending
 
 /-- What a driver step takes the run to keeps the frame of the run: the driver's own call
@@ -555,6 +563,7 @@ theorem Reachable.arrivals_began {cfg : PipelineConfig} {began : PipelineState} 
   | ask _ _ _ _ _ ih => exact ih
   | emit _ _ _ _ _ _ ih => exact ih
   | reserve _ _ _ _ ih => exact ih
+  | stop _ ih => exact ih
   | settle _ _ _ _ ih => exact ih
   | personNotice _ _ _ ih => exact ih
   | notify key id text _ ih => rcases notify_cases cfg _ key id text with is | is <;> rw [is] <;> exact ih
@@ -564,6 +573,9 @@ theorem Reachable.arrivals_began {cfg : PipelineConfig} {began : PipelineState} 
   | @answer _ _ s key number text _ ih => rw [(answer_step cfg s key number text).shape]; exact ih
   | @closeAsked _ _ s env ready now lost _ ih => rw [(closeAsked_step cfg s env ready now lost).shape]; exact ih
   | readNotices _ _ ih => exact ih
+  | cancelTask env key reason _ _ ih =>
+    exact ⟨(cancelTask_arrivals cfg env _ key reason).records.trans ih.1,
+      (cancelTask_arrivals cfg env _ key reason).replay.trans ih.2⟩
   | _ => rename_i ih
          exact ⟨(drive_arrivals cfg _ _ _ _).records.trans ih.1, (drive_arrivals cfg _ _ _ _).replay.trans ih.2⟩
 
@@ -657,6 +669,10 @@ theorem Reachable.started_logged {cfg : PipelineConfig} {began : PipelineState} 
     rw [(withQueue_arrivals cfg env _ _).startedKeys] at mem
     rw [withQueue_log]
     exact startedOf_suffix (giveUp_suffix _ _) (ih key mem)
+  | @cancelTask _ _ s env key reason _ _ ih =>
+    intro other mem
+    rw [(cancelTask_arrivals cfg env _ key reason).startedKeys] at mem
+    exact startedOf_suffix (cancelTask_suffix cfg env s key reason) (ih other mem)
   | take _ _ _ _ _ _ ih => exact ih
   | ask _ _ _ _ _ ih => exact ih
   | emit _ _ _ _ _ _ ih => exact ih
@@ -670,6 +686,7 @@ theorem Reachable.started_logged {cfg : PipelineConfig} {began : PipelineState} 
         exact ih other (kept ▸ mem)
       · exact ih
   | reserve _ _ _ _ ih => exact ih
+  | stop _ ih => exact ih
   | settle _ _ _ _ ih => exact ih
   | personNotice _ _ _ ih => exact ih
   | notify key id text _ ih => rcases notify_cases cfg _ key id text with is | is <;> rw [is] <;> exact ih
@@ -879,8 +896,9 @@ theorem startedOf_false {log : List QueueEvent} {key : Key}
   | _ => simp at its
 
 /-- A key whose results the driver keeps or gave include a skipped one has a skipped result. -/
-theorem skippedOf_of_mem {d : FlowDriverState} {key : Key} {n m : Nat}
-    (mem : ({ key := key, stop := Stop.skipped, emitted := n, asked := m } : FlowResult) ∈ d.resultsOf key) :
+theorem skippedOf_of_mem {d : FlowDriverState} {key : Key} {n m : Nat} {reason : Option String}
+    (mem : ({ key := key, stop := Stop.skipped, emitted := n, asked := m, reason := reason } : FlowResult)
+      ∈ d.resultsOf key) :
     d.skippedOf key = true := by
   obtain ⟨held, _⟩ := FlowDriverState.mem_resultsOf.mp mem
   unfold FlowDriverState.skippedOf
@@ -1407,7 +1425,7 @@ theorem handle_gave (cfg : PipelineConfig) (env : PipelineEnv) (u : PipelineStat
   rcases handle_cases cfg env u ended e with ⟨_, _, _, _⟩ | ⟨y, key, fails, _, _, driver, _, _, _, is⟩
   · cases e with
     | finished result =>
-      show u.driver.gave <+: (FlowDriverState.followUp u.replay u.driver (u.resultOf cfg env result)).gave
+      show u.driver.gave <+: (FlowDriverState.followUp u.replay u.driver (u.withCancel cfg (u.resultOf cfg env result))).gave
       rw [(FlowDriverState.followUp_quiet u.replay u.driver _).sameGave]
       exact List.prefix_refl _
     | asked task number =>
@@ -1449,9 +1467,9 @@ theorem Gives.withQueue {cfg : PipelineConfig} (env : PipelineEnv) {s : Pipeline
   have first := Gives.quiet (t := { s with queue := q }) within (NotesStep.same rfl rfl).1 rfl rfl (List.prefix_refl _)
   exact first.trans (Gives.handleAll env _ _ first.steps.within (ended.same rfl rfl))
 
-theorem Gives.cancelOne {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (within : ReadWithin cfg s)
-    (ended : s.LogsEnded) (key : Key) : Gives cfg s (s.cancelOne cfg env key) := by
-  unfold PipelineState.cancelOne
+theorem Gives.tellCancel {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (within : ReadWithin cfg s)
+    (ended : s.LogsEnded) (key : Key) : Gives cfg s (s.tellCancel cfg env key) := by
+  unfold PipelineState.tellCancel
   dsimp only
   have queued := Gives.withQueue env within ended (cancel (s.queueEnv cfg env) s.queue key).1
   split
@@ -1460,6 +1478,16 @@ theorem Gives.cancelOne {cfg : PipelineConfig} (env : PipelineEnv) {s : Pipeline
       (List.prefix_refl _)
     exact (queued.trans closed).trans (Gives.readNotices closed.steps.within key)
   · exact queued
+
+theorem Gives.cancelTask {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (within : ReadWithin cfg s)
+    (ended : s.LogsEnded) (key : Key) (reason : String) : Gives cfg s (s.cancelTask cfg env key reason).1 :=
+  cancelTask_induct (Gives cfg s ·) (Gives.quiet within (NotesKept.refl cfg s) rfl rfl (List.prefix_refl _)) fun c =>
+    have first := Gives.quiet (t := { s with cancels := c }) within (NotesStep.same rfl rfl).1 rfl rfl (List.prefix_refl _)
+    first.trans (Gives.tellCancel (s := { s with cancels := c }) env first.steps.within (ended.same rfl rfl) key)
+
+theorem Gives.cancelOne {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (within : ReadWithin cfg s)
+    (ended : s.LogsEnded) (key : Key) : Gives cfg s (s.cancelOne cfg env key) :=
+  Gives.cancelTask env within ended key unawaitedReason
 
 theorem Gives.cancelEach {cfg : PipelineConfig} (env : PipelineEnv) :
     ∀ (keys : List Key) (s : PipelineState), ReadWithin cfg s → s.LogsEnded →
@@ -1614,6 +1642,9 @@ theorem Reachable.outcomes_given {cfg : PipelineConfig} {began : PipelineState} 
       (FlowDriverState.OutcomesOnly.quiet (FlowDriverState.awaitOutcome_only _ _ _ _ _)).toKeeps _).given
       (ih reached.outcomeWaits.within)
   | readNotices key reached ih => exact OutcomesGiven.readNotices _ cfg key
+  | cancelTask env key reason reached _ ih =>
+    exact (Gives.cancelTask env reached.outcomeWaits.within reached.logsEnded key reason).given
+      (ih reached.outcomeWaits.within)
   | pass env reached ih =>
     exact (Gives.withQueue env reached.outcomeWaits.within reached.logsEnded _).given (ih reached.outcomeWaits.within)
   | done env _ _ _ reached _ _ _ _ _ _ ih =>
@@ -1644,6 +1675,9 @@ theorem Reachable.outcomes_given {cfg : PipelineConfig} {began : PipelineState} 
       (List.prefix_refl _)).given (ih reached.outcomeWaits.within)
   | reserve key need reached _ ih =>
     exact (Gives.quiet reached.outcomeWaits.within (NotesStep.reserve _ key need).1 rfl rfl
+      (List.prefix_refl _)).given (ih reached.outcomeWaits.within)
+  | @stop _ _ s reached ih =>
+    exact (Gives.quiet (s := s) (t := s.stop) reached.outcomeWaits.within (NotesStep.same rfl rfl).1 rfl rfl
       (List.prefix_refl _)).given (ih reached.outcomeWaits.within)
   | settle key cost reached _ ih =>
     exact (Gives.quiet reached.outcomeWaits.within (NotesStep.settle _ key cost).1 rfl rfl
@@ -1897,6 +1931,10 @@ theorem Reachable.outcomesSourced {cfg : PipelineConfig} {began : PipelineState}
   | readNotices key reached ih =>
     exact ih.frame (readNotices_arrivals _ cfg key) (Steps.readNotices reached.outcomeWaits.within key).kept
       (fun _ held => held)
+  | cancelTask env key reason reached _ ih =>
+    exact ih.frame (cancelTask_arrivals cfg env _ key reason)
+      (Moves.cancelTask env reached.outcomeWaits.within reached.logsEnded key reason).steps.kept
+      (fun _ held => by rw [cancelTask_graph]; exact held)
   | pass env reached ih =>
     exact ih.frame (withQueue_arrivals cfg env _ _) (Gives.withQueue env reached.outcomeWaits.within reached.logsEnded _).steps.kept
       (by rw [withQueue_graph]; exact fun _ held => held)
@@ -1924,6 +1962,9 @@ theorem Reachable.outcomesSourced {cfg : PipelineConfig} {began : PipelineState}
     exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (NotesStep.withEmitted _ key _).1 (fun _ held => held)
   | reserve key need reached _ ih =>
     exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (NotesStep.reserve _ key need).1 (fun _ held => held)
+  | @stop _ _ s reached ih =>
+    exact ih.frame (⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ : ArrivalsFrame s s.stop)
+      (NotesStep.same (cfg := cfg) (s := s) (t := s.stop) rfl rfl).1 (fun _ held => held)
   | settle key cost reached _ ih =>
     exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (NotesStep.settle _ key cost).1 (fun _ held => held)
   | @poll _ _ s key reached _ _ ih =>

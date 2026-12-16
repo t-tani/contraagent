@@ -61,10 +61,10 @@ theorem ResultsKept.arrived {cfg : PipelineConfig} {s : PipelineState} (h : Resu
 
 /-- A cancel of the driver, as the run gives it to the queue: of a queued task, the result
 `cancelled`, which is not ok. -/
-theorem ResultsKept.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : ResultsKept cfg.queue.retryOn s.queue.log)
-    (env : PipelineEnv) (key : Key) : ResultsKept cfg.queue.retryOn (s.cancelOne cfg env key).queue.log := by
-  have queue : (s.cancelOne cfg env key).queue.log = (cancel (s.queueEnv cfg env) s.queue key).1.log := by
-    unfold PipelineState.cancelOne
+theorem ResultsKept.tellCancel {cfg : PipelineConfig} {s : PipelineState} (h : ResultsKept cfg.queue.retryOn s.queue.log)
+    (env : PipelineEnv) (key : Key) : ResultsKept cfg.queue.retryOn (s.tellCancel cfg env key).queue.log := by
+  have queue : (s.tellCancel cfg env key).queue.log = (Contraagent.cancel (s.queueEnv cfg env) s.queue key).1.log := by
+    unfold PipelineState.tellCancel
     dsimp only
     split <;> exact withQueue_log _ _ _ _
   rw [queue]
@@ -78,6 +78,16 @@ theorem ResultsKept.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : Re
     cases runs : s.queue.running.any (·.task.key == key) with
     | true => rw [cancel_running _ s.queue key found runs]; exact h
     | false => rw [cancel_idle _ s.queue key found runs]; exact h
+
+theorem ResultsKept.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : ResultsKept cfg.queue.retryOn s.queue.log)
+    (env : PipelineEnv) (key : Key) (reason : String) :
+    ResultsKept cfg.queue.retryOn (s.cancelTask cfg env key reason).1.queue.log :=
+  cancelTask_induct (fun t => ResultsKept cfg.queue.retryOn t.queue.log) h fun c =>
+    ResultsKept.tellCancel (s := { s with cancels := c }) h env key
+
+theorem ResultsKept.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : ResultsKept cfg.queue.retryOn s.queue.log)
+    (env : PipelineEnv) (key : Key) : ResultsKept cfg.queue.retryOn (s.cancelOne cfg env key).queue.log :=
+  h.cancelTask env key unawaitedReason
 
 theorem ResultsKept.cancelEach {cfg : PipelineConfig} (env : PipelineEnv) :
     ∀ (keys : List Key) (s : PipelineState), ResultsKept cfg.queue.retryOn s.queue.log →
@@ -146,6 +156,7 @@ theorem Reachable.results_kept {cfg : PipelineConfig} {began : PipelineState} {i
   | personNotice _ _ _ ih => exact ih
   | notify key id text _ ih => rcases notify_cases cfg _ key id text with is | is <;> rw [is] <;> exact ih
   | reserve _ _ _ _ ih => exact ih
+  | stop _ ih => exact ih
   | settle _ _ _ _ ih => exact ih
   | question _ _ _ _ _ _ _ ih => exact ih
   | @pollAsk _ _ s key written _ _ _ ih => rw [(pollAsk_step cfg s key written).shape]; exact ih
@@ -154,6 +165,7 @@ theorem Reachable.results_kept {cfg : PipelineConfig} {began : PipelineState} {i
   | @closeAsked _ _ s env ready now lost _ ih => rw [(closeAsked_step cfg s env ready now lost).shape]; exact ih
   | resume _ _ _ _ _ _ => intro _ _ mem; cases mem
   | readNotices _ _ ih => exact ih
+  | cancelTask env key reason _ _ ih => exact ih.cancelTask env key reason
   | _ => rename_i ih; exact ih.drive _ _ _
 
 /-- In every state a run reaches, when the ids `uuid4` made in the current invocation do not

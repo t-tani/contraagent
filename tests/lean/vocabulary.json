@@ -30,4 +30,5 @@
   "launch_failed",
   "invalid_output",
   "invalid_input",
-  "credential_mismatch"]}
+  "credential_mismatch"],
+ "cancelReasons": ["unawaited"]}

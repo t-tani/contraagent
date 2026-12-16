@@ -5,6 +5,7 @@ import Contraagent.Runs.Emitted
 import Contraagent.Runs.Files
 import Contraagent.Runs.Spend
 import Contraagent.Runs.Arrivals
+import Contraagent.Runs.Cancels
 import Contraagent.Backends.Launch
 import Contraagent.Execution.Run
 import Contraagent.Execution.Journal
@@ -17,10 +18,10 @@ What `Pipeline.run_async` of `src/contraagent/_internal/pipeline/pipeline.py` jo
 queue (`Dispatch/Queue.lean`), the flow driver (`Dispatch/Flow.lean`), the task graph
 (`Pipeline/Graph.lean`), the notices of each task (`Runs/Notices.lean`), the emitted rows of
 each task (`Runs/Emitted.lean`), the run spend cap (`Backends/Launch.lean`) with its spend log
-(`Runs/Spend.lean`), the arrivals log (`Runs/Arrivals.lean`), and the journal (`Execution/Run.lean`,
-`Execution/Journal.lean`), with the in-flight markers that a resume reads beside it. The journal, each
-task's notices, each task's emitted rows, the spend log and the arrivals log are logs of the run
-(`Runs/Files.lean`). The state of a run holds
+(`Runs/Spend.lean`), the arrivals log (`Runs/Arrivals.lean`), the cancels log (`Runs/Cancels.lean`),
+and the journal (`Execution/Run.lean`, `Execution/Journal.lean`), with the in-flight markers that a
+resume reads beside it. The journal, each task's notices, each task's emitted rows, the spend log, the
+arrivals log and the cancels log are logs of the run (`Runs/Files.lean`). The state of a run holds
 the state of each of these as its own description defines it, and changes it only through that
 description's functions. What the pipeline adds is the wiring between them, and the little state
 the wiring keeps.
@@ -133,7 +134,7 @@ it is that outcome as the run knows it, from the rows of the log that the run re
 A row that hands the notice is one a hook of the task appends in another process, so the run knows it
 only once it reads the log: it reads a key's log to its end as it writes the notices it holds for the
 key (`place`), as it sends a notice of flow code to the key's task (`notify`), as it closes the log of
-a running task it cancels (`cancelOne`), and as the queue's poll reads it (`readNotices`). Flow code awaits an outcome through the driver
+a running task it cancels (`tellCancel`), and as the queue's poll reads it (`readNotices`). Flow code awaits an outcome through the driver
 (`FlowDriver.awaitOutcome`): the wait ends at once when the run knows the outcome, and else in the
 step that lets the run know it, which tells the driver (`FlowDriver.decided`). Flow code may also add
 the outcome as a source of an `Arrivals`, by the notice's handle: the driver names it by its task's
@@ -182,9 +183,29 @@ every invocation of the run. It begins a new queue, a new driver and a new graph
 builds again, and closes every notices log, before anything is queued. A journal that cannot be
 read stops the run (`Journal.read`, `foundRows`): no invocation begins.
 
-The journal, the markers, the notices, the emitted rows, the spend log and the arrivals log are
-files of the run directory, and stay as they are across invocations. The notices and the emitted rows are held by
+A cancel is a fact the run records (`cancelTask`). Flow code cancels a task through what its task
+call returned (`Pending.cancel(reason)`), and the driver cancels a `Task.cancellable` task that no
+flow call waits for any more, for the reason `unawaited` (`cancelOne`); the run does both alike. It
+appends the cancel's row to the cancels log, every byte of it, before it tells the queue
+(`tellCancel`), and tells the queue nothing when the append fails (`PipelineEnv.cancelFails`): the run
+is then as it was, and flow code's call raises. A cancel of a task whose result the driver holds is
+late and changes nothing, and one of a key the log has a row of appends nothing. As the queue reports
+a task's end, the run gives the driver the result with the reason the cancels log records of its key,
+when it records one (`withCancel`): the flow code gets the cancel in place of the result, whatever
+the queue reported after the row, an ok result of an attempt that ended as the cancel came included;
+the attempt's journal row records that result as it is. The cancels log stays across invocations,
+and a task whose cancel an earlier invocation recorded is cancelled on the queue in the step that
+gives it to the queue (`drive`), before any pass may start it, and the flow code gets the recorded
+cancel.
+
+The journal, the markers, the notices, the emitted rows, the spend log, the arrivals log and the
+cancels log are files of the run directory, and stay as they are across invocations. The notices and the emitted rows are held by
 key: a key with no entry has an empty log.
+
+The run stops (`stop`): a signal, `contraagent stop`, or the cut of the run's end begins its teardown,
+whose steps follow as the run makes them (the flow calls cancelled and closed, the tasks ending). From
+then on to the next resume the run is stopping (`PipelineState.stopping`), and it records no cancel:
+what the teardown stops is no cancel, and the next resume runs it again.
 
 Left out: how `task_of` computes what the graph's description leaves out of a task (its params,
 its fingerprint, its claims, its priority and its time boxes), which the outside answers as the
@@ -197,7 +218,9 @@ goes on, which leaves a line cut short that no reader reads as a row (of a `char
 full disk refused, `Runs/Spend/Lost.lean` shows what a resume counts), so a begin of a life that
 fails is described as one that writes its `began` row whole or nothing
 (`PipelineEnv.beginFails`, `PipelineEnv.beganWritten`), an answer of flow code whose append
-fails as a step that changes nothing (`answerFailed`), an answer with no value whose append
+fails as a step that changes nothing (`answerFailed`), a cancel's row whose append fails as one that
+appends nothing (`PipelineEnv.cancelFails`; the code truncates the log back), a power loss that cuts
+the write of a cancel's row, an answer with no value whose append
 fails as one that appends nothing (`pollAsk`'s `written`, `closeAsked`'s `lost`), and the append of
 the notices of flow code the run held as one that appends nothing (`PipelineEnv.placeFails`); a
 marker that
@@ -216,7 +239,7 @@ answer came (`Execution/Runner.lean`'s `RetryConfig.continued`); which round of 
 launch a reservation and a settle belong to, and the wait of a reservation that does not fit
 (`Execution/Runner.lean` describes the rounds; here a reservation and a settle are steps of a
 task that runs, and a wait changes nothing); a resume given another run spend cap (the
-description holds one cap for the run); the run's end, its signals and its teardown, which
+description holds one cap for the run); what the run's teardown does beyond its steps, which
 closes every notices log; and a run that resumes from another (`resume_from`). `lean/README.md`
 ("What stays outside the proofs") says why none of these changes a theorem.
 -/
@@ -230,9 +253,9 @@ namespace Contraagent
 most questions (`max_asks`). `maxNotices key`,
 `maxLength key`: the caps of the notices flow code sends that task, its kind's (`notice_caps`).
 `maxRunSpend`: the run spend cap (`max_run_spend_usd`), `none` for none.
-`format`, `noticeFormat`, `emittedFormat`, `spendFormat`, `arrivalsFormat`: how a row of the journal,
-of a notices log, of an emitted rows log, of the spend log and of the arrivals log is written as a
-line of its log and read back (`RowFormat`). -/
+`format`, `noticeFormat`, `emittedFormat`, `spendFormat`, `arrivalsFormat`, `cancelFormat`: how a row
+of the journal, of a notices log, of an emitted rows log, of the spend log, of the arrivals log and of
+the cancels log is written as a line of its log and read back (`RowFormat`). -/
 structure PipelineConfig where
   queue : QueueConfig
   format : RowFormat JournalRow
@@ -240,6 +263,7 @@ structure PipelineConfig where
   emittedFormat : RowFormat EmittedRow
   spendFormat : RowFormat SpendRow
   arrivalsFormat : RowFormat ArrivalRow
+  cancelFormat : RowFormat CancelRow
   emits : Key → Bool
   maxEmitted : Key → Option Nat
   maxAsks : Key → Option Nat := fun _ => none
@@ -274,7 +298,9 @@ fails, whether its `began` row reached the file whole before it failed, as when 
 the write raises. `placeFails key`: as the task of `key` starts, ends or is deferred in the step,
 whether the append of the rows of the notices of flow code the run holds for it fails while the run
 goes on (a full disk); the run writes them as one append, so none of them is a row of the log
-(`place`). -/
+(`place`). `cancelFails key`: as the run cancels the task of `key` in the step, whether the append of
+the cancel's row to the cancels log fails while the run goes on (a full disk); the run then truncates
+the log to the length it had, so it gains no line, and tells the queue nothing (`cancelTask`). -/
 structure PipelineEnv where
   queue : QueueEnv
   now : Time
@@ -294,6 +320,7 @@ structure PipelineEnv where
   beginFails : Key → Bool := fun _ => false
   beganWritten : Key → Bool := fun _ => false
   placeFails : Key → Bool := fun _ => false
+  cancelFails : Key → Bool := fun _ => false
 
 /-- A notice flow code sent the task of `key` in the current invocation, as the run keeps it for
 flow code to await (`NoticeHandle`): its id and its text, and `ticket`, its number in the key's
@@ -331,7 +358,11 @@ made of its last attempt in the current invocation, whether or not the append wr
 (`Journal.attempt_of`), the latest first. `notes`: the notices flow code sent in the current
 invocation, in the order sent, each as the run keeps it for flow code to await (`FlowNotice`);
 flow code's handle of a notice is its place in the list. `noticesRead`: of each key, how many rows of
-its notices log the run read in the current invocation, the first ones (`readNotices`). -/
+its notices log the run read in the current invocation, the first ones (`readNotices`). `cancels`: the
+cancels log, `cancels.jsonl` (`Runs/Cancels.lean`). `stopping`: the run is stopping, from the step that
+stops it (`stop`: a signal, `contraagent stop`, or the cut of the run's end) to the end of the
+invocation; the run records no cancel while it stops (`cancelTask`), so what its teardown stops is no
+cancel. -/
 structure PipelineState where
   queue : QueueState := {}
   driver : FlowDriverState := ({} : FlowDriverState).attach
@@ -353,6 +384,8 @@ structure PipelineState where
   attempted : List (Key × String) := []
   notes : List FlowNotice := []
   noticesRead : List (Key × Nat) := []
+  cancels : Log := {}
+  stopping : Bool := false
   deriving Repr
 
 /-- What the graph decides of a task (`GraphNode.task`): its kind, its unit, its key, the tasks
@@ -552,6 +585,28 @@ def resultOf (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (res
       emitted := if (s.polled.lookup result.task.key).isSome then lifeRows (s.emittedOf cfg result.task.key) else 0
       asked := if (s.polled.lookup result.task.key).isSome then lifeAsks (s.emittedOf cfg result.task.key) else 0 }
 
+/-- The rows of the cancels log, as a reader reads them. -/
+def cancelsOf (s : PipelineState) (cfg : PipelineConfig) : List CancelRow :=
+  s.cancels.rows cfg.cancelFormat
+
+/-- The reason of the cancel of the task of `key` that the cancels log records, in the current
+invocation or in an earlier one (`Cancels.reason_of`); `none` when it records none. -/
+def cancelOf (s : PipelineState) (cfg : PipelineConfig) (key : Key) : Option String :=
+  Cancels.reasonOf (s.cancelsOf cfg) key
+
+/-- The result the driver keeps of a task that finished, as the run gives it (`_Wiring.follow_up`):
+of a key whose cancel the cancels log records, the cancel, `result` with the reason the log records,
+whatever the queue reported; of any other key, `result`. -/
+def withCancel (s : PipelineState) (cfg : PipelineConfig) (result : FlowResult) : FlowResult :=
+  match s.cancelOf cfg result.key with
+  | some reason => { result with reason := some reason }
+  | none => result
+
+/-- Whether the driver holds a result of the task of `key`, kept or given to the flow code
+(`FlowDriver.results`, `replayed`, `done`): the task of the key finished, and its result came. -/
+def resultHeld (s : PipelineState) (key : Key) : Bool :=
+  (s.driver.results ++ s.driver.replayed.map (·.2.2) ++ s.driver.done).any (·.key == key)
+
 /-- Whether the queue's log tells of the task of `key` as finished with stop `skipped`: a resume
 skipped it in the current invocation. -/
 def skippedKey (s : PipelineState) (key : Key) : Bool :=
@@ -631,7 +686,7 @@ of each notice whose outcome it knows then (`FlowDriver.decided`), which ends ev
 outcomes and gives the flow code each of them it did not give, as the item of an `Arrivals` that has
 it as a source (`knownOutcomes`). The run reads it as it writes the notices it holds (`place`), as it
 sends a notice of flow code (`notify`), as it closes the log of a running task it cancels
-(`cancelOne`), and as the queue's poll reads it. -/
+(`tellCancel`), and as the queue's poll reads it. -/
 def readNotices (s : PipelineState) (cfg : PipelineConfig) (key : Key) : PipelineState :=
   let read := { s with noticesRead := (key, (s.noticesOf cfg key).length) :: s.noticesRead.filter (·.1 != key) }
   { read with driver := read.driver.decided (read.knownHandles cfg) (read.knownOutcomes cfg) }
@@ -752,7 +807,8 @@ def handle (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) : Queu
   | .deferred task _ =>
     (((s.finishLife cfg task.key).withNotices cfg task.key Notices.close).unmarkDeferred task.key).place cfg task.key
       (env.placeFails task.key)
-  | .finished result => { s with driver := FlowDriverState.followUp s.replay s.driver (s.resultOf cfg env result) }
+  | .finished result =>
+    { s with driver := FlowDriverState.followUp s.replay s.driver (s.withCancel cfg (s.resultOf cfg env result)) }
   | .asked task number => s.wakeAnswered cfg task.key number
   | _ => s
 
@@ -766,13 +822,48 @@ runs. -/
 def cancelsRunning (s : PipelineState) (key : Key) : Bool :=
   (s.queue.queued.find? (·.task.key == key)).isNone && s.queue.running.any (·.task.key == key)
 
-/-- The driver cancels the task of `key` on the queue (`queue.cancel`). A cancel of a task
+/-- The run tells the queue to cancel the task of `key` (`queue.cancel`). A cancel of a task
 that runs closes its notices (the runner's cancel), and the run reads the key's log to its end and
 tells the driver of the outcomes it knows (`readNotices`). -/
-def cancelOne (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) : PipelineState :=
+def tellCancel (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) : PipelineState :=
   let marked := s.cancelsRunning key
   let s := s.withQueue cfg env (cancel (s.queueEnv cfg env) s.queue key).1
   if marked then (s.withNotices cfg key Notices.close).readNotices cfg key else s
+
+/-- What a cancel of a task gives the code that asked for it (`Pending.cancel`): `recorded`, the cancel
+holds, its row in the cancels log, appended now or before (`True`); `late`, the driver holds the task's
+result, which the cancel leaves as it is, and no row is appended (`False`); `stopping`, the run is
+stopping, and no row is appended and nothing cancelled (`False`); `failed`, the row could not be written,
+nothing is cancelled, and the call raises. -/
+inductive CancelReply where
+  | recorded
+  | late
+  | stopping
+  | failed
+  deriving DecidableEq, Repr
+
+/-- The run cancels the task of `key` for `reason` (`_Wiring.cancel`), its row first. When the driver
+holds the task's result, the cancel is late: nothing changes. When the cancels log has a row of the key,
+the cancel holds already: the run tells the queue, and appends nothing. While the run is stopping
+(`stopping`), it appends no row and tells the queue nothing. Else it appends the cancel's row
+to the cancels log, every byte of it, and then tells the queue (`tellCancel`); when the append fails
+(`PipelineEnv.cancelFails`), the run truncates the log to the length it had and tells the queue nothing:
+the run is as it was, and the code that asked for the cancel gets an error. -/
+def cancelTask (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
+    PipelineState × CancelReply :=
+  if s.resultHeld key then (s, .late)
+  else if (s.cancelOf cfg key).isSome then (s.tellCancel cfg env key, .recorded)
+  else if s.stopping then (s, .stopping)
+  else if env.cancelFails key then (s, .failed)
+  else
+    ({ s with cancels := s.cancels.changeRows cfg.cancelFormat (Cancels.add key reason) }.tellCancel cfg env key,
+      .recorded)
+
+/-- The driver cancels the task of `key` on the queue (`queue.cancel`): a `Task.cancellable` task that no
+flow call waits for any more, which the run cancels for the reason `unawaited`, its row first
+(`cancelTask`). -/
+def cancelOne (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) : PipelineState :=
+  (s.cancelTask cfg env key unawaitedReason).1
 
 /-- The rows of the arrivals log that a call of the driver took it to `driver` to record: the items
 `Arrivals` gave that the driver took to record (`arrivalRows`), but those of an `Arrivals` a row of
@@ -798,12 +889,15 @@ abbrev withDriver (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState)
 
 /-- A call of the driver took it to `driver`, given the tasks `made` that its step made: the run
 records the items the driver took to record (`withDriver`), then the queue is extended with the
-task of `made` of each key the driver added to `sent`, then each key it added to `cancels` is
-cancelled on the queue. Only a task call makes a task. -/
+task of `made` of each key the driver added to `sent`, then each key it added to `sent` whose cancel
+the cancels log records is cancelled on the queue, and then each key it added to `cancels`, its row
+first (`cancelOne`): a task whose cancel an earlier invocation recorded is cancelled on the queue in the
+step that gives it to the queue, before any pass may start it, and the driver gets the recorded cancel
+as its result. Only a task call makes a task. -/
 def drive (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (driver : FlowDriverState)
     (made : List Task := []) : PipelineState :=
   let sent := newer s.driver.sent driver.sent
-  let cancels := newer s.driver.cancels driver.cancels
+  let cancels := sent.filter (fun key => (s.cancelOf cfg key).isSome) ++ newer s.driver.cancels driver.cancels
   let s := s.withDriver cfg env driver
   let s := s.withQueue cfg env (extend (s.queueEnv cfg env) s.queue (made.filter fun task => sent.contains task.key))
   cancels.foldl (cancelOne cfg env) s
@@ -1025,7 +1119,13 @@ def resume (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appen
     arrivalsLost := []
     attempted := []
     notes := []
-    noticesRead := [] }
+    noticesRead := []
+    stopping := false }
+
+/-- The run begins to stop (`_Wiring.stop`): a signal, `contraagent stop`, or the cut of the run's end.
+Its teardown follows as the steps the run makes: the flow calls are cancelled and closed
+(`FlowDriver.cancelRest`, `closeRest`), and its tasks end; the run records no cancel from then on. -/
+def stop (s : PipelineState) : PipelineState := { s with stopping := true }
 
 /-- Whether the task of `key` runs. -/
 def runs (s : PipelineState) (key : Key) : Bool :=

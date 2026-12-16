@@ -788,10 +788,10 @@ theorem withQueue_same (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineS
   rfl
 
 /-- The cancel of a key, as the run gives it to the queue. -/
-theorem KeptLife.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s)
+theorem KeptLife.tellCancel {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s)
     (logged : QueuedLogged s) (reached : Contraagent.Reachable cfg.queue s.queue) (env : PipelineEnv) (key : Key) :
-    KeptLife cfg (s.cancelOne cfg env key) ∧ QueuedLogged (s.cancelOne cfg env key) := by
-  unfold PipelineState.cancelOne
+    KeptLife cfg (s.tellCancel cfg env key) ∧ QueuedLogged (s.tellCancel cfg env key) := by
+  unfold PipelineState.tellCancel
   dsimp only
   cases found : s.queue.queued.find? (·.task.key == key) with
   | some e =>
@@ -832,6 +832,18 @@ theorem KeptLife.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : KeptL
       rw [cancel_idle _ s.queue key found runs, withQueue_same cfg env s s.queue rfl]
       exact ⟨h, logged⟩
 
+theorem KeptLife.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s)
+    (logged : QueuedLogged s) (reached : Contraagent.Reachable cfg.queue s.queue) (env : PipelineEnv) (key : Key)
+    (reason : String) :
+    KeptLife cfg (s.cancelTask cfg env key reason).1 ∧ QueuedLogged (s.cancelTask cfg env key reason).1 :=
+  cancelTask_induct (fun t => KeptLife cfg t ∧ QueuedLogged t) ⟨h, logged⟩ fun c =>
+    KeptLife.tellCancel (s := { s with cancels := c }) (h.same rfl rfl rfl rfl) logged reached env key
+
+theorem KeptLife.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s)
+    (logged : QueuedLogged s) (reached : Contraagent.Reachable cfg.queue s.queue) (env : PipelineEnv) (key : Key) :
+    KeptLife cfg (s.cancelOne cfg env key) ∧ QueuedLogged (s.cancelOne cfg env key) :=
+  h.cancelTask logged reached env key unawaitedReason
+
 theorem KeptLife.cancelEach {cfg : PipelineConfig} (env : PipelineEnv) :
     ∀ (keys : List Key) (s : PipelineState), KeptLife cfg s → QueuedLogged s →
       Contraagent.Reachable cfg.queue s.queue →
@@ -843,13 +855,7 @@ theorem KeptLife.cancelEach {cfg : PipelineConfig} (env : PipelineEnv) :
   | cons key rest ih =>
     intro s h logged reached
     obtain ⟨first, firstLogged⟩ := h.cancelOne logged reached env key
-    have queue : Contraagent.Reachable cfg.queue (s.cancelOne cfg env key).queue := by
-      unfold PipelineState.cancelOne
-      dsimp only
-      split
-      · exact (withQueue_queue cfg env _ _).reachable (Contraagent.Reachable.cancelled _ _ _ reached)
-      · exact (withQueue_queue cfg env _ _).reachable (Contraagent.Reachable.cancelled _ _ _ reached)
-    exact ih _ first firstLogged queue
+    exact ih _ first firstLogged (cancelTask_queue env reached key unawaitedReason)
 
 /-- A call of the queue that keeps what `Arrived` says. -/
 theorem KeptLife.arrived {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s)
@@ -1002,6 +1008,10 @@ theorem Reachable.keptLife {cfg : PipelineConfig} {began : PipelineState} {ids :
     intro apart
     obtain ⟨kept, logged⟩ := ih start apart
     exact ⟨{ kept with }, logged⟩
+  | stop _ ih =>
+    intro apart
+    obtain ⟨kept, logged⟩ := ih start apart
+    exact ⟨kept.same rfl rfl rfl rfl, logged⟩
   | settle _ _ _ _ ih =>
     intro apart
     obtain ⟨kept, logged⟩ := ih start apart
@@ -1032,6 +1042,8 @@ theorem Reachable.keptLife {cfg : PipelineConfig} {began : PipelineState} {ids :
   | awaitOutcome env _ _ _ reached _ _ ih =>
     intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | readNotices _ _ ih => intro apart; exact ih start apart
+  | cancelTask env key reason reached _ ih =>
+    intro apart; exact (ih start apart).1.cancelTask (ih start apart).2 reached.components.queue env key reason
   | resume _ _ => intro _; exact start
 where
   /-- The queue holds each key's task with the one id its log tells of it as queued with. -/
@@ -1288,19 +1300,24 @@ theorem handleAll_lastRows (cfg : PipelineConfig) (env : PipelineEnv) :
   | nil => intro s; rfl
   | cons event rest ih => intro s; exact (ih _).trans (handle_lastRows cfg env s event)
 
+theorem tellCancel_lastRows (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
+    (s.tellCancel cfg env key).lastRows = s.lastRows := by
+  unfold PipelineState.tellCancel
+  dsimp only
+  split
+  · exact handleAll_lastRows cfg env _ _
+  · exact handleAll_lastRows cfg env _ _
+
+theorem cancelTask_lastRows (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
+    (s.cancelTask cfg env key reason).1.lastRows = s.lastRows :=
+  cancelTask_induct (·.lastRows = s.lastRows) rfl fun c => tellCancel_lastRows cfg env { s with cancels := c } key
+
 theorem cancelEach_lastRows (cfg : PipelineConfig) (env : PipelineEnv) :
     ∀ (keys : List Key) (s : PipelineState), (keys.foldl (PipelineState.cancelOne cfg env) s).lastRows = s.lastRows := by
   intro keys
   induction keys with
   | nil => intro s; rfl
-  | cons key rest ih =>
-    intro s
-    refine (ih _).trans ?_
-    unfold PipelineState.cancelOne
-    dsimp only
-    split
-    · exact handleAll_lastRows cfg env _ _
-    · exact handleAll_lastRows cfg env _ _
+  | cons key rest ih => intro s; exact (ih _).trans (cancelTask_lastRows cfg env s key unawaitedReason)
 
 theorem drive_lastRows (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (driver : FlowDriverState)
     (made : List Task) : (s.drive cfg env driver made).lastRows = s.lastRows := by
@@ -1334,6 +1351,7 @@ theorem Reachable.lastRows_began {cfg : PipelineConfig} {began : PipelineState} 
   | personNotice _ _ _ ih => exact ih
   | notify key id text _ ih => rcases notify_cases cfg _ key id text with is | is <;> rw [is] <;> exact ih
   | reserve _ _ _ _ ih => exact ih
+  | stop _ ih => exact ih
   | settle _ _ _ _ ih => exact ih
   | question _ _ _ _ _ _ _ ih => exact ih
   | @pollAsk _ _ s key written _ _ _ ih => rw [(pollAsk_step cfg s key written).shape]; exact ih
@@ -1342,6 +1360,7 @@ theorem Reachable.lastRows_began {cfg : PipelineConfig} {began : PipelineState} 
   | @closeAsked _ _ s env ready now lost _ ih => rw [(closeAsked_step cfg s env ready now lost).shape]; exact ih
   | resume _ _ => rfl
   | readNotices _ _ ih => exact ih
+  | cancelTask env key reason _ _ ih => exact (cancelTask_lastRows cfg env _ key reason).trans ih
   | _ => rename_i ih; exact (drive_lastRows cfg _ _ _ _).trans ih
 
 /-- A row that `lastRows` keeps is followed by no row of its key. -/

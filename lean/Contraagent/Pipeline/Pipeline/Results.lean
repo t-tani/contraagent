@@ -106,13 +106,21 @@ theorem withQueue_graph (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipeline
     (s.withQueue cfg env q).graph = s.graph :=
   handleAll_graph cfg env _ _
 
-theorem cancelOne_graph (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
-    (s.cancelOne cfg env key).graph = s.graph := by
-  unfold cancelOne
+theorem tellCancel_graph (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
+    (s.tellCancel cfg env key).graph = s.graph := by
+  unfold tellCancel
   dsimp only
   split
   · exact withQueue_graph cfg env _ _
   · exact withQueue_graph cfg env _ _
+
+theorem cancelTask_graph (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
+    (s.cancelTask cfg env key reason).1.graph = s.graph :=
+  cancelTask_induct (·.graph = s.graph) rfl fun _ => tellCancel_graph cfg env _ key
+
+theorem cancelOne_graph (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
+    (s.cancelOne cfg env key).graph = s.graph :=
+  cancelTask_graph cfg env s key unawaitedReason
 
 theorem cancelEach_graph (cfg : PipelineConfig) (env : PipelineEnv) :
     ∀ (keys : List Key) (s : PipelineState), (keys.foldl (cancelOne cfg env) s).graph = s.graph := by
@@ -187,6 +195,7 @@ theorem Reachable.drawn {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | emit _ _ _ _ _ _ ih => exact ih
   | poll _ _ _ _ ih => rw [poll_graph]; exact ih
   | reserve _ _ _ _ ih => exact ih
+  | stop _ ih => exact ih
   | settle _ _ _ _ ih => exact ih
   | personNotice _ _ _ ih => exact ih
   | notify key id text _ ih => rcases notify_cases cfg _ key id text with is | is <;> rw [is] <;> exact ih
@@ -200,6 +209,7 @@ theorem Reachable.drawn {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | closeAsks _ _ _ ih => rw [drive_graph]; exact ih
   | awaitOutcome _ _ _ _ _ _ _ ih => rw [drive_graph]; exact ih
   | readNotices _ _ ih => exact ih
+  | cancelTask env key reason _ _ ih => rw [cancelTask_graph]; exact ih
   | resume _ _ => rfl
 
 /-- In every state a run reaches, the ids `uuid4` made in the current invocation are of keys
@@ -401,6 +411,33 @@ theorem resultOf_stop {cfg : PipelineConfig} (s : PipelineState) (env : Pipeline
     rfl
   · rfl
 
+theorem withCancel_key {cfg : PipelineConfig} (s : PipelineState) (result : FlowResult) :
+    (s.withCancel cfg result).key = result.key := by
+  unfold withCancel
+  split <;> rfl
+
+theorem withCancel_stop {cfg : PipelineConfig} (s : PipelineState) (result : FlowResult) :
+    (s.withCancel cfg result).stop = result.stop := by
+  unfold withCancel
+  split <;> rfl
+
+theorem withCancel_emitted {cfg : PipelineConfig} (s : PipelineState) (result : FlowResult) :
+    (s.withCancel cfg result).emitted = result.emitted := by
+  unfold withCancel
+  split <;> rfl
+
+theorem withCancel_asked {cfg : PipelineConfig} (s : PipelineState) (result : FlowResult) :
+    (s.withCancel cfg result).asked = result.asked := by
+  unfold withCancel
+  split <;> rfl
+
+/-- Of a key whose cancel the cancels log does not record, the result the run gives the driver is the
+queue's. -/
+theorem withCancel_none {cfg : PipelineConfig} (s : PipelineState) (result : FlowResult)
+    (none_ : s.cancelOf cfg result.key = none) : s.withCancel cfg result = result := by
+  unfold withCancel
+  rw [none_]
+
 /-- What handling one event does: the queue stays as it was but for a wake of a waiting task
 (`Woken`), the places and the graph stay as they were; a key
 gains a `polled` entry only at a start of its task; and the driver gets the
@@ -413,7 +450,8 @@ theorem handle_parts (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineSta
           (s.polled.lookup key).isSome = true
             ∨ ∃ task attempt running slots, event = .start task attempt running slots ∧ task.key = key)
       ∧ ((∃ result, event = .finished result
-            ∧ (handle cfg env s event).driver = FlowDriverState.followUp s.replay s.driver (s.resultOf cfg env result))
+            ∧ (handle cfg env s event).driver
+              = FlowDriverState.followUp s.replay s.driver (s.withCancel cfg (s.resultOf cfg env result)))
         ∨ ((∀ result, event ≠ .finished result)
             ∧ FlowDriverState.DecidedOnly s.driver (handle cfg env s event).driver)) := by
   cases event with
@@ -513,13 +551,14 @@ theorem handleAll_parts (cfg : PipelineConfig) (env : PipelineEnv) :
       · have dup : result.stop ≠ Stop.duplicateKey := by
           have := plain _ List.mem_cons_self
           simpa [QueueEvent.refused] using this
-        obtain ⟨done, given, _⟩ := FlowDriverState.followUp_frame s.replay s.driver (s.resultOf cfg env result)
+        obtain ⟨done, given, _⟩ :=
+          FlowDriverState.followUp_frame s.replay s.driver (s.withCancel cfg (s.resultOf cfg env result))
         refine ⟨(FlowDriverState.followUp_sent _ _ _).1, (FlowDriverState.followUp_sent _ _ _).2, done, given,
           FlowDriverState.ownResults_followUp own _ _ ?_, ?_⟩
-        · rw [resultOf_stop]; exact dup
+        · rw [withCancel_stop, resultOf_stop]; exact dup
         · rw [finishedKeys_finished result dup, finishedKeys, List.filterMap_nil]
-          have := FlowDriverState.followUp_resultKeys s.replay s.driver (s.resultOf cfg env result)
-          rw [resultOf_key] at this
+          have := FlowDriverState.followUp_resultKeys s.replay s.driver (s.withCancel cfg (s.resultOf cfg env result))
+          rw [withCancel_key, resultOf_key] at this
           exact this
       · refine ⟨rfl, rfl, rfl, rfl, own, ?_⟩
         rw [finishedKeys_other event other, finishedKeys, List.filterMap_nil, List.append_nil]
@@ -623,14 +662,24 @@ theorem Wired.withEmitted {cfg : PipelineConfig} {ids : List Task} {s : Pipeline
     (change : List EmittedRow → List EmittedRow) : Wired ids (s.withEmitted cfg key change) :=
   ⟨h.attached, h.given, h.queued, h.results, h.own, h.held, h.started⟩
 
-theorem Wired.cancelOne {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : Wired ids s)
-    (env : PipelineEnv) (key : Key) : Wired ids (s.cancelOne cfg env key) := by
-  unfold PipelineState.cancelOne
+theorem Wired.tellCancel {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : Wired ids s)
+    (env : PipelineEnv) (key : Key) : Wired ids (s.tellCancel cfg env key) := by
+  unfold PipelineState.tellCancel
   dsimp only
   have cancelled := h.withQueue (cfg := cfg) env (h.given.cancel (queueEnv_closed cfg s env _ _ _) key)
   split
   · exact (cancelled.withNotices _ _).readNotices key
   · exact cancelled
+
+theorem Wired.cancelTask {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : Wired ids s)
+    (env : PipelineEnv) (key : Key) (reason : String) : Wired ids (s.cancelTask cfg env key reason).1 :=
+  cancelTask_induct (Wired ids ·) h fun c =>
+    (show Wired ids { s with cancels := c } from ⟨h.attached, h.given, h.queued, h.results, h.own, h.held, h.started⟩).tellCancel
+      env key
+
+theorem Wired.cancelOne {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : Wired ids s)
+    (env : PipelineEnv) (key : Key) : Wired ids (s.cancelOne cfg env key) :=
+  h.cancelTask env key unawaitedReason
 
 theorem Wired.cancelEach {cfg : PipelineConfig} {ids : List Task} (env : PipelineEnv) :
     ∀ (keys : List Key) (s : PipelineState), Wired ids s → Wired ids (keys.foldl (PipelineState.cancelOne cfg env) s) := by
@@ -978,6 +1027,7 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | emit key attempt session _ _ _ ih => intro apart; exact (ih apart).withEmitted _ _
   | poll key _ _ _ ih => intro apart; exact (ih apart).poll key
   | reserve _ _ _ _ ih => intro apart; exact { ih apart with }
+  | stop _ ih => intro apart; exact { ih apart with }
   | settle _ _ _ _ ih => intro apart; exact { ih apart with }
   | personNotice key text _ ih => intro apart; exact (ih apart).withNotices _ _
   | notify key id text _ ih =>
@@ -1006,6 +1056,7 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
     exact (ih apart).driveSame env (by rw [only]) (FlowDriverState.Grows.same (by rw [only]) (by rw [only]) (by rw [only]))
       (FlowDriverState.OutcomesOnly.frame only).toSameRows
   | readNotices key _ ih => intro apart; exact (ih apart).readNotices key
+  | cancelTask env key reason _ _ ih => intro apart; exact (ih apart).cancelTask env key reason
   | resume _ _ => intro _; exact wired_fresh _ rfl rfl rfl rfl
 
 /-! ## The queue holds the graph's tasks, and each key's result reaches the driver once -/

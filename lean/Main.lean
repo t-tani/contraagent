@@ -34,7 +34,8 @@ def vocabulary : Lean.Json :=
   Lean.Json.mkObj
     [("stops", Lean.toJson Contraagent.Stop.named), ("launchStops", Lean.toJson Contraagent.launchStops),
       ("noticeRefusals", Lean.toJson Conformance.Notices.refusalNames),
-      ("noticeOutcomes", Lean.toJson Conformance.Notices.outcomeNames)]
+      ("noticeOutcomes", Lean.toJson Conformance.Notices.outcomeNames),
+      ("cancelReasons", Lean.toJson [Contraagent.unawaitedReason])]
 
 /-- Play each line of the standard input, a scenario, and print what the specification
 answers, one line for each. -/

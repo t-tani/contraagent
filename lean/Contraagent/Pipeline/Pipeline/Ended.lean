@@ -179,11 +179,11 @@ theorem EndedClosed.withNotices {cfg : PipelineConfig} {s : PipelineState} (h : 
   · exact h other told
 
 /-- A cancel of the driver, as the run gives it to the queue. -/
-theorem EndedClosed.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : EndedClosed cfg s)
+theorem EndedClosed.tellCancel {cfg : PipelineConfig} {s : PipelineState} (h : EndedClosed cfg s)
     (ended : s.LogsEnded) (env : PipelineEnv) (key : Key) {fin : List QueueEvent}
-    (final : (s.cancelOne cfg env key).queue.log <:+ fin) (first : QueuedFirst fin)
+    (final : (s.tellCancel cfg env key).queue.log <:+ fin) (first : QueuedFirst fin)
     (once : ∀ key, queuedOf key fin ≤ 1) :
-    EndedClosed cfg (s.cancelOne cfg env key) := by
+    EndedClosed cfg (s.tellCancel cfg env key) := by
   have grew : s.queue.log <:+ (cancel (s.queueEnv cfg env) s.queue key).1.log := by
     cases found : s.queue.queued.find? (·.task.key == key) with
     | some e => exact (QueueState.cancel_queued _ s.queue key found).1.log
@@ -191,7 +191,7 @@ theorem EndedClosed.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : En
       cases runs : s.queue.running.any (·.task.key == key) with
       | true => rw [QueueState.cancel_running _ s.queue key found runs]; exact List.suffix_refl _
       | false => rw [QueueState.cancel_idle _ s.queue key found runs]; exact List.suffix_refl _
-  unfold PipelineState.cancelOne at final ⊢
+  unfold PipelineState.tellCancel at final ⊢
   dsimp only at final ⊢
   have queued : (cancel (s.queueEnv cfg env) s.queue key).1.log <:+ fin := by
     rw [← withQueue_log cfg env s]
@@ -202,6 +202,20 @@ theorem EndedClosed.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : En
   split
   · exact after.withNotices (ended.withQueue cfg env _) key _ Notices.close_grows fun _ => Notices.closed_close _
   · exact after
+
+theorem EndedClosed.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : EndedClosed cfg s)
+    (ended : s.LogsEnded) (env : PipelineEnv) (key : Key) (reason : String) {fin : List QueueEvent}
+    (final : (s.cancelTask cfg env key reason).1.queue.log <:+ fin) (first : QueuedFirst fin)
+    (once : ∀ key, queuedOf key fin ≤ 1) : EndedClosed cfg (s.cancelTask cfg env key reason).1 := by
+  revert final
+  exact cancelTask_induct (fun t => t.queue.log <:+ fin → EndedClosed cfg t) (fun _ => h) fun c final =>
+    EndedClosed.tellCancel (s := { s with cancels := c }) h (ended.same rfl rfl) env key final first once
+
+theorem EndedClosed.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : EndedClosed cfg s)
+    (ended : s.LogsEnded) (env : PipelineEnv) (key : Key) {fin : List QueueEvent}
+    (final : (s.cancelOne cfg env key).queue.log <:+ fin) (first : QueuedFirst fin)
+    (once : ∀ key, queuedOf key fin ≤ 1) : EndedClosed cfg (s.cancelOne cfg env key) :=
+  h.cancelTask ended env key unawaitedReason final first once
 
 theorem EndedClosed.cancelEach {cfg : PipelineConfig} (env : PipelineEnv) {fin : List QueueEvent}
     (first : QueuedFirst fin) (once : ∀ key, queuedOf key fin ≤ 1) :
@@ -228,7 +242,8 @@ theorem EndedClosed.drive {cfg : PipelineConfig} {s : PipelineState} (h : EndedC
     cfg env _)) (List.suffix_refl _)
   refine EndedClosed.withQueue (s := (s.withDriver cfg env driver)) h (ended.same rfl rfl) env
     (QueueState.Arrived.extend _ _ _).toMoved.log ?_ first once
-  have grew := cancelEach_log cfg env (newer s.driver.cancels driver.cancels)
+  have grew := cancelEach_log cfg env
+    ((newer s.driver.sent driver.sent).filter (fun key => (s.cancelOf cfg key).isSome) ++ newer s.driver.cancels driver.cancels)
     ((s.withDriver cfg env driver : PipelineState).withQueue cfg env
       (extend ((s.withDriver cfg env driver : PipelineState).queueEnv cfg env) s.queue
         (made.filter fun task => (newer s.driver.sent driver.sent).contains task.key)))
@@ -407,6 +422,7 @@ theorem Reachable.ended_closed {cfg : PipelineConfig} {began : PipelineState} {i
     · exact (ih apart).withNotices reached.logsEnded key _ (Notices.notify_grows _ _ _ _ _)
         fun ended => by rw [Notices.notify_closed]; exact ended
   | reserve _ _ _ _ ih => intro apart; exact ih apart
+  | stop _ ih => intro apart; exact ih apart
   | settle _ _ _ _ ih => intro apart; exact ih apart
   | question _ _ _ _ _ _ _ ih => intro apart; exact ih apart
   | pollAsk key written reached _ _ ih =>
@@ -436,6 +452,11 @@ theorem Reachable.ended_closed {cfg : PipelineConfig} {began : PipelineState} {i
     have next := Reachable.awaitOutcome env call i note reached held holds
     exact (ih apart).drive reached.logsEnded env _ _ next.components.queue.queued_first (next.queued_once apart)
   | readNotices key reached ih => intro apart; exact ih apart
+  | cancelTask env key reason reached held ih =>
+    intro apart
+    have next := Reachable.cancelTask env key reason reached held
+    exact (ih apart).cancelTask reached.logsEnded env key reason (List.suffix_refl _) next.components.queue.queued_first
+      (next.queued_once apart)
   | resume _ _ _ _ _ => intro _ key told; simp [PipelineState.resume, PipelineState.endedKey] at told
 
 /-! ## A notice to a task that ended -/

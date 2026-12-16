@@ -128,20 +128,29 @@ theorem SpendFrame.withQueue (cfg : PipelineConfig) (env : PipelineEnv) (s : Pip
   obtain ⟨e, mem, rfl⟩ := List.mem_map.mp h
   exact List.mem_map.mpr ⟨e, kept.subset mem, rfl⟩
 
-theorem cancelOne_frame (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
-    SpendFrame s (s.cancelOne cfg env key) := by
-  have queue : (s.cancelOne cfg env key).queue.running = (cancel (s.queueEnv cfg env) s.queue key).1.running := by
-    unfold PipelineState.cancelOne
+theorem tellCancel_frame (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
+    SpendFrame s (s.tellCancel cfg env key) := by
+  have queue : (s.tellCancel cfg env key).queue.running = (cancel (s.queueEnv cfg env) s.queue key).1.running := by
+    unfold PipelineState.tellCancel
     dsimp only
     split <;> exact withQueue_running _ _ _ _
-  have spends : (s.cancelOne cfg env key).runSpend = s.runSpend ∧ (s.cancelOne cfg env key).spend = s.spend := by
-    unfold PipelineState.cancelOne
+  have spends : (s.tellCancel cfg env key).runSpend = s.runSpend ∧ (s.tellCancel cfg env key).spend = s.spend := by
+    unfold PipelineState.tellCancel
     dsimp only
     split <;> exact withQueue_spend _ _ _ _
   refine ⟨spends.1, spends.2, fun other h => ?_⟩
   rw [runs_iff, queue, cancel_running_keys]
   rw [runs_iff] at h
   exact h
+
+theorem cancelTask_frame (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
+    SpendFrame s (s.cancelTask cfg env key reason).1 :=
+  cancelTask_induct (SpendFrame s ·) (SpendFrame.refl s) fun c =>
+    (⟨rfl, rfl, fun _ h => h⟩ : SpendFrame s { s with cancels := c }).trans (tellCancel_frame cfg env _ key)
+
+theorem cancelOne_frame (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
+    SpendFrame s (s.cancelOne cfg env key) :=
+  cancelTask_frame cfg env s key unawaitedReason
 
 theorem cancelEach_frame (cfg : PipelineConfig) (env : PipelineEnv) :
     ∀ (keys : List Key) (s : PipelineState), SpendFrame s (keys.foldl (cancelOne cfg env) s) := by
@@ -805,6 +814,7 @@ theorem Reachable.spendSince {cfg : PipelineConfig} {began : PipelineState} {ids
   | emit _ _ _ _ _ _ ih => exact ih.frame (SpendFrame.same rfl rfl rfl)
   | poll key _ _ _ ih => exact ih.frame (poll_frame cfg _ key)
   | reserve key need reached allowed ih => exact ih.reserve key need allowed reached.components.queue
+  | stop reached ih => exact ih.frame ⟨rfl, rfl, fun _ h => h⟩
   | settle key reported _ allowed ih => exact ih.settle key reported allowed
   | personNotice _ _ _ ih => exact ih.frame (SpendFrame.same rfl rfl rfl)
   | notify key id text _ ih =>
@@ -822,6 +832,7 @@ theorem Reachable.spendSince {cfg : PipelineConfig} {began : PipelineState} {ids
   | closeAsks env _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | awaitOutcome env _ _ _ _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | readNotices _ _ ih => exact ih.frame ⟨rfl, rfl, fun _ runs => runs⟩
+  | cancelTask env key reason _ _ ih => exact ih.frame (cancelTask_frame cfg env _ key reason)
   | @resume _ _ s env appending _ _ cut ih =>
     exact SpendSince.fresh cfg δ _ (resume_spendKept cfg env appending s ih.kept cut)
       (by rw [resume_runSpend])

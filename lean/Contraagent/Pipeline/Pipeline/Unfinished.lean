@@ -326,18 +326,36 @@ theorem FilesKeep.withQueue {cfg : PipelineConfig} {U : List Key}
   rw [addedEvents_suffix grew]
   exact keeps.handleAll env _ { s with queue := q } _ u h
 
+theorem FilesKeep.tellCancel {cfg : PipelineConfig} {U : List Key}
+    {Q : List QueueEvent → Log → List (Key × Nat) → List (Key × Option Nat) → (Key → Bool) → Prop}
+    (keeps : FilesKeep cfg U Q) (env : PipelineEnv) {s : PipelineState} (u : s.unfinished = U)
+    (h : Q s.queue.log s.journal s.inflight s.failed (s.unbegun cfg)) (key : Key) :
+    Q (s.tellCancel cfg env key).queue.log (s.tellCancel cfg env key).journal (s.tellCancel cfg env key).inflight
+      (s.tellCancel cfg env key).failed ((s.tellCancel cfg env key).unbegun cfg) := by
+  have moved := keeps.withQueue env u h (cancel_suffix (s.queueEnv cfg env) s.queue key)
+  unfold PipelineState.tellCancel
+  dsimp only
+  split
+  · exact moved
+  · exact moved
+
+theorem FilesKeep.cancelTask {cfg : PipelineConfig} {U : List Key}
+    {Q : List QueueEvent → Log → List (Key × Nat) → List (Key × Option Nat) → (Key → Bool) → Prop}
+    (keeps : FilesKeep cfg U Q) (env : PipelineEnv) {s : PipelineState} (u : s.unfinished = U)
+    (h : Q s.queue.log s.journal s.inflight s.failed (s.unbegun cfg)) (key : Key) (reason : String) :
+    Q (s.cancelTask cfg env key reason).1.queue.log (s.cancelTask cfg env key reason).1.journal
+      (s.cancelTask cfg env key reason).1.inflight (s.cancelTask cfg env key reason).1.failed
+      ((s.cancelTask cfg env key reason).1.unbegun cfg) :=
+  cancelTask_induct (fun t => Q t.queue.log t.journal t.inflight t.failed (t.unbegun cfg)) h fun c =>
+    keeps.tellCancel env (s := { s with cancels := c }) u h key
+
 theorem FilesKeep.cancelOne {cfg : PipelineConfig} {U : List Key}
     {Q : List QueueEvent → Log → List (Key × Nat) → List (Key × Option Nat) → (Key → Bool) → Prop}
     (keeps : FilesKeep cfg U Q) (env : PipelineEnv) {s : PipelineState} (u : s.unfinished = U)
     (h : Q s.queue.log s.journal s.inflight s.failed (s.unbegun cfg)) (key : Key) :
     Q (s.cancelOne cfg env key).queue.log (s.cancelOne cfg env key).journal (s.cancelOne cfg env key).inflight
-      (s.cancelOne cfg env key).failed ((s.cancelOne cfg env key).unbegun cfg) := by
-  have moved := keeps.withQueue env u h (cancel_suffix (s.queueEnv cfg env) s.queue key)
-  unfold PipelineState.cancelOne
-  dsimp only
-  split
-  · exact moved
-  · exact moved
+      (s.cancelOne cfg env key).failed ((s.cancelOne cfg env key).unbegun cfg) :=
+  keeps.cancelTask env u h key unawaitedReason
 
 theorem FilesKeep.cancelEach {cfg : PipelineConfig} {U : List Key}
     {Q : List QueueEvent → Log → List (Key × Nat) → List (Key × Option Nat) → (Key → Bool) → Prop}
@@ -402,6 +420,7 @@ theorem Reachable.unfinished_began {cfg : PipelineConfig} {began : PipelineState
   | emit _ _ _ _ _ _ ih => exact ih
   | poll key _ _ _ ih => exact (extends_poll _ key).unfinished.trans ih
   | reserve _ _ _ _ ih => exact ih
+  | stop _ ih => exact ih
   | settle _ _ _ _ ih => exact ih
   | personNotice _ _ _ ih => exact ih
   | notify key id text _ ih => rcases notify_cases cfg _ key id text with is | is <;> rw [is] <;> exact ih
@@ -412,6 +431,7 @@ theorem Reachable.unfinished_began {cfg : PipelineConfig} {began : PipelineState
   | @answer _ _ s key number text _ ih => rw [(answer_step cfg s key number text).shape]; exact ih
   | @closeAsked _ _ s env ready now lost _ ih => rw [(closeAsked_step cfg s env ready now lost).shape]; exact ih
   | readNotices _ _ ih => exact ih
+  | cancelTask env key reason _ _ ih => exact (extends_cancelTask cfg env _ key reason).unfinished.trans ih
   | _ => rename_i ih; exact (extends_drive cfg _ _ _ _).unfinished.trans ih
 
 /-- The queue's poll leaves as it is whether the life of a key could not begin: it changes the
@@ -466,6 +486,7 @@ theorem Reachable.files {cfg : PipelineConfig} {began : PipelineState} {ids : Li
     rw [same.1, same.2.1, same.2.2.1, same.2.2.2]
     exact ih keeps start
   | reserve _ _ _ _ ih => exact ih keeps start
+  | stop _ ih => exact ih keeps start
   | settle _ _ _ _ ih => exact ih keeps start
   | personNotice _ _ _ ih => exact ih keeps start
   | notify key id text _ ih =>
@@ -485,6 +506,8 @@ theorem Reachable.files {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | @closeAsked _ _ s env ready now lost _ ih => rw [(closeAsked_step cfg s env ready now lost).shape]; exact ih keeps start
   | readNotices _ _ ih => exact ih keeps start
   | awaitOutcome _ _ _ _ reached _ _ ih => exact keeps.drive _ reached.unfinished_began (ih keeps start) _ _
+  | cancelTask env key reason reached _ ih =>
+    exact keeps.cancelTask env reached.unfinished_began (ih keeps start) key reason
   | _ => rename_i reached ih; exact keeps.drive _ reached.unfinished_began (ih keeps start) _ _
 
 /-! ## The markers of the tasks that run -/
@@ -834,6 +857,7 @@ theorem Reachable.markersOnce {cfg : PipelineConfig} {began : PipelineState} {id
       · exact ih
       · exact ih
   | reserve _ _ _ _ ih => exact ih
+  | stop _ ih => exact ih
   | settle _ _ _ _ ih => exact ih
   | personNotice _ _ _ ih => exact ih
   | notify key id text _ ih => rcases notify_cases cfg _ key id text with is | is <;> rw [is] <;> exact ih
@@ -868,6 +892,9 @@ theorem Reachable.markersOnce {cfg : PipelineConfig} {began : PipelineState} {id
   | awaitOutcome _ _ _ _ reached _ _ ih =>
     exact (markersOnce_keeps cfg _).drive (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) _
       reached.unfinished_began ih _ _
+  | cancelTask env key reason reached _ ih =>
+    exact (markersOnce_keeps cfg _).cancelTask (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) env
+      reached.unfinished_began ih key reason
   | _ =>
     rename_i reached ih
     exact (markersOnce_keeps cfg _).drive (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) _
@@ -1136,6 +1163,7 @@ theorem Reachable.markers_below {cfg : PipelineConfig} {began : PipelineState} {
       · exact ih
       · exact ih
   | reserve _ _ _ _ ih => exact ih
+  | stop _ ih => exact ih
   | settle _ _ _ _ ih => exact ih
   | personNotice _ _ _ ih => exact ih
   | notify key id text _ ih => rcases notify_cases cfg _ key id text with is | is <;> rw [is] <;> exact ih
@@ -1185,6 +1213,10 @@ theorem Reachable.markers_below {cfg : PipelineConfig} {began : PipelineState} {
     exact (markersBelow_keeps cfg _).drive
       (Q := fun _ journal inflight _ _ => ∀ m ∈ inflight, m.2 ≤ (journalRows cfg.format journal).length) _
       reached.unfinished_began ih _ _
+  | cancelTask env key reason reached _ ih =>
+    exact (markersBelow_keeps cfg _).cancelTask
+      (Q := fun _ journal inflight _ _ => ∀ m ∈ inflight, m.2 ≤ (journalRows cfg.format journal).length) env
+      reached.unfinished_began ih key reason
   | _ =>
     rename_i reached ih
     exact (markersBelow_keeps cfg _).drive

@@ -148,6 +148,7 @@ theorem Reachable.spend_induction {cfg : PipelineConfig} (Q : PipelineState → 
   | emit _ _ _ reached _ _ ih => exact keeps reached ih rfl rfl
   | poll key reached _ _ ih => exact framed reached ih (poll_frame cfg _ key)
   | reserve key need reached allowed ih => exact reserves key need reached ih allowed
+  | stop reached ih => exact keeps reached ih rfl rfl
   | settle key reported reached allowed ih => exact settles key reported reached ih allowed
   | personNotice _ _ reached ih => exact keeps reached ih rfl rfl
   | @notify _ _ s key id text reached ih =>
@@ -166,6 +167,7 @@ theorem Reachable.spend_induction {cfg : PipelineConfig} (Q : PipelineState → 
   | closeAsks env _ reached ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | awaitOutcome env _ _ _ reached _ _ ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | readNotices _ reached ih => exact framed reached ih ⟨rfl, rfl, fun _ runs => runs⟩
+  | cancelTask env key reason reached _ ih => exact framed reached ih (cancelTask_frame cfg env _ key reason)
   | resume env appending reached _ cut ih => exact resumes env appending reached ih cut
 
 theorem spendOf_same {cfg : PipelineConfig} {s t : PipelineState} (spend : t.spend = s.spend) :

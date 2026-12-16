@@ -18,7 +18,10 @@ tasks wait for (`closeAsked`), each answer with no value written or not (`pollAs
 which reserves under the run spend cap before the launch (`reserve`) or settles after it
 (`settle`); a notice that a person sends, under no cap, or that flow code sends (`notify`); a wait
 of flow code for the outcome of a notice it sent (`awaitOutcome`), and the run's read of a notices
-log as the queue's poll reads it (`readNotices`); or a resume. The journal row of a result the queue reports reaches the disk whole,
+log as the queue's poll reads it (`readNotices`); a cancel of flow code, for any reason, of a task the
+graph holds, through what its task call returned (`cancelTask`, `Pending.cancel`), whose row's append
+fails or not as the outside answers (`PipelineEnv.cancelFails`); the stop of the run (`stop`), after
+which the run records no cancel; or a resume, which begins an invocation that does not stop. The journal row of a result the queue reports reaches the disk whole,
 or, when a full disk cuts the write, in part, and the run goes on (`PipelineEnv.written`). A
 resume may follow a power loss that cut the appends under way: of the journal, the row of an
 attempt of a task that ran; of the notices logs, the emitted rows logs, the spend log and the
@@ -234,6 +237,11 @@ inductive Reachable (cfg : PipelineConfig) : PipelineState → List Task → Pip
       Reachable cfg began ids (s.drive cfg env (s.driver.awaitOutcome call i note.key (s.knownOutcome cfg i).isSome).1)
   | readNotices {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key) :
       Reachable cfg began ids s → Reachable cfg began ids (s.readNotices cfg key)
+  | stop {began : PipelineState} {ids : List Task} {s : PipelineState} :
+      Reachable cfg began ids s → Reachable cfg began ids s.stop
+  | cancelTask {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) (key : Key)
+      (reason : String) : Reachable cfg began ids s → key ∈ s.graph.nodes.map (·.key) →
+      Reachable cfg began ids (s.cancelTask cfg env key reason).1
   | resume {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
       (appending : Option TaskResult) : Reachable cfg began ids s →
       (∀ r, appending = some r → ∃ e ∈ s.queue.running, r.task = e.task) → s.CutWrites cfg env appending →

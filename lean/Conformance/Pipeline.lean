@@ -15,13 +15,15 @@ each step that `Pipeline/Pipeline.lean` describes as one step of `PipelineState.
 order the run made them, with what the outside answered in it. A step is a task call of flow code,
 a call of the flow driver, a call of the work queue (a pass, a task's end, the give-up), a take of
 a task's notices, an emit, a poll, a notice of a person or of flow code, a reservation or a settle
-under the run spend cap, or a resume; and the files a test left between two invocations
+under the run spend cap, a cancel of flow code (`cancel`), or a resume; and the files a test left between two invocations
 (`found`), from which the resume that follows is played: no step of the description reaches
 them. `runTrace` plays the steps on `PipelineState` through the
 functions `Reachable` uses, and returns, after each, what the driver answered, the events the queue
 reported, the rows each log gained, the in-flight markers written and removed, what the run spent
-and holds under its cap, and which premises of `Reachable` the step does not meet; and after the
-last step of each invocation, the rows of every log, the markers and the driver's state.
+and holds under its cap, the rows the cancels log gained when it gained any, and which premises of
+`Reachable` the step does not meet; and after the last step of each invocation, the rows of every
+log, the markers and the driver's state, each result it gave with the reason of its cancel when it
+is one.
 `tests/lean/run_trace.py` compares that with what the code's run did and wrote.
 
 A row of a log is written here as the numbers of its fields (`Numbers`), each number as base-200
@@ -403,12 +405,16 @@ instance : Numbers ArrivalRow :=
       rcases r with ⟨_, _, _, ⟨_, _, _⟩, mark⟩
       rcases mark with _ | (_ | _ | _) <;> rfl
 
+instance : Numbers CancelRow :=
+  Numbers.via (fun r => (r.key, r.reason)) (fun (key, reason) => { key, reason }) fun _ => rfl
+
 /-- The formats of the rows of the player's logs. -/
 def journalFormat : RowFormat JournalRow := formatOf JournalRow
 def noticeFormat : RowFormat NoticeRow := formatOf NoticeRow
 def emittedFormat : RowFormat EmittedRow := formatOf EmittedRow
 def spendFormat : RowFormat SpendRow := formatOf SpendRow
 def arrivalsFormat : RowFormat ArrivalRow := formatOf ArrivalRow
+def cancelFormat : RowFormat CancelRow := formatOf CancelRow
 
 /-! ## A trace as JSON -/
 
@@ -459,6 +465,7 @@ def ConfigSpec.config (c : ConfigSpec) : PipelineConfig where
   emittedFormat := emittedFormat
   spendFormat := spendFormat
   arrivalsFormat := arrivalsFormat
+  cancelFormat := cancelFormat
   emits key := c.emits.contains key
   maxEmitted key := (c.maxEmitted.lookup key).join
   maxNotices key := (c.maxNotices.lookup key).join
@@ -581,6 +588,7 @@ structure EnvSpec where
   beginFails : List String
   beganWritten : List String
   placeFails : List String
+  cancelFails : Option (List String) := none
   deriving FromJson
 
 /-- The queue's callbacks as they answered in the step: an answer not noted is the default of
@@ -627,6 +635,7 @@ def EnvSpec.env (e : EnvSpec) (written : Nat) : PipelineEnv where
   beginFails key := e.beginFails.contains key
   beganWritten key := e.beganWritten.contains key
   placeFails key := e.placeFails.contains key
+  cancelFails key := (e.cancelFails.getD []).contains key
 
 /-- What a task call names of its kind (`Declaration`). -/
 structure DeclSpec where
@@ -668,6 +677,7 @@ structure FoundSpec where
   spend : FoundLog
   arrivals : FoundLog
   inflight : List (String × Nat)
+  cancels : Option FoundLog := none
   deriving FromJson
 
 /-- A ticket of a notice of flow code as JSON: its number, or its refusal; null while the run holds
@@ -776,6 +786,11 @@ structure JournalSpec where
   noticesLife : Option Nat := none
   deriving FromJson
 
+def cancelOfJson (j : Json) : Option CancelRow :=
+  match (j.getObjValAs? String "key").toOption, (j.getObjValAs? String "reason").toOption with
+  | some key, some reason => some { key, reason }
+  | _, _ => none
+
 def journalOfJson (j : Json) : Option JournalRow :=
   (FromJson.fromJson? j : Except String JournalSpec).toOption.map fun r =>
     { key := r.key, ok := r.ok, stop := r.stop, fingerprint := r.fingerprint, fingerprintParts := r.fingerprintParts,
@@ -801,6 +816,7 @@ def withFound (cfg : PipelineConfig) (s : PipelineState) (f : FoundSpec) : Pipel
     emitted := f.emitted.map fun entry => (entry.1, foundLog cfg.emittedFormat emittedOfJson entry.2)
     spend := foundLog cfg.spendFormat spendOfJson f.spend
     arrivals := foundLog cfg.arrivalsFormat arrivalOfJson f.arrivals
+    cancels := (f.cancels.map (foundLog cfg.cancelFormat cancelOfJson)).getD s.cancels
     inflight := f.inflight }
 
 /-- One step. `op` names it, and the fields it reads: `call` (a task call: with `decl`, `unit`,
@@ -827,7 +843,9 @@ callback is ready, the time `env.now`, and `lost`: the keys whose answer with no
 written, none when it is missing; it answers the questions it closed, each `[key, number]`), a call
 of the driver about the
 questions (`iterateAsks` with `call` and `key`, `nextAsk` and `closeAsks` with `asks`, the id of an
-`Asks`, and `call` for a read), or `resume` (with `config`, the configuration of the new
+`Asks`, and `call` for a read), a cancel of flow code (`cancel`, with `key` and `reason`, `unawaited`
+when it is missing; it answers `recorded`, `late` or `failed`, and its row is not written when
+`env.cancelFails` names the key; `stopping` once the run stops), the stop of the run (`stop`), or `resume` (with `config`, the configuration of the new
 invocation, and `appending`). -/
 structure StepSpec where
   op : String
@@ -865,6 +883,7 @@ structure StepSpec where
   lost : Option (List String) := none
   asks : Option Nat := none
   handle : Option Nat := none
+  reason : Option String := none
   deriving FromJson
 
 structure TraceSpec where
@@ -1117,6 +1136,13 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
            retryable := r.outcome.retryable } : TaskResult)
     let premises := if step.appending.isSome && appending.isNone then ["the result a power loss cut is of no running task"] else []
     { state := s.resume next env appending, premises := premises }
+  | "stop" => { state := s.stop }
+  | "cancel" =>
+    let (state, reply) := s.cancelTask cfg env step.key (step.reason.getD unawaitedReason)
+    { state := state,
+      answer := toJson (match reply with
+        | .recorded => "recorded" | .late => "late" | .stopping => "stopping" | .failed => "failed"),
+      premises := if inGraph step.key then [] else ["a cancel of a task the graph does not hold"] }
   | op => { state := s, premises := [s!"no step {op}"] }
 
 /-- Play one step: with the journal row it appends written as `env.written` says, its bytes worked
@@ -1141,6 +1167,16 @@ def journalJson (r : JournalRow) : Json :=
      ("outputOfAfter", toJson r.outputOfAfter), ("outputOfFile", toJson r.outputOfFile),
      ("notified", toJson r.notified), ("emittedLife", toJson r.emittedLife), ("attemptId", toJson r.attemptId),
      ("noticesLife", toJson r.noticesLife)]
+
+def cancelJson (r : CancelRow) : Json :=
+  Json.arr #[toJson r.key, toJson r.reason]
+
+/-- A result the driver gave the flow code: its key and its stop, and the reason of the cancel when
+it is one. -/
+def givenJson (r : FlowResult) : Json :=
+  match r.reason with
+  | some reason => Json.arr #[toJson r.key, toJson r.stop, toJson reason]
+  | none => Json.arr #[toJson r.key, toJson r.stop]
 
 def arrivalJson (r : ArrivalRow) : Json :=
   Json.arr #[toJson r.call, toJson r.arrivals, toJson r.place, Conformance.Flow.itemJson r.item,
@@ -1169,7 +1205,8 @@ def stepJson (cfg : PipelineConfig) (before : PipelineState) (played : Played) :
     else after.queue.log.reverse
   let written := after.inflight.filter fun m => !before.inflight.contains m
   let removed := (before.inflight.map (·.1)).filter fun key => !(after.inflight.map (·.1)).contains key
-  Json.mkObj
+  let cancels := gained (before.cancelsOf cfg) (after.cancelsOf cfg)
+  Json.mkObj <|
     [("answer", played.answer),
      ("events", Json.arr (events.map Conformance.eventJson).toArray),
      ("journal", Json.arr ((gained (journalRows cfg.format before.journal) (journalRows cfg.format after.journal)).map
@@ -1185,6 +1222,7 @@ def stepJson (cfg : PipelineConfig) (before : PipelineState) (played : Played) :
      ("unmarked", toJson removed),
      ("spent", toJson after.runSpend.spent), ("held", heldJson after.runSpend.held),
      ("premises", toJson played.premises)]
+      ++ (if cancels.isEmpty then [] else [("cancels", Json.arr (cancels.map cancelJson).toArray)])
 
 def emittedRowsJson (rows : EmittedRows) : Json :=
   Json.arr #[toJson rows.id, toJson rows.key, toJson rows.numbers, Conformance.Flow.rowsState rows.state]
@@ -1224,7 +1262,7 @@ def stateJson (cfg : PipelineConfig) (s : PipelineState) : Json :=
      ("inflight", Json.arr (s.inflight.map fun m => Json.arr #[toJson m.1, toJson m.2]).toArray),
      ("failed", Json.arr (s.failed.map fun f => Json.arr #[toJson f.1, toJson f.2]).toArray),
      ("spent", toJson s.runSpend.spent), ("held", heldJson s.runSpend.held),
-     ("given", Json.arr (d.done.map fun r => Json.arr #[toJson r.key, toJson r.stop]).toArray),
+     ("given", Json.arr (d.done.map givenJson).toArray),
      ("rowsGiven", Json.arr (d.emittedGiven.map fun g => Json.arr #[toJson g.1, toJson g.2]).toArray),
      ("sent", toJson d.sent.reverse), ("cancels", toJson d.cancels.reverse),
      ("calls", Json.arr (d.calls.map fun c => Json.arr #[toJson c.path.id, toJson (Conformance.Flow.state c.state)]).toArray),
@@ -1233,6 +1271,7 @@ def stateJson (cfg : PipelineConfig) (s : PipelineState) : Json :=
      ("asksGiven", Json.arr (d.asksGiven.map fun g => Json.arr #[toJson g.1, toJson g.2]).toArray),
      ("asksMade", Json.arr (d.asksMade.map asksMadeJson).toArray),
      ("answered", Json.arr (d.answered.map fun q => Json.arr #[toJson q.1, toJson q.2]).toArray)] ++ notes
+      ++ (if (s.cancelsOf cfg).isEmpty then [] else [("cancels", Json.arr ((s.cancelsOf cfg).map cancelJson).toArray)])
 
 /-- Play a trace from its JSON: what each step reports, and the state as each invocation ended,
 or why the trace could not be played. -/

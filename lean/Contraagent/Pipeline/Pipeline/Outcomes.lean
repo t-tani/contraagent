@@ -427,14 +427,24 @@ theorem NotesStep.withQueue {cfg : PipelineConfig} (env : PipelineEnv) {s : Pipe
     (q : QueueState) : NotesStep cfg s (s.withQueue cfg env q) :=
   (NotesStep.same (t := { s with queue := q }) rfl rfl).trans (NotesStep.handleAll env _ _ (ended.same rfl rfl))
 
-theorem NotesStep.cancelOne {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (ended : s.LogsEnded)
-    (key : Key) : NotesStep cfg s (s.cancelOne cfg env key) := by
-  unfold PipelineState.cancelOne
+theorem NotesStep.tellCancel {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (ended : s.LogsEnded)
+    (key : Key) : NotesStep cfg s (s.tellCancel cfg env key) := by
+  unfold PipelineState.tellCancel
   dsimp only
   split
   · exact (NotesStep.withQueue env ended _).trans
       (NotesStep.withNotices (ended.withQueue cfg env _) _ _ Notices.close_grows)
   · exact NotesStep.withQueue env ended _
+
+theorem NotesStep.cancelTask {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (ended : s.LogsEnded)
+    (key : Key) (reason : String) : NotesStep cfg s (s.cancelTask cfg env key reason).1 :=
+  cancelTask_induct (NotesStep cfg s ·) (NotesStep.refl cfg s) fun c =>
+    (NotesStep.same (s := s) (t := { s with cancels := c }) rfl rfl).trans
+      (NotesStep.tellCancel (s := { s with cancels := c }) env (ended.same rfl rfl) key)
+
+theorem NotesStep.cancelOne {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (ended : s.LogsEnded)
+    (key : Key) : NotesStep cfg s (s.cancelOne cfg env key) :=
+  NotesStep.cancelTask env ended key unawaitedReason
 
 theorem NotesStep.cancelEach {cfg : PipelineConfig} (env : PipelineEnv) :
     ∀ (keys : List Key) (s : PipelineState), s.LogsEnded →
@@ -575,6 +585,7 @@ theorem Reachable.ticketsSent {cfg : PipelineConfig} {began : PipelineState} {id
   | emit key attempt session _ _ _ ih => exact (NotesStep.withEmitted _ key _).2 ih
   | poll key _ _ _ ih => exact (NotesStep.poll _ key).2 ih
   | reserve key need _ _ ih => exact (NotesStep.reserve _ key need).2 ih
+  | stop _ ih => exact (NotesStep.same rfl rfl).2 ih
   | settle key cost _ _ ih => exact (NotesStep.settle _ key cost).2 ih
   | personNotice key text reached ih =>
     exact (NotesStep.withNotices reached.logsEnded key _ (Notices.send_grows _ _ _ _)).2 ih
@@ -590,6 +601,7 @@ theorem Reachable.ticketsSent {cfg : PipelineConfig} {began : PipelineState} {id
   | closeAsks env _ reached ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
   | awaitOutcome env _ _ _ reached _ _ ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
   | readNotices _ _ ih => exact ih
+  | cancelTask env key reason reached _ ih => exact (NotesStep.cancelTask env reached.logsEnded key reason).2 ih
   | resume _ _ _ _ _ => intro i note n held; simp [PipelineState.resume] at held
 
 /-! ## Final: what flow code read stays -/
@@ -934,14 +946,23 @@ theorem cancel_grew (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineStat
     | true => rw [QueueState.cancel_running _ s.queue key found runs]; exact List.suffix_refl _
     | false => rw [QueueState.cancel_idle _ s.queue key found runs]; exact List.suffix_refl _
 
-theorem Unplaced.cancelOne {s : PipelineState} (h : Unplaced s) (ended : s.LogsEnded) (cfg : PipelineConfig)
-    (env : PipelineEnv) (key : Key) : Unplaced (s.cancelOne cfg env key) := by
-  unfold PipelineState.cancelOne
+theorem Unplaced.tellCancel {s : PipelineState} (h : Unplaced s) (ended : s.LogsEnded) (cfg : PipelineConfig)
+    (env : PipelineEnv) (key : Key) : Unplaced (s.tellCancel cfg env key) := by
+  unfold PipelineState.tellCancel
   dsimp only
   have queued := h.withQueue ended cfg env (cancel_grew cfg env s key)
   split
   · exact queued.same rfl rfl
   · exact queued
+
+theorem Unplaced.cancelTask {s : PipelineState} (h : Unplaced s) (ended : s.LogsEnded) (cfg : PipelineConfig)
+    (env : PipelineEnv) (key : Key) (reason : String) : Unplaced (s.cancelTask cfg env key reason).1 :=
+  cancelTask_induct (Unplaced ·) h fun c =>
+    Unplaced.tellCancel (s := { s with cancels := c }) (h.same rfl rfl) (ended.same rfl rfl) cfg env key
+
+theorem Unplaced.cancelOne {s : PipelineState} (h : Unplaced s) (ended : s.LogsEnded) (cfg : PipelineConfig)
+    (env : PipelineEnv) (key : Key) : Unplaced (s.cancelOne cfg env key) :=
+  h.cancelTask ended cfg env key unawaitedReason
 
 theorem Unplaced.cancelEach (cfg : PipelineConfig) (env : PipelineEnv) :
     ∀ (keys : List Key) (s : PipelineState), Unplaced s → s.LogsEnded →
@@ -1050,6 +1071,7 @@ theorem Reachable.unplaced {cfg : PipelineConfig} {began : PipelineState} {ids :
   | emit _ _ _ _ _ _ ih => exact ih.same rfl rfl
   | poll key _ _ _ ih => exact ih.poll cfg key
   | reserve _ _ _ _ ih => exact ih.same rfl rfl
+  | stop _ ih => exact ih.same rfl rfl
   | settle _ _ _ _ ih => exact ih.same rfl rfl
   | personNotice _ _ _ ih => exact ih.same rfl rfl
   | notify key id text _ ih => exact ih.notify cfg key id text
@@ -1063,6 +1085,7 @@ theorem Reachable.unplaced {cfg : PipelineConfig} {began : PipelineState} {ids :
   | closeAsks env _ _ ih => exact ih.drive ‹Reachable cfg _ _ _›.logsEnded cfg env _ _
   | awaitOutcome env _ _ _ reached _ _ ih => exact ih.drive reached.logsEnded cfg env _ _
   | readNotices _ _ ih => exact ih
+  | cancelTask env key reason reached _ ih => exact ih.cancelTask reached.logsEnded cfg env key reason
   | resume _ _ _ _ _ => intro i note held; simp [PipelineState.resume] at held
 
 /-! ## In the order sent -/
@@ -1139,13 +1162,21 @@ theorem InOrder.withQueue {s : PipelineState} (h : InOrder s) (cfg : PipelineCon
     (q : QueueState) : InOrder (s.withQueue cfg env q) :=
   InOrder.handleAll cfg env _ { s with queue := q } (h.same rfl)
 
-theorem InOrder.cancelOne {s : PipelineState} (h : InOrder s) (cfg : PipelineConfig) (env : PipelineEnv)
-    (key : Key) : InOrder (s.cancelOne cfg env key) := by
-  unfold PipelineState.cancelOne
+theorem InOrder.tellCancel {s : PipelineState} (h : InOrder s) (cfg : PipelineConfig) (env : PipelineEnv)
+    (key : Key) : InOrder (s.tellCancel cfg env key) := by
+  unfold PipelineState.tellCancel
   dsimp only
   split
   · exact (h.withQueue cfg env _).same rfl
   · exact h.withQueue cfg env _
+
+theorem InOrder.cancelTask {s : PipelineState} (h : InOrder s) (cfg : PipelineConfig) (env : PipelineEnv)
+    (key : Key) (reason : String) : InOrder (s.cancelTask cfg env key reason).1 :=
+  cancelTask_induct (InOrder ·) h fun c => InOrder.tellCancel (s := { s with cancels := c }) (h.same rfl) cfg env key
+
+theorem InOrder.cancelOne {s : PipelineState} (h : InOrder s) (cfg : PipelineConfig) (env : PipelineEnv)
+    (key : Key) : InOrder (s.cancelOne cfg env key) :=
+  h.cancelTask cfg env key unawaitedReason
 
 theorem InOrder.cancelEach (cfg : PipelineConfig) (env : PipelineEnv) :
     ∀ (keys : List Key) (s : PipelineState), InOrder s → InOrder (keys.foldl (PipelineState.cancelOne cfg env) s) := by
@@ -1243,6 +1274,7 @@ theorem Reachable.inOrder {cfg : PipelineConfig} {began : PipelineState} {ids : 
   | emit _ _ _ _ _ _ ih => exact ih.same rfl
   | poll key _ _ _ ih => exact ih.poll cfg key
   | reserve _ _ _ _ ih => exact ih.same rfl
+  | stop _ ih => exact ih.same rfl
   | settle _ _ _ _ ih => exact ih.same rfl
   | personNotice _ _ _ ih => exact ih.same rfl
   | notify key id text reached ih => exact ih.notify reached.unplaced cfg key id text
@@ -1256,6 +1288,7 @@ theorem Reachable.inOrder {cfg : PipelineConfig} {began : PipelineState} {ids : 
   | closeAsks env _ _ ih => exact ih.drive cfg env _ _
   | awaitOutcome env _ _ _ _ _ _ ih => exact ih.drive cfg env _ _
   | readNotices _ _ ih => exact ih
+  | cancelTask env key reason _ _ ih => exact ih.cancelTask cfg env key reason
   | resume _ _ _ _ _ => intro i j first later _ atI; simp [PipelineState.resume] at atI
 
 /-! ## Decided at the end -/

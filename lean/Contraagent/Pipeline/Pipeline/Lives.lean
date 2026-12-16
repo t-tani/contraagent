@@ -221,20 +221,25 @@ theorem Since.withQueue {cfg : PipelineConfig} {began s : PipelineState} (h : Si
     (q : QueueState) : Since cfg began (s.withQueue cfg env q) :=
   Since.handleAll cfg env _ _ (h.same rfl rfl rfl)
 
+theorem Since.tellCancel {cfg : PipelineConfig} {began s : PipelineState} (h : Since cfg began s) (env : PipelineEnv)
+    (key : Key) : Since cfg began (s.tellCancel cfg env key) := by
+  unfold PipelineState.tellCancel
+  dsimp only
+  split
+  · exact ((h.withQueue env _).withNotices _ _).same rfl rfl rfl
+  · exact h.withQueue env _
+
+theorem Since.cancelTask {cfg : PipelineConfig} {began s : PipelineState} (h : Since cfg began s) (env : PipelineEnv)
+    (key : Key) (reason : String) : Since cfg began (s.cancelTask cfg env key reason).1 :=
+  cancelTask_induct (Since cfg began ·) h fun c => (h.same (t := { s with cancels := c }) rfl rfl rfl).tellCancel env key
+
 theorem Since.cancelEach {began : PipelineState} (cfg : PipelineConfig) (env : PipelineEnv) :
     ∀ (keys : List Key) (s : PipelineState), Since cfg began s →
       Since cfg began (keys.foldl (PipelineState.cancelOne cfg env) s) := by
   intro keys
   induction keys with
   | nil => intro s h; exact h
-  | cons key rest ih =>
-    intro s h
-    refine ih _ ?_
-    unfold PipelineState.cancelOne
-    dsimp only
-    split
-    · exact ((h.withQueue env _).withNotices _ _).same rfl rfl rfl
-    · exact h.withQueue env _
+  | cons key rest ih => intro s h; exact ih _ (h.cancelTask env key unawaitedReason)
 
 theorem Since.drive {cfg : PipelineConfig} {began s : PipelineState} (h : Since cfg began s) (env : PipelineEnv)
     (driver : FlowDriverState) (made : List Task) : Since cfg began (s.drive cfg env driver made) := by
@@ -305,6 +310,7 @@ theorem Reachable.since {cfg : PipelineConfig} {began : PipelineState} {ids : Li
       · exact (ih.withPolled key (count + 1) (ih.polled key (by rw [entry]; rfl))).same rfl rfl rfl
       · exact ih
   | reserve _ _ _ _ ih => exact { ih with }
+  | stop _ ih => exact { ih with }
   | settle _ _ _ _ ih => exact { ih with }
   | personNotice key text _ ih => exact ih.withNotices _ _
   | notify key id text _ ih => exact ih.notify key id text
@@ -338,6 +344,7 @@ theorem Reachable.since {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | closeAsks env _ _ ih => exact ih.drive env _ _
   | awaitOutcome env _ _ _ _ _ _ ih => exact ih.drive env _ _
   | readNotices _ _ ih => exact ih.same rfl rfl rfl
+  | cancelTask env key reason _ _ ih => exact ih.cancelTask env key reason
   | resume env appending _ _ _ _ => exact Since.fresh cfg _ rfl (resume_logsEnded cfg env appending _)
 
 /-- The state an invocation begins with is made of states its parts reach. -/

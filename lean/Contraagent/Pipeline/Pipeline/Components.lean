@@ -420,13 +420,49 @@ theorem LogsEnded.withQueue {s : PipelineState} (h : s.LogsEnded) (cfg : Pipelin
     (q : QueueState) : (s.withQueue cfg env q).LogsEnded :=
   LogsEnded.handleAll cfg env _ _ (h.same rfl rfl)
 
-theorem LogsEnded.cancelOne {s : PipelineState} (h : s.LogsEnded) (cfg : PipelineConfig) (env : PipelineEnv)
-    (key : Key) : (s.cancelOne cfg env key).LogsEnded := by
-  unfold PipelineState.cancelOne
+theorem LogsEnded.tellCancel {s : PipelineState} (h : s.LogsEnded) (cfg : PipelineConfig) (env : PipelineEnv)
+    (key : Key) : (s.tellCancel cfg env key).LogsEnded := by
+  unfold PipelineState.tellCancel
   dsimp only
   split
   · exact (h.withQueue cfg env _).withNotices cfg _ _
   · exact h.withQueue cfg env _
+
+/-- What a cancel of the run does, in its three ways: nothing; the queue told; or the cancel's row
+appended to the cancels log, and then the queue told. -/
+theorem cancelTask_cases (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
+    (s.cancelTask cfg env key reason).1 = s ∨ (s.cancelTask cfg env key reason).1 = s.tellCancel cfg env key
+      ∨ (s.cancelTask cfg env key reason).1 =
+        PipelineState.tellCancel cfg env { s with cancels := s.cancels.changeRows cfg.cancelFormat (Cancels.add key reason) } key := by
+  unfold PipelineState.cancelTask
+  split
+  · exact Or.inl rfl
+  split
+  · exact Or.inr (Or.inl rfl)
+  split
+  · exact Or.inl rfl
+  split
+  · exact Or.inl rfl
+  · exact Or.inr (Or.inr rfl)
+
+/-- A property that holds of a run holds once it cancelled a task when it holds as the run tells the
+queue, whatever the cancels log then holds. -/
+theorem cancelTask_induct {cfg : PipelineConfig} {env : PipelineEnv} {s : PipelineState} {key : Key} {reason : String}
+    (P : PipelineState → Prop) (kept : P s)
+    (logged : ∀ c : Log, P (PipelineState.tellCancel cfg env { s with cancels := c } key)) :
+    P (s.cancelTask cfg env key reason).1 := by
+  rcases cancelTask_cases cfg env s key reason with e | e | e <;> rw [e]
+  · exact kept
+  · exact logged s.cancels
+  · exact logged _
+
+theorem LogsEnded.cancelTask {s : PipelineState} (h : s.LogsEnded) (cfg : PipelineConfig) (env : PipelineEnv)
+    (key : Key) (reason : String) : (s.cancelTask cfg env key reason).1.LogsEnded :=
+  cancelTask_induct (·.LogsEnded) h fun c => (h.same (t := { s with cancels := c }) rfl rfl).tellCancel cfg env key
+
+theorem LogsEnded.cancelOne {s : PipelineState} (h : s.LogsEnded) (cfg : PipelineConfig) (env : PipelineEnv)
+    (key : Key) : (s.cancelOne cfg env key).LogsEnded :=
+  h.cancelTask cfg env key unawaitedReason
 
 theorem LogsEnded.cancelEach (cfg : PipelineConfig) (env : PipelineEnv) :
     ∀ (keys : List Key) (s : PipelineState), s.LogsEnded → (keys.foldl (PipelineState.cancelOne cfg env) s).LogsEnded := by
@@ -845,15 +881,23 @@ theorem Components.withQueue {cfg : PipelineConfig} {s : PipelineState} (h : Com
     {queue : QueueState} (reached : Contraagent.Reachable cfg.queue queue) : Components cfg (s.withQueue cfg env queue) :=
   Components.handleAll env _ _ ⟨reached, h.driver, h.graph, h.notices, h.emitted, h.noticesLogs, h.emittedLogs⟩
 
-theorem Components.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : Components cfg s) (env : PipelineEnv)
-    (key : Key) : Components cfg (s.cancelOne cfg env key) := by
-  unfold PipelineState.cancelOne
+theorem Components.tellCancel {cfg : PipelineConfig} {s : PipelineState} (h : Components cfg s) (env : PipelineEnv)
+    (key : Key) : Components cfg (s.tellCancel cfg env key) := by
+  unfold PipelineState.tellCancel
   dsimp only
   have cancelled := h.withQueue env (Contraagent.Reachable.cancelled (s.queueEnv cfg env) s.queue key h.queue)
   split
   · refine Components.readNotices ?_ key
     exact cancelled.withNotices _ _ Notices.close_grows (.close _ (cancelled.notices _))
   · exact cancelled
+
+theorem Components.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : Components cfg s) (env : PipelineEnv)
+    (key : Key) (reason : String) : Components cfg (s.cancelTask cfg env key reason).1 :=
+  cancelTask_induct (Components cfg ·) h fun c => (h.same (t := { s with cancels := c }) rfl rfl rfl rfl rfl rfl).tellCancel env key
+
+theorem Components.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : Components cfg s) (env : PipelineEnv)
+    (key : Key) : Components cfg (s.cancelOne cfg env key) :=
+  h.cancelTask env key unawaitedReason
 
 theorem Components.cancelEach {cfg : PipelineConfig} (env : PipelineEnv) :
     ∀ (keys : List Key) (s : PipelineState), Components cfg s →
@@ -1266,6 +1310,7 @@ theorem Reachable.components {cfg : PipelineConfig} {began : PipelineState} {ids
       · exact ⟨ih.queue, ih.driver.emitted key, ih.graph, ih.notices, ih.emitted, ih.noticesLogs, ih.emittedLogs⟩
       · exact ih
   | reserve _ _ _ _ ih => exact ih.same rfl rfl rfl rfl rfl rfl
+  | stop _ ih => exact ih.same rfl rfl rfl rfl rfl rfl
   | settle _ _ _ _ ih => exact ih.same rfl rfl rfl rfl rfl rfl
   | personNotice key text _ ih => exact ih.withNotices _ _ (Notices.send_grows _ _ _ _) (.send _ _ _ _ _ (ih.notices key))
   | notify key id text _ ih => exact ih.notify key id text
@@ -1283,6 +1328,7 @@ theorem Reachable.components {cfg : PipelineConfig} {began : PipelineState} {ids
   | closeAsks env id _ ih => exact ih.drive env (ih.driver.closeAsks id) _
   | awaitOutcome env call i note _ _ _ ih => exact ih.drive env (ih.driver.awaitOutcome call i note.key _) _
   | readNotices key _ ih => exact ih.readNotices key
+  | cancelTask env key reason _ _ ih => exact ih.cancelTask env key reason
   | resume env appending _ _ cut ih => exact ih.resume env appending cut
 
 /-- In every state a run reaches, every notices log and every emitted rows log has its last
