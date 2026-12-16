@@ -77,10 +77,34 @@ directory, writes only its output and connects only to its route's names. A work
 
 They also refuse a worker that runs both kinds with a confinement and kinds without one.
 The run's start then starts each worker that a kind with a confinement names, before any
-launch, and refuses the run when the worker's hello does not say that it confines. A worker
-of this version runs no canary, so its hello never says so, and a run with a kind that has
-a confinement stops at its start. A launch of such a kind that reaches a worker anyway ends
-`launch_failed`, not retried, with the reason.
+launch, and refuses the run when the worker's hello does not say that it confines. A launch
+of such a kind that reaches a worker that does not confine ends `launch_failed`, not
+retried, with the reason.
+
+A worker confines on Linux, with bubblewrap (`bwrap`, not setuid) on its `PATH`, user
+namespaces that it may make, and Landlock ABI 2 or later (Linux 5.19). Before its hello, it
+runs a canary: a child started as a confined launch is, which tries what a confinement
+refuses and what it allows. Its hello says that it confines only when each item gave what
+it should, and the run's refusal names the first item that did not. The worker's directory
+must not be under `/tmp`, as each launch sees a new `/tmp` of its own: set `XDG_CACHE_HOME`
+in its command when the cache of its user is there.
+
+A confined launch runs in bubblewrap, in new namespaces, over an empty root. It sees the
+system directories of the worker's host, the worker's Python and contraagent, the coding
+agent's install, the worker's `read` and its copy read-only; its `write` directories, the
+directory of its output and a state directory of its own (its `HOME`) writable; and a new
+`/tmp`. Before the coding agent starts, contraagent applies Landlock rules to the same paths
+and a seccomp filter, and checks both. The launch reaches the network only through its
+egress, an HTTP proxy that the worker runs for it, which lets through the names of
+`network`, the worker's and the route's, and refuses any address of the worker's host,
+loopback or link-local. Every process the agent starts stays inside, and ends when the
+launch ends.
+
+The launch's row of `launches.jsonl` holds its `confinement`: a digest of what the worker
+enforced, whether the confinement held, and the requests its egress refused, with the
+egress's log on the worker's host. A confinement that did not hold ends the launch `launch_failed`, not retried, and
+nothing of it comes back. When a file the launch could not write changed anyway, the worker
+confines no other launch.
 
 ## What goes to the worker and what comes back
 

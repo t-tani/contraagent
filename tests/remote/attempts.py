@@ -1,0 +1,70 @@
+"""The process of the tests' confined coding agent (`confined_worker.py`): it tries to read, write
+and connect where `ATTEMPT_*` (`Pipeline(env=)`) and its call file point, starts itself again as a
+child that tries the same, and writes `{"own": {...}, "child": {...}}` to its output file: `ok`
+or the errno's name of each attempt, or the HTTP status of a request through the egress."""
+
+import errno
+import json
+import os
+import socket
+import subprocess
+import sys
+
+
+def outcome(attempt):
+    try:
+        attempt()
+    except OSError as exc:
+        return errno.errorcode.get(exc.errno or 0, str(exc))
+    return "ok"
+
+
+def write(path):
+    with open(path, "a") as f:
+        f.write("x")
+
+
+def read(path):
+    with open(path) as f:
+        f.read()
+
+
+def connect(address):
+    with socket.create_connection((address, 443), timeout=3):
+        pass
+
+
+def through_egress(name):
+    port = os.environ["HTTPS_PROXY"].rsplit(":", 1)[1]
+    with socket.create_connection(("127.0.0.1", int(port)), timeout=5) as s:
+        s.sendall(f"CONNECT {name}:443 HTTP/1.1\r\nHost: {name}:443\r\n\r\n".encode())
+        return s.recv(1024).decode().split(" ")[1]
+
+
+def attempts():
+    hidden = os.environ["ATTEMPT_HIDDEN"]
+    return {
+        "read_shown": outcome(lambda: read("docs/a.md")),
+        "read_unsent": outcome(lambda: read("secret.txt")),
+        "read_hidden": outcome(lambda: read(hidden)),
+        "write_writable": outcome(lambda: write("src/main.py")),
+        "create_writable": outcome(lambda: write("src/new.py")),
+        "write_read_only": outcome(lambda: write("docs/a.md")),
+        "write_read_only_under_write": outcome(lambda: write("src/keep.txt")),
+        "write_outside": outcome(lambda: write("top.txt")),
+        "write_home": outcome(lambda: write(os.path.join(os.environ["HOME"], "note"))),
+        "write_tmp": outcome(lambda: write("/tmp/note")),
+        "connect_direct": outcome(lambda: connect("192.0.2.1")),
+        "unlisted": through_egress("unlisted.example"),
+    }
+
+
+if __name__ == "__main__":
+    own = attempts()
+    if sys.argv[1:] == ["child"]:
+        print(json.dumps(own))
+        sys.exit(0)
+    child = subprocess.run([sys.executable, "-I", __file__, "child"], capture_output=True, text=True, check=True)
+    call = json.load(open(os.environ["CONTRAAGENT_CALL"]))
+    with open(call["output"]["path"], "w") as f:
+        json.dump({"own": own, "child": json.loads(child.stdout)}, f)

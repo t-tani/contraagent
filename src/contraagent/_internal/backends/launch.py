@@ -609,6 +609,13 @@ class LaunchResult:
     usage_unknown: Literal["", "calls", "tokens"] = ""
     #: The worker that ran it (`[workers.<name>]`); "" for this host.
     worker: str = ""
+    #: How its worker confined it (`Launch.confinement`); None for a launch not confined. Its
+    #: keys: the confinement's `read`, `write` and `network`; `digest`, the SHA-256 of what the
+    #: worker enforced (its mounts, Landlock rules, refused system calls, names and variables);
+    #: `held`, whether the confinement held, and `why` not when it did not; `requests` and
+    #: `refused`, how many requests its egress answered and refused; `first_refused`, the first
+    #: 20 refused (`name`, `port`, `why`); `egress`, the egress's log on the worker's host.
+    confinement: dict[str, Any] | None = None
 
     @property
     def peak_context(self) -> int | None:
@@ -636,6 +643,7 @@ class LaunchResult:
             "exit": self.exit_code,
             "agent": self.agent,
             **({"worker": self.worker} if self.worker else {}),
+            **({"confinement": self.confinement} if self.confinement is not None else {}),
             "cli_version": self.cli_version,
             "argv": _short_argv(self.argv),
             "model": self.model,

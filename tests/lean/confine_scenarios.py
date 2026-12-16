@@ -28,6 +28,7 @@ from contraagent._internal.backends.launch import Confinement, Needs
 from contraagent._internal.remote.confine import (
     PROBES,
     Address,
+    Bind,
     Bwrap,
     CanaryFailed,
     ConfineInput,
@@ -41,6 +42,7 @@ from contraagent._internal.remote.confine import (
     Misplaced,
     Missing,
     Mixed,
+    Mode,
     NoBwrap,
     NotLinux,
     Other,
@@ -146,6 +148,10 @@ def _input(j: dict[str, Any]) -> ConfineInput:
         outputs=paths("outputs"),
         read_only=paths("readOnly"),
         tmp=tuple(j["tmp"]),
+        proc=tuple(j["proc"]),
+        dev=tuple(j["dev"]),
+        links=tuple((tuple(a), tuple(b)) for a, b in j["links"]),
+        workdir=tuple(j["workdir"]),
         hidden=paths("hidden"),
         system=paths("system"),
         worker_read=paths("workerRead"),
@@ -163,15 +169,21 @@ def _input(j: dict[str, Any]) -> ConfineInput:
     )
 
 
+def _bind(b: Bind) -> list[Any]:
+    """A mount as `[path, mode]`, and a link's target after them."""
+    return [list(b.path), b.mode.value, *([list(b.target)] if b.mode is Mode.LINK else [])]
+
+
 def _plan(pl: Plan) -> dict[str, Any]:
     return {
-        "binds": [[list(b.path), b.mode.value] for b in pl.binds],
+        "binds": [_bind(b) for b in pl.binds],
         "rules": [[list(r.path), r.writable] for r in pl.rules],
         "seccomp": list(pl.seccomp),
         "names": list(pl.names),
         "env": [[k, v] for k, v in pl.env],
         "namespaces": [n.value for n in pl.namespaces],
         "fds": list(pl.fds),
+        "cwd": list(pl.cwd),
         "kinds": [k.value for k in pl.kinds()],
     }
 
@@ -192,7 +204,7 @@ def _canary(answer: Plan | Missing | Misplaced, probe: tuple[str, ...]) -> dict[
     if not isinstance(answer, Plan):
         return _compiled(answer)
     return {
-        "binds": [[list(b.path), b.mode.value] for b in answer.binds],
+        "binds": [_bind(b) for b in answer.binds],
         "names": list(answer.names),
         "kinds": [k.value for k in answer.kinds()],
         "probeKinds": [k.value for k in answer.probe(probe).kinds()],
@@ -345,6 +357,10 @@ def _launch_input(rng: random.Random) -> dict[str, Any]:
         "state": ["h", "s", n],
         "socket": ["h", "e", n],
         "tmp": ["tmp"],
+        "proc": ["proc"],
+        "dev": ["dev"],
+        "links": _some(rng, [[["bin"], ["usr", "bin"]], [["lib64"], ["lib", "x"]], [["sbin"], ["nowhere"]]], 0.4),
+        "workdir": rng.choice([[], ["cwd"], ["cwd", "src"]]),
         "home": ["h"],
         "hidden": _some(rng, [["h", "records.json"], ["run"]], 0.7),
         "system": _some(rng, [["usr"], ["lib"], ["etc", "ssl"]], 0.7),
@@ -362,7 +378,7 @@ def _launch_input(rng: random.Random) -> dict[str, Any]:
         "port": rng.randint(0, 65535),
     }
     for _ in range(rng.choice([0, 0, 1, 1, 2])):
-        key = rng.choice(["copy", "state", "socket", "tmp", "home", "system", "hidden", "workerRead"])
+        key = rng.choice(["copy", "state", "socket", "tmp", "proc", "dev", "home", "system", "hidden", "workerRead"])
         if key in ("system", "hidden", "workerRead"):
             given[key] = [*given[key], _path(rng)]
         else:

@@ -305,6 +305,7 @@ def _frame(
         "files": files,
         "returns": list(returns),
         "dirs": ["cwd", "out", "calls", *(f"roots/{i}" for i in range(len(launch.input_roots))), "session"],
+        **({"origin": Path(launch.cwd).resolve().as_posix()} if launch.confinement is not None else {}),
     }
 
 

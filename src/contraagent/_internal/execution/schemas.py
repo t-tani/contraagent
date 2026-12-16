@@ -201,6 +201,33 @@ class DeniedCall(RecordModel):
     input: str = Field(description="the call's input as JSON, cut at 160 characters")
 
 
+class RefusedRequest(RecordModel):
+    """A request a confined launch's egress refused (`403`)."""
+
+    name: str
+    port: int
+    why: Literal["method", "name", "unresolved", "address"] = Field(
+        description="not a request it takes, a name not listed, a name that resolves to nothing, or one with an address it refuses"
+    )
+
+
+class LaunchConfinement(RecordModel):
+    """How a worker confined a launch (`LaunchResult.confinement`)."""
+
+    read: list[str]
+    write: list[str]
+    network: list[str]
+    digest: str = Field(
+        description="the SHA-256 of what the worker enforced: its mounts, Landlock rules, refused system calls, names and variables"
+    )
+    held: bool = Field(description="each process started inside, and no file the launch could not write changed")
+    why: str = Field(description="why the confinement did not hold; empty when it held")
+    requests: int = Field(description="the requests its egress answered")
+    refused: int = Field(description="the requests its egress refused")
+    first_refused: list[RefusedRequest] = Field(description="the first 20 requests its egress refused")
+    egress: str = Field(description="the egress's log on the worker's host, one JSON line per request")
+
+
 class LaunchRow(RecordModel):
     """One line of `runs/<run>/launches.jsonl`: one launch of a coding agent
     (`LaunchResult.as_dict`)."""
@@ -213,6 +240,7 @@ class LaunchRow(RecordModel):
     exit: int | None = Field(description="the coding agent's exit code; null when it did not exit")
     agent: str
     worker: str = Field("", description="the worker that ran it (`[workers.<name>]`); absent for the run's host")
+    confinement: LaunchConfinement | None = Field(None, description="how its worker confined it; absent for a launch not confined")
     cli_version: str
     argv: list[str] = Field(description="the command line, a prompt after `-p` cut at 200 characters")
     model: str

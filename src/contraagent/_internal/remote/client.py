@@ -145,6 +145,8 @@ class _Wire:
                 "run": run,
                 "name": name,
                 "incarnation": self.incarnation,
+                "read": list(self.client.read),
+                "network": list(self.client.network),
             }
         )
         answer: list[dict[str, Any] | None] = []
@@ -305,7 +307,8 @@ class WorkerClient:
     """The run's side of one worker, by its name in the config (`[workers.<name>]`). `command`
     starts it with the connection on its stdin and stdout; `run` names the run on the worker's
     host (the run's uid); `grace_s`, `kill_grace_s`: those of `Connection`; `start_timeout_s`: how
-    long the worker may take to say hello."""
+    long the worker may take to say hello; `read`, `network`: those of its table, which its hello
+    tells the worker for the plans of its confined launches."""
 
     def __init__(
         self,
@@ -318,10 +321,14 @@ class WorkerClient:
         start_timeout_s: float = 120.0,
         stderr: int | IO[bytes] | None = None,
         note: Note | None = None,
+        read: Sequence[str] = (),
+        network: Sequence[str] = (),
     ) -> None:
         self.name = name
         self.command = tuple(command)
         self.run = run
+        self.read = tuple(read)
+        self.network = tuple(network)
         self.grace_s = grace_s
         self.kill_grace_s = kill_grace_s
         self.start_timeout_s = start_timeout_s

@@ -126,7 +126,7 @@ theorem agent_apart {g : GroupId} {act : AgentAct} (k : kernel g act = true) :
     split at lands
     · rename_i b v
       obtain ⟨mem, cov⟩ := view_mem v
-      exact apart_below (apart b mem (by simpa using lands)) cov
+      exact apart_below (apart b mem lands) cov
     · cases lands
   · subst e
     simpa [Restriction.permits, rpid] using permits

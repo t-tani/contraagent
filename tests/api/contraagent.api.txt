@@ -1673,6 +1673,7 @@ class LaunchResult
         retryable: bool = True,
         usage_unknown: Literal['', 'calls', 'tokens'] = '',
         worker: str = '',
+        confinement: dict[str, Any] | None = None,
     ) -> None
     agent: str = ''
     api_key_source: str = ''
@@ -1680,6 +1681,7 @@ class LaunchResult
     argv: list[str] = field(default_factory=list)
     def as_dict(self) -> dict[str, Any]
     cli_version: str = ''
+    confinement: dict[str, Any] | None = None
     context_budget: int | None = None
     @property context_pct: float | None
     context_warned: bool = False

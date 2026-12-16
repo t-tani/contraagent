@@ -12,7 +12,9 @@ design (H1 to H6). None is an axiom: a theorem that needs one says so in its typ
   launch's child.
 * `NoOutsideActs` (H3): no process outside the confinement acts for the launch.
 * `EgressResolves` (H4): the egress resolves names and tells the host's own addresses right.
-* `BwrapMounts` (H5): bubblewrap makes the mounts it is given.
+* `BwrapMounts` (H5): bubblewrap makes the mounts it is given, and no other: each group of its
+  mount arguments is one mount of the plan, in the plan's order (`/proc`, `/dev` and the links
+  among them).
 * `WorkerAsInstalled` (H6): the worker that said hello runs the code as it was installed, so
   its hello says what its canary saw.
 -/
@@ -43,8 +45,10 @@ addresses (`hostOwn`) are among those it refuses (`own`). -/
 def EgressResolves (resolve dns : String → List Address) (own hostOwn : List Address) : Prop :=
   (∀ name, ∀ a ∈ resolve name, a ∈ dns name) ∧ ∀ a ∈ hostOwn, a ∈ own
 
-/-- H5: bubblewrap makes the mounts it is given: the launch's first process sees the plan's
-mounts (`made`). -/
+/-- H5: bubblewrap makes the mounts it is given and no other: the launch's first process sees the
+plan's mounts (`made`), the new `/proc` and `/dev` and the links among them. The worker gives it
+one group of mount arguments for each mount of the plan, in the plan's order, and none else
+(`tests/test_confined.py` checks the arguments). -/
 def BwrapMounts (pl : Plan) (made : List Bind) : Prop :=
   made = pl.binds
 

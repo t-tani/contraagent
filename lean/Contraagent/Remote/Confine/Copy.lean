@@ -52,10 +52,11 @@ theorem begin_hidden {readMatches excluded : String → Bool} {c : Confinement} 
   · simp [mine] at other
 
 /-- C10: when the run's working directory is on the worker's host and among what a plan hides,
-no path in it shows anything of the host: only the launch's new `/tmp` could lie over it. -/
+no path in it shows anything of the host: only what is no path of the host (the launch's new
+`/tmp`, `/proc` or `/dev`, or a link's name) could lie over it. -/
 theorem Plan.hidden_unmounted {f : List Mechanism} {i : ConfineInput} {pl : Plan} (ok : compile f i = .ok pl)
     {origin : HostPath} (hid : origin ∈ i.hidden) {p : HostPath} (under : origin <+: p) {b : Bind}
-    (v : view pl.binds p = some b) : b.mode = .fresh :=
+    (v : view pl.binds p = some b) : b.mode.host = false :=
   (Plan.apart_worker ok hid).2.1 p under b v
 
 /-- info: 'Contraagent.begin_hidden' depends on axioms: [propext, Classical.choice, Quot.sound] -/

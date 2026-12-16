@@ -1,13 +1,13 @@
 """A kind's confinement: how it is declared and configured, what `contraagent check` and the
-run's start refuse, and the launches a run and a worker refuse. No worker confines a launch yet:
-its hello reports no canary. `tests/test_lean_scenarios.py` holds the decisions of
-`remote/confine.py` against the Lean description."""
+run's start refuse, and the launches a run and a worker refuse. The worker's enforcement (its
+canary, bubblewrap, `enter.py` and the egress) is in `tests/test_confined.py`.
+`tests/test_lean_scenarios.py` holds the decisions of `remote/confine.py` against the Lean
+description."""
 
 from __future__ import annotations
 
 import ipaddress
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -32,8 +32,8 @@ class Summary(BaseModel):
 
 
 def _worker(tmp_path: Path) -> list[str]:
-    """The command of a worker on this host, with the tests' agent on its PATH."""
-    given = {"PATH": f"{HERE}:{os.environ['PATH']}", "XDG_CACHE_HOME": str(tmp_path / "cache")}
+    """The command of a worker on this host that does not confine: no bubblewrap on its PATH."""
+    given = {"PATH": str(HERE), "XDG_CACHE_HOME": str(tmp_path / "cache")}
     return ["env", *(f"{k}={v}" for k, v in given.items()), sys.executable, "-m", "contraagent", "worker"]
 
 
@@ -160,7 +160,7 @@ def test_the_run_s_start_refuses_a_worker_that_does_not_confine(tmp_path: Path):
     )
     stub = StubAgent()
     pipeline = Pipeline(config, runs_dir=tmp_path / "runs", backends=stub.backends(), cwd=project, log=lambda line: None)
-    with pytest.raises(RoutingError, match="worker box does not confine: its hello reports no canary"):
+    with pytest.raises(RoutingError, match=r"worker box does not confine: bubblewrap \(bwrap\) is not on its PATH"):
         pipeline.run(lambda: [fix("a")])
     assert not stub.launches
     assert not (tmp_path / "cache" / "contraagent" / "workers").exists() or not any(
@@ -186,7 +186,7 @@ def test_the_run_sends_no_confined_launch_to_a_worker_that_does_not_confine(tmp_
     finally:
         client.close()
     assert result.stop is Stop.LAUNCH_FAILED and not result.retryable
-    assert "worker box: it does not confine: its hello reports no canary" in result.stderr_tail
+    assert "worker box: it does not confine: bubblewrap (bwrap) is not on its PATH" in result.stderr_tail
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a worker runs on Linux and macOS")

@@ -35,6 +35,10 @@ structure InputJ where
   state : HostPath
   socket : HostPath
   tmp : HostPath
+  proc : HostPath
+  dev : HostPath
+  links : List (HostPath × HostPath)
+  workdir : HostPath
   home : HostPath
   hidden : List HostPath
   system : List HostPath
@@ -57,6 +61,10 @@ def InputJ.input (j : InputJ) : ConfineInput where
   state := j.state
   socket := j.socket
   tmp := j.tmp
+  proc := j.proc
+  dev := j.dev
+  links := j.links
+  workdir := j.workdir
   home := j.home
   hidden := j.hidden
   system := j.system
@@ -87,6 +95,15 @@ def modeName : Mode → String
   | .writable => "writable"
   | .fresh => "fresh"
   | .egress => "egress"
+  | .proc => "proc"
+  | .dev => "dev"
+  | .link _ => "link"
+
+/-- A mount as `[path, mode]`, and a link's target after them. -/
+def bindJson (b : Bind) : Json :=
+  match b.mode with
+  | .link t => Json.arr #[toJson b.path, Json.str (modeName b.mode), toJson t]
+  | m => Json.arr #[toJson b.path, Json.str (modeName m)]
 
 def namespaceName : Namespace → String
   | .user => "user"
@@ -121,13 +138,14 @@ def pairJson (p : String × String) : Json :=
 
 def planJson (pl : Plan) : Json :=
   Json.mkObj
-    [("binds", Json.arr (pl.binds.map fun b => Json.arr #[toJson b.path, Json.str (modeName b.mode)]).toArray),
+    [("binds", Json.arr (pl.binds.map bindJson).toArray),
      ("rules", Json.arr (pl.rules.map fun r => Json.arr #[toJson r.path, toJson r.writable]).toArray),
      ("seccomp", toJson pl.seccomp),
      ("names", toJson pl.names),
      ("env", Json.arr (pl.env.map pairJson).toArray),
      ("namespaces", toJson (pl.namespaces.map namespaceName)),
      ("fds", toJson pl.fds),
+     ("cwd", toJson pl.cwd),
      ("kinds", toJson (pl.kinds.map ruleKindName))]
 
 def refusedJson : ConfineError → Json
@@ -143,7 +161,7 @@ kinds of rule it uses, and those of its probe's. -/
 def canaryJson (probeDir : HostPath) : Except ConfineError Plan → Json
   | .ok pl =>
     Json.mkObj
-      [("binds", Json.arr (pl.binds.map fun b => Json.arr #[toJson b.path, Json.str (modeName b.mode)]).toArray),
+      [("binds", Json.arr (pl.binds.map bindJson).toArray),
        ("names", toJson pl.names),
        ("kinds", toJson (pl.kinds.map ruleKindName)),
        ("probeKinds", toJson ((pl.probe probeDir).kinds.map ruleKindName))]

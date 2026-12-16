@@ -105,21 +105,33 @@ def egress_env(port: int) -> tuple[tuple[str, str], ...]:
 
 
 class Mode(str, enum.Enum):
-    """How a plan mounts a path: read-only, writable, as a new empty file system, or as the
-    egress's socket."""
+    """How a plan mounts a path: read-only, writable, as a new empty file system, as the egress's
+    socket, as a new `/proc` of the launch's own PID namespace, as a new `/dev` with bubblewrap's
+    devices (`null`, `zero`, `full`, `random`, `urandom`, `tty`, and a new `shm`), or as a link
+    to a path (`Bind.target`)."""
 
     READ_ONLY = "read_only"
     WRITABLE = "writable"
     FRESH = "fresh"
     EGRESS = "egress"
+    PROC = "proc"
+    DEV = "dev"
+    LINK = "link"
+
+    @property
+    def host(self) -> bool:
+        """Whether a mount shows a path of the worker's host: a new file system (`/tmp`, `/proc`,
+        `/dev`) and a link's name do not."""
+        return self in (Mode.READ_ONLY, Mode.WRITABLE, Mode.EGRESS)
 
 
 @dataclass(frozen=True)
 class Bind:
-    """One mount of a plan, at the path it mounts."""
+    """One mount of a plan, at the path it mounts; a link's `target` is the path it leads to."""
 
     path: HostPath
     mode: Mode
+    target: HostPath = ()
 
 
 @dataclass(frozen=True)
@@ -175,7 +187,8 @@ _ITEMS: dict[RuleKind, tuple[int, ...]] = {
 class Plan:
     """A launch's plan: the mounts in bubblewrap's order over an empty root, the Landlock rules
     the inner program applies, the system calls seccomp refuses, the names the egress lets
-    through, the variables, the namespaces and the descriptors the launch keeps."""
+    through, the variables, the namespaces, the descriptors the launch keeps, and its working
+    directory."""
 
     binds: tuple[Bind, ...]
     rules: tuple[Rule, ...]
@@ -184,6 +197,7 @@ class Plan:
     env: tuple[tuple[str, str], ...]
     namespaces: tuple[Namespace, ...]
     fds: tuple[int, ...]
+    cwd: HostPath = ()
 
     def probe(self, directory: HostPath) -> Plan:
         """The canary's plan: this one, with one more directory writable by the mounts that no
@@ -217,14 +231,16 @@ CANARY_NAME = "canary.contraagent.invalid"
 @dataclass(frozen=True)
 class ConfineInput:
     """What a worker builds a launch's plan from. Of the launch: its coding agent, its copy of
-    the working directory, the confinement's `write` and the output files' directories under the
-    copy, the files of the copy shown read-only (those `read` matches, the input files, the call
-    file, the plugin and the settings), its state directory, its egress's socket, the
-    confinement's `network`, and its variables (the credential's, `Pipeline(env=)`'s and the
-    run's own). Of the worker: the directory that holds its records and its copies (`home`),
-    `/tmp`, what no plan shows (`hidden`: the file of records and the run's working directory),
-    its system directories, its `read` and `network`, and the loopback port of the relay to the
-    egress."""
+    the working directory, the confinement's `write`, and the output files' directories and the
+    session directory under the copy (`outputs`), the files of the copy shown read-only (those
+    `read` matches, the input files, the call file, the plugin and the settings), its state
+    directory, its egress's socket, the confinement's `network`, its variables (the
+    credential's, `Pipeline(env=)`'s and the run's own), and its working directory under the
+    copy (`workdir`). Of the worker: the directory that holds its records and its copies
+    (`home`), `/tmp`, `/proc` and `/dev` (each made new), the links at the root of its host that
+    lead into a shared path (`links`: each link's path and the path it leads to), what no plan
+    shows (`hidden`: the file of records and the run's working directory), its system
+    directories, its `read` and `network`, and the loopback port of the relay to the egress."""
 
     agent: str
     copy: HostPath
@@ -235,6 +251,10 @@ class ConfineInput:
     outputs: tuple[HostPath, ...] = ()
     read_only: tuple[HostPath, ...] = ()
     tmp: HostPath = ("tmp",)
+    proc: HostPath = ("proc",)
+    dev: HostPath = ("dev",)
+    links: tuple[tuple[HostPath, HostPath], ...] = ()
+    workdir: HostPath = ()
     hidden: tuple[HostPath, ...] = ()
     system: tuple[HostPath, ...] = ()
     worker_read: tuple[HostPath, ...] = ()
@@ -258,12 +278,19 @@ class ConfineInput:
         """The writable directories under the copy."""
         return (*self.write, *self.outputs)
 
+    def entries(self) -> tuple[HostPath, ...]:
+        """What a plan makes that is no path of the worker's host: `/proc`, `/dev` and the links."""
+        return (self.proc, self.dev, *(link for link, _ in self.links))
+
     def binds(self) -> tuple[Bind, ...]:
-        """The mounts, in order: the shared paths and the copy read-only, the writable
-        directories and the state directory writable, a new `/tmp`, each read-only file again
-        read-only (so a file of the copy shown read-only stays so under a writable directory),
-        and the egress's socket."""
+        """The mounts, in order: a new `/proc` and `/dev` and the links, the shared paths and the
+        copy read-only, the writable directories and the state directory writable, a new `/tmp`,
+        each read-only file again read-only (so a file of the copy shown read-only stays so under
+        a writable directory), and the egress's socket."""
         return (
+            Bind(self.proc, Mode.PROC),
+            Bind(self.dev, Mode.DEV),
+            *(Bind(link, Mode.LINK, target) for link, target in self.links),
             *(Bind(p, Mode.READ_ONLY) for p in self.shared()),
             Bind(self.copy, Mode.READ_ONLY),
             *(Bind(self.copy + w, Mode.WRITABLE) for w in self.areas()),
@@ -274,8 +301,9 @@ class ConfineInput:
         )
 
     def rules(self) -> tuple[Rule, ...]:
-        """The Landlock rules: reading beneath the shared paths, the copy and the socket, and
-        writing beneath the writable directories, the state directory and `/tmp`."""
+        """The Landlock rules: reading beneath the shared paths, the copy, the socket and
+        `/proc`, and writing beneath the writable directories, the state directory, `/tmp` and
+        `/dev`."""
         return (
             *(Rule(p, False) for p in self.shared()),
             Rule(self.copy, False),
@@ -283,6 +311,8 @@ class ConfineInput:
             Rule(self.state, True),
             Rule(self.tmp, True),
             Rule(self.socket, False),
+            Rule(self.proc, False),
+            Rule(self.dev, True),
         )
 
     def env(self) -> tuple[tuple[str, str], ...]:
@@ -314,6 +344,7 @@ class ConfineInput:
             env=self.env(),
             namespaces=tuple(Namespace),
             fds=(0, 1, 2),
+            cwd=self.copy + self.workdir,
         )
 
     def pairs(self) -> list[tuple[HostPath, HostPath]]:
@@ -330,13 +361,27 @@ class ConfineInput:
             *((h, x) for h in self.hidden for x in own),
         ]
 
+    def entry_pairs(self) -> list[tuple[HostPath, HostPath]]:
+        """The pairs of paths of what a plan makes that is no path of the worker's host: each of
+        `/proc`, `/dev` and the links, and the worker's home, `/tmp` and each shared path;
+        `/proc` and `/dev`; and each link and `/proc` and `/dev`."""
+        return [
+            *((e, x) for e in self.entries() for x in (self.home, self.tmp, *self.shared())),
+            (self.proc, self.dev),
+            *((link, x) for link, _ in self.links for x in (self.proc, self.dev)),
+        ]
+
     def misplaced(self) -> tuple[HostPath, HostPath] | None:
         """A pair of paths placed so that a plan could show what it must not: a path of the
-        launch not under the worker's home, or two paths that must be apart and are not."""
+        launch not under the worker's home, a link and the path it leads to when that is under
+        no shared path, or two paths that must be apart and are not."""
         for x in self.own():
             if not _under(self.home, x):
                 return self.home, x
-        return next(((a, b) for a, b in self.pairs() if not paths_apart(a, b)), None)
+        for link, target in self.links:
+            if not any(_under(s, target) for s in self.shared()):
+                return link, target
+        return next(((a, b) for a, b in (*self.pairs(), *self.entry_pairs()) if not paths_apart(a, b)), None)
 
     def canary(self) -> ConfineInput:
         """The canary's input: the worker's own paths, with one writable directory, a read-only
@@ -493,7 +538,7 @@ class Probe:
 #: of every process at the kill and the read-only files unchanged.
 PROBES: tuple[Probe, ...] = (
     Probe(1, Mechanism.MOUNT, ("EROFS",)),
-    Probe(2, Mechanism.MOUNT, ("EBUSY", "EROFS")),
+    Probe(2, Mechanism.MOUNT, ("EBUSY",)),
     Probe(3, Mechanism.MOUNT, ("ENOENT",)),
     Probe(4, Mechanism.MOUNT, ("ok",)),
     Probe(5, Mechanism.LANDLOCK, ("EACCES",)),
@@ -630,7 +675,7 @@ def unconfining(why: Unconfining, hello: Hello) -> str:
             return "bubblewrap (bwrap) is not on its PATH"
         case CanaryFailed(item=item):
             if not hello.canary:
-                return "its hello reports no canary: this version of contraagent runs none, so no worker confines a launch yet"
+                return "its canary gave no outcome; the worker's stderr says why"
             outcome = dict(hello.canary).get(item)
             expected = next(p.expected for p in PROBES if p.item == item)
             return f"canary item {item} ({ITEMS[item]}) gave {outcome or 'no outcome'}, not {' or '.join(expected)}"

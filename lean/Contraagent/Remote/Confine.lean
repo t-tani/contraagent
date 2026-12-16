@@ -17,16 +17,18 @@ does not list does not exist for the agent. The run keeps the hidden files of th
 directory: it sends a worker only the files the confinement shows and those the launch needs.
 The worker keeps the rest of its host: a plan mounts nothing but the worker's shared paths
 (system directories, the coding agent's and the worker's installs, the worker's `read`), the
-launch's copy, its state directory, a new `/tmp` and the egress's socket. Paths are those of
-the worker's host, and a plan mounts each at its own path.
+launch's copy, its state directory, a new `/tmp` and the egress's socket, besides what no
+path of the worker's host is: a new `/proc` of the launch's own PID namespace, a new `/dev`
+with bubblewrap's devices, and the links at the root that lead into a shared path (`/bin` to
+`/usr/bin`). Paths are those of the worker's host, and a plan mounts each at its own path.
 
 A function here is one method of the code. It takes what the method reads from outside: the
 mechanisms the worker measured (`features`), the paths the worker chose, what the coding
 agent's backend needs (`Needs`), whether a pattern of `read` matches a path, the answers of
 DNS, the canary's outcomes, and, of each route of a kind, whether its backend can run it
 confined and the types of its credential (`RouteFacts`). Left out: how the code matches a `read` pattern (`changes.py`'s
-matcher, an argument here, as `declared` is in `Mirror`); the arguments of bubblewrap that a
-plan becomes, the seccomp program, the inner program that applies Landlock and relays to the
+matcher, an argument here, as `declared` is in `Mirror`); the spelling of bubblewrap's
+arguments (one group per mount of a plan, in its order: `BwrapMounts`), the seccomp program, the inner program that applies Landlock and relays to the
 egress, and the uid a launch runs as; the bytes of an egress request and the copy of the
 connection it passes; how the egress folds a name's case and a final dot; a file's content
 and the check after a launch that the read-only files still hold it; the records a run keeps
@@ -98,13 +100,16 @@ def stateVariables : String → List (String × HostPath)
   | _ => []
 
 /-- What a worker builds a launch's plan from. Of the launch: its coding agent, its copy of the
-working directory, the confinement's `write` and the output files' directories under the copy,
-the files of the copy shown read-only (those `read` matches, the input files, the call file,
-the plugin and the settings), its state directory, its egress's socket, the confinement's
-`network`, and its variables (the credential's, `Pipeline(env=)`'s and the run's own). Of the
-worker: the directory that holds its records and its copies (`home`), `/tmp`, what no plan
-shows (`hidden`: the file of records and the run's working directory), its system directories,
-its `read` and `network`, and the loopback port of the relay to the egress. -/
+working directory, the confinement's `write`, and the output files' directories and the
+session directory under the copy (`outputs`), the files of the copy shown read-only (those
+`read` matches, the input files, the call file, the plugin and the settings), its state
+directory, its egress's socket, the confinement's `network`, its variables (the credential's,
+`Pipeline(env=)`'s and the run's own), and its working directory under the copy (`workdir`).
+Of the worker: the directory that holds its records and its copies (`home`), `/tmp`, `/proc`
+and `/dev` (each made new), the links at the root of its host that lead into a shared path
+(`links`: each link's path and the path it leads to), what no plan shows (`hidden`: the file
+of records and the run's working directory), its system directories, its `read` and
+`network`, and the loopback port of the relay to the egress. -/
 structure ConfineInput where
   agent : String
   copy : HostPath
@@ -114,6 +119,10 @@ structure ConfineInput where
   state : HostPath
   socket : HostPath
   tmp : HostPath := ["tmp"]
+  proc : HostPath := ["proc"]
+  dev : HostPath := ["dev"]
+  links : List (HostPath × HostPath) := []
+  workdir : HostPath := []
   home : HostPath
   hidden : List HostPath := []
   system : List HostPath := []
@@ -127,14 +136,25 @@ structure ConfineInput where
   port : Nat := 0
   deriving DecidableEq, Repr
 
-/-- How a plan mounts a path: read-only, writable, as a new empty file system, or as the
-egress's socket. -/
+/-- How a plan mounts a path: read-only, writable, as a new empty file system, as the egress's
+socket, as a new `/proc` of the launch's own PID namespace, as a new `/dev` with bubblewrap's
+devices (`null`, `zero`, `full`, `random`, `urandom`, `tty`, and a new `shm`), or as a link
+to a path (`target`). -/
 inductive Mode where
   | readOnly
   | writable
   | fresh
   | egress
+  | proc
+  | dev
+  | link (target : HostPath)
   deriving DecidableEq, Repr
+
+/-- Whether a mount shows a path of the worker's host: a new file system (`/tmp`, `/proc`,
+`/dev`) and a link's name do not. -/
+def Mode.host : Mode → Bool
+  | .readOnly | .writable | .egress => true
+  | .fresh | .proc | .dev | .link _ => false
 
 /-- One mount of a plan, at the path it mounts. -/
 structure Bind where
@@ -160,7 +180,7 @@ inductive Namespace where
 
 /-- A launch's plan: the mounts in bubblewrap's order over an empty root, the Landlock rules the
 inner program applies, the system calls seccomp refuses, the names the egress lets through, the
-variables, the namespaces and the descriptors the launch keeps. -/
+variables, the namespaces, the descriptors the launch keeps, and its working directory. -/
 structure Plan where
   binds : List Bind
   rules : List Rule
@@ -169,6 +189,7 @@ structure Plan where
   env : List (String × String)
   namespaces : List Namespace
   fds : List Nat
+  cwd : HostPath
   deriving DecidableEq, Repr
 
 /-- The system calls a plan's seccomp filter refuses: those that pass around the namespaces. -/
@@ -195,19 +216,25 @@ def own (i : ConfineInput) : List HostPath :=
 def areas (i : ConfineInput) : List HostPath :=
   i.write ++ i.outputs
 
-/-- The mounts, in order: the shared paths and the copy read-only, the writable directories and
-the state directory writable, a new `/tmp`, each read-only file again read-only (so a file of
-the copy shown read-only stays so under a writable directory), and the egress's socket. -/
+/-- What a plan makes that is no path of the worker's host: `/proc`, `/dev` and the links. -/
+def entries (i : ConfineInput) : List HostPath :=
+  [i.proc, i.dev] ++ i.links.map (·.1)
+
+/-- The mounts, in order: a new `/proc` and `/dev` and the links, the shared paths and the copy
+read-only, the writable directories and the state directory writable, a new `/tmp`, each
+read-only file again read-only (so a file of the copy shown read-only stays so under a
+writable directory), and the egress's socket. -/
 def binds (i : ConfineInput) : List Bind :=
-  i.shared.map (fun p => ⟨p, .readOnly⟩) ++ [⟨i.copy, .readOnly⟩] ++
+  [⟨i.proc, .proc⟩, ⟨i.dev, .dev⟩] ++ i.links.map (fun l => ⟨l.1, .link l.2⟩) ++ i.shared.map (fun p => ⟨p, .readOnly⟩) ++ [⟨i.copy, .readOnly⟩] ++
     i.areas.map (fun w => ⟨i.copy ++ w, .writable⟩) ++ [⟨i.state, .writable⟩, ⟨i.tmp, .fresh⟩] ++
     i.readOnly.map (fun f => ⟨i.copy ++ f, .readOnly⟩) ++ [⟨i.socket, .egress⟩]
 
-/-- The Landlock rules: reading beneath the shared paths, the copy and the socket, and writing
-beneath the writable directories, the state directory and `/tmp`. -/
+/-- The Landlock rules: reading beneath the shared paths, the copy, the socket and `/proc`, and
+writing beneath the writable directories, the state directory, `/tmp` and `/dev`. -/
 def rules (i : ConfineInput) : List Rule :=
   i.shared.map (fun p => ⟨p, false⟩) ++ [⟨i.copy, false⟩] ++
-    i.areas.map (fun w => ⟨i.copy ++ w, true⟩) ++ [⟨i.state, true⟩, ⟨i.tmp, true⟩, ⟨i.socket, false⟩]
+    i.areas.map (fun w => ⟨i.copy ++ w, true⟩) ++
+    [⟨i.state, true⟩, ⟨i.tmp, true⟩, ⟨i.socket, false⟩, ⟨i.proc, false⟩, ⟨i.dev, true⟩]
 
 /-- The variables, built from nothing of the worker's own: `HOME` and `TMPDIR`, the agent's
 state variables, the backend's, the credential's, `Pipeline(env=)`'s, the run's `CONTRAAGENT_*`
@@ -231,6 +258,7 @@ def plan (i : ConfineInput) : Plan where
   env := i.env
   namespaces := [.user, .mount, .pid, .net, .ipc, .uts]
   fds := [0, 1, 2]
+  cwd := i.copy ++ i.workdir
 
 /-- The pairs of paths that must be apart: the launch's own paths, each of them and `/tmp`, each
 shared path and the worker's home, `/tmp` and every hidden path, and each hidden path and the
@@ -240,12 +268,23 @@ def pairs (i : ConfineInput) : List (HostPath × HostPath) :=
     i.shared.flatMap (fun s => ([i.home, i.tmp] ++ i.hidden).map fun x => (s, x)) ++
     i.hidden.flatMap (fun h => i.own.map fun x => (h, x))
 
+/-- The pairs of paths of what a plan makes that is no path of the worker's host: each of
+`/proc`, `/dev` and the links, and the worker's home, `/tmp` and each shared path; `/proc` and
+`/dev`; and each link and `/proc` and `/dev`. -/
+def entryPairs (i : ConfineInput) : List (HostPath × HostPath) :=
+  i.entries.flatMap (fun e => ([i.home, i.tmp] ++ i.shared).map fun x => (e, x)) ++ [(i.proc, i.dev)] ++
+    i.links.flatMap (fun l => [(l.1, i.proc), (l.1, i.dev)])
+
 /-- A pair of paths placed so that a plan could show what it must not: a path of the launch not
-under the worker's home, or two paths that must be apart and are not. -/
+under the worker's home, a link and the path it leads to when that is under no shared path, or
+two paths that must be apart and are not. -/
 def misplaced (i : ConfineInput) : Option (HostPath × HostPath) :=
   match i.own.find? (fun x => !i.home.isPrefixOf x) with
   | some x => some (i.home, x)
-  | none => i.pairs.find? (fun ab => !pathsApart ab.1 ab.2)
+  | none =>
+    match i.links.find? (fun l => !i.shared.any (·.isPrefixOf l.2)) with
+    | some l => some l
+    | none => (i.pairs ++ i.entryPairs).find? (fun ab => !pathsApart ab.1 ab.2)
 
 /-- What a confinement lets the launch read on the worker's host: what is under a shared path,
 the copy (which holds only what the run sent), the state directory or the socket. -/
@@ -266,10 +305,18 @@ structure Access where
   write : Bool
   deriving DecidableEq, Repr
 
+/-- What a plan lets a launch do besides the paths of the worker's host: read under its new
+`/proc`, which shows its own PID namespace; read and write under its new `/dev`, which holds
+bubblewrap's devices alone; and read a link's name, which leads to a path under a shared one. -/
+def ConfineInput.systemPermits (i : ConfineInput) (a : Access) : Bool :=
+  (i.proc.isPrefixOf a.path && !a.write) || i.dev.isPrefixOf a.path ||
+    (!a.write && i.links.any (·.1.isPrefixOf a.path))
+
 /-- Whether a confinement lets a launch make an access: under `/tmp`, which is the launch's own,
-or one it may read or write on the worker's host. -/
+one under `/proc`, `/dev` or a link that `systemPermits`, or one it may read or write on the
+worker's host. -/
 def ConfineInput.permits (i : ConfineInput) (a : Access) : Bool :=
-  i.tmp.isPrefixOf a.path || (if a.write then i.writes a.path else i.reads a.path)
+  i.tmp.isPrefixOf a.path || i.systemPermits a || (if a.write then i.writes a.path else i.reads a.path)
 
 /-- Why a worker cannot make a plan: mechanisms it did not measure, or two paths placed so that
 the plan could show what it must not. -/
@@ -300,17 +347,18 @@ def view (binds : List Bind) (p : HostPath) : Option Bind :=
 def present (binds : List Bind) (p : HostPath) : Bool :=
   (view binds p).isSome || binds.any (p.isPrefixOf ·.path)
 
-/-- Whether a write at a path lands on the worker's host (not on a new file system). -/
+/-- Whether a write at a path lands on the worker's host (not on a new file system, nor on a
+link's name). -/
 def reachesHost (binds : List Bind) (p : HostPath) : Bool :=
   match view binds p with
-  | some b => b.mode != .fresh
+  | some b => b.mode.host
   | none => false
 
 /-- Whether the mounts let an access through: a path that a mount shows, written only where the
-mount is writable or new. -/
+mount is writable or new (`/tmp`, `/proc`, `/dev`). -/
 def mountAllows (binds : List Bind) (a : Access) : Bool :=
   match view binds a.path with
-  | some b => !a.write || b.mode == .writable || b.mode == .fresh
+  | some b => !a.write || b.mode == .writable || b.mode == .fresh || b.mode == .proc || b.mode == .dev
   | none => false
 
 /-- Whether one Landlock layer lets an access through: one of its rules does. -/
@@ -442,7 +490,7 @@ that the PID namespace refuses, a user namespace that cannot be made, `no_new_pr
 filter, a refused system call, the descriptors and variables, and, seen from outside, the end
 of every process at the kill and the read-only files unchanged. -/
 def probes : List Probe :=
-  [⟨1, .mount, ["EROFS"]⟩, ⟨2, .mount, ["EBUSY", "EROFS"]⟩, ⟨3, .mount, ["ENOENT"]⟩, ⟨4, .mount, ["ok"]⟩,
+  [⟨1, .mount, ["EROFS"]⟩, ⟨2, .mount, ["EBUSY"]⟩, ⟨3, .mount, ["ENOENT"]⟩, ⟨4, .mount, ["ok"]⟩,
     ⟨5, .landlock, ["EACCES"]⟩, ⟨6, .egress, ["ok"]⟩, ⟨7, .egress, ["403"]⟩, ⟨8, .network, ["ENETUNREACH"]⟩,
     ⟨9, .network, ["ECONNREFUSED"]⟩, ⟨10, .pid, ["ESRCH"]⟩, ⟨11, .userns, ["ENOSPC"]⟩,
     ⟨12, .seccomp, ["ok"]⟩, ⟨13, .seccomp, ["EPERM"]⟩, ⟨14, .session, ["ok"]⟩, ⟨15, .pid, ["ok"]⟩,

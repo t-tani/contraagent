@@ -9,9 +9,11 @@ and does what that decides: it starts each launch's coding agent with the agent'
 process groups, and tells the run that a launch ended once no process of its group is alive,
 with the launch's result and the files the run asked back.
 
-Its hello tells the run what it measured of a confinement (`measured`: the operating system and
-bubblewrap). It runs no canary yet, so it confines nothing, and it refuses a launch of a kind with
-a confinement: the launch ends `launch_failed`, not retried, with the reason.
+Before its hello, it measures what it can confine (`measured`): the operating system, bubblewrap,
+and on Linux with bubblewrap the canary (`canary.py`), whose outcomes its hello tells the run. It
+runs a launch of a kind with a confinement under the launch's plan (`confined.py`): bubblewrap,
+`enter.py` and the launch's egress. It refuses one it cannot confine: the launch ends
+`launch_failed`, not retried, with the reason.
 
 When its stdin ends, the worker stops every group it started, waits for them to end, and exits.
 A worker that starts kills the groups that a worker before it of the same run left alive.
@@ -19,8 +21,11 @@ A worker that starts kills the groups that a worker before it of the same run le
 The worker's own directory is `<cache>/contraagent/workers/<run uid>/<worker name>/`
 (`$XDG_CACHE_HOME`, else `~/.cache`): the file of records and its lock, the contents the run put
 (`blobs/<connection>/`), and the copies the launches work in (`w/<workspace>/`), each made
-afresh for a launch that starts a session and kept for the rounds that resume it. A worker that
-ends removes its copies and the contents it was put; the file of records stays for the next.
+afresh for a launch that starts a session and kept for the rounds that resume it. A confined
+launch also has a state directory beside its copy (`s/<workspace>/`, its coding agent's `HOME`),
+its egress's socket while it runs (`e/<connection>-<id>.sock`) and its egress's log
+(`egress/<connection>-<id>.jsonl`). A worker that ends removes its copies, their state
+directories and the contents it was put; the file of records and the egress logs stay.
 """
 
 from __future__ import annotations
@@ -44,10 +49,10 @@ from typing import IO, Any
 from contraagent._internal.backends import create_backend, live_processes
 from contraagent._internal.backends.base import Backend
 from contraagent._internal.backends.launch import Launch, LaunchResult, Stop
-from contraagent._internal.backends.process import stopped_by
+from contraagent._internal.backends.process import stopped_by, wrapped_by
 from contraagent._internal.platform import processes
 from contraagent._internal.platform.locks import locks
-from contraagent._internal.remote import frames
+from contraagent._internal.remote import bwrap, canary, confined, frames
 from contraagent._internal.remote.confine import Bwrap, Hello, unconfining
 from contraagent._internal.remote.mirror import declared_by
 from contraagent._internal.remote.worker import GroupEnded, Kill, Refused, Term, WorkerFile, WorkerRecord
@@ -209,7 +214,12 @@ class Worker:
         self._file: _File | None = None
         self._closing = threading.Event()
         #: What this worker measured of its confinement, which its hello tells the run.
-        self.confinement = measured()
+        self.confinement = Hello("linux" if sys.platform.startswith("linux") else sys.platform, _bwrap()[0])
+        #: The `read` and `network` of the worker's table in the run's config.
+        self._read: tuple[str, ...] = ()
+        self._network: tuple[str, ...] = ()
+        #: Why this worker confines no launch any longer: one changed a file it could not write.
+        self._broken = ""
         self._copies: set[str] = set()  # the copies this worker made, removed as it ends
         #: What each copy's working directory held when it was made: each file's digest, by its path.
         self._made: dict[str, dict[str, str]] = {}
@@ -235,6 +245,9 @@ class Worker:
         self._file = _File(self._directory, self._mine)
         with self._file.held() as state:
             self._act(state.start(self._incarnation, alive))
+        self._read = tuple(str(r) for r in hello.get("read", []))
+        self._network = tuple(str(n) for n in hello.get("network", []))
+        self.confinement = measured(self._directory, self._file.path)
         workspaces = self._directory / "w"
         workspaces.mkdir(parents=True, exist_ok=True)
         self.send(
@@ -260,6 +273,7 @@ class Worker:
             time.sleep(TICK_S)
         for workspace in self._copies:  # nothing of a launch runs any longer
             shutil.rmtree(self._directory / "w" / workspace, ignore_errors=True)
+            shutil.rmtree(self._directory / "s" / workspace, ignore_errors=True)
         shutil.rmtree(self._blobs(), ignore_errors=True)
         return 0
 
@@ -363,9 +377,13 @@ class Worker:
         assert self._file is not None
         id = int(frame["id"])
         launch = frames.launch_from_json(frame["launch"])
-        if launch.confinement is not None:
-            self._refuse(id, str(frame["agent"]), launch)
-            return
+        agent = str(frame["agent"])
+        if launch.confinement is not None:  # refused before its copy is made
+            why = self.confinement.why()
+            refused = f"it does not confine: {unconfining(why, self.confinement)}" if why is not None else self._broken
+            if refused:
+                self._refuse(id, agent, launch, refused)
+                return
         workspace = _part(str(frame["workspace"]))
         place = self._directory / "w" / workspace
         self._copies.add(workspace)
@@ -382,13 +400,20 @@ class Worker:
         for rel in [*frame.get("dirs", []), *(str(Path(r).parent) for r in frame.get("returns", []))]:
             _inside(place, rel).mkdir(parents=True, exist_ok=True)
         launch = replace(launch, stream_path=place / ".stream", env={**launch.env, "CONTRAAGENT_PYTHON": sys.executable})
+        jail: confined.Confined | None = None
+        if launch.confinement is not None:
+            made = self._confine(id, agent, launch, place, workspace, frame)
+            if isinstance(made, str):
+                self._refuse(id, agent, launch, made)
+                return
+            jail = made
         group = _Group()
 
         def spawn() -> _Group:
             self._mine[(self._incarnation, id)] = group
             group.thread = threading.Thread(
                 target=self._run,
-                args=(id, str(frame["agent"]), launch, place, list(frame.get("returns", [])), group, self._made.get(workspace, {})),
+                args=(id, agent, launch, place, list(frame.get("returns", [])), group, self._made.get(workspace, {}), jail),
                 daemon=True,
             )
             group.thread.start()
@@ -397,16 +422,48 @@ class Worker:
         with self._file.held() as state:
             self._act(state.launch(self._incarnation, id, workspace, spawn))
 
-    def _refuse(self, id: int, agent: str, launch: Launch) -> None:
-        """End a confined launch before anything of it is made: this worker does not confine
-        (`prepare` would refuse it), so it ends `launch_failed`, not retried, with the reason."""
-        why = self.confinement.why()
-        reason = f"it does not confine: {unconfining(why, self.confinement)}" if why is not None else "it makes no plan of a launch"
+    def _confine(self, id: int, agent: str, launch: Launch, place: Path, workspace: str, frame: dict[str, Any]) -> confined.Confined | str:
+        """The confinement of a launch whose copy is made; why it is refused when it cannot be."""
+        assert self._file is not None
+        found, executable = _bwrap()
+        if found is not Bwrap.FOUND or executable is None:
+            return "bubblewrap (bwrap) is not on its PATH"
+        worker = confined.Worker(self._directory, self._file.path, self.confinement, bwrap.host(), executable, self._read, self._network)
+        try:
+            needs = self._backend(agent).confined(launch)
+        except Exception as exc:  # a backend that cannot tell what it needs cannot run confined
+            return f"its coding agent {agent} cannot tell what it needs to run confined: {exc}"
+        name = f"{self._incarnation}-{id}"
+        return confined.confine(
+            worker,
+            agent,
+            launch,
+            needs,
+            place,
+            self._directory / "s" / workspace,
+            self._directory / "e" / f"{name}.sock",
+            self._directory / "egress" / f"{name}.jsonl",
+            frame,
+        )
+
+    def _refuse(self, id: int, agent: str, launch: Launch, reason: str) -> None:
+        """End a confined launch that this worker does not run (it does not confine it, or cannot
+        make its plan): it ends `launch_failed`, not retried, with the reason."""
         result = LaunchResult(label=launch.label, agent=agent, stop=Stop.LAUNCH_FAILED, retryable=False, stderr_tail=f"worker: {reason}")
         self._finished(id, {"t": "ended", "id": id, "stop": result.stop.value, "result": frames.result_to_json(result), "files": {}})
         self._group_ended(id)
 
-    def _run(self, id: int, agent: str, launch: Any, place: Path, returns: list[str], group: _Group, made: dict[str, str]) -> None:
+    def _run(
+        self,
+        id: int,
+        agent: str,
+        launch: Any,
+        place: Path,
+        returns: list[str],
+        group: _Group,
+        made: dict[str, str],
+        jail: confined.Confined | None = None,
+    ) -> None:
         try:  # a round that resumes a session appends to the transcript of the rounds before
             offset = launch.stream_path.stat().st_size
         except OSError:
@@ -416,12 +473,28 @@ class Worker:
         tail.start()
         try:
             backend = self._backend(agent)
-            with live_processes.observed(lambda proc: self._spawned(group, proc)), stopped_by(group.stop):
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(live_processes.observed(lambda proc: self._spawned(group, proc)))
+                stack.enter_context(stopped_by(group.stop))
+                if jail is not None:
+                    jail.start()
+                    stack.enter_context(wrapped_by(jail.wrap))
                 result = backend.run(launch)
         except Exception as exc:  # a launch that could not run is a launch that failed
             result = LaunchResult(label=launch.label, agent=agent, stop=Stop.LAUNCH_FAILED, stderr_tail=f"worker: {exc}")
         ran.set()
         tail.join()
+        if jail is not None:
+            record, why = jail.finish()
+            result.confinement = record
+            if why:
+                if why.startswith("broken"):
+                    self._broken = f"a launch broke out of its confinement: {why.removeprefix('broken: ')}"
+                result.stop, result.ok, result.retryable = Stop.LAUNCH_FAILED, False, False
+                result.stderr_tail = f"worker: {why.removeprefix('broken: ')}"
+                ended = {"t": "ended", "id": id, "stop": result.stop.value, "result": frames.result_to_json(result), "files": {}}
+                self._finished(id, {**ended, "changes": []})
+                return
         files: dict[str, str | None] = {}
         for rel in returns:
             try:
@@ -464,15 +537,26 @@ class Worker:
         return self._backends[agent]
 
 
-def measured() -> Hello:
-    """What this host offers a confinement: its operating system and bubblewrap. This version runs
-    no canary, so the hello reports none and the worker confines no launch (`Hello.why`)."""
+def _bwrap() -> tuple[Bwrap, str | None]:
+    """bubblewrap on this host's `PATH`, and where."""
     found = shutil.which("bwrap")
     if found is None:
-        bwrap = Bwrap.MISSING
-    else:
-        bwrap = Bwrap.SETUID if os.stat(found).st_mode & stat.S_ISUID else Bwrap.FOUND
-    return Hello("linux" if sys.platform.startswith("linux") else sys.platform, bwrap)
+        return Bwrap.MISSING, None
+    return (Bwrap.SETUID if os.stat(found).st_mode & stat.S_ISUID else Bwrap.FOUND), found
+
+
+def measured(directory: Path, records: Path) -> Hello:
+    """What this host offers a confinement: its operating system, bubblewrap, and on Linux with
+    bubblewrap (not setuid) the outcome of each item of the canary, run in `directory` with the
+    file of records `records` hidden. Why an item has no outcome goes to stderr."""
+    os_name = "linux" if sys.platform.startswith("linux") else sys.platform
+    found, executable = _bwrap()
+    if os_name != "linux" or found is not Bwrap.FOUND or executable is None:
+        return Hello(os_name, found)
+    ran = canary.run(directory, records, executable, bwrap.host())
+    if ran.note:
+        sys.stderr.write(f"contraagent worker: the canary: {ran.note}\n")
+    return Hello(os_name, found, ran.outcomes)
 
 
 def _changes(cwd: Path, patterns: tuple[str, ...], made: dict[str, str]) -> list[list[Any]]:

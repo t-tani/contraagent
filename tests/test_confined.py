@@ -1,0 +1,354 @@
+"""A worker's enforcement of a confinement: bubblewrap's arguments, `enter.py`, the egress over
+real sockets, the canary, and a confined launch on a worker of this host whose coding agent
+(`tests/remote/confined_worker.py`, `attempts.py`) and the child it starts try what the
+confinement refuses. The tests that start bubblewrap skip where it or user namespaces are missing.
+
+A worker's directory is under `/var/tmp`, not the tests' `/tmp`: a plan shows a new `/tmp`, and
+refuses a copy beneath it (`ConfineInput.misplaced`)."""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+from collections.abc import Generator
+from pathlib import Path
+
+import pytest
+from pydantic import BaseModel
+
+from contraagent import Pipeline, PipelineConfig, RoutingError, agent_task
+from contraagent._internal.backends.launch import Needs
+from contraagent._internal.remote import bwrap, canary, confine, enter
+from contraagent._internal.remote.confine import CANARY_NAME, ConfineInput, Mode, Plan
+from contraagent._internal.remote.egress import Egress
+from contraagent._internal.testing import StubAgent
+
+HERE = Path(__file__).parent / "remote"
+
+
+def _cannot_confine() -> str:
+    """Why this host cannot confine a launch; '' when it can."""
+    if not sys.platform.startswith("linux"):
+        return "a worker confines on Linux only"
+    found = shutil.which("bwrap")
+    if found is None:
+        return "bubblewrap (bwrap) is not installed"
+    if not Path("/var/tmp").is_dir():
+        return "no /var/tmp for a worker's directory outside /tmp"
+    tried = subprocess.run(
+        [found, "--unshare-all", "--unshare-user", "--disable-userns", "--ro-bind", "/", "/", "true"], capture_output=True
+    )
+    if tried.returncode != 0:
+        return f"bwrap makes no user namespace here: {tried.stderr.decode(errors='replace').strip()}"
+    return ""
+
+
+CANNOT = _cannot_confine()
+needs_bwrap = pytest.mark.skipif(bool(CANNOT), reason=CANNOT or "-")
+
+
+@pytest.fixture
+def outside_tmp() -> Generator[Path]:
+    """A directory outside `/tmp`, removed after the test."""
+    made = Path(tempfile.mkdtemp(prefix="contraagent-test-", dir="/var/tmp"))
+    yield made
+    shutil.rmtree(made, ignore_errors=True)
+
+
+# --- bubblewrap's arguments and enter.py ---------------------------------------------------------
+
+
+def _plan() -> tuple[ConfineInput, Plan]:
+    given = ConfineInput(
+        agent="claude",
+        copy=("h", "w", "1"),
+        state=("h", "s", "1"),
+        socket=("h", "e", "1.sock"),
+        home=("h",),
+        write=(("cwd", "src"),),
+        outputs=(("out", "fix"),),
+        read_only=(("cwd", "src", "keep.txt"),),
+        system=(("usr",), ("etc",)),
+        links=((("bin",), ("usr", "bin")),),
+        workdir=("cwd",),
+        needs=Needs(install=("/opt/agent",)),
+        pipeline_env=(("API_KEY", "secret"),),
+    )
+    plan = confine.compile(confine.MECHANISMS, given)
+    assert isinstance(plan, Plan)
+    return given, plan
+
+
+#: Each option of bubblewrap that makes a mount, and how many arguments follow it.
+MOUNTS = {"--ro-bind": 2, "--bind": 2, "--tmpfs": 1, "--proc": 1, "--dev": 1, "--symlink": 2}
+
+
+def test_bubblewrap_s_mount_arguments_and_the_plan_s_mounts_correspond_one_to_one():
+    """H5: each group of mount arguments is one mount of the plan, in its order, and there is no
+    other: the new `/proc` and `/dev` and the links are mounts of the plan too."""
+    _, plan = _plan()
+    args = bwrap.arguments(plan)
+    head = args[: args.index("--clearenv")]  # then the variables and the working directory
+    groups: list[list[str]] = []
+    i = 0
+    while i < len(head):
+        if head[i] in MOUNTS:
+            groups.append(head[i : i + 1 + MOUNTS[head[i]]])
+            i += 1 + MOUNTS[head[i]]
+        else:
+            i += 1
+    assert groups == [bwrap.bind_group(b) for b in plan.binds]
+    assert [g[0] for g in groups[:3]] == ["--proc", "--dev", "--symlink"] and groups[2][1:] == ["/usr/bin", "/bin"]
+    seen = {(g[-1], g[0]) for g in groups}
+    flag = {Mode.READ_ONLY: "--ro-bind", Mode.EGRESS: "--ro-bind", Mode.WRITABLE: "--bind", Mode.FRESH: "--tmpfs"}
+    flag |= {Mode.PROC: "--proc", Mode.DEV: "--dev", Mode.LINK: "--symlink"}
+    assert seen == {(confine.render_path(b.path), flag[b.mode]) for b in plan.binds}
+    namespaces = ["--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent", "--new-session"]
+    assert args[:5] == namespaces
+    after = args[args.index("--clearenv") + 1 :]
+    assert [(after[i + 1], after[i + 2]) for i in range(0, len(after) - 2, 3)] == list(plan.env)
+    assert after[-2:] == ["--chdir", "/h/w/1/cwd"] and plan.cwd == ("h", "w", "1", "cwd")
+
+
+def test_the_options_and_their_secrets_reach_bubblewrap_on_a_descriptor_not_its_command_line():
+    _, plan = _plan()
+    started = bwrap.command("/usr/bin/bwrap", bwrap.arguments(plan), bwrap.spec(plan, ("h", "s", "1"), ("h", "e", "1.sock")), ["agent"])
+    try:
+        assert "secret" not in " ".join(started.argv)
+        assert started.argv[1:3] == ["--args", str(started.fds[0])]
+        options = os.read(started.fds[0], 1 << 20).split(b"\0")
+        assert b"secret" in options
+    finally:
+        os.close(started.fds[0])
+    inner = json.loads(started.argv[started.argv.index("-S") + 2])
+    assert inner["env"]["digest"] == enter.env_digest(dict(plan.env)) and "secret" not in json.dumps(inner)
+    assert inner["refused"] == list(confine.REFUSED_CALLS)
+
+
+def test_enter_refuses_to_go_on_below_landlock_abi_2_and_with_variables_not_the_plan_s(monkeypatch: pytest.MonkeyPatch):
+    with pytest.raises(enter.Refused, match="Landlock ABI 1: a confinement needs ABI 2 at least"):
+        enter.landlock([("/", False)], 1)
+    monkeypatch.setattr(os, "environ", {"A": "b", "PWD": "/w"})
+    assert enter.checked_env(["A"], enter.env_digest({"A": "b"})) == {"A": "b"}
+    with pytest.raises(enter.Refused, match="not the plan's"):
+        enter.checked_env(["A"], enter.env_digest({"A": "c"}))
+    with pytest.raises(enter.Refused, match="no seccomp filter for the architecture sparc"):
+        enter.seccomp_program("sparc", [])
+
+
+def test_the_seccomp_filter_refuses_each_call_on_each_architecture():
+    for machine in enter.SYSCALLS:
+        program = enter.seccomp_program(machine, list(confine.REFUSED_CALLS))
+        assert len(program) % 8 == 0 and len(program) // 8 < 64
+
+
+# --- the egress ---------------------------------------------------------------------------------
+
+
+def _ask(path: Path, request: bytes) -> bytes:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(5)
+        s.connect(str(path))
+        s.sendall(request)
+        out = b""
+        while chunk := s.recv(4096):
+            out += chunk
+        return out
+
+
+def test_the_egress_answers_over_its_socket_as_it_decides(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    server = socket.create_server(("127.0.0.1", 0))
+    port = server.getsockname()[1]
+
+    def answer() -> None:
+        conn, _ = server.accept()
+        with conn:
+            conn.sendall(b"hello " + conn.recv(100))
+
+    threading.Thread(target=answer, daemon=True).start()
+    names = {"api.example": [ipaddress.ip_address("192.0.2.7")], "local.example": [ipaddress.ip_address("127.0.0.1")]}
+    own = [ipaddress.ip_address("198.51.100.1")]
+    names["own.example"] = own
+    gate = Egress(tmp_path / "e.sock", ["*.example"], own, lambda n: names.get(n, []))
+    real_connect = Egress._connect
+    monkeypatch.setattr(Egress, "_connect", staticmethod(lambda addresses, p: real_connect([ipaddress.ip_address("127.0.0.1")], port)))
+    gate.start()
+    try:
+        assert _ask(gate.path, b"CONNECT api.example:443 HTTP/1.1\r\n\r\nping").startswith(
+            b"HTTP/1.1 200 Connection established\r\n\r\nhello ping"
+        )
+        assert b" 403 " in _ask(gate.path, b"CONNECT local.example:443 HTTP/1.1\r\n\r\n")
+        assert b" 403 " in _ask(gate.path, b"CONNECT own.example:443 HTTP/1.1\r\n\r\n")
+        assert b" 403 " in _ask(gate.path, b"CONNECT github.com:443 HTTP/1.1\r\n\r\n")
+        assert b" 403 " in _ask(gate.path, b"GET /x HTTP/1.1\r\n\r\n")
+        assert b" 403 " in _ask(gate.path, b"CONNECT gone.example:443 HTTP/1.1\r\n\r\n")
+    finally:
+        gate.close()
+        server.close()
+    assert [(r["name"], r["status"], r["why"]) for r in gate.log] == [
+        ("api.example", 200, ""),
+        ("local.example", 403, "address"),
+        ("own.example", 403, "address"),
+        ("github.com", 403, "name"),
+        ("", 403, "method"),
+        ("gone.example", 403, "unresolved"),
+    ]
+    assert not gate.path.exists()
+
+
+def test_the_egress_passes_a_plain_request_to_the_server_by_its_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    server = socket.create_server(("127.0.0.1", 0))
+    port = server.getsockname()[1]
+    seen: list[bytes] = []
+
+    def answer() -> None:
+        conn, _ = server.accept()
+        with conn:
+            seen.append(conn.recv(4096))
+            conn.sendall(b"HTTP/1.1 204 No Content\r\n\r\n")
+
+    threading.Thread(target=answer, daemon=True).start()
+    gate = Egress(tmp_path / "e.sock", ["pypi.org"], (), lambda n: [ipaddress.ip_address("192.0.2.9")])
+    real_connect = Egress._connect
+    monkeypatch.setattr(Egress, "_connect", staticmethod(lambda addresses, p: real_connect([ipaddress.ip_address("127.0.0.1")], port)))
+    gate.start()
+    try:
+        got = _ask(gate.path, b"GET http://pypi.org/simple/ HTTP/1.1\r\nHost: pypi.org\r\nProxy-Connection: keep-alive\r\n\r\n")
+    finally:
+        gate.close()
+        server.close()
+    assert got.startswith(b"HTTP/1.1 204")
+    assert seen[0].startswith(b"GET /simple/ HTTP/1.1\r\n") and b"Proxy-" not in seen[0] and b"Connection: close" in seen[0]
+
+
+# --- the canary ---------------------------------------------------------------------------------
+
+
+@needs_bwrap
+def test_the_canary_passes_on_this_host(outside_tmp: Path):
+    records = outside_tmp / "records.json"
+    records.write_text("{}")
+    ran = canary.run(outside_tmp, records, str(shutil.which("bwrap")), bwrap.host())
+    hello = confine.Hello("linux", confine.Bwrap.FOUND, ran.outcomes)
+    assert hello.why() is None, (ran, hello.why())
+    assert hello.features() == confine.MECHANISMS
+    assert not (outside_tmp / "canary").exists()
+
+
+@needs_bwrap
+@pytest.mark.parametrize(
+    ("left_out", "item"),
+    [("--disable-userns", 11), ("--die-with-parent", 15), ("--new-session", 14)],
+)
+def test_the_canary_fails_when_a_mechanism_is_left_out(outside_tmp: Path, monkeypatch: pytest.MonkeyPatch, left_out: str, item: int):
+    arguments = bwrap.arguments
+    monkeypatch.setattr(bwrap, "arguments", lambda plan: [a for a in arguments(plan) if a != left_out])
+    records = outside_tmp / "records.json"
+    records.write_text("{}")
+    ran = canary.run(outside_tmp, records, str(shutil.which("bwrap")), bwrap.host())
+    assert confine.Hello("linux", confine.Bwrap.FOUND, ran.outcomes).why() == confine.CanaryFailed(item)
+
+
+def test_a_canary_under_tmp_gives_no_outcome_and_says_why(tmp_path: Path):
+    records = tmp_path / "records.json"
+    records.write_text("{}")
+    ran = canary.run(tmp_path, records, "/usr/bin/bwrap", bwrap.host())
+    assert ran.outcomes == () and f"its plan cannot be made: {tmp_path.resolve()}/canary/copy and /tmp are placed so" in ran.note
+    hello = confine.Hello("linux", confine.Bwrap.FOUND, ran.outcomes)
+    assert confine.unconfining(confine.CanaryFailed(1), hello) == "its canary gave no outcome; the worker's stderr says why"
+
+
+# --- a confined launch on a worker ---------------------------------------------------------------
+
+
+class Attempted(BaseModel):
+    own: dict[str, str]
+    child: dict[str, str]
+
+
+def _worker(cache: Path, *left_out: str) -> list[str]:
+    return ["env", f"XDG_CACHE_HOME={cache}", sys.executable, str(HERE / "confined_worker.py"), *left_out]
+
+
+def _pipeline(tmp_path: Path, cache: Path, *left_out: str) -> tuple[Pipeline, Path]:
+    project = tmp_path / "project"
+    for rel, text in {"docs/a.md": "doc", "src/main.py": "main", "src/keep.txt": "keep", "secret.txt": "secret"}.items():
+        (project / rel).parent.mkdir(parents=True, exist_ok=True)
+        (project / rel).write_text(text)
+    (tmp_path / "host-secret.txt").write_text("host")
+    config = PipelineConfig(
+        {
+            "workers": {"box": {"command": _worker(cache, *left_out), "grace_s": 5, "kill_grace_s": 5}},
+            "credentials": {"key": {"type": "api_key", "provider": "anthropic", "key": "env:NO_SUCH_KEY"}},
+            "tasks": {
+                "fix": {
+                    "agent": "stub",
+                    "worker": "box",
+                    "credential": "key",
+                    "confinement": {"read": ["docs/**", "src/keep.txt"], "write": ["src"]},
+                }
+            },
+        }
+    )
+    env = {"ATTEMPT_HIDDEN": str(tmp_path / "host-secret.txt")}
+    pipeline = Pipeline(config, runs_dir=tmp_path / "runs", backends=StubAgent().backends(), cwd=project, env=env, log=lambda line: None)
+    return pipeline, project
+
+
+@needs_bwrap
+def test_a_confined_launch_and_its_child_reach_only_what_the_confinement_shows(tmp_path: Path, outside_tmp: Path):
+    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    pipeline, project = _pipeline(tmp_path, outside_tmp)
+    got: list[Attempted] = []
+
+    async def flow():
+        got.append(await fix("a"))
+
+    report = pipeline.run(flow)
+    assert report.ok, report
+    expected = {
+        "read_shown": "ok",
+        "read_unsent": "ENOENT",
+        "read_hidden": "ENOENT",
+        "write_writable": "ok",
+        "create_writable": "ok",
+        "write_read_only": "EROFS",
+        "write_read_only_under_write": "EROFS",
+        "write_outside": "EROFS",
+        "write_home": "ok",
+        "write_tmp": "ok",
+        "connect_direct": "ENETUNREACH",
+        "unlisted": "403",
+    }
+    assert got[0].own == expected and got[0].child == expected
+    assert (project / "src" / "main.py").read_text() == "mainxx" and (project / "src" / "new.py").exists()
+    assert (project / "src" / "keep.txt").read_text() == "keep"
+    row = json.loads((tmp_path / "runs").glob("*/launches.jsonl").__next__().read_text().splitlines()[-1])
+    record = row["confinement"]
+    assert record["held"] and record["write"] == ["src"] and len(record["digest"]) == 64
+    assert record["refused"] == 2 and record["first_refused"][0] == {"name": "unlisted.example", "port": 443, "why": "name"}
+    assert Path(record["egress"]).is_file() and Path(record["egress"]).is_relative_to(outside_tmp)
+    assert not list(outside_tmp.glob("contraagent/workers/*/box/e/*"))  # the egress's socket went with the launch
+
+
+@needs_bwrap
+def test_a_worker_whose_canary_fails_is_refused_with_the_reason(tmp_path: Path, outside_tmp: Path):
+    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60)
+    pipeline, _ = _pipeline(tmp_path, outside_tmp, "--disable-userns")
+    with pytest.raises(RoutingError, match=r"worker box does not confine: canary item 11 \(a new user namespace\) gave ok, not ENOSPC"):
+        pipeline.run(lambda: [fix("a")])
+
+
+def test_a_plan_s_canary_input_holds_every_kind_of_rule():
+    given, _ = _plan()
+    plan = confine.compile(confine.MECHANISMS, given.canary())
+    assert isinstance(plan, Plan)
+    assert set(plan.probe(given.copy + ("l",)).kinds()) == set(confine.RuleKind)
+    assert CANARY_NAME in plan.names

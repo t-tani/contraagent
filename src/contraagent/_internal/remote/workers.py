@@ -51,6 +51,8 @@ class Workers:
                 kill_grace_s=spec.kill_grace_s,
                 start_timeout_s=spec.start_timeout_s,
                 note=self.note,
+                read=spec.read,
+                network=spec.network,
             )
         return self._clients[worker]
 

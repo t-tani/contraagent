@@ -351,11 +351,14 @@ one or more for each promise of the documentation:
   and the worker, as installed, prepares one only when every item of its canary passed
   (`prepare_after_canary`).
 - A launch's processes see nothing but what the confinement shows, what the launch needs and
-  what the worker shows every launch: what a plan shows is under one of them, and any other path
-  does not exist in it, but as a directory above a mount (`Plan.sees_listed`,
-  `Plan.unlisted_absent`).
-- They write only in the `write` directories, the output files' directories, the state
-  directory and `/tmp` (`Plan.writes_listed`), and never a file shown read-only
+  what the worker shows every launch, besides what is no path of the worker's host (a new
+  `/tmp`, a new `/proc` of the launch's own PID namespace, a new `/dev` with bubblewrap's
+  devices, and the names of the links at the root, each of which leads under a shared path):
+  what a plan shows is under one of them, and any other path does not exist in it, but as a
+  directory above a mount (`Plan.sees_listed`, `Plan.unlisted_absent`). Their working
+  directory is under the copy (`Plan.cwd_shown`).
+- They write only in the `write` directories, the output files' and session directories, the
+  state directory, `/tmp` and `/dev` (`Plan.writes_listed`), and never a file shown read-only
   (`Plan.readOnly_unwritten`).
 - They connect only to the names of the confinement, the worker and the route, never to a
   loopback or link-local address or one of the host's, whatever name was asked for
@@ -414,8 +417,10 @@ hypothesis of the theorems that need it (`Contraagent/Remote/Confine/Assumptions
 4. The egress resolves names and tells the host's own addresses right (`EgressResolves`). Its
    decision is proved; domain fronting, data sent through DNS or through a listed API, and what a
    listed service does are not described.
-5. bubblewrap makes the mounts it is given (`BwrapMounts`). The arguments a plan becomes are
-   tested, not proved.
+5. bubblewrap makes the mounts it is given and no other (`BwrapMounts`): `/proc`, `/dev` and
+   the links are mounts of the plan, and the worker gives bubblewrap one group of mount
+   arguments for each, in the plan's order. The arguments a plan becomes are tested
+   (`tests/test_confined.py`), not proved.
 6. The worker that said hello runs the code as it was installed (`WorkerAsInstalled`, and `h6`
    of `Worker/Confined.lean`). A container per run starts from its image each time; an ssh
    worker needs a user that never ran an unconfined agent, or an install that user cannot write.
