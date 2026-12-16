@@ -117,13 +117,16 @@ theorem Reachable.rowKeys_once {replay : List (Key × Nat)} {s : FlowDriverState
   | nextArrival env call id _ ih => exact same ih (nextArrival_frame _ env call id).toSameRows
   | closeArrivals id _ ih => exact same ih (closeArrivals_frame _ id).toSameRows
   | started key _ ih => exact same ih (started_frame _ key).toSameRows
-  | asked key _ ih => exact same ih (AsksOnly.frame (asked_only _ key)).toSameRows
+  | asked key _ ih => exact same ih (AskedOnly.frame (asked_only _ key)).toSameRows
   | iterateAsks call key _ ih => exact same ih (AsksOnly.frame (iterateAsks_only _ call key)).toSameRows
   | nextAsk call id _ ih => exact same ih (AsksOnly.frame (nextAsk_only _ call id)).toSameRows
   | closeAsks id _ ih => exact same ih (AsksOnly.frame (closeAsks_only _ id)).toSameRows
   | answer key number _ ih => exact same ih (AsksOnly.frame (answer_only _ key number)).toSameRows
   | awaitOutcome call handle key known _ ih => exact same ih (OutcomesOnly.frame (awaitOutcome_only _ call handle key known)).toSameRows
   | decided handles known _ ih => exact same ih (DecidedOnly.frame (decided_only _ handles known)).toSameRows
+  | deadline call time fresh _ ih => exact same ih (DeadlineOnly.frame (deadline_only _ call time fresh)).toSameRows
+  | tick now _ ih => exact same ih (DecidedOnly.frame (due_only _ _ _)).toSameRows
+  | dueRecorded _ ih => exact same ih (DecidedOnly.frame (due_only _ _ _)).toSameRows
 
 /-- Giving a row of `key` counts one more row given. -/
 theorem giveRow_gives (s : FlowDriverState) (key : Key) (once : (s.emittedGiven.map (·.1)).Nodup) :

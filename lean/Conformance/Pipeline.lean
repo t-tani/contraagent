@@ -389,21 +389,27 @@ def markCode : Option ArrivalMark → Option (Nat × String × Nat)
   | some (.attempt id) => some (0, id, 0)
   | some (.life n) => some (1, "", n)
   | some (.notice n) => some (2, "", n)
+  | some (.deadline n) => some (3, "", n)
 
 def markOfCode : Option (Nat × String × Nat) → Option ArrivalMark
   | none => none
   | some (0, id, _) => some (.attempt id)
   | some (1, _, n) => some (.life n)
-  | some (_, _, n) => some (.notice n)
+  | some (2, _, n) => some (.notice n)
+  | some (_, _, n) => some (.deadline n)
 
 instance : Numbers ArrivalRow :=
   Numbers.via
-    (fun r => (r.call, r.arrivals, r.place, r.item.key, r.item.row, r.item.notice, markCode r.mark))
-    (fun (call, arrivals, place, key, row, notice, mark) =>
-      { call, arrivals, place, item := { key, row, notice }, mark := markOfCode mark })
+    (fun r => (r.call, r.arrivals, r.place, r.item.key, r.item.row, r.item.notice, r.item.ask, r.item.deadline,
+      markCode r.mark))
+    (fun (call, arrivals, place, key, row, notice, ask, deadline, mark) =>
+      { call, arrivals, place, item := { key, row, notice, ask, deadline }, mark := markOfCode mark })
     fun r => by
-      rcases r with ⟨_, _, _, ⟨_, _, _⟩, mark⟩
-      rcases mark with _ | (_ | _ | _) <;> rfl
+      rcases r with ⟨_, _, _, ⟨_, _, _, _, _⟩, mark⟩
+      rcases mark with _ | (_ | _ | _ | _) <;> rfl
+
+instance : Numbers DeadlineRow :=
+  Numbers.via (fun r => (r.call, r.number, r.time)) (fun (call, number, time) => { call, number, time }) fun _ => rfl
 
 instance : Numbers CancelRow :=
   Numbers.via (fun r => (r.key, r.reason)) (fun (key, reason) => { key, reason }) fun _ => rfl
@@ -414,6 +420,7 @@ def noticeFormat : RowFormat NoticeRow := formatOf NoticeRow
 def emittedFormat : RowFormat EmittedRow := formatOf EmittedRow
 def spendFormat : RowFormat SpendRow := formatOf SpendRow
 def arrivalsFormat : RowFormat ArrivalRow := formatOf ArrivalRow
+def deadlineFormat : RowFormat DeadlineRow := formatOf DeadlineRow
 def cancelFormat : RowFormat CancelRow := formatOf CancelRow
 
 /-! ## A trace as JSON -/
@@ -465,6 +472,7 @@ def ConfigSpec.config (c : ConfigSpec) : PipelineConfig where
   emittedFormat := emittedFormat
   spendFormat := spendFormat
   arrivalsFormat := arrivalsFormat
+  deadlineFormat := deadlineFormat
   cancelFormat := cancelFormat
   emits key := c.emits.contains key
   maxEmitted key := (c.maxEmitted.lookup key).join
@@ -589,6 +597,7 @@ structure EnvSpec where
   beganWritten : List String
   placeFails : List String
   cancelFails : Option (List String) := none
+  deadlineFails : Option Bool := none
   deriving FromJson
 
 /-- The queue's callbacks as they answered in the step: an answer not noted is the default of
@@ -636,6 +645,7 @@ def EnvSpec.env (e : EnvSpec) (written : Nat) : PipelineEnv where
   beganWritten key := e.beganWritten.contains key
   placeFails key := e.placeFails.contains key
   cancelFails key := (e.cancelFails.getD []).contains key
+  deadlineFails := e.deadlineFails.getD false
 
 /-- What a task call names of its kind (`Declaration`). -/
 structure DeclSpec where
@@ -845,8 +855,11 @@ of the driver about the
 questions (`iterateAsks` with `call` and `key`, `nextAsk` and `closeAsks` with `asks`, the id of an
 `Asks`, and `call` for a read), a cancel of flow code (`cancel`, with `key` and `reason`, `unawaited`
 when it is missing; it answers `recorded`, `late` or `failed`, and its row is not written when
-`env.cancelFails` names the key; `stopping` once the run stops), the stop of the run (`stop`), or `resume` (with `config`, the configuration of the new
-invocation, and `appending`). -/
+`env.cancelFails` names the key; `stopping` once the run stops), the stop of the run (`stop`), a
+deadline flow code makes (`deadline`, with `call` and `seconds`, the clock reading `env.now`; it answers
+the deadline's time, or null when it made none, as when `env.deadlineFails`), a reading of the clock
+(`clock`, at `env.now`), the give of the deadlines the records name (`dueRecorded`), or `resume` (with
+`config`, the configuration of the new invocation, and `appending`). -/
 structure StepSpec where
   op : String
   env : EnvSpec
@@ -884,6 +897,7 @@ structure StepSpec where
   asks : Option Nat := none
   handle : Option Nat := none
   reason : Option String := none
+  seconds : Option Int := none
   deriving FromJson
 
 structure TraceSpec where
@@ -948,13 +962,15 @@ def stopsAsked (s : PipelineState) (cfg : PipelineConfig) (key : Key) (number : 
     !Emitted.complete life (s.emittedOf cfg key)
       && decide (number < (Emitted.asksOf life (s.emittedOf cfg key)).length)
 
-/-- Whether flow code may add `source` to an `Arrivals` (`PipelineState.Sourced`): a result of a task
-the graph holds, an outcome of a notice flow code sent such a task in the invocation, or any
-`EmittedRows`. -/
+/-- Whether flow code may add `source` to an `Arrivals` (`PipelineState.Sourced`): a result or the
+questions of a task the graph holds, an outcome of a notice flow code sent such a task in the
+invocation, or any `EmittedRows` and any deadline. -/
 def sourced (s : PipelineState) (inGraph : Key → Bool) : ArrivalSource → Bool
   | .rows _ => true
   | .result key => inGraph key
   | .outcome key place => inGraph key && decide (place < (s.notesTo key).length)
+  | .asks key => inGraph key
+  | .deadline _ _ => true
 
 /-- Play one step with the outside's answers `env`. -/
 def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
@@ -1091,6 +1107,13 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
       driven p env driver (outcomeJson (s.knownOutcome cfg i))
         (if inGraph note.key then [] else ["a notice to a task the graph does not hold"])
   | "readNotices" => { state := s.readNotices cfg step.key }
+  | "deadline" =>
+    let state := s.deadline cfg env (call.getD []) (step.seconds.getD 0)
+    { state := state,
+      answer := if state.driver.deadlines.length > s.driver.deadlines.length then
+        toJson ((state.driver.deadlines.getLast?).map (·.time)) else Json.null }
+  | "clock" => driven p env (s.driver.tick env.now) Json.null
+  | "dueRecorded" => driven p env s.driver.dueRecorded Json.null
   | "question" =>
     let same := step.same.getD []
     let asked := Emitted.ask (cfg.maxAsks step.key) step.attempt step.session same.contains (s.emittedOf cfg step.key)

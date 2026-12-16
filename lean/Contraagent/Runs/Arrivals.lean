@@ -11,8 +11,9 @@ An `Arrivals` is named by the id of the flow call that created it and by its num
 `Arrivals` that flow call created, from 0; a flow call that runs again on a resume has the same id,
 and its code creates its `Arrivals` in the same order. An `Arrivals` that follows its record writes
 nothing; once it stops following it, it writes a row for each item it gives, with the item's place
-and its mark, before the item reaches the flow code: the attempt of a result, the life of a row, and
-the notice an outcome is of, by its number in the task's notices log. A reader applies
+and its mark, before the item reaches the flow code: the attempt of a result, the life of a row or of
+a question, the notice an outcome is of, by its number in the task's notices log, and the number of a
+deadline. A reader applies
 the rows of one `Arrivals` in order, each cutting the record to its place and then appending its
 item (`recordOf`) and its mark (`marksOf`): an invocation that followed the record for a while and
 then diverged keeps the record's items before the divergence. A row whose place is past the
@@ -21,8 +22,16 @@ first place whose row is missing.
 A resume reads the log once as the invocation begins, after it ended the line with no end
 (`Log.endLine`).
 
+A deadline (`contraagent.deadline`) is named by the id of the flow call that made it and by its
+number among the deadlines that flow call made, from 0. As flow code makes one, the run writes its
+time by the wall clock to the deadlines log of the run (`deadlines.jsonl`, `DeadlineRow`) before the
+deadline exists, unless the log holds the time of that deadline; a resume reads the first row of each
+deadline (`deadlineOf`) and gives the deadline that time, so that a deadline made again in a resume
+passes when it passed before. The deadlines log is a log of its own, beside the arrivals log, so that
+a reader of either reads rows of one shape.
+
 Left out: when a row was written, the JSON of its line, the monitor's view of the record, and a
-resume from another run (`resume_from`), which copies the log.
+resume from another run (`resume_from`), which copies the logs.
 -/
 
 namespace Contraagent
@@ -30,21 +39,28 @@ namespace Contraagent
 /-- An item an `Arrivals` gives the flow code: a row a task emitted, by the task's key and the
 row's number among the rows the task emitted, from 0 (`row`); the outcome of a notice flow code sent
 the task, by the task's key and the notice's place among the notices flow code sent the task in the
-invocation, from 0 (`notice`); or the task's result (`row` and `notice` are `none`). -/
+invocation, from 0 (`notice`); a question the task asked, by the task's key and the question's
+number among the questions of its life, from 0 (`ask`); a deadline, by the id of the flow call that
+made it and its number among the deadlines that flow call made (`deadline`), with the empty key, for
+a deadline is of no task; or the task's result (`row`, `notice`, `ask` and `deadline` are `none`). -/
 structure ArrivalItem where
   key : String
   row : Option Nat := none
   notice : Option Nat := none
+  ask : Option Nat := none
+  deadline : Option (String × Nat) := none
   deriving DecidableEq, Repr
 
 /-- What an item of an `Arrivals` is of (`ArrivalRow.mark`): of a result, the attempt, by the id of
-the journal row of its attempt (`JournalRow.attemptId`, a string); of a row, the life of the task's
-emitted rows it is in (a number); of an outcome, the notice, by its number in the task's notices log
-(`notice`). -/
+the journal row of its attempt (`JournalRow.attemptId`, a string); of a row or a question, the life of
+the task's emitted rows it is in (a number), which names the question with its number; of an outcome,
+the notice, by its number in the task's notices log (`notice`); of a deadline, its number among the
+deadlines its flow call made (`deadline`). -/
 inductive ArrivalMark where
   | attempt (id : String)
   | life (number : Nat)
   | notice (number : Nat)
+  | deadline (number : Nat)
   deriving DecidableEq, Repr
 
 /-- A row of the arrivals log (`ArrivalRow`): the `Arrivals` that the flow call of id `call`
@@ -96,5 +112,18 @@ def marksAfter (marks : List (Option ArrivalMark)) (rows : List ArrivalRow) (cal
 (`record_of`): its rows applied in order, from none. -/
 def marksOf (rows : List ArrivalRow) (call : String) (arrivals : Nat) : List (Option ArrivalMark) :=
   marksAfter [] rows call arrivals
+
+/-- A row of the deadlines of the log (`DeadlineRow`): the flow call of id `call` made its
+`number`-th deadline, from 0, to pass at `time` by the wall clock, an integer as a `Time` is. -/
+structure DeadlineRow where
+  call : String
+  number : Nat
+  time : Int
+  deriving DecidableEq, Repr
+
+/-- The time a reader reads of the rows `rows` for the `number`-th deadline of the flow call `call`
+(`deadline_of`): that of its first row; `none` with no row of it. -/
+def deadlineOf (rows : List DeadlineRow) (call : String) (number : Nat) : Option Int :=
+  (rows.find? fun row => row.call == call && row.number == number).map (·.time)
 
 end Contraagent

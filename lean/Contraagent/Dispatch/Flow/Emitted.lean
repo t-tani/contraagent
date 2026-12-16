@@ -106,6 +106,12 @@ theorem OutcomesOnly.tame {s t : FlowDriverState} (only : OutcomesOnly s t) : Ta
 theorem DecidedOnly.tame {s t : FlowDriverState} (only : DecidedOnly s t) : Tame s t := by
   rw [only]; exact { Tame.refl s with }
 
+theorem AskedOnly.tame {s t : FlowDriverState} (only : AskedOnly s t) : Tame s t := by
+  rw [only]; exact { Tame.refl s with }
+
+theorem DeadlineOnly.tame {s t : FlowDriverState} (only : DeadlineOnly s t) : Tame s t := by
+  rw [only.1]; exact { Tame.refl s with }
+
 /-- A record that differs only in what the emitted rows do not read. -/
 theorem Tame.same {s t : FlowDriverState} (done : t.done = s.done) (given : t.emittedGiven = s.emittedGiven)
     (queued : t.queuedKeys = s.queuedKeys) (kept : t.emittedKept = s.emittedKept)
@@ -634,13 +640,16 @@ theorem Reachable.emittedAgree {replay : List (Key × Nat)} {s : FlowDriverState
   | nextArrival env call id _ ih => exact ih.advanced (nextArrival_advanced _ env call id)
   | closeArrivals id _ ih => exact ih.tame (closeArrivals_tame _ id)
   | started key _ ih => exact ih.tame (started_tame _ key)
-  | asked key _ ih => exact ih.tame (AsksOnly.tame (asked_only _ key))
+  | asked key _ ih => exact ih.tame (AskedOnly.tame (asked_only _ key))
   | iterateAsks call key _ ih => exact ih.tame (AsksOnly.tame (iterateAsks_only _ call key))
   | nextAsk call id _ ih => exact ih.tame (AsksOnly.tame (nextAsk_only _ call id))
   | closeAsks id _ ih => exact ih.tame (AsksOnly.tame (closeAsks_only _ id))
   | answer key number _ ih => exact ih.tame (AsksOnly.tame (answer_only _ key number))
   | awaitOutcome call handle key known _ ih => exact ih.tame (OutcomesOnly.tame (awaitOutcome_only _ call handle key known))
   | decided handles known _ ih => exact ih.tame (DecidedOnly.tame (decided_only _ handles known))
+  | deadline call time fresh _ ih => exact ih.tame (DeadlineOnly.tame (deadline_only _ call time fresh))
+  | tick now _ ih => exact ih.tame (DecidedOnly.tame (due_only _ _ _))
+  | dueRecorded _ ih => exact ih.tame (DecidedOnly.tame (due_only _ _ _))
 
 /-! ## The rows each `EmittedRows` gets -/
 
@@ -675,7 +684,7 @@ answers. -/
 theorem Reachable.stuck_reads_nothing {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s)
     (ready : Bool) (closes : (s.closeStuck ready).2 = true) :
     s.emittedKept = [] ∧ ∀ rows ∈ s.emittedRows, rows.waiting = false := by
-  obtain ⟨_, _, _, _, opened, kept⟩ := closeStuck_quiet closes
+  obtain ⟨_, _, _, _, opened, kept, _⟩ := closeStuck_quiet closes
   refine ⟨kept, fun rows mem => ?_⟩
   cases waits : rows.waiting
   · rfl
@@ -925,13 +934,16 @@ theorem Reachable.ids_numbered {replay : List (Key × Nat)} {s : FlowDriverState
   | nextArrival env call id _ ih => exact framed (nextArrival_frame _ env call id) ih
   | closeArrivals id _ ih => exact framed (closeArrivals_frame _ id) ih
   | started key _ ih => exact framed (started_frame _ key) ih
-  | asked key _ ih => exact framed (AsksOnly.frame (asked_only _ key)) ih
+  | asked key _ ih => exact framed (AskedOnly.frame (asked_only _ key)) ih
   | iterateAsks call key _ ih => exact framed (AsksOnly.frame (iterateAsks_only _ call key)) ih
   | nextAsk call id _ ih => exact framed (AsksOnly.frame (nextAsk_only _ call id)) ih
   | closeAsks id _ ih => exact framed (AsksOnly.frame (closeAsks_only _ id)) ih
   | answer key number _ ih => exact framed (AsksOnly.frame (answer_only _ key number)) ih
   | awaitOutcome call handle key known _ ih => exact framed (OutcomesOnly.frame (awaitOutcome_only _ call handle key known)) ih
   | decided handles known _ ih => exact framed (DecidedOnly.frame (decided_only _ handles known)) ih
+  | deadline call time fresh _ ih => exact framed (DeadlineOnly.frame (deadline_only _ call time fresh)) ih
+  | tick now _ ih => exact framed (DecidedOnly.frame (due_only _ _ _)) ih
+  | dueRecorded _ ih => exact framed (DecidedOnly.frame (due_only _ _ _)) ih
 
 /-- Each `EmittedRows` has an id below the id of the next, and no two have the same id. -/
 theorem Reachable.ids_distinct {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s) :

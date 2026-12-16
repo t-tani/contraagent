@@ -39,6 +39,12 @@ theorem Unawaited.foldl {α : Type} (f : FlowDriverState → α → FlowDriverSt
   | [], _ => Unawaited.refl _
   | a :: rest, s => (each s a).trans (Unawaited.foldl f each rest (f s a))
 
+theorem AskedOnly.unawaited {s t : FlowDriverState} (only : AskedOnly s t) : Unawaited s t := by
+  rw [only]; exact Unawaited.refl s
+
+theorem DeadlineOnly.unawaited {s t : FlowDriverState} (only : DeadlineOnly s t) : Unawaited s t := by
+  rw [only.1]; exact Unawaited.refl s
+
 theorem AsksOnly.unawaited {s t : FlowDriverState} (only : AsksOnly s t) : Unawaited s t := by
   rw [only]; exact Unawaited.refl s
 

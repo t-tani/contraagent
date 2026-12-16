@@ -18,12 +18,12 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Runs/Notices.lean` | `runs/notices.py` | the notices of a task: which a person or flow code sends while it is queued or runs, which a cap refuses, which of them each session of its coding agent or its Python function is handed, at which point and in which of the task's lives, and whether flow code sent the current life a notice; the answers of flow code to the task's questions, one of each question in a life, which only the tool `ask` hands, to a session of the life that asked |
 | `Contraagent/Runs/Spend.lean` | `runs/spend.py` | the rows of a run's spend log, a reservation under the run spend cap and the charge of a launch round, marked when the round's cost was not known; what the rows charge, which reservations no charge settles, and what a resume appends of them; what launches cost together when some reported no cost (`CostTotal`) |
 | `Contraagent/Runs/Emitted.lean` | `runs/emitted.py` | the rows a task emits while it runs: how the lives of the task are numbered, the life each row names and its number in that life, when an emit is refused, how a life ends, what a new session of the task is told of them, and what a resume reads of a life; the questions its coding agent asks through the tool `ask`, numbered in each life apart from the rows, when one is refused or waits for the answer to one the life holds, what a new session is told of them, and what a resume reads of them |
-| `Contraagent/Runs/Arrivals.lean` | `runs/arrivals.py` | the rows of a run's arrivals log, each an item an `Arrivals` gave at its place, and the record a reader reads of them for the `Arrivals` of a flow call and a number |
+| `Contraagent/Runs/Arrivals.lean` | `runs/arrivals.py` | the rows of a run's arrivals log, each an item an `Arrivals` gave at its place, and the record a reader reads of them for the `Arrivals` of a flow call and a number; the rows of the deadlines, each the time of a flow call's deadline, and the time a reader reads of them |
 | `Contraagent/Runs/Cancels.lean` | `runs/cancels.py` | the rows of a run's cancels log, a cancel of a task with its reason, one row of a key at most, and the reason a reader reads of a key |
 | `Contraagent/Dispatch/Records.lean` | `dispatch/records.py` | the cause of a deferral, a line of `services.jsonl`, a quota reading and why a credential rests |
 | `Contraagent/Dispatch/Task.lean` | `dispatch/task.py` | a task, its result, a time box, a deferral and the stop values |
 | `Contraagent/Dispatch/Queue.lean` | `dispatch/queue.py` | the work queue: what it accepts, what a pass starts and in which order, what it defers, retries and cancels, how it holds a task that stopped to wait for an answer until the run wakes it, and how each task finishes |
-| `Contraagent/Dispatch/Flow.lean` | `dispatch/flow.py` | the flow driver's record: the numbers of each flow call, which task it gives the queue and when, the order in which it gives results, emitted rows and the outcomes of notices to the flow code, which rows each `EmittedRows` gets, which item each `Arrivals` gives, from its record or in the order the items arrived, and which it records, which questions each `Asks` gives and which flow code may answer, how a flow call ends, which task it cancels, which question it answers at once because nothing reads it, and when it closes the questions and then the flow calls that nothing will answer |
+| `Contraagent/Dispatch/Flow.lean` | `dispatch/flow.py` | the flow driver's record: the numbers of each flow call, which task it gives the queue and when, the order in which it gives results, emitted rows, questions, the outcomes of notices and deadlines to the flow code, which rows each `EmittedRows` gets, which item each `Arrivals` gives, from its record or in the order the items arrived, and which it records, which questions each `Asks` gives and which flow code may answer, how a flow call ends, which task it cancels, which question it answers at once because nothing reads it, and when it closes the questions and then the flow calls that nothing will answer |
 | `Contraagent/Backends/Launch.lean` | `backends/launch.py` | the stops a launch of a coding agent ends with; whether a task may launch again under its spend cap, and the cost cap of that launch; the run spend cap: what a launch reserves before it starts, whether it is granted, waits or finds the run spent out, what a settle charges of a round that reported its cost or whose cost is not known, and the cost cap of a launch under its grant; what a launch reports it cost with its subagents |
 | `Contraagent/Routing/Router.lean` | `routing/router.py` | the failover breaker: the route the next task runs on, what a 429 moves, the probe of the primary and what closes the breaker |
 | `Contraagent/Routing/Capacity.lean` | `routing/capacity.py` | a claim capacity sized by the host: how many tasks may hold a name, given the memory and cores one needs, what the running tasks hold and what the host reads |
@@ -312,9 +312,13 @@ function changes what it counts. So a bound on `gives` bounds the driver's own w
 
 `Contraagent/Dispatch/Flow/Arrivals.lean` proves what an `Arrivals` gives, through which flow code
 reads the items of several sources in the order they arrive, in every record the driver reaches
-(`Reachable.arrivalsHold`). A source is the rows of a task, its result, or the outcome of a notice
+(`Reachable.arrivalsHold`). A source is the rows of a task, its result, the outcome of a notice
 flow code sent it, which the driver gives as the run tells it that it knows the outcome
-(`decided`). While an `Arrivals` follows its record, what it gave is the record's
+(`decided`), the questions of a task (`ArrivalSource.asks`), each given as an item as the driver gives
+it to the flow code (`asked`, and as a skipped task's result comes, `followUp`, through `raiseAsks`),
+or a deadline flow code made (`ArrivalSource.deadline`), which the driver gives once the clock passes
+its time or the record of an `Arrivals` names it (`due`). An item of the record of a shape the driver
+does not give is no next item of any source (`ArrivalItem.wellFormed`). While an `Arrivals` follows its record, what it gave is the record's
 first items (`Reachable.follows`), so one that followed its record to its end gave the record,
 whatever order the driver gave the items in (`Reachable.oracle_determines`, `oracle_determines`).
 Every item it gave was given to the flow code and is of one of its sources, a result or an outcome
@@ -330,8 +334,10 @@ first item the driver gave that is the next of one of its sources, which it did 
 driver records it with its place (`Reachable.nextArrival_item`). A read that waits while the
 `Arrivals` still follows its record waits for the record's item at its place: of a result or a row,
 of a task that did not start in the invocation and gave no result, so the task is open; of an
-outcome, one not given (`Reachable.waits_undecided`). Every `Arrivals` that waits has a source whose
-task is open, or an outcome source not given (`Reachable.arrivals_wait_open`), so when the driver
+outcome or a deadline, one not given (`Reachable.waits_undecided`). Every `Arrivals` that waits has a
+source whose task is open, an outcome source not given, or a deadline source not given, which keeps
+the driver from closing any flow call as stuck (`Reachable.arrivals_wait_open`,
+`closeStuck_pending`), so when the driver
 closes the flow calls that nothing will answer, and the task of each such outcome is open, no
 `Arrivals` waits, and those of the flow calls it closed no longer wait (`Reachable.stuck_arrivals`;
 the run gives that hypothesis, `Reachable.closeStuck_arrivals` below). These three theorems are
@@ -341,7 +347,14 @@ nothing waits for any more, and nothing else, each once and each a task given to
 outcome source cancels nothing (`Reachable.closeArrivals_cancels`). The end of a flow call cancels nothing by closing its
 `EmittedRows` and its `Arrivals` (`endCall_cancels`). A flow call's id and a number name one
 `Arrivals`, for two flow calls of one id have one path (`FlowCallPath.id_inj` in
-`Flow/Calls.lean`). `Contraagent/Runs/Arrivals/Record.lean` proves what a reader reads of the
+`Flow/Calls.lean`). `Contraagent/Dispatch/Flow/Deadlines.lean` proves how the deadlines arrive: the
+clock is an input the run reads (`tick`); at a reading, each deadline whose time passed and that was
+not given is given in that step (`tick_gives`, `tick_given`), and none before its time
+(`tick_passed`), and each `Arrivals` that waits with it as a source is woken in the same step
+(`tick_wakes`); one given is not given again (`tick_once`). While an `Arrivals` follows its record,
+the record gives the deadline it names at its place, with its mark, without the clock
+(`dueRecorded_named`, `dueRecorded_gives`); both give through `due`, which notes the reading or its
+absence (`due_gave`, `FlowDriverState.dueGiven`); each deadline once (`freshDeadlines`). `Contraagent/Runs/Arrivals/Record.lean` proves what a reader reads of the
 arrivals log: rows of other `Arrivals` change nothing (`recordAfter_none`, `recordAfter_filter`,
 `recordAfter_own`), the rows read after others go on from the record they leave
 (`recordOf_append`), and once the record of an `Arrivals` ends at a place, for the row there is
@@ -1370,7 +1383,19 @@ gave the flow code the outcome of each notice whose outcome it knows, in the ste
 it, its read of the notices log, which tells the driver (`Reachable.outcomes_given`,
 `FlowDriver.decided`): the outcome arrives as the run knows it, in the order of every item given,
 and its row reaches the arrivals log before the flow code reads it, as every row does
-(`Reachable.arrivalsKept`). An `Arrivals` that follows its record at an outcome gives it from the
+(`Reachable.arrivalsKept`). So does a question, given as the poll finds it, and a deadline, given by
+the clock step or by the record (`Contraagent/Pipeline/Pipeline/Deadlines.lean`): as flow code makes a
+deadline whose time no row read as the invocation began holds, the run appends its row, every byte of
+it, to the deadlines log (`deadlines.jsonl`), in the step that makes it (`Reachable.deadline_written`;
+the log's last line is ended in every state, `ArrivalsKept.deadlinesEnded`), and makes none when the append fails
+(`deadline_fails`); a deadline made again in a resume takes the recorded time and writes nothing
+(`deadline_recorded`, `resume_deadlines`). The clock step at a reading gives only the deadlines whose
+time passed (`clock_gives`) and wakes the `Arrivals` that wait for them (`clock_wakes`), and the give
+from the records reads no clock and gives only what a record names (`dueRecorded_gives`). In every
+state a run reaches, each deadline given in the invocation was given once, by a reading of the clock
+at or past its time or by a record the arrivals log held as the invocation began
+(`Reachable.deadlines_due`, from the driver's `Reachable.dueHolds`). A run with a
+deadline pending does not settle (`Reachable.settles` takes that none is). An `Arrivals` that follows its record at an outcome gives it from the
 record once the run gave it and marks the notice the record marks, waits while the run did not give
 it, and else chooses anew in the order its items arrive (`Reachable.arrivals_take_outcome`). An
 outcome it gives from its record is of a notice with the number in the task's notices log that the

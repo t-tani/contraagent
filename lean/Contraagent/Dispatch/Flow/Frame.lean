@@ -62,6 +62,12 @@ theorem OutcomesOnly.frame {s t : FlowDriverState} (only : OutcomesOnly s t) : F
 theorem DecidedOnly.frame {s t : FlowDriverState} (only : DecidedOnly s t) : Frame s t := by
   rw [only]; exact { Frame.refl s with }
 
+theorem AskedOnly.frame {s t : FlowDriverState} (only : AskedOnly s t) : Frame s t := by
+  rw [only]; exact { Frame.refl s with }
+
+theorem DeadlineOnly.frame {s t : FlowDriverState} (only : DeadlineOnly s t) : Frame s t := by
+  rw [only.1]; exact { Frame.refl s with }
+
 /-- Rows changed in what is not their id keep their ids, in their order. -/
 theorem ids_map (rows : List EmittedRows) (change : EmittedRows → EmittedRows) (keeps : ∀ r, (change r).id = r.id) :
     (rows.map change).map (·.id) = rows.map (·.id) := by

@@ -1007,23 +1007,25 @@ all but whether its answer came. -/
 structure AsksStep (s t : PipelineState) : Prop where
   shape : t = { s with
     driver := { s.driver with asksGiven := t.driver.asksGiven, asksMade := t.driver.asksMade,
-                              asksIds := t.driver.asksIds, answered := t.driver.answered }
+                              asksIds := t.driver.asksIds, answered := t.driver.answered,
+                              gave := t.driver.gave, arrivalsMade := t.driver.arrivalsMade }
     notices := t.notices
     queue := { s.queue with queued := t.queue.queued } }
   woken : Woken s.queue t.queue
+  keeps : FlowDriverState.Keeps s.driver t.driver
 
-theorem AsksStep.refl (s : PipelineState) : AsksStep s s := ⟨rfl, .refl⟩
+theorem AsksStep.refl (s : PipelineState) : AsksStep s s := ⟨rfl, .refl, .refl _⟩
 
 theorem AsksStep.trans {s t u : PipelineState} (first : AsksStep s t) (second : AsksStep t u) : AsksStep s u := by
-  refine ⟨?_, first.woken.trans second.woken⟩
+  refine ⟨?_, first.woken.trans second.woken, first.keeps.trans second.keeps⟩
   rw [second.shape, first.shape]
 
-theorem AsksStep.driver {s t : PipelineState} (step : AsksStep s t) : FlowDriverState.AsksOnly s.driver t.driver := by
+theorem AsksStep.driver {s t : PipelineState} (step : AsksStep s t) : FlowDriverState.AskedOnly s.driver t.driver := by
   rw [step.shape]; rfl
 
-theorem asksStep_of {s : PipelineState} {d : FlowDriverState} (only : FlowDriverState.AsksOnly s.driver d)
-    (n : List (Key × Log)) : AsksStep s { s with driver := d, notices := n } := by
-  refine ⟨?_, .refl⟩
+theorem asksStep_of {s : PipelineState} {d : FlowDriverState} (only : FlowDriverState.AskedOnly s.driver d)
+    (keeps : FlowDriverState.Keeps s.driver d) (n : List (Key × Log)) : AsksStep s { s with driver := d, notices := n } := by
+  refine ⟨?_, .refl, keeps⟩
   show _ = { s with driver := _, notices := n, queue := { s.queue with queued := s.queue.queued } }
   rw [only]
 
@@ -1031,13 +1033,13 @@ theorem wakeAnswered_step (cfg : PipelineConfig) (s : PipelineState) (key : Key)
     AsksStep s (s.wakeAnswered cfg key number) := by
   unfold PipelineState.wakeAnswered
   split
-  · exact ⟨rfl, .one _ _ _⟩
+  · exact ⟨rfl, .one _ _ _, .refl _⟩
   · exact AsksStep.refl s
 
 /-- The send of an answer changes the notices log and wakes the task that waits for it. -/
 theorem sendAnswer_step (cfg : PipelineConfig) (s : PipelineState) (key : Key) (number : Nat) (text : String) :
     AsksStep s (s.sendAnswer cfg key number text) :=
-  (asksStep_of (d := s.driver) rfl _).trans (wakeAnswered_step cfg _ key number)
+  (asksStep_of (d := s.driver) rfl (.refl _) _).trans (wakeAnswered_step cfg _ key number)
 
 theorem pollAsk_step (cfg : PipelineConfig) (s : PipelineState) (key : Key) (written : Bool) :
     AsksStep s (s.pollAsk cfg key written) := by
@@ -1046,15 +1048,15 @@ theorem pollAsk_step (cfg : PipelineConfig) (s : PipelineState) (key : Key) (wri
   · exact AsksStep.refl s
   · split
     · split
-      · exact (asksStep_of (FlowDriverState.asked_only _ key) s.notices).trans (sendAnswer_step _ _ _ _ _)
-      · exact asksStep_of (FlowDriverState.asked_only _ key) s.notices
+      · exact (asksStep_of (FlowDriverState.asked_only _ key) (FlowDriverState.asked_keeps _ key) s.notices).trans (sendAnswer_step _ _ _ _ _)
+      · exact asksStep_of (FlowDriverState.asked_only _ key) (FlowDriverState.asked_keeps _ key) s.notices
     · exact AsksStep.refl s
 
 theorem answer_step (cfg : PipelineConfig) (s : PipelineState) (key : Key) (number : Nat) (text : String) :
     AsksStep s (s.answer cfg key number text) := by
   unfold PipelineState.answer
   split
-  · exact (asksStep_of (FlowDriverState.answer_only _ key number) s.notices).trans (sendAnswer_step _ _ _ _ _)
+  · exact (asksStep_of ((FlowDriverState.answer_only _ key number).asked) (FlowDriverState.AsksOnly.quiet (FlowDriverState.answer_only _ key number)).toKeeps s.notices).trans (sendAnswer_step _ _ _ _ _)
   · exact AsksStep.refl s
 
 /-- The run answers a waiting task's question with no value, or nothing changes. -/
@@ -1063,7 +1065,7 @@ theorem closeOne_step (cfg : PipelineConfig) (lost : List Key) (s : PipelineStat
   unfold PipelineState.closeOne
   split
   · exact AsksStep.refl s
-  · exact (asksStep_of (FlowDriverState.answer_only _ q.1 q.2) s.notices).trans (sendAnswer_step _ _ _ _ _)
+  · exact (asksStep_of (FlowDriverState.answer_only _ q.1 q.2).asked (FlowDriverState.AsksOnly.quiet (FlowDriverState.answer_only _ q.1 q.2)).toKeeps s.notices).trans (sendAnswer_step _ _ _ _ _)
 
 theorem closeEach_step (cfg : PipelineConfig) (lost : List Key) :
     ∀ (qs : List (Key × Nat)) (s : PipelineState), AsksStep s (qs.foldl (PipelineState.closeOne cfg lost) s) := by
@@ -1084,7 +1086,7 @@ append of an answer to a notices log keeps, and that the wake of the task that w
 answer keeps, holds after the poll of a question, an answer of flow code and the close of the
 asked questions. -/
 structure AsksKeep (cfg : PipelineConfig) (P : PipelineState → Prop) : Prop where
-  driver : ∀ s d, FlowDriverState.AsksOnly s.driver d → P s → P { s with driver := d }
+  driver : ∀ s d, FlowDriverState.AskedOnly s.driver d → P s → P { s with driver := d }
   notices : ∀ s key number text, s.LogsEnded → P s → P (s.withNotices cfg key fun log =>
     (Notices.sendAnswer (s.questionLife cfg key) number text (!s.questionLive cfg key number) log).1)
   wake : ∀ s key number, P s → P (s.wakeAnswered cfg key number)
@@ -1121,7 +1123,7 @@ theorem AsksKeep.answer {cfg : PipelineConfig} {P : PipelineState → Prop} (kee
   unfold PipelineState.answer
   split
   · exact keeps.send (s := { s with driver := (s.driver.answer key number).1 }) (ended.same rfl rfl)
-      (keeps.driver _ _ (FlowDriverState.answer_only _ key number) h) _ _ _
+      (keeps.driver _ _ (FlowDriverState.answer_only _ key number).asked h) _ _ _
   · exact h
 
 theorem AsksKeep.closeEach {cfg : PipelineConfig} {P : PipelineState → Prop} (keeps : AsksKeep cfg P)
@@ -1143,7 +1145,7 @@ theorem AsksKeep.closeEach {cfg : PipelineConfig} {P : PipelineState → Prop} (
       split
       · exact h
       · exact keeps.send (s := { s with driver := (s.driver.answer q.1 q.2).1 }) (ended.same rfl rfl)
-          (keeps.driver _ _ (FlowDriverState.answer_only _ q.1 q.2) h) _ _ _
+          (keeps.driver _ _ (FlowDriverState.answer_only _ q.1 q.2).asked h) _ _ _
 
 theorem AsksKeep.closeAsked {cfg : PipelineConfig} {P : PipelineState → Prop} (keeps : AsksKeep cfg P)
     {s : PipelineState} (ended : s.LogsEnded) (h : P s) (env : PipelineEnv) (ready : Bool) (now : Time) (lost : List Key) :
@@ -1292,6 +1294,12 @@ theorem Reachable.components {cfg : PipelineConfig} {began : PipelineState} {ids
   | nextArrival env call id _ ih => exact ih.drive env (ih.driver.nextArrival _ call id) _
   | closeArrivals env id _ ih => exact ih.drive env (ih.driver.closeArrivals id) _
   | started env key _ _ ih => exact ih.drive env (ih.driver.started key) _
+  | @deadline _ _ s env call seconds _ ih =>
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact ih
+    · exact ih.drive env (ih.driver.deadline call time fresh) _
+  | clock env _ ih => exact ih.drive env (ih.driver.tick env.now) _
+  | dueRecorded env _ ih => exact ih.drive env ih.driver.dueRecorded _
   | pass env _ ih => exact ih.withQueue env (.passed _ _ _ ih.queue)
   | done env id outcome waitS _ _ _ _ _ _ _ ih => exact ih.withQueue env (.ended _ _ _ _ _ _ ih.queue)
   | giveUp env _ ih => exact ih.withQueue env (.gaveUp _ _ ih.queue)

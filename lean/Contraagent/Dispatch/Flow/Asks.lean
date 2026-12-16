@@ -753,7 +753,7 @@ theorem Reachable.asksAgree {replay : List (Key × Nat)} {s : FlowDriverState} (
     exact same ih (nextArrival_frame _ env call id).toSameRows (nextArrival_sameAsks _ _ _ _)
   | closeArrivals id _ ih => exact same ih (closeArrivals_frame _ id).toSameRows (closeArrivals_sameAsks _ _)
   | started key _ ih => exact same ih (started_frame _ key).toSameRows ⟨rfl, rfl, rfl, rfl⟩
-  | asked key _ ih => exact tamed ih (AsksOnly.frame (asked_only _ key)).toSameRows (·.asked key)
+  | asked key _ ih => exact tamed ih (AskedOnly.frame (asked_only _ key)).toSameRows (·.asked key)
   | iterateAsks call key _ ih =>
     exact tamed ih (AsksOnly.frame (iterateAsks_only _ call key)).toSameRows (·.iterateAsks call key)
   | nextAsk call id _ ih => exact tamed ih (AsksOnly.frame (nextAsk_only _ call id)).toSameRows (·.nextAsk call id)
@@ -764,6 +764,11 @@ theorem Reachable.asksAgree {replay : List (Key × Nat)} {s : FlowDriverState} (
     exact same ih (OutcomesOnly.frame (awaitOutcome_only _ call handle key known)).toSameRows
       ⟨a.1, a.2.1, a.2.2.1, a.2.2.2⟩
   | decided handles known _ ih => exact same ih (DecidedOnly.frame (decided_only _ handles known)).toSameRows ⟨rfl, rfl, rfl, rfl⟩
+  | @deadline s call time fresh _ ih =>
+    have a := (deadline_only s call time fresh).asks
+    exact same ih (DeadlineOnly.frame (deadline_only _ call time fresh)).toSameRows ⟨a.1, a.2.1, a.2.2.1, a.2.2.2⟩
+  | tick now _ ih => exact same ih (DecidedOnly.frame (due_only _ _ _)).toSameRows ⟨rfl, rfl, rfl, rfl⟩
+  | dueRecorded _ ih => exact same ih (DecidedOnly.frame (due_only _ _ _)).toSameRows ⟨rfl, rfl, rfl, rfl⟩
 
 /-! ## What holds of the questions -/
 

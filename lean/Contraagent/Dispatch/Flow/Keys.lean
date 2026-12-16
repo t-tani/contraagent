@@ -749,6 +749,13 @@ theorem KeysOnce.outcomesOnly {s t : FlowDriverState} (h : KeysOnce s) (only : O
 theorem KeysOnce.decidedOnly {s t : FlowDriverState} (h : KeysOnce s) (only : DecidedOnly s t) : KeysOnce t := by
   rw [only]; exact { h with }
 
+/-- Nor does a question given as an item, nor a deadline flow code makes. -/
+theorem KeysOnce.askedOnly {s t : FlowDriverState} (h : KeysOnce s) (only : AskedOnly s t) : KeysOnce t := by
+  rw [only]; exact { h with }
+
+theorem KeysOnce.deadlineOnly {s t : FlowDriverState} (h : KeysOnce s) (only : DeadlineOnly s t) : KeysOnce t := by
+  rw [only.1]; exact { h with }
+
 /-! ## Every record the driver reaches -/
 
 theorem Reachable.keys {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s) : KeysOnce s := by
@@ -778,13 +785,16 @@ theorem Reachable.keys {replay : List (Key × Nat)} {s : FlowDriverState} (h : R
   | nextArrival env call id _ ih => exact ih.nextArrival env call id
   | closeArrivals id _ ih => exact ih.closeArrivals id
   | started key _ ih => exact ih.started key
-  | asked key _ ih => exact ih.asksOnly (asked_only _ key)
+  | asked key _ ih => exact ih.askedOnly (asked_only _ key)
   | iterateAsks call key _ ih => exact ih.asksOnly (iterateAsks_only _ call key)
   | nextAsk call id _ ih => exact ih.asksOnly (nextAsk_only _ call id)
   | closeAsks id _ ih => exact ih.asksOnly (closeAsks_only _ id)
   | answer key number _ ih => exact ih.asksOnly (answer_only _ key number)
   | awaitOutcome call handle key known _ ih => exact ih.outcomesOnly (awaitOutcome_only _ call handle key known)
   | decided handles known _ ih => exact ih.decidedOnly (decided_only _ handles known)
+  | deadline call time fresh _ ih => exact ih.deadlineOnly (deadline_only _ call time fresh)
+  | tick now _ ih => exact ih.decidedOnly (due_only _ _ _)
+  | dueRecorded _ ih => exact ih.decidedOnly (due_only _ _ _)
 
 /-- The queue is given each key once: what it was given holds no key twice, in whatever
 order flow code created its tasks and waited for them. -/
@@ -816,17 +826,18 @@ theorem Reachable.cancels_sent {replay : List (Key × Nat)} {s : FlowDriverState
     cases cancelled
 
 /-- When `closeStuck` closes, a flow call runs and nothing may answer one: no callback is
-ready, no result or row is kept, and no key is open. -/
+ready, no result or row is kept, no key is open, and no open `Arrivals` waits for a deadline. -/
 theorem closeStuck_quiet {s : FlowDriverState} {ready : Bool} (closes : (s.closeStuck ready).2 = true) :
-    s.running ≠ 0 ∧ ready = false ∧ s.results = [] ∧ s.replayed = [] ∧ s.«open» = [] ∧ s.emittedKept = [] := by
+    s.running ≠ 0 ∧ ready = false ∧ s.results = [] ∧ s.replayed = [] ∧ s.«open» = [] ∧ s.emittedKept = []
+      ∧ s.deadlinePending = false := by
   unfold FlowDriverState.closeStuck FlowDriverState.answerable at closes
   by_cases quiet : (s.running == 0 || (ready || !s.results.isEmpty || !s.replayed.isEmpty || !s.«open».isEmpty
-      || !s.emittedKept.isEmpty)) = true
+      || !s.emittedKept.isEmpty) || s.deadlinePending) = true
   · simp [quiet] at closes
   · simp only [Bool.or_eq_true, not_or, Bool.not_eq_true', Bool.not_eq_false, List.isEmpty_iff, beq_iff_eq,
       Bool.not_eq_true] at quiet
-    obtain ⟨running, ⟨⟨⟨⟨unready, results⟩, replayed⟩, opened⟩, kept⟩⟩ := quiet
-    exact ⟨running, unready, results, replayed, opened, kept⟩
+    obtain ⟨⟨running, ⟨⟨⟨⟨unready, results⟩, replayed⟩, opened⟩, kept⟩⟩, deadline⟩ := quiet
+    exact ⟨running, unready, results, replayed, opened, kept, deadline⟩
 
 /-- When the driver closes the flow calls that nothing will answer, no flow call waits for
 a task, and every task the driver queued has given its result. -/

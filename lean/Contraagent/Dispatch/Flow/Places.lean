@@ -249,7 +249,7 @@ theorem Reachable.rowsLaid {replay : List (Key × Nat)} {s : FlowDriverState} (h
   | add call key cancellable _ ih => exact ih.keeps (add_quiet _ call key cancellable).toKeeps
   | wait call key _ ih => exact ih.keeps (wait_quiet _ call key).toKeeps
   | waited call stop past _ ih => exact ih.keeps (waited_quiet _ call stop past).toKeeps
-  | followUp result _ ih => exact ih.keeps (followUp_quiet replay _ result).toKeeps
+  | followUp result _ ih => exact ih.keeps (followUp_keeps replay _ result)
   | give _ ih => exact ih.keeps (give_keeps _)
   | cancelled call _ ih => exact ih.keeps (cancelled_quiet _ call).toKeeps
   | ended call how _ ih => exact ih.keeps (ended_quiet _ call how).toKeeps
@@ -268,13 +268,16 @@ theorem Reachable.rowsLaid {replay : List (Key × Nat)} {s : FlowDriverState} (h
   | nextArrival env call id reached ih => exact ih.nextArrival reached.arrivalsHold.agree env call id
   | closeArrivals id _ ih => exact ih.keeps (closeArrivals_quiet _ id).toKeeps
   | started key _ ih => exact ih.keeps (started_quiet _ key).toKeeps
-  | asked key _ ih => exact ih.keeps (AsksOnly.quiet (asked_only _ key)).toKeeps
+  | asked key _ ih => exact ih.keeps (asked_keeps _ key)
   | iterateAsks call key _ ih => exact ih.keeps (AsksOnly.quiet (iterateAsks_only _ call key)).toKeeps
   | nextAsk call id _ ih => exact ih.keeps (AsksOnly.quiet (nextAsk_only _ call id)).toKeeps
   | closeAsks id _ ih => exact ih.keeps (AsksOnly.quiet (closeAsks_only _ id)).toKeeps
   | answer key number _ ih => exact ih.keeps (AsksOnly.quiet (answer_only _ key number)).toKeeps
   | awaitOutcome call handle key known _ ih => exact ih.keeps (OutcomesOnly.quiet (awaitOutcome_only _ call handle key known)).toKeeps
   | decided handles known _ ih => exact ih.keeps (decided_keeps _ handles known)
+  | deadline call time fresh _ ih => exact ih.keeps (deadline_quiet _ call time fresh).toKeeps
+  | tick now _ ih => exact ih.keeps (due_keeps _ _ _)
+  | dueRecorded _ ih => exact ih.keeps (due_keeps _ _ _)
 
 /-! ## What the rows laid give -/
 

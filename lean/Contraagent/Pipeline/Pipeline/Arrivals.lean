@@ -104,20 +104,21 @@ structure ArrivalsFrame (s t : PipelineState) : Prop where
   lost : t.arrivalsLost = s.arrivalsLost
   startedKeys : t.driver.startedKeys = s.driver.startedKeys
   replay : t.replay = s.replay
+  deadlines : t.deadlines = s.deadlines
 
-theorem ArrivalsFrame.refl (s : PipelineState) : ArrivalsFrame s s := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+theorem ArrivalsFrame.refl (s : PipelineState) : ArrivalsFrame s s := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem ArrivalsFrame.trans {s t u : PipelineState} (first : ArrivalsFrame s t) (second : ArrivalsFrame t u) :
     ArrivalsFrame s u :=
   ⟨second.arrivals.trans first.arrivals, second.records.trans first.records, second.rows.trans first.rows,
     second.made.trans first.made, second.lost.trans first.lost, second.startedKeys.trans first.startedKeys,
-    second.replay.trans first.replay⟩
+    second.replay.trans first.replay, second.deadlines.trans first.deadlines⟩
 
 /-- The run's read of a notices log gives the flow code the outcomes it knows, and wakes the
 `Arrivals` that wait for one, but keeps the frame of the arrivals log. -/
 theorem readNotices_arrivals (s : PipelineState) (cfg : PipelineConfig) (key : Key) :
     ArrivalsFrame s (s.readNotices cfg key) := by
-  refine ⟨rfl, rfl, rfl, ?_, rfl, rfl, rfl⟩
+  refine ⟨rfl, rfl, rfl, ?_, rfl, rfl, rfl, rfl⟩
   obtain ⟨g, keeps, woken⟩ := FlowDriverState.decided_woken s.driver
     ((PipelineState.readNotices s cfg key).driver.outcomeWaiters.map (·.1)) []
   show (s.driver.decided _ _).arrivalsMade.map (·.core) = _
@@ -136,27 +137,26 @@ theorem ArrivalsFrame.place {s u : PipelineState} (frame : ArrivalsFrame s u) (c
     (fails : Bool) : ArrivalsFrame s (u.place cfg key fails) := by
   unfold PipelineState.place
   refine ArrivalsFrame.readNotices (frame.trans ?_) cfg key
-  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem followUp_arrivals (replay : List (Key × Nat)) (d : FlowDriverState) (result : FlowResult) :
     (FlowDriverState.followUp replay d result).arrivalRows = d.arrivalRows
-      ∧ (FlowDriverState.followUp replay d result).arrivalsMade = d.arrivalsMade := by
-  unfold FlowDriverState.followUp
-  split <;> exact ⟨rfl, rfl⟩
+      ∧ (FlowDriverState.followUp replay d result).arrivalsMade.map (·.core) = d.arrivalsMade.map (·.core) :=
+  ⟨(FlowDriverState.followUp_keeps replay d result).records, (FlowDriverState.followUp_keeps replay d result).cores⟩
 
 theorem handle_arrivals (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (event : QueueEvent) :
     ArrivalsFrame s (handle cfg env s event) := by
   cases event with
   | start task attempt running slots =>
     simp only [handle]
-    split <;> (try split) <;> (refine ArrivalsFrame.place ?_ _ _ _; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
-  | ended result attempt => refine ArrivalsFrame.place ?_ _ _ _; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  | deferred task cause => refine ArrivalsFrame.place ?_ _ _ _; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    split <;> (try split) <;> (refine ArrivalsFrame.place ?_ _ _ _; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
+  | ended result attempt => refine ArrivalsFrame.place ?_ _ _ _; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | deferred task cause => refine ArrivalsFrame.place ?_ _ _ _; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | finished result =>
-    exact ⟨rfl, rfl, (followUp_arrivals _ _ _).1, congrArg (List.map (·.core)) (followUp_arrivals _ _ _).2, rfl,
-      FlowDriverState.followUp_startedKeys _ _ _, rfl⟩
-  | asked task number => rw [handle_asked]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  | _ => exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    exact ⟨rfl, rfl, (followUp_arrivals _ _ _).1, (followUp_arrivals _ _ _).2, rfl,
+      FlowDriverState.followUp_startedKeys _ _ _, rfl, rfl⟩
+  | asked task number => rw [handle_asked]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | _ => exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem withQueue_arrivals (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (q : QueueState) :
     ArrivalsFrame s (s.withQueue cfg env q) := by
@@ -165,7 +165,13 @@ theorem withQueue_arrivals (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipel
     induction events with
     | nil => intro s; exact ArrivalsFrame.refl s
     | cons event rest ih => intro s; exact (handle_arrivals cfg env s event).trans (ih _)
-  exact ArrivalsFrame.trans (t := { s with queue := q }) ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (each _ _)
+  exact ArrivalsFrame.trans (t := { s with queue := q }) ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (each _ _)
+
+/-- A step about the questions keeps the frame of the arrivals log: it wakes `Arrivals` at most. -/
+theorem AsksStep.arrivals {s t : PipelineState} (step : AsksStep s t) : ArrivalsFrame s t := by
+  refine ⟨by rw [step.shape], by rw [step.shape], step.keeps.records, step.keeps.cores, by rw [step.shape], ?_,
+    by rw [step.shape], by rw [step.shape]⟩
+  rw [step.shape]
 
 theorem tellCancel_arrivals (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
     ArrivalsFrame s (s.tellCancel cfg env key) := by
@@ -173,13 +179,13 @@ theorem tellCancel_arrivals (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipe
   dsimp only
   split
   · refine ArrivalsFrame.readNotices ?_ cfg key
-    exact (withQueue_arrivals cfg env s _).trans ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    exact (withQueue_arrivals cfg env s _).trans ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · exact withQueue_arrivals cfg env s _
 
 theorem cancelTask_arrivals (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
     ArrivalsFrame s (s.cancelTask cfg env key reason).1 :=
   cancelTask_induct (ArrivalsFrame s ·) (ArrivalsFrame.refl s) fun c =>
-    ArrivalsFrame.trans (t := { s with cancels := c }) ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (tellCancel_arrivals cfg env _ key)
+    ArrivalsFrame.trans (t := { s with cancels := c }) ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (tellCancel_arrivals cfg env _ key)
 
 theorem cancelEach_arrivals (cfg : PipelineConfig) (env : PipelineEnv) :
     ∀ (keys : List Key) (s : PipelineState), ArrivalsFrame s (keys.foldl (cancelOne cfg env) s) := by
@@ -210,8 +216,8 @@ theorem writtenUnder_append (lost more : List (String × Nat × Nat)) (row : Arr
 /-- What the run keeps of the arrivals log in an invocation: its last line is ended; its rows are
 those it held as the invocation began, then the rows the driver recorded that the run wrote, in
 order (`writtenUnder`); each `Arrivals` was given the record that those first rows hold for its
-flow call and number, with its marks; each row the run lost is one the driver recorded; and it lost
-one row of an `Arrivals` at most. -/
+flow call and number, with its marks; each row the run lost is one the driver recorded; it lost
+one row of an `Arrivals` at most; and the last line of the deadlines' rows is ended. -/
 structure ArrivalsKept (cfg : PipelineConfig) (s : PipelineState) : Prop where
   ended : s.arrivals.tail = []
   rows : s.arrivals.rows cfg.arrivalsFormat
@@ -221,12 +227,13 @@ structure ArrivalsKept (cfg : PipelineConfig) (s : PipelineState) : Prop where
   lostRows : ∀ entry ∈ s.arrivalsLost, ∃ row ∈ s.driver.arrivalRows,
     row.call = entry.1 ∧ row.arrivals = entry.2.1 ∧ row.place = entry.2.2
   lostOnce : (s.arrivalsLost.map fun entry => (entry.1, entry.2.1)).Nodup
+  deadlinesEnded : s.deadlines.tail = []
 
 theorem ArrivalsKept.frame {cfg : PipelineConfig} {s t : PipelineState} (h : ArrivalsKept cfg s)
     (frame : ArrivalsFrame s t) : ArrivalsKept cfg t := by
   refine ⟨by rw [frame.arrivals]; exact h.ended,
     by rw [frame.arrivals, frame.records, frame.rows, frame.lost]; exact h.rows, fun a mem => ?_, fun a mem => ?_,
-    fun entry mem => ?_, by rw [frame.lost]; exact h.lostOnce⟩
+    fun entry mem => ?_, by rw [frame.lost]; exact h.lostOnce, by rw [frame.deadlines]; exact h.deadlinesEnded⟩
   · rw [frame.records]
     obtain ⟨b, held, same⟩ := FlowDriverState.core_mem frame.made mem
     obtain ⟨_, call, number, _, _, oracle, _⟩ := FlowDriverState.core_eq same
@@ -262,6 +269,8 @@ theorem ArrivalsKept.withDriver {cfg : PipelineConfig} {s : PipelineState} (h : 
     (recorded : FlowDriverState.Recorded (fun call number => recordOf s.records call.id number)
       (fun call number => marksOf s.records call.id number) s.driver driver)
     (step : FlowDriverState.RowsStep s.driver driver) : ArrivalsKept cfg (s.withDriver cfg env driver) := by
+  have deadlinesEnded : (s.withDriver cfg env driver).deadlines.tail = [] :=
+    Log.changeRows_ended cfg.deadlineFormat s.deadlines h.deadlinesEnded _
   have oracles : ∀ a ∈ driver.arrivalsMade, a.oracle = recordOf s.records a.call.id a.number := by
     intro a mem
     rcases recorded.2 a mem with ⟨b, held, call, number, oracle, _⟩ | given
@@ -301,7 +310,7 @@ theorem ArrivalsKept.withDriver {cfg : PipelineConfig} {s : PipelineState} (h : 
       · exact ⟨rfl, h.ended⟩
       · rw [appended, fresh, List.append_nil]
         exact ⟨rfl, endedAfter _⟩
-    refine ⟨logSame.2, ?_, oracles, marks, fun entry mem => ?_, ?_⟩
+    refine ⟨logSame.2, ?_, oracles, marks, fun entry mem => ?_, ?_, deadlinesEnded⟩
     · rw [logSame.1, lostSame, h.rows]
       show _ = s.records ++ driver.arrivalRows.reverse.filter _
       rw [same]
@@ -350,7 +359,7 @@ theorem ArrivalsKept.withDriver {cfg : PipelineConfig} {s : PipelineState} (h : 
         · exact ⟨rfl, h.ended⟩
         · rw [appended, fresh, List.append_nil]
           exact ⟨rfl, endedAfter _⟩
-      refine ⟨logSame.2, ?_, oracles, marks, fun entry mem => ?_, ?_⟩
+      refine ⟨logSame.2, ?_, oracles, marks, fun entry mem => ?_, ?_, deadlinesEnded⟩
       · rw [logSame.1, lostSame, h.rows]
         show _ = s.records ++ driver.arrivalRows.reverse.filter _
         rw [rowsIs, List.filter_append]
@@ -380,7 +389,7 @@ theorem ArrivalsKept.withDriver {cfg : PipelineConfig} {s : PipelineState} (h : 
         have lostSame : (s.withDriver cfg env driver).arrivalsLost = s.arrivalsLost := by
           show (if env.arrivalsFail then _ else s.arrivalsLost) = _
           rw [fail]; rfl
-        refine ⟨by rw [logIs]; exact endedAfter _, ?_, oracles, marks, fun entry mem => ?_, ?_⟩
+        refine ⟨by rw [logIs]; exact endedAfter _, ?_, oracles, marks, fun entry mem => ?_, ?_, deadlinesEnded⟩
         · rw [logIs, appended, fresh, lostSame, h.rows]
           show _ = s.records ++ driver.arrivalRows.reverse.filter _
           rw [rowsIs, List.filter_append]
@@ -410,7 +419,7 @@ theorem ArrivalsKept.withDriver {cfg : PipelineConfig} {s : PipelineState} (h : 
               · exact Or.inl (Or.inr number)
             · exact Or.inl (Or.inl call)
           rw [later, Bool.and_true]
-        refine ⟨by rw [logIs]; exact h.ended, ?_, oracles, marks, fun entry mem => ?_, ?_⟩
+        refine ⟨by rw [logIs]; exact h.ended, ?_, oracles, marks, fun entry mem => ?_, ?_, deadlinesEnded⟩
         · rw [logIs, lostIs, h.rows]
           show _ = s.records ++ driver.arrivalRows.reverse.filter _
           rw [rowsIs, List.filter_append, List.filter_congr oldSame]
@@ -451,7 +460,7 @@ theorem ArrivalsKept.driveKeeps {cfg : PipelineConfig} {s : PipelineState} (h : 
 theorem resume_arrivalsKept (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState)
     (appending : Option TaskResult) : ArrivalsKept cfg (s.resume cfg env appending) := by
   refine ⟨Log.endLine_tail _, ?_, (fun a mem => nomatch mem), (fun a mem => nomatch mem), (fun _ mem => nomatch mem),
-    List.nodup_nil⟩
+    List.nodup_nil, Log.endLine_tail _⟩
   show (s.arrivalsRead cfg env).rows cfg.arrivalsFormat = (s.arrivalsRead cfg env).rows cfg.arrivalsFormat ++ []
   rw [List.append_nil]
 
@@ -460,15 +469,15 @@ theorem Reachable.arrivalsKept {cfg : PipelineConfig} {began : PipelineState} {i
     {s : PipelineState} (h : Reachable cfg began ids s) : ArrivalsKept cfg s := by
   induction h with
   | start => exact ⟨rfl, rfl, (fun _ mem => nomatch mem), (fun _ mem => nomatch mem), (fun _ mem => nomatch mem),
-      List.nodup_nil⟩
+      List.nodup_nil, rfl⟩
   | @called _ _ s env call decl unit asked after node _ made _ ih =>
     rw [taskCall_called made]
     exact (ih.frame (t := { s with graph := (s.graphCall call decl unit asked after).1 })
-      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩).driveKeeps
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩).driveKeeps
       env (FlowDriverState.add_quiet s.driver call node.key env.task.cancellable).toKeeps [env.task]
   | @refused _ _ s env call decl unit asked after why _ refused ih =>
     rw [taskCall_refused refused]
-    exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | createTop env _ ih => exact ih.driveKeeps env (FlowDriverState.create_quiet _ _).toKeeps _
   | create env _ _ _ ih => exact ih.driveKeeps env (FlowDriverState.create_quiet _ _).toKeeps _
   | wait env _ _ _ _ ih => exact ih.driveKeeps env (FlowDriverState.wait_quiet _ _ _).toKeeps _
@@ -497,34 +506,34 @@ theorem Reachable.arrivalsKept {cfg : PipelineConfig} {began : PipelineState} {i
   | pass env _ ih => exact ih.frame (withQueue_arrivals cfg env _ _)
   | done env _ _ _ _ _ _ _ _ _ _ ih => exact ih.frame (withQueue_arrivals cfg env _ _)
   | giveUp env _ ih => exact ih.frame (withQueue_arrivals cfg env _ _)
-  | take _ _ _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  | ask _ _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  | emit _ _ _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | take _ _ _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | ask _ _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | emit _ _ _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | @poll _ _ s key _ _ _ ih =>
     refine ih.frame ?_
     unfold PipelineState.poll
     split
-    · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     · split
-      · refine ⟨rfl, rfl, ?_, ?_, rfl, FlowDriverState.emitted_startedKeys _ _, rfl⟩ <;>
+      · refine ⟨rfl, rfl, ?_, ?_, rfl, FlowDriverState.emitted_startedKeys _ _, rfl, rfl⟩ <;>
           (unfold FlowDriverState.emitted; split <;> rfl)
-      · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  | reserve _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  | stop _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  | settle _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  | personNotice _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | reserve _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | stop _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | settle _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | personNotice _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | notify key id text _ ih =>
     exact ih.frame (by
       rcases notify_cases cfg _ key id text with is | is <;> rw [is] <;>
-        (refine ArrivalsFrame.readNotices ?_ cfg key; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩))
-  | question _ _ _ _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+        (refine ArrivalsFrame.readNotices ?_ cfg key; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩))
+  | question _ _ _ _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | @pollAsk _ _ s key written _ _ _ ih =>
-    exact ih.frame (by rw [(pollAsk_step cfg s key written).shape]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
-  | handAnswer _ _ _ _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    exact ih.frame (pollAsk_step cfg s key written).arrivals
+  | handAnswer _ _ _ _ _ _ _ ih => exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | @answer _ _ s key number text _ ih =>
-    exact ih.frame (by rw [(answer_step cfg s key number text).shape]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
+    exact ih.frame (answer_step cfg s key number text).arrivals
   | @closeAsked _ _ s env ready now lost _ ih =>
-    exact ih.frame (by rw [(closeAsked_step cfg s env ready now lost).shape]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
+    exact ih.frame (closeAsked_step cfg s env ready now lost).arrivals
   | iterateAsks env _ _ _ _ ih =>
     exact ih.driveKeeps env (FlowDriverState.AsksOnly.quiet (FlowDriverState.iterateAsks_only _ _ _)).toKeeps _
   | nextAsk env _ _ _ ih =>
@@ -536,6 +545,12 @@ theorem Reachable.arrivalsKept {cfg : PipelineConfig} {began : PipelineState} {i
   | readNotices key _ ih => exact ih.frame (readNotices_arrivals _ cfg key)
   | cancelTask env key reason _ _ ih => exact ih.frame (cancelTask_arrivals cfg env _ key reason)
   | resume env appending _ _ _ _ => exact resume_arrivalsKept cfg env _ appending
+  | @deadline _ _ s env call seconds _ ih =>
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact ih
+    · exact ih.driveKeeps env (FlowDriverState.deadline_quiet _ _ _ _).toKeeps _
+  | clock env _ ih => exact ih.driveKeeps env (FlowDriverState.due_keeps _ _ _) _
+  | dueRecorded env _ ih => exact ih.driveKeeps env (FlowDriverState.due_keeps _ _ _) _
 
 /-- What a driver step takes the run to keeps the frame of the run: the driver's own call
 changes it, the rest of the step does not. -/
@@ -576,6 +591,10 @@ theorem Reachable.arrivals_began {cfg : PipelineConfig} {began : PipelineState} 
   | cancelTask env key reason _ _ ih =>
     exact ⟨(cancelTask_arrivals cfg env _ key reason).records.trans ih.1,
       (cancelTask_arrivals cfg env _ key reason).replay.trans ih.2⟩
+  | @deadline _ _ s env call seconds _ ih =>
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact ih
+    · exact ⟨(drive_arrivals cfg _ _ _ _).records.trans ih.1, (drive_arrivals cfg _ _ _ _).replay.trans ih.2⟩
   | _ => rename_i ih
          exact ⟨(drive_arrivals cfg _ _ _ _).records.trans ih.1, (drive_arrivals cfg _ _ _ _).replay.trans ih.2⟩
 
@@ -700,6 +719,12 @@ theorem Reachable.started_logged {cfg : PipelineConfig} {began : PipelineState} 
   | closeAsks env _ _ ih => exact started_drive env _ (same ih rfl)
   | awaitOutcome env _ _ _ _ _ _ ih =>
     exact started_drive env _ (same ih (by rw [FlowDriverState.awaitOutcome_only _ _ _ _ _]))
+  | @deadline _ _ s env call seconds _ ih =>
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact ih
+    · exact started_drive env _ (same ih (by rw [(FlowDriverState.deadline_only _ _ _ _).1]))
+  | clock env _ ih => exact started_drive env _ (same ih rfl)
+  | dueRecorded env _ ih => exact started_drive env _ (same ih rfl)
   | readNotices _ _ ih => exact ih
   | resume _ _ _ _ _ _ => intro _ mem; cases mem
 
@@ -913,14 +938,17 @@ theorem skippedOf_of_mem {d : FlowDriverState} {key : Key} {n m : Nat} {reason :
 id of the key's last journal row as the invocation began, for its result, and the life that row
 names, for its rows. -/
 theorem markOf_skipped {cfg : PipelineConfig} {s : PipelineState} {item : ArrivalItem}
-    (notice : item.notice = none) (skipped : s.skippedKey item.key = true) :
+    (notice : item.notice = none) (ask : item.ask = none) (deadline : item.deadline = none)
+    (skipped : s.skippedKey item.key = true) :
     s.markOf cfg item = match item.row with
       | some _ => ((s.lastRows.find? (·.key == item.key)).bind (·.emittedLife)).map .life
       | none => (s.lastRows.find? (·.key == item.key)).map fun row => .attempt row.attemptId := by
   unfold markOf
   rw [notice]
   dsimp only
-  rw [ite_eq_left skipped]
+  rw [deadline]
+  dsimp only
+  rw [ite_eq_left skipped, ask]
   cases item.row <;> rfl
 
 /-- A task whose result the queue's log tells of as skipped is a skipped key. -/
@@ -932,7 +960,8 @@ theorem skippedKey_of {s : PipelineState} {result : TaskResult} (finished : Queu
 /-- Across invocations, an `Arrivals` takes the record of the earlier invocation, in its order,
 while the record's items can be had from it, and goes on in the order its items arrive where one
 cannot. Of an `Arrivals` of an invocation that follows its record, where the record names a result
-or a row at its place (an outcome: `Reachable.arrivals_take_outcome`), when the flow code had added,
+or a row at its place (an outcome: `Reachable.arrivals_take_outcome`; a deadline:
+`Pipeline/Pipeline/Deadlines.lean`), when the flow code had added,
 by then, the source of that item, so that the item is
 the next of one of its sources (`offers`, which flow code's determinism gives: the flow code adds
 the same sources in the same order as it did in the invocation that recorded the item), and the
@@ -954,7 +983,7 @@ theorem Invocations.arrivals_take_record {cfg : PipelineConfig}
     {ids : List Task} {s : PipelineState} (h : Reachable cfg began ids s) (here : (ids.map (·.id)).Nodup)
     {a : Arrivals} (mem : a ∈ s.driver.arrivalsMade) (opened : a.state = .«open») (follows : a.follows = true)
     {item : ArrivalItem} (at_ : a.oracle[a.taken.length]? = some item) (sourced : s.driver.offers a item = true)
-    (notice : item.notice = none)
+    (notice : item.notice = none) (ask : item.ask = none) (deadline : item.deadline = none)
     {result : TaskResult} (finished : QueueEvent.finished result ∈ s.queue.log) (skipped : result.stop = Stop.skipped)
     (its : result.task.key = item.key) :
     a.oracle = recordOf (began.arrivals.rows cfg.arrivalsFormat) a.call.id a.number
@@ -985,7 +1014,7 @@ theorem Invocations.arrivals_take_record {cfg : PipelineConfig}
   have marked : s.markOf cfg item = match item.row with
       | some _ => row.emittedLife.map .life
       | none => some (.attempt row.attemptId) := by
-    rw [markOf_skipped notice skippedKeyIs, rowFound]
+    rw [markOf_skipped notice ask deadline skippedKeyIs, rowFound]
     cases item.row <;> rfl
   have unfolded : s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id
       = if s.driver.offers a item && s.driver.fromRecord (s.arrivalsEnv cfg) item a.markAt then
@@ -1008,8 +1037,8 @@ theorem Invocations.arrivals_take_record {cfg : PipelineConfig}
   · cases isDone : s.driver.isDone item.key
     · have unlost : s.driver.lost (s.arrivalsEnv cfg) item a.markAt = false := by
         unfold FlowDriverState.lost
-        rw [notice]
-        dsimp only
+        rw [notice, deadline]
+        simp only [Option.isSome_none, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
         rw [envStarted, isDone]
         rfl
       rw [unfolded, ite_eq_right (by simp [recorded]), ite_eq_right (by simp [sourced, unlost])]
@@ -1020,8 +1049,8 @@ theorem Invocations.arrivals_take_record {cfg : PipelineConfig}
       simp
     · have lost : s.driver.lost (s.arrivalsEnv cfg) item a.markAt = true := by
         unfold FlowDriverState.lost
-        rw [notice]
-        dsimp only
+        rw [notice, deadline]
+        simp only [Option.isSome_none, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
         rw [envStarted, isDone, recorded]
         rfl
       rw [unfolded, ite_eq_right (by simp [recorded]), ite_eq_left (by simp [lost])]
@@ -1030,9 +1059,8 @@ theorem Invocations.arrivals_take_record {cfg : PipelineConfig}
       rw [skippedOf, Bool.or_true, Bool.and_true, envMark] at recorded
       cases given : s.driver.givenItem item
       · refine Or.inl ⟨rfl, ?_⟩
-        unfold FlowDriverState.givenItem at given
-        rw [notice] at given
-        dsimp only at given
+        have counted : item.counted = true := by simp [ArrivalItem.counted, notice, ask, deadline]
+        rw [FlowDriverState.givenItem_counted _ counted] at given
         cases rowIs : item.row with
         | none =>
           simp [rowIs, isDone] at given
@@ -1207,7 +1235,7 @@ theorem Invocations.arrivals_same_attempt {cfg : PipelineConfig}
     {ids : List Task} {s : PipelineState} (h : Reachable cfg began ids s) (here : (ids.map (·.id)).Nodup)
     {a : Arrivals} (mem : a ∈ s.driver.arrivalsMade) (opened : a.state = .«open») (follows : a.follows = true)
     {item : ArrivalItem} (at_ : a.oracle[a.taken.length]? = some item) (sourced : s.driver.offers a item = true)
-    (notice : item.notice = none)
+    (notice : item.notice = none) (ask : item.ask = none) (deadline : item.deadline = none)
     {result : TaskResult} (finished : QueueEvent.finished result ∈ s.queue.log) (skipped : result.stop = Stop.skipped)
     (its : result.task.key = item.key)
     (gives : (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).2 = .item item)
@@ -1217,7 +1245,7 @@ theorem Invocations.arrivals_same_attempt {cfg : PipelineConfig}
         | some _ => row.emittedLife.map .life
         | none => some (.attempt row.attemptId) := by
   obtain ⟨_, ⟨row, rowFound, rowRead, marked⟩, cases⟩ :=
-    chain.arrivals_take_record apart h here mem opened follows at_ sourced notice finished skipped its
+    chain.arrivals_take_record apart h here mem opened follows at_ sourced notice ask deadline finished skipped its
   refine ⟨row, rowFound, rowRead, ?_⟩
   rcases cases with ⟨_, _, _, markEq⟩ | ⟨waits, _⟩ | ⟨live, _, _⟩
   · rw [← markEq, marked]
@@ -1249,7 +1277,7 @@ theorem Invocations.arrivals_read_before {cfg : PipelineConfig}
     {ids : List Task} {s : PipelineState} (h : Reachable cfg began ids s) (here : (ids.map (·.id)).Nodup)
     {a : Arrivals} (mem : a ∈ s.driver.arrivalsMade) (opened : a.state = .«open») (follows : a.follows = true)
     {item : ArrivalItem} (at_ : a.oracle[a.taken.length]? = some item) (sourced : s.driver.offers a item = true)
-    (result_ : item.row = none) (notice : item.notice = none)
+    (result_ : item.row = none) (notice : item.notice = none) (ask : item.ask = none) (deadline : item.deadline = none)
     {result : TaskResult} (finished : QueueEvent.finished result ∈ s.queue.log) (skipped : result.stop = Stop.skipped)
     (its : result.task.key = item.key)
     (gives : (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).2 = .item item)
@@ -1266,7 +1294,8 @@ theorem Invocations.arrivals_read_before {cfg : PipelineConfig}
       ∧ s₀.markOf cfg item = some (.attempt row.attemptId)
       ∧ ∀ R' ∈ journalRows cfg.format began.journal, s₀.markOf cfg item = some (.attempt R'.attemptId) → R' = row := by
   obtain ⟨row, rowFound, rowRead, markAt⟩ :=
-    chain.arrivals_same_attempt apart h here mem opened follows at_ sourced notice finished skipped its gives still
+    chain.arrivals_same_attempt apart h here mem opened follows at_ sourced notice ask deadline finished skipped its gives
+      still
   rw [result_] at markAt
   have marks := h.arrivalsKept.marks a mem
   rw [h.records_began.1, h.records_began.2] at marks
@@ -1426,8 +1455,7 @@ theorem handle_gave (cfg : PipelineConfig) (env : PipelineEnv) (u : PipelineStat
   · cases e with
     | finished result =>
       show u.driver.gave <+: (FlowDriverState.followUp u.replay u.driver (u.withCancel cfg (u.resultOf cfg env result))).gave
-      rw [(FlowDriverState.followUp_quiet u.replay u.driver _).sameGave]
-      exact List.prefix_refl _
+      exact (FlowDriverState.followUp_keeps u.replay u.driver _).gave
     | asked task number =>
       simp only [handle]
       unfold wakeAnswered
@@ -1641,6 +1669,17 @@ theorem Reachable.outcomes_given {cfg : PipelineConfig} {began : PipelineState} 
     exact (Gives.driveKeeps env reached.outcomeWaits.within reached.logsEnded
       (FlowDriverState.OutcomesOnly.quiet (FlowDriverState.awaitOutcome_only _ _ _ _ _)).toKeeps _).given
       (ih reached.outcomeWaits.within)
+  | @deadline _ _ s env call seconds reached ih =>
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact ih reached.outcomeWaits.within
+    · exact (Gives.driveKeeps env reached.outcomeWaits.within reached.logsEnded
+        (FlowDriverState.deadline_quiet _ _ _ _).toKeeps _).given (ih reached.outcomeWaits.within)
+  | clock env reached ih =>
+    exact (Gives.driveKeeps env reached.outcomeWaits.within reached.logsEnded
+      (FlowDriverState.due_keeps _ _ _) _).given (ih reached.outcomeWaits.within)
+  | dueRecorded env reached ih =>
+    exact (Gives.driveKeeps env reached.outcomeWaits.within reached.logsEnded
+      (FlowDriverState.due_keeps _ _ _) _).given (ih reached.outcomeWaits.within)
   | readNotices key reached ih => exact OutcomesGiven.readNotices _ cfg key
   | cancelTask env key reason reached _ ih =>
     exact (Gives.cancelTask env reached.outcomeWaits.within reached.logsEnded key reason).given
@@ -1697,17 +1736,17 @@ theorem Reachable.outcomes_given {cfg : PipelineConfig} {began : PipelineState} 
     have step := pollAsk_step cfg s key written
     exact (Gives.quiet reached.outcomeWaits.within (NotesStep.pollAsk reached.logsEnded key written).1
       (by rw [step.shape]) (by rw [step.shape])
-      (by rw [step.driver]; exact List.prefix_refl _)).given (ih reached.outcomeWaits.within)
+      step.keeps.gave).given (ih reached.outcomeWaits.within)
   | @answer _ _ s key number text reached ih =>
     have step := answer_step cfg s key number text
     exact (Gives.quiet reached.outcomeWaits.within (NotesStep.answer reached.logsEnded key number text).1
       (by rw [step.shape]) (by rw [step.shape])
-      (by rw [step.driver]; exact List.prefix_refl _)).given (ih reached.outcomeWaits.within)
+      step.keeps.gave).given (ih reached.outcomeWaits.within)
   | @closeAsked _ _ s env ready now lost reached ih =>
     have step := closeAsked_step cfg s env ready now lost
     exact (Gives.quiet reached.outcomeWaits.within (NotesStep.closeAsked reached.logsEnded env ready now lost).1
       (by rw [step.shape]) (by rw [step.shape])
-      (by rw [step.driver]; exact List.prefix_refl _)).given (ih reached.outcomeWaits.within)
+      step.keeps.gave).given (ih reached.outcomeWaits.within)
   | @notify _ _ s key id text reached ih =>
     rcases notify_cases cfg s key id text with is | is <;> rw [is] <;> exact OutcomesGiven.readNotices _ cfg key
 
@@ -1928,6 +1967,15 @@ theorem Reachable.outcomesSourced {cfg : PipelineConfig} {began : PipelineState}
   | awaitOutcome env call i note reached _ _ ih =>
     exact ih.driveKeeps env reached.outcomeWaits.within reached.logsEnded
       (FlowDriverState.OutcomesOnly.quiet (FlowDriverState.awaitOutcome_only _ _ _ _ _)).toKeeps _
+  | @deadline _ _ s env call seconds reached ih =>
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact ih
+    · exact ih.driveKeeps env reached.outcomeWaits.within reached.logsEnded
+        (FlowDriverState.deadline_quiet _ _ _ _).toKeeps _
+  | clock env reached ih =>
+    exact ih.driveKeeps env reached.outcomeWaits.within reached.logsEnded (FlowDriverState.due_keeps _ _ _) _
+  | dueRecorded env reached ih =>
+    exact ih.driveKeeps env reached.outcomeWaits.within reached.logsEnded (FlowDriverState.due_keeps _ _ _) _
   | readNotices key reached ih =>
     exact ih.frame (readNotices_arrivals _ cfg key) (Steps.readNotices reached.outcomeWaits.within key).kept
       (fun _ held => held)
@@ -1945,28 +1993,28 @@ theorem Reachable.outcomesSourced {cfg : PipelineConfig} {began : PipelineState}
     exact ih.frame (withQueue_arrivals cfg env _ _) (Gives.withQueue env reached.outcomeWaits.within reached.logsEnded _).steps.kept
       (by rw [withQueue_graph]; exact fun _ held => held)
   | take key session point reached _ _ ih =>
-    exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
       (NotesStep.withNotices reached.logsEnded key _ (Notices.take_grows session point)).1 (fun _ held => held)
   | ask key session reached _ _ ih =>
-    exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
       (NotesStep.withNotices reached.logsEnded key _ (Notices.ask_grows session)).1 (fun _ held => held)
   | personNotice key text reached ih =>
-    exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
       (NotesStep.withNotices reached.logsEnded key _ (Notices.send_grows _ _ _ _)).1 (fun _ held => held)
   | handAnswer key session life number reached _ _ ih =>
-    exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
       (NotesStep.withNotices reached.logsEnded key _ (Notices.handAnswer_grows _ _ _)).1 (fun _ held => held)
   | emit key attempt session reached _ _ ih =>
-    exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (NotesStep.withEmitted _ key _).1 (fun _ held => held)
+    exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (NotesStep.withEmitted _ key _).1 (fun _ held => held)
   | question key attempt session same reached _ _ ih =>
-    exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (NotesStep.withEmitted _ key _).1 (fun _ held => held)
+    exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (NotesStep.withEmitted _ key _).1 (fun _ held => held)
   | reserve key need reached _ ih =>
-    exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (NotesStep.reserve _ key need).1 (fun _ held => held)
+    exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (NotesStep.reserve _ key need).1 (fun _ held => held)
   | @stop _ _ s reached ih =>
-    exact ih.frame (⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ : ArrivalsFrame s s.stop)
+    exact ih.frame (⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ : ArrivalsFrame s s.stop)
       (NotesStep.same (cfg := cfg) (s := s) (t := s.stop) rfl rfl).1 (fun _ held => held)
   | settle key cost reached _ ih =>
-    exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (NotesStep.settle _ key cost).1 (fun _ held => held)
+    exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (NotesStep.settle _ key cost).1 (fun _ held => held)
   | @poll _ _ s key reached _ _ ih =>
     have made : (s.poll cfg key).driver.arrivalsMade = s.driver.arrivalsMade ∧ (s.poll cfg key).graph = s.graph := by
       unfold PipelineState.poll
@@ -1979,21 +2027,21 @@ theorem Reachable.outcomesSourced {cfg : PipelineConfig} {began : PipelineState}
       (NotesStep.poll s key).1 (by rw [made.2]; exact fun _ held => held)
   | @pollAsk _ _ s key written reached _ _ ih =>
     have step := pollAsk_step cfg s key written
-    exact ih.kept (SourcesFrom.of_cores (fun _ => False) (by rw [step.driver])) (fun _ no => no.elim)
+    exact ih.kept (SourcesFrom.of_cores (fun _ => False) step.keeps.cores) (fun _ no => no.elim)
       (NotesStep.pollAsk reached.logsEnded key written).1 (by rw [step.shape]; exact fun _ held => held)
   | @answer _ _ s key number text reached ih =>
     have step := answer_step cfg s key number text
-    exact ih.kept (SourcesFrom.of_cores (fun _ => False) (by rw [step.driver])) (fun _ no => no.elim)
+    exact ih.kept (SourcesFrom.of_cores (fun _ => False) step.keeps.cores) (fun _ no => no.elim)
       (NotesStep.answer reached.logsEnded key number text).1 (by rw [step.shape]; exact fun _ held => held)
   | @closeAsked _ _ s env ready now lost reached ih =>
     have step := closeAsked_step cfg s env ready now lost
-    exact ih.kept (SourcesFrom.of_cores (fun _ => False) (by rw [step.driver])) (fun _ no => no.elim)
+    exact ih.kept (SourcesFrom.of_cores (fun _ => False) step.keeps.cores) (fun _ no => no.elim)
       (NotesStep.closeAsked reached.logsEnded env ready now lost).1 (by rw [step.shape]; exact fun _ held => held)
   | @notify _ _ s key id text reached ih =>
     have kept := (NotesStep.notify (cfg := cfg) reached.logsEnded key id text).1
     rcases notify_cases cfg s key id text with is | is <;> rw [is] at kept ⊢ <;>
       (refine ih.frame (ArrivalsFrame.readNotices ?_ cfg key) kept (fun _ held => held)
-       exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
+       exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩)
 
 /-- The `place`-th notice flow code sent the task of `key` in the invocation is the notice of a
 handle whose place it is. -/

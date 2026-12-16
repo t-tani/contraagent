@@ -6,9 +6,10 @@ import Contraagent.Runs.Arrivals.Record
 # An `Arrivals` follows its record, then the order in which its items arrive
 
 Flow code reads the items of several sources through an `Arrivals`: the rows of tasks, each
-through an `EmittedRows` that the `Arrivals` reads in its place, the results of tasks, and the
-outcomes of notices flow code sent tasks. The driver gives the flow code each item, a row in
-`giveRow`, a result in `got` and an outcome in `decided`, and keeps them in that order (`gave`). An `Arrivals` follows the record it was given while the record's item
+through an `EmittedRows` that the `Arrivals` reads in its place, the results of tasks, their
+questions, the outcomes of notices flow code sent tasks, and deadlines. The driver gives the flow code
+each item, a row in `giveRow`, a result in `got`, a question in `raiseAsks`, an outcome in `decided`
+and a deadline in `due`, and keeps them in that order (`gave`). An `Arrivals` follows the record it was given while the record's item
 at its place is available from the record, and gives the first item given that it did not give
 once it no longer follows it.
 
@@ -121,6 +122,7 @@ structure Quiet (s t : FlowDriverState) : Prop extends Keeps s t where
   sameDone : t.done = s.done
   opened : ∀ key ∈ s.«open», key ∈ t.«open»
   calm : ∀ b ∈ t.arrivalsMade, b.waiting = true → b ∈ s.arrivalsMade
+  dueGiven : t.dueGiven = s.dueGiven
 
 theorem shut_shut (r : EmittedRows) : r.shut.shut = r.shut := rfl
 
@@ -165,7 +167,7 @@ theorem Keeps.trans {s t u : FlowDriverState} (first : Keeps s t) (second : Keep
     exact ⟨r, rHeld, rId.trans id, rKey.trans key⟩
 
 theorem Quiet.refl (s : FlowDriverState) : Quiet s s :=
-  ⟨Keeps.refl s, rfl, rfl, rfl, fun _ mem => mem, fun _ mem _ => mem⟩
+  ⟨Keeps.refl s, rfl, rfl, rfl, fun _ mem => mem, fun _ mem _ => mem, rfl⟩
 
 /-- A call about the questions changes nothing an `Arrivals` reads. -/
 theorem AsksOnly.quiet {s t : FlowDriverState} (only : AsksOnly s t) : Quiet s t := by
@@ -177,7 +179,7 @@ theorem OutcomesOnly.quiet {s t : FlowDriverState} (only : OutcomesOnly s t) : Q
 theorem Quiet.trans {s t u : FlowDriverState} (first : Quiet s t) (second : Quiet t u) : Quiet s u :=
   ⟨first.toKeeps.trans second.toKeeps, second.sameGave.trans first.sameGave, second.given.trans first.given,
     second.sameDone.trans first.sameDone, fun key mem => second.opened key (first.opened key mem),
-    fun b mem waits => first.calm b (second.calm b mem waits) waits⟩
+    fun b mem waits => first.calm b (second.calm b mem waits) waits, second.dueGiven.trans first.dueGiven⟩
 
 /-- A call that changes each `Arrivals` only in whether it is open and whether it waits, so that
 one that waits after it is one that waited before it, each `EmittedRows` as `KeptRows` allows, and
@@ -189,12 +191,13 @@ theorem Quiet.of {s t : FlowDriverState}
     (arrivalsIds : t.arrivalsIds = s.arrivalsIds) (records : t.arrivalRows = s.arrivalRows)
     (numbers : ∀ path, t.nextNumber path = s.nextNumber path) (emittedIds : t.emittedIds = s.emittedIds)
     (gave : t.gave = s.gave) (given : t.emittedGiven = s.emittedGiven) (done : t.done = s.done)
-    (queued : ∀ key ∈ s.queuedKeys, key ∈ t.queuedKeys) (opened : ∀ key ∈ s.«open», key ∈ t.«open») : Quiet s t := by
+    (queued : ∀ key ∈ s.queuedKeys, key ∈ t.queuedKeys) (opened : ∀ key ∈ s.«open», key ∈ t.«open»)
+    (due : t.dueGiven = s.dueGiven := by rfl) : Quiet s t := by
   obtain ⟨g, keeps, madeIs⟩ := made
   obtain ⟨f, kept, rowsIs⟩ := rows
   refine ⟨⟨?_, arrivalsIds, records, numbers, ?_, ?_, by rw [emittedIds]; exact Nat.le_refl _, by rw [gave]; exact List.prefix_refl _,
     queued, fun key isDone => by unfold FlowDriverState.isDone at *; rw [done]; exact isDone⟩,
-    gave, given, done, opened, ?_⟩
+    gave, given, done, opened, ?_, due⟩
   · rw [madeIs, List.map_map]
     exact List.map_congr_left fun a _ => (keeps a).1
   · intro r mem
@@ -227,8 +230,9 @@ theorem Quiet.same {s t : FlowDriverState} (made : t.arrivalsMade = s.arrivalsMa
     (arrivalsIds : t.arrivalsIds = s.arrivalsIds) (records : t.arrivalRows = s.arrivalRows)
     (numbers : ∀ path, t.nextNumber path = s.nextNumber path) (emittedIds : t.emittedIds = s.emittedIds)
     (gave : t.gave = s.gave) (given : t.emittedGiven = s.emittedGiven) (done : t.done = s.done)
-    (queued : ∀ key ∈ s.queuedKeys, key ∈ t.queuedKeys) (opened : ∀ key ∈ s.«open», key ∈ t.«open») : Quiet s t :=
-  Quiet.of (made_same made) (rows_same rows) arrivalsIds records numbers emittedIds gave given done queued opened
+    (queued : ∀ key ∈ s.queuedKeys, key ∈ t.queuedKeys) (opened : ∀ key ∈ s.«open», key ∈ t.«open»)
+    (due : t.dueGiven = s.dueGiven := by rfl) : Quiet s t :=
+  Quiet.of (made_same made) (rows_same rows) arrivalsIds records numbers emittedIds gave given done queued opened due
 
 /-! ## How many `Arrivals` each flow call created -/
 
@@ -325,10 +329,13 @@ theorem waited_quiet (s : FlowDriverState) (call : Option FlowCallPath) (stop : 
     · exact setCall_quiet s path _ fun _ => ⟨rfl, rfl⟩
     · exact Quiet.refl s
 
-theorem followUp_quiet (replay : List (Key × Nat)) (s : FlowDriverState) (result : FlowResult) :
-    Quiet s (followUp replay s result) := by
+/-- What `followUp` does before it raises the questions given: it keeps the result. -/
+theorem followUp_kept (replay : List (Key × Nat)) (s : FlowDriverState) (result : FlowResult) :
+    ∃ t, Quiet s t ∧ followUp replay s result = t.raiseAsks result.key result.asked := by
   unfold FlowDriverState.followUp
-  split <;> exact Quiet.same rfl rfl rfl rfl (fun _ => rfl) rfl rfl rfl rfl (fun _ mem => mem) (fun _ mem => mem)
+  split
+  all_goals refine ⟨_, ?_, rfl⟩
+  all_goals exact Quiet.same rfl rfl rfl rfl (fun _ => rfl) rfl rfl rfl rfl (fun _ mem => mem) (fun _ mem => mem)
 
 /-- `EmittedRows` that each are one of `s`, as it was or no longer waiting. -/
 theorem unwaitRows_kept (s : FlowDriverState) (affected : FlowCallPath → Bool) :
@@ -455,7 +462,7 @@ theorem iterate_quiet (s : FlowDriverState) (call : FlowCallPath) (key : Key) : 
   have added : Quiet (s.ownWaited (some call) key) made := by
     refine ⟨⟨rfl, rfl, rfl, fun _ => rfl, fun r mem => ?_, fun r mem => ⟨r, List.mem_append_left _ mem, rfl, rfl⟩,
       Nat.le_succ _, List.prefix_refl _, fun _ mem => mem, fun _ done => done⟩, rfl, rfl, rfl, fun _ mem => mem,
-      fun _ mem _ => mem⟩
+      fun _ mem _ => mem, rfl⟩
     rcases List.mem_append.mp mem with old | new
     · exact Or.inl ⟨r, old, rfl, rfl, rfl, fun _ _ => Or.inl rfl⟩
     · simp only [List.mem_singleton] at new
@@ -637,6 +644,76 @@ theorem decided_keeps (s : FlowDriverState) (handles : List Nat) (known : List (
   exact Keeps.of ⟨g, fun a => (keeps a).1, woken⟩ (rows_same rfl) rfl rfl (fun _ => rfl) rfl
     (List.prefix_append _ _) (fun _ mem => mem) (fun _ done => done)
 
+/-- A raise of the questions given changes each `Arrivals` only in whether it waits, and only so
+that it waits no more. -/
+theorem raiseAsks_woken (s : FlowDriverState) (key : Key) (count : Nat) :
+    ∃ g : Arrivals → Arrivals, (∀ a, (g a).core = a.core ∧ ((g a).waiting = true → g a = a))
+      ∧ (s.raiseAsks key count).arrivalsMade = s.arrivalsMade.map g := by
+  by_cases fewer : count ≤ s.asksGivenOf key
+  · exact made_same (by simp [FlowDriverState.raiseAsks, fewer])
+  · obtain ⟨g, keeps, woken⟩ := wake_kept s key
+    exact ⟨g, keeps, by simp only [FlowDriverState.raiseAsks, fewer, ↓reduceIte]; exact woken⟩
+
+/-- The items of the questions given are given after the items given. -/
+theorem raiseAsks_gave (s : FlowDriverState) (key : Key) (count : Nat) :
+    ∃ more, (s.raiseAsks key count).gave = s.gave ++ more ∧ ∀ item ∈ more, item.counted = false := by
+  by_cases fewer : count ≤ s.asksGivenOf key
+  · exact ⟨[], by simp [FlowDriverState.raiseAsks, fewer], nofun⟩
+  · refine ⟨askItems key (s.asksGivenOf key) (count - s.asksGivenOf key),
+      by simp only [FlowDriverState.raiseAsks, fewer, ↓reduceIte], fun item mem => ?_⟩
+    obtain ⟨n, _, rfl⟩ := List.mem_map.mp mem
+    rfl
+
+theorem raiseAsks_keeps (s : FlowDriverState) (key : Key) (count : Nat) : Keeps s (s.raiseAsks key count) := by
+  obtain ⟨g, keeps, woken⟩ := raiseAsks_woken s key count
+  obtain ⟨more, gave, _⟩ := raiseAsks_gave s key count
+  exact Keeps.of ⟨g, fun a => (keeps a).1, woken⟩ (rows_same rfl) rfl rfl (fun _ => rfl) rfl
+    (by rw [gave]; exact List.prefix_append _ _) (fun _ mem => mem) (fun _ done => done)
+
+theorem followUp_keeps (replay : List (Key × Nat)) (s : FlowDriverState) (result : FlowResult) :
+    Keeps s (followUp replay s result) := by
+  obtain ⟨t, quiet, eq⟩ := followUp_kept replay s result
+  rw [eq]
+  exact quiet.toKeeps.trans (raiseAsks_keeps t _ _)
+
+/-- A question given is given as a raise of the questions given, and noted answered or not. -/
+theorem asked_eq (s : FlowDriverState) (key : Key) :
+    (s.asked key).1 = { (if s.isDone key then s else s.raiseAsks key (s.asksGivenOf key + 1)) with
+      answered := (s.asked key).1.answered } := by
+  unfold FlowDriverState.asked
+  cases s.isDone key <;> rfl
+
+theorem asked_keeps (s : FlowDriverState) (key : Key) : Keeps s (s.asked key).1 := by
+  rw [asked_eq]
+  split
+  · refine (AsksOnly.quiet ?_).toKeeps; rfl
+  · refine (raiseAsks_keeps s key (s.asksGivenOf key + 1)).trans (AsksOnly.quiet ?_).toKeeps; rfl
+
+/-- A give of deadlines changes each `Arrivals` only in whether it waits, and only so that it waits
+no more. -/
+theorem due_woken (s : FlowDriverState) (ds : List Deadline) (reading : Option Time) :
+    ∃ g : Arrivals → Arrivals, (∀ a, (g a).core = a.core ∧ ((g a).waiting = true → g a = a))
+      ∧ (s.due ds reading).arrivalsMade = s.arrivalsMade.map g := by
+  refine ⟨fun a => if a.waiting && ds.any (fun d => a.sources.contains d.source) then
+    { a with waiting := false } else a, fun a => ?_, rfl⟩
+  by_cases its : (a.waiting && ds.any (fun d => a.sources.contains d.source)) = true
+  · simp only [its, ↓reduceIte]; simp [Arrivals.core]
+  · simp only [its, Bool.false_eq_true, ↓reduceIte]; simp
+
+theorem due_keeps (s : FlowDriverState) (ds : List Deadline) (reading : Option Time) : Keeps s (s.due ds reading) := by
+  obtain ⟨g, keeps, woken⟩ := due_woken s ds reading
+  exact Keeps.of ⟨g, fun a => (keeps a).1, woken⟩ (rows_same rfl) rfl rfl (fun _ => rfl) rfl
+    (List.prefix_append _ _) (fun _ mem => mem) (fun _ done => done)
+
+/-- A deadline flow code makes changes no `Arrivals` and gives nothing. -/
+theorem deadline_quiet (s : FlowDriverState) (call : FlowCallPath) (time : Time) (fresh : Bool) :
+    Quiet s (s.deadline call time fresh).1 := by
+  unfold FlowDriverState.deadline
+  split
+  · exact Quiet.refl s
+  · exact (setCall_quiet s call (fun c => { c with deadlines := c.deadlines + 1 }) fun _ => ⟨rfl, rfl⟩).trans
+      (Quiet.same rfl rfl rfl rfl (fun _ => rfl) rfl rfl rfl rfl (fun _ mem => mem) (fun _ mem => mem))
+
 theorem give_keeps (s : FlowDriverState) : Keeps s s.give.1 := by
   rcases give_cases s with ⟨key, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, _, _, _, _, eq⟩ | ⟨result, _, _, _, eq⟩
     <;> rw [eq]
@@ -802,75 +879,91 @@ theorem GaveAgree.same {s t : FlowDriverState} (h : GaveAgree s) (gave : t.gave 
 theorem GaveAgree.quiet {s t : FlowDriverState} (h : GaveAgree s) (quiet : Quiet s t) : GaveAgree t :=
   h.same quiet.sameGave quiet.sameDone quiet.given
 
+/-- An item that is not counted, an outcome, a question or a deadline, is given once the driver holds
+it in `gave`. -/
+theorem givenItem_uncounted (s : FlowDriverState) {item : ArrivalItem} (c : item.counted = false) :
+    s.givenItem item = s.gave.contains item := by
+  unfold FlowDriverState.givenItem; rw [c]; rfl
+
 /-- An outcome is given once the driver holds it in `gave`. -/
 theorem givenItem_notice (s : FlowDriverState) {item : ArrivalItem} {place : Nat} (is : item.notice = some place) :
-    s.givenItem item = s.gave.contains item := by
-  unfold FlowDriverState.givenItem; rw [is]
+    s.givenItem item = s.gave.contains item :=
+  givenItem_uncounted s (by simp [ArrivalItem.counted, is])
 
-/-- A record whose `gave` is that of `s` and more items, each an outcome, and that gives the rows and
-the results `s` gives, agrees as `s` does. -/
+/-- A row or a result is given as the driver counts it. -/
+theorem givenItem_counted (s : FlowDriverState) {item : ArrivalItem} (c : item.counted = true) :
+    s.givenItem item = match item.row with
+      | some n => decide (n < s.rowsGiven item.key)
+      | none => s.isDone item.key := by
+  unfold FlowDriverState.givenItem; rw [c]; rfl
+
+/-- An item that is counted has no notice, no question and no deadline. -/
+theorem counted_fields {item : ArrivalItem} (c : item.counted = true) :
+    item.notice = none ∧ item.ask = none ∧ item.deadline = none := by
+  simp only [ArrivalItem.counted, Bool.and_eq_true, Option.isNone_iff_eq_none] at c
+  exact ⟨c.1.1, c.1.2, c.2⟩
+
+/-- A record whose `gave` is that of `s` and more items, none of them counted, and that gives the
+rows and the results `s` gives, agrees as `s` does. -/
 theorem GaveAgree.outcomes {s t : FlowDriverState} (h : GaveAgree s) (more : List ArrivalItem)
-    (gave : t.gave = s.gave ++ more) (outcomes : ∀ item ∈ more, item.notice.isSome = true) (done : t.done = s.done)
+    (gave : t.gave = s.gave ++ more) (outcomes : ∀ item ∈ more, item.counted = false) (done : t.done = s.done)
     (given : t.emittedGiven = s.emittedGiven) : GaveAgree t := by
   intro item
-  cases notice : item.notice with
-  | some p =>
-    rw [givenItem_notice t notice]
+  cases c : item.counted
+  · rw [givenItem_uncounted t c]
     simp
-  | none =>
-    have same : t.givenItem item = s.givenItem item := by
-      unfold FlowDriverState.givenItem FlowDriverState.rowsGiven FlowDriverState.isDone
-      rw [notice, done, given]
+  · have same : t.givenItem item = s.givenItem item := by
+      rw [givenItem_counted t c, givenItem_counted s c]
+      unfold FlowDriverState.rowsGiven FlowDriverState.isDone
+      rw [done, given]
     rw [same, ← h item, gave, List.mem_append]
     constructor
     · rintro (old | new)
       · exact old
-      · have := outcomes item new
-        rw [notice] at this; cases this
+      · rw [outcomes item new] at c; cases c
     · exact .inl
 
 theorem GaveAgree.giveRow {s : FlowDriverState} (h : GaveAgree s) (key : Key) : GaveAgree (s.giveRow key) := by
   intro item
   have rows := rowsGiven_giveRow s key item.key
   show item ∈ s.gave ++ [{ key := key, row := some (s.rowsGiven key) }] ↔ (s.giveRow key).givenItem item = true
-  obtain ⟨itemKey, itemRow, itemNotice⟩ := item
-  cases itemNotice with
-  | some p =>
-    rw [givenItem_notice (s.giveRow key) (item := ⟨itemKey, itemRow, some p⟩) rfl]
+  cases c : item.counted
+  · rw [givenItem_uncounted (s.giveRow key) c]
     show _ ↔ (s.gave ++ [({ key := key, row := some (s.rowsGiven key) } : ArrivalItem)]).contains _ = true
     simp
-  | none =>
-  rw [List.mem_append, List.mem_singleton, h _]
-  unfold FlowDriverState.givenItem
-  dsimp only
-  cases itemRow with
-  | none =>
-    have : (s.giveRow key).isDone itemKey = s.isDone itemKey := rfl
-    simp only [this]
-    constructor
-    · rintro (given | same)
-      · exact given
-      · simp at same
-    · intro done; exact Or.inl done
-  | some n =>
-    simp only [decide_eq_true_eq] at rows ⊢
-    rw [rows]
-    constructor
-    · rintro (below | same)
-      · split
-        · rename_i its; subst its; omega
-        · exact below
-      · simp only [ArrivalItem.mk.injEq, Option.some.injEq] at same
-        obtain ⟨rfl, rfl, -⟩ := same
-        simp
-    · intro below
-      by_cases its : itemKey = key
-      · subst its
-        rw [ite_eq_left rfl] at below
-        by_cases at_ : n = s.rowsGiven itemKey
-        · exact Or.inr (by rw [at_])
-        · exact Or.inl (by omega)
-      · rw [ite_eq_right its] at below; exact Or.inl below
+  · rw [List.mem_append, List.mem_singleton, h _, givenItem_counted s c, givenItem_counted (s.giveRow key) c]
+    obtain ⟨notice, ask, deadline⟩ := counted_fields c
+    obtain ⟨itemKey, itemRow, itemNotice, itemAsk, itemDeadline⟩ := item
+    simp only at notice ask deadline rows ⊢
+    subst notice ask deadline
+    cases itemRow with
+    | none =>
+      have : (s.giveRow key).isDone itemKey = s.isDone itemKey := rfl
+      simp only [this]
+      constructor
+      · rintro (given | same)
+        · exact given
+        · simp at same
+      · intro done; exact Or.inl done
+    | some n =>
+      simp only [decide_eq_true_eq] at rows ⊢
+      rw [rows]
+      constructor
+      · rintro (below | same)
+        · split
+          · rename_i its; subst its; omega
+          · exact below
+        · simp only [ArrivalItem.mk.injEq, Option.some.injEq] at same
+          obtain ⟨rfl, rfl, -⟩ := same
+          simp
+      · intro below
+        by_cases its : itemKey = key
+        · subst its
+          rw [ite_eq_left rfl] at below
+          by_cases at_ : n = s.rowsGiven itemKey
+          · exact Or.inr (by rw [at_])
+          · exact Or.inl (by omega)
+        · rw [ite_eq_right its] at below; exact Or.inl below
 
 theorem GaveAgree.got {s : FlowDriverState} (h : GaveAgree s) (result : FlowResult) : GaveAgree (s.got result) := by
   unfold FlowDriverState.got
@@ -878,34 +971,34 @@ theorem GaveAgree.got {s : FlowDriverState} (h : GaveAgree s) (result : FlowResu
   · exact h.same rfl rfl rfl
   · intro item
     show item ∈ s.gave ++ [{ key := result.key }] ↔ _
-    cases notice : item.notice with
-    | some p =>
-      rw [givenItem_notice _ notice]
+    cases c : item.counted
+    · rw [givenItem_uncounted _ c]
       simp
-    | none =>
-    rw [List.mem_append, List.mem_singleton, h item]
-    unfold FlowDriverState.givenItem
-    rw [notice]
-    dsimp only
-    cases row : item.row with
-    | none =>
-      show s.isDone item.key = true ∨ item = { key := result.key }
-        ↔ (s.done.filter (·.key != result.key) ++ [result]).any (·.key == item.key) = true
-      rw [any_done_got]
-      simp only [FlowDriverState.isDone, Bool.or_eq_true, beq_iff_eq]
-      constructor
-      · rintro (done | same)
-        · exact Or.inl done
-        · exact Or.inr (by rw [same])
-      · rintro (done | same)
-        · exact Or.inl done
-        · exact Or.inr (by cases item; simp_all)
-    | some n =>
-      constructor
-      · rintro (given | same)
-        · exact given
-        · rw [same] at row; cases row
-      · intro given; exact Or.inl given
+    · rw [List.mem_append, List.mem_singleton, h item, givenItem_counted _ c, givenItem_counted _ c]
+      cases row : item.row with
+      | none =>
+        show s.isDone item.key = true ∨ item = { key := result.key }
+          ↔ (s.done.filter (·.key != result.key) ++ [result]).any (·.key == item.key) = true
+        rw [any_done_got]
+        simp only [FlowDriverState.isDone, Bool.or_eq_true, beq_iff_eq]
+        obtain ⟨notice, ask, deadline⟩ := counted_fields c
+        constructor
+        · rintro (done | same)
+          · exact Or.inl done
+          · exact Or.inr (by rw [same])
+        · rintro (done | same)
+          · exact Or.inl done
+          · refine Or.inr ?_
+            obtain ⟨k, r, n, q, d⟩ := item
+            simp only at row notice ask deadline same
+            subst row notice ask deadline same
+            rfl
+      | some n =>
+        constructor
+        · rintro (given | same)
+          · exact given
+          · rw [same] at row; cases row
+        · intro given; exact Or.inl given
 
 /-- The run's word that it knows outcomes gives outcomes, and keeps the items given agreeing. -/
 theorem GaveAgree.decided {s : FlowDriverState} (h : GaveAgree s) (handles : List Nat) (known : List (Key × Nat)) :
@@ -913,6 +1006,25 @@ theorem GaveAgree.decided {s : FlowDriverState} (h : GaveAgree s) (handles : Lis
   refine h.outcomes (s.freshOutcomes known) rfl (fun item mem => ?_) rfl rfl
   obtain ⟨inMap, _⟩ := List.mem_filter.mp mem
   obtain ⟨o, _, rfl⟩ := List.mem_map.mp inMap
+  rfl
+
+/-- A raise of the questions given gives questions, and keeps the items given agreeing. -/
+theorem GaveAgree.raiseAsks {s : FlowDriverState} (h : GaveAgree s) (key : Key) (count : Nat) :
+    GaveAgree (s.raiseAsks key count) := by
+  obtain ⟨more, gave, uncounted⟩ := raiseAsks_gave s key count
+  exact h.outcomes more gave uncounted rfl rfl
+
+theorem GaveAgree.asked {s : FlowDriverState} (h : GaveAgree s) (key : Key) : GaveAgree (s.asked key).1 := by
+  rw [asked_eq]
+  split
+  · exact h.same rfl rfl rfl
+  · exact (h.raiseAsks key _).same rfl rfl rfl
+
+/-- A give of deadlines gives deadlines, and keeps the items given agreeing. -/
+theorem GaveAgree.due {s : FlowDriverState} (h : GaveAgree s) (ds : List Deadline) (reading : Option Time) :
+    GaveAgree (s.due ds reading) := by
+  refine h.outcomes (ds.map (·.item)) rfl (fun item mem => ?_) rfl rfl
+  obtain ⟨d, _, rfl⟩ := List.mem_map.mp mem
   rfl
 
 theorem GaveAgree.give {s : FlowDriverState} (h : GaveAgree s) : GaveAgree s.give.1 := by
@@ -1562,37 +1674,94 @@ theorem ArrivalsAgree.endArrivals {s : FlowDriverState} (h : ArrivalsAgree s) {a
     · exact h.record b old
 
 
-/-- What an item that is the next of a source of `a` is: a result or an outcome of a source it did
-not give, or the next row of an open `EmittedRows` it reads. -/
+/-- A row of the shape the driver gives is counted. -/
+theorem counted_of_row {item : ArrivalItem} {n : Nat} (row : item.row = some n) (formed : item.wellFormed = true) :
+    item.counted = true := by
+  obtain ⟨key, r, notice, q, d⟩ := item
+  simp only at row
+  subst row
+  cases notice <;> cases q <;> cases d <;> simp_all [ArrivalItem.wellFormed, ArrivalItem.counted]
+
+/-- What an item that is the next of a source of `a` is: a result, an outcome, a question or a
+deadline of a source it did not give, of the shape the driver gives, or the next row of an open
+`EmittedRows` it reads. -/
 theorem offers_cases {s : FlowDriverState} {a : Arrivals} {item : ArrivalItem} (offers : s.offers a item = true) :
-    (item.row = none ∧ item.source ∈ a.sources ∧ item ∉ a.taken)
+    (item.row = none ∧ item.source ∈ a.sources ∧ item ∉ a.taken ∧ item.wellFormed = true)
       ∨ ∃ n r, item.row = some n ∧ r ∈ s.emittedRows ∧ a.reads r = true ∧ r.key = item.key ∧ r.state = .«open»
-          ∧ r.taken = n ∧ item.notice = none := by
+          ∧ r.taken = n ∧ item.counted = true := by
   unfold FlowDriverState.offers at offers
+  simp only [Bool.and_eq_true] at offers
+  obtain ⟨formed, offers⟩ := offers
   cases row : item.row with
   | none =>
     rw [row] at offers
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at offers
-    refine Or.inl ⟨rfl, by simpa [List.contains_iff_mem] using offers.1, ?_⟩
+    refine Or.inl ⟨rfl, by simpa [List.contains_iff_mem] using offers.1, ?_, formed⟩
     simpa [List.contains_iff_mem] using offers.2
   | some n =>
     rw [row] at offers
-    simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at offers
-    obtain ⟨r, mem, its⟩ := List.any_eq_true.mp offers.2
+    obtain ⟨r, mem, its⟩ := List.any_eq_true.mp offers
     simp only [Bool.and_eq_true, beq_iff_eq] at its
-    exact Or.inr ⟨n, r, rfl, mem, its.1.1.1, its.1.1.2, its.1.2, its.2, offers.1⟩
+    exact Or.inr ⟨n, r, rfl, mem, its.1.1.1, its.1.1.2, its.1.2, its.2, counted_of_row row formed⟩
 
-/-- Whether the source of an item that is no row is over: whether `a` gave the item. -/
-theorem sourceOver_source (s : FlowDriverState) (a : Arrivals) {item : ArrivalItem} (row : item.row = none) :
-    s.sourceOver a item.source = a.taken.contains item := by
-  obtain ⟨key, r, notice⟩ := item
+/-- An item of the shape the driver gives that is no row, given to the flow code, whose source is
+over, was given by `a`. -/
+theorem sourceOver_taken (s : FlowDriverState) (a : Arrivals) {item : ArrivalItem} (mem : item ∈ s.gave)
+    (row : item.row = none) (formed : item.wellFormed = true) (over : s.sourceOver a item.source = true) :
+    item ∈ a.taken := by
+  obtain ⟨key, r, notice, q, d⟩ := item
   simp only at row
   subst row
-  cases notice <;> rfl
+  cases notice <;> cases q <;> cases d <;> simp only [ArrivalItem.wellFormed, Bool.false_eq_true] at formed
+  · simpa [ArrivalItem.source, FlowDriverState.sourceOver, List.contains_iff_mem] using over
+  · simp only [Option.isNone_none, Bool.true_and, beq_iff_eq] at formed
+    subst formed
+    simpa [ArrivalItem.source, FlowDriverState.sourceOver, List.contains_iff_mem, deadlineItem] using over
+  · simp only [ArrivalItem.source, Option.isSome_some, ↓reduceIte, FlowDriverState.sourceOver, Bool.and_eq_true,
+      List.all_eq_true] at over
+    have := over.2 _ mem
+    simpa [ArrivalItem.source, List.contains_iff_mem] using this
+  · simpa [ArrivalItem.source, FlowDriverState.sourceOver, List.contains_iff_mem, outcomeItem] using over
+
+/-- An item of the shape the driver gives that is no row and no question, whose source is over, was
+given by `a`. -/
+theorem sourceOver_taken' (s : FlowDriverState) (a : Arrivals) {item : ArrivalItem} (row : item.row = none)
+    (formed : item.wellFormed = true) (ask : item.ask = none) (over : s.sourceOver a item.source = true) :
+    item ∈ a.taken := by
+  obtain ⟨key, r, notice, q, d⟩ := item
+  simp only at row ask
+  subst row ask
+  cases notice <;> cases d <;> simp only [ArrivalItem.wellFormed, Bool.false_eq_true] at formed
+  · simpa [ArrivalItem.source, FlowDriverState.sourceOver, List.contains_iff_mem] using over
+  · simp only [Option.isNone_none, Bool.true_and, beq_iff_eq] at formed
+    subst formed
+    simpa [ArrivalItem.source, FlowDriverState.sourceOver, List.contains_iff_mem, deadlineItem] using over
+  · simpa [ArrivalItem.source, FlowDriverState.sourceOver, List.contains_iff_mem, outcomeItem] using over
+
+/-- A question of the shape the driver gives, whose source is over, is of a task whose result was
+given. -/
+theorem sourceOver_ask (s : FlowDriverState) (a : Arrivals) {item : ArrivalItem} {n : Nat}
+    (formed : item.wellFormed = true) (ask : item.ask = some n) (over : s.sourceOver a item.source = true) :
+    s.isDone item.key = true ∧ item.notice = none ∧ item.deadline = none := by
+  obtain ⟨key, r, notice, q, d⟩ := item
+  simp only at ask
+  subst ask
+  cases notice <;> cases d <;> simp only [ArrivalItem.wellFormed, Bool.false_eq_true] at formed
+  simp only [ArrivalItem.source, Option.isSome_some, ↓reduceIte, FlowDriverState.sourceOver, Bool.and_eq_true] at over
+  exact ⟨over.1, rfl, rfl⟩
+
+/-- An item that is no row, of the questions of a task, is a question of the shape the driver gives. -/
+theorem source_asks {x : ArrivalItem} {key : Key} (row : x.row = none) (is : x.source = .asks key) :
+    x.counted = false ∧ x.wellFormed = true := by
+  obtain ⟨k, r, nt, q, d⟩ := x
+  simp only at row
+  subst row
+  cases nt <;> cases q <;> cases d <;> simp_all [ArrivalItem.source, ArrivalItem.counted, ArrivalItem.wellFormed]
 
 /-- The source of a result: its task's result. -/
-theorem source_result {item : ArrivalItem} (none : item.notice = none) : item.source = .result item.key := by
-  unfold ArrivalItem.source; rw [none]
+theorem source_result {item : ArrivalItem} (counted : item.counted = true) : item.source = .result item.key := by
+  obtain ⟨notice, ask, deadline⟩ := counted_fields counted
+  unfold ArrivalItem.source; rw [notice, deadline, ask]; rfl
 
 /-- The source of an outcome: the outcome of its notice. -/
 theorem source_outcome {item : ArrivalItem} {place : Nat} (is : item.notice = some place) :
@@ -1663,7 +1832,7 @@ theorem ArrivalsAgree.takeItem {s : FlowDriverState} (h : ArrivalsAgree s)
   have advanced : ∀ r ∈ s.emittedRows, item.row.isSome = true → a.reads r = true → r.key = item.key →
       ∃ n, item.row = some n ∧ r.taken = n ∧ f r = { r with taken := r.taken + 1, numbers := r.numbers ++ [r.taken], waiting := false } := by
     intro r mem some reads key
-    rcases offers_cases offers with ⟨none, _, _⟩ | ⟨n, r₀, row, mem₀, reads₀, key₀, opened, at_, notice⟩
+    rcases offers_cases offers with ⟨none, _, _, _⟩ | ⟨n, r₀, row, mem₀, reads₀, key₀, opened, at_, notice⟩
     · rw [none] at some; cases some
     · have sameId := ha.single r₀ mem₀ r mem reads₀ reads (key₀.trans key.symm)
       have same := same_of_pairwise distinct mem₀ mem sameId
@@ -1716,21 +1885,21 @@ theorem ArrivalsAgree.takeItem {s : FlowDriverState} (h : ArrivalsAgree s)
       · exact ha.results x old none
       · simp only [List.mem_singleton] at new
         subst new
-        rcases offers_cases offers with ⟨_, source, _⟩ | ⟨n, _, row, _⟩
+        rcases offers_cases offers with ⟨_, source, _, _⟩ | ⟨n, _, row, _⟩
         · exact source
         · rw [row] at none; cases none
     · rcases List.mem_append.mp mem with old | new
       · exact readsOfAfter a _ (ha.rows x old some)
       · simp only [List.mem_singleton] at new
         subst new
-        rcases offers_cases offers with ⟨none, _, _⟩ | ⟨n, r, _, mem, reads, key, _⟩
+        rcases offers_cases offers with ⟨none, _, _, _⟩ | ⟨n, r, _, mem, reads, key, _⟩
         · rw [none] at some; cases some
         · exact readsOfAfter a _ (List.any_eq_true.mpr ⟨r, mem, by simp [reads, key]⟩)
     · refine List.nodup_append.mpr ⟨ha.once, by simp, fun x mem y new same => ?_⟩
       simp only [List.mem_singleton] at new
       subst new
       subst same
-      rcases offers_cases offers with ⟨_, _, fresh⟩ | ⟨n, r, row, rMem, reads, key, _, at_, _⟩
+      rcases offers_cases offers with ⟨_, _, fresh, _⟩ | ⟨n, r, row, rMem, reads, key, _, at_, _⟩
       · exact fresh mem
       · have listed := mem_rowNumbers mem row
         have inOrder := (ha.read r rMem reads).2.2
@@ -1943,16 +2112,19 @@ theorem create_quiet (s : FlowDriverState) (parent : Option FlowCallPath) : Quie
 
 /-! ## An `Arrivals` waits only for a task that may still give an item -/
 
-/-- The task of each result an `Arrivals` has as a source was given to the queue, or its result
-was given. -/
+/-- The task of each result and of the questions of each task an `Arrivals` has as a source was
+given to the queue, or its result was given. -/
 def ResultsQueued (s : FlowDriverState) : Prop :=
-  ∀ a ∈ s.arrivalsMade, ∀ key, ArrivalSource.result key ∈ a.sources → key ∈ s.queuedKeys ∨ s.isDone key = true
+  ∀ a ∈ s.arrivalsMade, ∀ key, ArrivalSource.result key ∈ a.sources ∨ ArrivalSource.asks key ∈ a.sources →
+    key ∈ s.queuedKeys ∨ s.isDone key = true
 
 /-- What an `Arrivals` that waits waits on: a source whose task is open, given to the queue with no
-result given; or the outcome of a notice, one of its sources, that the driver did not give. -/
+result given; the outcome of a notice, one of its sources, that the driver did not give; or a
+deadline, one of its sources, that the driver did not give. -/
 def WaitsOn (s : FlowDriverState) (a : Arrivals) : Prop :=
   (∃ key ∈ s.«open», s.sourceOf a key = true)
-    ∨ ∃ key place, ArrivalSource.outcome key place ∈ a.sources ∧ outcomeItem key place ∉ s.gave
+    ∨ (∃ key place, ArrivalSource.outcome key place ∈ a.sources ∧ outcomeItem key place ∉ s.gave)
+    ∨ ∃ call number, ArrivalSource.deadline call number ∈ a.sources ∧ deadlineItem call number ∉ s.gave
 
 /-- Every `Arrivals` that waits is open and waits on something that may still give it an item
 (`WaitsOn`). -/
@@ -1971,9 +2143,10 @@ theorem sourceOf_kept {s t : FlowDriverState} (kept : ∀ old ∈ s.emittedRows,
     {a b : Arrivals} (sources : b.sources = a.sources) {key : Key} (has : s.sourceOf a key = true) : t.sourceOf b key = true := by
   unfold FlowDriverState.sourceOf at has ⊢
   simp only [Bool.or_eq_true] at has ⊢
-  rcases has with result | reads
-  · exact Or.inl (by rw [sources]; exact result)
-  · exact Or.inr (readsOf_kept kept sources reads)
+  rcases has with (result | reads) | asks
+  · exact Or.inl (Or.inl (by rw [sources]; exact result))
+  · exact Or.inl (Or.inr (readsOf_kept kept sources reads))
+  · exact Or.inr (by rw [sources]; exact asks)
 
 theorem ResultsQueued.keeps {s t : FlowDriverState} (h : ResultsQueued s) (keeps : Keeps s t) : ResultsQueued t := by
   intro b mem key source
@@ -1983,26 +2156,40 @@ theorem ResultsQueued.keeps {s t : FlowDriverState} (h : ResultsQueued s) (keeps
   · exact Or.inl (keeps.queued key queued)
   · exact Or.inr (keeps.done key done)
 
+/-- Whether an item is an outcome or a deadline: one a step of the run gives that is no wait for a
+task. -/
+def Untasked (item : ArrivalItem) : Prop :=
+  item.notice.isSome = true ∨ item.deadline.isSome = true
+
 /-- What an `Arrivals` waits on stays so in a record that keeps its sources, its `EmittedRows`, the
-keys open, and every outcome not given. -/
+keys open, and every outcome and every deadline not given. -/
 theorem WaitsOn.kept {s t : FlowDriverState} {a b : Arrivals}
     (kept : ∀ old ∈ s.emittedRows, ∃ r ∈ t.emittedRows, r.id = old.id ∧ r.key = old.key) (sources : b.sources = a.sources)
     (opened : ∀ key ∈ s.«open», key ∈ t.«open»)
-    (ungiven : ∀ key place, outcomeItem key place ∉ s.gave → outcomeItem key place ∉ t.gave) (h : s.WaitsOn a) :
+    (ungiven : ∀ item, Untasked item → item ∉ s.gave → item ∉ t.gave) (h : s.WaitsOn a) :
     t.WaitsOn b := by
-  rcases h with ⟨key, keyOpen, has⟩ | ⟨key, place, source, fresh⟩
+  rcases h with ⟨key, keyOpen, has⟩ | ⟨key, place, source, fresh⟩ | ⟨call, number, source, fresh⟩
   · exact .inl ⟨key, opened key keyOpen, sourceOf_kept kept sources has⟩
-  · exact .inr ⟨key, place, sources ▸ source, ungiven key place fresh⟩
+  · exact .inr (.inl ⟨key, place, sources ▸ source, ungiven _ (.inl rfl) fresh⟩)
+  · exact .inr (.inr ⟨call, number, sources ▸ source, ungiven _ (.inr rfl) fresh⟩)
 
-/-- An item that is no outcome, once given, leaves every outcome not given. -/
-theorem ungiven_snoc {gave : List ArrivalItem} {item : ArrivalItem} (notice : item.notice = none) (key : Key)
-    (place : Nat) (fresh : outcomeItem key place ∉ gave) : outcomeItem key place ∉ gave ++ [item] := by
+/-- Items that are no outcome and no deadline, once given, leave every outcome and every deadline not
+given. -/
+theorem ungiven_append {gave more : List ArrivalItem} (tasked : ∀ x ∈ more, x.notice = none ∧ x.deadline = none)
+    (item : ArrivalItem) (untasked : Untasked item) (fresh : item ∉ gave) : item ∉ gave ++ more := by
   intro mem
   rcases List.mem_append.mp mem with old | new
   · exact fresh old
-  · simp only [List.mem_singleton] at new
-    rw [← new] at notice
-    simp [outcomeItem] at notice
+  · obtain ⟨notice, deadline⟩ := tasked item new
+    rcases untasked with is | is
+    · rw [notice] at is; cases is
+    · rw [deadline] at is; cases is
+
+theorem ungiven_snoc {gave : List ArrivalItem} {item : ArrivalItem} (notice : item.notice = none)
+    (deadline : item.deadline = none) (other : ArrivalItem) (untasked : Untasked other) (fresh : other ∉ gave) :
+    other ∉ gave ++ [item] :=
+  ungiven_append (fun x mem => by simp only [List.mem_singleton] at mem; subst mem; exact ⟨notice, deadline⟩) other
+    untasked fresh
 
 theorem WaitsOpen.quiet {s t : FlowDriverState} (h : WaitsOpen s) (quiet : Quiet s t) : WaitsOpen t := by
   intro b mem waits
@@ -2022,7 +2209,7 @@ theorem WaitsOpen.giveRow {s : FlowDriverState} (h : WaitsOpen s) (key : Key) : 
   intro b mem waits
   obtain ⟨held, _⟩ := wake_calm s key mem waits
   obtain ⟨opened, on⟩ := h b held waits
-  exact ⟨opened, on.kept (giveRow_keeps s key).rowsKept rfl (fun _ mem => mem) (fun k p fresh => ungiven_snoc rfl k p fresh)⟩
+  exact ⟨opened, on.kept (giveRow_keeps s key).rowsKept rfl (fun _ mem => mem) (ungiven_snoc rfl rfl)⟩
 
 theorem WaitsOpen.got {s : FlowDriverState} (h : WaitsOpen s) (result : FlowResult) : WaitsOpen (s.got result) := by
   have kept := (got_keeps s result).rowsKept
@@ -2039,10 +2226,11 @@ theorem WaitsOpen.got {s : FlowDriverState} (h : WaitsOpen s) (result : FlowResu
     obtain ⟨held, unwoken⟩ := wake_calm s result.key mem waits
     obtain ⟨opened, on⟩ := h b held waits
     refine ⟨opened, ?_⟩
-    rcases on with ⟨other, otherOpen, has⟩ | ⟨k, p, source, fresh⟩
+    rcases on with ⟨other, otherOpen, has⟩ | ⟨k, p, source, fresh⟩ | ⟨c, n, source, fresh⟩
     · have differ : other ≠ result.key := fun same => by rw [same, unwoken] at has; cases has
       exact .inl ⟨other, List.mem_filter.mpr ⟨otherOpen, by simpa using differ⟩, sourceOf_kept kept rfl has⟩
-    · exact .inr ⟨k, p, source, ungiven_snoc (item := { key := result.key }) rfl k p fresh⟩
+    · exact .inr (.inl ⟨k, p, source, ungiven_snoc (item := { key := result.key }) rfl rfl _ (.inl rfl) fresh⟩)
+    · exact .inr (.inr ⟨c, n, source, ungiven_snoc (item := { key := result.key }) rfl rfl _ (.inr rfl) fresh⟩)
 
 theorem WaitsOpen.give {s : FlowDriverState} (h : WaitsOpen s) : WaitsOpen s.give.1 := by
   rcases give_cases s with ⟨key, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, _, _, _, _, eq⟩ | ⟨result, _, _, _, eq⟩
@@ -2059,16 +2247,22 @@ theorem ResultsQueued.addSource {s : FlowDriverState} (h : ResultsQueued s) (id 
   · exact h
   rotate_left
   · intro b mem k src
+    obtain ⟨src', isSrc, srcMem⟩ : ∃ src', (src' = .result k ∨ src' = .asks k) ∧ src' ∈ b.sources := by
+      rcases src with h | h
+      · exact ⟨_, .inl rfl, h⟩
+      · exact ⟨_, .inr rfl, h⟩
+    have back : ∀ c : Arrivals, src' ∈ c.sources → ArrivalSource.result k ∈ c.sources ∨ ArrivalSource.asks k ∈ c.sources :=
+      fun c mem => by rcases isSrc with rfl | rfl <;> simp [mem]
     obtain ⟨b₀, held, rfl⟩ := List.mem_map.mp mem
     by_cases its : (b₀.id == id) = true
-    · rw [ite_eq_left its] at src
-      rcases List.mem_append.mp src with old | new
-      · exact h b₀ held k old
+    · rw [ite_eq_left its] at srcMem
+      rcases List.mem_append.mp srcMem with old | new
+      · exact h b₀ held k (back b₀ old)
       · simp only [List.mem_singleton] at new
         subst new
-        cases task
-    · rw [ite_eq_right its] at src
-      exact h b₀ held k src
+        rcases isSrc with rfl | rfl <;> cases task
+    · rw [ite_eq_right its] at srcMem
+      exact h b₀ held k (back b₀ srcMem)
   · let u := s.setArrivals id fun b => { b with sources := b.sources ++ [source], waiting := false }
     have owned := ownWaited_quiet u (some a.call) key
     have queued := enqueue_tame (u.ownWaited (some a.call) key) key
@@ -2079,6 +2273,12 @@ theorem ResultsQueued.addSource {s : FlowDriverState} (h : ResultsQueued s) (id 
         dsimp only
         split <;> rfl
     intro b mem k src
+    obtain ⟨src', isSrc, srcMem⟩ : ∃ src', (src' = .result k ∨ src' = .asks k) ∧ src' ∈ b.sources := by
+      rcases src with h | h
+      · exact ⟨_, .inl rfl, h⟩
+      · exact ⟨_, .inr rfl, h⟩
+    have back : ∀ c : Arrivals, src' ∈ c.sources → ArrivalSource.result k ∈ c.sources ∨ ArrivalSource.asks k ∈ c.sources :=
+      fun c mem => by rcases isSrc with rfl | rfl <;> simp [mem]
     rw [madeIs] at mem
     obtain ⟨b₀, held, rfl⟩ := List.mem_map.mp mem
     have later : ∀ k, k ∈ s.queuedKeys ∨ s.isDone k = true →
@@ -2093,16 +2293,15 @@ theorem ResultsQueued.addSource {s : FlowDriverState} (h : ResultsQueued s) (id 
         rw [owned.sameDone]
         exact d
     by_cases its : (b₀.id == id) = true
-    · rw [ite_eq_left its] at src
-      rcases List.mem_append.mp src with old | new
-      · exact later k (h b₀ held k old)
+    · rw [ite_eq_left its] at srcMem
+      rcases List.mem_append.mp srcMem with old | new
+      · exact later k (h b₀ held k (back b₀ old))
       · simp only [List.mem_singleton] at new
         subst new
-        simp only [FlowDriverState.sourceKey, Option.some.injEq] at keyed
-        subst keyed
-        exact queued.2
-    · rw [ite_eq_right its] at src
-      exact later k (h b₀ held k src)
+        rcases isSrc with rfl | rfl <;> simp only [FlowDriverState.sourceKey, Option.some.injEq] at keyed <;> subst keyed
+          <;> exact queued.2
+    · rw [ite_eq_right its] at srcMem
+      exact later k (h b₀ held k (back b₀ srcMem))
 
 theorem WaitsOpen.addSource {s : FlowDriverState} (h : WaitsOpen s) (id : Nat) (source : ArrivalSource) :
     WaitsOpen (s.addSource id source) := by
@@ -2130,17 +2329,83 @@ theorem WaitsOpen.decided {s : FlowDriverState} (h : WaitsOpen s) (handles : Lis
   · rw [ite_eq_right woken] at waits ⊢
     obtain ⟨opened, on⟩ := h b₀ held waits
     refine ⟨opened, ?_⟩
-    rcases on with ⟨key, keyOpen, has⟩ | ⟨key, place, source, fresh⟩
+    rcases on with ⟨key, keyOpen, has⟩ | ⟨key, place, source, fresh⟩ | ⟨c, n, source, fresh⟩
     · exact .inl ⟨key, keyOpen, has⟩
-    · refine .inr ⟨key, place, source, fun given => ?_⟩
+    · refine .inr (.inl ⟨key, place, source, fun given => ?_⟩)
       rcases List.mem_append.mp given with old | new
       · exact fresh old
       · obtain ⟨inMap, _⟩ := List.mem_filter.mp new
         obtain ⟨o, oMem, oIs⟩ := List.mem_map.mp inMap
-        simp only [outcomeItem, ArrivalItem.mk.injEq, Option.some.injEq, true_and] at oIs
+        simp only [outcomeItem, ArrivalItem.mk.injEq, Option.some.injEq, true_and, and_true] at oIs
         apply woken
         simp only [waits, Bool.true_and, List.any_eq_true]
         exact ⟨o, oMem, by rw [oIs.1, oIs.2]; simpa [List.contains_iff_mem] using source⟩
+    · refine .inr (.inr ⟨c, n, source, fun given => ?_⟩)
+      rcases List.mem_append.mp given with old | new
+      · exact fresh old
+      · obtain ⟨inMap, _⟩ := List.mem_filter.mp new
+        obtain ⟨o, _, oIs⟩ := List.mem_map.mp inMap
+        simp [outcomeItem, deadlineItem] at oIs
+
+/-- A raise of the questions given wakes each `Arrivals` that waits with a source of the task, and
+leaves every other one waiting on what it waited on. -/
+theorem WaitsOpen.raiseAsks {s : FlowDriverState} (h : WaitsOpen s) (key : Key) (count : Nat) :
+    WaitsOpen (s.raiseAsks key count) := by
+  by_cases fewer : count ≤ s.asksGivenOf key
+  · have same : s.raiseAsks key count = { s with asksGiven := s.asksGiven, asksMade := s.asksMade } := by
+      simp [FlowDriverState.raiseAsks, fewer]
+    rw [same]
+    exact h
+  · intro b mem waits
+    have madeIs : (s.raiseAsks key count).arrivalsMade = s.wake key := by
+      simp only [FlowDriverState.raiseAsks, fewer, ↓reduceIte]
+    have gaveIs : (s.raiseAsks key count).gave = s.gave ++ askItems key (s.asksGivenOf key) (count - s.asksGivenOf key) := by
+      simp only [FlowDriverState.raiseAsks, fewer, ↓reduceIte]
+    rw [madeIs] at mem
+    obtain ⟨held, _⟩ := wake_calm s key mem waits
+    obtain ⟨opened, on⟩ := h b held waits
+    refine ⟨opened, WaitsOn.kept (s := s) (t := s.raiseAsks key count) (fun old mem => ⟨old, mem, rfl, rfl⟩) rfl
+      (fun _ mem => mem) (fun item untasked fresh => ?_) on⟩
+    rw [gaveIs]
+    refine ungiven_append (fun x mem => ?_) item untasked fresh
+    obtain ⟨n, _, rfl⟩ := List.mem_map.mp mem
+    exact ⟨rfl, rfl⟩
+
+theorem WaitsOpen.asked {s : FlowDriverState} (h : WaitsOpen s) (key : Key) : WaitsOpen (s.asked key).1 := by
+  rw [asked_eq]
+  split
+  · exact h
+  · exact h.raiseAsks key _
+
+/-- A give of deadlines wakes each `Arrivals` that waits with one of them as a source, and leaves every
+other one waiting on what it waited on. -/
+theorem WaitsOpen.due {s : FlowDriverState} (h : WaitsOpen s) (ds : List Deadline) (reading : Option Time) :
+    WaitsOpen (s.due ds reading) := by
+  intro b mem waits
+  obtain ⟨b₀, held, rfl⟩ := List.mem_map.mp mem
+  by_cases woken : (b₀.waiting && ds.any fun d => b₀.sources.contains d.source) = true
+  · rw [ite_eq_left woken] at waits; cases waits
+  · rw [ite_eq_right woken] at waits ⊢
+    obtain ⟨opened, on⟩ := h b₀ held waits
+    refine ⟨opened, ?_⟩
+    rcases on with ⟨key, keyOpen, has⟩ | ⟨key, place, source, fresh⟩ | ⟨c, n, source, fresh⟩
+    · exact .inl ⟨key, keyOpen, has⟩
+    · refine .inr (.inl ⟨key, place, source, fun given => ?_⟩)
+      rcases List.mem_append.mp given with old | new
+      · exact fresh old
+      · obtain ⟨d, _, dIs⟩ := List.mem_map.mp new
+        simp [Deadline.item, outcomeItem, deadlineItem] at dIs
+    · refine .inr (.inr ⟨c, n, source, fun given => ?_⟩)
+      rcases List.mem_append.mp given with old | new
+      · exact fresh old
+      · obtain ⟨d, dMem, dIs⟩ := List.mem_map.mp new
+        simp only [Deadline.item, deadlineItem, ArrivalItem.mk.injEq, Option.some.injEq, Prod.mk.injEq, true_and]
+          at dIs
+        apply woken
+        simp only [waits, Bool.true_and, List.any_eq_true]
+        refine ⟨d, dMem, ?_⟩
+        simp only [Deadline.source, dIs.1, dIs.2]
+        simpa [List.contains_iff_mem] using source
 
 theorem ResultsQueued.addEach {s : FlowDriverState} (h : ResultsQueued s) (id : Nat) (sources : List ArrivalSource) :
     ResultsQueued (sources.foldl (fun t source => t.addSource id source) s) := by
@@ -2162,7 +2427,7 @@ theorem ResultsQueued.arrivals {s : FlowDriverState} (h : ResultsQueued s) (call
     intro b mem key src
     rcases List.mem_append.mp mem with old | new
     · exact h b old key src
-    · simp only [List.mem_singleton] at new; subst new; cases src
+    · simp only [List.mem_singleton] at new; subst new; rcases src with src | src <;> cases src
 
 theorem WaitsOpen.arrivals {s : FlowDriverState} (h : WaitsOpen s) (call : FlowCallPath)
     (oracle : List ArrivalItem) (marks : List (Option ArrivalMark)) (sources : List ArrivalSource) : WaitsOpen (s.arrivals call oracle marks sources).1 := by
@@ -2249,43 +2514,72 @@ theorem record_waits_open {s : FlowDriverState} (keys : KeysOnce s) (emitted : E
     (unrecorded : s.fromRecord env item a.markAt = false) (unlost : s.lost env item a.markAt = false) :
     (item.notice = none ∧ s.isDone item.key = false ∧ s.startedKeys.contains item.key = false ∧ item.key ∈ s.«open»
         ∧ s.sourceOf a item.key = true)
-      ∨ ∃ place, item = outcomeItem item.key place ∧ ArrivalSource.outcome item.key place ∈ a.sources
+      ∨ (∃ place, item = outcomeItem item.key place ∧ ArrivalSource.outcome item.key place ∈ a.sources
+          ∧ item ∉ s.gave)
+      ∨ ∃ call number, item = deadlineItem call number ∧ ArrivalSource.deadline call number ∈ a.sources
           ∧ item ∉ s.gave := by
-  unfold FlowDriverState.lost at unlost
-  cases notice : item.notice with
-  | some place =>
-    rw [notice] at unlost
+  have ungivenOf : (item.notice.isSome || item.deadline.isSome) = true → s.givenItem item = false := by
+    intro point
+    unfold FlowDriverState.lost at unlost
+    rw [ite_eq_left point] at unlost
     simp only [Bool.and_eq_false_iff, Bool.not_eq_false'] at unlost
-    have ungiven : s.givenItem item = false := by
-      rcases unlost with ungiven | recorded
-      · exact ungiven
-      · rw [unrecorded] at recorded; cases recorded
-    rw [givenItem_notice s notice] at ungiven
-    rcases offers_cases offers with ⟨row, source, _⟩ | ⟨n, r, _, _, _, _, _, _, none⟩
-    · refine Or.inr ⟨place, ?_, by rw [source_outcome notice] at source; exact source, by simpa using ungiven⟩
-      obtain ⟨k, r, nt⟩ := item
-      simp only at row notice
-      rw [row, notice]
-      rfl
-    · rw [notice] at none; cases none
-  | none =>
-  rw [notice] at unlost
-  simp only [Bool.or_eq_false_iff, Bool.and_eq_false_iff, Bool.not_eq_false'] at unlost
-  have undone : s.isDone item.key = false := by
-    rcases unlost.2 with undone | recorded
-    · exact undone
+    rcases unlost with ungiven | recorded
+    · exact ungiven
     · rw [unrecorded] at recorded; cases recorded
-  refine Or.inl ⟨rfl, undone, unlost.1, ?_⟩
-  rcases offers_cases offers with ⟨_, source, _⟩ | ⟨n, r, _, mem, reads, key, _⟩
-  · rw [source_result notice] at source
-    refine ⟨open_of_queued keys (results a held item.key source) undone, ?_⟩
-    simp [FlowDriverState.sourceOf, source]
-  · have sent := (emitted.rows r mem).sent
+  rcases offers_cases offers with ⟨row, source, _, formed⟩ | ⟨n, r, row, mem, reads, key, _, _, counted⟩
+  · obtain ⟨k, r, nt, q, d⟩ := item
+    simp only at row
+    subst row
+    cases nt <;> cases q <;> cases d <;> simp only [ArrivalItem.wellFormed, Bool.false_eq_true] at formed
+    · -- a result
+      simp only [FlowDriverState.lost, Option.isSome_none, Bool.or_self, Bool.false_eq_true, ↓reduceIte,
+        Bool.or_eq_false_iff, Bool.and_eq_false_iff, Bool.not_eq_false'] at unlost
+      have undone : s.isDone k = false := by
+        rcases unlost.2 with undone | recorded
+        · exact undone
+        · rw [unrecorded] at recorded; cases recorded
+      refine Or.inl ⟨rfl, undone, unlost.1, ?_⟩
+      have source : ArrivalSource.result k ∈ a.sources := source
+      refine ⟨open_of_queued keys (results a held k (.inl source)) undone, ?_⟩
+      simp [FlowDriverState.sourceOf, source]
+    · -- a deadline
+      simp only [Option.isNone_none, Bool.true_and, beq_iff_eq] at formed
+      subst formed
+      have ungiven := ungivenOf rfl
+      refine Or.inr (Or.inr ⟨_, _, rfl, source, ?_⟩)
+      have := (givenItem_uncounted s rfl).symm.trans ungiven
+      simpa using this
+    · -- a question
+      simp only [FlowDriverState.lost, Option.isSome_none, Bool.or_self, Bool.false_eq_true, ↓reduceIte,
+        Bool.or_eq_false_iff, Bool.and_eq_false_iff, Bool.not_eq_false'] at unlost
+      have undone : s.isDone k = false := by
+        rcases unlost.2 with undone | recorded
+        · exact undone
+        · rw [unrecorded] at recorded; cases recorded
+      refine Or.inl ⟨rfl, undone, unlost.1, ?_⟩
+      have source : ArrivalSource.asks k ∈ a.sources := source
+      refine ⟨open_of_queued keys (results a held k (.inr source)) undone, ?_⟩
+      simp [FlowDriverState.sourceOf, source]
+    · -- an outcome
+      have ungiven := ungivenOf rfl
+      refine Or.inr (Or.inl ⟨_, rfl, source, ?_⟩)
+      have := (givenItem_uncounted s rfl).symm.trans ungiven
+      simpa using this
+  · obtain ⟨notice, _, deadline⟩ := counted_fields counted
+    unfold FlowDriverState.lost at unlost
+    simp only [notice, deadline, Option.isSome_none, Bool.or_self, Bool.false_eq_true, ↓reduceIte,
+      Bool.or_eq_false_iff, Bool.and_eq_false_iff, Bool.not_eq_false'] at unlost
+    have undone : s.isDone item.key = false := by
+      rcases unlost.2 with undone | recorded
+      · exact undone
+      · rw [unrecorded] at recorded; cases recorded
+    refine Or.inl ⟨notice, undone, unlost.1, ?_⟩
+    have sent := (emitted.rows r mem).sent
     rw [key] at sent
     refine ⟨open_of_queued keys sent undone, ?_⟩
     unfold FlowDriverState.sourceOf FlowDriverState.readsOf
     simp only [Bool.or_eq_true]
-    exact Or.inr (List.any_eq_true.mpr ⟨r, mem, by simp [reads, key]⟩)
+    exact Or.inl (Or.inr (List.any_eq_true.mpr ⟨r, mem, by simp [reads, key]⟩))
 
 /-- An `Arrivals` that waits for its next item in the order its items arrive, for none was given
 that is the next of one of its sources and not every source ended, waits on a source that may still
@@ -2313,9 +2607,10 @@ theorem live_waits_open {s : FlowDriverState} (keys : KeysOnce s) (emitted : Emi
       have opened : r.state = .«open» := by simpa using opened
       split at notEnded
       · rename_i fresh
-        have offered := unoffered { key := r.key, row := some r.taken } (by simp [FlowDriverState.givenItem, fresh])
+        have offered := unoffered { key := r.key, row := some r.taken }
+          (by simp [FlowDriverState.givenItem, ArrivalItem.counted, fresh])
         have offers : s.offers a { key := r.key, row := some r.taken } = true := by
-          simp only [FlowDriverState.offers, Option.isNone_none, Bool.true_and]
+          simp only [FlowDriverState.offers, ArrivalItem.wellFormed, Bool.true_and]
           exact List.any_eq_true.mpr ⟨r, rMem, by simp [reads, opened]⟩
         rw [offered] at offers; cases offers
       · split at notEnded
@@ -2325,25 +2620,51 @@ theorem live_waits_open {s : FlowDriverState} (keys : KeysOnce s) (emitted : Emi
           refine .inl ⟨r.key, open_of_queued keys (emitted.rows r rMem).sent undone, ?_⟩
           unfold FlowDriverState.sourceOf FlowDriverState.readsOf
           simp only [Bool.or_eq_true]
-          exact Or.inr (List.any_eq_true.mpr ⟨r, rMem, by simp [reads]⟩)
+          exact Or.inl (Or.inr (List.any_eq_true.mpr ⟨r, rMem, by simp [reads]⟩))
   | result key =>
     simp only [FlowDriverState.sourceOver] at notOver
     have untaken : ({ key := key } : ArrivalItem) ∉ a.taken := by simpa [List.contains_iff_mem] using notOver
     cases done : s.isDone key
-    · exact .inl ⟨key, open_of_queued keys (results a held key mem) done,
+    · exact .inl ⟨key, open_of_queued keys (results a held key (.inl mem)) done,
         by simp [FlowDriverState.sourceOf, mem]⟩
-    · have offered := unoffered { key := key } (by simp [FlowDriverState.givenItem, done])
+    · have offered := unoffered { key := key } (by simp [FlowDriverState.givenItem, ArrivalItem.counted, done])
       have offers : s.offers a { key := key } = true := by
-        simp [FlowDriverState.offers, ArrivalItem.source, mem, untaken]
+        simp [FlowDriverState.offers, ArrivalItem.wellFormed, ArrivalItem.source, mem, untaken]
       rw [offered] at offers; cases offers
   | outcome key place =>
     simp only [FlowDriverState.sourceOver] at notOver
     have untaken : outcomeItem key place ∉ a.taken := by simpa [List.contains_iff_mem] using notOver
-    refine .inr ⟨key, place, mem, fun given => ?_⟩
+    refine .inr (.inl ⟨key, place, mem, fun given => ?_⟩)
     have offered := unoffered (outcomeItem key place) (by rw [givenItem_notice s rfl]; simpa using given)
     have offers : s.offers a (outcomeItem key place) = true := by
-      simp only [FlowDriverState.offers, outcomeItem, ArrivalItem.source, Bool.and_eq_true, Bool.not_eq_true']
-      exact ⟨by simpa [List.contains_iff_mem] using mem, by simpa [List.contains_iff_mem, outcomeItem] using untaken⟩
+      simp only [FlowDriverState.offers, outcomeItem, ArrivalItem.wellFormed, ArrivalItem.source, Bool.and_eq_true,
+        Bool.not_eq_true']
+      exact ⟨rfl, by simpa [List.contains_iff_mem] using mem, by simpa [List.contains_iff_mem, outcomeItem] using untaken⟩
+    rw [offered] at offers; cases offers
+  | asks key =>
+    cases done : s.isDone key
+    · exact .inl ⟨key, open_of_queued keys (results a held key (.inr mem)) done,
+        by simp [FlowDriverState.sourceOf, mem]⟩
+    · simp only [FlowDriverState.sourceOver, done, Bool.true_and] at notOver
+      obtain ⟨x, given, bad⟩ := List.all_eq_false.mp (Bool.eq_false_iff.mpr notOver)
+      simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, not_or, Decidable.not_not, Bool.not_eq_true] at bad
+      obtain ⟨⟨row, isAsks⟩, untaken⟩ := bad
+      have row : x.row = Option.none := by simpa using row
+      obtain ⟨uncounted, formed⟩ := source_asks row isAsks
+      have offered := unoffered x (by rw [givenItem_uncounted s uncounted]; simpa using given)
+      have offers : s.offers a x = true := by
+        simp only [FlowDriverState.offers, formed, row, isAsks, Bool.true_and, Bool.and_eq_true, Bool.not_eq_true']
+        exact ⟨by simpa [List.contains_iff_mem] using mem, by simpa [List.contains_iff_mem] using untaken⟩
+      rw [offered] at offers; cases offers
+  | deadline call number =>
+    simp only [FlowDriverState.sourceOver] at notOver
+    have untaken : deadlineItem call number ∉ a.taken := by simpa [List.contains_iff_mem] using notOver
+    refine .inr (.inr ⟨call, number, mem, fun given => ?_⟩)
+    have offered := unoffered (deadlineItem call number) (by rw [givenItem_uncounted s rfl]; simpa using given)
+    have offers : s.offers a (deadlineItem call number) = true := by
+      simp only [FlowDriverState.offers, deadlineItem, ArrivalItem.wellFormed, ArrivalItem.source, Bool.and_eq_true,
+        Bool.not_eq_true']
+      exact ⟨by simp, by simpa [List.contains_iff_mem] using mem, by simpa [List.contains_iff_mem, deadlineItem] using untaken⟩
     rw [offered] at offers; cases offers
 
 /-- A read of an `Arrivals` that waits, waits for an open task. -/
@@ -2413,9 +2734,10 @@ theorem WaitsOpen.nextArrival {s : FlowDriverState} (h : WaitsOpen s) (agree : A
       · exact ⟨rfl, rfl, fun _ => Or.inr rfl⟩
     · simp only [isId, beq_self_eq_true, ↓reduceIte]
       rcases record_waits_open keys emitted results held offers unrecorded unlost
-        with ⟨_, _, _, keyOpen, has⟩ | ⟨place, isItem, source, ungiven⟩
+        with ⟨_, _, _, keyOpen, has⟩ | ⟨place, isItem, source, ungiven⟩ | ⟨c, n, isItem, source, ungiven⟩
       · exact ⟨opened', .inl ⟨item.key, keyOpen, has⟩⟩
-      · exact ⟨opened', .inr ⟨item.key, place, source, by rw [← isItem]; exact ungiven⟩⟩
+      · exact ⟨opened', .inr (.inl ⟨item.key, place, source, by rw [← isItem]; exact ungiven⟩)⟩
+      · exact ⟨opened', .inr (.inr ⟨c, n, source, by rw [← isItem]; exact ungiven⟩)⟩
 
 
 /-! ## Every record the driver reaches -/
@@ -2430,19 +2752,37 @@ structure ArrivalsHold (s : FlowDriverState) : Prop where
 theorem ArrivalsHold.quiet {s t : FlowDriverState} (h : ArrivalsHold s) (quiet : Quiet s t) : ArrivalsHold t :=
   ⟨h.agree.keeps quiet.toKeeps, h.gave.quiet quiet, h.results.keeps quiet.toKeeps, h.waits.quiet quiet⟩
 
+/-- A raise of the questions given keeps them holding. -/
+theorem ArrivalsHold.raiseAsks {s : FlowDriverState} (h : ArrivalsHold s) (key : Key) (count : Nat) :
+    ArrivalsHold (s.raiseAsks key count) :=
+  ⟨h.agree.keeps (raiseAsks_keeps s key count), h.gave.raiseAsks key count, h.results.keeps (raiseAsks_keeps s key count),
+    h.waits.raiseAsks key count⟩
+
+/-- So does a give of deadlines. -/
+theorem ArrivalsHold.due {s : FlowDriverState} (h : ArrivalsHold s) (ds : List Deadline) (reading : Option Time) :
+    ArrivalsHold (s.due ds reading) :=
+  ⟨h.agree.keeps (due_keeps s ds reading), h.gave.due ds reading, h.results.keeps (due_keeps s ds reading),
+    h.waits.due ds reading⟩
+
 theorem Reachable.arrivalsHold {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s) :
     ArrivalsHold s := by
   induction h with
   | start =>
     refine ⟨⟨nofun, rfl, nofun, List.Pairwise.nil, nofun, nofun⟩, fun item => ?_, nofun, nofun⟩
-    obtain ⟨key, row, notice⟩ := item
-    cases notice <;> cases row <;> simp [FlowDriverState.givenItem, FlowDriverState.rowsGiven, FlowDriverState.isDone]
+    simp only [List.not_mem_nil, false_iff, Bool.not_eq_true]
+    unfold FlowDriverState.givenItem
+    split
+    · split <;> simp [FlowDriverState.rowsGiven, FlowDriverState.isDone]
+    · simp
   | createTop _ ih => exact ih.quiet (create_quiet _ none)
   | create up _ _ ih => exact ih.quiet (create_quiet _ _)
   | add call key cancellable _ ih => exact ih.quiet (add_quiet _ call key cancellable)
   | wait call key _ ih => exact ih.quiet (wait_quiet _ call key)
   | waited call stop past _ ih => exact ih.quiet (waited_quiet _ call stop past)
-  | followUp result _ ih => exact ih.quiet (followUp_quiet replay _ result)
+  | @followUp s result _ ih =>
+    obtain ⟨t, quiet, eq⟩ := followUp_kept replay s result
+    rw [eq]
+    exact (ih.quiet quiet).raiseAsks _ _
   | give _ ih => exact ⟨ih.agree.keeps (give_keeps _), ih.gave.give, ih.results.keeps (give_keeps _), ih.waits.give⟩
   | cancelled call _ ih => exact ih.quiet (cancelled_quiet _ call)
   | ended call how _ ih => exact ih.quiet (ended_quiet _ call how)
@@ -2467,7 +2807,8 @@ theorem Reachable.arrivalsHold {replay : List (Key × Nat)} {s : FlowDriverState
       ih.waits.nextArrival ih.agree reached.keys reached.emittedAgree ih.gave ih.results env call id⟩
   | closeArrivals id _ ih => exact ih.quiet (closeArrivals_quiet _ id)
   | started key _ ih => exact ih.quiet (started_quiet _ key)
-  | asked key _ ih => exact ih.quiet (AsksOnly.quiet (asked_only _ key))
+  | asked key _ ih =>
+    exact ⟨ih.agree.keeps (asked_keeps _ key), ih.gave.asked key, ih.results.keeps (asked_keeps _ key), ih.waits.asked key⟩
   | iterateAsks call key _ ih => exact ih.quiet (AsksOnly.quiet (iterateAsks_only _ call key))
   | nextAsk call id _ ih => exact ih.quiet (AsksOnly.quiet (nextAsk_only _ call id))
   | closeAsks id _ ih => exact ih.quiet (AsksOnly.quiet (closeAsks_only _ id))
@@ -2476,6 +2817,9 @@ theorem Reachable.arrivalsHold {replay : List (Key × Nat)} {s : FlowDriverState
   | decided handles known _ ih =>
     exact ⟨ih.agree.keeps (decided_keeps _ handles known), ih.gave.decided handles known,
       ih.results.keeps (decided_keeps _ handles known), ih.waits.decided handles known⟩
+  | deadline call time fresh _ ih => exact ih.quiet (deadline_quiet _ call time fresh)
+  | tick now _ ih => exact ih.due _ _
+  | dueRecorded _ ih => exact ih.due _ _
 
 /-! ## What an `Arrivals` gives -/
 
@@ -2564,7 +2908,7 @@ theorem Reachable.nextArrival_item {replay : List (Key × Nat)} {s : FlowDriverS
   /- An item that is the next of a source of `a` is one it did not give. -/
   have fresh : ∀ x, s.offers a x = true → x ∉ a.taken := by
     intro x offers taken
-    rcases offers_cases offers with ⟨_, _, untaken⟩ | ⟨n, r, row, mem, reads, key, _, at_, _⟩
+    rcases offers_cases offers with ⟨_, _, untaken, _⟩ | ⟨n, r, row, mem, reads, key, _, at_, _⟩
     · exact untaken taken
     · have listed := mem_rowNumbers taken row
       rw [← key] at listed
@@ -2600,8 +2944,9 @@ theorem Reachable.nextArrival_item {replay : List (Key × Nat)} {s : FlowDriverS
 
 /-- A read of an `Arrivals` that waits while the `Arrivals` still follows its record, at a place
 where the record names an item, waits for that item: it is the next of one of its sources; and, of a
-result or a row, its task did not start in the current invocation, and its result was not given, so
-its task is open: given to the queue, with no result given; of an outcome, it was not given. -/
+result, a row or a question, its task did not start in the current invocation, and its result was
+not given, so its task is open: given to the queue, with no result given; of an outcome or a
+deadline, it was not given. -/
 theorem Reachable.waits_undecided {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s)
     (env : ArrivalsEnv) (call : FlowCallPath) (id : Nat) {a : Arrivals} (found : s.arrivalsOf id = some a)
     (waits : (s.nextArrival env call id).2 = .waits)
@@ -2610,7 +2955,8 @@ theorem Reachable.waits_undecided {replay : List (Key × Nat)} {s : FlowDriverSt
     s.offers a item = true
       ∧ ((item.notice = none ∧ s.startedKeys.contains item.key = false ∧ s.isDone item.key = false
           ∧ item.key ∈ s.«open»)
-        ∨ ∃ place, item.notice = some place ∧ item ∉ s.gave) := by
+        ∨ (∃ place, item.notice = some place ∧ item ∉ s.gave)
+        ∨ ∃ d, item.deadline = some d ∧ item ∉ s.gave) := by
   have hold := h.arrivalsHold
   obtain ⟨held, isId⟩ := arrivalsOf_mem found
   rcases nextArrival_cases s env call id with ⟨_, ended | refused⟩
@@ -2636,27 +2982,48 @@ theorem Reachable.waits_undecided {replay : List (Key × Nat)} {s : FlowDriverSt
     rw [at'] at at_
     cases at_
     rcases record_waits_open h.keys h.emittedAgree hold.results held offers unrecorded unlost
-      with ⟨notice, undone, unstarted, keyOpen, _⟩ | ⟨place, isItem, _, ungiven⟩
+      with ⟨notice, undone, unstarted, keyOpen, _⟩ | ⟨place, isItem, _, ungiven⟩ | ⟨c, n, isItem, _, ungiven⟩
     · exact ⟨offers, .inl ⟨notice, unstarted, undone, keyOpen⟩⟩
-    · exact ⟨offers, .inr ⟨place, by rw [isItem]; rfl, ungiven⟩⟩
+    · exact ⟨offers, .inr (.inl ⟨place, by rw [isItem]; rfl, ungiven⟩)⟩
+    · exact ⟨offers, .inr (.inr ⟨(c, n), by rw [isItem]; rfl, ungiven⟩)⟩
+
+/-- An open `Arrivals` with a deadline as a source that was not given keeps a deadline pending. -/
+theorem pending_of {s : FlowDriverState} {a : Arrivals} (mem : a ∈ s.arrivalsMade) (opened : a.state = .«open»)
+    {call : FlowCallId} {number : Nat} (source : ArrivalSource.deadline call number ∈ a.sources)
+    (fresh : deadlineItem call number ∉ s.gave) : s.deadlinePending = true := by
+  unfold FlowDriverState.deadlinePending
+  refine List.any_eq_true.mpr ⟨a, mem, ?_⟩
+  simp only [opened, beq_self_eq_true, Bool.true_and, List.any_eq_true]
+  exact ⟨_, source, by simpa [List.contains_iff_mem] using fresh⟩
+
+/-- While a deadline is pending, the driver closes no flow call as stuck. -/
+theorem closeStuck_pending {s : FlowDriverState} (pending : s.deadlinePending = true) (ready : Bool) :
+    (s.closeStuck ready).2 = false := by
+  unfold FlowDriverState.closeStuck
+  simp [pending]
 
 /-- Every `Arrivals` that waits is open, and has a source whose task is open, so something may still
-answer it (`answerable`), or waits for an outcome, one of its sources, that was not given. -/
+answer it (`answerable`), or waits for an outcome, one of its sources, that was not given, or for a
+deadline, one of its sources, that was not given, which keeps the driver from closing any flow call
+as stuck (`closeStuck`): the clock step gives it once its time passes. -/
 theorem Reachable.arrivals_wait_open {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s) :
     ∀ a ∈ s.arrivalsMade, a.waiting = true →
       a.state = .«open» ∧ (((∃ key ∈ s.«open», s.sourceOf a key = true) ∧ ∀ ready, s.answerable ready = true)
-        ∨ ∃ key place, ArrivalSource.outcome key place ∈ a.sources ∧ outcomeItem key place ∉ s.gave) := by
+        ∨ (∃ key place, ArrivalSource.outcome key place ∈ a.sources ∧ outcomeItem key place ∉ s.gave)
+        ∨ ((∃ call number, ArrivalSource.deadline call number ∈ a.sources ∧ deadlineItem call number ∉ s.gave)
+          ∧ ∀ ready, (s.closeStuck ready).2 = false)) := by
   intro a mem waits
   obtain ⟨opened, on⟩ := h.arrivalsHold.waits a mem waits
   refine ⟨opened, ?_⟩
-  rcases on with ⟨key, keyOpen, has⟩ | outcome
+  rcases on with ⟨key, keyOpen, has⟩ | outcome | ⟨call, number, source, fresh⟩
   · refine .inl ⟨⟨key, keyOpen, has⟩, fun ready => ?_⟩
     have nonempty : s.«open».isEmpty = false := by
       cases opens : s.«open» with
       | nil => rw [opens] at keyOpen; cases keyOpen
       | cons _ _ => rfl
     simp [FlowDriverState.answerable, nonempty]
-  · exact .inr outcome
+  · exact .inr (.inl outcome)
+  · exact .inr (.inr ⟨⟨call, number, source, fresh⟩, closeStuck_pending (pending_of mem opened source fresh)⟩)
 
 /-- When the driver closes the flow calls that nothing will answer, no `Arrivals` waits, and after
 it no `Arrivals` of a flow call it closed waits: an `Arrivals` that waits waits for an open task,
@@ -2669,16 +3036,17 @@ theorem Reachable.stuck_arrivals {replay : List (Key × Nat)} {s : FlowDriverSta
       outcomeItem key place ∉ s.gave → key ∈ s.«open»)
     (ready : Bool) (closes : (s.closeStuck ready).2 = true) :
     (∀ a ∈ s.arrivalsMade, a.waiting = false) ∧ ∀ a ∈ (s.closeStuck ready).1.arrivalsMade, a.waiting = false := by
-  obtain ⟨_, _, _, _, opened, _⟩ := closeStuck_quiet closes
+  obtain ⟨_, _, _, _, opened, _, unpending⟩ := closeStuck_quiet closes
   have none : ∀ a ∈ s.arrivalsMade, a.waiting = false := by
     intro a mem
     cases waits : a.waiting
     · rfl
-    · obtain ⟨_, on⟩ := h.arrivalsHold.waits a mem waits
-      rcases on with ⟨key, keyOpen, _⟩ | ⟨key, place, source, fresh⟩
+    · obtain ⟨state, on⟩ := h.arrivalsHold.waits a mem waits
+      rcases on with ⟨key, keyOpen, _⟩ | ⟨key, place, source, fresh⟩ | ⟨call, number, source, fresh⟩
       · rw [opened] at keyOpen; cases keyOpen
       · have keyOpen := outcomes a mem key place source fresh
         rw [opened] at keyOpen; cases keyOpen
+      · rw [pending_of mem state source fresh] at unpending; cases unpending
   refine ⟨none, fun b mem => ?_⟩
   cases waits : b.waiting
   · rfl
@@ -2953,10 +3321,10 @@ theorem arrivals_grows (s : FlowDriverState) (call : FlowCallPath) (oracle : Lis
 /-- A source whose task the driver queued, or whose result it gave, gives the queue nothing: the
 driver queues each task once. -/
 theorem addSource_sent (s : FlowDriverState) (id : Nat) (source : ArrivalSource)
-    (known : ∀ key, s.sourceKey source = some key → key ∈ s.queuedKeys ∨ s.isDone key = true) :
+    (known : source.ofTask = true → ∀ key, s.sourceKey source = some key → key ∈ s.queuedKeys ∨ s.isDone key = true) :
     (s.addSource id source).sent = s.sent ∧ (s.addSource id source).queuedKeys = s.queuedKeys
       ∧ (s.addSource id source).done = s.done := by
-  rcases addSource_cases s id source with eq | ⟨a, key, _, keyed, _, _, ⟨_, eq⟩ | ⟨_, eq⟩⟩ <;> rw [eq]
+  rcases addSource_cases s id source with eq | ⟨a, key, _, keyed, _, _, ⟨task, eq⟩ | ⟨_, eq⟩⟩ <;> rw [eq]
   · exact ⟨rfl, rfl, rfl⟩
   rotate_left
   · exact ⟨rfl, rfl, rfl⟩
@@ -2964,7 +3332,7 @@ theorem addSource_sent (s : FlowDriverState) (id : Nat) (source : ArrivalSource)
     have uKnown : key ∈ u.queuedKeys ∨ u.isDone key = true := by
       have frame := ownWaited_frame (s.setArrivals id fun b => { b with sources := b.sources ++ [source], waiting := false }) (some a.call) key
       rw [frame.isDone, (ownWaited_keys _ _ _).1]
-      exact known key keyed
+      exact known task key keyed
     rcases enqueue_cases u key with ⟨same, _⟩ | ⟨fresh, undone, _, _⟩ | ⟨fresh, undone, _, _⟩
     · rw [same]
       have frame := ownWaited_frame (s.setArrivals id fun b => { b with sources := b.sources ++ [source], waiting := false }) (some a.call) key
@@ -2980,24 +3348,28 @@ theorem sourceKey_addSource (s : FlowDriverState) (id : Nat) (source : ArrivalSo
   | rows i => simp [FlowDriverState.sourceKey, (addSource_rows s id source).1]
   | result key => rfl
   | outcome key place => rfl
+  | asks key => rfl
+  | deadline call number => rfl
 
 theorem addEach_sent (s : FlowDriverState) (id : Nat) (sources : List ArrivalSource)
-    (known : ∀ source ∈ sources, ∀ key, s.sourceKey source = some key → key ∈ s.queuedKeys ∨ s.isDone key = true) :
+    (known : ∀ source ∈ sources, source.ofTask = true → ∀ key, s.sourceKey source = some key →
+      key ∈ s.queuedKeys ∨ s.isDone key = true) :
     (sources.foldl (fun t source => t.addSource id source) s).sent = s.sent := by
   induction sources generalizing s with
   | nil => rfl
   | cons source rest ih =>
     simp only [List.foldl_cons]
     obtain ⟨sent, queued, done⟩ := addSource_sent s id source (known source List.mem_cons_self)
-    rw [ih _ fun other mem key keyed => ?_, sent]
+    rw [ih _ fun other mem task key keyed => ?_, sent]
     rw [sourceKey_addSource] at keyed
     rw [queued]
     simp only [FlowDriverState.isDone, done]
-    exact known other (List.mem_cons_of_mem _ mem) key keyed
+    exact known other (List.mem_cons_of_mem _ mem) task key keyed
 
 theorem arrivals_sent (s : FlowDriverState) (call : FlowCallPath) (oracle : List ArrivalItem) (marks : List (Option ArrivalMark))
     (sources : List ArrivalSource)
-    (known : ∀ source ∈ sources, ∀ key, s.sourceKey source = some key → key ∈ s.queuedKeys ∨ s.isDone key = true) :
+    (known : ∀ source ∈ sources, source.ofTask = true → ∀ key, s.sourceKey source = some key →
+      key ∈ s.queuedKeys ∨ s.isDone key = true) :
     (s.arrivals call oracle marks sources).1.sent = s.sent := by
   rcases arrivals_cases s call oracle marks sources with ⟨eq, _⟩ | ⟨found, _, eq⟩ <;> rw [eq]
   exact addEach_sent (s.openArrivals call oracle marks found.arrivals) _ _ known

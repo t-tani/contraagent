@@ -549,6 +549,12 @@ theorem Reachable.keeps {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | nextAsk env _ _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | closeAsks env _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | awaitOutcome env _ _ _ reached _ _ ih => exact (ih start).drive reached.logsEnded keeps env _ _
+  | @deadline _ _ s env call seconds reached ih =>
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact ih start
+    · exact (ih start).drive reached.logsEnded keeps env _ _
+  | clock env reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
+  | dueRecorded env reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | readNotices _ _ ih => exact ih start
   | cancelTask env key reason reached _ ih => exact Holds.cancelTask keeps cfg env (ih start) reached.logsEnded key reason
   | resume _ _ _ _ _ => exact start

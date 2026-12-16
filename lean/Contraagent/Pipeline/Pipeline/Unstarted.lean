@@ -429,6 +429,11 @@ theorem Reachable.unstarted {cfg : PipelineConfig} {began : PipelineState} {ids 
   | resume _ _ _ _ _ _ =>
     intro _ key _
     exact ⟨fun _ mem => absurd mem List.not_mem_nil, fun _ _ _ _ mem => (by simp [PipelineState.resume] at mem)⟩
+  | @deadline _ _ s env call seconds _ ih =>
+    intro apart
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact ih apart
+    · exact (ih apart).quiet (quiet_drive cfg _ _ _ _)
   | _ => rename_i ih; intro apart; exact (ih apart).quiet (quiet_drive cfg _ _ _ _)
 
 /-- In every state an invocation reaches, when the ids `uuid4` made in it do not collide: of a key whose

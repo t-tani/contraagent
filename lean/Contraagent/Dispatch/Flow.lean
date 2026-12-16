@@ -27,8 +27,10 @@ task's questions through a new `Asks` (`iterateAsks`, `Pending.asks()`), asks it
 question (`nextAsk`) in the flow call that created it, closes it (`closeAsks`), or answers a
 question it was given (`answer`, `Ask.answer`). Flow code awaits the outcome of a notice it sent a
 task, by the notice's handle (`awaitOutcome`, `NoticeHandle.outcome`), or reads it as a source of an
-`Arrivals`, and the run tells the driver of each notice whose outcome it knows (`decided`). Which call
-comes when is the business of asyncio and of the flow code, and is not described.
+`Arrivals`, and the run tells the driver of each notice whose outcome it knows (`decided`). Flow code
+makes a deadline in a flow call (`deadline`, `contraagent.deadline`), and the run reads the clock
+(`tick`) and lets the records of the `Arrivals` give the deadlines they name (`dueRecorded`). Which
+call comes when is the business of asyncio and of the flow code, and is not described.
 
 The driver gives the flow code each question of a task as it comes, and, as the task's result
 comes, every question the result counts that it did not give yet (`followUp`), so every question
@@ -51,10 +53,17 @@ a handing of the notice or at its end at the latest, so the driver counts it as 
 the task's result: the task is open until its result is given (`answerable`), and a run tells the
 driver of every outcome of the task before that (`Pipeline/Pipeline/Known.lean`).
 
-The driver records every item it gives the flow code, a row, a result or an outcome, in the order it
-gives them (`gave`): an `Arrivals` takes that order as the order its items arrive. A source of an
-`Arrivals` is the rows of a task, its result, or the outcome of a notice flow code sent it
-(`ArrivalSource`). The item of an outcome names the notice by its task's key and its place among the
+The driver records every item it gives the flow code, a row, a result, a question, an outcome or a
+deadline, in the order it gives them (`gave`): an `Arrivals` takes that order as the order its items
+arrive. A source of an `Arrivals` is the rows of a task, its result, its questions, the outcome of a
+notice flow code sent it, or a deadline (`ArrivalSource`). A question is given as an item as the
+driver gives it to the flow code (`raiseAsks`), and an `Arrivals` that reads the questions of a task
+reads them in the place of an `Asks`, open while it is (`readsAsks`). A deadline passes at its time by
+the wall clock, which the run wrote before the deadline exists or read from its record
+(`Runs/Arrivals.lean`); the driver gives it once the clock passes its time (`tick`), or, while an
+`Arrivals` follows its record and the record names it at its place, without the clock
+(`dueRecorded`), and notes which (`dueGiven`). While an open `Arrivals` waits for a deadline not
+given, the driver closes no flow call as stuck (`deadlinePending`): the clock step will wake it. The item of an outcome names the notice by its task's key and its place among the
 notices flow code sent the task in the invocation (`outcomeItem`). The driver gives it as the run
 tells it that it knows the outcome (`decided`), in the step that lets the run know it, and wakes each
 `Arrivals` that waits with it as a source. The outcome of a notice is no wait for its task: as a
@@ -108,7 +117,7 @@ inductive FlowCallState where
 /-- One flow call (`FlowCall`), with what the driver decides by. `children`: how many Tasks
 its code created. `closing`: the driver cancels it, so it ends `closed` whatever it ends
 with. `cancellable`: the keys of the cancellable tasks it created or waited for. `arrivals`: how
-many `Arrivals` its code created. -/
+many `Arrivals` its code created. `deadlines`: how many deadlines its code made. -/
 structure FlowCall where
   path : FlowCallPath
   state : FlowCallState := .running
@@ -116,6 +125,7 @@ structure FlowCall where
   closing : Bool := false
   cancellable : List Key := []
   arrivals : Nat := 0
+  deadlines : Nat := 0
   deriving DecidableEq, Repr
 
 /-- How a flow call's Task ended (`_task_done`): cancelled, with an exception, or with a
@@ -195,30 +205,83 @@ inductive NextRow where
 
 /-- A source of an `Arrivals` (an argument of `contraagent.arrivals`, of `Arrivals.add`): the rows
 a task emits, through the `EmittedRows` of `id`, which the `Arrivals` reads in its place, so that
-flow code reads it no more; the result of the task of `key`, through its `Pending`; or the outcome
+flow code reads it no more; the result of the task of `key`, through its `Pending`; the outcome
 of a notice flow code sent the task of `key`, the `place`-th of the notices flow code sent the task
-in the invocation, from 0, through the notice's handle (`NoticeHandle`). -/
+in the invocation, from 0, through the notice's handle (`NoticeHandle`); the questions the task of
+`key` asks, through an `Asks` of it (`Pending.asks()`), which the `Arrivals` reads in its place, so
+that it is open while the `Arrivals` is; or the `number`-th deadline that the flow call of id `call`
+made, through the deadline (`contraagent.deadline`). -/
 inductive ArrivalSource where
   | rows (id : Nat)
   | result (key : Key)
   | outcome (key : Key) (place : Nat)
+  | asks (key : Key)
+  | deadline (call : FlowCallId) (number : Nat)
   deriving DecidableEq, Repr
 
-/-- Whether a source is the task itself, its rows or its result, which a flow call waits for as it
-reads them; not the outcome of a notice to it, which the task answers by a handing or by its end. -/
+/-- Whether a source is of the task itself, its rows, its result or its questions, which an
+`Arrivals` reads as the task runs: the flow call of the `Arrivals` counts the task among its own, and
+the task is queued, as for a wait. Not the outcome of a notice to it, which the task answers by a
+handing or by its end, nor a deadline, which is of no task. -/
 def ArrivalSource.ofTask : ArrivalSource → Bool
   | .outcome _ _ => false
+  | .deadline _ _ => false
   | _ => true
 
 /-- The item of the outcome of the `place`-th notice flow code sent the task of `key`. -/
 def outcomeItem (key : Key) (place : Nat) : ArrivalItem :=
   { key := key, notice := some place }
 
-/-- The source an item that is no row is of: the outcome of its notice, or its task's result. -/
+/-- The item of the question of number `number` of the task of `key`. -/
+def askItem (key : Key) (number : Nat) : ArrivalItem :=
+  { key := key, ask := some number }
+
+/-- The item of the `number`-th deadline that the flow call of id `call` made. -/
+def deadlineItem (call : FlowCallId) (number : Nat) : ArrivalItem :=
+  { key := "", deadline := some (call, number) }
+
+/-- Whether an item is a row or a result, which the driver counts by its task (`rowsGiven`,
+`isDone`); not an outcome, a question or a deadline, which it keeps in the order given (`gave`). -/
+def ArrivalItem.counted (item : ArrivalItem) : Bool :=
+  item.notice.isNone && item.ask.isNone && item.deadline.isNone
+
+/-- Whether an item has one of the shapes the driver gives: a row or a result (`counted`), an
+outcome, a question, or a deadline, with the empty key; an item of the record of another shape is no
+next item of any source (`FlowDriverState.offers`). -/
+def ArrivalItem.wellFormed (item : ArrivalItem) : Bool :=
+  match item.notice, item.ask, item.deadline with
+  | none, none, none => true
+  | some _, none, none => item.row.isNone
+  | none, some _, none => item.row.isNone
+  | none, none, some _ => item.row.isNone && item.key == ""
+  | _, _, _ => false
+
+/-- The source an item that is no row is of: the outcome of its notice, its deadline, the questions
+of its task, or its task's result. -/
 def ArrivalItem.source (item : ArrivalItem) : ArrivalSource :=
   match item.notice with
   | some place => .outcome item.key place
-  | none => .result item.key
+  | none =>
+    match item.deadline with
+    | some d => .deadline d.1 d.2
+    | none => if item.ask.isSome then .asks item.key else .result item.key
+
+/-- A deadline flow code made (`Deadline`, what `contraagent.deadline` returns): the flow call that
+made it, its number among the deadlines that flow call made, from 0, and the time it passes, by the
+wall clock, as the run wrote it or read it from its record. -/
+structure Deadline where
+  call : FlowCallPath
+  number : Nat
+  time : Time
+  deriving DecidableEq, Repr
+
+/-- The item of a deadline. -/
+def Deadline.item (d : Deadline) : ArrivalItem :=
+  deadlineItem (FlowCallPath.id d.call) d.number
+
+/-- A deadline as a source. -/
+def Deadline.source (d : Deadline) : ArrivalSource :=
+  .deadline (FlowCallPath.id d.call) d.number
 
 /-- Whether an `Arrivals` still gives items (`Arrivals.state`): `open`; `ended`, once every one
 of its sources ended; or `closed` before that, by flow code (`aclose`, the exit of `async with`)
@@ -324,7 +387,10 @@ keys whose tasks the queue started in the current invocation, as the run told th
 next. `answered`: each question that got an answer, by its key and its number, in the order they
 got it: from flow code, or from the driver with no value. `outcomeWaiters`: the waits for the outcome
 of a notice that go on, each the notice's handle, the key of its task and the flow call that waits,
-in the order they began. -/
+in the order they began. `deadlines`: every deadline flow code made, in that order. `deadlineRows`:
+the row of each deadline whose time the run writes as flow code makes it, for no record holds it,
+the latest first. `dueGiven`: each deadline given to the flow code, in the order given, with the
+reading of the clock that gave it, or `none` when the record of an `Arrivals` gave it (`due`). -/
 structure FlowDriverState where
   calls : List FlowCall := []
   tops : Nat := 0
@@ -358,6 +424,9 @@ structure FlowDriverState where
   asksIds : Nat := 0
   answered : List (Key × Nat) := []
   outcomeWaiters : List (Nat × Key × FlowCallPath) := []
+  deadlines : List Deadline := []
+  deadlineRows : List DeadlineRow := []
+  dueGiven : List (Deadline × Option Time) := []
   deriving Repr
 
 namespace FlowDriverState
@@ -381,9 +450,11 @@ def rowsGiven (s : FlowDriverState) (key : Key) : Nat :=
 def asksGivenOf (s : FlowDriverState) (key : Key) : Nat :=
   (s.asksGiven.lookup key).getD 0
 
-/-- Whether an `Asks` of `key` is open: a flow call reads the task's questions. -/
+/-- Whether a flow call reads the questions of `key`: an `Asks` of `key` is open, or an open `Arrivals`
+reads one (`ArrivalSource.asks`). -/
 def readsAsks (s : FlowDriverState) (key : Key) : Bool :=
-  s.asksMade.any fun asks => asks.key == key && asks.state == .«open»
+  s.asksMade.any (fun asks => asks.key == key && asks.state == .«open»)
+    || s.arrivalsMade.any fun a => a.state == .«open» && a.sources.contains (.asks key)
 
 /-- The `Asks` of `key` once the questions of `key` given to the flow code went from `count` to
 more: each open one that waits got every question given before, and gets the next, number
@@ -393,13 +464,6 @@ def feedAsks (made : List Asks) (key : Key) (count : Nat) : List Asks :=
     if asks.key == key && asks.state == .«open» && asks.waiting && asks.taken == count then
       { asks with taken := asks.taken + 1, numbers := asks.numbers ++ [asks.taken], waiting := false }
     else asks
-
-/-- The record once the questions of `key` given to the flow code are at least `count`: when
-fewer were, they are `count`, and the `Asks` that wait get the next (`feedAsks`). -/
-def raiseAsks (s : FlowDriverState) (key : Key) (count : Nat) : FlowDriverState :=
-  { s with
-    asksGiven := if count ≤ s.asksGivenOf key then s.asksGiven else (key, count) :: s.asksGiven.filter (·.1 != key)
-    asksMade := if count ≤ s.asksGivenOf key then s.asksMade else feedAsks s.asksMade key (s.asksGivenOf key) }
 
 /-- Whether an `EmittedRows` of `key` is open. -/
 def readsRows (s : FlowDriverState) (key : Key) : Bool :=
@@ -426,10 +490,10 @@ def readByOpen (s : FlowDriverState) (id : Nat) : Bool :=
 def readsOf (s : FlowDriverState) (a : Arrivals) (key : Key) : Bool :=
   s.emittedRows.any fun rows => a.reads rows && rows.key == key
 
-/-- Whether the `Arrivals` `a` has a source of the task of `key`: an `EmittedRows` of it, or its
-result. -/
+/-- Whether the `Arrivals` `a` has a source of the task of `key`: an `EmittedRows` of it, its
+result, or its questions. -/
 def sourceOf (s : FlowDriverState) (a : Arrivals) (key : Key) : Bool :=
-  a.sources.contains (.result key) || s.readsOf a key
+  a.sources.contains (.result key) || s.readsOf a key || a.sources.contains (.asks key)
 
 /-- The `Arrivals` that the flow calls `affected` created no longer wait: their flow code was
 cancelled. -/
@@ -440,6 +504,21 @@ def unwaitArrivals (made : List Arrivals) (affected : FlowCallPath → Bool) : L
 code an item of that task, and their flow code asks them again. -/
 def wake (s : FlowDriverState) (key : Key) : List Arrivals :=
   s.arrivalsMade.map fun a => if a.waiting && s.sourceOf a key then { a with waiting := false } else a
+
+/-- The items of the questions of `key` numbered from `start`, `count` of them, in their order. -/
+def askItems (key : Key) (start count : Nat) : List ArrivalItem :=
+  (List.range' start count).map (askItem key)
+
+/-- The record once the questions of `key` given to the flow code are at least `count`: when
+fewer were, they are `count`, the `Asks` that wait get the next (`feedAsks`), the questions given are
+given as items too, in their order (`gave`), and each `Arrivals` that waits with a source of the task
+no longer waits (`wake`). -/
+def raiseAsks (s : FlowDriverState) (key : Key) (count : Nat) : FlowDriverState :=
+  { s with
+    asksGiven := if count ≤ s.asksGivenOf key then s.asksGiven else (key, count) :: s.asksGiven.filter (·.1 != key)
+    asksMade := if count ≤ s.asksGivenOf key then s.asksMade else feedAsks s.asksMade key (s.asksGivenOf key)
+    gave := if count ≤ s.asksGivenOf key then s.gave else s.gave ++ askItems key (s.asksGivenOf key) (count - s.asksGivenOf key)
+    arrivalsMade := if count ≤ s.asksGivenOf key then s.arrivalsMade else s.wake key }
 
 /-- The `Asks` that the flow calls `affected` created no longer wait: their flow code was
 cancelled. They stay open. -/
@@ -748,18 +827,28 @@ def attach (s : FlowDriverState) : FlowDriverState :=
 def alive (s : FlowDriverState) : Bool :=
   decide (s.running > 0)
 
+/-- Whether an open `Arrivals` has a deadline as a source that was not given: the clock gives it
+once its time passes, and so may answer the flow call that reads the `Arrivals`. -/
+def deadlinePending (s : FlowDriverState) : Bool :=
+  s.arrivalsMade.any fun a => a.state == .«open» && a.sources.any fun source =>
+    match source with
+    | .deadline call number => !s.gave.contains (deadlineItem call number)
+    | _ => false
+
 /-- Whether something may still answer a flow call: a callback of the flow loop is ready
 (`ready`), a result or a row is kept, or a task the driver queued is still to give its
 result. -/
 def answerable (s : FlowDriverState) (ready : Bool) : Bool :=
   ready || !s.results.isEmpty || !s.replayed.isEmpty || !s.«open».isEmpty || !s.emittedKept.isEmpty
 
-/-- When the flows are quiescent and nothing is still to give a result, close every flow
-call that runs (`_close_stuck`): nothing will answer any of them. The flow calls closed
+/-- When the flows are quiescent, nothing is still to give a result, and no open `Arrivals` waits
+for a deadline the clock is still to give (`deadlinePending`), close every flow call that runs
+(`_close_stuck`): nothing will answer any of them. A flow call that waits for a deadline is not
+closed: the clock step gives the deadline once its time passes, and wakes it. The flow calls closed
 are cancelled, so their waits end, those for an outcome too, and their `EmittedRows`, their
 `Arrivals` and their `Asks` no longer wait; whether any was. -/
 def closeStuck (s : FlowDriverState) (ready : Bool) : FlowDriverState × Bool :=
-  if s.running == 0 || s.answerable ready then (s, false)
+  if s.running == 0 || s.answerable ready || s.deadlinePending then (s, false)
   else
     let stuck := (s.calls.filter (·.state == .running)).map (·.path)
     ({ s with
@@ -818,16 +907,20 @@ def setArrivals (s : FlowDriverState) (id : Nat) (change : Arrivals → Arrivals
 def nextNumber (s : FlowDriverState) (call : FlowCallPath) : Nat :=
   ((s.callOf call).map (·.arrivals)).getD 0
 
-/-- The key of the task of a source: of its `EmittedRows`, of its result, or of the notice of its
-outcome. -/
+/-- The key of the items of a source: of the task of its `EmittedRows`, of its result, of the
+notice of its outcome, or of its questions; of a deadline, the empty key its item has, for a
+deadline is of no task. -/
 def sourceKey (s : FlowDriverState) : ArrivalSource → Option Key
   | .rows id => (s.emittedRows.find? (·.id == id)).map (·.key)
   | .result key => some key
   | .outcome key _ => some key
+  | .asks key => some key
+  | .deadline _ _ => some ""
 
 /-- Whether `source` may join the `Arrivals` `a` (`Arrivals.add`): an `EmittedRows` that the flow
 call of `a` created, that no `Arrivals` reads, on which no read waits, and of a task of which `a`
-reads no other rows; or a result or an outcome that `a` does not have. -/
+reads no other rows; a result, an outcome or the questions of a task that `a` does not have; or a
+deadline that flow code made and that `a` does not have. -/
 def fits (s : FlowDriverState) (a : Arrivals) : ArrivalSource → Bool
   | .rows id =>
     match s.emittedRows.find? (·.id == id) with
@@ -835,6 +928,9 @@ def fits (s : FlowDriverState) (a : Arrivals) : ArrivalSource → Bool
     | some rows => rows.call == a.call && !s.inArrivals id && !rows.waiting && !s.readsOf a rows.key
   | .result key => !a.sources.contains (.result key)
   | .outcome key place => !a.sources.contains (.outcome key place)
+  | .asks key => !a.sources.contains (.asks key)
+  | .deadline call number =>
+    s.deadlines.any (fun d => d.source == .deadline call number) && !a.sources.contains (.deadline call number)
 
 /-- Flow code adds `source` to the `Arrivals` of `id` (`Arrivals.add`): to one that is open and that
 the source may join (`fits`). A source that may not join it is refused (`ValueError`; an
@@ -842,7 +938,8 @@ the source may join (`fits`). A source that may not join it is refused (`ValueEr
 as an item of the new source may be given already: its flow code asks it again. As `iterate` does,
 the task of a source of the task itself (`ofTask`) is counted among the own of the flow call of the
 `Arrivals` (`ownWaited`), and given to the queue when it was not (`enqueue`). The outcome of a notice
-is not a wait for its task, as `awaitOutcome` is not: it gives the queue nothing. -/
+is not a wait for its task, as `awaitOutcome` is not, and a deadline is of no task: they give the
+queue nothing. -/
 def addSource (s : FlowDriverState) (id : Nat) (source : ArrivalSource) : FlowDriverState :=
   match s.arrivalsOf id, s.sourceKey source with
   | some a, some key =>
@@ -875,15 +972,15 @@ def arrivals (s : FlowDriverState) (call : FlowCallPath) (oracle : List ArrivalI
     (sources.foldl (fun t source => t.addSource s.arrivalsIds source) (s.openArrivals call oracle marks found.arrivals),
       some s.arrivalsIds)
 
-/-- Whether `item` was given to the flow code: an outcome, once the driver gave it (`decided`); a
-row, once that many rows of its task were given; a result, once it was given. -/
+/-- Whether `item` was given to the flow code: a row, once that many rows of its task were given;
+a result, once it was given; an outcome, a question or a deadline, once the driver gave it (`gave`:
+`decided`, `asked`, `due`). -/
 def givenItem (s : FlowDriverState) (item : ArrivalItem) : Bool :=
-  match item.notice with
-  | some _ => s.gave.contains item
-  | none =>
+  if item.counted then
     match item.row with
     | some n => decide (n < s.rowsGiven item.key)
     | none => s.isDone item.key
+  else s.gave.contains item
 
 /-- Whether the result of `key` that the driver keeps or gave is that of a task a resume skipped. -/
 def skippedOf (s : FlowDriverState) (key : Key) : Bool :=
@@ -893,40 +990,44 @@ def skippedOf (s : FlowDriverState) (key : Key) : Bool :=
 
 /-- Whether `item`, recorded with the mark `mark`, is available from the record (`_from_record`): it
 was given to the flow code, and its content is known to be what the record's invocation gave. Of a
-result or a row: its task's result is that of a task a resume skipped, and the attempt the skipped
-task gives, as the run marks it (`ArrivalsEnv.markOf`), is the one the record marks. Of an outcome:
-the notice it is of, as the run marks it, is the one the record marks, a notice of the task's notices
-log, which keeps its rows across invocations and decides one outcome of a notice, final once
-decided. -/
+result, a row or a question: its task's result is that of a task a resume skipped, and the attempt
+or the life the skipped task gives, as the run marks it (`ArrivalsEnv.markOf`), is the one the record
+marks. Of an outcome: the notice it is of, as the run marks it, is the one the record marks, a notice
+of the task's notices log, which keeps its rows across invocations and decides one outcome of a
+notice, final once decided. Of a deadline: the run marks it as the record does. -/
 def fromRecord (s : FlowDriverState) (env : ArrivalsEnv) (item : ArrivalItem) (mark : Option ArrivalMark) : Bool :=
-  s.givenItem item && (item.notice.isSome || s.skippedOf item.key) && (mark.isSome && env.markOf item == mark)
+  s.givenItem item && (item.notice.isSome || item.deadline.isSome || s.skippedOf item.key)
+    && (mark.isSome && env.markOf item == mark)
 
 /-- Whether `item`, recorded with the mark `mark`, can no longer be available from the record. Of a
-result or a row: its task started in the current invocation (`startedKeys`), so that what it gives is
-new; or its task's result was given, and the item is not available from the record. Of an outcome:
-it was given, and is not available from the record. -/
+result, a row or a question: its task started in the current invocation (`startedKeys`), so that what
+it gives is new; or its task's result was given, and the item is not available from the record. Of an
+outcome or a deadline: it was given, and is not available from the record. -/
 def lost (s : FlowDriverState) (env : ArrivalsEnv) (item : ArrivalItem) (mark : Option ArrivalMark) : Bool :=
-  match item.notice with
-  | some _ => s.givenItem item && !s.fromRecord env item mark
-  | none => s.startedKeys.contains item.key || (s.isDone item.key && !s.fromRecord env item mark)
+  if item.notice.isSome || item.deadline.isSome then s.givenItem item && !s.fromRecord env item mark
+  else s.startedKeys.contains item.key || (s.isDone item.key && !s.fromRecord env item mark)
 
-/-- Whether `item` is the next item of a source of `a`: a row, the next row of an open
-`EmittedRows` that `a` reads; a result or an outcome, of a source of `a` (`ArrivalItem.source`),
-that `a` did not give. -/
+/-- Whether `item` is the next item of a source of `a`: of a shape the driver gives
+(`ArrivalItem.wellFormed`), a row, the next row of an open `EmittedRows` that `a` reads; a result, an
+outcome, a question or a deadline, of a source of `a` (`ArrivalItem.source`), that `a` did not give. -/
 def offers (s : FlowDriverState) (a : Arrivals) (item : ArrivalItem) : Bool :=
-  match item.row with
-  | some n => item.notice.isNone
-      && s.emittedRows.any fun rows => a.reads rows && rows.key == item.key && rows.state == .«open» && rows.taken == n
-  | none => a.sources.contains item.source && !a.taken.contains item
+  item.wellFormed &&
+    match item.row with
+    | some n =>
+      s.emittedRows.any fun rows => a.reads rows && rows.key == item.key && rows.state == .«open» && rows.taken == n
+    | none => a.sources.contains item.source && !a.taken.contains item
 
 /-- Whether a source of `a` gives no more items: an `EmittedRows` that `EmittedRows.next` would end,
-for it is not open, or it got every row given and its task's result was given; a result or an
-outcome that `a` gave. -/
+for it is not open, or it got every row given and its task's result was given; a result, an
+outcome or a deadline that `a` gave; the questions of a task whose result was given, each of which
+given to the flow code `a` gave. -/
 def sourceOver (s : FlowDriverState) (a : Arrivals) : ArrivalSource → Bool
   | .rows id =>
     s.emittedRows.all fun rows => rows.id != id || (rows.next (s.rowsGiven rows.key) (s.isDone rows.key)).2 == .ended
   | .result key => a.taken.contains { key := key }
   | .outcome key place => a.taken.contains (outcomeItem key place)
+  | .asks key => s.isDone key && s.gave.all fun item => item.row.isSome || item.source != .asks key || a.taken.contains item
+  | .deadline call number => a.taken.contains (deadlineItem call number)
 
 /-- `a` gives `item` at its place, `a.taken.length`: the item is added to those it gave, and a row
 is taken from the `EmittedRows` of its task that `a` reads, as `EmittedRows.next` takes one.
@@ -991,11 +1092,14 @@ def nextArrival (s : FlowDriverState) (env : ArrivalsEnv) (call : FlowCallPath) 
         else (s.setArrivals id fun b => { b with waiting := true }, .waits)
 
 /-- The task of a source on which `a` still waits: of an open `EmittedRows`, or of a result it did
-not give. An outcome is not a wait for its task. -/
+not give. An outcome and the questions of a task are not a wait for the task, and a deadline is of no
+task. -/
 def pendingKey (s : FlowDriverState) (a : Arrivals) : ArrivalSource → Option Key
   | .rows id => (s.emittedRows.find? (·.id == id)).bind fun rows => if rows.state == .«open» then some rows.key else none
   | .result key => if a.taken.contains { key := key } then none else some key
   | .outcome _ _ => none
+  | .asks _ => none
+  | .deadline _ _ => none
 
 /-- An `Arrivals` no longer waits on the task of `key`: the task, cancellable and with a creator, is
 cancelled when nothing waits for it any more (`cancelTask`), as `closeRows` cancels one. -/
@@ -1021,14 +1125,17 @@ def closeArrivals (s : FlowDriverState) (id : Nat) : FlowDriverState :=
 /-! ## Questions -/
 
 /-- The queue's poll found a new question that the running task of `key` asked (`asked`): it is
-given to the flow code at once, numbered by the questions of the key given before, and each
-`Asks` of the key that waits gets it (`raiseAsks`). When no flow call has an open `Asks` of the
-key, nothing reads it: it is answered at once, with no value, and the run sends that answer
-(`Notices.noReader`); whether it is. A question of a key whose result was given is not given. -/
+given to the flow code at once, numbered by the questions of the key given before, each
+`Asks` of the key that waits gets it, it is given as an item (`gave`), and each `Arrivals` that waits
+with a source of the task no longer waits (`raiseAsks`). When no flow call reads the questions of the
+key (`readsAsks`), nothing reads it: it is answered at once, with no value, and the run sends that
+answer (`Notices.noReader`); whether it is. A question of a key whose result was given is not given. -/
 def asked (s : FlowDriverState) (key : Key) : FlowDriverState × Bool :=
   ({ s with
       asksGiven := if s.isDone key then s.asksGiven else (s.raiseAsks key (s.asksGivenOf key + 1)).asksGiven
       asksMade := if s.isDone key then s.asksMade else (s.raiseAsks key (s.asksGivenOf key + 1)).asksMade
+      gave := if s.isDone key then s.gave else (s.raiseAsks key (s.asksGivenOf key + 1)).gave
+      arrivalsMade := if s.isDone key then s.arrivalsMade else (s.raiseAsks key (s.asksGivenOf key + 1)).arrivalsMade
       answered := if s.isDone key || s.readsAsks key then s.answered else s.answered ++ [(key, s.asksGivenOf key)] },
     !s.isDone key && !s.readsAsks key)
 
@@ -1104,10 +1211,68 @@ def decided (s : FlowDriverState) (handles : List Nat) (known : List (Key × Nat
       if a.waiting && known.any (fun o => a.sources.contains (.outcome o.1 o.2)) then { a with waiting := false } else a }
 
 /-- Whether the flow is quiescent and only a task may answer a flow call (`_waits_for_tasks`): no
-callback of the flow loop is ready (`ready`), and the driver keeps no result, no replayed result
-and no row to give: `answerable` with the tasks still to give their results left out. -/
+callback of the flow loop is ready (`ready`), the driver keeps no result, no replayed result
+and no row to give, and no open `Arrivals` has a deadline as a source that the clock is still to
+give: `answerable` with the tasks still to give their results left out. -/
 def waitsForTasks (s : FlowDriverState) (ready : Bool) : Bool :=
-  !ready && s.results.isEmpty && s.replayed.isEmpty && s.emittedKept.isEmpty
+  !ready && s.results.isEmpty && s.replayed.isEmpty && s.emittedKept.isEmpty && !s.deadlinePending
+
+/-! ## Deadlines -/
+
+/-- Flow code in the flow call `call` makes a deadline (`contraagent.deadline`) that passes at `time`
+by the wall clock: the next deadline of the flow call, which counts one more. `fresh`: no record held
+its time, so the driver records its row (`deadlineRows`), which the run writes before the deadline
+exists. With its number. Outside any flow call there is none, and nothing changes. -/
+def deadline (s : FlowDriverState) (call : FlowCallPath) (time : Time) (fresh : Bool) :
+    FlowDriverState × Option Nat :=
+  match s.callOf call with
+  | none => (s, none)
+  | some found =>
+    ({ s.setCall call (fun c => { c with deadlines := c.deadlines + 1 }) with
+        deadlines := s.deadlines ++ [{ call := call, number := found.deadlines, time := time }]
+        deadlineRows := if fresh then { call := call.id, number := found.deadlines, time := time } :: s.deadlineRows
+          else s.deadlineRows },
+      some found.deadlines)
+
+/-- The deadlines `ds` are given to the flow code (`_due`), each as its item, in their order (`gave`),
+with the reading of the clock that gave them, or `none` when the record of an `Arrivals` gave them
+(`dueGiven`); and each `Arrivals` that waits with one of them as a source no longer waits, so that
+its flow code asks it again. -/
+def due (s : FlowDriverState) (ds : List Deadline) (reading : Option Time) : FlowDriverState :=
+  { s with
+    gave := s.gave ++ ds.map (·.item)
+    dueGiven := s.dueGiven ++ ds.map (·, reading)
+    arrivalsMade := s.arrivalsMade.map fun a =>
+      if a.waiting && ds.any (fun d => a.sources.contains d.source) then { a with waiting := false } else a }
+
+/-- The deadlines of a list whose items are not in `seen`, each item once: the first deadline of
+each. -/
+def freshDeadlines (seen : List ArrivalItem) : List Deadline → List Deadline
+  | [] => []
+  | d :: rest => if seen.contains d.item then freshDeadlines seen rest else d :: freshDeadlines (d.item :: seen) rest
+
+/-- The deadlines whose time passed at `now` by the wall clock and that were not given, each once. -/
+def passedAt (s : FlowDriverState) (now : Time) : List Deadline :=
+  freshDeadlines s.gave (s.deadlines.filter fun d => decide (d.time ≤ now))
+
+/-- The run reads the clock (`_tick`), which reads `now`: each deadline whose time passed and that
+was not given is given (`due`). -/
+def tick (s : FlowDriverState) (now : Time) : FlowDriverState :=
+  s.due (s.passedAt now) (some now)
+
+/-- The deadlines that were not given and that an open `Arrivals` that follows its record waits for
+at its place, each once: the record names the deadline's item there, with its mark, and the item is the next of
+one of its sources (`offers`). -/
+def recalled (s : FlowDriverState) : List Deadline :=
+  freshDeadlines s.gave (s.deadlines.filter fun d => s.arrivalsMade.any fun a =>
+    a.state == .«open» && a.follows && a.oracle[a.taken.length]? == some d.item
+      && a.markAt == some (.deadline d.number) && s.offers a d.item)
+
+/-- The record of an `Arrivals` gives the deadlines it names at its place (`_due_recorded`), without
+reading the clock: each deadline that an `Arrivals` that follows its record waits for at its place
+(`recalled`) is given (`due`). -/
+def dueRecorded (s : FlowDriverState) : FlowDriverState :=
+  s.due s.recalled none
 
 end FlowDriverState
 

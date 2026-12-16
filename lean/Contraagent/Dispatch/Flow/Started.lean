@@ -220,12 +220,11 @@ def recordItem (a : Arrivals) : Option ArrivalItem :=
   if a.follows then a.oracle[a.taken.length]? else none
 
 /-- Whether a read waits no more for the item `item` that the record of an `Arrivals` names at its
-place: an outcome, once it was given; a result or a row, once its task started in the current
-invocation or its result was given. -/
+place: an outcome or a deadline, once it was given; a result, a row or a question, once its task
+started in the current invocation or its result was given. -/
 def recordDecided (s : FlowDriverState) (item : ArrivalItem) : Bool :=
-  match item.notice with
-  | some _ => s.gave.contains item
-  | none => s.startedKeys.contains item.key || s.isDone item.key
+  if item.notice.isSome || item.deadline.isSome then s.gave.contains item
+  else s.startedKeys.contains item.key || s.isDone item.key
 
 /-- Whether the next read of `a` would not wait, whatever marks the run answers: in the order its
 items arrive, it would give an item or end (`liveGoes`); and while it follows its record and the
@@ -269,15 +268,15 @@ theorem recordDecided_unlost {s : FlowDriverState} {env : ArrivalsEnv} {item : A
     s.recordDecided item = false := by
   unfold lost at unlost
   unfold recordDecided
-  cases notice : item.notice with
-  | some place =>
-    rw [notice] at unlost
+  by_cases point : (item.notice.isSome || item.deadline.isSome) = true
+  · rw [ite_eq_left point] at unlost ⊢
     simp only [Bool.and_eq_false_iff, Bool.not_eq_false'] at unlost
+    have uncounted : item.counted = false := by
+      cases hn : item.notice <;> cases hd : item.deadline <;> simp_all [ArrivalItem.counted]
     rcases unlost with ungiven | recorded
-    · rw [givenItem_notice s notice] at ungiven; exact ungiven
+    · rw [givenItem_uncounted s uncounted] at ungiven; exact ungiven
     · rw [unrecorded] at recorded; cases recorded
-  | none =>
-    rw [notice] at unlost
+  · rw [ite_eq_right point] at unlost ⊢
     simp only [Bool.or_eq_false_iff, Bool.and_eq_false_iff, Bool.not_eq_false'] at unlost
     have undone : s.isDone item.key = false := by
       rcases unlost.2 with undone | recorded
@@ -321,11 +320,15 @@ theorem goesOn_not_waits {s : FlowDriverState} {id : Nat} {a : Arrivals} (found 
 /-! ## What a call leaves of an `Arrivals` that waits -/
 
 /-- Whether `item` may be an item of a source of `a`: an outcome, of an outcome `a` has as a source;
-a row or a result, of a task `a` has a source of. -/
+a deadline, of a deadline `a` has as a source; a row, a result or a question, of a task `a` has a
+source of. -/
 def itemOf (s : FlowDriverState) (a : Arrivals) (item : ArrivalItem) : Bool :=
   match item.notice with
   | some place => a.sources.contains (.outcome item.key place)
-  | none => s.sourceOf a item.key
+  | none =>
+    match item.deadline with
+    | some d => a.sources.contains (.deadline d.1 d.2)
+    | none => s.sourceOf a item.key
 
 /-- `t` leaves of the `Arrivals` `a` what a read of it decides by: each `EmittedRows` it reads; of
 each task it has a source of, the rows given, whether its result was given, and whether the run told
@@ -384,25 +387,37 @@ theorem Unmoved.sourceOf {s t : FlowDriverState} {a b : Arrivals} (h : Unmoved s
   rw [h.readsOf same, sources]
 
 theorem offers_sourceOf {s : FlowDriverState} {a : Arrivals} {item : ArrivalItem} (offers : s.offers a item = true)
-    (notice : item.notice = none) : s.sourceOf a item.key = true := by
-  rcases offers_cases offers with ⟨_, source, _⟩ | ⟨n, r, _, mem, reads, key, _⟩
-  · rw [source_result notice] at source
-    simp [FlowDriverState.sourceOf, source]
+    (notice : item.notice = none) (deadline : item.deadline = none) : s.sourceOf a item.key = true := by
+  rcases offers_cases offers with ⟨_, source, _, _⟩ | ⟨n, r, _, mem, reads, key, _⟩
+  · unfold ArrivalItem.source at source
+    rw [notice, deadline] at source
+    dsimp only at source
+    split at source
+    · simp [FlowDriverState.sourceOf, source]
+    · simp [FlowDriverState.sourceOf, source]
   · unfold FlowDriverState.sourceOf FlowDriverState.readsOf
     simp only [Bool.or_eq_true]
-    exact Or.inr (List.any_eq_true.mpr ⟨r, mem, by simp [reads, key]⟩)
+    exact Or.inl (Or.inr (List.any_eq_true.mpr ⟨r, mem, by simp [reads, key]⟩))
 
 /-- An item that is the next of a source of `a` is an item of a source of `a`. -/
 theorem offers_itemOf {s : FlowDriverState} {a : Arrivals} {item : ArrivalItem} (offers : s.offers a item = true) :
     s.itemOf a item = true := by
   unfold itemOf
   cases notice : item.notice with
-  | none => exact offers_sourceOf offers notice
+  | none =>
+    cases deadline : item.deadline with
+    | none => exact offers_sourceOf offers notice deadline
+    | some d =>
+      rcases offers_cases offers with ⟨_, source, _, _⟩ | ⟨_, _, _, _, _, _, _, _, counted⟩
+      · unfold ArrivalItem.source at source
+        rw [notice, deadline] at source
+        simpa [List.contains_iff_mem] using source
+      · rw [(counted_fields counted).2.2] at deadline; cases deadline
   | some place =>
-    rcases offers_cases offers with ⟨_, source, _⟩ | ⟨_, _, _, _, _, _, _, _, none⟩
+    rcases offers_cases offers with ⟨_, source, _, _⟩ | ⟨_, _, _, _, _, _, _, _, counted⟩
     · rw [source_outcome notice] at source
       simpa [List.contains_iff_mem] using source
-    · rw [notice] at none; cases none
+    · rw [(counted_fields counted).1] at notice; cases notice
 
 theorem Unmoved.itemOf {s t : FlowDriverState} {a b : Arrivals} (h : Unmoved s t a) (same : a.core = b.core)
     (item : ArrivalItem) : t.itemOf b item = s.itemOf a item := by
@@ -410,7 +425,10 @@ theorem Unmoved.itemOf {s t : FlowDriverState} {a b : Arrivals} (h : Unmoved s t
   unfold FlowDriverState.itemOf
   cases item.notice with
   | some place => rw [sources]
-  | none => exact h.sourceOf same _
+  | none =>
+    cases item.deadline with
+    | some d => dsimp only; rw [sources]
+    | none => exact h.sourceOf same _
 
 /-- An item of a source of `a` was given after `t` as it was after `s`. -/
 theorem Unmoved.contains {s t : FlowDriverState} {a : Arrivals} (h : Unmoved s t a) {item : ArrivalItem}
@@ -458,6 +476,29 @@ theorem Unmoved.sourceOver {s t : FlowDriverState} {a b : Arrivals} (h : Unmoved
   cases source with
   | result key => simp [FlowDriverState.sourceOver, taken]
   | outcome key place => simp [FlowDriverState.sourceOver, taken]
+  | deadline call number => simp [FlowDriverState.sourceOver, taken]
+  | asks key =>
+    have source : s.sourceOf a key = true := by simp [FlowDriverState.sourceOf, mem]
+    obtain ⟨_, done, _⟩ := h.given key source
+    obtain ⟨more, gave, other⟩ := h.gave
+    simp only [FlowDriverState.sourceOver, done, gave, taken, List.all_append]
+    congr 1
+    refine (Bool.and_eq_left_iff_imp.mpr fun _ => List.all_eq_true.mpr fun x xMem => ?_)
+    have notOf := other x xMem
+    cases row : x.row with
+    | some _ => simp
+    | none =>
+      by_cases isAsks : x.source = .asks key
+      · obtain ⟨notice, deadline⟩ : x.notice = none ∧ x.deadline = none := by
+          obtain ⟨k, r, nt, q, d⟩ := x
+          cases nt <;> cases d <;> simp_all [ArrivalItem.source]
+        have keyIs : x.key = key := by
+          obtain ⟨k, r, nt, q, d⟩ := x
+          cases nt <;> cases q <;> cases d <;> simp_all [ArrivalItem.source]
+        unfold FlowDriverState.itemOf at notOf
+        simp only [notice, deadline, keyIs] at notOf
+        rw [notOf] at source; cases source
+      · simp [isAsks]
   | rows id =>
     simp only [FlowDriverState.sourceOver]
     rw [all_reads t.emittedRows mem, all_reads s.emittedRows mem, h.rows]
@@ -466,7 +507,7 @@ theorem Unmoved.sourceOver {s t : FlowDriverState} {a b : Arrivals} (h : Unmoved
     have source : s.sourceOf a r.key = true := by
       unfold FlowDriverState.sourceOf FlowDriverState.readsOf
       simp only [Bool.or_eq_true]
-      exact Or.inr (List.any_eq_true.mpr ⟨r, (List.mem_filter.mp held).1, by simp [reads]⟩)
+      exact Or.inl (Or.inr (List.any_eq_true.mpr ⟨r, (List.mem_filter.mp held).1, by simp [reads]⟩))
     obtain ⟨rows, done, _⟩ := h.given r.key source
     rw [next_ended_iff, next_ended_iff, rows, done]
 
@@ -502,11 +543,12 @@ theorem Unmoved.waitsFor {s t : FlowDriverState} {a b : Arrivals} (h : Unmoved s
     cases offers : s.offers a item
     · rfl
     · unfold recordDecided
-      cases notice : item.notice with
-      | some place => dsimp only; rw [h.contains (offers_itemOf offers)]
-      | none =>
-        obtain ⟨_, done, started⟩ := h.given item.key (offers_sourceOf offers notice)
-        dsimp only
+      by_cases point : (item.notice.isSome || item.deadline.isSome) = true
+      · rw [ite_eq_left point, ite_eq_left point, h.contains (offers_itemOf offers)]
+      · rw [ite_eq_right point, ite_eq_right point]
+        simp only [Bool.or_eq_true, not_or, Bool.not_eq_true, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none]
+          at point
+        obtain ⟨_, done, started⟩ := h.given item.key (offers_sourceOf offers point.1 point.2)
         rw [done, started]
 
 theorem Unmoved.trans {s t u : FlowDriverState} {a b : Arrivals} (first : Unmoved s t a) (same : a.core = b.core)
@@ -960,6 +1002,52 @@ theorem Calm.decided (s : FlowDriverState) (handles : List Nat) (known : List (K
     · exact has
     · exact absurd (by simp only [waits, Bool.true_and, List.any_eq_true]; exact ⟨o, oMem, has⟩) woken
 
+/-- A raise of the questions given wakes each `Arrivals` that waits with a source of the task, and
+leaves every other one as it was. -/
+theorem Calm.raiseAsks (s : FlowDriverState) (key : Key) (count : Nat) : Calm s (s.raiseAsks key count) := by
+  by_cases fewer : count ≤ s.asksGivenOf key
+  · have same : s.raiseAsks key count = s := by simp [FlowDriverState.raiseAsks, fewer]
+    rw [same]
+    exact Calm.still (Quiet.refl s) rfl rfl
+  · intro b mem waits
+    have madeIs : (s.raiseAsks key count).arrivalsMade = s.wake key := by
+      simp only [FlowDriverState.raiseAsks, fewer, ↓reduceIte]
+    have gaveIs : (s.raiseAsks key count).gave = s.gave ++ askItems key (s.asksGivenOf key) (count - s.asksGivenOf key) := by
+      simp only [FlowDriverState.raiseAsks, fewer, ↓reduceIte]
+    rw [madeIs] at mem
+    obtain ⟨held, unsourced⟩ := wake_calm s key mem waits
+    refine ⟨b, held, waits, rfl, ⟨rfl, fun _ _ => ⟨rfl, rfl, rfl⟩, ⟨_, gaveIs, fun item itemMem => ?_⟩⟩⟩
+    obtain ⟨n, _, rfl⟩ := List.mem_map.mp itemMem
+    exact unsourced
+
+theorem Calm.asked (s : FlowDriverState) (key : Key) : Calm s (s.asked key).1 := by
+  rw [asked_eq]
+  split
+  · exact AsksOnly.calm rfl
+  · exact (Calm.raiseAsks s key _).trans (AsksOnly.calm rfl)
+
+/-- A give of deadlines wakes each `Arrivals` that waits with one of them as a source, and leaves every
+other one as it was. -/
+theorem Calm.due (s : FlowDriverState) (ds : List Deadline) (reading : Option Time) : Calm s (s.due ds reading) := by
+  intro b mem waits
+  obtain ⟨b₀, held, rfl⟩ := List.mem_map.mp mem
+  by_cases woken : (b₀.waiting && ds.any fun d => b₀.sources.contains d.source) = true
+  · rw [ite_eq_left woken] at waits; cases waits
+  · rw [ite_eq_right woken] at waits ⊢
+    refine ⟨b₀, held, waits, rfl, ⟨rfl, fun _ _ => ⟨rfl, rfl, rfl⟩, ⟨ds.map (·.item), rfl, fun item mem => ?_⟩⟩⟩
+    obtain ⟨d, dMem, rfl⟩ := List.mem_map.mp mem
+    cases has : b₀.sources.contains d.source
+    · simpa [FlowDriverState.itemOf, Deadline.item, deadlineItem, Deadline.source] using has
+    · exact absurd (by simp only [waits, Bool.true_and, List.any_eq_true]; exact ⟨d, dMem, has⟩) woken
+
+/-- A deadline flow code makes wakes no `Arrivals` and leaves each as it was. -/
+theorem Calm.deadline (s : FlowDriverState) (call : FlowCallPath) (time : Time) (fresh : Bool) :
+    Calm s (s.deadline call time fresh).1 := by
+  have only := (deadline_only s call time fresh).1
+  have rows : (s.deadline call time fresh).1.emittedRows = s.emittedRows := by rw [only]
+  have started : (s.deadline call time fresh).1.startedKeys = s.startedKeys := by rw [only]
+  exact Calm.still (deadline_quiet s call time fresh) rows started
+
 /-- Each `Arrivals` that waits has what one that waits has (`waitsFor`). -/
 def WaitsDecided (s : FlowDriverState) : Prop :=
   ∀ a ∈ s.arrivalsMade, a.waiting = true → s.waitsFor a = true
@@ -1083,8 +1171,18 @@ theorem Reachable.waits_decided {replay : List (Key × Nat)} {s : FlowDriverStat
   | wait call key _ ih => exact ih.calm (Calm.still (wait_quiet _ _ _) (wait_rows _ _ _) (wait_startedKeys _ _ _))
   | waited call stop past _ ih =>
     exact ih.calm (Calm.still (waited_quiet _ _ _ _) (waited_rows _ _ _ _) (waited_startedKeys _ _ _ _))
-  | followUp result _ ih =>
-    exact ih.calm (Calm.still (followUp_quiet _ _ _) (followUp_rows _ _ _) (followUp_startedKeys _ _ _))
+  | @followUp s result _ ih =>
+    obtain ⟨t, quiet, eq⟩ := followUp_kept replay s result
+    have rows : t.emittedRows = s.emittedRows := by
+      have := followUp_rows replay s result
+      rw [eq] at this
+      exact this
+    have started : t.startedKeys = s.startedKeys := by
+      have := followUp_startedKeys replay s result
+      rw [eq] at this
+      exact this
+    rw [eq]
+    exact ih.calm ((Calm.still quiet rows started).trans (Calm.raiseAsks t _ _))
   | give reached ih => exact ih.calm (Calm.give reached.arrivalsHold.agree.readsCalm)
   | cancelled call reached ih => exact ih.calm (Calm.cancelled reached.arrivalsHold.agree.readsCalm call)
   | ended call how reached ih => exact ih.calm (Calm.ended reached.arrivalsHold call how)
@@ -1102,13 +1200,16 @@ theorem Reachable.waits_decided {replay : List (Key × Nat)} {s : FlowDriverStat
   | nextArrival env call id reached ih => exact ih.nextArrival reached.arrivalsHold.agree env call id
   | closeArrivals id reached ih => exact ih.calm (Calm.closeArrivals reached.arrivalsHold.agree id)
   | started key _ ih => exact ih.calm (Calm.started _ key)
-  | asked key _ ih => exact ih.calm (AsksOnly.calm (asked_only _ key))
+  | asked key _ ih => exact ih.calm (Calm.asked _ key)
   | iterateAsks call key _ ih => exact ih.calm (AsksOnly.calm (iterateAsks_only _ call key))
   | nextAsk call id _ ih => exact ih.calm (AsksOnly.calm (nextAsk_only _ call id))
   | closeAsks id _ ih => exact ih.calm (AsksOnly.calm (closeAsks_only _ id))
   | answer key number _ ih => exact ih.calm (AsksOnly.calm (answer_only _ key number))
   | awaitOutcome call handle key known _ ih => exact ih.calm (OutcomesOnly.calm (awaitOutcome_only _ call handle key known))
   | decided handles known _ ih => exact ih.calm (Calm.decided _ handles known)
+  | deadline call time fresh _ ih => exact ih.calm (Calm.deadline _ call time fresh)
+  | tick now _ ih => exact ih.calm (Calm.due _ _ _)
+  | dueRecorded _ ih => exact ih.calm (Calm.due _ _ _)
 
 /-- In every record the driver reaches, an `Arrivals` that waits is not one whose next read would
 not wait (`goesOn`): the driver wakes it as soon as it can take an item or must leave its record. -/

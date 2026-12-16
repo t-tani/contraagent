@@ -831,6 +831,12 @@ theorem Reachable.spendSince {cfg : PipelineConfig} {began : PipelineState} {ids
   | nextAsk env _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | closeAsks env _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | awaitOutcome env _ _ _ _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
+  | @deadline _ _ s env call seconds _ ih =>
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact ih
+    · exact ih.frame (drive_frame cfg env _ _ _)
+  | clock env _ ih => exact ih.frame (drive_frame cfg env _ _ _)
+  | dueRecorded env _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | readNotices _ _ ih => exact ih.frame ⟨rfl, rfl, fun _ runs => runs⟩
   | cancelTask env key reason _ _ ih => exact ih.frame (cancelTask_frame cfg env _ key reason)
   | @resume _ _ s env appending _ _ cut ih =>

@@ -343,6 +343,12 @@ theorem Reachable.since {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | nextAsk env _ _ _ ih => exact ih.drive env _ _
   | closeAsks env _ _ ih => exact ih.drive env _ _
   | awaitOutcome env _ _ _ _ _ _ ih => exact ih.drive env _ _
+  | @deadline _ _ s env call seconds _ ih =>
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact ih
+    · exact ih.drive env _ _
+  | clock env _ ih => exact ih.drive env _ _
+  | dueRecorded env _ ih => exact ih.drive env _ _
   | readNotices _ _ ih => exact ih.same rfl rfl rfl
   | cancelTask env key reason _ _ ih => exact ih.cancelTask env key reason
   | resume env appending _ _ _ _ => exact Since.fresh cfg _ rfl (resume_logsEnded cfg env appending _)

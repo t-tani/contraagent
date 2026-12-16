@@ -604,6 +604,12 @@ theorem Reachable.answersOk {cfg : PipelineConfig} {began : PipelineState} {ids 
   | nextAsk env _ _ reached ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
   | closeAsks env _ reached ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
   | awaitOutcome env _ _ _ reached _ _ ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
+  | @deadline _ _ s env call seconds reached ih =>
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact ih
+    · exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
+  | clock env reached ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
+  | dueRecorded env reached ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
   | readNotices _ reached ih => exact ih.frame (AnswerFrame.same reached.logsEnded rfl rfl fun _ => rfl)
   | cancelTask env key reason reached _ ih => exact ih.frame (AnswerFrame.cancelTask reached.logsEnded env key reason)
   | pass env reached ih => exact ih.frame (AnswerFrame.withQueue reached.logsEnded env _)
@@ -1305,6 +1311,17 @@ theorem Reachable.answersDriven {cfg : PipelineConfig} {began : PipelineState} {
   | awaitOutcome env _ _ _ reached _ _ ih =>
     exact ih.frame reached.answersOk (AnswerFrame.drive reached.logsEnded env _ _)
       (drive_answered cfg env _ _ _ (FlowDriverState.awaitOutcome_only _ _ _ _ _).asks.2.2.2)
+  | @deadline _ _ s env call seconds reached ih =>
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact ih
+    · exact ih.frame reached.answersOk (AnswerFrame.drive reached.logsEnded env _ _)
+        (drive_answered cfg env _ _ _ (FlowDriverState.deadline_only _ _ _ _).asks.2.2.2)
+  | clock env reached ih =>
+    exact ih.frame reached.answersOk (AnswerFrame.drive reached.logsEnded env _ _)
+      (drive_answered cfg env _ _ _ (FlowDriverState.due_only _ _ _).asks.2.2.2)
+  | dueRecorded env reached ih =>
+    exact ih.frame reached.answersOk (AnswerFrame.drive reached.logsEnded env _ _)
+      (drive_answered cfg env _ _ _ (FlowDriverState.due_only _ _ _).asks.2.2.2)
   | readNotices _ reached ih =>
     exact ih.frame reached.answersOk (AnswerFrame.same reached.logsEnded rfl rfl fun _ => rfl) rfl
   | cancelTask env key reason reached _ ih =>

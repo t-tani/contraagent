@@ -253,10 +253,10 @@ theorem closeStuck_covered {s : FlowDriverState} (numbered : Numbered s) (ready 
     (closes : (s.closeStuck ready).2 = true) :
     Numbered (s.closeStuck ready).1 ∧ Covered (s.closeStuck ready).1
       ∧ (s.closeStuck ready).1.answerable false = false := by
-  obtain ⟨_, _, results, replayed, opened, kept⟩ := closeStuck_quiet closes
+  obtain ⟨_, _, results, replayed, opened, kept, _⟩ := closeStuck_quiet closes
   refine ⟨numbered.closeStuck ready, ?_, ?_⟩
   all_goals unfold FlowDriverState.closeStuck at closes ⊢
-  all_goals by_cases quiet : (s.running == 0 || s.answerable ready) = true
+  all_goals by_cases quiet : (s.running == 0 || s.answerable ready || s.deadlinePending) = true
   all_goals simp only [quiet, ↓reduceIte, Bool.false_eq_true] at closes ⊢
   · intro after mem runs
     obtain ⟨before, held, rfl⟩ := List.mem_map.mp mem

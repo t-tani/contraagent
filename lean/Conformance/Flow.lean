@@ -24,23 +24,30 @@ open Lean (FromJson ToJson Json)
 open Contraagent
 
 /-- A source of an `Arrivals`: the `EmittedRows` of `rows`, the outcome of the `place`-th notice flow
-code sent the task of `outcome`, or the result of the task of `result`. -/
+code sent the task of `outcome`, the questions of the task of `asks`, the `place`-th deadline the flow
+call of id `deadline` made, or the result of the task of `result`. -/
 structure SourceSpec where
   rows : Option Nat := none
   result : Option String := none
   outcome : Option String := none
   place : Option Nat := none
+  asks : Option String := none
+  deadline : Option String := none
   deriving FromJson
 
 /-- An item of an `Arrivals`: a row of the task of `key` (`row`), the outcome of the `notice`-th
-notice flow code sent it (`notice`), or its result (`row` and `notice` are null); in a record, and in
+notice flow code sent it (`notice`), its question of number `ask`, the `deadline`-th deadline the
+flow call of id `call` made (with the empty key), or its result (all null); in a record, and in
 what the run answers of an item, with its mark (`mark`): a string, the id of the journal row of a
-result's attempt; a number, the life of a row; `{"notice": n}`, the number of the notice of an
-outcome. -/
+result's attempt; a number, the life of a row or a question; `{"notice": n}`, the number of the
+notice of an outcome; `{"deadline": n}`, the number of a deadline. -/
 structure ItemSpec where
   key : String
   row : Option Nat := none
   notice : Option Nat := none
+  ask : Option Nat := none
+  call : Option String := none
+  deadline : Option Nat := none
   mark : Option Json := none
   deriving FromJson
 
@@ -55,31 +62,39 @@ def markOfJson (json : Json) : Option ArrivalMark :=
     | .error _ =>
       match (json.getObjValAs? Nat "notice").toOption with
       | some n => some (.notice n)
-      | none => none
+      | none => ((json.getObjValAs? Nat "deadline").toOption).map .deadline
 
 def ItemSpec.markValue (spec : ItemSpec) : Option ArrivalMark :=
   spec.mark.bind markOfJson
 
 def SourceSpec.source (spec : SourceSpec) : ArrivalSource :=
-  match spec.rows, spec.outcome with
-  | some id, _ => .rows id
-  | none, some key => .outcome key (spec.place.getD 0)
-  | none, none => .result (spec.result.getD "")
+  match spec.rows, spec.outcome, spec.asks, spec.deadline with
+  | some id, _, _, _ => .rows id
+  | none, some key, _, _ => .outcome key (spec.place.getD 0)
+  | none, none, some key, _ => .asks key
+  | none, none, none, some call => .deadline call (spec.place.getD 0)
+  | none, none, none, none => .result (spec.result.getD "")
 
 def ItemSpec.item (spec : ItemSpec) : ArrivalItem :=
-  { key := spec.key, row := spec.row, notice := spec.notice }
+  { key := spec.key, row := spec.row, notice := spec.notice, ask := spec.ask,
+    deadline := spec.deadline.map fun n => (spec.call.getD "", n) }
 
-/-- An item as JSON: its key and its row, and the notice of an outcome, only for an outcome. -/
+/-- An item as JSON: its key and its row, and the notice of an outcome, the number of a question
+and the flow call and the number of a deadline, each only for such an item. -/
 def itemJson (item : ArrivalItem) : Json :=
-  match item.notice with
-  | some n => Json.mkObj [("key", item.key), ("row", match item.row with | some n => (n : Json) | none => Json.null),
-      ("notice", n)]
-  | none => Json.mkObj [("key", item.key), ("row", match item.row with | some n => (n : Json) | none => Json.null)]
+  let base := [("key", (item.key : Json)), ("row", match item.row with | some n => (n : Json) | none => Json.null)]
+  let notice := match item.notice with | some n => [("notice", (n : Json))] | none => []
+  let ask := match item.ask with | some n => [("ask", (n : Json))] | none => []
+  let deadline := match item.deadline with
+    | some d => [("call", (d.1 : Json)), ("deadline", (d.2 : Json))]
+    | none => []
+  Json.mkObj (base ++ notice ++ ask ++ deadline)
 
 def markJson : Option ArrivalMark → Json
   | some (.attempt id) => id
   | some (.life n) => n
   | some (.notice n) => Json.mkObj [("notice", n)]
+  | some (.deadline n) => Json.mkObj [("deadline", n)]
   | none => Json.null
 
 def arrivalsState : ArrivalsState → String
@@ -110,8 +125,10 @@ created the `EmittedRows` when it is missing, asks it for its next row) and `clo
 `sources`, given its record, `oracle`), `addSource` (with `arrivals`, the id of an `Arrivals`, and
 `source`), `nextArrival` (flow code in `call`, the flow call that created the `Arrivals` when it is
 missing, asks it for its next item, and the run marks the items of `marks` with theirs, any other
-with none), `closeArrivals` (with `arrivals`) and `started` (the queue started the task of `key`).
-A flow call is named by its id. -/
+with none), `closeArrivals` (with `arrivals`) and `started` (the queue started the task of `key`);
+`deadline` (flow code in `call` makes a deadline that passes at `time`; `flag`: the run wrote its
+row), `tick` (the run reads the clock at `time`) and `dueRecorded` (the records give the deadlines
+they name). A flow call is named by its id. -/
 structure Op where
   op : String
   parent : Option String
@@ -131,6 +148,7 @@ structure Op where
   asked : Option Nat := none
   asks : Option Nat := none
   question : Option Nat := none
+  time : Option Int := none
   deriving FromJson
 
 structure Scenario where
@@ -220,7 +238,8 @@ def step (sc : Scenario) (s : FlowDriverState) (op : Op) : FlowDriverState × Js
     let reader := call.getD (((s.arrivalsOf id).map (·.call)).getD [])
     let marks := op.marks.getD []
     let env : ArrivalsEnv :=
-      { markOf := fun item => ((marks.find? fun m => m.key == item.key && m.row == item.row).bind (·.markValue)) }
+      { markOf := fun item => ((marks.find? fun m => m.key == item.key && m.row == item.row && m.ask == item.ask
+          && m.deadline == item.deadline.map (·.2)).bind (·.markValue)) }
     let (s, got) := s.nextArrival env reader id
     (s, nextArrival got)
   | "closeArrivals" => (s.closeArrivals (op.arrivals.getD 0), Json.null)
@@ -241,6 +260,11 @@ def step (sc : Scenario) (s : FlowDriverState) (op : Op) : FlowDriverState × Js
     let (s, taken) := s.answer op.key (op.question.getD 0)
     (s, taken)
   | "waitsForTasks" => (s, s.waitsForTasks op.flag)
+  | "deadline" =>
+    let (s, number) := s.deadline (call.getD []) (op.time.getD 0) op.flag
+    (s, match number with | some n => (n : Json) | none => Json.null)
+  | "tick" => (s.tick (op.time.getD 0), Json.null)
+  | "dueRecorded" => (s.dueRecorded, Json.null)
   | _ => (s, "unknown call")
 
 /-- Play a scenario from its JSON: what each call answers, then the tasks given to the

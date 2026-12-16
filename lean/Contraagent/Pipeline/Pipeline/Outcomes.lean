@@ -600,6 +600,12 @@ theorem Reachable.ticketsSent {cfg : PipelineConfig} {began : PipelineState} {id
   | nextAsk env _ _ reached ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
   | closeAsks env _ reached ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
   | awaitOutcome env _ _ _ reached _ _ ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
+  | @deadline _ _ s env call seconds reached ih =>
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact ih
+    · exact (NotesStep.drive env reached.logsEnded _ _).2 ih
+  | clock env reached ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
+  | dueRecorded env reached ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
   | readNotices _ _ ih => exact ih
   | cancelTask env key reason reached _ ih => exact (NotesStep.cancelTask env reached.logsEnded key reason).2 ih
   | resume _ _ _ _ _ => intro i note n held; simp [PipelineState.resume] at held
@@ -1084,6 +1090,12 @@ theorem Reachable.unplaced {cfg : PipelineConfig} {began : PipelineState} {ids :
   | nextAsk env _ _ _ ih => exact ih.drive ‹Reachable cfg _ _ _›.logsEnded cfg env _ _
   | closeAsks env _ _ ih => exact ih.drive ‹Reachable cfg _ _ _›.logsEnded cfg env _ _
   | awaitOutcome env _ _ _ reached _ _ ih => exact ih.drive reached.logsEnded cfg env _ _
+  | @deadline _ _ s env call seconds reached ih =>
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact ih
+    · exact ih.drive reached.logsEnded cfg env _ _
+  | clock env reached ih => exact ih.drive reached.logsEnded cfg env _ _
+  | dueRecorded env reached ih => exact ih.drive reached.logsEnded cfg env _ _
   | readNotices _ _ ih => exact ih
   | cancelTask env key reason reached _ ih => exact ih.cancelTask reached.logsEnded cfg env key reason
   | resume _ _ _ _ _ => intro i note held; simp [PipelineState.resume] at held
@@ -1287,6 +1299,12 @@ theorem Reachable.inOrder {cfg : PipelineConfig} {began : PipelineState} {ids : 
   | nextAsk env _ _ _ ih => exact ih.drive cfg env _ _
   | closeAsks env _ _ ih => exact ih.drive cfg env _ _
   | awaitOutcome env _ _ _ _ _ _ ih => exact ih.drive cfg env _ _
+  | @deadline _ _ s env call seconds _ ih =>
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact ih
+    · exact ih.drive cfg env _ _
+  | clock env _ ih => exact ih.drive cfg env _ _
+  | dueRecorded env _ ih => exact ih.drive cfg env _ _
   | readNotices _ _ ih => exact ih
   | cancelTask env key reason _ _ ih => exact ih.cancelTask cfg env key reason
   | resume _ _ _ _ _ => intro i j first later _ atI; simp [PipelineState.resume] at atI

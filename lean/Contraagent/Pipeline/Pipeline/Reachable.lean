@@ -21,7 +21,11 @@ of flow code for the outcome of a notice it sent (`awaitOutcome`), and the run's
 log as the queue's poll reads it (`readNotices`); a cancel of flow code, for any reason, of a task the
 graph holds, through what its task call returned (`cancelTask`, `Pending.cancel`), whose row's append
 fails or not as the outside answers (`PipelineEnv.cancelFails`); the stop of the run (`stop`), after
-which the run records no cancel; or a resume, which begins an invocation that does not stop. The journal row of a result the queue reports reaches the disk whole,
+which the run records no cancel; a deadline flow code makes in a flow call, whose row's append fails
+or not as the outside answers (`deadline`, `PipelineEnv.deadlineFails`); a reading of the clock, at
+any time the outside answers (`clock`, `PipelineEnv.now`), which gives every deadline whose time
+passed; the give of the deadlines the records of the `Arrivals` name at their places, which reads
+no clock (`dueRecorded`); or a resume, which begins an invocation that does not stop. The journal row of a result the queue reports reaches the disk whole,
 or, when a full disk cuts the write, in part, and the run goes on (`PipelineEnv.written`). A
 resume may follow a power loss that cut the appends under way: of the journal, the row of an
 attempt of a task that ran; of the notices logs, the emitted rows logs, the spend log and the
@@ -91,14 +95,32 @@ namespace Contraagent
 
 namespace PipelineState
 
-/-- What flow code may add as a source of an `Arrivals`: the result of a task the graph holds,
-through what a task call returned (`Pending`); the outcome of a notice flow code sent in the
-invocation, of a key of a task the graph holds, through the handle `Pending.notify` returned
-(`notesTo`); or any `EmittedRows`, which the driver checks. -/
+/-- What flow code may add as a source of an `Arrivals`: the result or the questions of a task the
+graph holds, through what a task call returned (`Pending`, `Pending.asks()`); the outcome of a notice
+flow code sent in the invocation, of a key of a task the graph holds, through the handle
+`Pending.notify` returned (`notesTo`); or any `EmittedRows` and any deadline, which the driver
+checks. -/
 def Sourced (s : PipelineState) : ArrivalSource → Prop
   | .rows _ => True
   | .result key => key ∈ s.graph.nodes.map (·.key)
   | .outcome key place => key ∈ s.graph.nodes.map (·.key) ∧ place < (s.notesTo key).length
+  | .asks key => key ∈ s.graph.nodes.map (·.key)
+  | .deadline _ _ => True
+
+/-- A deadline flow code makes changes nothing, or is a call of the driver (`FlowDriver.deadline`)
+that the run follows as it follows any (`drive`). -/
+theorem deadline_cases (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (call : FlowCallPath)
+    (seconds : Duration) :
+    s.deadline cfg env call seconds = s
+      ∨ ∃ time fresh, s.deadline cfg env call seconds = s.drive cfg env (s.driver.deadline call time fresh).1 := by
+  unfold PipelineState.deadline
+  split
+  · exact .inl rfl
+  · split
+    · exact .inr ⟨_, _, rfl⟩
+    · split
+      · exact .inl rfl
+      · exact .inr ⟨_, _, rfl⟩
 
 /-- The state of a run that begins: no file, and the run spend cap of the run, nothing spent. -/
 def initial (cfg : PipelineConfig) : PipelineState := { runSpend := { cap := cfg.maxRunSpend } }
@@ -242,6 +264,12 @@ inductive Reachable (cfg : PipelineConfig) : PipelineState → List Task → Pip
   | cancelTask {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) (key : Key)
       (reason : String) : Reachable cfg began ids s → key ∈ s.graph.nodes.map (·.key) →
       Reachable cfg began ids (s.cancelTask cfg env key reason).1
+  | deadline {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) (call : FlowCallPath)
+      (seconds : Duration) : Reachable cfg began ids s → Reachable cfg began ids (s.deadline cfg env call seconds)
+  | clock {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) :
+      Reachable cfg began ids s → Reachable cfg began ids (s.drive cfg env (s.driver.tick env.now))
+  | dueRecorded {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) :
+      Reachable cfg began ids s → Reachable cfg began ids (s.drive cfg env s.driver.dueRecorded)
   | resume {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
       (appending : Option TaskResult) : Reachable cfg began ids s →
       (∀ r, appending = some r → ∃ e ∈ s.queue.running, r.task = e.task) → s.CutWrites cfg env appending →

@@ -183,6 +183,13 @@ every invocation of the run. It begins a new queue, a new driver and a new graph
 builds again, and closes every notices log, before anything is queued. A journal that cannot be
 read stops the run (`Journal.read`, `foundRows`): no invocation begins.
 
+Flow code makes a deadline in a flow call (`deadline`, `contraagent.deadline`): its time is that
+the rows of the deadlines read as the invocation began hold for the flow call and its number
+(`deadlineRecords`, `deadlineOf`), else the clock's reading and the seconds, and then the run appends
+its row before the deadline exists (`withDriver`), or makes none when the append fails
+(`PipelineEnv.deadlineFails`). The run reads the clock at any time the outside answers
+(`FlowDriver.tick`), and lets the records give the deadlines they name (`FlowDriver.dueRecorded`).
+
 A cancel is a fact the run records (`cancelTask`). Flow code cancels a task through what its task
 call returned (`Pending.cancel(reason)`), and the driver cancels a `Task.cancellable` task that no
 flow call waits for any more, for the reason `unawaited` (`cancelOne`); the run does both alike. It
@@ -220,7 +227,7 @@ fails is described as one that writes its `began` row whole or nothing
 (`PipelineEnv.beginFails`, `PipelineEnv.beganWritten`), an answer of flow code whose append
 fails as a step that changes nothing (`answerFailed`), a cancel's row whose append fails as one that
 appends nothing (`PipelineEnv.cancelFails`; the code truncates the log back), a power loss that cuts
-the write of a cancel's row, an answer with no value whose append
+the write of a cancel's row or of a deadline's row, an answer with no value whose append
 fails as one that appends nothing (`pollAsk`'s `written`, `closeAsked`'s `lost`), and the append of
 the notices of flow code the run held as one that appends nothing (`PipelineEnv.placeFails`); a
 marker that
@@ -263,6 +270,7 @@ structure PipelineConfig where
   emittedFormat : RowFormat EmittedRow
   spendFormat : RowFormat SpendRow
   arrivalsFormat : RowFormat ArrivalRow
+  deadlineFormat : RowFormat DeadlineRow
   cancelFormat : RowFormat CancelRow
   emits : Key → Bool
   maxEmitted : Key → Option Nat
@@ -300,7 +308,10 @@ whether the append of the rows of the notices of flow code the run holds for it 
 goes on (a full disk); the run writes them as one append, so none of them is a row of the log
 (`place`). `cancelFails key`: as the run cancels the task of `key` in the step, whether the append of
 the cancel's row to the cancels log fails while the run goes on (a full disk); the run then truncates
-the log to the length it had, so it gains no line, and tells the queue nothing (`cancelTask`). -/
+the log to the length it had, so it gains no line, and tells the queue nothing (`cancelTask`).
+`deadlineFails`: as flow code makes a deadline whose time no record holds, whether the append of the
+deadline's row fails (a full disk): the run makes no deadline, and flow code's call raises
+(`deadline`). -/
 structure PipelineEnv where
   queue : QueueEnv
   now : Time
@@ -321,6 +332,7 @@ structure PipelineEnv where
   beganWritten : Key → Bool := fun _ => false
   placeFails : Key → Bool := fun _ => false
   cancelFails : Key → Bool := fun _ => false
+  deadlineFails : Bool := false
 
 /-- A notice flow code sent the task of `key` in the current invocation, as the run keeps it for
 flow code to await (`NoticeHandle`): its id and its text, and `ticket`, its number in the key's
@@ -362,7 +374,8 @@ its notices log the run read in the current invocation, the first ones (`readNot
 cancels log, `cancels.jsonl` (`Runs/Cancels.lean`). `stopping`: the run is stopping, from the step that
 stops it (`stop`: a signal, `contraagent stop`, or the cut of the run's end) to the end of the
 invocation; the run records no cancel while it stops (`cancelTask`), so what its teardown stops is no
-cancel. -/
+cancel. `deadlines`: the deadlines log, `deadlines.jsonl` (`DeadlineRow`); `deadlineRecords`, its
+rows as the current invocation began, which give a deadline made again its time (`deadlineOf`). -/
 structure PipelineState where
   queue : QueueState := {}
   driver : FlowDriverState := ({} : FlowDriverState).attach
@@ -386,6 +399,8 @@ structure PipelineState where
   noticesRead : List (Key × Nat) := []
   cancels : Log := {}
   stopping : Bool := false
+  deadlines : Log := {}
+  deadlineRecords : List DeadlineRow := []
   deriving Repr
 
 /-- What the graph decides of a task (`GraphNode.task`): its kind, its unit, its key, the tasks
@@ -876,11 +891,15 @@ def freshRows (s : PipelineState) (driver : FlowDriverState) : List ArrivalRow :
 record (`freshRows`) are appended to the arrivals log, every byte of them, before the item reaches
 the flow code; or, when the outside answers that the append fails while the run goes on
 (`PipelineEnv.arrivalsFail`, a full disk), none of them is, and the run writes no later row of
-their `Arrivals` in the invocation (`arrivalsLost`, with the place of the row it lost). -/
+their `Arrivals` in the invocation (`arrivalsLost`, with the place of the row it lost). The row of
+each deadline the driver took to record (`FlowDriverState.deadlineRows`) is appended to the deadlines
+log, every byte of it, before the deadline exists (`deadline` decides whether it may). -/
 abbrev withDriver (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (driver : FlowDriverState) :
     PipelineState :=
   { s with
     driver := driver
+    deadlines := s.deadlines.changeRows cfg.deadlineFormat fun rows =>
+      rows ++ (driver.deadlineRows.take (driver.deadlineRows.length - s.driver.deadlineRows.length)).reverse
     arrivals := if env.arrivalsFail then s.arrivals
       else s.arrivals.changeRows cfg.arrivalsFormat fun rows => rows ++ s.freshRows driver
     arrivalsLost := if env.arrivalsFail then
@@ -901,6 +920,23 @@ def drive (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (driver
   let s := s.withDriver cfg env driver
   let s := s.withQueue cfg env (extend (s.queueEnv cfg env) s.queue (made.filter fun task => sent.contains task.key))
   cancels.foldl (cancelOne cfg env) s
+
+/-- Flow code in the flow call `call` makes a deadline of `seconds` (`contraagent.deadline`), as the
+clock reads `env.now`: the next deadline of the flow call. When the rows of the deadlines read as the
+invocation began hold its time (`deadlineOf`), it passes then, and the run writes nothing. Else it
+passes `seconds` after `env.now`, and the run appends its row before the deadline exists
+(`withDriver`); when the append fails (`PipelineEnv.deadlineFails`, a full disk), nothing changes:
+no deadline is made, and flow code's call raises. Outside any flow call nothing changes. -/
+def deadline (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (call : FlowCallPath) (seconds : Duration) :
+    PipelineState :=
+  match s.driver.callOf call with
+  | none => s
+  | some found =>
+    match deadlineOf s.deadlineRecords call.id found.deadlines with
+    | some time => s.drive cfg env (s.driver.deadline call time false).1
+    | none =>
+      if env.deadlineFails then s
+      else s.drive cfg env (s.driver.deadline call (env.now + seconds) true).1
 
 /-- What the graph does with a task call of flow code in the flow call `call` (`Graph.add`):
 the graph after it, and the task it holds for the call or why it refuses it. -/
@@ -1120,7 +1156,9 @@ def resume (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appen
     attempted := []
     notes := []
     noticesRead := []
-    stopping := false }
+    stopping := false
+    deadlines := s.deadlines.endLine
+    deadlineRecords := s.deadlines.endLine.rows cfg.deadlineFormat }
 
 /-- The run begins to stop (`_Wiring.stop`): a signal, `contraagent stop`, or the cut of the run's end.
 Its teardown follows as the steps the run makes: the flow calls are cancelled and closed
@@ -1259,11 +1297,12 @@ def noticeMark (s : PipelineState) (key : Key) (place : Nat) : Option ArrivalMar
   | _ => none
 
 /-- The mark of what an item of an `Arrivals` is of, as the run knows it (`_Wiring.mark_of`): of an
-outcome, the notice it is of, by its number in the task's notices log (`noticeMark`); of a task the
-resume skipped, the id of its last journal row as the invocation began (`lastRows`), for its result,
-and the life that row names, for its rows; of any other, the id of the journal row the run made of
-its last attempt in the current invocation, written or not (`attempted`), for its result, and the
-life of its emitted rows that began in the current invocation (`lifeOf`), for its rows. The number of
+outcome, the notice it is of, by its number in the task's notices log (`noticeMark`); of a deadline,
+its number among the deadlines its flow call made; of a task the resume skipped, the id of its last
+journal row as the invocation began (`lastRows`), for its result, and the life that row names, for
+its rows and its questions; of any other, the id of the journal row the run made of its last attempt
+in the current invocation, written or not (`attempted`), for its result, and the life of its emitted
+rows that began in the current invocation (`lifeOf`), for its rows and its questions. The number of
 a notice names it in every invocation: a log keeps its rows, and a notice of flow code with an id,
 sent again in a resume to a task the resume skipped, takes effect in the life of the task's record,
 which holds the notice of that id, so it gets that notice's number (`Notices.notify`); a notice with
@@ -1272,14 +1311,17 @@ def markOf (s : PipelineState) (cfg : PipelineConfig) (item : ArrivalItem) : Opt
   match item.notice with
   | some place => s.noticeMark item.key place
   | none =>
-    if s.skippedKey item.key then
-      match item.row with
-      | some _ => ((s.lastRows.find? (·.key == item.key)).bind (·.emittedLife)).map .life
-      | none => (s.lastRows.find? (·.key == item.key)).map fun row => .attempt row.attemptId
-    else
-      match item.row with
-      | some _ => (s.lifeOf cfg item.key).map .life
-      | none => (s.attempted.lookup item.key).map .attempt
+    match item.deadline with
+    | some d => some (.deadline d.2)
+    | none =>
+      if s.skippedKey item.key then
+        match item.row, item.ask with
+        | none, none => (s.lastRows.find? (·.key == item.key)).map fun row => .attempt row.attemptId
+        | _, _ => ((s.lastRows.find? (·.key == item.key)).bind (·.emittedLife)).map .life
+      else
+        match item.row, item.ask with
+        | none, none => (s.attempted.lookup item.key).map .attempt
+        | _, _ => (s.lifeOf cfg item.key).map .life
 
 /-- What the run answers a read of an `Arrivals`: the mark of each item (`markOf`). -/
 def arrivalsEnv (s : PipelineState) (cfg : PipelineConfig) : ArrivalsEnv :=

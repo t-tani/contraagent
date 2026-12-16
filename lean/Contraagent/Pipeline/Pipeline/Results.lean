@@ -210,6 +210,12 @@ theorem Reachable.drawn {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | awaitOutcome _ _ _ _ _ _ _ ih => rw [drive_graph]; exact ih
   | readNotices _ _ ih => exact ih
   | cancelTask env key reason _ _ ih => rw [cancelTask_graph]; exact ih
+  | @deadline _ _ s env call seconds _ ih =>
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact ih
+    · rw [drive_graph]; exact ih
+  | clock _ _ ih => rw [drive_graph]; exact ih
+  | dueRecorded _ _ ih => rw [drive_graph]; exact ih
   | resume _ _ => rfl
 
 /-- In every state a run reaches, the ids `uuid4` made in the current invocation are of keys
@@ -954,9 +960,9 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | @arrivals _ _ s env call sources reached holds ih =>
     intro apart
     have wired := ih apart
-    have known : ∀ source ∈ sources, ∀ key, s.driver.sourceKey source = some key →
+    have known : ∀ source ∈ sources, source.ofTask = true → ∀ key, s.driver.sourceKey source = some key →
         key ∈ s.driver.queuedKeys ∨ s.driver.isDone key = true := by
-      intro source mem key keyed
+      intro source mem task key keyed
       cases source with
       | rows i => exact reached.components.driver.rows_known i key keyed
       | result k =>
@@ -966,10 +972,12 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
         refine Or.inl ?_
         rw [← reached.components.driver.sent_all wired.attached, List.mem_reverse, ← its]
         exact wired.held node nodeMem
-      | outcome k place =>
+      | outcome k place => cases task
+      | deadline c n => cases task
+      | asks k =>
         simp only [FlowDriverState.sourceKey, Option.some.injEq] at keyed
         subst keyed
-        obtain ⟨node, nodeMem, its⟩ := List.mem_map.mp (holds (.outcome k place) mem).1
+        obtain ⟨node, nodeMem, its⟩ := List.mem_map.mp (holds (.asks k) mem)
         refine Or.inl ?_
         rw [← reached.components.driver.sent_all wired.attached, List.mem_reverse, ← its]
         exact wired.held node nodeMem
@@ -978,8 +986,9 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | @addSource _ _ s env id source reached holds ih =>
     intro apart
     have wired := ih apart
-    have known : ∀ key, s.driver.sourceKey source = some key → key ∈ s.driver.queuedKeys ∨ s.driver.isDone key = true := by
-      intro key keyed
+    have known : source.ofTask = true → ∀ key, s.driver.sourceKey source = some key →
+        key ∈ s.driver.queuedKeys ∨ s.driver.isDone key = true := by
+      intro task key keyed
       cases source with
       | rows i => exact reached.components.driver.rows_known i key keyed
       | result k =>
@@ -989,10 +998,12 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
         refine Or.inl ?_
         rw [← reached.components.driver.sent_all wired.attached, List.mem_reverse, ← its]
         exact wired.held node nodeMem
-      | outcome k place =>
+      | outcome k place => cases task
+      | deadline c n => cases task
+      | asks k =>
         simp only [FlowDriverState.sourceKey, Option.some.injEq] at keyed
         subst keyed
-        obtain ⟨node, nodeMem, its⟩ := List.mem_map.mp (show k ∈ s.graph.nodes.map (·.key) from holds.1)
+        obtain ⟨node, nodeMem, its⟩ := List.mem_map.mp (show k ∈ s.graph.nodes.map (·.key) from holds)
         refine Or.inl ?_
         rw [← reached.components.driver.sent_all wired.attached, List.mem_reverse, ← its]
         exact wired.held node nodeMem
@@ -1057,6 +1068,21 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
       (FlowDriverState.OutcomesOnly.frame only).toSameRows
   | readNotices key _ ih => intro apart; exact (ih apart).readNotices key
   | cancelTask env key reason _ _ ih => intro apart; exact (ih apart).cancelTask env key reason
+  | @deadline _ _ s env call seconds _ ih =>
+    intro apart
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact ih apart
+    · have only := (FlowDriverState.deadline_only s.driver call time fresh).1
+      exact (ih apart).driveSame env (by rw [only]) (FlowDriverState.Grows.same (by rw [only]) (by rw [only]) (by rw [only]))
+        (FlowDriverState.DeadlineOnly.frame (FlowDriverState.deadline_only _ _ _ _)).toSameRows
+  | clock env _ ih =>
+    intro apart
+    exact (ih apart).driveSame env rfl (FlowDriverState.Grows.same rfl rfl rfl)
+      (FlowDriverState.DecidedOnly.frame (FlowDriverState.due_only _ _ _)).toSameRows
+  | dueRecorded env _ ih =>
+    intro apart
+    exact (ih apart).driveSame env rfl (FlowDriverState.Grows.same rfl rfl rfl)
+      (FlowDriverState.DecidedOnly.frame (FlowDriverState.due_only _ _ _)).toSameRows
   | resume _ _ => intro _; exact wired_fresh _ rfl rfl rfl rfl
 
 /-! ## The queue holds the graph's tasks, and each key's result reaches the driver once -/

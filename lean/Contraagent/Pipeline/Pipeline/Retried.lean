@@ -166,6 +166,10 @@ theorem Reachable.results_kept {cfg : PipelineConfig} {began : PipelineState} {i
   | resume _ _ _ _ _ _ => intro _ _ mem; cases mem
   | readNotices _ _ ih => exact ih
   | cancelTask env key reason _ _ ih => exact ih.cancelTask env key reason
+  | @deadline _ _ s env call seconds _ ih =>
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact ih
+    · exact ih.drive _ _ _
   | _ => rename_i ih; exact ih.drive _ _ _
 
 /-- In every state a run reaches, when the ids `uuid4` made in the current invocation do not

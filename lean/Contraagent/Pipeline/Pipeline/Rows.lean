@@ -406,6 +406,12 @@ theorem Reachable.starts {cfg : PipelineConfig} {began : PipelineState} {ids : L
   | nextAsk env _ _ _ ih => exact ih.drive env _ _
   | closeAsks env _ _ ih => exact ih.drive env _ _
   | awaitOutcome env _ _ _ _ _ _ ih => exact ih.drive env _ _
+  | @deadline _ _ s env call seconds _ ih =>
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact ih
+    · exact ih.drive env _ _
+  | clock env _ ih => exact ih.drive env _ _
+  | dueRecorded env _ ih => exact ih.drive env _ _
   | readNotices _ _ ih => exact ih.later rfl (Extends.same rfl rfl rfl)
   | cancelTask env key reason _ _ ih => exact ih.cancelTask env key reason
   | resume env appending _ _ _ _ => exact QueueState.starts_empty (Accepted _ cfg)
@@ -1510,6 +1516,23 @@ theorem Reachable.rows {cfg : PipelineConfig} {began : PipelineState} {ids : Lis
     intro apart
     exact RowsOk.drive cfg env _
       ((ih reached apart).sameRows (FlowDriverState.OutcomesOnly.frame (FlowDriverState.awaitOutcome_only _ _ _ _ _)).toSameRows)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | @deadline _ _ s env call seconds reached ih =>
+    intro apart
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq] at reachedRows ⊢
+    · exact ih reached apart
+    · exact RowsOk.drive cfg env _
+        ((ih reached apart).sameRows (FlowDriverState.DeadlineOnly.frame (FlowDriverState.deadline_only _ _ _ _)).toSameRows)
+        (reachedRows.logOk apart) (List.suffix_refl _)
+  | clock env reached ih =>
+    intro apart
+    exact RowsOk.drive cfg env _
+      ((ih reached apart).sameRows (FlowDriverState.DecidedOnly.frame (FlowDriverState.due_only _ _ _)).toSameRows)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | dueRecorded env reached ih =>
+    intro apart
+    exact RowsOk.drive cfg env _
+      ((ih reached apart).sameRows (FlowDriverState.DecidedOnly.frame (FlowDriverState.due_only _ _ _)).toSameRows)
       (reachedRows.logOk apart) (List.suffix_refl _)
   | readNotices key reached ih => intro apart; exact (ih reached apart).readNotices key
   | cancelTask env key reason reached _ ih =>

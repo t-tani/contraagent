@@ -278,6 +278,10 @@ theorem Reachable.cancels_grow {cfg : PipelineConfig} {began : PipelineState} {i
   | readNotices _ _ ih => exact grown_same ih rfl
   | @cancelTask _ _ s env key reason reached _ ih => exact ih.trans (cancelTask_grows env reached.cancelsOk key reason)
   | resume _ _ _ _ _ _ => exact List.prefix_refl _
+  | @deadline _ _ s env call seconds reached ih =>
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact ih
+    · exact ih.trans (drive_grows _ reached.cancelsOk _ _)
   | _ => rename_i ih; exact ih.trans (drive_grows _ (‹Reachable cfg _ _ _›).cancelsOk _ _)
 
 /-- In every state an invocation reaches, a cancel that the cancels log recorded as the invocation began
@@ -477,6 +481,10 @@ theorem Reachable.marked {cfg : PipelineConfig} {began : PipelineState} {ids : L
   | stop _ ih => exact ih.same rfl rfl
   | cancelTask env key reason reached _ ih => exact ih.cancelTask reached.cancelsOk reached.components.queue env key reason
   | resume _ _ _ _ _ _ => intro e mem; cases mem
+  | @deadline _ _ s env call seconds reached ih =>
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact ih
+    · exact ih.drive reached.cancelsOk reached.components.queue _ _ _
   | _ =>
     rename_i ih
     exact ih.drive (‹Reachable cfg _ _ _›).cancelsOk (‹Reachable cfg _ _ _›).components.queue _ _ _

@@ -553,6 +553,13 @@ theorem Numbered.arrivals {s : FlowDriverState} (h : Numbered s) (call : FlowCal
     exact (h.setCall call (fun c => { c with arrivals := c.arrivals + 1 }) fun _ => ⟨rfl, rfl, rfl⟩).same
       (s' := s.openArrivals call oracle marks found.arrivals) rfl rfl rfl
 
+theorem Numbered.deadline {s : FlowDriverState} (h : Numbered s) (call : FlowCallPath) (time : Time) (fresh : Bool) :
+    Numbered (s.deadline call time fresh).1 := by
+  unfold FlowDriverState.deadline
+  split
+  · exact h
+  · exact (h.setCall call (fun c => { c with deadlines := c.deadlines + 1 }) fun _ => ⟨rfl, rfl, rfl⟩).same rfl rfl rfl
+
 theorem Numbered.letGo {s : FlowDriverState} (h : Numbered s) (key : Key) : Numbered (s.letGo key) := by
   rcases letGo_cases s key with eq | ⟨_, _, eq⟩ <;> rw [eq]
   · exact h
@@ -616,6 +623,9 @@ theorem Reachable.numbered {replay : List (Key × Nat)} {s : FlowDriverState} (h
   | answer key number _ ih => exact ih.same rfl rfl rfl
   | awaitOutcome call handle key known _ ih => rw [awaitOutcome_only _ call handle key known]; exact ih.same rfl rfl rfl
   | decided handles known _ ih => exact ih.same rfl rfl rfl
+  | deadline call time fresh _ ih => exact ih.deadline call time fresh
+  | tick now _ ih => exact ih.same rfl rfl rfl
+  | dueRecorded _ ih => exact ih.same rfl rfl rfl
 
 /-- No two flow calls have one path, and so none have one id. -/
 theorem Reachable.calls_distinct {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s) :

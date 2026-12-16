@@ -15,8 +15,11 @@ accepted a task of every key the driver gave it (`Wired.queued`), a task the que
 held or finished (`Contraagent.Reachable.idsOnce`), and the result of each task that finished
 reached the driver (`Wired.results`) and, kept no more, was given to the flow code, which makes
 its key done. A task that finished is of the key of the task the queue accepted with its id,
-when the ids `uuid4` made in the invocation do not collide. So once the driver keeps no row either, one settle ends every flow call, unless flow code
-creates a task or a flow call in it (`Reachable.settles`, with the driver's `settle_ends`).
+when the ids `uuid4` made in the invocation do not collide. So once the driver keeps no row either, and
+no open `Arrivals` waits for a deadline the clock is still to give, one settle ends every flow call,
+unless flow code creates a task or a flow call in it (`Reachable.settles`, with the driver's
+`settle_ends`). A flow call that waits for a deadline is not stuck: the clock step gives the deadline
+once its time passes, and wakes it (`Pipeline/Pipeline/Deadlines.lean`).
 
 A run whose flow code creates a bounded number of tasks and of flow calls, and whose tasks
 emit a bounded number of rows, therefore ends: the queue's own work and the driver's are
@@ -84,7 +87,7 @@ theorem Reachable.settles {cfg : PipelineConfig} {began : PipelineState} {ids : 
     {s : PipelineState} (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup)
     (queued : s.queue.queued = []) (running : s.queue.running = []) (settling : s.queue.settling = [])
     (results : s.driver.results = []) (replayed : s.driver.replayed = []) (kept : s.driver.emittedKept = [])
-    (alive : s.driver.alive = true) :
+    (alive : s.driver.alive = true) (deadlines : s.driver.deadlinePending = false) :
     (s.driver.closeStuck false).2 = true
       ∧ ∀ t, FlowDriverState.Unwinds (s.driver.closeStuck false).1 t → (t.endStuck false).alive = false := by
   have closes : (s.driver.closeStuck false).2 = true := by
@@ -94,7 +97,7 @@ theorem Reachable.settles {cfg : PipelineConfig} {began : PipelineState} {ids : 
       have positive : s.driver.running > 0 := by simpa using alive
       simp
       omega
-    simp [FlowDriverState.closeStuck, FlowDriverState.answerable, results, replayed, opened, runs, kept]
+    simp [FlowDriverState.closeStuck, FlowDriverState.answerable, results, replayed, opened, runs, kept, deadlines]
   exact ⟨closes, fun t turn => FlowDriverState.settle_ends h.components.driver false closes turn⟩
 
 end PipelineState

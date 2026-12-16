@@ -371,13 +371,16 @@ theorem Reachable.done_given {replay : List (Key × Nat)} {s : FlowDriverState} 
   | nextArrival env call id _ ih => exact same ih (nextArrival_frame _ env call id).toSameRows
   | closeArrivals id _ ih => exact same ih (closeArrivals_frame _ id).toSameRows
   | started key _ ih => exact same ih (started_frame _ key).toSameRows
-  | asked key _ ih => exact same ih (AsksOnly.frame (asked_only _ key)).toSameRows
+  | asked key _ ih => exact same ih (AskedOnly.frame (asked_only _ key)).toSameRows
   | iterateAsks call key _ ih => exact same ih (AsksOnly.frame (iterateAsks_only _ call key)).toSameRows
   | nextAsk call id _ ih => exact same ih (AsksOnly.frame (nextAsk_only _ call id)).toSameRows
   | closeAsks id _ ih => exact same ih (AsksOnly.frame (closeAsks_only _ id)).toSameRows
   | answer key number _ ih => exact same ih (AsksOnly.frame (answer_only _ key number)).toSameRows
   | awaitOutcome call handle key known _ ih => exact same ih (OutcomesOnly.frame (awaitOutcome_only _ call handle key known)).toSameRows
   | decided handles known _ ih => exact same ih (DecidedOnly.frame (decided_only _ handles known)).toSameRows
+  | deadline call time fresh _ ih => exact same ih (DeadlineOnly.frame (deadline_only _ call time fresh)).toSameRows
+  | tick now _ ih => exact same ih (DecidedOnly.frame (due_only _ _ _)).toSameRows
+  | dueRecorded _ ih => exact same ih (DecidedOnly.frame (due_only _ _ _)).toSameRows
 
 /-- In every record the driver reaches whose `resultKeys` hold no key twice, every result
 given counts no row that was not given, and of each key the driver keeps at most one result
@@ -435,13 +438,16 @@ theorem Reachable.single {replay : List (Key × Nat)} {s : FlowDriverState} (h :
   | nextArrival env call id _ ih => exact same ih (nextArrival_frame _ env call id).toSameRows
   | closeArrivals id _ ih => exact same ih (closeArrivals_frame _ id).toSameRows
   | started key _ ih => exact same ih (started_frame _ key).toSameRows
-  | asked key _ ih => exact same ih (AsksOnly.frame (asked_only _ key)).toSameRows
+  | asked key _ ih => exact same ih (AskedOnly.frame (asked_only _ key)).toSameRows
   | iterateAsks call key _ ih => exact same ih (AsksOnly.frame (iterateAsks_only _ call key)).toSameRows
   | nextAsk call id _ ih => exact same ih (AsksOnly.frame (nextAsk_only _ call id)).toSameRows
   | closeAsks id _ ih => exact same ih (AsksOnly.frame (closeAsks_only _ id)).toSameRows
   | answer key number _ ih => exact same ih (AsksOnly.frame (answer_only _ key number)).toSameRows
   | awaitOutcome call handle key known _ ih => exact same ih (OutcomesOnly.frame (awaitOutcome_only _ call handle key known)).toSameRows
   | decided handles known _ ih => exact same ih (DecidedOnly.frame (decided_only _ handles known)).toSameRows
+  | deadline call time fresh _ ih => exact same ih (DeadlineOnly.frame (deadline_only _ call time fresh)).toSameRows
+  | tick now _ ih => exact same ih (DecidedOnly.frame (due_only _ _ _)).toSameRows
+  | dueRecorded _ ih => exact same ih (DecidedOnly.frame (due_only _ _ _)).toSameRows
 
 /-- In a record the driver reaches whose queue gave it at most one result of each key, every
 result given to the flow code counts no row that was not given to it. -/
