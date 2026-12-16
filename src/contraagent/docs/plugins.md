@@ -178,7 +178,7 @@ replace the plugin's. To add a server, return the plugin's servers with it; to
 keep the plugin's as they are, return None; to give none, return `{}`. The
 docstring of `contraagent.McpServers` states the form of a server.
 
-::code{file="examples/mcp/flow.py" from="answer = agent_task(" to="def ask_all("}
+::code{file="examples/mcp/flow.py" from="research = agent_task(" to="def research_all("}
 
 The function is called before each launch of a task, but not for a light launch,
 which loads no MCP server. Every coding agent takes the servers it returns as it
@@ -199,7 +199,7 @@ plugin's `settings.json` does not allow, and nobody can answer it in a launch, s
 `settings.json` allows the same names. The example's role and its `settings.json` name
 both servers:
 
-::code{file="examples/mcp/plugins/research/agents/worker.md" to="You answer"}
+::code{file="examples/mcp/plugins/research/agents/worker.md" to="You look into"}
 
 ::code{file="examples/mcp/plugins/research/settings.json"}
 

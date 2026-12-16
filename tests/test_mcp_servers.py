@@ -62,13 +62,13 @@ def test_the_function_adds_a_server_built_from_the_task_s_params_to_the_plugin_s
     assert not path.is_relative_to(report.run_dir) and not path.is_relative_to(plugin_dir)  # never in the run's records
 
 
-def test_the_example_gives_each_answer_an_index_over_its_own_collection(tmp_path):
+def test_the_example_gives_each_research_task_an_index_over_its_own_collection(tmp_path):
     from contraagent.docs.examples.mcp import flow as example
 
-    agent = StubAgent({"answer": {"text": "a", "sources": []}})
+    agent = StubAgent({"research": {"text": "a", "sources": []}})
     pipeline = example.pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path)
-    assert pipeline.check(example.ask_all, questions={"reports": "q"}).ok
-    report = pipeline.run(example.ask_all, questions={"reports": "What changed?", "reviews": "Who wrote the most?"})
+    assert pipeline.check(example.research_all, topics={"reports": "q"}).ok
+    report = pipeline.run(example.research_all, topics={"reports": "What changed?", "reviews": "Who wrote the most?"})
     assert report.ok, report.failed
     by_unit = {launch.unit: given(launch) for launch in agent.launches}
     assert by_unit == {

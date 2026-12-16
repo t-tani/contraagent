@@ -110,7 +110,7 @@ FLOWS = [
     Flow("implementations", "flow", "review_all", {"units": {"api": "python", "worker": "go"}}),
     Flow("inbox", "flow", "release", {"units": UNITS}),
     Flow("light", "flow", "items", {"titles": {"n1": "A patch for the login server", "n2": "Our new plan"}}),
-    Flow("mcp", "flow", "ask_all", {"questions": {"papers": "Which paper measures the cache?"}}),
+    Flow("mcp", "flow", "research_all", {"topics": {"papers": "How the cache is measured"}}),
     Flow("missing", "flow", "reviews", {"units": {"alpha": ["a.md", "b.md"], "beta": ["c.md"]}}),
     Flow("outside", "flow", "topics", {"names": UNITS}),
     Flow("pages", "flow", "triage", {"project": "api"}),

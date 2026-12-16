@@ -131,6 +131,7 @@ NEW = {
     "emitted.audit": "the example of emitted rows: the first findings of a survey verified as they come, the survey then cancelled",
     "emitted.steer": "the same survey, told by flow code of each finding that is not real (Pending.notify)",
     "inbox.release": "the example of input from a person: a Python task that turns its notices into rows the flow reads",
+    "mcp.research_all": "the example of MCP servers built for each task from its params (Pipeline(mcp_servers=))",
     "input_file.reports": "the example of input files: a long text output given to a reviewer by its path and hash (InputFile)",
     "pages.triage": "the example of a Python task that emits rows and, on a retry, goes on from them (contraagent.emitted)",
     "quorum.quorum": "the example of arrival order: the findings of several surveys verified as they come (contraagent.arrivals)",
