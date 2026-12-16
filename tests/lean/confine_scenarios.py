@@ -51,6 +51,7 @@ from contraagent._internal.remote.confine import (
     Plan,
     Problem,
     Refused,
+    Root,
     RouteFacts,
     Unaccepted,
     Unconfinable,
@@ -99,7 +100,22 @@ PATTERNS = [
 ]
 DIRS = ["src", "./src", "src/", "out/u", "out/{unit}", "docs", "s*", "s[ab]c", "tests\\x", "", "**"]
 ASK_NAMES = ["api.example.com", "a.b.example.com", "example.com", "notexample.com", "other.org", "evil.com", "canary.contraagent.invalid"]
-LIST_NAMES = ["*", "*.example.com", "api.example.com", "example.com", "*.", "other.org", "canary.contraagent.invalid"]
+LIST_NAMES = [
+    "*",
+    "*.example.com",
+    "api.example.com",
+    "example.com",
+    "*.",
+    "other.org",
+    "canary.contraagent.invalid",
+    "example.com:8443",
+    "api.example.com:80",
+    "*:8080",
+    "other.org:x",
+    "other.org:",
+    "a:b:22",
+]
+PORTS = [443, 443, 80, 22, 8443, 8080]
 ADDRESSES: list[dict[str, list[int]]] = [
     {"v4": [93, 184, 216, 34]},
     {"v4": [8, 8, 8, 8]},
@@ -121,8 +137,33 @@ ADDRESSES: list[dict[str, list[int]]] = [
     {"v6": [0, 0, 0, 0, 0, 0xFFFF, 0x5DB8, 0xD822]},
     {"v6": [0, 0, 0, 0, 0, 0xFFFF, 0x0A00, 5]},
     {"v6": [0, 0, 0, 0, 0, 0xFFFF, 0xA9FE, 0xA9FE]},
+    {"v6": [0xFD00, 0xEC2, 0, 0, 0, 0, 0, 0x254]},
+    {"v4": [100, 100, 100, 200]},
+    {"v4": [100, 63, 255, 255]},
+    {"v4": [100, 128, 0, 0]},
+    {"v4": [172, 17, 0, 1]},
+    {"v4": [172, 32, 0, 1]},
+    {"v4": [192, 168, 1, 1]},
+    {"v4": [192, 0, 0, 9]},
+    {"v4": [198, 18, 0, 1]},
+    {"v4": [224, 0, 0, 1]},
+    {"v4": [255, 255, 255, 255]},
+    {"v4": [8, 8, 4, 4]},
+    {"v6": [0, 0, 0, 0, 0, 0xFFFF, 0x0808, 0x0404]},
+    {"v6": [0x64, 0xFF9B, 0, 0, 0, 0, 0xA9FE, 0xA9FE]},
+    {"v6": [0x64, 0xFF9B, 0, 0, 0, 0, 0x0808, 0x0808]},
+    {"v6": [0x64, 0xFF9B, 0, 0, 0, 0, 0x0808, 0x0404]},
+    {"v6": [0x64, 0xFF9B, 1, 0, 0, 0, 0x0808, 0x0808]},
+    {"v6": [0, 0, 0, 0, 0, 0, 0x7F00, 1]},
+    {"v6": [0, 0, 0, 0, 0, 0, 0x0808, 0x0808]},
+    {"v6": [0x2002, 0x0808, 0x0808, 0, 0, 0, 0, 1]},
+    {"v6": [0x2001, 0, 0x4136, 0xE378, 0x8000, 0x63BF, 0x3FFF, 0xFDD2]},
+    {"v6": [0xFF02, 0, 0, 0, 0, 0, 0, 1]},
+    {"v6": [0x3FFE, 0, 0, 0, 0, 0, 0, 1]},
+    {"v6": [0x3FFF, 0, 0, 0, 0, 0, 0, 1]},
+    {"v6": [0x4000, 0, 0, 0, 0, 0, 0, 1]},
 ]
-OWN = [{"v4": [10, 0, 0, 5]}, {"v6": [0x2001, 0xDB8, 0, 0, 0, 0, 0, 5]}]
+OWN = [{"v4": [10, 0, 0, 5]}, {"v6": [0x2001, 0xDB8, 0, 0, 0, 0, 0, 5]}, {"v4": [8, 8, 4, 4]}]
 SEND_PATHS = ["src/a.py", "./src/b.py", "src", "srcx/a", "tests/t.py", "secrets/k", "out/u/r.json", "calls/c.json", "a//b", ".git/config"]
 CREDENTIALS = {"key": ["api_key"], "token": ["oauth_token"], "login": ["subscription"], "ambient": ["ambient"], "gw": ["gateway"]}
 
@@ -233,7 +274,7 @@ def _ask(j: dict[str, Any]) -> Connect | Http | Other:
 
 def _hello(j: dict[str, Any]) -> Hello:
     bwrap = Bwrap(j["bwrap"]) if j["bwrap"] in ("found", "setuid") else Bwrap.MISSING
-    return Hello(j["os"], bwrap, tuple((item, outcome) for item, outcome in j["canary"]))
+    return Hello(j["os"], bwrap, tuple((item, outcome) for item, outcome in j["canary"]), root=j["root"])
 
 
 def _why(why: Unconfining | None) -> Any:
@@ -244,6 +285,8 @@ def _why(why: Unconfining | None) -> Any:
             return {"notLinux": os}
         case NoBwrap(seen=seen):
             return {"noBwrap": seen.value}
+        case Root():
+            return "root"
         case CanaryFailed(item=item):
             return {"canaryFailed": item}
 
@@ -404,6 +447,7 @@ def _hello_json(rng: random.Random) -> dict[str, Any]:
     return {
         "os": rng.choices(["linux", "darwin", ""], [8, 1, 1])[0],
         "bwrap": rng.choices(["found", "missing", "setuid"], [8, 1, 1])[0],
+        "root": rng.random() < 0.15,
         "canary": canary,
     }
 
@@ -445,7 +489,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
     mechanisms = [m.value for m in Mechanism]
     features = mechanisms if rng.random() < 0.6 else _some(rng, mechanisms, 0.8)
     asks = [
-        {"kind": rng.choices(["connect", "http", "other"], [6, 3, 1])[0], "name": rng.choice(ASK_NAMES), "port": rng.choice([443, 80])}
+        {"kind": rng.choices(["connect", "http", "other"], [6, 3, 1])[0], "name": rng.choice(ASK_NAMES), "port": rng.choice(PORTS)}
         for _ in range(rng.randint(1, 6))
     ]
     kinds, facts = _kinds(rng)

@@ -214,19 +214,40 @@ shell command, a stdio MCP server, a hook and contraagent's own stop hook.
   credential file and no variable of the worker's but its route's credential. It sees no
   other launch's copy and nothing of the worker: its records, its processes and its
   connection.
-- A file shown read-only stays as the run sent it. The worker compares each one after the
-  launch, and a launch that changed one fails, and the worker confines no other.
+- A file shown read-only stays as the run sent it. The worker compares each one at its path
+  after the launch. A launch that changed the content of one fails, and the worker confines
+  no other. A launch that moved or removed one, by renaming a directory above it, broke
+  only its own copy: it fails, and the worker goes on confining.
+- The worker reads and writes what a launch wrote (its state directory, its `write`
+  directories and its output) through no symbolic link the launch left there, opens no FIFO
+  or device there, and reads at most a bounded size. This holds for the output it returns,
+  the walk that finds the launch's changes (which enters no link and no mount), the coding
+  agent's own files there, and the copy that a later round of the same session reuses: the
+  files the run sends it and the directories a plan mounts writable. A launch that left a
+  link where the worker reads or writes fails, and no file of the worker changes.
+- A launch's record says that its confinement held only when its coding agent started under
+  the plan, each of its processes got past the plan's start, and each read-only file is as
+  the run sent it.
 - A launch connects only through its egress, and only to the names that the confinement,
-  the worker and its route list: never to an address of the worker's host, a loopback
-  address or a link-local one (a cloud's metadata), whatever name leads there.
+  the worker and its route list, at port 443 for HTTPS and 80 for HTTP unless an entry
+  names its port (`name:port`). It never reaches an address that is not global, whatever
+  name leads there: an address of the worker's host, a private, shared, loopback,
+  link-local, unique-local, multicast or reserved one (a cloud's metadata among them), nor
+  an IPv6 address that carries one of these IPv4 addresses (IPv4-mapped, NAT64). The
+  IPv4-compatible, 6to4, Teredo and local NAT64 forms are refused whole.
 - A change comes back only under the kind's `changes` patterns, inside a `write` directory,
-  and never into `.git`, whose hooks would later run outside the confinement on this host.
+  and never into a git directory, at any depth, whose hooks and config would later run
+  outside the confinement on this host. A git directory is `.git` in every form some host
+  reads as `.git`, by git's own rules for NTFS and HFS+: any case, dots and spaces at its
+  end, the short name `GIT~1`, and the code points HFS+ leaves out. Such a change fails the
+  hop, and nothing of the attempt is written back.
 
 The proofs of `lean/README.md` state these promises over the plan a worker runs. They rest on
 the kernel, bubblewrap and the egress doing what they are given, which each worker's canary
 and the tests check, and on the worker's install being as it was installed: a container
 started for the run, or an SSH user that never ran an unconfined coding agent and cannot
-write the install.
+write the install. A launch runs as the worker's user, so the worker runs as a user other
+than root: a worker that runs as root does not confine.
 
 A confinement does not promise the rest:
 
@@ -243,7 +264,9 @@ A confinement does not promise the rest:
   fronting, an API call such as a push, and what a remote MCP server or a provider's own
   agent does.
 - A run's own host gets nothing from a confinement: a confined kind never runs there.
-- A launch sees the names of the directories above each path it is shown.
+- A launch sees the names of the directories above each path it is shown and, in
+  `/proc/self/mountinfo`, the device and the directory of the worker's file system that each
+  of its mounts comes from.
 
 ## What a run records
 

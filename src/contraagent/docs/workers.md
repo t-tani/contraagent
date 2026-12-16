@@ -54,7 +54,9 @@ kind to it, with every process the launch starts. It has three keys:
   them (`"tests/**"`, `"!tests/fixtures/secrets/**"`).
 - `write`: the directories of the working directory shown writable, relative, with no `..`.
 - `network`: the names a launch may connect to besides those its route uses: a DNS name,
-  `*.` and a name for every name under it, or `*` for any name.
+  `*.` and a name for every name under it, or `*` for any name. A name allows HTTPS at port
+  443 and plain HTTP at port 80; `name:port` (`"git.example.com:8443"`) allows that port
+  instead.
 
 `agent_task(..., confinement=Confinement(read=[...], write=[...], network=[...]))` declares
 it, and `[tasks.<kind>.confinement]` in the config outranks the declaration key by key.
@@ -76,14 +78,23 @@ directory, writes only its output and connects only to its route's names. A work
 - whose `changes` patterns may cover `.git` and do not leave it out with `"!.git"` or
   `"!.git/**"`, as what a launch writes there would run outside the confinement later.
 
+The write-back holds to the same rule for every path. When a launch of a kind with a
+confinement changed a path that goes into a git directory, at any depth, the hop fails and
+nothing of it is written back; the error names the paths. A git directory is `.git` in every
+form that some host reads as `.git`, as git itself checks a path: in any case (`.GIT`), with
+dots or spaces at its end (`.git.`), as the short name `GIT~1`, and with the code points that
+macOS leaves out of a name (U+200C and the like).
+
 They also refuse a worker that runs both kinds with a confinement and kinds without one.
 The run's start then starts each worker that a kind with a confinement names, before any
 launch, and refuses the run when the worker's hello does not say that it confines. A launch
 of such a kind that reaches a worker that does not confine ends `launch_failed`, not
 retried, with the reason.
 
-A worker confines on Linux, with bubblewrap (`bwrap`, not setuid) on its `PATH`, user
-namespaces that it may make, and Landlock ABI 2 or later (Linux 5.19). Before its hello, it
+A worker confines on Linux, as a user other than root, with bubblewrap (`bwrap`, not setuid)
+on its `PATH`, user namespaces that it may make, and Landlock ABI 2 or later (Linux 5.19). A
+worker that runs as root does not confine: inside, a launch's user would be root of the
+worker's host, with each of its files that the plan shows. Before its hello, it
 runs a canary: a child started as a confined launch is, which tries what a confinement
 refuses and what it allows. Its hello says that it confines only when each item gave what
 it should, and the run's refusal names the first item that did not. The worker's directory
@@ -97,8 +108,11 @@ directory of its output and a state directory of its own (its `HOME`) writable; 
 `/tmp`. Before the coding agent starts, contraagent applies Landlock rules to the same paths
 and a seccomp filter, and checks both. The launch reaches the network only through its
 egress, an HTTP proxy that the worker runs for it, which lets through the names of
-`network`, the worker's and the route's, and refuses any address of the worker's host,
-loopback or link-local. Every process the agent starts stays inside, and ends when the
+`network`, the worker's and the route's, each at its port, and refuses every address that is
+not global: an address of the worker's host, a private, shared (`100.64.0.0/10`), loopback,
+link-local, unique-local (`fc00::/7`), multicast or reserved one, and an IPv6 address that
+carries such an IPv4 address (IPv4-mapped, NAT64). A cloud's metadata address is among
+them. Every process the agent starts stays inside, and ends when the
 launch ends.
 
 The launch's row of `launches.jsonl` holds its `confinement`: a digest of what the worker
@@ -106,8 +120,11 @@ enforced, whether the confinement held, and the requests its egress refused, wit
 egress's log on the worker's host. Its hop in `journal.jsonl` holds the counts and the first
 requests refused (`Hop.confinement`), which the monitor shows under the task's output. A
 confinement that did not hold ends the launch `launch_failed`, not retried, and nothing of it
-comes back. When a file the launch could not write changed anyway, the worker confines no
-other launch.
+comes back. When the content of a file the launch could not write changed at its path, the
+worker confines no other launch. A launch that moved such a file, by renaming a directory
+above it, broke only its own copy: it fails, and the worker goes on. The worker reads and
+writes what a launch wrote (its state directory, its `write` directories, its output) through
+no symbolic link the launch left there, and a launch that left one in the worker's way fails.
 
 ### Claude Code and Codex inside a confinement
 
@@ -135,8 +152,7 @@ file read files of the worker's home, which no launch sees, so they do not run c
 The coding agent's own sandbox is off inside: the confinement does not let a launch make a user
 namespace, which both sandboxes need. Codex runs with `sandbox_mode = "danger-full-access"`,
 with no usage data sent and no check for a newer version. Claude Code runs with the permission
-mode of the launch, as on any host. When the worker runs as root, a launch runs as another
-user inside (uid 1000), as Claude Code refuses to skip its permissions as root.
+mode of the launch, as on any host. A launch runs as the worker's user, which is not root.
 
 ### A worker in a container or over SSH
 
@@ -148,13 +164,14 @@ not start. The `[workers.sandbox]` table in [Start a worker](#start-a-worker) gi
 options: `--security-opt` with `seccomp=unconfined`, `apparmor=unconfined` and
 `systempaths=unconfined`.
 
-The image holds bubblewrap, contraagent and the coding agents. `--init` makes a small init the
+The image holds bubblewrap, contraagent, the coding agents and a user other than root, whom
+`--user` names: a worker that runs as root does not confine. `--init` makes a small init the
 container's first process, which reaps what a stopped launch leaves. The launches stay
 confined by the plan: the options lift docker's limits on the container, not the worker's on
 each launch, and the worker is the only process that runs in the container unconfined.
 
-A worker over SSH needs no option of its own: its host runs Linux with bubblewrap, and its
-user may make user namespaces, as `[workers.gpu]` shows.
+A worker over SSH needs no option of its own: its host runs Linux with bubblewrap, and the
+user that SSH logs in as is not root and may make user namespaces, as `[workers.gpu]` shows.
 
 ## Check a worker
 
@@ -180,6 +197,9 @@ When the canary does not start, the host keeps bubblewrap from making a user nam
 - On a host with `kernel.unprivileged_userns_clone=0` or `user.max_user_namespaces=0`, set
   them to 1 and to a number above 0.
 - In a container, start it with the options of the section above.
+
+A worker that runs as root does not confine, whatever its canary gives. Run it as a user
+other than root: for docker, give `--user` a user of the image; over SSH, log in as one.
 
 ## What goes to the worker and what comes back
 

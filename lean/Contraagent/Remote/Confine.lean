@@ -408,25 +408,67 @@ inductive Address where
   | v6 (groups : List Nat)
   deriving DecidableEq, Repr
 
-/-- Whether four octets are loopback, link-local (the clouds' metadata among them), the
-unspecified network, or no address. -/
-def v4Local : List Nat → Bool
-  | [a, b, c, d] => a == 0 || a == 127 || (a == 169 && b == 254) || a > 255 || b > 255 || c > 255 || d > 255
-  | _ => true
+/-- A number written in parts of `width` values each, the first part the highest: the value of
+an IPv4 address's octets (`width` 256) or an IPv6 address's groups (`width` 0x10000); `none`
+when there are not `count` parts or one is out of range. -/
+def partsValue (width count : Nat) (parts : List Nat) : Option Nat :=
+  if parts.length == count && parts.all (· < width) then some (parts.foldl (fun acc x => acc * width + x) 0)
+  else none
 
-/-- Whether the egress refuses an address whatever its name (`_local`): loopback, link-local,
-unspecified, the worker host's own (`own`), an IPv4 one written in IPv6, or no address. -/
-def Address.isLocal (own : List Address) (a : Address) : Bool :=
+/-- Whether a value of `bits` bits is in a network, given by an address's parts and the length of
+its prefix. -/
+def inNetwork (width count bits : Nat) (value : Nat) (net : List Nat × Nat) : Bool :=
+  match partsValue width count net.1 with
+  | some start => value / 2 ^ (bits - net.2) == start / 2 ^ (bits - net.2)
+  | none => false
+
+/-- The IPv4 networks that are not global: this network, the private ones, the shared one
+(`100.64.0.0/10`, a carrier's and some clouds' metadata), loopback, link-local (the clouds'
+metadata among them), the protocol assignments, the documentation ones, the old 6to4 relay,
+the benchmarks', multicast, and the reserved ones with the broadcast address. -/
+def v4NotGlobal : List (List Nat × Nat) :=
+  [([0, 0, 0, 0], 8), ([10, 0, 0, 0], 8), ([100, 64, 0, 0], 10), ([127, 0, 0, 0], 8), ([169, 254, 0, 0], 16),
+   ([172, 16, 0, 0], 12), ([192, 0, 0, 0], 24), ([192, 0, 2, 0], 24), ([192, 88, 99, 0], 24),
+   ([192, 168, 0, 0], 16), ([198, 18, 0, 0], 15), ([198, 51, 100, 0], 24), ([203, 0, 113, 0], 24),
+   ([224, 0, 0, 0], 4), ([240, 0, 0, 0], 4)]
+
+/-- The IPv6 networks under the global unicast one (`2000::/3`) that are not global: the IETF's
+protocol assignments (Teredo among them), the documentation ones, and 6to4. -/
+def v6NotGlobal : List (List Nat × Nat) :=
+  [([0x2001, 0, 0, 0, 0, 0, 0, 0], 23), ([0x2001, 0xdb8, 0, 0, 0, 0, 0, 0], 32), ([0x2002, 0, 0, 0, 0, 0, 0, 0], 16),
+   ([0x3fff, 0, 0, 0, 0, 0, 0, 0], 20)]
+
+/-- Whether four octets are a global IPv4 address: an address, in no network of `v4NotGlobal`. -/
+def v4Global (octets : List Nat) : Bool :=
+  match partsValue 256 4 octets with
+  | some v => !v4NotGlobal.any (inNetwork 256 4 32 v)
+  | none => false
+
+/-- Whether eight groups are a global IPv6 address: an address under `2000::/3`, in no network of
+`v6NotGlobal`. Every other one is not: loopback, unspecified, unique-local (`fc00::/7`, AWS's
+metadata among them), link-local, multicast, and the reserved ones, the IPv4-compatible and
+the local NAT64 (`64:ff9b:1::/48`) among them. -/
+def v6Global (groups : List Nat) : Bool :=
+  match partsValue 0x10000 8 groups with
+  | some v => inNetwork 0x10000 8 128 v ([0x2000, 0, 0, 0, 0, 0, 0, 0], 3) && !v6NotGlobal.any (inNetwork 0x10000 8 128 v)
+  | none => false
+
+/-- The IPv4 address that an IPv6 address carries and stands for: an IPv4-mapped one
+(`::ffff:0:0/96`) and one of NAT64's well-known prefix (`64:ff9b::/96`). -/
+def Address.embedded : Address → Option (List Nat)
+  | .v6 [0, 0, 0, 0, 0, 0xffff, h, l] => some [h / 256, h % 256, l / 256, l % 256]
+  | .v6 [0x64, 0xff9b, 0, 0, 0, 0, h, l] => some [h / 256, h % 256, l / 256, l % 256]
+  | _ => none
+
+/-- Whether the egress refuses an address whatever its name (`refused_address`): one of the
+worker host's own (`own`), one that is not global, or one that carries an IPv4 address
+(`Address.embedded`) that is one of `own` or not global; and no address. -/
+def refusedAddress (own : List Address) (a : Address) : Bool :=
   own.contains a ||
-    match a with
-    | .v4 o => v4Local o
-    | .v6 [0, 0, 0, 0, 0, 0xffff, h, l] =>
-      h > 0xffff || l > 0xffff || own.contains (.v4 [h / 256, h % 256, l / 256, l % 256]) ||
-        v4Local [h / 256, h % 256, l / 256, l % 256]
-    | .v6 [a, b, c, d, e, f, g, h] =>
-      [a, b, c, d, e, f, g, h].any (· > 0xffff) || a / 64 == 1018 ||
-        (a == 0 && b == 0 && c == 0 && d == 0 && e == 0 && f == 0 && g == 0 && (h == 0 || h == 1))
-    | .v6 _ => true
+    match a.embedded, a with
+    | some v, _ => own.contains (.v4 v) || !v4Global v
+    | none, .v4 o => !v4Global o
+    | none, .v6 g => !v6Global g
 
 /-- Whether a name of the egress's list covers a name asked for: `*` covers every name, `*.x`
 every name under `x`, and any other the name itself. -/
@@ -435,6 +477,16 @@ def nameMatches (pattern name : String) : Bool :=
     match pattern.toList with
     | '*' :: '.' :: rest => ('.' :: rest).isSuffixOf name.toList
     | _ => false
+
+/-- An entry of the egress's list, split into the name it covers and the port it names:
+`name:port`, the port in decimal digits, names one; any other entry is a name alone. -/
+def splitEntry (entry : String) : String × Option Nat :=
+  match entry.splitOn ":" with
+  | [name, port] =>
+    if !port.isEmpty && port.toList.all Char.isDigit then
+      (name, some (port.toList.foldl (fun acc c => acc * 10 + (c.toNat - '0'.toNat)) 0))
+    else (entry, none)
+  | _ => (entry, none)
 
 /-- A request to the egress: `CONNECT name:port`, an HTTP request with an absolute URI, or
 anything else. -/
@@ -450,8 +502,28 @@ def EgressAsk.name? : EgressAsk → Option String
   | .http name _ => some name
   | .other => none
 
-/-- Why the egress refused a request (`403`): not a request it takes, a name not listed, a
-name that resolves to nothing, or one with an address it refuses. -/
+/-- The port an entry of the egress's list allows for a request when it names none: 443 for
+`CONNECT` (HTTPS), 80 for plain HTTP. -/
+def EgressAsk.usualPort : EgressAsk → Nat
+  | .connect _ _ => 443
+  | .http _ _ => 80
+  | .other => 0
+
+/-- The port a request asks for. -/
+def EgressAsk.port : EgressAsk → Nat
+  | .connect _ port => port
+  | .http _ port => port
+  | .other => 0
+
+/-- Whether an entry of the egress's list lets a request for `name` through: the entry's name
+covers it, and the request asks for the port the entry names, or, when it names none, for the
+usual port of the request (`EgressAsk.usualPort`). -/
+def entryAllows (entry : String) (ask : EgressAsk) (name : String) : Bool :=
+  let (pattern, port) := splitEntry entry
+  nameMatches pattern name && ask.port == port.getD ask.usualPort
+
+/-- Why the egress refused a request (`403`): not a request it takes, a name not listed at the
+port asked for, a name that resolves to nothing, or one with an address it refuses. -/
 inductive EgressRefusal where
   | method
   | name
@@ -465,17 +537,18 @@ inductive EgressAnswer where
   | refused (why : EgressRefusal)
   deriving DecidableEq, Repr
 
-/-- `Egress.decide(ask)`: a request for a name the list covers, which resolves to addresses none
-of which it refuses, is passed to those addresses; any other is refused. The egress resolves
-the name itself (`resolve`): inside, no name can be resolved. -/
+/-- `Egress.decide(ask)`: a request for a name and port an entry of the list allows
+(`entryAllows`), whose name resolves to addresses none of which it refuses, is passed to those
+addresses; any other is refused. The egress resolves the name itself (`resolve`): inside, no
+name can be resolved. -/
 def egress (names : List String) (own : List Address) (resolve : String → List Address) (ask : EgressAsk) :
     EgressAnswer :=
   match ask.name? with
   | none => .refused .method
   | some name =>
-    if !names.any (nameMatches · name) then .refused .name
+    if !names.any (entryAllows · ask name) then .refused .name
     else if (resolve name).isEmpty then .refused .unresolved
-    else if (resolve name).any (Address.isLocal own) then .refused .address
+    else if (resolve name).any (refusedAddress own) then .refused .address
     else .pass (resolve name)
 
 /-! ## The canary and a worker's hello -/
@@ -516,11 +589,12 @@ inductive Bwrap where
   | found
   deriving DecidableEq, Repr
 
-/-- What a worker's hello says of its confinement: its operating system, bubblewrap, and each
-item's outcome in the canary. -/
+/-- What a worker's hello says of its confinement: its operating system, bubblewrap, whether it
+runs as root (its effective user is 0, `root`), and each item's outcome in the canary. -/
 structure Hello where
   os : String
   bwrap : Bwrap
+  root : Bool
   canary : List (Nat × String)
   deriving DecidableEq, Repr
 
@@ -528,14 +602,18 @@ structure Hello where
 inductive Unconfining where
   | notLinux (os : String)
   | noBwrap (seen : Bwrap)
+  | root
   | canaryFailed (item : Nat)
   deriving DecidableEq, Repr
 
 /-- Why the worker does not confine: an operating system other than Linux, bubblewrap missing
-or setuid, or the first item of the canary that failed; `none` when it confines. -/
+or setuid, a worker that runs as root (a launch's user would be root on the worker's host, and
+read what only root may), or the first item of the canary that failed; `none` when it
+confines. -/
 def Hello.why (h : Hello) : Option Unconfining :=
   if h.os != "linux" then some (.notLinux h.os)
   else if h.bwrap != .found then some (.noBwrap h.bwrap)
+  else if h.root then some .root
   else (probes.find? (fun pr => !pr.passes h.canary)).map (fun pr => .canaryFailed pr.item)
 
 /-- Whether a worker confines launches. -/
@@ -677,15 +755,33 @@ directory. -/
 def withinDir (pattern dir : String) : Bool :=
   (literalParts dir).isPrefixOf (rawParts pattern)
 
-/-- Whether a pattern may cover `.git` or a file under it. -/
-def coversGit (pattern : String) : Bool :=
-  meet (parse pattern) (parse ".git")
+/-- The characters a pattern's segment spells when it holds characters only. -/
+def literalChars : List RawTok → Option (List Char)
+  | [] => some []
+  | .lit c :: rest => (literalChars rest).map (c :: ·)
+  | _ :: _ => none
 
-/-- Whether a kind's patterns leave all of `.git` out: `!.git` or `!.git/**`, folded. -/
+/-- Whether a pattern's segment is a git directory's name (`gitName`), spelled in characters
+only. -/
+def gitPart : RawPart → Bool
+  | .name tokens => (literalChars tokens).any fun cs => gitName (String.ofList cs)
+  | .globstar => false
+
+/-- Whether a pattern may cover `.git` or a file under it, in any case, or names a git
+directory's in a segment (`gitName`, the write-back's rule). -/
+def coversGit (pattern : String) : Bool :=
+  meet (parse pattern) (parse ".git") || (rawParts pattern).any gitPart
+
+/-- Whether a kind's patterns leave a git directory out: `!` and a git directory's name
+(`gitName`, the write-back's rule: `.git` in any case among them), alone or with `/**`. -/
 def keepsGitOut (changes : List String) : Bool :=
   changes.any fun p =>
     match p.toList with
-    | '!' :: rest => parse (String.ofList rest) == parse ".git" || parse (String.ofList rest) == parse ".git/**"
+    | '!' :: rest =>
+      match rawParts (String.ofList rest) with
+      | [part] => gitPart part
+      | [part, .globstar] => gitPart part
+      | _ => false
     | _ => false
 
 /-- What the check refuses. -/

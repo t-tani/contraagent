@@ -14,8 +14,9 @@ Of `checkProblems` and `startProblems`, each refusal exactly when its condition 
 * `git_iff`: a kind with a confinement whose `changes` patterns may cover `.git` and do not
   leave it out.
 * `mixed_iff`: a kind without a confinement on a worker that a kind with one names.
-* `unverified_iff`, `not_linux_refused`: at the run's start, a worker that a kind with a
-  confinement names and that does not confine (macOS among the operating systems).
+* `unverified_iff`, `not_linux_refused`, `root_refused`: at the run's start, a worker that a
+  kind with a confinement names and that does not confine (macOS among the operating systems,
+  and a worker that runs as root).
 * `problems_none_has_worker`, `start_none_confines` (C1): with no problem, each kind with a
   confinement has a worker, each of its routes can run confined with an accepted credential, and,
   at the run's start, its worker confines.
@@ -198,6 +199,14 @@ theorem not_linux_refused {facts : RouteFacts} {ks : List KindSpec} {hello : Str
     (named : ∃ k ∈ ks, k.confinement.isSome = true ∧ k.worker = some w) (os : (hello w).os ≠ "linux") :
     Problem.unverified w (.notLinux (hello w).os) ∈ startProblems facts ks hello :=
   unverified_iff.mpr ⟨named, by simp [Hello.why, os]⟩
+
+/-- A worker on Linux with bubblewrap that runs as root, and that a kind with a confinement
+names, is refused at the run's start for that. -/
+theorem root_refused {facts : RouteFacts} {ks : List KindSpec} {hello : String → Hello} {w : String}
+    (named : ∃ k ∈ ks, k.confinement.isSome = true ∧ k.worker = some w) (os : (hello w).os = "linux")
+    (bw : (hello w).bwrap = .found) (root : (hello w).root = true) :
+    Problem.unverified w .root ∈ startProblems facts ks hello :=
+  unverified_iff.mpr ⟨named, (Hello.root_iff (hello w)).mpr ⟨os, bw, root⟩⟩
 
 /-- C1: with no problem, each kind with a confinement has a worker, and each of its routes can
 run confined and launches only with an accepted credential. -/

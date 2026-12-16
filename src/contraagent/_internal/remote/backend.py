@@ -49,7 +49,7 @@ from contraagent._internal.platform import envvars
 from contraagent._internal.remote import frames
 from contraagent._internal.remote.client import Outcome, Reported, WorkerClient
 from contraagent._internal.remote.confine import sends
-from contraagent._internal.remote.mirror import Change, Mirror, Refused, Written, declared_by
+from contraagent._internal.remote.mirror import Change, IntoGit, Mirror, Refused, Written, declared_by
 from contraagent._internal.runs.times import now_iso
 
 #: What the backend takes over from the agent's own, as the routing check and the runner read it.
@@ -205,7 +205,8 @@ class RemoteBackend(Backend):
         """Write back the changes the worker reported of the hop's copy, under the task's
         `changes` patterns, when the hop is kept and its last launch's end was the worker's
         (`Mirror.finish`). A file the write-back would write that changed here since the copy
-        was made refuses it: the hop fails, and nothing is written."""
+        was made refuses it, as does, for a kind with a confinement, a change that goes into a
+        git directory: the hop fails, and nothing is written."""
         workspace = self._copy_of.pop(launch.label, None)
         if workspace is None:
             return ""
@@ -218,8 +219,14 @@ class RemoteBackend(Backend):
             lambda path: _digest(cwd, path),
             kept and reported is not None,
             False,
+            launch.confinement is not None,
             [Change(r.path, r.digest) for r in reported or []],
         )
+        if isinstance(done, IntoGit):
+            return (
+                f"worker {self.worker.name}: the launch changed {', '.join(done.paths)}, in a git directory, where a confined"
+                " kind's changes never go; nothing was written back"
+            )
         if isinstance(done, Refused):
             return f"worker {self.worker.name}: {done.path} changed here since the copy was made; nothing was written back"
         if isinstance(done, Written):

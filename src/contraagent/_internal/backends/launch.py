@@ -252,8 +252,9 @@ class Confinement:
     `read`: the files of the working directory shown read-only, patterns as `changes` reads them
     (`"tests/**"`, `"!secrets/**"`, `{unit}`, `{key}` and `{kind}` filled in). `write`: the
     directories of the working directory shown writable, relative, with no `..`. `network`: the
-    names a launch may connect to, over HTTP and HTTPS: a full DNS name, `*.` and a name (every
-    name under it), or `*` (any name); the names the route's coding agent uses are added. With
+    names a launch may connect to, over HTTPS at port 443 and plain HTTP at port 80: a full DNS
+    name, `*.` and a name (every name under it), or `*` (any name), each with `:port` to allow
+    that port instead (`pypi.org:8443`); the names the route's coding agent uses are added. With
     none of them, a launch sees no file of the working directory, writes only its output and
     connects only to its route's names."""
 

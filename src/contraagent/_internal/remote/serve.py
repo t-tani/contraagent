@@ -36,6 +36,7 @@ import hashlib
 import json
 import os
 import platform
+import posixpath
 import shutil
 import signal
 import stat
@@ -53,7 +54,7 @@ from contraagent._internal.backends.base import Backend
 from contraagent._internal.backends.credentials import CredentialError
 from contraagent._internal.backends.launch import Launch, LaunchResult, Stop
 from contraagent._internal.backends.process import confined_in, stopped_by, wrapped_by
-from contraagent._internal.platform import processes
+from contraagent._internal.platform import beneath, processes
 from contraagent._internal.platform.locks import locks
 from contraagent._internal.remote import bwrap, canary, confined, enter, frames
 from contraagent._internal.remote.confine import USERNS_SYSCTLS, Bwrap, Hello, HostFacts, render_path, unconfining
@@ -68,6 +69,9 @@ PS_TICKS = 8
 PS_MAX = 50
 #: How long after a worker asks a group to stop it kills it, in seconds.
 KILL_AFTER_S = 10.0
+#: The longest output file the worker returns of a launch: in base64, with the rest of its
+#: frame, it fits one line (`frames.MAX_LINE`).
+MAX_OUTPUT = frames.MAX_LINE // 2
 
 
 def worker_root(env: dict[str, str] | None = None) -> Path:
@@ -274,7 +278,7 @@ class Worker:
             self._act(state.eof(time.monotonic(), self._incarnation))
         while any(key[0] == self._incarnation for key in self._mine):
             time.sleep(TICK_S)
-        for workspace in self._copies:  # nothing of a launch runs any longer
+        for workspace in self._copies:  # nothing of a launch runs any longer; rmtree goes by descriptors, through no link
             shutil.rmtree(self._directory / "w" / workspace, ignore_errors=True)
             shutil.rmtree(self._directory / "s" / workspace, ignore_errors=True)
         shutil.rmtree(self._blobs(), ignore_errors=True)
@@ -395,13 +399,15 @@ class Worker:
         place.mkdir(parents=True, exist_ok=True)
         if frame.get("fresh"):
             self._made[workspace] = {rel[4:]: sha for rel, sha, _ in frame.get("files", []) if rel.startswith("cwd/")}
-        for rel, sha, mode in frame.get("files", []):
-            target = _inside(place, rel)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(self._blobs() / _part(sha), target)
-            os.chmod(target, int(mode) & 0o777)
-        for rel in [*frame.get("dirs", []), *(str(Path(r).parent) for r in frame.get("returns", []))]:
-            _inside(place, rel).mkdir(parents=True, exist_ok=True)
+        try:  # a copy a launch of an earlier round wrote: through no link it left (`beneath`)
+            for rel, sha, mode in frame.get("files", []):
+                beneath.write(place, str(rel), (self._blobs() / _part(sha)).read_bytes(), int(mode) & 0o777)
+            for rel in [*frame.get("dirs", []), *(posixpath.dirname(str(r)) for r in frame.get("returns", []))]:
+                if rel:
+                    beneath.make_dirs(place, str(rel))
+        except (beneath.Unfit, ValueError) as exc:
+            self._refuse(id, agent, launch, f"its copy is not as the worker made it: {exc}")
+            return
         launch = replace(launch, stream_path=place / ".stream", env={**launch.env, "CONTRAAGENT_PYTHON": sys.executable})
         jail: confined.Confined | None = None
         if launch.confinement is not None:
@@ -513,12 +519,25 @@ class Worker:
                 self._finished(id, {**ended, "changes": []})
                 return
         files: dict[str, str | None] = {}
-        for rel in returns:
+        for rel in returns:  # the launch wrote them: read through no link it left (`beneath`)
             try:
-                files[rel] = frames.encode(_inside(place, rel).read_bytes())
+                files[rel] = frames.encode(beneath.read(place, rel, MAX_OUTPUT))
+            except (beneath.Unfit, ValueError) as exc:
+                result.stop, result.ok, result.retryable = Stop.LAUNCH_FAILED, False, False
+                result.stderr_tail = f"worker: its output {rel} is not a file the worker returns: {exc}"
+                ended = {"t": "ended", "id": id, "stop": result.stop.value, "result": frames.result_to_json(result), "files": {}}
+                self._finished(id, {**ended, "changes": []})
+                return
             except OSError:
                 files[rel] = None
-        changes = _changes(Path(launch.cwd), launch.changes, made) if launch.changes else []
+        try:
+            changes = _changes(place, os.path.relpath(launch.cwd, place), launch.changes, made) if launch.changes else []
+        except (beneath.Unfit, ValueError) as exc:
+            result.stop, result.ok, result.retryable = Stop.LAUNCH_FAILED, False, False
+            result.stderr_tail = f"worker: a change it left is not one the worker returns: {exc}"
+            ended = {"t": "ended", "id": id, "stop": result.stop.value, "result": frames.result_to_json(result), "files": {}}
+            self._finished(id, {**ended, "changes": []})
+            return
         ended = {"t": "ended", "id": id, "stop": result.stop.value, "result": frames.result_to_json(result), "files": files}
         self._finished(id, {**ended, "changes": changes})
 
@@ -594,37 +613,36 @@ def measured(directory: Path, records: Path) -> Hello:
     """What this host offers a confinement: its operating system, bubblewrap, and on Linux with
     bubblewrap (not setuid) the outcome of each item of the canary, run in `directory` with the
     file of records `records` hidden, with what it tells of itself (`host_facts`). Why an item
-    has no outcome goes to stderr too."""
+    has no outcome goes to stderr too. A worker that runs as root does not confine, so it runs
+    no canary."""
     os_name = "linux" if sys.platform.startswith("linux") else sys.platform
     found, executable = _bwrap()
-    if os_name != "linux" or found is not Bwrap.FOUND or executable is None:
-        return Hello(os_name, found, host=host_facts(executable))
+    root = os_name == "linux" and os.geteuid() == 0
+    if os_name != "linux" or found is not Bwrap.FOUND or executable is None or root:
+        return Hello(os_name, found, host=host_facts(executable), root=root)
     ran = canary.run(directory, records, executable, bwrap.host())
     if ran.note:
         sys.stderr.write(f"contraagent worker: the canary: {ran.note}\n")
     return Hello(os_name, found, ran.outcomes, host_facts(executable, ran.note))
 
 
-def _changes(cwd: Path, patterns: tuple[str, ...], made: dict[str, str]) -> list[list[Any]]:
-    """What changed in a copy's working directory since it was made, under a task's `changes`
-    patterns: `[path, digest, content]` of each file created or changed, `[path, None, None]` of
-    each removed."""
+def _changes(place: Path, cwd: str, patterns: tuple[str, ...], made: dict[str, str]) -> list[list[Any]]:
+    """What changed in a copy's working directory (`cwd`, beneath the copy `place`) since it was
+    made, under a task's `changes` patterns: `[path, digest, content]` of each file created or
+    changed, `[path, None, None]` of each removed. The launch wrote it: the walk enters no link
+    and no mount, opens nothing but regular files, and reads at most `MAX_OUTPUT` of each
+    (`beneath.files`); a link or another kind of file is no file of the directory."""
     declared = declared_by(patterns)
     out: list[list[Any]] = []
     now: set[str] = set()
-    for top, dirs, names in os.walk(cwd):
-        here = Path(top)
-        dirs[:] = sorted(d for d in dirs if not (here / d).is_symlink())
-        for name in sorted(names):
-            path = here / name
-            rel = path.relative_to(cwd).as_posix()
-            if path.is_symlink() or not path.is_file() or not declared(rel):
-                continue
+    try:
+        for rel, data in beneath.files(place, "" if cwd == "." else cwd, MAX_OUTPUT, declared):
             now.add(rel)
-            data = path.read_bytes()
             sha = hashlib.sha256(data).hexdigest()
             if made.get(rel) != sha:
                 out.append([rel, sha, frames.encode(data)])
+    except FileNotFoundError:
+        pass
     out += [[rel, None, None] for rel in sorted(made) if rel not in now and declared(rel)]
     return out
 
@@ -639,14 +657,6 @@ def _part(name: str) -> str:
     """`name` as one path component: anything but letters, digits and `-_.` replaced by `_`."""
     safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in name)
     return safe if safe not in ("", ".", "..") else "_"
-
-
-def _inside(place: Path, rel: str) -> Path:
-    """`rel` under `place`, refused when it leaves it."""
-    target = (place / rel).resolve()
-    if not target.is_relative_to(place.resolve()):
-        raise ValueError(f"a path that leaves the launch's directory: {rel}")
-    return target
 
 
 def add_arguments(ap: argparse.ArgumentParser) -> None:

@@ -180,11 +180,11 @@
         },
         "network": {
           "items": {
-            "pattern": "^(\\*|(\\*\\.)?[a-z0-9_-]+(\\.[a-z0-9_-]+)*)$",
+            "pattern": "^(\\*|(\\*\\.)?[a-z0-9_-]+(\\.[a-z0-9_-]+)*)(:[0-9]{1,5})?$",
             "type": "string"
           },
           "type": "array",
-          "description": "the names a launch may connect to besides its route's: a DNS name, *. and one, or *",
+          "description": "the names a launch may connect to besides its route's: a DNS name, *. and one, or *; HTTPS at port 443 and HTTP at 80, or at the port that name:port gives",
           "title": "Network"
         }
       },
@@ -879,7 +879,7 @@
         },
         "network": {
           "items": {
-            "pattern": "^(\\*|(\\*\\.)?[a-z0-9_-]+(\\.[a-z0-9_-]+)*)$",
+            "pattern": "^(\\*|(\\*\\.)?[a-z0-9_-]+(\\.[a-z0-9_-]+)*)(:[0-9]{1,5})?$",
             "type": "string"
           },
           "type": "array",

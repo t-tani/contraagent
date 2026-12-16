@@ -24,9 +24,11 @@ documented form: the launch's calls from it are checked against the totals of
 
 from __future__ import annotations
 
+import fnmatch
 import html
 import json
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -36,6 +38,7 @@ from contraagent._internal.backends.launch import CallUsage, Launch, LaunchResul
 from contraagent._internal.backends.refusal import FAILED_STOPS, Ending, Signals
 from contraagent._internal.backends.wire import EventFold, JsonType, feedback_errors, positive_int, tokens
 from contraagent._internal.dispatch.records import QuotaReading
+from contraagent._internal.platform import beneath
 from contraagent._internal.runs import notices
 from contraagent._internal.runs.times import iso_of, now_iso
 
@@ -404,11 +407,42 @@ def quota_reading(limits: dict) -> QuotaReading | None:
     )
 
 
-def find_rollout(codex_home: Path, thread_id: str) -> Path | None:
-    """The rollout file of thread `thread_id` under `codex_home`, or None."""
+#: The most of a rollout file read at once from a directory a confined launch writes.
+ROLLOUT_LIMIT = 256 * 1024 * 1024
+
+
+def find_rollout(codex_home: Path, thread_id: str, *, written: bool = False) -> Path | None:
+    """The rollout file of thread `thread_id` under `codex_home`, or None. `written`: a confined
+    launch writes `codex_home` (its state directory), so the search enters no link there and
+    takes only a regular file (`beneath`)."""
     if not re.fullmatch(r"[0-9A-Za-z-]{1,64}", thread_id or ""):
         return None
-    return next(iter(sorted((codex_home / "sessions").glob(f"*/*/*/rollout-*-{thread_id}.jsonl"))), None)
+    name = f"rollout-*-{thread_id}.jsonl"
+    if not written:
+        return next(iter(sorted((codex_home / "sessions").glob(f"*/*/*/{name}"))), None)
+    found = _beneath(codex_home, "sessions", 3, name)
+    return codex_home / found[0] if found else None
+
+
+def _beneath(root: Path, rel: str, depth: int, name: str) -> list[str]:
+    """The regular files `depth` directories below `rel` beneath `root` whose name matches
+    `name`, sorted, by a walk that enters no link."""
+    try:
+        with beneath.directory(root, rel) as fd:
+            entries = sorted((e.name, e.is_dir(follow_symlinks=False), e.is_file(follow_symlinks=False)) for e in os.scandir(fd))
+    except FileNotFoundError:
+        return []
+    if depth == 0:
+        return [f"{rel}/{n}" for n, _, plain in entries if plain and fnmatch.fnmatchcase(n, name)]
+    return [found for n, below, _ in entries if below for found in _beneath(root, f"{rel}/{n}", depth - 1, name)]
+
+
+def rollout_size(codex_home: Path, path: Path, *, written: bool = False) -> int:
+    """The size of a rollout file; `written` as `find_rollout` takes it."""
+    if not written:
+        return path.stat().st_size
+    with beneath.opened(codex_home, path.relative_to(codex_home).as_posix()) as (_, st):
+        return st.st_size
 
 
 def read_rollout(path: Path, start: int = 0) -> Rollout:
@@ -435,23 +469,29 @@ class RolloutTail:
     codex_home: Path
     earlier: Path | None = None
     start: int = 0
+    #: A confined launch writes `codex_home`: the file is found and read through no link it
+    #: left, and only as a regular file (`find_rollout`).
+    written: bool = False
     #: The file, once found, and the bytes of it already read.
     path: Path | None = None
     offset: int = 0
     rollout: Rollout = field(default_factory=Rollout)
+    #: Why the file could not be read as a regular file through no link ('' when it could).
+    unfit: str = ""
 
     def read(self, thread_id: str, *, ended: bool = False) -> Rollout | None:
         """The rollout so far; None while its file is not found. Only whole lines are read
         while the launch runs (`ended` False): codex may be writing the last one."""
-        if self.path is None:
-            self.path = find_rollout(self.codex_home, thread_id)
-            if self.path is None:
-                return None
-            self.offset = self.start if self.path == self.earlier else 0
         try:
-            with open(self.path, "rb") as f:
-                f.seek(self.offset)
-                data = f.read()
+            if self.path is None:
+                self.path = find_rollout(self.codex_home, thread_id, written=self.written)
+                if self.path is None:
+                    return None
+                self.offset = self.start if self.path == self.earlier else 0
+            data = self._data(self.path)
+        except beneath.Unfit as exc:
+            self.unfit = str(exc)
+            return self.rollout
         except OSError:
             return self.rollout
         whole = len(data) if ended else data.rfind(b"\n") + 1
@@ -459,6 +499,22 @@ class RolloutTail:
             self.rollout.read_line(line)
         self.offset += whole
         return self.rollout
+
+    def _data(self, path: Path) -> bytes:
+        if self.written:
+            return beneath.read(self.codex_home, path.relative_to(self.codex_home).as_posix(), ROLLOUT_LIMIT, self.offset)
+        with open(path, "rb") as f:
+            f.seek(self.offset)
+            return f.read()
+
+    def remove(self) -> None:
+        """Remove the file, once found: through no link when `written`."""
+        if self.path is None:
+            return
+        if self.written:
+            beneath.remove(self.codex_home, self.path.relative_to(self.codex_home).as_posix())
+        else:
+            self.path.unlink(missing_ok=True)
 
 
 def normalize_event(e: dict) -> dict | list[dict]:

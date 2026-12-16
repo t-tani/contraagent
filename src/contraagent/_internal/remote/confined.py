@@ -3,10 +3,16 @@ egress, the start of each of its processes under the plan (`Confined.wrap`), and
 what it records (`Confined.finish`): the digest of what the worker enforced, whether the
 confinement held, and the requests its egress refused.
 
-The confinement held when each process the launch started got past `enter.py` (its mark says
-`ok`), and every file of the copy the launch could not write is as the run sent it. A launch
-whose confinement did not hold ends `launch_failed`, not retried, and nothing of it comes back;
-after a launch that changed a file it could not write, the worker confines no other.
+The confinement held when the launch started a process under its plan, each process it started
+got past `enter.py` (its mark says `ok`), and every file of the copy the launch could not write
+is as the run sent it, at its path. A launch whose confinement did not hold ends
+`launch_failed`, not retried, and nothing of it comes back. After a launch that changed the
+content of a file it could not write, the worker confines no other; a launch that moved or
+removed one (by renaming a directory above it) broke only its own copy.
+
+The launch writes its state directory and the writable directories of its copy, so the worker
+reads and writes there through no link the launch left, and never waits on what it finds
+(`platform/beneath.py`).
 """
 
 from __future__ import annotations
@@ -14,7 +20,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shutil
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -24,6 +29,7 @@ from contraagent._internal.backends.base import Backend
 from contraagent._internal.backends.launch import Confinement, Launch, Needs
 from contraagent._internal.backends.process import Wrapped
 from contraagent._internal.execution.changes import covered
+from contraagent._internal.platform import beneath
 from contraagent._internal.remote import bwrap
 from contraagent._internal.remote.confine import (
     STATE_VARIABLES,
@@ -44,6 +50,12 @@ from contraagent._internal.remote.egress import Egress, own_addresses
 
 #: How many of the requests its egress refused a launch's record lists.
 FIRST_REFUSED = 20
+
+#: The longest mark of a process the worker reads (`ok`, or why it did not start).
+MARK_LIMIT = 4096
+
+#: The longest key file a credential names that the worker copies into a state directory.
+KEY_LIMIT = 1 << 20
 
 
 @dataclass(frozen=True)
@@ -93,11 +105,13 @@ class Confined:
     fixed: dict[str, str]
     log: Path
     confinement: Confinement
+    #: The device and inode of each file of `fixed` as the copy held it when the launch started.
+    inodes: dict[str, tuple[int, int]] = field(default_factory=dict)
     started: int = 0
 
     @property
-    def mark(self) -> Path:
-        return Path(render_path(self.given.state)) / bwrap.MARK
+    def state(self) -> Path:
+        return Path(render_path(self.given.state))
 
     def start(self) -> None:
         self.egress.start()
@@ -105,7 +119,7 @@ class Confined:
     def wrap(self, argv: list[str], env: dict[str, str], cwd: Path, /) -> Wrapped:
         """The command that starts `argv` under the plan: bubblewrap, then `enter.py`, in the
         plan's working directory (the launch's, `cwd`)."""
-        self.mark.unlink(missing_ok=True)
+        beneath.remove(self.state, bwrap.MARK)
         self.started += 1
         started = bwrap.command(
             self.executable,
@@ -115,23 +129,38 @@ class Confined:
         )
         return Wrapped(started.argv, {}, started.fds)
 
+    def said(self) -> str:
+        """What the mark of the launch's last process says: `ok` once it got past `enter.py`, else
+        why it did not start. The mark is read through no link the launch left."""
+        try:
+            return beneath.read(self.state, bwrap.MARK, MARK_LIMIT).decode("utf-8", "replace")
+        except FileNotFoundError:
+            return "failed: bubblewrap did not start it"
+        except OSError as exc:
+            return f"failed: its mark is not one the worker reads ({exc})"
+
+    def why(self) -> str:
+        """Why the confinement did not hold: '' when it held; `broken: ...` when the content of a
+        file the launch could not write changed at its path."""
+        changed, moved = compare(self.place, self.fixed, self.inodes)
+        if changed is not None:
+            return f"broken: {changed}, which the launch could not write, changed"
+        if not self.started:
+            return "no process of the launch started under its plan"
+        said = self.said()
+        if said != "ok":
+            return f"the confinement did not start: {said.removeprefix('failed: ')}"
+        if moved is not None:
+            return f"the launch moved or removed {moved}, which it could not write, and so broke its own copy"
+        return ""
+
     def finish(self) -> tuple[dict[str, Any], str]:
         """Stop the egress and write its log; the launch's record, and why the confinement did
-        not hold ('' when it held, or `broken: ...` when a file it could not write changed)."""
+        not hold (`why`)."""
         self.egress.close()
         self.log.parent.mkdir(parents=True, exist_ok=True)
         self.log.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in self.egress.log), encoding="utf-8", newline="\n")
-        why = ""
-        if self.started:
-            try:
-                said = self.mark.read_text(encoding="utf-8")
-            except OSError:
-                said = "failed: bubblewrap did not start it"
-            if said != "ok":
-                why = f"the confinement did not start: {said.removeprefix('failed: ')}"
-        changed = next((rel for rel, sha in sorted(self.fixed.items()) if _digest(self.place / rel) != sha), None)
-        if changed is not None:
-            why = f"broken: {changed}, which the launch could not write, changed"
+        why = self.why()
         refused = self.egress.refused()
         record = {
             "read": list(self.confinement.read),
@@ -148,11 +177,41 @@ class Confined:
         return record, why
 
 
-def _digest(path: Path) -> str | None:
-    try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
-    except OSError:
-        return None
+def compare(place: Path, fixed: Mapping[str, str], inodes: Mapping[str, tuple[int, int]]) -> tuple[str | None, str | None]:
+    """The first file of the copy the launch could not write whose content changed at its path
+    (the same file, by device and inode, as `inodes` says, with another digest than `fixed`); and
+    the first that is no longer there as it was: missing, a link or another file, or one the
+    worker cannot open. Each file is opened through no link the launch left."""
+    changed: str | None = None
+    moved: str | None = None
+    for rel, sha in sorted(fixed.items()):
+        try:
+            with beneath.opened(place, rel) as (fd, st):
+                if (st.st_dev, st.st_ino) != inodes.get(rel):
+                    moved = moved or rel
+                    continue
+                digest = hashlib.sha256()
+                while chunk := os.read(fd, 1 << 20):
+                    digest.update(chunk)
+        except (OSError, ValueError):
+            moved = moved or rel
+            continue
+        if digest.hexdigest() != sha:
+            changed = changed or rel
+    return changed, moved
+
+
+def inodes_of(place: Path, fixed: Mapping[str, str]) -> dict[str, tuple[int, int]] | str:
+    """The device and inode of each file of the copy the launch may not write, as the copy holds
+    it now; why not, when one is not a regular file there (a launch before this one moved it)."""
+    out: dict[str, tuple[int, int]] = {}
+    for rel in fixed:
+        try:
+            with beneath.opened(place, rel) as (_, st):
+                out[rel] = (st.st_dev, st.st_ino)
+        except (OSError, ValueError) as exc:
+            return f"its copy does not hold {rel} as the run sent it: {exc}"
+    return out
 
 
 @dataclass(frozen=True)
@@ -178,7 +237,8 @@ def credential_env(backend: Backend, agent: str, launch: Launch, state: Path, en
     """The variables of a confined launch's credential, its secrets read from the worker's
     variables (`env`): the credential as its coding agent takes it, but with no directory of the
     worker's (the launch's state directory stands for its config directories, `STATE_VARIABLES`),
-    and a key file a variable names copied into the state directory, owner-only."""
+    and a key file a variable names copied into the state directory, owner-only, through no
+    link a launch before this one left there (`beneath`)."""
     credential = launch.credential.model_copy(update={"isolate": False})
     bound = backend.bind_credential(credential, launch.model, env=dict(env), label=launch.label).env
     own = {"HOME", "TMPDIR", *(name for name, _ in STATE_VARIABLES.get(agent, ()))}
@@ -187,11 +247,11 @@ def credential_env(backend: Backend, agent: str, launch: Launch, state: Path, en
         if name in own:
             continue
         if name in CREDENTIAL_FILES and value:
-            copy = state / ".credentials" / Path(value).name
-            copy.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            shutil.copyfile(value, copy)
-            os.chmod(copy, 0o600)
-            value = str(copy)
+            with open(value, "rb") as key:
+                data = key.read(KEY_LIMIT + 1)
+            if len(data) > KEY_LIMIT:
+                raise OSError(f"{value} is longer than {KEY_LIMIT} bytes")
+            value = str(beneath.write(state, f".credentials/{Path(value).name}", data, 0o600))
         out.append((name, value))
     return tuple(out)
 
@@ -219,8 +279,11 @@ def confine(
     if launch.session_dir is not None:
         outputs += (("session",),)
     split = shipped(confinement, write, outputs, frame.get("files", []))
-    for area in split.areas:
-        (place / "/".join(area)).mkdir(parents=True, exist_ok=True)
+    try:  # a launch of an earlier round of the copy wrote these: a plan mounts them, so no link
+        for area in split.areas:
+            beneath.make_dirs(place, "/".join(area))
+    except (beneath.Unfit, ValueError) as exc:
+        return f"its copy is not as the worker made it: {exc}"
     state.mkdir(parents=True, exist_ok=True)
     real = host_path(os.path.realpath(place))
     origin = frame.get("origin")
@@ -250,8 +313,11 @@ def confine(
     made: Plan | Refusal = prepare(worker.hello, given)
     if not isinstance(made, Plan):
         return refusal(made, worker.hello)
+    inodes = inodes_of(place, split.fixed)
+    if isinstance(inodes, str):
+        return inodes
     gate = Egress(socket, made.names, own_addresses())
-    return Confined(made, given, gate, worker.executable, worker.host, place, split.fixed, log, confinement)
+    return Confined(made, given, gate, worker.executable, worker.host, place, split.fixed, log, confinement, inodes)
 
 
 def _own_install(install: Sequence[str], system: Sequence[HostPath]) -> tuple[str, ...]:

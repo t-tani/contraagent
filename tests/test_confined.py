@@ -176,8 +176,8 @@ def test_the_egress_answers_over_its_socket_as_it_decides(tmp_path: Path, monkey
             conn.sendall(b"hello " + conn.recv(100))
 
     threading.Thread(target=answer, daemon=True).start()
-    names = {"api.example": [ipaddress.ip_address("192.0.2.7")], "local.example": [ipaddress.ip_address("127.0.0.1")]}
-    own = [ipaddress.ip_address("198.51.100.1")]
+    names = {"api.example": [ipaddress.ip_address("93.184.216.34")], "local.example": [ipaddress.ip_address("127.0.0.1")]}
+    own = [ipaddress.ip_address("8.8.4.4")]
     names["own.example"] = own
     gate = Egress(tmp_path / "e.sock", ["*.example"], own, lambda n: names.get(n, []))
     real_connect = Egress._connect
@@ -218,7 +218,7 @@ def test_the_egress_passes_a_plain_request_to_the_server_by_its_path(tmp_path: P
             conn.sendall(b"HTTP/1.1 204 No Content\r\n\r\n")
 
     threading.Thread(target=answer, daemon=True).start()
-    gate = Egress(tmp_path / "e.sock", ["pypi.org"], (), lambda n: [ipaddress.ip_address("192.0.2.9")])
+    gate = Egress(tmp_path / "e.sock", ["pypi.org"], (), lambda n: [ipaddress.ip_address("93.184.216.35")])
     real_connect = Egress._connect
     monkeypatch.setattr(Egress, "_connect", staticmethod(lambda addresses, p: real_connect([ipaddress.ip_address("127.0.0.1")], port)))
     gate.start()

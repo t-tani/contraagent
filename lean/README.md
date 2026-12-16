@@ -324,6 +324,9 @@ cancel or at a cut, is never reported, so the runner takes no output and no chan
 write-back changes a path only through a reported change of a path that stays in the
 directory and that the task's patterns declare (`writeBack_declared`); that it writes only
 over files that hold what they held when the copy was made (`writeBack_checked`); that a
+write-back of a kind with a confinement whose changes go into a git directory, in any form a
+host reads as `.git`, is refused as a whole, and that one that writes changes no path in a git
+directory (`writeBack_intoGit`, `writeBack_never_git`); that a
 failed attempt of a kind that does not keep a failed attempt's changes writes nothing
 (`MirrorState.finish_dropped`); and that a copy is written back once
 (`MirrorState.finish_once`). `Contraagent/Remote/Mirror/Apart.lean` proves that the
@@ -360,9 +363,12 @@ one or more for each promise of the documentation:
 - They write only in the `write` directories, the output files' and session directories, the
   state directory, `/tmp` and `/dev` (`Plan.writes_listed`), and never a file shown read-only
   (`Plan.readOnly_unwritten`).
-- They connect only to the names of the confinement, the worker and the route, never to a
-  loopback or link-local address or one of the host's, whatever name was asked for
-  (`egress_listed`, `egress_never_local`, `Plan.only_egress`, `Plan.egress_listed`,
+- They connect only to the names of the confinement, the worker and the route, at the port an
+  entry names or else 443 for HTTPS and 80 for HTTP, and only to a global address that is not
+  one of the host's, whatever name was asked for: never to a loopback, private, shared,
+  link-local or unique-local one, a cloud's metadata among them, nor to an IPv6 address that
+  carries such an IPv4 one (`egress_listed`, `egress_port`, `egress_only_global`,
+  `refused_forms`, `refused_metadata`, `Plan.only_egress`, `Plan.egress_listed`,
   `egress_promise`).
 - So do the coding agent's subagents, shell commands, MCP servers and hooks: every process of the
   launch, and what a process outside does at its request (`Plan.descendants_within`,
@@ -397,8 +403,8 @@ one or more for each promise of the documentation:
   `api_key`, `oauth_token`, `gateway`, `bedrock` and `vertex` (`unaccepted_iff`), a `changes`
   pattern under no `write` directory (`outside_iff`) or one that may cover `.git` when the
   patterns do not leave it out (`git_iff`), a kind without a confinement on a worker of a
-  confined kind (`mixed_iff`), and a worker that does not confine, macOS among them
-  (`unverified_iff`, `not_linux_refused`).
+  confined kind (`mixed_iff`), and a worker that does not confine, macOS and a worker that runs
+  as root among them (`unverified_iff`, `not_linux_refused`, `Hello.root_iff`, `root_refused`).
 
 ## What stays outside the proofs
 

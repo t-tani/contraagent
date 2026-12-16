@@ -19,7 +19,7 @@ import random
 from pathlib import Path
 from typing import Any
 
-from contraagent._internal.remote.mirror import Change, Dropped, Mirror, Refused, Unknown, Written
+from contraagent._internal.remote.mirror import Change, Dropped, IntoGit, Mirror, Refused, Unknown, Written
 
 FILE = Path(__file__).with_name("mirror_scenarios.jsonl")
 #: What `lake exe contraagent-lean` is asked to play.
@@ -27,7 +27,24 @@ WHAT = "mirror"
 #: The scenarios of the committed file: `scenarios(SEED, COUNT)`.
 SEED, COUNT = 20261211, 120
 
-PATHS = ["a.md", "A.md", "src/x.py", "src/y.py", "docs/z.md", "../out.md", "src//x.py", "/etc/passwd"]
+PATHS = [
+    "a.md",
+    "A.md",
+    "src/x.py",
+    "src/y.py",
+    "docs/z.md",
+    "../out.md",
+    "src//x.py",
+    "/etc/passwd",
+    ".git/config",
+    "src/.GIT/hooks/pre-commit",
+    "git~1/config",
+    ".git. /config",
+    ".git::$INDEX_ALLOCATION/x",
+    "src/.g\u200cit/config",
+    ".github/ci.yml",
+    ".gitx/y",
+]
 
 
 class _Directory:
@@ -80,12 +97,15 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
                     directory.read,
                     step["ok"],
                     step["keepsFailed"],
+                    step["confined"],
                     [Change(c["path"], c["digest"]) for c in step["changes"]],
                 )
                 match done:
                     case Written(kept=kept, ignored=ignored):
                         directory.writes += [(ch.path, ch.digest) for ch in kept]
                         answer = {"written": [[ch.path for ch in kept], list(ignored)]}
+                    case IntoGit(paths=paths):
+                        answer = {"intoGit": list(paths)}
                     case Refused(path=path):
                         answer = {"refused": path}
                     case Dropped():
@@ -108,6 +128,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
                 "workspace": rng.choice(["c1", "c2"]),
                 "ok": rng.random() < 0.7,
                 "keepsFailed": rng.random() < 0.2,
+                "confined": rng.random() < 0.6,
                 "declared": [p for p in PATHS if rng.random() < 0.5],
                 "changes": [{"path": rng.choice(PATHS), "digest": rng.choice(digests)} for _ in range(rng.randint(0, 4))],
                 "path": rng.choice(PATHS[:5]),

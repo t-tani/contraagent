@@ -213,15 +213,17 @@ structure EgressJ where
 structure HelloJ where
   os : String
   bwrap : String
+  root : Bool
   canary : List (Nat × String)
   deriving FromJson
 
 def HelloJ.hello (h : HelloJ) : Hello :=
-  { os := h.os, bwrap := bwrapOf h.bwrap, canary := h.canary }
+  { os := h.os, bwrap := bwrapOf h.bwrap, root := h.root, canary := h.canary }
 
 def whyJson : Unconfining → Json
   | .notLinux os => Json.mkObj [("notLinux", Json.str os)]
   | .noBwrap seen => Json.mkObj [("noBwrap", Json.str (bwrapName seen))]
+  | .root => Json.str "root"
   | .canaryFailed item => Json.mkObj [("canaryFailed", toJson item)]
 
 def optionJson {α : Type} (f : α → Json) : Option α → Json
@@ -304,7 +306,7 @@ structure Scenario where
   deriving FromJson
 
 /-- The hello of a worker the scenario gives none: one that confines. -/
-def defaultHello : Hello := { os := "linux", bwrap := .found, canary := probes.map fun pr => (pr.item, pr.expected.headD "ok") }
+def defaultHello : Hello := { os := "linux", bwrap := .found, root := false, canary := probes.map fun pr => (pr.item, pr.expected.headD "ok") }
 
 /-- Play a scenario from its JSON. -/
 def runScenario (text : String) : Json :=

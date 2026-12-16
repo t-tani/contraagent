@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import random
 import sys
 from pathlib import Path
 
@@ -15,9 +16,10 @@ import pytest
 from pydantic import BaseModel
 
 from contraagent import Confinement, Pipeline, PipelineConfig, RoutingError, agent_task
+from contraagent._internal.backends.base import url_names
 from contraagent._internal.backends.claude import ClaudeBackend
 from contraagent._internal.backends.launch import Launch, Limits, Needs, Stop
-from contraagent._internal.remote import confine, frames
+from contraagent._internal.remote import confine, frames, mirror
 from contraagent._internal.remote.backend import RemoteBackend, _Copy, _ship_tree
 from contraagent._internal.remote.client import WorkerClient
 from contraagent._internal.routing.config import ConfigError
@@ -254,5 +256,146 @@ def test_the_egress_refuses_local_addresses_whatever_the_name():
 
 def test_a_hello_that_does_not_read_does_not_confine():
     assert confine.Hello.from_json(None).why() == confine.NotLinux("")
-    hello = confine.Hello.from_json({"os": "linux", "bwrap": "found", "canary": [[1, "EROFS"], ["x", 1], [2, 3]]})
+    hello = confine.Hello.from_json({"os": "linux", "bwrap": "found", "root": False, "canary": [[1, "EROFS"], ["x", 1], [2, 3]]})
     assert hello.canary == ((1, "EROFS"),) and hello.why() == confine.CanaryFailed(2)
+    unsaid = confine.Hello.from_json({"os": "linux", "bwrap": "found", "canary": [[p.item, p.expected[0]] for p in confine.PROBES]})
+    assert unsaid.why() == confine.Root()
+
+
+def test_a_worker_that_runs_as_root_does_not_confine():
+    """A launch's user would be root on the worker's host and read what only root may: the worker
+    is refused whatever its canary saw, and the refusal says what to do."""
+    passed = tuple((p.item, p.expected[0]) for p in confine.PROBES)
+    hello = confine.Hello("linux", confine.Bwrap.FOUND, passed, root=True)
+    assert hello.why() == confine.Root() and not hello.confines()
+    assert confine.Hello("linux", confine.Bwrap.FOUND, passed).confines()
+    assert "--user" in confine.unconfining(confine.Root(), hello)
+    assert confine.hello_row("box", 1, hello, "t")["canary"] == []
+
+
+# --- what a confined kind's write-back keeps out of git ------------------------------------------
+
+
+def _written_back(changes: list[str], path: str, *, confined: bool = True) -> mirror.WriteBack:
+    """The write-back of one change of `path` under the patterns `changes`, on a directory that
+    did not change since the copy was made."""
+    return mirror.write_back(mirror.declared_by(changes), lambda p: None, lambda p: None, True, confined, [mirror.Change(path, "d")])
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/.git/config",
+        "src/.git/commondir",
+        "src/vendor/lib/.git",
+        "git~1/config",
+        ".git./config",
+        ".git /config",
+        ".git::$INDEX_ALLOCATION/config",
+        ".g‌it/config",
+        "src/﻿.git/hooks/pre-commit",
+    ],
+)
+def test_no_change_of_a_confined_kind_comes_back_into_a_git_directory(path: str):
+    """A git directory's config and hooks run outside the confinement: at any depth, and in
+    every form a host reads as `.git` (git's own NTFS and HFS+ rules), the write-back is refused
+    as a whole, the path named."""
+    assert _written_back(["**"], path) == mirror.IntoGit((path,))
+    assert isinstance(_written_back(["**"], path, confined=False), mirror.Written)
+
+
+@pytest.mark.parametrize("path", [".GIT/commondir", ".Git/config", ".gIt/hooks/pre-commit"])
+def test_no_change_comes_back_into_git_under_another_case(path: str):
+    """With the check's own advice (`changes = ["**", "!.git/**"]`), a case-insensitive host
+    (macOS, Windows) would take these for `.git`'s."""
+    assert _written_back(["**", "!.git/**"], path) == mirror.IntoGit((path,))
+
+
+def test_a_write_back_with_a_git_path_writes_nothing_of_the_attempt():
+    changes = [mirror.Change("src/a.py", "d1"), mirror.Change("src/.git/config", "d2")]
+    done = mirror.Mirror()
+    done.begin("c1", lambda p: None)
+    assert done.finish("c1", mirror.declared_by(["src/**"]), lambda p: None, True, False, True, changes) == mirror.IntoGit(
+        ("src/.git/config",)
+    )
+
+
+@pytest.mark.parametrize("name", [".github", ".gitignore", ".gitmodules", "git", ".gitx", "git~2", ".git.x"])
+def test_a_name_that_only_starts_like_git_is_not_a_git_directory(name: str):
+    assert not mirror.git_name(name) and isinstance(_written_back(["**"], f"{name}/a"), mirror.Written)
+
+
+def test_the_check_and_the_write_back_read_a_git_directory_alike():
+    """The check takes `!.GIT/**` for leaving git out; the write-back then refuses `.git/...` in
+    any case, so no change the check let through goes into git."""
+    changes = ["**", "!.GIT/**"]
+    assert confine.covers_git("**") and confine.keeps_git_out(changes)
+    assert _written_back(changes, ".git/commondir") == mirror.IntoGit((".git/commondir",))
+    assert confine.covers_git("git~1/**") and confine.covers_git("src/.git/**") and confine.keeps_git_out(["**", "!git~1"])
+    assert not confine.covers_git(".github/**") and not confine.keeps_git_out(["**", "!.github/**"])
+
+
+# --- which addresses and ports the egress lets through -------------------------------------------
+
+
+def _ask(address: str, ask: confine.EgressAsk | None = None, own: tuple[str, ...] = ()) -> confine.Pass | confine.Refused:
+    owned = [ipaddress.ip_address(a) for a in own]
+    return confine.egress(["*"], owned, lambda name: [ipaddress.ip_address(address)], ask or confine.Connect("x.example", 443))
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "fd00:ec2::254",  # AWS's IPv6 instance metadata
+        "100.100.100.200",  # Alibaba Cloud's metadata, in the shared 100.64.0.0/10
+        "64:ff9b::a9fe:a9fe",  # 169.254.169.254 through NAT64
+        "::ffff:169.254.169.254",
+        "172.17.0.1",  # a container's docker host
+        "10.0.0.1",
+        "192.168.1.1",
+        "::127.0.0.1",
+        "2002:7f00:1::",
+        "2001::1",
+        "64:ff9b:1::808:808",
+        "224.0.0.1",
+        "ff02::1",
+        "fe80::1",
+        "0.0.0.0",
+        "255.255.255.255",
+    ],
+)
+def test_no_name_leads_to_an_address_that_is_not_global(address: str):
+    """With `network = ["*"]` (or any listed name that resolves there)."""
+    assert _ask(address) == confine.Refused("address")
+
+
+@pytest.mark.parametrize("address", ["93.184.216.34", "64:ff9b::5db8:d822", "::ffff:5db8:d822"])
+def test_a_global_address_passes_unless_the_worker_s_host_has_it_also_written_in_ipv6(address: str):
+    """93.184.216.34 itself, through NAT64 and IPv4-mapped."""
+    assert isinstance(_ask(address), confine.Pass) and isinstance(_ask("2606:4700::1111"), confine.Pass)
+    assert _ask(address, own=("93.184.216.34",)) == confine.Refused("address")
+
+
+def test_every_ipv4_address_python_does_not_take_for_global_is_refused():
+    rng = random.Random(7)
+    for value in [rng.getrandbits(32) for _ in range(20000)]:
+        address = ipaddress.IPv4Address(value)
+        if not address.is_global or address.is_multicast:
+            assert confine.refused_address([], address), address
+
+
+def test_a_listed_name_allows_https_at_443_and_plain_http_at_80_only():
+    assert isinstance(_ask("93.184.216.34", confine.Connect("x.example", 443)), confine.Pass)
+    assert isinstance(_ask("93.184.216.34", confine.Http("x.example", 80)), confine.Pass)
+    for ask in (confine.Connect("x.example", 22), confine.Connect("x.example", 80), confine.Http("x.example", 443)):
+        assert _ask("93.184.216.34", ask) == confine.Refused("name")
+
+
+def test_a_name_with_a_port_allows_that_port():
+    resolve = lambda name: [ipaddress.ip_address("93.184.216.34")]
+    names = ["git.example:8443"]
+    assert isinstance(confine.egress(names, [], resolve, confine.Connect("git.example", 8443)), confine.Pass)
+    assert isinstance(confine.egress(names, [], resolve, confine.Http("git.example", 8443)), confine.Pass)
+    assert confine.egress(names, [], resolve, confine.Connect("git.example", 443)) == confine.Refused("name")
+    assert url_names(lambda: "https://gw.example:8443/v1") == ("gw.example:8443",)
+    assert url_names(lambda: "https://gw.example/v1") == ("gw.example",)

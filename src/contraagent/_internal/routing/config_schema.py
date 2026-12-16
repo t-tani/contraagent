@@ -75,7 +75,7 @@ class _Routing(_Table):
 
 
 #: A name a launch may connect to (`NETWORK_NAME`).
-NetworkName = Annotated[str, Field(pattern=r"^(\*|(\*\.)?[a-z0-9_-]+(\.[a-z0-9_-]+)*)$")]
+NetworkName = Annotated[str, Field(pattern=r"^(\*|(\*\.)?[a-z0-9_-]+(\.[a-z0-9_-]+)*)(:[0-9]{1,5})?$")]
 
 
 class ConfinementTable(_Table):
@@ -86,7 +86,11 @@ class ConfinementTable(_Table):
     read: list[str] | None = Field(None, description="the files of the working directory shown read-only, patterns as `changes` reads them")
     write: list[str] | None = Field(None, description="the directories of the working directory shown writable")
     network: list[NetworkName] | None = Field(
-        None, description="the names a launch may connect to besides its route's: a DNS name, *. and one, or *"
+        None,
+        description=(
+            "the names a launch may connect to besides its route's: a DNS name, *. and one, or *;"
+            " HTTPS at port 443 and HTTP at 80, or at the port that name:port gives"
+        ),
     )
 
 

@@ -288,3 +288,24 @@ def test_a_change_made_here_meanwhile_refuses_the_write_back(tmp_path: Path):
         client.close()
     assert "notes/old.md changed here since the copy was made" in why
     assert (project / "notes" / "old.md").read_text(encoding="utf-8") == "mine\n"
+
+
+def test_a_later_round_writes_its_copy_through_no_link_an_earlier_round_left(tmp_path: Path):
+    """Round one puts a link to a directory of the worker's in the place of its output's
+    directory; round two, which reuses the copy, is refused before it runs, the worker's
+    directory untouched, and the connection goes on."""
+    launch, _ = _task(tmp_path)
+    own = tmp_path / "worker-own"
+    own.mkdir()
+    client = WorkerClient("rounds", _worker(tmp_path, FAKE_AGENT_LINK=str(own)), run="uid-7", grace_s=5, kill_grace_s=5)
+    backend = RemoteBackend(ClaudeBackend(), client)
+    try:
+        first = backend.run(launch)
+        second = backend.run(Launch(**{**launch.__dict__, "resume": "s1"}))
+        third = backend.run(launch)  # a fresh copy: the connection still serves
+    finally:
+        client.close()
+    assert not first.ok and "is not a file the worker returns" in (first.stderr_tail or "")
+    assert second.stop is Stop.LAUNCH_FAILED and "its copy is not as the worker made it" in (second.stderr_tail or "")
+    assert not any(own.iterdir())
+    assert third.stop is Stop.LAUNCH_FAILED and not any(own.iterdir())

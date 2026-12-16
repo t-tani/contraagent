@@ -1,9 +1,11 @@
 """Confined launches on a worker in a container and on a worker reached over ssh, end to end
 (`uv run pytest -m e2e -k confined`).
 
-The image (`WORKER_IMAGE`) is Debian with bubblewrap, sshd and a wheel of this checkout, with the
-tests' worker (`tests/remote/confined_worker.py`, whose coding agent runs `attempts.py`) and a
-file in root's home that no launch may see. bubblewrap runs in a container only when the
+The image (`DOCKERFILE`) is Debian with bubblewrap, sshd and a wheel of this checkout, with the
+tests' worker (`tests/remote/confined_worker.py`, whose coding agent runs `attempts.py`), a user
+without privileges (`USER`) that every worker runs as, in the container (`docker run --user`) and
+over ssh, and a file in that user's home that the worker can read and no launch may see. A worker
+that runs as root does not confine. bubblewrap runs in a container only when the
 container's seccomp profile, its AppArmor profile and its masked paths of `/proc` are lifted
 (`DOCKER_ARGS`, the smallest set found: with any one of them left out, bubblewrap does not
 start); `docs/workers.md` and `examples/reference/pipeline.toml` give the same arguments. The
@@ -44,18 +46,23 @@ DOCKER_ARGS = (
     "--security-opt",
     "systempaths=unconfined",
 )
-#: Where the image holds the tests' worker, and the file no launch may see.
+#: Where the image holds the tests' worker, the user the worker runs as, and the file of that
+#: user that no launch may see.
 INSIDE = "/opt/contraagent-tests/remote"
-HIDDEN = "/root/host-secret.txt"
+USER = "worker"
+HIDDEN = f"/home/{USER}/host-secret.txt"
 
 DOCKERFILE = f"""\
 FROM python:3.12.12-slim-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap openssh-server \\
-    && rm -rf /var/lib/apt/lists/* && mkdir -p /run/sshd /root/.ssh && chmod 700 /root/.ssh
+    && rm -rf /var/lib/apt/lists/* && mkdir -p /run/sshd
+RUN useradd --create-home --shell /bin/sh --password '*' {USER}
 COPY *.whl /tmp/
 RUN pip install --no-cache-dir /tmp/*.whl && rm /tmp/*.whl
 COPY remote {INSIDE}
-RUN echo host > {HIDDEN}
+USER {USER}
+RUN echo host > {HIDDEN} && mkdir -m 700 /home/{USER}/.ssh
+USER root
 """
 
 
@@ -154,7 +161,7 @@ def _confined_launch(tmp_path: Path, command: list[str]) -> None:
 
 def test_a_worker_in_a_container_confines_a_launch(tmp_path: Path, image: str):
     name = f"contraagent-confined-{uuid.uuid4().hex[:8]}"
-    command = ["docker", "run", "-i", "--rm", "--name", name, *DOCKER_ARGS, image, "python", f"{INSIDE}/confined_worker.py"]
+    command = ["docker", "run", "-i", "--rm", "--name", name, "--user", USER, *DOCKER_ARGS, image, "python", f"{INSIDE}/confined_worker.py"]
     try:
         _confined_launch(tmp_path, command)
     finally:
@@ -169,7 +176,7 @@ def _free_port() -> int:
 
 @pytest.fixture
 def sshd(tmp_path: Path, image: str) -> Generator[list[str]]:
-    """An sshd container of the image, and the `ssh` command that reaches it as root by a key."""
+    """An sshd container of the image, and the `ssh` command that reaches it as `USER` by a key."""
     if shutil.which("ssh") is None or shutil.which("ssh-keygen") is None:
         pytest.skip("ssh is not installed")
     key = tmp_path / "id_ed25519"
@@ -179,11 +186,12 @@ def sshd(tmp_path: Path, image: str) -> Generator[list[str]]:
     started = _docker("run", "-d", "--name", name, *DOCKER_ARGS, "-p", f"127.0.0.1:{port}:22", image, "/usr/sbin/sshd", "-D", "-e")
     assert started.returncode == 0, started.stderr
     try:
-        copied = _docker("cp", f"{key}.pub", f"{name}:/root/.ssh/authorized_keys")
+        keys = f"/home/{USER}/.ssh/authorized_keys"
+        copied = _docker("cp", f"{key}.pub", f"{name}:{keys}")
         assert copied.returncode == 0, copied.stderr
-        _docker("exec", name, "chown", "root:root", "/root/.ssh/authorized_keys")
+        _docker("exec", name, "chown", f"{USER}:{USER}", keys)
         ssh = ["ssh", "-i", str(key), "-p", str(port), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no"]
-        ssh += ["-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "root@127.0.0.1"]
+        ssh += ["-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", f"{USER}@127.0.0.1"]
         deadline = time.monotonic() + 30
         while subprocess.run([*ssh, "true"], capture_output=True, timeout=30).returncode != 0:
             assert time.monotonic() < deadline, _docker("logs", name).stderr[-2000:]
@@ -201,7 +209,7 @@ def test_a_host_that_refuses_user_namespaces_fails_the_canary_and_the_start_refu
     """Docker's default seccomp profile refuses `unshare` and `clone` of a new user namespace."""
     name = f"contraagent-confined-{uuid.uuid4().hex[:8]}"
     lifted = ("--security-opt", "apparmor=unconfined", "--security-opt", "systempaths=unconfined")
-    command = ["docker", "run", "-i", "--rm", "--name", name, *lifted, image, "python", f"{INSIDE}/confined_worker.py"]
+    command = ["docker", "run", "-i", "--rm", "--name", name, "--user", USER, *lifted, image, "python", f"{INSIDE}/confined_worker.py"]
     fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=120)
     try:
         with pytest.raises(RoutingError, match=r"worker box does not confine: its canary gave no outcome \(.*namespace") as raised:

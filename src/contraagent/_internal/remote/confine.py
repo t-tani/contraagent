@@ -21,7 +21,8 @@ from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from contraagent._internal.backends.launch import Confinement, Needs
-from contraagent._internal.execution.changes import folded, meet, split
+from contraagent._internal.execution.changes import meet, split
+from contraagent._internal.remote.mirror import git_name
 from contraagent._internal.routing.router import Route
 
 #: A path of the worker's host by its segments.
@@ -426,29 +427,92 @@ def compile(features: Collection[Mechanism], given: ConfineInput) -> Plan | Conf
 Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 
-def _v4_local(address: ipaddress.IPv4Address) -> bool:
-    """Loopback, link-local (the clouds' metadata among them), or the unspecified network."""
-    first, second = address.packed[0], address.packed[1]
-    return first in (0, 127) or (first == 169 and second == 254)
+#: The IPv4 networks that are not global: this network, the private ones, the shared one
+#: (`100.64.0.0/10`, a carrier's and some clouds' metadata), loopback, link-local (the clouds'
+#: metadata among them), the protocol assignments, the documentation ones, the old 6to4 relay,
+#: the benchmarks', multicast, and the reserved ones with the broadcast address.
+V4_NOT_GLOBAL: tuple[ipaddress.IPv4Network, ...] = tuple(
+    ipaddress.IPv4Network(n)
+    for n in (
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.0.0.0/24",
+        "192.0.2.0/24",
+        "192.88.99.0/24",
+        "192.168.0.0/16",
+        "198.18.0.0/15",
+        "198.51.100.0/24",
+        "203.0.113.0/24",
+        "224.0.0.0/4",
+        "240.0.0.0/4",
+    )
+)
+
+#: The global unicast IPv6 network, outside which no IPv6 address is global.
+V6_GLOBAL = ipaddress.IPv6Network("2000::/3")
+
+#: The IPv6 networks under `V6_GLOBAL` that are not global: the IETF's protocol assignments
+#: (Teredo among them), the documentation ones, and 6to4.
+V6_NOT_GLOBAL: tuple[ipaddress.IPv6Network, ...] = tuple(
+    ipaddress.IPv6Network(n) for n in ("2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20")
+)
+
+#: The IPv6 networks whose addresses carry an IPv4 address and stand for it: IPv4-mapped and
+#: NAT64's well-known prefix.
+V6_CARRIERS: tuple[ipaddress.IPv6Network, ...] = (ipaddress.IPv6Network("::ffff:0:0/96"), ipaddress.IPv6Network("64:ff9b::/96"))
 
 
-def is_local(own: Collection[Address], address: Address) -> bool:
-    """Whether the egress refuses an address whatever its name: loopback, link-local,
-    unspecified, the worker host's own (`own`), or an IPv4 one of them written in IPv6."""
+def v4_global(address: ipaddress.IPv4Address) -> bool:
+    """Whether an IPv4 address is global: in no network of `V4_NOT_GLOBAL`."""
+    return not any(address in n for n in V4_NOT_GLOBAL)
+
+
+def v6_global(address: ipaddress.IPv6Address) -> bool:
+    """Whether an IPv6 address is global: under `2000::/3`, in no network of `V6_NOT_GLOBAL`.
+    Every other one is not: loopback, unspecified, unique-local (`fc00::/7`, AWS's metadata
+    among them), link-local, multicast, and the reserved ones, the IPv4-compatible and the
+    local NAT64 (`64:ff9b:1::/48`) among them."""
+    return address in V6_GLOBAL and not any(address in n for n in V6_NOT_GLOBAL)
+
+
+def embedded(address: Address) -> ipaddress.IPv4Address | None:
+    """The IPv4 address that an IPv6 address carries and stands for (`V6_CARRIERS`)."""
+    if isinstance(address, ipaddress.IPv6Address) and any(address in n for n in V6_CARRIERS):
+        return ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
+    return None
+
+
+def refused_address(own: Collection[Address], address: Address) -> bool:
+    """Whether the egress refuses an address whatever its name: one of the worker host's own
+    (`own`), one that is not global, or one that carries an IPv4 address (`embedded`) that is
+    one of `own` or not global."""
     if address in own:
         return True
+    carried = embedded(address)
+    if carried is not None:
+        return carried in own or not v4_global(carried)
     if isinstance(address, ipaddress.IPv4Address):
-        return _v4_local(address)
-    mapped = address.ipv4_mapped
-    if mapped is not None:
-        return mapped in own or _v4_local(mapped)
-    return int.from_bytes(address.packed[:2], "big") >> 6 == 0xFE80 >> 6 or int(address) in (0, 1)
+        return not v4_global(address)
+    return not v6_global(address)
 
 
 def name_matches(pattern: str, name: str) -> bool:
     """Whether a name of the egress's list covers a name asked for: `*` covers every name, `*.x`
     every name under `x`, and any other the name itself."""
     return pattern == "*" or pattern == name or (pattern.startswith("*.") and name.endswith(pattern[1:]))
+
+
+def split_entry(entry: str) -> tuple[str, int | None]:
+    """An entry of the egress's list, split into the name it covers and the port it names:
+    `name:port`, the port in decimal digits, names one; any other entry is a name alone."""
+    parts = entry.split(":")
+    if len(parts) == 2 and parts[1] and all("0" <= ch <= "9" for ch in parts[1]):
+        return parts[0], int(parts[1])
+    return entry, None
 
 
 @dataclass(frozen=True)
@@ -475,8 +539,23 @@ class Other:
 #: A request to the egress.
 EgressAsk = Connect | Http | Other
 
-#: Why the egress refused a request (`403`): not a request it takes, a name not listed, a name
-#: that resolves to nothing, or one with an address it refuses.
+
+def usual_port(ask: Connect | Http) -> int:
+    """The port an entry of the egress's list allows for a request when it names none: 443 for
+    `CONNECT` (HTTPS), 80 for plain HTTP."""
+    return 443 if isinstance(ask, Connect) else 80
+
+
+def entry_allows(entry: str, ask: Connect | Http) -> bool:
+    """Whether an entry of the egress's list lets a request through: the entry's name covers the
+    name asked for, and the request asks for the port the entry names, or, when it names none,
+    for the usual port of the request (`usual_port`)."""
+    pattern, port = split_entry(entry)
+    return name_matches(pattern, ask.name) and ask.port == (usual_port(ask) if port is None else port)
+
+
+#: Why the egress refused a request (`403`): not a request it takes, a name not listed at the
+#: port asked for, a name that resolves to nothing, or one with an address it refuses.
 EgressRefusal = Literal["method", "name", "unresolved", "address"]
 
 
@@ -495,17 +574,18 @@ class Refused:
 
 
 def egress(names: Sequence[str], own: Collection[Address], resolve: Callable[[str], Sequence[Address]], ask: EgressAsk) -> Pass | Refused:
-    """What the egress answers `ask`: a request for a name the list covers, which resolves to
-    addresses none of which it refuses, is passed to those addresses; any other is refused. The
-    egress resolves the name itself (`resolve`): inside, no name can be resolved."""
+    """What the egress answers `ask`: a request for a name and port an entry of the list allows
+    (`entry_allows`), whose name resolves to addresses none of which it refuses
+    (`refused_address`), is passed to those addresses; any other is refused. The egress
+    resolves the name itself (`resolve`): inside, no name can be resolved."""
     if isinstance(ask, Other):
         return Refused("method")
-    if not any(name_matches(p, ask.name) for p in names):
+    if not any(entry_allows(p, ask) for p in names):
         return Refused("name")
     addresses = tuple(resolve(ask.name))
     if not addresses:
         return Refused("unresolved")
-    if any(is_local(own, a) for a in addresses):
+    if any(refused_address(own, a) for a in addresses):
         return Refused("address")
     return Pass(addresses)
 
@@ -579,6 +659,12 @@ class NoBwrap:
 
 
 @dataclass(frozen=True)
+class Root:
+    """The worker runs as root (its effective user is 0): a launch's user would be root on the
+    worker's host and read what only root may."""
+
+
+@dataclass(frozen=True)
 class CanaryFailed:
     """The first item of the canary that did not pass."""
 
@@ -586,7 +672,7 @@ class CanaryFailed:
 
 
 #: Why a worker does not confine.
-Unconfining = NotLinux | NoBwrap | CanaryFailed
+Unconfining = NotLinux | NoBwrap | Root | CanaryFailed
 
 #: The settings of a Linux host that let a process without privileges make a user namespace,
 #: which bubblewrap needs: AppArmor's restriction (Ubuntu 23.10 and later), Debian's older
@@ -658,21 +744,26 @@ class HostFacts:
 @dataclass(frozen=True)
 class Hello:
     """What a worker's hello says of its confinement: its operating system, bubblewrap, each
-    item's outcome in the canary (`canary`, by item; empty when no canary ran), and what it
-    tells of its host (`host`), which no decision rests on."""
+    item's outcome in the canary (`canary`, by item; empty when no canary ran), what it tells of
+    its host (`host`), which no decision rests on, and whether it runs as root (`root`: its
+    effective user is 0)."""
 
     os: str
     bwrap: Bwrap
     canary: tuple[tuple[int, str], ...] = ()
     host: HostFacts = field(default_factory=HostFacts)
+    root: bool = False
 
     def why(self) -> Unconfining | None:
         """Why the worker does not confine: an operating system other than Linux, bubblewrap
-        missing or setuid, or the first item of the canary that failed; None when it confines."""
+        missing or setuid, a worker that runs as root, or the first item of the canary that
+        failed; None when it confines."""
         if self.os != "linux":
             return NotLinux(self.os)
         if self.bwrap is not Bwrap.FOUND:
             return NoBwrap(self.bwrap)
+        if self.root:
+            return Root()
         failed = next((p for p in PROBES if not p.passes(self.canary)), None)
         return None if failed is None else CanaryFailed(failed.item)
 
@@ -690,13 +781,13 @@ class Hello:
     def to_json(self) -> dict[str, object]:
         """The hello as the worker's hello frame carries it (`confinement`)."""
         canary = [[item, outcome] for item, outcome in self.canary]
-        return {"os": self.os, "bwrap": self.bwrap.value, "canary": canary, "host": self.host.to_json()}
+        return {"os": self.os, "bwrap": self.bwrap.value, "root": self.root, "canary": canary, "host": self.host.to_json()}
 
     @classmethod
     def from_json(cls, value: object) -> Hello:
         """The hello a worker's frame gave, read as anything: what does not read is what the
-        worker did not say (no operating system, no bubblewrap, no outcome), so it does not
-        confine."""
+        worker did not say (no operating system, no bubblewrap, no outcome, not that it runs as
+        another user than root), so it does not confine."""
         given = value if isinstance(value, dict) else {}
         os = given.get("os")
         try:
@@ -709,7 +800,7 @@ class Hello:
             for pair in (items if isinstance(items, list) else [])
             if isinstance(pair, list) and len(pair) == 2 and type(pair[0]) is int and isinstance(pair[1], str)
         )
-        return cls(os if isinstance(os, str) else "", bwrap, canary, HostFacts.from_json(given.get("host")))
+        return cls(os if isinstance(os, str) else "", bwrap, canary, HostFacts.from_json(given.get("host")), given.get("root") is not False)
 
 
 #: What each item of the canary checks.
@@ -742,6 +833,11 @@ def unconfining(why: Unconfining, hello: Hello) -> str:
             return "its bwrap is setuid, which a worker does not use"
         case NoBwrap():
             return "bubblewrap (bwrap) is not on its PATH"
+        case Root():
+            return (
+                "it runs as root, and a launch's user would be root on its host; run the worker as a user"
+                " without privileges (docker run --user, an ssh login other than root)"
+            )
         case CanaryFailed(item=item):
             if not hello.canary:
                 said = f"its canary gave no outcome ({hello.host.note})" if hello.host.note else "its canary gave no outcome"
@@ -759,7 +855,7 @@ def hello_row(worker: str, connection: int, hello: Hello, at: str) -> dict[str, 
     records it (`WorkerRow`): each item of its canary with what it expects and what it gave,
     when one ran."""
     seen = dict(hello.canary)
-    ran = hello.os == "linux" and hello.bwrap is Bwrap.FOUND
+    ran = hello.os == "linux" and hello.bwrap is Bwrap.FOUND and not hello.root
     why = hello.why()
     items = [
         {
@@ -871,15 +967,31 @@ def within_dir(pattern: str, directory: str) -> bool:
     return all(p != "**" and not _wild(p) and p == d for p, d in zip(parts, spelled, strict=False))
 
 
+def _raw_parts(pattern: str) -> list[str]:
+    """A pattern's segments as read: `\\` is `/`, and an empty segment and `.` are left out."""
+    return [s for s in pattern.replace("\\", "/").split("/") if s not in ("", ".")]
+
+
+def _git_part(segment: str) -> bool:
+    """Whether a pattern's segment is a git directory's name (`git_name`), spelled in characters
+    only."""
+    return not _wild(segment) and git_name(segment)
+
+
 def covers_git(pattern: str) -> bool:
-    """Whether a pattern may cover `.git` or a file under it."""
-    return meet(pattern, ".git")
+    """Whether a pattern may cover `.git` or a file under it, in any case, or names a git
+    directory's in a segment (`git_name`, the write-back's rule)."""
+    return meet(pattern, ".git") or any(_git_part(s) for s in _raw_parts(pattern))
 
 
 def keeps_git_out(changes: Sequence[str]) -> bool:
-    """Whether a kind's patterns leave all of `.git` out: `!.git` or `!.git/**`, folded."""
-    whole = (folded(".git"), folded(".git/**"))
-    return any(p.startswith("!") and folded(p[1:]) in whole for p in changes)
+    """Whether a kind's patterns leave a git directory out: `!` and a git directory's name
+    (`git_name`, the write-back's rule: `.git` in any case among them), alone or with `/**`."""
+    for p in changes:
+        parts = _raw_parts(p[1:]) if p.startswith("!") else []
+        if (len(parts) == 1 or (len(parts) == 2 and parts[1] == "**")) and _git_part(parts[0]):
+            return True
+    return False
 
 
 @dataclass(frozen=True)

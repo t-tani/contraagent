@@ -77,7 +77,7 @@ CONFINEMENT_KEYS = ("read", "write", "network")
 
 #: A name a confinement or a worker lets a launch connect to: a DNS name in lower case, `*.`
 #: and such a name (every name under it), or `*` (any name).
-NETWORK_NAME = re.compile(r"\*|(\*\.)?[a-z0-9_-]+(\.[a-z0-9_-]+)*")
+NETWORK_NAME = re.compile(r"(\*|(\*\.)?[a-z0-9_-]+(\.[a-z0-9_-]+)*)(:[0-9]{1,5})?")
 
 
 @dataclass(frozen=True)
@@ -122,7 +122,10 @@ def _bad_names(names: object) -> str:
         return f"= {names!r} is not a list of names"
     bad = [n for n in names if not isinstance(n, str) or not NETWORK_NAME.fullmatch(n)]
     if bad:
-        return f"holds {', '.join(repr(b) for b in bad)}: each is a DNS name in lower case (pypi.org), *. and one (*.github.com), or *"
+        return (
+            f"holds {', '.join(repr(b) for b in bad)}: each is a DNS name in lower case (pypi.org), *. and one (*.github.com), or *,"
+            " and may end in :port (pypi.org:8443)"
+        )
     return ""
 
 

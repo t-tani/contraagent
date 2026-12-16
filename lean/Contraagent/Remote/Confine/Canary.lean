@@ -7,7 +7,9 @@ import Contraagent.Remote.Confine.Assumptions
 Of the canary's verdict (`Hello.why`) and of `prepare`:
 
 * `Hello.confines_iff`: a worker confines exactly when it runs Linux, found bubblewrap not
-  setuid, and every item of the canary passed.
+  setuid, does not run as root, and every item of the canary passed.
+* `Hello.root_iff`: a worker on Linux with bubblewrap that runs as root gives that as why it
+  does not confine, and only such a worker does.
 * `Hello.unknown_fails`: an item with no outcome, or with one not expected (an errno not known,
   a time-out), fails the canary.
 * `prepare_ok`, `prepare_after_canary` (C1, the worker's part): a worker prepares a confined
@@ -28,23 +30,50 @@ theorem Probe.passes_iff {seen : List (Nat × String)} {pr : Probe} :
   · rename_i h
     simp [h]
 
-/-- A worker confines exactly when it runs Linux, found bubblewrap not setuid, and every item of
-its canary passed. -/
+/-- A worker confines exactly when it runs Linux, found bubblewrap not setuid, does not run as
+root, and every item of its canary passed. -/
 theorem Hello.confines_iff (h : Hello) :
-    h.confines = true ↔ h.os = "linux" ∧ h.bwrap = .found ∧ ∀ pr ∈ probes, pr.passes h.canary = true := by
+    h.confines = true ↔
+      h.os = "linux" ∧ h.bwrap = .found ∧ h.root = false ∧ ∀ pr ∈ probes, pr.passes h.canary = true := by
   unfold Hello.confines Hello.why
   by_cases os : h.os = "linux"
   · by_cases bw : h.bwrap = .found
-    · simp only [os, bw, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, Option.isNone_map,
-        Option.isNone_iff_eq_none, List.find?_eq_none, Bool.not_eq_true', true_and]
-      constructor
-      · intro all pr mem
-        have := all pr mem
-        simpa using this
-      · intro all pr mem
-        simp [all pr mem]
+    · cases root : h.root
+      · simp only [os, bw, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, Option.isNone_map,
+          Option.isNone_iff_eq_none, List.find?_eq_none, Bool.not_eq_true', true_and]
+        constructor
+        · intro all pr mem
+          have := all pr mem
+          simpa using this
+        · intro all pr mem
+          simp [all pr mem]
+      · simp [os, bw]
     · simp [os, bw]
   · simp [os]
+
+/-- A worker gives running as root as why it does not confine exactly when it runs Linux, found
+bubblewrap not setuid, and runs as root: such a worker confines no launch. -/
+theorem Hello.root_iff (h : Hello) :
+    h.why = some .root ↔ h.os = "linux" ∧ h.bwrap = .found ∧ h.root = true := by
+  unfold Hello.why
+  by_cases os : h.os = "linux"
+  · by_cases bw : h.bwrap = .found
+    · cases root : h.root
+      · simp only [os, bw, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, and_false, iff_false]
+        intro e
+        obtain ⟨pr, _, eq⟩ := Option.map_eq_some_iff.mp e
+        cases eq
+      · simp [os, bw]
+    · simp [os, bw]
+  · simp [os]
+
+/-- A worker that runs as root confines no launch. -/
+theorem Hello.root_unconfining {h : Hello} (root : h.root = true) : h.confines = false := by
+  rw [Bool.eq_false_iff]
+  intro c
+  have := ((Hello.confines_iff h).mp c).2.2.1
+  rw [root] at this
+  cases this
 
 /-- An item with no outcome, or with an outcome it does not expect, fails the canary: the worker
 then does not confine. -/
@@ -53,7 +82,7 @@ theorem Hello.unknown_fails (h : Hello) {pr : Probe} (mem : pr ∈ probes)
     h.confines = false := by
   rw [Bool.eq_false_iff]
   intro c
-  have := ((Hello.confines_iff h).mp c).2.2 pr mem
+  have := ((Hello.confines_iff h).mp c).2.2.2 pr mem
   obtain ⟨o, look, exp⟩ := Probe.passes_iff.mp this
   rcases unknown with n | ⟨o', look', nexp⟩
   · rw [n] at look; cases look
@@ -61,7 +90,7 @@ theorem Hello.unknown_fails (h : Hello) {pr : Probe} (mem : pr ∈ probes)
 
 /-- A worker that confines measured every mechanism. -/
 theorem Hello.confines_features {h : Hello} (c : h.confines = true) (m : Mechanism) : m ∈ h.features := by
-  obtain ⟨os, bw, all⟩ := (Hello.confines_iff h).mp c
+  obtain ⟨os, bw, _, all⟩ := (Hello.confines_iff h).mp c
   simp only [Hello.features, os, bw, beq_self_eq_true, Bool.and_self, ↓reduceIte, List.mem_filter,
     List.all_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq]
   exact ⟨Mechanism.mem_all m, fun pr mem => .inr (all pr mem)⟩
@@ -81,9 +110,11 @@ theorem prepare_ok {hello : Hello} {i : ConfineInput} {pl : Plan} (h : prepare h
     · cases h
 
 /-- C1, the worker's part: a worker that runs as installed (H6) prepares a confined launch only
-when its host runs Linux, bubblewrap is found not setuid, and every item of its canary passed. -/
+when its host runs Linux, bubblewrap is found not setuid, the worker does not run as root, and
+every item of its canary passed. -/
 theorem prepare_after_canary {hello seen : Hello} {i : ConfineInput} {pl : Plan} (h6 : WorkerAsInstalled hello seen)
-    (h : prepare hello i = .ok pl) : seen.os = "linux" ∧ seen.bwrap = .found ∧ ∀ pr ∈ probes, pr.passes seen.canary = true := by
+    (h : prepare hello i = .ok pl) :
+    seen.os = "linux" ∧ seen.bwrap = .found ∧ seen.root = false ∧ ∀ pr ∈ probes, pr.passes seen.canary = true := by
   rw [← h6]
   exact (Hello.confines_iff hello).mp (prepare_ok h).1
 

@@ -37,6 +37,7 @@ from contraagent._internal.backends.process import LaunchError, Sink, SpawnRefus
 from contraagent._internal.backends.refusal import Signals, quota_refusal
 from contraagent._internal.backends.wire import EventFold, LimitsWatch
 from contraagent._internal.dispatch.records import QuotaReading
+from contraagent._internal.platform import beneath
 from contraagent._internal.platform.commands import commands
 from contraagent._internal.runs.times import now_iso
 
@@ -102,13 +103,17 @@ def _interpreter(script: Path, path: str | None) -> Path | None:
 
 
 def url_names(url: Callable[[], str]) -> tuple[str, ...]:
-    """The name of the host the URL `url()` gives, as a confined launch's egress lists it; none
+    """The name of the host the URL `url()` gives, as a confined launch's egress lists it: with
+    its port (`name:port`) when the URL names one, so the egress lets that port through; none
     when the URL cannot be read on this host (an `env:` one it does not set) or names no host."""
     try:
-        host = urllib.parse.urlsplit(url()).hostname
+        parts = urllib.parse.urlsplit(url())
+        host, port = parts.hostname, parts.port
     except (CredentialError, ValueError):
         return ()
-    return (host,) if host else ()
+    if not host:
+        return ()
+    return (f"{host}:{port}",) if port is not None else (host,)
 
 
 def installed(binary: str, path: str | None) -> Installed:
@@ -473,10 +478,13 @@ class Backend(abc.ABC):
         """A directory per launch label and purpose (a resumed launch keeps its label, and so
         its directory), under one root this process removes as it ends (`exit_dir`); for a
         confined launch, under its state directory (`confined_in`), the one directory of the
-        worker's host it sees and writes, removed with its copy."""
+        worker's host it sees and writes, removed with its copy; the launch writes it too, so
+        its directories are made through no link the launch left (`beneath`)."""
         state = confined_state()
-        root = state / CONFINED_SCRATCH if state is not None else self._once("_scratch_root", self._make_scratch_root)
-        d = root / safe_label(label) / which
+        if state is not None:
+            rel = f"{CONFINED_SCRATCH}/{safe_label(label)}/{which}"
+            return beneath.make_dirs(state, rel) if create else state / rel
+        d = self._once("_scratch_root", self._make_scratch_root) / safe_label(label) / which
         if create:
             d.mkdir(parents=True, exist_ok=True)
         return d
@@ -486,7 +494,11 @@ class Backend(abc.ABC):
         writable by this user alone (0600), written again for each launch of the label. For a
         text the coding agent reads from a file: its command line and its environment hold
         the path alone, whatever the size of the text (Linux takes at most 131072 bytes for
-        one argument or variable, `MAX_ARG_STRLEN`)."""
+        one argument or variable, `MAX_ARG_STRLEN`). A confined launch's is written through no
+        link the launch left in its state directory (`beneath`)."""
+        state = confined_state()
+        if state is not None:
+            return beneath.write(state, f"{CONFINED_SCRATCH}/{safe_label(launch.label)}/texts/{name}", text.encode("utf-8"))
         f = self.scratch(launch.label, "texts") / name
         fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
         if sys.platform != "win32":

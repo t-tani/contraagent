@@ -27,9 +27,10 @@ from contraagent._internal.runs.times import now_iso
 HEAD_MAX = 65536
 #: How long the egress waits for a request's head, and for an address to answer, in seconds.
 WAIT_S = 30.0
-#: The address the egress gives a name it answers itself (`Egress(itself=)`): a documentation
-#: address, which no request reaches.
-ITSELF = ipaddress.ip_address("192.0.2.1")
+#: The address the egress gives a name it answers itself (`Egress(itself=)`): a global address,
+#: so the decision lets it through, that no network routes (the 6bone's, returned) and that the
+#: egress never connects to.
+ITSELF = ipaddress.ip_address("3ffe::1")
 
 
 def resolve(name: str) -> list[Address]:
@@ -114,8 +115,8 @@ def _pipe(source: socket.socket, target: socket.socket) -> None:
 
 
 class Egress:
-    """One launch's egress on the Unix socket `path`: it lets through the names `names` lists,
-    to no address `own` holds (nor loopback, link-local or unspecified ones). `itself`: a name it
+    """One launch's egress on the Unix socket `path`: it lets through the names and ports `names`
+    allows, to no address `own` holds nor any that is not global. `itself`: a name it
     answers `200` and closes, connecting nowhere (the canary's)."""
 
     def __init__(

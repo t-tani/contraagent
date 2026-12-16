@@ -2,7 +2,8 @@
 """A coding agent for the tests of workers, in the place of Claude Code: it writes the output its
 call file asks for and prints a stream-json result. With FAKE_AGENT_SLEEP it first writes its pid
 to FAKE_AGENT_PID and sleeps that many seconds; FAKE_AGENT_WRITE ("path=text;...") writes files
-in its working directory; with FAKE_AGENT_BAD its output is off its schema."""
+in its working directory; with FAKE_AGENT_BAD its output is off its schema; with FAKE_AGENT_LINK it
+then puts, in the place of its output's directory, a link to that path."""
 
 import json
 import os
@@ -26,6 +27,9 @@ out = call["output"]["path"]
 os.makedirs(os.path.dirname(out), exist_ok=True)
 with open(out, "w") as f:
     json.dump({"nothing": 1} if os.environ.get("FAKE_AGENT_BAD") else {"summary": "written in " + os.getcwd()}, f)
+if os.environ.get("FAKE_AGENT_LINK"):
+    os.rename(os.path.dirname(out), os.path.dirname(out) + ".moved")
+    os.symlink(os.environ["FAKE_AGENT_LINK"], os.path.dirname(out))
 print(json.dumps({"type": "system", "subtype": "init", "session_id": "s1", "model": "claude-sonnet-5-5", "tools": []}), flush=True)
 print(
     json.dumps(

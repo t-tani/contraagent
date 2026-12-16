@@ -44,6 +44,7 @@ cost, and a call's tokens only in the rollout file, once the call has ended.
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import shutil
 from pathlib import Path
@@ -62,7 +63,7 @@ from contraagent._internal.backends.base import (
 )
 from contraagent._internal.backends.codex import wire as codex_wire
 from contraagent._internal.backends.codex.hooks import HOOKS_FILE, hooks_config
-from contraagent._internal.backends.codex.wire import EventReader, RolloutTail, find_rollout
+from contraagent._internal.backends.codex.wire import EventReader, RolloutTail, find_rollout, rollout_size
 from contraagent._internal.backends.credentials import (
     Ambient,
     ApiKey,
@@ -78,6 +79,7 @@ from contraagent._internal.backends.launch import Launch, Needs, Stop, writable_
 from contraagent._internal.backends.process import confined_state, via_stdin
 from contraagent._internal.backends.refusal import Signals
 from contraagent._internal.backends.wire import EventFold, LimitsWatch
+from contraagent._internal.platform import beneath
 from contraagent._internal.platform.links import links
 
 #: Config every launch gets: nothing the user or the project would add to the
@@ -307,16 +309,25 @@ class CodexBackend(ResumeById, Backend):
         """The `HOME` codex runs with: its `.agents/skills` holds a link to each skill
         (`skills/<name>/SKILL.md`) of the launch's plugins, the task's own first; a name
         already linked is not linked again. Made afresh for every launch. A confined launch's
-        `HOME` is its state directory, so its links are made there."""
-        home = confined_state() or self.scratch(launch.label, "home")
+        `HOME` is its state directory, which the launch writes too: its links are removed and
+        made there by descriptors, through no link the launch left (`beneath`)."""
+        found: dict[str, Path] = {}
+        for plug in launch.plugin_dirs:
+            for skill in sorted((Path(plug) / "skills").glob("*/SKILL.md")):
+                found.setdefault(skill.parent.name, skill.parent.resolve())
+        state = confined_state()
+        if state is not None:
+            beneath.remove(state, ".agents/skills")
+            with beneath.directory(state, ".agents/skills", create=True) as fd:
+                for name, target in found.items():
+                    os.symlink(target, name, target_is_directory=True, dir_fd=fd)
+            return state
+        home = self.scratch(launch.label, "home")
         skills = home / ".agents" / "skills"
         shutil.rmtree(skills, ignore_errors=True)  # removes the links, never what they point to
         skills.mkdir(parents=True)
-        for plug in launch.plugin_dirs:
-            for found in sorted((Path(plug) / "skills").glob("*/SKILL.md")):
-                link = skills / found.parent.name
-                if not link.exists(follow_symlinks=False):  # a symbolic link, or a junction on Windows
-                    links.link(found.parent.resolve(), link)
+        for name, target in found.items():
+            links.link(target, skills / name)  # a symbolic link, or a junction on Windows
         return home
 
     # --- confinement -------------------------------------------------------
@@ -444,8 +455,10 @@ class CodexBackend(ResumeById, Backend):
         assert isinstance(fold, EventReader)
         fold.earlier = self._thread_usage.get(launch.resume) if launch.resume else {}
         home = Path(env.get("CODEX_HOME") or Path.home() / ".codex")
-        earlier = find_rollout(home, launch.resume) if launch.resume else None
-        fold.tail = RolloutTail(home, earlier, earlier.stat().st_size if earlier is not None else 0)
+        written = confined_state() is not None  # the launch writes its state directory, `home`
+        earlier = find_rollout(home, launch.resume, written=written) if launch.resume else None
+        start = rollout_size(home, earlier, written=written) if earlier is not None else 0
+        fold.tail = RolloutTail(home, earlier, start, written=written)
         tmp = self.launch_tmp(launch)
         tmp.mkdir(mode=0o700, exist_ok=True)
         try:
@@ -455,6 +468,8 @@ class CodexBackend(ResumeById, Backend):
         if fold.thread_id and fold.turn_usage:
             self._thread_usage[fold.thread_id] = fold.turn_usage
         fold.rollout = fold.tail.read(fold.thread_id, ended=True)
-        if fold.tail.path is not None and not launch.persist_session:
-            fold.tail.path.unlink(missing_ok=True)
+        if fold.tail.unfit:
+            raise beneath.Unfit(f"codex's rollout file: {fold.tail.unfit}")
+        if not launch.persist_session:
+            fold.tail.remove()
         return out
