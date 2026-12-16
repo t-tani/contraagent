@@ -979,9 +979,9 @@ class FlowDriver:
         return self._wake(key) or fed
 
     def closed(self, key: str, number: int) -> None:
-        """The run answered question `number` of the task of `key` with no value, as it closed the
-        questions the waiting tasks wait for (`Pipeline.lean`'s `closeAsked`): noted answered, as
-        flow code's answer is, when the flow code was given it and it has no answer yet."""
+        """The run answered question `number` of the task of `key` with no value (`no_answer`), as it
+        closed the questions the waiting tasks wait for once nothing else could answer them: noted
+        answered, as flow code's answer is, when the flow code was given it and it has no answer yet."""
         if number < self.asks_given(key):
             self._answered[(key, number)] = None
 
@@ -1337,7 +1337,7 @@ class FlowDriver:
         task = self._waits_for(item)
         call = _call.get()
         if call is None or self.calls.get(call.id) is not call:
-            raise RuntimeError("emitted rows are read in the code of an async flow that a run drives")
+            raise RuntimeError("emitted rows can be read only in the code of an async flow that a run drives")
         key = task.key
         self._used.add(key)
         if key in self._creators:
@@ -1421,7 +1421,7 @@ class FlowDriver:
         key = task.key
         call = _call.get()
         if call is None or self.calls.get(call.id) is not call:
-            raise RuntimeError("questions are read in the code of an async flow that a run drives")
+            raise RuntimeError("questions can be read only in the code of an async flow that a run drives")
         asks: Asks[Any] = Asks._of(self, len(self._asks), key, call, task)
         self._asks.append(asks)
         self._asks_of.setdefault(key, []).append(asks)
@@ -1503,7 +1503,7 @@ class FlowDriver:
             return known
         call = _call.get()
         if call is None:
-            raise RuntimeError(f"{sent.key}: the outcome of a notice is awaited in an async flow that Pipeline.run runs")
+            raise RuntimeError(f"{sent.key}: the outcome of a notice can be awaited only in an async flow that Pipeline.run runs")
         while known is None:  # the flow call resumes with its frontier as it was: an outcome is no result
             fut: asyncio.Future[None] = self._loop.create_future()
             self._outcome_waiters.setdefault(sent._handle, []).append((fut, call))
@@ -1547,7 +1547,7 @@ class FlowDriver:
         raises ValueError once every other source joined it."""
         call = _call.get()
         if call is None or self.calls.get(call.id) is not call:
-            raise RuntimeError("contraagent.arrivals() is called in the code of an async flow that a run drives")
+            raise RuntimeError("contraagent.arrivals() can be called only in the code of an async flow that a run drives")
         for source in sources:  # a value that is no source at all: nothing changes
             if not isinstance(source, EmittedRows | SentNotice | Asks | Deadline):
                 self._waits_for(source)
@@ -1849,7 +1849,7 @@ class FlowDriver:
         seconds that are no finite number at least 0, before anything changes."""
         call = _call.get()
         if call is None or self.calls.get(call.id) is not call:
-            raise RuntimeError("contraagent.deadline() is called in the code of an async flow that a run drives")
+            raise RuntimeError("contraagent.deadline() can be called only in the code of an async flow that a run drives")
         if isinstance(seconds, bool) or not isinstance(seconds, int | float) or not math.isfinite(seconds) or seconds < 0:
             raise ValueError(f"contraagent.deadline() takes the seconds until the deadline, a finite number at least 0, not {seconds!r}")
         number = len(call._deadlines)
@@ -2867,7 +2867,7 @@ def arrivals(*sources: Any) -> Arrivals:
     (`contraagent docs tasks`)."""
     driver = _driver_here()
     if driver is None or _call.get() is None:
-        raise RuntimeError("contraagent.arrivals() is called in the code of an async flow that a run drives")
+        raise RuntimeError("contraagent.arrivals() can be called only in the code of an async flow that a run drives")
     return driver.arrivals(*sources)
 
 
@@ -2891,7 +2891,7 @@ def deadline(seconds: float) -> Deadline:
     (`contraagent docs tasks`)."""
     driver = _driver_here()
     if driver is None or _call.get() is None:
-        raise RuntimeError("contraagent.deadline() is called in the code of an async flow that a run drives")
+        raise RuntimeError("contraagent.deadline() can be called only in the code of an async flow that a run drives")
     return driver.deadline(seconds)
 
 
