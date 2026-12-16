@@ -825,18 +825,9 @@ class LaunchResult:
     #: The continuation rounds among `rounds`: each resumed the session after a round that
     #: stopped on its turn cap (`run_checked(max_continuations=)`).
     continuations: int = 0
-    #: The answer rounds among `rounds`: each resumed the session once flow code answered the
-    #: question its agent ended its turn on (`run_checked(going_on=)`).
-    answer_rounds: int = 0
     #: What each round cost on its own, in order (None for a round that reported no cost):
     #: `cost_usd` is their sum. Empty without a contract.
     round_costs: list[float | None] = field(default_factory=list)
-    #: How many launch rounds folded into this result reported no cost (an unknown cost; over
-    #: folded rounds and hops, theirs summed): 0 when `cost_usd` is what they cost, else they
-    #: cost at least `cost_usd`, and how much more is not known (`runs.spend.CostTotal`). A
-    #: backend's `run` leaves it 0, and says that its round's cost is not known by `cost_usd`
-    #: None; `run_checked` counts each round it launched.
-    cost_unknown: int = 0
     #: True when the output was taken out of a final message that wrapped it
     #: (`OutputContract.unwrap`); the whole message is kept beside the output file.
     unwrapped: bool = False
@@ -873,6 +864,15 @@ class LaunchResult:
     #: `refused`, how many requests its egress answered and refused; `first_refused`, the first
     #: 20 refused (`name`, `port`, `why`); `egress`, the egress's log on the worker's host.
     confinement: dict[str, Any] | None = None
+    #: The answer rounds among `rounds`: each resumed the session once flow code answered the
+    #: question its agent ended its turn on (`run_checked(going_on=)`).
+    answer_rounds: int = 0
+    #: How many launch rounds folded into this result reported no cost (an unknown cost; over
+    #: folded rounds and hops, theirs summed): 0 when `cost_usd` is what they cost, else they
+    #: cost at least `cost_usd`, and how much more is not known (`runs.spend.CostTotal`). A
+    #: backend's `run` leaves it 0, and says that its round's cost is not known by `cost_usd`
+    #: None; `run_checked` counts each round it launched.
+    cost_unknown: int = 0
 
     @property
     def peak_context(self) -> int | None:

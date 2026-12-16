@@ -1338,11 +1338,11 @@ class WorkerSpec
         name: str,
         command: tuple[str, ...],
         exclude: tuple[str, ...] = (),
-        read: tuple[str, ...] = (),
-        network: tuple[str, ...] = (),
         grace_s: float = 30.0,
         kill_grace_s: float = 30.0,
         start_timeout_s: float = 120.0,
+        read: tuple[str, ...] = (),
+        network: tuple[str, ...] = (),
     ) -> None
     command: tuple[str, ...]
     exclude: tuple[str, ...] = ()
@@ -1829,9 +1829,7 @@ class LaunchResult
         rounds: int | None = None,
         round_errors: list[list[str]] = list(),
         continuations: int = 0,
-        answer_rounds: int = 0,
         round_costs: list[float | None] = list(),
-        cost_unknown: int = 0,
         unwrapped: bool = False,
         hook_errors: list[list[str]] = list(),
         context_budget: int | None = None,
@@ -1841,6 +1839,8 @@ class LaunchResult
         usage_unknown: Literal['', 'calls', 'tokens'] = '',
         worker: str = '',
         confinement: dict[str, Any] | None = None,
+        answer_rounds: int = 0,
+        cost_unknown: int = 0,
     ) -> None
     agent: str = ''
     answer_rounds: int = 0

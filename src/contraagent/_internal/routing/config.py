@@ -114,11 +114,11 @@ class WorkerSpec:
     name: str
     command: tuple[str, ...]
     exclude: tuple[str, ...] = ()
-    read: tuple[str, ...] = ()
-    network: tuple[str, ...] = ()
     grace_s: float = 30.0
     kill_grace_s: float = 30.0
     start_timeout_s: float = 120.0
+    read: tuple[str, ...] = ()
+    network: tuple[str, ...] = ()
 
 
 def _unknown_keys(where: str, unknown: set[str], allowed, elsewhere: tuple[str, ...] = ()) -> str:
@@ -591,7 +591,7 @@ class PipelineConfig:
                 if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
                     raise ConfigError(f"{where}.{key} = {value!r} is not a number of seconds, 0 or more")
                 times[key] = float(value)
-            out[name] = WorkerSpec(name, tuple(command), tuple(exclude), tuple(read), tuple(network), **times)
+            out[name] = WorkerSpec(name, tuple(command), tuple(exclude), read=tuple(read), network=tuple(network), **times)
         return out
 
     def table(self, name: str) -> dict[str, Any]:
