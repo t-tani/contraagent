@@ -3,11 +3,12 @@
     uv run python tests/lean/worker_scenarios.py   # rewrites tests/lean/worker_scenarios.jsonl
 
 A scenario is the time after which a worker kills a group it asked to stop, and a list of steps at
-times that do not go back: a call of a worker or a group that ends on its own;
+times that do not go back: a call of a worker, the start of a worker that takes the number
+`fresh` gives, or a group that ends on its own;
 `lean/Conformance/Worker.lean` has its fields. `play` plays one on `WorkerFile` beside an
 operating system as `HostPlay` takes it (a new group gets the next number; a group the worker
 kills ends at once), and returns what the workers reported in the order it happened, the groups
-alive and the file's records at the end (`lake exe contraagent-lean worker`).
+alive, the file's records and the worker that holds the file at the end (`lake exe contraagent-lean worker`).
 """
 
 from __future__ import annotations
@@ -53,10 +54,13 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
         return group in alive
 
     for step in scenario["steps"]:
-        now, inc = step["now"], step["inc"]
+        now = step["now"]
+        inc = file.current if step["current"] else step["inc"]
         match step["op"]:
             case "start":
                 made = file.start(inc, is_alive)
+            case "fresh":
+                made = file.start(file.fresh(), is_alive)
             case "launch":
                 group = next_group
                 next_group += 1
@@ -82,7 +86,7 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
         killed |= {e.group for e in made if isinstance(e, Kill)}
         alive[:] = [g for g in alive if g not in killed]
     records = [[r.incarnation, r.id, r.workspace, r.group, r.kill_at] for r in file.records]
-    return {"events": [_event(e) for e in events], "alive": alive, "records": records}
+    return {"events": [_event(e) for e in events], "alive": alive, "records": records, "current": file.current}
 
 
 def scenario(rng: random.Random) -> dict[str, Any]:
@@ -94,12 +98,13 @@ def scenario(rng: random.Random) -> dict[str, Any]:
         now += rng.choice([0, 1, 5, 20])
         steps.append(
             {
-                "op": rng.choices(["start", "launch", "cancel", "eof", "tick", "reap", "exit"], [8, 35, 8, 6, 15, 15, 13])[0],
+                "op": rng.choices(["start", "fresh", "launch", "cancel", "eof", "tick", "reap", "exit"], [6, 6, 35, 8, 6, 15, 15, 13])[0],
                 "now": now,
                 "inc": rng.randint(0, 2),
                 "id": rng.randint(1, 5),
                 "workspace": rng.choice(["w1", "w2", "w3"]),
                 "group": rng.randint(0, 8),
+                "current": rng.random() < 0.5,
             }
         )
     return {"killAfter": rng.choice([0, 10]), "steps": steps}

@@ -2100,7 +2100,9 @@ A run that is stopped stops its agents. Each agent runs in a session of its own,
 a terminal's Ctrl-C does not reach it: `Pipeline.run` (on the main thread) stops the
 agents on SIGTERM and SIGINT before the process ends. A process killed outright
 (SIGKILL, out of memory) runs nothing, so a watchdog process, started with the
-first agent, stops the agents still running once that process is gone.
+first agent, stops the agents still running once that process is gone, and a resume
+of the run stops the agents that its in-flight markers name, and waits until none is
+left, before it starts a task.
 
 ## The engine underneath
 

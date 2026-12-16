@@ -4,6 +4,15 @@ Runs argv to completion under the `Limits` deadline, streams stdout
 through an optional capture file, and kills the whole process group on
 timeout or stall. Knows nothing about claude vs omp output shapes.
 
+`run_process` returns only once no process of the launch's group is alive, however the
+launch ended: a command the agent left running, or one that outlives the agent's own end
+when it is stopped, is stopped with the group (`stop_group`). On Linux a launch that no
+wrapper starts runs under a reaper of its own (`platform/reaper.py`, `reaped`), the first
+process of its group: a process that leaves the group (a session of its own) stays below the
+reaper, which stops it, so it ends with the launch too. On macOS a process that leaves the
+group is not stopped. So the runner, which starts a task's next attempt only after its launch
+returned, never has two attempts of a task alive.
+
 A launch also stops when its task is cancelled: the runner of the task marks the
 launches it makes (`stopped_by`), and once the mark is set, `run_process` refuses to
 start a process and stops the group of the one it runs, within a second, as it stops
@@ -36,8 +45,9 @@ from contraagent._internal.backends import live_processes
 from contraagent._internal.backends.launch import STDIN_THRESHOLD, Launch, Stop
 from contraagent._internal.backends.transcript import Transcript
 from contraagent._internal.errors import ContraagentError
+from contraagent._internal.platform import reaper
 from contraagent._internal.platform.commands import commands
-from contraagent._internal.platform.groups import KILL_AFTER_S, REAP_S, groups
+from contraagent._internal.platform.groups import KILL_AFTER_S, REAP_S, ended, groups
 from contraagent._internal.runs import failures, layout
 
 # How much of a (possibly very large, stdin-fed) prompt the launch marker
@@ -88,6 +98,37 @@ def spawn_error(exc: OSError) -> LaunchError:
     if exc.errno in REFUSED_ERRNOS or getattr(exc, "winerror", None) == _WINDOWS_TOO_LONG:
         return SpawnRefused(f"the operating system refuses to start this command, on every launch: {exc}")
     return LaunchError(str(exc))
+
+
+#: How long a launch's reaper waits, once the command ended or a stop came, before it kills what
+#: is left below it: shorter than `KILL_AFTER_S`, after which the run kills the group, reaper and all.
+REAPER_GRACE_S = KILL_AFTER_S - 1.0
+
+
+def reaped(started: Wrapped) -> tuple[Wrapped, int]:
+    """`started` under a reaper of its own (`platform/reaper.py`), and the descriptor on which the
+    reaper says whether it started the command (`await_start`)."""
+    said, told = os.pipe()
+    argv = [sys.executable, "-I", reaper.__file__, str(REAPER_GRACE_S), str(told), *started.argv]
+    return Wrapped(argv, started.env, (*started.fds, told)), said
+
+
+def await_start(proc: subprocess.Popen, said: int, program: str) -> None:
+    """Wait for the reaper `proc` to say whether it started the command (on `said`, which this
+    closes); raise the command's `spawn_error` when it did not, with the reaper waited for."""
+    try:
+        word = os.read(said, 32)
+    finally:
+        os.close(said)
+    if word == b"ok":
+        return
+    proc.wait()
+    for pipe in (proc.stdin, proc.stdout, proc.stderr):
+        if pipe is not None:
+            pipe.close()
+    if not word.isdigit():
+        raise LaunchError("its reaper ended before it started the command")
+    raise spawn_error(OSError(int(word), os.strerror(int(word)), program))
 
 
 #: Why a launch is refused once its task is cancelled (`stopped_by`).
@@ -229,24 +270,20 @@ def _drain(pipe, buf: list[str], sink: Sink | None = None, stops: list[Stop] | N
         return
 
 
-def _terminate(proc: subprocess.Popen) -> None:
-    """Stop the whole process group (`groups`): asked first, killed after `KILL_AFTER_S`. The child
-    itself is always waited for, so it is never left unreaped: with no group left to
-    signal (on macOS, `killpg` refuses a group whose processes have all ended), the child
-    has ended or is ended on its own."""
+def stop_group(proc: subprocess.Popen) -> None:
+    """Stop the whole process group (`groups`), whether its child has ended or not: asked first,
+    killed when a process of it is still alive `KILL_AFTER_S` later, and waited for until none
+    is (`ended`). The child itself is always waited for, so it is never left unreaped: with no
+    group left to signal (on macOS, `killpg` refuses a group whose processes have all ended),
+    the child has ended or is ended on its own."""
     try:
         if not groups.terminate(proc):
             if proc.poll() is None:
                 proc.kill()
-        try:
-            proc.wait(timeout=KILL_AFTER_S)
-        except subprocess.TimeoutExpired:
+        if not ended(proc, KILL_AFTER_S):
             groups.kill(proc)
             proc.kill()
-            try:
-                proc.wait(timeout=REAP_S)
-            except subprocess.TimeoutExpired:
-                pass  # stuck in the kernel; the caller still gets its result
+            ended(proc, REAP_S)  # one stuck in the kernel stays; the caller still gets its result
     finally:
         live_processes.unregister(proc)
 
@@ -324,6 +361,9 @@ def run_process(
     wrap = _wrap.get()
     command = commands.resolve(argv, env.get("PATH"))
     started = Wrapped(command, env) if wrap is None else wrap(command, env, Path(launch.cwd))
+    said = None
+    if wrap is None and reaper.AVAILABLE:  # a wrapper's confinement holds what leaves the group
+        started, said = reaped(started)
     try:
         proc = subprocess.Popen(
             started.argv,
@@ -337,12 +377,16 @@ def run_process(
             **groups.popen_options(),
         )
     except OSError as exc:
+        if said is not None:
+            os.close(said)
         raise spawn_error(exc) from exc
     finally:
         for fd in started.fds:
             os.close(fd)
+    if said is not None:
+        await_start(proc, said, command[0])
     if not live_processes.register(proc, since=since, task=launch.label):  # stopped already; waited for here
-        _terminate(proc)
+        stop_group(proc)
         for pipe in (proc.stdin, proc.stdout, proc.stderr):
             if pipe is not None:
                 pipe.close()
@@ -436,8 +480,7 @@ def _supervise(
                 killed = Stop.TIMEOUT
     finally:
         transcript.close()
-        if killed is not None or proc.poll() is None:
-            _terminate(proc)
+        stop_group(proc)  # also when the child ended on its own: what it left running ends with it
     exit_code = proc.returncode
     joined_by = time.monotonic() + 5
     for t in (th, reader):

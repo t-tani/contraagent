@@ -3,10 +3,11 @@ a launch's process group (`SIGTERM`, then `SIGKILL`), and when it tells its conn
 launch ended.
 
 The workers of one run on one host keep one file of records, which a worker reads and writes
-under the file's lock: each launch it started, by its connection's number (`incarnation`), its
-launch number, its working directory and its process group. A worker that starts takes the file
-over (`current`), and kills every group the file names that is still alive: those of a worker
-before it whose connection was cut, or that was killed. A worker starts a launch only while it
+under the file's lock: each launch it started, by its worker's number (`incarnation`, which the
+file gives each worker that starts: `fresh`), its launch number, its working directory and its
+process group. A worker that starts takes the file over (`current`), and kills every group the
+file names that is still alive: those of a worker before it whose connection was cut, or that
+was killed. A worker starts a launch only while it
 holds the file, while its connection is open, and while the file names no launch in the launch's
 working directory; it records the launch as it starts the group. It removes a launch from the
 file only once the group has ended, and only then tells its connection that the launch ended: an
@@ -18,7 +19,8 @@ order they happen. The caller holds the file's lock across a method, starts the 
 `lean/Contraagent/Remote/Worker.lean` describes it; `Worker/Host.lean` proves, while the coding
 agent cannot reach the worker, that a working directory has one live group at most, that a launch
 starts once, that an `Ended` holds, and that nothing a worker started is alive once its connection
-ended and its kill came.
+ended and its kill came; `Worker/Alone.lean`, that when a worker starts a launch, no process of a
+launch of another worker is alive, and that `fresh` gives a number new to the file.
 """
 
 from __future__ import annotations
@@ -100,6 +102,12 @@ class WorkerFile:
     closed: list[int] = field(default_factory=list)
     seen: list[tuple[int, int]] = field(default_factory=list)
     records: list[WorkerRecord] = field(default_factory=list)
+
+    def fresh(self) -> int:
+        """A worker's number that no worker of the file had: above the one that holds it, each
+        whose connection ended, each asked for a launch and each a record names."""
+        taken = [self.current, *self.closed, *(i for i, _ in self.seen), *(r.incarnation for r in self.records)]
+        return max(taken) + 1
 
     def start(self, inc: int, alive: Callable[[Any], bool]) -> list[WorkerEvent]:
         """Worker `inc` starts: it takes the file over and kills every group the file names that is alive."""

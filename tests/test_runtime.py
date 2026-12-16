@@ -27,7 +27,7 @@ from contraagent._internal.dispatch.python_task import make_python_task
 from contraagent._internal.execution import teardown
 from contraagent._internal.execution.python_tasks import PythonTaskRunner
 from contraagent._internal.execution.services import ServiceFailed, Services
-from contraagent._internal.platform import processes
+from contraagent._internal.platform import processes, reaper
 from contraagent._internal.platform.groups import groups
 from contraagent.backends import Launch, Stop
 from contraagent.config import Limits
@@ -107,6 +107,84 @@ def test_timeout_kills_the_process_group(tmp_path):
     while _alive(grandchild) and time.monotonic() < deadline:
         time.sleep(0.02)
     assert not _alive(grandchild), "the child's own child outlived the group kill"
+
+
+# One attempt of a task at a time: `run_process` returns, and the runner may start the next
+# attempt, only once no process of the launch's group is alive, however the launch ended.
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX process group")
+def test_a_command_the_agent_left_running_ends_with_its_launch(tmp_path):
+    left = tmp_path / "left"
+    code = f"""
+        import subprocess, sys
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], stdout=subprocess.DEVNULL)
+        open({str(left)!r}, "w").write(str(p.pid))
+        print("done", flush=True)
+    """
+    _, _, exit_code, killed = run_process(_py(code), dict(os.environ), _launch(tmp_path, timeout=20))
+    assert killed is None and exit_code == 0
+    assert not _alive(int(left.read_text())), "a command the agent left running outlived its launch"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX process group")
+def test_a_command_that_ignores_the_stop_is_killed_once_its_agent_has_ended(tmp_path):
+    left = tmp_path / "left"
+    code = f"""
+        import subprocess, sys, time
+        p = subprocess.Popen([sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"])
+        open({str(left)!r}, "w").write(str(p.pid))
+        print("started", flush=True)
+        time.sleep(30)
+    """
+    _, _, _, killed = run_process(_py(code), dict(os.environ), _launch(tmp_path, timeout=2))
+    assert killed is Stop.TIMEOUT
+    assert not _alive(int(left.read_text())), "a command that ignored SIGTERM outlived its launch"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX session")
+@pytest.mark.xfail(
+    not reaper.AVAILABLE,
+    strict=True,
+    reason="no subreaper on macOS: a process that leaves the launch's group outlives it, a limit of local runs",
+)
+def test_a_command_in_a_session_of_its_own_ends_with_its_launch(tmp_path):
+    left = tmp_path / "left"
+    code = f"""
+        import subprocess, sys
+        quiet = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True, **quiet)
+        open({str(left)!r}, "w").write(str(p.pid))
+        print("done", flush=True)
+    """
+    pid = 0
+    try:
+        run_process(_py(code), dict(os.environ), _launch(tmp_path, timeout=20))
+        pid = int(left.read_text())
+        assert not _alive(pid), "a command in a session of its own outlived its launch"
+    finally:
+        if pid and _alive(pid):
+            os.kill(pid, signal.SIGKILL)
+
+
+def test_the_monitor_shows_a_launch_s_agent_in_place_of_its_reaper(tmp_path):
+    import json
+
+    from contraagent._internal.runs import procs as live
+    from contraagent._internal.runs.source import DirectorySource
+
+    run = tmp_path / "runs" / "r1"
+    run.mkdir(parents=True)
+    me = os.getpid()
+    (run / "run.json").write_text(json.dumps({"run_id": "r1", "pid": me, "start_ticks": processes.start_ticks(me)}), encoding="utf-8")
+    scanned = {
+        me: {"pid": me, "ppid": 1, "cmd": "python run", "age_s": 9},
+        70: {"pid": 70, "ppid": me, "cmd": f"{sys.executable} -I {reaper.__file__} 4.0 9 claude -p", "age_s": 8},
+        71: {"pid": 71, "ppid": 70, "cmd": "claude -p --model m", "age_s": 8},
+        72: {"pid": 72, "ppid": 70, "cmd": "sleep 60", "age_s": 2},  # left its group: the reaper's now
+    }
+    [root] = live.snapshot(DirectorySource(tmp_path / "runs"), "r1", scan=lambda: scanned)["tree"]
+    assert [c["pid"] for c in root["children"]] == [71, 72]
 
 
 def test_stall_stops_a_silent_process(tmp_path):
@@ -508,5 +586,5 @@ def test_a_launch_with_no_group_left_to_signal_is_still_waited_for(monkeypatch, 
         while psutil.Process(child.pid).status() != psutil.STATUS_ZOMBIE and sys.platform != "win32":
             time.sleep(0.01)
     t0 = time.monotonic()
-    process._terminate(child)
+    process.stop_group(child)
     assert child.returncode is not None and time.monotonic() - t0 < 5

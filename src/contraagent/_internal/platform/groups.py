@@ -1,8 +1,10 @@
-"""A child process in a group of its own, how to stop the whole group, and which processes
-it holds (`members`: a Windows job lists them; a POSIX group keeps no list).
+"""A child process in a group of its own, how to stop the whole group, whether a process of
+it is alive (`alive`), and which processes it holds (`members`: a Windows job lists them; a
+POSIX group keeps no list).
 
 An agent CLI starts children of its own (hooks, a model client, a tool's server), so
-stopping an agent stops its group, never its first process alone. Each OS has its own
+stopping an agent stops its group, never its first process alone, and a stop is over once no
+process of the group is alive (`ended`), not once the first one has ended. Each OS has its own
 group (`Groups`):
 
 * POSIX (Linux, macOS): a session of its own (`start_new_session`), whose process group
@@ -14,10 +16,13 @@ group (`Groups`):
   process it starts joins; stopped by CTRL_BREAK to the group, then by terminating the
   job (`WindowsGroups`). The job is made with kill-on-close: when this interpreter ends,
   however it ends, the OS closes its handle and ends every process in it, so no watchdog
-  is needed (`dies_with_interpreter` is True). A child that ends on its own releases the
-  job (`release`), which then no longer kills what the child left running, as a POSIX
-  group is not killed when its first process exits. A process the child starts in the
-  moment before it joins the job (`adopt`, right after it is started) is not in it.
+  is needed (`dies_with_interpreter` is True). A child whose group has been stopped
+  releases the job (`release`). A process the child starts in the moment before it joins
+  the job (`adopt`, right after it is started) is not in it.
+
+A process that leaves its group (a session of its own, `setsid`, as a daemon starts) is in no
+group a stop reaches: only a PID namespace, a container or a cgroup around the launch holds
+it, as a worker's confinement does (`remote/bwrap.py`).
 
 `groups` is this OS's. Each takes what it calls on the OS in its constructor, so each
 can be tested on any OS against a fake.
@@ -25,12 +30,16 @@ can be tested on any OS against a fake.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import subprocess
 import sys
 import threading
+import time
 from typing import Any, Protocol
+
+from contraagent._internal.platform import processes
 
 #: The seconds a group has, once asked to stop (`Groups.terminate`), before it is killed
 #: (`Groups.kill`). A process may ignore the request, so some wait is needed; its length
@@ -72,6 +81,11 @@ class Groups(Protocol):
         """End every process of the child's group now; never raises."""
         ...
 
+    def alive(self, proc: subprocess.Popen) -> bool:
+        """Whether a process of the child's group has not ended, the child's own children
+        included once the child has ended; never raises."""
+        ...
+
     def members(self, proc: subprocess.Popen) -> list[int] | None:
         """The pids of the child's group as the OS lists them; None where it keeps no list
         (a POSIX group, or a child outside a job), so the child's descendants stand for it."""
@@ -101,6 +115,22 @@ class PosixGroups:
 
     def kill(self, proc: subprocess.Popen) -> None:
         self._signal(proc, getattr(signal, "SIGKILL", signal.SIGTERM))
+
+    def alive(self, proc: subprocess.Popen) -> bool:
+        """The kernel gives no other group the child's pid while a process of its group exists,
+        so the pid names the group after the child has ended. A zombie has ended: init, or the
+        container's init, collects it."""
+        if self._killpg is None:
+            return proc.poll() is None
+        try:
+            self._killpg(proc.pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            pass  # macOS refuses a group whose processes have all ended: the scan decides
+        except OSError:
+            return False
+        return processes.group_alive(proc.pid)
 
     def members(self, proc: subprocess.Popen) -> list[int] | None:
         return None
@@ -276,6 +306,10 @@ class WindowsGroups:
         except OSError:
             pass
 
+    def alive(self, proc: subprocess.Popen) -> bool:
+        pids = self.members(proc)
+        return bool(pids) if pids is not None else proc.poll() is None
+
     def members(self, proc: subprocess.Popen) -> list[int] | None:
         with self._lock:
             job = self._jobs.get(proc.pid)
@@ -298,6 +332,67 @@ class WindowsGroups:
 
 def _send_break(pid: int) -> None:
     os.kill(pid, getattr(signal, "CTRL_BREAK_EVENT", 1))
+
+
+#: How often `ended` looks again, in seconds.
+_POLL_S = 0.05
+
+
+def ended(proc: subprocess.Popen, timeout: float) -> bool:
+    """Wait at most `timeout` seconds for the child to end and for no process of its group to be
+    alive (`Groups.alive`); whether both came. The child is reaped once it has ended."""
+    deadline = time.monotonic() + timeout
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return False
+    while groups.alive(proc):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(_POLL_S)
+    return True
+
+
+def named_alive(pgid: int | None, start: int | None) -> bool:
+    """Whether a process of the POSIX process group `pgid`, whose leader started at `start`
+    (`processes.start_ticks`), is alive, when no `Popen` of it is at hand (another process
+    started it). A leader that is gone leaves the group to the processes it started: the kernel
+    gives no other group that number while one of them lives. False on Windows, where a job
+    ends with the interpreter that holds it."""
+    if pgid is None or sys.platform == "win32":
+        return False
+    if processes.alive(pgid):
+        return start is not None and processes.start_ticks(pgid) == start
+    try:
+        os.killpg(pgid, 0)
+    except (ProcessLookupError, PermissionError):
+        return False
+    return processes.group_alive(pgid)
+
+
+def signal_named(pgid: int | None, start: int | None, signum: int) -> None:
+    """Send `signum` to group `pgid` when it is still the group whose leader started at `start`."""
+    if isinstance(pgid, int) and named_alive(pgid, start):
+        with contextlib.suppress(OSError):
+            os.killpg(pgid, signum)
+
+
+def stop_named(named: list[tuple[int, int | None]], kill_after_s: float = KILL_AFTER_S) -> int:
+    """Stop the groups `named` (each its number and its leader's start) that are alive: asked
+    first, killed when alive `kill_after_s` later, and waited for until none is alive. Returns
+    how many were alive."""
+    left = [g for g in named if named_alive(*g)]
+    for pgid, start in left:
+        signal_named(pgid, start, signal.SIGTERM)
+    alive = len(left)
+    deadline = time.monotonic() + kill_after_s
+    while left := [g for g in left if named_alive(*g)]:
+        if time.monotonic() >= deadline:
+            for pgid, start in left:
+                signal_named(pgid, start, getattr(signal, "SIGKILL", signal.SIGTERM))
+            deadline = time.monotonic() + REAP_S  # sent again while the kernel holds one
+        time.sleep(_POLL_S)
+    return alive
 
 
 #: This OS's groups.

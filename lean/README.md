@@ -1814,6 +1814,19 @@ directory has at most one live group (`Reachable.workspace_alone`); that a launc
 group (`Reachable.ended_dead`); that a worker that starts leaves no group of the run alive
 (`start_none_alive`); and that once a worker's connection ended, a tick the kill time later
 leaves no group it started alive (`Reachable.eof_none_alive`).
+`Contraagent/Remote/Worker/Alone.lean` proves, on the same terms, that a worker reports a
+launch's end only once no process of its group is alive, then or later
+(`Reachable.ended_stopped`); that every live group is a launch's of the worker that holds the
+file (`Reachable.current_only`), so when a worker starts a launch, no process of a launch of a
+worker whose connection was cut, or that died, is alive (`Reachable.launch_alone`); and that
+the number a worker takes as it starts is new to the file (`WorkerState.fresh_new`). When the run
+loses a connection and the worker's host is out of reach, the run starts another attempt of a
+task whose launch was on it no earlier than `ConnectionConfig.freeAfter`, the lease and the kill
+grace after the loss, and by then the worker, which heard nothing for its lease, has killed
+every process of its launches (`Reachable.lease_none_alive`, under `LeaseFacts`: a bound on a
+frame's delivery, on the clocks' drift and on the worker's tick, which the kill grace covers).
+Its first comment names what it takes of the operating system: process group numbers, a kill
+that ends a group before the worker's hello, and a PID namespace around a confined launch.
 
 A kind's confinement lists what its coding agent may read, write and connect to. The proofs
 about it are in `Contraagent/Remote/Confine/` and `Contraagent/Remote/Worker/Confined.lean`,

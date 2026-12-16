@@ -25,6 +25,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from contraagent._internal.backends import live_processes
 from contraagent._internal.backends.base import Backend
 from contraagent._internal.backends.credentials import Credential
 from contraagent._internal.backends.launch import RunSpend, Stop
@@ -74,6 +75,7 @@ from contraagent._internal.execution.schemas import (
 )
 from contraagent._internal.platform import processes
 from contraagent._internal.platform.flushing import flush_folder
+from contraagent._internal.platform.groups import stop_named
 from contraagent._internal.platform.locks import locks
 from contraagent._internal.routing.capacity import sized
 from contraagent._internal.routing.config import PerTask, PipelineConfig
@@ -534,6 +536,10 @@ class Run:
         # The tasks whose in-flight marker this process wrote as they started, each with the
         # rows it holds (`_mark_started`).
         self._marked: dict[str, int] = {}
+        # The process groups of agents that a task's launches started on this host in its
+        # current attempt, each its number and its leader's start (`_note_group`): every
+        # writing of its marker holds them (`_write_marker`).
+        self._groups: dict[str, list[dict[str, int | None]]] = {}
         # The tasks a journal row of whose attempts could not be written by this process
         # (`record_attempt`): their marker stays at their end and at a deferral.
         self._row_failed: set[str] = set()
@@ -596,6 +602,8 @@ class Run:
         # The tasks an attempt of which began in an earlier attempt of this run and did not
         # finish (`unfinished_keys`): a resume runs them again.
         self._unfinished: frozenset[str] = unfinished_keys(self.dir, journal.rows)
+        if lock:
+            self._stop_left()
         if lock and not fresh and self._close_cut_cancels():
             self._unfinished = unfinished_keys(self.dir, self.journal.read().rows)
         if lock:
@@ -634,6 +642,26 @@ class Run:
             f"{self.dir} is of run format {info.get('format')!r}; this contraagent reads run format "
             f"{', '.join(map(str, layout.FORMATS))}: resume it with the contraagent that wrote it, or start a new run id"
         )
+
+    def _stop_left(self) -> None:
+        """Stop the process groups that the in-flight markers of an earlier attempt of this run
+        name (`_note_group`), and wait until no process of them is alive, before this attempt
+        starts a task. With the run lock held, the attempt that started them has ended, killed
+        outright when it left them: its watchdog stops them too, but this attempt does not
+        start a task's next attempt beside its last one."""
+        named: list[tuple[int, int | None]] = []
+        for path in (self.dir / layout.INFLIGHT).glob("*.json"):
+            try:
+                marker = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            groups = marker.get("groups") if isinstance(marker, dict) else None
+            for group in groups if isinstance(groups, list) else []:
+                if isinstance(group, dict) and isinstance(group.get("pgid"), int):
+                    start = group.get("start")
+                    named.append((group["pgid"], start if isinstance(start, int) else None))
+        if stopped := stop_named(named):
+            self._log(logging.WARNING, f"stopped {stopped} process group(s) of agents that an earlier attempt of this run left running")
 
     def _clear_inflight(self) -> None:
         """Remove the in-flight markers an earlier attempt of this run left: with the run
@@ -1304,7 +1332,7 @@ class Run:
                 emitted_count=emitted_counts(self.dir),
             )
         q = WorkQueue(
-            _Marking(runner, self._mark_started, on_cancel=self._cancel_closes),
+            _Marking(runner, self._mark_started, on_cancel=self._cancel_closes, note=self._note_group),
             follow_up=follow_up,
             on_event=self._on_event,
             on_result=self._journal_queue_result,
@@ -1630,6 +1658,7 @@ class Run:
         if (why := self._unbegun.get(task.key)) is not None:
             raise NotStarted(f"the life of its emitted rows could not begin ({why})")
         rows = self.journal.count()
+        self._groups.pop(task.key, None)
         try:
             self._write_marker(task, rows, running=True)
         except Exception as exc:
@@ -1661,6 +1690,7 @@ class Run:
             "fingerprint_parts": dict(task.fingerprint_parts),
             "outside": task.outside,
             "flow_call": task.origin.flow_call if task.origin is not None else None,
+            **({"groups": list(groups)} if (groups := self._groups.get(task.key)) else {}),
             **process,
         }
         write_document(path, json.dumps(marker), fsync=True)
@@ -1691,6 +1721,20 @@ class Run:
             path = self.dir / layout.task_entry(layout.INFLIGHT, task.key)
             with self._never_fails(layout.INFLIGHT, task.key, path):
                 self._write_marker(task, rows, running=not waiting)
+
+    def _note_group(self, task: Task, proc: Any) -> None:
+        """Add the process group of an agent that a launch of `task` started on this host to the
+        task's in-flight marker (`groups`: its number and its leader's start), on disk when this
+        returns: a resume stops it (`_stop_left`) when this process ends without stopping it.
+        A marker that cannot be written is said and counted (`_never_fails`); the watchdog of
+        `live_processes` still stops the group."""
+        path = self.dir / layout.task_entry(layout.INFLIGHT, task.key)
+        groups = self._groups.setdefault(task.key, [])
+        groups.append({"pgid": proc.pid, "start": processes.start_ticks(proc.pid)})
+        with self._never_fails(layout.INFLIGHT, task.key, path):
+            marker = json.loads(path.read_text(encoding="utf-8"))
+            marker["groups"] = list(groups)
+            write_document(path, json.dumps(marker), fsync=True)
 
     def note_remote(self, key: str, worker: str, processes: list[dict[str, Any]] | None) -> None:
         """Record the processes that `worker` reports of task `key`'s running launch, its own
@@ -1749,10 +1793,17 @@ class _Marking:
     not begin (`Run._begin_life`). The queue journals that result, as any other. The queue's
     cancel of a running task closes its notices first (`on_cancel`), then asks `runner`'s
     cancel, when it has one. A task whose attempt goes on once its answer came (`going_on`) keeps
-    the marker its attempt began with. Everything else is `runner`'s."""
+    the marker its attempt began with. `note` hears of each agent process group a launch of the
+    task starts on this host (`Run._note_group`). Everything else is `runner`'s."""
 
-    def __init__(self, runner: TaskRunner, mark: Callable[[Task], None], on_cancel: Callable[[Task], None]) -> None:
-        self._runner, self._mark, self._on_cancel = runner, mark, on_cancel
+    def __init__(
+        self,
+        runner: TaskRunner,
+        mark: Callable[[Task], None],
+        on_cancel: Callable[[Task], None],
+        note: Callable[[Task, Any], None] | None = None,
+    ) -> None:
+        self._runner, self._mark, self._on_cancel, self._note = runner, mark, on_cancel, note
 
     def config(self, task: Task) -> RunnerConfig:
         return self._runner.config(task)
@@ -1766,14 +1817,17 @@ class _Marking:
             ask(task)
 
     def run(self, task: Task) -> TaskResult:
-        if going_on() is not None:  # its attempt goes on: the marker it began with stays
+        if going_on() is None:  # an attempt that goes on keeps the marker it began with
+            try:
+                self._mark(task)
+            except Exception as exc:
+                why = str(exc) if isinstance(exc, NotStarted) else f"it could not be marked running ({type(exc).__name__}: {exc})"
+                return TaskResult.launch_failed(task, f"{why}; it did not start"[:300])
+        if self._note is None:
             return self._runner.run(task)
-        try:
-            self._mark(task)
-        except Exception as exc:
-            why = str(exc) if isinstance(exc, NotStarted) else f"it could not be marked running ({type(exc).__name__}: {exc})"
-            return TaskResult.launch_failed(task, f"{why}; it did not start"[:300])
-        return self._runner.run(task)
+        note = self._note
+        with live_processes.observed(lambda proc: note(task, proc)):  # each agent group goes into the marker
+            return self._runner.run(task)
 
     def __getattr__(self, name: str) -> Any:  # the hooks the queue asks `runner` for, if it has them
         return getattr(self._runner, name)

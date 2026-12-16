@@ -2,7 +2,7 @@
 
 Every backend already launches its CLI in a group of its own (`groups`: a
 session on POSIX, a process group and a Job Object on Windows) and already has a
-`_terminate` that stops the group — so a run that ends on its own terms leaves
+`stop_group` that stops the group — so a run that ends on its own terms leaves
 nothing behind. The gap
 is the run that does not: an in-flight agent is sitting in `proc.wait()` on
 a worker thread when the driver is terminated, no `finally` runs, and the
@@ -49,7 +49,7 @@ from collections.abc import Callable, Collection, Generator
 
 from contraagent._internal.backends import watchdog
 from contraagent._internal.platform import processes
-from contraagent._internal.platform.groups import KILL_AFTER_S, REAP_S, groups
+from contraagent._internal.platform.groups import KILL_AFTER_S, REAP_S, ended, groups
 
 _lock = threading.Lock()
 _live: list[subprocess.Popen] = []
@@ -213,18 +213,18 @@ def register(proc: subprocess.Popen, since: int | None = None, task: str = "") -
 
 
 def _kill_group(proc: subprocess.Popen) -> None:
-    """Ask a process group to stop, then kill whatever is left of it."""
+    """Ask a process group to stop, then kill whatever is left of it, and wait until no process of it is alive."""
     if not groups.terminate(proc):
         return
     try:
-        proc.wait(timeout=KILL_AFTER_S)
-        return
-    except (subprocess.TimeoutExpired, OSError):
+        if ended(proc, KILL_AFTER_S):
+            return
+    except OSError:
         pass
     groups.kill(proc)
     try:
-        proc.wait(timeout=REAP_S)
-    except (subprocess.TimeoutExpired, OSError):
+        ended(proc, REAP_S)
+    except OSError:
         pass
 
 
@@ -283,7 +283,7 @@ def _stop(procs: list[subprocess.Popen], timeout: float) -> int:
     stopped = 0
     deadline = time.monotonic() + timeout
     for proc in procs:
-        if proc.poll() is not None:
+        if proc.poll() is not None and not groups.alive(proc):
             unregister(proc)
             continue
         if groups.terminate(proc):
@@ -293,8 +293,9 @@ def _stop(procs: list[subprocess.Popen], timeout: float) -> int:
     for proc in procs:
         remaining = max(0.0, deadline - time.monotonic())
         try:
-            proc.wait(timeout=remaining)
-        except (subprocess.TimeoutExpired, OSError):
+            if not ended(proc, remaining):
+                groups.kill(proc)
+        except OSError:
             groups.kill(proc)
         finally:
             unregister(proc)

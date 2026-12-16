@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 import threading
 import time
@@ -146,6 +147,81 @@ def test_a_cut_connection_stops_the_agent_on_the_worker(tmp_path: Path):
     while processes.alive(pid) and time.monotonic() < deadline:
         time.sleep(0.1)
     assert not processes.alive(pid)
+
+
+# One attempt of a task at a time: a launch on a worker returns to the runner, which may start
+# the next attempt anywhere, only once no process of it is alive on the worker's host.
+
+
+def test_a_launch_whose_agent_left_a_command_running_ends_once_the_command_is_stopped(tmp_path: Path):
+    launch, out = _task(tmp_path)
+    launch = Launch(**{**launch.__dict__, "limits": Limits(timeout_s=15)})
+    left = tmp_path / "left.pid"
+    client = WorkerClient("left", _worker(tmp_path, FAKE_AGENT_BACKGROUND=str(left)), run="uid-12", grace_s=1, kill_grace_s=12)
+    try:
+        result = RemoteBackend(ClaudeBackend(), client).run(launch)
+        assert not processes.alive(int(left.read_text()))
+    finally:
+        client.close()
+    assert result.stop is Stop.COMPLETED and out.exists()
+
+
+def test_a_launch_the_run_ended_returns_once_its_agent_has_stopped(tmp_path: Path):
+    launch, _ = _task(tmp_path)
+    launch = Launch(**{**launch.__dict__, "limits": Limits(timeout_s=1)})
+    pid_file = tmp_path / "agent.pid"
+    command = _worker(tmp_path, FAKE_AGENT_SLEEP="60", FAKE_AGENT_PID=str(pid_file), FAKE_AGENT_TERM_S="3")
+    client = WorkerClient("ended", command, run="uid-13", grace_s=0.5, kill_grace_s=20)
+    try:
+        result = RemoteBackend(ClaudeBackend(), client).run(launch)
+        pid = int(pid_file.read_text())
+        assert not processes.alive(pid), "the run's own end of a launch came while its agent still ran on the worker"
+    finally:
+        client.close()
+    assert result.stop is Stop.TIMEOUT and not result.ok
+
+
+def test_a_launch_on_a_worker_out_of_reach_returns_once_its_lease_and_kill_grace_have_passed(tmp_path: Path):
+    launch, _ = _task(tmp_path)
+    launch = Launch(**{**launch.__dict__, "limits": Limits(timeout_s=60)})
+    pid_file, down = tmp_path / "agent.pid", tmp_path / "down"
+    given = {"PATH": f"{HERE}:{os.environ['PATH']}", "XDG_CACHE_HOME": str(tmp_path / "cache")}
+    given |= {"FAKE_AGENT_SLEEP": "60", "FAKE_AGENT_PID": str(pid_file)}
+    command = ["env", *(f"{k}={v}" for k, v in given.items()), sys.executable, str(HERE / "partition_worker.py"), str(down)]
+    client = WorkerClient("far", command, run="uid-15", grace_s=1, kill_grace_s=3, lease_s=3, start_timeout_s=1)
+    results: list[LaunchResult] = []
+    thread = threading.Thread(target=lambda: results.append(RemoteBackend(ClaudeBackend(), client).run(launch)))
+    thread.start()
+    try:
+        deadline = time.monotonic() + 20
+        while not pid_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        pid = int(pid_file.read_text())
+        down.write_text("")  # the link goes down: the run loses the connection, the worker hears nothing
+        t0 = time.monotonic()
+        thread.join(30)
+        assert results and results[0].stop is Stop.LAUNCH_FAILED
+        assert time.monotonic() - t0 >= 5.5  # the lease (3 s) and the kill grace (3 s), from the loss
+        assert not processes.alive(pid), "the run's next attempt could start while the agent still ran out of reach"
+    finally:
+        client.close()
+        thread.join(30)
+
+
+def test_a_resumed_run_launches_on_the_worker_its_earlier_process_used(tmp_path: Path):
+    for _ in range(2):  # the run's process, then the process that resumes it: one run uid
+        launch, out = _task(tmp_path)
+        launch = Launch(**{**launch.__dict__, "limits": Limits(timeout_s=8)})
+        client = WorkerClient("again", _worker(tmp_path), run="uid-14", grace_s=1, kill_grace_s=5)
+        try:
+            result = RemoteBackend(ClaudeBackend(), client).run(launch)
+        finally:
+            client.close()
+        assert result.stop is Stop.COMPLETED, result.stderr_tail
+        assert out.exists()
+        out.unlink()
+        for d in (tmp_path / "runs", tmp_path / "project"):
+            shutil.rmtree(d)
 
 
 class Summary(BaseModel):
