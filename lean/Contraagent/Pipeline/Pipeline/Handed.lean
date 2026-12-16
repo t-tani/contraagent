@@ -776,10 +776,10 @@ theorem KeptLife.ask {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cf
     (oneId : ∀ e ∈ s.queue.queued ++ s.queue.running, ∀ task, QueueEvent.queued task ∈ s.queue.log →
       task.key = e.task.key → task.id = e.task.id) :
     KeptLife cfg (s.withNotices cfg key fun log => (Notices.ask session log).1) := by
-  have same : (fun log => (Notices.ask session log).1) = fun log => (Notices.take session .asked log).1 :=
+  have same : (fun log => (Notices.ask session log).1) = fun log => (Notices.take session .read log).1 :=
     funext fun log => (Notices.ask_take session log).1
   rw [same]
-  exact h.take key session .asked runs oneId
+  exact h.take key session .read runs oneId
 
 /-- A call of the queue that leaves its log as it was: the run handles no event. -/
 theorem withQueue_same (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (q : QueueState)

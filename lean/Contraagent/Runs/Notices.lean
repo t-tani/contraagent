@@ -67,7 +67,7 @@ later round of it begins (`resume`, with that round's prompt), at a turn's end (
 the hook of its coding agent that runs after a turn's tool calls and before the next model
 call), and when the agent would stop (`final`: a notice handed then keeps the agent
 working). A Python task reads its notices with `contraagent.notices()`: the task's attempt
-is its session, it is handed them when the function asks (`asked`), and the iteration ends
+is its session, it is handed them when the function reads them (`read`), and the iteration ends
 once the current life ended (`ask`), so a cancel lets the function return. An answer is handed
 at none of these points.
 
@@ -88,7 +88,7 @@ inductive NoticePoint where
   | resume
   | turn
   | final
-  | asked
+  | read
   deriving DecidableEq, Repr
 
 /-- Who sent a notice (`Sender`): a person, with `contraagent notice send`, or flow code,
@@ -279,12 +279,12 @@ def take (session : String) (point : NoticePoint) (log : List NoticeRow) : List 
     if numbers.isEmpty then (log, []) else (log ++ [.handed session point numbers], numbers)
 
 /-- One round of `contraagent.notices()` in a Python task (`ask`): hand the task's attempt
-`session` the notices it was not handed yet, at `asked`, and whether the iteration ends,
+`session` the notices it was not handed yet, at `read`, and whether the iteration ends,
 which it does once the current life ended. -/
 def ask (session : String) (log : List NoticeRow) : List NoticeRow × List Nat × Bool :=
   if closed log then (log, [], true)
   else
-    let (log, numbers) := take session .asked log
+    let (log, numbers) := take session .read log
     (log, numbers, false)
 
 /-- The task's current life ended (`close`). -/

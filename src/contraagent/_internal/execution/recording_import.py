@@ -187,10 +187,11 @@ def import_recording(
         info = None
     if info is None:
         raise RecordingError(f"import: {run_dir} is not a run directory (no {layout.RUN_INFO})")
-    run_format = layout.format_of(info)
-    if run_format not in layout.FORMATS:
+    found = layout.format_of(info)
+    if found not in layout.FORMATS:
         reads = ", ".join(map(str, layout.FORMATS))
         raise RecordingError(f"import: {run_dir} is a run of run format {info.get('format')!r}; this release reads run format {reads}")
+    run_format = layout.read_format(info)  # its tasks' files are named by it
     every = _rows(run_dir / layout.JOURNAL)
     rows = [r for r in every if r.get("key") and r.get("stop") != STOP_SKIPPED]
     # The tasks the run took over from the run it resumes from: their attempts are that run's.
@@ -217,7 +218,7 @@ def import_recording(
         last[key] = (i, row)
 
     def outputs_of(key: str) -> list[tuple[Path, Path]]:
-        record = _document(run_dir / layout.task_entry(layout.CONTRACTS, key)) or {}
+        record = _document(run_dir / layout.task_entry(layout.CONTRACTS, key, run_format)) or {}
         paths = [layout.file_path(o["path"], cwd) for o in record.get("outputs") or () if isinstance(o, dict) and o.get("path")]
         return [(p, p.with_name(p.name + ".message.txt")) for p in paths]
 
@@ -270,7 +271,7 @@ def import_recording(
             not_imported[key] = why
             continue
         try:
-            rows_emitted = _emitted(run_dir, key, row)
+            rows_emitted = _emitted(run_dir, key, row, run_format)
         except OSError as exc:
             not_imported[key] = f"its emitted rows cannot be read ({type(exc).__name__}: {exc})"
             continue
@@ -304,11 +305,11 @@ def import_recording(
             }
         else:
             stream = None
-            transcript = run_dir / layout.stream(key)
+            transcript = run_dir / layout.stream(key, run_format)
             if attempts[key] == 1 and _size(transcript):
                 _copy(transcript, folder / "stream.jsonl")
                 stream = "stream.jsonl"
-            launch = _launch(run_dir, kind, row, launches.get(key) or {}, outputs[key])
+            launch = _launch(run_dir, kind, row, launches.get(key) or {}, outputs[key], run_format)
             attempt |= {
                 "route": str(row.get("route") or ""),
                 "launch": launch,
@@ -324,18 +325,18 @@ def import_recording(
     return RecordingImport(run_dir=run_dir, directory=directory, imported=tuple(imported), unfinished=unfinished, not_imported=not_imported)
 
 
-def _emitted(run_dir: Path, key: str, row: Mapping[str, Any]) -> list[Any]:
+def _emitted(run_dir: Path, key: str, row: Mapping[str, Any], run_format: int) -> list[Any]:
     """The JSON of the rows the task `key` emitted in the life of its emitted rows that its
     journal row `row` names (`emitted_life`), in their order; none for a row that names no
-    life. `OSError` when the log cannot be read."""
+    life. The run is of run format `run_format`. `OSError` when the log cannot be read."""
     life = row.get("emitted_life")
     if not isinstance(life, int) or isinstance(life, bool) or life < 0:
         return []
-    return [r.row for r in emitted.rows_of(emitted.path_of(run_dir, key), life)]
+    return [r.row for r in emitted.rows_of(emitted.path_of(run_dir, key, run_format), life)]
 
 
 def _launch(
-    run_dir: Path, kind: str, row: Mapping[str, Any], launched: Mapping[str, Any], outputs: list[tuple[Path, Path]]
+    run_dir: Path, kind: str, row: Mapping[str, Any], launched: Mapping[str, Any], outputs: list[tuple[Path, Path]], run_format: int
 ) -> dict[str, Any]:
     """The facts of an agent task's last launch a replay gives back (`LAUNCH_FIELDS`), from
     its journal row and its row of `launches.jsonl`. A partial attempt's launch stopped as
@@ -346,7 +347,7 @@ def _launch(
         stop = str((hops[-1].get("stop") if hops and isinstance(hops[-1], dict) else "") or row.get("reason") or "")
         if stop not in {s.value for s in Stop}:
             stop = Stop.TIMEOUT.value
-    definition = _document(run_dir / layout.entry(layout.DEFINITIONS, layout.file_name(kind))) or {}
+    definition = _document(run_dir / layout.entry(layout.DEFINITIONS, layout.file_name(kind, run_format))) or {}
     message = ""
     if definition.get("output_from") == "message" and outputs:
         path, beside = outputs[0]

@@ -160,9 +160,9 @@ class Asked:
     at: str
 
 
-def path_of(run_dir: str | os.PathLike[str], key: str) -> Path:
-    """The emitted rows log of task `key` in `run_dir`."""
-    return Path(run_dir) / layout.emitted(key)
+def path_of(run_dir: str | os.PathLike[str], key: str, format: int = layout.FORMAT) -> Path:
+    """The emitted rows log of task `key` in `run_dir`, a run of run format `format`."""
+    return Path(run_dir) / layout.emitted(key, format)
 
 
 def _whole(value: object) -> TypeGuard[int]:
@@ -289,6 +289,21 @@ class EmittedLog:
         with self._lock:
             self._read()
             return self._rows.get(life, ())
+
+    def first_life(self, life: int, seq: int) -> int:
+        """The life the row numbered `seq` of `life` was first emitted in (`firstLife`): `life`
+        itself for a row a session emitted, and for one the log does not hold; for a copy a carry
+        made (`carried_from`), the first life of the row it copied, the row of its number in the
+        life it came from, an earlier one. Every invocation names a row by this life. Of the log
+        as it was read last when it cannot be read now."""
+        with self._lock:
+            with contextlib.suppress(OSError):
+                self._read()
+            while True:
+                source = next((row.carried_from for row in self._rows.get(life, ()) if row.seq == seq), None)
+                if source is None or source >= life:
+                    return life
+                life = source
 
     def told(self) -> Sequence[Emitted]:
         """What a new session of the task is told as it starts (`told`), a fresh hop or attempt:

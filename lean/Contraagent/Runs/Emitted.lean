@@ -117,6 +117,24 @@ def rowsOf (life : Nat) : List EmittedRow → List (Nat × Nat × String)
     (if l = life then [(seq, attempt, session)] else []) ++ rowsOf life rest
   | _ :: rest => rowsOf life rest
 
+/-- The life a carry copied the row numbered `seq` of `life` from (`carried_from`), as the first
+row of that life and number holds it: `none` for a row a session emitted, and for a row the log
+does not hold. -/
+def carriedFromOf (life seq : Nat) : List EmittedRow → Option Nat
+  | [] => none
+  | .emitted l n _ _ source :: rest => if l = life ∧ n = seq then source else carriedFromOf life seq rest
+  | _ :: rest => carriedFromOf life seq rest
+
+/-- The life the row numbered `seq` of `life` was first emitted in (`first_life`): `life` itself for
+a row a session emitted, and for one the log does not hold; for a copy a carry made, the first life
+of the row it copied, the row of the same number in the life it came from, an earlier one. Every
+invocation names a row by this life, so a carried row keeps its name. -/
+def firstLife (log : List EmittedRow) (life seq : Nat) : Nat :=
+  match carriedFromOf life seq log with
+  | some source => if source < life then firstLife log source seq else life
+  | none => life
+termination_by life
+
 /-- What the runner tells a new session of the task as it starts (`told`), a fresh hop or
 attempt: the rows emitted into the current life, in the order of the log, as the runner
 puts them in the session's prompt; nothing when no life began. -/

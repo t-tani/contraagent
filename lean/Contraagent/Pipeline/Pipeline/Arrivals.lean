@@ -937,13 +937,15 @@ theorem skippedOf_of_mem {d : FlowDriverState} {key : Key} {n m : Nat} {reason :
   · exact Or.inr ⟨_, given, rfl, rfl⟩
 
 /-- The run marks a result or a row of a task the resume skipped with the attempt the skip gives: the
-id of the key's last journal row as the invocation began, for its result, and the life that row
-names, for its rows. -/
+id of the key's last journal row as the invocation began, for its result, and, for its row numbered
+`n`, the life that row names, followed back to the life the row was first emitted in
+(`Emitted.firstLife`). -/
 theorem markOf_skipped {cfg : PipelineConfig} {s : PipelineState} {item : ArrivalItem}
     (notice : item.notice = none) (ask : item.ask = none) (deadline : item.deadline = none)
     (skipped : s.skippedKey item.key = true) :
     s.markOf cfg item = match item.row with
-      | some _ => ((s.lastRows.find? (·.key == item.key)).bind (·.emittedLife)).map .life
+      | some n => ((s.lastRows.find? (·.key == item.key)).bind (·.emittedLife)).map fun life =>
+        .life (Emitted.firstLife (s.emittedOf cfg item.key) life n)
       | none => (s.lastRows.find? (·.key == item.key)).map fun row => .attempt row.attemptId := by
   unfold markOf
   rw [notice]
@@ -970,7 +972,8 @@ the same sources in the same order as it did in the invocation that recorded the
 resume skipped the item's task (`Invocations.skipped_given`): the `Arrivals` was given the record
 the resume read for its flow call and number; the run marks the item with the attempt the skip
 gives, the place of the key's last journal row as the invocation began, a row the resume read, for
-a result, and the life that row names, for a row; and when its flow code asks it for its next item,
+a result, and the life that row names, followed back to the life the row was first emitted in
+(`Emitted.firstLife`), for a row; and when its flow code asks it for its next item,
 one of three. It gives that item, still following the record, for the record marks that attempt: the
 item is the attempt the record's invocation gave. Or, while the item's task gave no result, it waits,
 still following the record: the task did not start in the invocation, and its result is the skipped
@@ -991,7 +994,7 @@ theorem Invocations.arrivals_take_record {cfg : PipelineConfig}
     a.oracle = recordOf (began.arrivals.rows cfg.arrivalsFormat) a.call.id a.number
       ∧ (∃ row, s.lastRows.find? (·.key == item.key) = some row ∧ row ∈ journalRows cfg.format began.journal
           ∧ s.markOf cfg item = match item.row with
-            | some _ => row.emittedLife.map .life
+            | some n => row.emittedLife.map fun life => .life (Emitted.firstLife (s.emittedOf cfg item.key) life n)
             | none => some (.attempt row.attemptId))
       ∧ (((s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).2 = .item item
           ∧ (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).1.arrivalsOf a.id
@@ -1017,7 +1020,7 @@ theorem Invocations.arrivals_take_record {cfg : PipelineConfig}
   have notStarted : startedOf s.queue.log item.key = false := startedOf_false unstarted
   have skippedOf : s.driver.skippedOf item.key = true := skippedOf_of_mem inResults
   have marked : s.markOf cfg item = match item.row with
-      | some _ => row.emittedLife.map .life
+      | some n => row.emittedLife.map fun life => .life (Emitted.firstLife (s.emittedOf cfg item.key) life n)
       | none => some (.attempt row.attemptId) := by
     rw [markOf_skipped notice ask deadline skippedKeyIs, rowFound]
     cases item.row <;> rfl
@@ -1233,7 +1236,8 @@ theorem Reachable.arrivals_marked {cfg : PipelineConfig} {began : PipelineState}
 /-- In the next invocation: while a resume follows the record, an item an `Arrivals` gives from its
 record is of the attempt the record marks, which is the attempt the resume skipped the task on
 (`Invocations.skipped_reuses`): the record marks the id of the key's last journal row as the
-invocation began, for a result, and the life of emitted rows that row names, for a row. -/
+invocation began, for a result, and, for a row, the life of emitted rows that row names, followed
+back to the life the row was first emitted in (`Emitted.firstLife`). -/
 theorem Invocations.arrivals_same_attempt {cfg : PipelineConfig}
     {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState}
     (chain : Invocations cfg done began) (apart : ∀ inv ∈ done, (inv.2.1.map (·.id)).Nodup)
@@ -1247,7 +1251,7 @@ theorem Invocations.arrivals_same_attempt {cfg : PipelineConfig}
     (still : ∀ b, (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).1.arrivalsOf a.id = some b → b.follows = true) :
     ∃ row, s.lastRows.find? (·.key == item.key) = some row ∧ row ∈ journalRows cfg.format began.journal
       ∧ a.markAt = match item.row with
-        | some _ => row.emittedLife.map .life
+        | some n => row.emittedLife.map fun life => .life (Emitted.firstLife (s.emittedOf cfg item.key) life n)
         | none => some (.attempt row.attemptId) := by
   obtain ⟨_, ⟨row, rowFound, rowRead, marked⟩, cases⟩ :=
     chain.arrivals_take_record apart h here mem opened follows at_ sourced notice ask deadline finished skipped its

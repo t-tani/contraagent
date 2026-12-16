@@ -325,6 +325,24 @@ theorem Reachable.carry {capOf askCapOf : Nat → Option Nat} {log : List Emitte
     (cap : capOf (lives log) = maxEmitted) : Reachable capOf askCapOf (Emitted.carry maxEmitted fingerprint log).1 :=
   Later.carry h maxEmitted fingerprint cap
 
+/-! ## The life a row was first emitted in -/
+
+/-- A row a session emitted, and a row the log does not hold, is named by its own life
+(`firstLife`). -/
+theorem firstLife_emitted {log : List EmittedRow} {life seq : Nat} (emitted : carriedFromOf life seq log = none) :
+    firstLife log life seq = life := by
+  unfold firstLife
+  rw [emitted]
+
+/-- A copy a carry made is named as the row it copied, the row of its number in the life it came
+from (`firstLife`): so the invocation that carries a row, a later one that carries the copy again,
+and one that skips the task name it by one life, the life it was first emitted in. -/
+theorem firstLife_copy {log : List EmittedRow} {life seq source : Nat} (copied : carriedFromOf life seq log = some source)
+    (earlier : source < life) : firstLife log life seq = firstLife log source seq := by
+  conv => lhs; unfold firstLife
+  rw [copied]
+  simp [earlier]
+
 /-- info: 'Contraagent.Emitted.carry_rows' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms carry_rows

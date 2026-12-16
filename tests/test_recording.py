@@ -15,6 +15,7 @@ import contraagent
 from contraagent import Partial, Pipeline, PipelineConfig, RecordingError, agent_task, python_task
 from contraagent._internal.cli import main
 from contraagent._internal.execution.recording import Recorder, base_key
+from contraagent._internal.runs import layout
 from contraagent.backends import Stop
 from contraagent.monitor import Monitor
 from contraagent.testing import StubAgent, fails, writes
@@ -102,7 +103,7 @@ def test_a_replay_leaves_the_outputs_and_changes_the_recorded_run_left(tmp_path)
     live = record(tmp_path)
     assert live.ok, live.failed
     assert sorted(p.relative_to(tmp_path / "rec").as_posix() for p in (tmp_path / "rec").glob("*/*.json")) == [
-        "count/python_count.json",
+        f"count/{layout.file_name('python:count')}.json",
         "summarize/summarize-alpha.json",
         "write/write-alpha.json",
         "write/write-beta.json",
@@ -156,7 +157,7 @@ def test_a_python_task_plays_each_recorded_call_its_retries_included(tmp_path):
     live = record(tmp_path, flow_=lambda units: flaky(n=3))
     assert live.ok, live.failed
     assert [r["stop"] for r in journal(live)] == ["error", "completed"]
-    body = json.loads((tmp_path / "rec" / "flaky" / "python_flaky.json").read_text())
+    body = json.loads((tmp_path / "rec" / "flaky" / f"{layout.file_name('python:flaky')}.json").read_text())
     assert body["executor"] == "python"
     assert [(a["stop"], a["retry_on"]) for a in body["attempts"]] == [("error", True), ("completed", False)]
     calls.clear()
@@ -299,7 +300,8 @@ def test_record_missing_runs_a_python_task_with_no_recording_and_records_it(tmp_
     pipeline = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, replay=tmp_path / "new", record_missing=True)
     report = pipeline.run(lambda: count(notes=[Note(title="a")]), run_id="fill")
     assert report.ok and ran == ["count"]
-    assert json.loads((tmp_path / "new" / "count" / "python_count.json").read_text())["attempts"][0]["stop"] == "completed"
+    entry = tmp_path / "new" / "count" / f"{layout.file_name('python:count')}.json"
+    assert json.loads(entry.read_text())["attempts"][0]["stop"] == "completed"
 
 
 def test_a_file_over_the_cap_is_kept_by_hash_and_its_task_cannot_be_replayed(tmp_path):
@@ -553,7 +555,7 @@ def test_a_python_task_logs_and_saves_are_recorded_and_played_back(tmp_path):
     assert tallied == ["beta"]
     rows = [json.loads(line) for line in pipeline_files(filled)["counts.jsonl"].splitlines()]
     assert sorted((r["unit"], r["words"]) for r in rows) == [("alpha", 5), ("alpha", 6), ("beta", 4), ("beta", 5)]
-    body = json.loads((tmp_path / "rec" / "tally" / "python_tally-beta.json").read_text())
+    body = json.loads((tmp_path / "rec" / "tally" / f"{layout.file_name('python:tally-beta')}.json").read_text())
     assert body["attempts"][0]["pipeline"] == {"logs": ["counts"], "documents": ["total"]}
 
 
@@ -564,7 +566,7 @@ def test_a_pipeline_document_over_the_cap_makes_the_attempt_unplayable(tmp_path)
     pipeline = Pipeline(runs_dir=tmp_path / "runs", cwd=tmp_path, stub=agent, record=rec, record_max_file_mb=1e-5, log=lines.append)
     assert pipeline.run(tally_flow, units=["alpha"]).ok
     assert any(line.startswith("[record] python:tally-alpha: pipeline/counts.jsonl") for line in lines), lines
-    body = json.loads((rec / "tally" / "python_tally-alpha.json").read_text())
+    body = json.loads((rec / "tally" / f"{layout.file_name('python:tally-alpha')}.json").read_text())
     assert {k["path"] for k in body["attempts"][0]["by_hash"]} >= {"pipeline/counts.jsonl", "pipeline/total.json"}
     played = replay(tmp_path, flow_=tally_flow, units=["alpha"])
     assert "by hash only: run kind tally with --execute" in played.results["python:tally-alpha"].reason
@@ -630,7 +632,7 @@ def test_a_replay_emits_the_rows_each_recorded_attempt_emitted_in_their_order(tm
     assert recorded.value == (["a", "b"], ["x", "y"], 2, 2) and collected == [0, 1]
     entry = json.loads((tmp_path / "rec" / "survey" / "survey-alpha.json").read_text())
     assert [a["emitted"] for a in entry["attempts"]] == [[{"id": "a"}, {"id": "b"}]]
-    entry = json.loads((tmp_path / "rec" / "collect" / "python_collect.json").read_text())
+    entry = json.loads((tmp_path / "rec" / "collect" / f"{layout.file_name('python:collect')}.json").read_text())
     assert [a["emitted"] for a in entry["attempts"]] == [[{"id": "x"}], [{"id": "y"}]]  # each attempt its own
 
     def replay_in(name: str):

@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from contraagent import Pipeline, agent_task
 from contraagent._internal.cli import main
 from contraagent._internal.monitor.diagnosis import CHANGE_FIELD, CHANGE_FILE, CHANGE_VALIDATOR, DiagnosisError, diagnose
+from contraagent._internal.runs import layout
 from contraagent.backends import Stop
 from contraagent.docs.examples.demo import test_demo as demo
 from contraagent.docs.examples.demo.tasks import docs
@@ -118,7 +119,7 @@ def _run_dir(tmp_path: Path, journal: list[dict], launches: list[dict] = (), **i
     """A run directory written by hand: `run.json`, the journal and the launches."""
     d = tmp_path / "runs" / "hand"
     d.mkdir(parents=True)
-    (d / "run.json").write_text(json.dumps({"format": 1, "run_id": "hand", "finished_at": "2026-11-26T10:00:00Z", **info}))
+    (d / "run.json").write_text(json.dumps({"format": layout.FORMAT, "run_id": "hand", "finished_at": "2026-11-26T10:00:00Z", **info}))
     rows = [{"ts": "2026-11-26T09:00:00Z", "ok": True, "stop": "completed", "rounds": 1, **row} for row in journal]
     (d / "journal.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     (d / "launches.jsonl").write_text("".join(json.dumps(r) + "\n" for r in launches))

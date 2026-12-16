@@ -4219,7 +4219,7 @@
           "point": {
             "type": "string",
             "title": "Point",
-            "description": "where: `start` and `resume` with a round's prompt, `turn` after a turn's tool calls, `final` as the agent would stop, `asked` as a Python task asked (`contraagent.notices()`); a later release may add another"
+            "description": "where: `start` and `resume` with a round's prompt, `turn` after a turn's tool calls, `final` as the agent would stop, `read` as a Python task read them (`contraagent.notices()`); a later release may add another"
           },
           "at": {
             "type": "string",

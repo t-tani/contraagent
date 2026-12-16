@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$comment": "`run.json` in a run directory of run format 1.",
+  "$comment": "`run.json` in a run directory of run format 2.",
   "$defs": {
     "DroppedRoute": {
       "description": "A route the preflight dropped: not in its agent's model list, or its probe did not\ncomplete. `kinds`: the kinds whose chain held it.",

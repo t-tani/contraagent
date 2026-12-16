@@ -1026,7 +1026,7 @@ class NoticeHanding(Closed):
     session: str = Field(description="the session: of an agent task, one session of its coding agent; of a Python task, an attempt")
     point: str = Field(
         description="where: `start` and `resume` with a round's prompt, `turn` after a turn's tool calls, "
-        "`final` as the agent would stop, `asked` as a Python task asked (`contraagent.notices()`); "
+        "`final` as the agent would stop, `read` as a Python task read them (`contraagent.notices()`); "
         "a later release may add another"
     )
     at: str = Field(description="when (ISO 8601)")

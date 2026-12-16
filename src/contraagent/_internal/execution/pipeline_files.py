@@ -43,7 +43,7 @@ from __future__ import annotations
 import contextlib
 import json
 import time
-from collections.abc import Generator, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -67,14 +67,16 @@ ASK_S = 0.25
 class TaskContext:
     """The Python task whose function runs, for `emit` and `notices`: its key, the attempt
     (from 0, as `Task.attempt`), the session of the attempt (`<attempt>.<hex>`, as an agent
-    task's sessions are named), the model of the rows its kind emits (None: it emits none)
-    and the most rows a life of it may hold (None: no cap)."""
+    task's sessions are named), the model of the rows its kind emits (None: it emits none),
+    the most rows a life of it may hold (None: no cap) and whether the run ended the task's
+    current life of notices in memory, its `closed` row not written (`Run._notices_ended`)."""
 
     key: str
     attempt: int
     session: str
     emits: type[BaseModel] | None = None
     max_emitted: int | None = None
+    notices_ended: Callable[[], bool] = lambda: False
 
 
 class _Current(NamedTuple):
@@ -315,7 +317,7 @@ def notices() -> Iterator[str]:
     does not stop it keeps the run going. NoCurrentRun outside a Python task of a run."""
     run_dir, task, _ = _current_task("notices")
     log = notices_log.path_of(run_dir, task.key)
-    while True:
+    while not task.notices_ended():  # the run ended the life, and its log could not say so
         handed, ended = notices_log.ask(log, task.session)
         for notice in handed:
             yield notice.text

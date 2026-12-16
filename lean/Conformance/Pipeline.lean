@@ -316,14 +316,14 @@ def pointCode : NoticePoint → Nat
   | .resume => 1
   | .turn => 2
   | .final => 3
-  | .asked => 4
+  | .read => 4
 
 def pointOfCode : Nat → NoticePoint
   | 0 => .start
   | 1 => .resume
   | 2 => .turn
   | 3 => .final
-  | _ => .asked
+  | _ => .read
 
 def refusalCode : NoticeRefusal → Nat
   | .ended => 0

@@ -4,6 +4,7 @@ appended whole and read by complete lines; one file name per task key; one time 
 from __future__ import annotations
 
 import ast
+import asyncio
 import errno
 import json
 import os
@@ -11,9 +12,12 @@ import threading
 from pathlib import Path
 
 import pytest
+from pydantic import BaseModel
 
 import contraagent
+from contraagent import Pipeline, PipelineConfig, python_task
 from contraagent._internal.runs import layout
+from contraagent._internal.runs import names as names_module
 from contraagent._internal.runs.files import (
     append_lines,
     last_line,
@@ -266,12 +270,17 @@ def test_appended_lines_are_never_split_by_another_writer(tmp_path):
     ("key", "name"),
     [
         ("summarize-alpha", "summarize-alpha"),
-        ("python:prepare-alpha", "python_prepare-alpha"),
-        ("review-a~2", "review-a_2"),
-        ("x/../y", "x____y"),
-        (".hidden", "_hidden"),
-        ("a@h.1", "a_h.1"),
-        ("é/ü", "é_ü"),
+        ("pair_x", "pair_x"),
+        ("python:prepare-alpha", "python_prepare-alpha~ea2e0c13"),
+        ("pair:x", "pair_x~ba45220b"),
+        ("Pair_X", "Pair_X~89f83096"),
+        ("review-a~2", "review-a_2~fe7f3093"),
+        ("x/../y", "x____y~cb660a78"),
+        (".hidden", "_hidden~4747f185"),
+        ("a@h.1", "a_h.1~44a770fd"),
+        ("é/ü", "é_ü~5155a1d5"),
+        ("con", "_con~f08dd14b"),
+        ("a.", "a_~01248e26"),
     ],
 )
 def test_a_task_key_has_one_file_name_in_every_folder(key, name):
@@ -304,13 +313,57 @@ def test_times_are_written_in_utc_and_read_back_with_a_zone():
     assert parse_iso("") is None and parse_iso("yesterday") is None and parse_iso(None) is None
 
 
+def test_two_keys_have_two_file_names_on_every_operating_system():
+    """`file_name` is one to one with the key, also where names that differ only in case name
+    one file (macOS, Windows), and gives a name every system takes, of a bounded length."""
+    keys = ["pair:x", "pair_x", "pair/x", "Pair_X", "PAIR:X", "pair_x~1", "pair_x~ba45220b", "con", "CON", "a.", "a_", "x" * 97, "x" * 96]
+    names = [layout.file_name(key) for key in keys]
+    assert len({name.casefold() for name in names}) == len(keys)
+    assert all(names_module.is_portable(name) and len(name) <= layout.NAME_LENGTH + 9 for name in names)
+    assert layout.file_name("x" * 96) == "x" * 96 and layout.file_name("x" * 97) == "x" * 96 + "~" + layout.key_hash("x" * 97)
+
+
+def test_two_tasks_whose_keys_share_a_readable_name_keep_their_rows_apart(tmp_path):
+    """The emitted rows of `pair:x` and `pair_x` go to two logs, and each task's flow code reads
+    its own rows."""
+
+    class Row(BaseModel):
+        who: str
+        n: int
+
+    def emits_three(unit: str) -> int:
+        for n in range(3):
+            contraagent.emit(Row(who=unit, n=n))
+        return 3
+
+    produce = python_task(emits=Row)(emits_three)
+    gather = python_task(emits=Row, kind="gather")(emits_three)  # its own output file
+
+    async def flow():
+        a = produce.options(key="pair:x")("A")
+        b = gather.options(key="pair_x")("B")
+
+        async def read(pending) -> list[tuple[str, int]]:
+            return [(row.who, row.n) async for row in pending.emitted()]
+
+        rows = await asyncio.gather(read(a), read(b))
+        await a
+        await b
+        return rows
+
+    report = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, log=lambda line: None).run(flow)
+    assert report.ok, report.failed
+    assert report.value == [[("A", 0), ("A", 1), ("A", 2)], [("B", 0), ("B", 1), ("B", 2)]]
+    assert sorted(p.name for p in (report.run_dir / layout.EMITTED).glob("*.jsonl")) == ["pair_x.jsonl", "pair_x~ba45220b.jsonl"]
+
+
 def test_every_writer_of_a_task_file_names_it_by_file_name(tmp_path):
     from contraagent import Task
     from contraagent._internal.pipeline.adapter import SpecAdapter
 
     task = Task("review", unit="a", key="review-a~2")
     assert SpecAdapter("r1", tmp_path).call_path(task) == tmp_path / layout.task_entry(layout.CALLS, task.key)
-    assert layout.task_entry(layout.CALLS, task.key) == "calls/review-a_2.json"
+    assert layout.task_entry(layout.CALLS, task.key) == "calls/review-a_2~fe7f3093.json"
 
 
 def test_a_reader_holding_a_document_open_does_not_stop_its_replace(tmp_path):

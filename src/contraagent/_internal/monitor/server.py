@@ -283,10 +283,10 @@ class _TaskLogs:
                 continue
             if size < self.sizes.get(log, -1):
                 self.at.pop(log, None)
-                if log == layout.emitted(key):
+                if log.startswith(layout.EMITTED + "/"):
                     self.questions.pop(key, None)
             self.sizes[log] = size
-            if log == layout.emitted(key):
+            if log.startswith(layout.EMITTED + "/"):
                 lives, questions, self.at[log] = monitor._emitted_from(run, key, self.at.get(log, LogPosition(0, 0)))
                 if lives:
                     out.append({"event": "emitted", "data": serialize(api.TaskEmitted, {"key": key, "lives": lives})})

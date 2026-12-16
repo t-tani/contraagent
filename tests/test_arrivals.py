@@ -6,6 +6,7 @@ and a resume follows (`runs.arrivals`)."""
 from __future__ import annotations
 
 import asyncio
+import itertools
 import threading
 import time
 from pathlib import Path
@@ -1204,3 +1205,37 @@ def test_a_resume_takes_the_rows_a_task_carried_from_the_record_at_their_places(
     assert again.ok and again.value == ["a", "b", "c", "count 3"]
     new = log_rows(again.run_dir)[len(recorded) :]
     assert [(r["place"], r["row"]) for r in new] == [(2, 2), (3, None)]
+
+
+@pytest.mark.parametrize("cuts", [1, 2])
+def test_every_invocation_names_a_carried_row_by_the_life_it_was_first_emitted_in(tmp_path: Path, cuts: int):
+    """The survey is cut `cuts` times, each time after one more row, and then finishes; a last
+    resume skips it. Each invocation carries the rows of the one before, copies of copies after the
+    second cut, and marks each row by the life it was first emitted in, as the record does: so
+    every resume takes the recorded rows at their places, and the last one, which skips the task,
+    writes no row of its own."""
+    ids = "abcd"
+    phase = [0]
+
+    def surveys(launch: Any) -> Any:
+        table = plugin_files.mcp_servers(launch.launch.mcp_config)[mcp_server.SERVER]
+        log = mcp_server.Emitter.from_env(table["env"]).emits
+        told = {row.row["id"] for row in emitted.told(log.log)} if log is not None else set()
+        rows = [Finding(id=n) for n in ids[: phase[0] + 2] if n not in told]
+        return fails(Stop.ERROR, emits=rows) if phase[0] < cuts else writes(Report(count=phase[0] + 2), emits=rows)
+
+    agent = StubAgent({"survey": surveys})
+    reports, recorded = [], []
+    for phase[0] in range(cuts + 2):
+        reports.append(pipeline(tmp_path, agent).run(rows_then_result, run_id="r", resume=phase[0] > 0))
+        recorded.append(log_rows(reports[-1].run_dir))
+    *_, finished, skipped = reports
+    want = [*ids[: cuts + 2], f"count {cuts + 2}"]
+    assert finished.ok and finished.value == want
+    assert skipped.ok and skipped.value == want and skipped.results["survey-alpha"].stop == "skipped"
+    for earlier, later in itertools.pairwise(recorded):  # each resume writes only past the places it took
+        assert later[: len(earlier)] == earlier
+        assert all(r["place"] >= earlier[-1]["place"] for r in later[len(earlier) :])
+    assert recorded[-1] == recorded[-2], "the resume that skipped the task chose anew where the record names its rows"
+    marks = {r["row"]: r["mark"] for r in recorded[-1] if r["row"] is not None}
+    assert marks == {n: max(0, n - 1) for n in range(cuts + 2)}  # a and b of life 0, then one row of each later life

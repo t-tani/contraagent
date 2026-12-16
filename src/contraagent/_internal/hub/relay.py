@@ -514,7 +514,8 @@ class Relay:
         for marker in parse_rows(self.source.folder(run, layout.INFLIGHT)):
             if isinstance(marker.get("key"), str):
                 keys.add(marker["key"])
-        names = {layout.file_name(k) for k in keys}
+        run_format = layout.read_format(self.source.info(run))
+        names = {layout.file_name(k, run_format) for k in keys}
         recent = self.clock() - ACTIVE_S
         out = []
         for log in self.source.logs(run):

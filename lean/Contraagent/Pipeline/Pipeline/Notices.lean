@@ -332,7 +332,7 @@ def Holds (cfg : PipelineConfig) (Q : Key → List NoticeRow → Prop) (s : Pipe
 theorem NoticesKeep.ask {Q : Key → List NoticeRow → Prop} (h : NoticesKeep Q) (key : Key) (session : String)
     {log : List NoticeRow} (held : Q key log) : Q key (Notices.ask session log).1 := by
   rw [(Notices.ask_take session log).1]
-  exact h.take key session .asked log held
+  exact h.take key session .read log held
 
 theorem NoticesKeep.placed {Q : Key → List NoticeRow → Prop} (h : NoticesKeep Q) (key : Key)
     {log next : List NoticeRow} (placed : Placed log next) (held : Q key log) : Q key next :=

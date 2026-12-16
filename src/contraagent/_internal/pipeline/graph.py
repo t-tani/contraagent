@@ -216,7 +216,12 @@ class Pending[Out]:
     @property
     def output(self) -> Out:
         """The checked output: the schema instance, the text, the rows (a `Rows`, a list), or
-        the Python task's return value."""
+        the Python task's return value. ValueError for a task with no output, one that finished
+        and did not succeed (a cancelled one too, whatever its last attempt ended with), and one
+        whose output does not pass its checks."""
+        failure = self._failure()
+        if failure:
+            raise ValueError(f"{self.key} has no output: it ended {failure}")
         if self._value is _UNSET:
             node = self._node
             if node.output_path is None:
@@ -335,11 +340,14 @@ class Pending[Out]:
         """Cancel the task for `reason`, a line of text that says why: the run records the cancel
         in its cancels log (`cancels.jsonl`), on disk, before it stops the task, and the cancel
         holds from then on, in this invocation and in every resume of the run. A task that is
-        queued leaves the queue and never starts; one that runs is stopped, every process of it,
-        before its result comes. `await pending` then raises `TaskFailed` with stop `cancelled`,
-        and `pending.result.reason` is `reason`, whatever the task's last attempt ended with: an
-        attempt that ended ok as the cancel came is journaled as it ended, and its output never
-        reaches flow code. A resume does not start the task again, and flow code that awaits it
+        queued leaves the queue and never starts. A running agent task is stopped, every process
+        of its launch, before its result comes; a running Python task runs to its end, for its
+        function runs on a thread that nothing can stop, and its notices close, so that its
+        reading of them (`contraagent.notices()`) ends. `await pending` then raises `TaskFailed`
+        with stop `cancelled`, and `pending.result.reason` is `reason`, whatever the task's last
+        attempt ended with: an attempt that ended ok as the cancel came is journaled as it ended,
+        and its output never reaches flow code (`pending.output` raises, as for any task that
+        failed). A resume does not start the task again, and flow code that awaits it
         gets the same cancel with the recorded reason.
 
         True when the cancel holds, recorded now or by an earlier cancel of the task, in this

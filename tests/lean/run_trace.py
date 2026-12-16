@@ -773,7 +773,10 @@ LARGEST, CAUGHT = 300, 60
 NOT_DESCRIBED = "it resumes from another run (resume_from), which the description does not describe"
 NOT_NOTED = "it begins with a run directory that no noted invocation wrote"
 TOO_LARGE = f"it has more than {LARGEST} tasks"
-NOT_CLOSED = "a notices log could not be closed, which the description's close always does"
+NOT_CLOSED = (
+    "a notices log could not be closed: the description holds the log as the run knows it, closed, and the recorder reads "
+    "the file, which lacks the row"
+)
 NOT_CARRIED = "a copy of a carry could not be appended, which the description's carry under the kind's cap always appends"
 
 
@@ -1043,10 +1046,10 @@ def install(rec: Recorder) -> None:
 
     for name in ("close", "reopen", "end_line"):
 
-        def changing(log: Any, real: Any = getattr(notices_log, name), name: str = name) -> Any:
+        def changing(log: Any, *, real: Any = getattr(notices_log, name), name: str = name, **kwargs: Any) -> Any:
             with rec.write("notices", key=keyed(log, "notices"), what=name):
                 try:
-                    return real(log)
+                    return real(log, **kwargs)
                 except OSError:
                     if name == "close" and rec.current is not None:
                         rec.current.outside.append(NOT_CLOSED)

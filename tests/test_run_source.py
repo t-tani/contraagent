@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from contraagent._internal.runs import layout
+from contraagent._internal.runs.files import parse_rows
 from contraagent._internal.runs.liveness import StaticLiveness
 from contraagent._internal.runs.names import BadName
 from contraagent._internal.runs.procs import ProcLiveness
@@ -124,7 +125,9 @@ def test_the_listings_name_every_log_and_document_and_stat_each(source):
     assert layout.JOURNAL in logs and any(layout.stream_name(log) for log in logs)
     # the tasks' notices (and emitted rows) are logs too, named by their task's file name
     notices = [log for log in logs if log.startswith(layout.NOTICES + "/")]
-    assert notices and all(layout.notices(layout.task_log_name(log) or "") == log for log in notices)
+    keys = {row["key"] for row in parse_rows(source.lines(run, layout.PLAN)[0])}
+    assert notices and set(notices) <= {layout.notices(key) for key in keys}
+    assert all(layout.task_log_name(log) == layout.file_name(key) for key in keys for log in [layout.notices(key)])
     assert layout.RUN_INFO in docs and any(d.startswith(layout.CONTRACTS + "/") for d in docs) and layout.TRENDS not in docs
     for name in [*logs, *docs]:
         st = source.stat(run, name)

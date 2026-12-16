@@ -122,7 +122,7 @@ theorem Notices.take_grows (session : String) (point : NoticePoint) (log : List 
 
 theorem Notices.ask_grows (session : String) (log : List NoticeRow) : log <+: (Notices.ask session log).1 := by
   rw [(Notices.ask_take session log).1]
-  exact Notices.take_grows session .asked log
+  exact Notices.take_grows session .read log
 
 theorem Notices.send_grows (sender : NoticeSender) (text : String) (maxNotices maxLength : Option Nat)
     (log : List NoticeRow) : log <+: (Notices.send sender text maxNotices maxLength log).1 := by

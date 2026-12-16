@@ -18,7 +18,7 @@ from pydantic import TypeAdapter
 from contraagent._internal.cli import main as cli_main
 from contraagent._internal.commandline import base_path
 from contraagent._internal.monitor import api, core, server
-from contraagent._internal.runs import emitted
+from contraagent._internal.runs import emitted, layout
 from contraagent._internal.runs.liveness import StaticLiveness, empty_snapshot
 from contraagent._internal.runs.names import BadName, check_name
 from contraagent.backends import normalize_stream_line
@@ -59,8 +59,7 @@ def test_every_endpoint_carries_what_the_core_computed(demo_runs):
             assert c.get(f"/api/runs/{run}/{ep}").json() == raw(want), ep
         for key in {n["key"] for n in mon.plan(run)["nodes"]}:
             assert c.get(f"/api/runs/{run}/task/{key}").json() == raw(mon.task_detail(run, key))
-        for f in sorted((demo_runs / run / "streams").glob("*.stream.jsonl")):
-            key = f.name.removesuffix(".stream.jsonl")
+        for key in sorted(n["key"] for n in mon.plan(run)["nodes"] if (demo_runs / run / layout.stream(n["key"])).exists()):
             page, total = mon.stream(run, key, 0)
             got = c.get(f"/api/runs/{run}/stream/{key}").json()
             assert got == raw({**page, "total": total})
