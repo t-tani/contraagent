@@ -20,9 +20,10 @@ driver cancels a `Task.cancellable` task that no flow call waits for any more, f
   (`Reachable.cancel_wins`). Of any other key, no result is (`Reachable.uncancelled`).
 - Stopped. The driver holds a result of a key only once the queue's log tells of the task's end, its
   `finished` event, and from then on the queue holds no task of the key, queued or running. A runner
-  returns a task's outcome only once every process of its launch stopped (`RunnerStops`, the
-  assumption on the runner that the contract's item 2, one live attempt of a key, rests on too); so,
-  when flow code gets the cancel, no process of the task runs (`Reachable.cancel_stopped`).
+  returns a task's outcome only once every process of its launch stopped (`RunnerStops`, which the
+  promise of one live attempt of a key rests on too, and which `Pipeline/Pipeline/Workers.lean`
+  proves of a launch on a worker); so, when flow code gets the cancel, no process of the task runs
+  (`Reachable.cancel_stopped`).
 - Final. A cancel recorded stays recorded with its reason in every later state of the run, across
   resumes (`Reachable.cancel_kept`, `resume_cancels`), so the flow code of every later invocation
   gets the cancel with the recorded reason. A second cancel of a key appends no row
@@ -178,7 +179,9 @@ theorem Reachable.uncancelled {cfg : PipelineConfig} {began : PipelineState} {id
 the queue's `done` takes, only once every process of the launch stopped, and starts none for the task
 after; so a process of a launch of the task of a key runs only while the queue runs a task of the key.
 `processes key`: how many processes of the launches of the task of `key` run, as the outside answers.
-The contract's item 2, one live attempt of a key, rests on the same promise. -/
+The promise of one live attempt of a key (`Promises.one_live_attempt`) rests on it too. Of the
+processes on a worker's host, `runnerStops_workers` proves it from the worker's description; of
+those on the run's own host, it is `LocalGroupStops`. -/
 def RunnerStops (s : PipelineState) (processes : Key → Nat) : Prop :=
   ∀ key, 0 < processes key → s.runs key = true
 

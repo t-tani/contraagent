@@ -181,7 +181,7 @@ theorem ConfinedReachable.workspace_alone {p : HostPlay} (r : ConfinedReachable 
 include h1 h2 h3 h5 h6 in
 /-- `Reachable.started_once`, with the agents acting. -/
 theorem ConfinedReachable.started_once {p : HostPlay} (r : ConfinedReachable c recordsFile kernel relays p)
-    (inc : Nat) (id : LaunchId) : startsOf inc id p.state.log ≤ 1 :=
+    (inc : Nat) (id : LaunchId) : launchStarts inc id p.state.log ≤ 1 :=
   (ConfinedReachable.host h1 h2 h3 h5 h6 r).started_once inc id
 
 include h1 h2 h3 h5 h6 in

@@ -1090,9 +1090,9 @@ driver keeps or gave the flow code is the cancel with the recorded reason, whate
 reported after the row (`Reachable.cancel_wins`), and of any other key none is
 (`Reachable.uncancelled`). The driver holds a result of a key only once the queue's log tells of the
 task's end, and from then on the queue holds no task of the key; under the runner's promise that it
-returns a task's outcome only once every process of its launch stopped (`RunnerStops`, the
-assumption the contract's one live attempt of a key rests on too), no process of the task runs
-then (`Reachable.cancel_stopped`). A cancel recorded stays recorded with its reason in every later
+returns a task's outcome only once every process of its launch stopped (`RunnerStops`, which the
+promise of one live attempt of a key rests on too), no process of the task runs then
+(`Reachable.cancel_stopped`). A cancel recorded stays recorded with its reason in every later
 state of the run, across resumes (`Reachable.cancel_kept`, `resume_cancels`); a second cancel of a
 key appends no row (`cancelTask_again`). Every running task the queue marked as cancelled has its
 key's row (`Reachable.marked_recorded`). While the run stops (`stop`, until the next resume), a cancel appends
@@ -1697,19 +1697,45 @@ reaches (`PipelineState.Reachable`), after the earlier invocations of the run
   answer at most (`answer_one_question`).
 - Once the flow is quiescent and the run closes the questions, every waiting task has its answer and
   may start, and no flow call was closed before (`no_wait_left`).
+- No two tasks of one key run at once, and no process of the launches of a task that does not run is
+  alive, on the run's own host or on a worker's, so a key's next attempt starts when no process of an
+  earlier one is alive (`one_live_attempt`); the runner's promise holds of the processes on both
+  (`runner_stops`).
+- A confined launch, and every process it starts, reads and writes only what its confinement
+  permits, and connects only to a name the confinement, the worker or the route lists, at a global
+  address of that name that is not one of the host's (`confined_within`).
+- A confined launch cannot reach its worker: every play of a worker whose launches are all confined
+  is one `HostPlay` reaches, so the worker's theorems hold with no assumption on the coding agent
+  (`confined_apart_worker`).
+- With no problem at the run's start, each confined kind has a worker that confines and each of its
+  routes can run confined with an accepted credential; the run sends a confined launch only to a
+  worker whose hello said it confines, and a worker as installed prepares one only once its canary
+  passed (`unconfined_refused`).
 
-The promises assume four things of the outside, each under one name. The ids `uuid4` makes in one
-invocation do not collide (`IdsApart`). A runner returns a task's outcome only once every process of
-its launches stopped (`RunnerStops`). A coding agent that reports a cost reports what its session
-truly cost (`ReportsTrue`); over the spend log this is `Spends`, which also bounds each round whose
-cost was not known by its reservation and `δ`. Flow code decides by what it read: a flow call that
-read the same items asks the same of the run in the same order, so when it asks an `Arrivals` that
-follows its record for its next item, it has added the source of that item (`FlowDecides`).
-contraagent cannot enforce this. The runner's other promises are premises of the steps
-of `PipelineState.Reachable`, which the file lists.
+The promises assume these things of the outside, each under one name. The ids `uuid4` makes in one
+invocation do not collide (`IdsApart`). A launch on the run's own host stops its process group and
+waits until no process of it is alive, so the runner's promise holds of the processes on this host
+(`LocalGroupStops`); this is code that `tests/test_runtime.py` and `tests/test_platform.py` check.
+Of the processes on a worker's host, the promise is proved (`runnerStops_workers`), under the
+outside assumptions of `Remote/Worker/Alone.lean` and three more: a process stays in the group of
+its launch (`InLaunchGroups`); the run's side of a worker returns a launch's outcome only once the
+launch is over (`WaitsOver`), which is code that `tests/test_remote.py` checks; and, after a lost
+connection that no hello follows, the bounds of `LeaseFacts`. `RunnerStops` is so no assumption of
+its own. A coding agent that reports a cost reports what its session truly cost (`ReportsTrue`);
+over the spend log this is `Spends`, which also bounds each round whose cost was not known by its
+reservation and `δ`. Flow code decides by what it read: a flow call that read the same items asks
+the same of the run in the same order, so when it asks an `Arrivals` that follows its record for
+its next item, it has added the source of that item (`FlowDecides`). contraagent cannot enforce
+this. A confined launch rests on H1 to H6, listed below. The runner's other promises are premises of
+the steps of `PipelineState.Reachable`, which the file lists.
 
-One promise is not stated as a theorem there: a `charged` row whose append fails is counted only on
-the rows of the spend log (`lost_counted`), not in a run.
+Some promises are not stated as theorems there. A `charged` row whose append fails is counted only
+on the rows of the spend log (`lost_counted`), not in a run. `LocalGroupStops` does not hold of a
+process that leaves its launch's group on macOS, where no reaper runs. When the run ends its
+connections, a launch that waits after a lost connection returns at once, so `WaitsOver` does not
+hold of its task until the next worker of the run kills what was left before its hello. A worker
+takes the file over only with the number `fresh` gives, which the description of the worker does
+not require, so that a worker before the hello never holds the file again is code, not a theorem.
 
 ## What stays outside the proofs
 
@@ -1750,8 +1776,11 @@ holds (`Settles`).
 A runner returns a task's outcome only once every process of the task's launches stopped, and
 starts none for the task after (`RunnerStops`), so a process of a task runs only while the queue
 runs the task. `Reachable.cancel_stopped` takes that as a hypothesis: the flow code gets a cancel
-only once the queue's log tells of the task's end, and no process of it runs then. The contract's
-item 2, one live attempt of a key, rests on the same promise.
+only once the queue's log tells of the task's end, and no process of it runs then. The promise of
+one live attempt of a key rests on it too. Of a launch on a worker,
+`Contraagent/Pipeline/Pipeline/Workers.lean` proves it from the worker's description
+(`runnerStops_workers`); of a launch on the run's own host it stays an assumption
+(`LocalGroupStops`).
 
 The ids `uuid4` makes for the tasks of one invocation do not collide. `PipelineState.Reachable`
 names the tasks the task calls made, with their ids, beside the state it reaches, and each theorem that needs them apart takes that as a
@@ -2005,8 +2034,16 @@ task whose launch was on it no earlier than `ConnectionConfig.freeAfter`, the le
 grace after the loss, and by then the worker, which heard nothing for its lease, has killed
 every process of its launches (`Reachable.lease_none_alive`, under `LeaseFacts`: a bound on a
 frame's delivery, on the clocks' drift and on the worker's tick, which the kill grace covers).
+A launch the worker refused never starts (`Reachable.refused_unstarted`). The run's side of a
+worker returns a launch's outcome only once the launch is over (`LaunchOver`): the worker said it
+ended or refused it, the next worker took the file over with a new number (`LaunchOver.hello`), or
+the lease and the kill grace passed; then no process of the launch is alive (`LaunchOver.dead`).
 Its first comment names what it takes of the operating system: process group numbers, a kill
 that ends a group before the worker's hello, and a PID namespace around a confined launch.
+`Contraagent/Pipeline/Pipeline/Workers.lean` joins this to the run: when every process on a
+worker's host is in the group of one of the run's launches (`InLaunchGroups`) and the run takes each
+launch of a task that does not run as over (`WaitsOver`), a process of a task runs on a worker only
+while the queue runs the task (`runnerStops_workers`).
 
 A kind's confinement lists what its coding agent may read, write and connect to. The proofs
 about it are in `Contraagent/Remote/Confine/` and `Contraagent/Remote/Worker/Confined.lean`,

@@ -4,15 +4,19 @@ import Contraagent.Pipeline.Pipeline.Carry
 import Contraagent.Backends.Launch.Reported
 import Contraagent.Runs.Spend.Total
 import Contraagent.Runs.Emitted.Numbered
+import Contraagent.Pipeline.Pipeline.Workers
+import Contraagent.Remote.Worker.Confined
+import Contraagent.Remote.Confine.Refusals
+import Contraagent.Remote.Confine.Wire
 
 /-!
 # What flow code may rely on
 
 Flow code, and a person who reviews a pipeline, relies on what a run promises it. This file states
 each promise as one theorem, in the promise's own words, and proves it from the theorems of the
-other files (`Pipeline/Pipeline/`, `Backends/Launch/`, `Runs/`). It adds no state and no step. A
-state of a run is one that an invocation reaches (`PipelineState.Reachable cfg began ids s`), after
-the earlier invocations of the run (`PipelineState.Invocations cfg done began`).
+other files (`Pipeline/Pipeline/`, `Backends/Launch/`, `Runs/`, `Remote/`). It adds no state and no
+step. A state of a run is one that an invocation reaches (`PipelineState.Reachable cfg began ids s`),
+after the earlier invocations of the run (`PipelineState.Invocations cfg done began`).
 
 The promises:
 
@@ -42,14 +46,42 @@ The promises:
   bounds what the launches truly cost (`run_spend_bounded`).
 - An answer answers one question of the life that asked (`answer_one_question`), and no task stays
   waiting for an answer once the flow is quiescent (`no_wait_left`).
+- One attempt of a key is alive at a time, on the run's own host and on workers: no two tasks of one
+  key run at once, and no process of the launches of a task that does not run is alive
+  (`one_live_attempt`), since the runner's promise holds on both (`runner_stops`).
+- A confined launch, and every process it starts, reads and writes only what its confinement
+  permits, and connects only to a name the confinement, the worker or the route lists, at a global
+  address of that name that is not the host's own (`confined_within`); it cannot reach its worker
+  (`confined_apart_worker`); and a run refuses a kind it cannot confine, and sends a confined launch
+  only to a worker whose canary passed (`unconfined_refused`).
 
 ## What the promises assume of the outside
 
 Each assumption is named once, and a theorem takes, besides the state of a run, only these:
 
 - `IdsApart`: the ids `uuid4` makes in one invocation do not collide.
-- `RunnerStops` (`Pipeline/Pipeline/Cancels.lean`): a runner returns a task's outcome only once
-  every process of the task's launches stopped, and starts none for the task after.
+- `LocalGroupStops`: of the processes of the launches on the run's own host, a runner returns a
+  task's outcome only once every one of them stopped, and starts none for the task after
+  (`RunnerStops`, `Pipeline/Pipeline/Cancels.lean`). It is code: a launch stops its process group
+  and waits until no process of it is alive (`stop_group` and `run_process` of
+  `backends/process.py`, `platform/groups.py`), and on Linux a reaper of its own, the first process
+  of its group, holds what leaves the group (`platform/reaper.py`); the runner starts a task's next
+  attempt only after its launch returned. `tests/test_runtime.py`
+  (`test_timeout_kills_the_process_group`, `test_a_command_the_agent_left_running_ends_with_its_launch`,
+  `test_a_command_that_ignores_the_stop_is_killed_once_its_agent_has_ended`,
+  `test_a_command_in_a_session_of_its_own_ends_with_its_launch`) and `tests/test_platform.py`
+  (`test_a_posix_group_stops_with_its_children`) check it.
+- Of the processes on a worker's host, `RunnerStops` is proved (`runnerStops_workers`,
+  `Pipeline/Pipeline/Workers.lean`), under what that file names: the play of the worker's host is
+  one `HostPlay` reaches (the kernel gives no other group the number of a live group, a group the
+  worker kills has no process alive after, and the coding agent cannot reach the worker, which
+  `confined_apart_worker` proves of a confined worker); a process stays in the group of its launch
+  (`InLaunchGroups`); the run's side of a worker returns a launch's outcome only once the launch is
+  over (`WaitsOver`, code of `remote/client.py` that `tests/test_remote.py` checks); and, after a
+  lost connection that no hello follows, `LeaseFacts`: a frame's delivery, the clocks' drift and
+  the worker's tick are bounded, and the kill grace covers them and the worker's kill time.
+  `RunnerStops` is so no assumption of its own: `runner_stops` gives it from these, and
+  `cancel_stopped` takes it.
 - `ReportsTrue`: a coding agent that reports a cost reports what its session truly cost. Over the
   spend log it is `Spends` (`Runs/Spend/Charges.lean`): each round that reported a cost cost that,
   and each round whose cost was not known cost at most its reservation and `δ`.
@@ -57,6 +89,13 @@ Each assumption is named once, and a theorem takes, besides the state of a run, 
   same of the run in the same order, so when it asks an `Arrivals` that follows its record for its
   next item, it has added the source of the record's next item, as the invocation that recorded it
   had. It is an assumption on flow code, which contraagent cannot enforce.
+- Of a confined launch, H1 to H6 (`Remote/Confine/Assumptions.lean`): the kernel enforces the plan
+  and passes it on (`KernelEnforces`, and `KernelEnforcesActs` of the acts on the worker's host);
+  what the canary measured is in force for the launch (`MeasuredAsSeen`); no process outside acts
+  for it (`NoOutsideActs`); the egress resolves names and tells the host's own addresses right
+  (`EgressResolves`); bubblewrap makes the mounts it is given and no other (`BwrapMounts`); and the
+  worker runs as installed (`WorkerAsInstalled`, and `h6` of `Remote/Worker/Confined.lean`: each
+  launch runs under the plan `prepare` made, which hides the file of records).
 
 The other promises of the runner are premises of the steps of `PipelineState.Reachable`, so every
 state of a run satisfies them: a runner returns no `duplicate_key` and no `skipped`; an ok outcome
@@ -70,6 +109,24 @@ last append of each log (`CutWrites`).
 
 - A settle writes its `charged` row whole (`settle`); a row whose append fails is counted only on
   the rows of the spend log (`lost_counted`), not in a run.
+- `LocalGroupStops` is not proved: no description holds a launch on the run's own host. It does not
+  hold of a process that leaves its launch's group on macOS, where no reaper runs, nor on Linux of
+  one whose reaper was killed before it stopped it, nor of a process the kernel keeps past the
+  wait for the group (`REAP_S`).
+- `WaitsOver` is not proved: no description holds the wait of `WorkerClient.launch`. When the run
+  ends its connections (`WorkerClient.close`), a launch that waits after a lost connection returns
+  at once, so its task may end before the worker killed what was left; the next worker of the run
+  kills it before its hello (`LaunchOver.hello`).
+- A worker takes the file over only with the number `fresh` gives (`WorkerState.fresh_new`), so
+  after a hello the worker that holds the file is never one before it (`LaunchOver.takenOver`).
+  The description of the worker lets a worker take it with any number, so this is code, not a
+  theorem.
+- What a confined launch reads, it can send to the model's provider and to a listed name; what it
+  writes is checked by its contract and the write-back, not here. The rest of the confinement's
+  promises are theorems of `Remote/Confine/`: two launches share only shared paths, read-only
+  (`Plan.copies_apart`, C9), a hidden file is not sent (`copy_within`, `copy_hidden`, C10), a
+  launch's variables are listed (`Plan.env_listed`, C11), and the canary covers every rule
+  (`canary_covers`, C8).
 -/
 
 namespace Contraagent
@@ -84,6 +141,15 @@ def IdsApart (ids : List Task) : Prop :=
 cost, is `truth`. -/
 def ReportsTrue (reported : Option Cost) (truth : Cost) : Prop :=
   ∀ cost, reported = some cost → cost = truth
+
+/-- A launch on the run's own host stops before the runner returns: of the processes of the launches
+on this host (`here key` of the task of `key`, as the outside answers), the runner's promise
+(`RunnerStops`) holds. The launch stops its process group and waits until no process of it is alive
+(`backends/process.py`, `platform/groups.py`), and on Linux a reaper of its own holds a process
+that leaves the group (`platform/reaper.py`). No description holds this: it is code, which
+`tests/test_runtime.py` and `tests/test_platform.py` check. -/
+def LocalGroupStops (s : PipelineState) (here : Key → Nat) : Prop :=
+  PipelineState.RunnerStops s here
 
 /-- Flow code decides by what it read: a flow call that read the same items asks the same of the run,
 in the same order. So when flow code asks the `Arrivals` `a` for its next item in the state `s`, and
@@ -576,6 +642,124 @@ theorem run_spend_bounded {cfg : PipelineConfig} {done : List (PipelineState × 
 /-- info: 'Contraagent.PipelineState.Promises.run_spend_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms run_spend_bounded
+
+/-! ## One live attempt of a key -/
+
+/-- The runner's promise holds of the processes of a run's tasks: of those on the run's own host by
+`LocalGroupStops`, and of those on workers' hosts by the descriptions of the worker and its
+connection (`runnerStops_workers`). `cancel_stopped` takes it. -/
+theorem runner_stops {s : PipelineState} {here there : Key → Nat} (local_ : LocalGroupStops s here) {W : Type}
+    {hosts : W → HostPlay} {wc : W → WorkerConfig} {cc : W → ConnectionConfig}
+    {launches : Key → List (W × Nat × LaunchId)} (reach : ∀ w, HostPlay.Reachable (wc w) (hosts w))
+    (groups : InLaunchGroups hosts launches there) (waits : WaitsOver s hosts wc cc launches) :
+    RunnerStops s fun key => here key + there key :=
+  RunnerStops.join local_ (runnerStops_workers reach groups waits)
+/-- info: 'Contraagent.PipelineState.Promises.runner_stops' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms runner_stops
+
+/-- One attempt of a key is alive at a time, on the run's own host and on workers. No two tasks of
+one key run at once (`Reachable.running_keys_distinct` of the queue), and of a key whose task does
+not run, no process of its launches is alive: on this host by `LocalGroupStops`, and on a worker's
+host because the run takes a launch there as over only once no process of it is alive
+(`HostPlay.LaunchOver.dead`): the worker reports a launch's end only once its group ended
+(`Reachable.ended_stopped`); after a lost connection, the next worker takes a number no worker had
+(`WorkerState.fresh_new`) and kills what the lost one left before its hello, so a launch it starts
+has no other worker's process beside it (`Reachable.launch_alone`); and when no hello comes, the run
+waits until the worker, hearing nothing for its lease, killed what was left
+(`Reachable.lease_none_alive`). The queue starts a task only while no task of its key runs, so a
+key's next attempt starts when no process of an earlier attempt is alive. -/
+theorem one_live_attempt {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
+    (h : Reachable cfg began ids s) {here there : Key → Nat} (local_ : LocalGroupStops s here) {W : Type}
+    {hosts : W → HostPlay} {wc : W → WorkerConfig} {cc : W → ConnectionConfig}
+    {launches : Key → List (W × Nat × LaunchId)} (reach : ∀ w, HostPlay.Reachable (wc w) (hosts w))
+    (groups : InLaunchGroups hosts launches there) (waits : WaitsOver s hosts wc cc launches) :
+    (s.queue.running.map (·.task.key)).Nodup ∧ ∀ key, s.runs key = false → here key = 0 ∧ there key = 0 := by
+  refine ⟨h.components.queue.running_keys_distinct, fun key idle => ?_⟩
+  have stops := runner_stops local_ reach groups waits
+  have none : here key + there key = 0 := by
+    refine Nat.eq_zero_of_not_pos fun pos => ?_
+    rw [stops key pos] at idle
+    cases idle
+  omega
+/-- info: 'Contraagent.PipelineState.Promises.one_live_attempt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms one_live_attempt
+
+/-! ## A confined launch -/
+
+/-- A confined launch reads, writes and connects only as its confinement permits, and so does every
+process it starts: its coding agent's subagents, its shell's commands, its MCP servers and its hooks,
+and what a process outside does at their request (C6, `Plan.descendants_within`). An access any of
+them makes is one the confinement permits (`ConfineInput.permits`): a path the plan shows, under a
+shared path, the copy, the state directory or the new `/tmp`, `/proc` and `/dev`, and a write only
+where the plan lets one write (C2 to C4, C7: `Plan.sees_listed`, `Plan.writes_listed`,
+`Plan.readOnly_unwritten`, `Plan.sound`). A request any of them sends through the egress passes only
+for a name and port that the confinement, the worker or the route lists, and only to an address that
+name has, global and not one of the host's own (C5, `Plan.descendants_connect`, `egress_promise`). -/
+theorem confined_within {hello : Hello} {i : ConfineInput} {pl : Plan} (ok : prepare hello i = .ok pl)
+    {child : List Mechanism} {kernel : Restriction → Access → Bool} {made : List Bind} {procs : List Restriction}
+    {relays : Access → Bool} {own hostOwn : List Address} {resolve dns : String → List Address}
+    (h1 : KernelEnforces child kernel (pl.root made) procs) (h2 : MeasuredAsSeen hello child)
+    (h3 : NoOutsideActs relays) (h4 : EgressResolves resolve dns own hostOwn) (h5 : BwrapMounts pl made) :
+    (∀ a, ((∃ r ∈ procs, kernel r a = true) ∨ relays a = true) → i.permits a = true)
+      ∧ ∀ r ∈ procs, ∀ ask as, egress r.names own resolve ask = .pass as →
+          ∃ name, ask.name? = some name
+            ∧ (∃ n, (n ∈ i.network ∨ n ∈ i.workerNetwork ∨ n ∈ i.needs.names) ∧ entryAllows n ask name = true)
+            ∧ as ≠ [] ∧ ∀ a ∈ as, a ∈ dns name ∧ a ∉ hostOwn ∧ refusedAddress [] a = false := by
+  refine ⟨fun a madeBy => Plan.descendants_within ok h1 h2 h3 h5 madeBy, fun r mem ask as passed => ?_⟩
+  obtain ⟨_, compiled⟩ := prepare_ok ok
+  have all : ∀ m, m ∈ child := fun m => h2 m ((compile_ok_sound compiled).1 m)
+  have names : r.names = pl.names := ((h1 all).1 r mem).allows.2.1
+  rw [names] at passed
+  obtain ⟨name, asked, listed, some, each⟩ := egress_promise compiled h4 passed
+  exact ⟨name, asked, listed, some, fun a m => ⟨(each a m).1, (each a m).2.1, (each a m).2.2.1⟩⟩
+/-- info: 'Contraagent.PipelineState.Promises.confined_within' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms confined_within
+
+/-- A confined launch cannot reach its worker (C12). When every launch of a worker runs under the
+plan the worker prepared for it, which hides the file of records (`h6`), no process of a launch
+writes over the file, signals a group but its own, or stops the worker (`agent_apart`): each step
+its coding agent takes on the worker's host, or that a process outside takes for it, is one
+`HostPlay` has already. So every play the worker reaches is one `HostPlay` reaches, and the worker's
+theorems, those that `one_live_attempt` rests on among them, hold with no assumption on the agent
+(`ConfinedReachable.host`). -/
+theorem confined_apart_worker {c : WorkerConfig} {recordsFile : HostPath} {kernel relays : GroupId → AgentAct → Bool}
+    {hello : Hello} {inputs : GroupId → ConfineInput} {plans : GroupId → Plan} {made : GroupId → List Bind}
+    {child : GroupId → List Mechanism} (h1 : KernelEnforcesActs child kernel fun g => (plans g).root (made g))
+    (h2 : ∀ g, MeasuredAsSeen hello (child g)) (h3 : ∀ g, NoOutsideActs (relays g))
+    (h5 : ∀ g, BwrapMounts (plans g) (made g))
+    (h6 : ∀ g, prepare hello (inputs g) = .ok (plans g) ∧ recordsFile ∈ (inputs g).hidden)
+    {p : HostPlay} (r : ConfinedReachable c recordsFile kernel relays p) : HostPlay.Reachable c p :=
+  ConfinedReachable.host h1 h2 h3 h5 h6 r
+/-- info: 'Contraagent.PipelineState.Promises.confined_apart_worker' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms confined_apart_worker
+
+/-- A run refuses what it cannot confine (C1). With no problem at the run's start, each kind with a
+confinement has a worker whose hello says it confines, and each of the kind's routes can run confined
+with an accepted credential (`start_none_confines`, `problems_none_has_worker`); a problem is refused
+exactly when its condition holds (`here_iff`, `unconfinable_iff`, `unaccepted_iff`, `outside_iff`,
+`git_iff`, `mixed_iff`, `unverified_iff`). The run sends a confined launch only on a connection whose
+hello said the worker confines (`WirePlay.Reachable.confined_after_canary`), and a worker as installed
+prepares one only once it runs Linux, found bubblewrap, does not run as root and passed every item of
+its canary (`prepare_after_canary`). -/
+theorem unconfined_refused {facts : RouteFacts} {ks : List KindSpec} {hello : String → Hello}
+    (clean : startProblems facts ks hello = []) {k : KindSpec} (mem : k ∈ ks) (confined : k.confinement.isSome = true) :
+    (∃ w, k.worker = some w ∧ (hello w).confines = true)
+      ∧ (∀ r ∈ k.routes, facts.confinable r = true ∧ ∀ t ∈ facts.types r, t ∈ acceptedCredentials)
+      ∧ (∀ (c : ConnectionConfig) (w : WirePlay), WirePlay.Reachable c w → ∀ id ∈ w.confined, w.hello.confines = true)
+      ∧ ∀ (said seen : Hello) (i : ConfineInput) (pl : Plan), WorkerAsInstalled said seen → prepare said i = .ok pl →
+          seen.os = "linux" ∧ seen.bwrap = .found ∧ seen.root = false ∧ ∀ pr ∈ probes, pr.passes seen.canary = true := by
+  have checked : checkProblems facts ks = [] := by
+    simp only [startProblems, List.append_eq_nil_iff] at clean
+    exact clean.1
+  exact ⟨start_none_confines clean mem confined, (problems_none_has_worker checked mem confined).2,
+    fun _ _ r _ m => r.confined_after_canary m, fun _ _ _ _ h6 ok => prepare_after_canary h6 ok⟩
+/-- info: 'Contraagent.PipelineState.Promises.unconfined_refused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms unconfined_refused
 
 /-! ## Questions and answers -/
 

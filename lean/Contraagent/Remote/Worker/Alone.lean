@@ -27,6 +27,12 @@ time, of the description of `Worker` beside the operating system of its host (`H
   reaches the worker within a bound or never, the two clocks drift apart by a bounded amount
   over a lease and a kill, the worker ticks at a bounded period, and the run's kill grace
   covers these and the worker's kill time.
+* `HostPlay.Reachable.refused_unstarted`: a launch the worker refused never starts.
+* `HostPlay.LaunchOver.dead`: the run's side of a worker (`WorkerClient.launch`) returns a
+  launch's outcome only once the launch is over (`LaunchOver`): the worker said it ended or
+  refused it, the next worker took the file over (`LaunchOver.hello`), or the lease passed.
+  Then no process of the launch is alive. `Pipeline/Pipeline/Workers.lean` joins this to the
+  run's promise that a task's processes run only while the task runs.
 
 The theorems take the host's operating system as `HostPlay` does, which rests on these facts
 of it:
@@ -215,6 +221,19 @@ structure LeaseFacts (cc : ConnectionConfig) (c : WorkerConfig) where
   tick : Duration
   covers : delay + c.killAfter + 2 * (drift + tick) ≤ cc.killGrace
 
+/-- The worker's kill comes before the run goes on: a run that lost the connection to worker `inc`
+at `lostAt` waits until `start`, no earlier than `freeAfter lostAt`; the worker last heard from the
+run at `heard`, ended its connection (`eof`) at `t0` once its lease had passed with nothing heard,
+and killed what was left at the tick `t1`. Then `t1` came before `start`. -/
+theorem LeaseFacts.killed_before {cc : ConnectionConfig} {c : WorkerConfig} (f : LeaseFacts cc c)
+    {lostAt heard t0 t1 start : Time} (delivered : heard ≤ lostAt + f.delay)
+    (leased : t0 ≤ heard + cc.lease + f.drift + f.tick) (ticked : t1 ≤ t0 + c.killAfter + f.drift + f.tick)
+    (free : cc.freeAfter lostAt ≤ start) : t1 ≤ start := by
+  have covers : f.delay + c.killAfter + 2 * (f.drift + f.tick) ≤ cc.killGrace := f.covers
+  have free' : lostAt + cc.lease + cc.killGrace ≤ start := free
+  simp only [Time, Duration] at *
+  omega
+
 /-- A run that lost the connection to worker `inc` at `lostAt` starts another attempt of a task
 whose launch was on it at `start`, no earlier than `freeAfter lostAt`. The worker last heard
 from the run at `heard`, ended its connection (`eof`) at `t0` once its lease had passed with
@@ -227,12 +246,8 @@ theorem Reachable.lease_none_alive {cc : ConnectionConfig} {c : WorkerConfig} (f
     (between : Follows c (p.eof c t0 inc) q) (waited : t0 + c.killAfter ≤ t1)
     (ticked : t1 ≤ t0 + c.killAfter + f.drift + f.tick) {z : HostPlay} (after : Follows c (q.tick t1) z)
     (free : cc.freeAfter lostAt ≤ start) :
-    t1 ≤ start ∧ ∀ id g, WorkerEvent.started inc id g ∈ z.state.log → g ∉ z.alive := by
-  refine ⟨?_, r.eof_none_alive late0 inc between waited after⟩
-  have covers : f.delay + c.killAfter + 2 * (f.drift + f.tick) ≤ cc.killGrace := f.covers
-  have free' : lostAt + cc.lease + cc.killGrace ≤ start := free
-  simp only [Time, Duration] at *
-  omega
+    t1 ≤ start ∧ ∀ id g, WorkerEvent.started inc id g ∈ z.state.log → g ∉ z.alive :=
+  ⟨f.killed_before delivered leased ticked free, r.eof_none_alive late0 inc between waited after⟩
 
 /-- A worker reports the end of a launch only once every process of the launch's group has
 exited, and none of them is alive at any later time. -/
@@ -241,6 +256,175 @@ theorem Reachable.ended_stopped {c : WorkerConfig} {p : HostPlay} (r : Reachable
     (ended : WorkerEvent.ended inc id ∈ p.state.log) {q : HostPlay} (after : Follows c p q) : g ∉ q.alive :=
   (after.keepsDead (r.safe.startedBelow inc id g started) (r.ended_dead started ended)).2
 
+/-! ## A launch the worker refused -/
+
+/-- A step that adds to the log no `refused` and no `started` event, and keeps the launches the
+workers were asked for, keeps what `Reachable.refused_unstarted` says. -/
+theorem refused_keep {q : HostPlay} {s : WorkerState} (new : List WorkerEvent)
+    (ih : ∀ inc id, WorkerEvent.refused inc id ∈ q.state.log →
+      q.state.seen.contains (inc, id) = true ∧ ∀ g, WorkerEvent.started inc id g ∉ q.state.log)
+    (none : ∀ e ∈ new, (∀ i d, e ≠ .refused i d) ∧ ∀ i d g, e ≠ .started i d g)
+    (log : s.log = new ++ q.state.log) (seen : s.seen = q.state.seen) :
+    ∀ inc id, WorkerEvent.refused inc id ∈ s.log →
+      s.seen.contains (inc, id) = true ∧ ∀ g, WorkerEvent.started inc id g ∉ s.log := by
+  intro inc id m
+  rw [log] at m
+  rcases List.mem_append.mp m with m | m
+  · exact absurd rfl ((none _ m).1 inc id)
+  · obtain ⟨was, unstarted⟩ := ih inc id m
+    refine ⟨seen ▸ was, fun g mg => ?_⟩
+    rw [log] at mg
+    rcases List.mem_append.mp mg with mg | mg
+    · exact (none _ mg).2 inc id g rfl
+    · exact unstarted g mg
+
+theorem kills_none (rs : List WorkerRecord) :
+    ∀ e ∈ (rs.map fun r => WorkerEvent.kill r.group).reverse, (∀ i d, e ≠ .refused i d) ∧ ∀ i d g, e ≠ .started i d g := by
+  intro e m
+  simp only [List.mem_reverse, List.mem_map] at m
+  obtain ⟨_, _, rfl⟩ := m
+  simp
+
+theorem terms_none (rs : List WorkerRecord) :
+    ∀ e ∈ (rs.map fun r => WorkerEvent.term r.group).reverse, (∀ i d, e ≠ .refused i d) ∧ ∀ i d g, e ≠ .started i d g := by
+  intro e m
+  simp only [List.mem_reverse, List.mem_map] at m
+  obtain ⟨_, _, rfl⟩ := m
+  simp
+
+/-- A launch a worker refused never starts: the worker notes it as asked for (`seen`), and starts no
+launch it was asked for before. So the log of a play that shows the refusal shows no group of it. -/
+theorem Reachable.refused_unstarted {c : WorkerConfig} {p : HostPlay} (r : Reachable c p) {inc : Nat}
+    {id : LaunchId} (refused : WorkerEvent.refused inc id ∈ p.state.log) (g : GroupId) :
+    WorkerEvent.started inc id g ∉ p.state.log := by
+  obtain ⟨clock, f⟩ := r
+  have all : ∀ inc id, WorkerEvent.refused inc id ∈ p.state.log →
+      p.state.seen.contains (inc, id) = true ∧ ∀ g, WorkerEvent.started inc id g ∉ p.state.log := by
+    clear refused
+    induction f with
+    | refl => intro inc id m; simp at m
+    | step before step ih =>
+      rename_i q _
+      have safe : Safe c q := before.safe (Safe.init c clock)
+      cases step with
+      | start now i _ => exact refused_keep _ ih (kills_none _) rfl rfl
+      | tick now _ => exact refused_keep _ ih (kills_none _) rfl rfl
+      | cancel now i d _ => exact refused_keep _ ih (terms_none _) rfl rfl
+      | eof now i _ => exact refused_keep _ ih (terms_none _) rfl rfl
+      | reap now i _ =>
+        refine refused_keep _ ih ?_ rfl rfl
+        intro e m
+        simp only [List.mem_reverse, List.mem_map] at m
+        obtain ⟨_, _, rfl⟩ := m
+        simp
+      | exit now x _ => exact ih
+      | launch now i d w _ =>
+        have unseen : q.state.seen.contains (i, d) = false → ∀ g, WorkerEvent.started i d g ∉ q.state.log := by
+          intro no g mg
+          have once := safe.startsOnce i d
+          rw [no] at once
+          have pos : 0 < launchStarts i d q.state.log :=
+            List.countP_pos_iff.mpr ⟨_, mg, by simp [WorkerEvent.startOf]⟩
+          simp at once
+          omega
+        intro inc id m
+        simp only [HostPlay.launch] at m ⊢
+        unfold WorkerState.launch at m ⊢
+        by_cases hs : q.state.seen.contains (i, d) = true
+        · rw [ite_eq_left hs] at m ⊢
+          exact ih inc id m
+        · rw [ite_eq_right hs] at m ⊢
+          have hs' : q.state.seen.contains (i, d) = false := by simpa using hs
+          by_cases hr : (i != q.state.current || q.state.closed.contains i ||
+              q.state.records.any (·.workspace == w)) = true
+          · rw [ite_eq_left hr] at m ⊢
+            rcases List.mem_cons.mp m with e | m
+            · cases e
+              refine ⟨by simp, fun g mg => ?_⟩
+              rcases List.mem_cons.mp mg with e | mg
+              · cases e
+              · exact unseen hs' g mg
+            · obtain ⟨was, unstarted⟩ := ih inc id m
+              refine ⟨by simp only [List.contains_cons, was, Bool.or_true], fun g mg => ?_⟩
+              rcases List.mem_cons.mp mg with e | mg
+              · cases e
+              · exact unstarted g mg
+          · rw [ite_eq_right hr] at m ⊢
+            rcases List.mem_cons.mp m with e | m
+            · cases e
+            · obtain ⟨was, unstarted⟩ := ih inc id m
+              refine ⟨by simp only [List.contains_cons, was, Bool.or_true], fun g mg => ?_⟩
+              rcases List.mem_cons.mp mg with e | mg
+              · cases e
+                exact hs was
+              · exact unstarted g mg
+  exact (all inc id refused).2 g
+
+/-! ## When the run takes a launch on a worker as over -/
+
+/-- The numbers of the workers that the file of `s` holds: the worker that holds it, each whose
+connection ended, each that was asked for a launch, and each that a record names. -/
+def _root_.Contraagent.WorkerState.Holds (s : WorkerState) (inc : Nat) : Prop :=
+  inc = s.current ∨ inc ∈ s.closed ∨ (∃ id, (inc, id) ∈ s.seen) ∨ ∃ r ∈ s.records, r.incarnation = inc
+
+/-- When the run takes launch `id` of worker `inc` as over, in the play `z` of the worker's host:
+`WorkerClient.launch` (`remote/client.py`) returns the launch's outcome, and the runner ends the
+task or starts its next attempt, only once one of these holds.
+
+* `released`: the connection released the launch, which it does only on the worker's `ended`
+  (`ConnectionState.receive`), and the worker writes that once its log shows that the launch's
+  group ended (`ended`) or that it refused the launch (`refused`).
+* `takenOver`: the connection was lost, and the next one said hello: its worker took the file
+  over with a number no worker before it had (`WorkerState.fresh_new`, `LaunchOver.hello`), so
+  the worker that holds the file is not `inc`. A worker takes the file over only with such a
+  number, so it stays so.
+* `leased`: the connection was lost and no hello came. The run waited until `start`, no earlier
+  than `freeAfter lostAt`; the worker, which last heard from the run at `heard`, ended its
+  connection at `t0` once its lease had passed, and killed what was left at its tick `t1`; and
+  `z` follows that tick when the tick came before `start`, as all that came before on the host
+  does. -/
+inductive LaunchOver (cc : ConnectionConfig) (c : WorkerConfig) (inc : Nat) (id : LaunchId) (z : HostPlay) : Prop
+  | released : WorkerEvent.ended inc id ∈ z.state.log ∨ WorkerEvent.refused inc id ∈ z.state.log →
+      LaunchOver cc c inc id z
+  | takenOver : z.state.current ≠ inc → LaunchOver cc c inc id z
+  | leased (f : LeaseFacts cc c) {p q : HostPlay} {lostAt heard t0 t1 start : Time} :
+      Reachable c p → heard ≤ lostAt + f.delay → t0 ≤ heard + cc.lease + f.drift + f.tick → p.clock ≤ t0 →
+      Follows c (p.eof c t0 inc) q → t0 + c.killAfter ≤ t1 → t1 ≤ t0 + c.killAfter + f.drift + f.tick →
+      cc.freeAfter lostAt ≤ start → (t1 ≤ start → Follows c (q.tick t1) z) → LaunchOver cc c inc id z
+
+/-- The hello of the next connection: a worker that starts with the number `fresh` gives takes the
+file over from every worker the file holds, the one whose connection was lost among them. -/
+theorem LaunchOver.hello {cc : ConnectionConfig} {c : WorkerConfig} {r : HostPlay} (now : Time) {inc : Nat}
+    (held : r.state.Holds inc) (id : LaunchId) : LaunchOver cc c inc id (r.start now r.state.fresh) := by
+  refine .takenOver ?_
+  show r.state.fresh ≠ inc
+  obtain ⟨current, closed, seen, records⟩ := r.state.fresh_new
+  rintro rfl
+  rcases held with e | m | ⟨d, m⟩ | ⟨x, m, e⟩
+  · exact current e
+  · exact closed m
+  · exact seen d m
+  · exact records x m e
+
+/-- No process of a launch the run takes as over is alive: no group the worker's log shows started
+for it. A group the worker told the end of is not alive (`Reachable.ended_dead`, as
+`Reachable.ended_stopped` keeps it), a launch it refused has none (`Reachable.refused_unstarted`), a
+group of a worker that no longer holds the file is not alive (`Reachable.others_dead`, as
+`Reachable.launch_alone` uses it), and after a lease none of the worker's is
+(`Reachable.lease_none_alive`). -/
+theorem LaunchOver.dead {cc : ConnectionConfig} {c : WorkerConfig} {inc : Nat} {id : LaunchId} {z : HostPlay}
+    (over : LaunchOver cc c inc id z) (r : Reachable c z) {g : GroupId}
+    (started : WorkerEvent.started inc id g ∈ z.state.log) : g ∉ z.alive := by
+  cases over with
+  | released told =>
+    rcases told with ended | refused
+    · exact r.ended_dead started ended
+    · exact absurd started (r.refused_unstarted refused g)
+  | takenOver other => exact r.others_dead started (Ne.symm other)
+  | leased f rp delivered quiet late0 between waited ticked free timeline =>
+    exact (rp.lease_none_alive f delivered quiet late0 between waited ticked
+      (timeline (f.killed_before delivered quiet ticked free)) free).2 id g started
+
 /-- info: 'Contraagent.HostPlay.Reachable.launch_alone' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Reachable.launch_alone
@@ -248,6 +432,10 @@ theorem Reachable.ended_stopped {c : WorkerConfig} {p : HostPlay} (r : Reachable
 /-- info: 'Contraagent.HostPlay.Reachable.lease_none_alive' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Reachable.lease_none_alive
+
+/-- info: 'Contraagent.HostPlay.LaunchOver.dead' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms LaunchOver.dead
 
 end HostPlay
 
