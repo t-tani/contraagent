@@ -150,8 +150,8 @@ file, which is what the flow receives from it, and the rows and documents its ca
 `contraagent.log` and `contraagent.save` (a replay writes them into the run's `pipeline/` again,
 so a panel reads the same; a file over the cap makes the attempt unplayable, as an output
 does). An agent task has none: its coding agent runs in another process, with no current run. The
-recording of an attempt, agent or Python, also holds the rows it emitted while it ran
-([Rows a task emits](tasks.md#rows-a-task-emits-while-it-runs)), in their order. Nothing
+recording of an attempt, agent or Python, also holds the
+[rows it emitted](tasks.md#rows-a-task-emits-while-it-runs) while it ran, in their order. Nothing
 else of the working directory is kept. A task's first attempt in a run replaces its
 recording. Record on a real coding agent once, and commit the directory with the tests.
 
@@ -320,11 +320,11 @@ played for a `~n` key of its base. A recording that a recording run wrote is pla
 another fingerprint, as above; an imported one is not, since nothing observed the
 task as it ran then.
 
-`--by-key` (`import_recording(by_key=True)`) says that the run's answers stand for its
-keys whatever has changed since: a replay plays each imported recording for a task of
+`--by-key` (`import_recording(by_key=True)`) says that the run's recordings stand for
+their keys whatever has changed since: a replay plays each imported recording for a task of
 its key as it plays one a recording run wrote, its result's reason saying that the
 fingerprint differs, and the entry's `imported` says `by_key`. Use it to take a run's
-answers on purpose; to take only the answers whose fingerprint still matches, resume
+recordings on purpose; to take only the outputs whose fingerprint still matches, resume
 from the run instead (`--resume-from`, [Tasks](tasks.md#resuming-from-another-run)).
 
 Each played attempt's journal row names the recording it played (`played`: the `key`
@@ -359,7 +359,7 @@ outside the project's package needs the project root on `sys.path` (pytest's
 `pythonpath` setting). The `contraagent.testing` module docstring
 (`help(contraagent.testing)`) lists every kind of reply.
 
-For a kind that emits rows ([Rows a task emits](tasks.md#rows-a-task-emits-while-it-runs)),
+For a kind that [emits rows](tasks.md#rows-a-task-emits-while-it-runs),
 `writes(value, emits=[row, ...])`, `writes_nothing(emits=...)` and `fails(..., emits=...)`
 emit those rows first, in their order, through the `emit` tool of the launch, which checks
 each one as it checks a coding agent's call; `writes_example()` emits the example of a row

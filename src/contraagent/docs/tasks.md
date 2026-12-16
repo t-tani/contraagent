@@ -228,8 +228,8 @@ resume uses its output. A flow call is closed when a sibling in its
 window (`Pipeline(deadline_s=, grace_s=)`), when it waits for what can never come, when flow code cancels its asyncio Task, or when
 the run ends before it returns. A task called with `.options(cancellable=True)` is cancelled once the flow call that
 created it and every flow call that waited for it were closed and no flow call
-waits for it, for the reason `unawaited`, as a cancel of flow code is
-([Cancelling a task](#cancelling-a-task)). A queued one is not launched. One that waits for an answer ends its attempt
+waits for it, for the reason `unawaited`, as a [cancel of flow code](#cancelling-a-task)
+is. A queued one is not launched. One that waits for an answer ends its attempt
 without a launch, as [Waiting for an answer](#waiting-for-an-answer) says. A running agent task has its launch
 stopped within a second, and no other hop, correction round or attempt of it
 launches; a backend that does not run its process through contraagent's
@@ -242,13 +242,13 @@ attempt are. A resume does not start it again. What the end of a run stops is no
 cancel: a task that no flow call waits for as the run ends is not cancelled, and a
 resume runs it.
 
-Cancellation is for work whose answer is no longer needed when nobody waits for
+Cancellation is for work whose output is no longer needed when nobody waits for
 it: several probes of one change, of which the first blocking finding settles the
 review. Only a flow call that waits counts. One that holds the task's call and
 waits for it later does not: when the flow call that created the task is closed
 before that wait begins, the task is cancelled, and the wait raises `TaskFailed`.
 
-::code{file="examples/cancel/flow.py" from="async def ask("}
+::code{file="examples/cancel/flow.py" from="async def run_probe("}
 
 `contraagent run <file.py>:<flow> --config ... --kwargs '{...}'` runs a flow from
 the command line, with the arguments `contraagent check` takes, and exits 1 when a
@@ -440,10 +440,11 @@ from** run `docs`:
   output schema. Every other task runs; one that the earlier run finished says why in
   `rerun`, as on a resume, and a divergence is logged the same way.
 - It starts from a copy of the earlier run's `out/`, `emitted/`, `notices/`, `pipeline/`,
-  `definitions/` and `arrivals.jsonl`, so the outputs, the files tasks fill in
-  (`output_of`), the rows tasks emitted, the notices sent to them, the pipeline's own
-  records and the [arrival order](#choosing-by-arrival-order) of each `Arrivals` are as a
-  resume of that run would find them. A person's notices stay in force for a task the new run
+  `definitions/`, `arrivals.jsonl`, `cancels.jsonl` and `deadlines.jsonl`, so the outputs,
+  the files tasks fill in (`output_of`), the rows tasks emitted, the notices sent to them,
+  the pipeline's own records, the [arrival order](#choosing-by-arrival-order) of each
+  `Arrivals`, the [cancels](#cancelling-a-task) and the time of each
+  [deadline](#questions-and-deadlines) are as a resume of that run would find them. A person's notices stay in force for a task the new run
   runs again; a notice of flow code is handed only in the invocation that sent it. Each task it skips gets the earlier
   run's contract record and call file, their paths into the earlier run directory made
   paths into the new one, and a journal row: stop `skipped`, the earlier row's
@@ -488,9 +489,9 @@ one, on the cursor. contraagent takes one of them for empty only when the file i
   `resume_from` refuses such an earlier run with `EarlierRunError`.
 - A spend log (`spend.jsonl`) that cannot be read raises `ContraagentError` as the run
   starts, and so does one to which the resume cannot append the charges of the launches
-  that the end of an earlier invocation cut ([run spend cap](routing.md#budgets)): a later
-  resume would no longer count those launches. No task runs, and the next resume charges
-  them.
+  that the end of an earlier invocation cut: a later resume would no longer count those
+  launches toward the [run spend cap](routing.md#budgets). No task runs, and the next resume
+  charges them.
 - A journal line that does not read is a warning line of the run's log, with its line
   number. A resume runs again a task whose last row it was.
 - A `cursor.json` that is empty or does not parse raises `ValueError` from
@@ -1566,8 +1567,8 @@ life it came from (`from`), and the monitor marks it as carried. Questions are n
 session that still needs an answer asks again.
 
 A kind with `changes` or `rerun_on_resume` does not carry, and neither does one declared
-`carry_emitted=False` (`@python_task(carry_emitted=False)`, or `[tasks.<kind>] carry_emitted =
-false` for an agent task). Its task starts over in a life with no rows, and the flow gets none
+`carry_emitted=False` (`@python_task(carry_emitted=False)`, or for an agent task
+`agent_task(carry_emitted=False)` or `[tasks.<kind>] carry_emitted = false`). Its task starts over in a life with no rows, and the flow gets none
 of the rows of the life before it. Declare it for a kind whose later rows correct or rank the
 earlier ones, so that a row emitted before the cut holds only while the task does not go on.
 A task whose fingerprint changed starts over too: its rows came of other work.
