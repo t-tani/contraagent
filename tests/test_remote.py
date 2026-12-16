@@ -188,7 +188,9 @@ def test_a_launch_on_a_worker_out_of_reach_returns_once_its_lease_and_kill_grace
     given = {"PATH": f"{HERE}:{os.environ['PATH']}", "XDG_CACHE_HOME": str(tmp_path / "cache")}
     given |= {"FAKE_AGENT_SLEEP": "60", "FAKE_AGENT_PID": str(pid_file)}
     command = ["env", *(f"{k}={v}" for k, v in given.items()), sys.executable, str(HERE / "partition_worker.py"), str(down)]
-    client = WorkerClient("far", command, run="uid-15", grace_s=1, kill_grace_s=3, lease_s=3, start_timeout_s=1)
+    # The first hello may be slow on a busy host; the next connection, to a host out of reach, never says
+    # hello, and the run does not wait for it past the lease and the kill grace.
+    client = WorkerClient("far", command, run="uid-15", grace_s=1, kill_grace_s=3, lease_s=3, start_timeout_s=10)
     results: list[LaunchResult] = []
     thread = threading.Thread(target=lambda: results.append(RemoteBackend(ClaudeBackend(), client).run(launch)))
     thread.start()
