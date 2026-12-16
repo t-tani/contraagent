@@ -35,7 +35,9 @@ What the tasks left in the working directory is not copied: a run that resumes f
 another works in the working directory as it is, as a resume does. Transcripts and
 launches stay in the earlier run directory. A task that flow code or a person sent notices
 or answers there is skipped by the same rule: the notices that flow code sends it again in the
-new run reach a life that ended, and are refused.
+new run reach a life that ended. One whose id the life its copied row names (`notices_life`)
+holds, of the same text, gives the outcome that life gave it, in the copied log; any other is
+refused.
 """
 
 from __future__ import annotations

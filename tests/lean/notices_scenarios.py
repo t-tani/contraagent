@@ -6,9 +6,11 @@ A scenario is what one task's notices log is told, in order: a notice sent, by a
 flow code and under caps or none, the notices a session takes at a point, a round of a
 Python task's iteration over its notices, the end of the task's current life, the beginning
 of a new one, the question whether flow code sent the current life a notice, an answer to a
-question, the tool `ask` of a session asking for the answer to a question, or what a new
-session is told of the answers; `lean/Conformance/Notices.lean` has its fields. `play` returns
-what each step answers (a notice's number, or None when it was refused; the numbers a take
+question, the tool `ask` of a session asking for the answer to a question, what a new session
+is told of the answers, a notice of flow code with an id or none (`notify`), or what became of a
+notice (`outcome`); `lean/Conformance/Notices.lean` has its fields. `play` returns what each step
+answers (a notice's number, or None when it was refused; of `notify`, its ticket, its number or
+its refusal; of `outcome`, the outcome or None; the numbers a take
 hands; the numbers a round of a Python task hands and whether its iteration ends; whether flow
 code sent the current life a notice; the number of an answer, or None; the answers a new
 session is told, each as its question and its number) and the rows of the log after them, as the specification writes them (`lake
@@ -36,9 +38,18 @@ SESSIONS = ("0.a", "0.b", "1.c")
 
 
 def _row(row: dict[str, Any]) -> list[Any]:
-    """A row of the log as the specification writes it: a person's notice names no sender, and a
-    refused one its length only when the row holds its first characters only. A row of another
-    shape stays as it is, so that it differs from every row of the specification."""
+    """A row of the log as the specification writes it: a person's notice names no sender, a
+    refused one its length only when the row holds its first characters only, and a row of a
+    notice with an id ends with `{"id": id}`. A row of another shape stays as it is, so that it
+    differs from every row of the specification."""
+    bare = _bare(row)
+    if ("sent" in row or "refused" in row) and isinstance(row.get("id"), str):
+        return [*bare, {"id": row["id"]}]
+    return bare
+
+
+def _bare(row: dict[str, Any]) -> list[Any]:
+    """A row of the log as the specification writes it, but for its id."""
     if isinstance(row.get("sent"), str):
         sender = row.get("sender", "person")
         if "answers" in row:
@@ -90,6 +101,13 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
             elif op == "toldAnswers":
                 told = notices.told_answers(log, step.get("life", 0))
                 answers.append([[n.answers[1], n.number] for n in told if n.answers is not None])
+            elif op == "notify":
+                life = step.get("life")
+                caps = {"max_notices": step.get("maxNotices"), "max_length": step.get("maxLength")}
+                note = (step.get("id"), step["text"])
+                answers.append(notices.notify(log, [note], life=lambda now, life=life: now.life if life is None else life, **caps)[0])
+            elif op == "outcome":
+                answers.append(notices.read(log).outcome(step.get("number", 0)))
             elif op == "reopen":
                 notices.reopen(log)
                 answers.append(None)
@@ -119,6 +137,23 @@ def _send(rng: random.Random, i: int) -> dict[str, Any]:
     return step
 
 
+def _notify(rng: random.Random, i: int) -> dict[str, Any]:
+    """A notice of flow code with one of two ids or none, with one of a few texts, so that a
+    second send of an id often repeats the text of the first and sometimes does not, a long one
+    among them, under caps or none; now and then with the life its id takes effect in named, as
+    of a task a resume skipped."""
+    step: dict[str, Any] = {"op": "notify", "text": rng.choice(("look", "look", "stop now", f"{i} 日本語 🙂"))}
+    if rng.random() < 0.8:
+        step["id"] = rng.choice(("a", "b"))
+    if rng.random() < 0.4:
+        step["maxNotices"] = rng.randint(0, 3)
+    if rng.random() < 0.4:
+        step["maxLength"] = rng.randint(3, 8)
+    if rng.random() < 0.2:
+        step["life"] = rng.randint(0, 2)
+    return step
+
+
 def _answer(rng: random.Random, i: int) -> dict[str, Any]:
     """An answer of flow code, or of the run with no value, to one of four questions, now and
     then with the run's word that the life that asked ended; most of them to a question of the
@@ -138,10 +173,15 @@ def scenario(rng: random.Random) -> dict[str, Any]:
     life alone, which changes nothing while the current one goes on. Half the scenarios answer
     questions too: answers to four questions, again and after the life ended, the tool `ask` of
     a session asking for the answer to one of them, and what a new session is told of the
-    answers."""
+    answers. Half send notices of flow code with ids (`notify`) and ask what became of a notice
+    (`outcome`)."""
     steps: list[dict[str, Any]] = []
     asks = rng.random() < 0.5
+    ids = rng.random() < 0.5
     for i in range(rng.randint(1, 24)):
+        if ids and rng.random() < 0.4:
+            steps.append(_notify(rng, i) if rng.random() < 0.65 else {"op": "outcome", "number": rng.randint(0, 5)})
+            continue
         if asks and rng.random() < 0.4:
             roll = rng.random()
             if roll < 0.45:

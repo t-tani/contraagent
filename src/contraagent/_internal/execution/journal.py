@@ -23,7 +23,9 @@ its newline is read from then on, and the places markers hold count it.
 
 A row records what it reads of the task's other logs: whether flow code sent the current
 life of the task a notice (`notified`, `runs.notices.notified`), as the log is when the row is
-written, which the monitor shows and no resume reads; and for a task whose kind emits rows, the
+written, which the monitor shows and no resume reads; the current life of its notices
+(`notices_life`), in which the ids of the notices flow code sends a task a resume skips take
+effect; and for a task whose kind emits rows, the
 life of its emitted rows that began in this invocation of the run (`emitted_life`,
 `Journal.life_of`), none when none could, which a resume reads.
 `lean/Contraagent/Execution/Run.lean` describes the row (`recordAttempt`), and
@@ -135,6 +137,7 @@ class Journal:
         exit_code = o.exit_code if o is not None else None
         task = result.task
         run_dir = self.path.parent
+        held = notices.read(notices.path_of(run_dir, task.key))
         return JournalRow(
             ts=now_iso(),
             run_id=self.run_id,
@@ -179,8 +182,9 @@ class Journal:
             rerun=self.reruns.get(task.key, ""),
             output_of_after=self.filled_after(task) if self.filled_after is not None else "",
             output_of_file=self.filled_file(task) if self.filled_file is not None else "",
-            notified=notices.notified(notices.path_of(run_dir, task.key)),
+            notified=held.notified,
             emitted_life=self.life_of(task.key) if self.life_of is not None else None,
+            notices_life=held.life,
             attempt_id=uuid.uuid4().hex,
             flow_call=task.origin.flow_call if task.origin is not None else None,
             replayed=result.replayed,

@@ -16,8 +16,9 @@ notices or emits rows, and the queue's poll of those rows; a question a running 
 tasks wait for (`closeAsked`), each answer with no value written or not (`pollAsk`'s `written`,
 `closeAsked`'s `lost`); a round of a running task's launch,
 which reserves under the run spend cap before the launch (`reserve`) or settles after it
-(`settle`); a notice that a person sends, under no cap, or that flow code sends (`notify`); or a
-resume. The journal row of a result the queue reports reaches the disk whole,
+(`settle`); a notice that a person sends, under no cap, or that flow code sends (`notify`); a wait
+of flow code for the outcome of a notice it sent (`awaitOutcome`), and the run's read of a notices
+log as the queue's poll reads it (`readNotices`); or a resume. The journal row of a result the queue reports reaches the disk whole,
 or, when a full disk cuts the write, in part, and the run goes on (`PipelineEnv.written`). A
 resume may follow a power loss that cut the appends under way: of the journal, the row of an
 attempt of a task that ran; of the notices logs, the emitted rows logs, the spend log and the
@@ -31,7 +32,12 @@ key (`add`), the queue alone gives the driver results (`followUp`) and rows (`em
 through the run's wiring, and the run attaches it once, as the invocation begins. Flow code
 waits for a task and reads its rows and its questions only through what a task call returned
 (`Pending`), so `wait`, `iterate` and `iterateAsks` name a key of a task the graph holds, and so does each result source of an
-`Arrivals` (`arrivals`, `addSource`). The run gives a new `Arrivals` the record of its flow call
+`Arrivals` (`arrivals`, `addSource`). Flow code awaits the outcome of a notice through the handle
+`Pending.notify` returned, so `awaitOutcome` names a notice flow code sent in the invocation, of a key
+of a task the graph holds, and gives the driver whether the run knows its outcome (`knownOutcome`);
+and an outcome source of an `Arrivals` names such a notice too, by its key and its place among the
+notices flow code sent the task (`Sourced`).
+The poll reads any key's notices log at any time. The run gives a new `Arrivals` the record of its flow call
 and number that the arrivals log held as the invocation began, with its marks (`recordFor`,
 `marksFor`), and a read of an `Arrivals` the mark of each item (`arrivalsEnv`). The run tells the
 driver of each task the queue's log tells of as started (`started`). The task a task call gives the
@@ -81,6 +87,15 @@ theorem that needs the ids to differ says so.
 namespace Contraagent
 
 namespace PipelineState
+
+/-- What flow code may add as a source of an `Arrivals`: the result of a task the graph holds,
+through what a task call returned (`Pending`); the outcome of a notice flow code sent in the
+invocation, of a key of a task the graph holds, through the handle `Pending.notify` returned
+(`notesTo`); or any `EmittedRows`, which the driver checks. -/
+def Sourced (s : PipelineState) : ArrivalSource → Prop
+  | .rows _ => True
+  | .result key => key ∈ s.graph.nodes.map (·.key)
+  | .outcome key place => key ∈ s.graph.nodes.map (·.key) ∧ place < (s.notesTo key).length
 
 /-- The state of a run that begins: no file, and the run spend cap of the run, nothing spent. -/
 def initial (cfg : PipelineConfig) : PipelineState := { runSpend := { cap := cfg.maxRunSpend } }
@@ -137,11 +152,11 @@ inductive Reachable (cfg : PipelineConfig) : PipelineState → List Task → Pip
       (id : Nat) : Reachable cfg began ids s → Reachable cfg began ids (s.drive cfg env (s.driver.closeRows id))
   | arrivals {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
       (call : FlowCallPath) (sources : List ArrivalSource) : Reachable cfg began ids s →
-      (∀ key, ArrivalSource.result key ∈ sources → key ∈ s.graph.nodes.map (·.key)) →
+      (∀ source ∈ sources, s.Sourced source) →
       Reachable cfg began ids (s.drive cfg env (s.driver.arrivals call (s.recordFor call) (s.marksFor call) sources).1)
   | addSource {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
       (id : Nat) (source : ArrivalSource) : Reachable cfg began ids s →
-      (∀ key, source = .result key → key ∈ s.graph.nodes.map (·.key)) →
+      s.Sourced source →
       Reachable cfg began ids (s.drive cfg env (s.driver.addSource id source))
   | nextArrival {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
       (call : FlowCallPath) (id : Nat) : Reachable cfg began ids s →
@@ -188,8 +203,8 @@ inductive Reachable (cfg : PipelineConfig) : PipelineState → List Task → Pip
   | personNotice {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key)
       (text : String) : Reachable cfg began ids s →
       Reachable cfg began ids (s.withNotices cfg key fun log => (Notices.send .person text none none log).1)
-  | notify {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key) (text : String) :
-      Reachable cfg began ids s → Reachable cfg began ids (s.notify cfg key text)
+  | notify {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key) (id : Option String)
+      (text : String) : Reachable cfg began ids s → Reachable cfg began ids (s.notify cfg key id text)
   | question {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key) (attempt : Nat)
       (session : String) (same : Nat → Bool) : Reachable cfg began ids s → s.runs key = true → s.unbegun cfg key = false →
       Reachable cfg began ids
@@ -213,6 +228,12 @@ inductive Reachable (cfg : PipelineConfig) : PipelineState → List Task → Pip
       Reachable cfg began ids (s.drive cfg env (s.driver.nextAsk call id).1)
   | closeAsks {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
       (id : Nat) : Reachable cfg began ids s → Reachable cfg began ids (s.drive cfg env (s.driver.closeAsks id))
+  | awaitOutcome {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
+      (call : Option FlowCallPath) (i : Nat) (note : FlowNotice) : Reachable cfg began ids s → s.notes[i]? = some note →
+      note.key ∈ s.graph.nodes.map (·.key) →
+      Reachable cfg began ids (s.drive cfg env (s.driver.awaitOutcome call i note.key (s.knownOutcome cfg i).isSome).1)
+  | readNotices {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key) :
+      Reachable cfg began ids s → Reachable cfg began ids (s.readNotices cfg key)
   | resume {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
       (appending : Option TaskResult) : Reachable cfg began ids s →
       (∀ r, appending = some r → ∃ e ∈ s.queue.running, r.task = e.task) → s.CutWrites cfg env appending →

@@ -83,10 +83,11 @@ async def audit(unit: str, enough: int = 3) -> list[Verdict]:
 
 
 async def check(surveying: Pending[Coverage], finding: Finding) -> Verdict:
-    """One finding, verified; the survey is told when it is not real."""
+    """One finding, verified; the survey is told when it is not real, once, by the finding's id."""
     verdict = await verify(finding.id, VerifyParams(finding=finding))
     if not verdict.real:
-        surveying.notify(f"{finding.id} at {finding.where} is not a real problem: {verdict.reason} Report no more findings like it.")
+        text = f"{finding.id} at {finding.where} is not a real problem: {verdict.reason} Report no more findings like it."
+        surveying.notify(text, id=finding.id)
     return verdict
 
 

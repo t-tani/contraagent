@@ -25,8 +25,10 @@ flow call that created it, or closes it (`closeArrivals`). A task whose kind dec
 asks them while it runs: the queue's poll finds a new one (`asked`), flow code begins to read a
 task's questions through a new `Asks` (`iterateAsks`, `Pending.asks()`), asks it for the next
 question (`nextAsk`) in the flow call that created it, closes it (`closeAsks`), or answers a
-question it was given (`answer`, `Ask.answer`). Which call comes when is the business of asyncio
-and of the flow code, and is not described.
+question it was given (`answer`, `Ask.answer`). Flow code awaits the outcome of a notice it sent a
+task, by the notice's handle (`awaitOutcome`, `NoticeHandle.outcome`), or reads it as a source of an
+`Arrivals`, and the run tells the driver of each notice whose outcome it knows (`decided`). Which call
+comes when is the business of asyncio and of the flow code, and is not described.
 
 The driver gives the flow code each question of a task as it comes, and, as the task's result
 comes, every question the result counts that it did not give yet (`followUp`), so every question
@@ -40,29 +42,49 @@ answer stops and is queued again (`Dispatch/Queue.lean`), so it is still to give
 a flow call (`waitsForTasks`), the run answers with no value the question each waiting task waits
 for (`Pipeline/Pipeline.lean`'s `closeAsked`), through `answer`, as flow code does.
 
-The driver records every item it gives the flow code, a row or a result, in the order it gives
-them (`gave`): an `Arrivals` takes that order as the order its items arrive. As it is created, it
-is given the record of the order in which an `Arrivals` of the same flow call and number gave its
-items in an earlier invocation (`Runs/Arrivals.lean`). It follows the record while the item the
-record names at its place is available from the record: given to the flow code, and of a task
-whose result is a skipped one, so that its content is what the record's invocation gave
-(`fromRecord`); it waits for that item while its task may still give it so. It stops following the
-record at an item that is not the next of one of its sources, or that can no longer be available
-from the record, for its task started in the current invocation, as the run told the driver
-(`started`), or its result was given otherwise (`lost`). From then on, and past the record's end, it gives the first item
-the driver gave that it did not give; the driver records each such item with its place
+A wait for the outcome of a notice ends at once when the run knows the outcome; else it goes on,
+with its mark in `outcomeWaiters`, until the run tells the driver that it knows the outcome
+(`decided`), in the step that lets the run know it: the run reads the outcome in the rows of the
+task's notices log that it read (`Pipeline/Pipeline.lean`'s `knownOutcome`). A cancel of the flow
+call ends the wait, as it ends a wait for a result. The task of the notice answers such a wait, by
+a handing of the notice or at its end at the latest, so the driver counts it as it counts a wait for
+the task's result: the task is open until its result is given (`answerable`), and a run tells the
+driver of every outcome of the task before that (`Pipeline/Pipeline/Known.lean`).
+
+The driver records every item it gives the flow code, a row, a result or an outcome, in the order it
+gives them (`gave`): an `Arrivals` takes that order as the order its items arrive. A source of an
+`Arrivals` is the rows of a task, its result, or the outcome of a notice flow code sent it
+(`ArrivalSource`). The item of an outcome names the notice by its task's key and its place among the
+notices flow code sent the task in the invocation (`outcomeItem`). The driver gives it as the run
+tells it that it knows the outcome (`decided`), in the step that lets the run know it, and wakes each
+`Arrivals` that waits with it as a source. The outcome of a notice is no wait for its task: as a
+source it gives the queue nothing, and closing the `Arrivals` cancels nothing for it.
+
+As it is created, an `Arrivals` is given the record of the order in which an `Arrivals` of the same
+flow call and number gave its items in an earlier invocation (`Runs/Arrivals.lean`). It follows the
+record while the item the record names at its place is available from the record (`fromRecord`):
+given to the flow code, and of known content. A result or a row is so when its task's result is a
+skipped one, of the attempt the record marks, so that its content is what the record's invocation
+gave; an outcome, when the run marks the notice the record marks, the same notice of the task's
+notices log, whose outcome is final once decided. The `Arrivals` waits for that item while it may
+still come so. It stops following the record at an item that is not the next of one of its sources,
+or that can no longer be available from the record (`lost`): a result or a row, for its task started
+in the current invocation, as the run told the driver (`started`), or its result was given
+otherwise; an outcome, given otherwise. From then on, and past the record's end, it gives the first
+item the driver gave that it did not give; the driver records each such item with its place
 (`arrivalRows`), which the run writes before the item reaches the flow code. A give of an item
-wakes each `Arrivals` that waits with a source of its task (`wake`), and its flow code asks it
-again. As the queue starts a task, the run tells the driver (`started`), which wakes each
-`Arrivals` that waits with a source of the task in the same way; when flow code asks again is not
-described.
+wakes each `Arrivals` that waits with a source of its task (`wake`), or with the outcome given as a
+source (`decided`), and its flow code asks it again. As the queue starts a task, the run tells the
+driver (`started`), which wakes each `Arrivals` that waits with a source of the task in the same
+way; when flow code asks again is not described.
 
 Left out: a flow call's frontier and what reached it, which follow the callbacks of the
 event loop; whether a flow call is on record; the unawaited tasks; time boxes; the errors
-a flow call ends with; the value a wait gives; the value of each emitted row,
+a flow call ends with; the value a wait gives, of a result or of an outcome; the value of each emitted row,
 of which only the number of rows and their order are described; the value of each question and
 of each answer, of which only the question's number is described; and the source and the value
-each item of an `Arrivals` is given with, of which only its task and its number are described.
+each item of an `Arrivals` is given with, of which only its task and its number are described, and
+of an outcome its notice's place.
 -/
 
 namespace Contraagent
@@ -168,11 +190,30 @@ inductive NextRow where
 
 /-- A source of an `Arrivals` (an argument of `contraagent.arrivals`, of `Arrivals.add`): the rows
 a task emits, through the `EmittedRows` of `id`, which the `Arrivals` reads in its place, so that
-flow code reads it no more; or the result of the task of `key`, through its `Pending`. -/
+flow code reads it no more; the result of the task of `key`, through its `Pending`; or the outcome
+of a notice flow code sent the task of `key`, the `place`-th of the notices flow code sent the task
+in the invocation, from 0, through the notice's handle (`NoticeHandle`). -/
 inductive ArrivalSource where
   | rows (id : Nat)
   | result (key : Key)
+  | outcome (key : Key) (place : Nat)
   deriving DecidableEq, Repr
+
+/-- Whether a source is the task itself, its rows or its result, which a flow call waits for as it
+reads them; not the outcome of a notice to it, which the task answers by a handing or by its end. -/
+def ArrivalSource.ofTask : ArrivalSource → Bool
+  | .outcome _ _ => false
+  | _ => true
+
+/-- The item of the outcome of the `place`-th notice flow code sent the task of `key`. -/
+def outcomeItem (key : Key) (place : Nat) : ArrivalItem :=
+  { key := key, notice := some place }
+
+/-- The source an item that is no row is of: the outcome of its notice, or its task's result. -/
+def ArrivalItem.source (item : ArrivalItem) : ArrivalSource :=
+  match item.notice with
+  | some place => .outcome item.key place
+  | none => .result item.key
 
 /-- Whether an `Arrivals` still gives items (`Arrivals.state`): `open`; `ended`, once every one
 of its sources ended; or `closed` before that, by flow code (`aclose`, the exit of `async with`)
@@ -222,9 +263,10 @@ inductive NextArrival where
   | refused
   deriving DecidableEq, Repr
 
-/-- What the run answers a read of an `Arrivals`: the mark of the attempt an item is of (`markOf`,
+/-- What the run answers a read of an `Arrivals`: the mark of what an item is of (`markOf`,
 `FlowDriver(mark_of=)`): of a result, the id of the journal row of its attempt; of a row, the life
-of the task's emitted rows it is in; `none` when the run knows none. -/
+of the task's emitted rows it is in; of an outcome, the number of its notice in the task's notices
+log; `none` when the run knows none. -/
 structure ArrivalsEnv where
   markOf : ArrivalItem → Option ArrivalMark
 
@@ -275,7 +317,9 @@ keys whose tasks the queue started in the current invocation, as the run told th
 (`started`). `asksGiven`: for each key, how many of its questions were given to the flow code.
 `asksMade`: every `Asks` flow code created, in that order, and `asksIds` how many: the id of the
 next. `answered`: each question that got an answer, by its key and its number, in the order they
-got it: from flow code, or from the driver with no value. -/
+got it: from flow code, or from the driver with no value. `outcomeWaiters`: the waits for the outcome
+of a notice that go on, each the notice's handle, the key of its task and the flow call that waits,
+in the order they began. -/
 structure FlowDriverState where
   calls : List FlowCall := []
   tops : Nat := 0
@@ -308,6 +352,7 @@ structure FlowDriverState where
   asksMade : List Asks := []
   asksIds : Nat := 0
   answered : List (Key × Nat) := []
+  outcomeWaiters : List (Nat × Key × FlowCallPath) := []
   deriving Repr
 
 namespace FlowDriverState
@@ -593,10 +638,12 @@ def give (s : FlowDriverState) : FlowDriverState × Option Key :=
       else (s.takeNext.got result, some result.key)
 
 /-- The Task of a flow call was cancelled (`Task.cancel`): the wait it was in ends, with
-no result, and its `EmittedRows`, its `Arrivals` and its `Asks` no longer wait. -/
+no result, as does a wait for an outcome, and its `EmittedRows`, its `Arrivals` and its `Asks` no
+longer wait. -/
 def cancelled (s : FlowDriverState) (call : FlowCallPath) : FlowDriverState :=
   { s with waiters := s.waiters.filter (·.2 != call), emittedRows := unwaitRows s.emittedRows (· == call),
-           arrivalsMade := unwaitArrivals s.arrivalsMade (· == call), asksMade := unwaitAsks s.asksMade (· == call) }
+           arrivalsMade := unwaitArrivals s.arrivalsMade (· == call), asksMade := unwaitAsks s.asksMade (· == call),
+           outcomeWaiters := s.outcomeWaiters.filter (·.2.2 != call) }
 
 /-- Cancel the cancellable task of `key` on the queue (`queue.cancel`): it has no creator any
 more. Before the queue is attached, the cancel waits for it. -/
@@ -704,8 +751,8 @@ def answerable (s : FlowDriverState) (ready : Bool) : Bool :=
 
 /-- When the flows are quiescent and nothing is still to give a result, close every flow
 call that runs (`_close_stuck`): nothing will answer any of them. The flow calls closed
-are cancelled, so their waits end and their `EmittedRows`, their `Arrivals` and their `Asks` no
-longer wait; whether any was. -/
+are cancelled, so their waits end, those for an outcome too, and their `EmittedRows`, their
+`Arrivals` and their `Asks` no longer wait; whether any was. -/
 def closeStuck (s : FlowDriverState) (ready : Bool) : FlowDriverState × Bool :=
   if s.running == 0 || s.answerable ready then (s, false)
   else
@@ -716,7 +763,8 @@ def closeStuck (s : FlowDriverState) (ready : Bool) : FlowDriverState × Bool :=
         stuck := stuck
         emittedRows := unwaitRows s.emittedRows stuck.contains
         arrivalsMade := unwaitArrivals s.arrivalsMade stuck.contains
-        asksMade := unwaitAsks s.asksMade stuck.contains },
+        asksMade := unwaitAsks s.asksMade stuck.contains
+        outcomeWaiters := s.outcomeWaiters.filter fun waiter => !stuck.contains waiter.2.2 },
       true)
 
 /-- Once the flow calls that `closeStuck` cancelled had their turn (`_end_stuck`): those
@@ -727,14 +775,16 @@ def endStuck (s : FlowDriverState) (ready : Bool) : FlowDriverState :=
   else s.stuck.foldl (fun s path => s.endCall path .closed) { s with stuck := [] }
 
 /-- The run is over (`_cancel_rest`): every flow call that runs is closing, and every Task
-is cancelled, so no wait goes on and no `EmittedRows`, no `Arrivals` and no `Asks` waits. -/
+is cancelled, so no wait goes on, none for an outcome either, and no `EmittedRows`, no `Arrivals`
+and no `Asks` waits. -/
 def cancelRest (s : FlowDriverState) : FlowDriverState :=
   { s with
     calls := s.calls.map fun call => if call.state == .running then { call with closing := true } else call
     waiters := []
     emittedRows := unwaitRows s.emittedRows fun _ => true
     arrivalsMade := unwaitArrivals s.arrivalsMade fun _ => true
-    asksMade := unwaitAsks s.asksMade fun _ => true }
+    asksMade := unwaitAsks s.asksMade fun _ => true
+    outcomeWaiters := [] }
 
 /-- Every flow call that still runs ends `closed` (`_close_rest`). -/
 def closeRest (s : FlowDriverState) : FlowDriverState :=
@@ -763,32 +813,38 @@ def setArrivals (s : FlowDriverState) (id : Nat) (change : Arrivals → Arrivals
 def nextNumber (s : FlowDriverState) (call : FlowCallPath) : Nat :=
   ((s.callOf call).map (·.arrivals)).getD 0
 
-/-- The key of the task of a source: of its `EmittedRows`, or of its result. -/
+/-- The key of the task of a source: of its `EmittedRows`, of its result, or of the notice of its
+outcome. -/
 def sourceKey (s : FlowDriverState) : ArrivalSource → Option Key
   | .rows id => (s.emittedRows.find? (·.id == id)).map (·.key)
   | .result key => some key
+  | .outcome key _ => some key
 
 /-- Whether `source` may join the `Arrivals` `a` (`Arrivals.add`): an `EmittedRows` that the flow
 call of `a` created, that no `Arrivals` reads, on which no read waits, and of a task of which `a`
-reads no other rows; or a result that `a` does not have. -/
+reads no other rows; or a result or an outcome that `a` does not have. -/
 def fits (s : FlowDriverState) (a : Arrivals) : ArrivalSource → Bool
   | .rows id =>
     match s.emittedRows.find? (·.id == id) with
     | none => false
     | some rows => rows.call == a.call && !s.inArrivals id && !rows.waiting && !s.readsOf a rows.key
   | .result key => !a.sources.contains (.result key)
+  | .outcome key place => !a.sources.contains (.outcome key place)
 
 /-- Flow code adds `source` to the `Arrivals` of `id` (`Arrivals.add`): to one that is open and that
 the source may join (`fits`). A source that may not join it is refused (`ValueError`; an
 `Arrivals` that is not open, `RuntimeError`), and nothing changes. The `Arrivals` no longer waits,
 as an item of the new source may be given already: its flow code asks it again. As `iterate` does,
-the source's task is counted among the own of the flow call of the `Arrivals` (`ownWaited`), and
-given to the queue when it was not (`enqueue`). -/
+the task of a source of the task itself (`ofTask`) is counted among the own of the flow call of the
+`Arrivals` (`ownWaited`), and given to the queue when it was not (`enqueue`). The outcome of a notice
+is not a wait for its task, as `awaitOutcome` is not: it gives the queue nothing. -/
 def addSource (s : FlowDriverState) (id : Nat) (source : ArrivalSource) : FlowDriverState :=
   match s.arrivalsOf id, s.sourceKey source with
   | some a, some key =>
     if a.state == .«open» && s.fits a source then
-      ((s.setArrivals id fun b => { b with sources := b.sources ++ [source], waiting := false }).ownWaited (some a.call) key).enqueue key
+      if source.ofTask then
+        ((s.setArrivals id fun b => { b with sources := b.sources ++ [source], waiting := false }).ownWaited (some a.call) key).enqueue key
+      else s.setArrivals id fun b => { b with sources := b.sources ++ [source], waiting := false }
     else s
   | _, _ => s
 
@@ -814,12 +870,15 @@ def arrivals (s : FlowDriverState) (call : FlowCallPath) (oracle : List ArrivalI
     (sources.foldl (fun t source => t.addSource s.arrivalsIds source) (s.openArrivals call oracle marks found.arrivals),
       some s.arrivalsIds)
 
-/-- Whether `item` was given to the flow code: a row, once that many rows of its task were given;
-a result, once it was given. -/
+/-- Whether `item` was given to the flow code: an outcome, once the driver gave it (`decided`); a
+row, once that many rows of its task were given; a result, once it was given. -/
 def givenItem (s : FlowDriverState) (item : ArrivalItem) : Bool :=
-  match item.row with
-  | some n => decide (n < s.rowsGiven item.key)
-  | none => s.isDone item.key
+  match item.notice with
+  | some _ => s.gave.contains item
+  | none =>
+    match item.row with
+    | some n => decide (n < s.rowsGiven item.key)
+    | none => s.isDone item.key
 
 /-- Whether the result of `key` that the driver keeps or gave is that of a task a resume skipped. -/
 def skippedOf (s : FlowDriverState) (key : Key) : Bool :=
@@ -828,32 +887,41 @@ def skippedOf (s : FlowDriverState) (key : Key) : Bool :=
     || s.done.any (fun result => result.key == key && result.stop == Stop.skipped)
 
 /-- Whether `item`, recorded with the mark `mark`, is available from the record (`_from_record`): it
-was given to the flow code, and its content is known to be what the record's invocation gave, for
-its task's result is that of a task a resume skipped, and the attempt the skipped task gives, as
-the run marks it (`ArrivalsEnv.markOf`), is the one the record marks. -/
+was given to the flow code, and its content is known to be what the record's invocation gave. Of a
+result or a row: its task's result is that of a task a resume skipped, and the attempt the skipped
+task gives, as the run marks it (`ArrivalsEnv.markOf`), is the one the record marks. Of an outcome:
+the notice it is of, as the run marks it, is the one the record marks, a notice of the task's notices
+log, which keeps its rows across invocations and decides one outcome of a notice, final once
+decided. -/
 def fromRecord (s : FlowDriverState) (env : ArrivalsEnv) (item : ArrivalItem) (mark : Option ArrivalMark) : Bool :=
-  s.givenItem item && s.skippedOf item.key && (mark.isSome && env.markOf item == mark)
+  s.givenItem item && (item.notice.isSome || s.skippedOf item.key) && (mark.isSome && env.markOf item == mark)
 
-/-- Whether `item`, recorded with the mark `mark`, can no longer be available from the record: its
-task started in the current invocation (`startedKeys`), so that what it gives is new; or its task's
-result was given, and the item is not available from the record. -/
+/-- Whether `item`, recorded with the mark `mark`, can no longer be available from the record. Of a
+result or a row: its task started in the current invocation (`startedKeys`), so that what it gives is
+new; or its task's result was given, and the item is not available from the record. Of an outcome:
+it was given, and is not available from the record. -/
 def lost (s : FlowDriverState) (env : ArrivalsEnv) (item : ArrivalItem) (mark : Option ArrivalMark) : Bool :=
-  s.startedKeys.contains item.key || (s.isDone item.key && !s.fromRecord env item mark)
+  match item.notice with
+  | some _ => s.givenItem item && !s.fromRecord env item mark
+  | none => s.startedKeys.contains item.key || (s.isDone item.key && !s.fromRecord env item mark)
 
 /-- Whether `item` is the next item of a source of `a`: a row, the next row of an open
-`EmittedRows` that `a` reads; a result, of a source of `a`, that `a` did not give. -/
+`EmittedRows` that `a` reads; a result or an outcome, of a source of `a` (`ArrivalItem.source`),
+that `a` did not give. -/
 def offers (s : FlowDriverState) (a : Arrivals) (item : ArrivalItem) : Bool :=
   match item.row with
-  | some n => s.emittedRows.any fun rows => a.reads rows && rows.key == item.key && rows.state == .«open» && rows.taken == n
-  | none => a.sources.contains (.result item.key) && !a.taken.contains item
+  | some n => item.notice.isNone
+      && s.emittedRows.any fun rows => a.reads rows && rows.key == item.key && rows.state == .«open» && rows.taken == n
+  | none => a.sources.contains item.source && !a.taken.contains item
 
 /-- Whether a source of `a` gives no more items: an `EmittedRows` that `EmittedRows.next` would end,
-for it is not open, or it got every row given and its task's result was given; a result that `a`
-gave. -/
+for it is not open, or it got every row given and its task's result was given; a result or an
+outcome that `a` gave. -/
 def sourceOver (s : FlowDriverState) (a : Arrivals) : ArrivalSource → Bool
   | .rows id =>
     s.emittedRows.all fun rows => rows.id != id || (rows.next (s.rowsGiven rows.key) (s.isDone rows.key)).2 == .ended
   | .result key => a.taken.contains { key := key }
+  | .outcome key place => a.taken.contains (outcomeItem key place)
 
 /-- `a` gives `item` at its place, `a.taken.length`: the item is added to those it gave, and a row
 is taken from the `EmittedRows` of its task that `a` reads, as `EmittedRows.next` takes one.
@@ -918,10 +986,11 @@ def nextArrival (s : FlowDriverState) (env : ArrivalsEnv) (call : FlowCallPath) 
         else (s.setArrivals id fun b => { b with waiting := true }, .waits)
 
 /-- The task of a source on which `a` still waits: of an open `EmittedRows`, or of a result it did
-not give. -/
+not give. An outcome is not a wait for its task. -/
 def pendingKey (s : FlowDriverState) (a : Arrivals) : ArrivalSource → Option Key
   | .rows id => (s.emittedRows.find? (·.id == id)).bind fun rows => if rows.state == .«open» then some rows.key else none
   | .result key => if a.taken.contains { key := key } then none else some key
+  | .outcome _ _ => none
 
 /-- An `Arrivals` no longer waits on the task of `key`: the task, cancellable and with a creator, is
 cancelled when nothing waits for it any more (`cancelTask`), as `closeRows` cancels one. -/
@@ -995,6 +1064,39 @@ def answer (s : FlowDriverState) (key : Key) (number : Nat) : FlowDriverState ×
       answered := if decide (number < s.asksGivenOf key) && !s.answered.contains (key, number) then
         s.answered ++ [(key, number)] else s.answered },
     decide (number < s.asksGivenOf key) && !s.answered.contains (key, number))
+
+/-! ## Outcomes -/
+
+/-- Flow code in the flow call `call` awaits the outcome of the notice of handle `handle` to the task
+of `key` (`NoticeHandle.outcome`), given whether the run knows that outcome (`known`): with whether
+the wait ends at once, for the run knows it. Else the wait goes on until the run tells the driver
+that it knows the outcome (`decided`). The notice's task was given to the queue as flow code created
+it, so the wait gives the queue nothing and cancels nothing. Outside any flow call nothing waits. -/
+def awaitOutcome (s : FlowDriverState) (call : Option FlowCallPath) (handle : Nat) (key : Key) (known : Bool) :
+    FlowDriverState × Bool :=
+  if known then (s, true)
+  else
+    match call with
+    | some path => ({ s with outcomeWaiters := s.outcomeWaiters ++ [(handle, key, path)] }, false)
+    | none => (s, false)
+
+/-- The outcomes of `known`, each the key of a task and the place of a notice among those flow code
+sent the task, that the driver did not give, as items, in the order of `known`. -/
+def freshOutcomes (s : FlowDriverState) (known : List (Key × Nat)) : List ArrivalItem :=
+  (known.map fun o => outcomeItem o.1 o.2).filter fun item => !s.gave.contains item
+
+/-- The run tells the driver that it knows the outcome of the notice of each handle of `handles`
+(`FlowDriver.decided`), each also named in `known` by its task's key and its place among the notices
+flow code sent the task: every wait for one of them ends, and its flow code reads the outcome; each
+outcome the driver did not give is given to the flow code (`gave`), in that order, as an item
+(`outcomeItem`); and each `Arrivals` that waits with one of them as a source no longer waits, so
+that its flow code asks it again. -/
+def decided (s : FlowDriverState) (handles : List Nat) (known : List (Key × Nat)) : FlowDriverState :=
+  { s with
+    outcomeWaiters := s.outcomeWaiters.filter fun waiter => !handles.contains waiter.1
+    gave := s.gave ++ s.freshOutcomes known
+    arrivalsMade := s.arrivalsMade.map fun a =>
+      if a.waiting && known.any (fun o => a.sources.contains (.outcome o.1 o.2)) then { a with waiting := false } else a }
 
 /-- Whether the flow is quiescent and only a task may answer a flow call (`_waits_for_tasks`): no
 callback of the flow loop is ready (`ready`), and the driver keeps no result, no replayed result

@@ -172,6 +172,11 @@ theorem Reachable.answeredOwn {log : List NoticeRow} (h : Reachable log) : Answe
           · cases same
             exact ⟨by simpa using open_, (life, question), (answerOf_some found).2⟩
           · exact ih before rest s m earlier
+  | notify log l id text maxNotices maxLength _ _ ih =>
+    rcases notify_shapes l id text maxNotices maxLength log with same | ⟨_, _, _, added⟩ | ⟨_, added⟩
+    · rw [same]; exact ih
+    · rw [added]; exact ih.quiet _ (by simp)
+    · rw [added]; exact ih.quiet _ (by simp)
 
 /-- An answer is handed only by the tool `ask`, as an `answered` row, and only an answer of flow
 code sent before the row in the life of the row, while that life went on: to a session of the
@@ -284,6 +289,14 @@ theorem Reachable.answered_once {log : List NoticeRow} (h : Reachable log) (l : 
           · split at more
             · simp at more
             · rw [List.append_cancel_left_eq] at more; rw [← more]; rfl
+  | notify log l id text maxNotices maxLength _ _ ih =>
+    rcases notify_shapes l id text maxNotices maxLength log with same | ⟨_, _, _, added⟩ | ⟨_, added⟩
+    · rw [same]; exact ih
+    · rw [added, answersTo_quiet _ _ (by simp [sentCount])]; exact ih
+    · rw [added]
+      unfold answersTo at ih ⊢
+      rw [notices_append]
+      simp [noticesFrom, ih]
 
 /-- A second answer to a question the current life answered changes nothing. -/
 theorem sendAnswer_again (life question : Nat) (text : String) (ended : Bool) (log : List NoticeRow)
@@ -293,7 +306,7 @@ theorem sendAnswer_again (life question : Nat) (text : String) (ended : Bool) (l
 /-- An answer to a life that ended is refused, and recorded with its question. -/
 theorem sendAnswer_ended (life question : Nat) (text : String) (ended : Bool) (log : List NoticeRow)
     (fresh : answerOf life question log = none) (over : ended = true ∨ closed log = true) :
-    sendAnswer life question text ended log = (log ++ [.refused .ended text none (some (life, question))], none) := by
+    sendAnswer life question text ended log = (log ++ [.refused .ended text none (some (life, question)) none], none) := by
   rcases over with e | c
   · simp [sendAnswer, fresh, e]
   · simp [sendAnswer, fresh, c]
@@ -302,7 +315,7 @@ theorem sendAnswer_ended (life question : Nat) (text : String) (ended : Bool) (l
 by the notices sent before it, and is the answer of the current life to the question. -/
 theorem sendAnswer_sent (life question : Nat) (text : String) (log : List NoticeRow)
     (fresh : answerOf life question log = none) (running : closed log = false) :
-    sendAnswer life question text false log = (log ++ [.sent .flow text (some (life, question))], some (sentCount log)) := by
+    sendAnswer life question text false log = (log ++ [.sent .flow text (some (life, question)) none], some (sentCount log)) := by
   simp [sendAnswer, fresh, running]
 
 /-! ## The tool hands the answer -/
@@ -416,6 +429,11 @@ theorem Reachable.answers_handed_once {log : List NoticeRow} (h : Reachable log)
             simp [mem] at fresh
           · have : (s == session) = false := by simpa using same
             simp [answersHandedTo, this, ih]
+  | notify log l id text maxNotices maxLength _ _ ih =>
+    rcases notify_shapes l id text maxNotices maxLength log with same | ⟨_, _, _, added⟩ | ⟨_, added⟩
+    · rw [same]; exact ih
+    · rw [added]; exact quiet _ _ (by simp) ih
+    · rw [added]; exact quiet _ _ (by simp) ih
 
 /-! ## A life that got an answer is notified -/
 

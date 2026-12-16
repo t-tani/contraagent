@@ -122,6 +122,8 @@ theorem Reachable.rowKeys_once {replay : List (Key × Nat)} {s : FlowDriverState
   | nextAsk call id _ ih => exact same ih (AsksOnly.frame (nextAsk_only _ call id)).toSameRows
   | closeAsks id _ ih => exact same ih (AsksOnly.frame (closeAsks_only _ id)).toSameRows
   | answer key number _ ih => exact same ih (AsksOnly.frame (answer_only _ key number)).toSameRows
+  | awaitOutcome call handle key known _ ih => exact same ih (OutcomesOnly.frame (awaitOutcome_only _ call handle key known)).toSameRows
+  | decided handles known _ ih => exact same ih (DecidedOnly.frame (decided_only _ handles known)).toSameRows
 
 /-- Giving a row of `key` counts one more row given. -/
 theorem giveRow_gives (s : FlowDriverState) (key : Key) (once : (s.emittedGiven.map (·.1)).Nodup) :

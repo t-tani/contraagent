@@ -23,47 +23,63 @@ namespace Conformance.Flow
 open Lean (FromJson ToJson Json)
 open Contraagent
 
-/-- A source of an `Arrivals`: the `EmittedRows` of `rows`, or the result of the task of `result`. -/
+/-- A source of an `Arrivals`: the `EmittedRows` of `rows`, the outcome of the `place`-th notice flow
+code sent the task of `outcome`, or the result of the task of `result`. -/
 structure SourceSpec where
   rows : Option Nat := none
   result : Option String := none
+  outcome : Option String := none
+  place : Option Nat := none
   deriving FromJson
 
-/-- An item of an `Arrivals`: a row of the task of `key` (`row`), or its result (`row` is null); in a
-record, and in what the run answers of an item, with the mark of its attempt (`mark`): a string, the
-id of the journal row of a result's attempt; a number, the life of a row. -/
+/-- An item of an `Arrivals`: a row of the task of `key` (`row`), the outcome of the `notice`-th
+notice flow code sent it (`notice`), or its result (`row` and `notice` are null); in a record, and in
+what the run answers of an item, with its mark (`mark`): a string, the id of the journal row of a
+result's attempt; a number, the life of a row; `{"notice": n}`, the number of the notice of an
+outcome. -/
 structure ItemSpec where
   key : String
   row : Option Nat := none
+  notice : Option Nat := none
   mark : Option Json := none
   deriving FromJson
 
-/-- A mark as a scenario writes it: a string for an attempt, a number for a life. -/
+/-- A mark as a scenario writes it: a string for an attempt, a number for a life, an object with
+the notice's number for a notice. -/
 def markOfJson (json : Json) : Option ArrivalMark :=
   match json.getStr? with
   | .ok id => some (.attempt id)
   | .error _ =>
     match json.getNat? with
     | .ok n => some (.life n)
-    | .error _ => none
+    | .error _ =>
+      match (json.getObjValAs? Nat "notice").toOption with
+      | some n => some (.notice n)
+      | none => none
 
 def ItemSpec.markValue (spec : ItemSpec) : Option ArrivalMark :=
   spec.mark.bind markOfJson
 
 def SourceSpec.source (spec : SourceSpec) : ArrivalSource :=
-  match spec.rows with
-  | some id => .rows id
-  | none => .result (spec.result.getD "")
+  match spec.rows, spec.outcome with
+  | some id, _ => .rows id
+  | none, some key => .outcome key (spec.place.getD 0)
+  | none, none => .result (spec.result.getD "")
 
 def ItemSpec.item (spec : ItemSpec) : ArrivalItem :=
-  { key := spec.key, row := spec.row }
+  { key := spec.key, row := spec.row, notice := spec.notice }
 
+/-- An item as JSON: its key and its row, and the notice of an outcome, only for an outcome. -/
 def itemJson (item : ArrivalItem) : Json :=
-  Json.mkObj [("key", item.key), ("row", match item.row with | some n => (n : Json) | none => Json.null)]
+  match item.notice with
+  | some n => Json.mkObj [("key", item.key), ("row", match item.row with | some n => (n : Json) | none => Json.null),
+      ("notice", n)]
+  | none => Json.mkObj [("key", item.key), ("row", match item.row with | some n => (n : Json) | none => Json.null)]
 
 def markJson : Option ArrivalMark → Json
   | some (.attempt id) => id
   | some (.life n) => n
+  | some (.notice n) => Json.mkObj [("notice", n)]
   | none => Json.null
 
 def arrivalsState : ArrivalsState → String

@@ -7,8 +7,9 @@ Of the description of a task's notices: a notice that is sent passed every cap i
 under, so its text is at most `maxLength` long (`send_accepted`). A refused notice is not
 numbered, so no session is handed it (`refuse_sentCount`), and a refusal of flow code's
 notice is recorded with its reason (`send_refused`), and with no more of its text than
-`maxLength` characters (`recorded_cap`). When every send of a life passes the
-cap `maxNotices = some m`, the life holds at most `m` notices (`Capped.held_le`), whatever
+`maxLength` characters (`recorded_cap`). When every send of a life, and every notice of flow
+code with an id, passes the cap `maxNotices = some m`, the life holds at most `m` notices
+(`Capped.held_le`), whatever
 answers it holds: an answer is not counted, for the cap of questions bounds the answers. A new
 life holds none (`held_reopen`), so each life may have a cap of its own: it is `Capped` from the
 log its `reopened` row ends.
@@ -86,8 +87,8 @@ theorem held_reopen (log : List NoticeRow) (ended : closed log = true) : held (r
   simp [reopen, ended, held_append_row, holds]
 
 /-- The logs the notices reach from a reached log whose current life holds no notice yet, by
-any sends, takes, closes and reopens in which every send passes the cap
-`maxNotices = some m`, and any answers and handings of answers. -/
+any sends, takes, closes and reopens in which every send, and every notice of flow code with an
+id, passes the cap `maxNotices = some m`, and any answers and handings of answers. -/
 inductive Capped (m : Nat) : List NoticeRow → Prop
   | begin (log : List NoticeRow) : Reachable log → held log = 0 → Capped m log
   | send (log : List NoticeRow) (sender : NoticeSender) (text : String) (maxLength : Option Nat) :
@@ -100,6 +101,8 @@ inductive Capped (m : Nat) : List NoticeRow → Prop
       Capped m log → Capped m (sendAnswer life question text ended log).1
   | handAnswer (log : List NoticeRow) (session : String) (life question : Nat) :
       Capped m log → Capped m (handAnswer session life question log).1
+  | notify (log : List NoticeRow) (l : Option Nat) (id : Option String) (text : String) (maxLength : Option Nat) :
+      Capped m log → (l = some (life log) ∨ closed log = true) → Capped m (notify l id text (some m) maxLength log).1
 
 theorem Capped.reachable {m : Nat} {log : List NoticeRow} (h : Capped m log) : Reachable log := by
   induction h with
@@ -110,6 +113,7 @@ theorem Capped.reachable {m : Nat} {log : List NoticeRow} (h : Capped m log) : R
   | reopen log _ ih => exact .reopen log ih
   | sendAnswer log life question text ended _ ih => exact .sendAnswer log life question text ended ih
   | handAnswer log session life question _ ih => exact .handAnswer log session life question ih
+  | notify log l id text maxLength _ side ih => exact .notify log l id text (some m) maxLength ih side
 
 /-- When every send of a life passes the cap `maxNotices = some m`, the life holds at most
 `m` notices. -/
@@ -159,6 +163,14 @@ theorem Capped.held_le {m : Nat} {log : List NoticeRow} (h : Capped m log) : hel
       · split
         · exact ih
         · simpa [held_append_row, holds] using ih
+  | notify log l id text maxLength _ _ ih =>
+    rcases notify_shapes l id text (some m) maxLength log with same | ⟨_, _, _, more⟩ | ⟨accepted, more⟩
+    · rw [same]; exact ih
+    · rw [more]; simpa [held_append_row, holds] using ih
+    · rw [more]
+      have := (refusal_none accepted).2.1 m rfl
+      simp only [held_append_row, holds]
+      omega
 
 /-- info: 'Contraagent.Notices.Capped.held_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

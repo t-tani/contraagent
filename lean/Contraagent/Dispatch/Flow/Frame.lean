@@ -56,6 +56,12 @@ theorem Frame.trans {s t u : FlowDriverState} (first : Frame s t) (second : Fram
 theorem AsksOnly.frame {s t : FlowDriverState} (only : AsksOnly s t) : Frame s t := by
   rw [only]; exact { Frame.refl s with }
 
+theorem OutcomesOnly.frame {s t : FlowDriverState} (only : OutcomesOnly s t) : Frame s t := by
+  rw [only]; exact { Frame.refl s with }
+
+theorem DecidedOnly.frame {s t : FlowDriverState} (only : DecidedOnly s t) : Frame s t := by
+  rw [only]; exact { Frame.refl s with }
+
 /-- Rows changed in what is not their id keep their ids, in their order. -/
 theorem ids_map (rows : List EmittedRows) (change : EmittedRows → EmittedRows) (keeps : ∀ r, (change r).id = r.id) :
     (rows.map change).map (·.id) = rows.map (·.id) := by
@@ -216,9 +222,10 @@ theorem setArrivals_frame (s : FlowDriverState) (id : Nat) (change : Arrivals �
 
 theorem addSource_frame (s : FlowDriverState) (id : Nat) (source : ArrivalSource) :
     Frame s (s.addSource id source) := by
-  rcases addSource_cases s id source with eq | ⟨a, key, _, _, _, _, eq⟩ <;> rw [eq]
+  rcases addSource_cases s id source with eq | ⟨a, key, _, _, _, _, ⟨_, eq⟩ | ⟨_, eq⟩⟩ <;> rw [eq]
   · exact Frame.refl s
   · exact (setArrivals_frame _ _ _).trans ((ownWaited_frame _ _ _).trans (enqueue_frame _ _))
+  · exact setArrivals_frame _ _ _
 
 theorem addEach_frame (s : FlowDriverState) (id : Nat) (sources : List ArrivalSource) :
     Frame s (sources.foldl (fun t source => t.addSource id source) s) := by

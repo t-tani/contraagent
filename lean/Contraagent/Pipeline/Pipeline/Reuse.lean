@@ -12,8 +12,8 @@ reads. The record of a skipped task is one result the task could give: it was re
 the inputs the fingerprint compares, and what its sessions were handed while it ran is part of
 the record. And a skipped task gives the flow code its recorded rows and its result as the
 recorded attempt did, so a flow call that reads only skipped tasks takes the path it took
-before; the notices and answers it sends again reach a task that ended, and are refused
-(`Reachable.skipped_sends_refused`).
+before; the notices and answers it sends again reach a task that ended, and add no notice and no
+answer to its log (`Reachable.skipped_sends_unhanded`).
 
 `Invocations.skipped_reuses` proves the second point of every run, and of the third, that the
 flow code reads the rows and the result that were recorded, from the queue's log alone: for a

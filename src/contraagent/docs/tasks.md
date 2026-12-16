@@ -1521,10 +1521,14 @@ the order they reach the flow call: their arrival order. A source is an `Emitted
 task's result. `async for source, item in arrived` gives each item once. For an `EmittedRows`,
 it gives the source and the row, an instance of the row's model. For a `Pending`, the source and the
 item are both that `Pending`, done, so `await item` gives its output at once, or raises `TaskFailed` or
-`TaskDeferred`. The rows of one task come in their order. `arrived.add(source)` adds a source
-while the `Arrivals` is open, so that the work an item calls for comes in the same order. The
-iteration ends once every source ended: each `EmittedRows` gave its last row and its task's
-result was given, and each `Pending`'s result was given.
+`TaskDeferred`. A `SentNotice` (`pending.notify(text)`) is a source too, whose one item is the
+outcome of the notice: the source and the item are both that `SentNotice`, and `await
+item.outcome()` gives the outcome at once, as [Notices from flow code](#notices-from-flow-code)
+says. It is no wait for its task, so it queues nothing. The rows of one task come in their order.
+`arrived.add(source)` adds a source while the `Arrivals` is open, so that the work an item calls
+for comes in the same order. The iteration ends once every source ended: each `EmittedRows` gave
+its last row and its task's result was given, each `Pending`'s result was given, and each
+`SentNotice`'s outcome was given.
 
 Two uses need the order. A race starts the same work in several ways at once, takes the first
 that ends ok, and cancels the others. Here two attempts at one fix each work in a git worktree
@@ -1567,9 +1571,10 @@ or was closed.
 
 The run records the arrival order of each `Arrivals` in `arrivals.jsonl`, by the id of its
 flow call and its number among the `Arrivals` that flow call created. Each line holds an item
-at its place: the task's key, the row's number or the result, and the attempt the result is of
-(the `attempt_id` of the attempt's journal row), or the life of the task's emitted rows the row
-is in. It is on disk before the item reaches the flow code. A resume reads the log once as
+at its place: the task's key, the row's number, the result or the outcome of a notice, and the
+attempt the result is of (the `attempt_id` of the attempt's journal row), the life of the task's
+emitted rows the row is in, or the number of the notice in the task's notices log. It is on disk
+before the item reaches the flow code. A resume reads the log once as
 it starts, and gives each `Arrivals` of the same flow call and number its record.
 
 The `Arrivals` follows the record while the recorded items come from tasks the resume skips,
@@ -1578,7 +1583,10 @@ it while its task is still to give it, whatever order the tasks end in on the re
 task gives the rows and the result of the attempt the run recorded of it, so each item the flow
 code is given while the `Arrivals` follows the record is the item of the same attempt, or of the
 same life, as the one it was given before: the flow code reads what it read before and takes the same path, and the tasks it
-creates from the items have the same params and are skipped in turn.
+creates from the items have the same params and are skipped in turn. An outcome comes from the
+record once the run gave it and the notice is the one the record names: a notice with an id that
+flow code sends again to a task the resume skips is the recorded notice of that id, whose outcome
+does not change.
 
 From the first recorded item that cannot come so, the `Arrivals` chooses anew in the order the
 items arrive on the resume, and records each item from that place. An item cannot come from the
@@ -1665,40 +1673,61 @@ sent or handed in it.
 
 Flow code sends a task a notice with `pending.notify(text)`, as it reads the task's rows or
 any time after the task call. The task's sessions are handed it as a person's notice, and a
-Python task's function as it next reads its notices. `notify` returns at once, and returns nothing; a text
-that is empty raises `TypeError`. Here each finding of the survey is verified in a flow call
-of its own, and the survey, which still runs, is told of each one that is not real:
+Python task's function as it next reads its notices. `notify` returns at once a `SentNotice`;
+a text that is empty raises `TypeError`. Here each finding of the survey is verified in a flow
+call of its own, and the survey, which still runs, is told of each one that is not real:
 
 ::code{file="examples/emitted/flow.py" from="async def check("}
 
-Whether a notice is sent, and its number, depend on when the task's sessions end, which the
-flow does not see: a notice sent after the last session and before the task ends is sent and
-handed to no session, and on a resume that skips the task it is refused. Flow code that
-branched on them would take another path on a resume; it decides what to do next from the
-rows and the results it is given, as `check` does.
+`await sent.outcome()` gives what became of the notice. It is `handed` once a session of the
+task took it, and `untaken` once the task's life ended before any session took it. A notice
+that was refused as it was sent gives the reason: `ended` when the task's life had ended,
+`full` when the life holds `max_notices` notices already, of flow code and of a person
+together, `long` when the text is longer than `max_notice_length` characters, and `reused`
+when its id took effect in the life with another text. The outcome is decided once and does
+not change after. It is decided as the task ends at the latest, before the task's result is
+given, so a flow call that awaits it waits for the task, as an await of the task does. A
+`SentNotice` is also a source of an `Arrivals` (`contraagent.arrivals(sent, pending)`): its one
+item is the outcome, which comes as the run learns it, and the item is the `SentNotice`
+itself, whose `outcome()` then answers at once. A hook of the task hands a notice in another
+process, so the run learns of a handing as it reads the task's notices log, at each pass of
+its queue.
 
-A notice is refused when the task's life has ended, when the life holds `max_notices`
-notices already, of flow code and of a person together, or when the text is longer than
-`max_notice_length` characters. For an agent task, `[tasks.<kind>]`,
-`agent_task(max_notices=, max_notice_length=)` and, for every kind without its own,
-`[defaults]` give the two caps. For a Python task, `@python_task(max_notices=,
+A notice that flow code sends before the task starts in the run's invocation is held by the
+run. The run writes the held notices as the task starts, in the order sent, so that its first
+session is handed them with its prompt. A task that ends before it starts, as one a resume
+skips, one cancelled while queued or one deferred, refuses them (`ended`). For an agent task,
+`[tasks.<kind>]`, `agent_task(max_notices=, max_notice_length=)` and, for every kind without
+its own, `[defaults]` give the two caps. For a Python task, `@python_task(max_notices=,
 max_notice_length=)` gives them, else `[defaults]`: a task table configures agent tasks only.
 They are 100 and 4000 when none gives them. A refused notice raises nothing, and the task's
 notices log records why, and the text: of a text longer than `max_notice_length`, its first
 `max_notice_length` characters and its whole length, since every hook of the task reads the
-log. A person's notice is never capped.
+log. A person's notice is never capped. A notice that cannot be written, as on a full disk,
+raises `OSError` from `notify`: nothing was sent, and flow code may send it again.
+
+An id makes a notice take effect once in a life of the task: `pending.notify(text,
+id="...")`. A second notice of the same id and the same text adds nothing to the log and
+gives the outcome of the first. A notice of the same id with another text is refused
+(`reused`) and recorded. A notice with no id is a new notice each time. The notices log
+records each notice's id.
 
 A finished task's result is final. A resume skips the task whatever notices it was sent, by
 flow code or by a person: the notices are part of its record, in its notices log, and the
 fingerprint the resume compares holds what the task was given as it started, not what it was
 sent while it ran. Flow code that runs again on the resume reads the task's recorded rows and
-result, and sends its notices again. Once the resume skipped the task, each of them reaches a
-life that ended: it is refused (`ended`), recorded in the task's notices log, and given no
-number. The journal row of each attempt says whether flow code sent the task's life a notice
-(`notified`), which the monitor shows. A task that a resume runs again for another reason
-begins a new life, which is handed every notice a person sent the task before, in the order
-sent, and no notice of flow code from an earlier life, for the flow code that runs again sends
-its own.
+result, and sends its notices again. To a task the resume skips, a notice whose id the
+recorded life holds, with the same text, adds nothing and gives the outcome that life gave it;
+any other notice reaches a life that ended, so it is refused (`ended`, or `reused` for another
+text of the id), recorded, and given no number. So flow code that decides by the outcome of a
+notice gives the notice an id, and takes on a resume the path it took. The journal row of each
+attempt names the life of the task's notices it belongs to (`notices_life`), in which these
+ids take effect, and says whether flow code sent that life a notice (`notified`), which the
+monitor shows. An `Arrivals` that follows its record on a resume gives an outcome from the
+record while the notice is the one the record names, by its number in the notices log. A task
+that a resume runs again for another reason begins a new life, which is handed every notice a
+person sent the task before, in the order sent, and no notice of flow code from an earlier
+life: the flow code that runs again sends its own, and each is a new notice of the new life.
 
 ### A Python task that reads its notices
 

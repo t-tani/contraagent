@@ -12,9 +12,11 @@ from contraagent._internal.dispatch.flow import (
     FlowDriver,
     Holds,
     MarkOf,
+    Notify,
     OnAnswer,
     OnArrival,
     OnFlowCall,
+    OutcomeOf,
     QuestionValue,
     RowValue,
     WaitsFor,
@@ -43,7 +45,7 @@ from contraagent._internal.public import publish
 from contraagent._internal.routing.plan import RoutingPlan
 from contraagent._internal.routing.quota import AccountOf, CredentialRests
 from contraagent._internal.routing.router import Router
-from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, RecordedArrival
+from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, NoticeMark, RecordedArrival
 
 __all__ = [
     "AccountOf",
@@ -68,11 +70,14 @@ __all__ = [
     "InputContract",
     "JournalEstimates",
     "MarkOf",
+    "NoticeMark",
+    "Notify",
     "OnAnswer",
     "OnArrival",
     "OnEvent",
     "OnFlowCall",
     "OnResult",
+    "OutcomeOf",
     "OutputContract",
     "PythonTaskRunner",
     "QuestionValue",

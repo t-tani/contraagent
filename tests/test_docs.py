@@ -864,7 +864,7 @@ def test_the_emitted_example_tells_the_running_survey_of_a_false_finding_and_a_r
     assert [launch.key for launch in agent.launches].count("survey-alpha") == 1
     held = notices.read(notices.path_of(again.run_dir, "survey-alpha"))
     assert len(held.notices) == 1 and held.closed  # the notice of the first run, numbered 0
-    assert [(r.reason, r.text) for r in held.refused] == [("ended", handed[0])]  # the one sent again
+    assert held.refused == ()  # the one sent again, of its id and text, is the recorded one
 
 
 def test_the_inbox_example_turns_a_person_s_notices_into_decisions_and_ends_once_each_unit_has_one(tmp_path):

@@ -21,7 +21,8 @@ task's notices log, and not inputs that the resume compares with the task's: the
 taken as the task starts holds its params, its input files and its outside state, and nothing
 the task was sent while it ran. Flow code that runs again on the resume sends its notices and
 answers again; once the queue reported the skip, they reach a life that ended, so they are
-refused and recorded, and handed to no session (`Reachable.skipped_sends_refused` of
+refused and recorded, or given the ticket of the notice of their id that the recorded life holds,
+and handed to no session (`Reachable.skipped_sends_unhanded` of
 `Pipeline/Pipeline/Asks.lean`), and the flow reads the same results and rows as before.
 
 A task that emits rows writes, as it ends, the `ended` row of its life in its emitted rows
@@ -59,7 +60,11 @@ to; the notices a person sent do not count. The monitor shows it. `emittedLife`:
 attempt belongs to, one that began in the invocation that recorded the row; `none` for a task
 that emits no rows, for one no life of which began in that invocation, and for a row of an
 earlier release. `attemptId`: the row's own id (`attempt_id`, a `uuid4` made as the row is made; a
-row taken over from another run keeps the id of the row it copies), which names the attempt. -/
+row taken over from another run keeps the id of the row it copies), which names the attempt.
+`noticesLife`: the life of the task's notices log that the attempt belongs to, which holds the
+notices of flow code its sessions could take; `none` for a row of an earlier release. No resume
+reads it: the run reads it of a task a resume skipped, whose notices of flow code take effect in
+that life (`PipelineState.noticeLife`). -/
 structure JournalRow where
   key : Key
   ok : Bool
@@ -72,6 +77,7 @@ structure JournalRow where
   notified : Bool := false
   emittedLife : Option Nat := none
   attemptId : String := ""
+  noticesLife : Option Nat := none
   deriving Repr
 
 /-- What a resume asks outside the journal's last rows. `fingerprintOf kind unit key parts`:
@@ -272,6 +278,7 @@ def recordAttempt (result : TaskResult) (attemptId : String) (outputOfAfter outp
   notified := Notices.notified notices
   emittedLife := life
   attemptId := attemptId
+  noticesLife := some (Notices.life notices)
 
 /-- The counts a resume reads of the run's emitted rows logs (`ResumeEnv.emittedCount`): of
 the life `life` of the key `key`, what the key's log gives (`Emitted.countOf`). `logOf key`:

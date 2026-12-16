@@ -447,8 +447,8 @@ export type components = {
         };
         /**
          * ArrivalOrderItem
-         * @description An item an `Arrivals` gave the flow code (`arrivals.jsonl`): a row a task emitted, or the
-         *     task's result.
+         * @description An item an `Arrivals` gave the flow code (`arrivals.jsonl`): a row a task emitted, the
+         *     outcome of a notice flow code sent the task, or the task's result.
          */
         ArrivalOrderItem: {
             /**
@@ -458,12 +458,17 @@ export type components = {
             key: string;
             /**
              * Row
-             * @description the number of the row the task emitted, from 0; null for the task's result
+             * @description the number of the row the task emitted, from 0; null for the task's result and an outcome
              */
             row?: number | null;
             /**
+             * Notice
+             * @description of the outcome of a notice flow code sent the task, the notice's place among the notices flow code sent the task in the invocation, from 0; null for a row and a result
+             */
+            notice?: number | null;
+            /**
              * Mark
-             * @description the attempt a result is of, or the life a row is in: of a result, the `attempt_id` of its journal row; of a row, the life of the task's emitted rows it is in; null when the run knew none
+             * @description what the item is of: of a result, the `attempt_id` of its journal row; of a row, the life of the task's emitted rows it is in; of an outcome, the number of its notice in the task's notices log; null when the run knew none
              */
             mark?: string | number | null;
         };
@@ -1795,6 +1800,8 @@ export type components = {
             notified?: boolean;
             /** Emitted Life */
             emitted_life?: number | null;
+            /** Notices Life */
+            notices_life?: number | null;
             /**
              * Attempt Id
              * @default
@@ -3211,7 +3218,7 @@ export type components = {
              * Refused
              * @description why it was not sent: `ended`, the life that asked had ended; null for an answer sent
              */
-            refused?: ("ended" | "full" | "long") | null;
+            refused?: ("ended" | "full" | "long" | "reused") | null;
         };
         /**
          * TaskAsk
@@ -3612,7 +3619,7 @@ export type components = {
              * Refused
              * @description why it was not sent: `ended`, the task's life had ended; `full`, the life held `max_notices` notices; `long`, it was longer than `max_notice_length`; null for a notice sent
              */
-            refused?: ("ended" | "full" | "long") | null;
+            refused?: ("ended" | "full" | "long" | "reused") | null;
             /**
              * Length
              * @description a refused text's whole length in characters, when `text` holds only its first ones

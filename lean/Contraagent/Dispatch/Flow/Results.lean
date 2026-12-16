@@ -376,6 +376,8 @@ theorem Reachable.done_given {replay : List (Key × Nat)} {s : FlowDriverState} 
   | nextAsk call id _ ih => exact same ih (AsksOnly.frame (nextAsk_only _ call id)).toSameRows
   | closeAsks id _ ih => exact same ih (AsksOnly.frame (closeAsks_only _ id)).toSameRows
   | answer key number _ ih => exact same ih (AsksOnly.frame (answer_only _ key number)).toSameRows
+  | awaitOutcome call handle key known _ ih => exact same ih (OutcomesOnly.frame (awaitOutcome_only _ call handle key known)).toSameRows
+  | decided handles known _ ih => exact same ih (DecidedOnly.frame (decided_only _ handles known)).toSameRows
 
 /-- In every record the driver reaches whose `resultKeys` hold no key twice, every result
 given counts no row that was not given, and of each key the driver keeps at most one result
@@ -438,6 +440,8 @@ theorem Reachable.single {replay : List (Key × Nat)} {s : FlowDriverState} (h :
   | nextAsk call id _ ih => exact same ih (AsksOnly.frame (nextAsk_only _ call id)).toSameRows
   | closeAsks id _ ih => exact same ih (AsksOnly.frame (closeAsks_only _ id)).toSameRows
   | answer key number _ ih => exact same ih (AsksOnly.frame (answer_only _ key number)).toSameRows
+  | awaitOutcome call handle key known _ ih => exact same ih (OutcomesOnly.frame (awaitOutcome_only _ call handle key known)).toSameRows
+  | decided handles known _ ih => exact same ih (DecidedOnly.frame (decided_only _ handles known)).toSameRows
 
 /-- In a record the driver reaches whose queue gave it at most one result of each key, every
 result given to the flow code counts no row that was not given to it. -/

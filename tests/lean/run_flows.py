@@ -135,10 +135,13 @@ def scenario(rng: random.Random) -> dict[str, Any]:
             elif what == "read":
                 out.append(["read", task(), rng.choice(["all", "all", "break", "close"]), rng.randint(0, 2)])
             elif what == "merge":
-                sources = [[rng.choice(["rows", "result"]), task()] for _ in range(rng.randint(1, 3))]
+                sources = [[rng.choice(["rows", "result", "result", "notice"]), task()] for _ in range(rng.randint(1, 3))]
                 out.append(["merge", sources, rng.choice(["all", "break"]), rng.randint(1, 3)])
             elif what == "notify":
-                out.append(["notify", task(), f"notice {rng.randint(0, 99)}"])
+                # A notice with one of two ids or none, of one of two texts, so that an id is sent
+                # again with the same text or another; then nothing, or a wait for its outcome.
+                ided = rng.choice(["a", "b", None])
+                out.append(["notify", task(), f"notice {rng.randint(0, 1)}", ided, rng.choice(["none", "outcome"])])
             elif what == "ask":
                 out.append(["ask", task(), rng.choice(["answer", "answer", "unread", "hold"])])
             else:
@@ -213,6 +216,9 @@ def _flow(sc: dict[str, Any]) -> Any:
                 sources = []
                 for how, name in step[1]:
                     p = pending(name)
+                    if how == "notice":  # the outcome of a notice it is sent now
+                        sources.append(p.notify("merged", id="m"))
+                        continue
                     sources.append(p.emitted() if how == "rows" and tasks[name]["kind"] in ("rows", "pyrows") else p)
                 try:
                     arrived = contraagent.arrivals(*sources)
@@ -225,7 +231,9 @@ def _flow(sc: dict[str, Any]) -> Any:
                         break
                 await arrived.aclose()
             elif what == "notify":
-                pending(step[1]).notify(step[2])
+                sent = pending(step[1]).notify(step[2], id=step[3] if len(step) > 3 else None)
+                if len(step) > 4 and step[4] == "outcome":
+                    await sent.outcome()
             elif what == "ask":
                 # Read the task's questions and answer each, read none, or hold them open while
                 # the flow awaits the task, which waits for the answers (closed with no value).

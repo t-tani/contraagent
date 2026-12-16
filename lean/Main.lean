@@ -32,7 +32,9 @@ What the tests of the Python package read of the specification.
 them. -/
 def vocabulary : Lean.Json :=
   Lean.Json.mkObj
-    [("stops", Lean.toJson Contraagent.Stop.named), ("launchStops", Lean.toJson Contraagent.launchStops)]
+    [("stops", Lean.toJson Contraagent.Stop.named), ("launchStops", Lean.toJson Contraagent.launchStops),
+      ("noticeRefusals", Lean.toJson Conformance.Notices.refusalNames),
+      ("noticeOutcomes", Lean.toJson Conformance.Notices.outcomeNames)]
 
 /-- Play each line of the standard input, a scenario, and print what the specification
 answers, one line for each. -/

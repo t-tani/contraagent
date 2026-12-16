@@ -17,8 +17,10 @@ namespace FlowDriverState
 /-- A record the driver reaches from the empty one. `replay`: the place of each key on a
 resume. Flow code passes an `Arrivals` any sources and any record with any marks, the run tells
 the driver of any key as started (`started`) and answers any marks (`nextArrival`), the queue's
-poll finds a question of any key (`asked`), and flow code or the run answers any question
-(`answer`): the theorems of one call say what they need of them. -/
+poll finds a question of any key (`asked`), flow code or the run answers any question
+(`answer`), flow code awaits the outcome of any handle of any key, which the run knows or not
+(`awaitOutcome`), and the run tells the driver of the outcomes of any handles, with any outcomes to
+give (`decided`): the theorems of one call say what they need of them. -/
 inductive Reachable (replay : List (Key × Nat)) : FlowDriverState → Prop
   | start : Reachable replay {}
   | createTop {s} : Reachable replay s → Reachable replay (s.create none).1
@@ -54,6 +56,10 @@ inductive Reachable (replay : List (Key × Nat)) : FlowDriverState → Prop
   | nextAsk {s} (call : FlowCallPath) (id : Nat) : Reachable replay s → Reachable replay (s.nextAsk call id).1
   | closeAsks {s} (id : Nat) : Reachable replay s → Reachable replay (s.closeAsks id)
   | answer {s} (key : Key) (number : Nat) : Reachable replay s → Reachable replay (s.answer key number).1
+  | awaitOutcome {s} (call : Option FlowCallPath) (handle : Nat) (key : Key) (known : Bool) : Reachable replay s →
+      Reachable replay (s.awaitOutcome call handle key known).1
+  | decided {s} (handles : List Nat) (known : List (Key × Nat)) : Reachable replay s →
+      Reachable replay (s.decided handles known)
 
 /-- `t` is the record `s` with nothing changed but what the driver holds of the questions: the
 questions given, the `Asks`, the id of the next, and the questions answered. A call about the
@@ -74,6 +80,41 @@ theorem closeAsks_only (s : FlowDriverState) (id : Nat) : AsksOnly s (s.closeAsk
 theorem answer_only (s : FlowDriverState) (key : Key) (number : Nat) : AsksOnly s (s.answer key number).1 := rfl
 
 theorem raiseAsks_only (s : FlowDriverState) (key : Key) (count : Nat) : AsksOnly s (s.raiseAsks key count) := rfl
+
+/-- `t` is the record `s` with nothing changed but the waits for an outcome. A wait for an outcome
+changes nothing else (`awaitOutcome_only`), so every property of the record that reads nothing of
+those waits holds after it as before. -/
+def OutcomesOnly (s t : FlowDriverState) : Prop :=
+  t = { s with outcomeWaiters := t.outcomeWaiters }
+
+theorem awaitOutcome_only (s : FlowDriverState) (call : Option FlowCallPath) (handle : Nat) (key : Key)
+    (known : Bool) : OutcomesOnly s (s.awaitOutcome call handle key known).1 := by
+  unfold FlowDriverState.awaitOutcome
+  split
+  · rfl
+  · split <;> rfl
+
+/-- `t` is the record `s` with nothing changed but the waits for an outcome, the items given to the
+flow code and the `Arrivals`. The run's word that it knows outcomes changes nothing else
+(`decided_only`), so every property of the record that reads none of these holds after it as
+before. -/
+def DecidedOnly (s t : FlowDriverState) : Prop :=
+  t = { s with outcomeWaiters := t.outcomeWaiters, gave := t.gave, arrivalsMade := t.arrivalsMade }
+
+theorem decided_only (s : FlowDriverState) (handles : List Nat) (known : List (Key × Nat)) :
+    DecidedOnly s (s.decided handles known) := rfl
+
+/-- A record with nothing changed but the waits for an outcome holds what the driver holds of the
+questions as `s` does. -/
+theorem OutcomesOnly.asks {s t : FlowDriverState} (only : OutcomesOnly s t) :
+    t.asksGiven = s.asksGiven ∧ t.asksMade = s.asksMade ∧ t.asksIds = s.asksIds ∧ t.answered = s.answered := by
+  rw [only]; exact ⟨rfl, rfl, rfl, rfl⟩
+
+/-- So does a record with nothing changed but the waits for an outcome, the items given and the
+`Arrivals`. -/
+theorem DecidedOnly.asks {s t : FlowDriverState} (only : DecidedOnly s t) :
+    t.asksGiven = s.asksGiven ∧ t.asksMade = s.asksMade ∧ t.asksIds = s.asksIds ∧ t.answered = s.answered := by
+  rw [only]; exact ⟨rfl, rfl, rfl, rfl⟩
 
 end FlowDriverState
 

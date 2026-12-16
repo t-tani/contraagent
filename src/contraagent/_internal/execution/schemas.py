@@ -184,6 +184,12 @@ class JournalRow(RecordModel):
     #: the task again when that life has no end. None for any other task, for one whose life
     #: could not begin (it did not start), and in a row of a release before it was recorded.
     emitted_life: int | None = None
+    #: The life of the task's notices (`notices/<key>.jsonl`) that the attempt belongs to, which
+    #: holds the notices of flow code its sessions could take. No resume reads it: of a task a
+    #: resume skips, the run reads it as the life the ids of the notices flow code sends again
+    #: take effect in, whose outcomes flow code then reads (`Pending.notify(..., id=)`). None in a
+    #: row of a release before it was recorded.
+    notices_life: int | None = None
     #: An id of this attempt's own, which no other attempt has (a uuid4, as hex), made as its row
     #: is: what marks a result an `Arrivals` gave (`arrivals.jsonl`'s `mark`), so that a resume
     #: takes a result from the record only when the task it skips gives the same attempt. A row of
@@ -466,7 +472,10 @@ class EmittedLogRow(RootModel[LifeBegan | RowEmitted | LifeEnded | QuestionAsked
 
 
 #: Why a refused notice of flow code was not sent (`runs.notices.Refusal`).
-_NOTICE_REFUSALS = "`ended`: the task's current life ended; `full`: it holds `max_notices` notices; `long`: past `max_notice_length`"
+_NOTICE_REFUSALS = (
+    "`ended`: the task's current life ended; `full`: it holds `max_notices` notices; `long`: past `max_notice_length`; "
+    "`reused`: flow code sent the life a notice of the same id with another text"
+)
 
 
 class QuestionNamed(RecordModel):
@@ -487,6 +496,11 @@ class NoticeSent(RecordModel):
         "person", description="who sent it: `person` (`contraagent notice send`) or `flow` (`Pending.notify`, `Ask.answer`)"
     )
     answers: QuestionNamed | None = Field(None, description="of an answer, the question it answers; absent for any other notice")
+    id: str | None = Field(
+        None,
+        description="the id flow code gave the notice (`Pending.notify(..., id=)`), which takes effect once in a life; "
+        "absent for a notice with none, a person's and an answer",
+    )
     at: str = _at()
 
 
@@ -513,6 +527,7 @@ class NoticeRefused(RecordModel):
         None, ge=0, description="the whole text's length in characters, when `text` holds only its first characters; absent otherwise"
     )
     answers: QuestionNamed | None = Field(None, description="of a refused answer, the question it answered; absent otherwise")
+    id: str | None = Field(None, description="the id flow code gave the notice; absent for a notice with none and an answer")
     at: str = _at()
 
 
@@ -598,6 +613,12 @@ class SpendLogRow(RecordModel):
 # --- the arrivals log --------------------------------------------------------
 
 
+class NoticeMarked(RecordModel):
+    """The mark of the outcome of a notice in the arrivals log: the notice it is of."""
+
+    notice: int = Field(ge=0, description="the number of the notice in its task's notices log, from 0")
+
+
 class ArrivalsLogRow(RecordModel):
     """One line of `runs/<run>/arrivals.jsonl`, the run's arrivals log (`runs.arrivals`): the
     `Arrivals` that the flow call `call` created as its `arrivals`-th gave the flow code an item
@@ -610,12 +631,21 @@ class ArrivalsLogRow(RecordModel):
     arrivals: int = Field(ge=0, description="the number of the `Arrivals` among those its flow call created, from 0")
     place: int = Field(ge=0, description="the place of the item among the items the `Arrivals` gave, from 0")
     key: str = Field(min_length=1, description="the key of the task the item is of")
-    row: int | None = Field(ge=0, description="the number of the row the task emitted, from 0, for a row; null for the task's result")
-    mark: str | Annotated[int, Field(ge=0)] | None = Field(
-        description="the attempt a result is of, or the life a row is in: of a result, the `attempt_id` of the journal row "
-        "the run made of that attempt (of a task a resume skipped, of its last journal row), a string; of a row, the life "
-        "of the task's emitted rows it is in, a number; null when the run knew none. A resume takes the item from the "
-        "record only when the task it skips gives that attempt, or that life",
+    row: int | None = Field(
+        ge=0, description="the number of the row the task emitted, from 0, for a row; null for the task's result and an outcome"
+    )
+    notice: int | None = Field(
+        None,
+        ge=0,
+        description="of the outcome of a notice flow code sent the task (`Pending.notify`), the notice's place among the "
+        "notices flow code sent the task in the invocation, from 0; absent for a row and a result",
+    )
+    mark: str | Annotated[int, Field(ge=0)] | NoticeMarked | None = Field(
+        description="what the item is of: of a result, the `attempt_id` of the journal row the run made of its attempt (of "
+        "a task a resume skipped, of its last journal row), a string; of a row, the life of the task's emitted rows it is "
+        'in, a number; of an outcome, the number of its notice in the task\'s notices log, as `{"notice": n}`; null when '
+        "the run knew none. A resume takes the item from the record only when the task it skips gives that attempt, or "
+        "that life, and an outcome once the run gave it and marks that notice",
     )
     at: str = Field(description="when the line was written, in ISO 8601")
 

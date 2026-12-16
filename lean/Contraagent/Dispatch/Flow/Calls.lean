@@ -533,10 +533,11 @@ theorem Numbered.advanced {s t : FlowDriverState} (h : Numbered s) (step : Advan
 
 theorem Numbered.addSource {s : FlowDriverState} (h : Numbered s) (id : Nat) (source : ArrivalSource) :
     Numbered (s.addSource id source) := by
-  rcases addSource_cases s id source with eq | ⟨a, key, _, _, _, _, eq⟩ <;> rw [eq]
+  rcases addSource_cases s id source with eq | ⟨a, key, _, _, _, _, ⟨_, eq⟩ | ⟨_, eq⟩⟩ <;> rw [eq]
   · exact h
   · exact ((h.same (s' := s.setArrivals id fun b => { b with sources := b.sources ++ [source], waiting := false }) rfl rfl rfl).ownWaited
       _ key).enqueue key
+  · exact h.same rfl rfl rfl
 
 theorem Numbered.addEach {s : FlowDriverState} (h : Numbered s) (id : Nat) (sources : List ArrivalSource) :
     Numbered (sources.foldl (fun t source => t.addSource id source) s) := by
@@ -613,6 +614,8 @@ theorem Reachable.numbered {replay : List (Key × Nat)} {s : FlowDriverState} (h
   | nextAsk call id _ ih => exact ih.same rfl rfl rfl
   | closeAsks id _ ih => exact ih.same rfl rfl rfl
   | answer key number _ ih => exact ih.same rfl rfl rfl
+  | awaitOutcome call handle key known _ ih => rw [awaitOutcome_only _ call handle key known]; exact ih.same rfl rfl rfl
+  | decided handles known _ ih => exact ih.same rfl rfl rfl
 
 /-- No two flow calls have one path, and so none have one id. -/
 theorem Reachable.calls_distinct {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s) :

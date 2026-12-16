@@ -25,9 +25,12 @@ against the code", which says how each is noted). In brief:
   noted in the step of the task call that made it, and of each cancel in the step that cancelled;
   the rows the logs gained up to the attach are compared together. An invocation that ends before
   the attach is not played.
-* A notice of flow code sent before the attach is held by the code and sent as it attaches, after
-  the queue took the tasks: what that send writes is noted in the step of its `notify`. A notice
-  of a person from another process is a step of its own as the next step begins.
+* A notice of flow code that the run holds is written as the queue reports its task's start, end
+  or deferral, in the step of that event. One held before the attach and written as the code
+  attaches, of a task whose end the description reported in an earlier step (the task call's or
+  the cancel's), answers its ticket in the step of its `notify` (`told`). The run's reads of a
+  notices log at the poll are steps of their own (`readNotices`). A notice of a person from another
+  process is a step of its own as the next step begins.
 * A poll of the code is one `poll` step for each row it gives the driver; the run's word that a
   task started, given inside the queue's pass, is a `started` step after it.
 * A reservation and a settle are steps of the runner's thread, and the row the code appends of
@@ -173,6 +176,7 @@ def blank_env() -> dict[str, Any]:
         "attemptIds": {},
         "beginFails": [],
         "beganWritten": [],
+        "placeFails": [],
     }
 
 
@@ -199,7 +203,7 @@ STEP_FIELDS: dict[str, Any] = {
     "arrivals": None,
     "sources": [],
     "source": None,
-    "id": "",
+    "id": None,
     "outcome": None,
     "waitS": 0,
     "session": "",
@@ -217,6 +221,7 @@ STEP_FIELDS: dict[str, Any] = {
     "life": 0,
     "written": True,
     "lost": [],
+    "handle": None,
 }
 
 
@@ -238,11 +243,21 @@ def journal_row(row: dict[str, Any]) -> dict[str, Any]:
         "notified": bool(row.get("notified")),
         "emittedLife": life,
         "attemptId": row.get("attempt_id", ""),
+        "noticesLife": run_module.notices_life(row),
     }
 
 
 def notice_row(row: dict[str, Any]) -> list[Any]:
-    """A row of a notices log as the player writes it (`Conformance.Notices.rowJson`)."""
+    """A row of a notices log as the player writes it (`Conformance.Notices.rowJson`): a row of a
+    notice with an id ends with `{"id": id}`."""
+    bare = _notice_bare(row)
+    if ("sent" in row or "refused" in row) and isinstance(row.get("id"), str):
+        return [*bare, {"id": row["id"]}]
+    return bare
+
+
+def _notice_bare(row: dict[str, Any]) -> list[Any]:
+    """A row of a notices log as the player writes it, but for its id."""
     if isinstance(row.get("sent"), str):
         sender = row.get("sender", "person")
         if "answers" in row:
@@ -421,9 +436,19 @@ def _spend_row(row: dict[str, Any]) -> dict[str, Any] | None:
     return {"key": key, what: usd(amount), **({"unknown": True} if unknown else {})}
 
 
+def item_json(item: Any) -> dict[str, Any]:
+    """An item of an `Arrivals` as the player writes it (`Conformance.Flow.itemJson`)."""
+    return {"key": item.key, "row": item.row, **({"notice": item.notice} if item.notice is not None else {})}
+
+
+def mark_json(mark: Any) -> Any:
+    """A mark as the player writes it (`Conformance.Flow.markJson`)."""
+    return {"notice": mark.number} if isinstance(mark, arrivals_log.NoticeMark) else mark
+
+
 def _arrival_row(row: dict[str, Any]) -> list[Any] | None:
     parsed = arrivals_log._parse(json.dumps(row))
-    return [parsed.call, parsed.arrivals, parsed.place, {"key": parsed.item.key, "row": parsed.item.row}, parsed.mark] if parsed else None
+    return [parsed.call, parsed.arrivals, parsed.place, item_json(parsed.item), mark_json(parsed.mark)] if parsed else None
 
 
 def found_spec(trace: Any, found: dict[str, Any]) -> dict[str, Any]:
@@ -535,7 +560,11 @@ class RunTrace:
         self.unmarkable: set[str] = set()
         self.task_steps: dict[str, Step] = {}  # by task id: the task call that made it
         self.cancel_steps: dict[str, Step] = {}  # by key: the step that cancelled it before the attach
-        self.held_steps: list[Step] = []  # the `notify` steps of the notices held before the attach, in order
+        # The `notify` steps of the notices held before the attach, each with its handle, in order.
+        self.held_steps: list[tuple[Step, int]] = []
+        self.wiring: Any = None
+        # By `Arrivals` id: its read before the attach that waited, which the attach woke (`woken`).
+        self.rewaits: dict[int, Step] = {}
         self.max_emitted: dict[str, int | None] = {}
         self.max_asks: dict[str, int | None] = {}
         self.caps: dict[str, tuple[int | None, int | None]] = {}
@@ -943,6 +972,19 @@ def install(rec: Recorder) -> None:
 
     rec._patch(notices_log, "send", send)
 
+    real_notices_notify = notices_log.notify
+
+    def notices_notify(log: Any, notes: Any, **kwargs: Any) -> Any:
+        """A write of notices of flow code (`runs.notices.notify`): in the step of the run's
+        `notify` or of the event that places them. The caps it is under are the task's."""
+        key = keyed(log, "notices")
+        trace = rec.current
+        if trace is not None and key is not None:
+            trace.caps[key] = (kwargs.get("max_notices"), kwargs.get("max_length"))
+        return real_notices_notify(log, notes, **kwargs)
+
+    rec._patch(notices_log, "notify", notices_notify)
+
     for name in ("close", "reopen", "end_line"):
 
         def changing(log: Any, real: Any = getattr(notices_log, name), name: str = name) -> Any:
@@ -958,35 +1000,58 @@ def install(rec: Recorder) -> None:
 
     real_notify = pipeline_module._Wiring.notify
 
-    def notify(self: Any, task: Task, text: str) -> None:
-        with rec.step("notify", "notice", key=task.key, text=text) as step:
+    def notify(self: Any, task: Task, text: str, id: str | None) -> int:
+        """A notice of flow code (`notify`): it answers its ticket when it has an id; one whose
+        append fails changes nothing (`notifyFailed`). One the code holds before the attach gets its
+        ticket as the attach places it (`attach`)."""
+        with rec.step("notify", "notice", key=task.key, text=text, id=id) as step:
+            try:
+                handle = real_notify(self, task, text, id)
+            except OSError:
+                if step is not None:
+                    step.op, step.fields = "notifyFailed", {}
+                raise
             trace = rec.current
-            if step is not None and trace is not None and not self._attached:  # held until the attach
-                trace.held_steps.append(step)
-            real_notify(self, task, text)
+            if step is not None and trace is not None:
+                ticket = self._notes[handle].ticket
+                step.answer = ticket if id is not None else None
+                if not trace.attached and ticket is None:
+                    trace.held_steps.append((step, handle))
+            return handle
 
     rec._patch(pipeline_module._Wiring, "notify", notify)
 
-    real_send_notice = pipeline_module._Wiring._send_notice
+    real_read_notices = pipeline_module._Wiring.read_notices
 
-    def send_notice(self: Any, task: Task, text: str) -> None:
-        """A held notice, sent as the code attaches: what it writes goes to the step of its
-        `notify`."""
-        trace = rec.current
-        if trace is None or rec.local_step() is not None or not trace.held_steps:
-            return real_send_notice(self, task, text)
-        with rec.lock:
-            step = trace.held_steps.pop(0)
-            trace.snapshot(Step("attach", "write"))  # nothing is written between steps
-            rec._local.step = step
-            try:
-                real_send_notice(self, task, text)
-            finally:
-                trace.snapshot(step)
-                rec._local.step = None
-        return None
+    def read_notices(self: Any, key: str) -> None:
+        """The run's read of a notices log: a step of its own at the poll (`readNotices`), part of
+        the step it is made in otherwise."""
+        with rec.step("readNotices", "notice", key=key):
+            real_read_notices(self, key)
 
-    rec._patch(pipeline_module._Wiring, "_send_notice", send_notice)
+    rec._patch(pipeline_module._Wiring, "read_notices", read_notices)
+
+    real_place = pipeline_module._Wiring.place
+
+    def place(self: Any, task: Task, *, ended: bool) -> None:
+        """The run writes the notices it holds for a task: an append that fails is the outside's
+        answer of the step it is made in (`placeFails`)."""
+        failed = self._run._failures.get(layout.NOTICES, 0)
+        real_place(self, task, ended=ended)
+        step = rec.local_step()
+        if step is not None and self._run._failures.get(layout.NOTICES, 0) > failed:
+            step.env["placeFails"].append(task.key)
+
+    rec._patch(pipeline_module._Wiring, "place", place)
+
+    real_wiring_init = pipeline_module._Wiring.__init__
+
+    def wiring_init(self: Any, *args: Any, **kwargs: Any) -> None:
+        real_wiring_init(self, *args, **kwargs)
+        if rec.current is not None:
+            rec.current.wiring = self
+
+    rec._patch(pipeline_module._Wiring, "__init__", wiring_init)
 
     # --- the emitted rows
 
@@ -1635,7 +1700,16 @@ def install_driver(rec: Recorder) -> None:
         def _source(self, source: Any) -> dict[str, Any]:
             if isinstance(source, flow_module.EmittedRows):
                 return {"rows": source.id, "result": None}
+            if isinstance(source, flow_module.SentNotice):
+                return {"rows": None, "result": None, "outcome": source.key, "place": source._place}
             return {"rows": None, "result": self._waits_for(source).key}
+
+        def _await_outcome(self, sent: Any) -> Any:
+            # The step is noted as the wait begins: the outcome when the run knows it, else null.
+            with rec.step("awaitOutcome", "driver", call=call_id(self), handle=sent._handle) as step:
+                if step is not None:
+                    step.answer = self._outcome_of(sent._handle)
+            return (yield from super()._await_outcome(sent))
 
         def arrivals(self, *sources: Any) -> Any:
             try:
@@ -1654,6 +1728,17 @@ def install_driver(rec: Recorder) -> None:
                 super()._add_source(made, source)
 
         def _next_arrival(self, made: Any) -> Any:
+            trace = rec.current
+            waited = trace.rewaits.pop(made._id, None) if trace is not None else None
+            got = self._traced_next_arrival(made)
+            step = trace.steps[-1] if trace is not None and trace.steps else None
+            if waited is not None and step is not None and step.op == "nextArrival" and isinstance(step.answer, dict):
+                if step.answer.get("notice") is not None:  # the read before the attach gave it
+                    waited.answer, step.dropped = step.answer, True
+                    waited.delta = merged(waited.delta, step.delta)
+            return got
+
+        def _traced_next_arrival(self, made: Any) -> Any:
             with rec.step("nextArrival", "driver", call=call_id(self), arrivals=made._id) as step:
                 try:
                     got = super()._next_arrival(made)
@@ -1667,7 +1752,7 @@ def install_driver(rec: Recorder) -> None:
                     elif isinstance(got, asyncio.Future):
                         step.answer = "waits"
                     else:
-                        step.answer = {"key": made._taken[-1].key, "row": made._taken[-1].row}
+                        step.answer = item_json(made._taken[-1])
                 return got
 
         def _close_arrivals(self, made: Any) -> None:
@@ -1739,6 +1824,7 @@ def install_driver(rec: Recorder) -> None:
             # with a question of a task a resume skipped got it as the description's task call gives
             # the task to the queue, before its read; its read is noted with the question it got.
             waiting = {asks._id: asks._taken for asks in self._asks if asks._waits()}
+            merging = [made for made in self._arrivals if made._waits()]
             with rec.lock:
                 trace.snapshot(Step("attach", "write"))  # nothing is written between steps
                 trace.attaching = True
@@ -1761,6 +1847,8 @@ def install_driver(rec: Recorder) -> None:
                         if step.op in ("end", "resume"):
                             break
                         step.block = True
+                    told(trace)
+                    woken(trace, [made._id for made in merging if not made._waits()])
             return None
 
     class Told(FlowTask):  # pyright: ignore[reportMissingTypeArgument]
@@ -1778,6 +1866,46 @@ def install_driver(rec: Recorder) -> None:
 
     rec._patch(pipeline_module, "FlowDriver", TracedDriver)
     rec._patch(flow_module, "FlowTask", Told)
+
+
+def told(trace: RunTrace) -> None:
+    """What the notices that the code held before the attach and wrote as it attached answer: of a
+    task whose end the description reported in an earlier step than the notice's `notify` (the
+    task call's or the cancel's), the description wrote the notice in that `notify` and read the
+    log, so the `notify` answers its ticket, when it has an id, and each wait for its outcome
+    before the attach answers the outcome."""
+    held, trace.held_steps = trace.held_steps, []
+    graph, wiring = trace.graph, trace.wiring
+    if graph is None or wiring is None:
+        return
+    for step, handle in held:
+        note = wiring._notes[handle]
+        node = graph._by_key.get(note.key)
+        if note.ticket is None or node is None:
+            continue
+        task_id = graph.task_of(node).id
+        at = trace.steps.index(step)
+        if not any(e[0] in ("end", "deferred") and e[1] == task_id for s in trace.steps[:at] for e in s.events):
+            continue
+        if note.id is not None:
+            step.answer = note.ticket
+        for later in trace.steps[at + 1 :]:
+            if later.op == "awaitOutcome" and later.fields.get("handle") == handle and later.answer is None:
+                later.answer = wiring.outcome_of(handle)
+
+
+def woken(trace: RunTrace, ids: list[int]) -> None:
+    """The `Arrivals` that waited as the code attached and that the attach woke, as it wrote the
+    notices the code held: the last read of each before the attach waited, and the description,
+    which wrote them in their `notify`, gave there the outcome the code gives at the next read
+    (`_next_arrival`), which is then no step of its own."""
+    for made in ids:
+        for step in reversed(trace.steps):
+            if step.op in ("end", "resume"):
+                break
+            if step.op == "nextArrival" and step.fields.get("arrivals") == made and step.answer == "waits":
+                trace.rewaits[made] = step
+                break
 
 
 def end_invocation(trace: RunTrace) -> None:
@@ -1807,6 +1935,9 @@ def end_invocation(trace: RunTrace) -> None:
     trace.ended = state
     if trace.driver is not None:
         state = {**state, "driver": driver_state(trace.driver)}
+        wiring = trace.wiring
+        if wiring is not None and any(note.id is not None for note in wiring._notes):
+            state["driver"]["notes"] = notes_state(trace, wiring)
     spend = run._spend
     trace.states.append({**state, "spent": usd(spend.spent) or 0, "held": {k: usd(v) or 0 for k, v in spend.held.items()}})
     box = queue.time_box if queue is not None else None
@@ -1830,9 +1961,21 @@ def end_invocation(trace: RunTrace) -> None:
     )
     trace.queue, trace.driver, trace.graph = None, None, None
     trace.attached = False
-    trace.task_steps, trace.cancel_steps, trace.held_steps = {}, {}, []
+    trace.task_steps, trace.cancel_steps, trace.held_steps, trace.wiring, trace.rewaits = {}, {}, [], None, {}
     trace.steps.append(Step("end", "end"))
     trace.complete = True
+
+
+def notes_state(trace: RunTrace, wiring: Any) -> list[list[Any]]:
+    """Each notice flow code sent in the invocation, `[key, id, ticket, outcome]`, the outcome its
+    ticket has in the whole of its key's notices log as it is (`outcomeOf`)."""
+    out: list[list[Any]] = []
+    for note in wiring._notes:
+        outcome = None
+        if note.ticket is not None:
+            outcome = notices_log.read(notices_log.path_of(trace.run_dir, note.key)).outcome(note.ticket)
+        out.append([note.key, note.id, note.ticket, outcome])
+    return out
 
 
 def driver_state(driver: Any) -> dict[str, Any]:
@@ -1843,8 +1986,7 @@ def driver_state(driver: Any) -> dict[str, Any]:
         "calls": [[c.id, c.state] for c in driver.calls.values()],
         "rows": [[r.id, r.key, list(r.numbers), r.state] for r in driver._emitted_rows],
         "arrivalsMade": [
-            [m._id, m._call.id, m._number, [{"key": i.key, "row": i.row} for i in m._taken], m._follows, m.state, m._waits()]
-            for m in driver._arrivals
+            [m._id, m._call.id, m._number, [item_json(i) for i in m._taken], m._follows, m.state, m._waits()] for m in driver._arrivals
         ],
         "asksGiven": dict(driver._asks_given),
         "asksMade": [[a._id, a.key, list(a.numbers), a.state, a._waits()] for a in driver._asks],
@@ -2138,6 +2280,7 @@ def _same_state(record: dict[str, Any], lean: dict[str, Any], code: dict[str, An
             "asksGiven": (dict(lean["asksGiven"]), driver["asksGiven"]),
             "asksMade": (lean["asksMade"], driver["asksMade"]),
             "answered": (lean["answered"], driver["answered"]),
+            "notes": (lean.get("notes"), driver.get("notes")),
         }
     for name, (a, b) in pairs.items():
         if a != b:

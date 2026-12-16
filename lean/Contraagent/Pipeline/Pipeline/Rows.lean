@@ -173,10 +173,19 @@ theorem extends_withNotices {cfg : PipelineConfig} (s : PipelineState) (key : Ke
     Extends cfg s (s.withNotices cfg key change) :=
   Extends.same rfl rfl rfl
 
+/-- A notice of flow code changes no emitted rows. -/
+theorem extends_notify {cfg : PipelineConfig} (s : PipelineState) (key : Key) (id : Option String) (text : String) :
+    Extends cfg s (s.notify cfg key id text) := by
+  rcases notify_cases cfg s key id text with is | is <;> rw [is] <;> exact Extends.same rfl rfl rfl
+
 theorem extends_finishLife {cfg : PipelineConfig} (s : PipelineState) (key : Key) : Extends cfg s (s.finishLife cfg key) :=
   extends_withEmitted s key _
 
 theorem Extends.mark {cfg : PipelineConfig} {s t : PipelineState} (h : Extends cfg s t) (key : Key) (rows : Nat) : Extends cfg s (t.mark key rows) :=
+  h.trans (Extends.same rfl rfl rfl)
+
+theorem Extends.place {cfg : PipelineConfig} {s t : PipelineState} (h : Extends cfg s t) (key : Key) {fails : Bool} :
+    Extends cfg s (t.place cfg key fails) :=
   h.trans (Extends.same rfl rfl rfl)
 
 theorem Extends.unmark {cfg : PipelineConfig} {s t : PipelineState} (h : Extends cfg s t) (key : Key) : Extends cfg s (t.unmark key) :=
@@ -196,15 +205,15 @@ theorem extends_handle (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineS
     simp only [handle]
     split
     · split
-      · exact extends_withEmitted s task.key _
-      · exact Extends.refl s
-    refine Extends.mark ?_ _ _
+      · exact (extends_withEmitted s task.key _).place _
+      · exact (Extends.refl s).place _
+    refine (Extends.mark ?_ _ _).place _
     split
     · exact (extends_withEmitted s task.key (fun log => (Emitted.begin log).1)).trans (Extends.same rfl rfl rfl)
     · exact Extends.refl s
   | result result attempt => exact Extends.same rfl rfl rfl
-  | ended result attempt => exact ((extends_finishLife s _).trans (extends_withNotices _ _ _)).unmarkEnded _
-  | deferred task cause => exact ((extends_finishLife s _).trans (extends_withNotices _ _ _)).unmarkDeferred _
+  | ended result attempt => exact (((extends_finishLife s _).trans (extends_withNotices _ _ _)).unmarkEnded _).place _
+  | deferred task cause => exact (((extends_finishLife s _).trans (extends_withNotices _ _ _)).unmarkDeferred _).place _
   | finished result => exact Extends.same rfl rfl rfl
   | asked task number =>
     show Extends cfg s (s.wakeAnswered cfg task.key number)
@@ -232,7 +241,7 @@ theorem extends_cancelOne (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipeli
   unfold cancelOne
   dsimp only
   split
-  · exact (extends_withQueue cfg env s _).trans (extends_withNotices _ _ _)
+  · exact ((extends_withQueue cfg env s _).trans (extends_withNotices _ key Notices.close)).trans (Extends.same rfl rfl rfl)
   · exact extends_withQueue cfg env s _
 
 theorem extends_cancelEach (cfg : PipelineConfig) (env : PipelineEnv) :
@@ -302,7 +311,7 @@ theorem QueueStarts.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : s.
   unfold PipelineState.cancelOne
   dsimp only
   split
-  · exact moved.later rfl (extends_withNotices _ _ _)
+  · exact moved.later rfl ((extends_withNotices _ key Notices.close).trans (Extends.same rfl rfl rfl))
   · exact moved
 
 theorem QueueStarts.cancelEach (cfg : PipelineConfig) (env : PipelineEnv) :
@@ -362,7 +371,7 @@ theorem Reachable.starts {cfg : PipelineConfig} {began : PipelineState} {ids : L
   | emit key attempt session _ _ _ ih => exact ih.later rfl (extends_emit _ _ _ _ _)
   | poll key _ _ _ ih => exact ih.later (by unfold PipelineState.poll; split <;> (try split) <;> rfl) (extends_poll _ _)
   | personNotice key text _ ih => exact ih.later rfl (extends_withNotices _ _ _)
-  | notify key text _ ih => exact ih.later rfl (extends_withNotices _ _ _)
+  | notify key id text _ ih => exact ih.later (notify_queue _ _ _ _ _) (extends_notify _ _ _ _)
   | reserve _ _ _ _ ih => exact ih
   | settle _ _ _ _ ih => exact ih
   | question key _ _ _ _ _ _ ih => exact ih.later rfl (extends_withEmitted _ _ _)
@@ -376,6 +385,8 @@ theorem Reachable.starts {cfg : PipelineConfig} {began : PipelineState} {ids : L
   | iterateAsks env _ _ _ _ ih => exact ih.drive env _ _
   | nextAsk env _ _ _ ih => exact ih.drive env _ _
   | closeAsks env _ _ ih => exact ih.drive env _ _
+  | awaitOutcome env _ _ _ _ _ _ ih => exact ih.drive env _ _
+  | readNotices _ _ ih => exact ih.later rfl (Extends.same rfl rfl rfl)
   | resume env appending _ _ _ _ => exact QueueState.starts_empty (Accepted _ cfg)
 
 /-- In every state a run reaches, a task whose result the queue's log shows `skipped` is one the
@@ -672,6 +683,26 @@ theorem RowsOk.withNotices {cfg : PipelineConfig} {log : List QueueEvent} {s : P
     (change : List NoticeRow → List NoticeRow) : RowsOk cfg log (s.withNotices cfg key change) :=
   ⟨h.given, h.polled, h.quiet, h.counts, h.came, h.started, h.polledOnce, h.ended.withNotices cfg key change, h.asked⟩
 
+/-- The run's read of a notices log changes nothing of the driver but its waits for an outcome, the
+outcomes it gives and the `Arrivals` it wakes. -/
+theorem RowsOk.readNotices {cfg : PipelineConfig} {log : List QueueEvent} {s : PipelineState} (h : RowsOk cfg log s)
+    (key : Key) : RowsOk cfg log (s.readNotices cfg key) :=
+  ⟨h.given, h.polled, h.quiet, h.counts, h.came, h.started, h.polledOnce, h.ended.same rfl rfl, h.asked⟩
+
+theorem RowsOk.place {cfg : PipelineConfig} {log : List QueueEvent} {s : PipelineState} (h : RowsOk cfg log s) (key : Key)
+    {fails : Bool} : RowsOk cfg log (s.place cfg key fails) := by
+  rcases place_cases cfg s key fails with ⟨_, is⟩ | ⟨_, is⟩ <;> rw [is]
+  · refine RowsOk.readNotices ?_ key
+    exact h.same rfl rfl rfl rfl rfl
+  · refine RowsOk.readNotices ?_ key
+    exact (h.withNotices key _).same rfl rfl rfl rfl rfl
+
+theorem RowsOk.notify {cfg : PipelineConfig} {log : List QueueEvent} {s : PipelineState} (h : RowsOk cfg log s) (key : Key)
+    (id : Option String) (text : String) : RowsOk cfg log (s.notify cfg key id text) := by
+  rcases notify_cases cfg s key id text with is | is <;> rw [is] <;> refine RowsOk.readNotices ?_ key
+  · exact h.same rfl rfl rfl rfl rfl
+  · exact (h.withNotices key _).same rfl rfl rfl rfl rfl
+
 /-- The task of `key` starts and begins a new life of its emitted rows, when the key has no
 `polled` entry and no result of it is `skipped`. -/
 theorem RowsOk.begin {cfg : PipelineConfig} {log : List QueueEvent} {s : PipelineState} (h : RowsOk cfg log s) (key : Key) (event : QueueEvent)
@@ -859,23 +890,28 @@ theorem RowsOk.handle {cfg : PipelineConfig} {L seen : List QueueEvent} {s : Pip
   | throttle => exact mono
   | result result attempt => exact mono.same rfl rfl rfl rfl rfl
   | ended result attempt =>
-    exact RowsOk.same (s := (s.finishLife cfg result.task.key).withNotices cfg result.task.key Notices.close)
-      ((mono.finishLife _).withNotices _ _) rfl rfl rfl rfl rfl
+    exact (RowsOk.same (s := (s.finishLife cfg result.task.key).withNotices cfg result.task.key Notices.close)
+      (t := ((s.finishLife cfg result.task.key).withNotices cfg result.task.key Notices.close).unmarkEnded result.task.key)
+      ((mono.finishLife _).withNotices _ _) rfl rfl rfl rfl rfl).place _
   | deferred task cause =>
-    exact RowsOk.same (s := (s.finishLife cfg task.key).withNotices cfg task.key Notices.close)
-      ((mono.finishLife _).withNotices _ _) rfl rfl rfl rfl rfl
+    exact (RowsOk.same (s := (s.finishLife cfg task.key).withNotices cfg task.key Notices.close)
+      (t := ((s.finishLife cfg task.key).withNotices cfg task.key Notices.close).unmarkDeferred task.key)
+      ((mono.finishLife _).withNotices _ _) rfl rfl rfl rfl rfl).place _
   | start task attempt running slots =>
     simp only [PipelineState.handle]
     split
     · rename_i failed
       split
-      · refine mono.began task.key ?_
+      · refine (mono.began task.key ?_).place _
         simp only [Bool.and_eq_true, unbegun, Option.isNone_iff_eq_none] at failed
         rw [failed.1.2]
         rfl
-      · exact mono
-    refine RowsOk.same (s := if s.unbegun cfg task.key then
-      (s.withEmitted cfg task.key fun log => (Emitted.begin log).1).withPolled task.key 0 else s) ?_ rfl rfl rfl rfl rfl
+      · exact mono.place _
+    refine (RowsOk.same (s := if s.unbegun cfg task.key then
+      (s.withEmitted cfg task.key fun log => (Emitted.begin log).1).withPolled task.key 0 else s)
+      (t := (if s.unbegun cfg task.key then
+        (s.withEmitted cfg task.key fun log => (Emitted.begin log).1).withPolled task.key 0 else s).mark task.key
+        (journalRows cfg.format s.journal).length) ?_ rfl rfl rfl rfl rfl).place _
     split
     · rename_i first
       refine h.begin task.key _ ⟨task, attempt, running, slots, rfl, rfl⟩ ?_ ?_
@@ -955,7 +991,7 @@ theorem RowsOk.cancelOne {cfg : PipelineConfig} {L : List QueueEvent} {s : Pipel
   dsimp only at within ⊢
   by_cases marked : s.cancelsRunning key = true
   · simp only [marked, ↓reduceIte] at within ⊢
-    exact (h.withQueue env (cancel_suffix _ _ _) logOk within).withNotices _ _
+    exact ((h.withQueue env (cancel_suffix _ _ _) logOk within).withNotices _ _).readNotices _
   · simp only [marked, Bool.false_eq_true, ↓reduceIte] at within ⊢
     exact h.withQueue env (cancel_suffix _ _ _) logOk within
 
@@ -1386,7 +1422,7 @@ theorem Reachable.rows {cfg : PipelineConfig} {began : PipelineState} {ids : Lis
     rw [queue]
     exact rows.poll key fresh
   | personNotice key text reached ih => intro apart; exact (ih reached apart).withNotices _ _
-  | notify key text reached ih => intro apart; exact (ih reached apart).withNotices _ _
+  | notify key id text reached ih => intro apart; rw [notify_queue]; exact (ih reached apart).notify key id text
   | reserve _ _ reached _ ih => intro apart; exact { ih reached apart with }
   | settle _ _ reached _ ih => intro apart; exact { ih reached apart with }
   | @question _ _ s key attempt session same reached runs _ ih =>
@@ -1425,6 +1461,12 @@ theorem Reachable.rows {cfg : PipelineConfig} {began : PipelineState} {ids : Lis
     exact RowsOk.drive cfg env _
       ((ih reached apart).sameRows (FlowDriverState.AsksOnly.frame (FlowDriverState.closeAsks_only _ _)).toSameRows)
       (reachedRows.logOk apart) (List.suffix_refl _)
+  | @awaitOutcome _ _ s env call i note reached _ _ ih =>
+    intro apart
+    exact RowsOk.drive cfg env _
+      ((ih reached apart).sameRows (FlowDriverState.OutcomesOnly.frame (FlowDriverState.awaitOutcome_only _ _ _ _ _)).toSameRows)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | readNotices key reached ih => intro apart; exact (ih reached apart).readNotices key
   | resume env appending _ _ _ _ => intro _; exact rowsOk_fresh _ _ rfl rfl (resume_logsEnded cfg env appending _)
 
 /-! ## A skipped task's rows -/

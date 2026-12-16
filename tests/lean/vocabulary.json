@@ -10,6 +10,8 @@
   "partial",
   "cancelled",
   "asked"],
+ "noticeRefusals": ["ended", "full", "long", "reused"],
+ "noticeOutcomes": ["handed", "untaken", "ended", "full", "long", "reused"],
  "launchStops":
  ["completed",
   "timeout",

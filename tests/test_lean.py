@@ -9,6 +9,7 @@ from pathlib import Path
 
 import contraagent._internal.dispatch.task as task_module
 from contraagent._internal.backends.launch import Stop
+from contraagent._internal.runs import notices
 
 ROOT = Path(__file__).resolve().parents[1]
 SPECIFICATION = ROOT / "lean" / "Contraagent"
@@ -77,6 +78,16 @@ def test_the_stops_of_a_launch_are_those_launch_py_names():
     assert vocabulary["launchStops"] == [stop.value for stop in Stop], (
         "the stops of a launch in lean/Contraagent/Backends/Launch.lean (`launchStops`) and the members of `Stop` in "
         "backends/launch.py differ; after changing the Lean file, rewrite tests/lean/vocabulary.json in lean/: "
+        "lake exe contraagent-lean vocabulary > ../tests/lean/vocabulary.json"
+    )
+
+
+def test_the_refusals_and_the_outcomes_of_a_notice_are_those_notices_py_names():
+    vocabulary = json.loads(VOCABULARY.read_text(encoding="utf-8"))
+    assert (vocabulary["noticeRefusals"], vocabulary["noticeOutcomes"]) == (list(notices.REFUSALS), list(notices.OUTCOMES)), (
+        "the refusals and the outcomes of a notice in lean/Contraagent/Runs/Notices.lean (`NoticeRefusal`, "
+        "`NoticeOutcome`, as Conformance/Notices.lean names them) and `Refusal`, `Outcome` of runs/notices.py differ; "
+        "after changing the Lean file, rewrite tests/lean/vocabulary.json in lean/: "
         "lake exe contraagent-lean vocabulary > ../tests/lean/vocabulary.json"
     )
 

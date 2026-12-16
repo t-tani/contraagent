@@ -10,8 +10,7 @@ A Python task's function runs on a thread, which cannot be stopped; it reads its
 (`cancelOne_running`).
 
 The log then stays closed as long as the marked task runs (`Reachable.cancel_closed`): only a
-task of the key that is queued begins a new life, or a notice of flow code while the queue's log
-tells of no task of the key as queued, and in an invocation a key is queued once at most
+task of the key that is queued begins a new life, and in an invocation a key is queued once at most
 (`Reachable.queued_once`), since the graph holds one task of each key, with the one id
 `uuid4` made for it, and the queue accepts a task of an id once. A task the queue marked stays
 marked while it runs, and no queued task is marked (`Reachable.unmarked`). So every later take
@@ -85,41 +84,6 @@ theorem Reachable.queued_once {cfg : PipelineConfig} {began : PipelineState} {id
 
 /-! ## A closed log stays closed -/
 
-theorem noticeStep_closed (key : Key) :
-    ∀ (events : List QueueEvent) (log : List NoticeRow), Notices.closed log = true → queuedOf key events = 0 →
-      Notices.closed (events.foldl (noticeStep key) log) = true := by
-  intro events
-  induction events with
-  | nil => intro log ended _; exact ended
-  | cons event rest ih =>
-    intro log ended none
-    have restNone : queuedOf key rest = 0 := by
-      have := queuedOf_append key [event] rest
-      simp only [List.cons_append, List.nil_append] at this
-      omega
-    refine ih _ ?_ restNone
-    cases event with
-    | queued task =>
-      simp only [noticeStep]
-      split
-      · rename_i same
-        have : queuedOf key [QueueEvent.queued task] = 1 := by simp [queuedOf, same]
-        have := queuedOf_append key [QueueEvent.queued task] rest
-        simp only [List.cons_append, List.nil_append] at this
-        omega
-      · exact ended
-    | ended result attempt =>
-      simp only [noticeStep]
-      split
-      · exact Notices.closed_close _
-      · exact ended
-    | deferred task cause =>
-      simp only [noticeStep]
-      split
-      · exact Notices.closed_close _
-      · exact ended
-    | _ => exact ended
-
 theorem send_closed_stays (sender : NoticeSender) (text : String) (maxNotices maxLength : Option Nat)
     {log : List NoticeRow} (ended : Notices.closed log = true) :
     Notices.closed (Notices.send sender text maxNotices maxLength log).1 = true := by
@@ -160,8 +124,8 @@ theorem CancelClosed.withQueue {cfg : PipelineConfig} {s : PipelineState} (h : C
   rw [withQueue_running] at mem
   obtain ⟨old, held, _, okey, omark⟩ := moved.marked reached.unmarked mem mark
   have closed := h old held omark
-  rw [withQueue_noticesOf cfg env s ended, ← okey]
-  refine noticeStep_closed _ _ _ closed ?_
+  rw [← okey]
+  refine (withQueue_noticesOf cfg env s ended q old.task.key).closed closed ?_
   have grew := addedEvents_suffix moved.log
   have total := queuedOf_suffix old.task.key final
   have before : 1 ≤ queuedOf old.task.key s.queue.log := by
@@ -218,14 +182,11 @@ theorem CancelClosed.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : C
       simp only [↓reduceIte]
       rw [QueueState.cancel_running _ s.queue key found runs]
       intro e mem mark
-      rw [withNotices_noticesOf (ended.withQueue cfg env _) _ _ _ Notices.close_grows]
+      rw [readNotices_noticesOf, withNotices_noticesOf (ended.withQueue cfg env _) _ _ _ Notices.close_grows]
       split
       · exact Notices.closed_close _
       · rename_i other
-        rw [withQueue_noticesOf cfg env s ended]
-        unfold addedEvents
-        dsimp only
-        simp only [Nat.sub_self, List.take_zero, List.reverse_nil, List.foldl_nil]
+        rw [withQueue_running_noticesOf cfg env s ended]
         change e ∈ (s.withQueue cfg env _).queue.running at mem
         rw [withQueue_running] at mem
         obtain ⟨r, held, rfl⟩ := List.mem_map.mp mem
@@ -241,9 +202,7 @@ theorem CancelClosed.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : C
       simp only [Bool.false_eq_true, ↓reduceIte]
       rw [QueueState.cancel_idle _ s.queue key found runs]
       intro e mem mark
-      rw [withQueue_noticesOf cfg env s ended]
-      unfold addedEvents
-      simp only [Nat.sub_self, List.take_zero, List.reverse_nil, List.foldl_nil]
+      rw [withQueue_noticesOf_quiet cfg env s ended s.queue rfl]
       change e ∈ (s.withQueue cfg env _).queue.running at mem
       rw [withQueue_running] at mem
       exact h e mem mark
@@ -440,22 +399,12 @@ theorem Reachable.cancel_closed {cfg : PipelineConfig} {began : PipelineState} {
     intro apart
     exact (ih apart).withNotices reached.logsEnded key _ (Notices.send_grows _ _ _ _)
       fun ended => send_closed_stays _ _ _ _ ended
-  | @notify _ _ s key text reached ih =>
-    -- A marked task runs, so the queue's log tells of its task as queued: the notice begins no
-    -- new life.
-    intro apart e mem mark
-    unfold PipelineState.notify at mem ⊢
-    change e ∈ s.queue.running at mem
-    rw [withNotices_noticesOf reached.logsEnded _ _ _ (notifyChange_grows cfg s key text)]
-    split
-    · rename_i same
-      subst same
-      obtain ⟨task, _, tkey, told⟩ := reached.components.queue.accepted e (List.mem_append_right _ mem)
-      have told : 1 ≤ queuedOf e.task.key s.queue.log := queuedOf_pos told tkey
-      unfold PipelineState.notifyChange
-      rw [ite_eq_right (show ¬queuedOf e.task.key s.queue.log = 0 by omega)]
-      exact send_closed_stays _ _ _ _ (ih apart e mem mark)
-    · exact ih apart e mem mark
+  | @notify _ _ s key id text reached ih =>
+    intro apart
+    rcases notify_cases cfg s key id text with is | is <;> rw [is]
+    · exact ih apart
+    · exact (ih apart).withNotices reached.logsEnded key _ (Notices.notify_grows _ _ _ _ _)
+        fun ended => by rw [Notices.notify_closed]; exact ended
   | reserve _ _ _ _ ih => intro apart; exact ih apart
   | settle _ _ _ _ ih => intro apart; exact ih apart
   | question _ _ _ _ _ _ _ ih => intro apart; exact ih apart
@@ -480,6 +429,11 @@ theorem Reachable.cancel_closed {cfg : PipelineConfig} {began : PipelineState} {
     intro apart
     exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
       ((Reachable.closeAsks env id reached).queued_once apart)
+  | awaitOutcome env call i note reached held holds ih =>
+    intro apart
+    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
+      ((Reachable.awaitOutcome env call i note reached held holds).queued_once apart)
+  | readNotices key reached ih => intro apart; exact ih apart
   | resume _ _ _ _ _ => intro _ e mem; cases mem
 
 /-! ## What a cancel of a running task does -/
@@ -509,7 +463,7 @@ theorem cancelOne_running (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipeli
     · simp only [isKey, Bool.false_eq_true, ↓reduceIte] at its ⊢
       simp at isKey
       exact absurd its isKey
-  · rw [withNotices_noticesOf (ended.withQueue cfg env _) _ _ _ Notices.close_grows]
+  · rw [readNotices_noticesOf, withNotices_noticesOf (ended.withQueue cfg env _) _ _ _ Notices.close_grows]
     simp only [↓reduceIte]
     exact Notices.closed_close _
 

@@ -138,9 +138,10 @@ theorem setArrivals_sameAsks (s : FlowDriverState) (id : Nat) (change : Arrivals
 
 theorem addSource_sameAsks (s : FlowDriverState) (id : Nat) (source : ArrivalSource) :
     SameAsks s (s.addSource id source) := by
-  rcases addSource_cases s id source with eq | ⟨a, key, _, _, _, _, eq⟩ <;> rw [eq]
+  rcases addSource_cases s id source with eq | ⟨a, key, _, _, _, _, ⟨_, eq⟩ | ⟨_, eq⟩⟩ <;> rw [eq]
   · exact SameAsks.refl s
   · exact (setArrivals_sameAsks _ _ _).trans ((ownWaited_sameAsks _ _ _).trans (enqueue_sameAsks _ _))
+  · exact setArrivals_sameAsks _ _ _
 
 theorem addEach_sameAsks (s : FlowDriverState) (id : Nat) (sources : List ArrivalSource) :
     SameAsks s (sources.foldl (fun t source => t.addSource id source) s) := by
@@ -758,6 +759,11 @@ theorem Reachable.asksAgree {replay : List (Key × Nat)} {s : FlowDriverState} (
   | nextAsk call id _ ih => exact tamed ih (AsksOnly.frame (nextAsk_only _ call id)).toSameRows (·.nextAsk call id)
   | closeAsks id _ ih => exact tamed ih (AsksOnly.frame (closeAsks_only _ id)).toSameRows (·.closeAsks id)
   | answer key number _ ih => exact tamed ih (AsksOnly.frame (answer_only _ key number)).toSameRows (·.answer key number)
+  | @awaitOutcome s call handle key known _ ih =>
+    have a := (awaitOutcome_only s call handle key known).asks
+    exact same ih (OutcomesOnly.frame (awaitOutcome_only _ call handle key known)).toSameRows
+      ⟨a.1, a.2.1, a.2.2.1, a.2.2.2⟩
+  | decided handles known _ ih => exact same ih (DecidedOnly.frame (decided_only _ handles known)).toSameRows ⟨rfl, rfl, rfl, rfl⟩
 
 /-! ## What holds of the questions -/
 

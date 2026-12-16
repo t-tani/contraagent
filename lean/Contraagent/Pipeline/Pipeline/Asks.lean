@@ -44,9 +44,10 @@ hands that answer as its session asks.
 `answer_not_live`, `Reachable.skipped_answers_refused`: an answer of flow code to a question of a
 life that ended, or of a task a resume skipped, is recorded refused with its question and sent to no
 life, so the tool hands it to no session; the notices log of a skipped task gains no answer in the
-invocation. `Reachable.skipped_sends_refused`: once the queue reported the end of a task a resume
-skipped, a notice of flow code to it is refused too (`Reachable.ended_notify_refused`), and neither
-changes what the flow reads.
+invocation. `Reachable.skipped_sends_unhanded`: once the queue reported the end of a task a resume
+skipped, a notice of flow code to it adds no notice to its log either: it is refused, or its ticket is
+that of the notice of its id that the life of the task's record holds (`Reachable.ended_notify`), and
+neither changes what the flow reads.
 
 `Reachable.skipped_asks`, `Invocations.skipped_asks`: of a task a resume skipped, the questions its
 recorded life asked reach the flow code as that life asked them: the key's last row is a row the
@@ -90,13 +91,13 @@ namespace PipelineState
 
 /-- Rows none of which is an answer of flow code sent. -/
 def NoAnswer (rows : List NoticeRow) : Prop :=
-  ∀ text q, NoticeRow.sent .flow text (some q) ∉ rows
+  ∀ text q id, NoticeRow.sent .flow text (some q) id ∉ rows
 
 theorem noAnswer_append {a b : List NoticeRow} (first : NoAnswer a) (second : NoAnswer b) : NoAnswer (a ++ b) := by
-  intro text q mem
+  intro text q id mem
   rcases List.mem_append.mp mem with old | new
-  · exact first text q old
-  · exact second text q new
+  · exact first text q id old
+  · exact second text q id new
 
 /-- `t` is `s` after a change that sends no answer: each key's notices log is that of `s` with rows
 after it, none an answer sent; the life of a key's emitted rows that began in the invocation stays
@@ -108,7 +109,7 @@ structure AnswerFrame (cfg : PipelineConfig) (s t : PipelineState) : Prop where
   ended : t.LogsEnded
 
 theorem AnswerFrame.refl {cfg : PipelineConfig} (s : PipelineState) (ended : s.LogsEnded) : AnswerFrame cfg s s :=
-  ⟨fun _ => ⟨[], by simp, fun _ _ mem => nomatch mem⟩, fun _ _ is => ⟨is, Nat.le_refl _⟩, ended⟩
+  ⟨fun _ => ⟨[], by simp, fun _ _ _ mem => nomatch mem⟩, fun _ _ is => ⟨is, Nat.le_refl _⟩, ended⟩
 
 theorem AnswerFrame.trans {cfg : PipelineConfig} {s t u : PipelineState} (first : AnswerFrame cfg s t)
     (second : AnswerFrame cfg t u) : AnswerFrame cfg s u := by
@@ -130,7 +131,7 @@ theorem AnswerFrame.same {cfg : PipelineConfig} {s t : PipelineState} (ended : s
     unfold lifeOf
     have := polled key
     cases ht : t.polled.lookup key <;> cases hs : s.polled.lookup key <;> simp_all
-  refine ⟨fun key => ⟨[], by simp [noticesOf, noticesLog, notices], fun _ _ mem => nomatch mem⟩,
+  refine ⟨fun key => ⟨[], by simp [noticesOf, noticesLog, notices], fun _ _ _ mem => nomatch mem⟩,
     fun key life is => ⟨by rw [lives]; exact is, by rw [em]; exact Nat.le_refl _⟩, ended.same notices emitted⟩
 
 /-- A change of one key's notices log that appends no answer sent. -/
@@ -142,7 +143,7 @@ theorem AnswerFrame.withNotices {cfg : PipelineConfig} {s : PipelineState} (ende
   rw [noticesOf_change ended cfg key other change grows]
   split
   · rename_i same; subst same; exact quiet
-  · exact ⟨[], by simp, fun _ _ mem => nomatch mem⟩
+  · exact ⟨[], by simp, fun _ _ _ mem => nomatch mem⟩
 
 /-- A change of one key's emitted rows log that keeps the current life of a key whose life began in
 the invocation, with at least the questions it held. -/
@@ -152,7 +153,7 @@ theorem AnswerFrame.withEmitted {cfg : PipelineConfig} {s : PipelineState} (ende
       Emitted.currentLife (change (s.emittedOf cfg key)) = some life
         ∧ (Emitted.asksOf life (s.emittedOf cfg key)).length ≤ (Emitted.asksOf life (change (s.emittedOf cfg key))).length) :
     AnswerFrame cfg s (s.withEmitted cfg key change) := by
-  refine ⟨fun other => ⟨[], by simp only [List.append_nil]; rfl, fun _ _ mem => nomatch mem⟩,
+  refine ⟨fun other => ⟨[], by simp only [List.append_nil]; rfl, fun _ _ _ mem => nomatch mem⟩,
     fun other life is => ?_, ended.withEmitted cfg key change⟩
   have em := emittedOf_change ended cfg key other change grows
   by_cases same : other = key
@@ -176,6 +177,24 @@ theorem AnswerFrame.withEmitted {cfg : PipelineConfig} {s : PipelineState} (ende
       rw [em]; simp [same]
     rw [lv, em]; simp only [same, ↓reduceIte]
     exact ⟨is, Nat.le_refl _⟩
+
+/-- Rows a notice of flow code with an id appends are no answers. -/
+theorem noAnswer_of_notify {rows : List NoticeRow} (h : ∀ row ∈ rows, NotifyRow row) : NoAnswer rows := by
+  intro text q id mem
+  rcases h _ mem with ⟨_, _, is⟩ | ⟨_, _, _, _, is⟩ <;> cases is
+
+/-- The run places the notices it holds for a key: rows that are no answers. -/
+theorem AnswerFrame.place {cfg : PipelineConfig} {s : PipelineState} (ended : s.LogsEnded) (key : Key) {fails : Bool} :
+    AnswerFrame cfg s (s.place cfg key fails) := by
+  rcases place_cases cfg s key fails with ⟨_, is⟩ | ⟨_, is⟩ <;> rw [is]
+  · exact AnswerFrame.same ended rfl rfl fun _ => rfl
+  have placed := AnswerFrame.withNotices (cfg := cfg) ended key (fun log =>
+      (placeAll (s.noticeLife cfg key) key (cfg.maxNotices key) (cfg.maxLength key) log s.notes).1)
+    (placeAll_grows _ _ _ _ _) (by
+      obtain ⟨added, is, rows⟩ :=
+        (placeAll_placed _ _ _ _ s.notes (s.noticesOf cfg key) (noticeLife_side s cfg key)).appends
+      exact ⟨added, is, noAnswer_of_notify rows⟩)
+  exact ⟨placed.notices, placed.lives, placed.ended.same rfl rfl⟩
 
 /-- The end of a life keeps it the current life, with the questions it holds. -/
 theorem finish_keeps (log : List EmittedRow) (life : Nat) (current : Emitted.currentLife log = some life) :
@@ -211,7 +230,7 @@ theorem AnswerFrame.handle {cfg : PipelineConfig} {s : PipelineState} (ended : s
     unfold Notices.reopen
     split
     · exact ⟨[.reopened], rfl, by simp [NoAnswer]⟩
-    · exact ⟨[], by simp, fun _ _ mem => nomatch mem⟩
+    · exact ⟨[], by simp, fun _ _ _ mem => nomatch mem⟩
   | start task attempt running slots =>
     simp only [PipelineState.handle]
     split
@@ -220,9 +239,10 @@ theorem AnswerFrame.handle {cfg : PipelineConfig} {s : PipelineState} (ended : s
         simp only [Bool.and_eq_true, unbegun, Option.isNone_iff_eq_none] at failed
         exact failed.1.2
       split
-      · refine AnswerFrame.withEmitted ended _ _ Emitted.begin_prefix fun life is => ?_
-        simp [lifeOf, unpolled] at is
-      · exact AnswerFrame.refl s ended
+      · have begun := AnswerFrame.withEmitted (cfg := cfg) ended task.key (fun log => (Emitted.begin log).1)
+          Emitted.begin_prefix fun life is => by simp [lifeOf, unpolled] at is
+        exact begun.trans (AnswerFrame.place begun.ended task.key)
+      · exact AnswerFrame.place ended task.key
     · have framed : AnswerFrame cfg s (if s.unbegun cfg task.key then
           (s.withEmitted cfg task.key fun log => (Emitted.begin log).1).withPolled task.key 0 else s) := by
         split
@@ -241,7 +261,10 @@ theorem AnswerFrame.handle {cfg : PipelineConfig} {s : PipelineState} (ended : s
             simp only [withPolled, lookup_set, same, ↓reduceIte]
             exact isB
         · exact AnswerFrame.refl s ended
-      exact ⟨framed.notices, framed.lives, framed.ended.same rfl rfl⟩
+      have marked : AnswerFrame cfg s ((if s.unbegun cfg task.key then
+          (s.withEmitted cfg task.key fun log => (Emitted.begin log).1).withPolled task.key 0 else s).mark task.key
+          (journalRows cfg.format s.journal).length) := ⟨framed.notices, framed.lives, framed.ended.same rfl rfl⟩
+      exact marked.trans (AnswerFrame.place marked.ended task.key)
   | result result attempt => exact AnswerFrame.same ended rfl rfl fun _ => rfl
   | ended result attempt =>
     have finished := AnswerFrame.finishLife (cfg := cfg) ended result.task.key
@@ -249,20 +272,24 @@ theorem AnswerFrame.handle {cfg : PipelineConfig} {s : PipelineState} (ended : s
       (by
         unfold Notices.close
         split
-        · exact ⟨[], by simp, fun _ _ mem => nomatch mem⟩
+        · exact ⟨[], by simp, fun _ _ _ mem => nomatch mem⟩
         · exact ⟨[.closed], rfl, by simp [NoAnswer]⟩)
     have both := finished.trans closed
-    exact ⟨both.notices, both.lives, both.ended.same rfl rfl⟩
+    have unmarked : AnswerFrame cfg s (((s.finishLife cfg result.task.key).withNotices cfg result.task.key
+        Notices.close).unmarkEnded result.task.key) := ⟨both.notices, both.lives, both.ended.same rfl rfl⟩
+    exact unmarked.trans (AnswerFrame.place unmarked.ended result.task.key)
   | deferred task cause =>
     have finished := AnswerFrame.finishLife (cfg := cfg) ended task.key
     have closed := AnswerFrame.withNotices (cfg := cfg) finished.ended task.key Notices.close Notices.close_grows
       (by
         unfold Notices.close
         split
-        · exact ⟨[], by simp, fun _ _ mem => nomatch mem⟩
+        · exact ⟨[], by simp, fun _ _ _ mem => nomatch mem⟩
         · exact ⟨[.closed], rfl, by simp [NoAnswer]⟩)
     have both := finished.trans closed
-    exact ⟨both.notices, both.lives, both.ended.same rfl rfl⟩
+    have unmarked : AnswerFrame cfg s (((s.finishLife cfg task.key).withNotices cfg task.key
+        Notices.close).unmarkDeferred task.key) := ⟨both.notices, both.lives, both.ended.same rfl rfl⟩
+    exact unmarked.trans (AnswerFrame.place unmarked.ended task.key)
   | finished result => exact AnswerFrame.same ended rfl rfl fun _ => rfl
   | asked task number => rw [handle_asked]; exact AnswerFrame.same ended rfl rfl fun _ => rfl
   | continued => exact AnswerFrame.refl s ended
@@ -292,10 +319,11 @@ theorem AnswerFrame.cancelOne {cfg : PipelineConfig} {s : PipelineState} (ended 
   dsimp only
   have queued := AnswerFrame.withQueue (cfg := cfg) ended env (cancel (s.queueEnv cfg env) s.queue key).1
   split
-  · refine queued.trans (AnswerFrame.withNotices queued.ended key Notices.close Notices.close_grows ?_)
+  · refine queued.trans ((AnswerFrame.withNotices queued.ended key Notices.close Notices.close_grows ?_).trans
+      (AnswerFrame.same (LogsEnded.withNotices queued.ended cfg key _) rfl rfl fun _ => rfl))
     unfold Notices.close
     split
-    · exact ⟨[], by simp, fun _ _ mem => nomatch mem⟩
+    · exact ⟨[], by simp, fun _ _ _ mem => nomatch mem⟩
     · exact ⟨[.closed], rfl, by simp [NoAnswer]⟩
   · exact queued
 
@@ -352,12 +380,12 @@ sent among `X` names the life of the key's emitted rows that began in the invoca
 question that life holds. -/
 def AnswersOk (cfg : PipelineConfig) (began s : PipelineState) : Prop :=
   (∀ key, ∃ X, s.noticesOf cfg key = began.noticesOf cfg key ++ X)
-    ∧ ∀ key X, s.noticesOf cfg key = began.noticesOf cfg key ++ X → ∀ text l q, NoticeRow.sent .flow text (some (l, q)) ∈ X →
+    ∧ ∀ key X, s.noticesOf cfg key = began.noticesOf cfg key ++ X → ∀ text l q id, NoticeRow.sent .flow text (some (l, q)) id ∈ X →
       s.lifeOf cfg key = some l ∧ q < (Emitted.asksOf l (s.emittedOf cfg key)).length
 
 theorem AnswersOk.frame {cfg : PipelineConfig} {began s t : PipelineState} (h : AnswersOk cfg began s)
     (step : AnswerFrame cfg s t) : AnswersOk cfg began t := by
-  refine ⟨fun key => ?_, fun key X' is text l q mem => ?_⟩
+  refine ⟨fun key => ?_, fun key X' is text l q id mem => ?_⟩
   · obtain ⟨X, isS⟩ := h.1 key
     obtain ⟨added, isT, _⟩ := step.notices key
     exact ⟨X ++ added, by rw [isT, isS, List.append_assoc]⟩
@@ -367,21 +395,21 @@ theorem AnswersOk.frame {cfg : PipelineConfig} {began s t : PipelineState} (h : 
     have rest := List.append_cancel_left is
     rw [← rest] at mem
     rcases List.mem_append.mp mem with old | new
-    · obtain ⟨lifeIs, within⟩ := h.2 key X isS text l q old
+    · obtain ⟨lifeIs, within⟩ := h.2 key X isS text l q id old
       obtain ⟨lifeT, more⟩ := step.lives key l lifeIs
       exact ⟨lifeT, Nat.lt_of_lt_of_le within more⟩
-    · exact absurd new (quiet text (l, q))
+    · exact absurd new (quiet text (l, q) id)
 
 /-- A change of one key's notices log whose answers sent answer questions of the life of its
 emitted rows that began in the invocation. -/
 theorem AnswersOk.withNotices {cfg : PipelineConfig} {began s : PipelineState} (h : AnswersOk cfg began s)
     (ended : s.LogsEnded) (key : Key) (change : List NoticeRow → List NoticeRow) (grows : ∀ log, log <+: change log)
     (valid : ∃ added, change (s.noticesOf cfg key) = s.noticesOf cfg key ++ added
-      ∧ ∀ text l q, NoticeRow.sent .flow text (some (l, q)) ∈ added →
+      ∧ ∀ text l q id, NoticeRow.sent .flow text (some (l, q)) id ∈ added →
         s.lifeOf cfg key = some l ∧ q < (Emitted.asksOf l (s.emittedOf cfg key)).length) :
     AnswersOk cfg began (s.withNotices cfg key change) := by
   have look := noticesOf_change ended cfg key
-  refine ⟨fun other => ?_, fun other X' is text l q mem => ?_⟩
+  refine ⟨fun other => ?_, fun other X' is text l q id mem => ?_⟩
   · obtain ⟨X, isS⟩ := h.1 other
     rw [look other change grows]
     split
@@ -398,12 +426,12 @@ theorem AnswersOk.withNotices {cfg : PipelineConfig} {began s : PipelineState} (
       have rest := List.append_cancel_left is
       rw [← rest] at mem
       rcases List.mem_append.mp mem with old | new
-      · exact h.2 other X isS text l q old
-      · exact answers text l q new
+      · exact h.2 other X isS text l q id old
+      · exact answers text l q id new
     · rw [isS] at is
       have rest := List.append_cancel_left is
       rw [← rest] at mem
-      exact h.2 other X isS text l q mem
+      exact h.2 other X isS text l q id mem
 
 /-- The run appends an answer only to a question of the life of the key's emitted rows that began
 in the invocation, which goes on and holds the question. -/
@@ -414,15 +442,15 @@ theorem AnswersOk.sendNotices {cfg : PipelineConfig} {began s : PipelineState} (
   refine h.withNotices ended key _ (Notices.sendAnswer_grows _ _ _ _) ?_
   unfold Notices.sendAnswer
   split
-  · exact ⟨[], by simp, fun _ _ _ mem => nomatch mem⟩
+  · exact ⟨[], by simp, fun _ _ _ _ mem => nomatch mem⟩
   · split
-    · exact ⟨[_], rfl, fun _ _ _ mem => by simp at mem⟩
+    · exact ⟨[_], rfl, fun _ _ _ _ mem => by simp at mem⟩
     · rename_i open_
       have live : s.questionLive cfg key number = true := by
         cases hq : s.questionLive cfg key number <;> simp_all
-      refine ⟨[_], rfl, fun text' l q mem => ?_⟩
+      refine ⟨[_], rfl, fun text' l q id mem => ?_⟩
       simp only [List.mem_singleton, NoticeRow.sent.injEq, Option.some.injEq, Prod.mk.injEq] at mem
-      obtain ⟨_, _, rfl, rfl⟩ := mem
+      obtain ⟨_, _, ⟨rfl, rfl⟩, _⟩ := mem
       unfold questionLive at live
       split at live
       · cases live
@@ -478,8 +506,8 @@ theorem lifeOf_current {cfg : PipelineConfig} {s : PipelineState} {key : Key} {l
 theorem take_noAnswer (session : String) (point : NoticePoint) (log : List NoticeRow) :
     ∃ added, (Notices.take session point log).1 = log ++ added ∧ NoAnswer added := by
   rcases Notices.take_appends session point log with same | ⟨row, more⟩
-  · exact ⟨[], by simp [same], fun _ _ mem => nomatch mem⟩
-  · refine ⟨[row], more, fun text q mem => ?_⟩
+  · exact ⟨[], by simp [same], fun _ _ _ mem => nomatch mem⟩
+  · refine ⟨[row], more, fun text q id mem => ?_⟩
     rw [List.mem_singleton] at mem
     subst mem
     unfold Notices.take at more
@@ -492,26 +520,34 @@ theorem send_noAnswer (sender : NoticeSender) (text : String) (maxNotices maxLen
     ∃ added, (Notices.send sender text maxNotices maxLength log).1 = log ++ added ∧ NoAnswer added := by
   unfold Notices.send
   split
-  · exact ⟨[_], rfl, fun _ _ mem => by simp at mem⟩
+  · exact ⟨[_], rfl, fun _ _ _ mem => by simp at mem⟩
   · unfold Notices.refuse
     cases sender
-    · exact ⟨[], by simp, fun _ _ mem => nomatch mem⟩
-    · exact ⟨[_], rfl, fun _ _ mem => by simp at mem⟩
+    · exact ⟨[], by simp, fun _ _ _ mem => nomatch mem⟩
+    · exact ⟨[_], rfl, fun _ _ _ mem => by simp at mem⟩
 
-theorem notifyChange_noAnswer (cfg : PipelineConfig) (s : PipelineState) (key : Key) (text : String) (log : List NoticeRow) :
-    ∃ added, s.notifyChange cfg key text log = log ++ added ∧ NoAnswer added := by
-  obtain ⟨opened, is, which, _⟩ := notifyChange_appends cfg s key text log
-  unfold PipelineState.notifyChange
-  rw [is]
-  obtain ⟨more, sent, quiet⟩ := send_noAnswer .flow text (cfg.maxNotices key) (cfg.maxLength key) (log ++ opened)
-  refine ⟨opened ++ more, by rw [sent, List.append_assoc], noAnswer_append ?_ quiet⟩
-  rcases which with rfl | rfl <;> simp [NoAnswer]
+theorem notify_noAnswer (l : Option Nat) (id : Option String) (text : String) (maxNotices maxLength : Option Nat)
+    (log : List NoticeRow) :
+    ∃ added, (Notices.notify l id text maxNotices maxLength log).1 = log ++ added ∧ NoAnswer added := by
+  rcases Notices.notify_shapes l id text maxNotices maxLength log with same | ⟨_, _, _, more⟩ | ⟨_, more⟩
+  · exact ⟨[], by simp [same], fun _ _ _ mem => nomatch mem⟩
+  · exact ⟨[_], more, fun _ _ _ mem => by simp at mem⟩
+  · exact ⟨[_], more, fun _ _ _ mem => by simp at mem⟩
+
+/-- A notice of flow code sends no answer. -/
+theorem AnswerFrame.notify {cfg : PipelineConfig} {s : PipelineState} (ended : s.LogsEnded) (key : Key)
+    (id : Option String) (text : String) : AnswerFrame cfg s (s.notify cfg key id text) := by
+  rcases notify_cases cfg s key id text with is | is <;> rw [is]
+  · exact AnswerFrame.same ended rfl rfl fun _ => rfl
+  · have written := AnswerFrame.withNotices (cfg := cfg) ended key _ (Notices.notify_grows _ _ _ _ _)
+      (notify_noAnswer (s.noticeLife cfg key) id text (cfg.maxNotices key) (cfg.maxLength key) (s.noticesOf cfg key))
+    exact ⟨written.notices, written.lives, written.ended.same rfl rfl⟩
 
 theorem handAnswer_noAnswer (session : String) (life question : Nat) (log : List NoticeRow) :
     ∃ added, (Notices.handAnswer session life question log).1 = log ++ added ∧ NoAnswer added := by
   rcases Notices.handAnswer_appends session life question log with same | ⟨row, more⟩
-  · exact ⟨[], by simp [same], fun _ _ mem => nomatch mem⟩
-  · refine ⟨[row], more, fun text q mem => ?_⟩
+  · exact ⟨[], by simp [same], fun _ _ _ mem => nomatch mem⟩
+  · refine ⟨[row], more, fun text q id mem => ?_⟩
     rw [List.mem_singleton] at mem
     subst mem
     unfold Notices.handAnswer at more
@@ -525,7 +561,7 @@ theorem handAnswer_noAnswer (session : String) (life question : Nat) (log : List
 theorem Reachable.answersOk {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) : AnswersOk cfg began s := by
   have fresh : ∀ (t : PipelineState), AnswersOk cfg t t := fun t =>
-    ⟨fun _ => ⟨[], by simp⟩, fun key X is text l q mem => by
+    ⟨fun _ => ⟨[], by simp⟩, fun key X is text l q id mem => by
       have empty : X = [] := by simpa using is.symm
       rw [empty] at mem
       cases mem⟩
@@ -557,6 +593,8 @@ theorem Reachable.answersOk {cfg : PipelineConfig} {began : PipelineState} {ids 
   | iterateAsks env _ _ reached _ ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
   | nextAsk env _ _ reached ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
   | closeAsks env _ reached ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
+  | awaitOutcome env _ _ _ reached _ _ ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
+  | readNotices _ reached ih => exact ih.frame (AnswerFrame.same reached.logsEnded rfl rfl fun _ => rfl)
   | pass env reached ih => exact ih.frame (AnswerFrame.withQueue reached.logsEnded env _)
   | done env _ _ _ reached _ _ _ _ _ _ ih => exact ih.frame (AnswerFrame.withQueue reached.logsEnded env _)
   | giveUp env reached ih => exact ih.frame (AnswerFrame.withQueue reached.logsEnded env _)
@@ -579,9 +617,7 @@ theorem Reachable.answersOk {cfg : PipelineConfig} {began : PipelineState} {ids 
   | personNotice key text reached ih =>
     exact ih.frame (AnswerFrame.withNotices reached.logsEnded key _ (Notices.send_grows _ _ _ _)
       (send_noAnswer .person text none none _))
-  | @notify _ _ s key text reached ih =>
-    exact ih.frame (AnswerFrame.withNotices reached.logsEnded key _ (notifyChange_grows cfg s key text)
-      (notifyChange_noAnswer cfg s key text _))
+  | @notify _ _ s key id text reached ih => exact ih.frame (AnswerFrame.notify reached.logsEnded key id text)
   | handAnswer key session life number reached _ _ ih =>
     exact ih.frame (AnswerFrame.withNotices reached.logsEnded key _ (Notices.handAnswer_grows session life number)
       (handAnswer_noAnswer session life number _))
@@ -598,15 +634,15 @@ in the invocation holds; that life is the key's, as the journal row of its attem
 theorem Reachable.answers_asked {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) (key : Key) :
     ∃ X, s.noticesOf cfg key = began.noticesOf cfg key ++ X
-      ∧ (∀ text life q, NoticeRow.sent .flow text (some (life, q)) ∈ X →
+      ∧ (∀ text life q id, NoticeRow.sent .flow text (some (life, q)) id ∈ X →
           s.lifeOf cfg key = some life ∧ ∃ attempt session,
             (Emitted.asksOf life (s.emittedOf cfg key))[q]? = some (q, attempt, session))
       ∧ ∀ l q, Notices.answersTo (s.noticesOf cfg key) l q ≤ 1 := by
   have ok := h.answersOk
   obtain ⟨X, is⟩ := ok.1 key
   have reach := h.components.emitted key
-  refine ⟨X, is, fun text life q mem => ?_, fun l q => (h.components.notices key).answered_once l q⟩
-  obtain ⟨lifeIs, within⟩ := ok.2 key X is text life q mem
+  refine ⟨X, is, fun text life q id mem => ?_, fun l q => (h.components.notices key).answered_once l q⟩
+  obtain ⟨lifeIs, within⟩ := ok.2 key X is text life q id mem
   refine ⟨lifeIs, ?_⟩
   have numbered := reach.asks_numbered life
   obtain ⟨⟨number, attempt, session⟩, at_⟩ : ∃ entry, (Emitted.asksOf life (s.emittedOf cfg key))[q]? = some entry :=
@@ -640,7 +676,7 @@ theorem sendAnswer_answers (life question : Nat) (text : String) (log : List Not
     unfold Notices.answerOf
     rw [List.find?_isSome]
     refine ⟨Notices.sentCount log, List.mem_range.mpr (by simp [Notices.sentCount]), ?_⟩
-    have := Notices.notices_at_sent log [] .flow text (some (life, question))
+    have := Notices.notices_at_sent log [] .flow text (some (life, question)) (id := none)
     rw [this]
     simp [Notices.life]
 
@@ -783,7 +819,7 @@ refused for a life that ended, recorded with its question. No answer is sent, so
 theorem answer_not_live {cfg : PipelineConfig} {s : PipelineState} (ended : s.LogsEnded) (key : Key) (number : Nat)
     (text : String) (dead : s.questionLive cfg key number = false) :
     ∃ extra, (s.answer cfg key number text).noticesOf cfg key = s.noticesOf cfg key ++ extra
-      ∧ (extra = [] ∨ extra = [.refused .ended text none (some (s.questionLife cfg key, number))]) := by
+      ∧ (extra = [] ∨ extra = [.refused .ended text none (some (s.questionLife cfg key, number)) none]) := by
   unfold PipelineState.answer
   split
   · have endedT : ({ s with driver := (s.driver.answer key number).1 } : PipelineState).LogsEnded :=
@@ -809,50 +845,57 @@ theorem Reachable.skipped_answers_refused {cfg : PipelineConfig} {began : Pipeli
     {s : PipelineState} (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup) {result : TaskResult}
     (finished : QueueEvent.finished result ∈ s.queue.log) (skipped : result.stop = Stop.skipped) :
     (∃ X, s.noticesOf cfg result.task.key = began.noticesOf cfg result.task.key ++ X
-        ∧ ∀ text q, NoticeRow.sent .flow text (some q) ∉ X)
+        ∧ ∀ text q id, NoticeRow.sent .flow text (some q) id ∉ X)
       ∧ ∀ number text, ∃ extra, (s.answer cfg result.task.key number text).noticesOf cfg result.task.key
           = s.noticesOf cfg result.task.key ++ extra
-        ∧ (extra = [] ∨ extra = [.refused .ended text none (some (s.questionLife cfg result.task.key, number))]) := by
+        ∧ (extra = [] ∨ extra = [.refused .ended text none (some (s.questionLife cfg result.task.key, number)) none]) := by
   obtain ⟨_, _, _, _, unpolled, _⟩ := h.skipped_rows apart finished skipped
   have noLife : s.lifeOf cfg result.task.key = none := by simp [PipelineState.lifeOf, unpolled]
   refine ⟨?_, fun number text => answer_not_live h.logsEnded _ number text ?_⟩
   · obtain ⟨X, is, sound, _⟩ := h.answers_asked result.task.key
-    refine ⟨X, is, fun text q mem => ?_⟩
-    obtain ⟨lifeIs, _⟩ := sound text q.1 q.2 mem
+    refine ⟨X, is, fun text q id mem => ?_⟩
+    obtain ⟨lifeIs, _⟩ := sound text q.1 q.2 id mem
     rw [noLife] at lifeIs
     cases lifeIs
   · simp [PipelineState.questionLive, noLife]
 
-/-- What flow code sends a task a resume skipped, once the queue reported the task's end, is
-refused and handed to no session, and changes nothing the flow reads. In an invocation whose
-queue's log tells of the end of a `skipped` result, when the ids `uuid4` made in it do not collide:
-the task's notices log is closed, so no take hands anything; a notice of flow code to the task is
-refused for a life that ended and recorded, with no number, and changes nothing but the task's
-notices log (`Reachable.ended_notify_refused`); an answer of flow code to any of its questions
-appends at most the answer refused for a life that ended, with its question, and no number either
-(`Reachable.skipped_answers_refused`); and the log gained no answer in the invocation. -/
-theorem Reachable.skipped_sends_refused {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
+/-- What flow code sends a task a resume skipped, once the queue reported the task's end, adds no
+notice and no answer to the task's notices log, so no session is handed it, and changes nothing the
+flow reads. In an invocation whose queue's log tells of the end of a `skipped` result, when the ids
+`uuid4` made in it do not collide: the task's notices log is closed, so no take hands anything; a
+notice of flow code to the task appends at most its refusal, with its id and no number, and changes
+nothing but the task's notices log and `notes`, and of the driver only its waits for an outcome and
+the outcomes the run gives the flow code with the `Arrivals` they wake; its ticket is a refusal or the ticket of the notice
+of its id that the life of the task's record holds (`Reachable.ended_notify`); an answer of flow code
+to any of its questions appends at most the answer refused for a life that ended, with its question,
+and no number either (`Reachable.skipped_answers_refused`); and the log gained no answer in the
+invocation. -/
+theorem Reachable.skipped_sends_unhanded {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup) {result : TaskResult}
     {attempt : Nat} (ended : QueueEvent.ended result attempt ∈ s.queue.log) (skipped : result.stop = Stop.skipped) :
     Notices.closed (s.noticesOf cfg result.task.key) = true
-      ∧ (∀ text, (s.notify cfg result.task.key text).noticesOf cfg result.task.key = s.noticesOf cfg result.task.key
-            ++ [.refused .ended (Notices.recorded text (cfg.maxLength result.task.key)).1
-              (Notices.recorded text (cfg.maxLength result.task.key)).2 none]
-          ∧ Notices.notices ((s.notify cfg result.task.key text).noticesOf cfg result.task.key)
+      ∧ (∀ id text, ∃ added, (s.notify cfg result.task.key id text).noticesOf cfg result.task.key
+            = s.noticesOf cfg result.task.key ++ added
+          ∧ (∀ row ∈ added, ∃ reason recorded length, row = .refused reason recorded length none id)
+          ∧ Notices.notices ((s.notify cfg result.task.key id text).noticesOf cfg result.task.key)
             = Notices.notices (s.noticesOf cfg result.task.key)
-          ∧ (s.notify cfg result.task.key text).driver = s.driver)
+          ∧ FlowDriverState.DecidedOnly s.driver (s.notify cfg result.task.key id text).driver)
       ∧ (∀ number text, ∃ extra, (s.answer cfg result.task.key number text).noticesOf cfg result.task.key
             = s.noticesOf cfg result.task.key ++ extra
-          ∧ (extra = [] ∨ extra = [.refused .ended text none (some (s.questionLife cfg result.task.key, number))])
+          ∧ (extra = [] ∨ extra = [.refused .ended text none (some (s.questionLife cfg result.task.key, number)) none])
           ∧ Notices.notices ((s.answer cfg result.task.key number text).noticesOf cfg result.task.key)
             = Notices.notices (s.noticesOf cfg result.task.key))
       ∧ ∃ X, s.noticesOf cfg result.task.key = began.noticesOf cfg result.task.key ++ X
-          ∧ ∀ text q, NoticeRow.sent .flow text (some q) ∉ X := by
+          ∧ ∀ text q id, NoticeRow.sent .flow text (some q) id ∉ X := by
   have finished := h.components.queue.endsRecorded.finished result attempt ended
   obtain ⟨unanswered, answers⟩ := h.skipped_answers_refused apart finished skipped
-  refine ⟨(h.ended_notify_refused apart ended "").1, fun text => ?_, fun number text => ?_, unanswered⟩
-  · obtain ⟨_, sent, same, _, _, driver, _⟩ := h.ended_notify_refused apart ended text
-    exact ⟨sent, same, driver⟩
+  refine ⟨(h.ended_notify apart ended none "").1, fun id text => ?_, fun number text => ?_, unanswered⟩
+  · obtain ⟨_, written, same, _, _, _, driver, _⟩ := h.ended_notify apart ended id text
+    rcases written with ⟨reason, _, sent, _⟩ | ⟨kept, _⟩
+    · refine ⟨_, sent, fun row mem => ?_, same, driver⟩
+      rw [List.mem_singleton.mp mem]
+      exact ⟨_, _, _, rfl⟩
+    · exact ⟨[], (by rw [kept, List.append_nil]), (fun _ mem => by simp at mem), same, driver⟩
   · obtain ⟨extra, is, shape⟩ := answers number text
     refine ⟨extra, is, shape, ?_⟩
     rw [is]
@@ -929,13 +972,13 @@ answer sent among the rows a key's notices log gained in the invocation answers 
 driver noted answered (`FlowDriverState.answered`): the run sends an answer only as the driver notes
 the question. -/
 def AnswersDriven (cfg : PipelineConfig) (began s : PipelineState) : Prop :=
-  ∀ key X, s.noticesOf cfg key = began.noticesOf cfg key ++ X → ∀ text l q, NoticeRow.sent .flow text (some (l, q)) ∈ X →
+  ∀ key X, s.noticesOf cfg key = began.noticesOf cfg key ++ X → ∀ text l q id, NoticeRow.sent .flow text (some (l, q)) id ∈ X →
     (key, q) ∈ s.driver.answered
 
 theorem AnswersDriven.frame {cfg : PipelineConfig} {began s t : PipelineState} (h : AnswersDriven cfg began s)
     (ok : AnswersOk cfg began s) (step : AnswerFrame cfg s t) (answered : t.driver.answered = s.driver.answered) :
     AnswersDriven cfg began t := by
-  intro key X' is text l q mem
+  intro key X' is text l q id mem
   obtain ⟨X, isS⟩ := ok.1 key
   obtain ⟨added, isT, quiet⟩ := step.notices key
   rw [isT, isS, List.append_assoc] at is
@@ -943,35 +986,35 @@ theorem AnswersDriven.frame {cfg : PipelineConfig} {began s t : PipelineState} (
   rw [← rest] at mem
   rw [answered]
   rcases List.mem_append.mp mem with old | new
-  · exact h key X isS text l q old
-  · exact absurd new (quiet text (l, q))
+  · exact h key X isS text l q id old
+  · exact absurd new (quiet text (l, q) id)
 
 theorem AnswersDriven.withDriver {cfg : PipelineConfig} {began s : PipelineState} (h : AnswersDriven cfg began s)
     (d : FlowDriverState) (sub : ∀ q ∈ s.driver.answered, q ∈ d.answered) :
     AnswersDriven cfg began { s with driver := d } :=
-  fun key X is text l q mem => sub _ (h key X is text l q mem)
+  fun key X is text l q id mem => sub _ (h key X is text l q id mem)
 
 /-- The run's send of an answer appends to the log at most one answer sent, to the question it
 names, and none to a question of a life that ended. -/
 theorem sendAnswer_rows (life question : Nat) (text : String) (ended : Bool) (log : List NoticeRow) :
     ∃ extra, (Notices.sendAnswer life question text ended log).1 = log ++ extra
-      ∧ ∀ text' l q, NoticeRow.sent .flow text' (some (l, q)) ∈ extra → q = question ∧ ended = false := by
+      ∧ ∀ text' l q id, NoticeRow.sent .flow text' (some (l, q)) id ∈ extra → q = question ∧ ended = false := by
   unfold Notices.sendAnswer
   split
-  · exact ⟨[], by simp, fun _ _ _ mem => nomatch mem⟩
+  · exact ⟨[], by simp, fun _ _ _ _ mem => nomatch mem⟩
   · split
-    · exact ⟨[_], rfl, fun _ _ _ mem => by simp at mem⟩
+    · exact ⟨[_], rfl, fun _ _ _ _ mem => by simp at mem⟩
     · rename_i open_
-      refine ⟨[_], rfl, fun _ l q mem => ?_⟩
+      refine ⟨[_], rfl, fun _ l q id mem => ?_⟩
       simp only [List.mem_singleton, NoticeRow.sent.injEq, Option.some.injEq, Prod.mk.injEq] at mem
       simp only [Bool.or_eq_true, not_or] at open_
-      exact ⟨mem.2.2.2, by simpa using open_.1⟩
+      exact ⟨mem.2.2.1.2, by simpa using open_.1⟩
 
 theorem AnswersDriven.sendAnswer {cfg : PipelineConfig} {began s : PipelineState} (h : AnswersDriven cfg began s)
     (ok : AnswersOk cfg began s) (ended : s.LogsEnded) (key : Key) (number : Nat) (text : String)
     (noted : s.questionLive cfg key number = true → (key, number) ∈ s.driver.answered) :
     AnswersDriven cfg began (s.sendAnswer cfg key number text) := by
-  intro other X' is text' l q mem
+  intro other X' is text' l q id mem
   obtain ⟨X, isS⟩ := ok.1 other
   obtain ⟨extra, rows, names⟩ :=
     sendAnswer_rows (s.questionLife cfg key) number text (!s.questionLive cfg key number) (s.noticesOf cfg key)
@@ -986,15 +1029,15 @@ theorem AnswersDriven.sendAnswer {cfg : PipelineConfig} {began s : PipelineState
     have rest := List.append_cancel_left is
     rw [← rest] at mem
     rcases List.mem_append.mp mem with old | new
-    · exact h other X isS text' l q old
-    · obtain ⟨same, live⟩ := names text' l q new
+    · exact h other X isS text' l q id old
+    · obtain ⟨same, live⟩ := names text' l q id new
       rw [same]
       exact noted (by simpa using live)
   · simp only [same, ↓reduceIte] at is
     rw [isS] at is
     have rest := List.append_cancel_left is
     rw [← rest] at mem
-    exact h other X isS text' l q mem
+    exact h other X isS text' l q id mem
 
 theorem AnswersDriven.pollAsk {cfg : PipelineConfig} {began s : PipelineState} (h : AnswersDriven cfg began s)
     (ok : AnswersOk cfg began s) (ended : s.LogsEnded) (key : Key) (written : Bool) :
@@ -1166,7 +1209,7 @@ theorem poll_answered (s : PipelineState) (cfg : PipelineConfig) (key : Key) :
 /-- In every state an invocation reaches, what `AnswersDriven` says. -/
 theorem Reachable.answersDriven {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) : AnswersDriven cfg began s := by
-  have fresh : ∀ (t : PipelineState), AnswersDriven cfg t t := fun t key X is text l q mem => by
+  have fresh : ∀ (t : PipelineState), AnswersDriven cfg t t := fun t key X is text l q id mem => by
     have empty : X = [] := by simpa using is.symm
     rw [empty] at mem
     cases mem
@@ -1238,6 +1281,11 @@ theorem Reachable.answersDriven {cfg : PipelineConfig} {began : PipelineState} {
     exact ih.frame reached.answersOk (AnswerFrame.drive reached.logsEnded env _ _) (drive_answered cfg env _ _ _ rfl)
   | closeAsks env _ reached ih =>
     exact ih.frame reached.answersOk (AnswerFrame.drive reached.logsEnded env _ _) (drive_answered cfg env _ _ _ rfl)
+  | awaitOutcome env _ _ _ reached _ _ ih =>
+    exact ih.frame reached.answersOk (AnswerFrame.drive reached.logsEnded env _ _)
+      (drive_answered cfg env _ _ _ (FlowDriverState.awaitOutcome_only _ _ _ _ _).asks.2.2.2)
+  | readNotices _ reached ih =>
+    exact ih.frame reached.answersOk (AnswerFrame.same reached.logsEnded rfl rfl fun _ => rfl) rfl
   | pass env reached ih =>
     exact ih.frame reached.answersOk (AnswerFrame.withQueue reached.logsEnded env _) (withQueue_answered cfg env _ _)
   | done env _ _ _ reached _ _ _ _ _ _ ih =>
@@ -1267,9 +1315,9 @@ theorem Reachable.answersDriven {cfg : PipelineConfig} {began : PipelineState} {
   | personNotice key text reached ih =>
     exact ih.frame reached.answersOk (AnswerFrame.withNotices reached.logsEnded key _ (Notices.send_grows _ _ _ _)
       (send_noAnswer .person text none none _)) rfl
-  | @notify _ _ s key text reached ih =>
-    exact ih.frame reached.answersOk (AnswerFrame.withNotices reached.logsEnded key _ (notifyChange_grows cfg s key text)
-      (notifyChange_noAnswer cfg s key text _)) rfl
+  | @notify _ _ s key id text reached ih =>
+    exact ih.frame reached.answersOk (AnswerFrame.notify reached.logsEnded key id text)
+      (by rcases notify_cases cfg s key id text with is | is <;> rw [is] <;> rfl)
   | handAnswer key session life number reached _ _ ih =>
     exact ih.frame reached.answersOk (AnswerFrame.withNotices reached.logsEnded key _ (Notices.handAnswer_grows session life number)
       (handAnswer_noAnswer session life number _)) rfl
@@ -1281,25 +1329,25 @@ theorem Reachable.answersDriven {cfg : PipelineConfig} {began : PipelineState} {
 /-- A notice of a log is of a `sent` row of the log, from its sender, naming its question. -/
 theorem sent_of_noticesFrom {first : Nat} {log : List NoticeRow} {n : Nat} {sender : NoticeSender} {l : Nat}
     {answers : Option (Nat × Nat)} (at_ : (Notices.noticesFrom first log)[n]? = some ⟨sender, l, answers⟩) :
-    ∃ text, NoticeRow.sent sender text answers ∈ log := by
+    ∃ text id, NoticeRow.sent sender text answers id ∈ log := by
   induction log generalizing first n with
   | nil => simp [Notices.noticesFrom] at at_
   | cons row rest ih =>
     cases row with
-    | sent from_ text a =>
+    | sent from_ text a i =>
       cases n with
       | zero =>
         simp only [Notices.noticesFrom, List.getElem?_cons_zero, Option.some.injEq, Notice.mk.injEq] at at_
         obtain ⟨rfl, _, rfl⟩ := at_
-        exact ⟨text, List.mem_cons_self⟩
+        exact ⟨text, i, List.mem_cons_self⟩
       | succ n =>
         simp only [Notices.noticesFrom, List.getElem?_cons_succ] at at_
-        obtain ⟨t, mem⟩ := ih at_
-        exact ⟨t, List.mem_cons_of_mem _ mem⟩
-    | handed _ _ _ | refused _ _ _ _ | closed | reopened | answered _ _ =>
+        obtain ⟨t, i', mem⟩ := ih at_
+        exact ⟨t, i', List.mem_cons_of_mem _ mem⟩
+    | handed _ _ _ | refused _ _ _ _ _ | closed | reopened | answered _ _ =>
       simp only [Notices.noticesFrom] at at_
-      obtain ⟨t, mem⟩ := ih at_
-      exact ⟨t, List.mem_cons_of_mem _ mem⟩
+      obtain ⟨t, i', mem⟩ := ih at_
+      exact ⟨t, i', List.mem_cons_of_mem _ mem⟩
 
 /-- Flow code's answer reaches the task. In a state a run reaches, when flow code answers a
 question the driver gave it that got no answer, of the life of the task's emitted rows that began in
@@ -1312,7 +1360,7 @@ theorem Reachable.answer_handed {cfg : PipelineConfig} {began : PipelineState} {
     (taken : (s.driver.answer key number).2 = true) (live : s.questionLive cfg key number = true)
     (running : Notices.closed (s.noticesOf cfg key) = false) :
     (s.answer cfg key number text).noticesOf cfg key
-        = s.noticesOf cfg key ++ [.sent .flow text (some (s.questionLife cfg key, number))]
+        = s.noticesOf cfg key ++ [.sent .flow text (some (s.questionLife cfg key, number)) none]
       ∧ ∀ session, (Notices.handAnswer session (s.questionLife cfg key) number
           ((s.answer cfg key number text).noticesOf cfg key)).2 = some (Notices.sentCount (s.noticesOf cfg key)) := by
   have unnoted := FlowDriverState.answer_unnoted s.driver key number taken
@@ -1325,8 +1373,8 @@ theorem Reachable.answer_handed {cfg : PipelineConfig} {began : PipelineState} {
       exfalso
       obtain ⟨_, at_⟩ := Notices.answerOf_some found
       rcases h.after key with empty | ⟨added, is, now, _⟩
-      · obtain ⟨t, mem⟩ := sent_of_noticesFrom at_
-        exact unnoted (driven key (s.noticesOf cfg key) (by rw [empty]; rfl) t _ number mem)
+      · obtain ⟨t, i, mem⟩ := sent_of_noticesFrom at_
+        exact unnoted (driven key (s.noticesOf cfg key) (by rw [empty]; rfl) t _ number i mem)
       · rcases now with closedNow | later
         · rw [running] at closedNow
           cases closedNow
@@ -1342,11 +1390,11 @@ theorem Reachable.answer_handed {cfg : PipelineConfig} {began : PipelineState} {
             simp only [Notices.life_append] at later bound
             omega
           · rw [List.getElem?_append_right (by omega)] at at_
-            obtain ⟨t, mem⟩ := sent_of_noticesFrom at_
-            exact unnoted (driven key added is t _ number mem)
+            obtain ⟨t, i, mem⟩ := sent_of_noticesFrom at_
+            exact unnoted (driven key added is t _ number i mem)
   have ended : ({ s with driver := (s.driver.answer key number).1 } : PipelineState).LogsEnded := h.logsEnded.same rfl rfl
   have rows : (s.answer cfg key number text).noticesOf cfg key
-      = s.noticesOf cfg key ++ [.sent .flow text (some (s.questionLife cfg key, number))] := by
+      = s.noticesOf cfg key ++ [.sent .flow text (some (s.questionLife cfg key, number)) none] := by
     unfold PipelineState.answer
     simp only [taken, ↓reduceIte]
     rw [noticesOf_sendAnswer]
@@ -1358,11 +1406,12 @@ theorem Reachable.answer_handed {cfg : PipelineConfig} {began : PipelineState} {
   refine ⟨rows, fun session => ?_⟩
   rw [rows]
   have found : Notices.answerOf (s.questionLife cfg key) number
-      (s.noticesOf cfg key ++ [.sent .flow text (some (s.questionLife cfg key, number))])
+      (s.noticesOf cfg key ++ [.sent .flow text (some (s.questionLife cfg key, number)) none])
       = some (Notices.sentCount (s.noticesOf cfg key)) := by
     have at_ := Notices.notices_at_sent (s.noticesOf cfg key) [] .flow text (some (s.questionLife cfg key, number))
+      (id := none)
     cases f : Notices.answerOf (s.questionLife cfg key) number
-        (s.noticesOf cfg key ++ [.sent .flow text (some (s.questionLife cfg key, number))]) with
+        (s.noticesOf cfg key ++ [.sent .flow text (some (s.questionLife cfg key, number)) none]) with
     | none =>
       exfalso
       refine Notices.answerOf_none f (Notices.sentCount (s.noticesOf cfg key)) ?_
@@ -1376,10 +1425,10 @@ theorem Reachable.answer_handed {cfg : PipelineConfig} {began : PipelineState} {
         rw [Notices.notices_prefix _ _ earlier] at atN
         simp only [Notices.life_append] at atN
         exact Notices.answerOf_none fresh n (by simpa [Notices.life] using atN)
-      · have : Notices.sentCount [NoticeRow.sent .flow text (some (s.questionLife cfg key, number))] = 1 := rfl
+      · have : Notices.sentCount [NoticeRow.sent .flow text (some (s.questionLife cfg key, number)) none] = 1 := rfl
         congr 1
         omega
-  have stillOpen : Notices.closed (s.noticesOf cfg key ++ [.sent .flow text (some (s.questionLife cfg key, number))])
+  have stillOpen : Notices.closed (s.noticesOf cfg key ++ [.sent .flow text (some (s.questionLife cfg key, number)) none])
       = false := by
     rw [Notices.closed_append_row]
     exact running
@@ -1411,9 +1460,9 @@ end PipelineState
 #guard_msgs in
 #print axioms PipelineState.Reachable.skipped_answers_refused
 
-/-- info: 'Contraagent.PipelineState.Reachable.skipped_sends_refused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Contraagent.PipelineState.Reachable.skipped_sends_unhanded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms PipelineState.Reachable.skipped_sends_refused
+#print axioms PipelineState.Reachable.skipped_sends_unhanded
 
 /-- info: 'Contraagent.PipelineState.Invocations.skipped_asks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

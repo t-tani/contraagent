@@ -23,6 +23,15 @@ not delivered, with no more of its text than `maxLength` characters (`recorded`)
 hook of the task reads the log; a refused notice of a person is not, since the command tells
 the person.
 
+Flow code may give its notice an id (`notify`), which its row records. An id takes effect once in
+a life: a second send of the id with the text the log records of the first, in that life, adds no
+row and gives the first notice's number or refusal (its ticket); a send of the id with another
+text is refused `reused` and recorded. The run names the life an id takes effect in: the current
+one, or, of a task a resume skipped, the life of the task's record. A notice with no id is a new
+notice each time. What flow code reads of a notice it sent is its outcome (`outcome`): `handed`
+once a row hands it to a session, `untaken` once its life ended with no session handed it, or the
+refusal it got as it was sent.
+
 A task's life is one run of it in one invocation of the run. The run closes the task's log
 as the task ends (`close`), as it is deferred, and as a running task is cancelled
 (`cancelOne` of `Pipeline/Pipeline.lean`); and as a resume of the same run opens it, it
@@ -90,31 +99,48 @@ inductive NoticeSender where
   deriving DecidableEq, Repr
 
 /-- Why a send was refused (`Refusal`): the task's current life ended, it holds the most
-notices a life may hold, or the text is longer than a notice may be. -/
+notices a life may hold, the text is longer than a notice may be, or flow code sent the life a
+notice of the same id with another text (`reused`). -/
 inductive NoticeRefusal where
   | ended
   | full
   | long
+  | reused
   deriving DecidableEq, Repr
 
 /-- A row of a task's notices log. `sent`: a notice from `sender`, numbered from 0 by its
 place among the sent rows; a row that names no sender is a person's. `answers`: the question
 it answers, for an answer of flow code, as the life of the emitted rows log the question was asked
 in and its number; `none` for any other notice. `handed`: the notices of those numbers handed to the session `session` at `point`,
-in that order. `refused`: a notice of flow code that was not sent, and why; it is neither
-numbered nor handed. Its `text` is what `recorded` keeps of the notice's text, and `length` the
+in that order. `id`: the id flow code gave the notice (`Pending.notify(..., id=)`), `none` for
+a notice with none, a person's and an answer. `refused`: a notice of flow code that was not
+sent, and why, with its id; it is neither numbered nor handed. Its `text` is what `recorded` keeps of the notice's text, and `length` the
 whole text's length when that is its first characters only; `answers` the question a refused
 answer answered. `closed`: the task's current life ended; no notice is sent or handed after it
 in that life. `reopened`: a new life of the task began. `answered`: the tool `ask` handed the
 session `session` the answer of number `number`. -/
 inductive NoticeRow where
-  | sent (sender : NoticeSender) (text : String) (answers : Option (Nat × Nat))
+  | sent (sender : NoticeSender) (text : String) (answers : Option (Nat × Nat)) (id : Option String)
   | handed (session : String) (point : NoticePoint) (numbers : List Nat)
   | refused (reason : NoticeRefusal) (text : String) (length : Option Nat) (answers : Option (Nat × Nat))
+      (id : Option String)
   | closed
   | reopened
   | answered (session : String) (number : Nat)
   deriving DecidableEq, Repr
+
+/-- What became of a notice of flow code (`Outcome`): a session of the task took it
+(`handed`); it was sent, and its life ended before any session took it (`untaken`); or it was
+refused as it was sent, and why (`refused`). -/
+inductive NoticeOutcome where
+  | handed
+  | untaken
+  | refused (reason : NoticeRefusal)
+  deriving DecidableEq, Repr
+
+/-- What a send of flow code gives flow code to await: the number of the notice in the log, or why
+it was refused. Its outcome is what the log says of it (`Notices.outcome`). -/
+abbrev NoticeTicket := Except NoticeRefusal Nat
 
 /-- A notice as the log holds it (`Notice`): who sent it, in which life, and the question it
 answers, if it is an answer, as the question's life in the emitted rows log and its number. Its number is its place among the notices; its text is left
@@ -139,7 +165,7 @@ namespace Notices
 /-- How many notices were sent. -/
 def sentCount : List NoticeRow → Nat
   | [] => 0
-  | .sent _ _ _ :: rest => sentCount rest + 1
+  | .sent _ _ _ _ :: rest => sentCount rest + 1
   | _ :: rest => sentCount rest
 
 /-- The task's current life: how many `reopened` rows the log holds. -/
@@ -151,7 +177,7 @@ def life : List NoticeRow → Nat
 /-- The notices of `log`, in the order sent, when its first row is of life `first`. -/
 def noticesFrom (first : Nat) : List NoticeRow → List Notice
   | [] => []
-  | .sent sender _ answers :: rest => ⟨sender, first, answers⟩ :: noticesFrom first rest
+  | .sent sender _ answers _ :: rest => ⟨sender, first, answers⟩ :: noticesFrom first rest
   | .reopened :: rest => noticesFrom (first + 1) rest
   | _ :: rest => noticesFrom first rest
 
@@ -195,7 +221,7 @@ def closed (log : List NoticeRow) : Bool :=
 /-- How many notices the current life holds after `row`, given how many it held before: an
 answer is not counted, for the cap of the kind (`max_asks`) bounds the answers. -/
 def holds (count : Nat) : NoticeRow → Nat
-  | .sent _ _ none => count + 1
+  | .sent _ _ none _ => count + 1
   | .reopened => 0
   | _ => count
 
@@ -234,14 +260,14 @@ def refuse (sender : NoticeSender) (reason : NoticeRefusal) (text : String) (max
     (log : List NoticeRow) : List NoticeRow :=
   match sender with
   | .person => log
-  | .flow => log ++ [.refused reason (recorded text maxLength).1 (recorded text maxLength).2 none]
+  | .flow => log ++ [.refused reason (recorded text maxLength).1 (recorded text maxLength).2 none none]
 
 /-- Send a notice from `sender` (`send`), under the caps `maxNotices` and `maxLength`: its
 number, or `none` when it is refused. -/
 def send (sender : NoticeSender) (text : String) (maxNotices maxLength : Option Nat) (log : List NoticeRow) :
     List NoticeRow × Option Nat :=
   match refusal text maxNotices maxLength log with
-  | none => (log ++ [.sent sender text none], some (sentCount log))
+  | none => (log ++ [.sent sender text none none], some (sentCount log))
   | some reason => (refuse sender reason text maxLength log, none)
 
 /-- Hand `session` at `point` the notices it was not handed yet (`take`): none once the
@@ -278,7 +304,7 @@ def continues (handed : List Nat) : Bool :=
 /-- Whether flow code sent the current life a notice after `row`, given whether it had before
 it: a notice of flow code that was refused does not count, and a new life holds none. -/
 def notifies (told : Bool) : NoticeRow → Bool
-  | .sent .flow _ _ => true
+  | .sent .flow _ _ _ => true
   | .reopened => false
   | _ => told
 
@@ -315,8 +341,8 @@ answer is under no cap of the notices: the cap of questions bounds the answers. 
 def sendAnswer (life question : Nat) (text : String) (ended : Bool) (log : List NoticeRow) :
     List NoticeRow × Option Nat :=
   if (answerOf life question log).isSome then (log, none)
-  else if ended || closed log then (log ++ [.refused .ended text none (some (life, question))], none)
-  else (log ++ [.sent .flow text (some (life, question))], some (sentCount log))
+  else if ended || closed log then (log ++ [.refused .ended text none (some (life, question)) none], none)
+  else (log ++ [.sent .flow text (some (life, question)) none], some (sentCount log))
 
 /-- The numbers of the answers the tool `ask` handed to `session`, in the order it handed
 them. -/
@@ -352,6 +378,70 @@ def toldAnswers (life : Nat) (log : List NoticeRow) : List (Nat × Nat) :=
     | some { sender := .flow, life := l, answers := some (asked, q) } =>
       if l == Notices.life log && asked == life && answerHanded log n then some (q, n) else none
     | _ => none
+
+/-! ## Notices of flow code with an id, and their outcome -/
+
+/-- Each row of `log` with its life and the number of notices sent before it, when its first
+row is of life `life` and `count` notices were sent before it. -/
+def placed (life count : Nat) : List NoticeRow → List (Nat × Nat × NoticeRow)
+  | [] => []
+  | row :: rest =>
+    (life, count, row) :: placed (match row with | .reopened => life + 1 | _ => life)
+      (match row with | .sent .. => count + 1 | _ => count) rest
+
+/-- What a row of life `l`, after `n` notices were sent, says of a notice of flow code with the
+id `id` in life `life`: of a `sent` row, what it records of its text and its number; of a
+`refused` row for any reason but `reused`, what it records of its text and its refusal. -/
+def namedAt (life : Nat) (id : String) : Nat × Nat × NoticeRow → Option ((String × Option Nat) × NoticeTicket)
+  | (l, n, .sent .flow text none (some i)) => if l = life ∧ i = id then some ((text, none), .ok n) else none
+  | (l, _, .refused reason text length none (some i)) =>
+    if l = life ∧ i = id ∧ reason ≠ .reused then some ((text, length), .error reason) else none
+  | _ => none
+
+/-- The first notice of flow code with the id `id` in life `life` (`named`): what the log
+records of its text (`recorded`) and its ticket; `none` when the life holds none. A notice
+refused `reused` is not the id's notice: it names the id's notice of another text. -/
+def named (life : Nat) (id : String) (log : List NoticeRow) : Option ((String × Option Nat) × NoticeTicket) :=
+  (placed 0 0 log).findSome? (namedAt life id)
+
+/-- Send a notice of flow code with the id `id` (`notify`), under the caps `maxNotices` and
+`maxLength`, whose id takes effect in life `life`, the current life or, of a task a resume
+skipped, the life of its record: when that life holds a notice of the id, of the same text as
+the log records it, nothing changes and the send gives that notice's ticket; of another text,
+it is refused `reused` and recorded. Otherwise it is sent as `send` sends it, with its id on its
+row, or refused and recorded with its id. A notice with no id is a new notice each time. -/
+def notify (life : Option Nat) (id : Option String) (text : String) (maxNotices maxLength : Option Nat)
+    (log : List NoticeRow) : List NoticeRow × NoticeTicket :=
+  match (match life, id with | some l, some i => named l i log | _, _ => none) with
+  | some (record, ticket) =>
+    if record = recorded text maxLength then (log, ticket)
+    else (log ++ [.refused .reused (recorded text maxLength).1 (recorded text maxLength).2 none id], .error .reused)
+  | none =>
+    match refusal text maxNotices maxLength log with
+    | none => (log ++ [.sent .flow text none id], .ok (sentCount log))
+    | some reason => (log ++ [.refused reason (recorded text maxLength).1 (recorded text maxLength).2 none id], .error reason)
+
+/-- Whether `row` hands a session the notice `n` at a point (`handed`). -/
+def handsNotice (n : Nat) : NoticeRow → Bool
+  | .handed _ _ numbers => numbers.contains n
+  | _ => false
+
+/-- Whether the life `life` ended in `log`: a later life began, or it is the current life and
+it ended. -/
+def lifeEnded (life : Nat) (log : List NoticeRow) : Bool :=
+  decide (life < Notices.life log) || (life == Notices.life log && closed log)
+
+/-- What became of the notice of `ticket` (`outcome`): its refusal; `handed` once a row hands
+it to a session; `untaken` once its life ended with no row handing it; `none` while its life
+goes on and no session took it. -/
+def outcome (log : List NoticeRow) : NoticeTicket → Option NoticeOutcome
+  | .error reason => some (.refused reason)
+  | .ok n =>
+    if log.any (handsNotice n) then some .handed
+    else
+      match (notices log)[n]? with
+      | some notice => if lifeEnded notice.life log then some .untaken else none
+      | none => none
 
 end Notices
 

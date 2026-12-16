@@ -56,78 +56,85 @@ open QueueState
 
 /-! ## A key's notices after a call of the queue -/
 
-theorem noticeStep_appends (key : Key) :
-    ∀ (events : List QueueEvent) (log : List NoticeRow), ∃ added, events.foldl (noticeStep key) log = log ++ added
-      ∧ ∀ row ∈ added, Notices.hands row = false := by
-  intro events
-  induction events with
-  | nil => intro log; exact ⟨[], by simp, by simp⟩
-  | cons event rest ih =>
-    intro log
-    have one : ∃ added, noticeStep key log event = log ++ added
-        ∧ ∀ row ∈ added, Notices.hands row = false := by
-      cases event with
-      | queued task =>
-        simp only [noticeStep]
-        split
-        · rcases Notices.reopen_appends log with same | ⟨row, more⟩
-          · exact ⟨[], by simp [same], by simp⟩
-          · refine ⟨[row], more, ?_⟩
-            unfold Notices.reopen at more
-            split at more
-            · simp at more; subst more; simp
-            · simp at more
-        · exact ⟨[], by simp, by simp⟩
-      | ended result attempt =>
-        simp only [noticeStep]
-        split
-        · rcases Notices.close_appends log with same | ⟨row, more⟩
-          · exact ⟨[], by simp [same], by simp⟩
-          · refine ⟨[row], more, ?_⟩
-            unfold Notices.close at more
-            split at more
-            · simp at more
-            · simp at more; subst more; simp
-        · exact ⟨[], by simp, by simp⟩
-      | deferred task cause =>
-        simp only [noticeStep]
-        split
-        · rcases Notices.close_appends log with same | ⟨row, more⟩
-          · exact ⟨[], by simp [same], by simp⟩
-          · refine ⟨[row], more, ?_⟩
-            unfold Notices.close at more
-            split at more
-            · simp at more
-            · simp at more; subst more; simp
-        · exact ⟨[], by simp, by simp⟩
-      | _ => exact ⟨[], by simp [noticeStep], by simp⟩
-    obtain ⟨first, isFirst, quietFirst⟩ := one
-    obtain ⟨later, isLater, quietLater⟩ := ih (noticeStep key log event)
-    refine ⟨first ++ later, ?_, fun row mem => ?_⟩
-    · simp only [List.foldl_cons]
-      rw [isLater, isFirst, List.append_assoc]
-    · rcases List.mem_append.mp mem with inFirst | inLater
-      · exact quietFirst row inFirst
-      · exact quietLater row inLater
+/-- What the run does to a key's log as it handles one event appends rows that hand nothing. -/
+theorem noticeStep_appends_one (key : Key) (event : QueueEvent) (log : List NoticeRow) :
+    ∃ added, noticeStep key log event = log ++ added ∧ ∀ row ∈ added, Notices.hands row = false := by
+  cases event with
+  | queued task =>
+    simp only [noticeStep]
+    split
+    · rcases Notices.reopen_appends log with same | ⟨row, more⟩
+      · exact ⟨[], by simp [same], by simp⟩
+      · refine ⟨[row], more, ?_⟩
+        unfold Notices.reopen at more
+        split at more
+        · simp at more; subst more; simp
+        · simp at more
+    · exact ⟨[], by simp, by simp⟩
+  | ended result attempt =>
+    simp only [noticeStep]
+    split
+    · rcases Notices.close_appends log with same | ⟨row, more⟩
+      · exact ⟨[], by simp [same], by simp⟩
+      · refine ⟨[row], more, ?_⟩
+        unfold Notices.close at more
+        split at more
+        · simp at more
+        · simp at more; subst more; simp
+    · exact ⟨[], by simp, by simp⟩
+  | deferred task cause =>
+    simp only [noticeStep]
+    split
+    · rcases Notices.close_appends log with same | ⟨row, more⟩
+      · exact ⟨[], by simp [same], by simp⟩
+      · refine ⟨[row], more, ?_⟩
+        unfold Notices.close at more
+        split at more
+        · simp at more
+        · simp at more; subst more; simp
+    · exact ⟨[], by simp, by simp⟩
+  | _ => exact ⟨[], by simp [noticeStep], by simp⟩
+
+/-- Notices of flow code with ids append rows that hand nothing. -/
+theorem Placed.quiet {log next : List NoticeRow} (h : Placed log next) :
+    ∃ added, next = log ++ added ∧ ∀ row ∈ added, Notices.hands row = false := by
+  obtain ⟨added, is, rows⟩ := h.appends
+  refine ⟨added, is, fun row mem => ?_⟩
+  rcases rows row mem with ⟨_, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ <;> rfl
+
+/-- What the run does to a key's log as it handles events appends rows that hand nothing. -/
+theorem NoticeSteps.appends {key : Key} {events : List QueueEvent} {log next : List NoticeRow}
+    (h : NoticeSteps key events log next) : ∃ added, next = log ++ added ∧ ∀ row ∈ added, Notices.hands row = false := by
+  induction h with
+  | nil => exact ⟨[], by simp, by simp⟩
+  | @cons event rest log mid next placed _ ih =>
+    obtain ⟨first, isFirst, quietFirst⟩ := noticeStep_appends_one key event log
+    obtain ⟨middle, isMiddle, quietMiddle⟩ := placed.quiet
+    obtain ⟨later, isLater, quietLater⟩ := ih
+    refine ⟨first ++ middle ++ later, by rw [isLater, isMiddle, isFirst]; simp, fun row mem => ?_⟩
+    simp only [List.mem_append] at mem
+    rcases mem with (inFirst | inMiddle) | inLater
+    · exact quietFirst row inFirst
+    · exact quietMiddle row inMiddle
+    · exact quietLater row inLater
 
 /-- From a closed log, the first event that tells of a task of the key as queued begins a new
 life. -/
-theorem noticeStep_reopens (key : Key) :
-    ∀ (events : List QueueEvent) (log : List NoticeRow), Notices.closed log = true → 1 ≤ queuedOf key events →
-      ∃ added, events.foldl (noticeStep key) log = log ++ added ∧ 1 ≤ Notices.life added := by
-  intro events
-  induction events with
-  | nil => intro log _ some; simp [queuedOf] at some
-  | cons event rest ih =>
-    intro log ended some
+theorem NoticeSteps.reopens {key : Key} {events : List QueueEvent} {log next : List NoticeRow}
+    (h : NoticeSteps key events log next) (ended : Notices.closed log = true) (some : 1 ≤ queuedOf key events) :
+    ∃ added, next = log ++ added ∧ 1 ≤ Notices.life added := by
+  induction h with
+  | nil => simp [queuedOf] at some
+  | @cons event rest log mid next placed steps ih =>
     have split := queuedOf_append key [event] rest
     simp only [List.cons_append, List.nil_append] at split
+    obtain ⟨middle, isMiddle, _⟩ := placed.appends
     by_cases this : ∃ task, event = .queued task ∧ task.key = key
     · obtain ⟨task, rfl, its⟩ := this
-      obtain ⟨later, isLater, _⟩ := noticeStep_appends key rest (log ++ [.reopened])
-      refine ⟨.reopened :: later, ?_, by simp [Notices.life]⟩
-      simp only [List.foldl_cons, noticeStep, its, ↓reduceIte, Notices.reopen, ended]
-      rw [isLater]
+      obtain ⟨later, isLater, _⟩ := steps.appends
+      refine ⟨.reopened :: middle ++ later, ?_, by simp [Notices.life_append, Notices.life]⟩
+      simp only [noticeStep, its, ↓reduceIte, Notices.reopen, ended] at isMiddle
+      rw [isLater, isMiddle]
       simp
     · have restSome : 1 ≤ queuedOf key rest := by
         have : queuedOf key [event] = 0 := by
@@ -153,9 +160,13 @@ theorem noticeStep_reopens (key : Key) :
           · simp [Notices.close, ended]
           · rfl
         | _ => rfl
-      simp only [List.foldl_cons]
-      rw [same]
-      exact ih log ended restSome
+      rw [same] at placed isMiddle
+      have closedMid : Notices.closed mid = true :=
+        placed.keeps (Notices.closed · = true) (fun _ _ _ _ _ _ _ over => by rw [Notices.notify_closed]; exact over) ended
+      obtain ⟨added, isAdded, life⟩ := ih closedMid restSome
+      refine ⟨middle ++ added, by rw [isAdded, isMiddle, List.append_assoc], ?_⟩
+      simp only [Notices.life_append]
+      omega
 
 /-! ## What keeps a recorded life from being handed more -/
 
@@ -196,18 +207,19 @@ theorem Guarded.woken {q t : QueueState} {key : Key} {L X : List NoticeRow} (h :
 /-- A call of the queue that keeps what `Moved` says, and what the run does with the events it
 added. -/
 theorem Guarded.moved {q q' : QueueState} {key : Key} {L X : List NoticeRow} {events : List QueueEvent}
-    (h : Guarded q key L X) (moved : Moved q q') (log : q'.log = events.reverse ++ q.log) :
-    ∃ added, events.foldl (noticeStep key) L = L ++ added
+    {next : List NoticeRow} (h : Guarded q key L X) (moved : Moved q q') (log : q'.log = events.reverse ++ q.log)
+    (steps : NoticeSteps key events L next) :
+    ∃ added, next = L ++ added
       ∧ (∀ row ∈ added, Notices.hands row = false)
       ∧ Guarded q' key (L ++ added) (X ++ added) := by
-  obtain ⟨added, is, quiet⟩ := noticeStep_appends key events L
+  obtain ⟨added, is, quiet⟩ := steps.appends
   refine ⟨added, is, quiet, ?_⟩
   rcases h with later | ⟨none, ended, notQueued⟩ | ⟨task, its, told, known, unheld⟩
   · left
     simp only [Notices.life_append]
     omega
   · by_cases some : 1 ≤ queuedOf key events
-    · obtain ⟨added', is', life'⟩ := noticeStep_reopens key events L ended some
+    · obtain ⟨added', is', life'⟩ := steps.reopens ended some
       rw [is] at is'
       have := List.append_cancel_left is'
       subst this
@@ -233,7 +245,7 @@ theorem Guarded.moved {q q' : QueueState} {key : Key} {L X : List NoticeRow} {ev
             have := queuedOf_pos told (tkey.trans its)
             omega
       · rw [← is]
-        exact noticeStep_closed key events L ended zero
+        exact steps.closed ended zero
       · rw [log, queuedOf_append, queuedOf_reverse, zero, notQueued]
   · right; right
     obtain ⟨knownAfter, unheldAfter⟩ := moved.unheld known unheld
@@ -285,11 +297,11 @@ theorem Guarded.send {q : QueueState} {key : Key} {L X : List NoticeRow} (h : Gu
       ∧ Notices.life added = 0 ∧ ∀ row ∈ added, Notices.hands row = false := by
     unfold Notices.send
     split
-    · exact ⟨[.sent sender text none], rfl, by simp [Notices.life], by simp⟩
+    · exact ⟨[.sent sender text none none], rfl, by simp [Notices.life], by simp⟩
     · unfold Notices.refuse
       cases sender
       · exact ⟨[], by simp, by simp [Notices.life], by simp⟩
-      · exact ⟨[.refused _ _ _ _], rfl, by simp [Notices.life], by simp⟩
+      · exact ⟨[.refused _ _ _ _ _], rfl, by simp [Notices.life], by simp⟩
   obtain ⟨added, is, lives, quiet⟩ := shape
   refine ⟨added, is, quiet, ?_⟩
   rcases h with later | ⟨none, ended, notQueued⟩ | third
@@ -391,6 +403,13 @@ theorem withNotices_logged {cfg : PipelineConfig} (s : PipelineState) (changed k
     · exact had
     · exact absurd same other
 
+theorem place_logged {cfg : PipelineConfig} (s : PipelineState) (placed key : Key) {fails : Bool}
+    (had : (s.notices.lookup key).isSome = true) : ((s.place cfg placed fails).notices.lookup key).isSome = true := by
+  rcases place_cases cfg s placed fails with ⟨_, is⟩ | ⟨_, is⟩ <;> rw [is]
+  · exact had
+  show ((s.withNotices cfg placed _).notices.lookup key).isSome = true
+  exact withNotices_logged s placed key _ (.inl had)
+
 theorem handle_logged (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (event : QueueEvent) (key : Key)
     (had : (s.notices.lookup key).isSome = true ∨ ∃ task, event = .queued task ∧ task.key = key) :
     ((handle cfg env s event).notices.lookup key).isSome = true := by
@@ -399,9 +418,17 @@ theorem handle_logged (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineSt
     | queued task => exact withNotices_logged _ _ _ _ (.inl had)
     | start task attempt running slots =>
       simp only [handle]
-      split <;> (try split) <;> exact had
-    | ended result attempt => exact withNotices_logged (s.finishLife cfg _) _ _ _ (.inl had)
-    | deferred task cause => exact withNotices_logged (s.finishLife cfg _) _ _ _ (.inl had)
+      split
+      · exact place_logged _ _ _ (by split <;> exact had)
+      · exact place_logged _ _ _ (by split <;> exact had)
+    | ended result attempt =>
+      show (((((s.finishLife cfg result.task.key).withNotices cfg result.task.key Notices.close).unmarkEnded
+        result.task.key).place cfg result.task.key (env.placeFails result.task.key)).notices.lookup key).isSome = true
+      exact place_logged _ _ _ (withNotices_logged (s.finishLife cfg _) _ _ _ (.inl had))
+    | deferred task cause =>
+      show (((((s.finishLife cfg task.key).withNotices cfg task.key Notices.close).unmarkDeferred
+        task.key).place cfg task.key (env.placeFails task.key)).notices.lookup key).isSome = true
+      exact place_logged _ _ _ (withNotices_logged (s.finishLife cfg _) _ _ _ (.inl had))
     | asked task number =>
       show ((s.wakeAnswered cfg task.key number).notices.lookup key).isSome = true
       rw [wakeAnswered_shape]
@@ -511,17 +538,18 @@ it added, do to the notices log of the key of a recorded row. -/
 theorem kept_moved {cfg : PipelineConfig} {s : PipelineState} {q : QueueState} {events : List QueueEvent}
     (moved : Moved s.queue q) (log : q.log = events.reverse ++ s.queue.log) {R : JournalRow} {N X : List NoticeRow}
     (notices : s.noticesOf cfg R.key = N ++ X)
-    (kept : R.ok = true → Notices.HandedAfter N X ∧ Guarded s.queue R.key (N ++ X) X) :
-    ∃ X', events.foldl (noticeStep R.key) (s.noticesOf cfg R.key) = N ++ X'
+    (kept : R.ok = true → Notices.HandedAfter N X ∧ Guarded s.queue R.key (N ++ X) X)
+    {next : List NoticeRow} (steps : NoticeSteps R.key events (s.noticesOf cfg R.key) next) :
+    ∃ X', next = N ++ X'
       ∧ (R.ok = true → Notices.HandedAfter N X' ∧ Guarded q R.key (N ++ X') X') := by
-  rw [notices]
+  rw [notices] at steps
   by_cases plain : R.ok = true
   · obtain ⟨handed, guarded⟩ := kept plain
-    obtain ⟨added, grown, quietAdded, guardedAfter⟩ := guarded.moved moved log
+    obtain ⟨added, grown, quietAdded, guardedAfter⟩ := guarded.moved moved log steps
     refine ⟨X ++ added, by rw [grown, List.append_assoc], fun _ => ⟨handed.quiet _ quietAdded, ?_⟩⟩
     rw [← List.append_assoc]
     exact guardedAfter
-  · obtain ⟨added, grown, _⟩ := noticeStep_appends R.key events (N ++ X)
+  · obtain ⟨added, grown, _⟩ := steps.appends
     exact ⟨X ++ added, by rw [grown, List.append_assoc], fun no => absurd no plain⟩
 
 /-- A row the run recorded, after a call of the queue that keeps what `Moved` says, and the run's
@@ -534,8 +562,9 @@ theorem KeptRow.moved {cfg : PipelineConfig} {s : PipelineState} (ended : s.Logs
   refine ⟨?_, ?_⟩
   · unfold PipelineState.withQueue
     exact handleAll_logged cfg env _ _ _ (.inl logged)
-  · rw [withQueue_noticesOf cfg env s ended, added]
-    obtain ⟨X', grown, keptAfter⟩ := kept_moved moved log notices kept
+  · have steps := withQueue_noticesOf cfg env s ended q R.key
+    rw [added] at steps
+    obtain ⟨X', grown, keptAfter⟩ := kept_moved moved log notices kept steps
     exact ⟨N, X', recorded, grown, fun ok => ⟨(keptAfter ok).1, (keptAfter ok).2.woken (withQueue_queue cfg env s q)⟩⟩
 
 /-- A call of the queue that keeps what `Moved` says and adds no result to its log, with what
@@ -592,11 +621,9 @@ theorem KeptLife.withResult {cfg : PipelineConfig} {s : PipelineState} (h : Kept
       have had := logged task told
       rw [tkey] at had
       exact handleAll_logged cfg env _ _ _ (.inl had)
-    · rw [rowKey, withQueue_noticesOf cfg env s ended, events]
-      obtain ⟨added, grown, quietAdded⟩ := noticeStep_appends r.task.key rest.reverse (s.noticesOf cfg r.task.key)
-      refine ⟨s.noticesOf cfg r.task.key, added, ⟨r, _, _, _, _, rfl, rfl⟩, ?_, fun plain => ?_⟩
-      · simp only [List.foldl_cons, noticeStep]
-        exact grown
+    · rw [rowKey]
+      obtain ⟨added, grown, quietAdded⟩ := (withQueue_noticesOf cfg env s ended q r.task.key).appends
+      refine ⟨s.noticesOf cfg r.task.key, added, ⟨r, _, _, _, _, rfl, rfl⟩, grown, fun plain => ?_⟩
       · refine ⟨(Notices.HandedAfter.nil _).quiet _ quietAdded,
           Guarded.woken (q := q) (.inr (.inr ⟨task, tkey, ?_, ?_, ?_⟩)) (withQueue_queue cfg env s q)⟩
         · rw [log]; exact List.mem_append_right _ (List.mem_cons_of_mem _ told)
@@ -682,31 +709,39 @@ theorem keptLife_asksKeep (cfg : PipelineConfig) : AsksKeep cfg fun s => KeptLif
     fun _ key number _ _ h => ⟨h.1.sendAnswer key _ number _ _, h.2.withNotices key _⟩,
     wakeAnswered_of fun _ _ _ h => ⟨h.1.woken rfl (.one _ _ _) rfl rfl, h.2⟩⟩
 
-/-- A notice of flow code: a new life, or none, then a send. -/
-theorem KeptLife.notify {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s) (key : Key) (text : String) :
-    KeptLife cfg (s.notify cfg key text) := by
-  refine h.withNotices key _ (fun log => ?_) fun N X _ handed guarded => ?_
-  · obtain ⟨opened, _, _, added, is⟩ := notifyChange_appends cfg s key text log
-    exact ⟨opened ++ added, by rw [is, List.append_assoc]⟩
-  · have opened : ∃ added, (if queuedOf key s.queue.log = 0 then Notices.reopen (N ++ X) else N ++ X) = N ++ X ++ added
-        ∧ (∀ row ∈ added, Notices.hands row = false)
-        ∧ Guarded s.queue key (N ++ X ++ added) (X ++ added) := by
-      split
-      · exact guarded.reopen
-      · exact ⟨[], by simp, by simp, by simpa using guarded⟩
-    obtain ⟨first, isFirst, quietFirst, guardedFirst⟩ := opened
-    have guardedFirst : Guarded s.queue key (N ++ (X ++ first)) (X ++ first) := by
-      rw [← List.append_assoc]; exact guardedFirst
-    obtain ⟨second, isSecond, quietSecond, guardedSecond⟩ :=
-      guardedFirst.send .flow text (cfg.maxNotices key) (cfg.maxLength key)
-    refine ⟨first ++ second, ?_, ?_, ?_⟩
-    · unfold PipelineState.notifyChange
-      rw [isFirst, List.append_assoc N X first, isSecond]
-      simp
-    · rw [← List.append_assoc]; exact (handed.quiet _ quietFirst).quiet _ quietSecond
-    · have : N ++ X ++ (first ++ second) = N ++ (X ++ first) ++ second := by simp
-      rw [this, ← List.append_assoc X first second]
-      exact guardedSecond
+/-- A notice of flow code with an id: held, or refused and recorded, or sent; it begins no life
+and hands nothing. -/
+theorem Guarded.notify {q : QueueState} {key : Key} {L X : List NoticeRow} (h : Guarded q key L X)
+    (l : Option Nat) (id : Option String) (text : String) (maxNotices maxLength : Option Nat) :
+    ∃ added, (Notices.notify l id text maxNotices maxLength L).1 = L ++ added
+      ∧ (∀ row ∈ added, Notices.hands row = false)
+      ∧ Guarded q key (L ++ added) (X ++ added) := by
+  have shape : ∃ added, (Notices.notify l id text maxNotices maxLength L).1 = L ++ added
+      ∧ Notices.life added = 0 ∧ ∀ row ∈ added, Notices.hands row = false := by
+    rcases Notices.notify_shapes l id text maxNotices maxLength L with same | ⟨_, _, _, more⟩ | ⟨_, more⟩
+    · exact ⟨[], by simp [same], by simp [Notices.life], by simp⟩
+    · exact ⟨[_], more, by simp [Notices.life], by simp⟩
+    · exact ⟨[_], more, by simp [Notices.life], by simp⟩
+  obtain ⟨added, is, lives, quiet⟩ := shape
+  refine ⟨added, is, quiet, h.quiet added lives fun ended => ?_⟩
+  rw [← is, Notices.notify_closed]
+  exact ended
+
+/-- A notice of flow code: held, or written by `Notices.notify`. -/
+theorem KeptLife.notify {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s) (key : Key) (id : Option String)
+    (text : String) : KeptLife cfg (s.notify cfg key id text) := by
+  rcases notify_cases cfg s key id text with is | is <;> rw [is]
+  · exact h.same rfl rfl rfl rfl
+  · refine KeptLife.same (s := s.withNotices cfg key fun log =>
+      (Notices.notify (s.noticeLife cfg key) id text (cfg.maxNotices key) (cfg.maxLength key) log).1) ?_ rfl rfl rfl rfl
+    refine h.withNotices key _ (fun log => ?_) fun N X _ handed guarded => ?_
+    · rcases Notices.notify_appends (s.noticeLife cfg key) id text (cfg.maxNotices key) (cfg.maxLength key) log
+        with same | ⟨row, more⟩
+      · exact ⟨[], by simp [same]⟩
+      · exact ⟨[row], more⟩
+    · obtain ⟨added, is, quiet, guarded'⟩ := guarded.notify (s.noticeLife cfg key) id text (cfg.maxNotices key)
+        (cfg.maxLength key)
+      exact ⟨added, is, handed.quiet _ quiet, guarded'⟩
 
 /-- A take of the notices of a key whose task runs, when the queue holds each key's task with the
 one id its log tells of it as queued with: the take hands notices only in a life after the
@@ -956,10 +991,13 @@ theorem Reachable.keptLife {cfg : PipelineConfig} {began : PipelineState} {ids :
     intro apart
     obtain ⟨kept, logged⟩ := ih start apart
     exact ⟨kept.send key _ _ _ _, logged.withNotices key _⟩
-  | notify key text reached ih =>
+  | notify key id text reached ih =>
     intro apart
     obtain ⟨kept, logged⟩ := ih start apart
-    exact ⟨kept.notify key text, logged.withNotices key _⟩
+    refine ⟨kept.notify key id text, ?_⟩
+    rcases notify_cases cfg _ key id text with is | is <;> rw [is]
+    · exact logged
+    · exact logged.withNotices key _
   | reserve _ _ _ _ ih =>
     intro apart
     obtain ⟨kept, logged⟩ := ih start apart
@@ -991,6 +1029,9 @@ theorem Reachable.keptLife {cfg : PipelineConfig} {began : PipelineState} {ids :
     intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | closeAsks env _ reached ih =>
     intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
+  | awaitOutcome env _ _ _ reached _ _ ih =>
+    intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
+  | readNotices _ _ ih => intro apart; exact ih start apart
   | resume _ _ => intro _; exact start
 where
   /-- The queue holds each key's task with the one id its log tells of it as queued with. -/
@@ -1060,13 +1101,17 @@ theorem resume_noticesOf_logged (cfg : PipelineConfig) (env : PipelineEnv) (appe
       = Notices.close (s.noticesOf cfg key ++ cutRow cfg.noticeFormat env.noticesCut key) :=
   resume_noticesOf_entry cfg env appending s ended nodup (resume_logged cfg env appending s logged)
 
-/-- A row that a send, the end of a life, a new life or an answer appends hands nothing. -/
+/-- A row that a send, a notice of flow code with an id, the end of a life, a new life or an
+answer appends hands nothing. -/
 theorem appended_quiet {L : List NoticeRow} {row : NoticeRow}
     (made : (∃ sender text maxNotices maxLength, L ++ [row] = (Notices.send sender text maxNotices maxLength L).1)
+      ∨ (∃ l id text maxNotices maxLength, (l = some (Notices.life L) ∨ Notices.closed L = true)
+          ∧ L ++ [row] = (Notices.notify l id text maxNotices maxLength L).1)
       ∨ L ++ [row] = Notices.close L ∨ L ++ [row] = Notices.reopen L
       ∨ (∃ life question text ended, L ++ [row] = (Notices.sendAnswer life question text ended L).1)) :
     Notices.hands row = false := by
-  rcases made with ⟨sender, text, _, _, is⟩ | is | is | ⟨life, question, text, ended, is⟩
+  rcases made with ⟨sender, text, _, _, is⟩ | ⟨l, id, text, maxNotices, maxLength, _, is⟩ | is | is
+    | ⟨life, question, text, ended, is⟩
   · unfold Notices.send at is
     split at is
     · simp at is; subst is; rfl
@@ -1074,6 +1119,10 @@ theorem appended_quiet {L : List NoticeRow} {row : NoticeRow}
       cases sender
       · simp at is
       · simp at is; subst is; rfl
+  · rcases Notices.notify_shapes l id text maxNotices maxLength L with same | ⟨_, _, _, more⟩ | ⟨_, more⟩
+    · rw [same] at is; simp at is
+    · rw [more] at is; simp at is; subst is; rfl
+    · rw [more] at is; simp at is; subst is; rfl
   · unfold Notices.close at is
     split at is
     · simp at is
@@ -1108,7 +1157,7 @@ theorem cutRow_handedAfter {cfg : PipelineConfig} {env : PipelineEnv} {appending
   · rw [zero, List.append_nil]; exact handed
   · rw [one]
     obtain ⟨written, held, whole⟩ := cutRow_of one
-    rcases (cut.2.2.1 key _ written held whole).1 with ⟨runs, _⟩ | made | made | made | made | ⟨runs, _⟩
+    rcases (cut.2.2.1 key _ written held whole).1 with ⟨runs, _⟩ | made | made | made | made | made | ⟨runs, _⟩
     · -- A cut take of a task that runs: of a life after the recorded one.
       have later := guarded.later (by unfold PipelineState.runs at runs; simpa using runs) oneId
       exact handed.hand _ (by simp only [Notices.life_append]; omega)
@@ -1119,7 +1168,9 @@ theorem cutRow_handedAfter {cfg : PipelineConfig} {env : PipelineEnv} {appending
     · exact handed.quiet [row] fun r mem => by
         simp only [List.mem_singleton] at mem; subst mem; exact appended_quiet (.inr (.inr (.inl made)))
     · exact handed.quiet [row] fun r mem => by
-        simp only [List.mem_singleton] at mem; subst mem; exact appended_quiet (.inr (.inr (.inr made)))
+        simp only [List.mem_singleton] at mem; subst mem; exact appended_quiet (.inr (.inr (.inr (.inl made))))
+    · exact handed.quiet [row] fun r mem => by
+        simp only [List.mem_singleton] at mem; subst mem; exact appended_quiet (.inr (.inr (.inr (.inr made))))
     · -- A cut handing of an answer to a task that runs: of a life after the recorded one.
       have later := guarded.later (by unfold PipelineState.runs at runs; simpa using runs) oneId
       exact handed.hand _ (by simp only [Notices.life_append]; omega)
@@ -1281,7 +1332,7 @@ theorem Reachable.lastRows_began {cfg : PipelineConfig} {began : PipelineState} 
     · rfl
     · split <;> rfl
   | personNotice _ _ _ ih => exact ih
-  | notify _ _ _ ih => exact ih
+  | notify key id text _ ih => rcases notify_cases cfg _ key id text with is | is <;> rw [is] <;> exact ih
   | reserve _ _ _ _ ih => exact ih
   | settle _ _ _ _ ih => exact ih
   | question _ _ _ _ _ _ _ ih => exact ih
@@ -1290,6 +1341,7 @@ theorem Reachable.lastRows_began {cfg : PipelineConfig} {began : PipelineState} 
   | @answer _ _ s key number text _ ih => rw [(answer_step cfg s key number text).shape]; exact ih
   | @closeAsked _ _ s env ready now lost _ ih => rw [(closeAsked_step cfg s env ready now lost).shape]; exact ih
   | resume _ _ => rfl
+  | readNotices _ _ ih => exact ih
   | _ => rename_i ih; exact (drive_lastRows cfg _ _ _ _).trans ih
 
 /-- A row that `lastRows` keeps is followed by no row of its key. -/

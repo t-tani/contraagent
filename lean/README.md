@@ -22,7 +22,7 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Dispatch/Records.lean` | `dispatch/records.py` | the cause of a deferral, a line of `services.jsonl`, a quota reading and why a credential rests |
 | `Contraagent/Dispatch/Task.lean` | `dispatch/task.py` | a task, its result, a time box, a deferral and the stop values |
 | `Contraagent/Dispatch/Queue.lean` | `dispatch/queue.py` | the work queue: what it accepts, what a pass starts and in which order, what it defers, retries and cancels, how it holds a task that stopped to wait for an answer until the run wakes it, and how each task finishes |
-| `Contraagent/Dispatch/Flow.lean` | `dispatch/flow.py` | the flow driver's record: the numbers of each flow call, which task it gives the queue and when, the order in which it gives results and emitted rows to the flow code, which rows each `EmittedRows` gets, which item each `Arrivals` gives, from its record or in the order the items arrived, and which it records, which questions each `Asks` gives and which flow code may answer, how a flow call ends, which task it cancels, which question it answers at once because nothing reads it, and when it closes the questions and then the flow calls that nothing will answer |
+| `Contraagent/Dispatch/Flow.lean` | `dispatch/flow.py` | the flow driver's record: the numbers of each flow call, which task it gives the queue and when, the order in which it gives results, emitted rows and the outcomes of notices to the flow code, which rows each `EmittedRows` gets, which item each `Arrivals` gives, from its record or in the order the items arrived, and which it records, which questions each `Asks` gives and which flow code may answer, how a flow call ends, which task it cancels, which question it answers at once because nothing reads it, and when it closes the questions and then the flow calls that nothing will answer |
 | `Contraagent/Backends/Launch.lean` | `backends/launch.py` | the stops a launch of a coding agent ends with; whether a task may launch again under its spend cap, and the cost cap of that launch; the run spend cap: what a launch reserves before it starts, whether it is granted, waits or finds the run spent out, what a settle charges of a round that reported its cost or whose cost is not known, and the cost cap of a launch under its grant; what a launch reports it cost with its subagents |
 | `Contraagent/Routing/Router.lean` | `routing/router.py` | the failover breaker: the route the next task runs on, what a 429 moves, the probe of the primary and what closes the breaker |
 | `Contraagent/Routing/Capacity.lean` | `routing/capacity.py` | a claim capacity sized by the host: how many tasks may hold a name, given the memory and cores one needs, what the running tasks hold and what the host reads |
@@ -141,12 +141,23 @@ event, the `finished` event of its result. The queue reports a result as a task 
 cancel takes it out of the queue, before it finishes the result; a result it finishes with no
 `result` event is a skip, a deferral or a refused duplicate, and the latter two report no end.
 
-`Contraagent/Dispatch/Queue/Queued.lean` proves that a task's result, end and deferral follow
-its acceptance (`Reachable.queued_first`): every event of the log that tells of a task's result,
-its end or its deferral follows one that tells of a task of the same key as queued
-(`QueuedFirst`). A key goes in flight only as the queue reports a task of it queued, and the
-queue reports a result, an end or a deferral only of a task it holds, whose key is in flight
-(`KeysOnce`).
+`Contraagent/Dispatch/Queue/Told.lean` proves the converse for every result but a refused
+duplicate's (`Reachable.finished_told`): the log that tells of a result finished tells of its end
+(`ended`) or of its task's deferral (`deferred`). The queue reports the end right before it
+finishes the result, and reports a deferral before it settles the deferred result (`EndsTold`).
+
+`Contraagent/Dispatch/Queue/Queued.lean` proves that a task's start, result, end and deferral
+follow its acceptance (`Reachable.queued_first`): every event of the log that tells of a task's
+start, its result, its end or its deferral follows one that tells of a task of the same key as
+queued (`QueuedFirst`). A key goes in flight only as the queue reports a task of it queued, and
+the queue reports a start only of a queued task, and a result, an end or a deferral only of a task
+it holds, whose key is in flight (`KeysOnce`).
+
+`Contraagent/Dispatch/Queue/Started.lean` proves that a task a pass starts runs after the pass
+(`Reachable.pass_starts_run`): only a pass reports a start, every other function of the queue adds
+no `start` event to its log (`QueueState.Calm`), and a pass moves a queued task to the running
+tasks with its mark as it reports its start and takes no running task out after. No queued task is
+marked, so each task a pass starts runs after it unmarked (`QueueState.StartsRun`).
 
 `Contraagent/Dispatch/Queue/Idle.lean` proves that no slot idles. The queue's log
 only grows, so a pass that reports nothing started and deferred nothing; when a slot
@@ -271,6 +282,15 @@ answered at once (`asked_unread`). `closeStuck` closes no flow call while a task
 is still to give its result (`closeStuck_waits_for_open`), as a task that waits for an answer is: the
 run answers the questions such tasks wait for before (`PipelineState.Reachable.no_deadlock`).
 
+`Contraagent/Dispatch/Flow/Outcomes.lean` proves the driver's laws of a wait for the outcome of a
+notice (`awaitOutcome`, `NoticeHandle.outcome`). The wait ends at once when the run knows the
+outcome; else the driver marks it (`awaitOutcome_marks`), as it marks a wait for a result. The
+mark goes when the run tells the driver that it knows the outcome (`decided`, `decided_unwaits`),
+and when the flow call is cancelled: by its Task's cancel, by `closeStuck` or as the run ends
+(`cancelled_unawaits`, `closeStuck_unawaits`, `cancelRest_unawaits`). No other call of the driver
+adds a mark (`Unawaited`). These calls change nothing else of the driver (`OutcomesOnly`), so every
+other theorem of the driver holds with them as without them.
+
 `Contraagent/Dispatch/Flow/Results.lean` proves, of every record the driver reaches whose
 queue gave it at most one result of each key, that every result given to the flow code counts
 no row that was not given to it (`Reachable.results_after_rows`). It does not hold of every
@@ -291,27 +311,33 @@ function changes what it counts. So a bound on `gives` bounds the driver's own w
 
 `Contraagent/Dispatch/Flow/Arrivals.lean` proves what an `Arrivals` gives, through which flow code
 reads the items of several sources in the order they arrive, in every record the driver reaches
-(`Reachable.arrivalsHold`). While an `Arrivals` follows its record, what it gave is the record's
+(`Reachable.arrivalsHold`). A source is the rows of a task, its result, or the outcome of a notice
+flow code sent it, which the driver gives as the run tells it that it knows the outcome
+(`decided`). While an `Arrivals` follows its record, what it gave is the record's
 first items (`Reachable.follows`), so one that followed its record to its end gave the record,
 whatever order the driver gave the items in (`Reachable.oracle_determines`, `oracle_determines`).
-Every item it gave was given to the flow code and is of one of its sources, a result it has as a
-source or a row of the task of an `EmittedRows` it reads (`Reachable.taken_given`), and it gave none
-twice (`Reachable.taken_once`). An `EmittedRows` it reads is read by it alone, no read waits on it,
+Every item it gave was given to the flow code and is of one of its sources, a result or an outcome
+it has as a source or a row of the task of an `EmittedRows` it reads (`Reachable.taken_given`), and
+it gave none twice (`Reachable.taken_once`). An `EmittedRows` it reads is read by it alone, no read waits on it,
 and the rows of its task that it gave are the last rows that `EmittedRows` got, in the order they
 were emitted (`Reachable.rows_in_order`); a read of such an `EmittedRows` by flow code is refused
 (`nextRow_refused`), and `Reachable.numbers_in_order` still holds of it. An item it gives is, while
 it follows its record, the record's item at its place, available from the record: given to the flow
-code, and of a task whose result is a skipped one. Once it no longer follows its record, it is the
+code, and of a task whose result is a skipped one, or, of an outcome, of the notice the record
+marks. Once it no longer follows its record, it is the
 first item the driver gave that is the next of one of its sources, which it did not give, and the
 driver records it with its place (`Reachable.nextArrival_item`). A read that waits while the
-`Arrivals` still follows its record waits for the record's item at its place, of a task that did
-not start in the invocation and gave no result, so the task is open (`Reachable.waits_undecided`).
-Every `Arrivals` that waits has a source whose task is open (`Reachable.arrivals_wait_open`), so when
-the driver closes the flow calls that nothing will answer, no `Arrivals` waits, and those of the
-flow calls it closed no longer wait (`Reachable.stuck_arrivals`). Closing an `Arrivals` cancels the
-task of each source on which it still waited that has a creator and that nothing waits for any
-more, and nothing else, each once and each a task given to the queue
-(`Reachable.closeArrivals_cancels`). The end of a flow call cancels nothing by closing its
+`Arrivals` still follows its record waits for the record's item at its place: of a result or a row,
+of a task that did not start in the invocation and gave no result, so the task is open; of an
+outcome, one not given (`Reachable.waits_undecided`). Every `Arrivals` that waits has a source whose
+task is open, or an outcome source not given (`Reachable.arrivals_wait_open`), so when the driver
+closes the flow calls that nothing will answer, and the task of each such outcome is open, no
+`Arrivals` waits, and those of the flow calls it closed no longer wait (`Reachable.stuck_arrivals`;
+the run gives that hypothesis, `Reachable.closeStuck_arrivals` below). These three theorems are
+restated for the outcome source, which the driver does not know its task answers. Closing an
+`Arrivals` cancels the task of each source on which it still waited that has a creator and that
+nothing waits for any more, and nothing else, each once and each a task given to the queue; an
+outcome source cancels nothing (`Reachable.closeArrivals_cancels`). The end of a flow call cancels nothing by closing its
 `EmittedRows` and its `Arrivals` (`endCall_cancels`). A flow call's id and a number name one
 `Arrivals`, for two flow calls of one id have one path (`FlowCallPath.id_inj` in
 `Flow/Calls.lean`). `Contraagent/Runs/Arrivals/Record.lean` proves what a reader reads of the
@@ -334,12 +360,14 @@ what wakes an `Arrivals`. Only `started` adds a key to those the driver holds as
 (`create_startedKeys`, `give_startedKeys` and one such theorem for each call, `started_keys`). The
 next read of an `Arrivals` would not wait, whatever marks the run answers (`goesOn`), when in the order
 its items arrive an item given is the next of one of its sources or every source ended, and, while it
-follows its record at an item the record names, that item is not the next of one of its sources, its
-task started, or its result was given; such a read does not wait (`goesOn_not_waits`). In every
+follows its record at an item the record names, that item is not the next of one of its sources, or,
+of a result or a row, its task started or its result was given, or, of an outcome, it was given
+(`recordDecided`); such a read does not wait (`goesOn_not_waits`). In every
 record the driver reaches, an `Arrivals` that waits is not such an `Arrivals`
 (`Reachable.waiting_woken`): what a read of it decides by changes only at a give of an item of a task
-it has a source of, at the run's word that such a task started, or as a source joins it, and each of
-these wakes it (`Reachable.waits_decided`, `Calm`).
+it has a source of, at the give of an outcome it has as a source, at the run's word that such a task
+started, or as a source joins it, and each of these wakes it (`Reachable.waits_decided`, `Calm`,
+`Calm.decided`).
 
 `Contraagent/Dispatch/Flow/Reads.lean` proves what flow code gets of an `Arrivals`, as
 `contraagent.arrivals` tells it. A read in a flow call other than the one that created it is refused
@@ -353,7 +381,8 @@ and changes nothing (`nextArrival_refused`), and so is closing an `EmittedRows` 
 record, gives its next item in the order its items arrive (`nextArrival_past`); one that follows its
 record at an item that cannot come from it chooses anew in that order (`nextArrival_anew`). The run's
 word that a task started wakes each `Arrivals` with a source of the task (`started_unwaits`), and one
-that follows its record at an item of that task chooses anew (`started_leaves`).
+that follows its record at a result or a row of that task chooses anew (`started_leaves`, restated:
+the start decides no outcome of a notice to the task).
 
 A run therefore ends when its flow code creates a bounded number of tasks and of flow
 calls, and each kind that declares emitted rows caps them (`max_emitted`). A run bounds
@@ -602,6 +631,25 @@ its reason (`send_refused`) and with no more of its text than `maxLength` charac
 (`recorded_cap`). When every send of a life passes the cap `maxNotices = some m`,
 the life holds at most `m` notices (`Capped.held_le`).
 
+`Contraagent/Runs/Notices/Outcome.lean` proves what a notice of flow code with an id
+(`Notices.notify`) promises flow code, of every log the notices reach. An id takes effect once in
+a life: for each life and id, at most one `sent` row of that life holds the id
+(`Reachable.once`). The second send of an id and a text in the life whose notice of the id took
+effect adds no row and gives the first send's ticket (`notify_repeat`); a send of the id with
+another text is refused `reused` and recorded with the id (`notify_reused`); and a send whose id
+the life of a skipped task's record holds, of the same text, gives that notice's ticket and adds
+no row (`notify_skipped`). A ticket names a notice of flow code of the life the send named, or a
+refusal, which numbers nothing (`notify_ticket`, `notify_unnumbered`). The outcome the log gives a
+ticket (`Notices.outcome`) is `handed` exactly when a `handed` row of the notice's life names its
+number (`Reachable.outcome_handed`), `untaken` exactly when no row hands it and its life ended
+(`outcome_untaken`), and a refusal's own reason for a refused ticket (`outcome_refused`). An
+outcome, once decided, stays as the log grows, by any change of the log and by a resume's cut row
+and close (`Reachable.outcome_final`, `Reachable.notify_final`). It is decided only by a row that
+hands the notice or by the row that ends its life, `closed` or `reopened`, so these are the steps
+that wake a reader who waits for it (`Reachable.outcome_decided`); and once its life ended, every
+notice of flow code has an outcome (`outcome_ended`, `close_decides`). On a closed log a send
+adds no `sent` row (`notify_closed_unsent`).
+
 `Contraagent/Runs/Notices/Notified.lean` proves that `notified`, which the run records in a
 task's journal row for the monitor, is whether the log holds a notice of flow code sent in the
 current life (`notified_iff`). A take, a close and a refused send leave it as it was, a send of flow code
@@ -760,7 +808,8 @@ followed by what the run gives the queue of it; passes, ends of tasks and give-u
 queue, each followed by what the run does with the events the queue reported; takes of notices,
 emits, the queue's poll, and the reservations and settles of launches under the run spend cap,
 while a task runs whose life of emitted rows began or whose kind emits none; notices that a person
-or flow code sends; and resumes, each after an end that may have cut the last append of each log:
+or flow code sends; waits of flow code for the outcome of a notice, and the run's reads of a notices
+log at the queue's poll; and resumes, each after an end that may have cut the last append of each log:
 of the journal, the row of an attempt of a task that ran; of a notices log, an emitted rows log or
 the spend log, a row that a change the run makes appends, when every byte of it reached the disk
 (`CutWrites`). The journal row of each
@@ -898,27 +947,35 @@ key follows.
 of the invocation. The run closes the key's notices log as the queue reports the end, of a task
 that ran and of a task a resume skipped, whose `queued` event began a new life. The log stays
 closed (`Reachable.ended_closed`): the key's `queued` event comes before its end
-(`Reachable.queued_first`) and once at most (`Reachable.queued_once`), and a notice of flow code
-begins a new life only while the queue's log tells of no task of the key as queued. So a notice of
-flow code to a task whose end the queue reported is refused for a life that ended and recorded,
-with no number, so that no row ever hands it; no take hands anything while the log is closed; and
-the notice changes nothing but the task's notices log, so nothing the flow reads
-(`Reachable.ended_notify_refused`). The theorems assume that the ids `uuid4` made in the
+(`Reachable.queued_first`) and once at most (`Reachable.queued_once`), and nothing else begins a
+new life. So a notice of flow code to a task whose end the queue reported adds no `sent` row: it is
+refused, for a life that ended or for an id that the life took with another text, and recorded
+with its id and no number, so that no row ever hands it; or it gets the ticket of the notice of its
+id, of the same text, that the life the run reads ids in holds (`noticeLife`), and adds no row. No
+take hands anything while the log is closed, and the notice changes nothing but the task's notices
+log, the run's handles of flow code's notices, and, as the run reads the log, the driver's waits
+for the outcomes it knows (`Reachable.ended_notify`). The theorems assume that the ids `uuid4` made in the
 invocation do not collide.
 
-`Contraagent/Pipeline/Pipeline/Held.lean` proves that a notice of flow code is held for the
-sessions of the invocation that sent it. A resume closes every notices log, and flow code may
-send a task a notice before the queue reports the task queued; such a notice begins the task's
-new life first (`notifyChange`), and the `queued` event then finds that life going on. In an
-invocation a key's log gains a new life only while the queue's log tells of no task of the key
-as queued, for a key is queued once at most (`Reachable.queued_once`), and nothing ends that
-life before the task is queued, for a task's end and its deferral follow its `queued` event
-(`Reachable.queued_first`). So every notice of flow code sent in an invocation is eligible in the
-current life of its key's log, and a session that takes while that life goes on is handed it
-(`Reachable.flow_held`). A notice sent before its task is queued is refused only by a cap of
-the task's kind, and is handed to the task's sessions in the invocation
-(`Reachable.notify_held`). The theorems assume that the ids `uuid4` made in the invocation do
-not collide.
+`Contraagent/Pipeline/Pipeline/Held.lean` proves that a notice of flow code reaches the life of
+its task in the invocation that sent it. While the queue's log tells of no start and no end of a
+task of the key, or the run still holds a notice of the key whose append failed (`holds`), the run
+holds the notice, with no ticket, and the step changes nothing else but what the run read of the
+key's log, with the waits for the outcomes it knows (`notify_held`). As the queue
+reports the task's start, whether or not the begin of its life of emitted rows fails, the run
+writes every notice it holds for the key into the key's log as one append, in the order flow code
+sent them, each as `Notices.notify` writes it, and gives each its ticket, when the append does not
+fail (`place`, `start_places`); placing keeps each handle's place, key, id and text, and a ticket
+a handle had (`placeAll_notes`). As the task
+ends with no start in the invocation, skipped, cancelled while queued or deferred, the run writes
+them after it closed the log, so each is refused `ended`, or, of a task a resume skipped, gets the
+ticket of the notice of its id that the life of the task's record holds. A resume closes every
+notices log, and in an invocation a key's log gains a new life only at the key's `queued` event,
+once at most (`Reachable.queued_once`), and nothing ends that life before the task is queued
+(`Reachable.queued_first`). So every notice of flow code written while its task's life goes on is
+eligible in the current life of its key's log, and a session that takes while that life goes on
+is handed it (`Reachable.flow_held`). The theorems assume that the ids `uuid4` made in the
+invocation do not collide.
 
 `Contraagent/Pipeline/Pipeline/Handed.lean` proves the notices half of the argument that a
 resume is sound, with no hypothesis about sessions: a skipped task's record holds all that its
@@ -946,6 +1003,82 @@ compares none of it. The same holds of the task of every `finished` event of a
 retries would run the task again in the same life; when that attempt ends `deferred`, it
 records no row, and its sessions may have been handed notices or answers that the earlier row's
 log does not hold. The theorems assume that the ids `uuid4` made in each invocation do not
+collide.
+
+`Contraagent/Pipeline/Pipeline/Outcomes.lean` proves what `Pending.notify` promises flow code, of
+every state a run reaches. An id takes effect once: for each key, life and id, at most one `sent`
+row holds it (`Reachable.notices_once`). Every number a handle's ticket names is a notice of flow
+code of the key (`Reachable.ticketsSent`). An outcome flow code read stays the same through every
+step of an invocation: each step function keeps each key's notices log as a prefix of the next and
+each ticket the run gave (`NotesKept`, `Reachable.steps_kept`), and an outcome decided in a state
+is the same in every state that keeps what it decided (`Reachable.outcome_kept`); a resume keeps
+every log as a prefix and drops the handles (`Reachable.resume_logs`). A handle's outcome is
+`handed` exactly when a `handed` row of its notice's life names its number, `untaken` exactly when
+no row hands it and that life ended, and a refusal exactly when its ticket is that refusal
+(`Reachable.outcome_truthful`, `outcomeOf_refused`, `Reachable.untaken_unhanded`). It changes
+from undecided to decided only in a step that gives the handle its ticket, or that appends to its
+key's log a row that hands the notice or a `closed` or `reopened` row (`Reachable.outcome_wakes`):
+the send itself, the queue's `start`, `ended` and `deferred` events (`handle_notes_quiet`), a take
+or a round of a Python task's iteration, and the end of the task's life. When the queue's log
+tells of a task's end or deferral, every handle of its key has a ticket and an outcome
+(`Reachable.ended_decided`). A handle with no ticket is of a key the run holds, and has no outcome
+(`Reachable.unticketed`); a notice sent while the run holds its key changes no log
+(`notify_held_rows`); a held notice comes before every later notice of its key that has a ticket
+(`Reachable.held_first`, `Reachable.inOrder`). As the run handles a `start` event, which only a
+pass reports, the key's log is open (`Reachable.start_open`): the task's `queued` event began the
+life before the start, the started task runs after the pass unmarked, so no end, deferral or cancel
+of the key came between. So the `start` writes the held notices of the key into the current life
+(`Reachable.start_writes`), and every handle of a started key has a ticket
+(`Reachable.started_placed`), unless that append fails (`PipelineEnv.placeFails`, a full disk). The
+run writes the held notices of a key in one append, so an append that fails records none of them. At a
+start the log then gains no row, the notices stay held with no ticket and no outcome, and the run
+holds every later notice of the key too, so it writes them in the order sent at the task's next
+start or after its end; the attempt runs without them (`Reachable.start_failed`). At an end or a
+deferral the life ended, so the run decides each held notice in memory as the append would have,
+against the closed log: refused `ended` or `reused`, a refusal whose row the log lacks, or the
+ticket of the notice of its id that the life the id takes effect in holds; flow code reads an
+outcome at once (`place_failed_closed`, `ended_failed`), and `Reachable.ended_decided` holds as
+before.
+A second send of an id and a text that took effect adds no row and reads the same outcome; another
+text is refused `reused` and recorded (`Reachable.notify_repeat`). Of a task a resume skipped, the
+id takes effect in the life the key's last journal row names: a notice of the id there of the same
+text gives that notice's ticket, whose outcome is decided, and adds no row; any other send is
+refused and numbers nothing (`Reachable.skipped_notify`). That row names the life of the log it was
+recorded from, in which that life's notices of each id, and their outcomes, stay
+(`Invocations.skipped_life`). A send whose append fails changes nothing, so a later send of its id
+is a first send (`notifyFailed_first`); a held handle never had an outcome, and a resume drops it
+(`held_unread`), so flow code read nothing of it and sends it again as it runs again. A send of an
+id to a task a resume skipped whose record holds no notice of that id is refused `ended` and
+recorded each time. These theorems speak of the outcome the key's log decided (`outcomeOf`); flow
+code reads it as the run knows it (`Known.lean`, below). The theorems assume that the ids `uuid4`
+made in the invocation do not collide where the queue's own theorems do.
+
+`Contraagent/Pipeline/Pipeline/Known.lean` proves what flow code reads of a notice it sent and
+what a flow call that awaits it waits for. Flow code reads the outcome as the run knows it
+(`knownOutcome`): the outcome its ticket has in the rows of its key's notices log that the run read
+(`knownOf`). A handing is a row that a hook of the task appends in another process, so the run
+knows it only once it reads the log: it reads a key's log to its end as it writes the notices it
+holds (`place`, at the task's start, end or deferral), as it sends a notice of flow code
+(`notify`), as it closes the log of a running task it cancels (`cancelOne`), and as the queue's poll
+reads it (`readNotices`), and each read tells the driver of every notice whose outcome it knows
+then (`FlowDriver.decided`). The run reads at most the rows a log holds, and what it read only grows
+in an invocation (`Steps`, `Learns`), so an outcome it knows stays known; it is the outcome the
+log decided (`Reachable.known_decided`), which is final. In every state a run reaches, no flow call
+waits for an outcome that the run knows (`Reachable.awaits_unknown`): each wait is of a notice flow
+code sent in the invocation, of a key of a task the graph holds, whose outcome the run does not know
+(`Reachable.outcomeWaits`). The step that handles the end or the deferral of a task closes its log,
+writes the notices it held and reads the log, so the run knows the outcome of every notice to the
+task and no flow call waits for one after it (`handle_end_wakes`); a notice sent later is decided
+as it is sent. So once the queue's log tells of a task's end, the run knows every outcome of its
+notices (`Reachable.ended_known`, `Reachable.ended_unawaited`), and a flow call that waits for one
+waits for a task that is still to give its result: the notice's key is open in the driver
+(`Reachable.awaited_open`), for the task's result comes after its end or its deferral
+(`Contraagent.Reachable.finished_told`). The driver's `answerable` then holds, so when
+`closeStuck` closes, no flow call waits for an outcome, as none waits for a result
+(`Reachable.closeStuck_unawaited`). `waitsForTasks`, the run's close of the questions nothing else
+answers (`closeAsked`) and `endStuck` read no wait for an outcome, which a task answers, by a
+handing or by its end, as it answers a wait for its result; their theorems keep their statements.
+The theorems about the end of a task assume that the ids `uuid4` made in the invocation do not
 collide.
 
 `Contraagent/Pipeline/Pipeline/Retried.lean` proves that a result the queue retried is not ok.
@@ -1067,13 +1200,15 @@ state, which the fingerprint compares; what it was sent while it ran, by a perso
 it was handed from the notices log the record holds, which the resume does not compare. A
 finished attempt's result is final on every resume, whatever notices or answers reached it. Flow
 code that runs again sends its notices and answers again; once the queue reported the end of the
-skipped task, they reach a life that ended, so they are refused, recorded with no number, and
-handed to no session, and the flow reads the same results and rows
-(`Reachable.skipped_sends_refused`). A notice that flow code sends a task before the queue reports
-its skip, while a task whose fingerprint is complete only as it starts waits for its dependencies
-or before the queue reports the task queued, is held in the life the run began for it, which no
-session of the task runs in, since the task never starts in the invocation; the specification
-does not prove of such a notice more than that it gets a number.
+skipped task, they reach a life that ended, so they get no number and are handed to no session,
+and the flow reads the same results and rows (`Reachable.skipped_sends_unhanded`). A notice of
+flow code with an id that the life of the task's record holds, of the same text, gets that
+notice's ticket and adds no row, so flow code reads the outcome that life gave it; any other is
+refused and recorded. A notice that flow code sends a task before the queue reports its skip,
+while a task whose fingerprint is complete only as it starts waits for its dependencies or before
+the queue reports the task queued, is held by the run and written into no life; the run decides
+it by the same rule as the queue reports the skip, so no notice of flow code stays undecided in a
+life no session runs in (`Contraagent/Pipeline/Pipeline/Outcomes.lean`).
 
 `Contraagent/Pipeline/Pipeline/RunSpend.lean` proves that the run spend cap holds across the
 invocations of a run. In every state an invocation reaches, what the run spent is what the spend
@@ -1177,7 +1312,37 @@ result it gave is the attempt of the row the resume skipped the task on, and, th
 not colliding, that row is the one row of the journal with that id
 (`Invocations.arrivals_read_before`). The theorems' only hypotheses besides the ids of the tasks
 (`apart`, `here`) and of the journal rows (`apartIds`) are that the item is the next of one of the
-`Arrivals`'s sources, which flow code's determinism gives, and that the resume skipped its task.
+`Arrivals`'s sources, which flow code's determinism gives, that it is a result or a row, and that the
+resume skipped its task.
+
+The outcome of a notice flow code sent a task is a source of an `Arrivals` too, added by the notice's
+handle. Its item names the notice by its task's key and its place among the notices flow code sent
+the task in the invocation (`outcomeItem`, `noticePlace`), which flow code that runs again gives
+again; its mark names the notice by its number in the task's notices log (`ArrivalMark.notice`,
+`noticeMark`), or none for a notice the run holds or refused. In every state a run reaches, the run
+gave the flow code the outcome of each notice whose outcome it knows, in the step that lets it know
+it, its read of the notices log, which tells the driver (`Reachable.outcomes_given`,
+`FlowDriver.decided`): the outcome arrives as the run knows it, in the order of every item given,
+and its row reaches the arrivals log before the flow code reads it, as every row does
+(`Reachable.arrivalsKept`). An `Arrivals` that follows its record at an outcome gives it from the
+record once the run gave it and marks the notice the record marks, waits while the run did not give
+it, and else chooses anew in the order its items arrive (`Reachable.arrivals_take_outcome`). An
+outcome it gives from its record is of a notice with the number in the task's notices log that the
+notice of the recording invocation had as its row was written (`Reachable.outcome_read_before`). A log
+keeps its rows across invocations and numbers its notices by their place, so the number names the
+same notice: of a task the resume skipped, a notice with an id that flow code sends again takes
+effect in the life of the task's record and gets that notice's number (`Notices.notify`); a notice
+with no id is a new notice each time, with a new number or a refusal, and a notice to a task that runs
+again is sent in a new life. The log decides one outcome of a notice, final once decided
+(`Notices.Reachable.outcome_final`), so while a resume follows the record the flow code reads what it
+read before. When the driver closes the flow calls that nothing will answer, no `Arrivals` waits, of
+an outcome either (`Reachable.closeStuck_arrivals`): each outcome source names a notice flow code
+sent in the invocation (`Reachable.outcomesSourced`), the run does not know an outcome it did not
+give (`Reachable.ungiven_unknown`), and the task of a notice whose outcome the run does not know is
+open (`Reachable.unknown_open`). The read of a notices log thus changes the driver in its waits for
+an outcome, the outcomes given and the `Arrivals` it wakes (`FlowDriverState.DecidedOnly`), which
+`handle_parts`, `Reachable.ended_notify` and `Reachable.skipped_sends_unhanded` now say in place of
+the waits alone.
 
 `Contraagent/Pipeline/Pipeline/Asks.lean` proves what a run does with the questions a task asks
 and the answers flow code gives. Each answer that a key's notices log gained in an invocation
@@ -1197,9 +1362,10 @@ could not send, its append refused by a full disk or its value not of the kind's
 answer, changes nothing (`answerFailed`). An answer is
 a notice of flow code, so the journal row of an attempt whose life got one says `notified` (`answered_notified`),
 which the monitor shows; a resume does not read it, and skips such a task as any other. Once the
-queue reported the end of a task a resume skipped, a notice or an answer of flow code to it is
-refused and recorded with no number, and its notices log is closed and gained no answer in the
-invocation (`Reachable.skipped_sends_refused`). Of a task a resume skipped, the questions its
+queue reported the end of a task a resume skipped, a notice of flow code to it adds only a
+refusal, with its id and no number, an answer of flow code to it is refused and recorded with no
+number, and its notices log is closed and gained no answer in the invocation
+(`Reachable.skipped_sends_unhanded`). Of a task a resume skipped, the questions its
 recorded life asked reach the flow code as that life asked them: the life the key's last row names
 is complete, its `m` questions are numbered 0, 1, …, m − 1, every result of the task counts `m`,
 the driver gave the flow code all `m` before the result, and every `Asks` of the task gave them in
@@ -1242,7 +1408,9 @@ later close answers it (`answerFailed_waits`, `pollAsk_lost_waits`,
 `Reachable.closeAsked_lost_waits`). The invariant rests on the queue's
 `Contraagent/Dispatch/Queue/Out.lean`: a task the queue ended or deferred left it for good, so no
 event of an earlier task of a key ends the logs of a task the queue holds
-(`Reachable.ends_out`).
+(`Reachable.ends_out`). A flow call that awaits the outcome of a notice to a waiting task waits for
+the task too: the close reads no such wait, the task's handing of the notice or its end answers it,
+and its key is open in the driver until then (`Pipeline/Pipeline/Known.lean`).
 
 The argument that such a resume is sound has three points. Flow code is deterministic, so the
 tasks it creates, their params and the notices and answers it sends follow from the rows and
@@ -1250,10 +1418,11 @@ results it reads. The record of a skipped task is one result the task could give
 recorded under the inputs the fingerprint compares, and what the task was handed while it ran is
 part of the record. And a skipped task gives the flow code its recorded rows and its
 result, so a flow call that reads only skipped tasks takes the path it took before; the notices
-and answers it sends the skipped task again are refused, and change nothing it reads. The
+and answers it sends the skipped task again get no number, and change nothing it reads but the
+outcomes of its notices, which are those the recorded life gave the notices of their ids. The
 theorems prove the second point, and of the third, that the flow code reads the rows and the
-result that were recorded, and that what it sends again is refused once the queue reported the
-skip (`Reachable.skipped_sends_refused`); the driver gives the results of skipped tasks in the
+result that were recorded, and that what it sends again is handed to no session once the queue
+reported the skip (`Reachable.skipped_sends_unhanded`); the driver gives the results of skipped tasks in the
 order of the first run (`next_least`), and the rows of a key before its result
 (`give_result_after_rows`). The first point stays outside the proofs.
 
@@ -1383,6 +1552,13 @@ in a few places on purpose. None of them changes a theorem:
   the run goes on is left out, as is every other append to the notices logs and the emitted rows
   logs that fails while the run goes on (`Pipeline/Pipeline.lean`): the description does not say
   that the run closes a question whose row could not be written.
+- The append of the notices of flow code that the run held for a key, at the task's start, end or
+  deferral, is described as one that writes all of their rows or none (`PipelineEnv.placeFails`):
+  the code writes them in one append, and a line a full disk cuts short is read as no row. Of the
+  other appends to a notices log that fail while the run goes on, the new life at a task's
+  `queued` event matters to `Reachable.start_open`: the description's reopen never fails, while a
+  reopen that the code could not write leaves the log closed at the task's start, and the run would
+  then write the notices it held as refused `ended`.
 - A round of a launch reserves under the run spend cap and settles in the runner's thread, and
   a reservation that does not fit waits there for a settle of another launch. The description
   makes each reservation and each settle a step of a task that runs (`PipelineState.reserve`,
@@ -1637,7 +1813,9 @@ uses (`Conformance/Pipeline.lean`), and reports after each step the same, with t
 `Reachable` that the step does not meet; and as each invocation ends, the rows of every log, the
 markers, and the driver's results given, rows given, flow calls, `EmittedRows` and `Arrivals`
 (their items, whether they follow their record, and whether they wait), the questions it gave of
-each key, each `Asks` with whether it waits, and the questions that got an answer. The player also
+each key, each `Asks` with whether it waits, the questions that got an answer, and, when flow code
+sent a notice with an id, each notice it sent with its id, its ticket and the outcome its key's log
+decided (`outcomeOf`). The player also
 plays a question of a running task, its poll, an answer of flow code, the tool's handing of an
 answer, the close of the questions, and the calls `iterateAsks`, `nextAsk` and `closeAsks`. The player writes a row
 of a log in a format of its own, whose laws it proves (`formatOf`), so the logs are compared by the
@@ -1650,11 +1828,20 @@ Where the code makes a step of the description otherwise, as "What stays outside
 lists, the noting follows the description. The tasks flow code creates before the code attaches
 the driver are given to the queue as the code attaches it: the events of each are noted in the
 step of the task call that made it, and those of each cancel in the step that cancelled, and the
-rows the logs gained up to the attach are compared together, since a notice of flow code to one
-of those tasks begins its life in the notice's step in the code and in the `queued` event in the
-description. An invocation that ends before the attach, its routing or its preflight having
-raised, is not played. A notice of flow code to a task not queued yet is one `notify` step; a
-poll of the code is one `poll` step for each row it gives the driver. The run tells the driver of a
+rows the logs gained up to the attach are compared together, since the code writes there, as it
+attaches, the notices it held for a task a resume skipped, which the description writes in their
+`notify` steps. Such a notice, of a task whose end the description reported in an earlier step,
+answers its ticket in its `notify` step, and each wait for its outcome noted before the attach
+answers the outcome, as in the description (`told`); a read of an `Arrivals` before the attach
+that waited, and that the attach woke as it wrote the notices, gives in the description the
+outcome that the code gives at its next read, which is then noted with the earlier read and not as
+a step of its own (`woken`). An invocation that ends before the attach, its routing or its
+preflight having raised, is not played. A notice of flow code is one `notify` step, or
+`notifyFailed` when its append raised; a wait of flow code for its outcome is one `awaitOutcome`
+step, noted as the wait begins; a read of a notices log at the poll is one `readNotices` step, and
+one the run makes inside another step is part of it; an append of the notices the run held that
+failed is the outside's answer of the step that made it (`placeFails`). A poll of the code is one
+`poll` step for each row it gives the driver. The run tells the driver of a
 start inside the queue's pass; `started` is noted as a step of its own after the pass. A
 reservation and a settle are steps of the runner's thread; a round that waits is a reservation that
 answers `waits`, and the row the code appends of a reservation or of a charge once the escrow

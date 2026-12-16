@@ -34,11 +34,12 @@
       "description": "A notice of flow code that was not sent: neither numbered nor handed. A person's refused\nnotice is not recorded, since the command tells the person.",
       "properties": {
         "refused": {
-          "description": "why: `ended`: the task's current life ended; `full`: it holds `max_notices` notices; `long`: past `max_notice_length`",
+          "description": "why: `ended`: the task's current life ended; `full`: it holds `max_notices` notices; `long`: past `max_notice_length`; `reused`: flow code sent the life a notice of the same id with another text",
           "enum": [
             "ended",
             "full",
-            "long"
+            "long",
+            "reused"
           ],
           "title": "Refused",
           "type": "string"
@@ -73,6 +74,19 @@
           ],
           "default": null,
           "description": "of a refused answer, the question it answered; absent otherwise"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the id flow code gave the notice; absent for a notice with none and an answer",
+          "title": "Id"
         },
         "at": {
           "description": "when the line was written, in ISO 8601",
@@ -117,6 +131,19 @@
           ],
           "default": null,
           "description": "of an answer, the question it answers; absent for any other notice"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the id flow code gave the notice (`Pending.notify(..., id=)`), which takes effect once in a life; absent for a notice with none, a person's and an answer",
+          "title": "Id"
         },
         "at": {
           "description": "when the line was written, in ISO 8601",

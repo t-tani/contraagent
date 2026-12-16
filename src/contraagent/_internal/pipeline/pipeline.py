@@ -76,6 +76,7 @@ from contraagent._internal.execution.run import (
     asks_counts,
     emitted_counts,
     named_life,
+    notices_life,
     resume_skip,
     skipped_asks,
     skipped_emitted,
@@ -97,8 +98,8 @@ from contraagent._internal.routing.plan import (
 )
 from contraagent._internal.routing.preflight import PreflightPolicy, PreflightStopped, check_policy
 from contraagent._internal.routing.quota import QuotaRule
-from contraagent._internal.runs import arrivals, emitted, layout, notices
-from contraagent._internal.runs.arrivals import ArrivalRow
+from contraagent._internal.runs import arrivals, emitted, files, layout, notices
+from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, NoticeMark
 from contraagent._internal.runs.emitted import Emitted
 from contraagent._internal.runs.names import check_portable, portable
 from contraagent._internal.runs.spend import CostTotal
@@ -266,18 +267,35 @@ class _Wiring:
       order of the queue (`close_asked`). An answer with
       no value that cannot be written changes nothing: its task still waits, and a later close
       answers it.
-    * A notice of flow code (`notify`), under its kind's caps (`notice_caps`). One sent before the
-      driver gives the queue the tasks the flow's first step created (`attach`) is held, in the
-      order sent, and sent as the driver attaches, once the queue took those tasks and settled
-      what it skips and cancels, as the description's task call reports the skip before the
-      notice: to a task a resume skipped, it is refused (`ended`) and recorded, with no number.
-      An invocation that ends before the attach loses the notices it held.
+    * A notice of flow code (`notify`, `Pending.notify`), with an id or none, under its kind's
+      caps (`notice_caps`): the run keeps it, by its handle, its place among the notices flow code
+      sent in the invocation, with its ticket (`runs.notices.Ticket`). While the queue reported no
+      start and no end of its task in the invocation, or the run still holds a notice of the key
+      whose append failed, the run holds it, with no ticket (`holds`); else it writes it
+      (`runs.notices.notify`), its id taking effect in the current life of the task's log, or, of
+      a task a resume skipped, in the life of its record (`notice_life`, journal `notices_life`).
+      A notice whose append fails raises to flow code, and the run keeps nothing of it. The run
+      writes the notices it holds for a task in one append, in the order sent (`place`): as the
+      queue reports its start (`started`), and as it reports its end or its deferral, after the
+      log closed (`ended`), so that each is refused `ended`, or gets the ticket of the notice of
+      its id in the life of the task's record. When that append fails, at a start the notices stay
+      held, and every later notice of the key with them; at an end the run decides each in memory,
+      alone, against the log as it is (`runs.notices.decide`). An invocation that ends before it writes
+      them loses them, and flow code that runs again sends them again.
+    * The outcome of a notice (`outcome_of`, `SentNotice.outcome`) is that of its ticket in the
+      rows of the task's notices log that the run read (`Pipeline.lean`'s `knownOutcome`): a
+      hook of the task hands it in another process, so the run knows a handing once it reads the
+      log. The run reads a key's log to its end (`read_notices`) as it writes the notices it holds,
+      as it sends a notice, as a cancel closes the log of a running task, and at each poll, the
+      log of each key with a notice whose outcome it does not know yet (`poll`); each read tells the
+      driver of every outcome it knows (`FlowDriver.decided`).
     * An item an `Arrivals` gives while it does not follow its record (`arrival`,
       `Pipeline.lean`'s `withDriver`): its row is appended to the arrivals log, on disk, before
       the item reaches the flow code; once a row of an `Arrivals` cannot be written, no later row
       of it is (`arrivalsLost`). The mark of the attempt an item is of (`mark_of`,
       `Pipeline.lean`'s `markOf`). The driver is told of each task the queue starts
-      (`FlowDriver.started`, `Pipeline.lean`'s `started`).
+      (`FlowDriver.started`, `Pipeline.lean`'s `started`), after the run wrote the notices it
+      held for it.
 
     `last`: each key's last journal row as the invocation began, which the resume's skip reads
     (empty for a run that does not resume); `emitted_count` and `asks_count`: what the resume
@@ -299,32 +317,31 @@ class _Wiring:
         self.driver: FlowDriver | None = None
         # By key whose life began in this invocation: how many of its rows the poll gave the driver.
         self._polled: dict[str, int] = {}
-        # The keys whose result the driver was given, and of them those a resume skipped.
+        # The keys whose result the driver was given, and those a resume skipped (as the queue
+        # reported the skip).
         self._finished: set[str] = set()
         self._skipped: set[str] = set()
         # Each key's rows as last read, by number (`_read`).
         self._rows: dict[str, Sequence[Emitted]] = {}
         # Each key's emitted rows log, read by its place: each read reads what was appended since.
         self._logs: dict[str, emitted.EmittedLog] = {}
-        self._attached = False
-        # The notices of flow code sent before the attach, in the order sent (`notify`).
-        self._held: list[tuple[Task, str]] = []
+        # The notices flow code sent in this invocation, by handle (`notify`); the keys whose start,
+        # and those whose end or deferral, the queue reported; the rows of each key's notices log
+        # as the run last read them (`read_notices`), parsed.
+        self._notes: list[_Note] = []
+        self._started: set[str] = set()
+        self._ended: set[str] = set()
+        self._known: dict[str, tuple[list[dict], notices.NoticeLog]] = {}
         self._queue: WorkQueue | None = None
         # The keys whose log the poll could not read at its last pass.
         self._unread: set[str] = set()
 
     def attach(self, driver: FlowDriver, queue: WorkQueue) -> None:
         """Attach `driver` to `queue` (`FlowDriver.attach`), and poll at each pass of the queue's
-        loop, before the driver settles. Then send the notices of flow code held until now, in
-        their order (`notify`): the queue took the tasks they are sent to and settled those it
-        skips."""
+        loop, before the driver settles."""
         driver.attach(queue)
         queue.between_passes = self._between_passes
         self._queue = queue
-        self._attached = True
-        held, self._held = self._held, []
-        for task, text in held:
-            self._send_notice(task, text)
 
     async def _between_passes(self) -> bool:
         assert self.driver is not None
@@ -363,7 +380,8 @@ class _Wiring:
         """Give the driver each row of a task that runs, or whose attempt goes on once its answer
         came, that it was not given yet (`Pipeline.lean`'s `poll`); not of one that waits for its
         retry. A log that cannot be read now is said and counted once (`Run._record_failed`), and
-        read again at the next pass."""
+        read again at the next pass. Then read the notices log of each key with a notice of flow
+        code whose outcome the run does not know yet (`read_notices`)."""
         assert self.driver is not None
         running = self._polled_keys()
         for key in list(self._run._lives):
@@ -381,6 +399,8 @@ class _Wiring:
                 self.driver.emitted(key)
             self._polled[key] = max(held, self._polled.get(key, 0))
             self._poll_asks(key, asked)
+        for key in self._undecided():
+            self.read_notices(key)
 
     def _poll_asks(self, key: str, asked: int) -> None:
         """Give the driver each of the `asked` questions of the current life of `key` that it was
@@ -605,12 +625,19 @@ class _Wiring:
             self._lost.add((row.call, row.arrivals))
             self._run._record_failed(layout.ARRIVALS, exc, f"flow call {row.call}", log)
 
-    def mark_of(self, key: str, row: int | None) -> str | int | None:
-        """The attempt an item of an `Arrivals` is of (`Pipeline.lean`'s `markOf`): of a task a
-        resume skipped, the `attempt_id` of its last journal row as the invocation began, for its
-        result, and the life that row names, for its rows; of any other, the `attempt_id` of the
-        journal row this invocation made of it (`Journal.attempt_of`), written or not, for its
-        result, and the life of its emitted rows that began in this invocation, for its rows."""
+    def mark_of(self, item: ArrivalItem) -> str | int | NoticeMark | None:
+        """What an item of an `Arrivals` is of (`Pipeline.lean`'s `markOf`): of an outcome, its
+        notice, by its number in the task's notices log, none while the run holds it or for one
+        refused (`noticeMark`); of a task a resume skipped, the `attempt_id` of its last journal row
+        as the invocation began, for its result, and the life that row names, for its rows; of any
+        other, the `attempt_id` of the journal row this invocation made of it
+        (`Journal.attempt_of`), written or not, for its result, and the life of its emitted rows
+        that began in this invocation, for its rows."""
+        key, row = item.key, item.row
+        if item.notice is not None:
+            to = [note for note in self._notes if note.key == key]
+            ticket = to[item.notice].ticket if item.notice < len(to) else None
+            return NoticeMark(ticket) if isinstance(ticket, int) else None
         if key in self._skipped:
             last = self._last.get(key)
             if last is None:
@@ -620,31 +647,161 @@ class _Wiring:
             return self._run.journal.attempt_of(key)
         return self._run._lives.get(key)
 
-    def notify(self, task: Task, text: str) -> None:
-        """Send `task` a notice of flow code (`Pipeline.lean`'s `notify`): its log records it,
-        and a refused one with why. One that cannot be written the run says and counts. Flow
-        code is told neither its number nor whether it was refused (`Pending.notify`). Before the
-        attach, the notice is held, and sent as the driver attaches (`attach`); an invocation
-        that ends before the attach loses it."""
-        if not self._attached:
-            self._held.append((task, text))
-            return
-        self._send_notice(task, text)
+    def notify(self, task: Task, text: str, id: str | None) -> int:
+        """Send `task` the notice of flow code `text` with the id `id` (`Pipeline.lean`'s `notify`):
+        held while the run `holds` its key, else written (`runs.notices.notify`); its handle. Then
+        the run reads the key's log (`read_notices`), so flow code knows at once an outcome the
+        send decided. `OSError` when the notice cannot be written, said and counted
+        (`Run._record_failed`): the run keeps nothing of it (`notifyFailed`)."""
+        key = task.key
+        if self.holds(key):
+            self._notes.append(_Note(key, id, text))
+        else:
+            log = notices.path_of(self._run.dir, key)
+            try:
+                ticket = notices.notify(log, [(id, text)], life=self._life_of(key), **self._caps(task))[0]
+            except OSError as exc:
+                self._run._record_failed(layout.NOTICES, exc, key, log)
+                raise
+            self._notes.append(_Note(key, id, text, ticket))
+        self.read_notices(key)
+        return len(self._notes) - 1
 
-    def _send_notice(self, task: Task, text: str) -> None:
-        """Append the notice of flow code `text` to the notices log of `task`, under its kind's
-        caps, refused and recorded when the caps or the task's ended life refuse it."""
-        log = notices.path_of(self._run.dir, task.key)
+    def holds(self, key: str) -> bool:
+        """Whether the run holds a notice of flow code to the task of `key` rather than write it
+        (`Pipeline.lean`'s `holds`): the queue reported no end of the task in this invocation, and
+        no start, or the run holds a notice of the key still, whose append as the task started
+        failed; so the run writes the notices of a key in the order flow code sent them."""
+        if key in self._ended:
+            return False
+        return key not in self._started or any(note.key == key and note.ticket is None for note in self._notes)
+
+    def _life_of(self, key: str) -> notices.LifeOf:
+        """The life of the notices log of `key` in which the id of a notice of flow code takes
+        effect (`Pipeline.lean`'s `noticeLife`): of a task a resume skipped whose log is closed,
+        the life its last journal row as the invocation began names (`notices_life`), whose
+        result flow code gets, None for a row that names none; else the current life."""
+        if key not in self._skipped:
+            return notices.current_life
+        row = self._last.get(key)
+        recorded = notices_life(row) if row is not None else None
+        return lambda log: recorded if log.closed else log.life
+
+    def _caps(self, task: Task) -> dict[str, int | None]:
+        """The caps of the notices of flow code to `task` (`notice_caps`): its kind's."""
         spec = self._graph.spec_of(task.key)
         if spec is not None and spec.executor == "agent":
             count, length = notice_caps(self._config, spec.kind, spec.config, spec.base_kind)
         else:
             declared = {key: getattr(spec, key, None) for key in NOTICE_KEYS}  # `@python_task(max_notices=, ...)`
             count, length = notice_caps(self._config, task.kind, declared, python=True)
+        return {"max_notices": count, "max_length": length}
+
+    def started(self, task: Task) -> None:
+        """The queue started `task` in this invocation: the run writes the notices it holds for it
+        into the life its `queued` event began (`place`), then tells the driver
+        (`FlowDriver.started`)."""
+        assert self.driver is not None
+        self._started.add(task.key)
+        self.place(task, ended=False)
+        self.driver.started(task.key)
+
+    def ended(self, task: Task, stop: str) -> None:
+        """The queue ended or deferred `task`, and its notices log closed: the run writes the
+        notices it held for it (`place`), each refused `ended`, or, of a task a resume skipped
+        (`stop` `skipped`), given the ticket of the notice of its id in the life of its record."""
+        self._ended.add(task.key)
+        if stop == STOP_SKIPPED:
+            self._skipped.add(task.key)
+        self.place(task, ended=True)
+
+    def place(self, task: Task, *, ended: bool) -> None:
+        """Write the notices the run holds for `task` into its notices log, in the order sent, as
+        one append, and give each its ticket (`Pipeline.lean`'s `place`). When the append fails,
+        said and counted: at a start the run holds them still; at an end (`ended`), when nothing
+        can reach a session of the life, it decides each in memory against the log as it is
+        (`_decided`). Then it reads the log (`read_notices`)."""
+        key = task.key
+        held = [note for note in self._notes if note.key == key and note.ticket is None]
+        if held:
+            log, life, caps = notices.path_of(self._run.dir, key), self._life_of(key), self._caps(task)
+            sent = [(note.id, note.text) for note in held]
+            tickets: list[notices.Ticket] | None
+            try:
+                tickets = notices.notify(log, sent, life=life, **caps)
+            except OSError as exc:
+                self._run._record_failed(layout.NOTICES, exc, key, log)
+                tickets = self._decided(key, sent, life, caps) if ended else None
+            for note, ticket in zip(held, tickets or (), strict=False):
+                note.ticket = ticket
+        self.read_notices(key)
+
+    def _decided(self, key: str, sent: list[notices.Note], life: notices.LifeOf, caps: dict[str, int | None]) -> list[notices.Ticket]:
+        """The ticket of each notice of `sent` to the task of `key` whose append failed once its
+        life ended (`Pipeline.lean`'s `decideAll`): each decided alone, against the log as it is,
+        as `runs.notices.notify` decides it, with nothing appended."""
+        rows = self._notice_rows(key)
+        return [notices.decide(rows, [note], life=life, **caps)[1][0] for note in sent]
+
+    def _notice_rows(self, key: str) -> list[dict]:
+        """The rows of the notices log of `key` as they are; those the run last read when the log
+        cannot be read."""
         try:
-            notices.send(log, text, sender="flow", max_notices=count, max_length=length)
-        except OSError as exc:
-            self._run._record_failed(layout.NOTICES, exc, task.key, log)
+            return files.read_rows(notices.path_of(self._run.dir, key))
+        except OSError:
+            return self._known[key][0] if key in self._known else []
+
+    def read_notices(self, key: str) -> None:
+        """Read the notices log of `key` to its end (`Pipeline.lean`'s `readNotices`), and tell the
+        driver of every notice whose outcome the run knows then (`FlowDriver.decided`), each by its
+        handle and by its task's key and place among the notices flow code sent the task. A log
+        that cannot be read is read again later."""
+        assert self.driver is not None
+        try:
+            rows = files.read_rows(notices.path_of(self._run.dir, key))
+        except OSError:
+            return
+        self._known[key] = (rows, notices.parse(rows))
+        handles: list[int] = []
+        known: list[tuple[str, int]] = []
+        places: dict[str, int] = {}
+        for handle, note in enumerate(self._notes):
+            place = places.get(note.key, 0)
+            places[note.key] = place + 1
+            if self.outcome_of(handle) is not None:
+                handles.append(handle)
+                known.append((note.key, place))
+        self.driver.decided(handles, known)
+
+    def outcome_of(self, handle: int) -> notices.Outcome | None:
+        """The outcome of the notice of `handle` as the run knows it (`Pipeline.lean`'s
+        `knownOutcome`): of its ticket in the rows of its key's log that the run read; None while
+        the run holds the notice, and while those rows decide none."""
+        note = self._notes[handle] if 0 <= handle < len(self._notes) else None
+        if note is None or note.ticket is None:
+            return None
+        if isinstance(note.ticket, str):
+            return note.ticket
+        known = self._known.get(note.key)
+        return known[1].outcome(note.ticket) if known is not None else None
+
+    def _undecided(self) -> list[str]:
+        """The keys of the notices of flow code the run wrote whose outcome it does not know yet,
+        in the order sent: those whose log the poll reads."""
+        keys = (note.key for handle, note in enumerate(self._notes) if note.ticket is not None and self.outcome_of(handle) is None)
+        return list(dict.fromkeys(keys))
+
+
+@dataclass
+class _Note:
+    """A notice flow code sent in this invocation, as the run keeps it for flow code to await
+    (`Pipeline.lean`'s `FlowNotice`): its task's key, its id and its text, and its ticket, its
+    number in the key's notices log or its refusal; None while the run holds it."""
+
+    key: str
+    id: str | None
+    text: str
+    ticket: notices.Ticket | None = None
 
 
 def attempt_totals(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1193,12 +1350,15 @@ class Pipeline:
                 mark_of=wiring.mark_of,
                 question_value=wiring.question_value,
                 on_answer=wiring.answer,
+                notify=wiring.notify,
+                outcome_of=wiring.outcome_of,
             )
-            run._on_start = lambda task: driver.started(task.key)
+            run._on_start = wiring.started
+            run._on_end = wiring.ended
+            run._on_closed = wiring.read_notices
             run._on_asked = wiring.wake_answered
             wiring.driver = driver
             graph.driver = driver
-            graph.notify = wiring.notify
             run.journal.filled_after = graph.filled_after
             run.journal.filled_file = graph.filled_file
             run.journal.output_file = graph.output_file

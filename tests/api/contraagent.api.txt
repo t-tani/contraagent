@@ -297,7 +297,7 @@ class Pending[Out]
     def emitted(self) -> EmittedRows[Any]
     def input_file(self) -> InputFile
     @property key: str
-    def notify(self, text: str) -> None
+    def notify(self, text: str, *, id: str | None = None) -> SentNotice
     @property ok: bool
     @property origin: Origin | None
     @property output: Out
@@ -563,6 +563,13 @@ class SafetyStop(RecordModel)
     request_id: str = ''
     tool: str = ''
     ts: str = ''
+
+class SentNotice
+    def __init__(self) -> None
+    @property id: str | None
+    @property key: str
+    def outcome(self) -> Coroutine[Any, Any, Outcome]
+    @property text: str
 
 class Service(Protocol)
     def __call__(self, name: str, /) -> AbstractContextManager[str | None]
@@ -2095,13 +2102,14 @@ class Answer(Protocol)
 
 class ArrivalItem(NamedTuple)
     key: str
+    notice: int | None = None
     row: int | None = None
 
 class ArrivalRow(NamedTuple)
     arrivals: int
     call: str
     item: ArrivalItem
-    mark: str | int | None = None
+    mark: str | int | NoticeMark | None = None
     place: int
 
 @dataclass(frozen=True)
@@ -2296,6 +2304,8 @@ class FlowDriver
         mark_of: MarkOf | None = None,
         question_value: QuestionValue | None = None,
         on_answer: OnAnswer | None = None,
+        notify: Notify | None = None,
+        outcome_of: OutcomeOf | None = None,
     ) -> None
     def add(self, task: Task) -> None
     def alive(self) -> bool
@@ -2306,6 +2316,7 @@ class FlowDriver
     calls: dict[str, FlowCall]
     def closed(self, key: str, number: int) -> None
     @property current: FlowCall | None
+    def decided(self, handles: Iterable[int], known: Iterable[tuple[str, int]]) -> None
     done: dict[str, TaskResult]
     def driving(self) -> Generator[FlowDriver]
     def emitted(self, key: str) -> None
@@ -2315,6 +2326,7 @@ class FlowDriver
     def follow_up(self, result: TaskResult, *, emitted: int = 0, asked: int = 0) -> list[Task]
     def iterate(self, item: Any) -> EmittedRows[Any]
     def iterate_asks(self, item: Any) -> Asks[Any]
+    def notify(self, task: Task, text: str, id: str | None = None) -> SentNotice
     past_grace: Callable[[], bool] | None
     def received(self, call: FlowCall | None) -> frozenset[str]
     def run(self, queue: WorkQueue, *flows: Coroutine[Any, Any, Any]) -> dict[str, Any]
@@ -2381,7 +2393,13 @@ class JournalEstimates
     def tail(self, task: Task) -> float | None
 
 class MarkOf(Protocol)
-    def __call__(self, key: str, row: int | None, /) -> str | int | None
+    def __call__(self, item: ArrivalItem, /) -> str | int | NoticeMark | None
+
+class NoticeMark(NamedTuple)
+    number: int
+
+class Notify(Protocol)
+    def __call__(self, task: Task, text: str, id: str | None, /) -> int
 
 class OnAnswer(Protocol)
     def __call__(self, key: str, number: int, answer: Any, /) -> None
@@ -2397,6 +2415,9 @@ class OnFlowCall(Protocol)
 
 class OnResult(Protocol)
     def __call__(self, result: TaskResult, attempt: int, /) -> None
+
+class OutcomeOf(Protocol)
+    def __call__(self, handle: int, /) -> Outcome | None
 
 @dataclass(frozen=True)
 class OutputContract(_FileContract)
@@ -2452,7 +2473,7 @@ class QuestionValue(Protocol)
 
 class RecordedArrival(NamedTuple)
     item: ArrivalItem
-    mark: str | int | None = None
+    mark: str | int | NoticeMark | None = None
 
 class Rest(RecordModel)
     account: str = ''
@@ -3309,9 +3330,10 @@ class ArrivalOrder(Closed)
 
 class ArrivalOrderItem(Closed)
     key: str = Field(description='the key of the task the item is of')
-    mark: str | int | None = Field(None, description="the attempt a result is of, or the life a row is in: of a result, the `attempt_id` of its journal row; of a row, the life of the task's emitted rows it is in; null when the run knew none")
+    mark: str | int | None = Field(None, description="what the item is of: of a result, the `attempt_id` of its journal row; of a row, the life of the task's emitted rows it is in; of an outcome, the number of its notice in the task's notices log; null when the run knew none")
     model_config: ConfigDict = ConfigDict(extra='forbid')
-    row: int | None = Field(None, description="the number of the row the task emitted, from 0; null for the task's result")
+    notice: int | None = Field(None, description="of the outcome of a notice flow code sent the task, the notice's place among the notices flow code sent the task in the invocation, from 0; null for a row and a result")
+    row: int | None = Field(None, description="the number of the row the task emitted, from 0; null for the task's result and an outcome")
 
 class AsksMessage(Closed)
     data: TaskAsks
@@ -3538,6 +3560,7 @@ class JournalRow(RecordModel)
     max_corrections: int | None = None
     model: str = ''
     model_config: ConfigDict = ConfigDict(extra='allow')
+    notices_life: int | None = None
     notified: bool = False
     ok: bool
     output_of_after: str = ''

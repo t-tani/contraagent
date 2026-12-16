@@ -140,8 +140,9 @@ class Noted(FlowDriver):
         """The ids of the `Asks` whose flow code waits."""
         return [asks._id for asks in self._asks if asks._waits()]
 
-    def _marked(self, key: str, row: int | None) -> str | int:
+    def _marked(self, item: Any) -> str | int:
         """The mark of an item's attempt: of a skipped task, the scenario's; else its own."""
+        key, row = item.key, item.row
         given = self._skip_marks.get(key) if key in self._replay else None
         mark = (given[0] if row is None else given[1]) if given is not None else live_mark(key, row)
         if not any(m["key"] == key and m["row"] == row for m in self.marked):

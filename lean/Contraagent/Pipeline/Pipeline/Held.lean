@@ -5,25 +5,32 @@ import Contraagent.Runs.Notices.Caps
 /-!
 # A notice of flow code is held for the sessions of its invocation
 
-Flow code may send a task a notice before the queue reports the task queued: in the code,
-before the driver attaches to the queue, as a resume routes and checks the run. A resume closes
-every notices log, so such a notice would be refused (`ended`) if the run did nothing; the
-`queued` event begins the task's new life only later. So a notice of flow code to a key the
-queue's log tells of no task of as queued begins that life first (`notifyChange`), and the
-`queued` event then finds the life going on and begins none.
+Flow code may send a task a notice before the task's life begins in the invocation: in the code,
+before the driver attaches to the queue, as a resume routes and checks the run, and while the task
+waits, queued, to start. A resume closes every notices log, so such a notice would be refused
+(`ended`) if the run wrote it then. So the run holds a notice of flow code to a task that neither
+started nor ended in the invocation (`holds`): the notice changes no log, and the run keeps it in
+`notes` with no ticket (`notify_held`); it reads the key's log as it does, which changes only what it
+read and the driver's waits for the outcomes it knows (`readNotices`). As the task starts, its life having begun at its `queued`
+event, the run writes every notice it holds for the key into the key's log, in the order flow code
+sent them, as one append, and each gets its ticket (`place`, `start_places`); when that append fails
+(`PipelineEnv.placeFails`), the run holds them still, and every later notice of the key, until the
+task's next start or its end (`Reachable.start_failed`). As a task ends with no life in the
+invocation, the run writes them after the end of the life, so that each is refused or gives the
+ticket of the notice of its id (`Reachable.ended_notify`).
 
 In every state an invocation reaches, when the ids `uuid4` made in it do not collide, every notice
 of flow code sent in the invocation is of the current life of its key's log (`FlowHeld`,
-`Reachable.flowsHeld`). A key's log gains a new life in an invocation only while the queue's log
-tells of no task of the key as queued: a notice of flow code begins one only then, and the
-`queued` event that begins one is the first of its key, for a key is queued once at most in an
-invocation (`Reachable.queued_once`). Before that event, nothing ends the life a notice of flow
-code began: a task's end and its deferral follow its `queued` event in the queue's log
-(`Reachable.queued_first`), and a cancel closes the log of a task that runs, which the queue
-accepted. So a notice of flow code sent in the invocation is eligible in the life the task's
-sessions take in, and a session that takes while that life goes on is handed it
-(`Reachable.flow_held`); a notice sent before the task is queued is refused only by a cap of the
-task's kind, and is handed to the task's sessions in the invocation (`Reachable.notify_held`).
+`Reachable.flowsHeld`). A key's log gains a new life in an invocation only at the `queued` event
+of its task, the first of its key, for a key is queued once at most in an invocation
+(`Reachable.queued_once`), and a notice of flow code is sent only while the life goes on. Nothing
+ends the life before its `queued` event: a task's end and its deferral follow its `queued` event in
+the queue's log (`Reachable.queued_first`), and a cancel closes the log of a task that runs, which
+the queue accepted. So a notice of flow code sent in the invocation is eligible in the life the
+task's sessions take in, and a session that takes while that life goes on is handed it
+(`Reachable.flow_held`): a notice the run held is written as the task starts, so it is handed to
+the task's sessions in the invocation, unless a cap of the task's kind or an id of another text
+refuses it.
 
 The theorems assume of the outside what the run's other theorems do: the ids `uuid4` made in the
 current invocation do not collide.
@@ -37,7 +44,7 @@ namespace PipelineState
 
 /-- Whether rows hold no notice of flow code, neither a notice nor an answer. -/
 def NoFlow (rows : List NoticeRow) : Prop :=
-  ∀ text answers, NoticeRow.sent .flow text answers ∉ rows
+  ∀ text answers id, NoticeRow.sent .flow text answers id ∉ rows
 
 /-- Of the notices log `L` of a key, which was `B` as the invocation began, while the queue's log
 tells of `c` tasks of the key as queued: the rows after `B` are rows that hold no notice of flow
@@ -50,7 +57,7 @@ structure FlowHeld (B L : List NoticeRow) (c : Nat) : Prop where
   unqueued : c = 0 → Notices.closed L = true → ∃ Y, L = B ++ Y ∧ NoFlow Y
 
 theorem FlowHeld.start (B : List NoticeRow) (c : Nat) : FlowHeld B B c :=
-  ⟨⟨[], [], by simp, fun _ _ mem => (by cases mem), by simp⟩, fun _ _ => ⟨[], by simp, fun _ _ mem => (by cases mem)⟩⟩
+  ⟨⟨[], [], by simp, fun _ _ _ mem => (by cases mem), by simp⟩, fun _ _ => ⟨[], by simp, fun _ _ _ mem => (by cases mem)⟩⟩
 
 theorem FlowHeld.more {B L : List NoticeRow} {c c' : Nat} (h : FlowHeld B L c) (le : c ≤ c') : FlowHeld B L c' :=
   ⟨h.split, fun zero ended => h.unqueued (by omega) ended⟩
@@ -58,7 +65,7 @@ theorem FlowHeld.more {B L : List NoticeRow} {c c' : Nat} (h : FlowHeld B L c) (
 /-- A row that begins no life and is no notice of flow code, and that ends no life unless the
 queue's log tells of a task of the key as queued. -/
 theorem FlowHeld.quiet {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c) (row : NoticeRow)
-    (notReopened : row ≠ .reopened) (notFlow : ∀ text answers, row ≠ .sent .flow text answers)
+    (notReopened : row ≠ .reopened) (notFlow : ∀ text answers id, row ≠ .sent .flow text answers id)
     (ends : Notices.closed (L ++ [row]) = true → Notices.closed L = true ∨ 1 ≤ c) : FlowHeld B (L ++ [row]) c := by
   obtain ⟨Y, Z, is, noFlow, noLife⟩ := h.split
   refine ⟨⟨Y, Z ++ [row], by rw [is]; simp, noFlow, ?_⟩, fun zero ended => ?_⟩
@@ -66,10 +73,10 @@ theorem FlowHeld.quiet {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c) (ro
     exact ⟨noLife, fun same => notReopened same.symm⟩
   · rcases ends ended with was | queued
     · obtain ⟨Y', is', noFlow'⟩ := h.unqueued zero was
-      refine ⟨Y' ++ [row], by rw [is']; simp, fun text answers mem => ?_⟩
+      refine ⟨Y' ++ [row], by rw [is']; simp, fun text answers id mem => ?_⟩
       rcases List.mem_append.mp mem with old | new
-      · exact noFlow' text answers old
-      · exact notFlow text answers (List.mem_singleton.mp new).symm
+      · exact noFlow' text answers id old
+      · exact notFlow text answers id (List.mem_singleton.mp new).symm
     · omega
 
 /-- A row that neither ends a life nor begins one leaves the log closed or not, as it was. -/
@@ -80,24 +87,24 @@ theorem closed_append_other (L : List NoticeRow) (row : NoticeRow) (notClosed : 
 
 /-- A row that hands notices, a notice of a person or a refusal. -/
 theorem FlowHeld.calm {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c) (row : NoticeRow)
-    (notClosed : row ≠ .closed) (notReopened : row ≠ .reopened) (notFlow : ∀ text answers, row ≠ .sent .flow text answers) :
+    (notClosed : row ≠ .closed) (notReopened : row ≠ .reopened) (notFlow : ∀ text answers id, row ≠ .sent .flow text answers id) :
     FlowHeld B (L ++ [row]) c :=
   h.quiet row notReopened notFlow fun ended => .inl (by rwa [closed_append_other L row notClosed notReopened] at ended)
 
 /-- A notice of flow code, or an answer, sent while the current life goes on. -/
 theorem FlowHeld.flow {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c) (text : String) (answers : Option (Nat × Nat))
-    (open_ : Notices.closed L = false) : FlowHeld B (L ++ [.sent .flow text answers]) c := by
+    (id : Option String) (open_ : Notices.closed L = false) : FlowHeld B (L ++ [.sent .flow text answers id]) c := by
   obtain ⟨Y, Z, is, noFlow, noLife⟩ := h.split
-  refine ⟨⟨Y, Z ++ [.sent .flow text answers], by rw [is]; simp, noFlow, by simpa using noLife⟩, fun _ ended => ?_⟩
+  refine ⟨⟨Y, Z ++ [.sent .flow text answers id], by rw [is]; simp, noFlow, by simpa using noLife⟩, fun _ ended => ?_⟩
   simp [Notices.closed_append_row, open_, Notices.ends] at ended
 
 /-- A new life, while the queue's log tells of no task of the key as queued. -/
 theorem FlowHeld.reopened {B L : List NoticeRow} (h : FlowHeld B L 0) (ended : Notices.closed L = true) (c' : Nat) :
     FlowHeld B (L ++ [.reopened]) c' := by
   obtain ⟨Y, is, noFlow⟩ := h.unqueued rfl ended
-  refine ⟨⟨Y ++ [.reopened], [], by rw [is]; simp, fun text answers mem => ?_, by simp⟩, fun _ ended' => ?_⟩
+  refine ⟨⟨Y ++ [.reopened], [], by rw [is]; simp, fun text answers id mem => ?_, by simp⟩, fun _ ended' => ?_⟩
   · rcases List.mem_append.mp mem with old | new
-    · exact noFlow text answers old
+    · exact noFlow text answers id old
     · simp at new
   · simp [Notices.closed_append_row, Notices.ends] at ended'
 
@@ -126,7 +133,7 @@ theorem FlowHeld.send {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c) (sen
     have open_ := (Notices.refusal_none accepted).1
     cases sender
     · exact h.calm _ (by simp) (by simp) (by simp)
-    · exact h.flow text none open_
+    · exact h.flow text none none open_
   · unfold Notices.refuse
     cases sender
     · exact h
@@ -142,7 +149,7 @@ theorem FlowHeld.sendAnswer {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c
     · exact h.calm _ (by simp) (by simp) (by simp)
     · rename_i open_
       simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at open_
-      exact h.flow text (some (life, question)) open_.2
+      exact h.flow text (some (life, question)) none open_.2
 
 /-- The tool's handing of an answer. -/
 theorem FlowHeld.handAnswer {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c) (session : String)
@@ -173,39 +180,34 @@ theorem FlowHeld.reopen {B L : List NoticeRow} (h : FlowHeld B L 0) (c' : Nat) :
   · rename_i open_
     exact ⟨h.split, fun _ ended => absurd ended open_⟩
 
-/-- A notice of flow code: a new life when the queue's log tells of no task of the key as
-queued, then a send. -/
-theorem FlowHeld.notify {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c) (cfg : PipelineConfig)
-    (s : PipelineState) (key : Key) (text : String) (count : queuedOf key s.queue.log = c) :
-    FlowHeld B (s.notifyChange cfg key text L) c := by
-  unfold PipelineState.notifyChange
-  refine FlowHeld.send ?_ _ _ _ _
-  split
-  · rename_i zero
-    have : c = 0 := count.symm.trans zero
-    subst this
-    exact h.reopen 0
-  · exact h
+/-- A notice of flow code with an id: refused and recorded, or sent while the current life goes
+on. -/
+theorem FlowHeld.notify {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c) (l : Option Nat) (id : Option String)
+    (text : String) (maxNotices maxLength : Option Nat) : FlowHeld B (Notices.notify l id text maxNotices maxLength L).1 c := by
+  rcases Notices.notify_shapes l id text maxNotices maxLength L with same | ⟨_, _, _, more⟩ | ⟨accepted, more⟩
+  · rw [same]; exact h
+  · rw [more]; exact h.calm _ (by simp) (by simp) (by simp)
+  · rw [more]; exact h.flow text none id (Notices.refusal_none accepted).1
 
 /-! ## What the run does with the events of the queue -/
 
-/-- The events a call of the queue added, the oldest first, from the log `older` it had: each
-`queued` event of the key is the first of the key, for the log tells of one at most, and each
-end and deferral of the key follows a `queued` event of the key. -/
-theorem FlowHeld.noticeStep (key : Key) (B : List NoticeRow) :
-    ∀ (events older : List QueueEvent) (L : List NoticeRow),
-      QueuedFirst (events.reverse ++ older) → queuedOf key (events.reverse ++ older) ≤ 1 →
-      FlowHeld B L (queuedOf key older) →
-      FlowHeld B (events.foldl (PipelineState.noticeStep key) L) (queuedOf key (events.reverse ++ older)) := by
-  intro events
-  induction events with
-  | nil => intro older L _ _ h; simpa using h
-  | cons event rest ih =>
-    intro older L first once h
+/-- The events a call of the queue added, the oldest first, from the log `older` it had, with the
+notices the run placed as it handled them: each `queued` event of the key is the first of the key,
+for the log tells of one at most, and each end and deferral of the key follows a `queued` event of
+the key. -/
+theorem FlowHeld.noticeSteps (key : Key) (B : List NoticeRow) {events : List QueueEvent} {L next : List NoticeRow}
+    (steps : NoticeSteps key events L next) :
+    ∀ (older : List QueueEvent), QueuedFirst (events.reverse ++ older) → queuedOf key (events.reverse ++ older) ≤ 1 →
+      FlowHeld B L (queuedOf key older) → FlowHeld B next (queuedOf key (events.reverse ++ older)) := by
+  induction steps with
+  | nil => intro older _ _ h; simpa using h
+  | @cons event rest L mid next placed _ ih =>
+    intro older first once h
     have shape : (event :: rest).reverse ++ older = rest.reverse ++ event :: older := by simp
     rw [shape] at first once ⊢
-    simp only [List.foldl_cons]
-    refine ih (event :: older) _ first once ?_
+    refine ih (event :: older) first once ?_
+    refine placed.keeps (FlowHeld B · (queuedOf key (event :: older)))
+      (fun _ _ _ _ _ _ _ held => held.notify _ _ _ _ _) ?_
     have before := QueuedFirst.of_split first
     have total := queuedOf_append key rest.reverse (event :: older)
     have grows : queuedOf key older ≤ queuedOf key (event :: older) := queuedOf_suffix key (List.suffix_cons _ _)
@@ -224,14 +226,14 @@ theorem FlowHeld.noticeStep (key : Key) (B : List NoticeRow) :
       simp only [PipelineState.noticeStep]
       split
       · rename_i its
-        obtain ⟨task, tkey, told⟩ := before key (by simp [QueueEvent.endsKey, its])
+        obtain ⟨task, tkey, told⟩ := before key (by simp [QueueEvent.followsKey, its])
         exact (h.close (queuedOf_pos told tkey)).more grows
       · exact h.more grows
     | deferred task cause =>
       simp only [PipelineState.noticeStep]
       split
       · rename_i its
-        obtain ⟨task', tkey, told⟩ := before key (by simp [QueueEvent.endsKey, its])
+        obtain ⟨task', tkey, told⟩ := before key (by simp [QueueEvent.followsKey, its])
         exact (h.close (queuedOf_pos told tkey)).more grows
       · exact h.more grows
     | _ => exact h.more grows
@@ -262,11 +264,12 @@ theorem FlowsHeld.withQueue {cfg : PipelineConfig} {began s : PipelineState} (h 
     (grew : s.queue.log <:+ q.log) (once : ∀ key, queuedOf key q.log ≤ 1) :
     FlowsHeld cfg began (s.withQueue cfg env q) := by
   intro key
-  rw [withQueue_noticesOf cfg env s ended, withQueue_log]
+  rw [withQueue_log]
+  have steps := withQueue_noticesOf cfg env s ended q key
   obtain ⟨rest, is⟩ := grew
-  rw [addedEvents_of is.symm]
+  rw [addedEvents_of is.symm] at steps
   have whole : rest.reverse.reverse ++ s.queue.log = q.log := by simp [is]
-  have step := FlowHeld.noticeStep key (began.noticesOf cfg key) rest.reverse s.queue.log (s.noticesOf cfg key)
+  have step := FlowHeld.noticeSteps key (began.noticesOf cfg key) steps s.queue.log
     (by rw [whole]; exact reached.queued_first) (by rw [whole]; exact once key) (h key)
   rw [whole] at step
   exact step
@@ -488,10 +491,12 @@ theorem Reachable.flowsHeld {cfg : PipelineConfig} {began : PipelineState} {ids 
   | personNotice key text reached ih =>
     intro apart
     exact (ih apart).withNotices reached.logsEnded key _ (Notices.send_grows _ _ _ _) ((ih apart key).send _ _ _ _)
-  | @notify _ _ s key text reached ih =>
+  | @notify _ _ s key id text reached ih =>
     intro apart
-    exact (ih apart).withNotices reached.logsEnded key _ (notifyChange_grows cfg s key text)
-      ((ih apart key).notify cfg s key text rfl)
+    rcases notify_cases cfg s key id text with is | is <;> rw [is]
+    · exact ih apart
+    · exact (ih apart).withNotices reached.logsEnded key _ (Notices.notify_grows _ _ _ _ _)
+        ((ih apart key).notify _ _ _ _ _)
   | reserve _ _ _ _ ih => intro apart; exact ih apart
   | settle _ _ _ _ ih => intro apart; exact ih apart
   | question _ _ _ _ _ _ _ ih => intro apart; exact ih apart
@@ -516,6 +521,11 @@ theorem Reachable.flowsHeld {cfg : PipelineConfig} {began : PipelineState} {ids 
     intro apart
     exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
       ((Reachable.closeAsks env id reached).queued_once apart)
+  | awaitOutcome env call i note reached held holds ih =>
+    intro apart
+    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
+      ((Reachable.awaitOutcome env call i note reached held holds).queued_once apart)
+  | readNotices key reached ih => intro apart; exact ih apart
   | resume _ _ _ _ _ => intro _ key; exact FlowHeld.start _ _
 
 /-! ## The notices of flow code of an invocation are handed in it -/
@@ -526,16 +536,16 @@ theorem noticesFrom_person (first : Nat) (rows : List NoticeRow) (noFlow : NoFlo
   induction rows generalizing first with
   | nil => intro notice mem; cases mem
   | cons row rest ih =>
-    have restNoFlow : NoFlow rest := fun text answers mem => noFlow text answers (List.mem_cons_of_mem _ mem)
+    have restNoFlow : NoFlow rest := fun text answers id mem => noFlow text answers id (List.mem_cons_of_mem _ mem)
     intro notice mem
     cases row with
-    | sent sender text answers =>
+    | sent sender text answers id =>
       simp only [Notices.noticesFrom, List.mem_cons] at mem
       rcases mem with is | later
       · subst is
         cases sender
         · rfl
-        · exact absurd List.mem_cons_self (noFlow text answers)
+        · exact absurd List.mem_cons_self (noFlow text answers id)
       · exact ih first restNoFlow notice later
     | reopened => exact ih (first + 1) restNoFlow notice mem
     | _ => exact ih first restNoFlow notice mem
@@ -605,53 +615,93 @@ theorem Reachable.flow_held {cfg : PipelineConfig} {began : PipelineState} {ids 
   have eligible := (h.flowsHeld apart key).eligible sent flow
   exact ⟨eligible, fun session point open_ => Notices.take_all _ session point open_ eligible⟩
 
-/-- A notice of flow code to a task that the queue has not reported queued in the invocation is
-held and handed to the task's sessions in the invocation, when the ids `uuid4` made in it do not
-collide. The send finds a life that goes on, so only a cap of the task's kind refuses it. Once
-sent, it is the notice of flow code numbered by the notices the log held before, in the life the
-log holds then; and in every state of the invocation whose log of the key holds the log the
-notice made, it is eligible in the current life, and a session that takes while that life goes on
-is handed it, at that take or before. -/
-theorem Reachable.notify_held {cfg : PipelineConfig} {began : PipelineState} {ids ids' : List Task}
-    {s t : PipelineState} (h : Reachable cfg began ids s) (later : Reachable cfg began ids' t)
-    (apart : (ids'.map (·.id)).Nodup) {key : Key} {text : String} (unqueued : queuedOf key s.queue.log = 0)
-    (after : (s.notify cfg key text).noticesOf cfg key <+: t.noticesOf cfg key) :
-    Notices.closed (Notices.reopen (s.noticesOf cfg key)) = false
-      ∧ (Notices.refusal text (cfg.maxNotices key) (cfg.maxLength key) (Notices.reopen (s.noticesOf cfg key)) = none →
-        (Notices.notices (t.noticesOf cfg key))[Notices.sentCount (s.noticesOf cfg key)]?
-            = some ⟨.flow, Notices.life (Notices.reopen (s.noticesOf cfg key)), none⟩
-          ∧ Notices.eligibleIn (Notices.life (t.noticesOf cfg key)) (t.noticesOf cfg key)
-              (Notices.sentCount (s.noticesOf cfg key)) = true
-          ∧ ∀ session point, Notices.closed (t.noticesOf cfg key) = false →
-              Notices.sentCount (s.noticesOf cfg key)
-                ∈ Notices.handedTo session (Notices.take session point (t.noticesOf cfg key)).1) := by
-  refine ⟨Notices.reopen_opens _, fun accepted => ?_⟩
-  have made : (s.notify cfg key text).noticesOf cfg key
-      = Notices.reopen (s.noticesOf cfg key) ++ [.sent .flow text none] := by
-    unfold PipelineState.notify
-    rw [withNotices_noticesOf h.logsEnded _ _ _ (notifyChange_grows cfg s key text)]
-    simp only [↓reduceIte]
-    unfold PipelineState.notifyChange
-    rw [ite_eq_left unqueued]
-    simp [Notices.send, accepted]
-  have count : Notices.sentCount (Notices.reopen (s.noticesOf cfg key)) = Notices.sentCount (s.noticesOf cfg key) := by
-    unfold Notices.reopen
-    split <;> simp [Notices.sentCount]
-  obtain ⟨rest, is⟩ := after
-  have number : (Notices.notices (t.noticesOf cfg key))[Notices.sentCount (s.noticesOf cfg key)]?
-      = some ⟨.flow, Notices.life (Notices.reopen (s.noticesOf cfg key)), none⟩ := by
-    rw [← is, made, List.append_assoc, List.singleton_append, ← count]
-    exact Notices.notices_at_sent _ _ _ _ _
-  have sent : Notices.sentCount (began.noticesOf cfg key) ≤ Notices.sentCount (s.noticesOf cfg key) := by
-    obtain ⟨added, grown, _⟩ := h.handed_after_began key
-    rw [grown]
-    simp
-  exact ⟨number, later.flow_held apart key sent number⟩
+/-! ## A notice of flow code to a task whose life has not begun -/
+
+/-- A notice of flow code to a task whose life has not begun in the invocation, a task that
+neither started nor ended in it (`holds`), is held, not written: the step changes no notices log,
+nor anything but `notes`, which gains the notice with no ticket, and what the run read of the key's
+log, with the waits for the outcomes it knows then (`readNotices`). Flow code's handle of the notice
+is its place in `notes`. -/
+theorem notify_held (cfg : PipelineConfig) (s : PipelineState) (key : Key) (id : Option String) (text : String)
+    (holding : s.holds key = true) :
+    s.notify cfg key id text = PipelineState.readNotices { s with notes := s.notes ++ [⟨key, id, text, none⟩] } cfg key := by
+  unfold PipelineState.notify
+  simp [holding]
+
+/-- The run writes the notices it holds for `key` (`placeAll`): each notice keeps its place in
+`notes`, its key, its id and its text; one that had a ticket keeps it, and each of `key` has one
+after. -/
+theorem placeAll_notes (life : Option Nat) (key : Key) (maxNotices maxLength : Option Nat) :
+    ∀ (notes : List FlowNotice) (log : List NoticeRow),
+      (placeAll life key maxNotices maxLength log notes).2.length = notes.length
+      ∧ ∀ (i : Nat) (note : FlowNotice), notes[i]? = some note → ∃ placed,
+          (placeAll life key maxNotices maxLength log notes).2[i]? = some placed
+          ∧ placed.key = note.key ∧ placed.id = note.id ∧ placed.text = note.text
+          ∧ (note.ticket.isSome = true → placed.ticket = note.ticket) ∧ (note.key = key → placed.ticket.isSome = true) := by
+  intro notes
+  induction notes with
+  | nil => intro log; exact ⟨rfl, fun i note held => by simp at held⟩
+  | cons first rest ih =>
+    intro log
+    unfold placeAll
+    split
+    · rename_i fresh
+      simp only [Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none] at fresh
+      obtain ⟨length, each⟩ := ih (Notices.notify life first.id first.text maxNotices maxLength log).1
+      refine ⟨by simp [length], fun i note held => ?_⟩
+      cases i with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at held
+        subst held
+        exact ⟨_, rfl, rfl, rfl, rfl, by simp [fresh.2], by simp⟩
+      | succ i => simpa using each i note (by simpa using held)
+    · rename_i kept
+      obtain ⟨length, each⟩ := ih log
+      refine ⟨by simp [length], fun i note held => ?_⟩
+      cases i with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at held
+        subst held
+        refine ⟨_, rfl, rfl, rfl, rfl, fun _ => rfl, fun its => ?_⟩
+        simp only [Bool.and_eq_true, beq_iff_eq, its, true_and, Option.isNone_iff_eq_none] at kept
+        cases ticket : first.ticket with
+        | none => exact absurd ticket kept
+        | some _ => rfl
+      | succ i => simpa using each i note (by simpa using held)
+
+/-- As the task of `key` starts, whether or not the begin of its life of emitted rows fails, and when
+the append of their rows does not fail, the run writes every notice it holds for the key into the
+key's notices log, in the order flow code sent them (`place`): each notice keeps its place in
+`notes`, and each of the key has its ticket after. The life it writes them in is the current life of
+the log, which is open (`Reachable.start_writes`, `Reachable.start_open`), and a notice so written
+that is sent is a notice of flow code of the invocation, eligible in the current life and handed to a
+session that takes while that life goes on (`Reachable.flow_held`). When the append fails, the run
+holds them still (`Reachable.start_failed`). -/
+theorem start_places (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (task : Task)
+    (attempt running slots : Nat) (writes : env.placeFails task.key = false)
+    {i : Nat} {note : FlowNotice} (held : s.notes[i]? = some note) (its : note.key = task.key) :
+    ∃ placed, (handle cfg env s (.start task attempt running slots)).notes[i]? = some placed
+      ∧ placed.id = note.id ∧ placed.text = note.text ∧ placed.ticket.isSome = true := by
+  have places : ∀ t : PipelineState, t.notes = s.notes → ∃ placed, (t.place cfg task.key).notes[i]? = some placed
+      ∧ placed.id = note.id ∧ placed.text = note.text ∧ placed.ticket.isSome = true := by
+    intro t same
+    obtain ⟨placed, at_, _, id, text, _, ticket⟩ :=
+      (placeAll_notes (t.noticeLife cfg task.key) task.key (cfg.maxNotices task.key) (cfg.maxLength task.key) t.notes
+        (t.noticesOf cfg task.key)).2 i note (by rw [same]; exact held)
+    exact ⟨placed, at_, id, text, ticket its⟩
+  simp only [handle, writes]
+  split
+  · exact places _ (by split <;> rfl)
+  · exact places _ (by split <;> rfl)
 
 end PipelineState
 
-/-- info: 'Contraagent.PipelineState.Reachable.notify_held' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Contraagent.PipelineState.Reachable.flow_held' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms PipelineState.Reachable.notify_held
+#print axioms PipelineState.Reachable.flow_held
+
+/-- info: 'Contraagent.PipelineState.start_places' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms PipelineState.start_places
 
 end Contraagent

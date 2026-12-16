@@ -407,15 +407,21 @@ TaskState = Literal["pending", "running", "asked", "done", "partial", "failed", 
 
 
 class ArrivalOrderItem(Closed):
-    """An item an `Arrivals` gave the flow code (`arrivals.jsonl`): a row a task emitted, or the
-    task's result."""
+    """An item an `Arrivals` gave the flow code (`arrivals.jsonl`): a row a task emitted, the
+    outcome of a notice flow code sent the task, or the task's result."""
 
     key: str = Field(description="the key of the task the item is of")
-    row: int | None = Field(None, description="the number of the row the task emitted, from 0; null for the task's result")
+    row: int | None = Field(None, description="the number of the row the task emitted, from 0; null for the task's result and an outcome")
+    notice: int | None = Field(
+        None,
+        description="of the outcome of a notice flow code sent the task, the notice's place among the notices flow code "
+        "sent the task in the invocation, from 0; null for a row and a result",
+    )
     mark: str | int | None = Field(
         None,
-        description="the attempt a result is of, or the life a row is in: of a result, the `attempt_id` of its journal row; "
-        "of a row, the life of the task's emitted rows it is in; null when the run knew none",
+        description="what the item is of: of a result, the `attempt_id` of its journal row; of a row, the life of the "
+        "task's emitted rows it is in; of an outcome, the number of its notice in the task's notices log; null when the "
+        "run knew none",
     )
 
 

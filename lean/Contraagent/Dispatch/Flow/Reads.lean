@@ -16,7 +16,8 @@ record's end, and gives its next item in the order its items arrive (`nextArriva
 given no record. At a place where the record names an item that cannot come from the record, it
 chooses anew in that order (`nextArrival_anew`). The run's word that a task started wakes each
 `Arrivals` that waits with a source of the task (`started_unwaits`), and one that follows its record
-there, at an item of that task, chooses anew (`started_leaves`).
+there, at a result or a row of that task, chooses anew (`started_leaves`, restated for the outcome of
+a notice to the task, which the start does not decide).
 -/
 
 namespace Contraagent
@@ -77,8 +78,11 @@ theorem addSource_joins (s : FlowDriverState) {id : Nat} {a : Arrivals} (found :
     (t := s.setArrivals id fun b => { b with sources := b.sources ++ [source], waiting := false })
     _ (fun b => by by_cases its : (b.id == id) = true <;> simp [its]) rfl id
   unfold FlowDriverState.arrivalsOf at changed found ⊢
-  rw [enqueue_made, ownWaited_made, changed, found]
-  simp [isId]
+  split
+  · rw [enqueue_made, ownWaited_made, changed, found]
+    simp [isId]
+  · rw [changed, found]
+    simp [isId]
 
 /-- An `Arrivals` that follows its record and gave as many items as the record holds is past the
 record's end: a read of it gives its next item in the order its items arrive (`liveNext`), and it
@@ -123,17 +127,18 @@ theorem started_unwaits (s : FlowDriverState) (key : Key) :
     subst is
     simpa [source] using its
 
-/-- Once the run told the driver that a task started, an `Arrivals` that follows its record, at an
-item of that task whose result is not a skipped one, chooses anew: what the task gives from now on is
-new. -/
+/-- Once the run told the driver that a task started, an `Arrivals` that follows its record, at a
+result or a row of that task whose result is not a skipped one, chooses anew: what the task gives
+from now on is new. An outcome of a notice to the task is not lost so: the notice may be one the
+record names. -/
 theorem started_leaves (s : FlowDriverState) (key : Key) (env : ArrivalsEnv) {id : Nat} {a : Arrivals}
     (found : (s.started key).arrivalsOf id = some a) (opened : a.state = .«open») (follows : a.follows = true)
     {item : ArrivalItem} (at_ : a.oracle[a.taken.length]? = some item) (its : item.key = key)
-    (unskipped : (s.started key).skippedOf key = false) :
+    (notice : item.notice = none) (unskipped : (s.started key).skippedOf key = false) :
     (s.started key).nextArrival env a.call id = (s.started key).liveNext env a false := by
   refine nextArrival_anew _ env found opened follows at_ (Or.inr ⟨?_, ?_⟩)
   · unfold FlowDriverState.fromRecord
-    rw [its, unskipped]
+    rw [its, unskipped, notice]
     simp
   · unfold FlowDriverState.lost
     have started : (s.started key).startedKeys.contains key = true := by
@@ -141,6 +146,8 @@ theorem started_leaves (s : FlowDriverState) (key : Key) (env : ArrivalsEnv) {id
       split
       · assumption
       · simp
+    rw [notice]
+    dsimp only
     rw [its, started, Bool.true_or]
 
 /-- In every record the driver reaches, a read of an open `Arrivals` in its flow call ends the
@@ -179,11 +186,9 @@ theorem Reachable.nextArrival_ended_iff {replay : List (Key × Nat)} {s : FlowDr
       cases offers : s.offers a x
       · rfl
       · have givenX := (gave x).mp mem
-        rcases offers_cases offers with ⟨row, source, untaken⟩ | ⟨n, r, row, rMem, reads, key, rOpen, taken⟩
+        rcases offers_cases offers with ⟨row, source, untaken⟩ | ⟨n, r, row, rMem, reads, key, rOpen, taken, notice⟩
         · have taken := List.all_eq_true.mp over _ source
-          simp only [FlowDriverState.sourceOver] at taken
-          have same : x = { key := x.key } := by cases x; simp_all
-          rw [← same, List.contains_iff_mem] at taken
+          rw [sourceOver_source s a row, List.contains_iff_mem] at taken
           exact absurd taken untaken
         · have source : ArrivalSource.rows r.id ∈ a.sources := by simpa [Arrivals.reads, List.contains_iff_mem] using reads
           have ended := List.all_eq_true.mp over _ source
@@ -194,7 +199,7 @@ theorem Reachable.nextArrival_ended_iff {replay : List (Key × Nat)} {s : FlowDr
           simp only [bne_self_eq_false, Bool.false_or, Bool.and_eq_true, Bool.not_eq_true', decide_eq_false_iff_not,
             Nat.not_lt] at rEnded
           unfold FlowDriverState.givenItem at givenX
-          rw [row] at givenX
+          simp only [notice, row] at givenX
           simp only [decide_eq_true_eq] at givenX
           rw [← key, ← taken] at givenX
           omega
@@ -227,11 +232,9 @@ theorem Reachable.nextArrival_ended_iff {replay : List (Key × Nat)} {s : FlowDr
         have leaves : (!s.offers a item || s.lost env item a.markAt) = true := by
           cases offers : s.offers a item
           · rfl
-          · rcases offers_cases offers with ⟨_, source, untaken⟩ | ⟨n, r, row, rMem, reads, key, rOpen, taken⟩
+          · rcases offers_cases offers with ⟨row, source, untaken⟩ | ⟨n, r, row, rMem, reads, key, rOpen, taken, notice⟩
             · have taken := List.all_eq_true.mp over _ source
-              simp only [FlowDriverState.sourceOver] at taken
-              have same : item = { key := item.key } := by cases item; simp_all
-              rw [← same, List.contains_iff_mem] at taken
+              rw [sourceOver_source s a row, List.contains_iff_mem] at taken
               exact absurd taken untaken
             · have source : ArrivalSource.rows r.id ∈ a.sources := by
                 simpa [Arrivals.reads, List.contains_iff_mem] using reads
@@ -245,6 +248,8 @@ theorem Reachable.nextArrival_ended_iff {replay : List (Key × Nat)} {s : FlowDr
                 simp only [offers, Bool.true_and] at unavailable
                 exact unavailable
               unfold FlowDriverState.lost
+              rw [notice]
+              dsimp only
               rw [recorded, ← key, rEnded.2]
               simp
         rw [ite_eq_left leaves]
@@ -413,21 +418,38 @@ theorem RowsShut.setArrivals {s : FlowDriverState} (h : RowsShut s) (id : Nat) (
 
 theorem RowsShut.addSource {s : FlowDriverState} (h : RowsShut s) (agree : ArrivalsAgree s) (id : Nat)
     (source : ArrivalSource) : RowsShut (s.addSource id source) := by
-  rcases addSource_cases s id source with eq | ⟨a, key, found, _, opened, _, eq⟩ <;> rw [eq]
+  have joined : ∀ {a : Arrivals}, s.arrivalsOf id = some a → a.state = .«open» →
+      RowsShut (s.setArrivals id fun b => { b with sources := b.sources ++ [source], waiting := false }) := by
+    intro a found opened b mem r rMem reads _
+    obtain ⟨b₀, held, is⟩ := List.mem_map.mp mem
+    by_cases its : (b₀.id == id) = true
+    · rw [ite_eq_left its] at is
+      rw [← is]
+      have same := agree.same_id held (arrivalsOf_mem found).1 ((beq_iff_eq.mp its).trans (arrivalsOf_mem found).2.symm)
+      rw [same]
+      exact opened
+    · rw [ite_eq_right its] at is
+      subst is
+      exact h b₀ held r rMem reads ‹_›
+  rcases addSource_cases s id source with eq | ⟨a, key, found, _, opened, _, ⟨_, eq⟩ | ⟨_, eq⟩⟩ <;> rw [eq]
   · exact h
-  · have joined : RowsShut (s.setArrivals id fun b => { b with sources := b.sources ++ [source], waiting := false }) := by
-      intro b mem r rMem reads _
-      obtain ⟨b₀, held, is⟩ := List.mem_map.mp mem
-      by_cases its : (b₀.id == id) = true
-      · rw [ite_eq_left its] at is
-        rw [← is]
-        have same := agree.same_id held (arrivalsOf_mem found).1 ((beq_iff_eq.mp its).trans (arrivalsOf_mem found).2.symm)
-        rw [same]
-        exact opened
-      · rw [ite_eq_right its] at is
-        subst is
-        exact h b₀ held r rMem reads ‹_›
-    exact (joined.same (ownWaited_made _ _ _) (ownWaited_rows _ _ _).1).same (enqueue_made _ _) (enqueue_rows _ _)
+  · exact ((joined found opened).same (ownWaited_made _ _ _) (ownWaited_rows _ _ _).1).same (enqueue_made _ _)
+      (enqueue_rows _ _)
+  · exact joined found opened
+
+/-- The run's word that it knows outcomes changes no `Arrivals` but in whether it waits, and no
+`EmittedRows`. -/
+theorem RowsShut.decided {s : FlowDriverState} (h : RowsShut s) (handles : List Nat) (known : List (Key × Nat)) :
+    RowsShut (s.decided handles known) := by
+  intro b mem r rMem reads opened
+  obtain ⟨b₀, held, is⟩ := List.mem_map.mp mem
+  by_cases its : (b₀.waiting && known.any fun o => b₀.sources.contains (.outcome o.1 o.2)) = true
+  · rw [ite_eq_left its] at is
+    subst is
+    exact h b₀ held r rMem reads opened
+  · rw [ite_eq_right its] at is
+    subst is
+    exact h b₀ held r rMem reads opened
 
 theorem RowsShut.addEach {s : FlowDriverState} (h : RowsShut s) (agree : ArrivalsAgree s) (bound : ∀ r ∈ s.emittedRows, r.id < s.emittedIds)
     (distinct : s.emittedRows.Pairwise fun a b => a.id ≠ b.id) (id : Nat) (sources : List ArrivalSource) :
@@ -615,6 +637,8 @@ theorem Reachable.rowsShut {replay : List (Key × Nat)} {s : FlowDriverState} (h
   | nextAsk call id _ ih => exact ih.same rfl rfl
   | closeAsks id _ ih => exact ih.same rfl rfl
   | answer key number _ ih => exact ih.same rfl rfl
+  | awaitOutcome call handle key known _ ih => rw [awaitOutcome_only _ call handle key known]; exact ih.same rfl rfl
+  | decided handles known _ ih => exact ih.decided handles known
 
 /-- In every record the driver reaches, an `EmittedRows` that an `Arrivals` that is not open reads is
 not open, so closing it, which an open `Arrivals` reading it no longer refuses, changes nothing. -/

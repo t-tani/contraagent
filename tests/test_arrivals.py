@@ -80,7 +80,7 @@ def _recorded(record: dict[tuple[str, int], list[ArrivalItem]]) -> dict[tuple[st
     return {named: [RecordedArrival(item, 0) for item in items] for named, items in record.items()}
 
 
-def same_attempt(key: str, row: int | None) -> int:
+def same_attempt(item: ArrivalItem) -> int:
     """A `mark_of` that marks every item as the attempt 0: the record's attempts."""
     return 0
 
@@ -206,12 +206,12 @@ def test_a_resume_follows_the_record_while_its_items_come_from_skipped_tasks():
     cancelled."""
     rows: list[ArrivalRow] = []
     won: list[str] = []
-    first = FlowDriver(on_arrival=rows.append, mark_of=lambda key, row: 5)
+    first = FlowDriver(on_arrival=rows.append, mark_of=lambda item: 5)
     board = drive(first, _race(first, won), lambda b: finished(first, b, "b"), lambda b: finished(first, b, "a"))
     assert won == ["b"] and board.cancels == ["a"] and rows == [ArrivalRow("0", 0, 0, ArrivalItem("b"), 5)]
 
     again: list[ArrivalRow] = []
-    driver = FlowDriver(records=arrivals_log.records(rows), replay={"b": 0}, on_arrival=again.append, mark_of=lambda key, row: 5)
+    driver = FlowDriver(records=arrivals_log.records(rows), replay={"b": 0}, on_arrival=again.append, mark_of=lambda item: 5)
     board = drive(
         driver,
         _race(driver, won),
@@ -318,7 +318,7 @@ def test_a_record_is_followed_only_for_the_attempt_it_marks():
     marks = {"a": 7, "b": 2}
     record = {("0", 0): [RecordedArrival(ArrivalItem("a"), 3), RecordedArrival(ArrivalItem("b"), 2)]}
     rows: list[ArrivalRow] = []
-    driver = FlowDriver(records=record, replay={"b": 2, "a": 7}, on_arrival=rows.append, mark_of=lambda key, row: marks[key])
+    driver = FlowDriver(records=record, replay={"b": 2, "a": 7}, on_arrival=rows.append, mark_of=lambda item: marks[item.key])
 
     async def flow():
         return [named(item) async for _, item in arrivals(t("a"), t("b"))]
@@ -332,7 +332,7 @@ def test_a_record_of_the_same_attempts_is_followed_and_nothing_is_written():
     marks = {"a": 3, "b": 2}
     record = {("0", 0): [RecordedArrival(ArrivalItem("a"), 3), RecordedArrival(ArrivalItem("b"), 2)]}
     rows: list[ArrivalRow] = []
-    driver = FlowDriver(records=record, replay={"b": 2, "a": 3}, on_arrival=rows.append, mark_of=lambda key, row: marks[key])
+    driver = FlowDriver(records=record, replay={"b": 2, "a": 3}, on_arrival=rows.append, mark_of=lambda item: marks[item.key])
 
     async def flow():
         return [named(item) async for _, item in arrivals(t("a"), t("b"))]
@@ -1073,7 +1073,7 @@ def test_a_resume_chooses_anew_from_the_first_row_of_a_survey_that_runs_again_an
     [call] = [c for c in Monitor(tmp_path / "runs").plan("r")["flow_calls"] if c["id"] == "0"]
     [order] = call["arrivals"]
     assert order["number"] == 0 and order["chosen_anew"] == 0
-    assert order["items"] == [{"key": r["key"], "row": r["row"], "mark": r["mark"]} for r in after[len(before) :]]
+    assert order["items"] == [{"key": r["key"], "row": r["row"], "notice": None, "mark": r["mark"]} for r in after[len(before) :]]
 
 
 def test_a_resume_ends_the_log_s_cut_line_and_passes_over_a_line_that_does_not_read(tmp_path: Path):

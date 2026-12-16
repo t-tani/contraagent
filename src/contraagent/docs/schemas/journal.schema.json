@@ -951,6 +951,18 @@
       "default": null,
       "title": "Emitted Life"
     },
+    "notices_life": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Notices Life"
+    },
     "attempt_id": {
       "default": "",
       "title": "Attempt Id",

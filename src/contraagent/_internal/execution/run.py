@@ -44,7 +44,7 @@ from contraagent._internal.dispatch.queue import (
     going_on,
 )
 from contraagent._internal.dispatch.records import DeferralCause, Frame, QuotaReading, Rest, RestEvent, TimeBoxRecord
-from contraagent._internal.dispatch.task import STOP_PARTIAL, Task, TaskResult, TimeBox, fingerprint_of, kind_name
+from contraagent._internal.dispatch.task import STOP_DEFERRED, STOP_PARTIAL, Task, TaskResult, TimeBox, fingerprint_of, kind_name
 from contraagent._internal.errors import ContraagentError
 from contraagent._internal.execution import teardown as _teardown
 from contraagent._internal.execution.adapter import TaskAdapter
@@ -142,6 +142,14 @@ def named_life(row: Mapping[str, Any]) -> int | None:
     number; None for a row that names none, as of a kind that emits no rows or of an earlier
     release, and for a value that is no whole number."""
     life = row.get("emitted_life")
+    return life if isinstance(life, int) and not isinstance(life, bool) and life >= 0 else None
+
+
+def notices_life(row: Mapping[str, Any]) -> int | None:
+    """The life of its task's notices that a journal row names (`notices_life`), a whole number;
+    None for a row that names none, as of an earlier release, and for a value that is no whole
+    number."""
+    life = row.get("notices_life")
     return life if isinstance(life, int) and not isinstance(life, bool) and life >= 0 else None
 
 
@@ -249,7 +257,9 @@ def resume_skip(
     A finished attempt's result is final: the notices and answers its life was handed, by a
     person or by flow code, are part of its record, not inputs the resume compares, and the
     row's `notified` is not read. Flow code that runs again sends them again; once the queue
-    reported the skip, they reach a life that ended and are refused (`runs.notices`).
+    reported the skip, they reach a life that ended: a notice whose id the life the row names
+    (`notices_life`) holds, of the same text, gives that notice's outcome, and any other is
+    refused (`runs.notices`).
 
     A task whose row names a life of its emitted rows (journal `emitted_life`) runs again
     when that life has no `ended` row (`EMITTED_CUT`), for the flow is given the count of a
@@ -520,6 +530,11 @@ class Run:
         self._on_start: Callable[[Task], None] | None = None
         # Told of each `asked` event, with the task's key and the question (`_Wiring.wake_answered`).
         self._on_asked: Callable[[str, int], None] | None = None
+        # Told of each task that ended or was deferred, once its notices closed and its marker went
+        # or stayed, with its stop (`deferred` for a deferral; `_Wiring.ended`).
+        self._on_end: Callable[[Task, str], None] | None = None
+        # Told of the key of each running task whose notices a cancel closed (`_Wiring.read_notices`).
+        self._on_closed: Callable[[str], None] | None = None
         self.journal.life_of = self._lives.get
         if lock:
             self._acquire()
@@ -847,6 +862,9 @@ class Run:
                     "output_of_file": str(earlier.get("output_of_file") or ""),
                     # The life whose rows the flow was given (`skipped_emitted`), not the copied log's current one.
                     "emitted_life": named_life(earlier),
+                    # The life of its notices that row names: the copied log holds it, and the ids of
+                    # the notices flow code sends the task again take effect in it.
+                    "notices_life": notices_life(earlier),
                     # The attempt it takes over: an `Arrivals` that named it in that run's record follows it.
                     "attempt_id": str(earlier.get("attempt_id") or ""),
                     "resumed_from": run_id,
@@ -1112,7 +1130,7 @@ class Run:
                 emitted_count=emitted_counts(self.dir),
             )
         q = WorkQueue(
-            _Marking(runner, self._mark_started, on_cancel=self._close_notices),
+            _Marking(runner, self._mark_started, on_cancel=self._cancel_closes),
             follow_up=follow_up,
             on_event=self._on_event,
             on_result=self._journal_queue_result,
@@ -1186,7 +1204,8 @@ class Run:
         already (`_on_asked`); the marker is written again without this process while the task
         waits, and with it once `continued` (`_mark_waiting`); `end` and `deferred` end that life,
         close the task's notices, then remove its marker, or leave it (`_keep_marker`,
-        `_record_deferral`)."""
+        `_record_deferral`). Whoever drives the flows is told of each start (`_on_start`), after
+        the life began, and of each end and deferral (`_on_end`), after the marker."""
         if event == "queued" and task is not None:
             self._record_plan(task)
             self._reopen_notices(task)
@@ -1209,11 +1228,15 @@ class Run:
                     self._unmark(task)
                 if fields.get("stop") == "skipped":
                     self._log(logging.INFO, f"[skip] {task.key}: finished in an earlier attempt of this run")
+                if self._on_end is not None:
+                    self._on_end(task, str(fields.get("stop") or ""))
         if event == "deferred" and task is not None:
             cause = fields.get("cause")
             self._finish_life(task)
             self._close_notices(task)
             self._record_deferral(task, str(fields.get("reason") or ""), cause if isinstance(cause, DeferralCause) else None)
+            if self._on_end is not None:
+                self._on_end(task, STOP_DEFERRED)
         if event == "asked" and task is not None:
             question = int(fields.get("question") or 0)
             self._log(logging.INFO, f"[asked] {task.key}: waits for the answer to question {question}")
@@ -1249,6 +1272,13 @@ class Run:
         log = notices.path_of(self.dir, task.key)
         with self._never_fails(layout.NOTICES, task.key, log):
             notices.close(log)
+
+    def _cancel_closes(self, task: Task) -> None:
+        """The queue cancels `task`, which runs: its notices close (`_close_notices`), and whoever
+        drives the flows reads them (`_on_closed`)."""
+        self._close_notices(task)
+        if self._on_closed is not None:
+            self._on_closed(task.key)
 
     def _reopen_notices(self, task: Task) -> None:
         """The task was queued: a new life of its notices begins when the one before it ended

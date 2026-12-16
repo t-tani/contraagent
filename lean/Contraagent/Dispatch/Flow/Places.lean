@@ -81,10 +81,12 @@ theorem RowsLaid.setArrivals {s : FlowDriverState} (h : RowsLaid s) (id : Nat) (
 
 theorem RowsLaid.addSource {s : FlowDriverState} (h : RowsLaid s) (id : Nat) (source : ArrivalSource) :
     RowsLaid (s.addSource id source) := by
-  rcases addSource_cases s id source with eq | ⟨a, key, _, _, _, _, eq⟩ <;> rw [eq]
+  rcases addSource_cases s id source with eq | ⟨a, key, _, _, _, _, ⟨_, eq⟩ | ⟨_, eq⟩⟩ <;> rw [eq]
   · exact h
   · exact ((h.setArrivals id (fun b => { b with sources := b.sources ++ [source], waiting := false })
       fun _ => ⟨rfl, rfl, rfl, rfl⟩).keeps (ownWaited_quiet _ _ key).toKeeps).keeps (enqueue_quiet _ key).toKeeps
+  · exact h.setArrivals id (fun b => { b with sources := b.sources ++ [source], waiting := false })
+      fun _ => ⟨rfl, rfl, rfl, rfl⟩
 
 theorem RowsLaid.addEach {s : FlowDriverState} (h : RowsLaid s) (id : Nat) (sources : List ArrivalSource) :
     RowsLaid (sources.foldl (fun t source => t.addSource id source) s) := by
@@ -271,6 +273,8 @@ theorem Reachable.rowsLaid {replay : List (Key × Nat)} {s : FlowDriverState} (h
   | nextAsk call id _ ih => exact ih.keeps (AsksOnly.quiet (nextAsk_only _ call id)).toKeeps
   | closeAsks id _ ih => exact ih.keeps (AsksOnly.quiet (closeAsks_only _ id)).toKeeps
   | answer key number _ ih => exact ih.keeps (AsksOnly.quiet (answer_only _ key number)).toKeeps
+  | awaitOutcome call handle key known _ ih => exact ih.keeps (OutcomesOnly.quiet (awaitOutcome_only _ call handle key known)).toKeeps
+  | decided handles known _ ih => exact ih.keeps (decided_keeps _ handles known)
 
 /-! ## What the rows laid give -/
 
@@ -381,9 +385,10 @@ theorem Keeps.rowsStep {s t : FlowDriverState} (keeps : Keeps s t) : RowsStep s 
 
 theorem addSource_arrivalRows (s : FlowDriverState) (id : Nat) (source : ArrivalSource) :
     (s.addSource id source).arrivalRows = s.arrivalRows := by
-  rcases addSource_cases s id source with eq | ⟨a, key, _, _, _, _, eq⟩ <;> rw [eq]
-  rw [(enqueue_quiet _ key).records, (ownWaited_quiet _ _ key).records]
-  rfl
+  rcases addSource_cases s id source with eq | ⟨a, key, _, _, _, _, ⟨_, eq⟩ | ⟨_, eq⟩⟩ <;> rw [eq]
+  · rw [(enqueue_quiet _ key).records, (ownWaited_quiet _ _ key).records]
+    rfl
+  · rfl
 
 theorem addEach_arrivalRows (s : FlowDriverState) (id : Nat) (sources : List ArrivalSource) :
     (sources.foldl (fun t source => t.addSource id source) s).arrivalRows = s.arrivalRows := by

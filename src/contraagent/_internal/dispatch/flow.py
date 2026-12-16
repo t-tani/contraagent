@@ -86,8 +86,11 @@ the driver:
   number (from 0) that the task of `key` emitted. Default: the number.
 * `on_arrival(row)`: an `Arrivals` that does not follow its record gives the flow code an
   item, which `row` records at its place; called before the item reaches the flow code.
-* `mark_of(key, row) -> mark`: the attempt an item of an `Arrivals` is of (`MarkOf`). Default:
-  none, so that no item is taken from a record.
+* `mark_of(item) -> mark`: what an item of an `Arrivals` is of (`MarkOf`). Default: none, so
+  that no item is taken from a record.
+* `notify(task, text, id) -> handle`: sends a notice of flow code (`Notify`, `notify`); default:
+  a handle and no notice, whose outcome no one knows. `outcome_of(handle)`: the outcome of the
+  notice of that handle as the run knows it (`OutcomeOf`); default: none.
 
 Rules:
 
@@ -151,6 +154,19 @@ Rules:
   creator of a source it still waited on is cancelled when no flow call waits for it any more,
   as closing an `EmittedRows` does; one left open closes as its flow call ends, which cancels
   nothing by itself. `lean/Contraagent/Dispatch/Flow.lean` describes the rules.
+* Flow code sends a task a notice (`notify`, `Pending.notify`), which gives a `SentNotice`, and
+  awaits what became of it (`SentNotice.outcome`): at once when the run knows the outcome
+  (`outcome_of`), else once the run tells the driver that it knows it (`decided`, with the
+  handles of every notice whose outcome it knows). A cancel of the flow call ends the wait, as it
+  ends a wait for a result. A `SentNotice` is a source of an `Arrivals` too: its item is the
+  outcome, named by the task's key and the notice's place among the notices flow code sent the
+  task (`ArrivalItem.notice`), which the driver gives as the run tells it that it knows the
+  outcome, and which wakes each `Arrivals` that waits with it as a source. It is no wait for the
+  task: it queues nothing, and closing the `Arrivals` cancels nothing for it. An `Arrivals` that
+  follows its record gives an outcome from the record once the driver gave it and the run marks
+  the notice the record marks (`mark_of`); the run's notices log decides one outcome of a
+  notice, final once decided. `lean/Contraagent/Dispatch/Flow/Outcomes.lean` proves the laws of
+  the wait.
 * A task whose kind declares questions asks them while it runs: the queue's poll finds a new
   one (`asked`), and the driver gives it to the flow code at once, numbered from 0 among the
   questions of the task, so the questions a result counts (`follow_up(asked=)`, those a
@@ -260,7 +276,8 @@ from contraagent._internal.dispatch.flowloop import DRAIN_CODE, Cause, FlowLoop,
 from contraagent._internal.dispatch.queue import GRACE_S, SLACK_SHARE, WorkQueue
 from contraagent._internal.dispatch.records import Frame
 from contraagent._internal.dispatch.task import STOP_DEFERRED, STOP_DUPLICATE_KEY, STOP_SKIPPED, Task, TaskResult, TimeBox
-from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, RecordedArrival
+from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, NoticeMark, RecordedArrival
+from contraagent._internal.runs.notices import Outcome
 
 _logger = logging.getLogger(__name__)
 
@@ -305,11 +322,27 @@ class OnArrival(Protocol):
 
 
 class MarkOf(Protocol):
-    """`mark_of(key, row)`: the attempt an item of an `Arrivals` is of, as the run knows it: of the
-    result of the task of `key` (`row` None), the `attempt_id` of its journal row; of the row of
-    number `row` it emitted, the life of its emitted rows it is in; None when the run knows none."""
+    """`mark_of(item)`: what an item of an `Arrivals` is of, as the run knows it: of the result of
+    a task, the `attempt_id` of its journal row; of a row it emitted, the life of its emitted rows
+    it is in; of the outcome of a notice, the notice, by its number in the task's notices log;
+    None when the run knows none."""
 
-    def __call__(self, key: str, row: int | None, /) -> str | int | None: ...
+    def __call__(self, item: ArrivalItem, /) -> str | int | NoticeMark | None: ...
+
+
+class Notify(Protocol):
+    """`notify(task, text, id)`: send `task` the notice of flow code `text` with the id `id` (None
+    for a notice with none), and return its handle, its place among the notices flow code sent in
+    the invocation, from 0. What it raises reaches flow code, and no notice was sent."""
+
+    def __call__(self, task: Task, text: str, id: str | None, /) -> int: ...
+
+
+class OutcomeOf(Protocol):
+    """`outcome_of(handle)`: the outcome of the notice of `handle` as the run knows it; None while
+    the run knows none. Once it knows one, it gives that one ever after."""
+
+    def __call__(self, handle: int, /) -> Outcome | None: ...
 
 
 class QuestionValue(Protocol):
@@ -553,10 +586,12 @@ class FlowDriver:
     resume: the record of each `Arrivals` of an earlier invocation, by the id of its flow call
     and its number in that flow call, each item with its mark; `on_arrival(row)`: an item an
     `Arrivals` gives while it does not follow its record, before the item reaches the flow code;
-    `mark_of(key, row)`: the attempt an item is of (see the module docstring). `started(key)`: the
-    queue started the task of `key` in this invocation. `question_value(key, number)`: the value
-    an `Ask` gives as its question; `on_answer(key, number, answer)`: sends flow code's answer to a
-    question (see the module docstring).
+    `mark_of(item)`: what an item is of (see the module docstring). `started(key)`: the queue
+    started the task of `key` in this invocation. `question_value(key, number)`: the value an `Ask`
+    gives as its question; `on_answer(key, number, answer)`: sends flow code's answer to a
+    question (see the module docstring). `notify(task, text, id)`: sends a notice of flow code;
+    `outcome_of(handle)`: the outcome of a notice as the run knows it; `decided(handles, known)`:
+    the run knows those outcomes now (see the module docstring).
     """
 
     def __init__(
@@ -576,6 +611,8 @@ class FlowDriver:
         mark_of: MarkOf | None = None,
         question_value: QuestionValue | None = None,
         on_answer: OnAnswer | None = None,
+        notify: Notify | None = None,
+        outcome_of: OutcomeOf | None = None,
     ) -> None:
         self._waits_for = waits_for or _task_itself
         self._on_give = on_give
@@ -639,7 +676,7 @@ class FlowDriver:
         # The record of each `Arrivals` of an earlier invocation, by its flow call's id and number.
         self._records: Mapping[tuple[str, int], Sequence[RecordedArrival]] = records or {}
         self._on_arrival = on_arrival
-        self._mark_of: MarkOf = mark_of or (lambda key, row: None)
+        self._mark_of: MarkOf = mark_of or (lambda item: None)
         # Every `Arrivals` flow code created, in that order (the `id` of each is its place here),
         # and the same by the key of each task it has a source of.
         self._arrivals: list[Arrivals] = []
@@ -653,6 +690,13 @@ class FlowDriver:
         self._answered: dict[tuple[str, int], None] = {}
         self._question_value: QuestionValue = question_value or (lambda key, number: number)
         self._on_answer: OnAnswer = on_answer or (lambda key, number, answer: None)
+        self._notify = notify
+        self._outcome_of: OutcomeOf = outcome_of or (lambda handle: None)
+        # Every notice flow code sent, by its handle, and the count sent to each key (its place).
+        self._notices: list[SentNotice] = []
+        self._noticed: dict[str, int] = {}
+        # The waits for the outcome of a notice that go on, by its handle (`awaitOutcome`).
+        self._outcome_waiters: dict[int, list[tuple[asyncio.Future[None], FlowCall]]] = {}
         self._queue: WorkQueue | None = None
         self._main: asyncio.AbstractEventLoop | None = None
         self._driving = False
@@ -1058,6 +1102,7 @@ class FlowDriver:
         for call in self._stuck:
             assert call.task is not None
             call.task.cancel()
+        self._unwait_outcomes(lambda call: call in self._stuck)
         return True
 
     def _end_stuck(self) -> None:
@@ -1073,7 +1118,18 @@ class FlowDriver:
             if call.state == "running":
                 self._end(call, "closed", error=call._stopped)
 
+    def _unwait_outcomes(self, cancelled: Callable[[FlowCall], bool]) -> None:
+        """The waits for an outcome of the flow calls `cancelled` says, which their cancel ends,
+        go."""
+        for handle, waiters in list(self._outcome_waiters.items()):
+            kept = [(fut, call) for fut, call in waiters if not cancelled(call)]
+            if kept:
+                self._outcome_waiters[handle] = kept
+            else:
+                del self._outcome_waiters[handle]
+
     def _cancel_rest(self) -> None:
+        self._outcome_waiters.clear()
         for call in self.calls.values():
             if call.state == "running":
                 call._closing = True
@@ -1288,18 +1344,78 @@ class FlowDriver:
 
     # --- arrivals ----------------------------------------------------------------
 
+    # --- notices -----------------------------------------------------------------
+
+    def notify(self, task: Task, text: str, id: str | None = None) -> SentNotice:
+        """Send `task` the notice of flow code `text` with the id `id` (`Pending.notify`): the run
+        sends it (`notify`), and flow code gets a `SentNotice` of its handle, its task's key and
+        its place among the notices flow code sent the task. What `notify` raises reaches flow
+        code, and no notice was sent."""
+        with not_flow_code():  # contraagent's own work, not the flow step's (`FlowLoop.slow_s`)
+            handle = self._notify(task, text, id) if self._notify is not None else len(self._notices)
+        place = self._noticed.get(task.key, 0)
+        self._noticed[task.key] = place + 1
+        sent = SentNotice._of(self, handle, task.key, place, id, text)
+        self._notices.append(sent)
+        return sent
+
+    def _await_outcome(self, sent: SentNotice) -> Generator[Any, None, Outcome]:
+        """Flow code awaits the outcome of `sent` (`awaitOutcome`): at once when the run knows it
+        (`outcome_of`); else, in a flow call, once the run tells the driver that it knows it
+        (`decided`), or never, when the flow call is cancelled first. Outside any flow call
+        nothing waits: RuntimeError."""
+        known = self._outcome_of(sent._handle)
+        if known is not None:
+            return known
+        call = _call.get()
+        if call is None:
+            raise RuntimeError(f"{sent.key}: the outcome of a notice is awaited in an async flow that Pipeline.run runs")
+        while known is None:  # the flow call resumes with its frontier as it was: an outcome is no result
+            fut: asyncio.Future[None] = self._loop.create_future()
+            self._outcome_waiters.setdefault(sent._handle, []).append((fut, call))
+            yield from fut.__await__()
+            known = self._outcome_of(sent._handle)
+        return known
+
+    def decided(self, handles: Iterable[int], known: Iterable[tuple[str, int]]) -> None:
+        """The run knows the outcome of the notice of each handle of `handles` (`decided`), each
+        also named in `known` by its task's key and its place among the notices flow code sent the
+        task: every wait for one of them ends, and its flow code reads the outcome; each outcome
+        the driver did not give is given to the flow code (`gave`), in that order; and each
+        `Arrivals` that waits with one of them as a source is woken, so that its flow code asks it
+        again."""
+        woken = False
+        for handle in handles:
+            for fut, call in self._outcome_waiters.pop(handle, ()):
+                if not fut.done():  # one whose flow call was cancelled is done
+                    with self._loop.led_by(_Led(call.frontier, frozenset(call._received))):
+                        fut.set_result(None)
+                    woken = True
+        items = [ArrivalItem(key, notice=place) for key, place in known]
+        for item in items:
+            self._gave.setdefault(item, len(self._gave))
+        sources = set(items)
+        for made in self._arrivals:
+            if made._waits() and any(source.item() in sources for source in made._sources if source.notice is not None):
+                call = made._call
+                with self._loop.led_by(_Led(call.frontier, frozenset(call._received))):
+                    made._answer()
+                woken = True
+        if woken:
+            self._wake_soon()
+
     def arrivals(self, *sources: Any) -> Arrivals:
         """A new `Arrivals` over `sources`, given the record of its flow call and number
         (`records`): each source joins it as `Arrivals.add` adds one. Called in the code of a
         flow call, which reads it (see the module docstring); RuntimeError elsewhere. A value that
-        is neither an `EmittedRows` nor what a wait waits for raises TypeError (`waits_for`'s)
-        before anything changes; a source it cannot take raises ValueError once every other
-        source joined it."""
+        is neither an `EmittedRows`, a `SentNotice` nor what a wait waits for raises TypeError
+        (`waits_for`'s) before anything changes; a source it cannot take raises ValueError once
+        every other source joined it."""
         call = _call.get()
         if call is None or self.calls.get(call.id) is not call:
             raise RuntimeError("contraagent.arrivals() is called in the code of an async flow that a run drives")
         for source in sources:  # a value that is no source at all: nothing changes
-            if not isinstance(source, EmittedRows):
+            if not isinstance(source, EmittedRows | SentNotice):
                 self._waits_for(source)
         self._record(call)  # the monitor shows the order each `Arrivals` gave its items in
         number = len(call._arrivals)
@@ -1327,10 +1443,11 @@ class FlowDriver:
     def _join(self, made: Arrivals, source: Any) -> None:
         """`source` joins `made`: an `EmittedRows` that the flow call of `made` created, that no
         `Arrivals` reads, on which no read waits, and of a task of which `made` reads no other
-        rows; or what a wait waits for (`waits_for`), whose result `made` does not have. Any
-        other raises ValueError, and nothing changes. As a wait does, the source's task is counted
+        rows; a `SentNotice` of this driver whose outcome `made` does not have; or what a wait
+        waits for (`waits_for`), whose result `made` does not have. Any other raises ValueError,
+        and nothing changes. As a wait does, the task of an `EmittedRows` or of a result is counted
         among the own of the flow call of `made` (a cancellable one with a creator), and queued
-        when it is not."""
+        when it is not; a `SentNotice` is no wait for its task."""
         call = made._call
         if isinstance(source, EmittedRows):
             rows: EmittedRows[Any] = source
@@ -1350,12 +1467,22 @@ class FlowDriver:
                 raise ValueError(f"the Arrivals reads the rows of {key} already, through another EmittedRows")
             rows._read_by = made
             made._sources.append(_Source(key, source, rows))
+        elif isinstance(source, SentNotice):
+            notice: SentNotice = source
+            key, task = notice.key, None
+            if notice._driver is not self:
+                raise ValueError(f"the SentNotice to {key} is of another run")
+            if any(other.notice == notice._place and other.key == key for other in made._sources):
+                raise ValueError(f"the Arrivals has the outcome of notice {notice._place} to {key} as a source already")
+            made._sources.append(_Source(key, source, notice=notice._place))
         else:
             task = self._waits_for(source)
             key = task.key
-            if any(other._rows is None and other.key == key for other in made._sources):
+            if any(other._rows is None and other.notice is None and other.key == key for other in made._sources):
                 raise ValueError(f"the Arrivals has the result of {key} as a source already")
             made._sources.append(_Source(key, source))
+        if isinstance(source, SentNotice):  # no wait for its task: it queues nothing
+            return
         self._used.add(key)
         if made not in self._arrivals_of.setdefault(key, []):
             self._arrivals_of[key].append(made)
@@ -1424,14 +1551,18 @@ class FlowDriver:
         (`on_arrival`). The item resumes the flow call by its task's key, as a row given before
         does."""
         place = len(made._taken)
-        source = next(s for s in made._sources if s.key == item.key and (s._rows is not None) == (item.row is not None))
+        source = next(
+            s for s in made._sources if s.key == item.key and (s._rows is not None) == (item.row is not None) and s.notice == item.notice
+        )
         if source._rows is not None:
             source._rows._take()
         made._taken.append(item)
         made._follows = follows
         if not follows and self._on_arrival is not None:
             with not_flow_code():  # contraagent's own work: the record on disk
-                self._on_arrival(ArrivalRow(made._call.id, made._number, place, item, self._mark_of(item.key, item.row)))
+                self._on_arrival(ArrivalRow(made._call.id, made._number, place, item, self._mark_of(item)))
+        if item.notice is not None:  # an outcome is no result: the frontier stays
+            return source
         call = made._call
         call.frontier, call._reached = (item.key,), {}
         call._received.add(item.key)
@@ -1440,10 +1571,10 @@ class FlowDriver:
 
     def _next_of(self, made: Arrivals, source: _Source) -> ArrivalItem | None:
         """The next item of `source`, a source of `made`: the next row of an open `EmittedRows`, a
-        result `made` did not give; None when it has none."""
+        result or an outcome `made` did not give; None when it has none."""
         if source._rows is not None:
             return ArrivalItem(source.key, source._rows._taken) if source._rows._state == "open" else None
-        item = ArrivalItem(source.key)
+        item = source.item()
         return None if item in made._taken else item
 
     def _offers(self, made: Arrivals, item: ArrivalItem) -> bool:
@@ -1452,24 +1583,31 @@ class FlowDriver:
 
     def _over(self, made: Arrivals, source: _Source) -> bool:
         """Whether `source`, a source of `made`, gives no more items: an `EmittedRows` that is not
-        open, or that got every row given once its task's result was given; a result `made` gave."""
+        open, or that got every row given once its task's result was given; a result or an outcome
+        `made` gave."""
         rows = source._rows
         if rows is not None:
             return rows._state != "open" or (rows._taken >= self._rows_given.get(rows.key, 0) and rows.key in self.done)
-        return ArrivalItem(source.key) in made._taken
+        return source.item() in made._taken
 
-    def _from_record(self, item: ArrivalItem, mark: str | int | None) -> bool:
+    def _from_record(self, item: ArrivalItem, mark: str | int | NoticeMark | None) -> bool:
         """Whether `item`, which the record marks with `mark`, is available from the record: it was
-        given to the flow code, its task's result is that of a task a resume skipped, and the
-        attempt the skipped task gives (`mark_of`) is the one the record marks, so its content is
-        what the record's invocation gave."""
+        given to the flow code, and its content is what the record's invocation gave. Of a result
+        or a row: its task's result is that of a task a resume skipped, and the attempt the
+        skipped task gives (`mark_of`) is the one the record marks. Of an outcome: the notice it is
+        of, as the run marks it, is the one the record marks, whose outcome is final once
+        decided."""
+        if item.notice is not None:
+            return item in self._gave and mark is not None and self._mark_of(item) == mark
         given = item.row < self._rows_given.get(item.key, 0) if item.row is not None else item.key in self.done
-        return given and item.key in self._skipped and mark is not None and self._mark_of(item.key, item.row) == mark
+        return given and item.key in self._skipped and mark is not None and self._mark_of(item) == mark
 
-    def _lost(self, item: ArrivalItem, mark: str | int | None) -> bool:
+    def _lost(self, item: ArrivalItem, mark: str | int | NoticeMark | None) -> bool:
         """Whether `item`, which the record marks with `mark`, can no longer be available from the
-        record: its task started in this invocation, so what it gives is new, or its result was
-        given and the item is not."""
+        record: of a result or a row, its task started in this invocation, so what it gives is new,
+        or its result was given and the item is not; of an outcome, it was given and is not."""
+        if item.notice is not None:
+            return item in self._gave and not self._from_record(item, mark)
         return item.key in self._started or (item.key in self.done and not self._from_record(item, mark))
 
     def _close_arrivals(self, made: Arrivals) -> None:
@@ -1480,7 +1618,7 @@ class FlowDriver:
         it any more, as closing an `EmittedRows` cancels one."""
         if made._state != "open":
             return
-        pending = [source.key for source in made._sources if self._next_of(made, source) is not None]
+        pending = [source.key for source in made._sources if source.notice is None and self._next_of(made, source) is not None]
         made._state = "closed"
         made._answer()
         for source in made._sources:
@@ -1959,6 +2097,62 @@ class EmittedRows[Row]:
             waiter.set_result(number)
 
 
+class SentNotice:
+    """A notice flow code sent a task (`Pending.notify(text, id=...)`): `key`, the task's key;
+    `id`, the id flow code gave it (None for none); `text`.
+
+    `await sent.outcome()` gives what became of it, one of `handed` (a session of the task took
+    it), `untaken` (its life ended before any session took it), or the refusal it got as it was
+    sent: `ended` (the task ended), `full` (its life holds `max_notices` notices), `long` (longer
+    than `max_notice_length`), `reused` (its id took effect in the life with another text). The
+    outcome is decided once and stays: at once for a refusal, as a session takes the notice, and
+    as the task ends at the latest, so a wait for it waits for the task as an await of the task
+    does, and queues nothing. Each call returns a new awaitable, awaited once.
+
+    It is a source of an `Arrivals` too (`contraagent.arrivals(sent, ...)`, `Arrivals.add`): its one
+    item is the outcome, given as the run knows it, and `item` is the `SentNotice` itself, whose
+    `outcome()` then answers at once. A resume that follows the record gives an outcome from it
+    while the notice is the one the record marks (`contraagent docs tasks`, notices)."""
+
+    _driver: FlowDriver
+    _handle: int
+    _key: str
+    _place: int
+    _id: str | None
+    _text: str
+
+    def __init__(self) -> None:
+        raise TypeError("a SentNotice is what Pending.notify() returns; it is not built by hand")
+
+    @classmethod
+    def _of(cls, driver: FlowDriver, handle: int, key: str, place: int, id: str | None, text: str) -> SentNotice:
+        sent = object.__new__(cls)
+        sent._driver, sent._handle, sent._key, sent._place, sent._id, sent._text = driver, handle, key, place, id, text
+        return sent
+
+    @property
+    def key(self) -> str:
+        return self._key
+
+    @property
+    def id(self) -> str | None:
+        return self._id
+
+    @property
+    def text(self) -> str:
+        return self._text
+
+    def __repr__(self) -> str:
+        named = f", id={self._id!r}" if self._id is not None else ""
+        return f"SentNotice({self._key}#{self._place}{named})"
+
+    def outcome(self) -> Coroutine[Any, Any, Outcome]:
+        """What became of the notice (see the class docstring): awaited in an async flow that a
+        run drives, at once when the run knows it. RuntimeError, as it is awaited, outside a flow
+        call while the run knows none."""
+        return _Wait(self._driver._await_outcome(self))
+
+
 class Ask[Question]:
     """One question a running task asked, as flow code reads it from an `Asks`: `question`, an
     instance of the model its kind asks with (`agent_task(asks=)`), and `answer(value)`, which
@@ -2117,24 +2311,32 @@ ArrivalsState = Literal["open", "ended", "closed"]
 @dataclass(eq=False)
 class _Source:
     """A source of an `Arrivals`: the task of `key`, through `given`, what flow code gave
-    (`Arrivals.add`): an `EmittedRows` (`rows`, its items the task's rows) or what a wait waits
-    for (its item the task's result)."""
+    (`Arrivals.add`): an `EmittedRows` (`rows`, its items the task's rows), a `SentNotice` (its
+    item the notice's outcome; `notice`, the notice's place among those flow code sent the task),
+    or what a wait waits for (its item the task's result)."""
 
     key: str
     given: Any
     _rows: EmittedRows[Any] | None = None
+    notice: int | None = None
+
+    def item(self) -> ArrivalItem | None:
+        """The one item of a source that is no `EmittedRows`: the outcome, or the result."""
+        return None if self._rows is not None else ArrivalItem(self.key, notice=self.notice)
 
 
 class Arrivals:
     """The rows and the results of several tasks, as flow code reads them in the order they
     arrive (`contraagent.arrivals(*sources)`): `async for source, item in arrived` gives each
     item of each source once. A source is an `EmittedRows` (`Pending.emitted()`), whose items
-    are its task's rows, in their order, and `item` the row; or a `Pending`, whose item is its
+    are its task's rows, in their order, and `item` the row; a `Pending`, whose item is its
     task's result, once, and `item` the `Pending` itself, which `await` answers at once (its
-    output, or `TaskFailed` / `TaskDeferred`). It ends once every source ended: each
-    `EmittedRows` gave its last row and its task's result was given, and each `Pending`'s
-    result was given. `add(source)` adds a source while it is open, as a row or a result
-    suggests more work. It is read in the flow call that created it: RuntimeError in another.
+    output, or `TaskFailed` / `TaskDeferred`); or a `SentNotice` (`Pending.notify()`), whose item
+    is the notice's outcome, once, and `item` the `SentNotice` itself, whose `outcome()` answers at
+    once. It ends once every source ended: each `EmittedRows` gave its last row and its task's
+    result was given, and each `Pending`'s result and each `SentNotice`'s outcome was given.
+    `add(source)` adds a source while it is open, as a row or a result suggests more work. It is
+    read in the flow call that created it: RuntimeError in another.
 
     The run records the order it gave the items in, and a resume gives the same order while the
     items come from tasks the resume skips (`contraagent docs tasks`): flow code that is correct
@@ -2143,8 +2345,9 @@ class Arrivals:
     `async with contraagent.arrivals(...) as arrived:` closes it as the block ends, `await
     arrived.aclose()` at once: closing it before its end closes each `EmittedRows` it reads, and
     cancels the task of each source it still waited on, called with
-    `.options(cancellable=True)`, that no flow call waits for any more. One left open, as a
-    `break` leaves it, closes as its flow call ends, and cancels nothing.
+    `.options(cancellable=True)`, that no flow call waits for any more; a `SentNotice` is no wait
+    for its task, and cancels nothing. One left open, as a `break` leaves it, closes as its flow
+    call ends, and cancels nothing.
 
     `state`: `open`; `ended`, once every source ended and it gave every item; or `closed`
     before that."""
@@ -2179,11 +2382,12 @@ class Arrivals:
         return f"Arrivals({self._call.id}#{self._number}, {self._state}, taken={len(self._taken)})"
 
     def add(self, source: Any) -> None:
-        """Add `source`, an `EmittedRows` or a `Pending`, to the sources: its items come from now
-        on, in the order they arrive. ValueError for a source it cannot take: an `EmittedRows`
-        made in another flow call, one that another `Arrivals` reads, one a read of which waits,
-        a second `EmittedRows` of one task, a second `Pending` of one task; RuntimeError once it
-        is closed or ended. Its task is queued when it is not, as an await queues it."""
+        """Add `source`, an `EmittedRows`, a `Pending` or a `SentNotice`, to the sources: its items
+        come from now on, in the order they arrive. ValueError for a source it cannot take: an
+        `EmittedRows` made in another flow call, one that another `Arrivals` reads, one a read of
+        which waits, a second `EmittedRows` of one task, a second `Pending` of one task, a second
+        `SentNotice` of one notice; RuntimeError once it is closed or ended. The task of an
+        `EmittedRows` or a `Pending` is queued when it is not, as an await queues it."""
         self._driver._add_source(self, source)
 
     def __aiter__(self) -> Arrivals:
@@ -2223,7 +2427,7 @@ class Arrivals:
 
     def _awaits(self, key: str) -> bool:
         """Whether it is open and waits for the result of `key`, which it has as a source."""
-        has = any(s._rows is None and s.key == key for s in self._sources)
+        has = any(s._rows is None and s.notice is None and s.key == key for s in self._sources)
         return self._state == "open" and has and ArrivalItem(key) not in self._taken
 
     def _wait(self, loop: FlowLoop) -> asyncio.Future[None]:
@@ -2239,12 +2443,12 @@ class Arrivals:
 
 
 def arrivals(*sources: Any) -> Arrivals:
-    """The rows and the results of `sources`, each an `EmittedRows` (`Pending.emitted()`) or a
-    `Pending`, as flow code reads them in the order they arrive: an `Arrivals` (see its
-    docstring). Call it in the code of an async flow that a run drives (RuntimeError
-    elsewhere), and read it in the same flow call. TypeError for a value that is neither an
-    `EmittedRows` nor a `Pending`, before anything changes; ValueError for a source it cannot
-    take (`Arrivals.add`), once the others joined it.
+    """The rows, the results and the outcomes of `sources`, each an `EmittedRows`
+    (`Pending.emitted()`), a `Pending` or a `SentNotice` (`Pending.notify()`), as flow code reads
+    them in the order they arrive: an `Arrivals` (see its docstring). Call it in the code of an
+    async flow that a run drives (RuntimeError elsewhere), and read it in the same flow call.
+    TypeError for a value that is none of them, before anything changes; ValueError for a source
+    it cannot take (`Arrivals.add`), once the others joined it.
 
         async with contraagent.arrivals(fix_a, fix_b) as arrived:
             async for _, done in arrived:

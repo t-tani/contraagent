@@ -1,18 +1,17 @@
 import Contraagent.Dispatch.Queue.Runs
 
 /-!
-# A task's result, end and deferral follow its queued event
+# A task's start, result, end and deferral follow its queued event
 
-Of the events of the queue's log that tell of a task's result, of its end, of its deferral or
-of its asked end, each follows an event that tells of a task of the same key as queued (`QueuedFirst`). The queue
-puts a key in flight only as it reports a task of the key queued (`addCore`), so every key in
-flight is one its log tells of as queued. It reports a result, an end, a deferral or an asked
-end only of a
-task it holds, queued, running, taken out of the queue to be deferred, or with a result that
-waits to finish, and the key of each is in flight (`KeysOnce`); a refused duplicate, whose key is
-the other task's, is not reported ended. Every function of `Queue.lean` keeps this
-(`EndsQueued`), so it holds in every state the queue reaches (`Reachable.queued_first`),
-whatever the callbacks answer.
+Of the events of the queue's log that tell of a task's start, of its result, of its end, of its
+deferral or of its asked end, each follows an event that tells of a task of the same key as queued
+(`QueuedFirst`). The queue puts a key in flight only as it reports a task of the key queued
+(`addCore`), so every key in flight is one its log tells of as queued. It reports a start only of a
+queued task, and a result, an end, a deferral or an asked end only of a task it holds, queued,
+running, taken out of the queue to be deferred, or with a result that waits to finish, and the key
+of each is in flight (`KeysOnce`); a refused duplicate, whose key is the other task's, is not
+reported ended. Every function of `Queue.lean` keeps this (`EndsQueued`), so it holds in every
+state the queue reaches (`Reachable.queued_first`), whatever the callbacks answer.
 -/
 
 namespace Contraagent
@@ -21,11 +20,27 @@ namespace Contraagent
 def QueuedIn (key : Key) (log : List QueueEvent) : Prop :=
   ∃ task, task.key = key ∧ QueueEvent.queued task ∈ log
 
-/-- Of a log, the latest event first: every event that tells of the result, the end, the
-deferral or the asked end of a task follows one that tells of a task of its key as queued. -/
+/-- The key of the task an event tells of the start, the result, the end, the deferral or the
+asked end of. -/
+def QueueEvent.followsKey : QueueEvent → Option Key
+  | .start task _ _ _ => some task.key
+  | .result r _ => some r.task.key
+  | .asked task _ => some task.key
+  | .ended r _ => some r.task.key
+  | .deferred task _ => some task.key
+  | _ => none
+
+/-- An event that tells of the result, the end, the deferral or the asked end of a task of `key`
+tells of a task of `key` as `followsKey` reads it. -/
+theorem QueueEvent.endsKey_follows {event : QueueEvent} {key : Key} (ends : event.endsKey = some key) :
+    event.followsKey = some key := by
+  cases event <;> simp_all [QueueEvent.endsKey, QueueEvent.followsKey]
+
+/-- Of a log, the latest event first: every event that tells of the start, the result, the end,
+the deferral or the asked end of a task follows one that tells of a task of its key as queued. -/
 def QueuedFirst : List QueueEvent → Prop
   | [] => True
-  | event :: rest => (∀ key, event.endsKey = some key → QueuedIn key rest) ∧ QueuedFirst rest
+  | event :: rest => (∀ key, event.followsKey = some key → QueuedIn key rest) ∧ QueuedFirst rest
 
 theorem QueuedIn.cons {key : Key} {log : List QueueEvent} (h : QueuedIn key log) (event : QueueEvent) :
     QueuedIn key (event :: log) :=
@@ -35,14 +50,14 @@ theorem QueuedIn.cons {key : Key} {log : List QueueEvent} (h : QueuedIn key log)
 /-- Of a log with an event in it, what it shows before that event: the event follows one that
 tells of a task of its key as queued. -/
 theorem QueuedFirst.of_split : ∀ {later : List QueueEvent} {event : QueueEvent} {earlier : List QueueEvent},
-    QueuedFirst (later ++ event :: earlier) → ∀ key, event.endsKey = some key → QueuedIn key earlier
+    QueuedFirst (later ++ event :: earlier) → ∀ key, event.followsKey = some key → QueuedIn key earlier
   | [], _, _, h => h.1
   | _ :: later, _, _, h => QueuedFirst.of_split (later := later) h.2
 
 namespace QueueState
 
 /-- What the queue keeps: every key in flight is of a task its log tells of as queued, and every
-result, end and deferral its log tells of follows a queued event of its key. -/
+start, result, end and deferral its log tells of follows a queued event of its key. -/
 structure EndsQueued (s : QueueState) : Prop where
   inflight : ∀ key ∈ s.inflight, QueuedIn key s.log
   first : QueuedFirst s.log
@@ -52,14 +67,14 @@ theorem EndsQueued.same {s t : QueueState} (h : EndsQueued s) (log : t.log = s.l
     (inflight : ∀ key ∈ t.inflight, key ∈ s.inflight) : EndsQueued t :=
   ⟨fun key mem => by rw [log]; exact h.inflight key (inflight key mem), by rw [log]; exact h.first⟩
 
-/-- Reporting an event that tells of a result, an end or a deferral only of a key the log
-tells of as queued. -/
+/-- Reporting an event that tells of a start, a result, an end or a deferral only of a key the
+log tells of as queued. -/
 theorem EndsQueued.report {s : QueueState} (h : EndsQueued s) (event : QueueEvent)
-    (queued : ∀ key, event.endsKey = some key → QueuedIn key s.log) : EndsQueued (s.report event) :=
+    (queued : ∀ key, event.followsKey = some key → QueuedIn key s.log) : EndsQueued (s.report event) :=
   ⟨fun key mem => (h.inflight key mem).cons event, ⟨queued, h.first⟩⟩
 
-/-- Reporting an event that tells of no result, end or deferral. -/
-theorem EndsQueued.quiet {s : QueueState} (h : EndsQueued s) (event : QueueEvent) (none : event.endsKey = none) :
+/-- Reporting an event that tells of no start, result, end or deferral. -/
+theorem EndsQueued.quiet {s : QueueState} (h : EndsQueued s) (event : QueueEvent) (none : event.followsKey = none) :
     EndsQueued (s.report event) :=
   h.report event fun key its => by rw [none] at its; cases its
 
@@ -137,7 +152,7 @@ theorem endsQueued_addCore (env : QueueEnv) (s : QueueState) (task : Task) (h : 
     · have queued : EndsQueued ({ s with
           known := task.id :: s.known, nextSeq := s.nextSeq + 1, inflight := task.key :: s.inflight }.report
           (.queued task)) := by
-        refine ⟨fun key mem => ?_, ⟨fun key its => by simp [QueueEvent.endsKey] at its, h.first⟩⟩
+        refine ⟨fun key mem => ?_, ⟨fun key its => by simp [QueueEvent.followsKey] at its, h.first⟩⟩
         rcases List.mem_cons.mp mem with same | old
         · exact ⟨task, same.symm, List.mem_cons_self⟩
         · exact (h.inflight key old).cons _
@@ -183,7 +198,7 @@ theorem endsQueued_finishOne (env : QueueEnv) (s : QueueState) (p : Settling) (h
       have log : (markDone s p.result).log = s.log := by
         unfold markDone; split <;> rfl
       have reported := marked.report (.ended p.result p.attempt) fun key its => by
-        simp only [QueueEvent.endsKey, Option.some.injEq] at its
+        simp only [QueueEvent.followsKey, Option.some.injEq] at its
         rw [log, ← its]
         exact queued notDup
       exact reported.quiet _ rfl
@@ -219,7 +234,7 @@ theorem endsQueued_defer (env : QueueEnv) (limbo : List Task) (s : QueueState) (
   unfold defer
   refine endsQueued_settle env limbo _ _ 0 (keysOnce_limbo_push task _ 0 rfl (keysOnce_of_report _ keys)) ?_
   exact h.report _ fun key its => by
-    simp only [QueueEvent.endsKey, Option.some.injEq] at its
+    simp only [QueueEvent.followsKey, Option.some.injEq] at its
     rw [← its]
     exact h.limbo keys
 
@@ -311,7 +326,7 @@ theorem endsQueued_cancel (env : QueueEnv) (limbo : List Task) (s : QueueState) 
     refine endsQueued_settle env limbo _ _ _
       ((keysOnce_dequeue_push keys e mem (TaskResult.cancelled e.task) e.attempt rfl).congr rfl rfl rfl rfl) ?_
     exact (h.dequeue _).report _ fun k its => by
-      simp only [QueueEvent.endsKey, TaskResult.cancelled, Option.some.injEq] at its
+      simp only [QueueEvent.followsKey, TaskResult.cancelled, Option.some.injEq] at its
       rw [← its]
       exact h.queuedHeld keys mem
   · split
@@ -363,7 +378,10 @@ theorem endsQueued_sweep (cfg : QueueConfig) (env : QueueEnv) (now : Time) (late
               (endsQueued_defer env limbo _ found.task _ out (h.dequeue _))
           | (refine ih _ _ ((keysOnce_limbo_run found.task _ ?_ out).congr rfl rfl rfl rfl) ?_
              · first | exact env.started_key found.task | rfl
-             · exact ((h.dequeue _).quiet _ rfl).same rfl fun _ mem => mem)
+             · have told : QueuedIn found.task.key (s.dequeue found.task.id).log := h.queuedHeld keys mem
+               refine ((h.dequeue _).report _ fun key its => ?_).same rfl fun _ mem => mem
+               simp only [QueueEvent.followsKey, Option.some.injEq, reduceCtorEq] at its
+               all_goals (rw [← its]; exact told))
 
 theorem endsQueued_pass (cfg : QueueConfig) (env : QueueEnv) (now : Time) (limbo : List Task) (s : QueueState)
     (keys : KeysOnce s limbo) (h : EndsQueued s) : EndsQueued (pass cfg env now s) := by
@@ -402,16 +420,16 @@ theorem endsQueued_done (cfg : QueueConfig) (env : QueueEnv) (now : Time) (limbo
     have outQueued : EndsQueued { s with running := s.running.filter (·.task.id != id) } :=
       h.same rfl fun _ mem => mem
     have told : QueuedIn e.task.key s.log := outQueued.limbo out
-    have ends : ∀ event : QueueEvent, (∀ key, event.endsKey = some key → key = e.task.key) →
+    have ends : ∀ event : QueueEvent, (∀ key, event.followsKey = some key → key = e.task.key) →
         EndsQueued ({ s with running := s.running.filter (·.task.id != id) }.report event) := fun event its =>
       outQueued.report event fun key ends => by rw [its key ends]; exact told
     dsimp only
     split
-    · exact (ends _ fun key its => by simp [QueueEvent.endsKey] at its; exact its.symm).same rfl fun _ mem => mem
+    · exact (ends _ fun key its => by simp [QueueEvent.followsKey] at its; exact its.symm).same rfl fun _ mem => mem
     split
     · refine endsQueued_settle env limbo _ _ _ (keysOnce_limbo_push e.task _ _ rfl (keysOnce_of_report _ out)) ?_
-      exact ends _ fun key its => by simp [QueueEvent.endsKey] at its; exact its.symm
-    · have result := ends (.result (QueueState.doneResult e outcome) e.attempt) fun key its => by simp [QueueEvent.endsKey] at its; exact its.symm
+      exact ends _ fun key its => by simp [QueueEvent.followsKey] at its; exact its.symm
+    · have result := ends (.result (QueueState.doneResult e outcome) e.attempt) fun key its => by simp [QueueEvent.followsKey] at its; exact its.symm
       split
       · exact ((endsQueued_countThrottle cfg now e.task outcome.stop result).quiet _ rfl).same rfl fun _ mem => mem
       · exact endsQueued_settle env limbo _ _ _
@@ -433,8 +451,8 @@ theorem endsQueued_giveUp (env : QueueEnv) (limbo : List Task) (s : QueueState) 
 end QueueState
 
 /-- In every state the queue reaches, every key in flight is of a task its log tells of as
-queued, and every event of its log that tells of a task's result, its end or its deferral
-follows one that tells of a task of the same key as queued. -/
+queued, and every event of its log that tells of a task's start, its result, its end or its
+deferral follows one that tells of a task of the same key as queued. -/
 theorem Reachable.endsQueued {cfg : QueueConfig} {s : QueueState} (reached : Reachable cfg s) :
     QueueState.EndsQueued s := by
   induction reached with
@@ -448,8 +466,8 @@ theorem Reachable.endsQueued {cfg : QueueConfig} {s : QueueState} (reached : Rea
   | gaveUp env s reached ih => exact QueueState.endsQueued_giveUp env [] s reached.keysOnce ih
   | woken s key question _ ih => exact ih.same rfl fun _ mem => mem
 
-/-- In every state the queue reaches, every event of its log that tells of a task's result, its
-end or its deferral follows one that tells of a task of the same key as queued. -/
+/-- In every state the queue reaches, every event of its log that tells of a task's start, its
+result, its end or its deferral follows one that tells of a task of the same key as queued. -/
 theorem Reachable.queued_first {cfg : QueueConfig} {s : QueueState} (reached : Reachable cfg s) :
     QueuedFirst s.log :=
   reached.endsQueued.first

@@ -11,6 +11,17 @@ code is recorded, so the run shows that it was not delivered, with no more of it
 `max_length` characters (`recorded`), since every hook of the task reads the log; a refused
 notice of a person is not, since the command tells the person.
 
+Flow code may give its notice an id (`notify`), which its row records. An id takes effect once in
+a life: a second send of the id with the text the log records of the first (`recorded`), in that
+life, adds no row and gives the first notice's ticket, its number or its refusal; a send of the id
+with another text is refused (`reused`) and recorded. The caller names the life an id takes effect
+in: the current one, or, of a task a resume skipped, the life of the task's record (journal
+`notices_life`). A notice with no id is a new notice each time. What flow code reads of a notice
+it sent is its outcome (`NoticeLog.outcome`): `handed` once a row hands it to a session,
+`untaken` once its life ended with no session handed it, or the refusal it got as it was sent.
+Once decided, it stays as the log grows. `notify` writes several notices in one append, so that
+an append that fails records none of them, and `decide` says what it would write.
+
 A task's life is one run of it in one invocation of the run. The run ends it (`close`) as the
 task ends, as it is deferred and as a running task is cancelled, an agent task or a Python
 task; a resume closes every life the earlier invocation left open, before it queues anything,
@@ -21,7 +32,9 @@ sent in that life only: flow code that runs again on a resume sends its notices 
 person's notice stays in force. `notified` says whether flow code sent the current life a
 notice; the run records it in the task's journal row, for the monitor, and no resume reads it:
 a resume skips a finished task whatever its life was handed, and the notices that flow code
-sends it again once the queue reported the skip reach a life that ended, and are refused.
+sends it again once the queue reported the skip reach a life that ended: one whose id the life
+of the task's record holds, of the same text, gives that notice's ticket, and any other is
+refused.
 
 A session is one session of the task's coding agent: the first round of a hop, or of a pool
 member on it, with the rounds that resume it; a fresh hop or attempt is a new session, which
@@ -69,12 +82,14 @@ a hook reported. A row is one of six; a `sent` row that names no sender is a per
 
 A `refused` row of a text longer than `max_length` holds its first `max_length` characters
 and the whole text's length (`"length": 5230`). A `sent` row of an answer, and a `refused` row
-of one, name the question it answers (`"answers": {"life": 0, "number": 0}`).
+of one, name the question it answers (`"answers": {"life": 0, "number": 0}`). A `sent` row and a
+`refused` row of a notice of flow code with an id hold it (`"id": "f-3"`).
 
 A notice handed to a hook counts as handed: whether the model read it is not recorded.
 `lean/Contraagent/Runs/Notices.lean` describes this module. `Runs/Notices/Once.lean` proves
 that each session is handed each notice once, in the order sent, only in a life it is
 eligible in, and every notice eligible in its life that was sent before it takes;
+`Runs/Notices/Outcome.lean` that an id takes effect once in a life and what an outcome says;
 `Runs/Notices/Caps.lean` what the caps refuse and what a refusal records of a text,
 `Runs/Notices/Notified.lean` what `notified` says, and `Runs/Notices/Answers.lean` that no take
 hands an answer, that the tool hands only an answer of the session's own life, once to each
@@ -89,7 +104,7 @@ import os
 from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, get_args
+from typing import Literal, Protocol, get_args
 
 from contraagent._internal.runs import files, layout, times
 from contraagent._internal.runs.files import append_lines, folder_locked, read_rows
@@ -100,9 +115,17 @@ POINTS: tuple[Point, ...] = get_args(Point)
 #: Who sent a notice: a person, with `contraagent notice send`, or flow code.
 Sender = Literal["person", "flow"]
 #: Why a send was refused: the task's current life ended, it holds the most notices a life
-#: may hold, or the text is longer than a notice may be.
-Refusal = Literal["ended", "full", "long"]
+#: may hold, the text is longer than a notice may be, or flow code sent the life a notice of the
+#: same id with another text.
+Refusal = Literal["ended", "full", "long", "reused"]
 REFUSALS: tuple[Refusal, ...] = get_args(Refusal)
+#: What became of a notice of flow code (`NoticeLog.outcome`): a session of the task took it
+#: (`handed`); it was sent, and its life ended before any session took it (`untaken`); or it was
+#: refused as it was sent, and why.
+Outcome = Literal["handed", "untaken", "ended", "full", "long", "reused"]
+OUTCOMES: tuple[Outcome, ...] = get_args(Outcome)
+#: What a send of flow code gives it to await: the number of the notice, or why it was refused.
+Ticket = int | Refusal
 #: Why the run sent an answer with no value: no flow call read the task's questions as the
 #: question came, or nothing else would answer it. Each is the text of such an answer.
 NoValue = Literal["no_reader", "no_answer"]
@@ -127,6 +150,9 @@ class Notice:
     life: int = 0
     at: str = ""
     answers: tuple[int, int] | None = None
+    #: The id flow code gave it (`Pending.notify(..., id=)`); None for a notice with none, a
+    #: person's and an answer.
+    id: str | None = None
 
     def eligible(self, life: int) -> bool:
         """Whether the sessions of life `life` are handed it as they take their notices: a
@@ -162,6 +188,8 @@ class Refused:
     sent_before: int = 0
     at: str = ""
     answers: tuple[int, int] | None = None
+    #: The id flow code gave the notice; None for a notice with none and an answer.
+    id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -244,6 +272,35 @@ class NoticeLog:
             return "long"
         return None
 
+    def named(self, life: int, id: str) -> tuple[tuple[str, int | None], Ticket] | None:
+        """The first notice of flow code with the id `id` in life `life` (`named`): what the log
+        records of its text (`recorded`) and its ticket; None when the life holds none. A notice
+        refused `reused` is not the id's notice: it names the id's notice of another text."""
+        sent = next((n for n in self.notices if n.sender == "flow" and n.answers is None and n.life == life and n.id == id), None)
+        refused = next((r for r in self.refused if r.answers is None and r.life == life and r.id == id and r.reason != "reused"), None)
+        if refused is not None and (sent is None or refused.sent_before <= sent.number):
+            return (refused.text, refused.length), refused.reason
+        if sent is not None:
+            return (sent.text, None), sent.number
+        return None
+
+    def life_ended(self, life: int) -> bool:
+        """Whether the life `life` ended: a later life began, or it is the current life and it
+        ended (`lifeEnded`)."""
+        return life < self.life or (life == self.life and self.closed)
+
+    def outcome(self, ticket: Ticket) -> Outcome | None:
+        """What became of the notice of `ticket` (`outcome`): its refusal; `handed` once a row
+        hands it to a session; `untaken` once its life ended with no row handing it; None while its
+        life goes on and no session took it, and for a number the log holds no notice of."""
+        if isinstance(ticket, str):
+            return ticket
+        if any(ticket in h.numbers for h in self.handings):
+            return "handed"
+        if ticket < len(self.notices) and self.life_ended(self.notices[ticket].life):
+            return "untaken"
+        return None
+
 
 def path_of(run_dir: str | os.PathLike[str], key: str) -> Path:
     """The notices log of task `key` in `run_dir`."""
@@ -262,14 +319,14 @@ def parse(rows: Sequence[Mapping]) -> NoticeLog:
         if isinstance(row.get("sent"), str):
             sender: Sender = "flow" if row.get("sender") == "flow" else "person"
             at = str(row.get("at", ""))
-            notices.append(Notice(len(notices), row["sent"], sender, life, at, _question(row.get("answers"))))
+            notices.append(Notice(len(notices), row["sent"], sender, life, at, _question(row.get("answers")), _id(row)))
         elif isinstance(row.get("handed"), list):
             numbers = tuple(n for n in row["handed"] if isinstance(n, int) and not isinstance(n, bool))
             handings.append(Handing(numbers, str(row.get("session", "")), str(row.get("point", "")), str(row.get("at", ""))))
         elif (reason := row.get("refused")) in REFUSALS and isinstance(row.get("text"), str):
             whole = _whole(row.get("length"))
             at = str(row.get("at", ""))
-            refused.append(Refused(reason, row["text"], whole, life, len(notices), at, _question(row.get("answers"))))
+            refused.append(Refused(reason, row["text"], whole, life, len(notices), at, _question(row.get("answers")), _id(row)))
         elif row.get("closed") is True:
             closed = True
         elif row.get("reopened") is True:
@@ -286,6 +343,12 @@ def _question(value: object) -> tuple[int, int] | None:
         return None
     life, number = _whole(value.get("life")), _whole(value.get("number"))
     return (life, number) if life is not None and number is not None else None
+
+
+def _id(row: Mapping) -> str | None:
+    """The id a row of a notice of flow code holds; None for one that holds none."""
+    id = row.get("id")
+    return id if isinstance(id, str) else None
 
 
 def _whole(value: object) -> int | None:
@@ -335,6 +398,79 @@ def send(
             kept, length = recorded(text, max_length)
             _append(path, {"refused": reason, "text": kept, **({"length": length} if length is not None else {})})
         return None
+
+
+#: A notice of flow code as `notify` writes it: its id, None for a notice with none, and its text.
+Note = tuple[str | None, str]
+
+
+class LifeOf(Protocol):
+    """The life in which the id of a notice of flow code takes effect, given the log as it is: its
+    current life (`current_life`), or, of a task a resume skipped, the life of the task's record;
+    None to look for no notice of the id."""
+
+    def __call__(self, log: NoticeLog, /) -> int | None: ...
+
+
+def current_life(log: NoticeLog) -> int | None:
+    """The log's current life: where the id of a notice of flow code takes effect, but of a task
+    a resume skipped."""
+    return log.life
+
+
+def decide(
+    rows: Sequence[Mapping],
+    notes: Sequence[Note],
+    *,
+    life: LifeOf = current_life,
+    max_notices: int | None = None,
+    max_length: int | None = None,
+) -> tuple[list[dict], list[Ticket]]:
+    """The rows `notify` appends of `notes` to the log whose rows are `rows`, one after another,
+    and the ticket of each (`Notices.notify`): of a notice whose id the life `life` names holds,
+    no row, and the ticket of that life's notice of the id when the log records the same text of
+    both (`recorded`), else a refusal `reused`, recorded with the id; of any other, a `sent` row
+    of flow code and its number, or a `refused` row and why (`NoticeLog.refusal`), with its id."""
+    added: list[dict] = []
+    tickets: list[Ticket] = []
+    for id, text in notes:
+        now = parse([*rows, *added])
+        at = life(now) if id is not None else None
+        named = now.named(at, id) if at is not None and id is not None else None
+        kept, length = recorded(text, max_length)
+        extra = {**({"length": length} if length is not None else {}), **({"id": id} if id is not None else {})}
+        if named is not None and named[0] == (kept, length):
+            tickets.append(named[1])
+            continue
+        reason: Refusal | None = "reused" if named is not None else now.refusal(text, max_notices, max_length)
+        if reason is None:
+            added.append({"sent": text, "sender": "flow", **({"id": id} if id is not None else {})})
+            tickets.append(len(now.notices))
+        else:
+            added.append({"refused": reason, "text": kept, **extra})
+            tickets.append(reason)
+    return added, tickets
+
+
+def notify(
+    log: str | os.PathLike[str],
+    notes: Sequence[Note],
+    *,
+    life: LifeOf = current_life,
+    max_notices: int | None = None,
+    max_length: int | None = None,
+) -> list[Ticket]:
+    """Send the task the notices of flow code `notes`, in their order (`notify`), under the caps
+    `max_notices` and `max_length`, each id taking effect in the life `life` names: the rows
+    `decide` makes, appended in one append under the lock, and the ticket of each. `OSError` when
+    the log cannot be read or the rows cannot be written: then none of them is a row of the log."""
+    path = Path(log)
+    with folder_locked(path):
+        rows, tickets = decide(read_rows(path), notes, life=life, max_notices=max_notices, max_length=max_length)
+        if rows:
+            at = times.now_iso()
+            append_lines(path, [json.dumps({**row, "at": at}, ensure_ascii=False) for row in rows], fsync=True)
+    return tickets
 
 
 def send_answer(log: str | os.PathLike[str], life: int, question: int, text: str, *, ended: bool = False) -> int | None:

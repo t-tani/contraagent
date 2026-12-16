@@ -35,12 +35,14 @@ run_trace = _load("run_trace")
 run_flows = _load("run_flows")
 
 #: The tests whose runs exercise the run's wiring: emitted rows and notices of flow code and of
-#: a person, Python tasks that emit rows and read notices, the run spend cap (a Python task after
+#: a person, the outcomes of notices of flow code and the appends of them that fail, Python tasks
+#: that emit rows and read notices, the run spend cap (a Python task after
 #: it, deferrals, a resume with another cap, cut launches), retries, cancels, the recorded merge
 #: (`Arrivals`) with resumes that follow it and that diverge, cut writes and full disks, time
 #: boxes, runners that raise, services, and a run that a signal stops.
 WIRING = (
     "tests/test_rows_and_notices.py",
+    "tests/test_notice_outcomes.py",
     "tests/test_asks.py",
     "tests/test_arrivals.py",
     "tests/test_run_spend_cap.py",

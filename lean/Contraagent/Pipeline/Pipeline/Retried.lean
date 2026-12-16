@@ -144,7 +144,7 @@ theorem Reachable.results_kept {cfg : PipelineConfig} {began : PipelineState} {i
     rw [same]
     exact ih
   | personNotice _ _ _ ih => exact ih
-  | notify _ _ _ ih => exact ih
+  | notify key id text _ ih => rcases notify_cases cfg _ key id text with is | is <;> rw [is] <;> exact ih
   | reserve _ _ _ _ ih => exact ih
   | settle _ _ _ _ ih => exact ih
   | question _ _ _ _ _ _ _ ih => exact ih
@@ -153,6 +153,7 @@ theorem Reachable.results_kept {cfg : PipelineConfig} {began : PipelineState} {i
   | @answer _ _ s key number text _ ih => rw [(answer_step cfg s key number text).shape]; exact ih
   | @closeAsked _ _ s env ready now lost _ ih => rw [(closeAsked_step cfg s env ready now lost).shape]; exact ih
   | resume _ _ _ _ _ _ => intro _ _ mem; cases mem
+  | readNotices _ _ ih => exact ih
   | _ => rename_i ih; exact ih.drive _ _ _
 
 /-- In every state a run reaches, when the ids `uuid4` made in the current invocation do not

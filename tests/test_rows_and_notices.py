@@ -323,9 +323,9 @@ def test_a_notice_flow_code_sends_before_the_attach_waits_for_the_queue_and_one_
 
 def test_a_notice_reaches_the_task_and_a_resume_skips_it_whoever_sent_it(tmp_path):
     """A finished attempt's result is final, whatever notices its life was handed, by flow code
-    or by a person. The resume gives the flow the same rows and results, and the notice flow
-    code sends again after the skip reaches a life that ended: it is refused (`ended`) and
-    recorded, with no number."""
+    or by a person. The resume gives the flow the same rows and results, and the notice with an
+    id that flow code sends again after the skip takes effect in the recorded life, which holds
+    it: it gives the outcome that life gave it, `handed`, and adds no row."""
     handed: list[tuple[str, str, str]] = []
 
     def surveys(launch):
@@ -347,9 +347,9 @@ def test_a_notice_reaches_the_task_and_a_resume_skips_it_whoever_sent_it(tmp_pat
 
     async def flow():
         a, b = survey("alpha"), survey("beta")
-        told = [a.notify(f"{finding.id} is no finding") async for finding in a.emitted()]
+        told = [a.notify(f"{finding.id} is no finding", id=finding.id) async for finding in a.emitted()]
         reports = await asyncio.gather(a, b)
-        return told, [report.count for report in reports]
+        return [await sent.outcome() for sent in told], [report.count for report in reports]
 
     def sent(run_dir: Path, key: str = "survey-alpha") -> list[tuple[int, str, int]]:
         held = notices.read(notices.path_of(run_dir, key))
@@ -357,7 +357,7 @@ def test_a_notice_reaches_the_task_and_a_resume_skips_it_whoever_sent_it(tmp_pat
 
     agent = StubAgent({"survey": surveys})
     first = pipeline(tmp_path, agent).run(flow, run_id="r")
-    assert first.ok and first.value == ([None], [1, 1]) and sent(first.run_dir) == [(0, "flow", 0)]  # notify returns nothing
+    assert first.ok and first.value == (["handed"], [1, 1]) and sent(first.run_dir) == [(0, "flow", 0)]
     assert sorted(handed) == [("alpha", "a is no finding", "flow"), ("beta", "Look at the tests too.", "person")]
     rows = {r["key"]: r for r in journal(first.run_dir)}
     assert rows["survey-alpha"]["notified"] is True and rows["survey-beta"]["notified"] is False
@@ -373,7 +373,7 @@ def test_a_notice_reaches_the_task_and_a_resume_skips_it_whoever_sent_it(tmp_pat
     assert emitted.path_of(again.run_dir, "survey-alpha").read_text(encoding="utf-8") == emitted_before
     assert sent(again.run_dir) == [(0, "flow", 0)] and sent(again.run_dir, "survey-beta") == [(0, "person", 0)]
     held = notices.read(notices.path_of(again.run_dir, "survey-alpha"))
-    assert held.closed and [(r.reason, r.text, r.life) for r in held.refused] == [("ended", "a is no finding", 1)]
+    assert held.closed and held.refused == () and rows["survey-alpha"]["notices_life"] == 0
 
 
 def test_the_caps_refuse_notices_of_flow_code_and_rows_past_them(tmp_path):

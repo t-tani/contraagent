@@ -4,8 +4,9 @@ import Contraagent.Runs.Notices
 # Each session is handed each notice once, in order
 
 Of the description of a task's notices, in every log they reach (`Reachable`): from no log,
-by any sends, takes, closes, reopens, answers and handings of an answer, in any order, from any
-senders and sessions and under any caps, so also by hooks that run at once and senders that race them. Each takes its
+by any sends, takes, closes, reopens, answers, handings of an answer and notices of flow code with
+an id, in any order, from any senders and sessions and under any caps, so also by hooks that run at
+once and senders that race them. Each takes its
 turn under the key's lock. Every prefix of a log they reach is a log they reach
 (`Reachable.prefix`), so what is proved here of the current life holds of each earlier life
 as it ended.
@@ -32,8 +33,9 @@ all those sent that it was not handed yet, of either sender (`closed_first_life`
 
 namespace Contraagent.Notices
 
-/-- The logs a task's notices reach: from no log, by any sends, takes, closes and reopens, and
-any answers and handings of answers, in any order, from any senders and sessions and under any
+/-- The logs a task's notices reach: from no log, by any sends, takes, closes and reopens, any
+answers and handings of answers, and any notices of flow code with an id whose id takes effect in
+the current life or in a life that ended, in any order, from any senders and sessions and under any
 caps. -/
 inductive Reachable : List NoticeRow → Prop
   | empty : Reachable []
@@ -47,6 +49,9 @@ inductive Reachable : List NoticeRow → Prop
       Reachable log → Reachable (sendAnswer life question text ended log).1
   | handAnswer (log : List NoticeRow) (session : String) (life question : Nat) :
       Reachable log → Reachable (handAnswer session life question log).1
+  | notify (log : List NoticeRow) (l : Option Nat) (id : Option String) (text : String)
+      (maxNotices maxLength : Option Nat) : Reachable log → (l = some (life log) ∨ closed log = true) →
+      Reachable (notify l id text maxNotices maxLength log).1
 
 /-- The rows that handed `session` a notice, at any point. -/
 def rows (session : String) : List NoticeRow → Nat
@@ -221,6 +226,51 @@ theorem send_appends (sender : NoticeSender) (text : String) (maxNotices maxLeng
     · exact .inl rfl
     · exact .inr ⟨_, rfl⟩
 
+theorem notify_appends (l : Option Nat) (id : Option String) (text : String) (maxNotices maxLength : Option Nat)
+    (log : List NoticeRow) :
+    (notify l id text maxNotices maxLength log).1 = log ∨ ∃ row, (notify l id text maxNotices maxLength log).1 = log ++ [row] := by
+  unfold notify
+  split
+  · split
+    · exact .inl rfl
+    · exact .inr ⟨_, rfl⟩
+  · split
+    · exact .inr ⟨_, rfl⟩
+    · exact .inr ⟨_, rfl⟩
+
+/-- A notice of flow code with an id leaves the log as it is, appends a refusal of flow code
+that answers no question, or, when `send` would send it, appends it as sent with its id. -/
+theorem notify_shapes (l : Option Nat) (id : Option String) (text : String) (maxNotices maxLength : Option Nat)
+    (log : List NoticeRow) :
+    (notify l id text maxNotices maxLength log).1 = log
+    ∨ (∃ reason recorded length, (notify l id text maxNotices maxLength log).1
+        = log ++ [.refused reason recorded length none id])
+    ∨ (refusal text maxNotices maxLength log = none
+        ∧ (notify l id text maxNotices maxLength log).1 = log ++ [.sent .flow text none id]) := by
+  unfold notify
+  split
+  · split
+    · exact .inl rfl
+    · exact .inr (.inl ⟨_, _, _, rfl⟩)
+  · split
+    · rename_i accepted; exact .inr (.inr ⟨accepted, rfl⟩)
+    · exact .inr (.inl ⟨_, _, _, rfl⟩)
+
+/-- A notice of flow code with an id neither ends a life nor begins one. -/
+theorem notify_closed (l : Option Nat) (id : Option String) (text : String) (maxNotices maxLength : Option Nat)
+    (log : List NoticeRow) : closed (notify l id text maxNotices maxLength log).1 = closed log := by
+  rcases notify_shapes l id text maxNotices maxLength log with same | ⟨_, _, _, more⟩ | ⟨_, more⟩
+  · rw [same]
+  · rw [more, closed_append_row]; rfl
+  · rw [more, closed_append_row]; rfl
+
+theorem notify_life (l : Option Nat) (id : Option String) (text : String) (maxNotices maxLength : Option Nat)
+    (log : List NoticeRow) : life (notify l id text maxNotices maxLength log).1 = life log := by
+  rcases notify_shapes l id text maxNotices maxLength log with same | ⟨_, _, _, more⟩ | ⟨_, more⟩
+  · rw [same]
+  · rw [more]; simp [life]
+  · rw [more]; simp [life]
+
 theorem take_appends (session : String) (point : NoticePoint) (log : List NoticeRow) :
     (take session point log).1 = log ∨ ∃ row, (take session point log).1 = log ++ [row] := by
   unfold take
@@ -284,6 +334,8 @@ theorem Reachable.drop_last {next : List NoticeRow} (h : Reachable next) :
   | reopen log h ih => exact h.drop_last_of ih (reopen_appends log)
   | sendAnswer log life question text ended h ih => exact h.drop_last_of ih (sendAnswer_appends life question text ended log)
   | handAnswer log session life question h ih => exact h.drop_last_of ih (handAnswer_appends session life question log)
+  | notify log l id text maxNotices maxLength h _ ih =>
+    exact h.drop_last_of ih (notify_appends l id text maxNotices maxLength log)
 
 /-- Every prefix of a reached log is reached: what is proved of the current life of every
 reached log holds of each earlier life as it ended. -/
@@ -482,6 +534,13 @@ theorem Prefixes.handAnswer {log : List NoticeRow} (h : Prefixes log) (session :
       · exact h
       · exact h.quiet _ (by simp [Notices.life]) (fun _ => by simp [handedTo, rows])
 
+theorem Prefixes.notify {log : List NoticeRow} (h : Prefixes log) (l : Option Nat) (id : Option String) (text : String)
+    (maxNotices maxLength : Option Nat) : Prefixes (notify l id text maxNotices maxLength log).1 := by
+  rcases notify_shapes l id text maxNotices maxLength log with same | ⟨_, _, _, added⟩ | ⟨_, added⟩
+  · rw [same]; exact h
+  · rw [added]; exact h.quiet _ (by simp [life]) (fun _ => by simp [handedTo, rows])
+  · rw [added]; exact h.quiet _ (by simp [life]) (fun _ => by simp [handedTo, rows])
+
 theorem Reachable.prefixes {log : List NoticeRow} (h : Reachable log) : Prefixes log := by
   induction h with
   | empty => intro session; exact ⟨0, Nat.le_refl _, by simp [handedTo], by simp [handedTo], by simp [handedTo], Nat.le_refl _⟩
@@ -491,6 +550,7 @@ theorem Reachable.prefixes {log : List NoticeRow} (h : Reachable log) : Prefixes
   | reopen log _ ih => exact ih.reopen
   | sendAnswer log life question text ended _ ih => exact ih.sendAnswer life question text ended
   | handAnswer log session life question _ ih => exact ih.handAnswer session life question
+  | notify log l id text maxNotices maxLength _ _ ih => exact ih.notify l id text maxNotices maxLength
 
 /-- The numbers handed to a session increase. -/
 theorem Reachable.handed_increasing {log : List NoticeRow} (h : Reachable log) (session : String) :
@@ -596,6 +656,11 @@ theorem Reachable.handedEligible {log : List NoticeRow} (h : Reachable log) : Ha
       · split
         · exact ih
         · exact ih.append _ (by intro _ _ _ is; cases is)
+  | notify log l id text maxNotices maxLength _ _ ih =>
+    rcases notify_shapes l id text maxNotices maxLength log with same | ⟨_, _, _, added⟩ | ⟨_, added⟩
+    · rw [same]; exact ih
+    · rw [added]; exact ih.append _ (by intro _ _ _ is; cases is)
+    · rw [added]; exact ih.append _ (by intro _ _ _ is; cases is)
 
 /-- Every number handed to a session at a row was eligible in the life of that row. -/
 theorem Reachable.handed_eligible {log before after : List NoticeRow} {session : String} {point : NoticePoint}
@@ -731,6 +796,31 @@ theorem send_closed (sender : NoticeSender) (text : String) (maxNotices maxLengt
     send sender text maxNotices maxLength log = (refuse sender .ended text maxLength log, none) := by
   simp [Notices.send, refusal, ended]
 
+/-- Once the current life ended, a notice of flow code with an id is refused `ended`, or `reused`
+when the life its id takes effect in holds a notice of the id with another text, and recorded
+with its id; or, when that life holds a notice of the id with the same text, nothing changes and
+the send gives that notice's ticket. -/
+theorem notify_ended (l : Option Nat) (id : Option String) (text : String) (maxNotices maxLength : Option Nat)
+    (log : List NoticeRow) (ended : closed log = true) :
+    (∃ reason, (reason = .ended ∨ reason = .reused) ∧ notify l id text maxNotices maxLength log
+        = (log ++ [.refused reason (recorded text maxLength).1 (recorded text maxLength).2 none id], .error reason))
+    ∨ ((notify l id text maxNotices maxLength log).1 = log
+        ∧ ∃ l' i record, l = some l' ∧ id = some i
+          ∧ named l' i log = some (record, (notify l id text maxNotices maxLength log).2)) := by
+  cases l with
+  | none => exact .inl ⟨.ended, .inl rfl, by simp [notify, refusal, ended]⟩
+  | some l' =>
+    cases id with
+    | none => exact .inl ⟨.ended, .inl rfl, by simp [notify, refusal, ended]⟩
+    | some i =>
+      cases found : named l' i log with
+      | none => exact .inl ⟨.ended, .inl rfl, by simp [notify, found, refusal, ended]⟩
+      | some p =>
+        obtain ⟨record, ticket⟩ := p
+        by_cases same : record = recorded text maxLength
+        · exact .inr ⟨by simp [notify, found, same], l', i, record, rfl, rfl, by simp [notify, found, same]⟩
+        · exact .inl ⟨.reused, .inr rfl, by simp [notify, found, same]⟩
+
 /-- Once the current life ended, no notice is handed. -/
 theorem take_closed (log : List NoticeRow) (session : String) (point : NoticePoint) (ended : closed log = true) :
     take session point log = (log, []) := by
@@ -830,7 +920,7 @@ theorem pending_first_life (session : String) (log : List NoticeRow) (first : li
 /-- A person's notice under no cap is sent unless the current life ended. -/
 theorem send_person (text : String) (log : List NoticeRow) :
     send .person text none none log
-      = if closed log then (log, none) else (log ++ [.sent .person text none], some (sentCount log)) := by
+      = if closed log then (log, none) else (log ++ [.sent .person text none none], some (sentCount log)) := by
   by_cases ended : closed log <;> simp [Notices.send, refusal, refuse, ended]
 
 /-- info: 'Contraagent.Notices.Reachable.handed_prefix_life' depends on axioms: [propext, Classical.choice, Quot.sound] -/

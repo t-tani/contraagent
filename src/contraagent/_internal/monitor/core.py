@@ -1001,7 +1001,15 @@ class Monitor:
                 calls[cid].setdefault("arrivals", []).append(
                     {
                         "number": number,
-                        "items": [{"key": item.key, "row": item.row, "mark": mark} for item, mark in record.items],
+                        "items": [
+                            {
+                                "key": item.key,
+                                "row": item.row,
+                                "notice": item.notice,
+                                "mark": mark.number if isinstance(mark, arrivals_log.NoticeMark) else mark,
+                            }
+                            for item, mark in record.items
+                        ],
                         "chosen_anew": record.cut,
                     }
                 )

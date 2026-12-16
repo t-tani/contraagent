@@ -96,6 +96,18 @@ theorem Since.withNotices {cfg : PipelineConfig} {began s : PipelineState} (h : 
     (change : List NoticeRow → List NoticeRow) : Since cfg began (s.withNotices cfg key change) := by
   refine ⟨h.grows, h.polled, h.ended.withNotices cfg key change⟩
 
+theorem Since.place {cfg : PipelineConfig} {began s : PipelineState} (h : Since cfg began s) (key : Key) {fails : Bool} :
+    Since cfg began (s.place cfg key fails) := by
+  rcases place_cases cfg s key fails with ⟨_, is⟩ | ⟨_, is⟩ <;> rw [is]
+  · exact h.same rfl rfl rfl
+  · exact (h.withNotices key _).same rfl rfl rfl
+
+theorem Since.notify {cfg : PipelineConfig} {began s : PipelineState} (h : Since cfg began s) (key : Key)
+    (id : Option String) (text : String) : Since cfg began (s.notify cfg key id text) := by
+  rcases notify_cases cfg s key id text with is | is <;> rw [is]
+  · exact h.same rfl rfl rfl
+  · exact (h.withNotices key _).same rfl rfl rfl
+
 /-- A new `polled` entry of a key whose current life began in the invocation. -/
 theorem Since.withPolled {cfg : PipelineConfig} {began s : PipelineState} (h : Since cfg began s) (key : Key) (count : Nat)
     (current : ∃ life, Emitted.currentLife (s.emittedOf cfg key) = some life ∧ Emitted.lives (began.emittedOf cfg key) ≤ life) :
@@ -164,13 +176,13 @@ theorem Since.handle {began s : PipelineState} (cfg : PipelineConfig) (h : Since
     split
     · rename_i failed
       split
-      · refine h.withEmitted task.key (fun log => (Emitted.begin log).1) Emitted.begin_prefix
-          [.began (Emitted.lives (s.emittedOf cfg task.key))] rfl (fun _ _ mem => by simp at mem) fun noted => ?_
+      · refine (h.withEmitted task.key (fun log => (Emitted.begin log).1) Emitted.begin_prefix
+          [.began (Emitted.lives (s.emittedOf cfg task.key))] rfl (fun _ _ mem => by simp at mem) fun noted => ?_).place _
         simp only [Bool.and_eq_true, unbegun, Option.isNone_iff_eq_none] at failed
         rw [failed.1.2] at noted
         cases noted
-      · exact h
-    refine Since.mark ?_ _ _
+      · exact h.place _
+    refine (Since.mark ?_ _ _).place _
     split
     · have begun := h.withEmitted task.key (fun log => (Emitted.begin log).1) Emitted.begin_prefix
         [.began (Emitted.lives (s.emittedOf cfg task.key))] rfl (fun _ _ mem => by simp at mem) fun _ => ?_
@@ -185,8 +197,8 @@ theorem Since.handle {began s : PipelineState} (cfg : PipelineConfig) (h : Since
         exact ⟨_, Emitted.currentLife_began _ _, lives_le_of_append is⟩
     · exact h
   | result result attempt => exact h.same rfl rfl rfl
-  | ended result attempt => exact ((h.finishLife _).withNotices _ _).unmarkEnded _
-  | deferred task cause => exact ((h.finishLife _).withNotices _ _).unmarkDeferred _
+  | ended result attempt => exact (((h.finishLife _).withNotices _ _).unmarkEnded _).place _
+  | deferred task cause => exact (((h.finishLife _).withNotices _ _).unmarkDeferred _).place _
   | finished result => exact h.same rfl rfl rfl
   | asked task number =>
     show Since cfg began (s.wakeAnswered cfg task.key number)
@@ -221,7 +233,7 @@ theorem Since.cancelEach {began : PipelineState} (cfg : PipelineConfig) (env : P
     unfold PipelineState.cancelOne
     dsimp only
     split
-    · exact (h.withQueue env _).withNotices _ _
+    · exact ((h.withQueue env _).withNotices _ _).same rfl rfl rfl
     · exact h.withQueue env _
 
 theorem Since.drive {cfg : PipelineConfig} {began s : PipelineState} (h : Since cfg began s) (env : PipelineEnv)
@@ -295,7 +307,7 @@ theorem Reachable.since {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | reserve _ _ _ _ ih => exact { ih with }
   | settle _ _ _ _ ih => exact { ih with }
   | personNotice key text _ ih => exact ih.withNotices _ _
-  | notify key text _ ih => exact ih.withNotices _ _
+  | notify key id text _ ih => exact ih.notify key id text
   | @question _ _ s key attempt session same _ _ _ ih =>
     rcases Emitted.ask_log (cfg.maxAsks key) attempt session same (s.emittedOf cfg key) with same' | ⟨life, current, _, _, _, is⟩
     · refine ih.withEmitted key _ (Emitted.ask_prefix _ attempt session same) [] (by rw [same', List.append_nil])
@@ -324,6 +336,8 @@ theorem Reachable.since {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | iterateAsks env _ _ _ _ ih => exact ih.drive env _ _
   | nextAsk env _ _ _ ih => exact ih.drive env _ _
   | closeAsks env _ _ ih => exact ih.drive env _ _
+  | awaitOutcome env _ _ _ _ _ _ ih => exact ih.drive env _ _
+  | readNotices _ _ ih => exact ih.same rfl rfl rfl
   | resume env appending _ _ _ _ => exact Since.fresh cfg _ rfl (resume_logsEnded cfg env appending _)
 
 /-- The state an invocation begins with is made of states its parts reach. -/

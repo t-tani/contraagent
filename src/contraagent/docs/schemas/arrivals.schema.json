@@ -1,6 +1,24 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$comment": "One line of `arrivals.jsonl` in a run directory of run format 1.",
+  "$defs": {
+    "NoticeMarked": {
+      "description": "The mark of the outcome of a notice in the arrivals log: the notice it is of.",
+      "properties": {
+        "notice": {
+          "description": "the number of the notice in its task's notices log, from 0",
+          "minimum": 0,
+          "title": "Notice",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "notice"
+      ],
+      "title": "NoticeMarked",
+      "type": "object"
+    }
+  },
   "description": "One line of `runs/<run>/arrivals.jsonl`, the run's arrivals log (`runs.arrivals`): the\n`Arrivals` that the flow call `call` created as its `arrivals`-th gave the flow code an item\nat the place `place` of the items it gave, while it did not follow its record. A reader\napplies the lines of one `Arrivals` in order, each cutting the record to its place and then\nappending its item; the record is what a resume follows. A reader passes over a line of\nanother shape.",
   "properties": {
     "call": {
@@ -37,8 +55,22 @@
           "type": "null"
         }
       ],
-      "description": "the number of the row the task emitted, from 0, for a row; null for the task's result",
+      "description": "the number of the row the task emitted, from 0, for a row; null for the task's result and an outcome",
       "title": "Row"
+    },
+    "notice": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "of the outcome of a notice flow code sent the task (`Pending.notify`), the notice's place among the notices flow code sent the task in the invocation, from 0; absent for a row and a result",
+      "title": "Notice"
     },
     "mark": {
       "anyOf": [
@@ -50,10 +82,13 @@
           "type": "integer"
         },
         {
+          "$ref": "#/$defs/NoticeMarked"
+        },
+        {
           "type": "null"
         }
       ],
-      "description": "the attempt a result is of, or the life a row is in: of a result, the `attempt_id` of the journal row the run made of that attempt (of a task a resume skipped, of its last journal row), a string; of a row, the life of the task's emitted rows it is in, a number; null when the run knew none. A resume takes the item from the record only when the task it skips gives that attempt, or that life",
+      "description": "what the item is of: of a result, the `attempt_id` of the journal row the run made of its attempt (of a task a resume skipped, of its last journal row), a string; of a row, the life of the task's emitted rows it is in, a number; of an outcome, the number of its notice in the task's notices log, as `{\"notice\": n}`; null when the run knew none. A resume takes the item from the record only when the task it skips gives that attempt, or that life, and an outcome once the run gave it and marks that notice",
       "title": "Mark"
     },
     "at": {

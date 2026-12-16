@@ -151,6 +151,12 @@ theorem Notices.handAnswer_grows (session : String) (life question : Nat) (log :
   · rw [same]; exact List.prefix_refl _
   · rw [more]; exact List.prefix_append _ _
 
+theorem Notices.notify_grows (l : Option Nat) (id : Option String) (text : String) (maxNotices maxLength : Option Nat)
+    (log : List NoticeRow) : log <+: (Notices.notify l id text maxNotices maxLength log).1 := by
+  rcases Notices.notify_appends l id text maxNotices maxLength log with same | ⟨row, more⟩
+  · rw [same]; exact List.prefix_refl _
+  · rw [more]; exact List.prefix_append _ _
+
 theorem Emitted.Grows.prefix {log next : List EmittedRow} (h : Emitted.Grows log next) : log <+: next := by
   obtain ⟨extra, is⟩ := h.extends
   rw [is]
@@ -180,42 +186,57 @@ theorem emittedRow_nonempty (format : RowFormat EmittedRow) (row : EmittedRow) :
 
 namespace PipelineState
 
-/-- A notice of flow code appends to the rows: a new life, or nothing, then a send. -/
-theorem notifyChange_appends (cfg : PipelineConfig) (s : PipelineState) (key : Key) (text : String)
-    (log : List NoticeRow) :
-    ∃ opened, (if queuedOf key s.queue.log = 0 then Notices.reopen log else log) = log ++ opened
-      ∧ (opened = [] ∨ opened = [.reopened])
-      ∧ ∃ added, s.notifyChange cfg key text log = log ++ opened ++ added := by
-  have shape : ∃ opened, (if queuedOf key s.queue.log = 0 then Notices.reopen log else log) = log ++ opened
-      ∧ (opened = [] ∨ opened = [.reopened]) := by
+/-- What the run writes as it places the notices it holds for a key (`placeAll`) keeps a property
+of the log that every notice of flow code with an id keeps. -/
+theorem placeAll_keeps (P : List NoticeRow → Prop) (life : Option Nat) (key : Key) (maxNotices maxLength : Option Nat)
+    (step : ∀ log id text, P log → P (Notices.notify life id text maxNotices maxLength log).1) :
+    ∀ (notes : List FlowNotice) (log : List NoticeRow), P log → P (placeAll life key maxNotices maxLength log notes).1 := by
+  intro notes
+  induction notes with
+  | nil => intro log h; exact h
+  | cons note rest ih =>
+    intro log h
+    unfold placeAll
     split
-    · unfold Notices.reopen
-      split
-      · exact ⟨[.reopened], rfl, .inr rfl⟩
-      · exact ⟨[], by simp, .inl rfl⟩
-    · exact ⟨[], by simp, .inl rfl⟩
-  obtain ⟨opened, is, which⟩ := shape
-  refine ⟨opened, is, which, ?_⟩
-  unfold PipelineState.notifyChange
-  rw [is]
-  rcases Notices.send_appends .flow text (cfg.maxNotices key) (cfg.maxLength key) (log ++ opened) with same | ⟨row, more⟩
-  · exact ⟨[], by rw [same]; simp⟩
-  · exact ⟨[row], more⟩
+    · exact ih _ (step _ _ _ h)
+    · exact ih _ h
 
-theorem notifyChange_grows (cfg : PipelineConfig) (s : PipelineState) (key : Key) (text : String)
-    (log : List NoticeRow) : log <+: s.notifyChange cfg key text log := by
-  obtain ⟨opened, _, _, added, is⟩ := notifyChange_appends cfg s key text log
-  rw [is, List.append_assoc]
-  exact List.prefix_append _ _
+theorem placeAll_grows (life : Option Nat) (key : Key) (maxNotices maxLength : Option Nat) (notes : List FlowNotice)
+    (log : List NoticeRow) : log <+: (placeAll life key maxNotices maxLength log notes).1 :=
+  placeAll_keeps (log <+: ·) life key maxNotices maxLength
+    (fun next _ _ before => before.trans (Notices.notify_grows _ _ _ _ _ next)) notes log (List.prefix_refl _)
 
-/-- The rows a notice of flow code makes are rows the notices reach. -/
-theorem notifyChange_reaches (cfg : PipelineConfig) (s : PipelineState) (key : Key) (text : String)
-    {log : List NoticeRow} (h : Notices.Reachable log) : Notices.Reachable (s.notifyChange cfg key text log) := by
-  unfold PipelineState.notifyChange
-  refine .send _ _ _ _ _ ?_
+/-- What the run writes as it places the notices it holds for a key, with their ids taking effect
+in the life `life`, keeps a property of the log that every such notice keeps while `life` is the
+current life of the log or its current life ended. -/
+theorem placeAll_keeps_side (P : List NoticeRow → Prop) (life : Option Nat) (key : Key) (maxNotices maxLength : Option Nat)
+    (step : ∀ log id text, (life = some (Notices.life log) ∨ Notices.closed log = true) → P log →
+      P (Notices.notify life id text maxNotices maxLength log).1)
+    (notes : List FlowNotice) (log : List NoticeRow) (side : life = some (Notices.life log) ∨ Notices.closed log = true)
+    (held : P log) : P (placeAll life key maxNotices maxLength log notes).1 :=
+  (placeAll_keeps (fun log => P log ∧ (life = some (Notices.life log) ∨ Notices.closed log = true)) life key
+    maxNotices maxLength
+    (fun log id text kept => ⟨step log id text kept.2 kept.1, by
+      rw [Notices.notify_life, Notices.notify_closed]; exact kept.2⟩) notes log ⟨held, side⟩).1
+
+/-- The rows the run writes as it places the notices it holds for a key are rows the notices
+reach. -/
+theorem placeAll_reaches (life : Option Nat) (key : Key) (maxNotices maxLength : Option Nat) (notes : List FlowNotice)
+    {log : List NoticeRow} (h : Notices.Reachable log) (side : life = some (Notices.life log) ∨ Notices.closed log = true) :
+    Notices.Reachable (placeAll life key maxNotices maxLength log notes).1 :=
+  placeAll_keeps_side Notices.Reachable life key maxNotices maxLength
+    (fun _ _ _ side reached => .notify _ _ _ _ _ _ reached side) notes log side h
+
+/-- The id of a notice of flow code takes effect in the current life of the key's log, or that
+life ended. -/
+theorem noticeLife_side (s : PipelineState) (cfg : PipelineConfig) (key : Key) :
+    s.noticeLife cfg key = some (Notices.life (s.noticesOf cfg key)) ∨ Notices.closed (s.noticesOf cfg key) = true := by
+  unfold noticeLife
   split
-  · exact .reopen _ h
-  · exact h
+  · rename_i skipped
+    simp only [Bool.and_eq_true] at skipped
+    exact .inr skipped.2
+  · exact .inl rfl
 
 theorem noticesLog_withNotices (s : PipelineState) (cfg : PipelineConfig) (key other : Key)
     (change : List NoticeRow → List NoticeRow) :
@@ -317,6 +338,36 @@ theorem finishLife_grows (s : PipelineState) (key : Key) :
   · exact Emitted.finish_prefix log
   · exact List.prefix_refl _
 
+/-- The run's read of a notices log changes nothing but what it read and the driver's waits for an
+outcome. -/
+theorem readNotices_noticesOf (s : PipelineState) (cfg : PipelineConfig) (key other : Key) :
+    (s.readNotices cfg key).noticesOf cfg other = s.noticesOf cfg other := rfl
+
+theorem readNotices_queue (s : PipelineState) (cfg : PipelineConfig) (key : Key) :
+    (s.readNotices cfg key).queue = s.queue := rfl
+
+theorem readNotices_notes (s : PipelineState) (cfg : PipelineConfig) (key : Key) :
+    (s.readNotices cfg key).notes = s.notes := rfl
+
+theorem LogsEnded.readNotices {s : PipelineState} (h : s.LogsEnded) (cfg : PipelineConfig) (key : Key) :
+    (s.readNotices cfg key).LogsEnded :=
+  h.same rfl rfl
+
+/-- The run's place of the notices it holds for `key`: when the append fails, the read of the key's
+log in a state with the logs of `s` and other notes; otherwise the place that writes them. -/
+theorem place_cases (cfg : PipelineConfig) (s : PipelineState) (key : Key) (fails : Bool) :
+    (fails = true ∧ s.place cfg key fails = ({ s with notes := (s.place cfg key fails).notes }).readNotices cfg key)
+      ∨ (fails = false ∧ s.place cfg key fails = s.place cfg key) := by
+  cases fails
+  · exact .inr ⟨rfl, rfl⟩
+  · exact .inl ⟨rfl, rfl⟩
+
+theorem LogsEnded.place {s : PipelineState} (h : s.LogsEnded) (cfg : PipelineConfig) (key : Key) {fails : Bool} :
+    (s.place cfg key fails).LogsEnded := by
+  rcases place_cases cfg s key fails with ⟨_, is⟩ | ⟨_, is⟩ <;> rw [is]
+  · exact h.same rfl rfl
+  · exact (h.withNotices cfg key _).same rfl rfl
+
 theorem LogsEnded.finishLife {s : PipelineState} (h : s.LogsEnded) (cfg : PipelineConfig) (key : Key) :
     (s.finishLife cfg key).LogsEnded :=
   h.withEmitted cfg key _
@@ -341,13 +392,14 @@ theorem LogsEnded.handle {s : PipelineState} (h : s.LogsEnded) (cfg : PipelineCo
     simp only [PipelineState.handle]
     split
     · split
-      · exact h.withEmitted cfg _ _
-      · exact h
-    · split
+      · exact (h.withEmitted cfg _ _).place cfg _
+      · exact h.place cfg _
+    · refine LogsEnded.place ?_ cfg _
+      split
       · exact (h.withEmitted cfg _ _).same rfl rfl
       · exact h.same rfl rfl
-  | ended result attempt => exact ((h.finishLife cfg _).withNotices cfg _ _).same rfl rfl
-  | deferred task cause => exact ((h.finishLife cfg _).withNotices cfg _ _).same rfl rfl
+  | ended result attempt => exact (((h.finishLife cfg _).withNotices cfg _ _).same rfl rfl).place cfg _
+  | deferred task cause => exact (((h.finishLife cfg _).withNotices cfg _ _).same rfl rfl).place cfg _
   | result => exact h.same rfl rfl
   | finished => exact h.same rfl rfl
   | asked task number => exact h.wakeAnswered cfg task.key number
@@ -642,6 +694,49 @@ theorem Components.withEmitted {cfg : PipelineConfig} {s : PipelineState} (h : C
       exact ⟨Log.changeRows_ended _ _ ended _, _, next⟩
     · exact h.emittedLogs other
 
+/-- The run reads a notices log, and tells the driver of the outcomes it knows: a call the driver's
+description takes. -/
+theorem Components.readNotices {cfg : PipelineConfig} {s : PipelineState} (h : Components cfg s) (key : Key) :
+    Components cfg (s.readNotices cfg key) :=
+  ⟨h.queue, .decided _ _ h.driver, h.graph, h.notices, h.emitted, h.noticesLogs, h.emittedLogs⟩
+
+/-- The run places the notices it holds for a key: rows the notices reach. -/
+theorem Components.place {cfg : PipelineConfig} {s : PipelineState} (h : Components cfg s) (key : Key) {fails : Bool} :
+    Components cfg (s.place cfg key fails) := by
+  rcases place_cases cfg s key fails with ⟨_, is⟩ | ⟨_, is⟩ <;> rw [is]
+  · refine Components.readNotices ?_ key
+    exact h.same rfl rfl rfl rfl rfl rfl
+  · refine Components.readNotices ?_ key
+    exact (h.withNotices key _ (placeAll_grows _ _ _ _ _)
+      (placeAll_reaches _ _ _ _ _ (h.notices key) (noticeLife_side s cfg key))).same rfl rfl rfl rfl rfl rfl
+
+/-- A notice of flow code changes `notes` and, unless the run holds it, the notices log of its
+key by `Notices.notify`; then the run reads the key's log (`readNotices`); nothing else. -/
+theorem notify_cases (cfg : PipelineConfig) (s : PipelineState) (key : Key) (id : Option String) (text : String) :
+    s.notify cfg key id text = ({ s with notes := (s.notify cfg key id text).notes }).readNotices cfg key
+    ∨ s.notify cfg key id text
+      = ({ s.withNotices cfg key (fun log =>
+            (Notices.notify (s.noticeLife cfg key) id text (cfg.maxNotices key) (cfg.maxLength key) log).1) with
+          notes := (s.notify cfg key id text).notes }).readNotices cfg key := by
+  unfold PipelineState.notify
+  split
+  · exact .inl rfl
+  · exact .inr rfl
+
+theorem notify_queue (cfg : PipelineConfig) (s : PipelineState) (key : Key) (id : Option String) (text : String) :
+    (s.notify cfg key id text).queue = s.queue := by
+  rcases notify_cases cfg s key id text with is | is <;> rw [is] <;> rfl
+
+/-- A notice of flow code: held, or rows the notices reach. -/
+theorem Components.notify {cfg : PipelineConfig} {s : PipelineState} (h : Components cfg s) (key : Key)
+    (id : Option String) (text : String) : Components cfg (s.notify cfg key id text) := by
+  unfold PipelineState.notify
+  refine Components.readNotices ?_ key
+  split
+  · exact h.same rfl rfl rfl rfl rfl rfl
+  · exact (h.withNotices key _ (Notices.notify_grows _ _ _ _ _)
+      (.notify _ _ _ _ _ _ (h.notices key) (noticeLife_side s cfg key))).same rfl rfl rfl rfl rfl rfl
+
 theorem Components.withPolled {cfg : PipelineConfig} {s : PipelineState} (h : Components cfg s) (key : Key)
     (count : Nat) : Components cfg (s.withPolled key count) :=
   h.same rfl rfl rfl rfl rfl rfl
@@ -717,9 +812,9 @@ theorem Components.handle {cfg : PipelineConfig} {s : PipelineState} (h : Compon
     simp only [PipelineState.handle]
     split
     · split
-      · exact h.withEmitted task.key (fun log => (Emitted.begin log).1) Emitted.begin_prefix (.begin (h.emitted _))
-      · exact h
-    · refine Components.mark ?_ _ _
+      · exact (h.withEmitted task.key (fun log => (Emitted.begin log).1) Emitted.begin_prefix (.begin (h.emitted _))).place _
+      · exact h.place _
+    · refine (Components.mark ?_ _ _).place _
       split
       · exact (h.withEmitted task.key (fun log => (Emitted.begin log).1) Emitted.begin_prefix
           (.begin (h.emitted _))).withPolled _ _
@@ -728,11 +823,11 @@ theorem Components.handle {cfg : PipelineConfig} {s : PipelineState} (h : Compon
   | throttle => exact h
   | deferred task cause =>
     have finished := h.finishLife task.key
-    exact (finished.withNotices _ _ Notices.close_grows (.close _ (finished.notices _))).unmarkDeferred _
+    exact ((finished.withNotices _ _ Notices.close_grows (.close _ (finished.notices _))).unmarkDeferred _).place _
   | result result attempt => exact h.same rfl rfl rfl rfl rfl rfl
   | ended result attempt =>
     have finished := h.finishLife result.task.key
-    exact (finished.withNotices _ _ Notices.close_grows (.close _ (finished.notices _))).unmarkEnded _
+    exact ((finished.withNotices _ _ Notices.close_grows (.close _ (finished.notices _))).unmarkEnded _).place _
   | finished result => exact ⟨h.queue, h.driver.followUp _, h.graph, h.notices, h.emitted, h.noticesLogs, h.emittedLogs⟩
   | asked task number => exact h.wakeAnswered task.key number
   | continued => exact h
@@ -756,7 +851,8 @@ theorem Components.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : Com
   dsimp only
   have cancelled := h.withQueue env (Contraagent.Reachable.cancelled (s.queueEnv cfg env) s.queue key h.queue)
   split
-  · exact cancelled.withNotices _ _ Notices.close_grows (.close _ (cancelled.notices _))
+  · refine Components.readNotices ?_ key
+    exact cancelled.withNotices _ _ Notices.close_grows (.close _ (cancelled.notices _))
   · exact cancelled
 
 theorem Components.cancelEach {cfg : PipelineConfig} (env : PipelineEnv) :
@@ -1073,10 +1169,11 @@ theorem Components.resume {cfg : PipelineConfig} {s : PipelineState} (h : Compon
       · rw [none, List.append_nil]; exact h.notices key
       · rw [one]
         obtain ⟨written, held, whole⟩ := cutRow_of one
-        rcases (noticesValid key row written held whole).1 with ⟨_, _, session, point, is⟩ | ⟨sender, text, _, _, is⟩ | is | is
-          | ⟨life, question, text, ended, is⟩ | ⟨_, _, session, life, question, is⟩
+        rcases (noticesValid key row written held whole).1 with ⟨_, _, session, point, is⟩ | ⟨sender, text, _, _, is⟩
+          | ⟨l, id, text, _, _, side, is⟩ | is | is | ⟨life, question, text, ended, is⟩ | ⟨_, _, session, life, question, is⟩
         · rw [is]; exact .take _ _ _ (h.notices key)
         · rw [is]; exact .send _ _ _ _ _ (h.notices key)
+        · rw [is]; exact .notify _ _ _ _ _ _ (h.notices key) side
         · rw [is]; exact .close _ (h.notices key)
         · rw [is]; exact .reopen _ (h.notices key)
         · rw [is]; exact .sendAnswer _ _ _ _ _ (h.notices key)
@@ -1171,8 +1268,7 @@ theorem Reachable.components {cfg : PipelineConfig} {began : PipelineState} {ids
   | reserve _ _ _ _ ih => exact ih.same rfl rfl rfl rfl rfl rfl
   | settle _ _ _ _ ih => exact ih.same rfl rfl rfl rfl rfl rfl
   | personNotice key text _ ih => exact ih.withNotices _ _ (Notices.send_grows _ _ _ _) (.send _ _ _ _ _ (ih.notices key))
-  | @notify _ _ s key text _ ih =>
-    exact ih.withNotices _ _ (notifyChange_grows cfg s key text) (notifyChange_reaches cfg s key text (ih.notices key))
+  | notify key id text _ ih => exact ih.notify key id text
   | question key attempt session same _ _ _ ih =>
     refine ih.withEmitted _ _ (Emitted.ask_prefix _ attempt session same) ?_
     rw [ask_capped]
@@ -1185,6 +1281,8 @@ theorem Reachable.components {cfg : PipelineConfig} {began : PipelineState} {ids
   | iterateAsks env call key _ _ ih => exact ih.drive env (ih.driver.iterateAsks call key) _
   | nextAsk env call id _ ih => exact ih.drive env (ih.driver.nextAsk call id) _
   | closeAsks env id _ ih => exact ih.drive env (ih.driver.closeAsks id) _
+  | awaitOutcome env call i note _ _ _ ih => exact ih.drive env (ih.driver.awaitOutcome call i note.key _) _
+  | readNotices key _ ih => exact ih.readNotices key
   | resume env appending _ _ cut ih => exact ih.resume env appending cut
 
 /-- In every state a run reaches, every notices log and every emitted rows log has its last

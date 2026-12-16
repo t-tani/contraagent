@@ -97,7 +97,7 @@ from pydantic_core import PydanticSerializationError, to_jsonable_python
 from contraagent._internal.contracts.contract import OutputContract, check_file
 from contraagent._internal.contracts.input_file import BINDINGS, OUT, Bound, InputFile, bind, changed
 from contraagent._internal.contracts.rows import RowsFile, is_rows, row_of, rows_text
-from contraagent._internal.dispatch.flow import Asks, EmittedRows, TaskFailed, result_or_raise
+from contraagent._internal.dispatch.flow import Asks, EmittedRows, SentNotice, TaskFailed, result_or_raise
 from contraagent._internal.dispatch.flowloop import not_flow_code
 from contraagent._internal.dispatch.python_task import PythonTaskPayload
 from contraagent._internal.dispatch.records import Frame
@@ -289,34 +289,45 @@ class Pending[Out]:
             raise RuntimeError(f"{self.key}: questions are read in an async flow that Pipeline.run runs")
         return driver.iterate_asks(self)
 
-    def notify(self, text: str) -> None:
-        """Send the running task a notice from flow code: `text`, which each session of its coding
-        agent is handed at its next turn (`contraagent docs concepts`, notice), or its Python
-        function when it next asks (`contraagent.notices()`). It returns at once, and nothing:
-        whether the notice is sent, and its number among the task's notices, depend on when the
-        task's sessions end, which the flow does not see. A notice sent after the task's last
-        session and before its end is sent, and handed to no session; one to a task that a resume
-        skipped is refused, for the task ended. So flow code does not branch on a notice: what it
-        does next depends on the rows and the results it is given, and the flow takes the same
-        path on a resume.
+    def notify(self, text: str, *, id: str | None = None) -> SentNotice:
+        """Send the task a notice from flow code: `text`, which each session of its coding agent is
+        handed at its next turn (`contraagent docs concepts`, notice), or its Python function when
+        it next asks (`contraagent.notices()`). It returns at once a `SentNotice`, and `await
+        sent.outcome()` gives what became of the notice: `handed` once a session took it,
+        `untaken` once the task's life ended before any session took it, or the refusal it got as
+        it was sent, `ended`, `full`, `long` or `reused` (`SentNotice`). The outcome is decided
+        once, and stays; flow code that awaits it waits for the task, as an await of the task
+        does, and may add the `SentNotice` to an `Arrivals` to read it in the order things arrive.
 
-        The task's notices log records each notice, and a refused one with why and its text, the
-        first `max_notice_length` characters of a longer one: the task ended (or was deferred),
-        its current life holds `max_notices` notices already (of flow code and of a person
+        A notice sent before the task started in the run's invocation is held, and written as it
+        starts, in the order sent; a task that ends before it starts (skipped by a resume,
+        cancelled while queued, deferred) refuses it `ended`. A notice is under its kind's caps:
+        the task's current life holds `max_notices` notices already (of flow code and of a person
         together), or the text is longer than `max_notice_length` characters (`[defaults]`,
         `[tasks.<kind>]`, `agent_task(max_notices=, max_notice_length=)`,
-        `@python_task(max_notices=, max_notice_length=)`; 100 and 4000 when none gives them). A
-        refusal raises nothing.
+        `@python_task(max_notices=, max_notice_length=)`; 100 and 4000 when none gives them). The
+        task's notices log records each notice, and a refused one with why and its first
+        `max_notice_length` characters. A refusal raises nothing.
 
-        A resume skips a task that finished, whatever notices it was sent: they are part of its
-        record, and its result is final. A notice of flow code is handed only in the run's
-        invocation that sent it. TypeError for a text that is not a string or is empty."""
+        `id` makes a notice take effect once in a life of the task: a second notice of the same
+        id and text adds nothing and gives the first's outcome, and one of the same id with
+        another text is refused `reused`. On a resume, flow code that runs again sends its
+        notices again: to a task the resume skips, a notice whose id its recorded life holds, of
+        the same text, gives the outcome that life gave it, any other is refused `ended`; to a task
+        that runs again, it is a new notice of the new life. A notice with no id is a new notice
+        each time. A notice of flow code is handed only in the run's invocation that sent it.
+
+        TypeError for a text that is not a string or is empty, and for an id that is not a
+        non-empty string; OSError when the notice could not be written (a full disk): no notice
+        was sent, and flow code may send it again; RuntimeError outside a flow a run drives."""
         if not isinstance(text, str) or not text.strip():
             raise TypeError(f"{self.key}: a notice is a text with something in it, not {text!r}")
-        with not_flow_code():  # contraagent's own work, not the flow step's (`FlowLoop.slow_s`)
-            notify = self._graph.notify
-            if notify is not None:
-                notify(self._graph.task_of(self._node), text)
+        if id is not None and (not isinstance(id, str) or not id):
+            raise TypeError(f"{self.key}: a notice's id is a string with something in it, not {id!r}")
+        driver = self._graph.driver
+        if driver is None:
+            raise RuntimeError(f"{self.key}: notices are sent in a flow that Pipeline.run runs")
+        return driver.notify(self._graph.task_of(self._node), text, id)
 
     def __await__(self) -> Generator[Any, None, Out]:
         """Wait for the task in an async flow: its checked output (`Graph.answer`)."""
@@ -440,8 +451,6 @@ class Graph:
     under; default: this process's.
     `input_roots`: the run's input roots by name (`Pipeline(input_roots=)`), each directory
     absolute; `roots` holds them and `out`, the run's `out/`.
-    `notify(task, text)`: sends `task` a notice of flow code (`Pending.notify`); None until
-    the run sets it (a check sends none).
     """
 
     def __init__(
@@ -463,7 +472,6 @@ class Graph:
         #: The run-wide override's credential (`Overrides.credential`): it outranks a task call's.
         self.credential_override = ""
         self.tail: Callable[[Task], float | None] | None = None
-        self.notify: Callable[[Task, str], None] | None = None
         self.stub: Any = None
         self.run_id = ""
         self._by_key: dict[str, Node] = {}

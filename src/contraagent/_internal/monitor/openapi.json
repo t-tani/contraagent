@@ -1065,7 +1065,19 @@
               }
             ],
             "title": "Row",
-            "description": "the number of the row the task emitted, from 0; null for the task's result"
+            "description": "the number of the row the task emitted, from 0; null for the task's result and an outcome"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice",
+            "description": "of the outcome of a notice flow code sent the task, the notice's place among the notices flow code sent the task in the invocation, from 0; null for a row and a result"
           },
           "mark": {
             "anyOf": [
@@ -1080,7 +1092,7 @@
               }
             ],
             "title": "Mark",
-            "description": "the attempt a result is of, or the life a row is in: of a result, the `attempt_id` of its journal row; of a row, the life of the task's emitted rows it is in; null when the run knew none"
+            "description": "what the item is of: of a result, the `attempt_id` of its journal row; of a row, the life of the task's emitted rows it is in; of an outcome, the number of its notice in the task's notices log; null when the run knew none"
           }
         },
         "additionalProperties": false,
@@ -1089,7 +1101,7 @@
           "key"
         ],
         "title": "ArrivalOrderItem",
-        "description": "An item an `Arrivals` gave the flow code (`arrivals.jsonl`): a row a task emitted, or the\ntask's result."
+        "description": "An item an `Arrivals` gave the flow code (`arrivals.jsonl`): a row a task emitted, the\noutcome of a notice flow code sent the task, or the task's result."
       },
       "AsksMessage": {
         "additionalProperties": false,
@@ -3581,6 +3593,17 @@
               }
             ],
             "title": "Emitted Life"
+          },
+          "notices_life": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notices Life"
           },
           "attempt_id": {
             "type": "string",
@@ -6223,7 +6246,8 @@
                 "enum": [
                   "ended",
                   "full",
-                  "long"
+                  "long",
+                  "reused"
                 ]
               },
               {
@@ -7090,7 +7114,8 @@
                 "enum": [
                   "ended",
                   "full",
-                  "long"
+                  "long",
+                  "reused"
                 ]
               },
               {

@@ -42,6 +42,8 @@ structure Step where
   question : Option Nat := none
   life : Option Nat := none
   ended : Option Bool := none
+  id : Option String := none
+  number : Option Nat := none
   deriving FromJson
 
 structure Scenario where
@@ -70,27 +72,54 @@ def refusalName : NoticeRefusal → String
   | .ended => "ended"
   | .full => "full"
   | .long => "long"
+  | .reused => "reused"
+
+/-- The refusals a send records (`Refusal`), as the code names them, in the order of the code. -/
+def refusalNames : List String :=
+  [NoticeRefusal.ended, .full, .long, .reused].map refusalName
+
+/-- The outcome of a notice of flow code (`Outcome`), as the code names it: a refused notice's
+outcome is the name of its refusal. -/
+def outcomeName : NoticeOutcome → String
+  | .handed => "handed"
+  | .untaken => "untaken"
+  | .refused reason => refusalName reason
+
+/-- The outcomes of a notice of flow code, as the code names them, in the order of the code. -/
+def outcomeNames : List String :=
+  [NoticeOutcome.handed, .untaken, .refused .ended, .refused .full, .refused .long, .refused .reused].map outcomeName
 
 /-- The question an answer names, as JSON: its life in the emitted rows log and its number. -/
 def questionJson (q : Nat × Nat) : Json :=
   Json.arr #[toJson q.1, toJson q.2]
 
-/-- A row as JSON: a person's notice names no sender, and a refused one its length only when
-the row holds its first characters only. -/
-def rowJson : NoticeRow → Json
-  | .sent .person text none => Json.arr #["sent", text]
-  | .sent .flow text none => Json.arr #["sent", text, "flow"]
-  | .sent .person text (some q) => Json.arr #["sent", text, "person", questionJson q]
-  | .sent .flow text (some q) => Json.arr #["sent", text, "flow", questionJson q]
+/-- A row as JSON, but for its id: a person's notice names no sender, and a refused one its
+length only when the row holds its first characters only. -/
+def rowJsonBare : NoticeRow → Json
+  | .sent .person text none _ => Json.arr #["sent", text]
+  | .sent .flow text none _ => Json.arr #["sent", text, "flow"]
+  | .sent .person text (some q) _ => Json.arr #["sent", text, "person", questionJson q]
+  | .sent .flow text (some q) _ => Json.arr #["sent", text, "flow", questionJson q]
   | .handed session point numbers => Json.arr #["handed", session, pointName point, Json.arr (numbers.map toJson).toArray]
-  | .refused reason text none none => Json.arr #["refused", refusalName reason, text]
-  | .refused reason text (some length) none => Json.arr #["refused", refusalName reason, text, toJson length]
-  | .refused reason text length (some q) =>
+  | .refused reason text none none _ => Json.arr #["refused", refusalName reason, text]
+  | .refused reason text (some length) none _ => Json.arr #["refused", refusalName reason, text, toJson length]
+  | .refused reason text length (some q) _ =>
     Json.arr #["refused", refusalName reason, text, (match length with | some n => toJson n | none => Json.null),
       questionJson q]
   | .closed => Json.arr #["closed"]
   | .reopened => Json.arr #["reopened"]
   | .answered session number => Json.arr #["answered", session, toJson number]
+
+/-- A row as JSON: a row of a notice with an id ends with `{"id": id}`. -/
+def rowJson (row : NoticeRow) : Json :=
+  let withId (id : String) : Json :=
+    match rowJsonBare row with
+    | .arr items => .arr (items.push (Json.mkObj [("id", id)]))
+    | other => other
+  match row with
+  | .sent _ _ _ (some id) => withId id
+  | .refused _ _ _ _ (some id) => withId id
+  | _ => rowJsonBare row
 
 /-- The log after `step`, and what `step` answers. -/
 def play (log : List NoticeRow) (step : Step) : List NoticeRow × Json :=
@@ -114,6 +143,16 @@ def play (log : List NoticeRow) (step : Step) : List NoticeRow × Json :=
   | "toldAnswers" =>
     (log, Json.arr ((Notices.toldAnswers (step.life.getD 0) log).map fun (q, n) => Json.arr #[toJson q, toJson n]).toArray)
   | "reopen" => (Notices.reopen log, Json.null)
+  | "notify" =>
+    -- The id takes effect in `life` when the step names one (a task a resume skipped), else in
+    -- the current life; the answer is the ticket: a number, or the name of the refusal.
+    let (log, ticket) := Notices.notify (some (step.life.getD (Notices.life log))) step.id (step.text.getD "")
+      step.maxNotices step.maxLength log
+    (log, match ticket with | .ok n => toJson n | .error reason => toJson (refusalName reason))
+  | "outcome" =>
+    (log, match Notices.outcome log (.ok (step.number.getD 0)) with
+      | some outcome => toJson (outcomeName outcome)
+      | none => Json.null)
   | _ => (Notices.close log, Json.null)
 
 /-- Play a scenario from its JSON: what each step answers, and the log's rows after them. -/

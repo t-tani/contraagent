@@ -11,7 +11,8 @@ An `Arrivals` is named by the id of the flow call that created it and by its num
 `Arrivals` that flow call created, from 0; a flow call that runs again on a resume has the same id,
 and its code creates its `Arrivals` in the same order. An `Arrivals` that follows its record writes
 nothing; once it stops following it, it writes a row for each item it gives, with the item's place
-and the mark of the attempt the item is of, before the item reaches the flow code. A reader applies
+and its mark, before the item reaches the flow code: the attempt of a result, the life of a row, and
+the notice an outcome is of, by its number in the task's notices log. A reader applies
 the rows of one `Arrivals` in order, each cutting the record to its place and then appending its
 item (`recordOf`) and its mark (`marksOf`): an invocation that followed the record for a while and
 then diverged keeps the record's items before the divergence. A row whose place is past the
@@ -27,24 +28,28 @@ resume from another run (`resume_from`), which copies the log.
 namespace Contraagent
 
 /-- An item an `Arrivals` gives the flow code: a row a task emitted, by the task's key and the
-row's number among the rows the task emitted, from 0 (`row`); or the task's result (`row` is
-`none`). -/
+row's number among the rows the task emitted, from 0 (`row`); the outcome of a notice flow code sent
+the task, by the task's key and the notice's place among the notices flow code sent the task in the
+invocation, from 0 (`notice`); or the task's result (`row` and `notice` are `none`). -/
 structure ArrivalItem where
   key : String
   row : Option Nat := none
+  notice : Option Nat := none
   deriving DecidableEq, Repr
 
-/-- The attempt an item of an `Arrivals` is of (`ArrivalRow.mark`): of a result, the id of the
-journal row of its attempt (`JournalRow.attemptId`, a string); of a row, the life of the task's
-emitted rows it is in (a number). -/
+/-- What an item of an `Arrivals` is of (`ArrivalRow.mark`): of a result, the attempt, by the id of
+the journal row of its attempt (`JournalRow.attemptId`, a string); of a row, the life of the task's
+emitted rows it is in (a number); of an outcome, the notice, by its number in the task's notices log
+(`notice`). -/
 inductive ArrivalMark where
   | attempt (id : String)
   | life (number : Nat)
+  | notice (number : Nat)
   deriving DecidableEq, Repr
 
 /-- A row of the arrivals log (`ArrivalRow`): the `Arrivals` that the flow call of id `call`
 created as its `arrivals`-th, from 0, gave `item` at the place `place`, from 0, of the items it
-gave. `mark`: the attempt the item is of, as the run knew it (`PipelineState.markOf`); `none` when
+gave. `mark`: what the item is of, as the run knew it (`PipelineState.markOf`); `none` when
 not known. -/
 structure ArrivalRow where
   call : String

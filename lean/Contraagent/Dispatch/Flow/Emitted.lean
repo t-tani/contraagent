@@ -98,6 +98,14 @@ theorem Tame.refl (s : FlowDriverState) : Tame s s :=
 theorem AsksOnly.tame {s t : FlowDriverState} (only : AsksOnly s t) : Tame s t := by
   rw [only]; exact { Tame.refl s with }
 
+/-- A wait for an outcome changes nothing the emitted rows depend on. -/
+theorem OutcomesOnly.tame {s t : FlowDriverState} (only : OutcomesOnly s t) : Tame s t := by
+  rw [only]; exact { Tame.refl s with }
+
+/-- Nor does the run's word that it knows outcomes. -/
+theorem DecidedOnly.tame {s t : FlowDriverState} (only : DecidedOnly s t) : Tame s t := by
+  rw [only]; exact { Tame.refl s with }
+
 /-- A record that differs only in what the emitted rows do not read. -/
 theorem Tame.same {s t : FlowDriverState} (done : t.done = s.done) (given : t.emittedGiven = s.emittedGiven)
     (queued : t.queuedKeys = s.queuedKeys) (kept : t.emittedKept = s.emittedKept)
@@ -555,9 +563,10 @@ theorem setArrivals_tame (s : FlowDriverState) (id : Nat) (change : Arrivals →
   Tame.same rfl rfl rfl rfl rfl
 
 theorem addSource_tame (s : FlowDriverState) (id : Nat) (source : ArrivalSource) : Tame s (s.addSource id source) := by
-  rcases addSource_cases s id source with eq | ⟨a, key, _, _, _, _, eq⟩ <;> rw [eq]
+  rcases addSource_cases s id source with eq | ⟨a, key, _, _, _, _, ⟨_, eq⟩ | ⟨_, eq⟩⟩ <;> rw [eq]
   · exact Tame.refl s
   · exact (setArrivals_tame _ _ _).trans ((ownWaited_tame _ _ _).trans (enqueue_tame _ _).1)
+  · exact setArrivals_tame _ _ _
 
 theorem addEach_tame (s : FlowDriverState) (id : Nat) (sources : List ArrivalSource) :
     Tame s (sources.foldl (fun t source => t.addSource id source) s) := by
@@ -630,6 +639,8 @@ theorem Reachable.emittedAgree {replay : List (Key × Nat)} {s : FlowDriverState
   | nextAsk call id _ ih => exact ih.tame (AsksOnly.tame (nextAsk_only _ call id))
   | closeAsks id _ ih => exact ih.tame (AsksOnly.tame (closeAsks_only _ id))
   | answer key number _ ih => exact ih.tame (AsksOnly.tame (answer_only _ key number))
+  | awaitOutcome call handle key known _ ih => exact ih.tame (OutcomesOnly.tame (awaitOutcome_only _ call handle key known))
+  | decided handles known _ ih => exact ih.tame (DecidedOnly.tame (decided_only _ handles known))
 
 /-! ## The rows each `EmittedRows` gets -/
 
@@ -919,6 +930,8 @@ theorem Reachable.ids_numbered {replay : List (Key × Nat)} {s : FlowDriverState
   | nextAsk call id _ ih => exact framed (AsksOnly.frame (nextAsk_only _ call id)) ih
   | closeAsks id _ ih => exact framed (AsksOnly.frame (closeAsks_only _ id)) ih
   | answer key number _ ih => exact framed (AsksOnly.frame (answer_only _ key number)) ih
+  | awaitOutcome call handle key known _ ih => exact framed (OutcomesOnly.frame (awaitOutcome_only _ call handle key known)) ih
+  | decided handles known _ ih => exact framed (DecidedOnly.frame (decided_only _ handles known)) ih
 
 /-- Each `EmittedRows` has an id below the id of the next, and no two have the same id. -/
 theorem Reachable.ids_distinct {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s) :

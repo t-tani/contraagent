@@ -807,7 +807,8 @@ theorem Reachable.spendSince {cfg : PipelineConfig} {began : PipelineState} {ids
   | reserve key need reached allowed ih => exact ih.reserve key need allowed reached.components.queue
   | settle key reported _ allowed ih => exact ih.settle key reported allowed
   | personNotice _ _ _ ih => exact ih.frame (SpendFrame.same rfl rfl rfl)
-  | notify _ _ _ ih => exact ih.frame (SpendFrame.same rfl rfl rfl)
+  | notify key id text _ ih =>
+    exact ih.frame (by rcases notify_cases cfg _ key id text with is | is <;> rw [is] <;> exact SpendFrame.same rfl rfl rfl)
   | question _ _ _ _ _ _ _ ih => exact ih.frame (SpendFrame.same rfl rfl rfl)
   | @pollAsk _ _ s key written _ _ _ ih =>
     exact ih.frame (by rw [(pollAsk_step cfg s key written).shape]; exact SpendFrame.same rfl rfl rfl)
@@ -819,6 +820,8 @@ theorem Reachable.spendSince {cfg : PipelineConfig} {began : PipelineState} {ids
   | iterateAsks env _ _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | nextAsk env _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | closeAsks env _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
+  | awaitOutcome env _ _ _ _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
+  | readNotices _ _ ih => exact ih.frame ⟨rfl, rfl, fun _ runs => runs⟩
   | @resume _ _ s env appending _ _ cut ih =>
     exact SpendSince.fresh cfg δ _ (resume_spendKept cfg env appending s ih.kept cut)
       (by rw [resume_runSpend])

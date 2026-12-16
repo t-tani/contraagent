@@ -250,9 +250,10 @@ theorem handle_start (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineSta
     split <;> exact ⟨rfl, rfl, fun _ _ => rfl, .inr ⟨rfl, failed.1⟩⟩
   · split
     · refine ⟨rfl, rfl, fun key other => ?_, .inl ⟨rfl, ?_⟩⟩
-      · simp only [unbegun, mark, withPolled, lookup_set, other, ↓reduceIte]
+      · simp only [unbegun, place, readNotices, FlowDriverState.decided, withNotices, mark, withPolled, lookup_set, other,
+          ↓reduceIte]
         rfl
-      · simp [unbegun, mark, withPolled]
+      · simp [unbegun, place, readNotices, withNotices, mark, withPolled]
     · rename_i begun
       exact ⟨rfl, rfl, fun _ _ => rfl, .inl ⟨rfl, Bool.eq_false_iff.mpr begun⟩⟩
 
@@ -403,13 +404,14 @@ theorem Reachable.unfinished_began {cfg : PipelineConfig} {began : PipelineState
   | reserve _ _ _ _ ih => exact ih
   | settle _ _ _ _ ih => exact ih
   | personNotice _ _ _ ih => exact ih
-  | notify _ _ _ ih => exact ih
+  | notify key id text _ ih => rcases notify_cases cfg _ key id text with is | is <;> rw [is] <;> exact ih
   | resume _ _ _ _ _ _ => rfl
   | question _ _ _ _ _ _ _ ih => exact ih
   | @pollAsk _ _ s key written _ _ _ ih => rw [(pollAsk_step cfg s key written).shape]; exact ih
   | handAnswer _ _ _ _ _ _ _ ih => exact ih
   | @answer _ _ s key number text _ ih => rw [(answer_step cfg s key number text).shape]; exact ih
   | @closeAsked _ _ s env ready now lost _ ih => rw [(closeAsked_step cfg s env ready now lost).shape]; exact ih
+  | readNotices _ _ ih => exact ih
   | _ => rename_i ih; exact (extends_drive cfg _ _ _ _).unfinished.trans ih
 
 /-- The queue's poll leaves as it is whether the life of a key could not begin: it changes the
@@ -466,7 +468,8 @@ theorem Reachable.files {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | reserve _ _ _ _ ih => exact ih keeps start
   | settle _ _ _ _ ih => exact ih keeps start
   | personNotice _ _ _ ih => exact ih keeps start
-  | notify _ _ _ ih => exact ih keeps start
+  | notify key id text _ ih =>
+    rcases notify_cases cfg _ key id text with is | is <;> rw [is] <;> exact ih keeps start
   | resume _ _ _ _ _ _ => exact start
   | create env _ reached _ ih => exact keeps.drive env reached.unfinished_began (ih keeps start) _ _
   | wait env _ _ reached _ ih => exact keeps.drive env reached.unfinished_began (ih keeps start) _ _
@@ -480,6 +483,8 @@ theorem Reachable.files {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | handAnswer _ _ _ _ _ _ _ ih => exact ih keeps start
   | @answer _ _ s key number text _ ih => rw [(answer_step cfg s key number text).shape]; exact ih keeps start
   | @closeAsked _ _ s env ready now lost _ ih => rw [(closeAsked_step cfg s env ready now lost).shape]; exact ih keeps start
+  | readNotices _ _ ih => exact ih keeps start
+  | awaitOutcome _ _ _ _ reached _ _ ih => exact keeps.drive _ reached.unfinished_began (ih keeps start) _ _
   | _ => rename_i reached ih; exact keeps.drive _ reached.unfinished_began (ih keeps start) _ _
 
 /-! ## The markers of the tasks that run -/
@@ -831,7 +836,7 @@ theorem Reachable.markersOnce {cfg : PipelineConfig} {began : PipelineState} {id
   | reserve _ _ _ _ ih => exact ih
   | settle _ _ _ _ ih => exact ih
   | personNotice _ _ _ ih => exact ih
-  | notify _ _ _ ih => exact ih
+  | notify key id text _ ih => rcases notify_cases cfg _ key id text with is | is <;> rw [is] <;> exact ih
   | resume _ _ _ _ _ ih => exact ih.sublist (List.Sublist.map _ List.filter_sublist)
   | create env _ reached _ ih =>
     exact (markersOnce_keeps cfg _).drive (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) env
@@ -859,6 +864,10 @@ theorem Reachable.markersOnce {cfg : PipelineConfig} {began : PipelineState} {id
   | handAnswer _ _ _ _ _ _ _ ih => exact ih
   | @answer _ _ s key number text _ ih => rw [(answer_step cfg s key number text).shape]; exact ih
   | @closeAsked _ _ s env ready now lost _ ih => rw [(closeAsked_step cfg s env ready now lost).shape]; exact ih
+  | readNotices _ _ ih => exact ih
+  | awaitOutcome _ _ _ _ reached _ _ ih =>
+    exact (markersOnce_keeps cfg _).drive (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) _
+      reached.unfinished_began ih _ _
   | _ =>
     rename_i reached ih
     exact (markersOnce_keeps cfg _).drive (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) _
@@ -1129,7 +1138,7 @@ theorem Reachable.markers_below {cfg : PipelineConfig} {began : PipelineState} {
   | reserve _ _ _ _ ih => exact ih
   | settle _ _ _ _ ih => exact ih
   | personNotice _ _ _ ih => exact ih
-  | notify _ _ _ ih => exact ih
+  | notify key id text _ ih => rcases notify_cases cfg _ key id text with is | is <;> rw [is] <;> exact ih
   | @resume _ _ s env appending _ _ _ ih =>
     intro m held
     have grown : (journalRows cfg.format s.journal).length
@@ -1171,6 +1180,11 @@ theorem Reachable.markers_below {cfg : PipelineConfig} {began : PipelineState} {
   | handAnswer _ _ _ _ _ _ _ ih => exact ih
   | @answer _ _ s key number text _ ih => rw [(answer_step cfg s key number text).shape]; exact ih
   | @closeAsked _ _ s env ready now lost _ ih => rw [(closeAsked_step cfg s env ready now lost).shape]; exact ih
+  | readNotices _ _ ih => exact ih
+  | awaitOutcome _ _ _ _ reached _ _ ih =>
+    exact (markersBelow_keeps cfg _).drive
+      (Q := fun _ journal inflight _ _ => ∀ m ∈ inflight, m.2 ≤ (journalRows cfg.format journal).length) _
+      reached.unfinished_began ih _ _
   | _ =>
     rename_i reached ih
     exact (markersBelow_keeps cfg _).drive

@@ -627,20 +627,26 @@ theorem KeysOnce.nextArrival {s : FlowDriverState} (h : KeysOnce s) (env : Arriv
   h.advanced (nextArrival_advanced s env call id)
 
 /-- What `addSource` does: nothing; or, of an open `Arrivals` that the source may join, the source
-is added, its task counted among the own of the flow call of the `Arrivals`, and queued. -/
+is added, and the task of a source of the task itself (`ofTask`) is counted among the own of the flow
+call of the `Arrivals`, and queued. -/
 theorem addSource_cases (s : FlowDriverState) (id : Nat) (source : ArrivalSource) :
     s.addSource id source = s
       ∨ ∃ a key, s.arrivalsOf id = some a ∧ s.sourceKey source = some key ∧ a.state = .«open»
           ∧ s.fits a source = true
-          ∧ s.addSource id source
-            = ((s.setArrivals id fun b => { b with sources := b.sources ++ [source], waiting := false }).ownWaited (some a.call) key).enqueue key := by
+          ∧ ((source.ofTask = true ∧ s.addSource id source
+              = ((s.setArrivals id fun b => { b with sources := b.sources ++ [source], waiting := false }).ownWaited
+                  (some a.call) key).enqueue key)
+            ∨ (source.ofTask = false ∧ s.addSource id source
+              = s.setArrivals id fun b => { b with sources := b.sources ++ [source], waiting := false })) := by
   unfold FlowDriverState.addSource
   split
   · rename_i a key found keyed
     by_cases ok : (a.state == .«open» && s.fits a source) = true
     · simp only [Bool.and_eq_true, beq_iff_eq] at ok
       refine Or.inr ⟨a, key, found, keyed, ok.1, ok.2, ?_⟩
-      simp [ok.1, ok.2]
+      cases task : source.ofTask
+      · exact .inr ⟨rfl, by simp [ok.1, ok.2]⟩
+      · exact .inl ⟨rfl, by simp [ok.1, ok.2]⟩
     · exact Or.inl (by simp only [ok, Bool.false_eq_true, ↓reduceIte])
   · exact Or.inl rfl
 
@@ -650,9 +656,10 @@ theorem KeysOnce.setArrivals {s : FlowDriverState} (h : KeysOnce s) (id : Nat) (
 
 theorem KeysOnce.addSource {s : FlowDriverState} (h : KeysOnce s) (id : Nat) (source : ArrivalSource) :
     KeysOnce (s.addSource id source) := by
-  rcases addSource_cases s id source with eq | ⟨a, key, _, _, _, _, eq⟩ <;> rw [eq]
+  rcases addSource_cases s id source with eq | ⟨a, key, _, _, _, _, ⟨_, eq⟩ | ⟨_, eq⟩⟩ <;> rw [eq]
   · exact h
   · exact (((h.setArrivals _ _).ownWaited _ key).before key).enqueue
+  · exact h.setArrivals _ _
 
 theorem KeysOnce.addEach {s : FlowDriverState} (h : KeysOnce s) (id : Nat) (sources : List ArrivalSource) :
     KeysOnce (sources.foldl (fun t source => t.addSource id source) s) := by
@@ -734,6 +741,14 @@ theorem KeysOnce.started {s : FlowDriverState} (h : KeysOnce s) (key : Key) : Ke
 theorem KeysOnce.asksOnly {s t : FlowDriverState} (h : KeysOnce s) (only : AsksOnly s t) : KeysOnce t := by
   rw [only]; exact { h with }
 
+/-- A wait for an outcome changes nothing the keys read; nor does the run's word that it knows
+outcomes (`KeysOnce.decidedOnly`). -/
+theorem KeysOnce.outcomesOnly {s t : FlowDriverState} (h : KeysOnce s) (only : OutcomesOnly s t) : KeysOnce t := by
+  rw [only]; exact { h with }
+
+theorem KeysOnce.decidedOnly {s t : FlowDriverState} (h : KeysOnce s) (only : DecidedOnly s t) : KeysOnce t := by
+  rw [only]; exact { h with }
+
 /-! ## Every record the driver reaches -/
 
 theorem Reachable.keys {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s) : KeysOnce s := by
@@ -768,6 +783,8 @@ theorem Reachable.keys {replay : List (Key × Nat)} {s : FlowDriverState} (h : R
   | nextAsk call id _ ih => exact ih.asksOnly (nextAsk_only _ call id)
   | closeAsks id _ ih => exact ih.asksOnly (closeAsks_only _ id)
   | answer key number _ ih => exact ih.asksOnly (answer_only _ key number)
+  | awaitOutcome call handle key known _ ih => exact ih.outcomesOnly (awaitOutcome_only _ call handle key known)
+  | decided handles known _ ih => exact ih.decidedOnly (decided_only _ handles known)
 
 /-- The queue is given each key once: what it was given holds no key twice, in whatever
 order flow code created its tasks and waited for them. -/
