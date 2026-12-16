@@ -15,6 +15,11 @@ runs a launch of a kind with a confinement under the launch's plan (`confined.py
 `enter.py` and the launch's egress. It refuses one it cannot confine: the launch ends
 `launch_failed`, not retried, with the reason.
 
+Each launch has a socket of its own while it runs (`requests.RequestSocket`), through which its
+coding agent's contraagent MCP server and notice hooks send their requests to the run: the worker
+sends each one as a `request` frame with the launch's number and writes the run's `reply` back.
+A request once the connection ended is refused, and reaches no run.
+
 When its stdin ends, the worker stops every group it started, waits for them to end, and exits.
 A worker that starts kills the groups that a worker before it of the same run left alive.
 
@@ -22,10 +27,12 @@ The worker's own directory is `<cache>/contraagent/workers/<run uid>/<worker nam
 (`$XDG_CACHE_HOME`, else `~/.cache`): the file of records and its lock, the contents the run put
 (`blobs/<connection>/`), and the copies the launches work in (`w/<workspace>/`), each made
 afresh for a launch that starts a session and kept for the rounds that resume it. A confined
-launch also has a state directory beside its copy (`s/<workspace>/`, its coding agent's `HOME`),
-its egress's socket while it runs (`e/<connection>-<id>.sock`) and its egress's log
-(`egress/<connection>-<id>.jsonl`). A worker that ends removes its copies, their state
-directories and the contents it was put; the file of records and the egress logs stay.
+launch also has a state directory beside its copy (`s/<workspace>/`, its coding agent's `HOME`)
+and its egress's log (`egress/<connection>-<id>.jsonl`). The sockets of a launch are in a
+directory of its own while it runs (`e/<connection>-<id>/`): its requests' (`requests.sock`)
+and, for a confined launch, its egress's (`egress.sock`). A worker that ends removes its copies,
+their state directories, the directories of its launches' sockets and the contents it was put;
+the file of records and the egress logs stay.
 """
 
 from __future__ import annotations
@@ -49,16 +56,17 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import IO, Any
 
-from contraagent._internal.backends import create_backend, live_processes
+from contraagent._internal.backends import create_backend, live_processes, plugin_files
 from contraagent._internal.backends.base import Backend
 from contraagent._internal.backends.credentials import CredentialError
 from contraagent._internal.backends.launch import Launch, LaunchResult, Stop
 from contraagent._internal.backends.process import confined_in, stopped_by, wrapped_by
-from contraagent._internal.platform import beneath, processes
+from contraagent._internal.platform import beneath, envvars, processes
 from contraagent._internal.platform.locks import locks
 from contraagent._internal.remote import bwrap, canary, confined, enter, frames
-from contraagent._internal.remote.confine import USERNS_SYSCTLS, Bwrap, Hello, HostFacts, render_path, unconfining
+from contraagent._internal.remote.confine import REQUESTS_SOCKET, USERNS_SYSCTLS, Bwrap, Hello, HostFacts, render_path, unconfining
 from contraagent._internal.remote.mirror import declared_by
+from contraagent._internal.remote.requests import RequestSocket, relayed_server
 from contraagent._internal.remote.worker import GroupEnded, Kill, Refused, Term, WorkerFile, WorkerRecord
 
 #: How often the worker kills what is due and looks for groups that have ended, in seconds.
@@ -69,6 +77,11 @@ PS_TICKS = 8
 PS_MAX = 50
 #: How long after a worker asks a group to stop it kills it, in seconds.
 KILL_AFTER_S = 10.0
+#: How long a request of a launch waits for the run's reply, in seconds.
+REPLY_S = 110.0
+#: The MCP servers of a launch whose contraagent MCP server sends its requests to the run, in the
+#: launch's copy (`requests.relayed_server`).
+MCP_SERVERS = "requests.mcp.json"
 #: The longest output file the worker returns of a launch: in base64, with the rest of its
 #: frame, it fits one line (`frames.MAX_LINE`).
 MAX_OUTPUT = frames.MAX_LINE // 2
@@ -81,6 +94,14 @@ def worker_root(env: dict[str, str] | None = None) -> Path:
 
 
 # --- process groups ------------------------------------------------------------------------
+
+
+@dataclass
+class _Asked:
+    """A request the worker sent the run, waiting for its reply."""
+
+    done: threading.Event = field(default_factory=threading.Event)
+    reply: dict[str, Any] | None = None
 
 
 @dataclass
@@ -230,12 +251,58 @@ class Worker:
         self._copies: set[str] = set()  # the copies this worker made, removed as it ends
         #: What each copy's working directory held when it was made: each file's digest, by its path.
         self._made: dict[str, dict[str, str]] = {}
+        #: The requests sent to the run and waiting for their replies, by their number.
+        self._asked: dict[int, _Asked] = {}
+        self._asked_count = 0
+        self._asking = threading.Lock()
 
-    def send(self, frame: dict[str, Any]) -> None:
-        """Write `frame` to the run; nothing when the connection is gone."""
+    def send(self, frame: dict[str, Any]) -> bool:
+        """Write `frame` to the run; False when the connection is gone."""
         with self._write:
-            with contextlib.suppress(OSError, ValueError):
+            try:
                 frames.write_frame(self.out, frame)
+            except (OSError, ValueError):
+                return False
+            return True
+
+    def relay(self, id: int, request: dict[str, Any]) -> dict[str, Any]:
+        """Send request `request` of launch `id` to the run, numbered, and return the run's reply;
+        refused, reaching no run, once the connection ended, and when the frame cannot be written
+        or no reply comes in time."""
+        with self._asking:
+            if self._closing.is_set():
+                return {"refused": "the worker's connection to the run has ended"}
+            self._asked_count += 1
+            n, asked = self._asked_count, _Asked()
+            self._asked[n] = asked
+        try:
+            if not self.send({"t": "request", "id": id, "n": n, "request": request}):
+                return {"refused": "the worker could not write to the run"}
+            if not asked.done.wait(REPLY_S) or asked.reply is None:
+                return {"refused": "the run did not reply"}
+            return asked.reply
+        finally:
+            with self._asking:
+                self._asked.pop(n, None)
+
+    def _replied(self, frame: dict[str, Any]) -> None:
+        """The run's reply to a request."""
+        n, reply = frame.get("n"), frame.get("reply")
+        with self._asking:
+            asked = self._asked.get(n) if isinstance(n, int) else None
+        if asked is not None and not asked.done.is_set():
+            asked.reply = reply if isinstance(reply, dict) else {"refused": "the run's reply does not read"}
+            asked.done.set()
+
+    def _no_more_requests(self) -> None:
+        """The connection ended: each request still waiting is refused."""
+        with self._asking:
+            self._closing.set()
+            waiting = list(self._asked.values())
+        for asked in waiting:
+            if not asked.done.is_set():
+                asked.reply = {"refused": "the worker's connection to the run has ended"}
+                asked.done.set()
 
     # --- the life of a connection ---
 
@@ -273,7 +340,7 @@ class Worker:
                 self._take(frame)
         except (OSError, ValueError) as exc:
             self.send({"t": "error", "message": f"the worker could not read a frame: {exc}"})
-        self._closing.set()
+        self._no_more_requests()
         with self._file.held() as state:
             self._act(state.eof(time.monotonic(), self._incarnation))
         while any(key[0] == self._incarnation for key in self._mine):
@@ -282,6 +349,8 @@ class Worker:
             shutil.rmtree(self._directory / "w" / workspace, ignore_errors=True)
             shutil.rmtree(self._directory / "s" / workspace, ignore_errors=True)
         shutil.rmtree(self._blobs(), ignore_errors=True)
+        for sockets in (self._directory / "e").glob(f"{self._incarnation}-*"):
+            shutil.rmtree(sockets, ignore_errors=True)
         return 0
 
     def _blobs(self) -> Path:
@@ -294,6 +363,8 @@ class Worker:
             self._put(frame)
         elif kind == "launch":
             self._launch(frame)
+        elif kind == "reply":
+            self._replied(frame)
         elif kind == "cancel":
             assert self._file is not None
             with self._file.held() as state:
@@ -408,11 +479,24 @@ class Worker:
         except (beneath.Unfit, ValueError) as exc:
             self._refuse(id, agent, launch, f"its copy is not as the worker made it: {exc}")
             return
-        launch = replace(launch, stream_path=place / ".stream", env={**launch.env, "CONTRAAGENT_PYTHON": sys.executable})
+        sockets = self._directory / "e" / f"{self._incarnation}-{id}"
+        asks = RequestSocket(sockets / REQUESTS_SOCKET, lambda request: self.relay(id, request))
+        try:
+            asks.start()
+            if (servers := relayed_server(launch, asks.path, sys.executable)) is not None:  # through no link a launch left
+                written = beneath.write(place, MCP_SERVERS, plugin_files.mcp_servers_json(servers).encode("utf-8"))
+                launch = replace(launch, mcp_config=str(written))
+        except (OSError, beneath.Unfit, ValueError) as exc:
+            asks.close()
+            self._refuse(id, agent, launch, f"its socket of requests to the run cannot be made: {exc}")
+            return
+        env = {**launch.env, envvars.PYTHON: sys.executable, envvars.REQUESTS: str(asks.path)}
+        launch = replace(launch, stream_path=place / ".stream", env=env)
         jail: confined.Confined | None = None
         if launch.confinement is not None:
-            made = self._confine(id, agent, launch, place, workspace, frame)
+            made = self._confine(id, agent, launch, place, workspace, frame, sockets)
             if isinstance(made, str):
+                asks.close()
                 self._refuse(id, agent, launch, made)
                 return
             jail = made
@@ -422,7 +506,7 @@ class Worker:
             self._mine[(self._incarnation, id)] = group
             group.thread = threading.Thread(
                 target=self._run,
-                args=(id, agent, launch, place, list(frame.get("returns", [])), group, self._made.get(workspace, {}), jail),
+                args=(id, agent, launch, place, list(frame.get("returns", [])), group, self._made.get(workspace, {}), jail, asks),
                 daemon=True,
             )
             group.thread.start()
@@ -430,8 +514,12 @@ class Worker:
 
         with self._file.held() as state:
             self._act(state.launch(self._incarnation, id, workspace, spawn))
+        if group.thread is None:  # the file refused it: nothing of it runs
+            asks.close()
 
-    def _confine(self, id: int, agent: str, launch: Launch, place: Path, workspace: str, frame: dict[str, Any]) -> confined.Confined | str:
+    def _confine(
+        self, id: int, agent: str, launch: Launch, place: Path, workspace: str, frame: dict[str, Any], sockets: Path
+    ) -> confined.Confined | str:
         """The confinement of a launch whose copy is made; why it is refused when it cannot be."""
         assert self._file is not None
         found, executable = _bwrap()
@@ -460,7 +548,7 @@ class Worker:
             needs,
             place,
             state,
-            self._directory / "e" / f"{name}.sock",
+            sockets,
             self._directory / "egress" / f"{name}.jsonl",
             frame,
             credential,
@@ -484,6 +572,7 @@ class Worker:
         group: _Group,
         made: dict[str, str],
         jail: confined.Confined | None = None,
+        asks: RequestSocket | None = None,
     ) -> None:
         try:  # a round that resumes a session appends to the transcript of the rounds before
             offset = launch.stream_path.stat().st_size
@@ -504,6 +593,8 @@ class Worker:
                 result = backend.run(launch)
         except Exception as exc:  # a launch that could not run is a launch that failed
             result = LaunchResult(label=launch.label, agent=agent, stop=Stop.LAUNCH_FAILED, stderr_tail=f"worker: {exc}")
+        if asks is not None:
+            asks.close()
         ran.set()
         tail.join()
         if jail is not None:

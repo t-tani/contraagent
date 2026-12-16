@@ -10,6 +10,11 @@ the connection ended itself (at its deadline, on a cancel, at a cut) is never re
 is the connection's, and the runner takes no output and no change of it, whatever the worker
 sends after.
 
+The worker also relays the requests of a launch's coding agent (contraagent's MCP server and
+notice hooks on its host): `request` decides which task's such a request is, the launch's own,
+while the launch runs on an open connection, and refuses it once the connection is cut or the
+launch ended.
+
 `Connection` decides and does nothing else: each method returns what it decided, as events in
 the order they happen (`SentLaunch` and `SentCancel` are frames to write to the worker,
 `LaunchEnded` the end the runner gets). The caller writes the frames and wakes the threads that
@@ -187,6 +192,15 @@ class Connection:
         self.closed = True
         events.append(Cut(unresponsive))
         return events
+
+    def request(self, id: int) -> str | None:
+        """The task a request of launch `id` is recorded as of, the launch's own, while the launch
+        runs on an open connection; None (the request is refused) once the connection is cut, and
+        for a launch it never sent, released or ended."""
+        launch = self._find(id)
+        if self.closed or launch is None or launch.stop is not None:
+            return None
+        return launch.key
 
     def tick(self, now: float) -> list[Event]:
         """Each launch past its deadline ends `timeout`, and the worker is asked to stop its group;

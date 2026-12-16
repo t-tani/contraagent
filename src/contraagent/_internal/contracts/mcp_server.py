@@ -30,6 +30,11 @@ runner then finds the question with no answer (`calls.unanswered`) and the task 
 run resumes the session once the answer comes (`contraagent docs tasks`, questions). The stub
 agent asks its scripted questions through the same `Asker`.
 
+A launch on a worker has none of the run's logs: there the worker gives the server a Unix
+socket (`CONTRAAGENT_REQUESTS`), and each tool sends its call to the run through it
+(`remote.requests`), which answers it with this module's `Emitter.emit` and `Asker.ask` on its
+own host, as the session it sent the launch as, and the tool returns that answer.
+
 The protocol is the base protocol of MCP over stdio, one JSON-RPC message per line, and the
 tools of it: `tools/list` and `tools/call`, with `ping`. It uses no tasks extension, no
 elicitation and no sampling, and sends no request or notification of its own. It speaks both
@@ -58,7 +63,7 @@ from pydantic import BaseModel, ValidationError
 from contraagent._internal.backends import plugin_files
 from contraagent._internal.contracts.calls import CallFile, imported_schema
 from contraagent._internal.contracts.contract import describe_errors
-from contraagent._internal.platform import envvars
+from contraagent._internal.platform import envvars, sockets
 from contraagent._internal.runs import emitted, notices
 
 #: The server's name among a launch's MCP servers (agy's launches name it apart, `AgyBackend`).
@@ -135,13 +140,15 @@ class Emitter:
     """The `emit` tool of one session of a task: the call file's `emits`, the session and the
     attempt whose rows it emits."""
 
-    def __init__(self, call: CallFile, *, session: str, attempt: int) -> None:
+    def __init__(self, call: CallFile, *, session: str, attempt: int, relay: str | None = None) -> None:
         if call.emits is None:
             raise ValueError(f"the call file of {call.key} declares no emitted rows (agent_task(emits=))")
         self.call = call
         self.emits = call.emits
         self.session = session
         self.attempt = attempt
+        #: The socket each row goes to the run through, for a launch on a worker; None on the run's host.
+        self.relay = relay
         self._model: type[BaseModel] | str | None = None
         # The log, kept by its place: each emit reads only what was appended since the one before.
         self._log = emitted.EmittedLog(call.emits.log)
@@ -153,7 +160,7 @@ class Emitter:
         when one is missing or the call file declares no emitted rows; `OSError` when the
         call file cannot be read."""
         loaded, session, attempt = cls.read_env(env, call)
-        return cls(loaded, session=session, attempt=attempt)
+        return cls(loaded, session=session, attempt=attempt, relay=env.get(envvars.REQUESTS) or None)
 
     @staticmethod
     def read_env(env: Mapping[str, str], call: str | os.PathLike[str] | None = None) -> tuple[CallFile, str, int]:
@@ -210,7 +217,9 @@ class Emitter:
     def emit(self, arguments: Any) -> Answer:
         """Emit the row `arguments` (`tools/call`): checked under the row's model, then
         appended to the emitted rows log, as the JSON its model gives (by alias), under the
-        cap. Its number, or a refusal that says why."""
+        cap. Its number, or a refusal that says why. On a worker, the run's answer (`relay`)."""
+        if self.relay is not None:
+            return relayed(self.relay, {"op": EMIT, "arguments": arguments}, "The row was not emitted", EMIT)
         model = self.model()
         if isinstance(model, str):
             return Answer(f"The row was not emitted: contraagent cannot check the rows of this task ({model}). Emit no more rows.", True)
@@ -265,13 +274,15 @@ class Asker:
     """The `ask` tool of one session of a task: the call file's `asks`, the session and the
     attempt whose questions it asks."""
 
-    def __init__(self, call: CallFile, *, session: str, attempt: int) -> None:
+    def __init__(self, call: CallFile, *, session: str, attempt: int, relay: str | None = None) -> None:
         if call.asks is None:
             raise ValueError(f"the call file of {call.key} declares no questions (agent_task(asks=))")
         self.call = call
         self.asks = call.asks
         self.session = session
         self.attempt = attempt
+        #: The socket each question goes to the run through, for a launch on a worker; None on the run's host.
+        self.relay = relay
         self._model: type[BaseModel] | str | None = None
         # The log, kept by its place: each question reads only what was appended since the one before.
         self._log = emitted.EmittedLog(call.asks.log)
@@ -282,7 +293,7 @@ class Asker:
         one is missing or the call file declares no questions; `OSError` when the call file
         cannot be read."""
         loaded, session, attempt = Emitter.read_env(env, call)
-        return cls(loaded, session=session, attempt=attempt)
+        return cls(loaded, session=session, attempt=attempt, relay=env.get(envvars.REQUESTS) or None)
 
     def tool(self) -> dict[str, Any]:
         """The `ask` tool as `tools/list` lists it: its `inputSchema` the schema of one question."""
@@ -326,7 +337,9 @@ class Asker:
         (`runs.notices.hand_answer`, recorded the first time) and returned: its JSON, said to be
         flow code's answer to the question, or what an answer with no value means (`NO_VALUE`).
         Else the tool tells the agent to end its turn and to ask again once its session resumes
-        (`NOT_YET`). A refusal says why."""
+        (`NOT_YET`). A refusal says why. On a worker, the run's answer (`relay`)."""
+        if self.relay is not None:
+            return relayed(self.relay, {"op": ASK, "arguments": arguments}, "The question was not asked", ASK)
         model = self.model()
         if isinstance(model, str):
             return Answer(f"The question was not asked: contraagent cannot check the questions of this task ({model}).", True)
@@ -369,6 +382,20 @@ class Asker:
         return Answer(text, False, number, life, answer.text)
 
 
+def relayed(path: str, request: dict[str, Any], undone: str, tool: str) -> Answer:
+    """The run's answer to a tool's call sent through the socket at `path` (`remote.requests`), for
+    a launch on a worker. `undone` begins what the tool says when the call did not reach the run,
+    or the run refused it."""
+    try:
+        reply = sockets.ask(path, request)
+    except (OSError, ValueError) as exc:
+        return Answer(f"{undone}: contraagent could not reach the run ({exc}). Call `{tool}` again.", True)
+    if "refused" in reply:
+        why = reply["refused"]
+        return Answer(f"{undone}: the run takes no more calls of this launch ({why}). Stop: your work on this task is over.", True)
+    return Answer(str(reply.get("text", "")), bool(reply.get("error")))
+
+
 class RequestError(Exception):
     """A request the server answers with a JSON-RPC error."""
 
@@ -407,8 +434,9 @@ class Server:
         loaded, session, attempt = Emitter.read_env(env, call)
         if loaded.emits is None and loaded.asks is None:
             raise ValueError(f"the call file of {loaded.key} declares no emitted rows and no questions (agent_task(emits=, asks=))")
-        emitter = Emitter(loaded, session=session, attempt=attempt) if loaded.emits is not None else None
-        asker = Asker(loaded, session=session, attempt=attempt) if loaded.asks is not None else None
+        relay = env.get(envvars.REQUESTS) or None
+        emitter = Emitter(loaded, session=session, attempt=attempt, relay=relay) if loaded.emits is not None else None
+        asker = Asker(loaded, session=session, attempt=attempt, relay=relay) if loaded.asks is not None else None
         return cls(emitter, asker)
 
     def instructions(self) -> str:

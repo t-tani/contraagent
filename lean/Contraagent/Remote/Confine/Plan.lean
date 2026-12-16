@@ -6,14 +6,15 @@ import Contraagent.Remote.Confine
 Of `compile` and the meaning of a plan's mounts and Landlock rules (`view`, `Plan.allows`):
 
 * `Plan.sees_listed`, `Plan.unlisted_absent` (C2): a path a plan shows is under a shared path,
-  the copy, the state directory, the socket, the new `/tmp`, the new `/proc` or `/dev`, or a
+  the copy, the state directory, the sockets, the new `/tmp`, the new `/proc` or `/dev`, or a
   link's name that leads under a shared path; any other path does not exist in it, but as a
   directory above a mount.
 * `Plan.writes_listed` (C3): a path a plan lets a process write is under `/tmp` or `/dev`, or
   under a writable directory of the copy or the state directory and under no file shown
   read-only.
 * `Plan.readOnly_unwritten` (C4): no plan lets a process write a file it shows read-only.
-* `Plan.only_egress` (C5, the plan's part): the only socket a plan mounts is the egress's, the
+* `Plan.only_egress` (C5, the plan's part): the only sockets a plan mounts are those of the
+  directory of the launch's sockets (its egress's, and the one of its requests to the run), the
   launch has its own network namespace and keeps the descriptors 0, 1 and 2 alone, and the
   egress lets through the confinement's, the worker's and the route's names.
 * `compile_ok_sound`, `compile_error_missing`, `compile_error_misplaced`, `compile_complete`
@@ -182,7 +183,7 @@ def ConfineInput.first (i : ConfineInput) : List Bind :=
   [⟨i.proc, .proc⟩, ⟨i.dev, .dev⟩] ++ i.links.map (fun l => ⟨l.1, .link l.2⟩) ++ i.shared.map (fun p => ⟨p, .readOnly⟩) ++ [⟨i.copy, .readOnly⟩] ++
     i.areas.map (fun w => ⟨i.copy ++ w, .writable⟩) ++ [⟨i.state, .writable⟩, ⟨i.tmp, .fresh⟩]
 
-/-- The mounts after the writable ones: the read-only files again, and the socket. -/
+/-- The mounts after the writable ones: the read-only files again, and the sockets. -/
 def ConfineInput.last (i : ConfineInput) : List Bind :=
   i.readOnly.map (fun f => ⟨i.copy ++ f, .readOnly⟩) ++ [⟨i.socket, .egress⟩]
 
@@ -198,7 +199,7 @@ theorem ConfineInput.last_mode {i : ConfineInput} {b : Bind} (h : b ∈ i.last) 
 
 /-- Each mount of a plan: `/proc` or `/dev` new, a link, a shared path or the copy read-only, a
 writable directory of the copy or the state directory writable, `/tmp` new, a read-only file
-again, or the socket. -/
+again, or the sockets. -/
 theorem ConfineInput.mem_binds {i : ConfineInput} {b : Bind} (h : b ∈ i.binds) :
     (b.path = i.proc ∧ b.mode = .proc) ∨ (b.path = i.dev ∧ b.mode = .dev) ∨
       (∃ l ∈ i.links, b.path = l.1 ∧ b.mode = .link l.2) ∨ (b.path ∈ i.shared ∧ b.mode = .readOnly) ∨ (b.path = i.copy ∧ b.mode = .readOnly) ∨
@@ -250,7 +251,7 @@ theorem ConfineInput.no_rebind_over {i : ConfineInput} {p : HostPath} {b : Bind}
 
 /-! ## What a plan shows and lets a process write -/
 
-/-- C2: what a plan shows is under a shared path, the copy, the state directory or the socket,
+/-- C2: what a plan shows is under a shared path, the copy, the state directory or the sockets,
 or is the launch's new `/tmp`, `/proc` or `/dev`, or a link's name that leads to a path the
 confinement lets the launch read. -/
 theorem Plan.sees_listed {f : List Mechanism} {i : ConfineInput} {pl : Plan} (ok : compile f i = .ok pl)
@@ -434,7 +435,8 @@ theorem Plan.apart_worker {f : List Mechanism} {i : ConfineInput} {pl : Plan} (o
   · rfl
   · exact absurd (apart_not_both (bindsApart b mem host) bcov cov) id
 
-/-- C5, the plan's part: the only socket a plan mounts is the egress's; the launch has its own
+/-- C5, the plan's part: the only sockets a plan mounts are in the directory of the launch's
+sockets (its egress's, and the one of its requests to the run); the launch has its own
 network namespace and keeps the descriptors 0, 1 and 2 alone; and the egress lets through the
 confinement's names, the worker's and the route's. -/
 theorem Plan.only_egress {f : List Mechanism} {i : ConfineInput} {pl : Plan} (ok : compile f i = .ok pl) :

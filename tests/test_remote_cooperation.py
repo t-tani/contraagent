@@ -5,8 +5,9 @@ arrivals of flow code.
 
 Each test runs a kind on a worker on this host (`contraagent worker`, whose `claude` is
 `remote/cooperating/claude`). The worker's agent is told that the run's directory is not on its
-host (FAKE_FOREIGN), as on any other host; a confined kind's launch does not see it anyway. A
-feature that does not reach a task on a worker yet is marked `xfail` with the reason."""
+host (FAKE_FOREIGN), as on any other host; a confined kind's launch does not see it anyway. The
+rows, the questions and the notices a running agent takes reach the run through the worker
+(`remote/requests.py`)."""
 
 from __future__ import annotations
 
@@ -43,35 +44,11 @@ def _cannot_confine() -> str:
 
 CANNOT = _cannot_confine()
 
-#: The features that do not reach a task on a worker yet, by (feature, place), with why.
-_SERVER = (
-    "the launch's MCP config goes to the worker by its content, unchanged: contraagent's server is given the run's call file "
-    "(CONTRAAGENT_CALL) at its path on the run's host, and its rows and answers are the run's emitted/ and notices/ logs, "
-    "of which the worker's copy holds nothing"
-)
-_HIDDEN = "a confined launch sees neither the run's directory nor its call file there, so contraagent's server cannot start"
-_HOOK = (
-    "the notice hook reads the task's notices log at CONTRAAGENT_NOTICES, a path of the run's host that the worker's copy "
-    "does not hold, and finds no notice"
-)
-FAILS: dict[tuple[str, str], str] = {
-    ("emitted", "worker"): _SERVER,
-    ("emitted", "confined"): _HIDDEN,
-    ("ask", "worker"): _SERVER,
-    ("ask", "confined"): _HIDDEN,
-    ("person notice", "worker"): _HOOK,
-    ("person notice", "confined"): "a confined launch does not see the run's notices log, so the notice hook finds no notice",
-}
-
-
-def _places(feature: str) -> list[Any]:
-    out = []
-    for place in ("worker", "confined"):
-        marks = [pytest.mark.xfail(strict=True, reason=FAILS[feature, place])] if (feature, place) in FAILS else []
-        if place == "confined" and CANNOT:
-            marks.append(pytest.mark.skip(reason=CANNOT))
-        out.append(pytest.param(place, marks=marks, id=place))
-    return out
+#: Where a kind runs: on a worker, and confined there (on a host that can confine).
+PLACES = [
+    pytest.param("worker", id="worker"),
+    pytest.param("confined", marks=[pytest.mark.skip(reason=CANNOT)] if CANNOT else [], id="confined"),
+]
 
 
 @pytest.fixture
@@ -137,7 +114,7 @@ def _task(kind: str, **declared: Any) -> Any:
     )
 
 
-@pytest.mark.parametrize("place", _places("emitted"))
+@pytest.mark.parametrize("place", PLACES)
 def test_the_rows_a_task_emits_on_a_worker_reach_flow_code(tmp_path: Path, cache: Path, place: str):
     emitter = _task("emitter", emits=Row)
     rows: list[Row] = []
@@ -154,7 +131,7 @@ def test_the_rows_a_task_emits_on_a_worker_reach_flow_code(tmp_path: Path, cache
     assert rows == [Row(text="a row")], got
 
 
-@pytest.mark.parametrize("place", _places("flow notice"))
+@pytest.mark.parametrize("place", PLACES)
 def test_a_notice_of_flow_code_reaches_the_agent_on_a_worker(tmp_path: Path, cache: Path, place: str):
     noticed = _task("noticed")
     got: list[Summary] = []
@@ -169,7 +146,7 @@ def test_a_notice_of_flow_code_reaches_the_agent_on_a_worker(tmp_path: Path, cac
     assert "use the second file" in got[0].summary
 
 
-@pytest.mark.parametrize("place", _places("person notice"))
+@pytest.mark.parametrize("place", PLACES)
 def test_a_person_s_notice_reaches_a_running_agent_on_a_worker_through_its_hooks(tmp_path: Path, cache: Path, place: str):
     hooked = _task("hooked")
     got: list[Summary] = []
@@ -203,7 +180,7 @@ def test_a_person_s_notice_reaches_a_running_agent_on_a_worker_through_its_hooks
     assert "use the second file" in got[0].summary
 
 
-@pytest.mark.parametrize("place", _places("ask"))
+@pytest.mark.parametrize("place", PLACES)
 def test_a_question_asked_on_a_worker_is_answered_and_the_agent_goes_on(tmp_path: Path, cache: Path, place: str):
     asker = _task("asker", asks=Question, answers=Choice)
     got: list[Summary] = []
@@ -219,7 +196,7 @@ def test_a_question_asked_on_a_worker_is_answered_and_the_agent_goes_on(tmp_path
     assert "the first" in got[0].summary
 
 
-@pytest.mark.parametrize("place", _places("spend cap"))
+@pytest.mark.parametrize("place", PLACES)
 def test_a_launch_on_a_worker_reserves_from_the_run_spend_cap_and_is_charged(tmp_path: Path, cache: Path, place: str):
     spender = _task("spender", max_budget_usd=0.5)
 
@@ -233,7 +210,7 @@ def test_a_launch_on_a_worker_reserves_from_the_run_spend_cap_and_is_charged(tmp
     assert [r.get("charged") for r in rows if "charged" in r] == [0.01]
 
 
-@pytest.mark.parametrize("place", _places("unknown cost"))
+@pytest.mark.parametrize("place", PLACES)
 def test_a_launch_on_a_worker_that_reports_no_cost_is_counted_unknown(tmp_path: Path, cache: Path, place: str):
     free = _task("free")
 
@@ -246,7 +223,7 @@ def test_a_launch_on_a_worker_that_reports_no_cost_is_counted_unknown(tmp_path: 
     assert row["cost_unknown"] == 1 and row["hops"][0]["cost_unknown"] == 1
 
 
-@pytest.mark.parametrize("place", _places("notice outcome"))
+@pytest.mark.parametrize("place", PLACES)
 def test_a_notice_handed_to_an_agent_on_a_worker_has_the_outcome_handed(tmp_path: Path, cache: Path, place: str):
     noticed = _task("noticed")
     outcomes: list[Any] = []
@@ -262,7 +239,7 @@ def test_a_notice_handed_to_an_agent_on_a_worker_has_the_outcome_handed(tmp_path
     assert outcomes == ["handed"]
 
 
-@pytest.mark.parametrize("place", _places("arrivals"))
+@pytest.mark.parametrize("place", PLACES)
 def test_the_results_of_tasks_on_a_worker_arrive_to_flow_code(tmp_path: Path, cache: Path, place: str):
     arriving = _task("arriving")
     seen: list[str] = []

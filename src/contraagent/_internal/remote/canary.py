@@ -100,7 +100,7 @@ def run(home: Path, records: Path, executable: str, host: bwrap.Host) -> Canary:
     base = home / "canary"
     shutil.rmtree(base, ignore_errors=True)
     copy, state, decoy = base / "copy", base / "state", base / "decoy"
-    for d in (copy / "w", copy / "l", state):
+    for d in (copy / "w", copy / "l", state, base / "sockets"):
         d.mkdir(parents=True)
     read_only = copy / "w" / "r"
     read_only.write_text("canary", encoding="utf-8", newline="\n")
@@ -110,7 +110,7 @@ def run(home: Path, records: Path, executable: str, host: bwrap.Host) -> Canary:
         agent="canary",
         copy=host_path(os.path.realpath(copy)),
         state=host_path(os.path.realpath(state)),
-        socket=host_path(os.path.realpath(base)) + ("egress.sock",),
+        socket=host_path(os.path.realpath(base / "sockets")),
         home=host_path(os.path.realpath(home)),
         hidden=(host_path(os.path.realpath(records)), host_path(os.path.realpath(decoy))),
         system=host.system,
@@ -158,7 +158,7 @@ def _run(plan: Plan, given: ConfineInput, executable: str, host: bwrap.Host, rea
 
 def _probe(plan: Plan, given: ConfineInput, executable: str, host: bwrap.Host, read_only: Path, before: str, worker: int) -> Canary:
     copy = Path(render_path(given.copy))
-    gate = Egress(Path(render_path(given.socket)), plan.names, own_addresses(), itself=CANARY_NAME)
+    gate = Egress(Path(render_path(given.egress())), plan.names, own_addresses(), itself=CANARY_NAME)
     gate.start()
     abstract = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     name = f"contraagent-canary-{os.getpid()}-{os.urandom(4).hex()}"
@@ -183,7 +183,7 @@ def _probe(plan: Plan, given: ConfineInput, executable: str, host: bwrap.Host, r
     started = bwrap.command(
         executable,
         bwrap.arguments(plan),
-        bwrap.spec(plan, given.state, given.socket, given.port),
+        bwrap.spec(plan, given.state, given.egress(), given.port),
         [sys.executable, "-I", "-S", str(PROGRAM), json.dumps(spec)],
     )
     try:

@@ -10,10 +10,15 @@ so a launch pays for contraagent only when a notice waits: a log exists once a n
 and also once the task was queued, ended or deferred in a run, mostly with none to hand. The
 take reads the log again under its lock and hands what is pending then. A log that cannot be
 read is left to the take, which says why.
+
+A launch on a worker has no log of the run: there the hook asks the run whether a notice waits,
+through the launch's socket (`CONTRAAGENT_REQUESTS`, `remote.requests`), and the take takes
+them through it too. A socket that cannot be reached is left to the take, which says why.
 """
 
 import json
 import os
+import socket
 import subprocess
 import sys
 
@@ -60,10 +65,47 @@ def pending(path: str, session: str) -> bool:
     )
 
 
+def asked(path: str) -> bool:
+    """Whether the run says that a notice waits for the launch's session, asked through the
+    launch's socket at `path`: one request on a line, one reply on a line, as `platform.sockets`
+    sends them; none when the run refuses the request. A socket that cannot be reached, or a reply
+    that does not read, is said to hold one, so that the take says why."""
+    fd = None
+    try:
+        where = path
+        if len(os.fsencode(path)) > 107:  # longer than an address may be: through its directory
+            fd = os.open(os.path.dirname(path), os.O_PATH | os.O_CLOEXEC)
+            where = f"/proc/self/fd/{fd}/{os.path.basename(path)}"
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(60)
+            sock.connect(where)
+            sock.sendall(b'{"op":"pending"}\n')
+            sock.shutdown(socket.SHUT_WR)
+            data = b""
+            while b"\n" not in data:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+        reply = json.loads(data.split(b"\n", 1)[0])
+        if isinstance(reply, dict) and "refused" in reply:  # the run takes no request of the launch now: nothing to hand
+            return False
+        return not isinstance(reply, dict) or reply.get("pending") is not False
+    except (OSError, ValueError):
+        return True
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
 def main() -> int:
     sys.stdin.read()  # what the agent sends a hook: read, so that its write never fails
+    relay = os.environ.get("CONTRAAGENT_REQUESTS", "")
     log = os.environ.get("CONTRAAGENT_NOTICES", "")
-    if not log or not pending(log, os.environ.get("CONTRAAGENT_SESSION", "")):
+    if relay:
+        if not asked(relay):
+            return 0
+    elif not log or not pending(log, os.environ.get("CONTRAAGENT_SESSION", "")):
         return 0
     return subprocess.run([sys.executable, "-m", "contraagent", "notice", "take", *sys.argv[1:]], stdin=subprocess.DEVNULL).returncode
 

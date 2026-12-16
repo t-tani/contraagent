@@ -104,9 +104,10 @@ A confined launch runs in bubblewrap, in new namespaces, over an empty root. It 
 system directories of the worker's host, the worker's Python and contraagent, the coding
 agent's install, the worker's `read` and its copy read-only; its `write` directories, the
 directory of its output and a state directory of its own (its `HOME`) writable; and a new
-`/tmp`. Before the coding agent starts, contraagent applies Landlock rules to the same paths
-and a seccomp filter, and checks both. The launch reaches the network only through its
-egress, an HTTP proxy that the worker runs for it, which lets through the names of
+`/tmp`. It also sees, read-only, a directory of its own with two sockets: its egress's, and
+the one through which its rows, questions and notices go to the run (see below). Before the
+coding agent starts, contraagent applies Landlock rules to the same paths and a seccomp filter,
+and checks both. The launch reaches the network only through its egress, an HTTP proxy that the worker runs for it, which lets through the names of
 `network`, the worker's and the route's, each at its port, and refuses every address that is
 not global: an address of the worker's host, a private, shared (`100.64.0.0/10`), loopback,
 link-local, unique-local (`fc00::/7`), multicast or reserved one, and an IPv6 address that
@@ -243,7 +244,14 @@ each such path in the prompt, the call file and the environment, is written as i
 the copy, so the coding agent finds every file where its call file says.
 
 While the launch runs, its transcript comes to the run's `streams/` as the agent writes it,
-and the monitor shows it as for any launch. When the worker reports that the launch ended,
+and the monitor shows it as for any launch. The rows the task emits, the questions its agent
+asks, and the notices that its hooks take reach the run while the launch runs, as for a launch
+on this host. The worker gives each launch a socket of its own (`CONTRAAGENT_REQUESTS` in its
+environment), through which contraagent's MCP server and notice hooks send these requests to
+the run. The run records each one in its own logs before it replies, as the session it sent the
+launch as: the agent names no task and no session. A request that comes once the launch has
+ended, or once the connection has ended, is refused and records nothing, and the tool tells the
+agent so. When the worker reports that the launch ended,
 the task's output file comes back to the run's `out/`, and the run checks it there. A
 correction round, or a continuation round, runs in the same copy, in the session of the
 round before it.
@@ -302,7 +310,9 @@ decides. Whatever the worker sends:
   and writes a change only under the task's patterns, in the working directory, over a file
   as it was when the copy was made;
 - the run sends no launch of a task, or in a copy, while the worker has not said that an
-  earlier launch of the same has ended.
+  earlier launch of the same has ended;
+- a request that the worker relays is recorded only for the task and the session of the launch
+  the run sent with that number, and only while that launch runs.
 
 That no process of a launch is left on the worker's host holds while the coding agent cannot
 reach the worker: it cannot stop the worker's process, change its file of records or write to

@@ -35,6 +35,10 @@ SESSION = "CONTRAAGENT_SESSION"
 ATTEMPT = "CONTRAAGENT_ATTEMPT"
 #: The session's mark, which the notices handed to it carry (`runs.notices.told_of`).
 NOTICE_MARK = "CONTRAAGENT_NOTICE_MARK"
+#: For a launch on a worker, the Unix socket through which contraagent's MCP server and notice
+#: hooks send their requests to the run (`remote.requests`), in place of the run's logs, which
+#: the worker's host does not have.
+REQUESTS = "CONTRAAGENT_REQUESTS"
 #: The bash a plugin's hook scripts run under, set where it is not the `bash` on PATH
 #: (on Windows, the one of Git for Windows: `commands.bash`).
 BASH = "CONTRAAGENT_BASH"

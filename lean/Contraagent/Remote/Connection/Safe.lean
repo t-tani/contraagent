@@ -537,21 +537,23 @@ end ConnectionState
 
 /-! ## What a launch was given stays -/
 
-/-- What a later state keeps of a launch: its number and deadline; its end once given, with
-the time the connection waits for its release until and whether the end is the worker's; and
-its release. A launch becomes reported only while it has no end. -/
+/-- What a later state keeps of a launch: its number, its task and its deadline; its end once
+given, with the time the connection waits for its release until and whether the end is the
+worker's; and its release. A launch becomes reported only while it has no end. -/
 structure RemoteLaunch.Keeps (l l' : RemoteLaunch) : Prop where
   id : l'.id = l.id
+  key : l'.key = l.key
   deadline : l'.deadline = l.deadline
   ended : l.stop.isSome = true → l'.stop = l.stop ∧ l'.cutAt = l.cutAt ∧ l'.reported = l.reported
   released : l.released = true → l'.released = true
   reportedFrom : l'.reported = true → l.reported = true ∨ l.stop = none
 
 theorem RemoteLaunch.Keeps.refl (l : RemoteLaunch) : l.Keeps l :=
-  ⟨rfl, rfl, fun _ => ⟨rfl, rfl, rfl⟩, fun r => r, fun r => .inl r⟩
+  ⟨rfl, rfl, rfl, fun _ => ⟨rfl, rfl, rfl⟩, fun r => r, fun r => .inl r⟩
 
 theorem RemoteLaunch.Keeps.trans {l l' l'' : RemoteLaunch} (a : l.Keeps l') (b : l'.Keeps l'') : l.Keeps l'' where
   id := b.id.trans a.id
+  key := b.key.trans a.key
   deadline := b.deadline.trans a.deadline
   ended := fun stopped => by
     obtain ⟨s1, c1, r1⟩ := a.ended stopped
@@ -627,7 +629,7 @@ theorem keeps_receive (f : Ended) (s : ConnectionState) : s.Keeps (s.receive f) 
     · refine .map (fun m => ?_) s.closed (fun cl => cl) _
       by_cases e : (m.id == f.id && !m.released) = true
       · simp only [e, ↓reduceIte]
-        refine ⟨rfl, rfl, fun stopped => ?_, fun _ => rfl, fun r => ?_⟩
+        refine ⟨rfl, rfl, rfl, fun stopped => ?_, fun _ => rfl, fun r => ?_⟩
         · cases h : m.stop
           · rw [h] at stopped; exact absurd stopped (by decide)
           · simp [RemoteLaunch.release, h]
@@ -647,7 +649,7 @@ theorem keeps_cancel (c : ConnectionConfig) (now : Time) (id : LaunchId) (s : Co
       by_cases e : (m.id == id && m.stop.isNone) = true
       · simp only [e, ↓reduceIte]
         simp only [Bool.and_eq_true] at e
-        refine ⟨rfl, rfl, fun stopped => ?_, fun r => r, fun r => .inl r⟩
+        refine ⟨rfl, rfl, rfl, fun stopped => ?_, fun r => r, fun r => .inl r⟩
         rw [Option.isNone_iff_eq_none.mp e.2] at stopped
         exact absurd stopped (by decide)
       · simp only [e, Bool.false_eq_true, ↓reduceIte]
@@ -659,7 +661,7 @@ theorem keeps_cut (cause : CutCause) (s : ConnectionState) : s.Keeps (s.cut caus
   unfold cut
   split
   · exact .refl s
-  · refine Keeps.map (g := RemoteLaunch.lose) (fun m => ⟨rfl, rfl, fun stopped => ?_, fun r => r, fun r => .inl r⟩) true
+  · refine Keeps.map (g := RemoteLaunch.lose) (fun m => ⟨rfl, rfl, rfl, fun stopped => ?_, fun r => r, fun r => .inl r⟩) true
       (fun _ => rfl) _
     cases h : m.stop
     · rw [h] at stopped; exact absurd stopped (by decide)
@@ -671,7 +673,7 @@ theorem keeps_expire (c : ConnectionConfig) (now : Time) (s : ConnectionState) :
   by_cases e : m.overdue now = true
   · simp only [e, ↓reduceIte]
     simp only [RemoteLaunch.overdue, Bool.and_eq_true] at e
-    refine ⟨rfl, rfl, fun stopped => ?_, fun r => r, fun r => .inl r⟩
+    refine ⟨rfl, rfl, rfl, fun stopped => ?_, fun r => r, fun r => .inl r⟩
     rw [Option.isNone_iff_eq_none.mp e.1] at stopped
     exact absurd stopped (by decide)
   · simp only [e, Bool.false_eq_true, ↓reduceIte]
