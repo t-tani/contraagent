@@ -244,7 +244,8 @@ def _notice(args) -> int:
 
     from contraagent._internal.platform import envvars
     from contraagent._internal.runs import layout, notices
-    from contraagent._internal.runs.files import read_rows
+    from contraagent._internal.runs.files import read_document, read_rows
+    from contraagent._internal.runs.source import parse_info
 
     if args.ncmd == "take":  # a notice hook: it never fails its coding agent's turn
         log, session = os.environ.get(envvars.NOTICES, ""), os.environ.get(envvars.SESSION, "")
@@ -278,7 +279,8 @@ def _notice(args) -> int:
     if not text.strip():
         print("a notice needs some text", file=sys.stderr)
         return 2
-    number = notices.send(notices.path_of(run_dir, args.key), text, sender="person")  # under no cap: refused only once the task ended
+    log = notices.path_of(run_dir, args.key, layout.read_format(parse_info(read_document(run_dir / layout.RUN_INFO))))
+    number = notices.send(log, text, sender="person")  # under no cap: refused only once the task ended
     if number is None:
         print(f"{args.key} has ended: the notice is not sent", file=sys.stderr)
         return 1

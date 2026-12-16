@@ -667,14 +667,14 @@ class Run:
         flush_folder(self.runs_dir)  # the run directory's own name
 
     def _check_format(self, info: Mapping[str, Any]) -> None:
-        """Refuse a run directory an earlier attempt left in a run format this release does not
-        read (`RunFormatError`), before its `run.json` is replaced."""
-        found = layout.format_of(info)
-        if found in layout.FORMATS:
+        """Refuse a run directory an earlier attempt left in a run format other than the one this
+        release writes (`RunFormatError`), before its `run.json` is replaced: a release reads the
+        runs of every format of `FORMATS`, and resumes those of `FORMAT` only."""
+        if layout.format_of(info) == layout.FORMAT:
             return
         raise RunFormatError(
-            f"{self.dir} is of run format {info.get('format')!r}; this contraagent reads run format "
-            f"{', '.join(map(str, layout.FORMATS))}: resume it with the contraagent that wrote it, or start a new run id"
+            f"{self.dir} is of run format {info.get('format', 1)!r}; this contraagent resumes run format {layout.FORMAT} only "
+            "(the monitor reads the others): resume it with the contraagent that wrote it, or start a new run id"
         )
 
     def _stop_left(self) -> None:

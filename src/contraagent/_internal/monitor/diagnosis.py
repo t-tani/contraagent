@@ -496,7 +496,7 @@ def _outliers(tasks: list[_Task]) -> list[Sign]:
 
 def _with_transcript(run: _Run, sign: Sign) -> Sign:
     for key in sign.keys:
-        if run.source.stat(run.name, stream := layout.stream(key)) is not None:
+        if run.source.stat(run.name, stream := layout.stream(key, layout.read_format(run.info))) is not None:
             return replace(sign, transcript=stream)
     return sign
 
@@ -568,7 +568,7 @@ def _outputs(run: _Run, key: str) -> dict[str, Any]:
     """The outputs task `key` wrote, by their path under the run directory: a JSON
     document as its value, any other file as its bytes. An output outside the run
     directory is left out: another run may have written it since."""
-    text = run.source.document(run.name, layout.task_entry(layout.CONTRACTS, key))
+    text = run.source.document(run.name, layout.task_entry(layout.CONTRACTS, key, layout.read_format(run.info)))
     root = run.source.dir(run.name)
     if text is None or root is None:
         return {}

@@ -21,7 +21,7 @@ from contraagent.monitor import Monitor, Period
 FIXTURES = Path(__file__).parent / "fixtures" / "runs"
 
 #: A run directory of each format this release reads, by format.
-FORMAT_FIXTURES = {2: FIXTURES / "v2" / "review"}
+FORMAT_FIXTURES = {1: FIXTURES / "v1" / "review", 2: FIXTURES / "v2" / "review"}
 
 
 def test_every_format_read_has_a_fixture():
@@ -49,9 +49,14 @@ def test_the_monitor_reads_a_run_of_each_format(tmp_path, fmt):
     assert states["review-alpha"] == "done" and states["review-gamma"] == "failed"
     assert len(mon.journal("review")[0]) == 7
     for key in states:
-        TypeAdapter(api.TaskDetail).validate_python(mon.task_detail("review", key))
-    for stream in sorted((FORMAT_FIXTURES[fmt] / layout.STREAMS).glob(f"*{layout.STREAM_SUFFIX}")):
-        page, _ = mon.stream("review", stream.name.removesuffix(layout.STREAM_SUFFIX), 0)
+        detail = TypeAdapter(api.TaskDetail).validate_python(mon.task_detail("review", key))
+        # each task's files are found under the names of the run's format: its contract, its transcript
+        assert (FORMAT_FIXTURES[fmt] / layout.task_entry(layout.CONTRACTS, key, fmt)).is_file()
+        assert detail.io is not None and (detail.io.outputs or key == "review-gamma"), key
+        assert (detail.stream is not None) == key.startswith("review-"), key
+    assert layout.task_entry(layout.CONTRACTS, "python:fetch-alpha", 1) != layout.task_entry(layout.CONTRACTS, "python:fetch-alpha", 2)
+    for key in [k for k in states if k.startswith("review-")]:
+        page, _ = mon.stream("review", key, 0)
         assert TypeAdapter(api.StreamPage).validate_python(page).events
     day = date.fromisoformat(json.loads((FORMAT_FIXTURES[fmt] / layout.RUN_INFO).read_text())["started_at"][:10])
     trends = TypeAdapter(api.Trends).validate_python(mon.trends(Period(day, day), stub=True))
@@ -70,7 +75,7 @@ def test_a_run_of_a_newer_format_is_not_resumed_nor_overwritten(tmp_path):
     info = json.loads(info_path.read_text())
     info_path.write_text(json.dumps({**info, "format": layout.FORMAT + 1}))
     before = info_path.read_text()
-    with pytest.raises(RunFormatError, match=rf"run format {layout.FORMAT + 1}; this contraagent reads run format {layout.FORMAT}:"):
+    with pytest.raises(RunFormatError, match=rf"run format {layout.FORMAT + 1}; this contraagent resumes run format {layout.FORMAT} only"):
         Run("review", runs)
     assert info_path.read_text() == before
     # The lock was let go: a later Run of the same id is refused for its format, not its lock.
@@ -87,17 +92,20 @@ def test_a_format_that_is_not_a_positive_whole_number_is_refused(tmp_path, value
         Run("review", runs)
 
 
-def test_a_run_json_without_format_is_format_1_which_is_not_resumed(tmp_path):
-    runs = _runs(tmp_path, layout.FORMAT)
+def test_a_run_of_format_1_is_read_and_not_resumed(tmp_path):
+    """This release reads a run of run format 1, a `run.json` without `format` too, and resumes
+    only runs of the format it writes: it refuses the run, and leaves it as it is."""
+    runs = _runs(tmp_path, 1)
     info_path = runs / "review" / layout.RUN_INFO
     info = json.loads(info_path.read_text())
-    del info["format"]
-    info_path.write_text(json.dumps(info))
-    before = info_path.read_text()
-    assert layout.format_of(info) == 1 and 1 not in layout.FORMATS
-    with pytest.raises(RunFormatError, match="run format None; this contraagent reads run format 2"):
-        Run("review", runs, log=lambda line: None)
-    assert info_path.read_text() == before
+    for held in (info, {k: v for k, v in info.items() if k != "format"}):
+        info_path.write_text(json.dumps(held))
+        before = info_path.read_text()
+        assert layout.format_of(held) == 1 and 1 in layout.FORMATS
+        with pytest.raises(RunFormatError, match=f"run format 1; this contraagent resumes run format {layout.FORMAT} only"):
+            Run("review", runs, log=lambda line: None)
+        assert info_path.read_text() == before
+        assert Monitor(runs).task_detail("review", "python:fetch-alpha")["io"]["outputs"]
 
 
 def test_a_fresh_run_directory_has_no_format_to_refuse(tmp_path):
@@ -105,3 +113,34 @@ def test_a_fresh_run_directory_has_no_format_to_refuse(tmp_path):
     run = Run("r", tmp_path / "runs", log=lambda line: None)
     run.close()
     assert json.loads((run.dir / layout.RUN_INFO).read_text())["format"] == layout.FORMAT
+
+
+@pytest.mark.parametrize("fmt", sorted(FORMAT_FIXTURES))
+def test_every_reader_names_a_task_s_files_by_the_run_s_format(tmp_path, fmt):
+    """A diagnosis, an import of recordings and a person's notice find and name the files of a
+    task as the run's format does: `python:fetch-alpha` is `python_fetch-alpha` in run format 1."""
+    from contraagent._internal.cli import main
+    from contraagent._internal.execution.recording_import import import_recording
+    from contraagent._internal.monitor.diagnosis import diagnose
+    from contraagent._internal.runs import notices
+
+    runs = _runs(tmp_path, fmt)
+    run_dir = runs / "review"
+    for path in [p for p in run_dir.rglob("*") if p.is_file()]:  # the run's working directory is here now
+        path.write_text(path.read_text().replace("/work/review", tmp_path.as_posix()))
+    assert diagnose(run_dir).run == "review"
+    imported = import_recording(run_dir, tmp_path / "rec")
+    assert "python:fetch-alpha" in imported.imported
+    entry = json.loads((tmp_path / "rec" / "fetch" / f"{layout.file_name('python:fetch-alpha')}.json").read_text())
+    assert entry["attempts"][0]["outputs"]  # its output, which its contract under the run's name holds
+    # the run of format 2 closed the task's log as it ended, and the one of format 1 had none
+    assert main(["notice", "send", str(run_dir), "python:fetch-alpha", "Look again."]) == (0 if fmt == 1 else 1)
+    log = run_dir / layout.notices("python:fetch-alpha", fmt)
+    assert log.is_file() and notices.read(log).closed is (fmt == 2)
+
+
+def test_a_reader_names_files_by_the_run_s_format_and_by_this_release_s_without_one():
+    assert layout.read_format({"run_id": "r"}) == 1 and layout.read_format({"format": 1}) == 1
+    assert layout.read_format({"format": 2}) == layout.read_format(None) == layout.read_format({}) == layout.FORMAT
+    assert layout.read_format({"format": 9}) == layout.FORMAT  # a format this release does not read
+    assert layout.file_name("pair:x", 1) == layout.file_name("pair_x", 1) == "pair_x" != layout.file_name("pair:x")

@@ -11,7 +11,8 @@ endpoint of the API would answer, one file per endpoint:
     data/runs/<run>/tasks/<file>.json    /api/runs/<run>/task/<key>, without its `rows` and
                                          `definition` (journal.json and definitions.json hold
                                          them; the export client puts them back); `<file>` is
-                                         `file_name(key)`, the name the run's own files take
+                                         `file_name(key)`, a task's name in run format 2,
+                                         whatever the run's format
     data/runs/<run>/panels/<name>.json   /api/runs/<run>/panels/<name>
     data/trends/panels/<name>.json       /api/trends/panels/<name>: a panel of `scope="trends"`
     data/<file>                          each file of no run in `SITE_FILES` (`trends.json`)

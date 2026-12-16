@@ -128,7 +128,8 @@ class RunRecords:
         """Task `key`'s output file (the first its contract names), as the host that drove
         the run saw it, wherever the monitor reads the run; None when the task declared
         none or its file does not exist. `.text` is its content as text, `.data` as bytes."""
-        return _first_output(self._source, self.id, self._source.document(self.id, layout.task_entry(layout.CONTRACTS, key)))
+        contract = layout.task_entry(layout.CONTRACTS, key, layout.read_format(self._source.info(self.id)))
+        return _first_output(self._source, self.id, self._source.document(self.id, contract))
 
     def dir(self) -> Path | None:
         """The run's directory on this host, for a file that is none of its records and no
@@ -885,6 +886,10 @@ class Monitor:
         """A run's `run.json` ({} for none), read again only when it changed."""
         return trends.run_info(self.source, run, self._infos)
 
+    def _format(self, run: str) -> int:
+        """The run format the files of the run's tasks are named by (`layout.read_format`)."""
+        return layout.read_format(self._info(run))
+
     def _shape(self, run: str) -> dict[TailKey, dict[str, Any]]:
         """A run's `run_shape`, read again only when its plan or its journal changed."""
         sig = (self.source.stat(run, layout.PLAN), self.source.stat(run, layout.JOURNAL))
@@ -1040,7 +1045,7 @@ class Monitor:
         out: list[str] = []
         for n in nodes:
             key = n["key"]
-            log = layout.emitted(key)
+            log = layout.emitted(key, self._format(run))
             if n["state"] == "running" or log not in logs:
                 continue
             rows = emitted.parse(iter_rows(self.source.lines(run, log)[0]))
@@ -1052,7 +1057,7 @@ class Monitor:
             asked = {(r.life, r.number) for r in rows if isinstance(r, emitted.Asked) and r.life == life and r.attempt > done}
             if not asked:
                 continue
-            name = layout.notices(key)
+            name = layout.notices(key, self._format(run))
             size = self.source.size(run, name)
             if not asked <= answered_questions(self._notice_log(run, key)):
                 out.append(key)
@@ -1125,7 +1130,7 @@ class Monitor:
             "launches": launches,
             "definition": defs.get(kind),
             "io": self.task_io(run, key, rows=rows),
-            "stream": key if self.source.size(run, layout.stream(key)) >= 0 else None,
+            "stream": key if self.source.size(run, layout.stream(key, self._format(run))) >= 0 else None,
             "row_extras": row_extras(rows),
             "emitted": self._task_emitted(run, key),
             "notices": self._task_notices(run, key),
@@ -1170,12 +1175,12 @@ class Monitor:
     def stream_size(self, run: str, key: str) -> int:
         """A number that changes whenever task `key`'s transcript grows; -1 while it has
         none. `names.BadName` for a run id or task key that is not a plain name."""
-        return self.source.size(run, layout.stream(check_name(key, "task key")))
+        return self.source.size(run, layout.stream(check_name(key, "task key"), self._format(run)))
 
     async def wait_stream(self, run: str, key: str, beyond: int, timeout: float) -> int:
         """Wait until task `key`'s transcript has grown past `beyond` (a value `stream_size`
         returned), or `timeout` seconds; return its `stream_size` then."""
-        return await self.source.wait(run, layout.stream(check_name(key, "task key")), beyond, timeout)
+        return await self.source.wait(run, layout.stream(check_name(key, "task key"), self._format(run)), beyond, timeout)
 
     def stream(self, run: str, key: str, since: int, limit: int = 1500) -> tuple[dict[str, Any], int]:
         """A page of task `key`'s normalized transcript events.
@@ -1194,7 +1199,7 @@ class Monitor:
         after the last line the page read: where the next page starts. The page stops at
         `limit` events or `PAGE_BYTES`, so that offset can be less than `total`. A last
         line still being written (no newline yet) is not read (`RunSource.lines`)."""
-        log = layout.stream(check_name(key, "task key"))
+        log = layout.stream(check_name(key, "task key"), self._format(run))
         start = since or 0
         size = self.source.size(run, log)
         if size < 0:
@@ -1253,7 +1258,7 @@ class Monitor:
         life's end as it is then, the questions it asked there, and the position after the
         last complete line read: what the run feed sends of a growing log
         (`api.EmittedMessage`), and the questions it joins to their answers (`api.AsksMessage`)."""
-        log = layout.emitted(check_name(key, "task key"))
+        log = layout.emitted(check_name(key, "task key"), self._format(run))
         lines, after = self.source.lines_at(run, log, at)
         rows = emitted.parse(iter_rows(lines))
         lives = emitted_lives(rows) if self._emits_rows(run, key) else []
@@ -1264,14 +1269,14 @@ class Monitor:
         (`emits`), as for a kind that only asks questions, whose emitted rows log holds lives
         and questions but no row; true when no call file says (a Python task's)."""
         try:
-            call = json.loads(self.source.document(run, layout.task_entry(layout.CALLS, key)) or "null")
+            call = json.loads(self.source.document(run, layout.task_entry(layout.CALLS, key, self._format(run))) or "null")
         except ValueError:
             return True
         return not isinstance(call, dict) or "emits" not in call or call["emits"] is not None
 
     def _notice_log(self, run: str, key: str) -> notices.NoticeLog:
         """Task `key`'s notices log as it is now; an empty one when there is none."""
-        lines, _ = self.source.lines(run, layout.notices(check_name(key, "task key")))
+        lines, _ = self.source.lines(run, layout.notices(check_name(key, "task key"), self._format(run)))
         return notices.parse(list(iter_rows(lines)))
 
     def _task_asks(self, run: str, key: str) -> list[dict[str, Any]]:
@@ -1301,10 +1306,11 @@ class Monitor:
             changed = plan is not last_plan
             due = not changed and at - looked >= ENDED_NOTICES_S and bool(self.liveness.snapshot(run).get("alive"))
             keys: dict[str, tuple[str, bool]] = {}
+            run_format = self._format(run)
             for node in plan["nodes"]:
                 key = node.get("key")
                 if isinstance(key, str) and key:
-                    keys.setdefault(layout.file_name(key), (key, node.get("state") in ("pending", "running", "asked")))
+                    keys.setdefault(layout.file_name(key, run_format), (key, node.get("state") in ("pending", "running", "asked")))
             out, now = [], {}
             for log in self.source.logs(run):
                 folder, _, file = log.partition("/")
@@ -1409,7 +1415,7 @@ class Monitor:
         running: frozenset[str] = frozenset()
         for key in dict.fromkeys(keys):
             try:
-                text = self.source.document(run, layout.task_entry(layout.CONTRACTS, key))
+                text = self.source.document(run, layout.task_entry(layout.CONTRACTS, key, self._format(run)))
             except BadName:
                 continue
             rows = parse_rows([text]) if text else []
@@ -1545,7 +1551,7 @@ class Monitor:
         """What the task was given: the call file's params (every value, a value
         from an earlier task included), else the contract record's scalar ones."""
         try:
-            params = json.loads(self.source.document(run, layout.task_entry(layout.CALLS, key)) or "").get("params")
+            params = json.loads(self.source.document(run, layout.task_entry(layout.CALLS, key, self._format(run))) or "").get("params")
         except (ValueError, AttributeError):
             return fallback
         return params if isinstance(params, dict) else fallback

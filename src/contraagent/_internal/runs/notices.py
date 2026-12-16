@@ -305,9 +305,9 @@ class NoticeLog:
         return None
 
 
-def path_of(run_dir: str | os.PathLike[str], key: str) -> Path:
-    """The notices log of task `key` in `run_dir`."""
-    return Path(run_dir) / layout.notices(key)
+def path_of(run_dir: str | os.PathLike[str], key: str, format: int = layout.FORMAT) -> Path:
+    """The notices log of task `key` in `run_dir`, a run of run format `format`."""
+    return Path(run_dir) / layout.notices(key, format)
 
 
 def parse(rows: Sequence[Mapping]) -> NoticeLog:

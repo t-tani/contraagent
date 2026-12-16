@@ -31,6 +31,7 @@ from contraagent._internal.hub.store import BlobStore, HubStore, PrunedRun
 from contraagent._internal.hub.streams import MemoryStreamLogs, StreamLogs, is_stream
 from contraagent._internal.runs import layout, times
 from contraagent._internal.runs.files import iter_rows
+from contraagent._internal.runs.source import parse_info
 from contraagent._internal.runs.times import now_iso, parse_iso
 
 log_ = logging.getLogger(__name__)
@@ -116,8 +117,9 @@ class Hub:
             logs[chunk.log], durable[chunk.log] = held.held, held.durable
         for chunk in rest.logs:
             if chunk.log == layout.JOURNAL:
+                run_format = layout.read_format(parse_info(self.store.document(name, layout.RUN_INFO)))
                 for key in _ended_tasks(chunk):
-                    self.streams.close(name, uid, layout.stream(key))
+                    self.streams.close(name, uid, layout.stream(key, run_format))
         return Accepted(logs=logs, durable=durable)
 
     def heartbeat(self, heartbeat: Heartbeat) -> HeartbeatAck:

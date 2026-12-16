@@ -160,9 +160,9 @@ class Asked:
     at: str
 
 
-def path_of(run_dir: str | os.PathLike[str], key: str) -> Path:
-    """The emitted rows log of task `key` in `run_dir`."""
-    return Path(run_dir) / layout.emitted(key)
+def path_of(run_dir: str | os.PathLike[str], key: str, format: int = layout.FORMAT) -> Path:
+    """The emitted rows log of task `key` in `run_dir`, a run of run format `format`."""
+    return Path(run_dir) / layout.emitted(key, format)
 
 
 def _whole(value: object) -> TypeGuard[int]:

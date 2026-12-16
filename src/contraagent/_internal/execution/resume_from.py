@@ -109,11 +109,11 @@ class EarlierRun:
             raise EarlierRunError(f"cannot read {(self.dir / layout.RUN_INFO).as_posix()} ({type(exc).__name__}: {exc})") from exc
         except ValueError as exc:
             raise EarlierRunError(f"{self.dir / layout.RUN_INFO} does not read: {exc}") from None
-        if not isinstance(info, dict) or layout.format_of(info) not in layout.FORMATS:
-            found = info.get("format") if isinstance(info, dict) else None
+        if not isinstance(info, dict) or layout.format_of(info) != layout.FORMAT:
+            found = info.get("format", 1) if isinstance(info, dict) else None
             raise EarlierRunError(
-                f"{self.dir} is of run format {found!r}; this contraagent reads run format "
-                f"{', '.join(map(str, layout.FORMATS))}: resume from it with the contraagent that wrote it"
+                f"{self.dir} is of run format {found!r}; this contraagent resumes from run format {layout.FORMAT} only "
+                "(the monitor reads the others): resume from it with the contraagent that wrote it"
             )
         return info
 

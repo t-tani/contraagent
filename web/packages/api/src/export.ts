@@ -38,8 +38,9 @@ const NOT_PORTABLE = /[<>:"|?*]|[. ]$|^(CON|PRN|AUX|NUL|COM[0-9\u00b9\u00b2\u00b
 const NAME_LENGTH = 96;
 
 /**
- * The name task `key`'s files take in a run directory and in an export, without a
- * suffix, one to one with the key (Python's `file_name`, `runs/layout.py`): a key of
+ * The name task `key`'s files take in an export, whatever the format of the run it holds,
+ * and in a run directory of run format 2, without a suffix, one to one with the key
+ * (Python's `file_name`, `runs/layout.py`): a key of
  * lowercase letters, digits, `-`, `_` and `.`, of at most 96 characters, that is a file
  * name on every system is its own name; any other key is its readable part, every
  * character but a letter, a digit, `-`, `_` and `.` turned into `_`, as are a leading `.`

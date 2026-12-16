@@ -46,15 +46,16 @@ import socket
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from contraagent._internal.runs.names import is_plain, is_portable, portable
+from contraagent._internal.runs.names import is_plain, is_portable, portable, safe_chars
 
 #: The run format of a run directory this release writes, as `run.json` records it (`format`):
 #: this layout and the schemas of its records (`contraagent/docs/schemas/`). It goes up
 #: by one when a record changes in a way a reader of the run format before cannot read.
 FORMAT = 2
 
-#: The run formats this release reads; a run directory of another is not resumed.
-FORMATS = (2,)
+#: The run formats this release reads: the monitor, an export, a relay and a hub read a run of
+#: each, its tasks' files named by its format (`file_name`). A run is resumed only in `FORMAT`.
+FORMATS = (1, 2)
 
 RUN_INFO = "run.json"
 JOURNAL = "journal.jsonl"
@@ -121,8 +122,11 @@ _OWN_NAME = re.compile(r"[a-z0-9._-]+")
 NAME_LENGTH = 96
 
 
-def file_name(key: str) -> str:
-    """The name task `key`'s files take, without a suffix, one to one with the key on every
+def file_name(key: str, format: int = FORMAT) -> str:
+    """The name task `key`'s files take in a run of run format `format`, without a suffix. Of
+    run format 1, `key` with every character but a letter, a digit, `-`, `_` and `.` turned into
+    `_`, as are a leading `.` and each `..` (`names.safe_chars`), which two keys can share. Of
+    run format 2, one to one with the key on every
     operating system, those where two names that differ only in case name one file (macOS,
     Windows) too. A key of lowercase letters, digits, `-`, `_` and `.`, of at most `NAME_LENGTH`
     characters, that is a file name everywhere (`names.is_portable`: no leading `.`, no `..`, no
@@ -132,6 +136,8 @@ def file_name(key: str) -> str:
     `python_fetch-alpha~8ff93308`. A name of its own holds no `~`, and the readable part of a
     name with a hash holds none, so two keys share a name only when their hashes do and their
     readable parts are one name in some case."""
+    if format == 1:
+        return safe_chars(key)
     if len(key) <= NAME_LENGTH and _OWN_NAME.fullmatch(key) and is_portable(key):
         return key
     return f"{portable(key)[:NAME_LENGTH]}~{key_hash(key)}"
@@ -147,19 +153,19 @@ def key_hash(key: str) -> str:
     return f"{h:08x}"
 
 
-def stream(key: str) -> str:
-    """The transcript log of task `key`, relative to the run directory."""
-    return f"{STREAMS}/{file_name(key)}{STREAM_SUFFIX}"
+def stream(key: str, format: int = FORMAT) -> str:
+    """The transcript log of task `key`, relative to the directory of a run of run format `format`."""
+    return f"{STREAMS}/{file_name(key, format)}{STREAM_SUFFIX}"
 
 
-def notices(key: str) -> str:
-    """The notices log of task `key` (`runs.notices`), relative to the run directory."""
-    return f"{NOTICES}/{file_name(key)}.jsonl"
+def notices(key: str, format: int = FORMAT) -> str:
+    """The notices log of task `key` (`runs.notices`), relative to the directory of a run of run format `format`."""
+    return f"{NOTICES}/{file_name(key, format)}.jsonl"
 
 
-def emitted(key: str) -> str:
-    """The emitted rows log of task `key` (`runs.emitted`), relative to the run directory."""
-    return f"{EMITTED}/{file_name(key)}.jsonl"
+def emitted(key: str, format: int = FORMAT) -> str:
+    """The emitted rows log of task `key` (`runs.emitted`), relative to the directory of a run of run format `format`."""
+    return f"{EMITTED}/{file_name(key, format)}.jsonl"
 
 
 def stream_name(log: str) -> str | None:
@@ -182,10 +188,10 @@ def task_log_name(log: str) -> str | None:
     return None
 
 
-def task_entry(folder: str, key: str) -> str:
+def task_entry(folder: str, key: str, format: int = FORMAT) -> str:
     """The document of task `key` in `folder` (`contracts/<file_name(key)>.json`), relative
-    to the run directory."""
-    return entry(folder, file_name(key))
+    to the directory of a run of run format `format`."""
+    return entry(folder, file_name(key, format))
 
 
 def entry(folder: str, name: str) -> str:
@@ -214,6 +220,14 @@ def pipeline_log(name: str) -> str:
 def pipeline_document(name: str) -> str:
     """The pipeline document `name`, `pipeline/<name>.json`, relative to the run directory."""
     return entry(PIPELINE, pipeline_name(name))
+
+
+def read_format(info: Mapping | None) -> int:
+    """The run format a reader names the files of a task by (`file_name`), of the run whose
+    `run.json` holds `info`: its run format when this release reads it (`FORMATS`); `FORMAT` for
+    a run with no `run.json` yet, and for one this release does not read."""
+    found = format_of(info) if info else None
+    return found if found in FORMATS else FORMAT
 
 
 def format_of(info: Mapping) -> int | None:
