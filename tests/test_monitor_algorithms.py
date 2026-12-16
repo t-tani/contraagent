@@ -10,6 +10,7 @@ import random
 import pytest
 
 from contraagent._internal.monitor import core
+from contraagent._internal.runs import layout
 from contraagent._internal.runs.files import parse_rows
 from contraagent._internal.runs.procs import ProcLiveness
 from contraagent.monitor import DirectorySource, Monitor, RunFile
@@ -80,7 +81,7 @@ def write_log(path, lines):
 def test_a_log_read_on_is_the_log_read_whole(tmp_path):
     runs = tmp_path / "runs"
     (runs / "r").mkdir(parents=True)
-    (runs / "r" / "run.json").write_text(json.dumps({"run_id": "r", "run_uid": "u", "format": 1}), encoding="utf-8")
+    (runs / "r" / "run.json").write_text(json.dumps({"run_id": "r", "run_uid": "u", "format": layout.FORMAT}), encoding="utf-8")
     log = runs / "r" / "journal.jsonl"
     rows = [json.dumps({"key": f"k{i}", "ts": str(i)}) for i in range(5)]
     write_log(log, [rows[0], "not json", rows[1]])
@@ -114,7 +115,7 @@ def test_a_log_read_on_is_the_log_read_whole(tmp_path):
 def test_a_file_s_view_from_its_start_is_its_view_from_the_whole_file(tmp_path, content):
     runs = tmp_path / "runs"
     (runs / "r").mkdir(parents=True)
-    (runs / "r" / "run.json").write_text(json.dumps({"run_id": "r", "cwd": str(tmp_path), "format": 1}), encoding="utf-8")
+    (runs / "r" / "run.json").write_text(json.dumps({"run_id": "r", "cwd": str(tmp_path), "format": layout.FORMAT}), encoding="utf-8")
     (tmp_path / "out.json").write_bytes(content)
     monitor = Monitor(runs)
     for rows in (False, True):
@@ -145,11 +146,12 @@ def test_the_live_runs_share_one_scan_of_the_host(tmp_path, monkeypatch):
     runs = tmp_path / "runs"
     for run in ("a", "b"):
         (runs / run).mkdir(parents=True)
-        (runs / run / "run.json").write_text(json.dumps({"run_id": run, "pid": 1, "format": 1}), encoding="utf-8")
+        (runs / run / "run.json").write_text(json.dumps({"run_id": run, "pid": 1, "format": layout.FORMAT}), encoding="utf-8")
     liveness = ProcLiveness(runs)
     first = liveness.snapshot("a")
     assert liveness.snapshot("a") is first
     liveness.snapshot("b")
     assert len(scans) == 1
-    (runs / "a" / "run.json").write_text(json.dumps({"run_id": "a", "pid": 1, "format": 1, "finished_at": "x"}), encoding="utf-8")
+    info = {"run_id": "a", "pid": 1, "format": layout.FORMAT, "finished_at": "x"}
+    (runs / "a" / "run.json").write_text(json.dumps(info), encoding="utf-8")
     assert liveness.snapshot("a") is not first  # its run.json changed: seen at once

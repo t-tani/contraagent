@@ -157,4 +157,4 @@ with no aliases or shims.
   `ContraagentDeprecationWarning` for two minor releases, through `migration()` in
   `_internal/public.py`). A run record change that the current reader cannot read
   raises `FORMAT` in `_internal/runs/layout.py` and adds a fixture beside
-  `tests/fixtures/runs/v1/`; the monitor reads every format in `FORMATS`.
+  `tests/fixtures/runs/v2/`; the monitor reads every format in `FORMATS`.

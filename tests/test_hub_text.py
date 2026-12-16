@@ -84,7 +84,7 @@ def runs(tmp_path) -> Path:
     root = tmp_path / "runs"
     for run in ("a", "z"):
         (root / run / layout.STREAMS).mkdir(parents=True)
-        info = {"run_id": run, "run_uid": f"uid-{run}", "format": 1, "finished_at": "2026-10-13T00:00:00+00:00"}
+        info = {"run_id": run, "run_uid": f"uid-{run}", "format": layout.FORMAT, "finished_at": "2026-10-13T00:00:00+00:00"}
         (root / run / layout.RUN_INFO).write_text(json.dumps(info), encoding="utf-8")
         row = {"key": f"k-{run}", "kind": "k", "ok": True, "stop": "completed", "ts": "2026-10-13T00:00:00+00:00"}
         (root / run / layout.JOURNAL).write_bytes(json.dumps(row).encode() + b"\n")

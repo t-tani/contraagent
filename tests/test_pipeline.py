@@ -421,7 +421,7 @@ def test_a_resumed_run_removes_the_in_flight_markers_an_earlier_attempt_left(tmp
     inflight_marker(run, "python:crashed", pid=os.getpid(), start_ticks=processes.start_ticks(os.getpid()))
     run.close()
     unlocked = Run("r1", tmp_path / "runs", lock=False, log=lambda line: None)  # holds no lock: leaves them
-    assert [p.name for p in (unlocked.dir / layout.INFLIGHT).iterdir()] == ["python_crashed.json"]
+    assert [p.name for p in (unlocked.dir / layout.INFLIGHT).iterdir()] == [f"{layout.file_name('python:crashed')}.json"]
     resumed = Run("r1", tmp_path / "runs", log=lambda line: None)
     assert list((resumed.dir / layout.INFLIGHT).iterdir()) == []
     assert Monitor(resumed.runs_dir).procs("r1")["python_tasks"] == []

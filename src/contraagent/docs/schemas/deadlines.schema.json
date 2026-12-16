@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$comment": "One line of `deadlines.jsonl` in a run directory of run format 1.",
+  "$comment": "One line of `deadlines.jsonl` in a run directory of run format 2.",
   "description": "One line of `runs/<run>/deadlines.jsonl`, the run's deadlines log (`runs.arrivals`): the\nflow call `call` made its `number`-th deadline (`contraagent.deadline`), which passes at `time`\nby the wall clock. The run appends it before flow code gets the deadline, and none for a\ndeadline whose time the log holds; a reader takes the first line of a deadline, and a resume\ngives a deadline made again that time. A reader passes over a line of another shape.",
   "properties": {
     "call": {

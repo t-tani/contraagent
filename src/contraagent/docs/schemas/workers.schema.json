@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$comment": "One line of `workers.jsonl` in a run directory of run format 1.",
+  "$comment": "One line of `workers.jsonl` in a run directory of run format 2.",
   "$defs": {
     "CanaryItem": {
       "description": "One item of a worker's canary: what it checks, the mechanism that answers it, the outcomes\nit passes with, the outcome it gave, and whether it passed.",

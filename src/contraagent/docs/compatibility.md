@@ -113,9 +113,13 @@ through the monitor's API, which is public.
 | `streams/<file>.stream.jsonl` | each agent task's transcript | the path only: the lines are the coding agent's |
 | `trends.json` | the monitor's digest of a finished run, made again from the logs whenever they change | no |
 
-In a path, `<key>` is the task's key with every character but a letter, a digit, `-`,
-`_` and `.` made `_`: the rows of `python:fetch_pages-api` are in
-`emitted/python_fetch_pages-api.jsonl`.
+In a path, `<key>` is the task's file name, one for each key on every operating system. A key
+of lowercase letters, digits, `-`, `_` and `.`, of at most 96 characters, that is a file name
+on every system is its own file name: the rows of `review-api` are in `emitted/review-api.jsonl`.
+Any other key is its readable part, every character but a letter, a digit, `-`, `_` and `.`
+made `_`, then `~` and 8 hexadecimal digits of a hash of the key: the rows of
+`python:fetch_pages-api` are in `emitted/python_fetch_pages-api~d385beeb.jsonl`. Read a task's
+key from the records, such as `plan.jsonl`, not from a file name.
 
 Beside the run directory, `runs/<run>.lock` is the run lock, and a relay keeps its
 place in `<runs-dir>.relay.json` ([the hub](hub.md)); neither is public. A
@@ -126,7 +130,7 @@ What contraagent writes outside these is listed in
 ## Run formats and schemas
 
 `run.json` names the run format of its run directory: `format`, a whole number.
-This release writes run format 1 and reads run format 1. A `run.json` without
+This release writes run format 2 and reads run format 2. A `run.json` without
 `format` is of run format 1.
 
 | File | JSON Schema (in `schemas/`) |

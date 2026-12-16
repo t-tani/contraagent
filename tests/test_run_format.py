@@ -21,7 +21,7 @@ from contraagent.monitor import Monitor, Period
 FIXTURES = Path(__file__).parent / "fixtures" / "runs"
 
 #: A run directory of each format this release reads, by format.
-FORMAT_FIXTURES = {1: FIXTURES / "v1" / "review"}
+FORMAT_FIXTURES = {2: FIXTURES / "v2" / "review"}
 
 
 def test_every_format_read_has_a_fixture():
@@ -70,7 +70,7 @@ def test_a_run_of_a_newer_format_is_not_resumed_nor_overwritten(tmp_path):
     info = json.loads(info_path.read_text())
     info_path.write_text(json.dumps({**info, "format": layout.FORMAT + 1}))
     before = info_path.read_text()
-    with pytest.raises(RunFormatError, match=rf"run format {layout.FORMAT + 1}; this contraagent reads run format 1"):
+    with pytest.raises(RunFormatError, match=rf"run format {layout.FORMAT + 1}; this contraagent reads run format {layout.FORMAT}:"):
         Run("review", runs)
     assert info_path.read_text() == before
     # The lock was let go: a later Run of the same id is refused for its format, not its lock.
@@ -87,13 +87,21 @@ def test_a_format_that_is_not_a_positive_whole_number_is_refused(tmp_path, value
         Run("review", runs)
 
 
-def test_a_run_json_without_format_is_format_1(tmp_path):
-    runs = _runs(tmp_path, 1)
+def test_a_run_json_without_format_is_format_1_which_is_not_resumed(tmp_path):
+    runs = _runs(tmp_path, layout.FORMAT)
     info_path = runs / "review" / layout.RUN_INFO
     info = json.loads(info_path.read_text())
     del info["format"]
     info_path.write_text(json.dumps(info))
-    run = Run("review", runs, log=lambda line: None)
+    before = info_path.read_text()
+    assert layout.format_of(info) == 1 and 1 not in layout.FORMATS
+    with pytest.raises(RunFormatError, match="run format None; this contraagent reads run format 2"):
+        Run("review", runs, log=lambda line: None)
+    assert info_path.read_text() == before
+
+
+def test_a_fresh_run_directory_has_no_format_to_refuse(tmp_path):
+    (tmp_path / "runs" / "r").mkdir(parents=True)  # made, and no run.json written yet
+    run = Run("r", tmp_path / "runs", log=lambda line: None)
     run.close()
-    resumed = json.loads(info_path.read_text())
-    assert resumed["format"] == 1 and resumed["run_uid"] == info["run_uid"]
+    assert json.loads((run.dir / layout.RUN_INFO).read_text())["format"] == layout.FORMAT

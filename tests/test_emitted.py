@@ -15,7 +15,7 @@ from contraagent._internal.runs.files import read_rows
 
 def test_each_change_appends_one_row_of_its_own_shape(tmp_path):
     log = emitted.path_of(tmp_path, "survey/a")
-    assert log == tmp_path / "emitted" / "survey_a.jsonl" and layout.EMITTED in layout.OWN
+    assert log == tmp_path / "emitted" / f"{layout.file_name('survey/a')}.jsonl" and layout.EMITTED in layout.OWN
     assert emitted.begin(log, "fp1") == 0 and emitted.began_with(log) == "fp1"
     assert emitted.emit(log, {"id": "f1", "summary": "défaut"}, max_emitted=None, attempt=0, session="0.a") == 0
     assert emitted.emit(log, ["any", 1], max_emitted=None, attempt=1, session="1.b") == 1

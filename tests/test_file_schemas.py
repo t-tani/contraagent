@@ -21,7 +21,7 @@ from contraagent._internal.routing.config_schema import DefaultsTable, PipelineF
 from contraagent._internal.runs import layout
 from contraagent.testing import StubAgent, fails, writes_example
 
-FIXTURE = Path(__file__).parent / "fixtures" / "runs" / "v1" / "review"
+FIXTURE = Path(__file__).parent / "fixtures" / "runs" / "v2" / "review"
 REGENERATE = "uv run python -m contraagent._internal.execution.file_schemas"
 
 
@@ -171,14 +171,16 @@ def test_what_a_run_writes_holds_to_the_schemas(tmp_path):
     stub = StubAgent({"check-b": fails()}, default=writes_example())
     report = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, stub=stub).run(_flow, units=["a", "b"])
     assert (report.run_dir / layout.LAUNCHES).read_text()
-    assert _check_run(report.run_dir) == [
-        "emitted/check-a.jsonl",
-        "emitted/check-b.jsonl",
-        "notices/check-a.jsonl",
-        "notices/check-b.jsonl",
-        "notices/python_double-a.jsonl",
-        "notices/python_double-b.jsonl",
-    ]
+    assert _check_run(report.run_dir) == sorted(
+        [
+            layout.emitted("check-a"),
+            layout.emitted("check-b"),
+            layout.notices("check-a"),
+            layout.notices("check-b"),
+            layout.notices("python:double-a"),
+            layout.notices("python:double-b"),
+        ]
+    )
     logs = sorted((report.run_dir / layout.NOTICES).glob("*.jsonl"))
     lines = [json.loads(line) for path in logs for line in path.read_text().splitlines()]
     assert {"refused", "closed"} <= {key for line in lines for key in line}

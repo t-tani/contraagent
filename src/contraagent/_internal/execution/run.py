@@ -619,8 +619,10 @@ class Run:
         cut (`_close_cut_cancels`) before it clears the in-flight markers (`_clear_inflight`)."""
         if fresh:  # rows another process wrote before this one held the lock
             self._refuse_existing(self.journal.read())
-        previous = self._info() or {}
-        self._check_format(previous)
+        found = self._info()
+        if found is not None:  # a run directory with no `run.json` has no format yet
+            self._check_format(found)
+        previous = found or {}
         if lock:
             self._end_cut_lines()
             self._close_notices_left(queued=not fresh)

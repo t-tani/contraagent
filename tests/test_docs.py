@@ -16,6 +16,7 @@ import pytest
 from contraagent import CheckReport, PipelineConfig
 from contraagent._internal import docs
 from contraagent._internal.cli import main
+from contraagent._internal.runs import layout
 from contraagent.backends import ClaudeBackend, OmpBackend
 from contraagent.engine import RoutingPlan
 from contraagent.plugins import Plugin
@@ -929,7 +930,9 @@ def test_the_pages_example_goes_on_from_the_pages_its_first_attempt_emitted(tmp_
     rows = [r for r in _journal(report.run_dir) if r["key"] == "python:fetch_pages-api"]
     assert [(r["attempt"], r["stop"]) for r in rows] == [(0, "error"), (1, "completed")]
     assert sorted(launch.unit for launch in agent.launches) == ["api-1", "api-2", "api-3"]  # each page once
-    emitted = [json.loads(line) for line in (report.run_dir / "emitted" / "python_fetch_pages-api.jsonl").read_text().splitlines()]
+    log = report.run_dir / layout.emitted("python:fetch_pages-api")
+    assert log.name == "python_fetch_pages-api~d385beeb.jsonl"  # as docs/compatibility.md says
+    emitted = [json.loads(line) for line in log.read_text().splitlines()]
     assert [(r["seq"], r["attempt"]) for r in emitted if "seq" in r] == [(0, 0), (1, 1), (2, 1)]
 
 

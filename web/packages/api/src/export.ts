@@ -30,16 +30,43 @@ export interface ExportClientOptions {
 
 const seg = encodeURIComponent;
 
+/** A key that is a name of its own (`taskFileName`): lowercase letters, digits, `-`, `_` and `.`. */
+const OWN_NAME = /^[a-z0-9._-]+$/;
+/** What Windows refuses in a file name: one of `<>:"|?*`, a trailing `.` or space, a device name. */
+const NOT_PORTABLE = /[<>:"|?*]|[. ]$|^(CON|PRN|AUX|NUL|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(\.|$)/i;
+/** The most characters of a key that is a name of its own, and of the readable part of a name with a hash. */
+const NAME_LENGTH = 96;
+
 /**
  * The name task `key`'s files take in a run directory and in an export, without a
- * suffix: `key` with every character but a letter, a digit, `-`, `_` and `.` turned
- * into `_`, as are a leading `.` and each `..` (Python's `file_name`, `runs/layout.py`).
+ * suffix, one to one with the key (Python's `file_name`, `runs/layout.py`): a key of
+ * lowercase letters, digits, `-`, `_` and `.`, of at most 96 characters, that is a file
+ * name on every system is its own name; any other key is its readable part, every
+ * character but a letter, a digit, `-`, `_` and `.` turned into `_`, as are a leading `.`
+ * and each `..`, cut to 96 characters, then `~` and the key's hash (`keyHash`).
  */
 export function taskFileName(key: string): string {
-  const name = Array.from(key, (ch) => (/^[\p{L}\p{N}._-]$/u.test(ch) ? ch : '_'))
+  if (key.length <= NAME_LENGTH && OWN_NAME.test(key) && !/\.\./.test(key) && !key.startsWith('.') && !NOT_PORTABLE.test(key)) {
+    return key;
+  }
+  return `${portable(key).slice(0, NAME_LENGTH)}~${keyHash(key)}`;
+}
+
+/** The 32-bit FNV-1a hash of `key`'s UTF-8, as 8 lowercase hexadecimal digits (Python's `key_hash`). */
+function keyHash(key: string): string {
+  let h = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(key)) h = Math.imul(h ^ byte, 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, '0');
+}
+
+/** `key` with every character but a letter, a digit, `-`, `_` and `.` turned into `_`, made a file name on every system (Python's `names.portable`). */
+function portable(key: string): string {
+  let name = Array.from(key, (ch) => (/^[\p{L}\p{N}._-]$/u.test(ch) ? ch : '_'))
     .join('')
     .replace(/\.\.+/g, (m) => '_'.repeat(m.length));
-  return name.startsWith('.') ? `_${name.slice(1)}` : name || '_';
+  name = name.startsWith('.') ? `_${name.slice(1)}` : name || '_';
+  if (name.endsWith('.')) name = `${name.slice(0, -1)}_`;
+  return NOT_PORTABLE.test(name) ? `_${name}` : name;
 }
 
 /**

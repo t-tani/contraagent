@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$comment": "One line of `emitted/<key>.jsonl`, the log of one task, in a run directory of run format 1.",
+  "$comment": "One line of `emitted/<key>.jsonl`, the log of one task, in a run directory of run format 2.",
   "$defs": {
     "LifeBegan": {
       "description": "A life of the task's emitted rows began, as the task first started in an invocation of\nthe run: it is the current life until the next such line. It may begin as a carry of the\nlife before it, whose rows it holds first, copied, each with `from`.",

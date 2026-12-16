@@ -21,7 +21,7 @@ from contraagent._internal.monitor.views import VIEWS, serialize
 from contraagent._internal.runs import layout
 from contraagent.monitor import Monitor, Period
 
-FIXTURE = Path(__file__).parent / "fixtures" / "runs" / "v1" / "review"
+FIXTURE = Path(__file__).parent / "fixtures" / "runs" / "v2" / "review"
 
 #: The field a later release adds, at every depth.
 LATER = "added_later"
@@ -42,6 +42,8 @@ FREE = {
     "windows",
     "reading",
     "userns",
+    "fingerprint_parts",
+    "params_json_schema",
 }
 
 
@@ -71,7 +73,7 @@ EXTRA_ROWS = {
             "event": "start",
             "parent": "0",
             "function": "__main__.boxed",
-            "flow": [{"function": "__main__.flow", "file": "/work/flow/make_v1.py", "line": 60, "loops": [{"line": 58, "pass": 1}]}],
+            "flow": [{"function": "__main__.flow", "file": "/work/flow/make_v2.py", "line": 60, "loops": [{"line": 58, "pass": 1}]}],
             "time_box": {"started_at": "2026-10-15T10:47:45+00:00", "deadline_s": 60.0, "grace_s": 0.0, "slack_s": 0.0},
         },
         {"ts": "2026-10-15T10:47:45+00:00", "id": "0.1", "event": "end", "state": "returned", "error": None},

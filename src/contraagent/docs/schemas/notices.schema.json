@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$comment": "One line of `notices/<key>.jsonl`, the log of one task, in a run directory of run format 1.",
+  "$comment": "One line of `notices/<key>.jsonl`, the log of one task, in a run directory of run format 2.",
   "$defs": {
     "AnswerHanded": {
       "description": "The `ask` tool handed a session of the task the answer to its question: the first time that\nsession asked for it once the answer was sent.",

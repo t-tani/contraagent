@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$comment": "One line of `plan.jsonl` in a run directory of run format 1.",
+  "$comment": "One line of `plan.jsonl` in a run directory of run format 2.",
   "$defs": {
     "Frame": {
       "description": "One frame of a flow path (outermost first): a call site in flow code where a task\nwas created. A comprehension is not a loop.",

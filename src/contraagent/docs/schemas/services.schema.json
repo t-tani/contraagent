@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$comment": "One line of `services.jsonl` in a run directory of run format 1.",
+  "$comment": "One line of `services.jsonl` in a run directory of run format 2.",
   "additionalProperties": true,
   "description": "One line of `services.jsonl`: the service a claim name stands for started (`event`\n`start`) or stopped (`stop`). A start with an `error` did not start; a stop with an\n`error` raised while it stopped, and the service counts as stopped.",
   "properties": {
