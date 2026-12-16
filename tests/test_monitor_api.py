@@ -18,6 +18,7 @@ from pydantic import TypeAdapter
 from contraagent._internal.cli import main as cli_main
 from contraagent._internal.commandline import base_path
 from contraagent._internal.monitor import api, core, server
+from contraagent._internal.runs import emitted
 from contraagent._internal.runs.liveness import StaticLiveness, empty_snapshot
 from contraagent._internal.runs.names import BadName, check_name
 from contraagent.backends import normalize_stream_line
@@ -684,7 +685,7 @@ def test_a_task_s_emitted_rows_and_notices_are_in_its_detail_and_come_by_the_run
             "lives": [
                 {
                     "life": 1,
-                    "rows": [{"seq": 0, "attempt": 0, "session": "0.c3", "at": "", "row": {"id": "f9"}}],
+                    "rows": [{"seq": 0, "attempt": 0, "session": "0.c3", "at": "", "row": {"id": "f9"}, "carried_from": None}],
                     "ended": False,
                     "count": None,
                 }
@@ -896,3 +897,19 @@ def test_a_pipelines_own_journal_columns_are_named_and_passed_through(tmp_path):
     detail = client.get("/api/runs/r1/task/write-b").json()
     assert detail["row_extras"] == ["effect", "lines"]
     assert client.get("/api/runs/r1/task/write-a").json()["row_extras"] == ["effect"]
+
+
+def test_a_carried_row_names_the_life_it_came_from():
+    """A row a carry copied into a later life names the life it came from (`carried_from`); a row a
+    session emitted names none."""
+    rows = [
+        {"life": 0, "began": True, "fingerprint": "f"},
+        {"life": 0, "seq": 0, "attempt": 0, "session": "0.a", "row": {"id": "f1"}, "at": "t0"},
+        {"life": 1, "began": True, "fingerprint": "f"},
+        {"life": 1, "seq": 0, "attempt": 0, "session": "0.a", "row": {"id": "f1"}, "from": 0, "at": "t1"},
+        {"life": 1, "seq": 1, "attempt": 0, "session": "0.b", "row": {"id": "f2"}, "at": "t2"},
+    ]
+    lives = core.emitted_lives(emitted.parse(rows))
+    assert [[r["carried_from"] for r in life["rows"]] for life in lives] == [[None], [0, None]]
+    for life in lives:
+        api.EmittedLife.model_validate(life)

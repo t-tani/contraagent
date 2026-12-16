@@ -1111,7 +1111,8 @@ export type components = {
         /**
          * EmittedRow
          * @description A row the task emitted (`emitted/<key>.jsonl`): its number in its life, the attempt and
-         *     the session that emitted it, when, and its JSON.
+         *     the session that emitted it, when, and its JSON; of a row a carry copied into its life, the
+         *     life a session emitted it in.
          */
         EmittedRow: {
             /**
@@ -1131,7 +1132,7 @@ export type components = {
             session: string;
             /**
              * At
-             * @description when it was emitted (ISO 8601); empty when its line records no time
+             * @description when it was written into its life (ISO 8601); empty when its line records no time
              */
             at: string;
             /**
@@ -1139,6 +1140,11 @@ export type components = {
              * @description the row's JSON, an instance of the model its kind declares
              */
             row: unknown;
+            /**
+             * Carried From
+             * @description of a row a carry copied into this life as the task started again, the life it came from; null for a row a session emitted into this life
+             */
+            carried_from?: number | null;
         };
         /**
          * ExportInfo

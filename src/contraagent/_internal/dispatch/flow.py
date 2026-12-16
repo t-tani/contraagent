@@ -88,6 +88,8 @@ the driver:
   item, which `row` records at its place; called before the item reaches the flow code.
 * `mark_of(item) -> mark`: what an item of an `Arrivals` is of (`MarkOf`). Default: none, so
   that no item is taken from a record.
+* `carried_of(key) -> count`: how many rows the run carried into the life of the task's emitted
+  rows that began in this invocation, its first rows (`CarriedOf`). Default: 0.
 * `notify(task, text, id) -> handle`: sends a notice of flow code (`Notify`, `notify`); default:
   a handle and no notice, whose outcome no one knows. `outcome_of(handle)`: the outcome of the
   notice of that handle as the run knows it (`OutcomeOf`); default: none.
@@ -156,10 +158,12 @@ Rules:
   with the mark of the attempt it is of. It follows the record while the item the record names at
   its place is available from it: given to the flow code, of a task whose result is a skipped
   one, and of the attempt the record marks (`mark_of`), so that its content is what the record's
-  invocation gave; it waits for that item while its task may still give it so. It stops
-  following the record at an item that is not the next of one of its sources, or that can no
-  longer be available from the record: its task started in this invocation (`started`), or its
-  result was given otherwise. From then on, and past the record's end, it gives the first item
+  invocation gave; or a row the run carried (`carried_of`) from the life the record marks, a copy
+  of the row of that number of that life; it waits for that item while its task may still give
+  it so. It stops following the record at an item that is not the next of one of its sources, or
+  that can no longer be available from the record: a row the run carried, once it or its task's
+  result was given otherwise; any other, once its task started in this invocation (`started`), or
+  its result was given otherwise. From then on, and past the record's end, it gives the first item
   the driver gave that it did not give, each recorded at its place (`on_arrival`) before it
   reaches the flow code. A give of an item wakes each `Arrivals` that waits with a source of its
   task, and its flow code asks it again. Closing an `Arrivals` before its end (`aclose`, the end
@@ -365,6 +369,14 @@ class MarkOf(Protocol):
     task's notices log; of a deadline, its number (`DeadlineMark`); None when the run knows none."""
 
     def __call__(self, item: ArrivalItem, /) -> str | int | NoticeMark | DeadlineMark | None: ...
+
+
+class CarriedOf(Protocol):
+    """`carried_of(key)`: how many rows the run carried into the life of the emitted rows of the
+    task of `key` that began in this invocation, from the life before it: its rows 0 to that
+    count less 1, which a run marks by the life they came from (`MarkOf`); 0 when it carried none."""
+
+    def __call__(self, key: str, /) -> int: ...
 
 
 class OnDeadline(Protocol):
@@ -656,7 +668,8 @@ class FlowDriver:
     resume: the record of each `Arrivals` of an earlier invocation, by the id of its flow call
     and its number in that flow call, each item with its mark; `on_arrival(row)`: an item an
     `Arrivals` gives while it does not follow its record, before the item reaches the flow code;
-    `mark_of(item)`: what an item is of (see the module docstring). `started(key)`: the queue
+    `mark_of(item)`: what an item is of, and `carried_of(key)`: how many rows of the task of `key`
+    the run carried (see the module docstring). `started(key)`: the queue
     started the task of `key` in this invocation. `question_value(key, number)`: the value an `Ask`
     gives as its question; `on_answer(key, number, answer)`: sends flow code's answer to a
     question (see the module docstring). `notify(task, text, id)`: sends a notice of flow code;
@@ -684,6 +697,7 @@ class FlowDriver:
         records: Mapping[tuple[str, int], Sequence[RecordedArrival]] | None = None,
         on_arrival: OnArrival | None = None,
         mark_of: MarkOf | None = None,
+        carried_of: CarriedOf | None = None,
         question_value: QuestionValue | None = None,
         on_answer: OnAnswer | None = None,
         notify: Notify | None = None,
@@ -757,6 +771,7 @@ class FlowDriver:
         self._records: Mapping[tuple[str, int], Sequence[RecordedArrival]] = records or {}
         self._on_arrival = on_arrival
         self._mark_of: MarkOf = mark_of or (lambda item: None)
+        self._carried_of: CarriedOf = carried_of or (lambda key: 0)
         # Every `Arrivals` flow code created, in that order (the `id` of each is its place here),
         # and the same by the key of each task it has a source of.
         self._arrivals: list[Arrivals] = []
@@ -1770,23 +1785,35 @@ class FlowDriver:
             return item in self._gave
         return item.row < self._rows_given.get(item.key, 0) if item.row is not None else item.key in self.done
 
+    def _carried_row(self, item: ArrivalItem) -> bool:
+        """Whether `item` is a row the run carried into the life of its task's emitted rows that
+        began in this invocation (`ArrivalsEnv.carriedRow`): numbered below the count `carried_of`
+        gives of its key."""
+        return item.row is not None and item.row < self._carried_of(item.key)
+
     def _from_record(self, item: ArrivalItem, mark: str | int | NoticeMark | DeadlineMark | None) -> bool:
         """Whether `item`, which the record marks with `mark`, is available from the record: it was
         given to the flow code, and its content is what the record's invocation gave. Of a result,
-        a row or a question: its task's result is that of a task a resume skipped, and the attempt
-        or the life the skipped task gives (`mark_of`) is the one the record marks. Of an outcome:
-        the notice it is of, as the run marks it, is the one the record marks, whose outcome is
-        final once decided. Of a deadline: the run marks it as the record does."""
-        special = item.notice is not None or item.deadline is not None or item.key in self._skipped
+        a row or a question: its task's result is that of a task a resume skipped, or it is a row
+        the run carried (`_carried_row`), and the attempt or the life the skipped task gives, or
+        the life the run carried the row from (`mark_of`), is the one the record marks: a row is
+        final once emitted, and a carried row is a copy of the row of that number of the life it
+        came from. Of an outcome: the notice it is of, as the run marks it, is the one the record
+        marks, whose outcome is final once decided. Of a deadline: the run marks it as the record
+        does."""
+        special = item.notice is not None or item.deadline is not None or item.key in self._skipped or self._carried_row(item)
         return self._given_item(item) and special and mark is not None and same_mark(self._mark_of(item), mark)
 
     def _lost(self, item: ArrivalItem, mark: str | int | NoticeMark | DeadlineMark | None) -> bool:
         """Whether `item`, which the record marks with `mark`, can no longer be available from the
-        record: of a result, a row or a question, its task started in this invocation, so what it
-        gives is new, or its result was given and the item is not; of an outcome or a deadline, it
-        was given and is not."""
+        record: of a row the run carried, it or its task's result was given, and it is not; of any
+        other result, row or question, its task started in this invocation, so what it gives is
+        new, or its result was given and the item is not; of an outcome or a deadline, it was
+        given and is not."""
         if item.notice is not None or item.deadline is not None:
             return self._given_item(item) and not self._from_record(item, mark)
+        if self._carried_row(item):
+            return (self._given_item(item) or item.key in self.done) and not self._from_record(item, mark)
         return item.key in self._started or (item.key in self.done and not self._from_record(item, mark))
 
     def _close_arrivals(self, made: Arrivals) -> None:

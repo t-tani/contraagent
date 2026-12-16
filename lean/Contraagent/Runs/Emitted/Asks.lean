@@ -118,12 +118,13 @@ theorem ask_told (maxAsks : Option Nat) (attempt : Nat) (session : String) (same
 
 /-- An emit, a begin or a finish changes no question of any life. -/
 theorem emit_asks_kept (maxEmitted : Option Nat) (attempt : Nat) (session : String) (log : List EmittedRow)
-    (life : Nat) : asksOf life (emit maxEmitted attempt session log).1 = asksOf life log := by
-  rcases emit_log maxEmitted attempt session log with same | ⟨_, _, _, _, is⟩
+    {carriedFrom : Option Nat} (life : Nat) : asksOf life (emit maxEmitted attempt session log carriedFrom).1 = asksOf life log := by
+  rcases emit_log maxEmitted attempt session log carriedFrom with same | ⟨_, _, _, _, is⟩
   · rw [same]
   · rw [is]; simp [asksOf]
 
-theorem begin_asks_kept (log : List EmittedRow) (life : Nat) : asksOf life (begin log).1 = asksOf life log := by
+theorem begin_asks_kept (fingerprint : String) (log : List EmittedRow) (life : Nat) :
+    asksOf life (begin fingerprint log).1 = asksOf life log := by
   simp [Emitted.begin, asksOf]
 
 theorem finish_asks_kept (log : List EmittedRow) (life : Nat) : asksOf life (finish log) = asksOf life log := by
@@ -148,8 +149,8 @@ theorem Reachable.asks_numbered {capOf askCapOf : Nat → Option Nat} {log : Lis
     (asksOf life log).map (·.1) = List.range (asksOf life log).length := by
   induction h with
   | now => rfl
-  | begin _ ih => simpa [Emitted.begin, asksOf] using ih
-  | @emit later attempt session _ ih => rw [emit_asks_kept]; exact ih
+  | begin _ _ ih => simpa [Emitted.begin, asksOf] using ih
+  | @emit later carriedFrom attempt session _ ih => rw [emit_asks_kept]; exact ih
   | @finish later _ ih => rw [finish_asks_kept]; exact ih
   | @ask later attempt session same _ ih =>
     rcases ask_log ((currentLife later).bind askCapOf) attempt session same later with same' | ⟨into, _, _, _, _, is⟩
@@ -210,8 +211,8 @@ theorem Reachable.asks_capped {capOf askCapOf : Nat → Option Nat} {log : List 
     (asksOf life log).length ≤ cap := by
   induction h with
   | now => simp [asksOf]
-  | begin _ ih => simpa [Emitted.begin, asksOf] using ih
-  | @emit later attempt session _ ih => rw [emit_asks_kept]; exact ih
+  | begin _ _ ih => simpa [Emitted.begin, asksOf] using ih
+  | @emit later carriedFrom attempt session _ ih => rw [emit_asks_kept]; exact ih
   | @finish later _ ih => rw [finish_asks_kept]; exact ih
   | @ask later attempt session same _ ih =>
     rcases ask_log ((currentLife later).bind askCapOf) attempt session same later with

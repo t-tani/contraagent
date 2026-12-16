@@ -28,7 +28,7 @@ from contraagent._internal.backends.transcript import Transcript
 from contraagent._internal.dispatch.python_task import make_python_task
 from contraagent._internal.dispatch.task import Task, TaskResult
 from contraagent._internal.errors import ContraagentError
-from contraagent._internal.execution.journal import Journal
+from contraagent._internal.execution.journal import Journal, unfinished_keys
 from contraagent._internal.execution.recording import RecordingError
 from contraagent._internal.execution.resume_from import EarlierRunError
 from contraagent._internal.platform import sharing
@@ -784,3 +784,25 @@ def test_a_flush_that_fails_is_a_journal_row_not_written(tmp_path, monkeypatch):
             monkeypatch.setattr(os, name, failing(getattr(os, name)))
     with pytest.raises(ContraagentError, match="journal row"):
         run(tmp_path, lambda: count("a"))
+
+
+def test_a_fresh_attempt_s_marker_names_the_rows_of_the_attempts_before_it(tmp_path):
+    """The marker of a task whose fresh attempt follows a failed one names the failed attempt's
+    row (`followed`), which a resume passes over: after the run's end cut the fresh attempt, the
+    resume tells it cut, as it tells a first attempt cut."""
+    seen: list[tuple[int, list[str], bool]] = []
+
+    @python_task(kind="fetch", retries=1, retry_on=(ConnectionError,))
+    def fetch(unit: str) -> Count:
+        run_dir = tmp_path / "runs" / "r"
+        marker = json.loads((run_dir / layout.task_entry(layout.INFLIGHT, "python:fetch-a")).read_text(encoding="utf-8"))
+        rows = files.read_rows(run_dir / layout.JOURNAL)
+        seen.append((marker["journal_rows"], marker.get("followed", []), "python:fetch-a" in unfinished_keys(run_dir, rows)))
+        if len(seen) == 1:
+            raise ConnectionError("the connection dropped")
+        return Count(n=1)
+
+    report = run(tmp_path, lambda: fetch("a"))
+    assert report.ok
+    first = files.read_rows(report.run_dir / layout.JOURNAL)[0]
+    assert seen == [(0, [], True), (0, [first["attempt_id"]], True)]

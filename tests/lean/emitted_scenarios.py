@@ -2,7 +2,8 @@
 
     uv run python tests/lean/emitted_scenarios.py     # rewrites tests/lean/emitted_scenarios.jsonl
 
-A scenario is what one task's emitted rows log is told, in order: a new life begins, a row is
+A scenario is what one task's emitted rows log is told, in order: a new life begins, or begins as
+a carry of the current life under a cap, with the fingerprint of the task that starts it, a row is
 emitted under a cap by a session of an attempt, a question is asked under a cap by a session of
 an attempt (with the numbers of the questions of the life that have its value), or the current
 life ends; and the lives a reader then asks about. `lean/Conformance/Emitted.lean` has its
@@ -11,7 +12,8 @@ the emit was refused; the number of the question the tool waits for the answer t
 was refused), the rows of the log after them, what a session that starts after them is told,
 and what the readers read of each life asked about (its rows with their numbers, whether it is
 complete, the count a resume gives; and, when a step asked a question, its questions and the
-count of them a resume gives, with the questions a new session is told), as the specification
+count of them a resume gives, with the questions a new session is told; and, when a step carried
+or began with a fingerprint, the fingerprint the current life began with), as the specification
 writes them (`lake exe contraagent-lean
 emitted`). `tests/lean/emitted_scenarios.jsonl` holds scenarios (`scenarios`) with what the
 specification answers for each; `tests/test_lean_scenarios.py` plays them on the code.
@@ -37,17 +39,20 @@ SEED, COUNT = 20261214, 300
 SESSIONS = ((0, "0.a"), (0, "0.b"), (1, "1.c"), (2, "2.d"), (2, "2.e"))
 #: The caps a kind may set; None is no cap.
 CAPS = (None, None, 0, 1, 2, 3, 5)
+#: The fingerprints a task starts with.
+FINGERPRINTS = ("f1", "f2")
 
 
 def _row(row: dict[str, Any]) -> list[Any]:
     """A row of the log as the specification writes it."""
     if row.get("began") is True:
-        return ["began", row["life"]]
+        return ["began", row["life"], row["fingerprint"]] if row.get("fingerprint") else ["began", row["life"]]
     if row.get("ended") is True:
         return ["ended", row["life"], row["count"]]
     if row.get("asked") is True:
         return ["asked", row["life"], row["number"], row["attempt"], row["session"]]
-    return ["emitted", row["life"], row["seq"], row["attempt"], row["session"]]
+    copied = [row["from"]] if "from" in row else []
+    return ["emitted", row["life"], row["seq"], row["attempt"], row["session"], *copied]
 
 
 def _numbered(rows: Sequence[emitted.Emitted]) -> list[list[Any]]:
@@ -107,7 +112,11 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
                         break
                 answers.append(tool.ask(value, max_asks=step.get("maxAsks"), attempt=step["attempt"], session=step["session"]))
             elif step["op"] == "begin":
-                answers.append(emitted.begin(log))
+                answers.append(emitted.begin(log, step.get("fingerprint", "")))
+            elif step["op"] == "carry":
+                carried = emitted.carry(log, step.get("fingerprint", ""), max_emitted=step.get("maxEmitted"))
+                values.extend(row.row for row in emitted.rows_of(log, carried.life))
+                answers.append(carried.life)
             elif step["op"] == "emit":
                 value = {"step": number}
                 answer: Any = tool.emit(value, max_emitted=step.get("maxEmitted"), attempt=step["attempt"], session=step["session"])
@@ -125,7 +134,12 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
         lives, told, told_asks = _read(poll, scenario["lives"], asks)
         assert (lives, told, told_asks) == _read(log, scenario["lives"], asks), "a kept log reads other rows than a read of the whole log"
         out = {"answers": answers, "rows": [_row(row) for row in rows], "told": told, "lives": lives}
-        return {**out, "toldAsks": told_asks} if asks else out
+        if asks:
+            out["toldAsks"] = told_asks
+        if any(step["op"] == "carry" or "fingerprint" in step for step in scenario["steps"]):
+            out["beganWith"] = poll.began_with()
+            assert out["beganWith"] == emitted.began_with(log), "a kept log reads another fingerprint than a read of the whole log"
+        return out
 
 
 def scenario(rng: random.Random) -> dict[str, Any]:
@@ -134,17 +148,28 @@ def scenario(rng: random.Random) -> dict[str, Any]:
     one ended, some cutting it) and the ends of lives, in any order, now and then before any
     life began or after the current one ended. The emits of a scenario pass one cap, as those of a kind do, or each its own. Half
     the scenarios ask questions too, under a cap of their own, some of them again with the value
-    of a question the life holds (`same`), or of one it does not hold yet. The readers are asked
-    of every life that began and of one that did not."""
+    of a question the life holds (`same`), or of one it does not hold yet. Half the scenarios begin
+    their lives with one of two fingerprints, some of them as carries of the current life under
+    the cap. The readers are asked of every life that began and of one that did not."""
     one_cap = rng.random() < 0.5
     cap, ask_cap = rng.choice(CAPS), rng.choice(CAPS)
     asks = rng.random() < 0.5
-    steps: list[dict[str, Any]] = [{"op": "begin"}] if rng.random() < 0.8 else []
+    carries = rng.random() < 0.5
+
+    def begin() -> dict[str, Any]:
+        if not carries:
+            return {"op": "begin"}
+        step: dict[str, Any] = {"op": rng.choice(["begin", "carry", "carry"]), "fingerprint": rng.choice(FINGERPRINTS)}
+        if step["op"] == "carry" and (cap if one_cap else rng.choice(CAPS)) is not None:
+            step["maxEmitted"] = cap if one_cap else rng.choice([c for c in CAPS if c is not None])
+        return step
+
+    steps: list[dict[str, Any]] = [begin()] if rng.random() < 0.8 else []
     begun = len(steps)
     for _ in range(rng.randint(0, 24)):
         roll = rng.random()
         if roll < 0.15:
-            steps.append({"op": "begin"})
+            steps.append(begin())
             begun += 1
         elif asks and roll < 0.5:
             attempt, session = rng.choice(SESSIONS)

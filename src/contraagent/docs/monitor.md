@@ -63,7 +63,9 @@ live, one tab each:
   its count on the view's tab: a table with a column per field of the rows, the newest
   first, each with its number and when it was emitted, and the attempt that emitted it
   when more than one did. A task run again by a resume has one table per run start, the
-  latest first. The [notices](tasks.md#notices) sent to a task (`notices/<key>.jsonl`)
+  latest first; a row it [carried](tasks.md#a-task-that-starts-again-goes-on-from-its-rows)
+  from an earlier run start is marked "carried", with the time and the session of the row
+  it copies. The [notices](tasks.md#notices) sent to a task (`notices/<key>.jsonl`)
   are listed beside its attempts, oldest first: each text, who sent it and when, and
   where its agent session was handed it ("handed after tool calls"), or why a notice of
   flow code was not sent ("not sent: the notice limit was reached"). In a live run the

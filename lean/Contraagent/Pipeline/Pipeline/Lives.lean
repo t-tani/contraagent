@@ -176,25 +176,25 @@ theorem Since.handle {began s : PipelineState} (cfg : PipelineConfig) (h : Since
     split
     · rename_i failed
       split
-      · refine (h.withEmitted task.key (fun log => (Emitted.begin log).1) Emitted.begin_prefix
-          [.began (Emitted.lives (s.emittedOf cfg task.key))] rfl (fun _ _ mem => by simp at mem) fun noted => ?_).place _
+      · refine (h.withEmitted task.key (fun log => (Emitted.begin task.fingerprint log).1) (Emitted.begin_prefix _)
+          [.began (Emitted.lives (s.emittedOf cfg task.key)) task.fingerprint] rfl (fun _ _ mem => by simp at mem)
+          fun noted => ?_).place _
         simp only [Bool.and_eq_true, unbegun, Option.isNone_iff_eq_none] at failed
         rw [failed.1.2] at noted
         cases noted
       · exact h.place _
     refine (Since.mark ?_ _ _).place _
     split
-    · have begun := h.withEmitted task.key (fun log => (Emitted.begin log).1) Emitted.begin_prefix
-        [.began (Emitted.lives (s.emittedOf cfg task.key))] rfl (fun _ _ mem => by simp at mem) fun _ => ?_
-      · refine begun.withPolled task.key 0 ?_
-        have log : (s.withEmitted cfg task.key fun log => (Emitted.begin log).1).emittedOf cfg task.key
-            = (Emitted.begin (s.emittedOf cfg task.key)).1 := by
-          rw [emittedOf_change h.ended cfg _ _ _ Emitted.begin_prefix]; simp
-        rw [log]
-        obtain ⟨added, is, _⟩ := h.grows task.key
-        exact ⟨_, Emitted.currentLife_began _ _, lives_le_of_append is⟩
-      · obtain ⟨added, is, _⟩ := h.grows task.key
-        exact ⟨_, Emitted.currentLife_began _ _, lives_le_of_append is⟩
+    · obtain ⟨⟨more, appends, only⟩, current⟩ := beginRows_added (cfg.carryEmitted task.key) (cfg.maxEmitted task.key)
+        task (s.emittedOf cfg task.key)
+      obtain ⟨added, is, _⟩ := h.grows task.key
+      have begun := h.withEmitted task.key _ (beginRows_prefix _ _ task) more appends (fun l c mem => by
+        rcases only _ mem with ⟨_, _, its⟩ | ⟨_, _, _, _, _, its⟩ <;> cases its) fun _ =>
+          ⟨_, current, lives_le_of_append is⟩
+      refine (begun.withPolled task.key 0 ?_).same rfl rfl rfl
+      rw [emittedOf_change h.ended cfg _ _ _ (beginRows_prefix _ _ task)]
+      simp only [↓reduceIte]
+      exact ⟨_, current, lives_le_of_append is⟩
     · exact h
   | result result attempt => exact h.same rfl rfl rfl
   | ended result attempt => exact (((h.finishLife _).withNotices _ _).unmarkEnded _).place _
@@ -296,7 +296,7 @@ theorem Reachable.since {cfg : PipelineConfig} {began : PipelineState} {ids : Li
       rw [same]
       exact ih.polled key has
     · refine ih.withEmitted key _ (Emitted.emit_prefix _ attempt session)
-        [.emitted life (Emitted.rowsOf life (s.emittedOf cfg key)).length attempt session]
+        [.emitted life (Emitted.rowsOf life (s.emittedOf cfg key)).length attempt session none]
         (by rw [is]) (fun _ _ mem => by simp at mem) fun has => ?_
       rw [is]
       simp only [Emitted.currentLife_emitted]
@@ -367,9 +367,10 @@ invocation began. -/
 theorem Reachable.ends_own_lives {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) (key : Key) :
     ∃ added, s.emittedOf cfg key = began.emittedOf cfg key ++ added
-      ∧ ∀ life count, EmittedRow.ended life count ∈ added → EmittedRow.began life ∉ began.emittedOf cfg key := by
+      ∧ ∀ life count, EmittedRow.ended life count ∈ added →
+        ∀ fingerprint, EmittedRow.began life fingerprint ∉ began.emittedOf cfg key := by
   obtain ⟨added, is, ended⟩ := h.since.grows key
-  refine ⟨added, is, fun life count mem earlier => ?_⟩
+  refine ⟨added, is, fun life count mem _ earlier => ?_⟩
   have after := ended life count mem
   obtain ⟨pre, post, split⟩ := List.append_of_mem earlier
   have numbered := (h.began_components.emitted key).began_next split
@@ -417,8 +418,8 @@ the task in the invocation (`lifeOf`), or none: when it names a life, the key's 
 theorem Reachable.row_own_life {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) (env : PipelineEnv) (result : TaskResult) {life : Nat}
     (names : (s.rowOf cfg env result).emittedLife = some life) :
-    EmittedRow.began life ∈ s.emittedOf cfg result.task.key
-      ∧ EmittedRow.began life ∉ began.emittedOf cfg result.task.key := by
+    (∃ fingerprint, EmittedRow.began life fingerprint ∈ s.emittedOf cfg result.task.key)
+      ∧ ∀ fingerprint, EmittedRow.began life fingerprint ∉ began.emittedOf cfg result.task.key := by
   have named : s.lifeOf cfg result.task.key = some life := names
   unfold lifeOf at named
   cases found : s.polled.lookup result.task.key with
@@ -429,7 +430,7 @@ theorem Reachable.row_own_life {cfg : PipelineConfig} {began : PipelineState} {i
     obtain ⟨life', current', after⟩ := h.since.polled _ (by rw [found]; rfl)
     rw [current] at current'
     cases current'
-    refine ⟨(Emitted.lifeAfter_some _ none life current).resolve_left (by simp), fun earlier => ?_⟩
+    refine ⟨(Emitted.lifeAfter_some _ none life current).resolve_left (by simp), fun _ earlier => ?_⟩
     obtain ⟨pre, post, split⟩ := List.append_of_mem earlier
     have numbered := (h.began_components.emitted result.task.key).began_next split
     have more : Emitted.lives pre + 1 ≤ Emitted.lives (began.emittedOf cfg result.task.key) := by

@@ -1005,10 +1005,13 @@ theorem Invocations.arrivals_take_record {cfg : PipelineConfig}
             ∨ ¬(a.markAt.isSome ∧ s.markOf cfg item = a.markAt)))) := by
   have agree := h.components.driver.arrivalsHold.agree
   have found := arrivalsOf_held agree mem
-  obtain ⟨row, rowFound, rowRead, n, _, inResults, every, unstarted, _, _, whole, _⟩ :=
+  obtain ⟨row, rowFound, rowRead, n, _, inResults, every, unstarted, unpolled, _, whole, _⟩ :=
     chain.skipped_given apart h here finished skipped
   have skippedKeyIs : s.skippedKey item.key = true := its ▸ skippedKey_of finished skipped
-  rw [its] at inResults every unstarted whole rowFound
+  rw [its] at inResults every unstarted whole rowFound unpolled
+  have uncarried : (s.arrivalsEnv cfg).carriedRow item = false := by
+    simp only [ArrivalsEnv.carriedRow, carriedBelow, arrivalsEnv, carriedOf, unpolled]
+    cases item.row <;> simp
   have notStarted : startedOf s.queue.log item.key = false := startedOf_false unstarted
   have skippedOf : s.driver.skippedOf item.key = true := skippedOf_of_mem inResults
   have marked : s.markOf cfg item = match item.row with
@@ -1037,7 +1040,7 @@ theorem Invocations.arrivals_take_record {cfg : PipelineConfig}
   · cases isDone : s.driver.isDone item.key
     · have unlost : s.driver.lost (s.arrivalsEnv cfg) item a.markAt = false := by
         unfold FlowDriverState.lost
-        rw [notice, deadline]
+        rw [notice, deadline, uncarried]
         simp only [Option.isSome_none, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
         rw [envStarted, isDone]
         rfl
@@ -1049,14 +1052,14 @@ theorem Invocations.arrivals_take_record {cfg : PipelineConfig}
       simp
     · have lost : s.driver.lost (s.arrivalsEnv cfg) item a.markAt = true := by
         unfold FlowDriverState.lost
-        rw [notice, deadline]
+        rw [notice, deadline, uncarried]
         simp only [Option.isSome_none, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
         rw [envStarted, isDone, recorded]
         rfl
       rw [unfolded, ite_eq_right (by simp [recorded]), ite_eq_left (by simp [lost])]
       refine Or.inr (Or.inr ⟨rfl, rfl, ?_⟩)
       unfold FlowDriverState.fromRecord at recorded
-      rw [skippedOf, Bool.or_true, Bool.and_true, envMark] at recorded
+      rw [skippedOf, uncarried, Bool.or_false, Bool.or_true, Bool.and_true, envMark] at recorded
       cases given : s.driver.givenItem item
       · refine Or.inl ⟨rfl, ?_⟩
         have counted : item.counted = true := by simp [ArrivalItem.counted, notice, ask, deadline]

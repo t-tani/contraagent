@@ -184,11 +184,11 @@ theorem handle_noticesOf (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipelin
     simp only [handle, noticeStep]
     split
     · split
-      · exact place_noticesOf (s := s.withEmitted cfg task.key fun log => (Emitted.begin log).1)
+      · exact place_noticesOf (s := s.withEmitted cfg task.key fun log => (Emitted.begin task.fingerprint log).1)
           (ended.withEmitted cfg _ _) _ _
       · exact place_noticesOf ended _ _
     · split
-      · exact place_noticesOf (s := ((s.withEmitted cfg task.key fun log => (Emitted.begin log).1).withPolled task.key 0).mark
+      · exact place_noticesOf (s := (s.beginLife cfg task).mark
           task.key (journalRows cfg.format s.journal).length) (((ended.withEmitted cfg _ _).same rfl rfl).same rfl rfl) _ _
       · exact place_noticesOf (s := s.mark task.key (journalRows cfg.format s.journal).length) (ended.same rfl rfl) _ _
   | ended result attempt =>

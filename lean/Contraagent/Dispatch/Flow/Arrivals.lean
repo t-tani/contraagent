@@ -2507,13 +2507,16 @@ theorem open_of_queued {s : FlowDriverState} (keys : KeysOnce s) {key : Key} (kn
   · rw [undone] at done; cases done
 
 /-- An `Arrivals` that waits for the next item of one of its sources, not available from the record
-and not lost to it, waits for a task that is open, when the item is a result or a row; and for an
-outcome that was not given, when it is an outcome. -/
+and not lost to it, waits for a task that is open, when the item is a result or a row: a row the run
+carried that was not given, or any other of a task that did not start in the current invocation; and
+for an outcome that was not given, when it is an outcome. -/
 theorem record_waits_open {s : FlowDriverState} (keys : KeysOnce s) (emitted : EmittedAgree s) (results : ResultsQueued s)
     {a : Arrivals} (held : a ∈ s.arrivalsMade) {env : ArrivalsEnv} {item : ArrivalItem} (offers : s.offers a item = true)
     (unrecorded : s.fromRecord env item a.markAt = false) (unlost : s.lost env item a.markAt = false) :
-    (item.notice = none ∧ s.isDone item.key = false ∧ s.startedKeys.contains item.key = false ∧ item.key ∈ s.«open»
-        ∧ s.sourceOf a item.key = true)
+    (item.notice = none ∧ s.isDone item.key = false
+        ∧ (env.carriedRow item = false → s.startedKeys.contains item.key = false)
+        ∧ (env.carriedRow item = true → s.givenItem item = false)
+        ∧ item.key ∈ s.«open» ∧ s.sourceOf a item.key = true)
       ∨ (∃ place, item = outcomeItem item.key place ∧ ArrivalSource.outcome item.key place ∈ a.sources
           ∧ item ∉ s.gave)
       ∨ ∃ call number, item = deadlineItem call number ∧ ArrivalSource.deadline call number ∈ a.sources
@@ -2532,13 +2535,14 @@ theorem record_waits_open {s : FlowDriverState} (keys : KeysOnce s) (emitted : E
     subst row
     cases nt <;> cases q <;> cases d <;> simp only [ArrivalItem.wellFormed, Bool.false_eq_true] at formed
     · -- a result
-      simp only [FlowDriverState.lost, Option.isSome_none, Bool.or_self, Bool.false_eq_true, ↓reduceIte,
-        Bool.or_eq_false_iff, Bool.and_eq_false_iff, Bool.not_eq_false'] at unlost
+      simp only [FlowDriverState.lost, ArrivalsEnv.carriedRow, carriedBelow, Option.isSome_none, Bool.or_self,
+        Bool.false_eq_true, ↓reduceIte, Bool.or_eq_false_iff, Bool.and_eq_false_iff, Bool.not_eq_false'] at unlost
       have undone : s.isDone k = false := by
         rcases unlost.2 with undone | recorded
         · exact undone
         · rw [unrecorded] at recorded; cases recorded
-      refine Or.inl ⟨rfl, undone, unlost.1, ?_⟩
+      refine Or.inl ⟨rfl, undone, fun _ => unlost.1, fun carried => by simp [ArrivalsEnv.carriedRow, carriedBelow] at carried,
+        ?_⟩
       have source : ArrivalSource.result k ∈ a.sources := source
       refine ⟨open_of_queued keys (results a held k (.inl source)) undone, ?_⟩
       simp [FlowDriverState.sourceOf, source]
@@ -2550,13 +2554,14 @@ theorem record_waits_open {s : FlowDriverState} (keys : KeysOnce s) (emitted : E
       have := (givenItem_uncounted s rfl).symm.trans ungiven
       simpa using this
     · -- a question
-      simp only [FlowDriverState.lost, Option.isSome_none, Bool.or_self, Bool.false_eq_true, ↓reduceIte,
-        Bool.or_eq_false_iff, Bool.and_eq_false_iff, Bool.not_eq_false'] at unlost
+      simp only [FlowDriverState.lost, ArrivalsEnv.carriedRow, carriedBelow, Option.isSome_none, Bool.or_self,
+        Bool.false_eq_true, ↓reduceIte, Bool.or_eq_false_iff, Bool.and_eq_false_iff, Bool.not_eq_false'] at unlost
       have undone : s.isDone k = false := by
         rcases unlost.2 with undone | recorded
         · exact undone
         · rw [unrecorded] at recorded; cases recorded
-      refine Or.inl ⟨rfl, undone, unlost.1, ?_⟩
+      refine Or.inl ⟨rfl, undone, fun _ => unlost.1, fun carried => by simp [ArrivalsEnv.carriedRow, carriedBelow] at carried,
+        ?_⟩
       have source : ArrivalSource.asks k ∈ a.sources := source
       refine ⟨open_of_queued keys (results a held k (.inr source)) undone, ?_⟩
       simp [FlowDriverState.sourceOf, source]
@@ -2567,13 +2572,21 @@ theorem record_waits_open {s : FlowDriverState} (keys : KeysOnce s) (emitted : E
       simpa using this
   · obtain ⟨notice, _, deadline⟩ := counted_fields counted
     unfold FlowDriverState.lost at unlost
-    simp only [notice, deadline, Option.isSome_none, Bool.or_self, Bool.false_eq_true, ↓reduceIte,
-      Bool.or_eq_false_iff, Bool.and_eq_false_iff, Bool.not_eq_false'] at unlost
-    have undone : s.isDone item.key = false := by
-      rcases unlost.2 with undone | recorded
-      · exact undone
-      · rw [unrecorded] at recorded; cases recorded
-    refine Or.inl ⟨notice, undone, unlost.1, ?_⟩
+    simp only [notice, deadline, Option.isSome_none, Bool.or_self, Bool.false_eq_true, ↓reduceIte] at unlost
+    have started : s.isDone item.key = false
+        ∧ (env.carriedRow item = false → s.startedKeys.contains item.key = false)
+        ∧ (env.carriedRow item = true → s.givenItem item = false) := by
+      by_cases carried : env.carriedRow item = true
+      · simp only [carried, ↓reduceIte, unrecorded, Bool.not_false, Bool.and_true, Bool.or_eq_false_iff] at unlost
+        exact ⟨unlost.2, fun no => absurd carried (by rw [no]; decide), fun _ => unlost.1⟩
+      · simp only [carried, Bool.false_eq_true, ↓reduceIte, Bool.or_eq_false_iff, Bool.and_eq_false_iff,
+          Bool.not_eq_false'] at unlost
+        refine ⟨?_, fun _ => unlost.1, fun yes => absurd yes carried⟩
+        rcases unlost.2 with undone | recorded
+        · exact undone
+        · rw [unrecorded] at recorded; cases recorded
+    have undone := started.1
+    refine Or.inl ⟨notice, undone, started.2.1, started.2.2, ?_⟩
     have sent := (emitted.rows r mem).sent
     rw [key] at sent
     refine ⟨open_of_queued keys sent undone, ?_⟩
@@ -2734,7 +2747,7 @@ theorem WaitsOpen.nextArrival {s : FlowDriverState} (h : WaitsOpen s) (agree : A
       · exact ⟨rfl, rfl, fun _ => Or.inr rfl⟩
     · simp only [isId, beq_self_eq_true, ↓reduceIte]
       rcases record_waits_open keys emitted results held offers unrecorded unlost
-        with ⟨_, _, _, keyOpen, has⟩ | ⟨place, isItem, source, ungiven⟩ | ⟨c, n, isItem, source, ungiven⟩
+        with ⟨_, _, _, _, keyOpen, has⟩ | ⟨place, isItem, source, ungiven⟩ | ⟨c, n, isItem, source, ungiven⟩
       · exact ⟨opened', .inl ⟨item.key, keyOpen, has⟩⟩
       · exact ⟨opened', .inr (.inl ⟨item.key, place, source, by rw [← isItem]; exact ungiven⟩)⟩
       · exact ⟨opened', .inr (.inr ⟨c, n, source, by rw [← isItem]; exact ungiven⟩)⟩
@@ -2944,17 +2957,19 @@ theorem Reachable.nextArrival_item {replay : List (Key × Nat)} {s : FlowDriverS
 
 /-- A read of an `Arrivals` that waits while the `Arrivals` still follows its record, at a place
 where the record names an item, waits for that item: it is the next of one of its sources; and, of a
-result, a row or a question, its task did not start in the current invocation, and its result was
-not given, so its task is open: given to the queue, with no result given; of an outcome or a
-deadline, it was not given. -/
+result, a row or a question, a row the run carried was not given, any other did not start in the
+current invocation, and its result was not given, so its task is open: given to the queue, with no
+result given; of an outcome or a deadline, it was not given. -/
 theorem Reachable.waits_undecided {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s)
     (env : ArrivalsEnv) (call : FlowCallPath) (id : Nat) {a : Arrivals} (found : s.arrivalsOf id = some a)
     (waits : (s.nextArrival env call id).2 = .waits)
     (still : ∀ b, (s.nextArrival env call id).1.arrivalsOf id = some b → b.follows = true)
     {item : ArrivalItem} (at_ : a.oracle[a.taken.length]? = some item) :
     s.offers a item = true
-      ∧ ((item.notice = none ∧ s.startedKeys.contains item.key = false ∧ s.isDone item.key = false
-          ∧ item.key ∈ s.«open»)
+      ∧ ((item.notice = none
+          ∧ (env.carriedRow item = false → s.startedKeys.contains item.key = false)
+        ∧ (env.carriedRow item = true → s.givenItem item = false)
+          ∧ s.isDone item.key = false ∧ item.key ∈ s.«open»)
         ∨ (∃ place, item.notice = some place ∧ item ∉ s.gave)
         ∨ ∃ d, item.deadline = some d ∧ item ∉ s.gave) := by
   have hold := h.arrivalsHold
@@ -2982,8 +2997,8 @@ theorem Reachable.waits_undecided {replay : List (Key × Nat)} {s : FlowDriverSt
     rw [at'] at at_
     cases at_
     rcases record_waits_open h.keys h.emittedAgree hold.results held offers unrecorded unlost
-      with ⟨notice, undone, unstarted, keyOpen, _⟩ | ⟨place, isItem, _, ungiven⟩ | ⟨c, n, isItem, _, ungiven⟩
-    · exact ⟨offers, .inl ⟨notice, unstarted, undone, keyOpen⟩⟩
+      with ⟨notice, undone, unstarted, ungiven, keyOpen, _⟩ | ⟨place, isItem, _, ungiven⟩ | ⟨c, n, isItem, _, ungiven⟩
+    · exact ⟨offers, .inl ⟨notice, unstarted, ungiven, undone, keyOpen⟩⟩
     · exact ⟨offers, .inr (.inl ⟨place, by rw [isItem]; rfl, ungiven⟩)⟩
     · exact ⟨offers, .inr (.inr ⟨(c, n), by rw [isItem]; rfl, ungiven⟩)⟩
 

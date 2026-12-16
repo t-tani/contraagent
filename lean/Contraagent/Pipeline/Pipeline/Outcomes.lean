@@ -233,6 +233,25 @@ theorem placeAll_each (life : Option Nat) (key : Key) (maxNotices maxLength : Op
         exact ⟨_, rfl, .inl rfl⟩
       | succ i => simpa using each i note (by simpa using held)
 
+/-- The run's decision in memory of the notices it holds for `key` (`decideAll`) gives each the ticket
+that the append of them (`placeAll`) gives it. -/
+theorem decideAll_placeAll (life : Option Nat) (key : Key) (maxNotices maxLength : Option Nat) :
+    ∀ (notes : List FlowNotice) (log : List NoticeRow),
+      decideAll life key maxNotices maxLength log notes = (placeAll life key maxNotices maxLength log notes).2 := by
+  intro notes
+  induction notes with
+  | nil => intro log; rfl
+  | cons note rest ih =>
+    intro log
+    by_cases fresh : (note.key == key && note.ticket.isNone) = true
+    · simp only [decideAll, placeAll, fresh, ite_true, ih]
+    · simp only [decideAll, placeAll, fresh, Bool.false_eq_true, ite_false, ih]
+
+theorem decideAll_length (life : Option Nat) (key : Key) (maxNotices maxLength : Option Nat) (log : List NoticeRow)
+    (notes : List FlowNotice) : (decideAll life key maxNotices maxLength log notes).length = notes.length := by
+  rw [decideAll_placeAll]
+  exact (placeAll_each life key maxNotices maxLength notes log).1
+
 theorem place_noticesOf_eq {cfg : PipelineConfig} {s : PipelineState} (ended : s.LogsEnded) (placed key : Key) :
     (s.place cfg placed).noticesOf cfg key = if placed = key then
       (placeAll (s.noticeLife cfg placed) placed (cfg.maxNotices placed) (cfg.maxLength placed) (s.noticesOf cfg key)
@@ -251,7 +270,7 @@ theorem place_source (cfg : PipelineConfig) (s : PipelineState) (key : Key) {fai
         (s.noticesOf cfg key)).1
     · show (if Notices.closed (s.noticesOf cfg key) then _ else s.notes).length = _
       split
-      · exact List.length_map _
+      · exact decideAll_length _ _ _ _ _ _
       · rfl
   have below : i < (s.place cfg key fails).notes.length := (List.getElem?_eq_some_iff.mp held).1
   exact ⟨_, List.getElem?_eq_getElem (by omega)⟩
@@ -268,28 +287,106 @@ theorem notify_ticket_closed {l : Option Nat} {id : Option String} {text : Strin
     rw [same] at at_
     exact ⟨l₀, at_⟩
 
+/-- A log `L` whose current life ended, each notice of flow code with an id that it names in a life
+being the one that `log` names, or a refusal `ended` or `reused`: `log` with the rows that notices of
+flow code decided against it append. -/
+def NamedFrom (log L : List NoticeRow) : Prop :=
+  Notices.closed L = true ∧ ∀ l i record ticket, Notices.named l i L = some (record, ticket) →
+    Notices.named l i log = some (record, ticket)
+      ∨ ∃ reason, (reason = NoticeRefusal.ended ∨ reason = NoticeRefusal.reused) ∧ ticket = .error reason
+
+/-- A notice of flow code decided against such a log keeps it such, and gets a refusal `ended` or
+`reused`, or the ticket of the notice of its id that `log` holds in the life the id takes effect in. -/
+theorem NamedFrom.notify {log L : List NoticeRow} (h : NamedFrom log L) (life : Option Nat) (id : Option String)
+    (text : String) (maxNotices maxLength : Option Nat) :
+    NamedFrom log (Notices.notify life id text maxNotices maxLength L).1
+      ∧ ((∃ reason, (reason = NoticeRefusal.ended ∨ reason = NoticeRefusal.reused)
+            ∧ (Notices.notify life id text maxNotices maxLength L).2 = .error reason)
+        ∨ ∃ l i record, life = some l ∧ id = some i
+          ∧ Notices.named l i log = some (record, (Notices.notify life id text maxNotices maxLength L).2)) := by
+  have closed : Notices.closed (Notices.notify life id text maxNotices maxLength L).1 = true := by
+    rw [Notices.notify_closed]; exact h.1
+  rcases Notices.notify_ended life id text maxNotices maxLength L h.1 with ⟨reason, which, is⟩
+    | ⟨same, l, i, record, hl, hi, found⟩
+  · refine ⟨⟨closed, fun l' i' record' ticket' found' => ?_⟩, .inl ⟨reason, which, by rw [is]⟩⟩
+    rw [is] at found'
+    simp only at found'
+    rw [Notices.named_append_row] at found'
+    cases f : Notices.named l' i' L with
+    | some e =>
+      rw [f] at found'
+      simp only [Option.some_or, Option.some.injEq] at found'
+      exact h.2 _ _ _ _ (by rw [f, found'])
+    | none =>
+      rw [f] at found'
+      simp only [Option.none_or] at found'
+      cases id with
+      | none => simp [Notices.namedAt] at found'
+      | some i₀ =>
+        simp only [Notices.namedAt] at found'
+        split at found'
+        · simp only [Option.some.injEq, Prod.mk.injEq] at found'
+          exact .inr ⟨reason, which, found'.2.symm⟩
+        · cases found'
+  · rw [same]
+    refine ⟨h, ?_⟩
+    rcases h.2 l i record _ found with on | err
+    · exact .inr ⟨l, i, record, hl, hi, on⟩
+    · exact .inl err
+
+theorem decideAll_from (life : Option Nat) (key : Key) (maxNotices maxLength : Option Nat) (log : List NoticeRow) :
+    ∀ (notes : List FlowNotice) (L : List NoticeRow), NamedFrom log L →
+      ∀ (i : Nat) (note : FlowNotice), notes[i]? = some note → ∃ placed,
+          (decideAll life key maxNotices maxLength L notes)[i]? = some placed
+          ∧ (placed = note ∨ (note.key = key ∧ note.ticket = none ∧ ∃ ticket, placed = { note with ticket := some ticket }
+            ∧ ((∃ reason, (reason = NoticeRefusal.ended ∨ reason = NoticeRefusal.reused) ∧ ticket = .error reason)
+              ∨ ∃ l id record, life = some l ∧ note.id = some id ∧ Notices.named l id log = some (record, ticket)))) := by
+  intro notes
+  induction notes with
+  | nil => intro L _ i note held; simp at held
+  | cons first rest ih =>
+    intro L from_ i note held
+    by_cases fresh : (first.key == key && first.ticket.isNone) = true
+    · have step := from_.notify life first.id first.text maxNotices maxLength
+      simp only [decideAll, fresh, ite_true]
+      cases i with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at held
+        subst held
+        simp only [Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none] at fresh
+        exact ⟨_, rfl, .inr ⟨fresh.1, fresh.2, _, rfl, step.2⟩⟩
+      | succ i => simpa using ih _ step.1 i note (by simpa using held)
+    · simp only [decideAll, fresh, Bool.false_eq_true, ite_false]
+      cases i with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at held
+        subst held
+        exact ⟨_, rfl, .inl rfl⟩
+      | succ i => simpa using ih L from_ i note (by simpa using held)
+
 /-- What the run's decision in memory of the notices it holds for `key` (`decideAll`), against a log
 whose current life ended, does to each notice of `notes`: it keeps its place; and it is the notice as
-it was, or a notice of `key` that had no ticket, now with the ticket `Notices.notify` gives it, which,
-when it has a number, names a notice of flow code that the log holds. -/
+it was, or a notice of `key` that had no ticket, now with a ticket that no row records: a refusal
+`ended` or `reused`, or the ticket of the notice of its id that the life the id takes effect in holds
+in the log, a notice of flow code that answers no question. -/
 theorem decideAll_each (life : Option Nat) (key : Key) (maxNotices maxLength : Option Nat) (log : List NoticeRow)
     (ended : Notices.closed log = true) (notes : List FlowNotice) :
     (decideAll life key maxNotices maxLength log notes).length = notes.length
       ∧ ∀ (i : Nat) (note : FlowNotice), notes[i]? = some note → ∃ placed,
           (decideAll life key maxNotices maxLength log notes)[i]? = some placed
-          ∧ (placed = note ∨ (note.key = key ∧ note.ticket = none
-            ∧ placed = { note with ticket := some (Notices.notify life note.id note.text maxNotices maxLength log).2 }
-            ∧ ∀ n, (Notices.notify life note.id note.text maxNotices maxLength log).2 = .ok n → ∃ l,
-              (Notices.notices log)[n]? = some ⟨.flow, l, none⟩)) := by
-  refine ⟨List.length_map _, fun i note held => ?_⟩
-  refine ⟨if note.key == key && note.ticket.isNone then
-      { note with ticket := some (Notices.notify life note.id note.text maxNotices maxLength log).2 } else note,
-    by rw [decideAll, List.getElem?_map, held]; rfl, ?_⟩
-  split
-  · rename_i fresh
-    simp only [Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none] at fresh
-    exact .inr ⟨fresh.1, fresh.2, rfl, fun n is => notify_ticket_closed ended is⟩
-  · exact .inl rfl
+          ∧ (placed = note ∨ (note.key = key ∧ note.ticket = none ∧ ∃ ticket, placed = { note with ticket := some ticket }
+            ∧ ((∃ reason, (reason = NoticeRefusal.ended ∨ reason = NoticeRefusal.reused) ∧ ticket = .error reason)
+              ∨ ∃ l id record, life = some l ∧ note.id = some id ∧ Notices.named l id log = some (record, ticket))
+            ∧ ∀ n, ticket = .ok n → ∃ l, (Notices.notices log)[n]? = some ⟨.flow, l, none⟩)) := by
+  refine ⟨decideAll_length _ _ _ _ _ _, fun i note held => ?_⟩
+  obtain ⟨placed, at_, which⟩ := decideAll_from life key maxNotices maxLength log notes log
+    ⟨ended, fun _ _ _ _ found => .inl found⟩ i note held
+  refine ⟨placed, at_, which.imp_right fun ⟨its, none_, ticket, shape, how⟩ => ⟨its, none_, ticket, shape, how, ?_⟩⟩
+  intro n is
+  rcases how with ⟨reason, _, err⟩ | ⟨l, _, record, _, _, found⟩
+  · rw [is] at err; cases err
+  · rw [is] at found
+    exact ⟨l, Notices.named_ok found⟩
 
 /-- The notes after the run's place of the notices it holds for `key` whose append failed: decided in
 memory when the log's current life ended, as they were otherwise. -/
@@ -302,6 +399,15 @@ theorem place_failed_notes (cfg : PipelineConfig) (s : PipelineState) (key : Key
 it was: the log gains no row of them. -/
 theorem place_failed_noticesOf (cfg : PipelineConfig) (s : PipelineState) (key other : Key) :
     (s.place cfg key true).noticesOf cfg other = s.noticesOf cfg other := rfl
+
+/-- A run's place of the notices it holds for `key` whose append failed, once the current life of the
+key's notices log ended, decides each notice in memory as the append would have: it keeps the notes
+that a place whose append is written keeps, each notice with the ticket the append gives it. -/
+theorem place_failed_decides (cfg : PipelineConfig) (s : PipelineState) (key : Key)
+    (ended : Notices.closed (s.noticesOf cfg key) = true) :
+    (s.place cfg key true).notes = (s.place cfg key false).notes := by
+  rw [place_failed_notes, ite_eq_left ended, decideAll_placeAll]
+  rfl
 
 theorem NotesStep.placeWritten {cfg : PipelineConfig} {s : PipelineState} (ended : s.LogsEnded) (key : Key) :
     NotesStep cfg s (s.place cfg key) := by
@@ -346,7 +452,7 @@ theorem NotesStep.decided {cfg : PipelineConfig} {s t : PipelineState} (key : Ke
   refine ⟨⟨fun k => by rw [logs]; exact List.prefix_refl _, fun i note held => ?_⟩, fun sent i placed n held numbered => ?_⟩
   · obtain ⟨placed, at_, which⟩ := each i note held
     refine ⟨placed, by rw [notes]; exact at_, ?_⟩
-    rcases which with rfl | ⟨_, none_, rfl, _⟩
+    rcases which with rfl | ⟨_, none_, _, rfl, _⟩
     · exact ⟨rfl, rfl, rfl, fun _ is => is⟩
     · exact ⟨rfl, rfl, rfl, fun t is => by rw [none_] at is; cases is⟩
   · rw [notes] at held
@@ -355,7 +461,7 @@ theorem NotesStep.decided {cfg : PipelineConfig} {s t : PipelineState} (key : Ke
     obtain ⟨placed', at_, which⟩ := each i _ (List.getElem?_eq_getElem below)
     rw [held] at at_
     cases at_
-    rcases which with same | ⟨its, _, shape, named⟩
+    rcases which with same | ⟨its, _, _, shape, _, named⟩
     · obtain ⟨l, at'⟩ := sent i _ n (List.getElem?_eq_getElem below) (by rw [← same]; exact numbered)
       exact ⟨l, by rw [logs, same]; exact at'⟩
     · rw [shape] at numbered ⊢
@@ -382,11 +488,11 @@ theorem NotesStep.handle {cfg : PipelineConfig} (env : PipelineEnv) {s : Pipelin
     split
     · split
       · exact (NotesStep.same rfl rfl).trans (NotesStep.place (s := s.withEmitted cfg task.key fun log =>
-          (Emitted.begin log).1) (ended.withEmitted cfg _ _) _)
+          (Emitted.begin task.fingerprint log).1) (ended.withEmitted cfg _ _) _)
       · exact NotesStep.place ended _
     · split
       · exact (NotesStep.same rfl rfl).trans
-          (NotesStep.place (s := ((s.withEmitted cfg task.key fun log => (Emitted.begin log).1).withPolled task.key 0).mark
+          (NotesStep.place (s := (s.beginLife cfg task).mark
             task.key (journalRows cfg.format s.journal).length) (((ended.withEmitted cfg _ _).same rfl rfl).same rfl rfl) _)
       · exact (NotesStep.same rfl rfl).trans
           (NotesStep.place (s := s.mark task.key (journalRows cfg.format s.journal).length) (ended.same rfl rfl) _)
@@ -818,20 +924,11 @@ theorem place_unticketed (cfg : PipelineConfig) (s : PipelineState) (key : Key) 
     s.notes[i]? = some note ∧ (fails = false ∨ Notices.closed (s.noticesOf cfg key) = true → note.key ≠ key) := by
   cases fails
   · exact (placed_unticketed cfg s key held none_).imp_right fun differ _ => differ
-  · rw [place_failed_notes] at held
-    split at held
-    · rw [decideAll, List.getElem?_map] at held
-      cases src : s.notes[i]? with
-      | none => rw [src] at held; cases held
-      | some src' =>
-        rw [src] at held
-        simp only [Option.map_some, Option.some.injEq] at held
-        split at held
-        · subst held; simp at none_
-        · rename_i keep
-          subst held
-          exact ⟨rfl, fun _ its => keep (by simp [its, none_])⟩
-    · exact ⟨held, fun c => by rcases c with c | c <;> simp_all⟩
+  · by_cases closed : Notices.closed (s.noticesOf cfg key) = true
+    · rw [place_failed_decides cfg s key closed] at held
+      exact (placed_unticketed cfg s key held none_).imp_right fun differ _ => differ
+    · rw [place_failed_notes, ite_eq_right closed] at held
+      exact ⟨held, fun c => by rcases c with c | c <;> simp_all⟩
 
 /-- The run's handling of an event of the queue keeps `notes`, or it is the run's `place` of a key in
 a state with the notices of `s`. -/
@@ -1146,7 +1243,7 @@ theorem InOrder.place {s : PipelineState} (h : InOrder s) (cfg : PipelineConfig)
         have : (s.place cfg key true).notes[j]? = some placed := by rw [place_failed_notes, ite_eq_left closed]; exact at_
         rw [atJ] at this
         exact (Option.some.inj this).symm
-      rcases which with keep | ⟨its, _, shape, _⟩
+      rcases which with keep | ⟨its, _, _, shape, _⟩
       · rw [← is, keep]
         exact h i j first source lt srcI atSrc (by rw [same, ← is, keep]) none_
       · exfalso
@@ -1414,14 +1511,14 @@ theorem start_places_life (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipeli
   split
   · split
     · obtain ⟨log, notes⟩ := place_writes (cfg := cfg) (s := s)
-        (y := s.withEmitted cfg task.key fun log => (Emitted.begin log).1) (ended.withEmitted cfg _ _) task.key
+        (y := s.withEmitted cfg task.key fun log => (Emitted.begin task.fingerprint log).1) (ended.withEmitted cfg _ _) task.key
         rfl rfl rfl rfl
       exact ⟨log, notes, life⟩
     · obtain ⟨log, notes⟩ := place_writes (cfg := cfg) (s := s) (y := s) ended task.key rfl rfl rfl rfl
       exact ⟨log, notes, life⟩
   · split
     · obtain ⟨log, notes⟩ := place_writes (cfg := cfg) (s := s)
-        (y := ((s.withEmitted cfg task.key fun log => (Emitted.begin log).1).withPolled task.key 0).mark task.key
+        (y := (s.beginLife cfg task).mark task.key
           (journalRows cfg.format s.journal).length)
         (((ended.withEmitted cfg _ _).same rfl rfl).same rfl rfl) task.key rfl rfl rfl rfl
       exact ⟨log, notes, life⟩
@@ -1551,9 +1648,9 @@ theorem place_failed_open {cfg : PipelineConfig} {y : PipelineState} {key : Key}
 
 /-- The run's place of the notices it holds for `key` whose append failed, in a state whose log of
 the key is closed: the log stays as it is, and each notice of the key with no ticket gets, at its
-place, the ticket `Notices.notify` gives it against the log, which no row records: a refusal for a
-life that ended, or `reused`, a refusal the log lacks the row of; or the ticket of the notice of its
-id that the life the id takes effect in holds. Flow code reads an outcome of it at once. -/
+place, the ticket the append would have given it, which no row records: a refusal for a life that
+ended, or `reused`, a refusal the log lacks the row of; or the ticket of the notice of its id that the
+life the id takes effect in holds. Flow code reads an outcome of it at once. -/
 theorem place_failed_closed {cfg : PipelineConfig} {y : PipelineState} {key : Key}
     (ended : Notices.closed (y.noticesOf cfg key) = true) {i : Nat} {note : FlowNotice}
     (held : y.notes[i]? = some note) (its : note.key = key) (none_ : note.ticket = none) :
@@ -1563,26 +1660,26 @@ theorem place_failed_closed {cfg : PipelineConfig} {y : PipelineState} {key : Ke
           ∨ ∃ l id record, y.noticeLife cfg key = some l ∧ note.id = some id
             ∧ Notices.named l id (y.noticesOf cfg key) = some (record, ticket))
         ∧ ∃ o, (y.place cfg key true).outcomeOf cfg i = some o := by
-  have at_ : (y.place cfg key true).notes[i]? = some { note with ticket := some (Notices.notify (y.noticeLife cfg key)
-      note.id note.text (cfg.maxNotices key) (cfg.maxLength key) (y.noticesOf cfg key)).2 } := by
-    rw [place_failed_notes, ite_eq_left ended, decideAll, List.getElem?_map, held]
-    simp [its, none_]
-  refine ⟨rfl, _, at_, ?_, ?_⟩
-  · rcases Notices.notify_ended (y.noticeLife cfg key) note.id note.text (cfg.maxNotices key) (cfg.maxLength key)
-        (y.noticesOf cfg key) ended with ⟨reason, which, is⟩ | ⟨_, l, id, record, hl, hi, found⟩
-    · exact .inl ⟨reason, which, by rw [is]⟩
-    · exact .inr ⟨l, id, record, hl, hi, found⟩
-  · rw [outcomeOf_of at_]
-    show ∃ o, Notices.outcome (y.noticesOf cfg note.key) _ = some o
-    cases ticket : (Notices.notify (y.noticeLife cfg key) note.id note.text (cfg.maxNotices key) (cfg.maxLength key)
-        (y.noticesOf cfg key)).2 with
-    | error reason => exact ⟨_, rfl⟩
-    | ok n =>
-      obtain ⟨l, sent⟩ := notify_ticket_closed ended ticket
-      rw [its]
-      cases o : Notices.outcome (y.noticesOf cfg key) (.ok n) with
-      | some o' => exact ⟨o', rfl⟩
-      | none => exact absurd o (Notices.outcome_ended sent (.inl ended))
+  obtain ⟨placed, at_, which⟩ := (decideAll_each (y.noticeLife cfg key) key (cfg.maxNotices key) (cfg.maxLength key)
+    (y.noticesOf cfg key) ended y.notes).2 i note held
+  have at' : (y.place cfg key true).notes[i]? = some placed := by
+    rw [place_failed_notes, ite_eq_left ended]; exact at_
+  rcases which with same | ⟨_, _, ticket, shape, how, named⟩
+  · subst same
+    exact absurd its ((place_unticketed cfg y key at' none_).2 (.inr ended))
+  subst shape
+  replace at_ := at'
+  refine ⟨rfl, ticket, at_, how, ?_⟩
+  rw [outcomeOf_of at_]
+  show ∃ o, Notices.outcome (y.noticesOf cfg note.key) ticket = some o
+  cases ticket with
+  | error reason => exact ⟨_, rfl⟩
+  | ok n =>
+    obtain ⟨l, sent⟩ := named n rfl
+    rw [its]
+    cases o : Notices.outcome (y.noticesOf cfg key) (.ok n) with
+    | some o' => exact ⟨o', rfl⟩
+    | none => exact absurd o (Notices.outcome_ended sent (.inl ended))
 
 /-- Held still: at the `start` event of a task among the events a pass added, in a state a run
 reaches when the ids `uuid4` made in the current invocation do not collide, when the append of the
@@ -1603,10 +1700,10 @@ theorem Reachable.start_failed {cfg : PipelineConfig} {began : PipelineState} {i
   simp only [PipelineState.handle, fails]
   split
   · split
-    · exact place_failed_open (y := y.withEmitted cfg task.key fun log => (Emitted.begin log).1) open_
+    · exact place_failed_open (y := y.withEmitted cfg task.key fun log => (Emitted.begin task.fingerprint log).1) open_
     · exact place_failed_open (y := y) open_
   · split
-    · exact place_failed_open (y := ((y.withEmitted cfg task.key fun log => (Emitted.begin log).1).withPolled task.key 0).mark
+    · exact place_failed_open (y := (y.beginLife cfg task).mark
         task.key (journalRows cfg.format y.journal).length) open_
     · exact place_failed_open (y := y.mark task.key (journalRows cfg.format y.journal).length) open_
 

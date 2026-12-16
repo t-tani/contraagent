@@ -16,14 +16,14 @@ from contraagent._internal.runs.files import read_rows
 def test_each_change_appends_one_row_of_its_own_shape(tmp_path):
     log = emitted.path_of(tmp_path, "survey/a")
     assert log == tmp_path / "emitted" / "survey_a.jsonl" and layout.EMITTED in layout.OWN
-    assert emitted.begin(log) == 0
+    assert emitted.begin(log, "fp1") == 0 and emitted.began_with(log) == "fp1"
     assert emitted.emit(log, {"id": "f1", "summary": "défaut"}, max_emitted=None, attempt=0, session="0.a") == 0
     assert emitted.emit(log, ["any", 1], max_emitted=None, attempt=1, session="1.b") == 1
     emitted.finish(log)
     rows = read_rows(log)
     assert all(times.parse_iso(row.pop("at")) is not None for row in rows)
     assert rows == [
-        {"life": 0, "began": True},
+        {"life": 0, "began": True, "fingerprint": "fp1"},
         {"life": 0, "seq": 0, "attempt": 0, "session": "0.a", "row": {"id": "f1", "summary": "défaut"}},
         {"life": 0, "seq": 1, "attempt": 1, "session": "1.b", "row": ["any", 1]},
         {"life": 0, "ended": True, "count": 2},
@@ -46,8 +46,80 @@ def test_a_refused_change_writes_nothing(tmp_path):
     emitted.finish(log)
     emitted.finish(log)
     assert emitted.emit(log, {}, max_emitted=None, attempt=0, session="0.a") == "ended"
-    assert [sorted(row) for row in read_rows(log)] == [["at", "began", "life"], ["at", "count", "ended", "life"]]
+    assert [sorted(row) for row in read_rows(log)] == [["at", "began", "fingerprint", "life"], ["at", "count", "ended", "life"]]
     assert set(emitted.REFUSALS) == {"not_begun", "ended", "full"}
+
+
+def test_a_carry_begins_a_life_with_copies_of_the_rows_of_the_life_before_it(tmp_path):
+    """A carry begins a new life, with the fingerprint given, whose first rows are the rows of the
+    life that was current, in order, each with its number, its attempt, its session and its JSON,
+    naming the life it came from; the life carried from stays as it is, and no question is
+    carried. A new session is told the copies, and emits after them."""
+    log = emitted.path_of(tmp_path, "t")
+    emitted.begin(log, "fp")
+    emitted.emit(log, {"n": 0}, max_emitted=None, attempt=0, session="0.a")
+    emitted.ask(log, {"q": 1}, max_asks=None, attempt=0, session="0.a")
+    emitted.emit(log, {"n": 1}, max_emitted=None, attempt=1, session="1.b")  # the life is cut: no end
+    carried = emitted.carry(log, "fp", max_emitted=None)
+    assert carried == emitted.Carried(life=1, source=0, copied=2)
+    assert emitted.current_life(log) == 1 and emitted.began_with(log) == "fp" and not emitted.complete(log, 1)
+    rows = read_rows(log)[-3:]
+    for row in rows:
+        row.pop("at")
+    assert rows == [
+        {"life": 1, "began": True, "fingerprint": "fp"},
+        {"life": 1, "seq": 0, "attempt": 0, "session": "0.a", "row": {"n": 0}, "from": 0},
+        {"life": 1, "seq": 1, "attempt": 1, "session": "1.b", "row": {"n": 1}, "from": 0},
+    ]
+    told = emitted.told(log)
+    assert [(r.seq, r.attempt, r.session, r.row, r.carried_from) for r in told] == [(0, 0, "0.a", {"n": 0}, 0), (1, 1, "1.b", {"n": 1}, 0)]
+    assert [(r.seq, r.carried_from) for r in emitted.rows_of(log, 0)] == [(0, None), (1, None)] and emitted.count_of(log, 0) is None
+    assert emitted.told_asks(log) == [] and len(emitted.asks_of(log, 0)) == 1
+    assert emitted.emit(log, {"n": 2}, max_emitted=None, attempt=0, session="0.c") == 2
+    emitted.finish(log)
+    assert emitted.count_of(log, 1) == 3
+
+
+def test_a_carry_copies_under_the_cap_and_a_carry_of_no_life_is_a_begin(tmp_path):
+    log = emitted.path_of(tmp_path, "t")
+    assert emitted.carry(log, "fp", max_emitted=2) == emitted.Carried(life=0, source=None, copied=0)
+    for n in range(3):
+        emitted.emit(log, {"n": n}, max_emitted=None, attempt=0, session="0.a")
+    emitted.finish(log)  # how the life ended does not count
+    assert emitted.carry(log, "fp2", max_emitted=2) == emitted.Carried(life=1, source=0, copied=2)
+    assert [r.row for r in emitted.told(log)] == [{"n": 0}, {"n": 1}] and emitted.began_with(log) == "fp2"
+    assert emitted.emit(log, {"n": 2}, max_emitted=2, attempt=0, session="0.b") == "full"
+    # A carry of a carried life copies its copies, each naming the life it was copied from.
+    assert emitted.carry(log, "fp2", max_emitted=None) == emitted.Carried(life=2, source=1, copied=2)
+    assert [r.carried_from for r in emitted.told(log)] == [1, 1]
+
+
+def test_a_carry_whose_copy_cannot_be_appended_keeps_the_rows_copied_before_it(tmp_path, monkeypatch):
+    log = emitted.path_of(tmp_path, "t")
+    emitted.begin(log, "fp")
+    for n in range(3):
+        emitted.emit(log, {"n": n}, max_emitted=None, attempt=0, session="0.a")
+    real = emitted.append_lines
+    appended: list[str] = []
+
+    def append(path, lines, **kwargs):
+        if '"from"' in lines[0] and len(appended) == 2:
+            raise OSError(28, "No space left on device")
+        appended.extend(lines)
+        return real(path, lines, **kwargs)
+
+    monkeypatch.setattr(emitted, "append_lines", append)
+    with pytest.raises(emitted.CarryCut) as cut:
+        emitted.carry(log, "fp", max_emitted=None)
+    assert cut.value.carried == emitted.Carried(life=1, source=0, copied=1)
+    assert [r.row for r in emitted.told(log)] == [{"n": 0}]  # the life holds the first rows, as a lower cap would leave
+
+
+def test_a_began_row_with_no_fingerprint_begins_a_life_no_carry_goes_on_from(tmp_path):
+    log = emitted.path_of(tmp_path, "t")
+    log.parent.mkdir(parents=True)
+    log.write_text(json.dumps({"life": 0, "began": True}) + "\n", encoding="utf-8")
+    assert emitted.current_life(log) == 0 and emitted.began_with(log) is None
 
 
 def test_emits_that_run_at_once_number_their_rows_one_after_another(tmp_path):

@@ -692,7 +692,10 @@ class Graph:
         """`task` as it is about to start, the tasks it waits for finished: for one whose
         fingerprint is complete only then (`Task.fingerprint_at_start`), its outside state
         worked out now and its fingerprint again, with the content of the file it fills in
-        (`output_of`) now. Any other task as it is."""
+        (`output_of`) now. Any other task as it is. The queue asks it once a task's
+        dependencies are done, for a resume's `skip`, and as the task's first attempt in the
+        invocation starts; a retry runs with the task that first start made, so every attempt
+        of the task in the invocation has the fingerprint its life of emitted rows began with."""
         node = self._by_key.get(task.key)
         if node is None or not node.at_start:
             return task
@@ -764,6 +767,23 @@ class Graph:
         begins as it first starts in an invocation, and its journal row names the life of them
         its attempt belongs to (journal `emitted_life`)."""
         return self.emits_model(task.key) is not None or self.asks_model(task.key) is not None
+
+    def carry_of(self, task: Task, kind_config: Callable[[Task], Any]) -> tuple[bool, int | None]:
+        """Whether the kind of `task` carries the current life of its emitted rows into the life
+        the task begins as it first starts in an invocation (`Execution/Run.lean`'s `carries`, of
+        which the run checks the fingerprint), and the most rows that life may hold
+        (`max_emitted`; None: no cap). A kind that emits rows carries them by default; not one
+        declared `carry_emitted=False` (`[tasks.<kind>] carry_emitted = false` of an agent task, as
+        `kind_config` resolves it), nor one with `changes` or `rerun_on_resume`. A key of no task
+        of the graph carries nothing."""
+        node = self._by_key.get(task.key)
+        if node is None or getattr(node.spec, "emits", None) is None:
+            return False, None
+        spec = node.spec
+        if spec.executor == "python":
+            return spec.carry_emitted and not spec.rerun_on_resume, spec.max_emitted
+        config = kind_config(task)
+        return bool(config.carry_emitted) and not spec.changes and not spec.rerun_on_resume, config.max_emitted
 
     def spec_of(self, key: str) -> Any:
         """The declaration of the task of `key` (an `AgentTask` or a `PythonTask`); None for a

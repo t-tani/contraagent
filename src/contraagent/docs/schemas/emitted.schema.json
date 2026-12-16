@@ -3,7 +3,7 @@
   "$comment": "One line of `emitted/<key>.jsonl`, the log of one task, in a run directory of run format 1.",
   "$defs": {
     "LifeBegan": {
-      "description": "A life of the task's emitted rows began, as the task first started in an invocation of\nthe run: it is the current life until the next such line.",
+      "description": "A life of the task's emitted rows began, as the task first started in an invocation of\nthe run: it is the current life until the next such line. It may begin as a carry of the\nlife before it, whose rows it holds first, copied, each with `from`.",
       "properties": {
         "life": {
           "description": "the life's number, from 0: how many lives began before it",
@@ -15,6 +15,19 @@
           "const": true,
           "title": "Began",
           "type": "boolean"
+        },
+        "fingerprint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the task's fingerprint as it started the life; a later life carries this one's rows only when its task starts with the same fingerprint (absent: none carries them)",
+          "title": "Fingerprint"
         },
         "at": {
           "description": "when the line was written, in ISO 8601",
@@ -121,7 +134,7 @@
       "type": "object"
     },
     "RowEmitted": {
-      "description": "A row the task emitted into a life, checked against the model its kind declares\n(`agent_task(emits=)`, `@python_task(emits=)`); final once written.",
+      "description": "A row the task emitted into a life, checked against the model its kind declares\n(`agent_task(emits=)`, `@python_task(emits=)`); final once written. A row a carry copied\ninto a new life from the life before it keeps the number, the attempt, the session and the\nJSON it had there, and names that life (`from`).",
       "properties": {
         "life": {
           "description": "the life it was emitted into",
@@ -151,6 +164,20 @@
           "description": "the row's JSON, an instance of the model its kind declares",
           "title": "Row",
           "type": "object"
+        },
+        "from": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "of a copy a carry made, the life it was copied from, where a session emitted it; absent: a session emitted it here",
+          "title": "From"
         },
         "at": {
           "description": "when the line was written, in ISO 8601",

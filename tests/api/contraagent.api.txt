@@ -472,6 +472,7 @@ class PythonTask[**P, Out]
         outside_state: OutsideState | None = None,
         emits: type[BaseModel] | None = None,
         max_emitted: int | None = None,
+        carry_emitted: bool = True,
         max_notices: int | None = None,
         max_notice_length: int | None = None,
     ) -> None
@@ -484,6 +485,7 @@ class PythonTask[**P, Out]
         cwd: Path | None = None,
         roots: Mapping[str, Path] | None = None,
     ) -> dict[str, Any]
+    carry_emitted: bool = True
     claims: tuple[str, ...] = ()
     def definition(self, cwd: Path | None = None) -> dict[str, Any]
     def digest(self) -> str
@@ -825,6 +827,7 @@ def agent_task(
     retry_backoff_base: float | None = None,
     partial_on: Sequence[Literal['timeout', 'stalled']] | None = None,
     keep_failed_changes: bool | None = None,
+    carry_emitted: bool | None = None,
     max_corrections: int | None = None,
     max_continuations: int | None = None,
     max_turns_growth: float | None = None,
@@ -882,6 +885,7 @@ def agent_task(
     retry_backoff_base: float | None = None,
     partial_on: Sequence[Literal['timeout', 'stalled']] | None = None,
     keep_failed_changes: bool | None = None,
+    carry_emitted: bool | None = None,
     max_corrections: int | None = None,
     max_continuations: int | None = None,
     max_turns_growth: float | None = None,
@@ -939,6 +943,7 @@ def agent_task(
     retry_backoff_base: float | None = None,
     partial_on: Sequence[Literal['timeout', 'stalled']] | None = None,
     keep_failed_changes: bool | None = None,
+    carry_emitted: bool | None = None,
     max_corrections: int | None = None,
     max_continuations: int | None = None,
     max_turns_growth: float | None = None,
@@ -996,6 +1001,7 @@ def agent_task(
     retry_backoff_base: float | None = None,
     partial_on: Sequence[Literal['timeout', 'stalled']] | None = None,
     keep_failed_changes: bool | None = None,
+    carry_emitted: bool | None = None,
     max_corrections: int | None = None,
     max_continuations: int | None = None,
     max_turns_growth: float | None = None,
@@ -1052,6 +1058,7 @@ def agent_task(
     retry_backoff_base: float | None = None,
     partial_on: Sequence[Literal['timeout', 'stalled']] | None = None,
     keep_failed_changes: bool | None = None,
+    carry_emitted: bool | None = None,
     max_corrections: int | None = None,
     max_continuations: int | None = None,
     max_turns_growth: float | None = None,
@@ -1098,6 +1105,7 @@ def python_task(
     outside_state: OutsideState | None = None,
     emits: type[BaseModel] | None = None,
     max_emitted: int | None = None,
+    carry_emitted: bool | None = None,
     max_notices: int | None = None,
     max_notice_length: int | None = None,
 ) -> Callable[[Callable[_P, _Out | Partial[_Out]]], PythonTask[_P, _Out]]
@@ -1115,6 +1123,7 @@ def python_task(
     outside_state: OutsideState | None = None,
     emits: Any = None,
     max_emitted: int | None = None,
+    carry_emitted: bool | None = None,
     max_notices: int | None = None,
     max_notice_length: int | None = None,
 ) -> PythonTask[..., Any] | Callable[[Callable[..., Any]], PythonTask[..., Any]]
@@ -1208,11 +1217,13 @@ class KindConfig
         worker: str = '',
         max_emitted: int | None = None,
         max_asks: int | None = None,
+        carry_emitted: bool = True,
         confinement: Confinement | None = None,
     ) -> None
     agent: str = 'claude'
     @classmethod
     def build(cls, defaults: dict[str, Any], overrides: dict[str, Any] | None) -> KindConfig
+    carry_emitted: bool = True
     confinement: Confinement | None = None
     context_budget: int | None = None
     context_warn_pct: int | None = None
@@ -2250,6 +2261,9 @@ class CancelOf(Protocol)
 class CancelRecord(Protocol)
     def __call__(self, key: str, reason: str, /) -> bool
 
+class CarriedOf(Protocol)
+    def __call__(self, key: str, /) -> int
+
 @dataclass
 class Check
     def __init__(
@@ -2424,6 +2438,7 @@ class FlowDriver
         records: Mapping[tuple[str, int], Sequence[RecordedArrival]] | None = None,
         on_arrival: OnArrival | None = None,
         mark_of: MarkOf | None = None,
+        carried_of: CarriedOf | None = None,
         question_value: QuestionValue | None = None,
         on_answer: OnAnswer | None = None,
         notify: Notify | None = None,
@@ -3571,8 +3586,9 @@ class EmittedMessage(Closed)
     model_config: ConfigDict = ConfigDict(extra='forbid')
 
 class EmittedRow(Closed)
-    at: str = Field(description='when it was emitted (ISO 8601); empty when its line records no time')
+    at: str = Field(description='when it was written into its life (ISO 8601); empty when its line records no time')
     attempt: int = Field(description='the attempt of the task that emitted it, from 0')
+    carried_from: int | None = Field(None, description='of a row a carry copied into this life as the task started again, the life it came from; null for a row a session emitted into this life')
     model_config: ConfigDict = ConfigDict(extra='forbid')
     row: Any = Field(description="the row's JSON, an instance of the model its kind declares")
     seq: int = Field(description='its number in its life, from 0, in the order emitted')

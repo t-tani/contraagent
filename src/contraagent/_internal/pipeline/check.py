@@ -248,8 +248,9 @@ def _check_services(services: dict[str, Any], graph: Graph, declarations: list[A
 def _check_task_tables(pipeline: Pipeline, specs: dict[str, Any], report: CheckReport) -> None:
     """The task tables against the run's kinds, created and reachable (a warning each, as a
     run logs them): one naming no kind, one naming a Python task kind, whose
-    `max_concurrent` would bound nothing, one whose `max_emitted` caps a kind that emits no
-    rows, and one whose `max_asks` caps a kind that asks no questions."""
+    `max_concurrent` would bound nothing, one whose `max_emitted` caps, or whose `carry_emitted`
+    carries the rows of, a kind that emits no rows, and one whose `max_asks` caps a kind that asks
+    no questions."""
     python = {kind for kind, spec in specs.items() if spec.executor == "python"}
     agents = {kind: spec for kind, spec in specs.items() if spec.executor == "agent"}
     tables = pipeline.config.task_tables([])
@@ -262,6 +263,13 @@ def _check_task_tables(pipeline: Pipeline, specs: dict[str, Any], report: CheckR
         if spec.emits is None
         for name in dict.fromkeys((kind, spec.base_kind))
         if name and "max_emitted" in tables.get(name, {})
+    ]
+    report.warnings += [
+        f"routing: [tasks.{name}] carry_emitted carries the rows a task emits, and kind {kind} declares none (agent_task(emits=)); ignored"
+        for kind, spec in agents.items()
+        if spec.emits is None
+        for name in dict.fromkeys((kind, spec.base_kind))
+        if name and "carry_emitted" in tables.get(name, {})
     ]
     report.warnings += [
         f"routing: [tasks.{name}] max_asks caps the questions a task asks, and kind {kind} declares none (agent_task(asks=)); ignored"
@@ -570,12 +578,22 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
     changes = {kind: spec.changes for kind, spec in specs.items()}
     report.add("workers", check_messages(plan, changes))
     report.confined_workers = confined_workers(kind_specs(plan, changes))
+    tables = pipeline.config.task_tables([])
     report.add(
         "tasks",
         [
             f"{kind}: keep_failed_changes keeps the files under changes=, and agent_task({kind!r}) declares no changes"
             for kind, rc in plan.configs.items()
             if rc.keep_failed_changes and kind in specs and not specs[kind].changes
+        ]
+        + [
+            f"{kind}: [tasks.{name}] carry_emitted = true, and agent_task({kind!r}) declares {why}, so its tasks start over on a "
+            "resume; drop carry_emitted"
+            for kind, spec in specs.items()
+            if spec.executor == "agent"
+            for why in (["changes="] if spec.changes else []) + (["rerun_on_resume=True"] if spec.rerun_on_resume else [])
+            for name in dict.fromkeys((kind, spec.base_kind))
+            if name and tables.get(name, {}).get("carry_emitted") is True
         ],
     )
     report.warnings += _changes_warnings(pipeline, nodes, plan.configs)

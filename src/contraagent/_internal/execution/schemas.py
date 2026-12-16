@@ -36,7 +36,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any, ClassVar, Literal
 
-from pydantic import ConfigDict, Field, RootModel, field_validator, model_validator
+from pydantic import AliasChoices, ConfigDict, Field, RootModel, field_validator, model_validator
 
 from contraagent._internal.backends.launch import Stop
 from contraagent._internal.dispatch.flow import FlowState
@@ -487,22 +487,39 @@ def _at() -> Any:
 
 class LifeBegan(RecordModel):
     """A life of the task's emitted rows began, as the task first started in an invocation of
-    the run: it is the current life until the next such line."""
+    the run: it is the current life until the next such line. It may begin as a carry of the
+    life before it, whose rows it holds first, copied, each with `from`."""
 
     life: int = Field(ge=0, description="the life's number, from 0: how many lives began before it")
     began: Literal[True]
+    fingerprint: str | None = Field(
+        None,
+        description="the task's fingerprint as it started the life; a later life carries this one's rows only when its "
+        "task starts with the same fingerprint (absent: none carries them)",
+    )
     at: str = _at()
 
 
 class RowEmitted(RecordModel):
     """A row the task emitted into a life, checked against the model its kind declares
-    (`agent_task(emits=)`, `@python_task(emits=)`); final once written."""
+    (`agent_task(emits=)`, `@python_task(emits=)`); final once written. A row a carry copied
+    into a new life from the life before it keeps the number, the attempt, the session and the
+    JSON it had there, and names that life (`from`)."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="ignore", serialize_by_alias=True)
 
     life: int = Field(ge=0, description="the life it was emitted into")
     seq: int = Field(ge=0, description="its number in the life, from 0, in the order emitted")
     attempt: int = Field(ge=0, description="the attempt of the task that emitted it, from 0")
     session: str = Field(description="the session that emitted it: of an agent task, one session of its coding agent")
     row: dict[str, Any] = Field(description="the row's JSON, an instance of the model its kind declares")
+    carried_from: int | None = Field(
+        None,
+        ge=0,
+        validation_alias=AliasChoices("from", "carried_from"),
+        serialization_alias="from",
+        description="of a copy a carry made, the life it was copied from, where a session emitted it; absent: a session emitted it here",
+    )
     at: str = _at()
 
 

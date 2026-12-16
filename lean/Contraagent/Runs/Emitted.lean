@@ -31,6 +31,16 @@ to one the life holds is not appended again: the tool asks for the answer to tha
 an agent that calls `ask` again with the same question, as the tool tells it to when its session
 goes on after the answer came, is handed that answer.
 
+A life may begin as a carry of the life before it (`carry`): the new life begins, and the rows
+emitted into the life that was current are copied into it first, in order, each with its number,
+its attempt and its session, as emits under the cap of the kind (`max_emitted`) append them, and
+each copy names the life it came from. The life carried from stays as it is. The `began` row of a
+life holds the fingerprint of the task as it started that life (`beganWith`), which the run
+compares before it carries (`Execution/Run.lean`'s `carries`). The questions of the life carried from are not carried: a question is a request whose
+answer, in the task's notices log, names the life that asked it, so a copy would be a question of
+the new life with no answer, given to flow code again; a session that still needs the answer asks
+again, and the flow code answers it, as it sends its notices again.
+
 A fresh hop or attempt is a new session of the coding agent, which holds none of what the
 sessions before it did. As it starts, the runner tells it the rows its task emitted so far
 in the current life, so that it does not emit them again, and the questions the life asked,
@@ -48,23 +58,24 @@ offset it reached, which reads the rows a read of the whole log does (`EmittedLo
 
 namespace Contraagent
 
-/-- A row of a task's emitted rows log. `began`: the life `life` of the task begins; it is
+/-- A row of a task's emitted rows log. `began`: the life `life` of the task begins, as the task
+starts with the fingerprint `fingerprint` (`Task.fingerprint`, complete as the task starts); it is
 the current life up to the next `began` row. `emitted`: one row the task emitted into the
-life `life`, numbered `seq` in that life, by the session `session` of the attempt `attempt`.
-`ended`: the life `life` ended, having emitted `count` rows. `asked`: one question the task
+life `life`, numbered `seq` in that life, by the session `session` of the attempt `attempt`;
+`carriedFrom`: the life a carry copied it from, `none` for a row a session emitted. `ended`: the life `life` ended, having emitted `count` rows. `asked`: one question the task
 asked in the life `life`, numbered `number` among the questions of that life, by the session
 `session` of the attempt `attempt`. -/
 inductive EmittedRow where
-  | began (life : Nat)
-  | emitted (life : Nat) (seq : Nat) (attempt : Nat) (session : String)
+  | began (life : Nat) (fingerprint : String)
+  | emitted (life : Nat) (seq : Nat) (attempt : Nat) (session : String) (carriedFrom : Option Nat)
   | ended (life : Nat) (count : Nat)
   | asked (life : Nat) (number : Nat) (attempt : Nat) (session : String)
   deriving DecidableEq, Repr
 
 /-- The life a row names. -/
 def EmittedRow.life : EmittedRow → Nat
-  | .began life => life
-  | .emitted life _ _ _ => life
+  | .began life _ => life
+  | .emitted life _ _ _ _ => life
   | .ended life _ => life
   | .asked life _ _ _ => life
 
@@ -84,14 +95,14 @@ namespace Emitted
 /-- How many lives began: the number of `began` rows. -/
 def lives : List EmittedRow → Nat
   | [] => 0
-  | .began _ :: rest => lives rest + 1
+  | .began _ _ :: rest => lives rest + 1
   | _ :: rest => lives rest
 
 /-- The current life after the rows `log`, when it was `current` before them: the life the
 last `began` row names. -/
 def lifeAfter (current : Option Nat) : List EmittedRow → Option Nat
   | [] => current
-  | .began life :: rest => lifeAfter (some life) rest
+  | .began life _ :: rest => lifeAfter (some life) rest
   | _ :: rest => lifeAfter current rest
 
 /-- The current life: the life the last `began` row names, `none` when no life began. -/
@@ -102,7 +113,7 @@ def currentLife (log : List EmittedRow) : Option Nat :=
 attempt and the session of each. -/
 def rowsOf (life : Nat) : List EmittedRow → List (Nat × Nat × String)
   | [] => []
-  | .emitted l seq attempt session :: rest =>
+  | .emitted l seq attempt session _ :: rest =>
     (if l = life then [(seq, attempt, session)] else []) ++ rowsOf life rest
   | _ :: rest => rowsOf life rest
 
@@ -131,10 +142,11 @@ when the life is not complete. -/
 def countOf (life : Nat) (log : List EmittedRow) : Option Nat :=
   (endsOf life log).head?
 
-/-- Begin a new life (`begin`): its number, the number of lives that began before it. A
-life that began before and did not end stays cut. -/
-def begin (log : List EmittedRow) : List EmittedRow × Nat :=
-  (log ++ [.began (lives log)], lives log)
+/-- Begin a new life (`begin`) of a task that starts with the fingerprint `fingerprint`: its
+number, the number of lives that began before it. A life that began before and did not end stays
+cut. -/
+def begin (fingerprint : String) (log : List EmittedRow) : List EmittedRow × Nat :=
+  (log ++ [.began (lives log) fingerprint], lives log)
 
 /-- Whether a life that holds `held` rows has room for one more under the cap `maxEmitted`
 (`none`: no cap). -/
@@ -144,16 +156,17 @@ def room (maxEmitted : Option Nat) (held : Nat) : Bool :=
   | some cap => held < cap
 
 /-- Emit a row (`emit`) of the session `session` of the attempt `attempt` into the current
-life: its number in that life, the number of rows the life held, or why it is refused. -/
-def emit (maxEmitted : Option Nat) (attempt : Nat) (session : String) (log : List EmittedRow) :
-    List EmittedRow × Except EmitRefusal Nat :=
+life: its number in that life, the number of rows the life held, or why it is refused. A carry
+emits a copy with the life it came from (`carriedFrom`); a session emits with none. -/
+def emit (maxEmitted : Option Nat) (attempt : Nat) (session : String) (log : List EmittedRow)
+    (carriedFrom : Option Nat := none) : List EmittedRow × Except EmitRefusal Nat :=
   match currentLife log with
   | none => (log, .error .notBegun)
   | some life =>
     if complete life log then (log, .error .ended)
     else
       let held := (rowsOf life log).length
-      if room maxEmitted held then (log ++ [.emitted life held attempt session], .ok held)
+      if room maxEmitted held then (log ++ [.emitted life held attempt session carriedFrom], .ok held)
       else (log, .error .full)
 
 /-- End the current life (`finish`), with how many rows it emitted: nothing when no life
@@ -162,6 +175,38 @@ def finish (log : List EmittedRow) : List EmittedRow :=
   match currentLife log with
   | none => log
   | some life => if complete life log then log else log ++ [.ended life (rowsOf life log).length]
+
+/-- The fingerprint the current life began with, after the rows `log`, when it was `current`
+before them: the fingerprint the last `began` row holds. -/
+def fingerprintAfter (current : Option String) : List EmittedRow → Option String
+  | [] => current
+  | .began _ fingerprint :: rest => fingerprintAfter (some fingerprint) rest
+  | _ :: rest => fingerprintAfter current rest
+
+/-- The fingerprint the current life began with (`began_with`), as its `began` row holds it; `none`
+when no life began. -/
+def beganWith (log : List EmittedRow) : Option String :=
+  fingerprintAfter none log
+
+/-- The fingerprint the life `life` began with, as its first `began` row holds it (no life begins
+twice); `none` when no life of that number began. -/
+def fingerprintOf (life : Nat) : List EmittedRow → Option String
+  | [] => none
+  | .began l fingerprint :: rest => if l = life then some fingerprint else fingerprintOf life rest
+  | _ :: rest => fingerprintOf life rest
+
+/-- Carry the current life into a new one (`carry`), as a task that starts with the fingerprint
+`fingerprint` begins its life: a new life (`begin`), then, in it, a copy of each row emitted into the
+life that was current (`told`), in order, appended as an emit of the row's attempt and session
+appends a row under the cap `maxEmitted` (`max_emitted`), with the life it came from, the life that
+was current (`carriedFrom`). So the cap counts the rows carried, and a
+row past it is not carried; and each copy is numbered as an emit numbers a row, by the rows the new
+life holds, which is the number it had, for the rows of a life are numbered 0, 1, … in order
+(`Reachable.seq_numbered`). The life carried from stays as it is, ended or cut; its questions are
+not carried. With the number of the new life, the number of lives that began before it. -/
+def carry (maxEmitted : Option Nat) (fingerprint : String) (log : List EmittedRow) : List EmittedRow × Nat :=
+  ((told log).foldl (fun acc row => (emit maxEmitted row.2.1 row.2.2 acc (currentLife log)).1) (begin fingerprint log).1,
+    lives log)
 
 /-! ## Questions -/
 

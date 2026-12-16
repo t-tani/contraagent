@@ -351,18 +351,18 @@ theorem handle_keyFrame (cfg : PipelineConfig) (env : PipelineEnv) {s : Pipeline
       split
       · split
         · refine ⟨?_, polled⟩
-          show (s.withEmitted cfg task.key fun log => (Emitted.begin log).1).emittedOf cfg key = _
-          rw [emittedOf_change ended cfg task.key key _ Emitted.begin_prefix]
+          show (s.withEmitted cfg task.key fun log => (Emitted.begin task.fingerprint log).1).emittedOf cfg key = _
+          rw [emittedOf_change ended cfg task.key key _ (Emitted.begin_prefix _)]
           simp [other]
         · exact ⟨rfl, polled⟩
       · split
         · refine ⟨?_, ?_⟩
-          · show (s.withEmitted cfg task.key fun log => (Emitted.begin log).1).emittedOf cfg key = _
-            rw [emittedOf_change ended cfg task.key key _ Emitted.begin_prefix]
+          · show (s.withEmitted cfg task.key
+              (beginRows (cfg.carryEmitted task.key) (cfg.maxEmitted task.key) task)).emittedOf cfg key = _
+            rw [emittedOf_change ended cfg task.key key _ (beginRows_prefix _ _ task)]
             simp [other]
-          · show (((s.withEmitted cfg task.key fun log => (Emitted.begin log).1).withPolled task.key 0).polled.lookup
-              key).isSome = true
-            simp only [withPolled, lookup_set, other, ↓reduceIte]
+          · show ((s.beginLife cfg task).polled.lookup key).isSome = true
+            simp only [beginLife, withPolled, lookup_set, other, ↓reduceIte]
             exact polled
         · exact ⟨rfl, polled⟩
   | ended r a =>

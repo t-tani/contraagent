@@ -194,14 +194,15 @@ theorem Reachable.cut_ended_reruns {cfg : PipelineConfig} {began : PipelineState
       rw [cutRow_short (format := cfg.emittedFormat) cut.2.1 held short, List.append_nil]
     -- The invocation the resume begins ends only lives it began, and the life began before.
     obtain ⟨added, grown, own⟩ := next.ends_own_lives key
-    have beganBefore : EmittedRow.began life ∈ (ended.resume cfg env appending).emittedOf cfg key := by
+    obtain ⟨fingerprint, beganBefore⟩ :
+        ∃ fingerprint, EmittedRow.began life fingerprint ∈ (ended.resume cfg env appending).emittedOf cfg key := by
       rw [resumed]
       rcases Emitted.lifeAfter_some _ none life current with nothing | mem
       · cases nothing
       · exact mem
     have incomplete : Emitted.complete life (t.emittedOf cfg key) = false := by
       have ends : Emitted.endsOf life (t.emittedOf cfg key) = Emitted.endsOf life (ended.emittedOf cfg key) := by
-        rw [grown, endsOf_after fun count mem => own life count mem beganBefore, resumed]
+        rw [grown, endsOf_after fun count mem => own life count mem fingerprint beganBefore, resumed]
       unfold Emitted.complete
       rw [ends]
       exact open_

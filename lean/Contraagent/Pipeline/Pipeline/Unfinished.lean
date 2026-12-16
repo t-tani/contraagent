@@ -251,10 +251,10 @@ theorem handle_start (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineSta
     split <;> exact ⟨rfl, rfl, fun _ _ => rfl, .inr ⟨rfl, failed.1⟩⟩
   · split
     · refine ⟨rfl, rfl, fun key other => ?_, .inl ⟨rfl, ?_⟩⟩
-      · simp only [unbegun, place, readNotices, FlowDriverState.decided, withNotices, mark, withPolled, lookup_set, other,
-          ↓reduceIte]
+      · simp only [unbegun, place, readNotices, FlowDriverState.decided, withNotices, mark, beginLife, withPolled,
+          lookup_set, other, ↓reduceIte]
         rfl
-      · simp [unbegun, place, readNotices, withNotices, mark, withPolled]
+      · simp [unbegun, place, readNotices, withNotices, mark, beginLife, withPolled]
     · rename_i begun
       exact ⟨rfl, rfl, fun _ _ => rfl, .inl ⟨rfl, Bool.eq_false_iff.mpr begun⟩⟩
 

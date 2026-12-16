@@ -21,8 +21,8 @@ them and `current` is the current life: a `began` row the next life, numbered by
 that began before it, and an `emitted` or `ended` row the current life. -/
 def NamedFrom : Nat → Option Nat → List EmittedRow → Prop
   | _, _, [] => True
-  | begun, _, .began life :: rest => life = begun ∧ NamedFrom (begun + 1) (some life) rest
-  | begun, current, .emitted life _ _ _ :: rest => current = some life ∧ NamedFrom begun current rest
+  | begun, _, .began life _ :: rest => life = begun ∧ NamedFrom (begun + 1) (some life) rest
+  | begun, current, .emitted life _ _ _ _ :: rest => current = some life ∧ NamedFrom begun current rest
   | begun, current, .ended life _ :: rest => current = some life ∧ NamedFrom begun current rest
   | begun, current, .asked life _ _ _ :: rest => current = some life ∧ NamedFrom begun current rest
 
@@ -34,7 +34,7 @@ theorem namedFrom_append (a b : List EmittedRow) :
   | cons row rest ih =>
     intro begun current
     cases row with
-    | began life =>
+    | began life _ =>
       have next : begun + (lives rest + 1) = begun + 1 + lives rest := by omega
       simp only [List.cons_append, NamedFrom, lives, lifeAfter, ih, next, and_assoc]
     | emitted => simp only [List.cons_append, NamedFrom, lives, lifeAfter, ih, and_assoc]
@@ -46,11 +46,11 @@ theorem Reachable.named {capOf askCapOf : Nat → Option Nat} {log : List Emitte
     NamedFrom 0 none log := by
   induction h with
   | now => trivial
-  | @begin later _ ih =>
+  | @begin later _ _ ih =>
     rw [Emitted.begin, namedFrom_append]
     exact ⟨ih, by simp [NamedFrom]⟩
-  | @emit later attempt session _ ih =>
-    rcases emit_log ((currentLife later).bind capOf) attempt session later with same | ⟨into, current, _, _, is⟩
+  | @emit later carriedFrom attempt session _ ih =>
+    rcases emit_log ((currentLife later).bind capOf) attempt session later carriedFrom with same | ⟨into, current, _, _, is⟩
     · rw [same]; exact ih
     · rw [is, namedFrom_append]
       exact ⟨ih, by simpa [NamedFrom, currentLife] using current⟩
@@ -67,25 +67,28 @@ theorem Reachable.named {capOf askCapOf : Nat → Option Nat} {log : List Emitte
 
 /-- A `began` row names the next life: lives are numbered 0, 1, … in the order they began. -/
 theorem Reachable.began_next {capOf askCapOf : Nat → Option Nat} {log pre post : List EmittedRow} {life : Nat}
-    (h : Reachable capOf askCapOf log) (split : log = pre ++ .began life :: post) : life = lives pre := by
+    {fingerprint : String} (h : Reachable capOf askCapOf log) (split : log = pre ++ .began life fingerprint :: post) :
+    life = lives pre := by
   have named := h.named
   rw [split, namedFrom_append] at named
   simpa [NamedFrom] using named.2.1
 
 /-- No life begins twice. -/
 theorem Reachable.began_once {capOf askCapOf : Nat → Option Nat} {log pre post : List EmittedRow} {life : Nat}
-    (h : Reachable capOf askCapOf log) (split : log = pre ++ .began life :: post) : EmittedRow.began life ∉ post := by
+    {fingerprint : String} (h : Reachable capOf askCapOf log) (split : log = pre ++ .began life fingerprint :: post)
+    (other : String) : EmittedRow.began life other ∉ post := by
   intro again
   obtain ⟨between, after, is⟩ := List.append_of_mem again
   have first := h.began_next split
-  have second := h.began_next (pre := pre ++ .began life :: between) (post := after) (life := life) (by rw [split, is]; simp)
+  have second := h.began_next (pre := pre ++ .began life fingerprint :: between) (post := after) (life := life)
+    (fingerprint := other) (by rw [split, is]; simp)
   simp [lives] at second
   omega
 
 /-- An `emitted` row names the life of the last `began` row before it. -/
 theorem Reachable.emitted_current {capOf askCapOf : Nat → Option Nat} {log pre post : List EmittedRow}
-    {life seq attempt : Nat} {session : String}
-    (h : Reachable capOf askCapOf log) (split : log = pre ++ .emitted life seq attempt session :: post) :
+    {life seq attempt : Nat} {session : String} {carriedFrom : Option Nat}
+    (h : Reachable capOf askCapOf log) (split : log = pre ++ .emitted life seq attempt session carriedFrom :: post) :
     currentLife pre = some life := by
   have named := h.named
   rw [split, namedFrom_append] at named
@@ -101,22 +104,23 @@ theorem Reachable.ended_current {capOf askCapOf : Nat → Option Nat} {log pre p
 /-- A new life leaves the rows and the `ended` row of every earlier life as they were, in
 every later log: a reader of an earlier life reads the same rows afterwards, and a life the
 run's end cut stays cut. -/
-theorem Later.earlier_kept {capOf askCapOf : Nat → Option Nat} {log later : List EmittedRow}
-    (h : Later capOf askCapOf (Emitted.begin log).1 later) (life : Nat) (earlier : life < (Emitted.begin log).2) :
+theorem Later.earlier_kept {capOf askCapOf : Nat → Option Nat} {log later : List EmittedRow} {fingerprint : String}
+    (h : Later capOf askCapOf (Emitted.begin fingerprint log).1 later) (life : Nat)
+    (earlier : life < (Emitted.begin fingerprint log).2) :
     rowsOf life later = rowsOf life log ∧ endsOf life later = endsOf life log := by
   simp only [Emitted.begin] at earlier h
   suffices kept : (∃ current, currentLife later = some current ∧ lives log ≤ current) ∧ lives log < lives later
       ∧ rowsOf life later = rowsOf life log ∧ endsOf life later = endsOf life log from kept.2.2
   induction h with
   | now => exact ⟨⟨lives log, by simp⟩, by simp [lives], by simp [rowsOf], by simp [endsOf]⟩
-  | @begin later _ ih =>
+  | @begin later _ _ ih =>
     obtain ⟨_, more, rows, ends⟩ := ih
     refine ⟨⟨lives later, by simp [Emitted.begin], by omega⟩, by simp [Emitted.begin, lives]; omega, ?_, ?_⟩
     · simpa [Emitted.begin, rowsOf] using rows
     · simpa [Emitted.begin, endsOf] using ends
-  | @emit later attempt session _ ih =>
+  | @emit later carriedFrom attempt session _ ih =>
     obtain ⟨⟨current, at_, past⟩, more, rows, ends⟩ := ih
-    rcases emit_log ((currentLife later).bind capOf) attempt session later with same | ⟨into, now, _, _, is⟩
+    rcases emit_log ((currentLife later).bind capOf) attempt session later carriedFrom with same | ⟨into, now, _, _, is⟩
     · rw [same]; exact ⟨⟨current, at_, past⟩, more, rows, ends⟩
     · rw [at_] at now
       cases now

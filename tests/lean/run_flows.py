@@ -13,7 +13,9 @@ and Python tasks that return, fail, emit rows and read a notice of flow code. A 
 its own, some kinds of it cancellable, and sometimes a run spend cap, under which tasks are
 deferred once the run spent it; and it is resumed, with the same cap or a larger one. Some runs
 end as an interrupt ends them, while a task the flow cancelled still runs (`pycut`): the resume
-records that attempt as the cancel. `run` runs a scenario; the caller holds the recorder that
+records that attempt as the cancel; or while a task that emitted rows still runs, cut in the
+middle of its life (`pykill`, `pyfresh`): the resume runs it again, and it goes on from the rows
+it carried, or, of a kind declared `carry_emitted=False`, starts over. `run` runs a scenario; the caller holds the recorder that
 notes it.
 """
 
@@ -89,6 +91,34 @@ def pycut(unit: str, count: int = 1) -> int:
     if _cutting[0]:
         raise KeyboardInterrupt
     return count
+
+
+def _killed(count: int) -> int:
+    """Emit the rows of 0 to `count - 1` that `contraagent.emitted()` does not give; in the first
+    invocation, then end the run as an interrupt does, while the task runs and no cancel ends it;
+    else one row more."""
+    for i in range(len(contraagent.emitted()), count):
+        contraagent.emit(Row(i=i))
+    if _cutting[0]:
+        raise KeyboardInterrupt
+    contraagent.emit(Row(i=100))
+    return len(contraagent.emitted())
+
+
+@python_task(emits=Row)
+def pykill(unit: str, count: int = 1) -> int:
+    """`_killed`: a resume goes on from the rows its cut life holds."""
+    return _killed(count)
+
+
+@python_task(emits=Row, carry_emitted=False)
+def pyfresh(unit: str, count: int = 1) -> int:
+    """`_killed`, of a kind that does not carry: a resume starts it over."""
+    return _killed(count)
+
+
+#: The kinds whose task ends the first invocation of a run as an interrupt does.
+CUTTING = ("pycut", "pykill", "pyfresh")
 
 
 def _reply(script: list[Any]) -> Any:
@@ -181,6 +211,10 @@ def scenario(rng: random.Random) -> dict[str, Any]:
         name = f"t{len(tasks)}"
         tasks[name] = {"kind": "pycut", "cancellable": False, "count": rng.randint(1, 3)}
         flow.insert(rng.randint(0, len(flow)), ["cut", name, rng.choice(["enough", "not needed"])])
+    if rng.random() < 0.3:  # a task that emits rows runs as the run ends, and no cancel ended it
+        name = f"t{len(tasks)}"
+        tasks[name] = {"kind": rng.choice(["pykill", "pykill", "pyfresh"]), "cancellable": False, "count": rng.randint(1, 3)}
+        flow.insert(rng.randint(0, len(flow)), ["kill", name, rng.choice(["read", "merge", "wait"])])
     capped = rng.random() < 0.4
     return {
         "tasks": tasks,
@@ -209,6 +243,8 @@ def _flow(sc: dict[str, Any]) -> Any:
             return pywork.options(**options)(name, fail=spec["fail"]) if options else pywork(name, fail=spec["fail"])
         if kind == "pycut":
             return pycut(name, count=spec["count"])
+        if kind in ("pykill", "pyfresh"):
+            return (pykill if kind == "pykill" else pyfresh)(name, count=spec["count"])
         return (pyrows.options(**options) if options else pyrows)(name, count=spec["count"], listen=spec["listen"])
 
     async def run(todo: list[Any], made: dict[str, Any]) -> None:
@@ -293,6 +329,18 @@ def _flow(sc: dict[str, Any]) -> Any:
                     if got == tasks[step[1]]["count"]:
                         p.cancel(step[2])
                 await wait(step[1])
+            elif what == "kill":
+                # Read the rows of a task the first invocation's end cuts, alone or with its result
+                # through an `Arrivals`, or only await it.
+                p = pending(step[1])
+                if step[2] == "read":
+                    async for _ in p.emitted():
+                        pass
+                elif step[2] == "merge":
+                    async with contraagent.arrivals(p.emitted(), p) as arrived:
+                        async for _ in arrived:
+                            pass
+                await wait(step[1])
             elif what == "ask":
                 # Read the task's questions and answer each, read none, or hold them open while
                 # the flow awaits the task, which waits for the answers (closed with no value).
@@ -344,7 +392,7 @@ def run(sc: dict[str, Any], root: Path) -> None:
     try:
         pipeline(sc["cap"]).run(flow, run_id="r")
     except KeyboardInterrupt:
-        if not any(spec["kind"] == "pycut" for spec in sc["tasks"].values()):
+        if not any(spec["kind"] in CUTTING for spec in sc["tasks"].values()):
             raise
     finally:
         _cutting[0] = False

@@ -67,7 +67,7 @@ def Capacity.allowed : Capacity → Nat → Nat
 (`claim_capacity`; the number 1 when no entry names it). `conflicts task other`: whether
 `task` may not start while `other` runs (`runner.conflicts(task, other)`; never, for a
 runner that has none). `skip`: whether a resume skips the
-task. `starting`: the task the runner gives as a task starts, its fingerprint completed,
+task. `starting`: the task the runner gives as a task first starts, its fingerprint completed,
 of which the queue takes the fingerprint (`started`). `deferral`: why the
 runner cannot launch the task now. `estimate`: the task's expected time, when it carries
 none. `finishChance task left after`: the chance, in percent, that the task and the work
@@ -574,8 +574,10 @@ free, no box closed it, its dependencies are done, what it needs is free, the st
 guard does not hold it back and the runner does not defer it. A task whose attempt goes on runs
 again when a slot is free, its answer came and its kind's cap has room (`fits`): it goes on with
 its attempt (`continued`), the task it was, and no box, guard or deferral stands in its way. Any
-other starts a new attempt. When every slot is taken and the pass started a task, the late tasks
-it did not reach are deferred. -/
+other starts a new attempt. A task whose fingerprint is complete only as it starts takes the
+fingerprint the runner gives (`started`) at its first attempt only: a retry starts with the
+fingerprint of that first start, so every attempt of the task in the invocation has one fingerprint.
+When every slot is taken and the pass started a task, the late tasks it did not reach are deferred. -/
 def sweep (cfg : QueueConfig) (env : QueueEnv) (now : Time) (late : List (String × Deferral)) :
     List QueueEntry → Sweep → QueueState → QueueState
   | [], _, s => s
@@ -604,7 +606,8 @@ def sweep (cfg : QueueConfig) (env : QueueEnv) (now : Time) (late : List (String
           match (if e.question.isSome then none else env.deferral e.task) with
           | some why => sweep cfg env now late rest w (defer env (s.dequeue e.task.id) e.task why)
           | none =>
-            let task := if e.task.fingerprintAtStart ∧ e.question.isNone then env.started e.task else e.task
+            let task := if e.task.fingerprintAtStart ∧ e.question.isNone ∧ e.attempt = 0 then env.started e.task
+              else e.task
             let attempt := if e.question.isSome then e.attempt else e.attempt + 1
             let s := s.dequeue e.task.id
             let s := s.report (if e.question.isSome then .continued task attempt (s.running.length + 1) (slots cfg now s)

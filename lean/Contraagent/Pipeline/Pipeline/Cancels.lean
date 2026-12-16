@@ -458,7 +458,7 @@ theorem Marked.asksStep {cfg : PipelineConfig} {s t : PipelineState} (h : Marked
 
 /-- In every state a run reaches, every running task the queue marked as cancelled has its key's row in
 the cancels log: the run tells the queue to cancel a key only once the row is there, and a row stays. -/
-theorem Reachable.marked {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
+theorem Reachable.marked_recorded {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) : Marked cfg s := by
   induction h with
   | start => intro e mem; cases mem
@@ -584,6 +584,133 @@ theorem taskCall_stopped (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipelin
   · exact ⟨rfl, stopping⟩
   · exact drive_stopped cfg env { s with graph := (s.graphCall call decl unit asked after).1 } _ _ stopping
 
+/-- `t` stops when `s` does, and holds the cancels log that the run's stop found as `s` does. -/
+def SameStop (s t : PipelineState) : Prop :=
+  t.stopping = s.stopping ∧ t.cancelsAtStop = s.cancelsAtStop
+
+theorem SameStop.refl (s : PipelineState) : SameStop s s := ⟨rfl, rfl⟩
+
+theorem SameStop.trans {s t u : PipelineState} (first : SameStop s t) (second : SameStop t u) : SameStop s u :=
+  ⟨second.1.trans first.1, second.2.trans first.2⟩
+
+theorem handleAll_sameStop (cfg : PipelineConfig) (env : PipelineEnv) :
+    ∀ (events : List QueueEvent) (s : PipelineState), SameStop s (events.foldl (handle cfg env) s) := by
+  intro events
+  induction events with
+  | nil => intro s; exact .refl s
+  | cons event rest ih =>
+    intro s
+    refine SameStop.trans ?_ (ih _)
+    cases event with
+    | start => simp only [handle]; split <;> (try split) <;> exact ⟨rfl, rfl⟩
+    | asked task number =>
+      show SameStop s (s.wakeAnswered cfg task.key number)
+      rw [wakeAnswered_shape]; exact ⟨rfl, rfl⟩
+    | _ => exact ⟨rfl, rfl⟩
+
+theorem withQueue_sameStop (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (q : QueueState) :
+    SameStop s (s.withQueue cfg env q) :=
+  handleAll_sameStop cfg env _ { s with queue := q }
+
+theorem tellCancel_sameStop (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
+    SameStop s (s.tellCancel cfg env key) := by
+  unfold tellCancel
+  dsimp only
+  split
+  · exact withQueue_sameStop cfg env _ _
+  · exact withQueue_sameStop cfg env _ _
+
+theorem cancelTask_sameStop (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
+    SameStop s (s.cancelTask cfg env key reason).1 :=
+  cancelTask_induct (SameStop s) (.refl s) fun c => tellCancel_sameStop cfg env { s with cancels := c } key
+
+theorem cancelEach_sameStop (cfg : PipelineConfig) (env : PipelineEnv) :
+    ∀ (keys : List Key) (s : PipelineState), SameStop s (keys.foldl (PipelineState.cancelOne cfg env) s) := by
+  intro keys
+  induction keys with
+  | nil => intro s; exact .refl s
+  | cons key rest ih => intro s; exact (cancelTask_sameStop cfg env s key unawaitedReason).trans (ih _)
+
+theorem drive_sameStop (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (driver : FlowDriverState)
+    (made : List Task) : SameStop s (s.drive cfg env driver made) := by
+  unfold PipelineState.drive
+  dsimp only
+  exact (withQueue_sameStop cfg env (s.withDriver cfg env driver) _).trans (cancelEach_sameStop cfg env _ _)
+
+theorem taskCall_sameStop (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (call : Option FlowCallPath)
+    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
+    SameStop s (s.taskCall cfg env call decl unit asked after) := by
+  unfold taskCall
+  split
+  · exact ⟨rfl, rfl⟩
+  · exact drive_sameStop cfg env { s with graph := (s.graphCall call decl unit asked after).1 } _ _
+
+/-- A step from `s` to `t` that keeps whether the run stops and the log its stop found, and that
+appends no cancel row while the run stops, keeps the cancels log as the stop found it. -/
+theorem stopped_step {s t : PipelineState} (ih : s.stopping = true → s.cancels = s.cancelsAtStop)
+    (same : SameStop s t) (kept : s.stopping = true → t.cancels = s.cancels) :
+    t.stopping = true → t.cancels = t.cancelsAtStop := by
+  intro stopping
+  have was : s.stopping = true := same.1 ▸ stopping
+  rw [kept was, ih was, same.2]
+
+/-- Once the run stops, no cancel is recorded. In every state an invocation reaches, while the run
+stops, the cancels log is the log as the step that stopped the run found it: no step after the stop
+appends a cancel row, until the next resume, from which the run does not stop. -/
+theorem Reachable.stopped_cancels {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
+    (h : Reachable cfg began ids s) : s.stopping = true → s.cancels = s.cancelsAtStop := by
+  induction h with
+  | start => intro stopping; cases stopping
+  | stop _ _ => intro _; rfl
+  | resume _ _ _ _ _ _ => intro stopping; cases stopping
+  | @called _ _ s env call decl unit asked after node _ _ _ ih =>
+    exact stopped_step ih (taskCall_sameStop cfg env s call decl unit asked after)
+      fun was => (taskCall_stopped cfg env s call decl unit asked after was).1
+  | @refused _ _ s env call decl unit asked after why _ _ ih =>
+    exact stopped_step ih (taskCall_sameStop cfg env s call decl unit asked after)
+      fun was => (taskCall_stopped cfg env s call decl unit asked after was).1
+  | pass env _ ih => exact stopped_step ih (withQueue_sameStop cfg env _ _) fun _ => withQueue_cancels cfg env _ _
+  | done env _ _ _ _ _ _ _ _ _ _ ih =>
+    exact stopped_step ih (withQueue_sameStop cfg env _ _) fun _ => withQueue_cancels cfg env _ _
+  | giveUp env _ ih => exact stopped_step ih (withQueue_sameStop cfg env _ _) fun _ => withQueue_cancels cfg env _ _
+  | take _ _ _ _ _ _ ih => exact stopped_step ih ⟨rfl, rfl⟩ fun _ => rfl
+  | ask _ _ _ _ _ ih => exact stopped_step ih ⟨rfl, rfl⟩ fun _ => rfl
+  | emit _ _ _ _ _ _ ih => exact stopped_step ih ⟨rfl, rfl⟩ fun _ => rfl
+  | @poll _ _ s key _ _ _ ih =>
+    refine stopped_step ih ?_ fun _ => poll_cancels s key
+    unfold PipelineState.poll
+    split
+    · exact ⟨rfl, rfl⟩
+    · split <;> exact ⟨rfl, rfl⟩
+  | reserve _ _ _ _ ih => exact stopped_step ih ⟨rfl, rfl⟩ fun _ => rfl
+  | settle _ _ _ _ ih => exact stopped_step ih ⟨rfl, rfl⟩ fun _ => rfl
+  | personNotice _ _ _ ih => exact stopped_step ih ⟨rfl, rfl⟩ fun _ => rfl
+  | @notify _ _ s key id text _ ih =>
+    refine stopped_step ih ?_ fun _ => notify_cancels cfg s key id text
+    rcases notify_cases cfg s key id text with is | is <;> rw [is] <;> exact ⟨rfl, rfl⟩
+  | question _ _ _ _ _ _ _ ih => exact stopped_step ih ⟨rfl, rfl⟩ fun _ => rfl
+  | @pollAsk _ _ s key written _ _ _ ih =>
+    have shape := (pollAsk_step cfg s key written).shape
+    exact stopped_step ih (by rw [shape]; exact ⟨rfl, rfl⟩) fun _ => by rw [shape]
+  | handAnswer _ _ _ _ _ _ _ ih => exact stopped_step ih ⟨rfl, rfl⟩ fun _ => rfl
+  | @answer _ _ s key number text _ ih =>
+    have shape := (answer_step cfg s key number text).shape
+    exact stopped_step ih (by rw [shape]; exact ⟨rfl, rfl⟩) fun _ => by rw [shape]
+  | @closeAsked _ _ s env ready now lost _ ih =>
+    have shape := (closeAsked_step cfg s env ready now lost).shape
+    exact stopped_step ih (by rw [shape]; exact ⟨rfl, rfl⟩) fun _ => by rw [shape]
+  | readNotices _ _ ih => exact stopped_step ih ⟨rfl, rfl⟩ fun _ => rfl
+  | @cancelTask _ _ s env key reason _ _ ih =>
+    exact stopped_step ih (cancelTask_sameStop cfg env s key reason)
+      fun was => (cancelTask_stopped cfg env s key reason was).1
+  | @deadline _ _ s env call seconds _ ih =>
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact ih
+    · exact stopped_step ih (drive_sameStop cfg env s _ _) fun was => (drive_stopped cfg env s _ _ was).1
+  | _ =>
+    rename_i ih
+    exact stopped_step ih (drive_sameStop cfg _ _ _ _) fun was => (drive_stopped cfg _ _ _ _ was).1
+
 end PipelineState
 
 /-- info: 'Contraagent.PipelineState.Reachable.cancel_wins' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -598,8 +725,12 @@ end PipelineState
 #guard_msgs in
 #print axioms PipelineState.Reachable.cancel_kept
 
-/-- info: 'Contraagent.PipelineState.Reachable.marked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Contraagent.PipelineState.Reachable.marked_recorded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms PipelineState.Reachable.marked
+#print axioms PipelineState.Reachable.marked_recorded
+
+/-- info: 'Contraagent.PipelineState.Reachable.stopped_cancels' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms PipelineState.Reachable.stopped_cancels
 
 end Contraagent

@@ -38,7 +38,7 @@ theorem quiet_append {a b : List NoticeRow} (first : Quiet a) (second : Quiet b)
   · exact second session point numbers new
 
 /-- A send appends a sent notice, a refused one, or nothing: no row that hands a notice. -/
-theorem send_quiet (sender : NoticeSender) (text : String) (maxNotices maxLength : Option Nat)
+theorem send_unhanded (sender : NoticeSender) (text : String) (maxNotices maxLength : Option Nat)
     (log : List NoticeRow) :
     ∃ more, (Notices.send sender text maxNotices maxLength log).1 = log ++ more ∧ Quiet more := by
   unfold Notices.send
@@ -71,7 +71,7 @@ theorem reopen_quiet (log : List NoticeRow) : ∃ more, Notices.reopen log = log
   · exact ⟨[], by simp, by simp [Quiet]⟩
 
 /-- A notice of flow code with an id appends a sent notice, a refused one, or nothing. -/
-theorem notify_quiet (l : Option Nat) (id : Option String) (text : String) (maxNotices maxLength : Option Nat)
+theorem notify_unhanded (l : Option Nat) (id : Option String) (text : String) (maxNotices maxLength : Option Nat)
     (log : List NoticeRow) : ∃ more, (Notices.notify l id text maxNotices maxLength log).1 = log ++ more ∧ Quiet more := by
   rcases Notices.notify_shapes l id text maxNotices maxLength log with same | ⟨_, _, _, more⟩ | ⟨_, more⟩
   · exact ⟨[], by simp [same], by simp [Quiet]⟩
@@ -87,7 +87,7 @@ theorem placed_quiet {log next : List NoticeRow} (h : Placed log next) : ∃ mor
 /-- Rows of an emitted rows log each of which is a `began` row: no row emitted, and no life
 ended. -/
 def Opened (rows : List EmittedRow) : Prop :=
-  ∀ row ∈ rows, ∃ life, row = .began life
+  ∀ row ∈ rows, ∃ life fingerprint, row = .began life fingerprint
 
 theorem opened_append {a b : List EmittedRow} (first : Opened a) (second : Opened b) : Opened (a ++ b) := by
   intro row mem
@@ -170,28 +170,28 @@ theorem UnrunAll.finishLife {cfg : PipelineConfig} {began s : PipelineState} (h 
 
 /-- A new life of a key, and its entry in `polled`: its life began. -/
 theorem UnrunAll.begin {cfg : PipelineConfig} {began s : PipelineState} (h : UnrunAll cfg began s)
-    (ended : s.LogsEnded) (key : Key) :
-    UnrunAll cfg began ((s.withEmitted cfg key fun log => (Emitted.begin log).1).withPolled key 0) := by
+    (ended : s.LogsEnded) (key : Key) (change : List EmittedRow → List EmittedRow) (grows : ∀ log, log <+: change log) :
+    UnrunAll cfg began ((s.withEmitted cfg key change).withPolled key 0) := by
   intro other un
   by_cases same : other = key
   · subst same
     simp [unbegun, withPolled] at un
-  · have look : ((s.withEmitted cfg key fun log => (Emitted.begin log).1).withPolled key 0).polled.lookup other
+  · have look : ((s.withEmitted cfg key change).withPolled key 0).polled.lookup other
         = s.polled.lookup other := by
-      show ((key, 0) :: (s.withEmitted cfg key fun log => (Emitted.begin log).1).polled.filter (·.1 != key)).lookup other
+      show ((key, 0) :: (s.withEmitted cfg key change).polled.filter (·.1 != key)).lookup other
         = _
       rw [lookup_set, ite_eq_right same]
       rfl
     have before : s.unbegun cfg other = true := by
-      have kept : ((s.withEmitted cfg key fun log => (Emitted.begin log).1).withPolled key 0).unbegun cfg other
+      have kept : ((s.withEmitted cfg key change).withPolled key 0).unbegun cfg other
           = s.unbegun cfg other := by
         simp only [unbegun, look]
       rw [← kept]
       exact un
     obtain ⟨⟨opened, em, onlyBegan⟩, rest⟩ := h other before
     refine ⟨⟨opened, ?_, onlyBegan⟩, rest⟩
-    show (s.withEmitted cfg key fun log => (Emitted.begin log).1).emittedOf cfg other = _
-    rw [emittedOf_change ended cfg key other _ Emitted.begin_prefix, ite_eq_right same]
+    show (s.withEmitted cfg key change).emittedOf cfg other = _
+    rw [emittedOf_change ended cfg key other _ grows, ite_eq_right same]
     exact em
 
 /-- The run places the notices it holds for a key: rows none of which hands a notice. -/
@@ -208,7 +208,7 @@ theorem UnrunAll.notify {cfg : PipelineConfig} {began s : PipelineState} (h : Un
     UnrunAll cfg began (s.notify cfg key id text) := by
   rcases notify_cases cfg s key id text with is | is <;> rw [is]
   · exact h.same rfl rfl rfl
-  · exact (h.withNotices ended key _ (Notices.notify_grows _ _ _ _ _) fun _ => notify_quiet _ _ _ _ _ _).same rfl rfl rfl
+  · exact (h.withNotices ended key _ (Notices.notify_grows _ _ _ _ _) fun _ => notify_unhanded _ _ _ _ _ _).same rfl rfl rfl
 
 /-- The run handles an event of the queue. -/
 theorem UnrunAll.handle {cfg : PipelineConfig} {began s : PipelineState} (h : UnrunAll cfg began s)
@@ -220,13 +220,14 @@ theorem UnrunAll.handle {cfg : PipelineConfig} {began s : PipelineState} (h : Un
     simp only [PipelineState.handle]
     split
     · split
-      · exact (h.withEmitted ended task.key _ Emitted.begin_prefix fun _ =>
-          ⟨[.began (Emitted.lives (s.emittedOf cfg task.key))], rfl, fun _ mem => ⟨_, List.mem_singleton.mp mem⟩⟩).place
+      · exact (h.withEmitted ended task.key _ (Emitted.begin_prefix task.fingerprint) fun _ =>
+          ⟨[.began (Emitted.lives (s.emittedOf cfg task.key)) task.fingerprint], rfl,
+            fun _ mem => ⟨_, _, List.mem_singleton.mp mem⟩⟩).place
           (ended.withEmitted cfg _ _) task.key
       · exact h.place ended task.key
     · refine UnrunAll.place ?_ ?_ task.key
       · split
-        · exact (h.begin ended task.key).same rfl rfl rfl
+        · exact (h.begin ended task.key _ (beginRows_prefix _ _ task)).same rfl rfl rfl
         · exact h.same rfl rfl rfl
       · split
         · exact ((ended.withEmitted cfg _ _).same rfl rfl).same rfl rfl
@@ -365,7 +366,7 @@ theorem Reachable.unrunAll {cfg : PipelineConfig} {began : PipelineState} {ids :
     exact ih.same (poll_unbegun cfg s key) (poll_logs cfg s key).1 (poll_logs cfg s key).2
   | personNotice key text reached ih =>
     exact ih.withNotices reached.logsEnded key _ (Notices.send_grows .person text none none) fun _ =>
-      send_quiet .person text none none _
+      send_unhanded .person text none none _
   | @notify _ _ s key id text reached ih => exact ih.notify reached.logsEnded key id text
   | reserve _ _ _ _ ih => exact ih.same rfl rfl rfl
   | stop _ ih => exact ih.same rfl rfl rfl
@@ -403,7 +404,8 @@ which hands a notice, so no session of its task was handed a notice; and the jou
 records of any result of it names no life. -/
 theorem Reachable.unbegun_unrun {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) (key : Key) (notBegun : s.unbegun cfg key = true) :
-    (∃ opened, s.emittedOf cfg key = began.emittedOf cfg key ++ opened ∧ ∀ row ∈ opened, ∃ life, row = .began life)
+    (∃ opened, s.emittedOf cfg key = began.emittedOf cfg key ++ opened
+        ∧ ∀ row ∈ opened, ∃ life fingerprint, row = .began life fingerprint)
       ∧ (∃ added, s.noticesOf cfg key = began.noticesOf cfg key ++ added
           ∧ ∀ session point numbers, NoticeRow.handed session point numbers ∉ added)
       ∧ ∀ env result, result.task.key = key → (s.rowOf cfg env result).emittedLife = none := by

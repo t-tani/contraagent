@@ -25,6 +25,15 @@ refused and recorded, or given the ticket of the notice of their id that the rec
 and handed to no session (`Reachable.skipped_sends_unhanded` of
 `Pipeline/Pipeline/Asks.lean`), and the flow reads the same results and rows as before.
 
+As a task starts in an invocation and the run begins a life of its emitted rows, the run carries the
+log's current life into the new one when its kind carries, the task does not rerun on resume, and
+that life began with the fingerprint the task starts with (`carries`, `beginRows`): the rows the life
+holds are copied first into the new life (`Emitted.carry`), so a session of the task is told them
+and the flow driver is given them again, and the task goes on from them as a new attempt goes on in
+one invocation. How the life ended, and what it was handed, do not count. A kind declared
+`carry_emitted=False`, or one with `changes` or `rerun_on_resume`, carries nothing: its task starts
+over.
+
 A task that emits rows writes, as it ends, the `ended` row of its life in its emitted rows
 log, before its result reaches the flow driver, and its journal row names that life. A
 resume that skips the task gives the flow driver the number of rows of that life, as its
@@ -279,6 +288,25 @@ def recordAttempt (result : TaskResult) (attemptId : String) (outputOfAfter outp
   emittedLife := life
   attemptId := attemptId
   noticesLife := some (Notices.life notices)
+
+/-! ## The life of emitted rows a task begins -/
+
+/-- Whether a task that starts, its life of emitted rows to begin, carries the current life of its
+emitted rows log into the new one (`carries`, as `Run._begin_life` decides): its kind carries
+(`carry`: a kind does by default; not one declared `carry_emitted=False`, nor one with `changes` or
+`rerun_on_resume`), the task does not rerun on resume, and the current life of the log began with
+the fingerprint the task starts with (`Emitted.beganWith`). How that life ended, cut, deferred,
+failed or cancelled, and the notices and answers it was handed do not count: they are part of its
+record, and a flow that runs again sends its notices again, to the new life. -/
+def carries (carry : Bool) (task : Task) (log : List EmittedRow) : Bool :=
+  carry && !task.rerunOnResume && Emitted.beganWith log == some task.fingerprint
+
+/-- The rows the run appends to the emitted rows log of `task` as it begins a life at the task's
+start (`Run._begin_life`): a carry under the cap `maxEmitted` (`max_emitted`) when it carries
+(`carries`), a begin otherwise; both with the fingerprint the task starts with. -/
+def beginRows (carry : Bool) (maxEmitted : Option Nat) (task : Task) (log : List EmittedRow) : List EmittedRow :=
+  if carries carry task log then (Emitted.carry maxEmitted task.fingerprint log).1
+  else (Emitted.begin task.fingerprint log).1
 
 /-- The counts a resume reads of the run's emitted rows logs (`ResumeEnv.emittedCount`): of
 the life `life` of the key `key`, what the key's log gives (`Emitted.countOf`). `logOf key`:

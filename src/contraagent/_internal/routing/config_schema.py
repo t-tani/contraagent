@@ -149,6 +149,11 @@ class _TaskRouting(_Routing):
     keep_failed_changes: StrictBool | None = Field(
         None, description="leave the files a failed attempt created under the kind's `changes` patterns in place"
     )
+    carry_emitted: StrictBool | None = Field(
+        None,
+        description="go on from the rows a task emitted in a life the run's end cut, as it starts again with the same "
+        "fingerprint (default true; never for a kind with `changes` or `rerun_on_resume`)",
+    )
 
 
 class TaskTable(_TaskRouting):

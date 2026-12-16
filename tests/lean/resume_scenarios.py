@@ -5,12 +5,15 @@
 A scenario is the rows of a journal, the in-flight markers the run left, those of them
 that do not read (the keys they are named for), the tasks a resume is asked about, in
 order, the keys whose output no longer reads, and the emitted rows logs of some keys, each as
-the changes that made it (`begin`, `emit`, `finish`); `lean/Conformance/Run.lean` has its
-fields. A row may say that flow code sent its task notices (`notified`), which no resume
+the changes that made it (`begin`, `begin:<fingerprint>`, `carry:<fingerprint>`, `emit`,
+`finish`), and at times the keys whose kind carries its emitted rows (`carryEmitted`);
+`lean/Conformance/Run.lean` has its fields. A row may say that flow code sent its task notices (`notified`), which no resume
 reads, and name a life of its task's emitted rows (`emittedLife`); a row without them is one of
 an earlier release.
 `play` plays one on `resume_skip` and returns whether each task is skipped and why each task
-that an earlier attempt finished runs again (`lake exe contraagent-lean resume`).
+that an earlier attempt finished runs again, and, with `carryEmitted`, of each task it does not
+skip, whether the life the task begins as it starts carries the current life of its log
+(`carries`) and how many rows that life then holds (`lake exe contraagent-lean resume`).
 `tests/lean/resume_scenarios.jsonl` holds scenarios (`scenarios`) with what the specification
 answers for each; `tests/test_lean_scenarios.py` plays them on the code.
 """
@@ -20,6 +23,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import random
+import shutil
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -27,7 +31,7 @@ from typing import Any
 from contraagent import Task
 from contraagent._internal.dispatch.task import Origin, fingerprint_of
 from contraagent._internal.execution.journal import Journal, unfinished_keys
-from contraagent._internal.execution.run import emitted_counts, resume_skip
+from contraagent._internal.execution.run import carries, emitted_counts, resume_skip
 from contraagent._internal.runs import emitted, layout
 from contraagent._internal.runs.files import append_lines
 
@@ -63,6 +67,10 @@ def _emitted_log(log: Path, changes: list[str]) -> None:
     for change in changes:
         if change == "begin":
             emitted.begin(log)
+        elif change.startswith("begin:"):
+            emitted.begin(log, change.removeprefix("begin:"))
+        elif change.startswith("carry:"):
+            emitted.carry(log, change.removeprefix("carry:"), max_emitted=None)
         elif change == "emit":
             emitted.emit(log, {}, max_emitted=None, attempt=0, session="")
         else:
@@ -94,34 +102,58 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
         skip = resume_skip(
             last, reruns, reads=lambda task: task.key not in unread, unfinished=unfinished, emitted_count=emitted_counts(Path(folder))
         )
-        skips = [
-            skip(
-                Task(
-                    t["kind"],
-                    unit=t["unit"],
-                    key=t["key"],
-                    fingerprint=t["fingerprint"],
-                    fingerprint_parts=dict(t["fingerprintParts"]),
-                    outside=t["outside"],
-                    rerun_on_resume=t["rerunOnResume"],
-                    fingerprint_at_start=t["fingerprintAtStart"],
-                    origin=Origin(given_from=tuple(t["givenFrom"]), created_from=tuple(t["createdFrom"])) if t["hasOrigin"] else None,
-                )
+        tasks = [
+            Task(
+                t["kind"],
+                unit=t["unit"],
+                key=t["key"],
+                fingerprint=t["fingerprint"],
+                fingerprint_parts=dict(t["fingerprintParts"]),
+                outside=t["outside"],
+                rerun_on_resume=t["rerunOnResume"],
+                fingerprint_at_start=t["fingerprintAtStart"],
+                origin=Origin(given_from=tuple(t["givenFrom"]), created_from=tuple(t["createdFrom"])) if t["hasOrigin"] else None,
             )
             for t in scenario["tasks"]
         ]
-    return {"skips": skips, "reruns": [list(item) for item in sorted(reruns.items())]}
+        skips = [skip(task) for task in tasks]
+        out: dict[str, Any] = {"skips": skips, "reruns": [list(item) for item in sorted(reruns.items())]}
+        if "carryEmitted" in scenario:
+            keys = set(scenario["carryEmitted"])
+            out["carries"] = [
+                None if skipped else _begins(Path(folder), task, task.key in keys) for task, skipped in zip(tasks, skips, strict=True)
+            ]
+    return out
 
 
-def emitted_changes(rng: random.Random) -> list[str]:
-    """The changes that make a key's emitted rows log: one to three lives, each begun, with a
-    few rows, and ended, or cut by a later life that begins; at times an emit or an end before
-    any life began or after the current one ended, which change nothing."""
+def _begins(folder: Path, task: Task, carry: bool) -> list[Any]:
+    """What the run does as `task` starts and begins a life of its emitted rows (`Run._begin_life`),
+    on a copy of its key's log: whether it carries the log's current life (`carries`), and how many
+    rows the life it begins holds."""
+    source = emitted.path_of(folder, task.key)
+    copy = folder / "begins" / source.name
+    copy.parent.mkdir(exist_ok=True)
+    copy.unlink(missing_ok=True)
+    if source.exists():
+        shutil.copyfile(source, copy)
+    log = emitted.EmittedLog(copy)
+    carried = carries(carry, task, log.began_with())
+    life = log.carry(task.fingerprint, max_emitted=None).life if carried else log.begin(task.fingerprint)
+    return [carried, len(log.rows_of(life))]
+
+
+def emitted_changes(rng: random.Random, fingerprints: list[str]) -> list[str]:
+    """The changes that make a key's emitted rows log: one to three lives, each begun, with no
+    fingerprint or one of `fingerprints`, or as a carry of the life before it, with a few rows,
+    and ended, or cut by a later life that begins; at times an emit or an end before any life
+    began or after the current one ended, which change nothing."""
     changes: list[str] = []
     if rng.random() < 0.15:
         changes.append(rng.choice(["emit", "finish"]))
     for _ in range(rng.randint(1, 3)):
-        changes.append("begin")
+        changes.append(rng.choice(["begin", "begin:", "carry:"]) if rng.random() < 0.85 else "begin")
+        if changes[-1] != "begin":
+            changes[-1] += rng.choice([fingerprints[0], *fingerprints])  # most often the task's own
         changes += ["emit"] * rng.randint(0, 3)
         if rng.random() < 0.65:
             changes.append("finish")
@@ -174,7 +206,8 @@ def scenario(rng: random.Random) -> dict[str, Any]:
         spliced = None
         emits = rng.random() < 0.45
         if emits and rng.random() < 0.85:
-            logs[key] = emitted_changes(rng)
+            now, before = fingerprint_of(kind, unit, key, parts), fingerprint_of(earlier_kind, unit, key, earlier)
+            logs[key] = emitted_changes(rng, [now, before, "fx"])
         lives = sum(change == "begin" for change in logs.get(key, []))
         if rng.random() < 0.88:
             named = rng.random() < 0.9
@@ -227,7 +260,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
     markers = [[k, rng.randint(0, len(journal))] for k in keys if rng.random() < 0.25]
     marked = {k for k, _ in markers}
     damaged = [k for k in keys if k not in marked and rng.random() < 0.1]  # one marker a task, as on disk
-    return {
+    out = {
         "rows": journal,
         "tasks": tasks,
         "unread": [k for k in keys if rng.random() < 0.1],
@@ -235,6 +268,9 @@ def scenario(rng: random.Random) -> dict[str, Any]:
         "damaged": damaged,
         "emitted": [[key, changes] for key, changes in logs.items()],
     }
+    if rng.random() < 0.6:
+        out["carryEmitted"] = [k for k in keys if rng.random() < 0.7]
+    return out
 
 
 def scenarios(seed: int, count: int) -> list[dict[str, Any]]:

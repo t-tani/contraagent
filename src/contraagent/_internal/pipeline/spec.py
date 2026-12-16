@@ -496,6 +496,7 @@ def agent_task(
     retry_backoff_base: float | None = None,
     partial_on: Sequence[Literal["timeout", "stalled"]] | None = None,
     keep_failed_changes: bool | None = None,
+    carry_emitted: bool | None = None,
     max_corrections: int | None = None,
     max_continuations: int | None = None,
     max_turns_growth: float | None = None,
@@ -555,6 +556,7 @@ def agent_task(
     retry_backoff_base: float | None = None,
     partial_on: Sequence[Literal["timeout", "stalled"]] | None = None,
     keep_failed_changes: bool | None = None,
+    carry_emitted: bool | None = None,
     max_corrections: int | None = None,
     max_continuations: int | None = None,
     max_turns_growth: float | None = None,
@@ -614,6 +616,7 @@ def agent_task(
     retry_backoff_base: float | None = None,
     partial_on: Sequence[Literal["timeout", "stalled"]] | None = None,
     keep_failed_changes: bool | None = None,
+    carry_emitted: bool | None = None,
     max_corrections: int | None = None,
     max_continuations: int | None = None,
     max_turns_growth: float | None = None,
@@ -673,6 +676,7 @@ def agent_task(
     retry_backoff_base: float | None = None,
     partial_on: Sequence[Literal["timeout", "stalled"]] | None = None,
     keep_failed_changes: bool | None = None,
+    carry_emitted: bool | None = None,
     max_corrections: int | None = None,
     max_continuations: int | None = None,
     max_turns_growth: float | None = None,
@@ -731,6 +735,7 @@ def agent_task(
     retry_backoff_base: float | None = None,
     partial_on: Sequence[Literal["timeout", "stalled"]] | None = None,
     keep_failed_changes: bool | None = None,
+    carry_emitted: bool | None = None,
     max_corrections: int | None = None,
     max_continuations: int | None = None,
     max_turns_growth: float | None = None,
@@ -909,6 +914,12 @@ def agent_task(
     `keep_failed_changes`: leave the files a failed attempt created under `changes` in place,
     as the evidence of why it failed, instead of removing them; its journal row lists them
     as `changes.kept`. The next attempt, and a resume, start from the tree with them in it.
+    `carry_emitted`: whether a task of a kind with `emits` that a run's end cut goes on, as a
+    resume starts it again with the same fingerprint, from the rows it emitted before the cut:
+    its new life begins with copies of them, under `max_emitted`, which its sessions are told
+    and the flow is given again (default: it does). `carry_emitted=False` makes such a task
+    start over, and the flow gets none of the rows of the cut life. A kind with `changes` or
+    `rerun_on_resume` never carries, and refuses `carry_emitted=True`.
     `max_corrections`: the corrections, 0 to 20 (default 3): how many times in all an output
     that fails its checks goes back to the same session with the errors, by the plugin's
     stop hook within a round or by a resume, before the task ends `invalid_output`; 0
@@ -1013,6 +1024,7 @@ def agent_task(
         raise TypeError(f"agent_task({kind!r}): changes holds only patterns that leave paths out (`!`); give one that covers paths")
     if keep_failed_changes and not changes:
         raise TypeError(f"agent_task({kind!r}): keep_failed_changes keeps the files under changes=; give the patterns, or drop it")
+    _check_carry(f"agent_task({kind!r})", carry_emitted, emits, changes=bool(changes), rerun_on_resume=rerun_on_resume)
     checked_claims = _checked_claims(f"agent_task({kind!r})", claims, _model_fields(params))
     _check_outside_state(f"agent_task({kind!r})", outside_state, rerun_on_resume)
     loaded = Plugin.load(_relative_to(base, plugin)) if plugin is not None else None
@@ -1070,6 +1082,24 @@ def _check_emits(where: str, emits: Any, tools: tuple[str, ...] | None, max_emit
             f"{where}: tools=() (a light launch) has no MCP server, so it has no emit tool to emit rows through: "
             "drop emits, or the tools=()"
         )
+
+
+def _check_carry(where: str, carry_emitted: Any, emits: Any, *, changes: bool, rerun_on_resume: bool) -> None:
+    """`carry_emitted`: None, True or False; only with `emits`; True neither with `changes`, whose
+    files a cut attempt left as they were, nor with `rerun_on_resume`, which starts every task over."""
+    if carry_emitted is None:
+        return
+    if not isinstance(carry_emitted, bool):
+        raise TypeError(f"{where}: carry_emitted must be True or False, not {carry_emitted!r}")
+    if emits is None:
+        raise TypeError(f"{where}: carry_emitted carries the rows a task emits: give emits=, the model of a row, or drop carry_emitted")
+    if carry_emitted and changes:
+        raise TypeError(
+            f"{where}: carry_emitted=True with changes=: a task that changes files starts over on a resume, for the rows "
+            "it emitted may rest on files its cut attempt left; drop carry_emitted"
+        )
+    if carry_emitted and rerun_on_resume:
+        raise TypeError(f"{where}: carry_emitted=True with rerun_on_resume=True: a resume runs such a task over; drop one of them")
 
 
 def _check_asks(where: str, asks: Any, answers: Any, tools: tuple[str, ...] | None, max_asks: int | None) -> None:
@@ -1295,6 +1325,9 @@ class PythonTask[**P, Out]:
     emits: type[BaseModel] | None = None
     #: The most rows a task of it may emit in one life (`python_task(max_emitted=)`); None: no cap.
     max_emitted: int | None = None
+    #: Whether a task of it that a run's end cut goes on, on a resume, from the rows it emitted
+    #: (`python_task(carry_emitted=)`): by default; never with `rerun_on_resume`.
+    carry_emitted: bool = True
     #: The caps of the notices flow code sends a task of it (`python_task(max_notices=,
     #: max_notice_length=)`); None: `[defaults]`'s (`routing.plan.notice_caps`).
     max_notices: int | None = None
@@ -1426,6 +1459,8 @@ class PythonTask[**P, Out]:
             body["emits"] = _type_name(self.emits)
             if self.max_emitted is not None:
                 body["max_emitted"] = self.max_emitted
+            if not self.carry_emitted:
+                body["carry_emitted"] = False
         try:
             try:  # annotations as written (`str`, not `'str'` under `from __future__ import annotations`)
                 sig = inspect.signature(fn, eval_str=True)
@@ -1592,6 +1627,7 @@ def python_task(
     outside_state: OutsideState | None = None,
     emits: type[BaseModel] | None = None,
     max_emitted: int | None = None,
+    carry_emitted: bool | None = None,
     max_notices: int | None = None,
     max_notice_length: int | None = None,
 ) -> Callable[[Callable[_P, _Out | Partial[_Out]]], PythonTask[_P, _Out]]: ...
@@ -1611,6 +1647,7 @@ def python_task(
     outside_state: OutsideState | None = None,
     emits: Any = None,  # a pydantic model, checked here
     max_emitted: int | None = None,
+    carry_emitted: bool | None = None,
     max_notices: int | None = None,
     max_notice_length: int | None = None,
 ) -> PythonTask[..., Any] | Callable[[Callable[..., Any]], PythonTask[..., Any]]:
@@ -1648,7 +1685,10 @@ def python_task(
     function calls `contraagent.emit(row)` for each one, which checks it against the model. A
     row is final once emitted. `max_emitted`: the most rows a task may emit, its attempts in one
     invocation of the run together (a whole number of 1 or more; None: no cap); past it
-    `contraagent.emit` raises `EmitRefused`. The model's schema is part of the kind's digest. A
+    `contraagent.emit` raises `EmitRefused`. `carry_emitted`, as for `agent_task`: whether a task
+    that a run's end cut goes on, on a resume, from the rows it emitted before the cut, which
+    `contraagent.emitted()` then gives its function (default: it does; never with
+    `rerun_on_resume`). The model's schema is part of the kind's digest. A
     Python task reads the notices sent to it with `contraagent.notices()`, whether or not it
     emits rows: a task that turns each notice into a row is how input from outside the run
     reaches the flow (`contraagent docs tasks`). `max_notices`: the most notices one life of a
@@ -1668,6 +1708,7 @@ def python_task(
         tries, on = checked_retries(owner, retries, retry_on)
         _check_outside_state(owner, outside_state, rerun_on_resume)
         _check_emits(owner, emits, None, max_emitted)
+        _check_carry(owner, carry_emitted, emits, changes=False, rerun_on_resume=bool(rerun_on_resume))
         for name, cap in (("max_emitted", max_emitted), ("max_notices", max_notices), ("max_notice_length", max_notice_length)):
             if cap is not None and (isinstance(cap, bool) or not isinstance(cap, int) or cap < 1):
                 raise TypeError(f"{owner}: {name} must be a whole number of 1 or more, not {cap!r}")
@@ -1687,6 +1728,7 @@ def python_task(
             outside_state=outside_state,
             emits=emits,
             max_emitted=max_emitted,
+            carry_emitted=carry_emitted is not False,
             max_notices=max_notices,
             max_notice_length=max_notice_length,
         )

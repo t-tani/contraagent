@@ -41,7 +41,8 @@ against the code", which says how each is noted). In brief:
   and a resume that cannot append its charges, are no step.
 * The journal row of an agent task's attempt, appended in the runner's thread, is noted in the
   step of the task's end (`done`); the rows of the attempts before the last of one running period
-  are left out, and a marker's place is counted without them. A marker, written in the runner's
+  are left out, and a marker's place is counted without them, so a marker written again at the
+  place it held so counted is no change (`_marker_changes`). A marker, written in the runner's
   thread, is noted in the step of the pass that started its task.
 * The rows a teardown appends are compared in the resume that follows; files a test changed
   between two invocations are given to the player as found (`found`).
@@ -304,12 +305,13 @@ def _named(question: Any) -> Any:
 def emitted_row(row: dict[str, Any]) -> list[Any]:
     """A row of an emitted rows log as the player writes it (`Conformance.Emitted.rowJson`)."""
     if row.get("began") is True:
-        return ["began", row["life"]]
+        return ["began", row["life"], row["fingerprint"]] if row.get("fingerprint") else ["began", row["life"]]
     if row.get("ended") is True:
         return ["ended", row["life"], row["count"]]
     if row.get("asked") is True:
         return ["asked", row["life"], row.get("number"), row.get("attempt"), row.get("session")]
-    return ["emitted", row.get("life"), row.get("seq"), row.get("attempt"), row.get("session")]
+    copied = [row["from"]] if "from" in row else []
+    return ["emitted", row.get("life"), row.get("seq"), row.get("attempt"), row.get("session"), *copied]
 
 
 def marker_of(run_dir: Path, key: str) -> int | None | str:
@@ -617,8 +619,11 @@ class RunTrace:
         # The `notify` steps of the notices held before the attach, each with its handle, in order.
         self.held_steps: list[tuple[Step, int]] = []
         self.wiring: Any = None
-        # By `Arrivals` id: its read before the attach that waited, which the attach woke (`woken`).
-        self.rewaits: dict[int, Step] = {}
+        # By `Arrivals` id: its reads before the attach that waited, since its last that did not,
+        # oldest first, of which the attach woke the last (`woken`).
+        self.rewaits: dict[int, list[Step]] = {}
+        # The `Arrivals` of `rewaits` whose first read after the attach was given to an earlier one.
+        self.remapped: set[int] = set()
         self.max_emitted: dict[str, int | None] = {}
         self.max_asks: dict[str, int | None] = {}
         self.caps: dict[str, tuple[int | None, int | None]] = {}
@@ -786,6 +791,7 @@ NOT_DESCRIBED = "it resumes from another run (resume_from), which the descriptio
 NOT_NOTED = "it begins with a run directory that no noted invocation wrote"
 TOO_LARGE = f"it has more than {LARGEST} tasks"
 NOT_CLOSED = "a notices log could not be closed, which the description's close always does"
+NOT_CARRIED = "a copy of a carry could not be appended, which the description's carry under the kind's cap always appends"
 
 
 _GRAPH_REFUSALS = {
@@ -1232,11 +1238,16 @@ def install(rec: Recorder) -> None:
 
     rec._patch(pipeline_module._Wiring, "close_asked", close_asked)
 
-    for name in ("begin", "finish"):
+    for name in ("begin", "carry", "finish"):
 
-        def living(self: Any, real: Any = getattr(emitted_log.EmittedLog, name), name: str = name) -> Any:
+        def living(self: Any, *args: Any, real: Any = getattr(emitted_log.EmittedLog, name), name: str = name, **kwargs: Any) -> Any:
             with rec.write("emitted", key=keyed(self.path, "emitted"), what=name):
-                return real(self)
+                try:
+                    return real(self, *args, **kwargs)
+                except emitted_log.CarryCut:
+                    if rec.current is not None:
+                        rec.current.outside.append(NOT_CARRIED)
+                    raise
 
         rec._patch(emitted_log.EmittedLog, name, living)
 
@@ -1872,14 +1883,32 @@ def install_driver(rec: Recorder) -> None:
 
         def _next_arrival(self, made: Any) -> Any:
             trace = rec.current
-            waited = trace.rewaits.pop(made._id, None) if trace is not None else None
+            reads = trace.rewaits.pop(made._id, None) if trace is not None else None
             got = self._traced_next_arrival(made)
             step = trace.steps[-1] if trace is not None and trace.steps else None
-            if waited is not None and step is not None and step.op == "nextArrival" and isinstance(step.answer, dict):
-                # The read before the attach gave it: an outcome, or a question of a skipped task.
-                if step.answer.get("notice") is not None or step.answer.get("ask") is not None:
-                    waited.answer, step.dropped = step.answer, True
-                    waited.delta = merged(waited.delta, step.delta)
+            if trace is None or not reads or step is None or step.op != "nextArrival":
+                return got
+            if not isinstance(step.answer, dict):
+                _left_reads(trace, made._id, reads)
+                return got
+            # A read before the attach gave it: first an outcome, or a question of a skipped task,
+            # which the description gives at the first read after the step that made it known
+            # there; then each item the code gives after it, at the next read that waited.
+            first = made._id not in trace.remapped
+            if first and step.answer.get("notice") is None and step.answer.get("ask") is None:
+                return got
+            known = _known_at(trace, step.answer) if first else -1
+            at = next((n for n, r in enumerate(reads) if trace.steps.index(r) > known), None)
+            if at is None:
+                return got
+            waited = reads[at]
+            waited.answer, step.dropped = step.answer, True
+            waited.delta = merged(waited.delta, step.delta)
+            if reads[at + 1 :]:
+                trace.rewaits[made._id] = reads[at + 1 :]
+                trace.remapped.add(made._id)
+            else:
+                trace.remapped.discard(made._id)
             return got
 
         def _traced_next_arrival(self, made: Any) -> Any:
@@ -1900,6 +1929,9 @@ def install_driver(rec: Recorder) -> None:
                 return got
 
         def _close_arrivals(self, made: Any) -> None:
+            trace = rec.current
+            if trace is not None and made._id in trace.rewaits:
+                _left_reads(trace, made._id, trace.rewaits.pop(made._id))
             with rec.step("closeArrivals", "driver", arrivals=made._id):
                 super()._close_arrivals(made)
 
@@ -2062,17 +2094,54 @@ def told(trace: RunTrace) -> None:
 
 def woken(trace: RunTrace, ids: list[int]) -> None:
     """The `Arrivals` that waited as the code attached and that the attach woke, as it wrote the
-    notices the code held or gave the questions of a task a resume skipped: the last read of each
-    before the attach waited, and the description, which wrote the notices in their `notify` and
-    gave the questions as the task call gave the task to the queue, gave there the outcome or the
-    question the code gives at the next read (`_next_arrival`), which is then no step of its own."""
+    notices the code held or gave the questions of a task a resume skipped: the reads of each
+    before the attach waited since its last read that did not, and the description, which wrote
+    the notices in their `notify` and gave the questions as the task call gave the task to the
+    queue, gave the outcome or the question the code gives at the next read (`_next_arrival`) at
+    the first of them after that step, and each item the code gives after it, at the next of them
+    while some are left: a read before the attach waited for the outcome, as the record put it
+    first, where the description gave it and went on. Each such read of the code is then no step of
+    its own, and the reads left once the code gives nothing more are left out (`_left_reads`)."""
     for made in ids:
+        reads: list[Step] = []
         for step in reversed(trace.steps):
             if step.op in ("end", "resume"):
                 break
-            if step.op == "nextArrival" and step.fields.get("arrivals") == made and step.answer == "waits":
-                trace.rewaits[made] = step
-                break
+            if step.op == "nextArrival" and step.fields.get("arrivals") == made:
+                if step.answer != "waits":
+                    break
+                reads.insert(0, step)
+        if reads:
+            trace.rewaits[made] = reads
+
+
+def _left_reads(trace: RunTrace, made: int, reads: list[Step]) -> None:
+    """The reads before the attach that waited and that no item the code gave after the attach was
+    given to, once the code's next read gives none or flow code closes the `Arrivals`: when an
+    earlier one was given an item, they are dropped, for the description gave flow code that item
+    at the earlier read, and flow code, which went on from it, made no such read."""
+    if made in trace.remapped:
+        for read in reads:
+            read.dropped = True
+    trace.remapped.discard(made)
+
+
+def _known_at(trace: RunTrace, item: dict[str, Any]) -> int:
+    """The place in `trace.steps` of the step of the current invocation that made `item` known to
+    the description: of an outcome, the `notify` of its notice, by the notice's place among those
+    flow code sent its task; of a question, the task call of its task. -1 when none is found."""
+    start = max((i for i, s in enumerate(trace.steps) if s.op in ("end", "resume")), default=-1)
+    key, notice = item.get("key"), item.get("notice")
+    sent = 0
+    for i in range(start + 1, len(trace.steps)):
+        step = trace.steps[i]
+        if notice is not None and step.op == "notify" and step.fields.get("key") == key:
+            if sent == notice:
+                return i
+            sent += 1
+        if notice is None and step.op == "call" and isinstance(step.answer, dict) and step.answer.get("key") == key:
+            return i
+    return -1
 
 
 def end_invocation(trace: RunTrace) -> None:
@@ -2092,12 +2161,18 @@ def end_invocation(trace: RunTrace) -> None:
         if not trace.configs:  # the run begins at the next invocation, as a run of no file would
             trace.outside.append(NOT_NOTED)
         return
-    emits = []
+    emits, carry = [], []
     if graph is not None:
         for node in graph.nodes:
             trace.holding.know(node.key)
-            if graph.emits(graph.task_of(node)):
+            task = graph.task_of(node)
+            if graph.emits(task):
                 emits.append(node.key)
+                if run._carry_of is not None:  # the kind's word on carrying, and the cap a carry copies under
+                    carries, cap = run._carry_of(task)
+                    if carries:
+                        carry.append(node.key)
+                    trace.max_emitted.setdefault(node.key, cap)
     state = trace.holding.now(full=True)
     trace.ended = state
     if trace.driver is not None:
@@ -2121,6 +2196,7 @@ def end_invocation(trace: RunTrace) -> None:
             "emits": emits,
             "maxEmitted": [[k, v] for k, v in trace.max_emitted.items()],
             "maxAsks": [[k, v] for k, v in trace.max_asks.items()],
+            "carryEmitted": carry,
             "maxNotices": [[k, c[0]] for k, c in trace.caps.items()],
             "maxLength": [[k, c[1]] for k, c in trace.caps.items()],
             "maxRunSpend": usd(spend.cap),
@@ -2129,6 +2205,7 @@ def end_invocation(trace: RunTrace) -> None:
     trace.queue, trace.driver, trace.graph = None, None, None
     trace.attached = False
     trace.task_steps, trace.cancel_steps, trace.held_steps, trace.wiring, trace.rewaits = {}, {}, [], None, {}
+    trace.remapped = set()
     trace.steps.append(Step("end", "end"))
     trace.complete = True
 
@@ -2344,6 +2421,22 @@ def _code_delta(settled: Settled, delta: dict[str, Any], less: dict[str, int]) -
     }
 
 
+def _marker_changes(deltas: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The deltas of the steps in order, each marker the code wrote again at the place it held, as
+    the description counts places (`Settled.place`), left out of `marked`: a marker the run writes
+    anew at a task's start after a resume kept it holds the rows the journal holds then, which the
+    description, with the rows of the attempts it leaves out left out, finds the same."""
+    held: dict[str, Any] = {}
+    out = []
+    for delta in deltas:
+        marked = {k: v for k, v in delta["marked"].items() if held.get(k, object()) != v}
+        held.update(delta["marked"])
+        for key in delta["unmarked"]:
+            held.pop(key, None)
+        out.append({**delta, "marked": marked})
+    return out
+
+
 def _same_delta(a: dict[str, Any], b: dict[str, Any]) -> list[str]:
     out = []
     for name in ("journal", "notices", "emitted", "spend", "arrivals", "cancels", "marked"):
@@ -2495,7 +2588,7 @@ exe = _exe()
 def playable(traces: list[RunTrace]) -> list[Settled]:
     """The traces the player can play: of runs whose first invocation the recorder noted from its
     start."""
-    return [Settled(t) for t in traces if t.configs and not {NOT_DESCRIBED, NOT_NOTED, TOO_LARGE, NOT_CLOSED} & set(t.outside)]
+    return [Settled(t) for t in traces if t.configs and not {NOT_DESCRIBED, NOT_NOTED, TOO_LARGE, NOT_CLOSED, NOT_CARRIED} & set(t.outside)]
 
 
 def as_json(settled: Settled) -> dict[str, Any]:
@@ -2507,12 +2600,12 @@ def as_json(settled: Settled) -> dict[str, Any]:
             "kind": s.kind,
             "answer": s.answer,
             "events": s.events,
-            "delta": _code_delta(settled, s.delta, s.less),
+            "delta": delta,
             "spent": s.spent,
             "held": s.held,
             "block": s.block,
         }
-        for s in steps
+        for s, delta in zip(steps, _marker_changes([_code_delta(settled, s.delta, s.less) for s in steps]), strict=True)
     ]
     states = [
         _untorn(state, torn)

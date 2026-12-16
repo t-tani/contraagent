@@ -132,6 +132,7 @@ export const taskViewStyles = css`
   .erows .n, .erows .at { color: var(--text-muted); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .erows .n { text-align: right; width: 1%; }
   .erows .at { width: 1%; }
+  .erows .carried { margin-right: 6px; padding: 0 4px; border: 1px solid var(--line2); border-radius: var(--radius-sm); }
   .erows .ev.jmono { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
   /* a phone: each row a block, its number and time on the first line, then a line per field, its name before its value */
   @container (max-width: 560px) {

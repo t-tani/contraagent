@@ -11,8 +11,10 @@ do not read (the keys they are named for), the tasks a resume is asked about, in
 keys whose output no longer reads, and the emitted rows logs of some keys, each as the
 changes that made it. `runScenario` plays it on the specification and
 returns whether each task is skipped, and why each task that an earlier attempt finished
-runs again, in the words of the code. `tests/lean/resume_scenarios.py` plays the same
-scenario on `resume_skip`.
+runs again, in the words of the code; and, when the scenario names the keys whose kind carries its
+emitted rows (`carryEmitted`), of each task the resume does not skip, whether the run carries the
+current life of its log into the life the task begins as it starts (`carries`), and how many rows
+it carries. `tests/lean/resume_scenarios.py` plays the same scenario on `resume_skip`.
 -/
 
 namespace Conformance.Run
@@ -57,8 +59,9 @@ structure ScenarioTask where
 /-- `markers`: the in-flight markers the run left, each with its task's key and how many
 rows the journal held when the task started. `damaged`: the keys of the markers that do not
 read, each named by its file only, as `readMarker` reads them. `emitted`: for some keys, the changes that made the key's
-emitted rows log, in order: `begin`, `emit` or `finish`; a key it does not name has no log,
-and absent is no log at all. -/
+emitted rows log, in order: `begin`, `begin:<fingerprint>`, `carry:<fingerprint>` (with no cap),
+`emit` or `finish`; a key it does not name has no log, and absent is no log at all.
+`carryEmitted`: the keys whose kind carries its emitted rows; absent asks nothing of carries. -/
 structure Scenario where
   rows : List ScenarioRow
   tasks : List ScenarioTask
@@ -66,6 +69,7 @@ structure Scenario where
   markers : List (String × Nat)
   damaged : List String
   emitted : Option (List (String × List String)) := none
+  carryEmitted : Option (List String) := none
   deriving FromJson
 
 def toRow (r : ScenarioRow) : JournalRow :=
@@ -111,9 +115,13 @@ def emittedLog (changes : List String) : List EmittedRow :=
   changes.foldl
     (fun log change =>
       match change with
-      | "begin" => (Emitted.begin log).1
+      | "begin" => (Emitted.begin "" log).1
       | "emit" => (Emitted.emit none 0 "" log).1
-      | _ => Emitted.finish log)
+      | "finish" => Emitted.finish log
+      | other =>
+        if other.startsWith "begin:" then (Emitted.begin (other.drop 6).toString log).1
+        else if other.startsWith "carry:" then (Emitted.carry none (other.drop 6).toString log).1
+        else Emitted.finish log)
     []
 
 /-- Play a scenario from its JSON: whether each task is skipped, and the reasons by key. -/
@@ -137,6 +145,18 @@ def runScenario (text : String) : Json :=
       ({}, #[])
     let reruns := (state.reruns.mergeSort fun a b => a.1 ≤ b.1).map fun pair =>
       Json.arr #[pair.1, reasonText pair.2]
-    Json.mkObj [("skips", Json.arr skips), ("reruns", Json.arr reruns.toArray)]
+    let logOf := fun key => emittedLog (((sc.emitted.getD []).lookup key).getD [])
+    let carried := match sc.carryEmitted with
+      | none => []
+      | some keys =>
+        [("carries", Json.arr ((sc.tasks.zip skips.toList).map fun (t, skip) =>
+          if skip == Json.bool true then Json.null
+          else
+            let task := toTask t
+            let log := logOf task.key
+            let carry := carries (keys.contains task.key) task log
+            Json.arr #[Json.bool carry, Lean.toJson
+              (Emitted.rowsOf (Emitted.lives log) (beginRows (keys.contains task.key) none task log)).length]).toArray)]
+    Json.mkObj ([("skips", Json.arr skips), ("reruns", Json.arr reruns.toArray)] ++ carried)
 
 end Conformance.Run

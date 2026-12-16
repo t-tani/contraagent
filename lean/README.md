@@ -17,7 +17,7 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Runs/Files.lean` | `runs/files.py` | a run's log: the bytes an append writes, what a write that was cut leaves, how a run ends the line it left as the run opens, the lines a reader reads, the rows a reader parses of them in the format of its rows, and what a reader that rests on it reads of no file or of one it cannot read |
 | `Contraagent/Runs/Notices.lean` | `runs/notices.py` | the notices of a task: which a person or flow code sends while it is queued or runs, which a cap refuses, which of them each session of its coding agent or its Python function is handed, at which point and in which of the task's lives, and whether flow code sent the current life a notice; the answers of flow code to the task's questions, one of each question in a life, which only the tool `ask` hands, to a session of the life that asked |
 | `Contraagent/Runs/Spend.lean` | `runs/spend.py` | the rows of a run's spend log, a reservation under the run spend cap and the charge of a launch round, marked when the round's cost was not known; what the rows charge, which reservations no charge settles, and what a resume appends of them; what launches cost together when some reported no cost (`CostTotal`) |
-| `Contraagent/Runs/Emitted.lean` | `runs/emitted.py` | the rows a task emits while it runs: how the lives of the task are numbered, the life each row names and its number in that life, when an emit is refused, how a life ends, what a new session of the task is told of them, and what a resume reads of a life; the questions its coding agent asks through the tool `ask`, numbered in each life apart from the rows, when one is refused or waits for the answer to one the life holds, what a new session is told of them, and what a resume reads of them |
+| `Contraagent/Runs/Emitted.lean` | `runs/emitted.py` | the rows a task emits while it runs: how the lives of the task are numbered, the life each row names and its number in that life, when an emit is refused, how a life ends, the fingerprint a life began with, a life that begins as a carry of the one before it and the life each carried row came from, what a new session of the task is told of them, and what a resume reads of a life; the questions its coding agent asks through the tool `ask`, numbered in each life apart from the rows, when one is refused or waits for the answer to one the life holds, what a new session is told of them, and what a resume reads of them |
 | `Contraagent/Runs/Arrivals.lean` | `runs/arrivals.py` | the rows of a run's arrivals log, each an item an `Arrivals` gave at its place, and the record a reader reads of them for the `Arrivals` of a flow call and a number; the rows of the deadlines, each the time of a flow call's deadline, and the time a reader reads of them |
 | `Contraagent/Runs/Cancels.lean` | `runs/cancels.py` | the rows of a run's cancels log, a cancel of a task with its reason, one row of a key at most, and the reason a reader reads of a key |
 | `Contraagent/Dispatch/Records.lean` | `dispatch/records.py` | the cause of a deferral, a line of `services.jsonl`, a quota reading and why a credential rests |
@@ -33,9 +33,10 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Execution/Changes.lean` | `execution/changes.py` | whether two tasks' `changes` patterns may cover one file: how the code reads a pattern and folds it, the test of two folded segments and of two folded patterns, and of two working directories one under the other |
 | `Contraagent/Execution/Services.lean` | `execution/services.py` | the services of a run: when the service a claim name stands for starts, which tasks a start that raised fails and for how long, and what the run's end stops, in which order |
 | `Contraagent/Execution/Journal.lean` | `execution/journal.py` | the journal a resume reads: the rows of its log, each key's last row, each key's place in the journal, how an in-flight marker is read, and the tasks an attempt of which the run's end cut |
-| `Contraagent/Execution/Run.lean` | `execution/run.py` | what a resume skips, given each key's last journal row and the count of the rows its task emitted, and why it runs a finished task again, as it does a task whose life got an answer; the journal row the run records for an attempt, with its id, from the task's notices as they are then and the life of its emitted rows that began in the invocation, and the result a resume gives the flow driver for a task it skips, with the count of its rows and of its questions |
+| `Contraagent/Execution/Run.lean` | `execution/run.py` | what a resume skips, given each key's last journal row and the count of the rows its task emitted, and why it runs a finished task again, as it does a task whose life got an answer; whether a task that starts carries the current life of its emitted rows into the life it begins (`carries`), and the rows the run appends as it begins it; the journal row the run records for an attempt, with its id, from the task's notices as they are then and the life of its emitted rows that began in the invocation, and the result a resume gives the flow driver for a task it skips, with the count of its rows and of its questions |
 | `Contraagent/Pipeline/Graph.lean` | `pipeline/graph.py` | what the graph decides of a task call: its key, its output file and the tasks it waits for, or why the call is refused; and the task it gives the queue for a task it holds |
-| `Contraagent/Pipeline/Pipeline.lean` | `pipeline/pipeline.py` | a run of `Pipeline.run_async`, which joins the queue, the flow driver, the graph, the notices, the emitted rows, the run spend cap, the cancels log and the journal: a cancel of a task, its row before the queue is told, and the cancel the driver gets in place of the task's result; the reservations and settles of the launches of running tasks under the run spend cap, the rows they append to the spend log, and the deferral with cause `run_spend` once the run spent its cap; what a task call of flow code gives the graph, the driver and the queue, what the run does with each event the queue reports, what it gives the queue of each call of the driver, the poll of a running task's rows and questions, the answer it sends at once to a question nothing reads, the answers of flow code, which it sends to the notices log of the life that asked or records as refused, the wake of the task that waits for an answer as the answer is appended, and the answers with no value it sends to the questions the waiting tasks wait for once the flow is quiescent and only answers may let a task start; which life of a task's emitted rows it begins, ends, counts and names in a journal row, and a task whose life could not begin, which does not start; the caps of the notices flow code sends a task, its kind's, and the new life a notice of flow code begins before its task is queued; the logs of the run, the journal, each task's notices and emitted rows, and the arrivals log, to which it appends the rows of each change, whole, but for a journal row whose append a full disk cuts short; the item of each `Arrivals` that the driver records, which it appends before the item reaches the flow code, or loses when a full disk refuses the append, with every later row of that `Arrivals` in the invocation, and the record it gives each new `Arrivals`; the in-flight marker each attempt writes, which a deferral leaves for a key whose attempt an earlier end cut, and the end and the deferral of a task leave when a journal row of the task could not be written; and what a resume reads of them after an end that may have cut the last append of each log, once it ends every log's line with no end, the charges of the reservations it finds unsettled in the spend log, and the rows it writes of the attempts of cancelled tasks that the end cut |
+| `Contraagent/Pipeline/Pipeline.lean` | `pipeline/pipeline.py` | a run of `Pipeline.run_async`, which joins the queue, the flow driver, the graph, the notices, the emitted rows, the run spend cap, the cancels log and the journal: a cancel of a task, its row before the queue is told, and the cancel the driver gets in place of the task's result; the reservations and settles of the launches of running tasks under the run spend cap, the rows they append to the spend log, and the deferral with cause `run_spend` once the run spent its cap; what a task call of flow code gives the graph, the driver and the queue, what the run does with each event the queue reports, what it gives the queue of each call of the driver, the poll of a running task's rows and questions, the answer it sends at once to a question nothing reads, the answers of flow code, which it sends to the notices log of the life that asked or records as refused, the wake of the task that waits for an answer as the answer is appended, and the answers with no value it sends to the questions the waiting tasks wait for once the flow is quiescent and only answers may let a task start; which life of a task's emitted rows it begins, as a carry of the cut life or not, ends, counts and names in a journal row, what it carried of each key and how it marks a carried row for an `Arrivals`, and a task whose life could not begin, which does not start; the caps of the notices flow code sends a task, its kind's, and the new life a notice of flow code begins before its task is queued; the logs of the run, the journal, each task's notices and emitted rows, and the arrivals log, to which it appends the rows of each change, whole, but for a journal row whose append a full disk cuts short; the item of each `Arrivals` that the driver records, which it appends before the item reaches the flow code, or loses when a full disk refuses the append, with every later row of that `Arrivals` in the invocation, and the record it gives each new `Arrivals`; the in-flight marker each attempt writes, which a deferral leaves for a key whose attempt an earlier end cut, and the end and the deferral of a task leave when a journal row of the task could not be written; and what a resume reads of them after an end that may have cut the last append of each log, once it ends every log's line with no end, the charges of the reservations it finds unsettled in the spend log, and the rows it writes of the attempts of cancelled tasks that the end cut |
+| `Contraagent/Pipeline/Pipeline/Promises.lean` | `pipeline/pipeline.py` | what flow code may rely on: each promise a run makes to flow code as one theorem, proved from the theorems of the other files, and what the promises assume of the outside |
 | `Contraagent/Hub/Segments.lean` | `hub/segments.py` | the hub's copies of a log: which lines it holds and which are durable, when an open segment is sealed, the order of a seal's steps, what a start recovers from the files, the objects and the index, and what `sweep` and `drop` delete |
 | `Contraagent/Hub/Relay.lean` | `hub/relay.py` | the relay's shipping of a run's logs: the lines of each request, what it takes from the hub's answer as its progress, and when it sends the run again or stops |
 | `Contraagent/Hub/Core.lean` | `hub/core.py` | the hub's retention: which runs, transcripts, heartbeats and blobs a prune removes and what it reports; the blobs and the file refs, and what the hub holds under one name, while a prune runs beside the relays; and what the hub answers a request for a run its retention removed |
@@ -64,7 +65,11 @@ ends of tasks and `giveUp`, at any times and with any answers of the callbacks. 
 about the queue assume nothing of its runner. Of the task a runner gives as a task
 starts, the queue takes only the fingerprint (`QueueEnv.started`), so the task that
 starts has the id, the key, the dependencies and the claims the queue held it by
-(`Queue/Reachable.lean`, which also holds the reachable states).
+(`Queue/Reachable.lean`, which also holds the reachable states). It takes it only at the
+task's first attempt: a task whose fingerprint is complete only as it starts
+(`fingerprintAtStart`) has its fingerprint taken once, as it first starts in an invocation, and
+a retry starts with that fingerprint (`sweep`), so every attempt of the task in the invocation,
+and the life of emitted rows they emit into, has one fingerprint.
 
 `Contraagent/Dispatch/Queue/After.lean` proves that no task starts before the tasks
 it comes after have finished (`Reachable.starts_after`): wherever the queue's log
@@ -117,6 +122,13 @@ attempt. Every task whose result is `skipped` is one that `skip` accepted. Every
 the queue keeps this, when no runner returns the stop `skipped` and, for a pass, when the ids
 are once (`Starts.pass`, `Starts.done`). Every function also keeps the log as it was below
 what it adds at its head, whatever the callbacks answer (`pass_suffix`, `done_suffix`).
+
+`Contraagent/Dispatch/Queue/Pinned.lean` proves that a task starts every attempt with the
+fingerprint of its first start (`QueueState.Pinned`): of every queued or running task that
+started an attempt, every start the log tells of with its id carries its fingerprint. Every
+function of the queue but a pass keeps each task that started as it is and reports no start
+(`Holds`); a pass keeps `Pinned` while the log agrees with the attempts the queue counts and the
+ids are once (`Pinned.pass`).
 
 `Contraagent/Dispatch/Queue/Entries.lean` proves where the queue's tasks come from. Every
 task the queue holds after any of its functions, queued or running, is one it held before,
@@ -386,7 +398,8 @@ what wakes an `Arrivals`. Only `started` adds a key to those the driver holds as
 next read of an `Arrivals` would not wait, whatever marks the run answers (`goesOn`), when in the order
 its items arrive an item given is the next of one of its sources or every source ended, and, while it
 follows its record at an item the record names, that item is not the next of one of its sources, or,
-of a result or a row, its task started or its result was given, or, of an outcome, it was given
+of a result or a question, its task started or its result was given, of a row, its task's result was
+given or its task started and the row was given, or, of an outcome, it was given
 (`recordDecided`); such a read does not wait (`goesOn_not_waits`). In every
 record the driver reaches, an `Arrivals` that waits is not such an `Arrivals`
 (`Reachable.waiting_woken`): what a read of it decides by changes only at a give of an item of a task
@@ -898,6 +911,88 @@ row of the life it names and did not hold it as the invocation began
 (`Reachable.row_own_life`). So the count a later resume gives of that life is the count of the
 rows that the recorded attempt emitted.
 
+`Contraagent/Runs/Emitted/Carry.lean` proves what a carry (`carry`) does to a task's emitted rows.
+A carry is a begin followed by emits under the cap of the life it begins, so a log a carry reaches is
+one the begins and the emits reach (`Later.carry`, `Reachable.carry`), and every theorem above about
+the logs reached holds of it as it is. The life a carry begins is numbered as `begin` numbers it
+(`carry_life`), is the current life and is not complete (`carry_current`), and its `began` row holds
+the fingerprint given (`carry_beganWith`). Its first rows are the rows of the life carried from, with
+their numbers, their attempts and their sessions, in order: as many as the cap of the kind allows
+(`carry_rows`), all of them when the cap is no lower than their count (`carry_rows_all`); a new
+session of the task is told them (`carry_told`). Every life before the carry keeps its rows and its
+end, no question changes, and the carried life asks none (`carry_kept`). A carry of a log in which no
+life began is a begin (`carry_unbegun`). `Execution/Run/Carry.lean` proves the same of what the run
+appends as a task begins its life (`beginRows`), a carry when `carries` holds and a begin otherwise
+(`beginRows_reachable`, `beginRows_shape`, `beginRows_rows`), and that `carries` holds only when the
+kind carries, the task does not rerun on resume and the log's current life began with the task's
+fingerprint (`carries_holds`). The life it begins began with the task's fingerprint
+(`beginRows_fingerprint`), and a traced log stays traced (`beginRows_traced`).
+
+`Contraagent/Runs/Emitted/Traced.lean` proves where a carried row comes from. Each copy a carry makes
+names the life it came from (`carriedFrom`), and the first `began` row of a life holds the fingerprint
+it began with (`fingerprintOf`). A log is traced (`Traced`) when every row that names a life it came
+from names an earlier life, which holds a row of that number, attempt and session, and the two lives
+began with one fingerprint. A begin, an emit of a session, a finish and a question keep a log traced
+(`Traced.begin`, `Traced.emit`, `Traced.finish`, `Traced.ask`), and so does a carry of a log reached
+whose current life began with the fingerprint the carry begins the new life with (`Traced.carry`). In
+a log reached, the current life began with the fingerprint `beganWith` gives
+(`Reachable.fingerprintOf_current`), and every life that began has a fingerprint
+(`Reachable.fingerprintOf_below`). So, by well-founded induction over the lives, every row of a life
+of a traced log reached is the row of that number, attempt and session of a life no later than it,
+where a session emitted it, and both lives began with one fingerprint (`Traced.origin`,
+`Reachable.traced_origin`).
+
+`Contraagent/Pipeline/Pipeline/Carry.lean` proves what a run does when a task first starts in an
+invocation and its life of emitted rows begins as a carry of the cut life. A carry happens only when
+the key's life had not begun in the invocation, the begin did not fail, the kind carries, the task
+does not rerun on resume, and the current life of the key's log began with the fingerprint the task
+starts with (`handle_carries`). The rows it copies are rows of the log as the invocation began, of a
+life an earlier invocation began: a life the current invocation began that a carry could see is one a
+failed begin wrote, and it holds no row (`carried_earlier`). The key then has its entry in `polled` at
+0, so the poll gives the driver the rows of the life from 0, the carried ones first, each once and in
+order (`poll_next`); the life's rows are the carried rows, which the first session of the task is told,
+and what the run notes it carried counts them (`handle_carry_rows`). A kind that does not carry, and a
+task that does not meet the conditions, carries nothing: its task starts over in a life with no row
+(`handle_starts_over`, `handle_kind_starts_over`). In every state a run reaches, each carried row is the
+row of that number of the life it came from, which stays in the log, and the life it was carried into
+began in the invocation and holds it (`Reachable.carried`, from `Reachable.carriedKept`). The run marks a
+carried row by the life it came from (`markOf_carried`) and tells the driver how many rows it carried
+of each key (`ArrivalsEnv.carried`); an `Arrivals` takes a carried row from its record as it takes a row
+of a skipped task, when the run marks it as the record does (`fromRecord`), and it is lost to the
+record once it was given otherwise (`lost`). So an `Arrivals` that follows its record, at a place where
+the record names a carried row with the life it came from, takes that row at that place once the
+driver was given it, and the row is the one the record's invocation gave (`Reachable.reads_carried`,
+`FlowDriverState.nextArrival_carried`); and a read that waits for a carried row waits for a row that
+was not given, of a task whose result was not given, whose life began in the invocation and holds the
+row, which the poll gives (`Reachable.carried_waits`, `FlowDriverState.carried_unlost`). The give of
+that row wakes the `Arrivals`, as the give of any row of a task it reads does, and an `Arrivals` that
+holds a waiting mark is one whose read would wait (`Reachable.waiting_woken`), the read of a carried
+row being decided once the row was given (`recordDecided`).
+
+`Contraagent/Pipeline/Pipeline/Traced.lean` proves that the rows of a task trace back to the sessions
+that emitted them, across invocations. In every state a run reaches, each key's emitted rows log is
+traced (`Reachable.traced`): the run carries only when the current life began with the fingerprint
+the task starts with, which the new life begins with, and a resume appends at most the row of a cut
+change, which copies none. So every row of a life is the row of that number, attempt and session of
+a life no later than it, where a session emitted it, and both lives began with one fingerprint
+(`Reachable.rows_origin`). For a task a resume skips whose journal row names a life, every row of
+that life, carried or not, was emitted by a session in a life that began with the fingerprint the
+row records (`Invocations.skipped_reuses_carried`). When the run did not record the task's cancel,
+the resume compared that fingerprint; when it did, the resume gives the task from its record, and
+the rows it gives of the task's recorded life hold the same.
+
+`Contraagent/Pipeline/Pipeline/Recorded.lean` proves that the life a journal row names began with
+the fingerprint the row records. The life of a key's emitted rows that began in an invocation began
+at a start of the key's task that the queue's log tells of, with that task's fingerprint, and stays
+the key's current life (`Reachable.begunOk`); the queue starts every attempt of the task with that
+fingerprint (`Reachable.pinned`), so the life of the key of each queued or running task began with
+the task's fingerprint (`Reachable.entry_fits`), in each state inside a step too (`Fitting`). Every
+row of the journal is of a task that was queued or running as its result came: the end of a running
+task, the cancel of a queued one, the row the run was appending when the invocation ended, and the
+row a resume records of the cut attempt of a cancelled task. Each records the fingerprint of that
+task. So of every row the journal reads, the life the row names began with the fingerprint the row
+records, in every state of the run, across invocations (`Invocations.journalLives`).
+
 `Contraagent/Pipeline/Pipeline/Unbegun.lean` proves that a task whose life could not begin was
 not run. As a task whose kind emits rows starts with no life of them begun in the invocation,
 the run begins one; when that begin fails, as the outside answers (`PipelineEnv.beginFails`),
@@ -1000,9 +1095,11 @@ assumption the contract's one live attempt of a key rests on too), no process of
 then (`Reachable.cancel_stopped`). A cancel recorded stays recorded with its reason in every later
 state of the run, across resumes (`Reachable.cancel_kept`, `resume_cancels`); a second cancel of a
 key appends no row (`cancelTask_again`). Every running task the queue marked as cancelled has its
-key's row (`Reachable.marked`). While the run stops (`stop`, until the next resume), a cancel appends
+key's row (`Reachable.marked_recorded`). While the run stops (`stop`, until the next resume), a cancel appends
 no row and tells the queue nothing new (`cancelTask_stopping`), and so does every call of the driver
-the teardown makes, the end and the close of the flow calls included (`drive_stopped`).
+the teardown makes, the end and the close of the flow calls included (`drive_stopped`). So in every
+state in which the run stops, the cancels log is the log as the step `stop` found it, which that step
+keeps in `cancelsAtStop`, a field no step decides by (`Reachable.stopped_cancels`).
 
 A resume gives a task whose cancel an earlier invocation recorded from its record
 (`cancelReplays`): when the key's last journal row records an attempt that ended ok or `cancelled`,
@@ -1038,7 +1135,7 @@ invocation whose cancels log records, as it began, the cancel of a key, the run 
 on the queue in the step that gives it to the queue, before any pass, so the task leaves the queue in
 that step (`called_out`) and stays out; the queue holds no task of the key from then on, and its log
 tells of no start of a task of the key (`Reachable.cancelled_unstarted`). Every step but a pass reports
-no start (`Quiet`), and each start a pass reports is of a task it left running, which the queue cannot
+no start (`StartsNone`), and each start a pass reports is of a task it left running, which the queue cannot
 hold once the task left it. The theorem assumes that the ids `uuid4` made in the invocation do not
 collide. The cancel of the flow calls as the run is over, the queue's
 give-up and a resume append no row (`cancelRest_cancels`, `giveUp_cancels`, `resume_cancels`). The
@@ -1135,8 +1232,10 @@ run writes the held notices of a key in one append, so an append that fails reco
 start the log then gains no row, the notices stay held with no ticket and no outcome, and the run
 holds every later notice of the key too, so it writes them in the order sent at the task's next
 start or after its end; the attempt runs without them (`Reachable.start_failed`). At an end or a
-deferral the life ended, so the run decides each held notice in memory as the append would have,
-against the closed log: refused `ended` or `reused`, a refusal whose row the log lacks, or the
+deferral the life ended, so the run decides each held notice in memory as the append would have
+(`decideAll`, `place_failed_decides`): in the order sent, each against the closed log and the rows the
+ones before it would have appended, so of two notices with one id and two texts the second is refused
+`reused`. Each is refused `ended` or `reused`, a refusal whose row the log lacks, or gets the
 ticket of the notice of its id that the life the id takes effect in holds; flow code reads an
 outcome at once (`place_failed_closed`, `ended_failed`), and `Reachable.ended_decided` holds as
 before.
@@ -1539,6 +1638,79 @@ reported the skip (`Reachable.skipped_sends_unhanded`); the driver gives the res
 order of the first run (`next_least`), and the rows of a key before its result
 (`give_result_after_rows`). The first point stays outside the proofs.
 
+## What flow code may rely on
+
+`Contraagent/Pipeline/Pipeline/Promises.lean` states the promises that flow code, and a person who
+reviews a pipeline, relies on. Each is one theorem in the promise's own words, proved from the
+theorems above; the file adds no state and no step. A theorem speaks of a state an invocation
+reaches (`PipelineState.Reachable`), after the earlier invocations of the run
+(`PipelineState.Invocations`), and takes nothing else but the assumptions below.
+
+- The result flow code gets of a task a resume skipped is the one the key's last journal row gives,
+  a row the run recorded of an attempt that ended ok, or of the attempt a recorded cancel ended,
+  whatever notices and answers the attempt got (`result_final`).
+- Once a skipped task ended, a notice or an answer that flow code sends it again adds no notice that a
+  session could be handed (`resent_unhanded`).
+- Each life of a task's notices holds one notice of flow code with a given id at most (`notice_once`).
+- Flow code reads `handed` exactly when a session of the notice's life was handed it, and `untaken`
+  exactly when none was and the life ended (`notice_outcome_true`).
+- An outcome flow code read stays in every later state of the invocation (`notice_outcome_final`).
+- Once a task ended or was deferred, every notice flow code sent it has an outcome
+  (`notice_decided_at_end`).
+- A notice whose write failed once its task's life ended gets the ticket the write would have given
+  it, each such notice decided in the order sent (`notice_failed_decided`).
+- A resume keeps every outcome that the life of the recorded attempt decided
+  (`notice_outcomes_resumed`).
+- A notice that flow code sends a skipped task again with the same id and text gets the ticket of the
+  recorded notice, and any other is refused (`notice_resent`).
+- A running task the queue marked as cancelled has its key's row in the cancels log, and a cancel
+  whose row cannot be written changes nothing (`cancel_recorded_first`).
+- Of a key whose cancel is recorded, every result flow code gets is the cancel with the recorded
+  reason (`cancel_wins`).
+- Flow code gets a task's result, the cancel included, only once the queue ended the task and, under
+  `RunnerStops`, no process of it runs (`cancel_stopped`).
+- A cancel recorded before an invocation began keeps its reason, its task never starts, and flow code
+  gets the cancel (`cancel_final`).
+- While the run stops, the cancels log stays as the stop found it: the teardown records no cancel
+  (`stopped_no_cancel`).
+- An `Arrivals` gives its items, of every kind, in the order the arrivals log records, and while it
+  follows the record of a resume it gives the record's items in that order (`arrivals_recorded`).
+- An `Arrivals` that follows its record can always take the record's next item, or waits for its
+  task, or goes on in the order its items arrive once the item cannot be had
+  (`resume_takes_record`).
+- An item a resume takes from its record is of the attempt the resume skipped the task on
+  (`resume_same_attempt`).
+- Flow code gets no more rows of a key than the key's emitted rows log holds of the life that counts
+  (`rows_on_disk`).
+- The rows of each life of each key are numbered 0, 1, … in order (`rows_numbered`).
+- The rows a start carries from a life an end cut are, in the new life, the rows of the same numbers
+  of the cut life (`rows_carried`).
+- A resume that follows its record gives flow code each carried row again at its recorded place
+  (`carried_reread`).
+- A settle appends one `charged` row of the reported cost, or of the reservation and marked unknown
+  when no cost was reported, with a run spend cap or without (`spend_recorded`).
+- A launch's cost with its subagents is known exactly when each of them reported one, and then it is
+  what they truly cost together (`launch_cost`).
+- Under a run spend cap, the launches of every invocation truly cost at most the cap, `δ` for each
+  task that may run at once and `δ` for each round whose cost was not known (`run_spend_bounded`).
+- Every answer of flow code answers a question of the life that asked, and each question gets one
+  answer at most (`answer_one_question`).
+- Once the flow is quiescent and the run closes the questions, every waiting task has its answer and
+  may start, and no flow call was closed before (`no_wait_left`).
+
+The promises assume four things of the outside, each under one name. The ids `uuid4` makes in one
+invocation do not collide (`IdsApart`). A runner returns a task's outcome only once every process of
+its launches stopped (`RunnerStops`). A coding agent that reports a cost reports what its session
+truly cost (`ReportsTrue`); over the spend log this is `Spends`, which also bounds each round whose
+cost was not known by its reservation and `δ`. Flow code decides by what it read: a flow call that
+read the same items asks the same of the run in the same order, so when it asks an `Arrivals` that
+follows its record for its next item, it has added the source of that item (`FlowDecides`).
+contraagent cannot enforce this. The runner's other promises are premises of the steps
+of `PipelineState.Reachable`, which the file lists.
+
+One promise is not stated as a theorem there: a `charged` row whose append fails is counted only on
+the rows of the spend log (`lost_counted`), not in a run.
+
 ## What stays outside the proofs
 
 Five things that the proofs of a run rest on are assumed, not proved.
@@ -1615,6 +1787,13 @@ in a few places on purpose. None of them changes a theorem:
   driver's outbox, and `attach` gives them to the queue, as a task call of the description
   gives its task. A notice of flow code to one of them begins its new life first, as `notify`
   does while the queue's log tells of no task of its key as queued.
+- A carry is one change of the key's emitted rows log in the description, its `began` row then its
+  copies. The code appends them one by one. A begin that fails is described as it is for a begin
+  that carries nothing, its `began` row written whole or not at all (`PipelineEnv.beginFails`,
+  `PipelineEnv.beganWritten`); a copy whose append a full disk refuses while the run goes on, or that
+  a power loss cuts, is left out, as the failed append of an emit is. Such a log is one a carry under
+  a lower cap would leave: the carried life holds the first rows of the life carried from, and every
+  theorem of the logs reached holds of it (`Later.carry`).
 - A person's `contraagent notice send` to a task while a resume routes and checks the run is
   refused, for the task's log is closed until the task is queued. The description refuses it
   too: the resume closes every log, and a person's notice begins no life. In the code this
@@ -1732,7 +1911,8 @@ in a few places on purpose. None of them changes a theorem:
   and a stopping run appends no cancel row and tells the queue no new cancel (`cancelTask_stopping`):
   the flow calls the teardown cancels and closes end `closed`, and the driver's cancels of the
   `Task.cancellable` tasks no flow call then waits for record nothing (`drive_stopped`,
-  `taskCall_stopped`, `cancelTask_stopped`), so the next resume runs those tasks again.
+  `taskCall_stopped`, `cancelTask_stopped`), so the next resume runs those tasks again. In every
+  state in which the run stops, the cancels log is the one the stop found (`Reachable.stopped_cancels`).
 - The append of a cancel's row that a full disk refuses while the run goes on is one that appends
   nothing (`PipelineEnv.cancelFails`): the code truncates the cancels log to the length it had before
   the write, which needs no room, so the log gains no line, and it tells the queue nothing. A power
@@ -1963,7 +2143,9 @@ the Python package:
   `tests/lean/resume_scenarios.py`, 100 scenarios in
   `tests/lean/resume_scenarios.jsonl`). The player also reads whether flow code sent
   a row's attempt notices, which no skip reads, the life of the task's emitted rows that a row names, and
-  the emitted rows logs of some keys, each as the changes that made it. A scenario of
+  the emitted rows logs of some keys, each as the changes that made it, some lives begun with a
+  fingerprint or as carries; given the keys whose kind carries, it compares, of each task the resume
+  does not skip, whether the life the task begins carries the current one and how many rows it holds. A scenario of
   a log is a list of appends,
   some cut after any of their bytes, and of ends of the line with no end, as a run makes
   them when it opens, and how a reader then finds the log: as it is,
@@ -2152,10 +2334,14 @@ logs gained up to the attach are compared together, since the code writes there,
 attaches, the notices it held for a task a resume skipped, which the description writes in their
 `notify` steps. Such a notice, of a task whose end the description reported in an earlier step,
 answers its ticket in its `notify` step, and each wait for its outcome noted before the attach
-answers the outcome, as in the description (`told`); a read of an `Arrivals` before the attach
-that waited, and that the attach woke as it wrote the notices or gave the questions of a task a
-resume skipped, gives in the description the outcome or the question that the code gives at its
-next read, which is then noted with the earlier read and not as a step of its own (`woken`). An invocation that ends before the attach, its routing or its
+answers the outcome, as in the description (`told`); of the reads of an `Arrivals` before the
+attach that waited, since its last that did not, which the attach woke as it wrote the notices or
+gave the questions of a task a resume skipped, the first after the `notify` or the task call that
+made the outcome or the question known in the description gives there what the code gives at its
+next read, and each next one what the code gives at the read after, while such reads are left;
+each such read of the code is then noted with the earlier one and not as a step of its own
+(`woken`), and the reads left once the code's next read gives nothing, or flow code closes the
+`Arrivals`, are left out: flow code went on from the item the description gave it earlier. An invocation that ends before the attach, its routing or its
 preflight having raised, is not played. A notice of flow code is one `notify` step, or
 `notifyFailed` when its append raised; a wait of flow code for its outcome is one `awaitOutcome`
 step, noted as the wait begins; a read of a notices log at the poll is one `readNotices` step, and
@@ -2179,10 +2365,15 @@ the outside's answer of the step of the poll (`written`) or of the close (`lost`
 The rows the run's teardown appends as a signal stops it (the notices logs it closes)
 are appended in the description by the resume that follows: they are compared there, and not as
 the invocation ends. A run that resumes from another (`resume_from`) is not played, nor one in
-which a notices log could not be closed: the description's close always closes it. Two more steps of the code are made otherwise, of what `Pipeline/Pipeline.lean` leaves out:
+which a notices log could not be closed: the description's close always closes it; nor one in
+which a copy of a carry could not be appended: the description's carry copies under the kind's
+cap, and a carry cut so is one under a lower cap, which the player is not given. Two more steps of the code are made otherwise, of what `Pipeline/Pipeline.lean` leaves out:
 the journal rows of the attempts before the last of one running period are noted as left out, and
-a marker's place is counted without them; a marker, which the runner's thread writes as the task
-begins to run, is noted in the step of the pass that started the task. The journal row of an
+a marker's place is counted without them, so a marker written again at the place it held so
+counted, at a start after a resume kept it, is no change; a marker names the rows of the attempts
+that a fresh attempt followed, which a resume passes over as the description has none; a marker, which
+the runner's thread writes as the task begins to run, is noted in the step of the pass that started
+the task. The journal row of an
 attempt that a fresh attempt followed (`RetryingRunner`'s `on_attempt`) marks no result that an
 `Arrivals` gives (`Journal.attempt_of`), so a result deferred after a retried attempt is marked with
 no attempt, as `markOf` says. When the running period ends in a deferral, that row is the key's

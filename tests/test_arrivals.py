@@ -19,7 +19,7 @@ from contraagent._internal.backends import plugin_files
 from contraagent._internal.backends.process import stop_requested
 from contraagent._internal.contracts import mcp_server
 from contraagent._internal.runs import arrivals as arrivals_log
-from contraagent._internal.runs import files, layout
+from contraagent._internal.runs import emitted, files, layout
 from contraagent.backends import Stop
 from contraagent.engine import ArrivalItem, ArrivalRow, FlowDriver, RecordedArrival, RetryingRunner
 from contraagent.monitor import Monitor
@@ -1057,10 +1057,11 @@ def test_a_resume_of_a_quorum_follows_the_record_while_its_items_come_from_skipp
 
 
 def test_a_resume_chooses_anew_from_the_first_row_of_a_survey_that_runs_again_and_the_monitor_shows_where(tmp_path: Path):
-    """The surveys failed after they emitted their rows: the resume runs them again, and what
-    they emit is new. The record names a row of one of them first, so the resume chooses anew
-    from the first item, records each item from there, and the monitor shows that place. One
-    task at a time, so both surveys end before any verify runs, and none is cancelled."""
+    """The surveys failed after they emitted their rows, and their kind does not carry rows: the
+    resume runs them again, and what they emit is new. The record names a row of one of them
+    first, so the resume chooses anew from the first item, records each item from there, and the
+    monitor shows that place. One task at a time, so both surveys end before any verify runs, and
+    none is cancelled."""
 
     breaks = [True]  # in the first run
 
@@ -1069,12 +1070,13 @@ def test_a_resume_chooses_anew_from_the_first_row_of_a_survey_that_runs_again_an
         return fails(reason="stub: the survey broke off") if breaks[0] else writes(Report(count=2))
 
     agent = StubAgent({"survey": emits_then_fails, "verify": writes(Verdict(real=True))})
-    one_at_a_time = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, max_concurrent=1)
+    anew = PipelineConfig({"tasks": {"survey": {"carry_emitted": False}}})
+    one_at_a_time = Pipeline(anew, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, max_concurrent=1)
     first = one_at_a_time.run(quorum, run_id="r")
     assert len(first.value) == 2 and sorted(result.task.key for result in first.failed) == ["survey-a", "survey-b"]
     before = log_rows(first.run_dir)
     breaks[0] = False
-    again = pipeline(tmp_path, agent).run(quorum, run_id="r", resume=True)
+    again = Pipeline(anew, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path).run(quorum, run_id="r", resume=True)
     assert again.ok and len(again.value) == 2
     after = log_rows(again.run_dir)
     assert after[: len(before)] == before and after[len(before)]["place"] == 0
@@ -1159,3 +1161,46 @@ def test_a_resume_gives_the_rows_a_cancelled_task_emitted_then_its_cancel(tmp_pa
     assert first.value == (["a1", "a2"], "two are enough")
     again = pipeline(tmp_path, agent).run(flow, run_id="r", resume=True)
     assert again.value == first.value and len(agent.launches) == 1
+
+
+async def rows_then_result() -> list[str]:
+    """The survey's rows and its result in their arrival order."""
+    s = survey("alpha")
+    got: list[str] = []
+    async with arrivals(s.emitted(), s) as arrived:
+        async for _, item in arrived:
+            if isinstance(item, Finding):
+                got.append(item.id)
+                continue
+            try:
+                got.append(f"count {(await item).count}")
+            except TaskFailed:
+                got.append("failed")
+    return got
+
+
+def test_a_resume_takes_the_rows_a_task_carried_from_the_record_at_their_places(tmp_path: Path):
+    """The survey failed after two rows. The resume runs it again, and it goes on from copies of
+    them, marked by the life they came from: the record names those rows of that life, so the
+    resume takes them at their places, and writes the items that follow from the first it
+    chooses anew, the third row."""
+    cut = [True]
+
+    def surveys(launch: Any) -> Any:
+        table = plugin_files.mcp_servers(launch.launch.mcp_config)[mcp_server.SERVER]
+        log = mcp_server.Emitter.from_env(table["env"]).emits
+        told = {row.row["id"] for row in emitted.told(log.log)} if log is not None else set()
+        if cut[0]:
+            return fails(Stop.ERROR, emits=[Finding(id=n) for n in "ab" if n not in told])
+        return writes(Report(count=3), emits=[Finding(id=n) for n in "abc" if n not in told])
+
+    agent = StubAgent({"survey": surveys})
+    first = pipeline(tmp_path, agent).run(rows_then_result, run_id="r")
+    assert first.value == ["a", "b", "failed"]
+    recorded = log_rows(first.run_dir)
+    assert [(r["place"], r["row"]) for r in recorded] == [(0, 0), (1, 1), (2, None)]
+    cut[0] = False
+    again = pipeline(tmp_path, agent).run(rows_then_result, run_id="r", resume=True)
+    assert again.ok and again.value == ["a", "b", "c", "count 3"]
+    new = log_rows(again.run_dir)[len(recorded) :]
+    assert [(r["place"], r["row"]) for r in new] == [(2, 2), (3, None)]

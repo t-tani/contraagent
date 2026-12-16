@@ -74,12 +74,13 @@ flow call and number gave its items in an earlier invocation (`Runs/Arrivals.lea
 record while the item the record names at its place is available from the record (`fromRecord`):
 given to the flow code, and of known content. A result or a row is so when its task's result is a
 skipped one, of the attempt the record marks, so that its content is what the record's invocation
-gave; an outcome, when the run marks the notice the record marks, the same notice of the task's
+gave; a row, also when the run carried it into the life that began in the current invocation
+(`ArrivalsEnv.carried`) from the life the record marks; an outcome, when the run marks the notice the record marks, the same notice of the task's
 notices log, whose outcome is final once decided. The `Arrivals` waits for that item while it may
 still come so. It stops following the record at an item that is not the next of one of its sources,
-or that can no longer be available from the record (`lost`): a result or a row, for its task started
-in the current invocation, as the run told the driver (`started`), or its result was given
-otherwise; an outcome, given otherwise. From then on, and past the record's end, it gives the first
+or that can no longer be available from the record (`lost`): a row the run carried, once it or its
+task's result was given otherwise; any other result or row, for its task started in the current
+invocation, as the run told the driver (`started`), or its result was given otherwise; an outcome, given otherwise. From then on, and past the record's end, it gives the first
 item the driver gave that it did not give; the driver records each such item with its place
 (`arrivalRows`), which the run writes before the item reaches the flow code. A give of an item
 wakes each `Arrivals` that waits with a source of its task (`wake`), or with the outcome given as a
@@ -334,10 +335,24 @@ inductive NextArrival where
 
 /-- What the run answers a read of an `Arrivals`: the mark of what an item is of (`markOf`,
 `FlowDriver(mark_of=)`): of a result, the id of the journal row of its attempt; of a row, the life
-of the task's emitted rows it is in; of an outcome, the number of its notice in the task's notices
-log; `none` when the run knows none. -/
+of the task's emitted rows it is in, or, of a row the run carried, the life it carried it from; of an
+outcome, the number of its notice in the task's notices log; `none` when the run knows none. And of
+each key, how many rows the run carried into the life of the task's emitted rows that began in the
+current invocation (`carried`, `FlowDriver(carried_of=)`): 0 for a key it carried none of. -/
 structure ArrivalsEnv where
   markOf : ArrivalItem → Option ArrivalMark
+  carried : Key → Nat := fun _ => 0
+
+/-- Whether `item` is a row numbered below the count `carried` gives of its key. -/
+def carriedBelow (carried : Key → Nat) (item : ArrivalItem) : Bool :=
+  match item.row with
+  | some n => decide (n < carried item.key)
+  | none => false
+
+/-- Whether `item` is a row the run carried into the life of its task's emitted rows that began in the
+current invocation: a row numbered below the count the run carried of its key. -/
+def ArrivalsEnv.carriedRow (env : ArrivalsEnv) (item : ArrivalItem) : Bool :=
+  carriedBelow env.carried item
 
 /-- What asking `rows` for its next row does to it (`EmittedRows.__anext__`), while `count`
 rows of its task were given to the flow code and `over` says whether the task's result was.
@@ -991,21 +1006,25 @@ def skippedOf (s : FlowDriverState) (key : Key) : Bool :=
 
 /-- Whether `item`, recorded with the mark `mark`, is available from the record (`_from_record`): it
 was given to the flow code, and its content is known to be what the record's invocation gave. Of a
-result, a row or a question: its task's result is that of a task a resume skipped, and the attempt
-or the life the skipped task gives, as the run marks it (`ArrivalsEnv.markOf`), is the one the record
-marks. Of an outcome: the notice it is of, as the run marks it, is the one the record marks, a notice
+result, a row or a question: its task's result is that of a task a resume skipped, or the item is a
+row the run carried (`ArrivalsEnv.carriedRow`), and the attempt or the life the skipped task gives,
+or the life the run carried the row from, as the run marks it (`ArrivalsEnv.markOf`), is the one the
+record marks: a row of a life is final once emitted, and a carried row is a copy of the row of that
+number of the life it came from. Of an outcome: the notice it is of, as the run marks it, is the one the record marks, a notice
 of the task's notices log, which keeps its rows across invocations and decides one outcome of a
 notice, final once decided. Of a deadline: the run marks it as the record does. -/
 def fromRecord (s : FlowDriverState) (env : ArrivalsEnv) (item : ArrivalItem) (mark : Option ArrivalMark) : Bool :=
-  s.givenItem item && (item.notice.isSome || item.deadline.isSome || s.skippedOf item.key)
+  s.givenItem item && (item.notice.isSome || item.deadline.isSome || s.skippedOf item.key || env.carriedRow item)
     && (mark.isSome && env.markOf item == mark)
 
 /-- Whether `item`, recorded with the mark `mark`, can no longer be available from the record. Of a
-result, a row or a question: its task started in the current invocation (`startedKeys`), so that what
-it gives is new; or its task's result was given, and the item is not available from the record. Of an
-outcome or a deadline: it was given, and is not available from the record. -/
+row the run carried: it was given, or its task's result was, and it is not available from the record.
+Of any other result, row or question: its task started in the current invocation (`startedKeys`), so
+that what it gives is new; or its task's result was given, and the item is not available from the
+record. Of an outcome or a deadline: it was given, and is not available from the record. -/
 def lost (s : FlowDriverState) (env : ArrivalsEnv) (item : ArrivalItem) (mark : Option ArrivalMark) : Bool :=
   if item.notice.isSome || item.deadline.isSome then s.givenItem item && !s.fromRecord env item mark
+  else if env.carriedRow item then (s.givenItem item || s.isDone item.key) && !s.fromRecord env item mark
   else s.startedKeys.contains item.key || (s.isDone item.key && !s.fromRecord env item mark)
 
 /-- Whether `item` is the next item of a source of `a`: of a shape the driver gives

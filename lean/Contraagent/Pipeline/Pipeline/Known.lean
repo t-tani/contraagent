@@ -356,11 +356,11 @@ theorem handle_cases (cfg : PipelineConfig) (env : PipelineEnv) (u : PipelineSta
     simp only [handle]
     split
     · split
-      · exact ⟨u.withEmitted cfg task.key (fun log => (Emitted.begin log).1), task.key, env.placeFails task.key,
+      · exact ⟨u.withEmitted cfg task.key (fun log => (Emitted.begin task.fingerprint log).1), task.key, env.placeFails task.key,
           rfl, rfl, rfl, rfl, ended.withEmitted cfg _ _, fun _ => List.prefix_refl _, rfl⟩
       · exact ⟨u, task.key, env.placeFails task.key, rfl, rfl, rfl, rfl, ended, fun _ => List.prefix_refl _, rfl⟩
     · split
-      · exact ⟨((u.withEmitted cfg task.key (fun log => (Emitted.begin log).1)).withPolled task.key 0).mark task.key
+      · exact ⟨(u.beginLife cfg task).mark task.key
             (journalRows cfg.format u.journal).length, task.key, env.placeFails task.key,
           rfl, rfl, rfl, rfl, (ended.withEmitted cfg _ _).same rfl rfl, fun _ => List.prefix_refl _, rfl⟩
       · exact ⟨u.mark task.key (journalRows cfg.format u.journal).length, task.key, env.placeFails task.key,
@@ -687,7 +687,7 @@ theorem place_notes_length (cfg : PipelineConfig) (s : PipelineState) (key : Key
   · exact (placeAll_each _ _ _ _ _ _).1
   · show (if Notices.closed (s.noticesOf cfg key) then _ else s.notes).length = _
     split
-    · exact List.length_map _
+    · exact decideAll_length _ _ _ _ _ _
     · rfl
 
 theorem handle_notes_length (cfg : PipelineConfig) (env : PipelineEnv) (u : PipelineState) (ended : u.LogsEnded)

@@ -363,17 +363,17 @@ instance : Numbers NoticeRow :=
     | reopened => rfl
     | answered _ _ => rfl
 
-def emittedCode : EmittedRow → Nat × Nat × Nat × Nat × String
-  | .began life => (0, life, 0, 0, "")
-  | .emitted life seq attempt session => (1, life, seq, attempt, session)
-  | .ended life count => (2, life, count, 0, "")
-  | .asked life number attempt session => (3, life, number, attempt, session)
+def emittedCode : EmittedRow → Nat × Nat × Nat × Nat × String × Option Nat
+  | .began life fingerprint => (0, life, 0, 0, fingerprint, none)
+  | .emitted life seq attempt session carriedFrom => (1, life, seq, attempt, session, carriedFrom)
+  | .ended life count => (2, life, count, 0, "", none)
+  | .asked life number attempt session => (3, life, number, attempt, session, none)
 
-def emittedOfCode : Nat × Nat × Nat × Nat × String → EmittedRow
-  | (0, life, _, _, _) => .began life
-  | (1, life, seq, attempt, session) => .emitted life seq attempt session
-  | (3, life, number, attempt, session) => .asked life number attempt session
-  | (_, life, count, _, _) => .ended life count
+def emittedOfCode : Nat × Nat × Nat × Nat × String × Option Nat → EmittedRow
+  | (0, life, _, _, fingerprint, _) => .began life fingerprint
+  | (1, life, seq, attempt, session, carriedFrom) => .emitted life seq attempt session carriedFrom
+  | (3, life, number, attempt, session, _) => .asked life number attempt session
+  | (_, life, count, _, _, _) => .ended life count
 
 instance : Numbers EmittedRow :=
   Numbers.via emittedCode emittedOfCode fun row => by cases row <;> rfl
@@ -460,6 +460,7 @@ structure ConfigSpec where
   maxLength : List (String × Option Nat)
   maxRunSpend : Option Int
   maxAsks : Option (List (String × Option Nat)) := none
+  carryEmitted : Option (List String) := none
   deriving FromJson
 
 def ConfigSpec.config (c : ConfigSpec) : PipelineConfig where
@@ -480,6 +481,7 @@ def ConfigSpec.config (c : ConfigSpec) : PipelineConfig where
   maxLength key := (c.maxLength.lookup key).join
   maxRunSpend := c.maxRunSpend
   maxAsks key := ((c.maxAsks.getD []).lookup key).join
+  carryEmitted key := (c.carryEmitted.getD []).contains key
 
 structure OriginSpec where
   createdFrom : List String
@@ -742,15 +744,17 @@ def noticeOfJson (j : Json) : Option NoticeRow :=
       | _, _ => none
     | _ => none
 
+/-- An emitted row as the code writes it on a line: `emitted` with the life it came from as a sixth
+item when a carry copied it. -/
 def emittedOfJson (j : Json) : Option EmittedRow :=
   match j.getArr? with
   | .error _ => none
   | .ok items =>
     match strAt items 0, natAt items 1 with
-    | some "began", some life => some (.began life)
+    | some "began", some life => some (.began life ((strAt items 2).getD ""))
     | some "emitted", some life =>
       match natAt items 2, natAt items 3, strAt items 4 with
-      | some seq, some attempt, some session => some (.emitted life seq attempt session)
+      | some seq, some attempt, some session => some (.emitted life seq attempt session (natAt items 5))
       | _, _, _ => none
     | some "ended", some life => (natAt items 2).map (.ended life)
     | some "asked", some life =>

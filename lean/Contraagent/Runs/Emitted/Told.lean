@@ -39,29 +39,29 @@ current life was that life, and the log was reached after it. -/
 theorem Reachable.rows_answered {capOf askCapOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf askCapOf log)
     (life : Nat) :
     ∀ (k seq attempt : Nat) (session : String), (rowsOf life log)[k]? = some (seq, attempt, session) →
-      seq = k ∧ ∃ before, Reachable capOf askCapOf before ∧ currentLife before = some life
-        ∧ (Emitted.emit ((currentLife before).bind capOf) attempt session before).2 = .ok k
-        ∧ Later capOf askCapOf (Emitted.emit ((currentLife before).bind capOf) attempt session before).1 log := by
+      seq = k ∧ ∃ before carriedFrom, Reachable capOf askCapOf before ∧ currentLife before = some life
+        ∧ (Emitted.emit ((currentLife before).bind capOf) attempt session before carriedFrom).2 = .ok k
+        ∧ Later capOf askCapOf (Emitted.emit ((currentLife before).bind capOf) attempt session before carriedFrom).1 log := by
   induction h with
   | now => intro k seq attempt session at_; simp [rowsOf] at at_
-  | @begin later _ ih =>
+  | @begin later _ _ ih =>
     intro k seq attempt session at_
-    rw [show rowsOf life (Emitted.begin later).1 = rowsOf life later by simp [Emitted.begin, rowsOf]] at at_
-    obtain ⟨numbered, before, reached, current, answered, after⟩ := ih k seq attempt session at_
-    exact ⟨numbered, before, reached, current, answered, .begin after⟩
-  | @emit later attempt' session' prior ih =>
+    rw [show rowsOf life (Emitted.begin _ later).1 = rowsOf life later by simp [Emitted.begin, rowsOf]] at at_
+    obtain ⟨numbered, before, from_, reached, current, answered, after⟩ := ih k seq attempt session at_
+    exact ⟨numbered, before, from_, reached, current, answered, .begin _ after⟩
+  | @emit later carriedFrom attempt' session' prior ih =>
     intro k seq attempt session at_
-    rcases emit_log ((currentLife later).bind capOf) attempt' session' later with same | ⟨into, current, _, _, is⟩
+    rcases emit_log ((currentLife later).bind capOf) attempt' session' later carriedFrom with same | ⟨into, current, _, _, is⟩
     · rw [same] at at_
-      obtain ⟨numbered, before, reached, current, answered, after⟩ := ih k seq attempt session at_
-      exact ⟨numbered, before, reached, current, answered, .emit attempt' session' after⟩
+      obtain ⟨numbered, before, from_, reached, current, answered, after⟩ := ih k seq attempt session at_
+      exact ⟨numbered, before, from_, reached, current, answered, .emit attempt' session' after⟩
     · have grown := is
       rw [is] at at_
       simp only [rowsOf_append, rowsOf, List.append_nil] at at_
       by_cases within : k < (rowsOf life later).length
       · rw [List.getElem?_append_left within] at at_
-        obtain ⟨numbered, before, reached, current, answered, after⟩ := ih k seq attempt session at_
-        exact ⟨numbered, before, reached, current, answered, .emit attempt' session' after⟩
+        obtain ⟨numbered, before, from_, reached, current, answered, after⟩ := ih k seq attempt session at_
+        exact ⟨numbered, before, from_, reached, current, answered, .emit attempt' session' after⟩
       · rw [List.getElem?_append_right (by omega)] at at_
         by_cases same : into = life
         · subst same
@@ -75,38 +75,38 @@ theorem Reachable.rows_answered {capOf askCapOf : Nat → Option Nat} {log : Lis
           obtain ⟨numbered, made, said⟩ := at_
           subst made said
           have k_is : k = (rowsOf into later).length := by omega
-          refine ⟨by omega, later, prior, current, ?_, .now⟩
+          refine ⟨by omega, later, carriedFrom, prior, current, ?_, .now⟩
           rw [grown, k_is]
         · simp [same] at at_
   | @finish later _ ih =>
     intro k seq attempt session at_
     rcases finish_log later with same | ⟨_, _, _, is⟩
     · rw [same] at at_
-      obtain ⟨numbered, before, reached, current, answered, after⟩ := ih k seq attempt session at_
-      exact ⟨numbered, before, reached, current, answered, .finish after⟩
+      obtain ⟨numbered, before, from_, reached, current, answered, after⟩ := ih k seq attempt session at_
+      exact ⟨numbered, before, from_, reached, current, answered, .finish after⟩
     · rw [is] at at_
       simp only [rowsOf_append, rowsOf, List.append_nil] at at_
-      obtain ⟨numbered, before, reached, current, answered, after⟩ := ih k seq attempt session at_
-      exact ⟨numbered, before, reached, current, answered, .finish after⟩
+      obtain ⟨numbered, before, from_, reached, current, answered, after⟩ := ih k seq attempt session at_
+      exact ⟨numbered, before, from_, reached, current, answered, .finish after⟩
   | @ask later attempt' session' same _ ih =>
     intro k seq attempt session at_
     rcases ask_log ((currentLife later).bind askCapOf) attempt' session' same later with same' | ⟨_, _, _, _, _, is⟩
     · rw [same'] at at_
-      obtain ⟨numbered, before, reached, current, answered, after⟩ := ih k seq attempt session at_
-      exact ⟨numbered, before, reached, current, answered, .ask attempt' session' same after⟩
+      obtain ⟨numbered, before, from_, reached, current, answered, after⟩ := ih k seq attempt session at_
+      exact ⟨numbered, before, from_, reached, current, answered, .ask attempt' session' same after⟩
     · rw [is] at at_
       simp only [rowsOf_append, rowsOf, List.append_nil] at at_
-      obtain ⟨numbered, before, reached, current, answered, after⟩ := ih k seq attempt session at_
-      exact ⟨numbered, before, reached, current, answered, .ask attempt' session' same after⟩
+      obtain ⟨numbered, before, from_, reached, current, answered, after⟩ := ih k seq attempt session at_
+      exact ⟨numbered, before, from_, reached, current, answered, .ask attempt' session' same after⟩
 
 /-- Each row a session is told, numbered `k`, is the row of an emit into its life that
 answered `k` before the session started. -/
 theorem Reachable.told_answered {capOf askCapOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf askCapOf log)
     {life k seq attempt : Nat} {session : String} (current : currentLife log = some life)
     (at_ : (told log)[k]? = some (seq, attempt, session)) :
-    seq = k ∧ ∃ before, Reachable capOf askCapOf before ∧ currentLife before = some life
-      ∧ (Emitted.emit ((currentLife before).bind capOf) attempt session before).2 = .ok k
-      ∧ Later capOf askCapOf (Emitted.emit ((currentLife before).bind capOf) attempt session before).1 log := by
+    seq = k ∧ ∃ before carriedFrom, Reachable capOf askCapOf before ∧ currentLife before = some life
+      ∧ (Emitted.emit ((currentLife before).bind capOf) attempt session before carriedFrom).2 = .ok k
+      ∧ Later capOf askCapOf (Emitted.emit ((currentLife before).bind capOf) attempt session before carriedFrom).1 log := by
   rw [told_current log life current] at at_
   exact h.rows_answered life k seq attempt session at_
 

@@ -1,0 +1,1 @@
+A retry of a task whose fingerprint is complete only as it starts (`outside_state`, `output_of`) starts with the fingerprint of the task's first start in the invocation, so every attempt of it has the fingerprint its life of emitted rows began with.

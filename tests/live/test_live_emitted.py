@@ -7,7 +7,9 @@ must take that schema as the tool's input. The second test has the flow read the
 send the running task a notice (`Pending.notify`) that asks it to emit no more rows and gives it
 a word to write, which only the notice gives (the agent is handed it at its next turn, so how many
 rows it emitted first depends on how it groups its tool calls); the journal row then says flow code notified the
-task, which the monitor shows.
+task, which the monitor shows. The third kills the run's process once the agent emitted two of
+three rows, and resumes the run: the task's new life begins with copies of the two rows, its new
+session is told them and emits only the third, and the flow reads the three.
 
     CONTRAAGENT_LIVE=1 uv run pytest -m live -n0 -s tests/live/test_live_emitted.py
     CONTRAAGENT_LIVE=1 CONTRAAGENT_LIVE_AGENTS=codex,agy uv run pytest -m live -n0 -s tests/live/test_live_emitted.py
@@ -16,9 +18,14 @@ The routes are those of `test_live_notices.py`.
 """
 
 import enum
+import importlib.util
 import json
 import os
 import shutil
+import signal
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -83,6 +90,66 @@ tools: Read, Write, Bash, mcp__contraagent__emit
 4. Stop.
 """
 
+CARRY = """---
+name: worker
+description: Emits three rows with a pause between them, then writes its output.
+tools: Read, Write, Bash, mcp__contraagent__emit
+---
+
+1. Read the call file the prompt names.
+2. For n = 1, 2, 3, in that order: when the prompt lists a row whose `n` is this `n` among the rows
+   an earlier session of this task emitted, go on to the next `n`. Else emit the row with this `n`
+   through the `emit` tool of the MCP server `contraagent`, then run the shell command `sleep 10`
+   as its own tool call.
+3. Write the output file exactly as the call's `output` describes: `count` is 3, and `word` is `done`.
+4. Stop.
+"""
+
+#: The flow of the third test, which the killed process and the resume run alike.
+CARRY_FLOW = '''"""A task that emits three rows slowly, and a flow that reads them and awaits it."""
+
+import json
+import sys
+from pathlib import Path
+
+from pydantic import BaseModel
+
+from contraagent import Pipeline, agent_task
+
+HERE = Path(__file__).resolve().parent
+
+
+class Step(BaseModel):
+    n: int
+
+
+class Done(BaseModel):
+    count: int
+    word: str
+
+
+def run(agent: str, route: dict, resume: bool):
+    task = agent_task(
+        f"carry_{agent}", plugin=HERE / "plugins" / "carry", output=Done, emits=Step, max_emitted=10,
+        max_turns=24, timeout_s=400, retries=0, **route,
+    )
+
+    async def flow():
+        pending = task("k")
+        got = [row.n async for row in pending.emitted()]
+        return got, (await pending).count
+
+    pipeline = Pipeline(HERE / "pipeline.toml", runs_dir=HERE / "runs", cwd=HERE, log=print)
+    return pipeline.run(flow, run_id=f"carry-{agent}", resume=resume)
+
+
+if __name__ == "__main__":  # the models are this module's, which the emit tool imports by its name
+    sys.path.insert(0, str(HERE))
+    import carry_flow
+
+    carry_flow.run(sys.argv[1], json.loads(sys.argv[2]), resume=False)
+'''
+
 NOTICE = "Emit no more rows. Write the output now: count is how many rows you emitted, and word is STOPPED-7719."
 
 
@@ -115,7 +182,8 @@ def ws():
         shutil.rmtree(LIVE_DIR)
     LIVE_DIR.mkdir(parents=True)
     (LIVE_DIR / ".gitignore").write_text("*\n!.gitignore\n")
-    for name, role in (("counter", COUNTER), ("slow", SLOW)):
+    (LIVE_DIR / "carry_flow.py").write_text(CARRY_FLOW)
+    for name, role in (("counter", COUNTER), ("slow", SLOW), ("carry", CARRY)):
         plugin = LIVE_DIR / "plugins" / name
         new_plugin(plugin)
         (plugin / "agents" / "worker.md").write_text(role)  # the role new_plugin made
@@ -181,3 +249,38 @@ def test_a_notice_of_flow_code_stops_the_rows_and_the_journal_says_so(ws, agent)
     assert got[:1] == [1], got  # handed at its next turn: the rows before it depend on how it groups its tool calls
     assert output.get("count") == len(got), (output, got)
     assert row["notified"] is True
+
+
+@pytest.mark.parametrize("agent", list(ROUTES))
+def test_a_task_the_run_s_end_cut_goes_on_from_its_rows_on_a_resume(ws, agent):
+    if agent not in AGENTS:
+        pytest.skip(f"{agent} is not in CONTRAAGENT_LIVE_AGENTS")
+    run_dir = ws / "runs" / f"carry-{agent}"
+    log = emitted.path_of(run_dir, f"carry_{agent}-k")
+    cut = subprocess.Popen([sys.executable, str(ws / "carry_flow.py"), agent, json.dumps(ROUTES[agent])], cwd=ws, start_new_session=True)
+    deadline = time.monotonic() + 300
+    while time.monotonic() < deadline and cut.poll() is None:
+        if log.exists() and len(emitted.rows_of(log, 0)) >= 2:
+            break
+        time.sleep(0.2)
+    assert cut.poll() is None, "the run ended before its task emitted two rows"
+    os.killpg(cut.pid, signal.SIGKILL)  # the run's process ends with no word, its task's life cut
+    cut.wait()
+    kept = [row.row["n"] for row in emitted.rows_of(log, 0)]
+    assert not emitted.complete(log, 0) and kept[:2] == [1, 2], kept
+
+    sys.path.insert(0, str(ws))
+    try:
+        carry_flow = importlib.import_module("carry_flow")
+    finally:
+        sys.path.remove(str(ws))
+    report = carry_flow.run(agent, ROUTES[agent], resume=True)
+    rows = emitted.rows_of(log, 1)
+    carried = [row for row in rows if row.carried_from is not None]
+    cost = sum(row.get("cost_usd") or 0 for row in journal(run_dir))
+    print(f"\n  {agent}: value={report.value} life 0={kept} life 1={[(r.row['n'], r.carried_from) for r in rows]} cost=${cost:.4f}")
+    assert report.ok, report.failed
+    assert report.value == ([1, 2, 3], 3), report.value  # the flow reads the carried rows, then the new one
+    assert [row.row["n"] for row in rows] == [1, 2, 3]  # the new session emitted none of them again
+    assert len(carried) >= 2 and all(row.carried_from == 0 for row in carried)
+    assert [row.row["n"] for row in carried] == kept[: len(carried)]

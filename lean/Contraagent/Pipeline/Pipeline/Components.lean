@@ -9,6 +9,7 @@ import Contraagent.Runs.Emitted.Asks
 import Contraagent.Runs.Emitted.Numbered
 import Contraagent.Pipeline.Graph.Order
 import Contraagent.Runs.Files.Rows
+import Contraagent.Execution.Run.Carry
 
 /-!
 # A run is made of states its parts reach
@@ -162,8 +163,8 @@ theorem Emitted.Grows.prefix {log next : List EmittedRow} (h : Emitted.Grows log
   rw [is]
   exact List.prefix_append _ _
 
-theorem Emitted.begin_prefix (log : List EmittedRow) : log <+: (Emitted.begin log).1 :=
-  (Emitted.begin_grows log).prefix
+theorem Emitted.begin_prefix (fingerprint : String) (log : List EmittedRow) : log <+: (Emitted.begin fingerprint log).1 :=
+  (Emitted.begin_grows fingerprint log).prefix
 
 theorem Emitted.emit_prefix (maxEmitted : Option Nat) (attempt : Nat) (session : String) (log : List EmittedRow) :
     log <+: (Emitted.emit maxEmitted attempt session log).1 :=
@@ -182,7 +183,7 @@ theorem noticeRow_nonempty (format : RowFormat NoticeRow) (row : NoticeRow) : fo
 
 /-- No emitted row is written as an empty line. -/
 theorem emittedRow_nonempty (format : RowFormat EmittedRow) (row : EmittedRow) : format.render row ≠ [] :=
-  format.render_ne_nil (a := .began 0) (b := .began 1) (by decide) row
+  format.render_ne_nil (a := .began 0 "") (b := .began 1 "") (by decide) row
 
 namespace PipelineState
 
@@ -914,12 +915,13 @@ theorem Components.handle {cfg : PipelineConfig} {s : PipelineState} (h : Compon
     simp only [PipelineState.handle]
     split
     · split
-      · exact (h.withEmitted task.key (fun log => (Emitted.begin log).1) Emitted.begin_prefix (.begin (h.emitted _))).place _
+      · exact (h.withEmitted task.key (fun log => (Emitted.begin task.fingerprint log).1) (Emitted.begin_prefix _)
+          (.begin _ (h.emitted _))).place _
       · exact h.place _
     · refine (Components.mark ?_ _ _).place _
       split
-      · exact (h.withEmitted task.key (fun log => (Emitted.begin log).1) Emitted.begin_prefix
-          (.begin (h.emitted _))).withPolled _ _
+      · exact ((h.withEmitted task.key _ (beginRows_prefix _ _ task)
+          (beginRows_reachable (h.emitted _) _ _ task rfl)).withPolled task.key 0).same rfl rfl rfl rfl rfl rfl
       · exact h
   | retry => exact h
   | throttle => exact h
@@ -1302,7 +1304,7 @@ theorem Components.resume {cfg : PipelineConfig} {s : PipelineState} (h : Compon
         obtain ⟨written, held, whole⟩ := cutRow_of one
         rcases emittedValid key row written held whole with ⟨_, is⟩ | ⟨_, _, attempt, session, is⟩ | ⟨_, is⟩
           | ⟨_, _, attempt, session, same, is⟩
-        · rw [is]; exact .begin (h.emitted key)
+        · obtain ⟨_, is⟩ := is; rw [is]; exact .begin _ (h.emitted key)
         · rw [is, emit_capped]; exact .emit attempt session (h.emitted key)
         · rw [is]; exact .finish (h.emitted key)
         · rw [is, ask_capped]; exact .ask attempt session same (h.emitted key)

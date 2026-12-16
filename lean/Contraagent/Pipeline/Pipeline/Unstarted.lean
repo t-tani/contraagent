@@ -14,7 +14,7 @@ running, and its log tells of no start of a task of the key (`Reachable.cancelle
 `Reachable.cancel_kept` and `Reachable.cancel_wins` give the rest: the flow code gets the cancel with
 the recorded reason.
 
-Every step of the run but a pass reports no start (`Quiet`), and each start a pass reports is of a task
+Every step of the run but a pass reports no start (`StartsNone`), and each start a pass reports is of a task
 it left running (`Reachable.pass_starts_run`), which the queue cannot hold once the task left it
 (`Reachable.out_unheld`). In an invocation, the tasks of one key are the one task its task call made, with
 the one id `uuid4` made for it (`Wired`, `Reachable.keys_drawn`).
@@ -33,56 +33,56 @@ open QueueState
 
 /-- `t`'s queue keeps out every task that left the queue of `s`, and its log adds no start to that of
 `s`. -/
-def Quiet (s t : PipelineState) : Prop :=
+def StartsNone (s t : PipelineState) : Prop :=
   KeepsOut s.queue t.queue ∧ Calm s.queue t.queue
 
-theorem Quiet.refl (s : PipelineState) : Quiet s s := ⟨.refl _, .refl _⟩
+theorem StartsNone.refl (s : PipelineState) : StartsNone s s := ⟨.refl _, .refl _⟩
 
-theorem Quiet.same {s t : PipelineState} (queue : t.queue = s.queue) : Quiet s t := by
-  unfold Quiet; rw [queue]; exact ⟨.refl _, .refl _⟩
+theorem StartsNone.same {s t : PipelineState} (queue : t.queue = s.queue) : StartsNone s t := by
+  unfold StartsNone; rw [queue]; exact ⟨.refl _, .refl _⟩
 
-theorem Quiet.trans {s t u : PipelineState} (first : Quiet s t) (second : Quiet t u) : Quiet s u :=
+theorem StartsNone.trans {s t u : PipelineState} (first : StartsNone s t) (second : StartsNone t u) : StartsNone s u :=
   ⟨first.1.trans second.1, first.2.trans second.2⟩
 
-theorem quiet_withQueue (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) {q : QueueState}
-    (out : KeepsOut s.queue q) (calm : Calm s.queue q) : Quiet s (s.withQueue cfg env q) := by
+theorem startsNone_withQueue (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) {q : QueueState}
+    (out : KeepsOut s.queue q) (calm : Calm s.queue q) : StartsNone s (s.withQueue cfg env q) := by
   have woken := withQueue_queue cfg env s q
   exact ⟨out.trans (KeepsOut.same woken.settling woken.log), calm.trans (Calm.same woken.log)⟩
 
-theorem quiet_tellCancel (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
-    Quiet s (s.tellCancel cfg env key) := by
+theorem startsNone_tellCancel (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
+    StartsNone s (s.tellCancel cfg env key) := by
   show KeepsOut s.queue (s.tellCancel cfg env key).queue ∧ Calm s.queue (s.tellCancel cfg env key).queue
   rw [tellCancel_queue_eq]
-  exact quiet_withQueue cfg env s (KeepsOut.cancel _ _ _) (Calm.cancel _ _ _)
+  exact startsNone_withQueue cfg env s (KeepsOut.cancel _ _ _) (Calm.cancel _ _ _)
 
-theorem quiet_cancelTask (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
-    Quiet s (s.cancelTask cfg env key reason).1 :=
-  cancelTask_induct (Quiet s ·) (Quiet.refl s) fun c =>
-    (Quiet.same (s := s) (t := { s with cancels := c }) rfl).trans (quiet_tellCancel cfg env _ key)
+theorem startsNone_cancelTask (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
+    StartsNone s (s.cancelTask cfg env key reason).1 :=
+  cancelTask_induct (StartsNone s ·) (StartsNone.refl s) fun c =>
+    (StartsNone.same (s := s) (t := { s with cancels := c }) rfl).trans (startsNone_tellCancel cfg env _ key)
 
-theorem quiet_cancelEach (cfg : PipelineConfig) (env : PipelineEnv) :
-    ∀ (keys : List Key) (s : PipelineState), Quiet s (keys.foldl (PipelineState.cancelOne cfg env) s) := by
+theorem startsNone_cancelEach (cfg : PipelineConfig) (env : PipelineEnv) :
+    ∀ (keys : List Key) (s : PipelineState), StartsNone s (keys.foldl (PipelineState.cancelOne cfg env) s) := by
   intro keys
   induction keys with
-  | nil => intro s; exact Quiet.refl s
-  | cons key rest ih => intro s; exact (quiet_cancelTask cfg env s key unawaitedReason).trans (ih _)
+  | nil => intro s; exact StartsNone.refl s
+  | cons key rest ih => intro s; exact (startsNone_cancelTask cfg env s key unawaitedReason).trans (ih _)
 
-theorem quiet_drive (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (driver : FlowDriverState)
-    (made : List Task) : Quiet s (s.drive cfg env driver made) := by
+theorem startsNone_drive (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (driver : FlowDriverState)
+    (made : List Task) : StartsNone s (s.drive cfg env driver made) := by
   unfold PipelineState.drive
   dsimp only
-  exact (quiet_withQueue cfg env (s.withDriver cfg env driver) (KeepsOut.extend _ _ _) (Calm.extend _ _ _)).trans
-    (quiet_cancelEach cfg env _ _)
+  exact (startsNone_withQueue cfg env (s.withDriver cfg env driver) (KeepsOut.extend _ _ _) (Calm.extend _ _ _)).trans
+    (startsNone_cancelEach cfg env _ _)
 
-theorem quiet_taskCall (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (call : Option FlowCallPath)
+theorem startsNone_taskCall (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (call : Option FlowCallPath)
     (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
-    Quiet s (s.taskCall cfg env call decl unit asked after) := by
+    StartsNone s (s.taskCall cfg env call decl unit asked after) := by
   unfold PipelineState.taskCall
   split
-  · exact Quiet.same rfl
-  · exact quiet_drive cfg env { s with graph := (s.graphCall call decl unit asked after).1 } _ _
+  · exact StartsNone.same rfl
+  · exact startsNone_drive cfg env { s with graph := (s.graphCall call decl unit asked after).1 } _ _
 
-theorem quiet_asksStep {s t : PipelineState} (step : AsksStep s t) : Quiet s t :=
+theorem startsNone_asksStep {s t : PipelineState} (step : AsksStep s t) : StartsNone s t :=
   ⟨KeepsOut.same step.woken.settling step.woken.log, Calm.same step.woken.log⟩
 
 /-! ## What the driver keeps of a result -/
@@ -291,7 +291,7 @@ theorem called_out {cfg : PipelineConfig} {began : PipelineState} {ids : List Ta
       have woken := withQueue_queue cfg env u (cancel (u.queueEnv cfg env) u.queue node.key).1
       exact (KeepsOut.same woken.settling woken.log).out _ cOut
     rw [← ht]
-    exact (quiet_cancelEach cfg env _ _).1.out _ uOut
+    exact (startsNone_cancelEach cfg env _ _).1.out _ uOut
   · -- The driver holds the key's result: the queue finished the task.
     obtain ⟨r, heldR⟩ : ∃ r, r ∈ u.driver.resultsOf node.key := by
       unfold resultHeld at late
@@ -324,7 +324,7 @@ def Unstarted (cfg : PipelineConfig) (began : PipelineState) (ids : List Task) (
       ∧ ∀ task attempt running slots, QueueEvent.start task attempt running slots ∈ s.queue.log → task.key ≠ key
 
 theorem Unstarted.quiet {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s t : PipelineState}
-    (h : Unstarted cfg began ids s) (q : Quiet s t) : Unstarted cfg began ids t := by
+    (h : Unstarted cfg began ids s) (q : StartsNone s t) : Unstarted cfg began ids t := by
   intro key recorded
   obtain ⟨out, starts⟩ := h key recorded
   refine ⟨fun id mem => q.1.out id (out id mem), fun task a r sl mem => ?_⟩
@@ -366,7 +366,7 @@ theorem Unstarted.called {cfg : PipelineConfig} {began : PipelineState} {ids : L
     (made : (s.graphCall call decl unit asked after).2 = .ok node) (decided : env.task.graphPart = node.task env.task.id)
     (apart : ((env.task :: ids).map (·.id)).Nodup) :
     Unstarted cfg began (env.task :: ids) (s.taskCall cfg env call decl unit asked after) := by
-  have q := quiet_taskCall cfg env s call decl unit asked after
+  have q := startsNone_taskCall cfg env s call decl unit asked after
   intro key recorded
   obtain ⟨out, _⟩ := h key recorded
   refine ⟨fun id mem => ?_, ((h.quiet q) key recorded).2⟩
@@ -396,33 +396,33 @@ theorem Reachable.unstarted {cfg : PipelineConfig} {began : PipelineState} {ids 
     exact (ih (List.nodup_cons.mp (by simpa only [List.map_cons] using apart)).2).called reached env call decl unit asked
       after node made decided apart
   | refused env call decl unit asked after _ _ _ ih =>
-    intro apart; exact (ih apart).quiet (quiet_taskCall cfg env _ call decl unit asked after)
+    intro apart; exact (ih apart).quiet (startsNone_taskCall cfg env _ call decl unit asked after)
   | pass env reached ih => intro apart; exact (ih apart).pass reached env apart
   | done env id outcome waitS _ _ _ _ _ _ _ ih =>
     intro apart
-    exact (ih apart).quiet (quiet_withQueue cfg env _ (KeepsOut.done _ _ _ _ _ _ _) (Calm.done _ _ _ _ _ _ _))
+    exact (ih apart).quiet (startsNone_withQueue cfg env _ (KeepsOut.done _ _ _ _ _ _ _) (Calm.done _ _ _ _ _ _ _))
   | giveUp env _ ih =>
-    intro apart; exact (ih apart).quiet (quiet_withQueue cfg env _ (KeepsOut.giveUp _ _) (Calm.giveUp _ _))
-  | take _ _ _ _ _ _ ih => intro apart; exact (ih apart).quiet (Quiet.same rfl)
-  | ask _ _ _ _ _ ih => intro apart; exact (ih apart).quiet (Quiet.same rfl)
-  | emit _ _ _ _ _ _ ih => intro apart; exact (ih apart).quiet (Quiet.same rfl)
+    intro apart; exact (ih apart).quiet (startsNone_withQueue cfg env _ (KeepsOut.giveUp _ _) (Calm.giveUp _ _))
+  | take _ _ _ _ _ _ ih => intro apart; exact (ih apart).quiet (StartsNone.same rfl)
+  | ask _ _ _ _ _ ih => intro apart; exact (ih apart).quiet (StartsNone.same rfl)
+  | emit _ _ _ _ _ _ ih => intro apart; exact (ih apart).quiet (StartsNone.same rfl)
   | @poll _ _ s key _ _ _ ih =>
     intro apart
-    exact (ih apart).quiet (Quiet.same (by unfold PipelineState.poll; split <;> (try split) <;> rfl))
-  | reserve _ _ _ _ ih => intro apart; exact (ih apart).quiet (Quiet.same rfl)
-  | settle _ _ _ _ ih => intro apart; exact (ih apart).quiet (Quiet.same rfl)
-  | personNotice _ _ _ ih => intro apart; exact (ih apart).quiet (Quiet.same rfl)
-  | notify key id text _ ih => intro apart; exact (ih apart).quiet (Quiet.same (notify_queue cfg _ key id text))
-  | question _ _ _ _ _ _ _ ih => intro apart; exact (ih apart).quiet (Quiet.same rfl)
-  | @pollAsk _ _ s key written _ _ _ ih => intro apart; exact (ih apart).quiet (quiet_asksStep (pollAsk_step cfg s key written))
-  | handAnswer _ _ _ _ _ _ _ ih => intro apart; exact (ih apart).quiet (Quiet.same rfl)
+    exact (ih apart).quiet (StartsNone.same (by unfold PipelineState.poll; split <;> (try split) <;> rfl))
+  | reserve _ _ _ _ ih => intro apart; exact (ih apart).quiet (StartsNone.same rfl)
+  | settle _ _ _ _ ih => intro apart; exact (ih apart).quiet (StartsNone.same rfl)
+  | personNotice _ _ _ ih => intro apart; exact (ih apart).quiet (StartsNone.same rfl)
+  | notify key id text _ ih => intro apart; exact (ih apart).quiet (StartsNone.same (notify_queue cfg _ key id text))
+  | question _ _ _ _ _ _ _ ih => intro apart; exact (ih apart).quiet (StartsNone.same rfl)
+  | @pollAsk _ _ s key written _ _ _ ih => intro apart; exact (ih apart).quiet (startsNone_asksStep (pollAsk_step cfg s key written))
+  | handAnswer _ _ _ _ _ _ _ ih => intro apart; exact (ih apart).quiet (StartsNone.same rfl)
   | @answer _ _ s key number text _ ih =>
-    intro apart; exact (ih apart).quiet (quiet_asksStep (answer_step cfg s key number text))
+    intro apart; exact (ih apart).quiet (startsNone_asksStep (answer_step cfg s key number text))
   | @closeAsked _ _ s env ready now lost _ ih =>
-    intro apart; exact (ih apart).quiet (quiet_asksStep (closeAsked_step cfg s env ready now lost))
-  | readNotices _ _ ih => intro apart; exact (ih apart).quiet (Quiet.same rfl)
-  | stop _ ih => intro apart; exact (ih apart).quiet (Quiet.same rfl)
-  | cancelTask env key reason _ _ ih => intro apart; exact (ih apart).quiet (quiet_cancelTask cfg env _ key reason)
+    intro apart; exact (ih apart).quiet (startsNone_asksStep (closeAsked_step cfg s env ready now lost))
+  | readNotices _ _ ih => intro apart; exact (ih apart).quiet (StartsNone.same rfl)
+  | stop _ ih => intro apart; exact (ih apart).quiet (StartsNone.same rfl)
+  | cancelTask env key reason _ _ ih => intro apart; exact (ih apart).quiet (startsNone_cancelTask cfg env _ key reason)
   | resume _ _ _ _ _ _ =>
     intro _ key _
     exact ⟨fun _ mem => absurd mem List.not_mem_nil, fun _ _ _ _ mem => (by simp [PipelineState.resume] at mem)⟩
@@ -430,8 +430,8 @@ theorem Reachable.unstarted {cfg : PipelineConfig} {began : PipelineState} {ids 
     intro apart
     rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih apart
-    · exact (ih apart).quiet (quiet_drive cfg _ _ _ _)
-  | _ => rename_i ih; intro apart; exact (ih apart).quiet (quiet_drive cfg _ _ _ _)
+    · exact (ih apart).quiet (startsNone_drive cfg _ _ _ _)
+  | _ => rename_i ih; intro apart; exact (ih apart).quiet (startsNone_drive cfg _ _ _ _)
 
 /-- In every state an invocation reaches, when the ids `uuid4` made in it do not collide: of a key whose
 cancel the cancels log recorded as the invocation began, the queue's log tells of no start of a task of

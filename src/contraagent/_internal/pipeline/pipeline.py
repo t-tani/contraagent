@@ -678,8 +678,9 @@ class _Wiring:
         skipped, the `attempt_id` of its last journal row as the invocation began, for its result,
         and the life that row names, for its rows and its questions; of any other, the `attempt_id`
         of the journal row this invocation made of it (`Journal.attempt_of`), written or not, for
-        its result, and the life of its emitted rows that began in this invocation, for its rows
-        and its questions."""
+        its result; the life the run carried a row from, for a row it carried into the life that
+        began in this invocation (`carried_of`); and the life of its emitted rows that began in
+        this invocation, for its other rows and its questions."""
         key = item.key
         if item.notice is not None:
             to = [note for note in self._notes if note.key == key]
@@ -695,7 +696,16 @@ class _Wiring:
             return (str(last.get("attempt_id") or "") or None) if result else named_life(last)
         if result:
             return self._run.journal.attempt_of(key)
+        carried = self._run._carried.get(key)
+        if carried is not None and item.row is not None and item.row < carried.copied:
+            return carried.source
         return self._run._lives.get(key)
+
+    def carried_of(self, key: str) -> int:
+        """How many rows the run carried into the life of the emitted rows of `key` that began in
+        this invocation (`Pipeline.lean`'s `carriedOf`): 0 when it carried none."""
+        carried = self._run._carried.get(key)
+        return carried.copied if carried is not None else 0
 
     def deadline(self, call: str, number: int, time: datetime) -> None:
         """Record the time of the `number`-th deadline of the flow call `call`, which no earlier
@@ -862,10 +872,11 @@ class _Wiring:
 
     def _decided(self, key: str, sent: list[notices.Note], life: notices.LifeOf, caps: dict[str, int | None]) -> list[notices.Ticket]:
         """The ticket of each notice of `sent` to the task of `key` whose append failed once its
-        life ended (`Pipeline.lean`'s `decideAll`): each decided alone, against the log as it is,
-        as `runs.notices.notify` decides it, with nothing appended."""
-        rows = self._notice_rows(key)
-        return [notices.decide(rows, [note], life=life, **caps)[1][0] for note in sent]
+        life ended (`Pipeline.lean`'s `decideAll`): decided as `runs.notices.notify` decides
+        them, with nothing appended: in the order sent, each against the log as it is and the
+        rows the ones before it would have appended, so of two notices with one id and two
+        texts the second is refused `reused`."""
+        return notices.decide(self._notice_rows(key), sent, life=life, **caps)[1]
 
     def _notice_rows(self, key: str) -> list[dict]:
         """The rows of the notices log of `key` as they are; those the run last read when the log
@@ -1486,6 +1497,7 @@ class Pipeline:
                 records=run._arrival_records() if resume or earlier is not None else None,
                 on_arrival=wiring.arrival,
                 mark_of=wiring.mark_of,
+                carried_of=wiring.carried_of,
                 # The time of each deadline of an earlier invocation, read once.
                 deadlines=run._deadline_times() if resume or earlier is not None else None,
                 on_deadline=wiring.deadline,
@@ -1590,6 +1602,7 @@ class Pipeline:
                     )
                     graph.new_kind = lambda spec: self._route(spec, runner, workers)
                     adapter.kind_config = runner.config  # a call file's max_emitted is its kind's, as routed
+                    run._carry_of = lambda task: graph.carry_of(task, runner.config)
                     graph.check_credential = lambda kind, credential, cwd: call_credential_problems(
                         runner.configs[kind],
                         runner.routers.get(kind),

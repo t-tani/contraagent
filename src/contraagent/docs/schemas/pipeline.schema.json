@@ -696,6 +696,11 @@
           "description": "leave the files a failed attempt created under the kind's `changes` patterns in place",
           "title": "Keep Failed Changes"
         },
+        "carry_emitted": {
+          "type": "boolean",
+          "description": "go on from the rows a task emitted in a life the run's end cut, as it starts again with the same fingerprint (default true; never for a kind with `changes` or `rerun_on_resume`)",
+          "title": "Carry Emitted"
+        },
         "max_turns": {
           "type": "integer",
           "title": "Max Turns"

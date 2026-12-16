@@ -50,7 +50,13 @@ The queue reports through its callbacks, which run inside the queue's call: `on_
 the run handles the events the call added, the oldest first (`handle`). A task that is queued
 reopens its notices, which begins a new life when the earlier one ended. The first start of a
 task in an invocation begins a new life of its emitted rows, when its kind emits rows, and the
-run notes the key in `polled`. That begin may fail, as the outside answers
+run notes the key in `polled`. The life begins as a carry of the current life of the key's log when
+the kind carries (`PipelineConfig.carryEmitted`), the task does not rerun on resume and that life
+began with the fingerprint the task starts with (`carries`, `beginLife`): the rows of that life are
+copied first into the new one, which the poll gives the driver from 0, so the task goes on from them,
+and the run notes the life it carried from and how many rows (`carried`), which marks a carried row
+for an `Arrivals` by the life it came from (`markOf`) and tells the driver how many rows it carried of
+each key (`arrivalsEnv`). That begin may fail, as the outside answers
 (`PipelineEnv.beginFails`), its `began` row written whole or not at all
 (`PipelineEnv.beganWritten`): the key gets no entry in `polled`, and the task does not start
 (`Run._begin_life`, `NotStarted`). A life whose `began` row a failed begin wrote is one no
@@ -228,7 +234,8 @@ goes on, which leaves a line cut short that no reader reads as a row (of a `char
 full disk refused, `Runs/Spend/Lost.lean` shows what a resume counts), so a begin of a life that
 fails is described as one that writes its `began` row whole or nothing
 (`PipelineEnv.beginFails`, `PipelineEnv.beganWritten`), an answer of flow code whose append
-fails as a step that changes nothing (`answerFailed`), a cancel's row whose append fails as one that
+fails as a step that changes nothing (`answerFailed`), a carry as one change of the log whose
+copies are appended whole (a copy whose append fails is left out as an emit's is), a cancel's row whose append fails as one that
 appends nothing (`PipelineEnv.cancelFails`; the code truncates the log back), a power loss that cuts
 the write of a cancel's row or of a deadline's row, an answer with no value whose append
 fails as one that appends nothing (`pollAsk`'s `written`, `closeAsked`'s `lost`), and the append of
@@ -260,7 +267,9 @@ namespace Contraagent
 `emits key`: whether the kind of the task of `key` declares emitted rows (`emits=`) or questions
 (`asks=`): whether the task has an emitted rows log, whose lives the run begins.
 `maxEmitted key`: the most rows a life of that task may hold (`max_emitted`); `maxAsks key`, the
-most questions (`max_asks`). `maxNotices key`,
+most questions (`max_asks`). `carryEmitted key`: whether that kind carries the current life of its
+emitted rows into the life its task begins (`Execution/Run.lean`'s `carries`): by default; not a kind
+declared `carry_emitted=False`, nor one with `changes` or `rerun_on_resume`. `maxNotices key`,
 `maxLength key`: the caps of the notices flow code sends that task, its kind's (`notice_caps`).
 `maxRunSpend`: the run spend cap (`max_run_spend_usd`), `none` for none.
 `format`, `noticeFormat`, `emittedFormat`, `spendFormat`, `arrivalsFormat`, `cancelFormat`: how a row
@@ -278,6 +287,7 @@ structure PipelineConfig where
   emits : Key → Bool
   maxEmitted : Key → Option Nat
   maxAsks : Key → Option Nat := fun _ => none
+  carryEmitted : Key → Bool
   maxNotices : Key → Option Nat
   maxLength : Key → Option Nat
   maxRunSpend : Option Cost
@@ -382,8 +392,12 @@ cancels log, `cancels.jsonl` (`Runs/Cancels.lean`); `replays`: the keys whose ca
 recorded as the current invocation began (`cancelReplays`). `stopping`: the run is stopping, from the step that
 stops it (`stop`: a signal, `contraagent stop`, or the cut of the run's end) to the end of the
 invocation; the run records no cancel while it stops (`cancelTask`), so what its teardown stops is no
-cancel. `deadlines`: the deadlines log, `deadlines.jsonl` (`DeadlineRow`); `deadlineRecords`, its
-rows as the current invocation began, which give a deadline made again its time (`deadlineOf`). -/
+cancel. `cancelsAtStop`: the cancels log as the step that stops the run found it (`stop`); no step
+decides by it, and it is kept so that a theorem can say that the log stays so while the run stops
+(`Reachable.stopped_cancels`). `deadlines`: the deadlines log, `deadlines.jsonl` (`DeadlineRow`); `deadlineRecords`, its
+rows as the current invocation began, which give a deadline made again its time (`deadlineOf`).
+`carried`: of each key whose life of emitted rows began in the current invocation as a carry
+(`beginLife`), the life it carried from and how many rows it carried (`Run._carried`). -/
 structure PipelineState where
   queue : QueueState := {}
   driver : FlowDriverState := ({} : FlowDriverState).attach
@@ -407,9 +421,11 @@ structure PipelineState where
   noticesRead : List (Key × Nat) := []
   cancels : Log := {}
   stopping : Bool := false
+  cancelsAtStop : Log := {}
   deadlines : Log := {}
   deadlineRecords : List DeadlineRow := []
   replays : List Key := []
+  carried : List (Key × Nat × Nat) := []
   deriving Repr
 
 /-- What the graph decides of a task (`GraphNode.task`): its kind, its unit, its key, the tasks
@@ -564,6 +580,27 @@ emits rows, and no life of them began in the current invocation, for the begin a
 failed (`Run._unbegun`). Such a task does not start (`NotStarted`). -/
 def unbegun (s : PipelineState) (cfg : PipelineConfig) (key : Key) : Bool :=
   cfg.emits key && (s.polled.lookup key).isNone
+
+/-- The run begins the life of the emitted rows of `task` as the task starts, its key unbegun
+(`Run._begin_life`): it appends the rows `beginRows` makes, a carry when `carries` holds and a begin
+otherwise, and gives the key an entry in `polled` at 0, so that the poll gives the driver every row
+of the life from 0, the carried ones first; of a carry, it notes the life it carried from and how
+many rows it carried (`carried`). -/
+def beginLife (s : PipelineState) (cfg : PipelineConfig) (task : Task) : PipelineState :=
+  let begun := (s.withEmitted cfg task.key
+    (beginRows (cfg.carryEmitted task.key) (cfg.maxEmitted task.key) task)).withPolled task.key 0
+  { begun with
+    carried := if carries (cfg.carryEmitted task.key) task (s.emittedOf cfg task.key) then
+        (task.key, (Emitted.currentLife (s.emittedOf cfg task.key)).getD 0, lifeRows (begun.emittedOf cfg task.key))
+          :: s.carried
+      else s.carried }
+
+/-- How many rows the run carried into the life of the emitted rows of `key` that began in the
+current invocation: 0 when it carried none, and when no life of the key began in the invocation. -/
+def carriedOf (s : PipelineState) (key : Key) : Nat :=
+  match s.polled.lookup key with
+  | none => 0
+  | some _ => ((s.carried.lookup key).map (·.2)).getD 0
 
 /-- The journal row the run records of the result `result` of an attempt (`record_attempt`): of
 the file the task fills in, what the outside answers; the life of the key's emitted rows that
@@ -747,12 +784,17 @@ def placeAll (life : Option Nat) (key : Key) (maxNotices maxLength : Option Nat)
       (after.1, note :: after.2)
 
 /-- Give each notice of `notes` to the task of `key` that the run holds the ticket `Notices.notify`
-gives it against the notices log `log`, with its id taking effect in life `life`, under the caps
-`maxNotices` and `maxLength`, and append nothing: each is decided against the log as it is. -/
-def decideAll (life : Option Nat) (key : Key) (maxNotices maxLength : Option Nat) (log : List NoticeRow) :
-    List FlowNotice → List FlowNotice :=
-  List.map fun note => if note.key == key && note.ticket.isNone then
-    { note with ticket := some (Notices.notify life note.id note.text maxNotices maxLength log).2 } else note
+gives it, with its id taking effect in life `life`, under the caps `maxNotices` and `maxLength`, and
+append nothing (`_Wiring._decided`, `notices.decide`): in the order flow code sent them, each against
+the notices log `log` with the rows that the notices before it would have appended. -/
+def decideAll (life : Option Nat) (key : Key) (maxNotices maxLength : Option Nat) :
+    List NoticeRow → List FlowNotice → List FlowNotice
+  | _, [] => []
+  | log, note :: rest =>
+    if note.key == key && note.ticket.isNone then
+      let decided := Notices.notify life note.id note.text maxNotices maxLength log
+      { note with ticket := some decided.2 } :: decideAll life key maxNotices maxLength decided.1 rest
+    else note :: decideAll life key maxNotices maxLength log rest
 
 /-- The run writes the notices it holds for the task of `key` into the key's notices log
 (`_Wiring.place`, `placeAll`), as one append: as the task's life begins in the invocation, at the
@@ -763,8 +805,9 @@ When the append fails (`fails`, `PipelineEnv.placeFails`), the log gains no row.
 life goes on, as at a start, the run holds the notices still, and every later notice of the key
 (`holds`): it writes them at the task's next start, as the queue retries it, or after its end. Once
 the life ended, as at an end, nothing can reach a session of it, so the run decides each in memory as
-the append would have, against the log as it is (`decideAll`): refused, its refusal a row the log
-lacks, or the ticket of the notice of its id in the life the id takes effect in. Then the run reads
+the append would have (`decideAll`, `place_failed_decides`), in the order sent, each against the log
+and the rows the ones before it would have appended: refused, its refusal a row the log lacks, or the
+ticket of the notice of its id in the life the id takes effect in. Then the run reads
 the key's log to its end and tells the driver of the outcomes it knows (`readNotices`): so a wait for
 the outcome of a notice that a start refused, or of any notice of a task that ended, ends in this
 step. -/
@@ -805,11 +848,11 @@ def wakeAnswered (s : PipelineState) (cfg : PipelineConfig) (key : Key) (number 
 
 /-- What the run does with one event of the queue, inside the queue's call. `queued`: a new
 life of the task's notices (`Notices.reopen`). `start` of a task whose kind emits rows and whose
-key has no entry in `polled` (`unbegun`): a new life of its emitted rows, of which the poll gave
-the driver no row, the task's marker (`mark`), and the notices of flow code the run holds for the
+key has no entry in `polled` (`unbegun`): a new life of its emitted rows, begun as a carry of the
+log's current life when `carries` holds (`beginLife`), of which the poll gave the driver no row, the task's marker (`mark`), and the notices of flow code the run holds for the
 task, written in the life that began (`place`); or, when the outside answers that the begin
 fails (`PipelineEnv.beginFails`), no entry in `polled` and no marker, and the `began` row when
-it reached the file whole (`PipelineEnv.beganWritten`): the task does not start (`NotStarted`), and
+it reached the file whole, the first row a carry appends too, (`PipelineEnv.beganWritten`): the task does not start (`NotStarted`), and
 the run writes the notices it holds for the task all the same, for the life of its notices began
 as it was queued. `start` of any other task: its marker and the notices the run holds for it. `asked`: the task waits, queued, for the answer to its
 question, its marker, its notices and its life of emitted rows kept; when the notices log already
@@ -829,10 +872,9 @@ def handle (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) : Queu
   | .queued task => s.withNotices cfg task.key Notices.reopen
   | .start task _ _ _ =>
     if s.unbegun cfg task.key && env.beginFails task.key then
-      (if env.beganWritten task.key then s.withEmitted cfg task.key fun log => (Emitted.begin log).1
+      (if env.beganWritten task.key then s.withEmitted cfg task.key fun log => (Emitted.begin task.fingerprint log).1
       else s).place cfg task.key (env.placeFails task.key)
-    else ((if s.unbegun cfg task.key then
-      (s.withEmitted cfg task.key fun log => (Emitted.begin log).1).withPolled task.key 0
+    else ((if s.unbegun cfg task.key then s.beginLife cfg task
     else s).mark task.key (journalRows cfg.format s.journal).length).place cfg task.key (env.placeFails task.key)
   | .result result _ =>
     let row := s.rowOf cfg env result
@@ -1218,6 +1260,7 @@ def resume (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appen
     records := (s.arrivalsRead cfg env).rows cfg.arrivalsFormat
     arrivalsLost := []
     attempted := []
+    carried := []
     notes := []
     noticesRead := []
     stopping := false
@@ -1228,7 +1271,7 @@ def resume (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appen
 /-- The run begins to stop (`_Wiring.stop`): a signal, `contraagent stop`, or the cut of the run's end.
 Its teardown follows as the steps the run makes: the flow calls are cancelled and closed
 (`FlowDriver.cancelRest`, `closeRest`), and its tasks end; the run records no cancel from then on. -/
-def stop (s : PipelineState) : PipelineState := { s with stopping := true }
+def stop (s : PipelineState) : PipelineState := { s with stopping := true, cancelsAtStop := s.cancels }
 
 /-- Whether the task of `key` runs. -/
 def runs (s : PipelineState) (key : Key) : Bool :=
@@ -1337,7 +1380,7 @@ task of the key runs that has what it needs to start (`unbegun`), under the cap 
 end of a life that began in the current invocation (`finishLife`); or a question while a task of
 the key runs that has what it needs to start, under the cap of questions of its kind. -/
 def EmittedNext (cfg : PipelineConfig) (s : PipelineState) (key : Key) (next : List EmittedRow) : Prop :=
-  (cfg.emits key = true ∧ next = (Emitted.begin (s.emittedOf cfg key)).1)
+  (cfg.emits key = true ∧ ∃ fingerprint, next = (Emitted.begin fingerprint (s.emittedOf cfg key)).1)
   ∨ (s.runs key = true ∧ s.unbegun cfg key = false
       ∧ ∃ attempt session, next = (Emitted.emit (cfg.maxEmitted key) attempt session (s.emittedOf cfg key)).1)
   ∨ ((s.polled.lookup key).isSome = true ∧ next = Emitted.finish (s.emittedOf cfg key))
@@ -1366,8 +1409,10 @@ outcome, the notice it is of, by its number in the task's notices log (`noticeMa
 its number among the deadlines its flow call made; of a task the resume skipped, the id of its last
 journal row as the invocation began (`lastRows`), for its result, and the life that row names, for
 its rows and its questions; of any other, the id of the journal row the run made of its last attempt
-in the current invocation, written or not (`attempted`), for its result, and the life of its emitted
-rows that began in the current invocation (`lifeOf`), for its rows and its questions. The number of
+in the current invocation, written or not (`attempted`), for its result; the life the run carried a
+row from, for a row it carried into the life that began in the current invocation (`carried`); and
+the life of its emitted rows that began in the current invocation (`lifeOf`), for its other rows and
+its questions. The number of
 a notice names it in every invocation: a log keeps its rows, and a notice of flow code with an id,
 sent again in a resume to a task the resume skipped, takes effect in the life of the task's record,
 which holds the notice of that id, so it gets that notice's number (`Notices.notify`); a notice with
@@ -1386,11 +1431,14 @@ def markOf (s : PipelineState) (cfg : PipelineConfig) (item : ArrivalItem) : Opt
       else
         match item.row, item.ask with
         | none, none => (s.attempted.lookup item.key).map .attempt
-        | _, _ => (s.lifeOf cfg item.key).map .life
+        | _, _ =>
+          if carriedBelow s.carriedOf item then
+            (s.carried.lookup item.key).map fun entry => .life entry.1
+          else (s.lifeOf cfg item.key).map .life
 
 /-- What the run answers a read of an `Arrivals`: the mark of each item (`markOf`). -/
 def arrivalsEnv (s : PipelineState) (cfg : PipelineConfig) : ArrivalsEnv :=
-  { markOf := s.markOf cfg }
+  { markOf := s.markOf cfg, carried := s.carriedOf }
 
 /-- Whether `row` is what a change of the arrivals log that the run makes in `s` appends: the row of
 an item a read of an `Arrivals` gives while it does not follow its record. -/

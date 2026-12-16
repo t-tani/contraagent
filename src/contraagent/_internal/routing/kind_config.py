@@ -88,6 +88,11 @@ class KindConfig:
     #: The most questions a task of the kind may ask in one life (`agent_task(asks=)`,
     #: `runs.emitted.ask`): every hop and attempt of it in one invocation of the run. None: no cap.
     max_asks: int | None = None
+    #: Whether a task of the kind that starts again in a later invocation of the run goes on from
+    #: the rows it emitted in a life the run's end cut (`agent_task(carry_emitted=)`,
+    #: `runs.emitted.carry`): its new life begins with copies of them, when its fingerprint is the
+    #: one that life began with. A kind with `changes` or `rerun_on_resume` never carries.
+    carry_emitted: bool = True
     #: What the kind's coding agent may read, write and connect to (`agent_task(confinement=)`,
     #: `[tasks.<kind>.confinement]`): a worker confines each of its launches to it. None: not confined.
     confinement: Confinement | None = None

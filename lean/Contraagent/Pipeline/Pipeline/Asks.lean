@@ -239,30 +239,30 @@ theorem AnswerFrame.handle {cfg : PipelineConfig} {s : PipelineState} (ended : s
         simp only [Bool.and_eq_true, unbegun, Option.isNone_iff_eq_none] at failed
         exact failed.1.2
       split
-      · have begun := AnswerFrame.withEmitted (cfg := cfg) ended task.key (fun log => (Emitted.begin log).1)
-          Emitted.begin_prefix fun life is => by simp [lifeOf, unpolled] at is
+      · have begun := AnswerFrame.withEmitted (cfg := cfg) ended task.key
+          (fun log => (Emitted.begin task.fingerprint log).1) (Emitted.begin_prefix _)
+          fun life is => by simp [lifeOf, unpolled] at is
         exact begun.trans (AnswerFrame.place begun.ended task.key)
       · exact AnswerFrame.place ended task.key
-    · have framed : AnswerFrame cfg s (if s.unbegun cfg task.key then
-          (s.withEmitted cfg task.key fun log => (Emitted.begin log).1).withPolled task.key 0 else s) := by
+    · have framed : AnswerFrame cfg s (if s.unbegun cfg task.key then s.beginLife cfg task else s) := by
         split
         · rename_i first
           have unpolled : s.polled.lookup task.key = none := by
             simp only [Bool.and_eq_true, unbegun, Option.isNone_iff_eq_none] at first
             exact first.2
-          have begun := AnswerFrame.withEmitted (cfg := cfg) ended task.key (fun log => (Emitted.begin log).1)
-            Emitted.begin_prefix fun life is => by simp [lifeOf, unpolled] at is
+          have begun := AnswerFrame.withEmitted (cfg := cfg) ended task.key
+            (beginRows (cfg.carryEmitted task.key) (cfg.maxEmitted task.key) task) (beginRows_prefix _ _ task)
+            fun life is => by simp [lifeOf, unpolled] at is
           refine ⟨begun.notices, fun key life is => ?_, begun.ended.same rfl rfl⟩
           by_cases same : key = task.key
           · subst same; simp [lifeOf, unpolled] at is
           · obtain ⟨isB, le⟩ := begun.lives key life is
             refine ⟨?_, le⟩
             unfold lifeOf at isB ⊢
-            simp only [withPolled, lookup_set, same, ↓reduceIte]
+            simp only [beginLife, withPolled, lookup_set, same, ↓reduceIte]
             exact isB
         · exact AnswerFrame.refl s ended
-      have marked : AnswerFrame cfg s ((if s.unbegun cfg task.key then
-          (s.withEmitted cfg task.key fun log => (Emitted.begin log).1).withPolled task.key 0 else s).mark task.key
+      have marked : AnswerFrame cfg s ((if s.unbegun cfg task.key then s.beginLife cfg task else s).mark task.key
           (journalRows cfg.format s.journal).length) := ⟨framed.notices, framed.lives, framed.ended.same rfl rfl⟩
       exact marked.trans (AnswerFrame.place marked.ended task.key)
   | result result attempt => exact AnswerFrame.same ended rfl rfl fun _ => rfl

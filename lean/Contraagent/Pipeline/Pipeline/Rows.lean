@@ -275,7 +275,7 @@ theorem extends_handle (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineS
       · exact (Extends.refl s).place _
     refine (Extends.mark ?_ _ _).place _
     split
-    · exact (extends_withEmitted s task.key (fun log => (Emitted.begin log).1)).trans (Extends.same rfl rfl rfl rfl)
+    · exact (extends_withEmitted s task.key _).trans (Extends.same rfl rfl rfl rfl)
     · exact Extends.refl s
   | result result attempt => exact Extends.same rfl rfl rfl rfl
   | ended result attempt => exact (((extends_finishLife s _).trans (extends_withNotices _ _ _)).unmarkEnded _).place _
@@ -762,9 +762,9 @@ theorem RowsOk.finishLife {cfg : PipelineConfig} {log : List QueueEvent} {s : Pi
 /-- A `began` row appended to the emitted rows log of a key with no `polled` entry, as a begin that
 failed after its row reached the file writes it: no count of a life changes. -/
 theorem RowsOk.began {cfg : PipelineConfig} {log : List QueueEvent} {s : PipelineState} (h : RowsOk cfg log s) (key : Key)
-    (unpolled : (s.polled.lookup key).isSome = false) :
-    RowsOk cfg log (s.withEmitted cfg key fun log => (Emitted.begin log).1) := by
-  refine h.withEmitted key _ Emitted.begin_prefix (fun noted => ?_) (fun _ => Or.inr fun life => ?_) (fun noted => ?_)
+    (unpolled : (s.polled.lookup key).isSome = false) (fingerprint : String) :
+    RowsOk cfg log (s.withEmitted cfg key fun log => (Emitted.begin fingerprint log).1) := by
+  refine h.withEmitted key _ (Emitted.begin_prefix fingerprint) (fun noted => ?_) (fun _ => Or.inr fun life => ?_) (fun noted => ?_)
     fun _ => Or.inr fun life => ?_
   · rw [unpolled] at noted; cases noted
   · simp [Emitted.begin, Emitted.countOf, Emitted.endsOf]
@@ -800,12 +800,13 @@ theorem RowsOk.notify {cfg : PipelineConfig} {log : List QueueEvent} {s : Pipeli
 theorem RowsOk.begin {cfg : PipelineConfig} {log : List QueueEvent} {s : PipelineState} (h : RowsOk cfg log s) (key : Key) (event : QueueEvent)
     (told : ∃ task attempt running slots, event = .start task attempt running slots ∧ task.key = key)
     (unpolled : (s.polled.lookup key).isSome = false)
-    (unskipped : ∀ r ∈ s.driver.resultsOf key, r.stop ≠ Stop.skipped) :
-    RowsOk cfg (event :: log) ((s.withEmitted cfg key fun log => (Emitted.begin log).1).withPolled key 0) := by
-  have em : ∀ other, ((s.withEmitted cfg key fun log => (Emitted.begin log).1).withPolled key 0).emittedOf cfg other
-      = if other = key then (Emitted.begin (s.emittedOf cfg key)).1 else s.emittedOf cfg other := fun other =>
-    emittedOf_change h.ended cfg key other (fun log => (Emitted.begin log).1) Emitted.begin_prefix
-  have look : ∀ other, (((s.withEmitted cfg key fun log => (Emitted.begin log).1).withPolled key 0).polled.lookup other)
+    (unskipped : ∀ r ∈ s.driver.resultsOf key, r.stop ≠ Stop.skipped)
+    (change : List EmittedRow → List EmittedRow) (grows : ∀ log, log <+: change log) :
+    RowsOk cfg (event :: log) ((s.withEmitted cfg key change).withPolled key 0) := by
+  have em : ∀ other, ((s.withEmitted cfg key change).withPolled key 0).emittedOf cfg other
+      = if other = key then change (s.emittedOf cfg key) else s.emittedOf cfg other := fun other =>
+    emittedOf_change h.ended cfg key other change grows
+  have look : ∀ other, (((s.withEmitted cfg key change).withPolled key 0).polled.lookup other)
       = if other = key then some 0 else s.polled.lookup other := fun other => lookup_set _ _ _ _
   have zero : s.polledOf key = 0 := by
     unfold polledOf
@@ -849,7 +850,7 @@ theorem RowsOk.begin {cfg : PipelineConfig} {log : List QueueEvent} {s : Pipelin
         simp only [Bool.false_eq_true, ↓reduceIte, Nat.le_zero] at within
         rw [within]
         exact Nat.zero_le _
-    · have skip : ((s.withEmitted cfg key fun log => (Emitted.begin log).1).withPolled key 0).skipCount cfg other
+    · have skip : ((s.withEmitted cfg key change).withPolled key 0).skipCount cfg other
           = s.skipCount cfg other := by
         simp only [skipCount, em, same, ↓reduceIte]
         rfl
@@ -880,7 +881,7 @@ theorem RowsOk.begin {cfg : PipelineConfig} {log : List QueueEvent} {s : Pipelin
       simp only [Bool.false_eq_true, ↓reduceIte, Nat.le_zero] at within
       rw [within]
       exact Nat.zero_le _
-    · have skip : ((s.withEmitted cfg key fun log => (Emitted.begin log).1).withPolled key 0).skipAsks cfg other
+    · have skip : ((s.withEmitted cfg key change).withPolled key 0).skipAsks cfg other
           = s.skipAsks cfg other := by
         simp only [skipAsks, em, same, ↓reduceIte]
         rfl
@@ -995,19 +996,18 @@ theorem RowsOk.handle {cfg : PipelineConfig} {L seen : List QueueEvent} {s : Pip
     split
     · rename_i failed
       split
-      · refine (mono.began task.key ?_).place _
+      · refine (mono.began task.key ?_ task.fingerprint).place _
         simp only [Bool.and_eq_true, unbegun, Option.isNone_iff_eq_none] at failed
         rw [failed.1.2]
         rfl
       · exact mono.place _
-    refine (RowsOk.same (s := if s.unbegun cfg task.key then
-      (s.withEmitted cfg task.key fun log => (Emitted.begin log).1).withPolled task.key 0 else s)
-      (t := (if s.unbegun cfg task.key then
-        (s.withEmitted cfg task.key fun log => (Emitted.begin log).1).withPolled task.key 0 else s).mark task.key
+    refine (RowsOk.same (s := if s.unbegun cfg task.key then s.beginLife cfg task else s)
+      (t := (if s.unbegun cfg task.key then s.beginLife cfg task else s).mark task.key
         (journalRows cfg.format s.journal).length) ?_ rfl rfl rfl rfl rfl).place _
     split
     · rename_i first
-      refine h.begin task.key _ ⟨task, attempt, running, slots, rfl, rfl⟩ ?_ ?_
+      refine RowsOk.same (h.begin task.key _ ⟨task, attempt, running, slots, rfl, rfl⟩ ?_ ?_ _ (beginRows_prefix _ _ task))
+        rfl rfl rfl rfl rfl
       · simp only [unbegun, Bool.and_eq_true, Option.isNone_iff_eq_none] at first
         rw [first.2]
         rfl

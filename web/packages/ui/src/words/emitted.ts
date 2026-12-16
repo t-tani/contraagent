@@ -35,6 +35,16 @@ export const lifeHeading = (life: number): string =>
 /** What came in a start of the run after a resume: a life of rows or notices, the rest of an arrival order. */
 export const resumedRunText = (): string => msg('Resumed run');
 
+/** The mark of a row a later start of the run copied into the task's new run from the run before it (`EmittedRow.carried_from`). */
+export const carriedText = (): string =>
+  msg('carried', { desc: 'A mark on an emitted row: a resumed run of the task kept it from the run of the task that the run stopped in' });
+
+/** Where a carried row was first emitted, as the mark's tooltip says it: `Emitted in First run (carried_from)`. */
+export const carriedTip = (life: number): string =>
+  msg(str`Emitted in ${lifeHeading(life)} (carried_from)`, {
+    desc: 'The tooltip of a carried row: the run of the task in which a session emitted it',
+  });
+
 /** A life that has no end: the run's process stopped while the task ran. */
 export const cutLifeText = (): string => msg('The run stopped before this task ended');
 

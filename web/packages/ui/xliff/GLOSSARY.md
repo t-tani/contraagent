@@ -122,6 +122,7 @@ wherever the UI shows a state or a count to the reader.
 | custom column (`row_extras`: a journal column the pipeline's code adds; its name is the pipeline's, shown as written) | カスタム列 |
 | emitted rows (what a task emits one by one while it runs, before its output) / The run stopped before this task ended (a life of them the run stopped in) | 途中結果（「行」と訳さない） / タスクの終了前に実行が停止 |
 | First run / Resumed run (the rows or notices of one start of the run that ran the task; Resumed run also heads the part of an arrival order a resume chose anew) | 初回 / 再開後 |
+| carried (an emitted row a resumed run of the task kept from the run of it the run stopped in) / Emitted in First run | 引き継ぎ（「繰り越し」「コピー」と書かない） / 初回に出した途中結果 |
 | notice (text sent to a task while it is queued or runs) / N notices | 通知 / 通知 N 件 |
 | From a person / From flow code (who sent a notice; never 送信, as one of flow code may not be sent) | 手動 / フロー |
 | handed (a session of the task took a notice): with the prompt, with the next round's prompt, after tool calls, as the agent was about to stop, as the task asked / not handed yet / not handed (also a notice of flow code whose life ended first, `untaken`) | 配信（「伝達」「渡した」「受け取り」と書かない: 受け取るのはフロー呼び出し）: 最初のプロンプトで配信, 次のラウンドのプロンプトで配信, ツール呼び出し後に配信, 停止直前に配信, タスクが読み取り / 配信待ち / 未配信 |

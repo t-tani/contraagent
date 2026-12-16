@@ -212,6 +212,16 @@ def finished_before(row: dict[str, Any] | None, task: Task, fingerprint: str | N
     return bool(row.get("ok")) and row.get("fingerprint", "") == (task.fingerprint if fingerprint is None else fingerprint)
 
 
+def carries(carry: bool, task: Task, began_with: str | None) -> bool:
+    """Whether `task`, which starts and begins a life of its emitted rows, carries the current life
+    of its emitted rows log into the new one (`carries`): its kind carries (`carry`: a kind that
+    emits rows does by default; not one declared `carry_emitted=False`, nor one with `changes` or
+    `rerun_on_resume`), the task does not rerun on resume, and the current life of the log began
+    with the fingerprint the task starts with (`began_with`, `EmittedLog.began_with`). How that
+    life ended, and what it was handed, do not count."""
+    return carry and not task.rerun_on_resume and began_with == task.fingerprint
+
+
 def _left_by(rows: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], set[str]]:
     """For the tasks that fill in another task's file (`output_of`): each file (journal
     `output_of_file`) and digest it had before such a task started, with the digests the
@@ -540,6 +550,9 @@ class Run:
         # current attempt, each its number and its leader's start (`_note_group`): every
         # writing of its marker holds them (`_write_marker`).
         self._groups: dict[str, list[dict[str, int | None]]] = {}
+        # The rows of the attempts of a task's current running period that a fresh attempt
+        # followed in its runner, by their `attempt_id` (`_mark_fresh`): its marker names them.
+        self._followed: dict[str, list[str]] = {}
         # The tasks a journal row of whose attempts could not be written by this process
         # (`record_attempt`): their marker stays at their end and at a deferral.
         self._row_failed: set[str] = set()
@@ -547,6 +560,13 @@ class Run:
         # (`_begin_life`): only those lives does it end, only theirs are polled, and a journal
         # row names no other (`Journal.life_of`).
         self._lives: dict[str, int] = {}
+        # Of each task whose life of emitted rows began in this invocation as a carry of the life
+        # before it (`_begin_life`), what it carried: the life it came from and how many rows.
+        self._carried: dict[str, emitted.Carried] = {}
+        # Whether the kind of a task carries its emitted rows, and the kind's cap of them
+        # (`max_emitted`), as the task begins its life (`_begin_life`): set by whoever builds the
+        # tasks; None, as for a kind that does not carry.
+        self._carry_of: Callable[[Task], tuple[bool, int | None]] | None = None
         # The number of each running task's latest start in this invocation, or of the continue
         # of its attempt once its answer came, from 0, in the order the queue reported them:
         # the order of the tasks that run (`_close_cut_cancels`).
@@ -1107,6 +1127,8 @@ class Run:
                 self._row_failed.add(key)
             self._record_failed(layout.JOURNAL, exc, key)
             return
+        if followed:
+            self._mark_fresh(result.task, row.attempt_id)
         if self._estimates is not None:
             self._estimates.observe_attempt(row.model_dump())
         launched = result.launch_result
@@ -1494,20 +1516,35 @@ class Run:
 
     def _begin_life(self, task: Task) -> None:
         """The task starts, and no life of its emitted rows began in this invocation: when its
-        kind emits rows (`Journal.emits`), a new life of them begins (`runs.emitted.begin`),
-        into which its sessions emit; `_lives` holds its number. A life that cannot begin is
-        said and counted (`_record_failed`), and the task does not start (`_mark_started`): its
-        rows would have no life to go to, and its journal row none to name. A later start of it
-        tries again."""
+        kind emits rows (`Journal.emits`), a new life of them begins, with the fingerprint the
+        task starts with, into which its sessions emit; `_lives` holds its number. It begins as a
+        carry of the log's current life (`runs.emitted.carry`) when `carries` holds, its kind's
+        word and cap given by `_carry_of`: the rows of that life are copied into the new one
+        first, which its sessions are told and the poll gives the flow from 0, and `_carried`
+        notes what it carried; else it is a plain begin (`runs.emitted.begin`). A life that
+        cannot begin is said and counted (`_record_failed`), and the task does not start
+        (`_mark_started`): its rows would have no life to go to, and its journal row none to
+        name. A later start of it tries again. A carry whose copy of a row cannot be appended
+        is said and counted, and the task starts with the rows copied before it."""
         self._unbegun.pop(task.key, None)
         if self.journal.emits is None or not self.journal.emits(task):
             return
-        log = emitted.path_of(self.dir, task.key)
+        log = emitted.EmittedLog(emitted.path_of(self.dir, task.key))
+        carry, cap = self._carry_of(task) if self._carry_of is not None else (False, None)
         try:
-            self._lives[task.key] = emitted.begin(log)
+            if carries(carry, task, log.began_with()):
+                carried = log.carry(task.fingerprint, max_emitted=cap)
+                self._lives[task.key], self._carried[task.key] = carried.life, carried
+                if carried.copied:
+                    self._log(logging.INFO, f"[carry] {task.key}: goes on from {carried.copied} rows of life {carried.source}")
+            else:
+                self._lives[task.key] = log.begin(task.fingerprint)
+        except emitted.CarryCut as cut:
+            self._lives[task.key], self._carried[task.key] = cut.carried.life, cut.carried
+            self._record_failed(layout.EMITTED, cut, task.key, log.path)
         except Exception as exc:
             self._unbegun[task.key] = f"{type(exc).__name__}: {exc}"
-            self._record_failed(layout.EMITTED, exc, task.key, log)
+            self._record_failed(layout.EMITTED, exc, task.key, log.path)
 
     def _finish_life(self, task: Task) -> None:
         """The task ended or was deferred: the life of its emitted rows that began in this
@@ -1659,6 +1696,7 @@ class Run:
             raise NotStarted(f"the life of its emitted rows could not begin ({why})")
         rows = self.journal.count()
         self._groups.pop(task.key, None)
+        self._followed.pop(task.key, None)
         try:
             self._write_marker(task, rows, running=True)
         except Exception as exc:
@@ -1691,6 +1729,7 @@ class Run:
             "outside": task.outside,
             "flow_call": task.origin.flow_call if task.origin is not None else None,
             **({"groups": list(groups)} if (groups := self._groups.get(task.key)) else {}),
+            **({"followed": list(followed)} if (followed := self._followed.get(task.key)) else {}),
             **process,
         }
         write_document(path, json.dumps(marker), fsync=True)
@@ -1710,6 +1749,23 @@ class Run:
             path = self.dir / layout.task_entry(layout.INFLIGHT, task.key)
             with self._never_fails(layout.INFLIGHT, task.key, path):
                 self._write_marker(task, rows, running=False)
+
+    def _mark_fresh(self, task: Task, attempt_id: str) -> None:
+        """A fresh attempt of `task` follows the attempt whose row, of `attempt_id`, the journal
+        just took, in the task's runner: the in-flight marker this process wrote as the task
+        started is written again naming that row among those of the attempts a fresh attempt
+        followed (`followed`), with no process group of the attempt before. A resume passes over
+        those rows (`journal.unfinished_keys`), so after the run's end cut the fresh attempt it
+        tells the attempt cut, as the description, which leaves out the rows of the attempts before
+        the last of one running period, does. One that cannot be written is said and counted
+        (`_never_fails`)."""
+        if (rows := self._marked.get(task.key)) is None:
+            return
+        self._followed.setdefault(task.key, []).append(attempt_id)
+        self._groups.pop(task.key, None)
+        path = self.dir / layout.task_entry(layout.INFLIGHT, task.key)
+        with self._never_fails(layout.INFLIGHT, task.key, path):
+            self._write_marker(task, rows, running=True)
 
     def _mark_waiting(self, task: Task, *, waiting: bool) -> None:
         """A task that waits for an answer (`asked`) runs nothing: the in-flight marker this

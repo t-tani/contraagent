@@ -4,7 +4,8 @@ import Contraagent.Runs.Emitted
 /-!
 # Scenarios of a task's emitted rows
 
-A scenario is what one task's emitted rows log is told, in order: a new life begins, a row
+A scenario is what one task's emitted rows log is told, in order: a new life begins, or begins as
+a carry of the current life under a cap, with the fingerprint of the task that starts it, a row
 is emitted under a cap by a session of an attempt, a question is asked under a cap by a session
 of an attempt (with the numbers of the questions of the life that have its value), or the
 current life ends; and the lives a reader then asks about. `runScenario` plays it on the
@@ -14,8 +15,10 @@ refused), the rows of the log after them, what a session that starts after them 
 what the readers read of each life asked about: its rows with their numbers, whether it is
 complete, and the count a resume gives; and, when a step asked a question, the questions a
 session that starts after them is told and, of each life asked about, its questions and the
-count of them a resume gives. `tests/lean/emitted_scenarios.py` plays the same scenario on
-`runs/emitted.py`.
+count of them a resume gives; and, when a step carried or began with a fingerprint, the fingerprint
+the current life began with. A `began` row is written with its fingerprint when it has one, and an
+`emitted` row with the life it came from when a carry copied it.
+`tests/lean/emitted_scenarios.py` plays the same scenario on `runs/emitted.py`.
 -/
 
 namespace Conformance.Emitted
@@ -23,7 +26,8 @@ namespace Conformance.Emitted
 open Lean (FromJson ToJson Json toJson)
 open Contraagent
 
-/-- One step. `op`: `begin`, `emit` (with `maxEmitted`, absent for no cap, `attempt` and
+/-- One step. `op`: `begin` (with `fingerprint`, absent for none), `carry` (with `maxEmitted`,
+absent for no cap, and `fingerprint`), `emit` (with `maxEmitted`, absent for no cap, `attempt` and
 `session`), `ask` (with `maxAsks`, absent for no cap, `attempt`, `session` and `same`, the
 numbers of the questions of the life that have the value of the one asked) or `finish`. -/
 structure Step where
@@ -33,6 +37,7 @@ structure Step where
   attempt : Option Nat := none
   session : Option String := none
   same : Option (List Nat) := none
+  fingerprint : Option String := none
   deriving FromJson
 
 /-- `lives`: the lives whose readers are asked after the last step. -/
@@ -48,8 +53,11 @@ def refusalName : EmitRefusal → String
   | .full => "full"
 
 def rowJson : EmittedRow → Json
-  | .began life => Json.arr #["began", toJson life]
-  | .emitted life seq attempt session => Json.arr #["emitted", toJson life, toJson seq, toJson attempt, session]
+  | .began life fingerprint =>
+    if fingerprint.isEmpty then Json.arr #["began", toJson life] else Json.arr #["began", toJson life, fingerprint]
+  | .emitted life seq attempt session none => Json.arr #["emitted", toJson life, toJson seq, toJson attempt, session]
+  | .emitted life seq attempt session (some source) =>
+    Json.arr #["emitted", toJson life, toJson seq, toJson attempt, session, toJson source]
   | .ended life count => Json.arr #["ended", toJson life, toJson count]
   | .asked life number attempt session => Json.arr #["asked", toJson life, toJson number, toJson attempt, session]
 
@@ -57,7 +65,10 @@ def rowJson : EmittedRow → Json
 def play (log : List EmittedRow) (step : Step) : List EmittedRow × Json :=
   match step.op with
   | "begin" =>
-    let (log, life) := Emitted.begin log
+    let (log, life) := Emitted.begin (step.fingerprint.getD "") log
+    (log, toJson life)
+  | "carry" =>
+    let (log, life) := Emitted.carry step.maxEmitted (step.fingerprint.getD "") log
     (log, toJson life)
   | "emit" =>
     let (log, answer) := Emitted.emit step.maxEmitted (step.attempt.getD 0) (step.session.getD "") log
@@ -102,10 +113,14 @@ def runScenario (text : String) : Json :=
         (log, acc.2.push answer))
       ([], #[])
     let asks := sc.steps.any (·.op == "ask")
+    let carries := sc.steps.any fun step => step.op == "carry" || step.fingerprint.isSome
     Json.mkObj
       ([("answers", Json.arr answers), ("rows", Json.arr (log.map rowJson).toArray),
         ("told", Json.arr ((Emitted.told log).map numberedJson).toArray),
         ("lives", Json.arr (sc.lives.map (lifeJson log asks)).toArray)]
-       ++ if asks then [("toldAsks", Json.arr ((Emitted.toldAsks log).map numberedJson).toArray)] else [])
+       ++ (if asks then [("toldAsks", Json.arr ((Emitted.toldAsks log).map numberedJson).toArray)] else [])
+       ++ if carries then
+         [("beganWith", match Emitted.beganWith log with | some f => Json.str f | none => Json.null)]
+       else [])
 
 end Conformance.Emitted

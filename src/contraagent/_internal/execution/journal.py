@@ -65,8 +65,11 @@ def unfinished_keys(run_dir: Path, rows: Sequence[Mapping[str, Any]]) -> frozens
     no key (`layout.file_name` does not give one back), and the marker says nothing a resume
     needs: a task with no row is not skipped, and a row it gets later is of an attempt that
     started after this resume and wrote a marker of its own. A marker that names no place, as
-    one of a release before it was recorded, says nothing."""
+    one of a release before it was recorded, says nothing. The rows a marker names as those of
+    attempts that a fresh attempt followed in the task's runner (`followed`, by `attempt_id`) are
+    passed over: the fresh attempt that followed them is the one the marker stands for."""
     began: dict[str, int] = {}
+    passed: dict[str, set[str]] = {}
     named = {layout.task_entry(layout.INFLIGHT, row["key"]): row["key"] for row in rows if isinstance(row.get("key"), str)}
     for path in (run_dir / layout.INFLIGHT).glob("*.json"):
         try:
@@ -76,11 +79,15 @@ def unfinished_keys(run_dir: Path, rows: Sequence[Mapping[str, Any]]) -> frozens
         if isinstance(marker, dict) and isinstance(marker.get("key"), str):
             if type(marker.get("journal_rows")) is int:
                 began[marker["key"]] = marker["journal_rows"]
+                followed = marker.get("followed")
+                passed[marker["key"]] = {i for i in followed if isinstance(i, str)} if isinstance(followed, list) else set()
         elif (key := named.get(f"{layout.INFLIGHT}/{path.name}")) is not None:
             began[key] = len(rows)
     if not began:
         return frozenset()
-    last = {row["key"]: place for place, row in enumerate(rows) if row.get("key")}
+    last = {
+        row["key"]: place for place, row in enumerate(rows) if row.get("key") and row.get("attempt_id") not in passed.get(row["key"], ())
+    }
     return frozenset(key for key, place in began.items() if last.get(key, -1) < place)
 
 

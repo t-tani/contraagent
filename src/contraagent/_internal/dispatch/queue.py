@@ -88,7 +88,7 @@ starts (`Task.fingerprint_at_start`) is asked as soon as its dependencies are do
 it is queued, or when the last of them finishes), with the task as the runner gives it
 as it starts (`.starting(task)`, below): before it waits for a slot, a claim or a cap,
 and before a deadline defers it, so a resume never waits for a slot, or defers, to skip
-work. A task it does not skip is given again as it starts when it starts.
+work. A task it does not skip is given again as it starts when its first attempt starts.
 
 Every task the queue accepts finishes exactly once, through `follow_up`: with
 its last attempt's result, as `skipped`, or as `deferred` (not launched by the
@@ -157,9 +157,11 @@ its kind), not its fingerprint. A runner may also
 say why a task cannot launch now (`.deferral(task)`, a `Deferral` or None): the
 queue asks it just before it would start the task, and defers the task instead.
 For a task with `fingerprint_at_start`, the queue then asks the runner for the task
-as it starts (`.starting(task)`, the same task with its fingerprint completed) and
-starts, or skips, the task with that fingerprint: of the task the runner gives, it takes
-`fingerprint`, `outside` and `fingerprint_parts`, and nothing else.
+as its first attempt starts (`.starting(task)`, the same task with its fingerprint
+completed) and starts, or skips, the task with that fingerprint: of the task the runner
+gives, it takes `fingerprint`, `outside` and `fingerprint_parts`, and nothing else. A
+retry starts with the task that first start made, so every attempt of a task in one
+invocation has one fingerprint, the one its life of emitted rows began with.
 A runner that finds the same once the task has started returns a `deferred`
 result, finished as a deferral too. A deferral is reported with its reason and its
 cause as data (`on_event("deferred", task, reason=, cause=)`, a `DeferralCause`).
@@ -959,8 +961,10 @@ class WorkQueue:
                 self._defer(task, why)
                 continue
             self._dequeue(task)
-            if task.fingerprint_at_start and waited is None:
-                task = self._starting(task)  # `skip` was asked when its dependencies were done
+            if task.fingerprint_at_start and waited is None and self._attempt.get(task.id, 0) == 0:
+                # Its first attempt in this invocation takes the fingerprint as it starts (`skip` was
+                # asked when its dependencies were done); a retry starts with the task that one made.
+                task = self._starting(task)
             attempt = self._attempt.get(task.id, 0) + (1 if waited is None else 0)
             self._attempt[task.id] = attempt
             event = "start" if waited is None else "continued"

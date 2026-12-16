@@ -26,7 +26,7 @@ from contraagent import ConfigError, EmitRefused, NoCurrentRun, Pipeline, Pipeli
 from contraagent._internal.backends import notice_hooks, plugin_files
 from contraagent._internal.backends.notice_hooks import notice as notice_hook
 from contraagent._internal.backends.process import stop_requested
-from contraagent._internal.contracts import mcp_server
+from contraagent._internal.contracts import calls, mcp_server
 from contraagent._internal.dispatch import queue as queue_module
 from contraagent._internal.dispatch.records import DeferralCause
 from contraagent._internal.dispatch.task import Deferral, Task, TaskResult
@@ -240,8 +240,29 @@ def test_a_resume_gives_a_skipped_task_s_rows_in_order_before_its_result_and_rer
     assert again.results["survey-alpha"].stop == "skipped" and all(again.results[f"verify-{n}"].stop == "skipped" for n in "abc")
 
 
-def test_a_cut_end_of_a_life_runs_its_task_again_in_a_new_life(tmp_path):
-    agent = StubAgent({"survey": _surveyed, "verify": writes(Verdict(real=True))})
+def told_rows(launch: StubLaunch) -> list[emitted.Emitted]:
+    """The rows the session of `launch` is told as it starts: those of its task's current life."""
+    table = plugin_files.mcp_servers(launch.launch.mcp_config)[mcp_server.SERVER]
+    log = mcp_server.Emitter.from_env(table["env"]).emits
+    assert log is not None
+    return emitted.told(log.log)
+
+
+def _surveys_on(cut: list[bool]):
+    """A survey that emits the rows a, b, c it was not told of, as a coding agent does; while
+    `cut[0]`, it fails after a and b."""
+
+    def surveys(launch):
+        told = {row.row["id"] for row in told_rows(launch)}
+        if cut[0]:
+            return fails(Stop.ERROR, emits=[Finding(id=n, where="x") for n in "ab" if n not in told])
+        return writes(Report(count=3), emits=[Finding(id=n, where="x") for n in "abc" if n not in told])
+
+    return surveys
+
+
+def test_a_cut_end_of_a_life_runs_its_task_again_in_a_new_life_that_goes_on_from_its_rows(tmp_path):
+    agent = StubAgent({"survey": _surveys_on([False]), "verify": writes(Verdict(real=True))})
     assert pipeline(tmp_path, agent).run(_read_and_verify, run_id="r").ok
     log = emitted.path_of(tmp_path / "runs" / "r", "survey-alpha")
     data = log.read_bytes()
@@ -250,10 +271,149 @@ def test_a_cut_end_of_a_life_runs_its_task_again_in_a_new_life(tmp_path):
     again = pipeline(tmp_path, agent, lines=lines).run(_read_and_verify, run_id="r", resume=True)
     assert again.ok and again.value == (["a", "b", "c", "count 3"], [True, True, True])
     assert "[start] survey-alpha: runs again, the rows it emitted have no end: their count is not known" in lines
+    assert "[carry] survey-alpha: goes on from 3 rows of life 0" in lines
     assert [launch.key for launch in agent.launches].count("survey-alpha") == 2
     assert [launch.key for launch in agent.launches].count("verify-a") == 1  # its row is the same: skipped
     assert emitted.current_life(log) == 1 and emitted.count_of(log, 1) == 3 and emitted.count_of(log, 0) is None
+    assert [row.carried_from for row in emitted.rows_of(log, 1)] == [0, 0, 0]
     assert [r["emitted_life"] for r in journal(again.run_dir) if r["key"] == "survey-alpha"] == [0, 1]
+
+
+# --- a task that starts again goes on from the rows of its cut life -------------------------------
+
+
+def test_a_task_that_failed_goes_on_from_its_rows_on_a_resume(tmp_path):
+    """The survey failed after two rows. The resume runs it again: its new life begins with copies
+    of them, which its session is told and the flow is given again, and the task goes on from
+    there; the verifies of the two rows are skipped, as their params are the same."""
+    cut = [True]
+    agent = StubAgent({"survey": _surveys_on(cut), "verify": writes(Verdict(real=True))})
+    first = pipeline(tmp_path, agent).run(_read_and_verify, run_id="r")
+    assert not first.ok and first.results["survey-alpha"].stop == "error"
+    cut[0] = False
+    lines: list[str] = []
+    again = pipeline(tmp_path, agent, lines=lines).run(_read_and_verify, run_id="r", resume=True)
+    assert again.ok and again.value == (["a", "b", "c", "count 3"], [True, True, True])
+    assert "[carry] survey-alpha: goes on from 2 rows of life 0" in lines
+    resumed = [launch for launch in agent.launches if launch.key == "survey-alpha"][-1]
+    assert calls.TOLD_HEADING in resumed.prompt  # its session is told the rows it goes on from
+    assert 'row 0: {"id": "a", "where": "x"}\nrow 1: {"id": "b", "where": "x"}' in resumed.prompt
+    keys = [launch.key for launch in agent.launches]
+    assert keys.count("verify-a") == 1 and keys.count("verify-b") == 1 and keys.count("verify-c") == 1
+    log = emitted.path_of(again.run_dir, "survey-alpha")
+    rows = emitted.rows_of(log, 1)
+    assert [(row.seq, row.row["id"], row.carried_from) for row in rows] == [(0, "a", 0), (1, "b", 0), (2, "c", None)]
+    assert [(row.attempt, row.session) for row in rows[:2]] == [(row.attempt, row.session) for row in emitted.rows_of(log, 0)]
+    assert emitted.began_with(log) == again.results["survey-alpha"].task.fingerprint
+
+
+survey_anew = agent_task("survey-anew", instructions="Survey.", output=Report, emits=Finding, carry_emitted=False, **BUDGET)
+survey_changes = agent_task("survey-changes", instructions="Survey.", output=Report, emits=Finding, changes=["notes/*"], **BUDGET)
+
+
+@pytest.mark.parametrize(
+    ("kind", "config"),
+    [
+        ("survey-anew", None),  # declared carry_emitted=False
+        ("survey", {"tasks": {"survey": {**BUDGET, "carry_emitted": False}}}),  # its task table says so
+        ("survey-changes", None),  # a kind that changes files never carries
+    ],
+)
+def test_a_kind_that_does_not_carry_starts_its_task_over_and_gives_none_of_the_cut_life_s_rows(tmp_path, kind, config):
+    declared = {"survey": survey, "survey-anew": survey_anew, "survey-changes": survey_changes}[kind]
+
+    async def flow():
+        s = declared("alpha")
+        found = [finding.id async for finding in s.emitted()]
+        return found, (await s).count
+
+    cut = [True]
+    agent = StubAgent({kind: _surveys_on(cut)})
+    assert not pipeline(tmp_path, agent, config).run(flow, run_id="r").ok
+    cut[0] = False
+    lines: list[str] = []
+    again = pipeline(tmp_path, agent, config, lines=lines).run(flow, run_id="r", resume=True)
+    assert again.ok and again.value == (["a", "b", "c"], 3)
+    assert not [line for line in lines if line.startswith("[carry]")]
+    log = emitted.path_of(again.run_dir, f"{kind}-alpha")
+    assert [(row.row["id"], row.carried_from) for row in emitted.rows_of(log, 1)] == [("a", None), ("b", None), ("c", None)]
+
+
+def test_a_task_whose_fingerprint_changed_starts_over(tmp_path):
+    """The resumed run's survey has other instructions, so its fingerprint is not the one its cut
+    life began with: its rows came of other work, and it starts over."""
+    cut = [True]
+    agent = StubAgent({"survey": _surveys_on(cut)})
+
+    def flow_of(declared):
+        async def flow():
+            s = declared("alpha")
+            return [finding.id async for finding in s.emitted()], (await s).count
+
+        return flow
+
+    assert not pipeline(tmp_path, agent).run(flow_of(survey), run_id="r").ok
+    cut[0] = False
+    other = agent_task("survey", instructions="Survey again.", output=Report, emits=Finding, **BUDGET)
+    again = pipeline(tmp_path, agent).run(flow_of(other), run_id="r", resume=True)
+    assert again.ok and again.value == (["a", "b", "c"], 3)
+    log = emitted.path_of(again.run_dir, "survey-alpha")
+    assert [row.carried_from for row in emitted.rows_of(log, 1)] == [None, None, None]
+    assert emitted.began_with(log) == again.results["survey-alpha"].task.fingerprint != emitted.parse(files.read_rows(log))[0].fingerprint
+
+
+@python_task(emits=Finding)
+def collect(unit: str) -> int:
+    """Emit the rows a, b, c that `contraagent.emitted()` does not give; while `_collect_cut`,
+    raise after a and b."""
+    have = {row.id for row in contraagent.emitted()}
+    for name in "abc":
+        if name not in have:
+            contraagent.emit(Finding(id=name))
+        if name == "b" and _collect_cut[0]:
+            raise RuntimeError("cut")
+    return len(contraagent.emitted())
+
+
+_collect_cut = [True]
+
+
+def test_a_python_task_that_failed_reads_its_carried_rows_and_goes_on_from_them(tmp_path):
+    async def flow():
+        c = collect("alpha")
+        return [finding.id async for finding in c.emitted()], await c
+
+    _collect_cut[0] = True
+    first = pipeline(tmp_path, StubAgent()).run(flow, run_id="r")
+    assert not first.ok
+    _collect_cut[0] = False
+    again = pipeline(tmp_path, StubAgent()).run(flow, run_id="r", resume=True)
+    assert again.ok and again.value == (["a", "b", "c"], 3)
+    rows = emitted.rows_of(emitted.path_of(again.run_dir, "python:collect-alpha"), 1)
+    assert [(row.row["id"], row.carried_from) for row in rows] == [("a", 0), ("b", 0), ("c", None)]
+
+
+def test_a_carry_cut_short_by_a_full_disk_goes_on_from_the_rows_copied(tmp_path, monkeypatch):
+    """A copy whose append fails ends the carry: it is said and counted, and the task starts with
+    the rows copied before it, then emits the rest again."""
+    cut = [True]
+    agent = StubAgent({"survey": _surveys_on(cut), "verify": writes(Verdict(real=True))})
+    assert not pipeline(tmp_path, agent).run(_read_and_verify, run_id="r").ok
+    cut[0] = False
+    real = emitted.append_lines
+    failed: list[str] = []
+
+    def append(path, lines, **kwargs):
+        if not failed and '"from"' in lines[0] and '"id": "b"' in lines[0]:
+            failed.append(lines[0])
+            raise OSError(28, "No space left on device")
+        return real(path, lines, **kwargs)
+
+    monkeypatch.setattr(emitted, "append_lines", append)
+    again = pipeline(tmp_path, agent).run(_read_and_verify, run_id="r", resume=True)
+    assert failed and again.ok and again.summary["record_failures"] == {layout.EMITTED: 1}
+    rows = emitted.rows_of(emitted.path_of(again.run_dir, "survey-alpha"), 1)
+    assert [(row.row["id"], row.carried_from) for row in rows] == [("a", 0), ("b", None), ("c", None)]
 
 
 def test_a_run_that_resumes_from_another_gives_the_rows_its_skipped_tasks_emitted_there(tmp_path):
@@ -736,6 +896,35 @@ def test_the_declarations_refuse_rows_they_cannot_emit_or_read(tmp_path):
 
     report = pipeline(tmp_path, StubAgent({"verify": writes(Verdict(real=True))})).run(flow, run_id="r")
     assert "emits no rows" in report.value
+
+
+def test_the_declarations_refuse_a_carry_of_rows_a_resume_would_not_carry(tmp_path):
+    with pytest.raises(TypeError, match="carry_emitted carries the rows a task emits: give emits="):
+        agent_task("v", instructions="V.", output=Verdict, carry_emitted=False, **BUDGET)
+    with pytest.raises(TypeError, match="carry_emitted=True with changes="):
+        agent_task("s", instructions="S.", output=Report, emits=Finding, changes=["notes/*"], carry_emitted=True, **BUDGET)
+    with pytest.raises(TypeError, match="carry_emitted=True with rerun_on_resume=True"):
+        agent_task("s", instructions="S.", output=Report, emits=Finding, rerun_on_resume=True, carry_emitted=True, **BUDGET)
+    with pytest.raises(ConfigError, match="carry_emitted = 'no' is not a boolean"):
+        agent_task("s", instructions="S.", output=Report, emits=Finding, carry_emitted="no", **BUDGET)  # ty: ignore[invalid-argument-type]
+    with pytest.raises(TypeError, match="carry_emitted must be True or False"):
+        python_task(emits=Finding, carry_emitted="no")(lambda: None)  # ty: ignore[invalid-argument-type]
+    with pytest.raises(TypeError, match="carry_emitted=True with rerun_on_resume=True"):
+        python_task(emits=Finding, rerun_on_resume=True, carry_emitted=True)(lambda: None)
+    assert agent_task("s", instructions="S.", output=Report, emits=Finding, carry_emitted=False, **BUDGET).config["carry_emitted"] is False
+    assert python_task(emits=Finding, carry_emitted=False)(lambda: None).carry_emitted is False
+    assert python_task(emits=Finding)(lambda: None).carry_emitted is True
+    # A task table that turns it on for a kind that changes files is refused by the check, and one
+    # of a kind that emits nothing is said to be ignored.
+    config = PipelineConfig({"tasks": {"survey-changes": {**BUDGET, "carry_emitted": True}, "verify": {**BUDGET, "carry_emitted": False}}})
+    agent = StubAgent({})
+    report = Pipeline(config, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path).check(
+        lambda: (survey_changes("a"), verify("a"))
+    )
+    assert any("[tasks.survey-changes] carry_emitted = true" in e and "changes=" in e for e in report.errors), report.errors
+    assert any("[tasks.verify] carry_emitted carries the rows a task emits" in w for w in report.warnings), report.warnings
+    with pytest.raises(ConfigError, match=r"carry_emitted = 'no' is not a boolean"):
+        PipelineConfig({"tasks": {"survey": {"carry_emitted": "no"}}}).task_tables()
 
 
 # --- the lives of a task's logs -----------------------------------------------------------------

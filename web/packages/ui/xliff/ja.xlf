@@ -3697,6 +3697,16 @@
   <note from="lit-localize">An item of an arrival order: a deadline flow code made (contraagent.deadline), which arrived</note>
   <target>締め切り</target>
 </trans-unit>
+<trans-unit id="s60f62a3bd55e9741">
+  <source>carried</source>
+  <target>引き継ぎ</target>
+  <note from="lit-localize">A mark on an emitted row: a resumed run of the task kept it from the run of the task that the run stopped in</note>
+</trans-unit>
+<trans-unit id="sfa69083a04731b5a">
+  <source>Emitted in <x id="0" equiv-text="${lifeHeading(life)}"/> (carried_from)</source>
+  <target><x id="0" equiv-text="${lifeHeading(life)}"/>に出した途中結果（carried_from）</target>
+  <note from="lit-localize">The tooltip of a carried row: the run of the task in which a session emitted it</note>
+</trans-unit>
 </body>
 </file>
 </xliff>

@@ -1725,7 +1725,8 @@ def emitted_lives(rows: Iterable[emitted.Began | emitted.Emitted | emitted.Ended
     for got in rows:
         life = lives.setdefault(got.life, {"life": got.life, "rows": [], "ended": False, "count": None})
         if isinstance(got, emitted.Emitted):
-            life["rows"].append({"seq": got.seq, "attempt": got.attempt, "session": got.session, "at": got.at, "row": got.row})
+            row = {"seq": got.seq, "attempt": got.attempt, "session": got.session, "at": got.at, "row": got.row}
+            life["rows"].append({**row, "carried_from": got.carried_from})
         elif isinstance(got, emitted.Ended) and not life["ended"]:
             life["ended"], life["count"] = True, got.count
     return [lives[n] for n in sorted(lives)]

@@ -55,6 +55,7 @@ them all):
 | `rerun_on_resume` | a step that a resume runs again | "The flow", below |
 | `claims` | one task at a time on a name, and the service a name stands for | "Claims" and "Services", below |
 | `changes`, `keep_failed_changes` | the files it changes beside its output, and whether the files of a failed attempt stay | "Files a task changes", below |
+| `emits`, `max_emitted`, `carry_emitted` | the rows it emits while it runs, how many, and whether a task a resume runs again goes on from them | "Rows a task emits while it runs", below |
 | `requires` | what its data may be sent under | [Routing](routing.md#credentials) |
 | `agent`, `model`, `effort`, `credential`, `model_failover`, `fallbacks`, `safety_stop_failover` | where it runs, which the config outranks; one task's credential, which its call options give (`.options(credential=)`), outranks the config | [Routing](routing.md) |
 | `max_turns`, `timeout_s`, `max_budget_usd`, `max_spend_usd`, `stall_s`, `context_budget`, `context_warn_pct`, `max_denials`, `disallowed_tools`, `max_concurrent`, `retries`, `retry_backoff_base`, `max_continuations`, `max_turns_growth` | its budget, and how its attempts run | [Routing](routing.md#budgets), and each coding agent's in [Coding agents](agents.md) |
@@ -1512,7 +1513,8 @@ no bound.
 
 A resume that skips a task gives the flow the rows its recorded attempt emitted, in their
 order, before its result; a task created from each of them with the same params is skipped
-in turn, by its fingerprint. A task that runs again emits its rows anew. A resume runs a task
+in turn, by its fingerprint. A task that runs again goes on from the rows it emitted before,
+as [the next part](#a-task-that-starts-again-goes-on-from-its-rows) says. A resume runs a task
 again whose recorded rows have no end, as when the run ended before it wrote the end of
 them: it would not know how many rows to give. A run that resumes from another copies the
 other run's `emitted/` with its `out/`, so it gives the rows of the tasks it skips there too.
@@ -1548,6 +1550,27 @@ the flow summarizes each page as it comes:
 ::code{file="examples/pages/flow.py" from="@python_task(emits=Page" to="summarize = agent_task("}
 
 ::code{file="examples/pages/flow.py" from="async def triage("}
+
+### A task that starts again goes on from its rows
+
+A task that a resume runs again goes on from the rows of its last life, as a fresh attempt
+does in one invocation, however that life ended: cut by the end of the run, failed,
+cancelled or deferred. As the task first starts in the invocation, when its fingerprint is
+the one that life began with, its new life begins with a copy of each of that life's rows, in
+their order, with their numbers, up to `max_emitted` (a carry). Its session is told them, and
+`contraagent.emitted()` gives them, so the task emits only the rows after them, and the
+fetcher above fetches only the pages after those. The flow is given the copies again from the
+first row, so a task created from each of them with the same params is skipped, and an
+`Arrivals` takes each at the place its record names. In `emitted/<key>.jsonl` a copy names the
+life it came from (`from`), and the monitor marks it as carried. Questions are not carried: a
+session that still needs an answer asks again.
+
+A kind with `changes` or `rerun_on_resume` does not carry, and neither does one declared
+`carry_emitted=False` (`@python_task(carry_emitted=False)`, or `[tasks.<kind>] carry_emitted =
+false` for an agent task). Its task starts over in a life with no rows, and the flow gets none
+of the rows of the life before it. Declare it for a kind whose later rows correct or rank the
+earlier ones, so that a row emitted before the cut holds only while the task does not go on.
+A task whose fingerprint changed starts over too: its rows came of other work.
 
 ## Choosing by arrival order
 
@@ -1646,7 +1669,8 @@ before the item reaches the flow code. A resume reads the log once as
 it starts, and gives each `Arrivals` of the same flow call and number its record.
 
 The `Arrivals` follows the record while the recorded items come from tasks the resume skips,
-each of the attempt or the life the record names. It gives the recorded item at each place, and waits for
+each of the attempt or the life the record names, or are rows a task that runs again
+[carried](#a-task-that-starts-again-goes-on-from-its-rows) from the life the record names. It gives the recorded item at each place, and waits for
 it while its task is still to give it, whatever order the tasks end in on the resume. A skipped
 task gives the rows and the result of the attempt the run recorded of it, so each item the flow
 code is given while the `Arrivals` follows the record is the item of the same attempt, or of the
@@ -1666,7 +1690,8 @@ another time.
 
 From the first recorded item that cannot come so, the `Arrivals` chooses anew in the order the
 items arrive on the resume, and records each item from that place. An item cannot come from the
-record when its task runs again, since what the task emits is then new; when it is a row past
+record when its task runs again, since what the task emits is then new, but for a row it
+carried from the life the record names, a copy of the recorded row; when it is a row past
 those the skipped attempt emitted; when the task the resume skips gives another attempt, or
 another life, than the one the record names, as when a later invocation ran it again; or when
 the flow code did not add its source by then. An `Arrivals` that waits for a recorded item of a

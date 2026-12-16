@@ -29,7 +29,7 @@ namespace Contraagent
 
 /-- A row of an emitted rows log that names the session and the attempt of `c`. -/
 def EmittedRow.By (c : Caller) : EmittedRow → Prop
-  | .emitted _ _ attempt session => attempt = c.attempt ∧ session = c.session
+  | .emitted _ _ attempt session _ => attempt = c.attempt ∧ session = c.session
   | .asked _ _ attempt session => attempt = c.attempt ∧ session = c.session
   | _ => False
 
@@ -41,7 +41,7 @@ def NoticeRow.By (c : Caller) : NoticeRow → Prop
 
 theorem emit_appends (cap : Option Nat) (attempt : Nat) (session : String) (log : List EmittedRow) :
     ∃ extra, (Emitted.emit cap attempt session log).1 = log ++ extra ∧
-      ∀ row ∈ extra, ∃ life seq, row = .emitted life seq attempt session := by
+      ∀ row ∈ extra, ∃ life seq, row = .emitted life seq attempt session none := by
   unfold Emitted.emit
   split
   · exact ⟨[], by simp, by simp⟩
@@ -136,7 +136,7 @@ theorem Caller.handle_appends (c : Caller) (req : Request) (e : List EmittedRow)
 number it reports, the question whose number it reports in a life, the handing of the answer it
 reports, and the handing of the notices it reports. -/
 def Reply.Recorded (c : Caller) (e : List EmittedRow) (ns : List NoticeRow) : Reply → Prop
-  | .emitted (.ok seq) => ∃ life, EmittedRow.emitted life seq c.attempt c.session ∈ e
+  | .emitted (.ok seq) => ∃ life, EmittedRow.emitted life seq c.attempt c.session none ∈ e
   | .asked (.ok q) a => (∃ life, q < (Emitted.asksOf life e).length) ∧ ∀ x, a = some x → NoticeRow.answered c.session x ∈ ns
   | .taken handed => handed ≠ [] → ∃ point, NoticeRow.handed c.session point handed ∈ ns
   | _ => True
@@ -178,7 +178,7 @@ theorem answered_of_handed (session : String) (n : Nat) (log : List NoticeRow)
 
 theorem emit_recorded (cap : Option Nat) (attempt : Nat) (session : String) (log : List EmittedRow) {seq : Nat}
     (ok : (Emitted.emit cap attempt session log).2 = .ok seq) :
-    ∃ life, EmittedRow.emitted life seq attempt session ∈ (Emitted.emit cap attempt session log).1 := by
+    ∃ life, EmittedRow.emitted life seq attempt session none ∈ (Emitted.emit cap attempt session log).1 := by
   revert ok
   unfold Emitted.emit
   split

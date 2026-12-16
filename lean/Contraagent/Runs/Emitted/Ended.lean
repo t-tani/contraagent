@@ -17,8 +17,8 @@ complete (`Reachable.countOf_rows`, `countOf_cut`), and it stays the same in eve
 
 namespace Contraagent.Emitted
 
-theorem mem_rowsOf {rows : List EmittedRow} {life seq attempt : Nat} {session : String}
-    (mem : EmittedRow.emitted life seq attempt session ∈ rows) : (seq, attempt, session) ∈ rowsOf life rows := by
+theorem mem_rowsOf {rows : List EmittedRow} {life seq attempt : Nat} {session : String} {carriedFrom : Option Nat}
+    (mem : EmittedRow.emitted life seq attempt session carriedFrom ∈ rows) : (seq, attempt, session) ∈ rowsOf life rows := by
   obtain ⟨before, after, is⟩ := List.append_of_mem mem
   rw [is]
   simp [rowsOf]
@@ -41,9 +41,9 @@ theorem Reachable.ends {capOf askCapOf : Nat → Option Nat} {log : List Emitted
     (life : Nat) : endsOf life log = [] ∨ endsOf life log = [(rowsOf life log).length] := by
   induction h with
   | now => exact Or.inl rfl
-  | begin _ ih => simpa [Emitted.begin, rowsOf, endsOf] using ih
-  | @emit later attempt session _ ih =>
-    rcases emit_log ((currentLife later).bind capOf) attempt session later with same | ⟨into, _, running, _, is⟩
+  | begin _ _ ih => simpa [Emitted.begin, rowsOf, endsOf] using ih
+  | @emit later carriedFrom attempt session _ ih =>
+    rcases emit_log ((currentLife later).bind capOf) attempt session later carriedFrom with same | ⟨into, _, running, _, is⟩
     · rw [same]; exact ih
     · rw [is]
       by_cases same : into = life
@@ -94,15 +94,15 @@ theorem countOf_cut (life : Nat) (log : List EmittedRow) (cut : complete life lo
   simp [countOf, cut]
 
 /-- Begin, emit or finish: no change adds a row to a complete life or ends it again. -/
-theorem begin_complete (life : Nat) (log : List EmittedRow) :
-    rowsOf life (begin log).1 = rowsOf life log ∧ endsOf life (begin log).1 = endsOf life log := by
+theorem begin_complete (life : Nat) (fingerprint : String) (log : List EmittedRow) :
+    rowsOf life (begin fingerprint log).1 = rowsOf life log ∧ endsOf life (begin fingerprint log).1 = endsOf life log := by
   simp [Emitted.begin, rowsOf, endsOf]
 
 theorem emit_complete_kept (maxEmitted : Option Nat) (attempt : Nat) (session : String) (log : List EmittedRow)
-    (life : Nat) (done : complete life log = true) :
-    rowsOf life (emit maxEmitted attempt session log).1 = rowsOf life log
-      ∧ endsOf life (emit maxEmitted attempt session log).1 = endsOf life log := by
-  rcases emit_log maxEmitted attempt session log with same | ⟨into, _, running, _, is⟩
+    (life : Nat) (done : complete life log = true) (carriedFrom : Option Nat := none) :
+    rowsOf life (emit maxEmitted attempt session log carriedFrom).1 = rowsOf life log
+      ∧ endsOf life (emit maxEmitted attempt session log carriedFrom).1 = endsOf life log := by
+  rcases emit_log maxEmitted attempt session log carriedFrom with same | ⟨into, _, running, _, is⟩
   · rw [same]; exact ⟨rfl, rfl⟩
   · rw [is]
     have apart : into ≠ life := by
@@ -143,12 +143,12 @@ theorem Later.complete_kept {capOf askCapOf : Nat → Option Nat} {log later : L
     rowsOf life later = rowsOf life log ∧ endsOf life later = endsOf life log := by
   induction h with
   | now => exact ⟨rfl, rfl⟩
-  | @begin later _ ih =>
-    obtain ⟨rows, ends⟩ := begin_complete life later
+  | @begin later _ _ ih =>
+    obtain ⟨rows, ends⟩ := begin_complete life _ later
     exact ⟨rows.trans ih.1, ends.trans ih.2⟩
-  | @emit later attempt session _ ih =>
+  | @emit later carriedFrom attempt session _ ih =>
     have still : complete life later = true := by rw [complete, ih.2]; exact done
-    obtain ⟨rows, ends⟩ := emit_complete_kept ((currentLife later).bind capOf) attempt session later life still
+    obtain ⟨rows, ends⟩ := emit_complete_kept ((currentLife later).bind capOf) attempt session later life still carriedFrom
     exact ⟨rows.trans ih.1, ends.trans ih.2⟩
   | @finish later _ ih =>
     have still : complete life later = true := by rw [complete, ih.2]; exact done
@@ -164,9 +164,9 @@ theorem Later.complete_asks_kept {capOf askCapOf : Nat → Option Nat} {log late
     (done : complete life log = true) (h : Later capOf askCapOf log later) : asksOf life later = asksOf life log := by
   induction h with
   | now => rfl
-  | begin _ ih => simpa [Emitted.begin, asksOf] using ih
-  | @emit later attempt session reached ih =>
-    rcases emit_log ((currentLife later).bind capOf) attempt session later with same | ⟨_, _, _, _, is⟩
+  | begin _ _ ih => simpa [Emitted.begin, asksOf] using ih
+  | @emit later carriedFrom attempt session reached ih =>
+    rcases emit_log ((currentLife later).bind capOf) attempt session later carriedFrom with same | ⟨_, _, _, _, is⟩
     · rw [same]; exact ih
     · rw [is]; simpa [asksOf] using ih
   | @finish later _ ih =>
@@ -196,20 +196,21 @@ theorem Reachable.none_after_ended {capOf askCapOf : Nat → Option Nat} {log pr
   have noEnds : endsOf life post = [] := by simpa [endsOf] using ends
   have noAsks : asksOf life post = [] := by simpa [asksOf] using asks
   have current := h.ended_current split
-  have begun : EmittedRow.began life ∈ pre := by
+  obtain ⟨fingerprint, begun⟩ : ∃ fingerprint, EmittedRow.began life fingerprint ∈ pre := by
     rcases lifeAfter_some pre none life current with never | mem
     · cases never
     · exact mem
   obtain ⟨before, between, is⟩ := List.append_of_mem begun
   have once := h.began_once (pre := before) (post := between ++ .ended life n :: post) (life := life)
+    (fingerprint := fingerprint)
     (by rw [split, is]; simp)
   intro row mem same
   cases row with
-  | began l =>
+  | began l f =>
     simp only [EmittedRow.life] at same
     subst same
-    exact once (by simp [mem])
-  | emitted l seq attempt session =>
+    exact once f (by simp [mem])
+  | emitted l seq attempt session _ =>
     simp only [EmittedRow.life] at same
     subst same
     have := mem_rowsOf mem

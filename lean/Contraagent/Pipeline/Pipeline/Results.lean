@@ -469,7 +469,7 @@ theorem handle_parts (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineSta
     · split
       · refine ⟨.refl, rfl, fun key held => ?_, Or.inr ⟨(fun _ no => nomatch no), rfl⟩⟩
         simp only [PipelineState.place, PipelineState.readNotices, FlowDriverState.decided, PipelineState.withNotices,
-          PipelineState.mark, PipelineState.withPolled, lookup_set] at held
+          PipelineState.mark, PipelineState.beginLife, PipelineState.withPolled, lookup_set] at held
         by_cases same : key = task.key
         · exact Or.inr ⟨task, attempt, running, slots, rfl, same.symm⟩
         · simp only [same, ↓reduceIte] at held

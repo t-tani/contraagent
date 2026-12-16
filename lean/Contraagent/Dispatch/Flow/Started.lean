@@ -12,8 +12,10 @@ An `Arrivals` whose next read would not wait, whatever marks the run answers (`g
 wait when its flow code asks it (`goesOn_not_waits`): in the order its items arrive, an item the
 driver gave is the next of one of its sources, or every source ended (`liveGoes`); and while it
 follows its record at an item the record names, that item is not the next of one of its sources, or
-the read waits for it no more (`recordDecided`): of a result or a row, its task started in the
-current invocation or its result was given; of an outcome, it was given. In every record the driver
+the read waits for it no more (`recordDecided`): of a result or a question, its task started in the
+current invocation or its result was given; of a row, its task's result was given, or its task
+started and the row was given, for a row the run carried waits until it is given; of an outcome, it
+was given. In every record the driver
 reaches, an `Arrivals` that waits is not such an `Arrivals` (`Reachable.waiting_woken`): one that
 waits has what one that waits has (`waitsFor`, `Reachable.waits_decided`), for every call leaves
 each `Arrivals` that waits, and what a read of it decides by, as it was (`Calm`, `Unmoved`), but a
@@ -220,10 +222,14 @@ def recordItem (a : Arrivals) : Option ArrivalItem :=
   if a.follows then a.oracle[a.taken.length]? else none
 
 /-- Whether a read waits no more for the item `item` that the record of an `Arrivals` names at its
-place: an outcome or a deadline, once it was given; a result, a row or a question, once its task
-started in the current invocation or its result was given. -/
+place, whatever the run answers: an outcome or a deadline, once it was given; a result or a
+question, once its task started in the current invocation or its result was given; a row, once its
+task's result was given, or once its task started in the current invocation and the row was given,
+for a row the run carried is lost to the record once given, and any other row once its task
+started. -/
 def recordDecided (s : FlowDriverState) (item : ArrivalItem) : Bool :=
   if item.notice.isSome || item.deadline.isSome then s.gave.contains item
+  else if item.row.isSome then s.isDone item.key || (s.givenItem item && s.startedKeys.contains item.key)
   else s.startedKeys.contains item.key || s.isDone item.key
 
 /-- Whether the next read of `a` would not wait, whatever marks the run answers: in the order its
@@ -237,8 +243,9 @@ def goesOn (s : FlowDriverState) (a : Arrivals) : Bool :=
 
 /-- What an `Arrivals` that waits has: while it follows its record and the record names an item at
 its place, that item is the next of one of its sources, and the read still waits for it
-(`recordDecided`): of a result or a row, its task did not start in the current invocation and its
-result was not given; of an outcome, it was not given. Else no item the driver gave is the next of
+(`recordDecided`): of a result or a question, its task did not start in the current invocation and
+its result was not given; of a row, its task's result was not given, and its task did not start or
+the row was not given; of an outcome, it was not given. Else no item the driver gave is the next of
 one of its sources, and not every source of it ended. -/
 def waitsFor (s : FlowDriverState) (a : Arrivals) : Bool :=
   match recordItem a with
@@ -277,12 +284,22 @@ theorem recordDecided_unlost {s : FlowDriverState} {env : ArrivalsEnv} {item : A
     · rw [givenItem_uncounted s uncounted] at ungiven; exact ungiven
     · rw [unrecorded] at recorded; cases recorded
   · rw [ite_eq_right point] at unlost ⊢
-    simp only [Bool.or_eq_false_iff, Bool.and_eq_false_iff, Bool.not_eq_false'] at unlost
-    have undone : s.isDone item.key = false := by
-      rcases unlost.2 with undone | recorded
-      · exact undone
-      · rw [unrecorded] at recorded; cases recorded
-    simp only [unlost.1, undone, Bool.or_false]
+    by_cases carried : env.carriedRow item = true
+    · rw [ite_eq_left carried] at unlost
+      simp only [unrecorded, Bool.not_false, Bool.and_true, Bool.or_eq_false_iff] at unlost
+      have row : item.row.isSome = true := by
+        unfold ArrivalsEnv.carriedRow carriedBelow at carried
+        cases hr : item.row <;> simp_all
+      simp [row, unlost.1, unlost.2]
+    · rw [ite_eq_right carried] at unlost
+      simp only [Bool.or_eq_false_iff, Bool.and_eq_false_iff, Bool.not_eq_false'] at unlost
+      have undone : s.isDone item.key = false := by
+        rcases unlost.2 with undone | recorded
+        · exact undone
+        · rw [unrecorded] at recorded; cases recorded
+      split
+      · rw [undone, unlost.1]; simp
+      · rw [undone, unlost.1]; rfl
 
 theorem liveNext_goes {s : FlowDriverState} {env : ArrivalsEnv} {a : Arrivals} {follows : Bool}
     (goes : s.liveGoes a = true) : (s.liveNext env a follows).2 ≠ .waits := by
@@ -548,8 +565,15 @@ theorem Unmoved.waitsFor {s t : FlowDriverState} {a b : Arrivals} (h : Unmoved s
       · rw [ite_eq_right point, ite_eq_right point]
         simp only [Bool.or_eq_true, not_or, Bool.not_eq_true, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none]
           at point
-        obtain ⟨_, done, started⟩ := h.given item.key (offers_sourceOf offers point.1 point.2)
-        rw [done, started]
+        obtain ⟨rows, done, started⟩ := h.given item.key (offers_sourceOf offers point.1 point.2)
+        have given : t.givenItem item = s.givenItem item := by
+          unfold FlowDriverState.givenItem
+          split
+          · cases item.row with
+            | none => simp [done]
+            | some n => simp only; rw [show t.rowsGiven item.key = s.rowsGiven item.key from rows]
+          · exact h.contains (offers_itemOf offers)
+        rw [done, started, given]
 
 theorem Unmoved.trans {s t u : FlowDriverState} {a b : Arrivals} (first : Unmoved s t a) (same : a.core = b.core)
     (second : Unmoved t u b) : Unmoved s u a := by

@@ -484,6 +484,23 @@ describe('ca-task-view', () => {
     el.remove();
   });
 
+  it('marks the rows a resumed run carried, with the time and the session of the row a session emitted', async () => {
+    const resumed = life(1, ['f1', 'f2'], true, [0, 1]);
+    resumed.rows[0] = { ...resumed.rows[0]!, at: '2026-10-12T00:00:00', session: '1.b', carried_from: 0 };
+    const survey: TaskDetail = { ...review, key: 'survey-a', emitted: [life(0, ['f1'], false), resumed] };
+    const { client } = fakeClient({ 'survey-a': survey });
+    const el = await view({ client, taskKey: 'survey-a', view: 'emitted' });
+    const [latest] = root(el).querySelectorAll('.erows');
+    const times = [...latest!.querySelectorAll('tbody td.at')];
+    expect(times.map((td) => td.querySelector('.carried') !== null)).toEqual([false, true]);
+    expect(text(times[1]!.querySelector('.carried'))).toBe('carried');
+    expect(times[1]!.querySelector('.carried')?.getAttribute('title')).toBe('Emitted in First run (carried_from)');
+    // Its time and session are those of the row of the first run.
+    expect(times[1]!.getAttribute('title')).toMatch(/ \| 0\.a$/);
+    expect(times[0]!.querySelector('.carried')).toBeNull();
+    el.remove();
+  });
+
   it('has no view of rows for a task that emits none, and opens on its transcript when asked for one', async () => {
     const { client } = fakeClient({ 'review-a': review });
     const el = await view({ client, taskKey: 'review-a', view: 'emitted' });

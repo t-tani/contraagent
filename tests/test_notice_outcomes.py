@@ -278,3 +278,31 @@ def test_held_notices_whose_append_fails_at_an_end_are_decided_all_the_same(tmp_
     report = pipeline(tmp_path, agent).run(flow, run_id="r")
     assert report.value == "ended" and report.results["survey-alpha"].stop == "cancelled" and refused
     assert not any("refused" in row for row in rows_of(report.run_dir, "survey-alpha"))
+
+
+def test_held_notices_decided_in_memory_are_decided_in_the_order_sent(tmp_path, monkeypatch):
+    """The notices the run decides in memory at an end are decided as the append would have
+    decided them: in the order sent, each against the rows the ones before it would have
+    appended, so of two notices with one id and two texts the second is refused `reused`."""
+    refused = failing_once(monkeypatch, '"refused"')
+    cancelled = threading.Event()
+
+    def verifies(launch):  # holds the survey queued until the flow cancelled it
+        assert cancelled.wait(10)
+        return writes(Verdict(real=True))
+
+    async def flow():
+        first = verify("first")
+        s = survey.options(cancellable=True, after=[first])("alpha")
+        await verify("second")
+        rows = s.emitted()
+        sent = [s.notify("Look again.", id="again"), s.notify("Look once more.", id="again")]
+        await rows.aclose()
+        cancelled.set()
+        await first
+        return [await n.outcome() for n in sent]
+
+    agent = StubAgent({"verify": lambda launch: verifies(launch) if launch.unit == "first" else writes(Verdict(real=True))})
+    report = pipeline(tmp_path, agent).run(flow, run_id="r")
+    assert report.value == ["ended", "reused"] and refused
+    assert not any("refused" in row for row in rows_of(report.run_dir, "survey-alpha"))

@@ -16,7 +16,7 @@ record's end, and gives its next item in the order its items arrive (`nextArriva
 given no record. At a place where the record names an item that cannot come from the record, it
 chooses anew in that order (`nextArrival_anew`). The run's word that a task started wakes each
 `Arrivals` that waits with a source of the task (`started_unwaits`), and one that follows its record
-there, at a result or a row of that task, chooses anew (`started_leaves`, restated for the outcome of
+there, at a result or a row of that task that the run did not carry, chooses anew (`started_leaves`, restated for the outcome of
 a notice to the task, which the start does not decide).
 -/
 
@@ -129,16 +129,18 @@ theorem started_unwaits (s : FlowDriverState) (key : Key) :
 
 /-- Once the run told the driver that a task started, an `Arrivals` that follows its record, at a
 result, a row or a question of that task whose result is not a skipped one, chooses anew: what the
-task gives from now on is new. An outcome of a notice to the task is not lost so: the notice may be
+task gives from now on is new. A row the run carried is not lost so: it is a copy of a row of the
+life it came from, and may be the one the record names. An outcome of a notice to the task is not lost so: the notice may be
 one the record names; nor is a deadline, which is of no task. -/
 theorem started_leaves (s : FlowDriverState) (key : Key) (env : ArrivalsEnv) {id : Nat} {a : Arrivals}
     (found : (s.started key).arrivalsOf id = some a) (opened : a.state = .«open») (follows : a.follows = true)
     {item : ArrivalItem} (at_ : a.oracle[a.taken.length]? = some item) (its : item.key = key)
-    (notice : item.notice = none) (deadline : item.deadline = none) (unskipped : (s.started key).skippedOf key = false) :
+    (notice : item.notice = none) (deadline : item.deadline = none) (unskipped : (s.started key).skippedOf key = false)
+    (uncarried : env.carriedRow item = false) :
     (s.started key).nextArrival env a.call id = (s.started key).liveNext env a false := by
   refine nextArrival_anew _ env found opened follows at_ (Or.inr ⟨?_, ?_⟩)
   · unfold FlowDriverState.fromRecord
-    rw [its, unskipped, notice, deadline]
+    rw [its, unskipped, notice, deadline, uncarried]
     simp
   · unfold FlowDriverState.lost
     have started : (s.started key).startedKeys.contains key = true := by
@@ -146,7 +148,7 @@ theorem started_leaves (s : FlowDriverState) (key : Key) (env : ArrivalsEnv) {id
       split
       · assumption
       · simp
-    rw [notice, deadline]
+    rw [notice, deadline, uncarried]
     simp only [Option.isSome_none, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
     rw [its, started, Bool.true_or]
 

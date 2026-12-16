@@ -1,5 +1,6 @@
 """`WorkQueue`: every accepted task finishes once through `follow_up`, without recursion."""
 
+import dataclasses
 import inspect
 import json
 import random
@@ -444,6 +445,34 @@ def test_the_queue_takes_only_the_fingerprint_of_the_task_a_runner_gives_as_it_s
     started = runner.ran[0]
     assert (started.id, started.kind, started.claims, started.after) == (task.id, "a", ("x",), ())
     assert (started.fingerprint, started.outside, started.fingerprint_parts) == ("f1", "o1", {"outside": "o1"})
+
+
+def test_a_retry_starts_with_the_fingerprint_of_the_task_s_first_start():
+    """The queue asks the runner for the task as it starts at its first attempt only: a retry
+    starts with the task that first start made, so every attempt of the task in an invocation
+    has one fingerprint, the one its life of emitted rows began with."""
+
+    class Changing(Runner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.asked = 0
+            self.ran: list[str] = []
+
+        def starting(self, task: Task) -> Task:
+            self.asked += 1
+            return dataclasses.replace(task, fingerprint=f"fp{self.asked}", outside=f"out{self.asked}")
+
+        def run(self, task: Task) -> TaskResult:
+            self.ran.append(task.fingerprint)
+            if len(self.ran) == 1:
+                return TaskResult(task=task, ok=False, stop="api_error", retryable=True)
+            return super().run(task)
+
+    runner = Changing()
+    q = WorkQueue(runner, retry_on=frozenset({"api_error"}), retry_wait_s=0)
+    q.add(Task("a", key="write", fingerprint_at_start=True))
+    summary = q.run()
+    assert runner.ran == ["fp1", "fp1"] and runner.asked == 1 and summary["ok"] == 1
 
 
 def test_a_resume_skips_a_task_after_one_a_rest_deferred_in_the_same_pass():

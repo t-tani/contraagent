@@ -80,8 +80,9 @@ DEFAULTS_KEYS = (
 #: The keys of a task table beside `TASK_TABLE_KEYS` and `TASK_ATTEMPT_KEYS` (and `_comment`).
 TASK_ROUTING_KEYS = (*ROUTING_KEYS, "worker", "confinement", "disallowed_tools", "partial_on", "safety_stop_failover")
 
-#: The keys of a task table that say what becomes of an attempt's work: booleans.
-TASK_ATTEMPT_KEYS = ("keep_failed_changes",)
+#: The keys of a task table that say what becomes of an attempt's work, and of the rows a task
+#: emitted in a life the run's end cut: booleans.
+TASK_ATTEMPT_KEYS = ("keep_failed_changes", "carry_emitted")
 
 #: Every key of a task table (`[tasks.<kind>]`, but `_comment`); each is an `agent_task`
 #: argument too, the kind's default.
