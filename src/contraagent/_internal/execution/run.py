@@ -77,7 +77,7 @@ from contraagent._internal.execution.schemas import (
 )
 from contraagent._internal.platform import processes
 from contraagent._internal.platform.flushing import flush_folder
-from contraagent._internal.platform.groups import stop_named
+from contraagent._internal.platform.groups import GroupsAlive, stop_named
 from contraagent._internal.platform.locks import locks
 from contraagent._internal.routing.capacity import sized
 from contraagent._internal.routing.config import PerTask, PipelineConfig
@@ -632,7 +632,7 @@ class Run:
         # finish (`unfinished_keys`): a resume runs them again.
         self._unfinished: frozenset[str] = unfinished_keys(self.dir, journal.rows)
         if lock:
-            self._stop_left()
+            self._stop_left(resumed_from)
         if lock and not fresh and self._close_cut_cancels():
             self._unfinished = unfinished_keys(self.dir, self.journal.read().rows)
         if lock:
@@ -672,7 +672,7 @@ class Run:
             f"{', '.join(map(str, layout.FORMATS))}: resume it with the contraagent that wrote it, or start a new run id"
         )
 
-    def _stop_left(self) -> None:
+    def _stop_left(self, resumed_from: Mapping[str, str] | None = None) -> None:
         """Stop the process groups that the in-flight markers of an earlier attempt of this run
         name (`_note_group`), and wait until no process of them is alive, before this attempt
         starts a task. With the run lock held, the attempt that started them has ended, killed
@@ -680,9 +680,16 @@ class Run:
         start a task's next attempt beside its last one. Of a launch on a worker whose
         connection that invocation lost (`lost`, `_note_lost`), note until when a process of it
         may run there: the task's next start waits until then (`_wait_lost`), and every other
-        task goes on."""
+        task goes on. A run that resumes from another (`resumed_from`, `EarlierRun.info`, whose
+        lock `EarlierRun` holds) reads the other run's in-flight markers too, and does the same
+        of them, for it runs that run's unfinished tasks again in the same working directory.
+        Raises `ContraagentError`, naming the groups, when a group is still alive after its kill
+        (`stop_named`, `GroupsAlive`): the run starts no task."""
+        folders = [self.dir / layout.INFLIGHT]
+        if resumed_from is not None and (earlier := resumed_from.get("run_id")):
+            folders.append(self.runs_dir / earlier / layout.INFLIGHT)
         named: list[tuple[int, int | None]] = []
-        for path in (self.dir / layout.INFLIGHT).glob("*.json"):
+        for path in (path for folder in folders for path in sorted(folder.glob("*.json"))):
             try:
                 marker = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
@@ -697,7 +704,14 @@ class Run:
             lost, key = marker.get("lost"), marker.get("key")
             if isinstance(lost, dict) and isinstance(key, str) and (until := parse_iso(lost.get("until"))) is not None:
                 self._lost[key] = (str(lost.get("worker") or ""), until.timestamp())
-        if stopped := stop_named(named):
+        try:
+            stopped = stop_named(named)
+        except GroupsAlive as exc:
+            raise ContraagentError(
+                f"{exc} of agents that an earlier attempt of this run left running did not end when killed: "
+                "no task starts beside them; end them, then resume"
+            ) from None
+        if stopped:
             self._log(logging.WARNING, f"stopped {stopped} process group(s) of agents that an earlier attempt of this run left running")
 
     def _clear_inflight(self) -> None:

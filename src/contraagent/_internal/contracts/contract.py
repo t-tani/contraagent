@@ -48,7 +48,7 @@ from pydantic import BaseModel, ValidationError
 
 from contraagent._internal.backends.base import Backend
 from contraagent._internal.backends.launch import Launch, LaunchResult, Limits, NotReserved, Spend, SpendNotRecorded, Stop
-from contraagent._internal.backends.process import stop_requested
+from contraagent._internal.backends.process import NotStarted, stop_requested
 from contraagent._internal.contracts import pointers
 from contraagent._internal.contracts.rows import Rows, drop_unfinished, is_rows, row_of
 from contraagent._internal.contracts.validators import CommandValidator, Validator, run_validators, validator_name, wanted_context
@@ -1025,10 +1025,14 @@ def _round(
     then (`LaunchResult.cost_unknown`), and `spend` charges it the cost cap it ran under. A
     round whose backend raises may have run its coding agent, and what that cost is not known:
     it is settled so before the exception goes on, so it holds no reservation and the run
-    spend cap counts the most it may have cost."""
+    spend cap counts the most it may have cost. One whose backend raises `NotStarted` started
+    no process, and is settled at a cost of 0."""
     cap = launch.limits.max_budget_usd
     try:
         ran = backend.run(launch)
+    except NotStarted:
+        spend.settle(0.0, cap)
+        raise
     except BaseException:
         spend.settle(None, cap)
         raise

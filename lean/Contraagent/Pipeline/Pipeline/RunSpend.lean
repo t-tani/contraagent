@@ -30,8 +30,8 @@ theorem speaks of (`RunSpend.Steps`, `Reachable.spendSince`). When every round t
 settled truly cost what it reported, if it reported a cost, and at most the reservation of its key
 and one overshoot `δ` (`Spends`), what the run spent stays at most the larger of what it spent as
 the invocation began and the cap with an overshoot for each task the queue may run at once
-(`Reachable.runSpent_le`). The overshoot `δ` is the cost of one API call, by which a coding agent
-may go past the cost cap of its launch. The theorem takes it as a hypothesis on what each round
+(`Reachable.runSpent_le`). The overshoot `δ` is the cost of one API call of its own model, or one subagent it waits for, whose cost comes as that subagent ends, by which a launch may go
+past its cost cap. The theorem takes it as a hypothesis on what each round
 truly cost: what a coding agent costs is not the run's to decide. Each round is charged at most
 its reservation and `δ` (`ChargedWithin.of_spends`): a round that reported its cost at that cost,
 and a round whose cost was not known at its reservation.

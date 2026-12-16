@@ -14,7 +14,8 @@ import pytest
 
 from contraagent._internal.backends.opencode import catalogue
 from contraagent._internal.backends.opencode.wire import EventReader, normalize_event, refusal_in_log
-from contraagent.backends import Launch, Stop, normalize_stream_line
+from contraagent.backends import Launch, LimitsWatch, OpencodeBackend, Stop, normalize_stream_line
+from contraagent.config import Limits
 
 FIXTURES = Path(__file__).parent / "fixtures" / "opencode"
 VERSIONS = sorted(p.parent.name for p in FIXTURES.glob("*/json.jsonl"))
@@ -192,6 +193,30 @@ def test_a_recorded_subagent_s_calls_do_not_show_and_make_the_launch_s_cost_unkn
         assert result.cost_usd is None and result.ok and result.result_text.strip(".").lower() == "done"
         assert result.tool_uses == {"task": 1} and len(result.usage.calls) == 2 and result.num_turns == 2
         assert all(c.input + c.output > 0 for c in result.usage.calls)
+
+
+def test_a_cost_cap_ends_a_launch_at_the_end_of_the_step_whose_subagent_did_not_show():
+    # Its subagent's spend is not known from there on: nothing bounds what the launch spends.
+    evs = [json.loads(line) for line in (FIXTURES / "1.19.0" / "task.jsonl").read_text().splitlines()]
+    (call,) = [n for n, e in enumerate(evs) if e["type"] == "tool_use"]
+    at = next(n for n, e in enumerate(evs) if n > call and e["type"] == "step_finish")
+
+    def stops_at(limits: Limits) -> int | None:
+        fold = EventReader(LAUNCH.model)
+        watch = LimitsWatch(limits, OpencodeBackend.watched_limits, fold)
+        return next((n for n, e in enumerate(evs) if fold.feed_line(json.dumps(e)) or watch()), None)
+
+    assert stops_at(Limits(max_budget_usd=50.0)) == at and stops_at(Limits()) is None
+    shown = [
+        {"type": "step_start", "sessionID": "ses_1", "part": {}},
+        {"type": "step_start", "sessionID": "ses_child", "part": {}},
+        step_finish("ses_child", 0.004),
+        subagent("ses_child"),
+        step_finish("ses_1", 0.001, "tool-calls"),
+    ]
+    fold = EventReader(LAUNCH.model)
+    watch = LimitsWatch(Limits(max_budget_usd=50.0), OpencodeBackend.watched_limits, fold)
+    assert not any(fold.feed_line(json.dumps(e)) or watch() for e in shown)  # a subagent whose calls showed
 
 
 def test_a_subagent_in_the_background_makes_the_launch_s_cost_unknown():

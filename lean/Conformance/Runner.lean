@@ -7,8 +7,8 @@ import Contraagent.Execution.Runner
 A scenario is a failover chain, what a kind gives its attempts, and some tasks that run one
 after the other on the chain's breaker. Each task scripts its attempts, and each attempt
 its rounds: how long the launch takes, which routes rest, what a launch on each route
-gives, whether the task is cancelled during the launch, and what other tasks do to the
-breaker meanwhile. A scenario may give the kind a spend cap (`spendCap`), which every
+gives, whether the task is cancelled during the launch, whether the run's stop begins during it
+(`stop`, which lasts until the attempt ends), and what other tasks do to the breaker meanwhile. A scenario may give the kind a spend cap (`spendCap`), which every
 attempt of a task shares, and each scripted launch its cost. It may give the run a run spend
 cap (`runSpendCap`), whose answers the script gives: whether the run spent its cap as each round
 begins (`runSpent`, the round's `HopOutside.runSpent`), what each round's reservation was granted,
@@ -52,7 +52,8 @@ structure Meanwhile where
   deriving FromJson
 
 /-- One round of an attempt. `rests` and `launch` are by the place of a route in the
-chain; a rest is `quota`, `refused` or none. Under a run spend cap, `runSpent`: whether the run
+chain; a rest is `quota`, `refused` or none. `cancel`: the task is cancelled during the launch;
+`stop`: the run's stop begins during it. Under a run spend cap, `runSpent`: whether the run
 spent its cap as the round begins; `granted`: what the round's reservation was granted, none
 when it found the run spent out. -/
 structure Round where
@@ -60,6 +61,7 @@ structure Round where
   rests : List (Option String)
   launch : List LaunchScript
   cancel : Bool
+  stop : Bool
   meanwhile : List Meanwhile
   runSpent : Bool
   granted : Option Int
@@ -111,13 +113,15 @@ def outside (cfg : RouterConfig) (capped : Bool) (script : AttemptScript) (began
   let before := (script.rounds.take n).foldl (fun sum round => sum + round.took) 0
   let place := fun (route : Route) => (cfg.indexOf route).getD 0
   let cancelled := (script.rounds.take n).any (·.cancel)
+  let stopping := (script.rounds.take n).any (·.stop)
   match script.rounds[n]? with
   | none =>
-    { cancelled := cancelled, now := began + before, launch := fun _ _ => { stop := "error", ok := false },
-      ended := began + before }
+    { cancelled := cancelled, stopping := stopping, now := began + before,
+      launch := fun _ _ => { stop := "error", ok := false }, ended := began + before }
   | some round =>
     { runSpent := capped && round.runSpent
       cancelled := cancelled
+      stopping := stopping
       now := began + before
       grant := if capped then round.granted.map some else some none
       rest := fun route =>
@@ -128,7 +132,8 @@ def outside (cfg : RouterConfig) (capped : Bool) (script : AttemptScript) (began
       launch := fun route _ =>
         match round.launch[place route]? with
         | some l =>
-          { stop := l.stop, ok := l.stop == "completed", signalled := l.signalled, safetyStop := l.safetyStop,
+          { stop := l.stop, ok := l.stop == "completed", signalled := l.signalled,
+            stopping := (script.rounds.take (n + 1)).any (·.stop), safetyStop := l.safetyStop,
             retryAfterS := l.retryAfterS, cost := l.cost, asked := l.asked }
         | none => { stop := "error", ok := false }
       meanwhile := fun s => round.meanwhile.foldl (meanwhile cfg (began + before + round.took)) s
@@ -148,7 +153,7 @@ def attempt (cfg : RouterConfig) (capped : Bool) (task : TaskScript) (number : N
   | some r =>
     let launched := script.rounds.take r.hops.length
     (((s, began + launched.foldl (fun sum round => sum + round.took) 0), spend.charge r.cost),
-      r.whenCancelled (launched.any (·.cancel)))
+      (r.whenCancelled (launched.any (·.cancel))).whenStopping (launched.any (·.stop)))
 
 /-- Play a scenario from its JSON: for each task, the results the journal gets, the task's
 result, and the breaker's switches after it. -/

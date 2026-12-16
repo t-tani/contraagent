@@ -29,7 +29,7 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Routing/Capacity.lean` | `routing/capacity.py` | a claim capacity sized by the host: how many tasks may hold a name, given the memory and cores one needs, what the running tasks hold and what the host reads |
 | `Contraagent/Routing/Pool.lean` | `routing/pool.py` | a credential pool: the member the next launch uses, in order or in a round robin, and how long a member rests after a 429 |
 | `Contraagent/Routing/Quota.lean` | `routing/quota.py` | the credential rests: which reading of a credential counts, when a cap or the quota rule rests it and until when, the grace window of the finishing kinds, when a pool rests, and a credential refused for the rest of the run |
-| `Contraagent/Execution/Runner.lean` | `execution/runner.py` | one attempt of an agent task on its kind's failover chain: the hops it launches on, the hops it passes over because their credential rests, when it is deferred, which launch's result is its own, when the task's spend cap ends it, and when the run spend cap ends it or defers it before its first launch, as a round begins or at its reservation; when it ends with the stop `asked`; and whether a fresh attempt follows, or the attempt goes on once its answer came |
+| `Contraagent/Execution/Runner.lean` | `execution/runner.py` | one attempt of an agent task on its kind's failover chain: the hops it launches on, the hops it passes over because their credential rests, when it is deferred, which launch's result is its own, when the task's spend cap ends it, and when the run spend cap ends it or defers it before its first launch, as a round begins or at its reservation; when it ends with the stop `asked`; when a cancel of the task or the stop of the run ends it; and whether a fresh attempt follows, or the attempt goes on once its answer came |
 | `Contraagent/Execution/Changes.lean` | `execution/changes.py` | whether two tasks' `changes` patterns may cover one file: how the code reads a pattern and folds it, the test of two folded segments and of two folded patterns, and of two working directories one under the other |
 | `Contraagent/Execution/Services.lean` | `execution/services.py` | the services of a run: when the service a claim name stands for starts, which tasks a start that raised fails and for how long, and what the run's end stops, in which order |
 | `Contraagent/Execution/Journal.lean` | `execution/journal.py` | the journal a resume reads: the rows of its log, each key's last row, each key's place in the journal, how an in-flight marker is read, and the tasks an attempt of which the run's end cut |
@@ -474,8 +474,8 @@ spend cap first and is settled with what it reported spends at most its cap and 
 (`Launches.spent_le`, `spent_le_cap`). A launch that reported its cost is charged that cost; one
 whose cost is not known is charged its cost cap, so it truly cost at most what it was charged and
 the overshoot (`settle_truth`). The overshoot is how far one launch may go past the
-cost cap it was given, the cost of one API call, since a coding agent reads its cost after
-each call. The overshoots of several launches do not add up: a launch is admitted only while
+cost cap it was given, the cost of one API call of its own model, or one subagent it waits for, whose cost comes as that subagent ends, since a coding agent reads its cost after
+each call and a launch under a cost cap stops the moment some of its spend's cost is not known. The overshoots of several launches do not add up: a launch is admitted only while
 the task spent less than its cap, and its cost cap is what the task may still spend
 (`limit_le_remaining`). With no cap, every launch is admitted under its own cost cap, as
 before (`uncapped`).
@@ -503,6 +503,9 @@ cost cap under a grant is above none of its own, what the task may still spend a
 (`Spend.limitUnder_le_own`, `Spend.limitUnder_le_remaining`, `Spend.limitUnder_le_grant`). Once
 the run spent its cap, nothing is granted and nothing changes (`reserve_spentOut`,
 `Steps.none_after`); with no cap, every launch is granted with no amount (`reserve_uncapped`).
+A round whose launch started no process reports a cost of 0, so its settle charges nothing and
+gives its reservation back, a step of `Steps` whatever its reservation (`settle_unstarted`,
+`Steps.settle_unstarted`).
 `Contraagent/Backends/Launch/Grant.lean` proves each answer of a reservation as the documentation
 gives it. A need that fits in what is free, which is above 0, is reserved whole (`reserve_fits`).
 A need that does not fit, a need of `none` among them, waits while another round holds a
@@ -1795,8 +1798,9 @@ one. Nor do the ids `uuid4` makes for the journal rows (`PipelineEnv.attemptId`)
 names a row by its id takes as a hypothesis that no two rows of the journal have one id
 (`apartIds` of `Invocations.arrivals_read_before`).
 
-A coding agent goes past the cost cap of its launch by one API call at most, which costs at
-most `δ`: it reads its cost after each call and stops past its cap. A coding agent that reports a
+A launch goes past its cost cap by at most `δ`, the cost of one API call of its own model, or one subagent it waits for, whose cost comes as that subagent ends: its coding agent
+reads its cost after each call and stops past its cap, and a launch under a cost cap stops the
+moment some of its spend's cost is not known (`LimitsWatch`). A coding agent that reports a
 cost reports what the round cost. The theorems about the spend caps take both as hypotheses on
 what each round truly cost, which is outside the run, not on what it was charged: of each launch
 of a task (`Spend.Launches`), of each settle of the escrow (`RunSpend.Steps`), and of each round
@@ -1909,7 +1913,7 @@ in a few places on purpose. None of them changes a theorem:
   that ran, so every round that ran has its reservation on disk.
 - An append of a settle's `charged` row that a full disk refuses while the run goes on is left
   out of the description of a run: a settle of the description appends its row whole
-  (`PipelineState.settle`). The code settles the round and goes on (`RunSpend._record`), so the
+  (`PipelineState.settle`). The code settles the round and goes on (`RunSpend.settle`), so the
   run's spend log lacks the round's charge. `Runs/Spend/Lost.lean` proves of the rows what the
   next resume counts of that round: its reservation (`lost_counted`), nothing with no cap
   (`lost_uncapped`).

@@ -64,7 +64,8 @@ structure Hop where
   deriving DecidableEq, Repr
 
 /-- What one launch on a route gave (`_run_once`), as the walk reads it. `signalled`: a
-signal from outside ended it (`_signalled`). `safetyStop`: it ended well with a safety stop
+signal from outside ended it (`_signalled`). `stopping`: the run's stop had begun as it ended
+(`live_processes.launches_refused`). `safetyStop`: it ended well with a safety stop
 its kind fails over on (`_safety_failover`). `retryAfterS`: the time a 429 stated. `cost`:
 what its rounds were charged together (`Spend.settle`): what each reported it cost, or, for a
 round whose cost was not known, its cost cap. `asked`: the number of a question
@@ -74,6 +75,7 @@ structure Launched where
   stop : String
   ok : Bool
   signalled : Bool := false
+  stopping : Bool := false
   safetyStop : Bool := false
   retryAfterS : Option Duration := none
   cost : Cost := 0
@@ -104,7 +106,8 @@ def AttemptResult.waiting (result : AttemptResult) : Option Nat → AttemptResul
 /-- What one round of the walk reads from outside. `runSpent`: whether the run spent its run
 spend cap as the round begins (`RunSpend.spent_out`, which `_run_with_failover` asks first,
 beside the task's spend cap); `false`, the default, for a run with no cap or one that did not
-spend it. `cancelled`: `stop_requested()` as the round begins. `now`: the clock as the hop is picked and its launch begins. `rest`: why the
+spend it. `cancelled`: `stop_requested()` as the round begins. `stopping`: whether the run's
+stop had begun as the round begins (`live_processes.launches_refused`). `now`: the clock as the hop is picked and its launch begins. `rest`: why the
 credential of a route rests now, `none` when it does not. `grant`: what the reservation under
 the run spend cap gave before the launch, once it no longer waits (`RunSpend.reserve`): `some
 amount` when it was granted, with `amount` the most the launch may cost by the run's cap, or
@@ -115,6 +118,7 @@ breaker during the launch. `ended`: the clock after the launch. -/
 structure HopOutside where
   runSpent : Bool := false
   cancelled : Bool := false
+  stopping : Bool := false
   now : Time
   rest : Route → Option RestWhy := fun _ => none
   grant : Option (Option Cost) := some none
@@ -271,11 +275,12 @@ def deferral (cfg : RouterConfig) (now : Time) (rest : Route → Option RestWhy)
     | (none, skipped) => if quotaRest skipped then some skipped else none
 
 /-- A round of the walk up to its launch: the attempt's result when it ends here, else the
-walk and the route to launch on. A cancelled task launches no later hop; the route is the
-task's own hop or the one the breaker picks; a hop whose credential rests is passed over. -/
+walk and the route to launch on. A cancelled task launches no later hop, and no task does once
+the run's stop began; the route is the task's own hop or the one the breaker picks; a hop whose
+credential rests is passed over. -/
 def choose (cfg : RouterConfig) (out : HopOutside) (w : Walk) (s : RouterState) :
     RouterState × (AttemptResult ⊕ (Walk × Route)) :=
-  match (if out.cancelled then w.last else none) with
+  match (if out.cancelled || out.stopping then w.last else none) with
   | some last => (s, .inl (own last w.ran))
   | none =>
     let (s, route) := match w.pinned with
@@ -295,9 +300,9 @@ def choose (cfg : RouterConfig) (out : HopOutside) (w : Walk) (s : RouterState) 
 
 /-- Whether a launch on `route` that met no 429 moves its task alone to the next hop: it
 failed with a stop another hop may fix, or it ended well with a safety stop and the chain
-has a hop for refusals after `route`. -/
+has a hop for refusals after `route`; never once the run's stop had begun. -/
 def movesOn (cfg : RouterConfig) (route : Route) (launched : Launched) : Bool :=
-  launched.stop != "rate_limited" &&
+  !launched.stopping && launched.stop != "rate_limited" &&
     (launched.failsOver || (launched.ok && launched.safetyStop && (cfg.nextRouteAfter route "refused").isSome))
 
 /-- A round of the walk after its launch on `route`: the attempt's result when it ends
@@ -372,6 +377,12 @@ end RouterConfig
 one that did not end well ends `cancelled`, and no fresh attempt follows it. -/
 def AttemptResult.whenCancelled (result : AttemptResult) (cancelled : Bool) : AttemptResult :=
   if cancelled && !result.ok then { result with stop := Stop.cancelled, retryable := false } else result
+
+/-- The result of an attempt that ended once the run's stop had begun (the end of
+`AgentRunner.run`, which asks `live_processes.launches_refused` then): one that did not end well is
+not retryable, so no fresh attempt follows it. -/
+def AttemptResult.whenStopping (result : AttemptResult) (stopping : Bool) : AttemptResult :=
+  if stopping && !result.ok then { result with retryable := false } else result
 
 /-- What a kind gives its attempts (`KindConfig`): the fresh attempts after the first
 (`retries`), and whether a task stopped on its turn cap gets no more turns the next time

@@ -5,8 +5,11 @@ import Contraagent.Backends.Launch
 
 Of the description of `Spend`: a task whose every launch asks `Spend` first and is settled with
 what it reported spends at most its cap and one overshoot (`Launches.spent_le`). The overshoot
-`δ` is how far one launch may go past the cost cap it was given: a coding agent reads its
-cost after each API call and stops past its cap, so `δ` is the cost of one call. The
+`δ` is how far one launch may go past the cost cap it was given: a coding agent, or the
+wrapper for it, reads its cost after each API call and stops past its cap, and the wrapper stops
+a launch under a cost cap the moment some of its spend's cost is not known (`LimitsWatch`), so
+`δ` is the cost of one API call of its own model, or of one subagent it waits for, whose cost
+comes as that subagent ends. The
 overshoots of several launches do not add up, because a launch is admitted only while the
 task spent less than its cap, and the launch's own cost cap is what the task may still
 spend. A launch that reported its cost is charged that cost, its true cost; one whose cost is not

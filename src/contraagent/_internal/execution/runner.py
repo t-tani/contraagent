@@ -44,7 +44,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from contraagent._internal.backends import notice_hooks, plugin_files
+from contraagent._internal.backends import live_processes, notice_hooks, plugin_files
 from contraagent._internal.backends.base import Backend, exit_dir, safe_label
 from contraagent._internal.backends.credentials import AMBIENT, Credential, Pool
 from contraagent._internal.backends.launch import (
@@ -648,7 +648,9 @@ class AgentRunner:
 
     def run(self, task: Task) -> TaskResult:
         """Run one task, failing over on a 429 and on any other failure. A launch whose peak context passed its kind's
-        `context_warn_pct` is noted (`TaskResult.notes["context_warned"]`).
+        `context_warn_pct` is noted (`TaskResult.notes["context_warned"]`). An attempt that did not
+        end well ends `cancelled` once its task was cancelled, and is not retryable once the run's
+        stop began (`live_processes.launches_refused`): no fresh attempt follows it.
 
         Brackets the whole dispatch (every failover hop) with every
         `TaskScope`, entered in order and exited in reverse; each
@@ -687,6 +689,8 @@ class AgentRunner:
                 result = self._run(task, spend, waited, kept)
             if mark.is_set() and not result.ok:  # its launch was stopped, or never started
                 result = replace(result, stop=STOP_CANCELLED, reason=CANCELLED_REASON, retryable=False, cause=None)
+            elif not result.ok and live_processes.launches_refused():  # the run is stopping: no fresh attempt follows
+                result = replace(result, retryable=False)
         finally:
             if not mark.is_set():
                 with self._stops_lock:
@@ -973,7 +977,10 @@ class AgentRunner:
         ran does not end the attempt on its own stop: the attempt ends on the stop of the
         last hop that ran (`_own`). Each hop first asks the task's spend cap and the run's: once
         the task spent its own or the run its run spend cap, the attempt ends (`_spent_out`),
-        as it does when the hop's first round finds the run spent out.
+        as it does when the hop's first round finds the run spent out. Once the task was
+        cancelled, or the run's stop began (`live_processes.launches_refused`), no later hop
+        launches: the attempt ends on its last launch, and with the run stopping no fresh
+        attempt follows (`run`).
 
         With `going`, the attempt goes on once its answer came, and its walk from where it stood
         (`_Walk`): its next round is pinned to the hop it asked on, and is the answer round of
@@ -1006,8 +1013,8 @@ class AgentRunner:
                 if session is not None:
                     session.discard()
                 return replace(waited, ok=False, stop=STOP_CANCELLED, reason=CANCELLED_REASON, retryable=False, question=None)
-            if last is not None and stop_requested():  # cancelled: no later hop launches
-                return self._own(last, ran)
+            if last is not None and (stop_requested() or live_processes.launches_refused()):
+                return self._own(last, ran)  # cancelled, or the run is stopping: no later hop launches
             route = pinned if pinned is not None else router.pick()
             if route is not None and self.rests is not None:
                 seen = len(skipped)
@@ -1037,6 +1044,7 @@ class AgentRunner:
                 _logger.info(f"[route] {task.key}: starting on {label}; {router.label_of(router.routes[0])} rests after a 429")
             started = router.now()
             result, resumed = self._launch_on(task, route, spend, given, session, going.prompt if going is not None else "")
+            stopping = live_processes.launches_refused()  # the run's stop began: no later hop
             session = None
             if result.stop == STOP_DEFERRED:  # nothing launched on the hop: the run spent its run spend cap
                 if waited is not None:
@@ -1079,7 +1087,7 @@ class AgentRunner:
             stop = Stop.REFUSED.value if stopped else result.stop
             if stopped and router.next_route_after(route, stop) is None:
                 stopped = []  # the chain is spent: the launch's result stands
-            if result.stop != Stop.RATE_LIMITED and (_fails_over(result) or stopped):
+            if result.stop != Stop.RATE_LIMITED and not stopping and (_fails_over(result) or stopped):
                 nxt_route = router.next_route_after(route, stop)
                 if nxt_route is None:
                     return self._own(replace(result, route=label), ran)
@@ -1507,9 +1515,10 @@ class RetryingRunner:
     (`auth_failed`: the credential rests for the run), nor one stopped on its turn cap when
     its kind gives the next attempt no more turns (`max_turns` with `max_turns_growth` 1: the
     same budget stops it in the same place), nor a result that is not retryable
-    (`TaskResult.retryable`: a command the operating system refused to start), nor one after
-    which the task spent its spend cap (`max_spend_usd`): every attempt of a task shares one
-    `Spend` (`spending`), nor one after which the run spent its run spend cap
+    (`TaskResult.retryable`: a command the operating system refused to start, or an attempt
+    that ended once the run's stop began, `AgentRunner.run`), nor one after which the task
+    spent its spend cap (`max_spend_usd`): every attempt of a task shares one `Spend`
+    (`spending`), nor one after which the run spent its run spend cap
     (`max_run_spend_usd`). This sits beside the queue's own `retry_on`, which covers a launch
     that never ran.
 

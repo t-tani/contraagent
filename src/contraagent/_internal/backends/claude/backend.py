@@ -82,6 +82,20 @@ PERMISSION_PROMPTS_MIN = (2, 1, 259)
 _SESSION_ID_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z-]{0,63}$")
 
 
+#: Claude Code's model aliases (its documentation, "Model configuration"), each with the
+#: variables that may point it at another model; '' is no model, Claude Code's default.
+_ALIASES: dict[str, tuple[str, ...]] = {
+    "": ("ANTHROPIC_MODEL",),
+    "default": (),
+    "best": ("ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL"),
+    "fable": ("ANTHROPIC_DEFAULT_FABLE_MODEL",),
+    "opus": ("ANTHROPIC_DEFAULT_OPUS_MODEL",),
+    "sonnet": ("ANTHROPIC_DEFAULT_SONNET_MODEL",),
+    "haiku": ("ANTHROPIC_DEFAULT_HAIKU_MODEL",),
+    "opusplan": ("ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL"),
+}
+
+
 class ClaudeBackend(ResumeById, Backend):
     """Headless Claude Code: `claude -p` with stream-json output.
 
@@ -117,6 +131,24 @@ class ClaudeBackend(ResumeById, Backend):
 
     def __init__(self, binary: str = "claude", base_env: dict[str, str] | None = None):
         super().__init__(binary, base_env)
+
+    def zero_cost_problem(self, credential: Credential, model: str) -> str | None:
+        """Claude Code prices a call from its own table of Claude's models, or from one a
+        gateway gives it, and says which in its result (`modelUsage[<model>].costBasis`: `list`,
+        a managed table, or `unknown` for a model neither table knows, whose cost it estimates
+        at a price of its own). Only at the end of the launch, so a model whose name is not one
+        of Claude's, `model` itself or the one an alias of Claude Code's points to here
+        (`ANTHROPIC_DEFAULT_<ALIAS>_MODEL`, `ANTHROPIC_MODEL` for no model), is refused under a
+        cap: neither its cost cap nor contraagent's can bound what it spends."""
+        name = model.removesuffix("[1m]")
+        names = [self._base_env.get(v, "") for v in _ALIASES[name]] if name in _ALIASES else [name]
+        unpriced = next((n for n in names if n and "claude" not in n.lower()), None)
+        if unpriced is None:
+            return None
+        return (
+            f"Claude Code's own price table has no price for model {unpriced}, which is not one of Claude's: "
+            "the cost of its calls is not known (costBasis unknown) until the launch ends"
+        )
 
     def fold(self, launch: Launch) -> EventFold:
         return claude_wire.StreamReader(launch.limits)

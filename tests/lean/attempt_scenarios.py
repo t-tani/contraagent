@@ -6,9 +6,10 @@ on the Lean specification.
 A scenario is a failover chain, what a kind gives its attempts, and some tasks that run one
 after the other on the chain's breaker. Each task scripts its attempts, and each attempt its
 rounds: how long the launch takes, which routes rest, what a launch on each route gives,
-whether the task is cancelled during the launch, and what other tasks do to the breaker
-meanwhile. A scenario may give the kind a spend cap (`spendCap`), which every attempt of a
-task shares, and each scripted launch its cost. It may give the run a run spend cap
+whether the task is cancelled during the launch, whether the run's stop begins during it
+(`stop`, which lasts until the attempt ends), and what other tasks do to the breaker meanwhile.
+A scenario may give the kind a spend cap (`spendCap`), which every attempt of a task shares,
+and each scripted launch its cost. It may give the run a run spend cap
 (`runSpendCap`), whose answers the script gives: whether the run spent its cap as each round
 begins (`runSpent`), what each round's reservation is granted (`granted`: an amount, or None
 when it finds the run spent out), and whether the run spent its cap as each attempt ends
@@ -31,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from contraagent import Task, TaskResult
+from contraagent._internal.backends import live_processes
 from contraagent._internal.backends.launch import RunGrant, RunSpend
 from contraagent._internal.dispatch.records import Rest, SafetyStop
 from contraagent.backends import Backend, LaunchResult, QuotaRefusal, Stop
@@ -149,6 +151,8 @@ def play(scenario: dict[str, Any]) -> list[dict[str, Any]]:
                     router.pick()
             if round_["cancel"]:
                 runner.cancel(walk["task"])
+            if round_["stop"]:  # the run's stop begins during the launch
+                live_processes.refuse_launches()
             stop = Stop(given["stop"])
             return LaunchResult(
                 label=launch.label,
@@ -200,6 +204,7 @@ def play(scenario: dict[str, Any]) -> list[dict[str, Any]]:
             finally:
                 walk["attempt"] += 1
                 escrow.spent_out_if(attempt["runSpentAfter"])  # as the attempt ends
+                live_processes.allow_launches()  # a stop lasts for the attempt it began in
 
     class Unhurried(RetryingRunner):
         """A fresh attempt follows at once."""
@@ -266,6 +271,7 @@ def _round(rng: random.Random, n: int, calm: bool) -> dict[str, Any]:
             for _ in range(n)
         ],
         "cancel": rng.random() < 0.04,
+        "stop": rng.random() < 0.04,
         "meanwhile": [
             {
                 "op": rng.choice(["rate_limited", "rate_limited", "succeeded", "pick"]),

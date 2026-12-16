@@ -42,6 +42,7 @@ from contraagent._internal.backends.omp.wire import TraceReader
 from contraagent._internal.backends.process import (
     STOPPED,
     LaunchError,
+    NotStarted,
     Wrapped,
     await_start,
     reaped,
@@ -200,7 +201,7 @@ class OmpRpcBackend(OmpBackend):
         to weigh: the exit status is None."""
         assert isinstance(fold, RpcReader)
         if stop_requested():
-            raise LaunchError(STOPPED)
+            raise NotStarted(STOPPED)
         deadline = time.monotonic() + launch.limits.timeout_s
         since = live_processes.epoch()
         started, said = Wrapped(commands.resolve(argv, env.get("PATH")), env), None

@@ -76,7 +76,13 @@ class LaunchError(ContraagentError):
     """The child process could not be started (missing binary, bad cwd, ...)."""
 
 
-class SpawnRefused(LaunchError):
+class NotStarted(LaunchError):
+    """The launch started no process: the run is stopping (`live_processes.REFUSED`), its task
+    was cancelled (`STOPPED`), or the operating system did not start its command. Its coding
+    agent never ran, so the launch cost nothing (a known 0, not an unknown cost)."""
+
+
+class SpawnRefused(NotStarted):
     """The operating system refused to start the process for its own command: its arguments
     and environment are too long (`E2BIG`), its executable is not one it can run
     (`ENOEXEC`), or it may not run it (`EACCES`). Every launch of the same command fails the
@@ -92,12 +98,12 @@ REFUSED_ERRNOS = frozenset({errno.E2BIG, errno.ENOEXEC, errno.EACCES})
 _WINDOWS_TOO_LONG = 206
 
 
-def spawn_error(exc: OSError) -> LaunchError:
-    """The `LaunchError` of a process that `exc` kept from starting: `SpawnRefused` for one
+def spawn_error(exc: OSError) -> NotStarted:
+    """The `NotStarted` of a process that `exc` kept from starting: `SpawnRefused` for one
     of `REFUSED_ERRNOS` (on Windows also a command line too long), else a plain one."""
     if exc.errno in REFUSED_ERRNOS or getattr(exc, "winerror", None) == _WINDOWS_TOO_LONG:
         return SpawnRefused(f"the operating system refuses to start this command, on every launch: {exc}")
-    return LaunchError(str(exc))
+    return NotStarted(str(exc))
 
 
 #: How long a launch's reaper waits, once the command ended or a stop came, before it kills what
@@ -127,7 +133,7 @@ def await_start(proc: subprocess.Popen, said: int, program: str) -> None:
         if pipe is not None:
             pipe.close()
     if not word.isdigit():
-        raise LaunchError("its reaper ended before it started the command")
+        raise NotStarted("its reaper ended before it started the command")
     raise spawn_error(OSError(int(word), os.strerror(int(word)), program))
 
 
@@ -141,7 +147,7 @@ _stop_mark: contextvars.ContextVar[threading.Event | None] = contextvars.Context
 @contextlib.contextmanager
 def stopped_by(mark: threading.Event) -> Generator[None]:
     """The launches made in the block stop once `mark` is set (another thread sets it): one
-    not started yet raises `LaunchError` (`STOPPED`), and `run_process` stops the group of
+    not started yet raises `NotStarted` (`STOPPED`), and `run_process` stops the group of
     the one it runs within a second, its kill reason None."""
     token = _stop_mark.set(mark)
     try:
@@ -354,9 +360,9 @@ def run_process(
     """
     started_wall = time.monotonic()
     if live_processes.launches_refused():
-        raise LaunchError(live_processes.REFUSED)
+        raise NotStarted(live_processes.REFUSED)
     if stop_requested():
-        raise LaunchError(STOPPED)
+        raise NotStarted(STOPPED)
     since = live_processes.epoch()
     wrap = _wrap.get()
     command = commands.resolve(argv, env.get("PATH"))

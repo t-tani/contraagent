@@ -47,9 +47,11 @@ anything launches.
 seconds above 0, so every launch has a deadline. `max_budget_usd` caps
 a launch's cost as the coding agent reports it: Claude Code enforces it itself;
 on omp, opencode and pi contraagent sums the cost the agent reports for each API
-call and ends the launch (`budget`) once it passes the cap; Codex and agy report no
-cost, so the cap does not hold there, nor on a hop that reports a cost of 0 for every call,
-which a paragraph below explains. [Coding agents](agents.md) has each agent's
+call and ends the launch (`budget`) once it passes the cap. Under the cap, contraagent also
+ends a launch (`budget`) the moment the agent shows spend whose cost is not known. Codex and agy
+report no cost, so the cap does not hold there. A hop that reports a cost of 0 for every call,
+or a Claude Code model that is not one of Claude's, is refused under the cap, which a paragraph
+below explains. [Coding agents](agents.md) has each agent's
 budgets in one table. Every key: the reference at the end.
 
 `max_spend_usd` (in a task table or `agent_task(...)`) caps what one task's launches cost
@@ -57,13 +59,19 @@ together, every round of every hop of every attempt: the task's spend cap. Each 
 runs with what the task may still spend as its cost cap, when that is less than its own
 `max_budget_usd`. Once the task has spent its cap, no later round, hop or attempt of it
 launches, and the task ends on the result of its last launch, its reason naming the cap
-(`4.1 USD of the task, max_spend_usd 4`). A coding agent reads its cost after each API
-call, so a task can go past its cap by what one call costs, but no further. Codex and agy
+(`4.1 USD of the task, max_spend_usd 4`). A coding agent, or contraagent for it, reads the
+launch's cost after each API call and stops the launch past its cost cap, and contraagent
+stops a launch under a cost cap the moment the cost of some of its spend is not known. So a
+launch goes past its cost cap, and a task past its spend cap, by at most what one API call
+of the launch's own model costs, or what one subagent that the launch waits for costs, whose
+cost comes as that subagent ends. Codex and agy
 report no cost, so a kind with a `max_spend_usd` is refused before anything launches
-when a hop of its chain runs on one of them, or on a hop that reports a cost of 0 for every
-call. A coding agent that reports a cost may still report none for one round: a round killed
-or crashed before its agent reported, a model with no price, or a subagent whose spend the
-agent's output does not show. That round's cost is [unknown](concepts.md), not 0, and the
+when a hop of its chain runs on one of them. A hop whose calls report a cost of 0 for every
+call, or whose model Claude Code has no price for, is refused under a `max_spend_usd` or a
+`max_budget_usd`. A coding agent that reports a cost may still report none for one round: a
+round killed or crashed before its agent reported, a model with no price, or a subagent that
+runs on in the background or whose spend the agent's output does not show. That round's cost
+is [unknown](concepts.md), not 0, the launch ends there when it runs under a cost cap, and the
 task's spend cap is charged the cost cap the round ran under. The spend counts the attempts of
 one run: a resume that runs the task again starts its spend from nothing.
 
@@ -81,13 +89,14 @@ ends, and asks again. When it does not fit and no other round holds a reservatio
 round reserves all that is left and launches under it. After the round, its reservation is
 released and the run is charged what the round cost. A round of unknown cost, such as one
 whose launch raised an exception after its coding agent may have run, is charged what it
-reserved, the most it could cost but for one API call, and its `charged` row in `spend.jsonl`
-says `"unknown": true`. A round that waits has not launched,
+reserved, the most it could cost but for that one call or subagent, and its `charged` row in `spend.jsonl`
+says `"unknown": true`. A round whose launch started no process, such as one refused because
+the run is stopping, cost nothing and is charged 0. A round that waits has not launched,
 so `stall_s` does not count the wait, and a cancel of its task ends the wait. Each launch
-can go past its cost cap by what one API call costs, so the run can go past its cap by that
+can go past its cost cap by that one call or subagent, so the run can go past its cap by that
 much for each launch that runs at once. Across the invocations of the run, a launch that the
 end of an invocation cut, and a round of unknown cost, are counted at what they reserved
-(below), though each may have cost one API call more: the run can go past its
+(below), though each may have cost that much more: the run can go past its
 cap by that much more for each of them, and no further. The run spend cap counts the
 launches of the run's tasks. The [preflight](#preflight) launches before them, one turn on
 each route it probes, and its probes are not counted.
@@ -126,9 +135,12 @@ of 0 for every call. Each session's first prompt says
 what the session may spend, when its launch has a cost cap.
 
 A cost cap counts the cost that the coding agent reports, so a hop that reports a cost of 0
-for every call is treated as a hop on Codex or agy: it is refused before anything launches for
-a kind with a `max_spend_usd`, and for every kind under a run spend cap, and a `max_budget_usd`
-alone does not hold there. `contraagent check` reports the refusal
+for every call is refused before anything launches for a kind with a `max_spend_usd` or a
+`max_budget_usd`, and for every kind under a run spend cap: each of its calls has an unknown
+cost, so a launch under a cost cap would end at its first call. So is a hop of Claude Code whose
+model is not one of Claude's, `model` itself or the one an alias points to
+(`ANTHROPIC_DEFAULT_SONNET_MODEL`, ...): Claude Code's price table may not know it, and Claude
+Code says so only as the launch ends. `contraagent check` reports the refusal
 (`the task caps its spend (max_spend_usd 4), and opencode reports a cost of 0 for each call of
 openai/gpt-5.6-luna as credential ambient: ...`). opencode reports what each call cost at the
 prices of its model catalogue (`opencode models --verbose`), which contraagent reads as a
@@ -251,8 +263,9 @@ Any other failure of a launch (an error, a refusal, a timeout, an output still
 off-contract after its correction rounds, ...) moves only that task to the next hop; the
 next task still starts on the primary. Two failures do not move it: an input
 that is off-contract (nothing was launched) and a launch that ran as another
-identity than its credential (`credential_mismatch`). A launch ended by a signal
-(the run is stopping) does not either.
+identity than its credential (`credential_mismatch`). A launch ended by a signal does
+not either. Once the run's stop began (on SIGTERM or SIGINT), no task moves to a later hop
+and no fresh attempt follows: the attempt ends on its last launch.
 
 A failover hop can name the stops it is for (`stops`): the stops of an earlier hop's
 launch after which a task may take it. A hop without `stops` is for every stop. A task

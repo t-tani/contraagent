@@ -8,8 +8,9 @@ Of the description of `RunSpend`: whatever the order in which the launches of a 
 and settle, each launch round truly costing at most its reservation and one overshoot `δ`, and
 reporting either that cost or none, with at most `m` reservations held at once, what the run
 spent stays at most the cap and `δ` for each of the `m` (`Steps.spent_le`). The overshoot is how
-far one launch may go past the cost cap it was given, the cost of one API call, since a coding
-agent reads its cost after each call. A launch runs under a cost cap no greater than its grant
+far one launch may go past the cost cap it was given, the cost of one API call of its own model, or one subagent it waits for, whose cost comes as that subagent ends, since a coding
+agent reads its cost after each call and a launch under a cost cap stops the moment some of its
+spend's cost is not known. A launch runs under a cost cap no greater than its grant
 (`Spend.limitUnder_le_grant`), so it costs at most its reservation and `δ`.
 
 A settle charges what the round reported, its true cost, or, when the round's cost is not known,
@@ -359,6 +360,19 @@ theorem Steps.settle_last {δ : Cost} {m : Nat} {r t : RunSpend} (h : Steps δ m
   | done r => exact .settle r _ key amount truth reported held told within (.done _)
   | reserve r t k n nonneg room _ ih => exact .reserve r _ k n nonneg room (ih held)
   | settle r t k a x c held' told' within' _ ih => exact .settle r _ k a x c held' told' within' (ih held)
+
+/-- The settle of a launch round that started no process (`process.NotStarted`), which reports a
+cost of 0: the run is charged nothing, and the round's reservation is no longer held. -/
+theorem settle_unstarted (r : RunSpend) (key : Key) :
+    (r.settle key (some 0)).spent = r.spent ∧ (r.settle key (some 0)).held = r.held.filter (·.1 != key) := by
+  simp [settle, charge]
+
+/-- Reservations and settles followed by the settle of a round that started no process: it truly
+cost 0, what it reports, so it is a step of `Steps` for any reservation and overshoot not below 0. -/
+theorem Steps.settle_unstarted {δ : Cost} {m : Nat} {r t : RunSpend} (h : Steps δ m r t) (key : Key) (amount : Cost)
+    (held : t.held.lookup key = some amount) (nonneg : 0 ≤ amount) (overshoot : 0 ≤ δ) :
+    Steps δ m r (t.settle key (some 0)) :=
+  h.settle_last key amount 0 (some 0) held (fun _ told => (Option.some.inj told).symm) (by cost_omega)
 
 /-- A reservation keeps every reservation not below 0, and raises what is committed to at most
 the cap and `δ` for each reservation then held, or leaves it as it was. -/
