@@ -126,7 +126,7 @@ def test_a_launch_failure_that_may_pass_is_still_retried(tmp_path, monkeypatch):
     calls = []
 
     def popen(argv, *args, **kwargs):
-        if any(str(a).endswith("claude") for a in argv[:1]) and "--version" not in argv:
+        if any(str(a).endswith("claude") for a in argv) and "--version" not in argv:  # under its reaper too
             calls.append(argv)
             raise FileNotFoundError(errno.ENOENT, "No such file or directory", argv[0])
         return real(argv, *args, **kwargs)

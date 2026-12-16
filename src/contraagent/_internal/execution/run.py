@@ -23,6 +23,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from contraagent._internal.backends import live_processes
 from contraagent._internal.backends.base import Backend
 from contraagent._internal.backends.credentials import Credential
 from contraagent._internal.backends.launch import Stop
@@ -56,6 +57,7 @@ from contraagent._internal.execution.runner import AgentRunner
 from contraagent._internal.execution.schemas import DeferredRow, FlowCallRow, PlanRow, WorkerRow
 from contraagent._internal.platform import processes
 from contraagent._internal.platform.flushing import flush_folder
+from contraagent._internal.platform.groups import stop_named
 from contraagent._internal.platform.locks import locks
 from contraagent._internal.routing.capacity import sized
 from contraagent._internal.routing.config import PerTask, PipelineConfig
@@ -405,6 +407,7 @@ class Run:
         # finish (`unfinished_keys`): a resume runs them again.
         self._unfinished: frozenset[str] = unfinished_keys(self.dir, journal.rows)
         if lock:
+            self._stop_left()
             self._clear_inflight()
         uid = previous.get("run_uid")
         earlier = resumed_from or previous.get("resumed_from")
@@ -440,6 +443,26 @@ class Run:
             f"{self.dir} is of run format {info.get('format')!r}; this contraagent reads run format "
             f"{', '.join(map(str, layout.FORMATS))}: resume it with the contraagent that wrote it, or start a new run id"
         )
+
+    def _stop_left(self) -> None:
+        """Stop the process groups that the in-flight markers of an earlier attempt of this run
+        name (`_note_group`), and wait until no process of them is alive, before this attempt
+        starts a task. With the run lock held, the attempt that started them has ended, killed
+        outright when it left them: its watchdog stops them too, but this attempt does not
+        start a task's next attempt beside its last one."""
+        named: list[tuple[int, int | None]] = []
+        for path in (self.dir / layout.INFLIGHT).glob("*.json"):
+            try:
+                marker = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            groups = marker.get("groups") if isinstance(marker, dict) else None
+            for group in groups if isinstance(groups, list) else []:
+                if isinstance(group, dict) and isinstance(group.get("pgid"), int):
+                    start = group.get("start")
+                    named.append((group["pgid"], start if isinstance(start, int) else None))
+        if stopped := stop_named(named):
+            self._log(logging.WARNING, f"stopped {stopped} process group(s) of agents that an earlier attempt of this run left running")
 
     def _clear_inflight(self) -> None:
         """Remove the in-flight markers an earlier attempt of this run left: with the run
@@ -834,7 +857,7 @@ class Run:
                 unfinished=self._unfinished,
             )
         q = WorkQueue(
-            _Marking(runner, self._mark_started, on_refused=self.record_attempt),
+            _Marking(runner, self._mark_started, on_refused=self.record_attempt, note=self._note_group),
             follow_up=follow_up,
             on_event=self._on_event,
             on_result=self._journal_queue_result,
@@ -1083,6 +1106,18 @@ class Run:
             fsync=True,
         )
 
+    def _note_group(self, task: Task, proc: Any) -> None:
+        """Add the process group of an agent that a launch of `task` started on this host to the
+        task's in-flight marker (`groups`: its number and its leader's start), on disk when this
+        returns: a resume stops it (`_stop_left`) when this process ends without stopping it.
+        A marker that cannot be written is said and counted (`_never_fails`); the watchdog of
+        `live_processes` still stops the group."""
+        path = self.dir / layout.task_entry(layout.INFLIGHT, task.key)
+        with self._never_fails(layout.INFLIGHT, task.key, path):
+            marker = json.loads(path.read_text(encoding="utf-8"))
+            marker.setdefault("groups", []).append({"pgid": proc.pid, "start": processes.start_ticks(proc.pid)})
+            write_document(path, json.dumps(marker), fsync=True)
+
     def note_remote(self, key: str, worker: str, processes: list[dict[str, Any]] | None) -> None:
         """Record the processes that `worker` reports of task `key`'s running launch, its own
         host's (`remote/<key>.json`); None, as the launch ends, removes the record. The monitor
@@ -1119,10 +1154,18 @@ class _Marking:
     written does not run, and its result is a `launch_failed` that says why: were it to run
     and the process to end during it, a resume could not tell what it left in its output
     file from a finished attempt's output. An agent task's result is journaled by
-    `on_refused` (a Python task's is journaled by the queue). Everything else is `runner`'s."""
+    `on_refused` (a Python task's is journaled by the queue). `note` hears of each agent
+    process group a launch of the task starts on this host (`Run._note_group`). Everything else
+    is `runner`'s."""
 
-    def __init__(self, runner: TaskRunner, mark: Callable[[Task], None], on_refused: Callable[[TaskResult], None]) -> None:
-        self._runner, self._mark, self._on_refused = runner, mark, on_refused
+    def __init__(
+        self,
+        runner: TaskRunner,
+        mark: Callable[[Task], None],
+        on_refused: Callable[[TaskResult], None],
+        note: Callable[[Task, Any], None] | None = None,
+    ) -> None:
+        self._runner, self._mark, self._on_refused, self._note = runner, mark, on_refused, note
 
     def config(self, task: Task) -> RunnerConfig:
         return self._runner.config(task)
@@ -1137,7 +1180,11 @@ class _Marking:
             if task.fn is None:
                 self._on_refused(refused)
             return refused
-        return self._runner.run(task)
+        if self._note is None:
+            return self._runner.run(task)
+        note = self._note
+        with live_processes.observed(lambda proc: note(task, proc)):  # each agent group goes into the marker
+            return self._runner.run(task)
 
     def __getattr__(self, name: str) -> Any:  # the hooks the queue asks `runner` for, if it has them
         return getattr(self._runner, name)

@@ -170,6 +170,7 @@ contraagent runs on Linux, macOS and Windows. What differs:
 | | Linux, macOS | Windows |
 |---|---|---|
 | An agent session's processes | a session of its own; stopped by SIGTERM, then SIGKILL | a process group of its own in a Job Object; stopped by CTRL_BREAK, then by ending the job |
+| A process that leaves the session | Linux: stopped with the launch by the launch's subreaper; macOS: not stopped | ended with the job |
 | The pipeline's process killed outright | a watchdog process stops the sessions still running | the OS ends the job of each session still running |
 | The run lock | `flock` | `msvcrt.locking` |
 | A coding agent installed by npm (`claude.cmd`) | — | started as the program the batch file runs, so the arguments reach it unchanged; a batch file npm did not make is refused |

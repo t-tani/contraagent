@@ -7,7 +7,18 @@ A launch waits while a launch of its task or in its working directory is not rel
 when the worker's `ended` comes, at its deadline on the run's own clock, when it is cancelled,
 or when the connection is cut. A connection that is cut is not used again: the next launch
 starts the command again, as the next connection (`incarnation`), and that worker kills what
-the cut one left.
+the cut one left and says hello once none of it is alive.
+
+The run writes a frame at least four times within the worker's lease (`lease_s`, which its
+hello tells the worker; a `beat` when it has nothing else to say): a worker that hears nothing
+for its lease stops its launches as at the end of its connection.
+
+`launch` returns, and the runner may start the task's next attempt, only once no process of the
+launch is alive on the worker's host: once the worker released it (its `ended`), or, when the
+connection was lost first, once the next connection said hello (that worker killed what the
+lost one left), or, when that hello does not come (the worker's host is out of reach), once the
+lease and the kill grace have passed since the loss (`Connection.free_after`), by when the
+worker, hearing nothing, has stopped the launch and killed what was left.
 
 What comes from the worker is read as anything (`frames.py`): a frame that does not read cuts
 the connection, and only a launch whose end is the worker's (`LaunchEnded.reported`) gets the
@@ -47,6 +58,8 @@ _logger = logging.getLogger(__name__)
 
 #: How often the connection's clock ticks, in seconds.
 TICK_S = 0.5
+#: How long a worker goes on with no frame from its run before it stops its launches, in seconds.
+LEASE_S = 30.0
 
 
 class Note(Protocol):
@@ -93,6 +106,8 @@ class _Waiter:
     lines: Callable[[bytes], None]
     key: str = ""
     ended: threading.Event = field(default_factory=threading.Event)
+    #: The worker said that no process of the launch's group is alive (`Released`).
+    released: threading.Event = field(default_factory=threading.Event)
     outcome: Outcome | None = None
     cancel: bool = False
 
@@ -103,7 +118,10 @@ class _Wire:
     def __init__(self, client: WorkerClient, incarnation: int) -> None:
         self.client = client
         self.incarnation = incarnation
-        self.connection = Connection(client.grace_s, client.kill_grace_s)
+        self.connection = Connection(client.grace_s, client.kill_grace_s, client.lease_s)
+        #: When the run last wrote a frame, and when it lost the connection.
+        self.wrote = time.monotonic()
+        self.lost_at: float | None = None
         self.lock = threading.Condition()
         self.write = threading.Lock()
         self.waiters: dict[int, _Waiter] = {}
@@ -123,6 +141,7 @@ class _Wire:
         with self.write:
             try:
                 frames.write_frame(self.proc.stdin, frame)
+                self.wrote = time.monotonic()
             except (OSError, ValueError):
                 self.lose("the worker's stdin is closed")
 
@@ -144,7 +163,7 @@ class _Wire:
                 "version": version("contraagent"),
                 "run": run,
                 "name": name,
-                "incarnation": self.incarnation,
+                "lease_s": self.client.lease_s,
                 "read": list(self.client.read),
                 "network": list(self.client.network),
             }
@@ -213,7 +232,9 @@ class _Wire:
 
     def _tick(self) -> None:
         while not self.connection.closed:
-            time.sleep(TICK_S)
+            time.sleep(min(TICK_S, self.client.lease_s / 4))
+            if time.monotonic() - self.wrote >= self.client.lease_s / 4 and not self.closing:
+                self.send({"t": "beat"})  # the worker's lease: it hears from the run
             with self.lock:
                 self.act(self.connection.tick(time.monotonic()))
                 for id, waiter in list(self.waiters.items()):
@@ -238,8 +259,12 @@ class _Wire:
                     waiter.outcome = self._outcome(event)
                     waiter.ended.set()
             elif isinstance(event, Released):
+                waiter = self.waiters.get(event.id)
+                if waiter is not None:
+                    waiter.released.set()
                 self.lock.notify_all()
             elif isinstance(event, Cut):
+                self.lost_at = time.monotonic()
                 self.lock.notify_all()
                 threading.Thread(target=self.close, daemon=True).start()
 
@@ -319,6 +344,7 @@ class WorkerClient:
         *,
         grace_s: float = 30.0,
         kill_grace_s: float = 30.0,
+        lease_s: float = LEASE_S,
         start_timeout_s: float = 120.0,
         stderr: int | IO[bytes] | None = None,
         note: Note | None = None,
@@ -334,15 +360,19 @@ class WorkerClient:
         self.network = tuple(network)
         self.grace_s = grace_s
         self.kill_grace_s = kill_grace_s
+        self.lease_s = lease_s
         self.start_timeout_s = start_timeout_s
         self.stderr = stderr
         self.note = note
         self._wire: _Wire | None = None
         self._incarnation = 0
         self._opening = threading.Lock()
+        self._closed = False
 
     def _open(self) -> _Wire:
         with self._opening:
+            if self._closed:
+                raise WorkerError(f"worker {self.name}: the run has ended its connections")
             if self._wire is None or self._wire.connection.closed:
                 self._incarnation += 1
                 try:
@@ -351,6 +381,10 @@ class WorkerClient:
                     raise WorkerError(f"worker {self.name}: its command does not start: {exc}") from exc
                 wire.hello(self.run, self.name, self.start_timeout_s)
                 self._wire = wire
+                if self._closed:  # `close` came during the hello
+                    self._wire = None
+                    wire.close()
+                    raise WorkerError(f"worker {self.name}: the run has ended its connections")
                 if self.on_hello is not None:
                     self.on_hello(self.name, self._incarnation, wire.confinement)
             return self._wire
@@ -402,6 +436,10 @@ class WorkerClient:
             wire.send({"t": "launch", "id": id, "workspace": workspace, **fields})
             while not waiter.ended.wait(TICK_S):
                 waiter.cancel = waiter.cancel or stop_requested()
+            while not waiter.released.wait(TICK_S):  # an end the run gave comes before the worker's
+                if wire.connection.closed:
+                    self._settle(wire)
+                    break
             assert waiter.outcome is not None
             return waiter.outcome
         finally:
@@ -410,8 +448,29 @@ class WorkerClient:
             if self.note is not None:
                 self.note(key, self.name, None)
 
+    def _settle(self, wire: _Wire) -> None:
+        """After `wire` was lost with a launch on it: return once the next connection said hello,
+        its worker having killed what the lost one left, or once the lease and the kill grace have
+        passed since the loss (`Connection.free_after`), whichever comes first. At once when the
+        run ends its connections (`close`): the next process of the run meets the next worker."""
+        if self._closed:
+            return
+        free = wire.connection.free_after(wire.lost_at if wire.lost_at is not None else time.monotonic())
+        hello = threading.Event()
+
+        def confirm() -> None:
+            with contextlib.suppress(WorkerError):
+                self._open()
+                hello.set()
+
+        threading.Thread(target=confirm, daemon=True).start()
+        while not hello.is_set() and not self._closed and (left := free - time.monotonic()) > 0:
+            hello.wait(min(TICK_S, left))
+
     def close(self) -> None:
-        """End the connection, if one is open: the worker stops what it started and exits."""
+        """End the connection, if one is open: the worker stops what it started and exits. No
+        connection opens after."""
+        self._closed = True
         wire, self._wire = self._wire, None
         if wire is not None:
             wire.close()

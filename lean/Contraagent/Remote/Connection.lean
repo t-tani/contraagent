@@ -78,12 +78,22 @@ structure RemoteLaunch where
   deriving DecidableEq, Repr
 
 /-- What `Connection` is built with: how long past a launch's `timeout_s` it waits for the
-worker's end (`grace_s`), and how long after it ends a launch itself it waits for the
-worker's `ended` before it is cut (`kill_grace_s`). -/
+worker's end (`grace_s`), how long after it ends a launch itself it waits for the worker's
+`ended` before it is cut (`kill_grace_s`), and how long the worker goes on with no frame from
+the run before it stops its launches as at the end of its connection (`lease_s`, which the
+run's hello tells the worker; the run writes a frame at least four times within it). -/
 structure ConnectionConfig where
   grace : Duration
   killGrace : Duration
+  lease : Duration := 0
   deriving Repr
+
+/-- `free_after(lost_at)`: from when the run starts another attempt of a task whose launch, not
+released, was on a connection the run lost at `lostAt`: once the worker, hearing nothing for
+`lease`, has asked the launch's group to stop, and `killGrace` has let it kill what was left.
+The hello of the next connection to the worker says as much sooner (`Worker/Alone.lean`). -/
+def ConnectionConfig.freeAfter (c : ConnectionConfig) (lostAt : Time) : Time :=
+  lostAt + c.lease + c.killGrace
 
 /-- A connection: its launches in the order it sent them, the number of the next, whether it
 is cut, and what it reported, the latest first. -/

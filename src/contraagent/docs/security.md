@@ -154,13 +154,21 @@ sets them.
 ## Processes and files
 
 - Each launch runs in a process group of its own (on Windows, also in a Job Object).
-  contraagent ends the group when the pipeline ends or is interrupted (SIGTERM,
-  Ctrl-C).
+  A launch ends only once no process of its group is alive: contraagent stops what
+  the agent left running when the agent exits, and ends the group when the pipeline
+  ends or is interrupted (SIGTERM, Ctrl-C).
+- On Linux each launch also runs under a subreaper of its own, so a process that
+  leaves the group (a session of its own, as a daemon starts) stays below the
+  subreaper and is stopped with the launch. macOS has no subreaper: there such a
+  process outlives its launch, a limit of local runs. A worker that confines a
+  launch holds it in a PID namespace of its own.
 - When the pipeline's process is killed outright (SIGKILL, the out-of-memory
   killer), a watchdog process stops the agent groups that are still running; on
   Windows the OS ends each launch's job. The watchdog compares the start time of
   each group's first process with the one it recorded, so it does not signal an
-  unrelated process that the OS later gave the same process id.
+  unrelated process that the OS later gave the same process id. A resume of the run
+  stops the groups that the run's in-flight markers name, and waits until none is
+  alive, before it starts a task.
 - Codex runs in its `workspace-write` sandbox (the OS's own: bubblewrap on Linux,
   Seatbelt on macOS, Codex's Windows sandbox), with the network on, and with a
   temporary directory of its own for each launch. Claude Code takes its permissions
@@ -195,8 +203,8 @@ there when the run directory is under it.
 A run's records rest on the agents leaving them as the pipeline wrote them. A resume
 skips a task by its journal row and by the output file it reads, and it reads a row or a
 file that an agent wrote as the pipeline's own. An agent that stops the pipeline's
-process and the watchdog leaves its own processes running, and a process that leaves its
-process group is not stopped with the group.
+process and the watchdog leaves its own processes running, and on macOS a process that
+leaves its process group is not stopped with the group.
 
 To keep a task's coding agent apart from this host, run its kind on a
 [worker](workers.md#what-keeps-this-host-apart), on another host or in a container.

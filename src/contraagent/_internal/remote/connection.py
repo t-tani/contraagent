@@ -127,11 +127,15 @@ class _Launch:
 class Connection:
     """The run's side of one connection to a worker. `grace_s`: how long past a launch's
     `timeout_s` it waits for the worker's end. `kill_grace_s`: how long after it ends a launch
-    itself it waits for the worker's `Ended` before it cuts the connection."""
+    itself it waits for the worker's `Ended` before it cuts the connection. `lease_s`: how long
+    the worker goes on with no frame from the run before it stops its launches, as at the end of
+    its connection (the run's hello tells the worker; the run writes a frame at least four
+    times within it)."""
 
-    def __init__(self, grace_s: float, kill_grace_s: float) -> None:
+    def __init__(self, grace_s: float, kill_grace_s: float, lease_s: float = 0.0) -> None:
         self.grace_s = grace_s
         self.kill_grace_s = kill_grace_s
+        self.lease_s = lease_s
         self.closed = False
         self._next = 1
         self._launches: list[_Launch] = []
@@ -187,6 +191,13 @@ class Connection:
         self.closed = True
         events.append(Cut(unresponsive))
         return events
+
+    def free_after(self, lost_at: float) -> float:
+        """From when the run starts another attempt of a task whose launch, not released, was on
+        this connection, which the run lost at `lost_at`: once the worker, hearing nothing for
+        `lease_s`, has asked the launch's group to stop, and `kill_grace_s` has let it kill what
+        was left. The hello of the next connection to the worker says as much sooner."""
+        return lost_at + self.lease_s + self.kill_grace_s
 
     def tick(self, now: float) -> list[Event]:
         """Each launch past its deadline ends `timeout`, and the worker is asked to stop its group;

@@ -16,7 +16,13 @@ runs a launch of a kind with a confinement under the launch's plan (`confined.py
 `launch_failed`, not retried, with the reason.
 
 When its stdin ends, the worker stops every group it started, waits for them to end, and exits.
-A worker that starts kills the groups that a worker before it of the same run left alive.
+It does the same when it has heard nothing from the run for the lease its hello gave
+(`lease_s`): the run writes a frame at least four times within it, so a run that is gone, or
+out of reach, has its launches stopped by then.
+A worker that starts takes a number no worker of the run on this host had (`WorkerFile.fresh`;
+a resumed run's process counts its connections from 1 again), kills the groups that a worker
+before it of the same run left alive, and says hello only once no process of them is alive: no
+launch of its connection starts before.
 
 The worker's own directory is `<cache>/contraagent/workers/<run uid>/<worker name>/`
 (`$XDG_CACHE_HOME`, else `~/.cache`): the file of records and its lock, the contents the run put
@@ -37,6 +43,7 @@ import json
 import os
 import platform
 import posixpath
+import queue
 import shutil
 import signal
 import stat
@@ -55,6 +62,7 @@ from contraagent._internal.backends.credentials import CredentialError
 from contraagent._internal.backends.launch import Launch, LaunchResult, Stop
 from contraagent._internal.backends.process import confined_in, stopped_by, wrapped_by
 from contraagent._internal.platform import beneath, processes
+from contraagent._internal.platform.groups import named_alive, signal_named
 from contraagent._internal.platform.locks import locks
 from contraagent._internal.remote import bwrap, canary, confined, enter, frames
 from contraagent._internal.remote.confine import USERNS_SYSCTLS, Bwrap, Hello, HostFacts, render_path, unconfining
@@ -100,29 +108,14 @@ class _Group:
         return {"pgid": self.pgid, "start": self.start}
 
 
-def _group_alive(pgid: int | None, start: int | None) -> bool:
-    """Whether a process of group `pgid`, whose leader started at `start`, is alive. A leader
-    that is gone leaves the group to the processes it started: POSIX gives no other group that
-    number while one of them lives. A worker runs on POSIX alone (`run`)."""
-    if pgid is None or sys.platform == "win32":
-        return False
-    if processes.alive(pgid):
-        return start is not None and processes.start_ticks(pgid) == start
-    try:
-        os.killpg(pgid, 0)
-    except (ProcessLookupError, PermissionError):
-        return False
-    return True
-
-
 def alive(group: Any) -> bool:
     """Whether a group the file names is alive: one of this worker's, or a record's as the file holds it."""
     if isinstance(group, _Group):
         if group.pgid is None:
             return group.thread is not None and group.thread.is_alive()
-        return _group_alive(group.pgid, group.start)
+        return named_alive(group.pgid, group.start)
     if isinstance(group, dict):
-        return _group_alive(group.get("pgid"), group.get("start"))
+        return named_alive(group.get("pgid"), group.get("start"))
     return False
 
 
@@ -138,9 +131,7 @@ def _signal(group: Any, kill: bool) -> None:
         pgid, start = group.get("pgid"), group.get("start")
     else:
         return
-    if isinstance(pgid, int) and _group_alive(pgid, start):
-        with contextlib.suppress(OSError):
-            os.killpg(pgid, signal.SIGKILL if kill else signal.SIGTERM)
+    signal_named(pgid, start, signal.SIGKILL if kill else signal.SIGTERM)
 
 
 # --- the file of records -------------------------------------------------------------------
@@ -247,11 +238,14 @@ class Worker:
         if hello.get("t") != "hello" or hello.get("protocol") != frames.PROTOCOL or hello.get("version") != _version():
             self.send({"t": "error", "message": f"this worker speaks protocol {frames.PROTOCOL} of contraagent {_version()}"})
             return 2
-        self._incarnation = int(hello["incarnation"])
         self._directory = self.root / _part(str(hello["run"])) / _part(str(hello["name"]))
         self._file = _File(self._directory, self._mine)
         with self._file.held() as state:
+            self._incarnation = state.fresh()
             self._act(state.start(self._incarnation, alive))
+            left = [r.group for r in state.records]
+        while any(alive(group) for group in left):  # killed: their processes end before a launch starts
+            time.sleep(TICK_S)
         self._read = tuple(str(r) for r in hello.get("read", []))
         self._network = tuple(str(n) for n in hello.get("network", []))
         self.confinement = measured(self._directory, self._file.path)
@@ -268,11 +262,8 @@ class Worker:
         )
         ticker = threading.Thread(target=self._tick, daemon=True)
         ticker.start()
-        try:
-            while (frame := frames.read_frame(self.inp)) is not None:
-                self._take(frame)
-        except (OSError, ValueError) as exc:
-            self.send({"t": "error", "message": f"the worker could not read a frame: {exc}"})
+        lease = hello.get("lease_s")
+        self._listen(float(lease) if isinstance(lease, (int, float)) and lease > 0 else None)
         self._closing.set()
         with self._file.held() as state:
             self._act(state.eof(time.monotonic(), self._incarnation))
@@ -283,6 +274,37 @@ class Worker:
             shutil.rmtree(self._directory / "s" / workspace, ignore_errors=True)
         shutil.rmtree(self._blobs(), ignore_errors=True)
         return 0
+
+    def _listen(self, lease: float | None) -> None:
+        """Take the run's frames until its stdin ends, a frame does not read, or nothing came for
+        `lease` seconds (None: no lease)."""
+        came: queue.Queue[dict[str, Any] | Exception | None] = queue.Queue()
+
+        def read() -> None:
+            try:
+                while (frame := frames.read_frame(self.inp)) is not None:
+                    came.put(frame)
+                came.put(None)
+            except (OSError, ValueError) as exc:
+                came.put(exc)
+
+        threading.Thread(target=read, daemon=True).start()
+        heard = time.monotonic()
+        while True:
+            try:
+                item = came.get(timeout=TICK_S)
+            except queue.Empty:
+                if lease is not None and time.monotonic() - heard > lease:
+                    self.send({"t": "error", "message": f"the worker heard nothing from the run for {lease:g} s: it stops its launches"})
+                    return
+                continue
+            if item is None:
+                return
+            if isinstance(item, Exception):
+                self.send({"t": "error", "message": f"the worker could not read a frame: {item}"})
+                return
+            heard = time.monotonic()
+            self._take(item)
 
     def _blobs(self) -> Path:
         """The contents the run put on this connection: a connection of its own does not share them."""

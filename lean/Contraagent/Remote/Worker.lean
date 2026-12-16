@@ -8,11 +8,11 @@ which it refuses, when it asks the host's operating system to stop a launch's pr
 (`SIGTERM`, then `SIGKILL`), and when it tells its connection that a launch ended.
 
 The workers of one run on one host keep one file (`WorkerState.records`), which a worker reads
-and writes under the file's lock: each launch it started, by its connection's number
-(`incarnation`), its launch number, its working directory and its process group. A worker
-that starts takes the file over (`current`), and stops every group the file names that is
-still alive: those of a worker before it whose connection was cut, or that was killed. A
-worker starts a launch only for the worker that holds the file, only while its connection is
+and writes under the file's lock: each launch it started, by its worker's number
+(`incarnation`, which the file gives each worker that starts: `fresh`), its launch number, its
+working directory and its process group. A worker that starts takes the file over
+(`current`), and stops every group the file names that is still alive: those of a worker
+before it whose connection was cut, or that was killed. A worker starts a launch only for the worker that holds the file, only while its connection is
 open, and only in a working directory where the file names no launch; it records the launch
 as it starts the launch's group. It removes a launch from the file only once the group has
 ended, and only then tells its connection that the launch ended (`ended`): an `ended` says no
@@ -87,6 +87,12 @@ def due (now : Time) (r : WorkerRecord) : Bool :=
 end WorkerRecord
 
 namespace WorkerState
+
+/-- `fresh()`: the number that a worker takes as it starts: above the number of the worker that
+holds the file, of each whose connection ended, of each that was asked for a launch, and of
+each that a record names. -/
+def fresh (s : WorkerState) : Nat :=
+  (s.current :: s.closed ++ s.seen.map (·.1) ++ s.records.map (·.incarnation)).foldr max 0 + 1
 
 /-- `start()` of worker `inc`: it takes the file over and kills every group the file names
 that is alive. -/

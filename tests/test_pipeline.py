@@ -4,6 +4,8 @@ import errno
 import json
 import logging
 import os
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -17,7 +19,7 @@ from contraagent._internal.backends.omp import wire as omp_trace
 from contraagent._internal.platform import processes
 from contraagent._internal.runs import layout
 from contraagent.backends import Backend, Launch, LaunchResult, QuotaRefusal, Stop, register_normalizer
-from contraagent.config import Route
+from contraagent.config import Limits, Route
 from contraagent.engine import CursorStore, RetryingRunner, Router, RoutingPlan, Run, TaskAdapter
 from contraagent.monitor import Monitor
 
@@ -365,6 +367,52 @@ def test_a_resumed_run_removes_the_in_flight_markers_an_earlier_attempt_left(tmp
     assert list((resumed.dir / layout.INFLIGHT).iterdir()) == []
     assert Monitor(resumed.runs_dir).procs("r1")["python_tasks"] == []
     resumed.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX process group")
+def test_a_launch_names_its_agent_s_process_group_in_its_task_s_marker(tmp_path):
+    from contraagent._internal.backends.process import run_process
+    from contraagent._internal.execution.run import _Marking
+
+    run = Run("r1", tmp_path / "runs", log=lambda line: None)
+    seen: list[dict] = []
+
+    class Launching:
+        def run(self, task: Task):
+            launch = Launch(prompt="", cwd=tmp_path, limits=Limits(timeout_s=20))
+            code = "import time; time.sleep(0.5)"
+            marker = run.dir / layout.task_entry(layout.INFLIGHT, task.key)
+            threading.Timer(0.3, lambda: seen.append(json.loads(marker.read_text()))).start()
+            run_process([sys.executable, "-c", code], dict(os.environ), launch)
+
+    _Marking(Launching(), run._mark_started, on_refused=lambda r: None, note=run._note_group).run(Task("write", key="w", unit="u"))
+    [group] = seen[0]["groups"]
+    assert isinstance(group["pgid"], int) and group["start"] is not None
+    run.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX process group")
+def test_a_resume_stops_the_agents_an_earlier_attempt_left_before_it_starts_a_task(tmp_path):
+    run = Run("r1", tmp_path / "runs", log=lambda line: None)
+    stubborn = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print(flush=True); time.sleep(60)"
+    plain = "import time; print(flush=True); time.sleep(60)"
+    left = [subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, start_new_session=True) for code in (stubborn, plain)]
+    try:
+        for p in left:
+            assert p.stdout is not None and p.stdout.readline() == b"\n"  # ready
+        groups = [{"pgid": p.pid, "start": processes.start_ticks(p.pid)} for p in left]
+        inflight_marker(run, "agent:cut", pid=os.getpid(), start_ticks=processes.start_ticks(os.getpid()), groups=groups)
+        run.close()  # the earlier attempt ended without stopping its agents, as a process killed outright does
+        resumed = Run("r1", tmp_path / "runs", log=lambda line: None)
+        assert [p.wait(timeout=1) for p in left] == [-signal.SIGKILL, -signal.SIGTERM]
+        resumed.close()
+    finally:
+        for p in left:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+            if p.stdout is not None:
+                p.stdout.close()
 
 
 def test_python_tasks_are_checked_by_contracts(tmp_path):

@@ -274,7 +274,13 @@ Nothing else comes back. A launch that the run ends itself leaves the run's file
 were: one past its deadline (`timeout_s` and the worker's `grace_s`), one whose task was
 cancelled, and one whose connection was cut. The run gives such a launch its stop
 (`timeout`, `launch_failed`) without the worker's word, and takes no output and no change of
-it.
+it. Such a launch still returns to its task, which may then start its next attempt on any
+route, only once the worker has said that no process of the launch is alive, or, when the
+connection was cut, once the worker of the next connection has said hello. When the
+worker's host is out of reach, no hello comes: the launch returns once the worker's lease and
+`kill_grace_s` have passed since the cut. The run writes to the worker at least four times
+within the lease (30 seconds), and a worker that hears nothing for its lease stops its
+launches as it does when its connection ends, so by then it has killed what was left.
 
 ## What a worker does not do
 
@@ -307,8 +313,11 @@ decides. Whatever the worker sends:
 That no process of a launch is left on the worker's host holds while the coding agent cannot
 reach the worker: it cannot stop the worker's process, change its file of records or write to
 its connection. The worker stops every process group it started when its connection ends,
-and a worker that starts stops what a worker before it of the same run left. Two setups give
-the worker that ground:
+and a worker that starts stops what a worker before it of the same run left and says hello
+only once none of it is alive. A launch ends once no process of its group is alive, a command
+that its coding agent left running included. A process that leaves its group (a session of its
+own) is held only by a confined launch's PID namespace. Two setups give the worker that
+ground:
 
 - A container that the command starts for the run (`docker run --rm -i ... contraagent
   worker`): the worker is its first process, and the container ends with it.
@@ -324,4 +333,6 @@ agent starts on its own can outlive the connection, and only the run's side hold
 (30 seconds); `kill_grace_s`, how long the run waits for the worker to stop a launch it
 ended, a deadline or a cancel, before it cuts the connection (30); `start_timeout_s`, how
 long the worker may take to answer once its command starts (120). A connection that was cut
-is not used again: the next launch starts the worker's command again.
+is not used again: the next launch starts the worker's command again. The lease rests on
+`kill_grace_s` being longer than the worker's own wait before it kills a group (10 seconds),
+and on the clocks of the two hosts running at nearly the same rate.

@@ -3,16 +3,26 @@
 call file asks for and prints a stream-json result. With FAKE_AGENT_SLEEP it first writes its pid
 to FAKE_AGENT_PID and sleeps that many seconds; FAKE_AGENT_WRITE ("path=text;...") writes files
 in its working directory; with FAKE_AGENT_BAD its output is off its schema; with FAKE_AGENT_LINK it
-then puts, in the place of its output's directory, a link to that path."""
+then puts, in the place of its output's directory, a link to that path. FAKE_AGENT_BACKGROUND
+names a file to which it writes the pid of a command it starts and leaves running, in its own
+group; FAKE_AGENT_TERM_S: asked to stop (SIGTERM), it takes that many seconds to end."""
 
 import json
 import os
+import signal
+import subprocess
 import sys
 import time
 
 if "--version" in sys.argv:
     print("2.1.300 (Claude Code)")
     sys.exit(0)
+if os.environ.get("FAKE_AGENT_TERM_S"):
+    signal.signal(signal.SIGTERM, lambda *_: (time.sleep(float(os.environ["FAKE_AGENT_TERM_S"])), sys.exit(143)))
+if os.environ.get("FAKE_AGENT_BACKGROUND"):
+    left = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with open(os.environ["FAKE_AGENT_BACKGROUND"], "w") as f:
+        f.write(str(left.pid))
 if os.environ.get("FAKE_AGENT_SLEEP"):
     with open(os.environ["FAKE_AGENT_PID"], "w") as f:
         f.write(str(os.getpid()))

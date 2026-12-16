@@ -13,9 +13,10 @@ A row is of an attempt that finished. An attempt that began and did not finish, 
 the run's process ended, leaves no row, and may leave a part of its work in the task's
 output file. It leaves its in-flight marker (`inflight/<key>.json`), which holds how many
 rows the journal held when the task started (`journal_rows`): `unfinished_keys` reads
-which tasks were left so. A marker is on disk before its task starts (`Run`), and the task
-does not start when it cannot be written. The other records are not flushed: the monitor
-alone reads them.
+which tasks were left so. It names the process group of each agent its launches started on
+this host (`groups`), which a resume stops before it starts a task (`Run._stop_left`). A
+marker is on disk before its task starts (`Run`), and the task does not start when it cannot
+be written. The other records are not flushed: the monitor alone reads them.
 """
 
 from __future__ import annotations
