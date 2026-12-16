@@ -91,6 +91,15 @@ TASK_KEYS = (*TASK_ROUTING_KEYS, *TASK_TABLE_KEYS, *TASK_ATTEMPT_KEYS, *NOTICE_K
 
 #: The keys of a worker's table (`[workers.<name>]`).
 WORKER_KEYS = ("command", "exclude", "read", "network", "grace_s", "kill_grace_s", "start_timeout_s")
+#: How long a worker waits after it asks a launch's process group to stop before it kills the
+#: group, and how often it looks at its clock, in seconds (`remote/serve.py`).
+WORKER_KILL_AFTER_S = 10.0
+WORKER_TICK_S = 0.25
+#: The least `kill_grace_s` of a worker's table: the worker's wait before it kills, and two of its
+#: looks at its clock. After a lost connection the run waits the lease and `kill_grace_s`, by when
+#: the worker, which heard nothing for its lease, has asked the launch's group to stop and killed
+#: it; the transport's delay and the drift of the two clocks come on top.
+MIN_KILL_GRACE_S = WORKER_KILL_AFTER_S + 2 * WORKER_TICK_S
 
 #: The keys of a kind's confinement (`[tasks.<kind>.confinement]`).
 CONFINEMENT_KEYS = ("read", "write", "network")
@@ -591,6 +600,12 @@ class PipelineConfig:
                     continue
                 if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
                     raise ConfigError(f"{where}.{key} = {value!r} is not a number of seconds, 0 or more")
+                if key == "kill_grace_s" and value < MIN_KILL_GRACE_S:
+                    raise ConfigError(
+                        f"{where}.kill_grace_s = {value!r} is shorter than a worker takes to stop a launch: it waits"
+                        f" {WORKER_KILL_AFTER_S:g} seconds before it kills a launch's processes, and looks at its clock every"
+                        f" {WORKER_TICK_S:g} seconds, so kill_grace_s is at least {MIN_KILL_GRACE_S:g}"
+                    )
                 times[key] = float(value)
             out[name] = WorkerSpec(name, tuple(command), tuple(exclude), read=tuple(read), network=tuple(network), **times)
         return out

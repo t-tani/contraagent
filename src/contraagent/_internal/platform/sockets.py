@@ -4,19 +4,28 @@ one request for each connection.
 A launch on a worker sends its requests to the run this way (`remote/requests.py`): contraagent's
 MCP server (`contraagent call serve`) and `contraagent notice take` with `ask`, the notice hook
 (`backends/notice_hooks/notice.py`) with the same lines and the standard library alone.
+
+`ask` gives each request an id of its own (`id`). A worker that waited too long for the run's
+reply says to send the request again (`again`); `ask` sends it again with the same id, which the
+worker relays to the run once, so a request that the run recorded is not recorded twice.
 """
 
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
+import secrets
 import socket
+import sys
+import time
 from collections.abc import Generator
 from typing import Any
 
-#: The longest path a Unix socket's address holds, in bytes.
-UNIX_PATH_MAX = 107
+#: The longest path a Unix socket's address holds, in bytes: its `sun_path` less the closing
+#: zero (108 bytes on Linux, 104 on macOS and the BSDs).
+UNIX_PATH_MAX = 107 if sys.platform.startswith("linux") else 103
 #: The longest line a reader takes.
 MAX_LINE = 16 * 1024 * 1024
 #: How long `ask` waits for a reply, in seconds.
@@ -26,11 +35,15 @@ WAIT_S = 120.0
 @contextlib.contextmanager
 def address(path: str) -> Generator[str]:
     """`path` as a Unix socket's address takes it: through a descriptor of its directory when it
-    is longer than an address may be (on Linux, by `/proc/self/fd`)."""
+    is longer than an address may be, on Linux (by `/proc/self/fd`). Elsewhere such a path raises
+    `OSError` (`ENAMETOOLONG`)."""
     if len(os.fsencode(path)) <= UNIX_PATH_MAX:
         yield path
         return
-    fd = os.open(os.path.dirname(path), os.O_PATH | os.O_CLOEXEC)
+    o_path = getattr(os, "O_PATH", None)
+    if not sys.platform.startswith("linux") or o_path is None:
+        raise OSError(errno.ENAMETOOLONG, f"a socket's path is longer than the {UNIX_PATH_MAX} bytes an address holds here", path)
+    fd = os.open(os.path.dirname(path), o_path | os.O_CLOEXEC)
     try:
         yield f"/proc/self/fd/{fd}/{os.path.basename(path)}"
     finally:
@@ -57,9 +70,22 @@ def write_line(sock: socket.socket, value: dict[str, Any]) -> None:
 
 
 def ask(path: str, request: dict[str, Any], wait_s: float = WAIT_S) -> dict[str, Any]:
-    """Send `request` to the socket at `path` and return its reply, a JSON object. `OSError` when
-    the socket cannot be reached or closes with no reply; `ValueError` for a reply that is not an
-    object."""
+    """Send `request` to the socket at `path`, with an id of its own, and return its reply, a JSON
+    object; while the reply says to send it again (`again`), send it again with the same id,
+    within `wait_s` in all. `OSError` when the socket cannot be reached or closes with no reply,
+    and `TimeoutError` when no reply comes within `wait_s`; `ValueError` for a reply that is not
+    an object."""
+    request = {**request, "id": request.get("id") or secrets.token_hex(16)}
+    deadline = time.monotonic() + wait_s
+    while (left := deadline - time.monotonic()) > 0:
+        reply = _exchange(path, request, left)
+        if "again" not in reply:
+            return reply
+    raise TimeoutError(errno.ETIMEDOUT, f"no reply within {wait_s:g} s", path)
+
+
+def _exchange(path: str, request: dict[str, Any], wait_s: float) -> dict[str, Any]:
+    """One request on a connection of its own to the socket at `path`, and its reply."""
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(wait_s)
         with address(path) as where:

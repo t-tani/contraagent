@@ -14,6 +14,7 @@ from typing import Annotated, Any, Literal, Union
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, TypeAdapter
 
 from contraagent._internal.backends.credentials import AnyCredential
+from contraagent._internal.routing.config import MIN_KILL_GRACE_S, WORKER_KILL_AFTER_S, WORKER_TICK_S
 from contraagent._internal.routing.kind_config import (
     MAX_CONTINUATIONS_LIMIT,
     MAX_CORRECTIONS_LIMIT,
@@ -113,7 +114,13 @@ class WorkerTable(_Table):
     network: list[NetworkName] | None = Field(None, description="the names every confined launch may connect to, besides its confinement's")
     grace_s: float | None = Field(None, ge=0, description="seconds past a launch's timeout_s the run waits for the worker's end (30)")
     kill_grace_s: float | None = Field(
-        None, ge=0, description="seconds the run waits for the worker to stop a launch it ended, before it cuts the connection (30)"
+        None,
+        ge=MIN_KILL_GRACE_S,
+        description=(
+            "seconds the run waits for the worker to stop a launch it ended, before it cuts the connection (30); at least"
+            f" {MIN_KILL_GRACE_S:g}, the {WORKER_KILL_AFTER_S:g} seconds a worker waits before it kills a launch's processes"
+            f" and two of its {WORKER_TICK_S:g}-second looks at its clock"
+        ),
     )
     start_timeout_s: float | None = Field(None, ge=0, description="seconds the worker may take to answer once its command starts (120)")
 

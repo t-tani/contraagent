@@ -288,7 +288,7 @@ def _pipeline(tmp_path: Path, cache: Path, *left_out: str) -> tuple[Pipeline, Pa
     (tmp_path / "host-secret.txt").write_text("host")
     config = PipelineConfig(
         {
-            "workers": {"box": {"command": _worker(cache, *left_out), "grace_s": 5, "kill_grace_s": 5}},
+            "workers": {"box": {"command": _worker(cache, *left_out), "grace_s": 5, "kill_grace_s": 11}},
             "credentials": {"key": {"type": "api_key", "provider": "anthropic", "key": "env:NO_SUCH_KEY"}},
             "tasks": {
                 "fix": {

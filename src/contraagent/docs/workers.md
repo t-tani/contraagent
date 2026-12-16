@@ -251,10 +251,16 @@ environment), through which contraagent's MCP server and notice hooks send these
 the run. The run records each one in its own logs before it replies, as the session it sent the
 launch as: the agent names no task and no session. A request that comes once the launch has
 ended, or once the connection has ended, is refused and records nothing, and the tool tells the
-agent so. When the worker reports that the launch ended,
+agent so. Each request has an id of its own. When the run's reply does not reach the worker
+within 30 seconds, the request is sent again with the same id, for two minutes at most; the
+worker sends it to the run once, and gives each sending the run's one reply, so a row is
+never emitted twice. When the worker reports that the launch ended,
 the task's output file comes back to the run's `out/`, and the run checks it there. A
 correction round, or a continuation round, runs in the same copy, in the session of the
-round before it.
+round before it. A worker removes its copies as it ends, so a round that comes on a later
+connection, after a cut, finds no copy: it runs as a session of its own instead, in a copy made
+afresh of the working directory as it is then, told the task's prompt before the round's own.
+What the earlier rounds changed in the lost copy does not come back.
 
 A run records where each attempt ran: its journal row, each of its hops and each line of
 `launches.jsonl` name the worker (`worker`), empty for this host. In a run where an attempt
@@ -289,6 +295,10 @@ worker's host is out of reach, no hello comes: the launch returns once the worke
 `kill_grace_s` have passed since the cut. The run writes to the worker at least four times
 within the lease (30 seconds), and a worker that hears nothing for its lease stops its
 launches as it does when its connection ends, so by then it has killed what was left.
+Neither side waits for the other to read what it writes: a worker whose run reads nothing
+still keeps its lease and its kills, and a run whose worker reads nothing still ends each
+launch by its deadline. A frame that makes no progress for the lease ends the connection on
+either side.
 
 When the run is stopped while such a launch waits, the launch goes on waiting. When the
 run's process ends first, the task's in-flight marker (`inflight/<key>.json`) holds the time
@@ -352,5 +362,7 @@ agent starts on its own can outlive the connection, and only the run's side hold
 ended, a deadline or a cancel, before it cuts the connection (30); `start_timeout_s`, how
 long the worker may take to answer once its command starts (120). A connection that was cut
 is not used again: the next launch starts the worker's command again. The lease rests on
-`kill_grace_s` being longer than the worker's own wait before it kills a group (10 seconds),
-and on the clocks of the two hosts running at nearly the same rate.
+`kill_grace_s` covering the worker's own wait before it kills a group (10 seconds), and on
+the clocks of the two hosts running at nearly the same rate. A worker's table takes no
+`kill_grace_s` below 10.5 seconds: that wait, and two of the worker's looks at its clock,
+which it takes every quarter of a second; the delay of the link comes on top.

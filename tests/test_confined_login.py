@@ -246,7 +246,7 @@ def _run(tmp_path: Path, cache: Path, refreshed: dict) -> tuple[Path, dict]:
     worker = ["env", f"XDG_CACHE_HOME={cache}", f"ATTEMPT_LOGIN_SOURCE={source}", sys.executable, str(HERE / "confined_worker.py")]
     config = PipelineConfig(
         {
-            "workers": {"box": {"command": worker, "grace_s": 5, "kill_grace_s": 5}},
+            "workers": {"box": {"command": worker, "grace_s": 5, "kill_grace_s": 11}},
             "credentials": {"login": {"type": "subscription"}},
             "tasks": {
                 "fix": {"agent": "stub", "worker": "box", "credential": "login", "confinement": {"read": ["docs/**"], "write": ["src"]}}

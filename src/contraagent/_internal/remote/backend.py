@@ -26,9 +26,13 @@ reach the run through the worker (`requests.py`), which the run records as the s
 the launch as, in its own logs, as for a launch on its host.
 
 A copy is made afresh for a launch that starts a session; a launch that resumes one (a
-correction or a continuation round) runs in the copy of the launch it resumes. Credentials are
-the worker's: `ambient` is the login of the worker's host, and a secret's `env:` and `file:`
-name the worker's environment and files.
+correction or a continuation round) runs in the copy of the launch it resumes. A worker removes
+its copies as it ends, so a round that resumes a session on a later connection finds no copy:
+the worker refuses it (`Outcome.gone`), and the round runs as a session of its own instead, in
+a copy made afresh of the working directory as it is, told the task's prompt before the round's
+own. What the earlier rounds changed in the lost copy never comes back. Credentials are the
+worker's: `ambient` is the login of the worker's host, and a secret's `env:` and `file:` name
+the worker's environment and files.
 """
 
 from __future__ import annotations
@@ -141,6 +145,9 @@ class RemoteBackend(Backend):
         self._reported: dict[str, list[Reported] | None] = {}
         #: The copy each task's hop runs in, by launch label.
         self._copy_of: dict[str, str] = {}
+        #: The launch each resumed session started with, and what its rounds have cost so far, by
+        #: launch label: a round whose copy is gone runs as a session of its own from them.
+        self._started: dict[str, tuple[Launch, float | None]] = {}
 
     def argv(self, launch: Launch) -> list[str]:
         return self.inner.argv(launch)
@@ -157,7 +164,10 @@ class RemoteBackend(Backend):
         return self.inner.resumable(launch)
 
     def resumed(self, launch: Launch, prior: LaunchResult, prompt: str) -> Launch | None:
-        return self.inner.resumed(launch, prior, prompt)
+        nxt = self.inner.resumed(launch, prior, prompt)
+        if nxt is not None:
+            self._started[launch.label] = (launch, prior.cost_usd)
+        return nxt
 
     def discard_session(self, launch: Launch, session_id: str) -> None:
         return None  # the session is the worker's, removed with its copy
@@ -169,6 +179,27 @@ class RemoteBackend(Backend):
         return self.inner.confined(launch)
 
     def run(self, launch: Launch) -> LaunchResult:
+        result, gone = self._on_worker(launch)
+        started = self._started.get(launch.label) if gone else None
+        if started is None:
+            return result
+        first, so_far = started  # the copy it resumes in is gone: a session of its own, told what it needs
+        alone = dataclasses.replace(
+            launch,
+            prompt=f"{first.prompt}\n\n{launch.prompt}",
+            resume=None,
+            preamble=first.preamble,
+            context_files=first.context_files,
+            prompt_via_stdin=first.prompt_via_stdin,
+        )
+        result, _ = self._on_worker(alone)
+        if self.cost_is_session_total and result.cost_usd is not None and so_far is not None:
+            result.cost_usd += so_far  # as a round of the session would report it: the earlier rounds' included
+        return result
+
+    def _on_worker(self, launch: Launch) -> tuple[LaunchResult, bool]:
+        """Run `launch` on the worker: its result, and whether the worker refused it because the
+        copy it resumes in is gone."""
         started_at, t0 = now_iso(), time.monotonic()
         fresh = launch.resume is None
         with self._copies_lock:
@@ -207,10 +238,13 @@ class RemoteBackend(Backend):
             for rel, local in returns.items():
                 if rel in outcome.files:
                     _bring_back(local, outcome.files[rel])
+            if outcome.gone and not fresh:  # nothing of the lost copy comes back
+                self._mirror.copies.pop(workspace, None)
+                return dataclasses.replace(outcome.result, label=launch.label, worker=self.worker.name), True
             self._reported[workspace] = outcome.changes
-            return dataclasses.replace(outcome.result, label=launch.label, worker=self.worker.name)
+            return dataclasses.replace(outcome.result, label=launch.label, worker=self.worker.name), False
         self._reported[workspace] = None  # nothing of a launch the run ended comes back
-        return self._ended_here(launch, outcome, started_at, t0)
+        return self._ended_here(launch, outcome, started_at, t0), False
 
     def settle(self, launch: Launch, kept: bool) -> str:
         """Write back the changes the worker reported of the hop's copy, under the task's
@@ -348,6 +382,7 @@ def _ship_tree(launch: Launch, copy: _Copy, put: Callable[[bytes], str], files: 
     runs = [Path(d).resolve() for d in (launch.out_dir.parent if launch.out_dir is not None else None,) if d is not None]
     shown = launch.confinement
     reads = covered(shown.read if shown is not None else ())
+    sent = {str(f[0]) for f in files}
     before: dict[str, str] = {}
     for top, dirs, names in os.walk(cwd):
         here = Path(top)
@@ -367,7 +402,8 @@ def _ship_tree(launch: Launch, copy: _Copy, put: Callable[[bytes], str], files: 
                 continue  # a file the confinement hides does not leave this host
             data = path.read_bytes()
             sha = put(data)
-            files.append([copy.rel(path), sha, path.stat().st_mode & 0o777])
+            if copy.rel(path) not in sent:  # an input file under it is in the frame already
+                files.append([copy.rel(path), sha, path.stat().st_mode & 0o777])
             before[rel] = sha
     return before
 

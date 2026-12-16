@@ -14,13 +14,21 @@ of a launch's coding agent, with the launch's number and the request's, `request
 A worker runs where a task's coding agent has a shell, so what comes from it is read as
 anything: `read_frame` takes a line of JSON, an object with a `t`, or nothing; the reader of a
 frame checks the fields it uses.
+
+Each side writes its frames through a `Writer`: a thread of its own writes them in the order
+they were sent, so a side whose reader at the other end takes nothing (a stalled link, a host
+that stopped) still keeps its own clock: its deadlines, its lease and its kills. A write that
+makes no progress for the writer's bound ends the connection.
 """
 
 from __future__ import annotations
 
 import base64
+import collections
 import dataclasses
 import json
+import threading
+import time
 from pathlib import Path
 from typing import IO, Any
 
@@ -45,10 +53,125 @@ def decode(text: object) -> bytes:
     return base64.b64decode(text.encode("ascii"), validate=True)
 
 
+def line_of(frame: dict[str, Any]) -> bytes:
+    """`frame` as one line, its newline included."""
+    return json.dumps(frame, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
+
+
 def write_frame(out: IO[bytes], frame: dict[str, Any]) -> None:
     """`frame` as one line on `out`, flushed."""
-    out.write(json.dumps(frame, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n")
+    out.write(line_of(frame))
     out.flush()
+
+
+#: How long a write of a frame may make no progress before the side that writes it ends the
+#: connection, in seconds, when no lease bounds it (`Writer`).
+WRITE_S = 30.0
+#: The bytes of frames a `Writer` holds unwritten before a sender that may wait waits.
+QUEUED = 32 * 1024 * 1024
+#: The bytes a `Writer` writes at once: its progress is counted by them.
+CHUNK = 64 * 1024
+
+
+class Writer:
+    """The frames one side of a connection writes to `out`, in the order they were sent, by a
+    thread of its own: `send` never waits for the reader at the other end, only, when asked to
+    (`wait`), for room while more than `QUEUED` bytes wait. A write that makes no progress for
+    `bound_s` seconds is stuck (`stuck`): the writer ends, and the side ends the connection. A
+    writer also ends when `out` refuses a write, and at `close`; it then takes no frame."""
+
+    def __init__(self, out: IO[bytes], bound_s: float) -> None:
+        #: The raw stream under a buffered one: a write that never returns holds no lock of it.
+        self._out: Any = getattr(out, "raw", out)
+        self.bound_s = bound_s
+        self._lines: collections.deque[bytes] = collections.deque()
+        self._queued = 0
+        self._state = threading.Condition()
+        #: When the write under way last made progress; None while none is under way.
+        self._since: float | None = None
+        self._ended = False
+        self._jammed = False
+        threading.Thread(target=self._write, daemon=True).start()
+
+    def send(self, frame: dict[str, Any], wait: bool = False) -> bool:
+        """Queue `frame` to be written; False once the writer has ended. `wait`: first wait while
+        more than `QUEUED` bytes wait to be written, until the writer ends or is stuck."""
+        line = line_of(frame)
+        with self._state:
+            while wait and self._queued and self._queued + len(line) > QUEUED and not self._ended:
+                if self._stuck(time.monotonic()):
+                    return False
+                self._state.wait(0.25)
+            if self._ended:
+                return False
+            self._lines.append(line)
+            self._queued += len(line)
+            self._state.notify_all()
+        return True
+
+    def ended(self) -> bool:
+        """Whether the writer has ended: `out` refused a write, a write was stuck, or `close`."""
+        with self._state:
+            return self._ended
+
+    def stuck(self) -> bool:
+        """Whether a write has made no progress for `bound_s`: then the writer has ended."""
+        with self._state:
+            return self._stuck(time.monotonic())
+
+    def _stuck(self, now: float) -> bool:
+        if not self._jammed and self._since is not None and now - self._since > self.bound_s:
+            self._jammed = True
+            self._end()
+        return self._jammed
+
+    def flush(self, timeout_s: float) -> bool:
+        """Wait until every frame sent is written, at most `timeout_s`; whether they were."""
+        deadline = time.monotonic() + timeout_s
+        with self._state:
+            while self._queued and not self._ended and not self._stuck(time.monotonic()):
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return False
+                self._state.wait(min(left, 0.25))
+            return not self._queued
+
+    def close(self) -> None:
+        """End the writer: what was not written yet is not."""
+        with self._state:
+            self._end()
+
+    def _end(self) -> None:
+        self._ended = True
+        self._lines.clear()
+        self._state.notify_all()
+
+    def _write(self) -> None:
+        while True:
+            with self._state:
+                while not self._lines and not self._ended:
+                    self._state.wait()
+                if self._ended:
+                    return
+                line = self._lines.popleft()
+                self._since = time.monotonic()
+            try:
+                view = memoryview(line)
+                while view:
+                    n = self._out.write(view[:CHUNK])
+                    view = view[n or 0 :]
+                    with self._state:
+                        self._since = time.monotonic()
+                self._out.flush()
+            except (OSError, ValueError):
+                with self._state:
+                    self._since = None
+                    self._end()
+                return
+            with self._state:
+                self._queued -= len(line)
+                self._since = None
+                self._state.notify_all()
 
 
 def read_frame(inp: IO[bytes]) -> dict[str, Any] | None:
