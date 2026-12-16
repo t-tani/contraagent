@@ -5,6 +5,9 @@ or `tokensMissing`, a subagent whose spend the coding agent's output does not sh
 and agy launch. A spend cap charges such a round the cost cap it ran under and the run spend cap
 its reservation; a killed Claude Code launch was charged 0. Its `charged` row in `spend.jsonl` says
 `"unknown": true`, as do the rows a resume writes for the launches an earlier invocation's end cut.
+A launch that started no process (the run is stopping, its task was cancelled, or its command
+could not start) is no such round: its result reports a cost of 0, and the spend caps charge it
+nothing.
 A total over rounds, hops, attempts, tasks or a run holds the costs reported in `cost_usd` and
 counts the rounds that reported none in a new `cost_unknown` (`LaunchResult`, `Hop`, journal and
 launch rows, `RunReport.summary`, the monitor's `RunSummary`, `ModelUsage`, `TrendTotals`,

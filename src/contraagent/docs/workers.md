@@ -304,7 +304,9 @@ When the run is stopped while such a launch waits, the launch goes on waiting. W
 run's process ends first, the task's in-flight marker (`inflight/<key>.json`) holds the time
 of the cut and the time until which the launch must wait (`lost`), and a resume of the run
 starts that task, on any route, no earlier. The task holds its slot while it waits, and the
-other tasks go on. A process that is killed outright while a launch runs on a connection that
+other tasks go on. A run that resumes from that run (`resume_from`) reads the time there and
+waits for it too, but writes it nowhere of its own: when its process ends while it waits, a
+resume of it starts the task with no wait. A process that is killed outright while a launch runs on a connection that
 is not cut leaves no such time: the worker stops the launch once its connection ends, and a
 resume may start the task on another route before that.
 

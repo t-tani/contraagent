@@ -151,6 +151,13 @@ catalogue prices every OpenAI model at 0, so the hop is refused under a spend ca
 prices opencode's free models at 0, and a model of a gateway whose provider opencode does not
 know. pi with the same ChatGPT login, Claude Code and omp report the models' list prices.
 
+A model of Claude's that is newer than the price table of the Claude Code CLI that runs it is
+not refused before it launches: its name is one of Claude's, and Claude Code says that it has
+no price for the model only as the launch ends. Until then, Claude Code holds the launch to its
+cost cap at a price it estimates, so the launch may spend more than its cost cap when that
+price is lower than the real one. The round's cost is then unknown, and a spend cap is charged
+as for any round of unknown cost.
+
 `max_emitted` (in a task table or `agent_task(...)`) caps the rows a task of a kind that
 emits rows may emit, its hops and attempts in one invocation of the run together; a Python
 task's kind takes it from `@python_task(max_emitted=)` alone. `max_asks` (in a task table or
