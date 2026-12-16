@@ -474,6 +474,44 @@ def test_a_resume_stops_the_agents_an_earlier_attempt_left_before_it_starts_a_ta
                 p.stdout.close()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX process group")
+def test_a_run_resumed_from_another_stops_the_agents_that_run_left_and_waits_out_its_lost_launches(tmp_path):
+    # The new run runs the earlier run's unfinished tasks again in the same working directory:
+    # their agents stop first, and a task whose launch on a worker was lost waits out its lease.
+    from contraagent._internal.execution.resume_from import EarlierRun
+    from contraagent._internal.runs.times import iso_of
+
+    runs = tmp_path / "runs"
+    run = Run("r1", runs, log=lambda line: None)
+    left = subprocess.Popen(
+        [sys.executable, "-c", "import time; print(flush=True); time.sleep(60)"], stdout=subprocess.PIPE, start_new_session=True
+    )
+    try:
+        assert left.stdout is not None and left.stdout.readline() == b"\n"  # ready
+        me = {"executor": "agent", "journal_rows": 0, "pid": os.getpid(), "start_ticks": processes.start_ticks(os.getpid())}
+        inflight_marker(run, "agent:cut", **me, groups=[{"pgid": left.pid, "start": processes.start_ticks(left.pid)}])
+        until = time.time() + 1.5
+        lost = {"worker": "far", "at": iso_of(time.time(), "milliseconds"), "until": iso_of(until, "milliseconds")}
+        inflight_marker(run, "agent:far", **me, lost=lost)
+        run.close()  # killed outright: its agent group is left, and so is the launch on the worker
+        earlier = EarlierRun(runs, "r1")
+        assert {"agent:cut", "agent:far"} <= earlier.unfinished  # the new run runs them again
+        new = Run("r2", runs, fresh=True, resumed_from=earlier.info, log=lambda line: None)
+        earlier.copy_into(new.dir)
+        try:
+            assert left.wait(timeout=1) == -signal.SIGTERM
+            new._wait_lost(Task("prepare", key="agent:far"))  # as `_Marking` does before the task starts
+            assert time.time() >= until - 0.01
+        finally:
+            new.close()
+    finally:
+        if left.poll() is None:
+            left.kill()
+            left.wait()
+        if left.stdout is not None:
+            left.stdout.close()
+
+
 def test_python_tasks_are_checked_by_contracts(tmp_path):
     from contraagent._internal.dispatch import make_python_task
     from contraagent.engine import InputContract, OutputContract

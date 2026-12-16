@@ -35,7 +35,10 @@ over, and a resume of it, or a run that resumes from it, skips that work again, 
 order an `Arrivals` of the earlier run recorded while its items are of the attempts it took over.
 
 What the tasks left in the working directory is not copied: a run that resumes from
-another works in the working directory as it is, as a resume does. Transcripts and
+another works in the working directory as it is, as a resume does. As it starts, it stops the
+agents that the earlier run's in-flight markers name, and a task whose launch on a worker the
+earlier run lost the connection of starts no earlier than a resume of that run would start it
+(`Run._stop_left`). Transcripts and
 launches stay in the earlier run directory. A task that flow code or a person sent notices
 or answers there is skipped by the same rule: the notices that flow code sends it again in the
 new run reach a life that ended. One whose id the life its copied row names (`notices_life`)
