@@ -1,1 +1,0 @@
-The notices of flow code that the run decides at a task's end, after their append failed, are decided in the order sent, as the append would have decided them: of two notices with one id and two texts, the second is refused `reused`.

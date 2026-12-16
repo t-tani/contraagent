@@ -64,9 +64,9 @@ neither emit rows nor ask, and it loads no hook, so it is handed only the
 [notices](tasks.md#notices) sent before it starts.
 
 The `ask` tool returns at once, so no agent's time limit for a tool call applies to it. A task
-whose question has no answer yet ends its turn, and its session resumes in an answer round once
-the answer comes, on the route it ran on, unless that route's credential rests by then
-([tasks](tasks.md#what-the-coding-agent-does)). Each coding agent resumes its
+whose question has no answer yet ends its turn, and its session resumes in an
+[answer round](tasks.md#what-the-coding-agent-does) once the answer comes, on the route it
+ran on, unless that route's credential rests by then. Each coding agent resumes its
 session as the row above says. A resumed session reads its conversation again, so an answer
 round costs the input tokens of the conversation so far, a part of them at the price of cached
 input when the model's provider still holds the conversation in its prompt cache. The session that

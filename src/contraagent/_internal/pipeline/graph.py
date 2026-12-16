@@ -254,7 +254,7 @@ class Pending[Out]:
             )
         driver = self._graph.driver
         if driver is None:
-            raise RuntimeError(f"{self.key}: emitted rows are read in an async flow that Pipeline.run runs")
+            raise RuntimeError(f"{self.key}: emitted rows can be read only in an async flow that Pipeline.run runs")
         return driver.iterate(self)
 
     def asks(self) -> Asks[Any]:
@@ -288,7 +288,7 @@ class Pending[Out]:
             )
         driver = self._graph.driver
         if driver is None:
-            raise RuntimeError(f"{self.key}: questions are read in an async flow that Pipeline.run runs")
+            raise RuntimeError(f"{self.key}: questions can be read only in an async flow that Pipeline.run runs")
         return driver.iterate_asks(self)
 
     def notify(self, text: str, *, id: str | None = None) -> SentNotice:
@@ -328,7 +328,7 @@ class Pending[Out]:
             raise TypeError(f"{self.key}: a notice's id is a string with something in it, not {id!r}")
         driver = self._graph.driver
         if driver is None:
-            raise RuntimeError(f"{self.key}: notices are sent in a flow that Pipeline.run runs")
+            raise RuntimeError(f"{self.key}: notices can be sent only in a flow that Pipeline.run runs")
         return driver.notify(self._graph.task_of(self._node), text, id)
 
     def cancel(self, reason: str) -> bool:
@@ -358,14 +358,14 @@ class Pending[Out]:
             raise TypeError(f"{self.key}: a cancel's reason is a text with something in it, not {reason!r}")
         driver = self._graph.driver
         if driver is None:
-            raise RuntimeError(f"{self.key}: a task is cancelled in a flow that Pipeline.run runs")
+            raise RuntimeError(f"{self.key}: a task can be cancelled only in a flow that Pipeline.run runs")
         return driver.cancel(self.key, reason)
 
     def __await__(self) -> Generator[Any, None, Out]:
         """Wait for the task in an async flow: its checked output (`Graph.answer`)."""
         driver = self._graph.driver
         if driver is None:
-            raise RuntimeError(f"{self.key}: a Pending is awaited in an async flow that Pipeline.run runs")
+            raise RuntimeError(f"{self.key}: a Pending can be awaited only in an async flow that Pipeline.run runs")
         return driver.wait(self).__await__()
 
     def __repr__(self) -> str:

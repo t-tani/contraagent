@@ -97,7 +97,7 @@ through the monitor's API, which is public.
 | `services.jsonl` | each start and stop of a service | yes: `services.schema.json` |
 | `spend.jsonl` | what each launch round reserved of the run spend cap before it launched, and what it cost, over every invocation of the run | yes: `spend.schema.json` |
 | `arrivals.jsonl` | the order in which each `Arrivals` of the flow code gave its items, which a resume follows | yes: `arrivals.schema.json` |
-| `workers.jsonl` | each worker's hello, once per connection: its host and its canary ([Workers](workers.md#check-a-worker)) | yes: `workers.schema.json` |
+| `workers.jsonl` | each worker's hello, once per connection: its host and its [canary](workers.md#check-a-worker) | yes: `workers.schema.json` |
 | `cancels.jsonl` | each task the run cancelled, with the reason, which every later invocation keeps cancelled | yes: `cancels.schema.json` |
 | `deadlines.jsonl` | the time of each deadline flow code made, which a deadline made again on a resume takes | yes: `deadlines.schema.json` |
 | `cursor.json` | a resume cursor (`CursorStore`), when a pipeline keeps one | yes: `cursor.schema.json` |
