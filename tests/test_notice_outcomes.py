@@ -193,17 +193,20 @@ def test_a_resume_gives_a_skipped_task_s_notices_the_outcomes_its_record_holds(t
 def failing_once(monkeypatch: pytest.MonkeyPatch, what: str) -> list[str]:
     """The next append of a notices row that holds `what` fails, as on a full disk: none of the
     rows of that append is written. The texts of the rows it refused."""
-    real = notices.append_lines
     refused: list[str] = []
 
-    def append(path, lines, **kwargs):
-        lines = list(lines)
-        if not refused and any(what in line for line in lines):
-            refused.extend(lines)
-            raise OSError(28, "No space left on device")
-        return real(path, lines, **kwargs)
+    def failing(real):
+        def append(path, lines, **kwargs):
+            lines = list(lines)
+            if not refused and any(what in line for line in lines):
+                refused.extend(lines)
+                raise OSError(28, "No space left on device")
+            return real(path, lines, **kwargs)
 
-    monkeypatch.setattr(notices, "append_lines", append)
+        return append
+
+    for name in ("append_lines", "append_or_none"):
+        monkeypatch.setattr(notices, name, failing(getattr(notices, name)))
     return refused
 
 

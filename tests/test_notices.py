@@ -1,6 +1,7 @@
 """Notices: text sent to a running task, which each session of its coding agent is handed once,
 in the order sent (`runs.notices`, `contraagent notice`, the runner, each agent's hooks)."""
 
+import errno
 import json
 import os
 import subprocess
@@ -168,6 +169,28 @@ def test_each_change_is_on_disk_when_it_returns(tmp_path, monkeypatch):
         change()
         assert flushed[-1:] == [log.stat().st_size], len(read_rows(log))
     assert len(read_rows(log)) == len(changes)
+
+
+def test_a_batch_of_notices_whose_write_fails_part_of_the_way_leaves_no_row(tmp_path, monkeypatch):
+    """`notify` raises OSError when its rows cannot be written, and then none of them is a row of
+    the log: a write that a full disk cuts after its first line takes that line back too."""
+    log = tmp_path / "notices" / "t.jsonl"
+    notices.send(log, "Use base 10.", sender="person")
+    before = log.read_bytes()
+    write_all = files.write_all
+
+    def full_after_the_first_line(fd, data):
+        cut = bytes(data).index(b"\n") + 5  # the first line and a few bytes of the second
+        write_all(fd, bytes(data)[:cut])
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(files, "write_all", full_after_the_first_line)
+    with pytest.raises(OSError):
+        notices.notify(log, [(None, "Look at the tests."), (None, "Look at the docs.")])
+    monkeypatch.undo()
+    assert log.read_bytes() == before
+    assert [n.text for n in notices.read(log).notices] == ["Use base 10."]
+    assert notices.notify(log, [(None, "Look at the tests.")]) == [1]
 
 
 def test_a_notice_that_names_no_sender_is_a_person_s(tmp_path):

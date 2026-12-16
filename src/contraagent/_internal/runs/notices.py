@@ -107,7 +107,7 @@ from pathlib import Path
 from typing import Literal, Protocol, get_args
 
 from contraagent._internal.runs import files, layout, times
-from contraagent._internal.runs.files import append_lines, folder_locked, read_rows
+from contraagent._internal.runs.files import append_lines, append_or_none, folder_locked, read_rows
 
 #: Where in a session a notice is handed.
 Point = Literal["start", "resume", "turn", "final", "asked"]
@@ -463,13 +463,14 @@ def notify(
     """Send the task the notices of flow code `notes`, in their order (`notify`), under the caps
     `max_notices` and `max_length`, each id taking effect in the life `life` names: the rows
     `decide` makes, appended in one append under the lock, and the ticket of each. `OSError` when
-    the log cannot be read or the rows cannot be written: then none of them is a row of the log."""
+    the log cannot be read or the rows cannot be written: then none of them is a row of the log,
+    for a write that fails part of the way is taken back (`files.append_or_none`)."""
     path = Path(log)
     with folder_locked(path):
         rows, tickets = decide(read_rows(path), notes, life=life, max_notices=max_notices, max_length=max_length)
         if rows:
             at = times.now_iso()
-            append_lines(path, [json.dumps({**row, "at": at}, ensure_ascii=False) for row in rows], fsync=True)
+            append_or_none(path, [json.dumps({**row, "at": at}, ensure_ascii=False) for row in rows])
     return tickets
 
 
