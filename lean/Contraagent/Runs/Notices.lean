@@ -33,7 +33,9 @@ queues it, so that a notice sent while the task is queued is held. A row's life 
 in any life, and the notices of flow code sent in that life only: flow code that runs again
 on a resume sends its notices again, and a person's notice stays in force. As the run writes
 a task's journal row, it records whether flow code sent the task's current life a notice
-(`notified`), and a resume runs a task again when its last row says so.
+(`notified`), which the monitor shows and no resume reads: a finished attempt's result is final
+whatever its life was handed. Once the queue reported that a resume skipped the task, the
+notices that flow code sends it again reach a life that ended, and are refused.
 
 The lives of the notices log and the lives of the emitted rows log are counted apart: a log the
 run could not close as it opened keeps an answer of an earlier invocation in its current life,

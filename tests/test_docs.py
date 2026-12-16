@@ -824,7 +824,7 @@ def test_the_emitted_example_verifies_the_first_findings_as_they_come_and_cancel
     assert report.results["survey-alpha"].stop == "cancelled" and report.cancelled == [report.results["survey-alpha"]]
 
 
-def test_the_emitted_example_tells_the_running_survey_of_a_false_finding_and_a_resume_runs_only_it_again(tmp_path):
+def test_the_emitted_example_tells_the_running_survey_of_a_false_finding_and_a_resume_skips_it(tmp_path):
     from contraagent import Pipeline
     from contraagent._internal.platform import envvars
     from contraagent._internal.runs import notices
@@ -856,11 +856,15 @@ def test_the_emitted_example_tells_the_running_survey_of_a_false_finding_and_a_r
 
     again = pipeline.run(flow.steer, "alpha", resume=True)
     assert again.ok and again.value == ["alpha-1"]
-    assert again.results["survey-alpha"].stop == "completed"  # flow code sent it a notice: it runs again
-    assert {k: r.stop for k, r in again.results.items() if k.startswith("verify-")} == {
+    assert {k: r.stop for k, r in again.results.items()} == {
+        "survey-alpha": "skipped",  # its result is final, whatever notices it was sent
         "verify-alpha-1": "skipped",
         "verify-alpha-2": "skipped",
     }
+    assert [launch.key for launch in agent.launches].count("survey-alpha") == 1
+    held = notices.read(notices.path_of(again.run_dir, "survey-alpha"))
+    assert len(held.notices) == 1 and held.closed  # the notice of the first run, numbered 0
+    assert [(r.reason, r.text) for r in held.refused] == [("ended", handed[0])]  # the one sent again
 
 
 def test_the_inbox_example_turns_a_person_s_notices_into_decisions_and_ends_once_each_unit_has_one(tmp_path):
@@ -928,10 +932,11 @@ def test_the_pages_example_goes_on_from_the_pages_its_first_attempt_emitted(tmp_
     assert [(r["seq"], r["attempt"]) for r in emitted if "seq" in r] == [(0, 0), (1, 1), (2, 1)]
 
 
-def test_the_ask_example_runs_the_tests_a_review_asks_for_and_a_resume_runs_the_answered_review_again(tmp_path, monkeypatch):
+def test_the_ask_example_runs_the_tests_a_review_asks_for_and_a_resume_skips_the_answered_reviews(tmp_path, monkeypatch):
     """The tasks topic's questions: each review asks flow code to run one test, waits, and writes
-    its review from the answer. A resume runs both reviews again, for they got an answer, and
-    skips the test runs, whose params are the same."""
+    its review from the answer. A resume skips both reviews, whatever they were answered, gives
+    the flow their recorded questions, skips the test runs, whose params are the same, and
+    refuses the answers sent again."""
     from contraagent import Pipeline
     from contraagent.docs.examples.ask import flow
     from contraagent.testing import StubAgent, asks
@@ -963,14 +968,19 @@ def test_the_ask_example_runs_the_tests_a_review_asks_for_and_a_resume_runs_the_
     assert [(json.loads(r["sent"])["passed"], r["sender"], r["answers"]["number"]) for r in sent if "sent" in r] == [(False, "flow", 0)]
     assert all(r["notified"] for r in _journal(report.run_dir) if r["key"].startswith("review-"))
 
+    launches = len(agent.launches)
     again = pipeline.run(flow.review_all, ["c1", "c2"], resume=True)
     assert again.ok and again.value == report.value
     assert {k: r.stop for k, r in again.results.items()} == {
-        "review-c1": "completed",
-        "review-c2": "completed",
+        "review-c1": "skipped",
+        "review-c2": "skipped",
         "python:run_tests-c1-0": "skipped",
         "python:run_tests-c2-0": "skipped",
     }
+    assert len(agent.launches) == launches and sorted(answers) == [("c1", True), ("c2", False)]
+    log = [json.loads(line) for line in (again.run_dir / "notices" / "review-c2.jsonl").read_text().splitlines()]
+    assert [r for r in log if "sent" in r] == [r for r in sent if "sent" in r]  # the answer of the first run
+    assert [(r["refused"], json.loads(r["text"])["passed"], r["answers"]["number"]) for r in log if "refused" in r] == [("ended", False, 0)]
 
 
 def _arrival_rows(run_dir: Path) -> list[dict]:

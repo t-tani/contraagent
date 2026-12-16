@@ -367,7 +367,7 @@ first. A stub launch emits its rows and then ends at once, so the flow reads the
 task's result. The stub makes no turn, so a stub launch is handed the
 [notices](tasks.md#notices) sent before its session starts or resumes, after its prompt
 (`StubLaunch.prompt`), and no other: a notice of flow code sent while it runs is in the
-task's notices log, and the journal row says that the task was sent one (`notified`). A test
+task's notices log, and the journal row says that flow code sent the task one (`notified`). A test
 whose pipeline is given `backends=stub.backends()` runs its Python tasks' functions: they emit
 rows and read notices as in any run, and the test sends notices with `contraagent notice send`
 from another process (`subprocess.run`), once the run's plan names the task.

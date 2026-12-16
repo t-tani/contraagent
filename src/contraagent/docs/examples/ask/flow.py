@@ -8,8 +8,9 @@ the task's output back as the answer (`ask.answer`). It opens `asks()` in the fl
 calls the review, before that flow call awaits anything, so it reads the review's questions
 from the first one.
 
-A resume runs a review again that got an answer; the `run_tests` tasks of the questions it
-asks again, with the same params, are skipped.
+A resume skips a review that finished, whatever it was answered, and gives `review_change` its
+recorded questions before its result; the `run_tests` tasks of those questions, with the same
+params, are skipped, and the answers sent again are refused, for the review ended.
 """
 
 from __future__ import annotations

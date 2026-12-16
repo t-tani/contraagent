@@ -296,8 +296,9 @@ class Pending[Out]:
         whether the notice is sent, and its number among the task's notices, depend on when the
         task's sessions end, which the flow does not see. A notice sent after the task's last
         session and before its end is sent, and handed to no session; one to a task that a resume
-        skips is refused. So flow code does not branch on a notice: what it does next depends on
-        the rows and the results it is given, and the flow takes the same path on a resume.
+        skipped is refused, for the task ended. So flow code does not branch on a notice: what it
+        does next depends on the rows and the results it is given, and the flow takes the same
+        path on a resume.
 
         The task's notices log records each notice, and a refused one with why and its text, the
         first `max_notice_length` characters of a longer one: the task ended (or was deferred),
@@ -307,10 +308,9 @@ class Pending[Out]:
         `@python_task(max_notices=, max_notice_length=)`; 100 and 4000 when none gives them). A
         refusal raises nothing.
 
-        A resume never skips a task that flow code sent a notice that was not refused: its
-        output may depend on it, and flow code that runs again sends its own. A notice of flow
-        code is handed only in the run's invocation that sent it. TypeError for a text that is
-        not a string or is empty."""
+        A resume skips a task that finished, whatever notices it was sent: they are part of its
+        record, and its result is final. A notice of flow code is handed only in the run's
+        invocation that sent it. TypeError for a text that is not a string or is empty."""
         if not isinstance(text, str) or not text.strip():
             raise TypeError(f"{self.key}: a notice is a text with something in it, not {text!r}")
         with not_flow_code():  # contraagent's own work, not the flow step's (`FlowLoop.slow_s`)

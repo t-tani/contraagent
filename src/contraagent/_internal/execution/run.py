@@ -92,11 +92,6 @@ REFILL = "the file it fills in (output_of) is not as the earlier attempts left i
 #: after that row and the run ended before the attempt did (`journal.unfinished_keys`).
 UNFINISHED = "an attempt after its last finished one did not finish"
 
-#: Why a resume runs a task again whose journal row matches it, when flow code sent the task
-#: notices while it ran (journal `notified`): they are not in its fingerprint, and flow code
-#: that runs again may send it others.
-NOTIFIED = "flow code sent it notices while it ran"
-
 #: Why a resume runs a task again whose journal row matches it, when the life of its emitted
 #: rows that the row names has no `ended` row (journal `emitted_life`, `runs.emitted.count_of`):
 #: the flow would not know how many of the task's rows it is given.
@@ -251,16 +246,18 @@ def resume_skip(
     row is of an earlier attempt, and its output file may hold what the later one wrote
     before the run ended.
 
-    A task whose row says that flow code sent it notices while it ran (journal `notified`)
-    runs again (`NOTIFIED`): its output may depend on them, and they are not in its
-    fingerprint. A task whose row names a life of its emitted rows (journal `emitted_life`)
-    runs again when that life has no `ended` row (`EMITTED_CUT`), for the flow is given the
-    count of a skipped task's rows. `emitted_count(key, life)`: that count, None for a life
-    with no `ended` row (`emitted_counts`); without it, no life has one. A task that is not
-    skipped is noted with the first of these that holds: an attempt that the run's end cut,
-    an output that does not read, notices of flow code, emitted rows with no end; then the
-    others (`REFILL`, `rerun_reason`). `lean/Contraagent/Execution/Run.lean` describes this
-    (`resumeSkip`)."""
+    A finished attempt's result is final: the notices and answers its life was handed, by a
+    person or by flow code, are part of its record, not inputs the resume compares, and the
+    row's `notified` is not read. Flow code that runs again sends them again; once the queue
+    reported the skip, they reach a life that ended and are refused (`runs.notices`).
+
+    A task whose row names a life of its emitted rows (journal `emitted_life`) runs again
+    when that life has no `ended` row (`EMITTED_CUT`), for the flow is given the count of a
+    skipped task's rows. `emitted_count(key, life)`: that count, None for a life with no
+    `ended` row (`emitted_counts`); without it, no life has one. A task that is not skipped
+    is noted with the first of these that holds: an attempt that the run's end cut, an output
+    that does not read, emitted rows with no end; then the others (`REFILL`,
+    `rerun_reason`). `lean/Contraagent/Execution/Run.lean` describes this (`resumeSkip`)."""
     skipped: set[str] = set()
     left_by = _left_by(last.values())
 
@@ -282,9 +279,8 @@ def resume_skip(
         finished = not refill and finished_before(row, task, fingerprint)
         cut = finished and task.key in unfinished
         unread = finished and not cut and reads is not None and not reads(task)
-        told = finished and not cut and not unread and bool(row.get("notified"))
-        uncounted = finished and not cut and not unread and not told and not _emitted_known(row, task.key, emitted_count)
-        if finished and not (cut or unread or told or uncounted):
+        uncounted = finished and not cut and not unread and not _emitted_known(row, task.key, emitted_count)
+        if finished and not (cut or unread or uncounted):
             skipped.add(task.key)
             return True
         if row.get("ok") and reruns is not None:
@@ -292,8 +288,6 @@ def resume_skip(
                 why = UNFINISHED
             elif unread:
                 why = UNREAD
-            elif told:
-                why = NOTIFIED
             elif uncounted:
                 why = EMITTED_CUT
             elif refill and not task.rerun_on_resume and row.get("stop") != STOP_PARTIAL:

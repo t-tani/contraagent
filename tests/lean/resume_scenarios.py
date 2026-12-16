@@ -6,8 +6,9 @@ A scenario is the rows of a journal, the in-flight markers the run left, those o
 that do not read (the keys they are named for), the tasks a resume is asked about, in
 order, the keys whose output no longer reads, and the emitted rows logs of some keys, each as
 the changes that made it (`begin`, `emit`, `finish`); `lean/Conformance/Run.lean` has its
-fields. A row may say that flow code sent its task notices (`notified`) and name a life of
-its task's emitted rows (`emittedLife`); a row without them is one of an earlier release.
+fields. A row may say that flow code sent its task notices (`notified`), which no resume
+reads, and name a life of its task's emitted rows (`emittedLife`); a row without them is one of
+an earlier release.
 `play` plays one on `resume_skip` and returns whether each task is skipped and why each task
 that an earlier attempt finished runs again (`lake exe contraagent-lean resume`).
 `tests/lean/resume_scenarios.jsonl` holds scenarios (`scenarios`) with what the specification

@@ -7,7 +7,7 @@ must take that schema as the tool's input. The second test has the flow read the
 send the running task a notice (`Pending.notify`) that asks it to emit no more rows and gives it
 a word to write, which only the notice gives (the agent is handed it at its next turn, so how many
 rows it emitted first depends on how it groups its tool calls); the journal row then says flow code notified the
-task, so a resume would run it again.
+task, which the monitor shows.
 
     CONTRAAGENT_LIVE=1 uv run pytest -m live -n0 -s tests/live/test_live_emitted.py
     CONTRAAGENT_LIVE=1 CONTRAAGENT_LIVE_AGENTS=codex,agy uv run pytest -m live -n0 -s tests/live/test_live_emitted.py

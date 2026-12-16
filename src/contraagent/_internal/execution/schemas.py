@@ -168,10 +168,11 @@ class JournalRow(RecordModel):
     #: follows what the attempts left in that file, not in another with the same content.
     #: Empty for any other task, and in a row of a release before the path was recorded.
     output_of_file: str = ""
-    #: Whether flow code sent the task a notice in the life of the task that the attempt belongs
-    #: to (`Pending.notify`; `runs.notices.notified` as the row was written): a resume runs such
-    #: a task again, for flow code that runs again may send it other notices. The notices of a
-    #: person do not count. False in a row of a release before it was recorded.
+    #: Whether flow code sent the task a notice, an answer included, in the life of the task
+    #: that the attempt belongs to (`Pending.notify`; `runs.notices.notified` as the row was
+    #: written). The notices of a person do not count. The monitor shows it; no resume reads
+    #: it: a finished attempt's result is final, whatever notices and answers it was handed.
+    #: False in a row of a release before it was recorded.
     notified: bool = False
     #: For a task whose kind emits rows (`agent_task(emits=)`): the life of the task's emitted
     #: rows that the attempt belongs to (`emitted/<key>.jsonl`), the one this invocation of the

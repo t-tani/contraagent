@@ -19,7 +19,9 @@ task is queued is held. A row's life is the number of `reopened` rows before it.
 of a life are handed every notice of a person, sent in any life, and the notices of flow code
 sent in that life only: flow code that runs again on a resume sends its notices again, and a
 person's notice stays in force. `notified` says whether flow code sent the current life a
-notice; the run records it in the task's journal row.
+notice; the run records it in the task's journal row, for the monitor, and no resume reads it:
+a resume skips a finished task whatever its life was handed, and the notices that flow code
+sends it again once the queue reported the skip reach a life that ended, and are refused.
 
 A session is one session of the task's coding agent: the first round of a hop, or of a pool
 member on it, with the rounds that resume it; a fresh hop or attempt is a new session, which
@@ -41,9 +43,8 @@ number there: the lives of the notices log and those of the emitted rows log are
 and a notices log that the run could not close as it opened goes on into the next invocation
 with the answers of the earlier one, which name questions of an earlier life. Its text is the
 answer's JSON or one of those two marks, and a life holds one answer of each question at most: a
-second one changes nothing. It is under no cap of
-the notices (the kind's `max_asks` bounds the answers) and it counts for `notified`, so a resume
-runs again a task whose life got one. No take hands it, at any point, so no hook does: only the
+second one changes nothing. It is under no cap of the notices (the kind's `max_asks` bounds the
+answers) and it counts for `notified`. No take hands it, at any point, so no hook does: only the
 tool `ask` of a session of the life it was sent in hands it, as the session asks for the answer
 to its question, of that life and number (`hand_answer`, an `answered` row, once to each
 session). A new session is told the answers the sessions of its life were handed so far to the

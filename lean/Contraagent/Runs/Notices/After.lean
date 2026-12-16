@@ -5,10 +5,11 @@ import Contraagent.Runs.Notices.Notified
 
 Of the description of a task's notices: what the rows that follow a log `G` hand, when `G`
 ended its current life, as every log does as a resume begins. A row's life is the number of
-`reopened` rows before it. Each `handed` row after `G` is of a life that began after `G`
-(`HandedAfter`), so is the current life of the log unless it ended, and every change of the
-log keeps that (`After`): from a closed log nothing is sent or handed until a new life begins,
-and a new life is numbered after the lives of `G`.
+`reopened` rows before it. Each row after `G` that hands a session something, notices at a
+point (`handed`) or an answer through the tool `ask` (`answered`), is of a life that began
+after `G` (`HandedAfter`), so is the current life of the log unless it ended, and every change
+of the log keeps that (`After`): from a closed log nothing is sent or handed until a new life
+begins, and a new life is numbered after the lives of `G`.
 
 So a notice that `G` holds and that a row after `G` hands is a person's
 (`HandedAfter.person`): a notice of flow code is handed only in the life it was sent in
@@ -17,10 +18,24 @@ So a notice that `G` holds and that a row after `G` hands is a person's
 
 namespace Contraagent.Notices
 
-/-- Each `handed` row of `added`, the rows that follow `G`, is of a life that began after
-`G`. -/
+/-- Whether a row hands a session something: notices at a point (`handed`), or an answer
+through the tool `ask` (`answered`). -/
+@[simp] def hands : NoticeRow → Bool
+  | .handed _ _ _ => true
+  | .answered _ _ => true
+  | _ => false
+
+/-- The numbers of the notices a row hands a session: those of a `handed` row, and the answer
+of an `answered` row; none of any other row. -/
+def handedBy : NoticeRow → List Nat
+  | .handed _ _ numbers => numbers
+  | .answered _ n => [n]
+  | _ => []
+
+/-- Each row of `added`, the rows that follow `G`, that hands a session something (`hands`) is
+of a life that began after `G`. -/
 def HandedAfter (G added : List NoticeRow) : Prop :=
-  ∀ A session point numbers B, added = A ++ .handed session point numbers :: B → life G < life (G ++ A)
+  ∀ A row B, added = A ++ row :: B → hands row = true → life G < life (G ++ A)
 
 /-- `L` is `G` with rows after it, each `handed` row among them of a life that began after
 `G`, and the current life of `L` began after `G` unless it ended. -/
@@ -28,74 +43,73 @@ def After (G L : List NoticeRow) : Prop :=
   ∃ added, L = G ++ added ∧ (closed L = true ∨ life G < life L) ∧ HandedAfter G added
 
 theorem HandedAfter.nil (G : List NoticeRow) : HandedAfter G [] := by
-  intro A _ _ _ B is
+  intro A _ B is
   cases A <;> simp at is
 
 /-- Rows after `added` that hand nothing. -/
 theorem HandedAfter.quiet {G added : List NoticeRow} (h : HandedAfter G added) (more : List NoticeRow)
-    (none : ∀ session point numbers, NoticeRow.handed session point numbers ∉ more) : HandedAfter G (added ++ more) := by
-  intro A session point numbers B is
+    (none : ∀ row ∈ more, hands row = false) : HandedAfter G (added ++ more) := by
+  intro A row B is handing
   rcases List.append_eq_append_iff.mp is with ⟨rest, inAdded, tail⟩ | ⟨rest, inA, tail⟩
-  · exact absurd (tail ▸ List.mem_append_right rest List.mem_cons_self) (none session point numbers)
+  · have := none row (tail ▸ List.mem_append_right rest List.mem_cons_self)
+    rw [handing] at this
+    cases this
   · cases rest with
     | nil =>
       simp only [List.nil_append] at tail
-      exact absurd (tail ▸ List.mem_cons_self) (none session point numbers)
-    | cons row rest =>
+      have := none row (tail ▸ List.mem_cons_self)
+      rw [handing] at this
+      cases this
+    | cons first rest =>
       simp only [List.cons_append, List.cons.injEq] at tail
       obtain ⟨rfl, rest_is⟩ := tail
-      exact h A session point numbers rest inA
+      exact h A _ rest inA handing
 
-/-- A `handed` row after `added`, of a life that began after `G`. -/
-theorem HandedAfter.hand {G added : List NoticeRow} (h : HandedAfter G added) (session : String) (point : NoticePoint)
-    (numbers : List Nat) (later : life G < life (G ++ added)) :
-    HandedAfter G (added ++ [.handed session point numbers]) := by
-  intro A s p ns B is
-  rcases List.append_eq_append_iff.mp is with ⟨rest, inAdded, tail⟩ | ⟨rest, inA, tail⟩
+/-- Any rows after `added`, once a life after `G` began. -/
+theorem HandedAfter.later {G added : List NoticeRow} (h : HandedAfter G added) (more : List NoticeRow)
+    (later : life G < life (G ++ added)) : HandedAfter G (added ++ more) := by
+  intro A row B is handing
+  rcases List.append_eq_append_iff.mp is with ⟨rest, inAdded, _⟩ | ⟨rest, inA, tail⟩
+  · rw [inAdded, ← List.append_assoc]
+    simp only [life_append] at later ⊢
+    omega
   · cases rest with
     | nil =>
-      simp only [List.append_nil, List.nil_append, List.cons.injEq] at inAdded tail
-      obtain ⟨_, rfl⟩ := tail
-      rw [inAdded]
-      exact later
-    | cons row rest =>
-      simp only [List.cons_append, List.cons.injEq] at tail
-      obtain ⟨_, nil⟩ := tail
-      cases rest <;> simp at nil
-  · cases rest with
-    | nil =>
-      simp only [List.nil_append, List.cons.injEq] at tail
-      obtain ⟨_, rfl⟩ := tail
       simp only [List.append_nil] at inA
       rw [← inA]
       exact later
-    | cons row rest =>
+    | cons first rest =>
       simp only [List.cons_append, List.cons.injEq] at tail
-      obtain ⟨rfl, rest_is⟩ := tail
-      exact h A s p ns rest inA
+      obtain ⟨rfl, _⟩ := tail
+      exact h A _ rest inA handing
 
-/-- The rows after `G` and then after `G ++ added`: each `handed` row is of a life that began
-after `G`. -/
+/-- A row after `added`, of a life that began after `G`. -/
+theorem HandedAfter.hand {G added : List NoticeRow} (h : HandedAfter G added) (row : NoticeRow)
+    (later : life G < life (G ++ added)) : HandedAfter G (added ++ [row]) :=
+  h.later [row] later
+
+/-- The rows after `G` and then after `G ++ added`: each row that hands something is of a life
+that began after `G`. -/
 theorem HandedAfter.append {G added more : List NoticeRow} (first : HandedAfter G added)
     (second : HandedAfter (G ++ added) more) : HandedAfter G (added ++ more) := by
-  intro A session point numbers B is
+  intro A row B is handing
   rcases List.append_eq_append_iff.mp is with ⟨rest, inAdded, tail⟩ | ⟨rest, inA, tail⟩
-  · have := second rest session point numbers B tail
+  · have := second rest row B tail handing
     rw [inAdded, ← List.append_assoc]
     simp only [life_append] at this ⊢
     omega
   · cases rest with
     | nil =>
       simp only [List.nil_append] at tail
-      have := second [] session point numbers B tail.symm
+      have := second [] row B tail.symm handing
       simp only [List.append_nil] at inA
       rw [← inA]
       simp only [life_append, List.append_nil] at this ⊢
       omega
-    | cons row rest =>
+    | cons head rest =>
       simp only [List.cons_append, List.cons.injEq] at tail
       obtain ⟨rfl, rest_is⟩ := tail
-      exact first A session point numbers rest inA
+      exact first A _ rest inA handing
 
 /-- A log that ended its life is after itself. -/
 theorem After.start (G : List NoticeRow) (ended : closed G = true) : After G G :=
@@ -150,7 +164,7 @@ theorem After.take {G L : List NoticeRow} (h : After G L) (session : String) (po
         rcases current with ended | later
         · simp [ended] at open_
         · exact later
-      refine ⟨added ++ [.handed session point (pending session (G ++ added))], by simp, ?_, handed.hand _ _ _ later⟩
+      refine ⟨added ++ [.handed session point (pending session (G ++ added))], by simp, ?_, handed.hand _ later⟩
       right
       dsimp only
       simp only [life_append] at later ⊢
@@ -217,13 +231,14 @@ theorem After.handAnswer {G L : List NoticeRow} (h : After G L) (session : Strin
     · split
       · exact ⟨added, rfl, current, handed⟩
       · rename_i n _ _
-        refine ⟨added ++ [.answered session n], by simp, ?_, handed.quiet _ (by simp)⟩
-        rcases current with ended | later
-        · simp [ended] at open_
-        · right
-          simp only [life_append] at later ⊢
-          simp [Notices.life]
-          omega
+        have later : Notices.life G < Notices.life (G ++ added) := by
+          rcases current with ended | later
+          · simp [ended] at open_
+          · exact later
+        refine ⟨added ++ [.answered session n], by simp, .inr ?_, handed.hand _ later⟩
+        simp only [life_append] at later ⊢
+        simp [Notices.life]
+        omega
 
 /-- A notice that `G` holds and that a row after `G` hands, in a log the notices reach, is a
 person's: a notice of flow code is handed only in the life it was sent in, and `G` holds only
@@ -232,7 +247,7 @@ theorem HandedAfter.person {G added : List NoticeRow} (h : HandedAfter G added) 
     {A B : List NoticeRow} {session : String} {point : NoticePoint} {numbers : List Nat}
     (is : added = A ++ .handed session point numbers :: B) {n : Nat} (held : n ∈ numbers)
     (sentBefore : n < sentCount G) : ∃ sent, (notices (G ++ added))[n]? = some ⟨.person, sent, none⟩ := by
-  have later := h A session point numbers B is
+  have later := h A _ B is rfl
   have log : G ++ added = (G ++ A) ++ .handed session point numbers :: B := by rw [is]; simp
   have inG : (notices (G ++ added))[n]? = (notices G)[n]? := by
     rw [notices_append]

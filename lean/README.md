@@ -475,17 +475,18 @@ the latest first, are the starts that went well, the earliest first
 (`Reachable.close_reverse`).
 
 `Contraagent/Execution/Run/Skip.lean` proves, of a resume, that a task is skipped
-only when its key's last row is ok and not `partial`, holds the fingerprint the task
-is judged by, the task does not rerun on resume, its output reads and flow code sent
-it no notice, and its row names no life of the task's emitted rows or one whose count
-is known (`resumeSkip_sound`). A task that flow code sent notices is never skipped
-(`notified_reruns`), and when nothing else runs it again, it runs again for that
-reason (`resumeSkip_notified`). A task whose row names a life of its emitted rows that
+exactly when its key's last row is ok and not `partial`, holds the fingerprint the task
+is judged by, the task does not rerun on resume, its output reads, no attempt of it was
+cut by the run's end, and its row names no life of the task's emitted rows or one whose
+count is known (`resumeSkip_sound`, `resumeSkip_finished`). A finished attempt's result
+is final: the resume does not read what the row says of the notices and answers the
+recorded life was handed, and skips the same tasks and names the same reasons whatever
+it says (`resumeSkip_ignores_notified`). A task whose row names a life of its emitted rows that
 has no `ended` row, because a write was cut or the disk was full, is never skipped
-either (`emittedCut_reruns`): the count of its rows is not known. When nothing else
+(`emittedCut_reruns`): the count of its rows is not known. When nothing else
 runs it again, it runs again for that reason (`resumeSkip_emittedCut`); an attempt
-that the run's end cut, an output that does not read and notices of flow code are
-named before it. A skip stays a skip when the counts it reads keep each count it read
+that the run's end cut and an output that does not read are named before it. A skip
+stays a skip when the counts it reads keep each count it read
 (`resumeSkip_counted`), as they do while the emitted rows logs grow. The history of a
 file that tasks fill in is that file's own: the rows of tasks that fill in another file
 change nothing in it (`leftDigests_own_file`). The digest of a fingerprint is asked of
@@ -575,16 +576,17 @@ its reason (`send_refused`) and with no more of its text than `maxLength` charac
 the life holds at most `m` notices (`Capped.held_le`).
 
 `Contraagent/Runs/Notices/Notified.lean` proves that `notified`, which the run records in a
-task's journal row, is whether the log holds a notice of flow code sent in the current life
-(`notified_iff`). A take, a close and a refused send leave it as it was, a send of flow code
+task's journal row for the monitor, is whether the log holds a notice of flow code sent in the
+current life (`notified_iff`). A take, a close and a refused send leave it as it was, a send of flow code
 that is not refused sets it, and a new life clears it (`notified_take`, `notified_close`,
 `notified_send`, `notified_reopen`). In every log the notices reach, when `notified` is
 false, every number handed to any session at a row of the current life is the number of a
 person's notice (`Reachable.handed_person`).
 
 `Contraagent/Runs/Notices/After.lean` proves what the rows that follow a log `G` hand when
-`G` ended its life, as every log has as a resume begins. Every change of the log keeps each
-`handed` row after `G`, and the log's current life unless it ended, of a life that began after
+`G` ended its life, as every log has as a resume begins. Every change of the log keeps each row
+after `G` that hands a session something, notices at a point (`handed`) or an answer through the
+tool `ask` (`answered`), and the log's current life unless it ended, of a life that began after
 `G` (`After`), so a notice that `G` holds and that a row after `G` hands is a person's
 (`HandedAfter.person`).
 
@@ -593,7 +595,9 @@ agent asks, in every log the notices reach, also by answers and the handings of 
 hands an answer, at any point, so no hook hands one and no round of a Python task's iteration does
 (`take_plain`, `Reachable.handed_plain`). An answer is handed only by the tool `ask`, as an
 `answered` row, and only an answer of flow code sent before that row, in the row's life, while that
-life went on: to a session of the life that asked (`Reachable.answered_own`). The tool records the
+life went on: to a session of the life that asked (`Reachable.answered_own`). So every number a
+row hands, a notice or an answer, is of a notice sent before the row (`Reachable.handedBy_sent`).
+The tool records the
 handing of each answer to each session once (`Reachable.answers_handed_once`). An answer names its
 question by the life of the emitted rows log it was asked in and its number, since the lives of
 the two logs are counted apart. A life holds one answer of each question, one emitted life and
@@ -601,7 +605,7 @@ number, at most (`Reachable.answered_once`), for a second answer to a question t
 changes nothing (`sendAnswer_again`). An answer to a life that ended is refused and recorded with
 its question (`sendAnswer_ended`), and none is handed once the life ended (`handAnswer_closed`). A
 life that holds an answer is one that flow code sent a notice (`notified_of_answer`), so the
-journal row of an attempt of that life says `notified`. While the life goes on and holds an answer
+journal row of an attempt of that life says `notified`, which the monitor shows. While the life goes on and holds an answer
 to a question, the tool hands it as it asks (`handAnswer_found`). The tool hands a session only an
 answer that names the emitted life and the number it asks for (`handAnswer_names`), so an answer
 to a question of an earlier emitted life, which a notices log the run could not close keeps in its
@@ -863,6 +867,18 @@ log, of which the bytes the outside answers reach the disk, and the task is not 
 of its key runs again in the invocation (`Reachable.ended_not_held`), so no take or ask of the
 key follows.
 
+`Contraagent/Pipeline/Pipeline/Ended.lean` proves that a task's end ends its notices for the rest
+of the invocation. The run closes the key's notices log as the queue reports the end, of a task
+that ran and of a task a resume skipped, whose `queued` event began a new life. The log stays
+closed (`Reachable.ended_closed`): the key's `queued` event comes before its end
+(`Reachable.queued_first`) and once at most (`Reachable.queued_once`), and a notice of flow code
+begins a new life only while the queue's log tells of no task of the key as queued. So a notice of
+flow code to a task whose end the queue reported is refused for a life that ended and recorded,
+with no number, so that no row ever hands it; no take hands anything while the log is closed; and
+the notice changes nothing but the task's notices log, so nothing the flow reads
+(`Reachable.ended_notify_refused`). The theorems assume that the ids `uuid4` made in the
+invocation do not collide.
+
 `Contraagent/Pipeline/Pipeline/Held.lean` proves that a notice of flow code is held for the
 sessions of the invocation that sent it. A resume closes every notices log, and flow code may
 send a task a notice before the queue reports the task queued; such a notice begins the task's
@@ -877,28 +893,32 @@ the task's kind, and is handed to the task's sessions in the invocation
 (`Reachable.notify_held`). The theorems assume that the ids `uuid4` made in the invocation do
 not collide.
 
-`Contraagent/Pipeline/Pipeline/Notified.lean` proves the notices half of the argument that a
-resume is sound, with no hypothesis about sessions. The journal's log is one that appends
+`Contraagent/Pipeline/Pipeline/Handed.lean` proves the notices half of the argument that a
+resume is sound, with no hypothesis about sessions: a skipped task's record holds all that its
+sessions were handed. The journal's log is one that appends
 reached, each written whole or cut, and a resume reads only rows an append was given, whole
 (`journalRows_recorded`), also of an append that a full disk cut after every byte of its row but
 the newline reached the disk. Of every row an append was given, the run recorded it, at a `result`
 event or as the row under way when an invocation ended, from the key's notices log `N`, and,
-when the row is ok, every `handed` row after `N` is of a later life (`KeptLife`). A take is
-made only while a task of the key runs. After an ok result the queue runs no task of the key
+when the row is ok, every row after `N` that hands a session a notice or an answer is of a later
+life (`KeptLife`). A take, an ask and the tool's handing of an answer are made only while a task
+of the key runs. After an ok result the queue runs no task of the key
 again in that invocation (`Guarded`), for a runner gives an ok outcome only with a stop the
-queue does not retry. The row of a cut notices append that a resume reads is a take only of a
-task that ran, so of a later life, and of no task whose row the run was appending, whose
-sessions had ended (`cutRow_handedAfter`, `CutWrites`). A later invocation begins a new life
-before any session of the key. So
+queue does not retry. The row of a cut notices append that a resume reads is a take or a handing
+of an answer only of a task that ran, so of a later life, and of no task whose row the run was
+appending, whose sessions had ended (`cutRow_handedAfter`, `CutWrites`). A later invocation
+begins a new life before any session of the key. So
 when the queue's skip accepts a task, the key's row in the invocation's `lastRows` is one the
-journal read as the invocation began, recorded from the key's log `N`, and every notice handed
-to a session of the recorded life, in any invocation, was a person's
-(`Invocations.skip_person_notices`). The same holds of the task of every `finished` event of a
+journal read as the invocation began, recorded from the key's log `N`, and every row that hands a
+session of the recorded life a notice or an answer, in any invocation, is a row of `N`, which
+holds every notice and answer it hands (`Invocations.skip_handed_recorded`): what the recorded
+life was handed, a person's notices and flow code's alike, is part of the record, and the resume
+compares none of it. The same holds of the task of every `finished` event of a
 `skipped` result in an invocation's queue log, for the queue's skip accepted that task
-(`Invocations.skipped_person_notices`). Without the runner's promise, a result the queue
+(`Invocations.skipped_handed_recorded`). Without the runner's promise, a result the queue
 retries would run the task again in the same life; when that attempt ends `deferred`, it
-records no row, and its sessions may have been handed notices of flow code that the earlier row
-does not count. The theorems assume that the ids `uuid4` made in each invocation do not
+records no row, and its sessions may have been handed notices or answers that the earlier row's
+log does not hold. The theorems assume that the ids `uuid4` made in each invocation do not
 collide.
 
 `Contraagent/Pipeline/Pipeline/Retried.lean` proves that a result the queue retried is not ok.
@@ -1008,14 +1028,25 @@ of the key that an earlier invocation left as it ended, and so every task of the
 one ended, its life begun or its kind one that emits no rows, and every attempt of it whose row
 could not be written in one, is followed by a row of the key in the journal the invocation read;
 a task whose life could not begin did not start (`Reachable.unbegun_unrun`).
-Second, flow code sent the recorded life no notice, and every notice handed to any session of
-that life, in any invocation, was a person's. Third, for a count `n`, the row names no life and
+Second, the run recorded the row from the key's notices log `N`, and every row that hands a
+session of the recorded life a notice or an answer, in any invocation, is a row of `N`, which
+holds every notice and answer it hands. Third, for a count `n`, the row names no life and
 `n` is 0, or it names a life that is complete in the key's log with its `n` rows numbered 0, 1,
 …, n − 1. The driver got the skipped result that counts `n`, and no other result of `k`. The
 task never started in the invocation, and no row of `k` was polled. The flow code was given at
 most `n` rows of `k`, and all `n` once `k` is done, and every `EmittedRows` of `k` that ended got
 the rows 0 to `n − 1`. So the task's inputs were its params, its input files and its outside
-state, which the fingerprint compares, and a person's notices, which stay in force in every life.
+state, which the fingerprint compares; what it was sent while it ran, by a person or by flow code,
+it was handed from the notices log the record holds, which the resume does not compare. A
+finished attempt's result is final on every resume, whatever notices or answers reached it. Flow
+code that runs again sends its notices and answers again; once the queue reported the end of the
+skipped task, they reach a life that ended, so they are refused, recorded with no number, and
+handed to no session, and the flow reads the same results and rows
+(`Reachable.skipped_sends_refused`). A notice that flow code sends a task before the queue reports
+its skip, while a task whose fingerprint is complete only as it starts waits for its dependencies
+or before the queue reports the task queued, is held in the life the run began for it, which no
+session of the task runs in, since the task never starts in the invocation; the specification
+does not prove of such a notice more than that it gets a number.
 
 `Contraagent/Pipeline/Pipeline/RunSpend.lean` proves that the run spend cap holds across the
 invocations of a run. In every state an invocation reaches, what the run spent is what the spend
@@ -1133,13 +1164,16 @@ of a task a resume skipped, is recorded as refused, with its question, and sent 
 could not send, its append refused by a full disk or its value not of the kind's model of an
 answer, changes nothing (`answerFailed`). An answer is
 a notice of flow code, so the journal row of an attempt whose life got one says `notified` (`answered_notified`),
-a resume never skips that task (`answered_not_skipped`), and the recorded life of every task a
-resume skipped got no answer (`Invocations.skipped_unanswered`). Of such a task, the questions its
+which the monitor shows; a resume does not read it, and skips such a task as any other. Once the
+queue reported the end of a task a resume skipped, a notice or an answer of flow code to it is
+refused and recorded with no number, and its notices log is closed and gained no answer in the
+invocation (`Reachable.skipped_sends_refused`). Of a task a resume skipped, the questions its
 recorded life asked reach the flow code as that life asked them: the life the key's last row names
 is complete, its `m` questions are numbered 0, 1, …, m − 1, every result of the task counts `m`,
 the driver gave the flow code all `m` before the result, and every `Asks` of the task gave them in
 order from the first (`Reachable.skipped_asks`); across invocations, that row is one the journal
-held as the invocation began, which the run recorded of an attempt of the key
+held as the invocation began, which the run recorded of an attempt of the key from its notices
+log, which holds every answer the tool handed a session of the recorded life
 (`Invocations.skipped_asks`). An `Asks` that waits never has its next question or its task's
 result to give (`Reachable.asks_waiting`).
 
@@ -1179,21 +1213,24 @@ event of an earlier task of a key ends the logs of a task the queue holds
 (`Reachable.ends_out`).
 
 The argument that such a resume is sound has three points. Flow code is deterministic, so the
-tasks it creates, their params and the notices it sends follow from the rows and results it
-reads. The record of a skipped task is one result the task could give, for its inputs were those
-of the recorded attempt. And a skipped task gives the flow code its recorded rows and its
-result, so a flow call that reads only skipped tasks takes the path it took before. The theorem
-proves the second point, and of the third, that the flow code reads the rows and the result
-that were recorded; the driver gives the results of skipped tasks in the order of the first run
-(`next_least`), and the rows of a key before its result (`give_result_after_rows`). The first
-point stays outside the proofs.
+tasks it creates, their params and the notices and answers it sends follow from the rows and
+results it reads. The record of a skipped task is one result the task could give, for it was
+recorded under the inputs the fingerprint compares, and what the task was handed while it ran is
+part of the record. And a skipped task gives the flow code its recorded rows and its
+result, so a flow call that reads only skipped tasks takes the path it took before; the notices
+and answers it sends the skipped task again are refused, and change nothing it reads. The
+theorems prove the second point, and of the third, that the flow code reads the rows and the
+result that were recorded, and that what it sends again is refused once the queue reported the
+skip (`Reachable.skipped_sends_refused`); the driver gives the results of skipped tasks in the
+order of the first run (`next_least`), and the rows of a key before its result
+(`give_result_after_rows`). The first point stays outside the proofs.
 
 ## What stays outside the proofs
 
 Four things that the proofs of a run rest on are assumed, not proved.
 
 Flow code is deterministic between awaits: given the same rows and results in the same order,
-it creates the same tasks with the same params and sends the same notices, and adds the same
+it creates the same tasks with the same params and sends the same notices and answers, and adds the same
 sources to each `Arrivals` in the same order. contraagent's flow loop has no clock, no threads and
 no I/O of its own, but the specification does not run flow code, so a sound resume needs this of
 the flow a user writes. Of an `Arrivals`, `Invocations.arrivals_take_record` takes it as a
@@ -1406,7 +1443,7 @@ the Python package:
   `unfinished_keys` reads of those markers (`Conformance/Run.lean`,
   `tests/lean/resume_scenarios.py`, 100 scenarios in
   `tests/lean/resume_scenarios.jsonl`). The player also reads whether flow code sent
-  a row's attempt notices, the life of the task's emitted rows that a row names, and
+  a row's attempt notices, which no skip reads, the life of the task's emitted rows that a row names, and
   the emitted rows logs of some keys, each as the changes that made it. A scenario of
   a log is a list of appends,
   some cut after any of their bytes, and of ends of the line with no end, as a run makes

@@ -5,12 +5,15 @@ import Contraagent.Pipeline.Pipeline.Kept
 
 A resume skips a task when its key's last journal row shows that an earlier attempt finished
 it, and gives the flow driver, for the task, the result the resume makes of that row
-(`skippedResult`). The argument that this is sound has three points. Flow code is
-deterministic, so the tasks it creates, their params and the notices it sends follow from the
-rows and results it reads. The record of a skipped task is one result the task could give, for
-its inputs were those of the recorded attempt. And a skipped task gives the flow code its
-recorded rows and its result as the recorded attempt did, so a flow call that reads only
-skipped tasks takes the path it took before.
+(`skippedResult`): a finished attempt's result is final, whatever notices or answers reached it.
+The argument that this is sound has three points. Flow code is deterministic, so the tasks it
+creates, their params and the notices and answers it sends follow from the rows and results it
+reads. The record of a skipped task is one result the task could give: it was recorded under
+the inputs the fingerprint compares, and what its sessions were handed while it ran is part of
+the record. And a skipped task gives the flow code its recorded rows and its result as the
+recorded attempt did, so a flow call that reads only skipped tasks takes the path it took
+before; the notices and answers it sends again reach a task that ended, and are refused
+(`Reachable.skipped_sends_refused`).
 
 `Invocations.skipped_reuses` proves the second point of every run, and of the third, that the
 flow code reads the rows and the result that were recorded, from the queue's log alone: for a
@@ -48,11 +51,12 @@ flow code reads the rows and the result that were recorded, from the queue's log
   attempt of it whose row could not be written, and the task's output file holds what that row's
   attempt, or a later finished one, left.
 - The run recorded the row from the key's notices log `N` at a `result` event of an earlier
-  invocation. Flow code sent the recorded life no notice, and every notice handed to any session
-  of that life, before the row or after it, in any invocation, was a person's
-  (`Invocations.skipped_person_notices`). So the task's inputs were its params, its files and
-  its outside state, which the fingerprint compares, and a person's notices, which stay in force
-  in every life.
+  invocation. Every row that hands a session of the recorded life a notice or an answer, before
+  the row or after it, in any invocation, is a row of `N`, and every notice or answer it hands is
+  one that `N` holds (`Invocations.skipped_handed_recorded`). So the task's inputs were its
+  params, its files and its outside state, which the fingerprint compares; what it was sent while
+  it ran, by a person or by flow code, it was handed from the log the record holds, which the
+  resume does not compare.
 - The row names no life of the key's emitted rows, and the count is 0; or a life that is
   complete in the key's log, whose `n` rows are numbered 0, 1, …, n − 1 in the file. The driver
   got the result the resume gives, which counts `n`, and no other result of the key; the task
@@ -93,8 +97,11 @@ begun or its kind one that emits none, left such a marker, and of every result o
 could not be written in it, of an attempt that started with a marker at a place, the journal
 holds a row of `k` from that place on;
 
-(b) the run recorded the row from the key's notices log `N`; flow code sent the recorded life no
-notice, and every notice handed to any session of that life, in any invocation, was a person's;
+(b) the run recorded the row from the key's notices log `N`, and the key's log is `N` with rows
+after it; every row of it, in any invocation, that hands a session of the recorded life a notice
+or an answer is a row of `N`, and every notice or answer it hands is one the rows of `N` before it
+hold: the notices and answers the recorded life was handed are part of the record, and the skip
+compares none of them;
 
 (c) for a count `n`: the row names no life of the key's emitted rows and `n` is 0, or it names a
 life that is complete in the key's log with `n` rows numbered 0, 1, …, n − 1; the driver got the
@@ -132,15 +139,15 @@ theorem Invocations.skipped_reuses {cfg : PipelineConfig}
             ∃ place, (result.task.key, place) ∈ inv.2.2.inflight)
           ∧ ∀ place, (result.task.key, some place) ∈ inv.2.2.failed →
             ∃ r ∈ (journalRows cfg.format began.journal).drop place, r.key = result.task.key)
-      -- (b) Its other inputs were a person's notices.
-      ∧ row.notified = false
+      -- (b) What its sessions were handed is part of the record.
       ∧ (∃ N rest, (∃ r attempt filledAfter filledFile life, r.task.key = result.task.key
             ∧ row = recordAttempt r attempt filledAfter filledFile life N)
           ∧ s.noticesOf cfg result.task.key = N ++ rest ∧ Notices.Reachable N
-          ∧ ∀ before after session point numbers,
-              s.noticesOf cfg result.task.key = before ++ .handed session point numbers :: after →
-              Notices.life before = Notices.life N → ∀ m ∈ numbers,
-                ∃ sent, (Notices.notices (s.noticesOf cfg result.task.key))[m]? = some ⟨.person, sent, none⟩)
+          ∧ ∀ before handing after, s.noticesOf cfg result.task.key = before ++ handing :: after →
+              Notices.hands handing = true → Notices.life before = Notices.life N →
+              (∃ later, N = before ++ handing :: later)
+                ∧ ∀ m ∈ Notices.handedBy handing, m < Notices.sentCount before
+                  ∧ (Notices.notices (s.noticesOf cfg result.task.key))[m]? = (Notices.notices N)[m]?)
       -- (c) The driver gives the flow code the rows the recorded life holds.
       ∧ ∃ n, ((row.emittedLife = none ∧ n = 0)
             ∨ ∃ life, row.emittedLife = some life
@@ -158,9 +165,9 @@ theorem Invocations.skipped_reuses {cfg : PipelineConfig}
         ∧ (s.driver.isDone result.task.key = true → s.driver.rowsGiven result.task.key = n)
         ∧ ∀ rows ∈ s.driver.emittedRows, rows.key = result.task.key → rows.state = .ended →
             rows.numbers = List.range n := by
-  obtain ⟨env, skips, row, N, rest, found, held, quiet, recorded, notices, reachedN, person⟩ :=
-    chain.skipped_person_notices apart h finished skipped
-  obtain ⟨judgedRow, judgedTask, fingerprint, judgedFound, same, ok, whole, kept, rerun, reads, uncut, _, _⟩ :=
+  obtain ⟨env, skips, row, N, rest, found, held, recorded, notices, reachedN, _, handedIn⟩ :=
+    chain.skipped_handed_recorded apart h finished skipped
+  obtain ⟨judgedRow, judgedTask, fingerprint, judgedFound, same, ok, whole, kept, rerun, reads, uncut, _⟩ :=
     resumeSkip_sound (s.resumeEnv cfg env) s.lastRows {} result.task skips
   rw [found] at judgedFound
   obtain rfl := Option.some.inj judgedFound
@@ -222,7 +229,7 @@ theorem Invocations.skipped_reuses {cfg : PipelineConfig}
   exact ⟨row, found, held, ⟨handed, reachedLog, inHanded, Log.Reachable.rows_whole cfg.format reachedLog held,
       allRecorded⟩, called, made,
     ⟨env, judgedTask, fingerprint, skips, same, kept, ok, whole, rerun, uncut, reads⟩, markers,
-    chain.skipped_followed h finished skipped, quiet, ⟨N, rest, recorded, notices, reachedN, person⟩,
+    chain.skipped_followed h finished skipped, ⟨N, rest, recorded, notices, reachedN, handedIn⟩,
     s.skipCount cfg result.task.key, named, got, each, unstarted, unpolled, within, whole', ended⟩
 
 end PipelineState

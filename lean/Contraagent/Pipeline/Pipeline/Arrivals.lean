@@ -881,7 +881,7 @@ theorem Invocations.arrivals_take_record {cfg : PipelineConfig}
             ∨ ¬(a.markAt.isSome ∧ s.markOf cfg item = a.markAt)))) := by
   have agree := h.components.driver.arrivalsHold.agree
   have found := arrivalsOf_held agree mem
-  obtain ⟨row, rowFound, rowRead, _, _, _, _, _, _, _, _, n, _, inResults, every, unstarted, _, _, whole, _⟩ :=
+  obtain ⟨row, rowFound, rowRead, _, _, _, _, _, _, _, n, _, inResults, every, unstarted, _, _, whole, _⟩ :=
     chain.skipped_reuses apart h here finished skipped
   have skippedKeyIs : s.skippedKey item.key = true := its ▸ skippedKey_of finished skipped
   rw [its] at inResults every unstarted whole rowFound

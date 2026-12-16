@@ -1,6 +1,7 @@
-"""What a resume reads of a task's last journal row beside its fingerprint: whether flow code
-sent the task notices while it ran (`notified`), and the life of its emitted rows that the
-attempt belongs to (`emitted_life`), whose count a resume gives the flow of a task it skips.
+"""What a resume reads of a task's last journal row beside its fingerprint: the life of its
+emitted rows that the attempt belongs to (`emitted_life`), whose count a resume gives the flow
+of a task it skips; and what it does not read: whether flow code sent the task notices while it
+ran (`notified`), which the row records for the monitor.
 `tests/lean/resume_scenarios.py` compares `resume_skip` with the Lean specification on
 scenarios; these tests cover what the run records of an attempt (`record_attempt`) and the
 files a resume reads."""
@@ -27,7 +28,7 @@ def rows(run_dir: Path) -> dict[str, dict]:
     return {row["key"]: row for row in files.read_rows(run_dir / layout.JOURNAL)}
 
 
-def test_a_task_that_flow_code_sent_notices_runs_again_and_one_a_person_sent_them_does_not(tmp_path):
+def test_a_resume_skips_a_finished_task_whoever_sent_it_notices(tmp_path):
     run_dir = tmp_path / "runs" / "r"
     calls: list[str] = []
 
@@ -46,10 +47,11 @@ def test_a_task_that_flow_code_sent_notices_runs_again_and_one_a_person_sent_the
     calls.clear()
     lines: list[str] = []
     pipeline = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, log=lines.append)
-    assert pipeline.run(flow, run_id="r", resume=True).ok and calls == ["a"]
-    assert "[start] python:told-a: runs again, flow code sent it notices while it ran" in lines
+    assert pipeline.run(flow, run_id="r", resume=True).ok and calls == []
+    assert not any("runs again" in line for line in lines)
     first = [row for row in files.read_rows(run_dir / layout.JOURNAL) if row["key"] == "python:told-a"][0]
     assert first["notified"] is True and rows(run_dir)["python:told-b"]["notified"] is False
+    assert len(files.read_rows(run_dir / layout.JOURNAL)) == 2  # the resume ran nothing
 
 
 KEY = "python:survey"

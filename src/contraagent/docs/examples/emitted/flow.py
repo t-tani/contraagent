@@ -13,8 +13,10 @@ it any more. The verify tasks it created run to their end.
 
 `steer` verifies every finding, each in a flow call of its own, and tells the survey,
 which still runs, of each finding that is not real (`pending.notify`), so that it
-reports no more findings like it. A resume runs a survey that flow code sent a notice
-again; the verify tasks of the rows it emits again with the same params are skipped.
+reports no more findings like it. A resume skips a survey that finished, whatever notices
+it was sent, and gives `steer` the rows it emitted; the verify tasks of those rows, with the
+same params, are skipped, and the notices `check` sends again are refused, for the survey
+ended.
 """
 
 from __future__ import annotations

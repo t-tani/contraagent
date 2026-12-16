@@ -265,9 +265,12 @@ class _Wiring:
       order of the queue (`close_asked`). An answer with
       no value that cannot be written changes nothing: its task still waits, and a later close
       answers it.
-    * A notice of flow code (`notify`), under its kind's caps (`notice_caps`). Before the driver
-      gives the queue the tasks the flow's first step created (`attach`), a notice to one of them
-      begins its new life first, as the queue's `queued` does once it takes the task.
+    * A notice of flow code (`notify`), under its kind's caps (`notice_caps`). One sent before the
+      driver gives the queue the tasks the flow's first step created (`attach`) is held, in the
+      order sent, and sent as the driver attaches, once the queue took those tasks and settled
+      what it skips and cancels, as the description's task call reports the skip before the
+      notice: to a task a resume skipped, it is refused (`ended`) and recorded, with no number.
+      An invocation that ends before the attach loses the notices it held.
     * An item an `Arrivals` gives while it does not follow its record (`arrival`,
       `Pipeline.lean`'s `withDriver`): its row is appended to the arrivals log, on disk, before
       the item reaches the flow code; once a row of an `Arrivals` cannot be written, no later row
@@ -303,17 +306,24 @@ class _Wiring:
         # Each key's emitted rows log, read by its place: each read reads what was appended since.
         self._logs: dict[str, emitted.EmittedLog] = {}
         self._attached = False
+        # The notices of flow code sent before the attach, in the order sent (`notify`).
+        self._held: list[tuple[Task, str]] = []
         self._queue: WorkQueue | None = None
         # The keys whose log the poll could not read at its last pass.
         self._unread: set[str] = set()
 
     def attach(self, driver: FlowDriver, queue: WorkQueue) -> None:
         """Attach `driver` to `queue` (`FlowDriver.attach`), and poll at each pass of the queue's
-        loop, before the driver settles."""
+        loop, before the driver settles. Then send the notices of flow code held until now, in
+        their order (`notify`): the queue took the tasks they are sent to and settled those it
+        skips."""
         driver.attach(queue)
         queue.between_passes = self._between_passes
         self._queue = queue
         self._attached = True
+        held, self._held = self._held, []
+        for task, text in held:
+            self._send_notice(task, text)
 
     async def _between_passes(self) -> bool:
         assert self.driver is not None
@@ -612,7 +622,17 @@ class _Wiring:
     def notify(self, task: Task, text: str) -> None:
         """Send `task` a notice of flow code (`Pipeline.lean`'s `notify`): its log records it,
         and a refused one with why. One that cannot be written the run says and counts. Flow
-        code is told neither its number nor whether it was refused (`Pending.notify`)."""
+        code is told neither its number nor whether it was refused (`Pending.notify`). Before the
+        attach, the notice is held, and sent as the driver attaches (`attach`); an invocation
+        that ends before the attach loses it."""
+        if not self._attached:
+            self._held.append((task, text))
+            return
+        self._send_notice(task, text)
+
+    def _send_notice(self, task: Task, text: str) -> None:
+        """Append the notice of flow code `text` to the notices log of `task`, under its kind's
+        caps, refused and recorded when the caps or the task's ended life refuse it."""
         log = notices.path_of(self._run.dir, task.key)
         spec = self._graph.spec_of(task.key)
         if spec is not None and spec.executor == "agent":
@@ -621,8 +641,6 @@ class _Wiring:
             declared = {key: getattr(spec, key, None) for key in NOTICE_KEYS}  # `@python_task(max_notices=, ...)`
             count, length = notice_caps(self._config, task.kind, declared, python=True)
         try:
-            if not self._attached:  # the queue takes it as the driver attaches: its life begins now
-                notices.reopen(log)
             notices.send(log, text, sender="flow", max_notices=count, max_length=length)
         except OSError as exc:
             self._run._record_failed(layout.NOTICES, exc, task.key, log)

@@ -3,42 +3,46 @@ import Contraagent.Pipeline.Pipeline.Rows
 import Contraagent.Execution.Journal.Recorded
 
 /-!
-# A skipped task's sessions were handed only a person's notices
+# A skipped task's record holds all that its sessions were handed
 
-The notices half of what a resume rests on, with no hypothesis about sessions.
-A resume skips a task only when the last journal row of its key says that flow code sent the
-task's recorded life no notice (`resumeSkip_sound`). A resume reads only rows that an append of
+The notices half of what a resume rests on, with no hypothesis about sessions. A resume skips a
+task on its key's last journal row (`resumeSkip_sound`), whatever notices or answers the life the
+row records was handed (`resumeSkip_ignores_notified`). A resume reads only rows that an append of
 the journal's log was given (`journalRows_recorded`): the row the run appended at a `result`
 event of an earlier invocation, whole or cut, or the row of an attempt of a running task that the
 run was appending as an invocation ended, each from the key's notices log as it was then
 (`recordAttempt`). The life the row records is the current life of that log, `N`.
 
-Of every row an append was given, when the row is ok, every `handed` row that the run writes
-after `N` is of a later life (`KeptLife`). In the invocation that recorded the row, a take or an
-ask is made only while a task of the key runs, and after the result no task of the key runs
-again: the queue does not retry an ok result, and it holds no other task of the key, for every
-task it holds is the one the graph made of its key, with the id `uuid4` made for it (`Guarded`).
-The row of a cut append of a notices log that the resume reads is one a change the run made as
-the invocation ended appends (`CutWrites`): a take only of a task that ran, so of a later life
-(`cutRow_handedAfter`), and none of the task whose row the run was appending, whose sessions
-had ended. A later invocation begins with every notices log closed, and the first task of the
-key it queues begins a new life before any session of the key (`Reachable.after`).
+Of every row an append was given, when the row is ok, every row that the run writes after `N`
+and that hands a session something, notices at a point (`handed`) or an answer through the tool
+`ask` (`answered`), is of a later life (`KeptLife`). In the invocation that recorded the row, a
+take, an ask or the tool's handing of an answer is made only while a task of the key runs, and
+after the result no task of the key runs again: the queue does not retry an ok result, and it
+holds no other task of the key, for every task it holds is the one the graph made of its key,
+with the id `uuid4` made for it (`Guarded`). The row of a cut append of a notices log that the
+resume reads is one a change the run made as the invocation ended appends (`CutWrites`): a take or
+a handing of an answer only of a task that ran, so of a later life (`cutRow_handedAfter`), and
+none of the task whose row the run was appending, whose sessions had ended. A later invocation
+begins with every notices log closed, and the first task of the key it queues begins a new life
+before any session of the key (`Reachable.after`).
 
 So, when the queue's skip accepts a task, the key's row in the invocation's `lastRows` is a row
-the run recorded in an earlier invocation from the key's notices log `N`, read from the
-journal's log as the invocation began, and every notice
-handed to a session of the recorded life, before the row or after it in any invocation, was a
-person's (`Invocations.skip_person_notices`). The queue's skip accepted the task of every
-`finished` event of a `skipped` result in the queue's log, for no runner returns `skipped`
-(`Reachable.skipped_accepted`), so the same holds of it (`Invocations.skipped_person_notices`).
+the run recorded in an earlier invocation from the key's notices log `N`, read from the journal's
+log as the invocation began, and every row that hands a session of the recorded life a notice or
+an answer, before the row or after it in any invocation, is a row of `N`, which holds every
+notice and answer it hands, sent before it (`Invocations.skip_handed_recorded`). The notices and
+answers the recorded life was handed, a person's and flow code's alike, are part of the record:
+the resume compares none of them. The queue's skip accepted the task of every `finished` event of
+a `skipped` result in the queue's log, for no runner returns `skipped`
+(`Reachable.skipped_accepted`), so the same holds of it (`Invocations.skipped_handed_recorded`).
 
 That the queue does not retry an ok result is the runner's promise, one of the premises of a
 task's end (`PipelineState.Reachable.done`): an outcome that is ok has a stop the queue does not
 retry. The queue retries by the stop alone (`QueueConfig.retryOn`), and the run retries only the
 stops of `RETRY_ON` (`api_error`, `no_output`, `launch_failed`), which no ok result has. Without
 it, a result the queue retries would run the task again in the same life; when that attempt ends
-`deferred`, it records no row, and its sessions may have been handed notices of flow code that
-the earlier row does not count.
+`deferred`, it records no row, and its sessions may have been handed notices or answers that the
+earlier row's log does not hold.
 
 The theorems assume of the outside what the run's other theorems do: the ids `uuid4` made in
 each invocation do not collide.
@@ -54,14 +58,14 @@ open QueueState
 
 theorem noticeStep_appends (key : Key) :
     ∀ (events : List QueueEvent) (log : List NoticeRow), ∃ added, events.foldl (noticeStep key) log = log ++ added
-      ∧ ∀ session point numbers, NoticeRow.handed session point numbers ∉ added := by
+      ∧ ∀ row ∈ added, Notices.hands row = false := by
   intro events
   induction events with
   | nil => intro log; exact ⟨[], by simp, by simp⟩
   | cons event rest ih =>
     intro log
     have one : ∃ added, noticeStep key log event = log ++ added
-        ∧ ∀ session point numbers, NoticeRow.handed session point numbers ∉ added := by
+        ∧ ∀ row ∈ added, Notices.hands row = false := by
       cases event with
       | queued task =>
         simp only [noticeStep]
@@ -99,12 +103,12 @@ theorem noticeStep_appends (key : Key) :
       | _ => exact ⟨[], by simp [noticeStep], by simp⟩
     obtain ⟨first, isFirst, quietFirst⟩ := one
     obtain ⟨later, isLater, quietLater⟩ := ih (noticeStep key log event)
-    refine ⟨first ++ later, ?_, fun session point numbers mem => ?_⟩
+    refine ⟨first ++ later, ?_, fun row mem => ?_⟩
     · simp only [List.foldl_cons]
       rw [isLater, isFirst, List.append_assoc]
     · rcases List.mem_append.mp mem with inFirst | inLater
-      · exact quietFirst session point numbers inFirst
-      · exact quietLater session point numbers inLater
+      · exact quietFirst row inFirst
+      · exact quietLater row inLater
 
 /-- From a closed log, the first event that tells of a task of the key as queued begins a new
 life. -/
@@ -155,9 +159,9 @@ theorem noticeStep_reopens (key : Key) :
 
 /-! ## What keeps a recorded life from being handed more -/
 
-/-- What makes sure that no session of `key` is handed a notice in the life that a recorded
-log ended with, the log now being `L` with the rows `X` after the recorded log: a later life
-began; or the queue holds no task of the key, the log is closed and the queue's log tells of
+/-- What makes sure that no session of `key` is handed a notice or an answer in the life that a
+recorded log ended with, the log now being `L` with the rows `X` after the recorded log: a later
+life began; or the queue holds no task of the key, the log is closed and the queue's log tells of
 no task of the key as queued, so that the next task of the key begins a new life; or the
 queue's log tells of a task of the key as queued, whose id the queue knows and holds no task
 of, so that, the graph holding one task of the key, the queue holds no task of the key in the
@@ -194,7 +198,7 @@ added. -/
 theorem Guarded.moved {q q' : QueueState} {key : Key} {L X : List NoticeRow} {events : List QueueEvent}
     (h : Guarded q key L X) (moved : Moved q q') (log : q'.log = events.reverse ++ q.log) :
     ∃ added, events.foldl (noticeStep key) L = L ++ added
-      ∧ (∀ session point numbers, NoticeRow.handed session point numbers ∉ added)
+      ∧ (∀ row ∈ added, Notices.hands row = false)
       ∧ Guarded q' key (L ++ added) (X ++ added) := by
   obtain ⟨added, is, quiet⟩ := noticeStep_appends key events L
   refine ⟨added, is, quiet, ?_⟩
@@ -252,11 +256,11 @@ theorem Guarded.same {q q' : QueueState} {key : Key} {L X : List NoticeRow} (h :
 
 /-- The end of the current life. -/
 theorem Guarded.close {q : QueueState} {key : Key} {L X : List NoticeRow} (h : Guarded q key L X) :
-    ∃ added, Notices.close L = L ++ added ∧ (∀ session point numbers, NoticeRow.handed session point numbers ∉ added)
+    ∃ added, Notices.close L = L ++ added ∧ (∀ row ∈ added, Notices.hands row = false)
       ∧ Guarded q key (L ++ added) (X ++ added) := by
   have closed := Notices.closed_close L
   have shape : ∃ added, Notices.close L = L ++ added
-      ∧ ∀ session point numbers, NoticeRow.handed session point numbers ∉ added := by
+      ∧ ∀ row ∈ added, Notices.hands row = false := by
     unfold Notices.close
     split
     · exact ⟨[], by simp, by simp⟩
@@ -275,10 +279,10 @@ theorem Guarded.close {q : QueueState} {key : Key} {L X : List NoticeRow} (h : G
 theorem Guarded.send {q : QueueState} {key : Key} {L X : List NoticeRow} (h : Guarded q key L X)
     (sender : NoticeSender) (text : String) (maxNotices maxLength : Option Nat) :
     ∃ added, (Notices.send sender text maxNotices maxLength L).1 = L ++ added
-      ∧ (∀ session point numbers, NoticeRow.handed session point numbers ∉ added)
+      ∧ (∀ row ∈ added, Notices.hands row = false)
       ∧ Guarded q key (L ++ added) (X ++ added) := by
   have shape : ∃ added, (Notices.send sender text maxNotices maxLength L).1 = L ++ added
-      ∧ Notices.life added = 0 ∧ ∀ session point numbers, NoticeRow.handed session point numbers ∉ added := by
+      ∧ Notices.life added = 0 ∧ ∀ row ∈ added, Notices.hands row = false := by
     unfold Notices.send
     split
     · exact ⟨[.sent sender text none], rfl, by simp [Notices.life], by simp⟩
@@ -313,10 +317,10 @@ theorem Guarded.quiet {q : QueueState} {key : Key} {L X : List NoticeRow} (h : G
 theorem Guarded.sendAnswer {q : QueueState} {key : Key} {L X : List NoticeRow} (h : Guarded q key L X)
     (life question : Nat) (text : String) (ended : Bool) :
     ∃ added, (Notices.sendAnswer life question text ended L).1 = L ++ added
-      ∧ (∀ session point numbers, NoticeRow.handed session point numbers ∉ added)
+      ∧ (∀ row ∈ added, Notices.hands row = false)
       ∧ Guarded q key (L ++ added) (X ++ added) := by
   have shape : ∃ added, (Notices.sendAnswer life question text ended L).1 = L ++ added
-      ∧ Notices.life added = 0 ∧ ∀ session point numbers, NoticeRow.handed session point numbers ∉ added := by
+      ∧ Notices.life added = 0 ∧ ∀ row ∈ added, Notices.hands row = false := by
     unfold Notices.sendAnswer
     split
     · exact ⟨[], by simp, by simp [Notices.life], by simp⟩
@@ -328,30 +332,43 @@ theorem Guarded.sendAnswer {q : QueueState} {key : Key} {L X : List NoticeRow} (
   rw [← is]
   exact sendAnswer_closed_stays _ _ _ _ ended
 
-/-- The tool's handing of an answer. -/
+/-- The tool's handing of an answer: it begins no life. -/
 theorem Guarded.handAnswer {q : QueueState} {key : Key} {L X : List NoticeRow} (h : Guarded q key L X)
     (session : String) (life question : Nat) :
     ∃ added, (Notices.handAnswer session life question L).1 = L ++ added
-      ∧ (∀ session point numbers, NoticeRow.handed session point numbers ∉ added)
       ∧ Guarded q key (L ++ added) (X ++ added) := by
   have shape : ∃ added, (Notices.handAnswer session life question L).1 = L ++ added
-      ∧ Notices.life added = 0 ∧ ∀ session point numbers, NoticeRow.handed session point numbers ∉ added := by
+      ∧ Notices.life added = 0 := by
     unfold Notices.handAnswer
     split
-    · exact ⟨[], by simp, by simp [Notices.life], by simp⟩
+    · exact ⟨[], by simp, by simp [Notices.life]⟩
     · split
-      · exact ⟨[], by simp, by simp [Notices.life], by simp⟩
+      · exact ⟨[], by simp, by simp [Notices.life]⟩
       · split
-        · exact ⟨[], by simp, by simp [Notices.life], by simp⟩
-        · exact ⟨[_], rfl, by simp [Notices.life], by simp⟩
-  obtain ⟨added, is, lives, quiet⟩ := shape
-  refine ⟨added, is, quiet, h.quiet added lives fun ended => ?_⟩
+        · exact ⟨[], by simp, by simp [Notices.life]⟩
+        · exact ⟨[_], rfl, by simp [Notices.life]⟩
+  obtain ⟨added, is, lives⟩ := shape
+  refine ⟨added, is, h.quiet added lives fun ended => ?_⟩
   rw [← is]
   exact handAnswer_closed_stays _ _ _ ended
 
+/-- While a task of the key runs, when the queue holds each key's task with the one id its log
+tells of it as queued with, a life after the recorded one began: the take of a session's
+notices and the tool's handing of an answer hand only in a later life. -/
+theorem Guarded.later {q : QueueState} {key : Key} {L X : List NoticeRow} (h : Guarded q key L X)
+    (runs : ∃ e ∈ q.running, e.task.key = key)
+    (oneId : ∀ e ∈ q.queued ++ q.running, ∀ task, QueueEvent.queued task ∈ q.log →
+      task.key = e.task.key → task.id = e.task.id) : 1 ≤ Notices.life X := by
+  obtain ⟨e, running, its⟩ := runs
+  rcases h with later | ⟨none, _, _⟩ | ⟨task, tkey, told, _, unheld⟩
+  · exact later
+  · exact absurd its (none e (List.mem_append_right _ running))
+  · exact absurd (oneId e (List.mem_append_right _ running) task told (tkey.trans its.symm)).symm
+      (unheld e (List.mem_append_right _ running))
+
 /-- A new life. -/
 theorem Guarded.reopen {q : QueueState} {key : Key} {L X : List NoticeRow} (h : Guarded q key L X) :
-    ∃ added, Notices.reopen L = L ++ added ∧ (∀ session point numbers, NoticeRow.handed session point numbers ∉ added)
+    ∃ added, Notices.reopen L = L ++ added ∧ (∀ row ∈ added, Notices.hands row = false)
       ∧ Guarded q key (L ++ added) (X ++ added) := by
   unfold Notices.reopen
   split
@@ -438,8 +455,9 @@ theorem QueuedLogged.withNotices {cfg : PipelineConfig} {s : PipelineState} (h :
 
 /-- Of a row the run gave the journal: the key has a notices log; the run recorded the row
 from a log `N` of the key (`recordAttempt`), and the key's log is `N` with rows `X` after it;
-and when the row is ok, each `handed` row of `X` is of a life after the recorded one, and no
-session of the key is handed a notice in the recorded life any more (`Guarded`). -/
+and when the row is ok, each row of `X` that hands a session a notice or an answer is of a life
+after the recorded one, and no session of the key is handed anything in the recorded life any more
+(`Guarded`). -/
 def KeptRow (cfg : PipelineConfig) (s : PipelineState) (R : JournalRow) : Prop :=
   (s.notices.lookup R.key).isSome = true ∧
     ∃ N X, (∃ result attempt filledAfter filledFile life, result.task.key = R.key
@@ -642,15 +660,21 @@ theorem KeptLife.sendAnswer {cfg : PipelineConfig} {s : PipelineState} (h : Kept
   · obtain ⟨added, is, quiet, guarded'⟩ := guarded.sendAnswer life question text ended
     exact ⟨added, is, handed.quiet _ quiet, guarded'⟩
 
+/-- The tool's handing of an answer to a session of a key whose task runs, when the queue holds
+each key's task with the one id its log tells of it as queued with: it hands only in a life
+after the recorded one. -/
 theorem KeptLife.handAnswer {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s) (key : Key)
-    (session : String) (life question : Nat) :
+    (session : String) (life question : Nat) (runs : s.runs key = true)
+    (oneId : ∀ e ∈ s.queue.queued ++ s.queue.running, ∀ task, QueueEvent.queued task ∈ s.queue.log →
+      task.key = e.task.key → task.id = e.task.id) :
     KeptLife cfg (s.withNotices cfg key fun log => (Notices.handAnswer session life question log).1) := by
   refine h.withNotices key _ (fun log => ?_) fun N X _ handed guarded => ?_
   · rcases Notices.handAnswer_appends session life question log with same | ⟨row, more⟩
     · exact ⟨[], by simp [same]⟩
     · exact ⟨[row], more⟩
-  · obtain ⟨added, is, quiet, guarded'⟩ := guarded.handAnswer session life question
-    exact ⟨added, is, handed.quiet _ quiet, guarded'⟩
+  · have later := guarded.later (by unfold PipelineState.runs at runs; simpa using runs) oneId
+    obtain ⟨added, is, guarded'⟩ := guarded.handAnswer session life question
+    exact ⟨added, is, handed.later _ (by simp only [Notices.life_append]; omega), guarded'⟩
 
 /-- What `KeptLife` and `QueuedLogged` say is kept by the steps about the questions. -/
 theorem keptLife_asksKeep (cfg : PipelineConfig) : AsksKeep cfg fun s => KeptLife cfg s ∧ QueuedLogged s :=
@@ -665,7 +689,7 @@ theorem KeptLife.notify {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife
   · obtain ⟨opened, _, _, added, is⟩ := notifyChange_appends cfg s key text log
     exact ⟨opened ++ added, by rw [is, List.append_assoc]⟩
   · have opened : ∃ added, (if queuedOf key s.queue.log = 0 then Notices.reopen (N ++ X) else N ++ X) = N ++ X ++ added
-        ∧ (∀ session point numbers, NoticeRow.handed session point numbers ∉ added)
+        ∧ (∀ row ∈ added, Notices.hands row = false)
         ∧ Guarded s.queue key (N ++ X ++ added) (X ++ added) := by
       split
       · exact guarded.reopen
@@ -697,15 +721,7 @@ theorem KeptLife.take {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife c
     · exact ⟨[], by simp [same]⟩
     · exact ⟨[row], more⟩
   · -- A task of the key runs, so a life after the recorded one began.
-    obtain ⟨e, running, its⟩ : ∃ e ∈ s.queue.running, e.task.key = key := by
-      unfold PipelineState.runs at runs
-      simpa using runs
-    have later : 1 ≤ Notices.life X := by
-      rcases guarded with later | ⟨none, _, _⟩ | ⟨task, tkey, told, _, unheld⟩
-      · exact later
-      · exact absurd its (none e (List.mem_append_right _ running))
-      · exact absurd (oneId e (List.mem_append_right _ running) task told (tkey.trans its.symm)).symm
-          (unheld e (List.mem_append_right _ running))
+    have later := guarded.later (by unfold PipelineState.runs at runs; simpa using runs) oneId
     rcases Notices.take_appends session point (N ++ X) with same | ⟨row, more⟩
     · refine ⟨[], by simp [same], by simpa using handed, by simpa using guarded⟩
     · refine ⟨[row], more, ?_, .inl (by simp only [Notices.life_append]; omega)⟩
@@ -717,7 +733,7 @@ theorem KeptLife.take {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife c
         · simp at more
         · simp only [List.append_cancel_left_eq, List.cons.injEq, and_true] at more
           subst more
-          exact handed.hand _ _ _ (by simp only [Notices.life_append]; omega)
+          exact handed.hand _ (by simp only [Notices.life_append]; omega)
 
 theorem KeptLife.ask {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s) (key : Key) (session : String)
     (runs : s.runs key = true)
@@ -959,10 +975,10 @@ theorem Reachable.keptLife {cfg : PipelineConfig} {began : PipelineState} {ids :
   | pollAsk key written reached _ _ ih =>
     intro apart
     exact (keptLife_asksKeep cfg).pollAsk reached.logsEnded (ih start apart) key written
-  | handAnswer key session life number reached _ _ ih =>
+  | @handAnswer _ _ s key session life number reached runs _ ih =>
     intro apart
     obtain ⟨kept, logged⟩ := ih start apart
-    exact ⟨kept.handAnswer key session life number, logged.withNotices key _⟩
+    exact ⟨kept.handAnswer key session life number runs (oneId reached apart), logged.withNotices key _⟩
   | answer key number text reached ih =>
     intro apart
     exact (keptLife_asksKeep cfg).answer reached.logsEnded (ih start apart) key number text
@@ -1044,9 +1060,44 @@ theorem resume_noticesOf_logged (cfg : PipelineConfig) (env : PipelineEnv) (appe
       = Notices.close (s.noticesOf cfg key ++ cutRow cfg.noticeFormat env.noticesCut key) :=
   resume_noticesOf_entry cfg env appending s ended nodup (resume_logged cfg env appending s logged)
 
+/-- A row that a send, the end of a life, a new life or an answer appends hands nothing. -/
+theorem appended_quiet {L : List NoticeRow} {row : NoticeRow}
+    (made : (∃ sender text maxNotices maxLength, L ++ [row] = (Notices.send sender text maxNotices maxLength L).1)
+      ∨ L ++ [row] = Notices.close L ∨ L ++ [row] = Notices.reopen L
+      ∨ (∃ life question text ended, L ++ [row] = (Notices.sendAnswer life question text ended L).1)) :
+    Notices.hands row = false := by
+  rcases made with ⟨sender, text, _, _, is⟩ | is | is | ⟨life, question, text, ended, is⟩
+  · unfold Notices.send at is
+    split at is
+    · simp at is; subst is; rfl
+    · unfold Notices.refuse at is
+      cases sender
+      · simp at is
+      · simp at is; subst is; rfl
+  · unfold Notices.close at is
+    split at is
+    · simp at is
+    · simp at is; subst is; rfl
+  · unfold Notices.reopen at is
+    split at is
+    · simp at is; subst is; rfl
+    · simp at is
+  · unfold Notices.sendAnswer at is
+    split at is
+    · simp at is
+    · split at is <;> (simp at is; subst is; rfl)
+
+/-- The end of a life appends a `closed` row or nothing: a row that hands nothing. -/
+theorem close_hands_none (L : List NoticeRow) :
+    ∃ added, Notices.close L = L ++ added ∧ ∀ row ∈ added, Notices.hands row = false := by
+  unfold Notices.close
+  split
+  · exact ⟨[], by simp, by simp⟩
+  · exact ⟨[.closed], rfl, by simp⟩
+
 /-- The rows after a recorded log `N` and its rows `X` that a resume adds of a cut append, when
-the row of `N` is ok: of a cut take of a task that runs, a `handed` row of a life after the
-recorded one; of any other change, a row that hands nothing. -/
+the row of `N` is ok: of a cut take, or a cut handing of an answer, of a task that runs, a row
+of a life after the recorded one; of any other change, a row that hands nothing. -/
 theorem cutRow_handedAfter {cfg : PipelineConfig} {env : PipelineEnv} {appending : Option TaskResult}
     {s : PipelineState} (cut : s.CutWrites cfg env appending)
     (oneId : ∀ e ∈ s.queue.queued ++ s.queue.running, ∀ task, QueueEvent.queued task ∈ s.queue.log →
@@ -1056,26 +1107,22 @@ theorem cutRow_handedAfter {cfg : PipelineConfig} {env : PipelineEnv} {appending
   rcases cutRow_cases cfg.noticeFormat env.noticesCut key with zero | ⟨row, one⟩
   · rw [zero, List.append_nil]; exact handed
   · rw [one]
-    by_cases isHanded : ∃ session point numbers, row = .handed session point numbers
-    · obtain ⟨session, point, numbers, rfl⟩ := isHanded
-      obtain ⟨written, held, whole⟩ := cutRow_of one
-      have runs : s.runs key = true := by
-        rcases (cut.2.2.1 key _ written held whole).1 with ⟨runs, _⟩ | other
-        · exact runs
-        · exact absurd rfl (appended_not_handed other session point numbers)
-      obtain ⟨e, running, its⟩ : ∃ e ∈ s.queue.running, e.task.key = key := by
-        unfold PipelineState.runs at runs
-        simpa using runs
-      have later : 1 ≤ Notices.life X := by
-        rcases guarded with later | ⟨none, _, _⟩ | ⟨task, tkey, told, _, unheld⟩
-        · exact later
-        · exact absurd its (none e (List.mem_append_right _ running))
-        · exact absurd (oneId e (List.mem_append_right _ running) task told (tkey.trans its.symm)).symm
-            (unheld e (List.mem_append_right _ running))
-      exact handed.hand session point numbers (by simp only [Notices.life_append]; omega)
-    · refine handed.quiet [row] fun session point numbers mem => ?_
-      simp only [List.mem_singleton] at mem
-      exact isHanded ⟨session, point, numbers, mem.symm⟩
+    obtain ⟨written, held, whole⟩ := cutRow_of one
+    rcases (cut.2.2.1 key _ written held whole).1 with ⟨runs, _⟩ | made | made | made | made | ⟨runs, _⟩
+    · -- A cut take of a task that runs: of a life after the recorded one.
+      have later := guarded.later (by unfold PipelineState.runs at runs; simpa using runs) oneId
+      exact handed.hand _ (by simp only [Notices.life_append]; omega)
+    · exact handed.quiet [row] fun r mem => by
+        simp only [List.mem_singleton] at mem; subst mem; exact appended_quiet (.inl made)
+    · exact handed.quiet [row] fun r mem => by
+        simp only [List.mem_singleton] at mem; subst mem; exact appended_quiet (.inr (.inl made))
+    · exact handed.quiet [row] fun r mem => by
+        simp only [List.mem_singleton] at mem; subst mem; exact appended_quiet (.inr (.inr (.inl made)))
+    · exact handed.quiet [row] fun r mem => by
+        simp only [List.mem_singleton] at mem; subst mem; exact appended_quiet (.inr (.inr (.inr made)))
+    · -- A cut handing of an answer to a task that runs: of a life after the recorded one.
+      have later := guarded.later (by unfold PipelineState.runs at runs; simpa using runs) oneId
+      exact handed.hand _ (by simp only [Notices.life_append]; omega)
 
 /-- A resume keeps what `KeptRow` says of a row: it reads the row of a cut append of the key's
 notices log when every byte of it reached the disk, closes every notices log, and the queue of
@@ -1089,7 +1136,7 @@ theorem KeptRow.resume {cfg : PipelineConfig} {env : PipelineEnv} {appending : O
   obtain ⟨logged, N, X, recorded, notices, kept⟩ := h
   refine ⟨resume_logged cfg env appending s logged, ?_⟩
   rw [resume_noticesOf_logged cfg env appending s (ended.1 R.key) cut.1 logged, notices]
-  obtain ⟨added, is', quiet⟩ := close_shape (N ++ X ++ cutRow cfg.noticeFormat env.noticesCut R.key)
+  obtain ⟨added, is', quiet⟩ := close_hands_none (N ++ X ++ cutRow cfg.noticeFormat env.noticesCut R.key)
   refine ⟨N, X ++ cutRow cfg.noticeFormat env.noticesCut R.key ++ added, recorded, by rw [is']; simp,
     fun plain => ⟨((cutRow_handedAfter cut oneId (kept plain).1 (kept plain).2)).quiet _ quiet, ?_⟩⟩
   right; left
@@ -1136,15 +1183,20 @@ theorem KeptLife.resume {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife
       refine ⟨by rw [rowKey]; exact resume_logged cfg env (some r) s had, ?_⟩
       rw [rowKey, resume_noticesOf_logged cfg env (some r) s (ended.1 _) cut.1 had]
       -- The cut append of the key's notices log hands nothing: the attempt's sessions ended.
-      have quietCut : ∀ session point numbers,
-          NoticeRow.handed session point numbers ∉ cutRow cfg.noticeFormat env.noticesCut r.task.key := by
-        intro session point numbers mem
-        rcases cutRow_cases cfg.noticeFormat env.noticesCut r.task.key with zero | ⟨row, one⟩
+      have quietCut : ∀ row ∈ cutRow cfg.noticeFormat env.noticesCut r.task.key, Notices.hands row = false := by
+        intro row mem
+        rcases cutRow_cases cfg.noticeFormat env.noticesCut r.task.key with zero | ⟨cutted, one⟩
         · rw [zero] at mem; cases mem
         · rw [one, List.mem_singleton] at mem
           obtain ⟨written, held, whole⟩ := cutRow_of one
-          exact (cut.2.2.1 _ row written held whole).2.1 r rfl rfl session point numbers mem.symm
-      obtain ⟨added, is', quiet⟩ := close_shape (s.noticesOf cfg r.task.key ++ cutRow cfg.noticeFormat env.noticesCut r.task.key)
+          have notHanded := (cut.2.2.1 _ _ written held whole).2.1 r rfl rfl
+          have notAnswered := (cut.2.2.1 _ _ written held whole).2.2 r rfl rfl
+          rw [mem]
+          cases cutted with
+          | handed session point numbers => exact absurd rfl (notHanded session point numbers)
+          | answered session n => exact absurd rfl (notAnswered session n)
+          | _ => rfl
+      obtain ⟨added, is', quiet⟩ := close_hands_none (s.noticesOf cfg r.task.key ++ cutRow cfg.noticeFormat env.noticesCut r.task.key)
       refine ⟨s.noticesOf cfg r.task.key, cutRow cfg.noticeFormat env.noticesCut r.task.key ++ added,
         ⟨r, _, _, _, _, rfl, rfl⟩, by rw [is']; simp, fun _ =>
         ⟨((Notices.HandedAfter.nil _).quiet _ quietCut).quiet _ quiet,
@@ -1261,28 +1313,30 @@ theorem mem_lastRows : ∀ {rows : List JournalRow} {row : JournalRow}, row ∈ 
 
 /-! ## The notices half of a resume -/
 
-/-- The notices half of what a resume rests on. When the queue's skip accepts a task in an
-invocation of a run, the key's row in the invocation's `lastRows` says that flow code sent its
-life no notice; it is a row the journal held as the invocation began, which the run recorded
-at a `result` event from the key's notices log `N` as it was then (`recordAttempt`), and the
-key's log is `N` with rows after it. Every notice handed to any session of the recorded life,
-before the row or after it, in any invocation, was a person's. This assumes that the ids
-`uuid4` made in the earlier invocations did not collide. -/
-theorem Invocations.skip_person_notices {cfg : PipelineConfig}
+/-- What a skipped task's sessions were handed is in its record. When the queue's skip accepts a
+task in an invocation of a run, the key's row in the invocation's `lastRows` is a row the journal
+held as the invocation began, which the run recorded at a `result` event from the key's notices
+log `N` as it was then (`recordAttempt`), and the key's log is `N` with rows after it, each of
+which that hands a session something is of a later life. So every row of the key's log, in any
+invocation, that hands a session of the recorded life a notice or an answer is a row of `N`, and
+every notice or answer it hands is one that the rows of `N` before it hold. This assumes that the
+ids `uuid4` made in the earlier invocations did not collide. -/
+theorem Invocations.skip_handed_recorded {cfg : PipelineConfig}
     {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState}
     (chain : Invocations cfg done began) (apart : ∀ inv ∈ done, (inv.2.1.map (·.id)).Nodup)
     {ids : List Task} {s : PipelineState} (h : Reachable cfg began ids s) (env : PipelineEnv)
     (task : Task) (skips : (s.queueEnv cfg env).skip task = true) :
     ∃ row N rest, s.lastRows.find? (·.key == task.key) = some row ∧ row ∈ journalRows cfg.format began.journal
-      ∧ row.notified = false
       ∧ (∃ result attempt filledAfter filledFile life, result.task.key = task.key
           ∧ row = recordAttempt result attempt filledAfter filledFile life N)
-      ∧ s.noticesOf cfg task.key = N ++ rest ∧ Notices.Reachable N
-      ∧ ∀ before after session point numbers, s.noticesOf cfg task.key = before ++ .handed session point numbers :: after →
-          Notices.life before = Notices.life N → ∀ n ∈ numbers,
-            ∃ sent, (Notices.notices (s.noticesOf cfg task.key))[n]? = some ⟨.person, sent, none⟩ := by
+      ∧ s.noticesOf cfg task.key = N ++ rest ∧ Notices.Reachable N ∧ Notices.HandedAfter N rest
+      ∧ ∀ before handing after, s.noticesOf cfg task.key = before ++ handing :: after →
+          Notices.hands handing = true → Notices.life before = Notices.life N →
+          (∃ later, N = before ++ handing :: later)
+            ∧ ∀ n ∈ Notices.handedBy handing, n < Notices.sentCount before
+              ∧ (Notices.notices (s.noticesOf cfg task.key))[n]? = (Notices.notices N)[n]? := by
   have asked : (resumeSkip (s.resumeEnv cfg env) s.lastRows {} task).2 = true := skips
-  obtain ⟨row, _, _, found, _, ok, _, _, _, _, _, notified, _⟩ := resumeSkip_sound _ _ _ task asked
+  obtain ⟨row, _, _, found, _, ok, _⟩ := resumeSkip_sound _ _ _ task asked
   have rowKey : row.key = task.key := by simpa using List.find?_some found
   have inRows : row ∈ s.lastRows := List.mem_of_find?_eq_some found
   rw [h.lastRows_began] at inRows
@@ -1313,53 +1367,47 @@ theorem Invocations.skip_person_notices {cfg : PipelineConfig}
     have reachedN : Notices.Reachable N := by
       rw [whole] at reachedLog
       exact Notices.Reachable.prefix reachedLog
-    refine ⟨row, N, X ++ Y, found, read, notified,
-      ⟨result, attempt, filledAfter, filledFile, life, resultKey.trans rowKey, recorded⟩, whole, reachedN,
-      fun before after session point numbers split sameLife n held => ?_⟩
-    -- Every `handed` row after `N` is of a later life.
+    -- Every row after `N` that hands something is of a later life.
     have handedAll : Notices.HandedAfter N (X ++ Y) := by
       refine (guarded ok).1.append ?_
       rw [← notices]
       exact handedY
-    have quiet : Notices.notified N = false := by rw [recorded] at notified; exact notified
+    refine ⟨row, N, X ++ Y, found, read,
+      ⟨result, attempt, filledAfter, filledFile, life, resultKey.trans rowKey, recorded⟩, whole, reachedN, handedAll,
+      fun before handing after split handing_ sameLife => ?_⟩
     rw [whole] at split
     rcases List.append_eq_append_iff.mp split with ⟨middle, atBefore, inRest⟩ | ⟨middle, atN, tail⟩
     · -- The row is after `N`: of a later life.
-      have := handedAll middle session point numbers after inRest
+      have := handedAll middle handing after inRest handing_
       rw [← atBefore] at this
       omega
     · cases middle with
       | nil =>
         simp only [List.nil_append] at tail
-        have := handedAll [] session point numbers after tail.symm
+        have := handedAll [] handing after tail.symm handing_
         simp only [List.append_nil] at atN this
         rw [atN] at this
         omega
-      | cons first rest' =>
+      | cons first later =>
         simp only [List.cons_append, List.cons.injEq] at tail
         obtain ⟨rfl, _⟩ := tail
-        -- The row is in `N`, of the recorded life: a person's notice.
-        have current : Notices.life rest' = 0 := by
-          have := congrArg Notices.life atN
-          simp only [Notices.life_append, Notices.life] at this
-          omega
-        obtain ⟨sent, person⟩ := reachedN.handed_person quiet atN current held
-        have below : n < Notices.sentCount N := by
-          have := reachedN.handed_sent atN held
+        -- The row is in `N`: what it hands, `N` holds.
+        refine ⟨⟨later, atN⟩, fun n held => ?_⟩
+        have below : n < Notices.sentCount before := reachedN.handedBy_sent atN held
+        have belowN : n < Notices.sentCount N := by
           rw [atN]
           simp only [Notices.sentCount_append]
           omega
-        refine ⟨sent, ?_⟩
-        rw [whole, Notices.notices_prefix _ _ below]
-        exact person
+        refine ⟨below, ?_⟩
+        rw [whole, Notices.notices_prefix _ _ belowN]
 
 /-- The same, from the queue's log. For a `finished` event of a `skipped` result in the queue's log
 of an invocation, the queue's skip accepted the task, with the answers of the outside of the step
 in which the queue asked it (`Reachable.skipped_accepted`): no runner returns `skipped`. So the
-key's row in the invocation's `lastRows` was recorded from the key's notices log `N`, flow code
-sent its life no notice, and every notice handed to any session of that life, in any invocation,
-was a person's. -/
-theorem Invocations.skipped_person_notices {cfg : PipelineConfig}
+key's row in the invocation's `lastRows` was recorded from the key's notices log `N`, and every
+row that hands a session of the recorded life a notice or an answer, in any invocation, is a row
+of `N`, which holds what it hands. -/
+theorem Invocations.skipped_handed_recorded {cfg : PipelineConfig}
     {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState}
     (chain : Invocations cfg done began) (apart : ∀ inv ∈ done, (inv.2.1.map (·.id)).Nodup)
     {ids : List Task} {s : PipelineState} (h : Reachable cfg began ids s) {result : TaskResult}
@@ -1367,29 +1415,21 @@ theorem Invocations.skipped_person_notices {cfg : PipelineConfig}
     ∃ env, (s.queueEnv cfg env).skip result.task = true
       ∧ ∃ row N rest, s.lastRows.find? (·.key == result.task.key) = some row
         ∧ row ∈ journalRows cfg.format began.journal
-        ∧ row.notified = false
         ∧ (∃ r attempt filledAfter filledFile life, r.task.key = result.task.key
             ∧ row = recordAttempt r attempt filledAfter filledFile life N)
-        ∧ s.noticesOf cfg result.task.key = N ++ rest ∧ Notices.Reachable N
-        ∧ ∀ before after session point numbers,
-            s.noticesOf cfg result.task.key = before ++ .handed session point numbers :: after →
-            Notices.life before = Notices.life N → ∀ n ∈ numbers,
-              ∃ sent, (Notices.notices (s.noticesOf cfg result.task.key))[n]? = some ⟨.person, sent, none⟩ := by
+        ∧ s.noticesOf cfg result.task.key = N ++ rest ∧ Notices.Reachable N ∧ Notices.HandedAfter N rest
+        ∧ ∀ before handing after, s.noticesOf cfg result.task.key = before ++ handing :: after →
+            Notices.hands handing = true → Notices.life before = Notices.life N →
+            (∃ later, N = before ++ handing :: later)
+              ∧ ∀ n ∈ Notices.handedBy handing, n < Notices.sentCount before
+                ∧ (Notices.notices (s.noticesOf cfg result.task.key))[n]? = (Notices.notices N)[n]? := by
   obtain ⟨env, skips⟩ := h.skipped_accepted finished skipped
-  exact ⟨env, skips, chain.skip_person_notices apart h env result.task skips⟩
+  exact ⟨env, skips, chain.skip_handed_recorded apart h env result.task skips⟩
 
 end PipelineState
 
-/-- info: 'Contraagent.PipelineState.Invocations.skip_person_notices' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Contraagent.PipelineState.Invocations.skip_handed_recorded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms PipelineState.Invocations.skip_person_notices
-
-/--
-info: 'Contraagent.PipelineState.Invocations.skipped_person_notices' depends on axioms: [propext,
- Classical.choice,
- Quot.sound]
--/
-#guard_msgs in
-#print axioms PipelineState.Invocations.skipped_person_notices
+#print axioms PipelineState.Invocations.skip_handed_recorded
 
 end Contraagent

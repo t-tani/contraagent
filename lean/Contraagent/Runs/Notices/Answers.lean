@@ -13,7 +13,8 @@ No take hands an answer, at any point, so no hook hands one and no round of a Py
 iteration does (`take_plain`, `Reachable.handed_plain`): every number a `handed` row holds is of a
 notice that answers no question. An answer is handed only by the tool, as an `answered` row, and
 only an answer of flow code sent in the life of that row, before it, while that life went on
-(`Reachable.answered_own`): to a session of the life that asked. The tool records the handing of
+(`Reachable.answered_own`): to a session of the life that asked. So every number a row hands, a
+notice at a point or an answer, is of a notice sent before the row (`Reachable.handedBy_sent`). The tool records the handing of
 each answer to each session once (`Reachable.answers_handed_once`). A life holds one answer of
 each question, one emitted life and number, at most (`Reachable.answered_once`): a second answer to
 a question the current life answered changes nothing (`sendAnswer_again`). An answer to a life that ended is refused and
@@ -184,6 +185,18 @@ theorem Reachable.answered_own {log before after : List NoticeRow} {session : St
   refine ⟨open_, lt, q, ?_⟩
   rw [is, notices_prefix _ _ lt]
   exact at_
+
+/-- A number a row hands, notices at a point or an answer, is of a notice sent before the row:
+one that the rows before it hold. -/
+theorem Reachable.handedBy_sent {log before after : List NoticeRow} {row : NoticeRow} (h : Reachable log)
+    (is : log = before ++ row :: after) {n : Nat} (held : n ∈ handedBy row) : n < sentCount before := by
+  cases row with
+  | handed session point numbers => exact h.handed_sent is held
+  | answered session m =>
+    simp only [handedBy, List.mem_singleton] at held
+    subst held
+    exact (h.answered_own is).2.1
+  | _ => simp [handedBy] at held
 
 /-! ## Each question is answered once in a life -/
 

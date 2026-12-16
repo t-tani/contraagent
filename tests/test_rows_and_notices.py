@@ -291,7 +291,41 @@ def test_a_run_that_resumes_from_another_keeps_a_person_s_notices_for_the_tasks_
 # --- notices of flow code -----------------------------------------------------------------------
 
 
-def test_a_notice_of_flow_code_reaches_the_task_and_a_resume_runs_it_again_but_not_for_a_person_s(tmp_path):
+def test_a_notice_flow_code_sends_before_the_attach_waits_for_the_queue_and_one_to_a_skipped_task_is_refused(tmp_path):
+    """A notice that the flow's first step sends, before the driver gives the queue its tasks, is
+    held and sent once the queue took the task: into the life the queue began for it, handed as
+    its session starts. On a resume that skips the task, the queue reports the skip first, so the
+    notice reaches a life that ended: refused (`ended`) and recorded, with no number, beginning no
+    life of its own."""
+
+    async def flow():
+        a = survey("alpha")
+        a.notify("Look at the tests too.")  # in the flow's first step: the queue has no task yet
+        return (await a).count
+
+    agent = StubAgent({"survey": lambda launch: writes(Report(count=1))})
+    first = pipeline(tmp_path, agent).run(flow, run_id="r")
+    assert first.ok and first.value == 1
+    log = notices.path_of(first.run_dir, "survey-alpha")
+    held = notices.read(log)
+    assert [(n.number, n.sender, n.life) for n in held.notices] == [(0, "flow", 0)] and held.handings
+    assert "Look at the tests too." in agent.launches[0].prompt
+    before = files.read_rows(log)
+    again = pipeline(tmp_path, agent).run(flow, run_id="r", resume=True)
+    assert again.ok and again.value == 1 and again.results["survey-alpha"].stop == "skipped"
+    assert len(agent.launches) == 1
+    added = [{k: v for k, v in row.items() if k != "at"} for row in files.read_rows(log)[len(before) :]]
+    # The queue's life of the skipped task (queued, then ended by the skip), then the refusal.
+    assert added == [{"reopened": True}, {"closed": True}, {"refused": "ended", "text": "Look at the tests too."}]
+    held = notices.read(log)
+    assert [n.number for n in held.notices] == [0] and [(r.reason, r.life) for r in held.refused] == [("ended", 1)]
+
+
+def test_a_notice_reaches_the_task_and_a_resume_skips_it_whoever_sent_it(tmp_path):
+    """A finished attempt's result is final, whatever notices its life was handed, by flow code
+    or by a person. The resume gives the flow the same rows and results, and the notice flow
+    code sends again after the skip reaches a life that ended: it is refused (`ended`) and
+    recorded, with no number."""
     handed: list[tuple[str, str, str]] = []
 
     def surveys(launch):
@@ -314,26 +348,32 @@ def test_a_notice_of_flow_code_reaches_the_task_and_a_resume_runs_it_again_but_n
     async def flow():
         a, b = survey("alpha"), survey("beta")
         told = [a.notify(f"{finding.id} is no finding") async for finding in a.emitted()]
-        await asyncio.gather(a, b)
-        return told
+        reports = await asyncio.gather(a, b)
+        return told, [report.count for report in reports]
 
-    def sent(run_dir: Path) -> list[tuple[int, str, int]]:
-        held = notices.read(notices.path_of(run_dir, "survey-alpha"))
+    def sent(run_dir: Path, key: str = "survey-alpha") -> list[tuple[int, str, int]]:
+        held = notices.read(notices.path_of(run_dir, key))
         return [(n.number, n.sender, n.life) for n in held.notices]
 
     agent = StubAgent({"survey": surveys})
     first = pipeline(tmp_path, agent).run(flow, run_id="r")
-    assert first.ok and first.value == [None] and sent(first.run_dir) == [(0, "flow", 0)]  # notify returns nothing
+    assert first.ok and first.value == ([None], [1, 1]) and sent(first.run_dir) == [(0, "flow", 0)]  # notify returns nothing
     assert sorted(handed) == [("alpha", "a is no finding", "flow"), ("beta", "Look at the tests too.", "person")]
     rows = {r["key"]: r for r in journal(first.run_dir)}
     assert rows["survey-alpha"]["notified"] is True and rows["survey-beta"]["notified"] is False
+    emitted_before = emitted.path_of(first.run_dir, "survey-alpha").read_text(encoding="utf-8")
+    launches = len(agent.launches)
     handed.clear()
     lines: list[str] = []
     again = pipeline(tmp_path, agent, lines=lines).run(flow, run_id="r", resume=True)
-    assert again.ok and sent(again.run_dir) == [(0, "flow", 0), (1, "flow", 1)]  # numbered after the earlier invocation's
-    assert "[start] survey-alpha: runs again, flow code sent it notices while it ran" in lines
-    assert handed == [("alpha", "a is no finding", "flow")]  # the earlier life's notice of flow code is not handed again
-    assert [launch.key for launch in agent.launches].count("survey-beta") == 1 and again.results["survey-beta"].stop == "skipped"
+    assert again.ok and again.value == first.value and handed == []
+    assert {key: r.stop for key, r in again.results.items()} == {"survey-alpha": "skipped", "survey-beta": "skipped"}
+    assert len(agent.launches) == launches  # no launch on the resume
+    assert not any("runs again" in line for line in lines)
+    assert emitted.path_of(again.run_dir, "survey-alpha").read_text(encoding="utf-8") == emitted_before
+    assert sent(again.run_dir) == [(0, "flow", 0)] and sent(again.run_dir, "survey-beta") == [(0, "person", 0)]
+    held = notices.read(notices.path_of(again.run_dir, "survey-alpha"))
+    assert held.closed and [(r.reason, r.text, r.life) for r in held.refused] == [("ended", "a is no finding", 1)]
 
 
 def test_the_caps_refuse_notices_of_flow_code_and_rows_past_them(tmp_path):

@@ -25,8 +25,9 @@ against the code", which says how each is noted). In brief:
   noted in the step of the task call that made it, and of each cancel in the step that cancelled;
   the rows the logs gained up to the attach are compared together. An invocation that ends before
   the attach is not played.
-* A notice of flow code to a task not queued yet, two appends in the code, is one `notify` step; a
-  notice of a person from another process is a step of its own as the next step begins.
+* A notice of flow code sent before the attach is held by the code and sent as it attaches, after
+  the queue took the tasks: what that send writes is noted in the step of its `notify`. A notice
+  of a person from another process is a step of its own as the next step begins.
 * A poll of the code is one `poll` step for each row it gives the driver; the run's word that a
   task started, given inside the queue's pass, is a `started` step after it.
 * A reservation and a settle are steps of the runner's thread, and the row the code appends of
@@ -531,6 +532,7 @@ class RunTrace:
         self.unmarkable: set[str] = set()
         self.task_steps: dict[str, Step] = {}  # by task id: the task call that made it
         self.cancel_steps: dict[str, Step] = {}  # by key: the step that cancelled it before the attach
+        self.held_steps: list[Step] = []  # the `notify` steps of the notices held before the attach, in order
         self.max_emitted: dict[str, int | None] = {}
         self.max_asks: dict[str, int | None] = {}
         self.caps: dict[str, tuple[int | None, int | None]] = {}
@@ -952,10 +954,34 @@ def install(rec: Recorder) -> None:
     real_notify = pipeline_module._Wiring.notify
 
     def notify(self: Any, task: Task, text: str) -> None:
-        with rec.step("notify", "notice", key=task.key, text=text):
+        with rec.step("notify", "notice", key=task.key, text=text) as step:
+            trace = rec.current
+            if step is not None and trace is not None and not self._attached:  # held until the attach
+                trace.held_steps.append(step)
             real_notify(self, task, text)
 
     rec._patch(pipeline_module._Wiring, "notify", notify)
+
+    real_send_notice = pipeline_module._Wiring._send_notice
+
+    def send_notice(self: Any, task: Task, text: str) -> None:
+        """A held notice, sent as the code attaches: what it writes goes to the step of its
+        `notify`."""
+        trace = rec.current
+        if trace is None or rec.local_step() is not None or not trace.held_steps:
+            return real_send_notice(self, task, text)
+        with rec.lock:
+            step = trace.held_steps.pop(0)
+            trace.snapshot(Step("attach", "write"))  # nothing is written between steps
+            rec._local.step = step
+            try:
+                real_send_notice(self, task, text)
+            finally:
+                trace.snapshot(step)
+                rec._local.step = None
+        return None
+
+    rec._patch(pipeline_module._Wiring, "_send_notice", send_notice)
 
     # --- the emitted rows
 
@@ -1799,7 +1825,7 @@ def end_invocation(trace: RunTrace) -> None:
     )
     trace.queue, trace.driver, trace.graph = None, None, None
     trace.attached = False
-    trace.task_steps, trace.cancel_steps = {}, {}
+    trace.task_steps, trace.cancel_steps, trace.held_steps = {}, {}, []
     trace.steps.append(Step("end", "end"))
     trace.complete = True
 

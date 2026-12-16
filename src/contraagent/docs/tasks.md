@@ -1680,13 +1680,17 @@ notices log records why, and the text: of a text longer than `max_notice_length`
 `max_notice_length` characters and its whole length, since every hook of the task reads the
 log. A person's notice is never capped.
 
-A notice of flow code is an input the task's fingerprint does not hold, so a resume never
-skips a task that flow code sent a notice that was not refused, and its journal row says so
-(`notified`). The tasks created from its rows that get the same params are still skipped.
-The notices a person sends do not count: like the task's outside state, they come from
-outside the flow, and the person decides whether the task runs again. A new life of a task is
-handed every notice a person sent it before, in the order sent, and no notice of flow code
-from an earlier life, for the flow code that runs again sends its own.
+A finished task's result is final. A resume skips the task whatever notices it was sent, by
+flow code or by a person: the notices are part of its record, in its notices log, and the
+fingerprint the resume compares holds what the task was given as it started, not what it was
+sent while it ran. Flow code that runs again on the resume reads the task's recorded rows and
+result, and sends its notices again. Once the resume skipped the task, each of them reaches a
+life that ended: it is refused (`ended`), recorded in the task's notices log, and given no
+number. The journal row of each attempt says whether flow code sent the task's life a notice
+(`notified`), which the monitor shows. A task that a resume runs again for another reason
+begins a new life, which is handed every notice a person sent the task before, in the order
+sent, and no notice of flow code from an earlier life, for the flow code that runs again sends
+its own.
 
 ### A Python task that reads its notices
 
@@ -1726,8 +1730,8 @@ does](#what-the-coding-agent-does) and [Waiting for an answer](#waiting-for-an-a
 stub agent asks questions with `contraagent.testing.asks`, as
 [Testing](testing.md#test-the-stub-agent) shows. Work that can go on without the answer needs no question: the task emits a
 row and goes on, and flow code sends it a notice once it knows more, as [Notices from flow
-code](#notices-from-flow-code) shows. A resume never skips a task that got an answer, as
-[Questions on a resume](#questions-on-a-resume) says.
+code](#notices-from-flow-code) shows. A resume skips a task that finished, whatever answers
+it got, as [Questions on a resume](#questions-on-a-resume) says.
 
 A kind asks questions when its declaration gives two pydantic models:
 `agent_task(asks=Question, answers=Answer)`. A question is an instance of the first, and an
@@ -1922,19 +1926,19 @@ in the flow call that calls the task, and awaits the task once the questions end
 
 ### Questions on a resume
 
-An answer is a notice of flow code, also an answer with no value, so the journal row of a task
-that got one says `notified`, and a resume runs the task again, as it runs a task that flow
-code sent a notice. The task asks its questions anew, and flow code answers them anew. A task
-that flow code creates for a question and that gets the same params, as `run_tests` does, is
-skipped by its fingerprint.
+An answer is a notice of flow code, also an answer with no value, and a resume skips a task
+that finished whatever answers it got, as it skips one that was sent notices: the answers are
+part of the task's record, and its result is final. The resume gives flow code the questions
+its recorded life asked, in their order, as the skipped result comes, before flow code is given
+the result: at once, not one by one just before the result, as the task's rows are given. Flow
+code may answer them again, but the task is over: each answer is refused, and the task's
+notices log records it as refused (`ended`), with the number of its question. A task that flow
+code creates for a question and that gets the same params, as `run_tests` does, is skipped by
+its fingerprint. An answer to a task that ended in this invocation of the run is refused and
+recorded the same way. `ask.answer` raises nothing for a refused answer.
 
-A task that a resume skips got no answer. The resume gives flow code the questions its
-recorded life asked, in their order, as the skipped result comes, before flow code is given the
-result: at once, not one by one just before the result, as the task's rows are given. Flow code
-may answer them, but the task is over: each answer is refused, and the task's notices log
-records it as refused (`ended`), with the number of its question. An answer to a task that
-ended in this invocation of the run is refused and recorded the same way. `ask.answer` raises
-nothing for a refused answer.
+A task that a resume runs again for another reason asks its questions anew, and flow code
+answers them anew.
 
 ### The cap and the records
 

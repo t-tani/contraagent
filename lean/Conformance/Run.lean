@@ -92,7 +92,6 @@ def partName : String → String
 def reasonText : RerunReason → String
   | .unfinished => "an attempt after its last finished one did not finish"
   | .unread => "its output no longer reads under its output schema"
-  | .notified => "flow code sent it notices while it ran"
   | .emittedCut => "the rows it emitted have no end: their count is not known"
   | .refill => "the file it fills in (output_of) is not as the earlier attempts left it"
   | .rerunOnResume => "its kind is declared rerun_on_resume"

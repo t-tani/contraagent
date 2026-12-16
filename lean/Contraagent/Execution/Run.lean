@@ -13,12 +13,16 @@ runs again a task that an earlier attempt finished. And what the run records, th
 and the result that the resume gives the flow driver for a task it skips
 (`skippedResult`).
 
-A task's output may depend on the notices that flow code sent it while it ran, and those
-are not in the fingerprint taken as it starts: flow code that runs again may send other
-notices, or send them at other points. So a task whose last row says that flow code sent
-it notices is never skipped. The notices a person sends do not count: like its outside
-state, they are input from outside the flow, and a person decides whether the task runs
-again.
+A finished attempt's result is final: a resume skips a task whose last row is ok and not
+`partial`, with the fingerprint the task is judged by, whose output still reads and whose
+emitted rows are complete, whatever notices and answers its life was handed, by a person or by
+flow code. Those are part of the attempt's record, the
+task's notices log, and not inputs that the resume compares with the task's: the fingerprint
+taken as the task starts holds its params, its input files and its outside state, and nothing
+the task was sent while it ran. Flow code that runs again on the resume sends its notices and
+answers again; once the queue reported the skip, they reach a life that ended, so they are
+refused and recorded, and handed to no session (`Reachable.skipped_sends_refused` of
+`Pipeline/Pipeline/Asks.lean`), and the flow reads the same results and rows as before.
 
 A task that emits rows writes, as it ends, the `ended` row of its life in its emitted rows
 log, before its result reaches the flow driver, and its journal row names that life. A
@@ -26,12 +30,11 @@ resume that skips the task gives the flow driver the number of rows of that life
 `ended` row holds it (`Emitted.countOf`), so the flow code gets the rows that were
 recorded, and the number of questions it asked (`Emitted.asksCountOf`), so the flow code gets
 the questions that were recorded. A life with no `ended` row (a write was cut, or the disk was
-full) gives no count, so a task whose row names such a life is not skipped. An answer to a
-question is a notice of flow code (`Notices.sendAnswer`), so a task whose life got one is never
-skipped: what the task did after it read the answer may depend on it.
+full) gives no count, so a task whose row names such a life is not skipped.
 
 As the run records an attempt's journal row, it reads the task's notices log as it is at that
-moment: whether flow code sent the current life of the task a notice (`Notices.notified`). The
+moment: whether flow code sent the current life of the task a notice (`Notices.notified`), a
+fact the row records for the monitor, which no resume reads. The
 life of emitted rows the row names is the one the run began for the task in the current
 invocation (`Run._lives`, `Journal.life_of`), never one it reads off the log: the log's current
 life may be one that an earlier invocation began, and the row names none when no life began in
@@ -39,7 +42,7 @@ the invocation. A task whose kind emits rows and whose life could not begin does
 (`Run._begin_life`, `NotStarted`): its row is a `launch_failed` that names no life.
 
 Left out: the run itself (its lock, its files, its queue and its records); the fields of a
-journal row that a resume does not read; the order in which the run records a row and
+journal row that a resume does not read, but `notified`; the order in which the run records a row and
 writes the task's other logs; and the text of a reason, which `RerunReason` holds as data. The
 digest of a fingerprint is asked of `ResumeEnv.fingerprintOf`: the specification does not
 work out SHA-256.
@@ -47,11 +50,12 @@ work out SHA-256.
 
 namespace Contraagent
 
-/-- What a resume reads of a key's last journal row (`JournalRow`). `outputOfAfter`: for a
+/-- What a resume reads of a key's last journal row (`JournalRow`), and `notified`, which the
+row records and no resume reads. `outputOfAfter`: for a
 task that fills in another task's file, the digest of the file as the attempt left it;
 `outputOfFile`: that file. Both are empty for any other task. `notified`: whether flow code
-sent at least one notice to the life of the task that the attempt belongs to; the notices a
-person sent do not count. `emittedLife`: the life of the task's emitted rows that the
+sent at least one notice, an answer included, to the life of the task that the attempt belongs
+to; the notices a person sent do not count. The monitor shows it. `emittedLife`: the life of the task's emitted rows that the
 attempt belongs to, one that began in the invocation that recorded the row; `none` for a task
 that emits no rows, for one no life of which began in that invocation, and for a row of an
 earlier release. `attemptId`: the row's own id (`attempt_id`, a `uuid4` made as the row is made; a
@@ -93,8 +97,6 @@ inductive RerunReason where
   | unfinished
   /-- Its output no longer reads under its output schema. -/
   | unread
-  /-- Flow code sent it notices while it ran. -/
-  | notified
   /-- The rows it emitted have no end: their count is not known. -/
   | emittedCut
   /-- The file it fills in is not as the earlier attempts left it. -/
@@ -217,11 +219,11 @@ def emittedKnown (env : ResumeEnv) (key : Key) (row : JournalRow) : Bool :=
 
 /-- Whether a resume skips `task` (`resume_skip`), given each key's last row (`rows`, one
 for each key): its row shows it finished, no attempt of it began after that row and did not
-finish, its output still reads, flow code sent it no notice, and the count of the rows it
-emitted is known. A task that an earlier attempt finished and that is not skipped is noted
-with why it runs again: an attempt that the run's end cut first, then an output that does
-not read, then notices that flow code sent it, then emitted rows with no end. So
-`emittedCut` is noted only for a task that would be skipped otherwise. -/
+finish, its output still reads, and the count of the rows it emitted is known. The row's
+`notified` is not read: what the task was sent while it ran is part of its record. A task that
+an earlier attempt finished and that is not skipped is noted with why it runs again: an
+attempt that the run's end cut first, then an output that does not read, then emitted rows
+with no end. So `emittedCut` is noted only for a task that would be skipped otherwise. -/
 def resumeSkip (env : ResumeEnv) (rows : List JournalRow) (s : ResumeState) (task : Task) :
     ResumeState × Bool :=
   match rows.find? (·.key == task.key) with
@@ -233,16 +235,14 @@ def resumeSkip (env : ResumeEnv) (rows : List JournalRow) (s : ResumeState) (tas
       | none => false
     let cut := finished && env.unfinished task.key
     let unread := finished && ! cut && ! env.reads task
-    let notified := finished && ! cut && ! unread && row.notified
-    let emittedCut := finished && ! cut && ! unread && ! notified && ! emittedKnown env task.key row
-    if finished && ! cut && ! unread && ! notified && ! emittedCut then
+    let emittedCut := finished && ! cut && ! unread && ! emittedKnown env task.key row
+    if finished && ! cut && ! unread && ! emittedCut then
       ({ s with skipped := task.key :: s.skipped }, true)
     else if ! row.ok then (s, false)
     else
       let why :=
         if cut then .unfinished
         else if unread then .unread
-        else if notified then .notified
         else if emittedCut then .emittedCut
         else if same.isNone && ! task.rerunOnResume && row.stop != Stop.«partial» then .refill
         else rerunReason row ((same.map (·.1)).getD task) s.skipped
@@ -258,7 +258,7 @@ file (`Journal.filled_after`, `Journal.filled_file`); empty for a task that fill
 `life`: the life of the task's emitted rows that the run began in the current invocation, as
 the run holds it (`Journal.life_of`, `Run._lives`); `none` when none began, as for a task whose
 kind emits no rows. `notices`: the task's notices log as the row is written. The row says
-whether flow code sent the task's current life a notice, and names `life`. -/
+whether flow code sent the task's current life a notice, for the monitor, and names `life`. -/
 def recordAttempt (result : TaskResult) (attemptId : String) (outputOfAfter outputOfFile : String) (life : Option Nat)
     (notices : List NoticeRow) : JournalRow where
   key := result.task.key

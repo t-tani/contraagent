@@ -21,10 +21,11 @@ A write cut by a power loss may leave the journal's last line with no newline. T
 that line as it opens, before it reads the journal (`end_line`): a row that is whole but for
 its newline is read from then on, and the places markers hold count it.
 
-A row records what a resume reads of the task's other logs: whether flow code sent the
-current life of the task a notice (`notified`, `runs.notices.notified`), as the log is when
-the row is written, and for a task whose kind emits rows, the life of its emitted rows that
-began in this invocation of the run (`emitted_life`, `Journal.life_of`), none when none could.
+A row records what it reads of the task's other logs: whether flow code sent the current
+life of the task a notice (`notified`, `runs.notices.notified`), as the log is when the row is
+written, which the monitor shows and no resume reads; and for a task whose kind emits rows, the
+life of its emitted rows that began in this invocation of the run (`emitted_life`,
+`Journal.life_of`), none when none could, which a resume reads.
 `lean/Contraagent/Execution/Run.lean` describes the row (`recordAttempt`), and
 `lean/Contraagent/Execution/Journal.lean` what a resume reads of the journal.
 """

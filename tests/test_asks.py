@@ -3,9 +3,9 @@
 `Pending.asks()`, `Ask.answer` sends the answer to the task's notices log, a question that no
 flow call reads is answered at once with no value, a task whose question has no answer stops and
 waits, queued, holding no slot, until the answer comes, and then goes on with its attempt; the run
-answers with no value the questions the waiting tasks wait for when nothing else will, an
-answered task runs again on a resume, and a skipped task's questions reach flow code before its
-result."""
+answers with no value the questions the waiting tasks wait for when nothing else will, a resume
+skips a finished task whatever it was answered, and a skipped task's questions reach flow code
+before its result, whose answers are refused."""
 
 from __future__ import annotations
 
@@ -195,24 +195,44 @@ def test_an_answer_that_cannot_be_written_raises_and_leaves_the_question_open(tm
     assert failed == [0] and sent[0] == {"sent": first, "sender": "flow", "answers": {"life": 0, "number": 0}}
 
 
-def test_a_task_that_got_an_answer_runs_again_on_a_resume(tmp_path):
+def test_a_resume_skips_a_task_that_got_answers_and_refuses_what_flow_code_sends_it_again(tmp_path):
+    """A finished attempt's result is final: the answers its life got are part of its record.
+    Flow code that runs again reads the recorded questions and the result; the answers and the
+    notice it sends again reach a life that ended, and are refused and recorded, with no number."""
+
     async def flow():
         r = review("a")
         async for ask in r.asks():
-            ask.answer(Answer(passed=True))
-        return (await r).verdict
+            ask.answer(Answer(passed=ask.number == 0))
+        done = await r
+        r.notify("Thanks.")
+        return done.verdict
 
     agent = StubAgent({"review": reviews})
-    pipeline(tmp_path, agent).run(flow, run_id="r")
+    first = pipeline(tmp_path, agent).run(flow, run_id="r")
+    assert first.ok, first.failed
+    # A launch for each question it waits on, and one that writes the verdict.
+    assert len(agent.launches_of("review-a")) == 3
+    log = notices.path_of(first.run_dir, "review-a")
+    before = rows(log)
+    asked = rows(emitted.path_of(first.run_dir, "review-a"))
     again = pipeline(tmp_path, agent).run(flow, run_id="r", resume=True)
     assert again.ok, again.failed
-    # Each invocation: a launch for each question it waits on, and one that writes the verdict.
-    assert len(agent.launches_of("review-a")) == 6
+    assert again.results["review-a"].stop == "skipped" and again.value == first.value
+    assert len(agent.launches_of("review-a")) == 3 and rows(emitted.path_of(again.run_dir, "review-a")) == asked
+    after = rows(log)
+    assert after[: len(before)] == before
+    refused = [(row["refused"], row["text"], (row.get("answers") or {}).get("number")) for row in after[len(before) :] if "refused" in row]
+    answers = [("ended", '{"passed":true,"output":""}', 0), ("ended", '{"passed":false,"output":""}', 1)]
+    assert refused == [*answers, ("ended", "Thanks.", None)]
+    assert not any("sent" in row for row in after[len(before) :])
+    held = notices.read(log)
+    assert held.closed and [n.number for n in held.notices] == [0, 1]  # the answers of the first run only
 
 
 def test_a_skipped_task_s_questions_reach_flow_code_before_its_result_and_its_answers_are_refused(tmp_path, monkeypatch):
     # The task ends before the poll finds its questions: they reach the driver with its result, and
-    # flow code's answers to them are refused, so the task got no answer and a resume skips it.
+    # flow code's answers to them are refused. A resume skips the task, and refuses them again.
     monkeypatch.setattr(pipeline_module._Wiring, "poll_ask", lambda self, key: False)
     monkeypatch.setattr(AgentRunner, "_unanswered", staticmethod(lambda launch, given: None))  # it does not wait for them
     order: list[str] = []
@@ -404,6 +424,11 @@ def test_an_answer_with_no_value_that_cannot_be_written_leaves_the_question_to_t
 def test_an_answer_of_an_earlier_life_is_not_handed_to_a_later_question_of_the_same_number(tmp_path, monkeypatch):
     # The run cannot close the task's notices log (as the task ends, nor as the resume opens), so
     # the log's current life goes on into the resume, with the first invocation's answer in it.
+    # The kind runs again on every resume (`rerun_on_resume`): a resume skips a finished task
+    # whatever it was answered.
+    again_asking = agent_task(
+        "asking", instructions="Ask.", output=Review, asks=Question, answers=Answer, rerun_on_resume=True, max_turns=5, timeout_s=8
+    )
     real = notices._append
 
     def cannot_close(log, row):
@@ -419,7 +444,7 @@ def test_an_answer_of_an_earlier_life_is_not_handed_to_a_later_question_of_the_s
 
     def flow(output: str):
         async def answering():
-            r = asking("a")
+            r = again_asking("a")
             async for ask in r.asks():
                 ask.answer(Answer(passed=True, output=output))
             return (await r).verdict

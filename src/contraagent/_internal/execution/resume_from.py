@@ -33,8 +33,9 @@ order an `Arrivals` of the earlier run recorded while its items are of the attem
 
 What the tasks left in the working directory is not copied: a run that resumes from
 another works in the working directory as it is, as a resume does. Transcripts and
-launches stay in the earlier run directory. A task that flow code sent a notice there is
-not skipped (its journal row's `notified`).
+launches stay in the earlier run directory. A task that flow code or a person sent notices
+or answers there is skipped by the same rule: the notices that flow code sends it again in the
+new run reach a life that ended, and are refused.
 """
 
 from __future__ import annotations

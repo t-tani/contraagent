@@ -1,4 +1,5 @@
 import Contraagent.Pipeline.Pipeline.Reuse
+import Contraagent.Pipeline.Pipeline.Ended
 import Contraagent.Dispatch.Flow.Asks
 
 /-!
@@ -22,11 +23,11 @@ log of the same life holds. The run sends an answer only to a question of that l
 (`questionLive`), and that life stays the key's life, holding the question, for the rest of the
 invocation (`AnswerFrame`).
 
-`answered_notified`, `Invocations.skipped_unanswered`: a task whose life got an answer is never
-skipped by a later resume. An answer is a notice of flow code (`Notices.notified_of_answer`), so
-the journal row of an attempt of that life says `notified` (`recordAttempt`), and a resume never
-skips a task whose last row says so (`resumeSkip_sound`); so the recorded life of every task a
-resume skipped holds no answer.
+`answered_notified`: an answer is a notice of flow code (`Notices.notified_of_answer`), so the
+journal row of an attempt whose life got one says `notified` (`recordAttempt`), which the monitor
+shows. A resume does not read it: a task whose life got answers is skipped as any other
+(`resumeSkip_ignores_notified`), and the answers its sessions were handed are part of its record
+(`Invocations.skipped_handed_recorded`).
 
 `Reachable.answer_handed`: flow code's answer reaches the task. When flow code answers a question it
 was given that got no answer, of the life that began in the invocation, which goes on, while the
@@ -43,12 +44,15 @@ hands that answer as its session asks.
 `answer_not_live`, `Reachable.skipped_answers_refused`: an answer of flow code to a question of a
 life that ended, or of a task a resume skipped, is recorded refused with its question and sent to no
 life, so the tool hands it to no session; the notices log of a skipped task gains no answer in the
-invocation.
+invocation. `Reachable.skipped_sends_refused`: once the queue reported the end of a task a resume
+skipped, a notice of flow code to it is refused too (`Reachable.ended_notify_refused`), and neither
+changes what the flow reads.
 
 `Reachable.skipped_asks`, `Invocations.skipped_asks`: of a task a resume skipped, the questions its
 recorded life asked reach the flow code as that life asked them: the key's last row is a row the
-journal held as the invocation began, which the run recorded of an attempt of the key from a notices
-log whose current life got no answer; the life the row names is complete, its questions are
+journal held as the invocation began, which the run recorded of an attempt of the key from its
+notices log, which holds every answer the recorded life was handed; the life the row names is
+complete, its questions are
 numbered 0, 1, …, m − 1 in the log, every result of the task the driver holds counts `m`, the driver
 gave the flow code every one of them before it gave the result, and every `Asks` of the task gave
 them in order, from the first.
@@ -613,7 +617,7 @@ theorem Reachable.answers_asked {cfg : PipelineConfig} {began : PipelineState} {
   cases this
   exact ⟨attempt, session, at_⟩
 
-/-! ## A task whose life got an answer is never skipped -/
+/-! ## The journal row of a life that got an answer -/
 
 /-- The journal row the run records of an attempt, from a notices log whose current life holds an
 answer, says that flow code sent the life a notice. -/
@@ -621,45 +625,6 @@ theorem answered_notified (result : TaskResult) (attempt filledAfter filledFile 
     {log : List NoticeRow} {asked question n : Nat} (found : Notices.answerOf asked question log = some n) :
     (recordAttempt result attempt filledAfter filledFile life log).notified = true :=
   Notices.notified_of_answer found
-
-/-- A resume never skips a task whose last journal row says that flow code sent its life a notice,
-as the row of an attempt whose life got an answer says. -/
-theorem answered_not_skipped (env : ResumeEnv) (rows : List JournalRow) (decided : ResumeState) (task : Task)
-    {row : JournalRow} (last : rows.find? (·.key == task.key) = some row) (notified : row.notified = true) :
-    (resumeSkip env rows decided task).2 = false := by
-  cases skips : (resumeSkip env rows decided task).2
-  · rfl
-  · obtain ⟨row', _, _, found, _, _, _, _, _, _, _, quiet, _⟩ := resumeSkip_sound env rows decided task skips
-    rw [last] at found
-    cases found
-    rw [notified] at quiet
-    cases quiet
-
-/-- The recorded life of a task a resume skipped got no answer. For a `finished` event of a
-`skipped` result in the queue's log of an invocation, of the task of key `k`, when the ids `uuid4`
-made in each invocation do not collide: the key's row in the invocation's `lastRows` is one the run
-recorded from the key's notices log `N`, and the current life of `N`, the recorded life, holds no
-answer to any question. -/
-theorem Invocations.skipped_unanswered {cfg : PipelineConfig}
-    {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState}
-    (chain : Invocations cfg done began) (apart : ∀ inv ∈ done, (inv.2.1.map (·.id)).Nodup)
-    {ids : List Task} {s : PipelineState} (h : Reachable cfg began ids s) {result : TaskResult}
-    (finished : QueueEvent.finished result ∈ s.queue.log) (skipped : result.stop = Stop.skipped) :
-    ∃ row N rest, s.lastRows.find? (·.key == result.task.key) = some row
-      ∧ (∃ r attempt filledAfter filledFile life, r.task.key = result.task.key
-          ∧ row = recordAttempt r attempt filledAfter filledFile life N)
-      ∧ s.noticesOf cfg result.task.key = N ++ rest
-      ∧ ∀ life question, Notices.answerOf life question N = none := by
-  obtain ⟨_, _, row, N, rest, found, _, quiet, recorded, notices, _, _⟩ :=
-    chain.skipped_person_notices apart h finished skipped
-  refine ⟨row, N, rest, found, recorded, notices, fun asked question => ?_⟩
-  cases answer : Notices.answerOf asked question N with
-  | none => rfl
-  | some n =>
-    obtain ⟨r, attempt, filledAfter, filledFile, life, _, is⟩ := recorded
-    have := answered_notified r attempt filledAfter filledFile life answer
-    rw [← is, quiet] at this
-    cases this
 
 /-! ## The answer a send appends -/
 
@@ -858,13 +823,52 @@ theorem Reachable.skipped_answers_refused {cfg : PipelineConfig} {began : Pipeli
     cases lifeIs
   · simp [PipelineState.questionLive, noLife]
 
+/-- What flow code sends a task a resume skipped, once the queue reported the task's end, is
+refused and handed to no session, and changes nothing the flow reads. In an invocation whose
+queue's log tells of the end of a `skipped` result, when the ids `uuid4` made in it do not collide:
+the task's notices log is closed, so no take hands anything; a notice of flow code to the task is
+refused for a life that ended and recorded, with no number, and changes nothing but the task's
+notices log (`Reachable.ended_notify_refused`); an answer of flow code to any of its questions
+appends at most the answer refused for a life that ended, with its question, and no number either
+(`Reachable.skipped_answers_refused`); and the log gained no answer in the invocation. -/
+theorem Reachable.skipped_sends_refused {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
+    {s : PipelineState} (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup) {result : TaskResult}
+    {attempt : Nat} (ended : QueueEvent.ended result attempt ∈ s.queue.log) (skipped : result.stop = Stop.skipped) :
+    Notices.closed (s.noticesOf cfg result.task.key) = true
+      ∧ (∀ text, (s.notify cfg result.task.key text).noticesOf cfg result.task.key = s.noticesOf cfg result.task.key
+            ++ [.refused .ended (Notices.recorded text (cfg.maxLength result.task.key)).1
+              (Notices.recorded text (cfg.maxLength result.task.key)).2 none]
+          ∧ Notices.notices ((s.notify cfg result.task.key text).noticesOf cfg result.task.key)
+            = Notices.notices (s.noticesOf cfg result.task.key)
+          ∧ (s.notify cfg result.task.key text).driver = s.driver)
+      ∧ (∀ number text, ∃ extra, (s.answer cfg result.task.key number text).noticesOf cfg result.task.key
+            = s.noticesOf cfg result.task.key ++ extra
+          ∧ (extra = [] ∨ extra = [.refused .ended text none (some (s.questionLife cfg result.task.key, number))])
+          ∧ Notices.notices ((s.answer cfg result.task.key number text).noticesOf cfg result.task.key)
+            = Notices.notices (s.noticesOf cfg result.task.key))
+      ∧ ∃ X, s.noticesOf cfg result.task.key = began.noticesOf cfg result.task.key ++ X
+          ∧ ∀ text q, NoticeRow.sent .flow text (some q) ∉ X := by
+  have finished := h.components.queue.endsRecorded.finished result attempt ended
+  obtain ⟨unanswered, answers⟩ := h.skipped_answers_refused apart finished skipped
+  refine ⟨(h.ended_notify_refused apart ended "").1, fun text => ?_, fun number text => ?_, unanswered⟩
+  · obtain ⟨_, sent, same, _, _, driver, _⟩ := h.ended_notify_refused apart ended text
+    exact ⟨sent, same, driver⟩
+  · obtain ⟨extra, is, shape⟩ := answers number text
+    refine ⟨extra, is, shape, ?_⟩
+    rw [is]
+    rcases shape with rfl | rfl
+    · rw [List.append_nil]
+    · rw [Notices.notices_append]
+      simp [Notices.noticesFrom]
+
 /-! ## Across invocations -/
 
 /-- The questions of a task a resume skipped reach the flow code as the recorded life asked them,
 across the invocations of a run. For a `finished` event of a `skipped` result in the queue's log of
 an invocation, of the task of key `k`, when the ids `uuid4` made in each invocation do not collide:
 the key's last row is a row the journal held as the invocation began, which the run recorded of an
-attempt of `k` from the key's notices log `N`, whose current life, the recorded life, got no answer;
+attempt of `k` from the key's notices log `N`, and every answer the tool handed a session of the
+recorded life, in any invocation, is one `N` holds, handed by a row of `N`;
 the life of the emitted rows the row names is complete in the key's log, and its `m` questions are
 numbered 0, 1, …, m − 1 (none when the row names no life); every result of `k` the driver holds
 counts those `m` questions, the driver gave the flow code every one of them before it gave the
@@ -880,7 +884,11 @@ theorem Invocations.skipped_asks {cfg : PipelineConfig}
       ∧ row ∈ journalRows cfg.format began.journal
       ∧ (∃ r attempt filledAfter filledFile life N rest, r.task.key = result.task.key
           ∧ row = recordAttempt r attempt filledAfter filledFile life N
-          ∧ s.noticesOf cfg result.task.key = N ++ rest ∧ ∀ life question, Notices.answerOf life question N = none)
+          ∧ s.noticesOf cfg result.task.key = N ++ rest
+          ∧ ∀ before session n after, s.noticesOf cfg result.task.key = before ++ .answered session n :: after →
+              Notices.life before = Notices.life N →
+              (∃ later, N = before ++ .answered session n :: later)
+                ∧ (Notices.notices (s.noticesOf cfg result.task.key))[n]? = (Notices.notices N)[n]?)
       ∧ (row.emittedLife = none → s.skipAsks cfg result.task.key = 0)
       ∧ (∀ life, row.emittedLife = some life →
           Emitted.complete life (s.emittedOf cfg result.task.key) = true
@@ -891,16 +899,16 @@ theorem Invocations.skipped_asks {cfg : PipelineConfig}
       ∧ (∀ a ∈ s.driver.asksMade, a.key = result.task.key → a.numbers = List.range a.taken)
       ∧ ∀ a ∈ s.driver.asksMade, a.key = result.task.key → a.state = .ended →
           List.range (s.skipAsks cfg result.task.key) <+: a.numbers ∧ s.driver.isDone result.task.key = true := by
-  obtain ⟨row, found, inJournal, _⟩ := chain.skipped_reuses apart h here finished skipped
-  obtain ⟨row', N, rest, found', recorded, notices, unanswered⟩ :=
-    chain.skipped_unanswered apart h finished skipped
+  obtain ⟨_, _, row, N, rest, found, inJournal, recorded, notices, _, _, handedIn⟩ :=
+    chain.skipped_handed_recorded apart h finished skipped
   obtain ⟨⟨row'', found'', none_, some_⟩, counted, given, inOrder, ended⟩ := h.skipped_asks here finished skipped
-  rw [found] at found' found''
-  cases found'
+  rw [found] at found''
   cases found''
   obtain ⟨r, attempt, filledAfter, filledFile, life, its, is⟩ := recorded
-  exact ⟨row, found, inJournal, ⟨r, attempt, filledAfter, filledFile, life, N, rest, its, is, notices, unanswered⟩,
-    none_, some_, counted, given, inOrder, ended⟩
+  refine ⟨row, found, inJournal, ⟨r, attempt, filledAfter, filledFile, life, N, rest, its, is, notices,
+    fun before session n after split sameLife => ?_⟩, none_, some_, counted, given, inOrder, ended⟩
+  obtain ⟨inN, sent⟩ := handedIn before _ after split rfl sameLife
+  exact ⟨inN, (sent n (by simp [Notices.handedBy])).2⟩
 
 /-! ## The waits of an `Asks` -/
 
@@ -1391,10 +1399,6 @@ end PipelineState
 #guard_msgs in
 #print axioms PipelineState.Reachable.skipped_asks
 
-/-- info: 'Contraagent.PipelineState.Invocations.skipped_unanswered' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms PipelineState.Invocations.skipped_unanswered
-
 /-- info: 'Contraagent.PipelineState.Reachable.answer_handed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms PipelineState.Reachable.answer_handed
@@ -1406,6 +1410,10 @@ end PipelineState
 /-- info: 'Contraagent.PipelineState.Reachable.skipped_answers_refused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms PipelineState.Reachable.skipped_answers_refused
+
+/-- info: 'Contraagent.PipelineState.Reachable.skipped_sends_refused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms PipelineState.Reachable.skipped_sends_refused
 
 /-- info: 'Contraagent.PipelineState.Invocations.skipped_asks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

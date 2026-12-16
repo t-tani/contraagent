@@ -109,7 +109,7 @@ theorem resultOf_run {cfg : PipelineConfig} (s : PipelineState) (env : PipelineE
 theorem queueEnv_skip {cfg : PipelineConfig} (s : PipelineState) (env : PipelineEnv) :
     ∀ task, (s.queueEnv cfg env).skip task = true → s.Counted cfg task.key := by
   intro task skips
-  obtain ⟨row, _, _, found, _, _, _, _, _, _, _, _, known⟩ :=
+  obtain ⟨row, _, _, found, _, _, _, _, _, _, _, known⟩ :=
     resumeSkip_sound (s.resumeEnv cfg env) s.lastRows {} task skips
   refine ⟨row, found, fun life names => ?_⟩
   rcases known with none_ | ⟨life', n, names', counted⟩
