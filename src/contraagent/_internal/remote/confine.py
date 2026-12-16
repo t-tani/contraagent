@@ -209,7 +209,7 @@ class Plan:
     def kinds(self) -> tuple[RuleKind, ...]:
         """The kinds of rule the plan uses: what it hides (always: the root is empty), a
         read-only mount, a writable one, a read-only mount under a writable one, a new file
-        system, Landlock, seccomp and the egress's socket."""
+        system, Landlock, seccomp and the directory of the launch's sockets."""
         modes = {b.mode for b in self.binds}
         rebind = any(
             b.mode is Mode.READ_ONLY and any(w.mode is Mode.WRITABLE and _under(w.path, b.path) for w in self.binds) for b in self.binds
@@ -226,6 +226,11 @@ class Plan:
         return (RuleKind.HIDDEN, *(kind for used, kind in found if used))
 
 
+#: The egress's socket in the directory of a launch's sockets (`ConfineInput.socket`).
+EGRESS_SOCKET = "egress.sock"
+#: The socket of a launch's requests to the run in that directory (`remote.requests`).
+REQUESTS_SOCKET = "requests.sock"
+
 #: A name the egress of the canary answers itself, connecting nowhere.
 CANARY_NAME = "canary.contraagent.invalid"
 
@@ -236,9 +241,10 @@ class ConfineInput:
     the working directory, the confinement's `write`, and the output files' directories and the
     session directory under the copy (`outputs`), the files of the copy shown read-only (those
     `read` matches, the input files, the call file, the plugin and the settings), its state
-    directory, its egress's socket, the confinement's `network`, its variables (the
-    credential's, `Pipeline(env=)`'s and the run's own), and its working directory under the
-    copy (`workdir`). Of the worker: the directory that holds its records and its copies
+    directory, the directory of its sockets (`socket`: its egress's, `EGRESS_SOCKET`, and the
+    one its requests go to the run through, `REQUESTS_SOCKET`), the confinement's `network`, its
+    variables (the credential's, `Pipeline(env=)`'s and the run's own), and its working directory
+    under the copy (`workdir`). Of the worker: the directory that holds its records and its copies
     (`home`), `/tmp`, `/proc` and `/dev` (each made new), the links at the root of its host that
     lead into a shared path (`links`: each link's path and the path it leads to), what no plan
     shows (`hidden`: the file of records and the run's working directory), its system
@@ -268,6 +274,10 @@ class ConfineInput:
     run_env: tuple[tuple[str, str], ...] = ()
     port: int = 0
 
+    def egress(self) -> HostPath:
+        """The egress's socket, in the directory of the launch's sockets."""
+        return (*self.socket, EGRESS_SOCKET)
+
     def shared(self) -> tuple[HostPath, ...]:
         """The paths every launch of the worker sees read-only."""
         return (*self.system, *(host_path(p) for p in self.needs.install), *self.worker_read)
@@ -288,7 +298,7 @@ class ConfineInput:
         """The mounts, in order: a new `/proc` and `/dev` and the links, the shared paths and the
         copy read-only, the writable directories and the state directory writable, a new `/tmp`,
         each read-only file again read-only (so a file of the copy shown read-only stays so under
-        a writable directory), and the egress's socket."""
+        a writable directory), and the directory of the launch's sockets, read-only."""
         return (
             Bind(self.proc, Mode.PROC),
             Bind(self.dev, Mode.DEV),
@@ -303,7 +313,7 @@ class ConfineInput:
         )
 
     def rules(self) -> tuple[Rule, ...]:
-        """The Landlock rules: reading beneath the shared paths, the copy, the socket and
+        """The Landlock rules: reading beneath the shared paths, the copy, the sockets and
         `/proc`, and writing beneath the writable directories, the state directory, `/tmp` and
         `/dev`."""
         return (

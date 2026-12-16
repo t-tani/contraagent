@@ -12,6 +12,12 @@ the cut one left.
 What comes from the worker is read as anything (`frames.py`): a frame that does not read cuts
 the connection, and only a launch whose end is the worker's (`LaunchEnded.reported`) gets the
 result and the files the frame carries.
+
+The worker relays the requests of a launch's coding agent (`request` frames, `requests.py`). The
+run replies to one only while the connection takes it (`Connection.request`), with the launch's
+`Replier`, which records it as the session the launch was sent as; then it writes the `reply`
+frame. Else it records nothing and replies that the request is refused.
+`lean/Contraagent/Remote/Client.lean` describes this.
 """
 
 from __future__ import annotations
@@ -56,6 +62,13 @@ class Note(Protocol):
     def __call__(self, key: str, worker: str, processes: list[dict[str, Any]] | None, /) -> None: ...
 
 
+class Replier(Protocol):
+    """`reply(request)`: the reply to a request of a launch's coding agent, once the run recorded
+    what it reports (`requests.Replies`)."""
+
+    def __call__(self, request: dict[str, Any], /) -> dict[str, Any]: ...
+
+
 class WorkerError(Exception):
     """The worker's command could not be started, or did not say hello as a worker of this version."""
 
@@ -92,6 +105,8 @@ class _Waiter:
 
     lines: Callable[[bytes], None]
     key: str = ""
+    #: The reply to each request of the launch's coding agent; None: every one is refused.
+    reply: Replier | None = None
     ended: threading.Event = field(default_factory=threading.Event)
     outcome: Outcome | None = None
     cancel: bool = False
@@ -190,10 +205,32 @@ class _Wire:
                 self.payloads[id] = frame
                 self.act(self.connection.receive(Ended(id, stop)))
                 self.payloads.pop(id, None)
+        elif kind == "request":
+            id, n, request = frame.get("id"), frame.get("n"), frame.get("request")
+            if not isinstance(id, int) or not isinstance(n, int) or not isinstance(request, dict):
+                raise ValueError("a request frame with no launch number, number or request")
+            self._request(id, n, request)
         elif kind == "ps":
             self._processes(frame.get("launches"))
         elif kind == "error":
             _logger.warning(f"[worker {self.client.name}] {frame.get('message')}")
+
+    def _request(self, id: int, n: int, request: dict[str, Any]) -> None:
+        """Request `n` of launch `id`: while the connection takes it, the launch's reply, which
+        records it first; else refused, recording nothing. Then the reply, to the worker."""
+        with self.lock:
+            taken = self.connection.request(id) is not None
+            waiter = self.waiters.get(id)
+        replier = waiter.reply if taken and waiter is not None else None
+        if replier is None:
+            reply: dict[str, Any] = {"refused": "the launch has ended, or its connection to the run was cut"}
+        else:
+            try:
+                reply = replier(request)
+            except Exception as exc:  # the run's own fault: the launch is told, and the run goes on
+                _logger.exception(f"[worker {self.client.name}] a request of launch {id} failed")
+                reply = {"refused": f"the run could not answer it: {exc}"}
+        self.send({"t": "reply", "id": id, "n": n, "reply": reply})
 
     def _processes(self, launches: object) -> None:
         """The processes the worker reports of each launch, as the run's record of it (`note`)."""
@@ -371,12 +408,14 @@ class WorkerClient:
         build: Callable[[str, Callable[[bytes], str]], dict[str, Any]],
         lines: Callable[[bytes], None],
         confined: bool = False,
+        reply: Replier | None = None,
     ) -> Outcome:
         """Run one launch of task `key` in `workspace` on the worker, to its end. `build(root,
         put)` gives the launch frame's fields for the copy at `root` on the worker's host, putting
         the files it names with `put` (which gives a content's SHA-256). `lines` takes what the
-        launch's agent prints, as it comes. A `confined` launch is sent only when the worker's
-        hello says it confines (`admits`); else it ends `launch_failed`, not retried."""
+        launch's agent prints, as it comes; `reply`, each request of its coding agent that the
+        worker relays. A `confined` launch is sent only when the worker's hello says it confines
+        (`admits`); else it ends `launch_failed`, not retried."""
         wire = self._open()
         if not admits(wire.confinement, confined):
             why = wire.confinement.why()
@@ -385,7 +424,7 @@ class WorkerClient:
                 Stop.LAUNCH_FAILED.value, False, why=f"it does not confine: {unconfining(why, wire.confinement)}", retryable=False
             )
         fields = build(f"{wire.workspaces}/{workspace}", wire.put)
-        waiter = _Waiter(lines=lines, key=key)
+        waiter = _Waiter(lines=lines, key=key, reply=reply)
         with wire.lock:
             while True:
                 answer, events = wire.connection.launch(time.monotonic(), key, workspace, timeout_s)

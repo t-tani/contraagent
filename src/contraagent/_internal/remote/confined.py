@@ -41,6 +41,7 @@ from contraagent._internal.platform import beneath
 from contraagent._internal.platform.locks import locks
 from contraagent._internal.remote import bwrap
 from contraagent._internal.remote.confine import (
+    EGRESS_SOCKET,
     STATE_VARIABLES,
     ConfineInput,
     Hello,
@@ -236,7 +237,7 @@ class Confined:
         started = bwrap.command(
             self.executable,
             bwrap.arguments(self.plan),
-            bwrap.spec(self.plan, self.given.state, self.given.socket, self.given.port),
+            bwrap.spec(self.plan, self.given.state, self.given.egress(), self.given.port),
             bwrap.resolve(argv, env.get("PATH")),
         )
         return Wrapped(started.argv, {}, started.fds)
@@ -378,14 +379,15 @@ def confine(
     needs: Needs,
     place: Path,
     state: Path,
-    socket: Path,
+    sockets: Path,
     log: Path,
     frame: dict[str, Any],
     credential: Sequence[tuple[str, str]] = (),
     login: Placed | None = None,
 ) -> Confined | str:
     """The confinement of a launch in the copy `place`, with its state directory, its egress's
-    socket, its credential's variables (`credential_env`) and its copy of its login
+    socket (in `sockets`, the directory of its sockets, beside the socket of its requests to the
+    run), its credential's variables (`credential_env`) and its copy of its login
     (`place_login`); why the worker refuses it when it cannot be made."""
     confinement = launch.confinement
     assert confinement is not None
@@ -408,7 +410,7 @@ def confine(
         agent=agent,
         copy=real,
         state=host_path(os.path.realpath(state)),
-        socket=host_path(os.path.realpath(socket.parent)) + (socket.name,),
+        socket=host_path(os.path.realpath(sockets)),
         home=host_path(os.path.realpath(worker.home)),
         write=write,
         outputs=outputs,
@@ -432,7 +434,7 @@ def confine(
     inodes = inodes_of(place, split.fixed)
     if isinstance(inodes, str):
         return inodes
-    gate = Egress(socket, made.names, own_addresses())
+    gate = Egress(sockets / EGRESS_SOCKET, made.names, own_addresses())
     return Confined(made, given, gate, worker.executable, worker.host, place, split.fixed, log, confinement, inodes, login=login)
 
 

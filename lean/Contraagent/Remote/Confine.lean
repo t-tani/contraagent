@@ -18,8 +18,9 @@ does not list does not exist for the agent. The run keeps the hidden files of th
 directory: it sends a worker only the files the confinement shows and those the launch needs.
 The worker keeps the rest of its host: a plan mounts nothing but the worker's shared paths
 (system directories, the coding agent's and the worker's installs, the worker's `read`), the
-launch's copy, its state directory, a new `/tmp` and the egress's socket, besides what no
-path of the worker's host is: a new `/proc` of the launch's own PID namespace, a new `/dev`
+launch's copy, its state directory, a new `/tmp` and the directory of the launch's sockets (its
+egress's, and the one its MCP server and notice hooks send their requests to the run through,
+`Remote/Client.lean`), besides what no path of the worker's host is: a new `/proc` of the launch's own PID namespace, a new `/dev`
 with bubblewrap's devices, and the links at the root that lead into a shared path (`/bin` to
 `/usr/bin`). Paths are those of the worker's host, and a plan mounts each at its own path.
 
@@ -110,8 +111,9 @@ def stateVariables : String → List (String × HostPath)
 working directory, the confinement's `write`, and the output files' directories and the
 session directory under the copy (`outputs`), the files of the copy shown read-only (those
 `read` matches, the input files, the call file, the plugin and the settings), its state
-directory, its egress's socket, the confinement's `network`, its variables (the credential's,
-`Pipeline(env=)`'s and the run's own), and its working directory under the copy (`workdir`).
+directory, the directory of its sockets (`socket`), the confinement's `network`, its variables
+(the credential's, `Pipeline(env=)`'s and the run's own), and its working directory under the
+copy (`workdir`).
 Of the worker: the directory that holds its records and its copies (`home`), `/tmp`, `/proc`
 and `/dev` (each made new), the links at the root of its host that lead into a shared path
 (`links`: each link's path and the path it leads to), what no plan shows (`hidden`: the file
@@ -143,8 +145,8 @@ structure ConfineInput where
   port : Nat := 0
   deriving DecidableEq, Repr
 
-/-- How a plan mounts a path: read-only, writable, as a new empty file system, as the egress's
-socket, as a new `/proc` of the launch's own PID namespace, as a new `/dev` with bubblewrap's
+/-- How a plan mounts a path: read-only, writable, as a new empty file system, as the directory
+of the launch's sockets (read-only), as a new `/proc` of the launch's own PID namespace, as a new `/dev` with bubblewrap's
 devices (`null`, `zero`, `full`, `random`, `urandom`, `tty`, and a new `shm`), or as a link
 to a path (`target`). -/
 inductive Mode where
@@ -230,13 +232,13 @@ def entries (i : ConfineInput) : List HostPath :=
 /-- The mounts, in order: a new `/proc` and `/dev` and the links, the shared paths and the copy
 read-only, the writable directories and the state directory writable, a new `/tmp`, each
 read-only file again read-only (so a file of the copy shown read-only stays so under a
-writable directory), and the egress's socket. -/
+writable directory), and the directory of the launch's sockets. -/
 def binds (i : ConfineInput) : List Bind :=
   [⟨i.proc, .proc⟩, ⟨i.dev, .dev⟩] ++ i.links.map (fun l => ⟨l.1, .link l.2⟩) ++ i.shared.map (fun p => ⟨p, .readOnly⟩) ++ [⟨i.copy, .readOnly⟩] ++
     i.areas.map (fun w => ⟨i.copy ++ w, .writable⟩) ++ [⟨i.state, .writable⟩, ⟨i.tmp, .fresh⟩] ++
     i.readOnly.map (fun f => ⟨i.copy ++ f, .readOnly⟩) ++ [⟨i.socket, .egress⟩]
 
-/-- The Landlock rules: reading beneath the shared paths, the copy, the socket and `/proc`, and
+/-- The Landlock rules: reading beneath the shared paths, the copy, the sockets and `/proc`, and
 writing beneath the writable directories, the state directory, `/tmp` and `/dev`. -/
 def rules (i : ConfineInput) : List Rule :=
   i.shared.map (fun p => ⟨p, false⟩) ++ [⟨i.copy, false⟩] ++
@@ -294,7 +296,7 @@ def misplaced (i : ConfineInput) : Option (HostPath × HostPath) :=
     | none => (i.pairs ++ i.entryPairs).find? (fun ab => !pathsApart ab.1 ab.2)
 
 /-- What a confinement lets the launch read on the worker's host: what is under a shared path,
-the copy (which holds only what the run sent), the state directory or the socket. -/
+the copy (which holds only what the run sent), the state directory or the sockets. -/
 def reads (i : ConfineInput) (p : HostPath) : Bool :=
   (i.shared ++ i.own).any (·.isPrefixOf p)
 
@@ -656,7 +658,7 @@ inductive RuleKind where
 
 /-- The kinds of rule a plan uses: what it hides (always: the root is empty), a read-only
 mount, a writable one, a read-only mount under a writable one, a new file system, Landlock,
-seccomp and the egress's socket. -/
+seccomp and the directory of the launch's sockets. -/
 def Plan.kinds (pl : Plan) : List RuleKind :=
   [RuleKind.hidden] ++
     (if pl.binds.any (·.mode == .readOnly) then [RuleKind.readOnly] else []) ++

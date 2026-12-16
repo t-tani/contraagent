@@ -4,10 +4,10 @@
 
 A scenario is a connection's grace and kill grace, and a list of calls of a `Connection`, each
 with the clock's reading and what the call takes; `lean/Conformance/Connection.lean` has its
-fields. `play` plays one on `Connection` and returns what each `launch` answered, what the
-connection reported in the order it happened, and the launches whose end is the worker's
-(`lake exe contraagent-lean connection`). The worker's frames are any frames: of launches sent
-and never sent, twice, late, after a cut.
+fields. `play` plays one on `Connection` and returns what each `launch` and each `request`
+answered, what the connection reported in the order it happened, and the launches whose end is
+the worker's (`lake exe contraagent-lean connection`). The worker's frames are any frames: of
+launches sent and never sent, twice, late, after a cut.
 """
 
 from __future__ import annotations
@@ -71,6 +71,9 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
                 made = conn.cancel(step["now"], step["id"])
             case "cut":
                 made = conn.cut()
+            case "request":
+                key = conn.request(step["id"])
+                answer, made = ({"request": key} if key is not None else "refused"), []
             case _:
                 made = conn.tick(step["now"])
         answers.append(answer)
@@ -81,15 +84,15 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
 
 def scenario(rng: random.Random) -> dict[str, Any]:
     """A random scenario: up to forty calls on three tasks and three working directories, the
-    worker's frames for launches sent and never sent, at times within and past the deadlines and
-    the kill grace."""
+    worker's frames (an end, a request) for launches sent and never sent, at times within and past
+    the deadlines and the kill grace."""
     now = 0
     steps = []
     for _ in range(rng.randint(3, 40)):
         now += rng.choice([0, 1, 3, 10, 40])
         steps.append(
             {
-                "op": rng.choices(["launch", "receive", "cancel", "cut", "tick"], [35, 30, 8, 3, 24])[0],
+                "op": rng.choices(["launch", "receive", "cancel", "cut", "tick", "request"], [35, 30, 8, 3, 24, 20])[0],
                 "now": now,
                 "key": rng.choice(["a", "b", "c"]),
                 "workspace": rng.choice(["w1", "w2", "w3"]),

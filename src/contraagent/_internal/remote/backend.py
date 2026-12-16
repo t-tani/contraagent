@@ -21,6 +21,10 @@ worker's copy of the output file comes back once the worker ends the launch, and
 a launch the connection ended itself (at its deadline, on a cancel, at a cut) leaves the run's
 files as they were. The run checks the output as for any other launch.
 
+The rows the launch's coding agent emits, the questions it asks and the notices its hooks take
+reach the run through the worker (`requests.py`), which the run records as the session it sent
+the launch as, in its own logs, as for a launch on its host.
+
 A copy is made afresh for a launch that starts a session; a launch that resumes one (a
 correction or a continuation round) runs in the copy of the launch it resumes. Credentials are
 the worker's: `ambient` is the login of the worker's host, and a secret's `env:` and `file:`
@@ -50,6 +54,7 @@ from contraagent._internal.remote import frames
 from contraagent._internal.remote.client import Outcome, Reported, WorkerClient
 from contraagent._internal.remote.confine import sends
 from contraagent._internal.remote.mirror import Change, IntoGit, Mirror, Refused, Written, declared_by
+from contraagent._internal.remote.requests import Replies
 from contraagent._internal.runs.times import now_iso
 
 #: What the backend takes over from the agent's own, as the routing check and the runner read it.
@@ -186,7 +191,13 @@ class RemoteBackend(Backend):
         try:
             try:
                 outcome = self.worker.launch(
-                    launch.label, workspace, launch.limits.timeout_s, build, transcript.write, confined=launch.confinement is not None
+                    launch.label,
+                    workspace,
+                    launch.limits.timeout_s,
+                    build,
+                    transcript.write,
+                    confined=launch.confinement is not None,
+                    reply=Replies(launch),
                 )
             except Exception as exc:  # a worker that cannot be reached fails the launch, which may fail over
                 outcome = Outcome(Stop.LAUNCH_FAILED.value, False, why=f"worker {self.worker.name}: {exc}")

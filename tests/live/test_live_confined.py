@@ -27,6 +27,8 @@ What each test shows, by the design's numbers:
   writes a file under `write`.
 - L11: the added start time: the same task unconfined and confined on the same worker; the
   test prints both wall times and their difference.
+- Claude Code confined on the worker emits rows through contraagent's MCP server, whose calls go
+  to the run through the launch's socket, and flow code receives them as they come.
 
 The tests run one at a time (`xdist_group`)."""
 
@@ -271,3 +273,49 @@ def test_a_confined_coding_agent_reaches_its_api_through_the_egress_and_runs_wha
     print(f"{agent}: unconfined {open_row['wall_s']:.1f}s, confined {row['wall_s']:.1f}s, added {added:+.1f}s")
     print(f"{agent}: cost unconfined {open_row.get('cost_usd')}, confined {row.get('cost_usd')} USD")
     assert open_seen.shell.strip() == "42"
+
+
+class Note(BaseModel):
+    text: str
+
+
+class Noted(BaseModel):
+    count: int
+
+
+def test_a_confined_coding_agent_emits_rows_through_the_worker_to_the_flow(tmp_path: Path, outside_tmp: Path):
+    chosen = _credential("claude")
+    if chosen is None:
+        pytest.skip("no secret of claude is set and this host has no login of it")
+    credential, _ = chosen
+    project = tmp_path / "emits"
+    (project / "src").mkdir(parents=True)
+    worker = ["env", f"XDG_CACHE_HOME={outside_tmp}", sys.executable, "-m", "contraagent", "worker"]
+    task = {"agent": "claude", "model": ROUTES["claude"], "worker": "box", "credential": "route", "max_turns": 10, "timeout_s": 300}
+    task["confinement"] = {"write": ["src"], "network": []}
+    config = PipelineConfig({"workers": {"box": {"command": worker}}, "credentials": {"route": credential}, "tasks": {"noter": task}})
+    noter = agent_task(
+        "noter",
+        instructions=(
+            'Call the `emit` tool twice: first with the text "one", then with the text "two". '
+            "Then write your output file, with `count` the number of rows you emitted."
+        ),
+        output=Noted,
+        emits=Note,
+        max_corrections=1,
+    )
+    rows: list[Note] = []
+    got: list[Noted] = []
+
+    async def flow():
+        pending = noter("a")
+        async for row in pending.emitted():
+            rows.append(row)
+        got.append(await pending)
+
+    report = Pipeline(config, runs_dir=tmp_path / "runs", cwd=project).run(flow, run_id="emits")
+    launches = [json.loads(line) for line in (tmp_path / "runs" / "emits" / "launches.jsonl").read_text().splitlines()]
+    assert report.ok, [r.get("stderr_tail") for r in launches]
+    assert launches[-1]["confinement"]["held"]
+    print(f"\nclaude confined emitted {[r.text for r in rows]}; cost {sum(r.get('cost_usd') or 0 for r in launches)} USD")
+    assert [r.text for r in rows] == ["one", "two"] and got[0].count == 2

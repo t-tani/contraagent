@@ -5,10 +5,11 @@ import Contraagent.Remote.Connection
 # Scenarios of a connection to a worker
 
 A scenario is a connection's grace and kill grace, and a list of steps, each a call of a
-`Connection` (`launch`, `receive`, `cancel`, `cut`, `tick`) with the clock's reading and what the
-call takes. `runScenario` plays it on the specification and returns what each `launch` answers,
-what the connection reported in the order it happened, and the launches whose end is the
-worker's. `tests/lean/connection_scenarios.py` plays the same scenario on `Connection`.
+`Connection` (`launch`, `receive`, `cancel`, `cut`, `tick`, `request`) with the clock's reading and
+what the call takes. `runScenario` plays it on the specification and returns what each `launch`
+and each `request` answers, what the connection reported in the order it happened, and the
+launches whose end is the worker's. `tests/lean/connection_scenarios.py` plays the same scenario
+on `Connection`.
 -/
 
 namespace Conformance.Connection
@@ -63,6 +64,10 @@ def runScenario (text : String) : Json :=
         | "receive" => (s.receive { id := step.id, stop := step.stop }, out.push Json.null)
         | "cancel" => (s.cancel c step.now step.id, out.push Json.null)
         | "cut" => (s.cut .lost, out.push Json.null)
+        | "request" =>
+          (s, out.push (match s.requestOf step.id with
+            | some key => Json.mkObj [("request", toJson key)]
+            | none => "refused"))
         | _ => (s.tick c step.now, out.push Json.null))
       ({}, #[])
     Json.mkObj

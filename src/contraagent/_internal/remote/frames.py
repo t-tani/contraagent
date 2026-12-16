@@ -3,10 +3,12 @@ stdout, and the JSON of a `Launch` and of a `LaunchResult` they carry.
 
 Each frame names its kind in `t`. From the run: `hello` (the protocol and contraagent's version,
 the run, the worker's name and the connection's number), `put` (a file's content by its SHA-256),
-`launch` and `cancel`. From the worker: `hello` (its versions and the directory its copies are
-in), `lines` (what a launch's coding agent printed, as it prints it), `ended` (the launch's
-group has ended, with its stop, its result and the files the run asked back) and `error`. A
-file's content and printed bytes travel in base64.
+`launch`, `cancel` and `reply` (the run's reply to a request, by the request's number). From the
+worker: `hello` (its versions and the directory its copies are in), `lines` (what a launch's
+coding agent printed, as it prints it), `request` (a request of a launch's coding agent, with the
+launch's number and the request's, `requests.py`), `ended` (the launch's group has ended, with
+its stop, its result and the files the run asked back) and `error`. A file's content and printed
+bytes travel in base64.
 
 A worker runs where a task's coding agent has a shell, so what comes from it is read as
 anything: `read_frame` takes a line of JSON, an object with a `t`, or nothing; the reader of a

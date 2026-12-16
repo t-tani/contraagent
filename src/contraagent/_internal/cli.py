@@ -248,7 +248,18 @@ def _notice(args) -> int:
 
     if args.ncmd == "take":  # a notice hook: it never fails its coding agent's turn
         log, session = os.environ.get(envvars.NOTICES, ""), os.environ.get(envvars.SESSION, "")
-        if log and session:
+        if relay := os.environ.get(envvars.REQUESTS, ""):  # a launch on a worker: the run takes them
+            from contraagent._internal.platform import sockets
+
+            try:
+                reply = sockets.ask(relay, {"op": "take", "point": args.point})
+            except (OSError, ValueError) as exc:
+                reply = {"refused": f"the run could not be reached: {exc}"}
+            if "refused" in reply:
+                print(f"contraagent notice take: {reply['refused']}", file=sys.stderr)
+                return 0
+            sys.stdout.write(notice_hooks.answer(args.form, args.point, str(reply.get("words", ""))))
+        elif log and session:
             try:
                 words = notices.words(notices.take(log, session, args.point), os.environ.get(envvars.NOTICE_MARK, ""))
             except OSError as exc:

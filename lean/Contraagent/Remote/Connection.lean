@@ -16,7 +16,13 @@ directory, while an earlier launch of the same is not released by the worker's `
 
 A function here is one method of the code. It takes what the method reads from outside: the
 clock's reading and the frame. What the connection writes to the worker and what it tells
-the runner is part of the state (`log`). Left out: the frames that carry a launch's
+the runner is part of the state (`log`).
+
+The worker also relays the requests of a launch's coding agent (`request` frames: contraagent's
+MCP server and notice hooks on the worker's host, `Remote/Client.lean`). The connection decides
+which task such a request is of (`requestOf`): the task of the launch the worker names, while
+that launch runs on an open connection; none once the connection is cut or the launch ended.
+Left out: the frames that carry a launch's
 transcript lines, its files and the fields of its result, which decide nothing here; the
 bytes it carries and their framing; the hello that matches the versions of the two sides;
 and the threads that wait on it for a launch's end.
@@ -221,6 +227,17 @@ def tick (c : ConnectionConfig) (now : Time) (s : ConnectionState) : ConnectionS
     match s'.launches.find? (RemoteLaunch.unreleasedAt now) with
     | some l => s'.cut (.unresponsive l.id)
     | none => s'
+
+/-- `request(id)`, for the worker's `request` frame of launch `id`: the task the request is
+recorded as of, the launch's own, while the launch runs on an open connection; `none` (the
+request is refused) once the connection is cut, and for a launch it never sent or one that
+ended. -/
+def requestOf (id : LaunchId) (s : ConnectionState) : Option Key :=
+  if s.closed then none
+  else
+    match s.find id with
+    | some l => if l.stop.isNone then some l.key else none
+    | none => none
 
 end ConnectionState
 

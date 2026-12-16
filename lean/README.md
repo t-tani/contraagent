@@ -39,7 +39,8 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Hub/Segments.lean` | `hub/segments.py` | the hub's copies of a log: which lines it holds and which are durable, when an open segment is sealed, the order of a seal's steps, what a start recovers from the files, the objects and the index, and what `sweep` and `drop` delete |
 | `Contraagent/Hub/Relay.lean` | `hub/relay.py` | the relay's shipping of a run's logs: the lines of each request, what it takes from the hub's answer as its progress, and when it sends the run again or stops |
 | `Contraagent/Hub/Core.lean` | `hub/core.py` | the hub's retention: which runs, transcripts, heartbeats and blobs a prune removes and what it reports; the blobs and the file refs, and what the hub holds under one name, while a prune runs beside the relays; and what the hub answers a request for a run its retention removed |
-| `Contraagent/Remote/Connection.lean` | `remote/connection.py` | the connection to a worker: the launches it sends, which frame of the worker ends which, the deadline on the run's own clock, a cancel and a cut |
+| `Contraagent/Remote/Connection.lean` | `remote/connection.py` | the connection to a worker: the launches it sends, which frame of the worker ends which, the deadline on the run's own clock, a cancel and a cut, and which task a request the worker relays is of |
+| `Contraagent/Remote/Client.lean` | `remote/client.py` | the requests of a launch on a worker, which the worker relays: which ones the run records, in which task's logs, as which session, with which function, and what it replies |
 | `Contraagent/Remote/Mirror.lean` | `remote/mirror.py` | which changes of a worker's copy of a working directory are written back, and when |
 | `Contraagent/Remote/Worker.lean` | `remote/worker.py` | a worker's file of records on its host: which launch it starts or refuses, when it stops a group, and when it tells its connection that a launch ended |
 | `Contraagent/Remote/Confine.lean` | `remote/confine.py` | a kind's confinement: the files the run sends a worker, the plan a worker builds for a launch (what it mounts read-only or writable, the Landlock rules, the namespaces, the variables, the names its egress lets through), what the egress answers, the canary's verdict, what the check, the run's start and the worker refuse, and what the worker writes back of a launch's copy of its login |
@@ -1742,6 +1743,16 @@ passed is released, or the connection cut, by the first tick the kill grace late
 (`Reachable.settles`); and that a launch the connection ended itself, at its deadline, on a
 cancel or at a cut, is never reported, so the runner takes no output and no change of it
 (`Reachable.ended_here_unreported`).
+
+`Contraagent/Remote/Client/Requests.lean` proves, whatever frames the worker sends and
+whenever, that the run answers a request of a launch on a worker with the function a launch on
+its own host goes through, on the logs of the launch's task (`Wire.request_local`); that the
+request changes those logs alone, by appending rows that name the session and the attempt the
+run sent the launch as (`Wire.request_own`, `Wire.Follows.callerOf_launch`,
+`Wire.Follows.requestOf_launch`); that a request once the connection is cut, or of a launch that
+ended or was never sent, records nothing and is refused (`Wire.request_refused`,
+`Wire.Follows.refused_after_cut`); and that every reply reports only what the logs hold, in the
+state it was written in and in every later one (`Wire.Reachable.replied_recorded`).
 
 `Contraagent/Remote/Mirror/WriteBack.lean` proves, whatever the worker reports, that a
 write-back changes a path only through a reported change of a path that stays in the
