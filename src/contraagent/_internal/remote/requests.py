@@ -21,6 +21,11 @@ return; then it writes the `reply` frame, and the worker writes the reply on the
 request that the connection does not take (`Connection.request`: it was cut, or the launch
 ended), and one that comes once the worker's connection ended, records nothing; its reply is
 `{"refused": why}`. `lean/Contraagent/Remote/Client.lean` describes the run's side.
+
+Each request carries an id of its own (`id`, which `sockets.ask` gives it). When the run's reply
+does not come within `serve.REPLY_S`, the worker's reply is `{"again": why}`, and the request is
+sent again with its id; the worker does not send a request with an id it sent before to the run
+again, but gives it the reply of the first, so the run records each request once.
 """
 
 from __future__ import annotations
@@ -123,10 +128,14 @@ class RequestSocket:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.unlink(missing_ok=True)
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        with sockets.address(str(self.path)) as where:
-            listener.bind(where)
-        os.chmod(self.path, 0o600)
-        listener.listen(16)
+        try:
+            with sockets.address(str(self.path)) as where:
+                listener.bind(where)
+            os.chmod(self.path, 0o600)
+            listener.listen(16)
+        except BaseException:
+            listener.close()
+            raise
         self._listener = listener
         threading.Thread(target=self._accept, args=(listener,), daemon=True).start()
 

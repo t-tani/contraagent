@@ -120,7 +120,7 @@ def _pipeline(tmp_path: Path, command: list[str]) -> Pipeline:
         (project / rel).write_text(text)
     config = PipelineConfig(
         {
-            "workers": {"box": {"command": command, "grace_s": 10, "kill_grace_s": 10, "start_timeout_s": 120}},
+            "workers": {"box": {"command": command, "grace_s": 10, "kill_grace_s": 11, "start_timeout_s": 120}},
             "credentials": {"key": {"type": "api_key", "provider": "anthropic", "key": "env:NO_SUCH_KEY"}},
             "tasks": {
                 "fix": {

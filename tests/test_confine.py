@@ -164,7 +164,7 @@ def test_the_run_s_start_refuses_a_worker_that_does_not_confine(tmp_path: Path):
     project.mkdir()
     config = PipelineConfig(
         {
-            "workers": {"box": {"command": _worker(tmp_path), "grace_s": 5, "kill_grace_s": 5}},
+            "workers": {"box": {"command": _worker(tmp_path), "grace_s": 5, "kill_grace_s": 11}},
             "credentials": {"key": {"type": "api_key", "provider": "anthropic", "key": "env:NO_SUCH_KEY"}},
             "tasks": {"fix": {"agent": "stub", "worker": "box", "credential": "key", "confinement": {"read": ["**"]}}},
         }

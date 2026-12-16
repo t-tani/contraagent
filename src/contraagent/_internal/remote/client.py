@@ -11,7 +11,10 @@ the cut one left and says hello once none of it is alive.
 
 The run writes a frame at least four times within the worker's lease (`lease_s`, which its
 hello tells the worker; a `beat` when it has nothing else to say): a worker that hears nothing
-for its lease stops its launches as at the end of its connection.
+for its lease stops its launches as at the end of its connection. Its frames are written by a
+thread of their own (`frames.Writer`), so a worker that reads nothing does not stop the
+connection's clock; a frame that makes no progress for the lease cuts the connection, as the
+worker has by then stopped its launches.
 
 `launch` returns, and the runner may start the task's next attempt, only once no process of the
 launch is alive on the worker's host: once the worker released it (its `ended`), or, when the
@@ -24,9 +27,9 @@ run when the connection was lost and that bound (`Lost`), which the task's in-fl
 holds: when the run's process ends during the wait, a resume does not start the task before
 the bound.
 
-What comes from the worker is read as anything (`frames.py`): a frame that does not read cuts
-the connection, and only a launch whose end is the worker's (`LaunchEnded.reported`) gets the
-result and the files the frame carries.
+What comes from the worker is read as anything (`frames.py`): a frame that does not read, or
+that the run fails to take for any reason, cuts the connection, and only a launch whose end is
+the worker's (`LaunchEnded.reported`) gets the result and the files the frame carries.
 
 The worker relays the requests of a launch's coding agent (`request` frames, `requests.py`). The
 run replies to one only while the connection takes it (`Connection.request`), with the launch's
@@ -124,6 +127,9 @@ class Outcome:
     changes: list[Reported] = field(default_factory=list)
     #: False for a launch the run refused before sending it, which would be refused again.
     retryable: bool = True
+    #: The worker refused a launch that resumes a session because the copy it resumes in is not
+    #: on its host (a worker before it removed it as it ended).
+    gone: bool = False
 
 
 @dataclass
@@ -152,7 +158,6 @@ class _Wire:
         self.wrote = time.monotonic()
         self.lost_at: float | None = None
         self.lock = threading.Condition()
-        self.write = threading.Lock()
         self.waiters: dict[int, _Waiter] = {}
         self.payloads: dict[int, dict[str, Any]] = {}
         self.sent: set[str] = set()
@@ -162,22 +167,24 @@ class _Wire:
         self.closing = False
         self.reader: threading.Thread | None = None
         self.proc = subprocess.Popen(list(client.command), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=client.stderr, bufsize=0)
+        assert self.proc.stdin is not None
+        self.writer = frames.Writer(self.proc.stdin, client.lease_s if client.lease_s > 0 else frames.WRITE_S)
 
     # --- frames out ---
 
-    def send(self, frame: dict[str, Any]) -> None:
-        assert self.proc.stdin is not None
-        with self.write:
-            try:
-                frames.write_frame(self.proc.stdin, frame)
-                self.wrote = time.monotonic()
-            except (OSError, ValueError):
-                self.lose("the worker's stdin is closed")
+    def send(self, frame: dict[str, Any], wait: bool = False) -> None:
+        """Send `frame` to the worker, never waiting for it to read (`frames.Writer`); `wait`: while
+        many frames wait to be written, wait for room first. A connection whose frames are not
+        written any longer is cut."""
+        if self.writer.send(frame, wait):
+            self.wrote = time.monotonic()
+        else:
+            self.lose("the worker's stdin is closed, or a frame to it made no progress")
 
     def put(self, data: bytes) -> str:
         sha = hashlib.sha256(data).hexdigest()
         if sha not in self.sent:
-            self.send({"t": "put", "sha": sha, "data": frames.encode(data)})
+            self.send({"t": "put", "sha": sha, "data": frames.encode(data)}, wait=True)
             self.sent.add(sha)
         return sha
 
@@ -218,8 +225,8 @@ class _Wire:
         try:
             while (frame := _read(self.proc.stdout)) is not None:
                 self._take(frame)
-        except (OSError, ValueError) as exc:
-            self.lose(f"a frame of the worker does not read: {exc}")
+        except Exception as exc:  # whatever does not read of a frame, or fails as the run takes it, cuts the connection
+            self.lose(f"a frame of the worker does not read: {exc!r}")
             return
         self.lose("the worker's stdout ended")
 
@@ -274,8 +281,8 @@ class _Wire:
             waiter = self.waiters.get(int(id)) if isinstance(id, str) and id.isdigit() else None
             if waiter is None or not isinstance(procs, list):
                 continue
-            shown = [
-                {"pid": int(p["pid"]), "ppid": int(p["ppid"]), "cmd": str(p["cmd"])[:600], "age_s": int(p["age_s"])}
+            shown = [  # a process the run cannot read is left out
+                {"pid": p["pid"], "ppid": p["ppid"], "cmd": str(p.get("cmd", ""))[:600], "age_s": p["age_s"]}
                 for p in procs[:50]
                 if isinstance(p, dict) and all(isinstance(p.get(k), int) for k in ("pid", "ppid", "age_s"))
             ]
@@ -284,7 +291,9 @@ class _Wire:
     def _tick(self) -> None:
         while not self.connection.closed:
             time.sleep(min(TICK_S, self.client.lease_s / 4))
-            if time.monotonic() - self.wrote >= self.client.lease_s / 4 and not self.closing:
+            if self.writer.stuck():  # the worker has heard nothing for its lease: it stops its launches
+                self.lose(f"a frame to the worker made no progress for {self.writer.bound_s:g} s")
+            elif time.monotonic() - self.wrote >= self.client.lease_s / 4 and not self.closing:
                 self.send({"t": "beat"})  # the worker's lease: it hears from the run
             with self.lock:
                 self.act(self.connection.tick(time.monotonic()))
@@ -303,7 +312,7 @@ class _Wire:
         """Do what the connection decided; the caller holds `lock`."""
         for event in events:
             if isinstance(event, SentCancel):
-                threading.Thread(target=self.send, args=({"t": "cancel", "id": event.id},), daemon=True).start()
+                self.send({"t": "cancel", "id": event.id})
             elif isinstance(event, LaunchEnded):
                 waiter = self.waiters.get(event.id)
                 if waiter is not None:
@@ -330,13 +339,14 @@ class _Wire:
         except Exception as exc:  # the worker's frame is the worker's: anything that does not read fails the launch
             return Outcome(Stop.LAUNCH_FAILED.value, False, why=f"the worker's result does not read: {exc}")
         why = "" if result is not None else "the worker refused the launch"
-        return Outcome(event.stop, True, result, files, why=why, changes=changes)
+        return Outcome(event.stop, True, result, files, why=why, changes=changes, gone=frame.get("gone") is True)
 
     # --- the end ---
 
     def close(self) -> None:
         """End the connection: the worker reads the end of its stdin, stops what it started and exits."""
         self.closing = True
+        self.writer.close()
         with contextlib.suppress(OSError, ValueError):
             if self.proc.stdin is not None:
                 self.proc.stdin.close()
@@ -489,7 +499,7 @@ class WorkerClient:
                 wire.lock.wait(timeout=TICK_S)
             wire.act(events)
         try:
-            wire.send({"t": "launch", "id": id, "workspace": workspace, **fields})
+            wire.send({"t": "launch", "id": id, "workspace": workspace, **fields}, wait=True)
             while not waiter.ended.wait(TICK_S):
                 waiter.cancel = waiter.cancel or stop_requested()
             while not waiter.released.wait(TICK_S):  # an end the run gave comes before the worker's

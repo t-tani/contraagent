@@ -24,7 +24,12 @@ group it starts. What the worker writes to its connection and asks of the operat
 part of the state (`log`). Left out: how a launch runs (`Backend.run` on the worker's host),
 its transcript lines, its files and its result, which the worker sends on; the frames' bytes
 and the hello; and the moment between the start of a group and the write of its record, which
-the code makes under one lock and the description makes one step.
+the code makes under one lock and the description makes one step. The code's file keeps of
+`closed` and `seen` only what a later decision reads (`_File._write`): the code asks `launch`
+only of a worker whose connection is open, so it forgets the launches asked of a worker whose
+connection ended and each closed worker below `current`, which `launch` refuses as not holding
+the file; `fresh` reads `current`, which is above each. Every decision the code makes is the
+one the description makes of the whole state.
 -/
 
 namespace Contraagent

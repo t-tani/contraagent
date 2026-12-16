@@ -27,8 +27,9 @@ It does the same when it has heard nothing from the run for the lease its hello 
 out of reach, has its launches stopped by then.
 A worker that starts takes a number no worker of the run on this host had (`WorkerFile.fresh`;
 a resumed run's process counts its connections from 1 again), kills the groups that a worker
-before it of the same run left alive, and says hello only once no process of them is alive: no
-launch of its connection starts before.
+before it of the same run left alive, and says hello only once no process of them is alive and
+their records have left the file: no launch of its connection starts before, nor is refused
+for a launch of theirs.
 
 The worker's own directory is `<cache>/contraagent/workers/<run uid>/<worker name>/`
 (`$XDG_CACHE_HOME`, else `~/.cache`): the file of records and its lock, the contents the run put
@@ -36,10 +37,22 @@ The worker's own directory is `<cache>/contraagent/workers/<run uid>/<worker nam
 afresh for a launch that starts a session and kept for the rounds that resume it. A confined
 launch also has a state directory beside its copy (`s/<workspace>/`, its coding agent's `HOME`)
 and its egress's log (`egress/<connection>-<id>.jsonl`). The sockets of a launch are in a
-directory of its own while it runs (`e/<connection>-<id>/`): its requests' (`requests.sock`)
-and, for a confined launch, its egress's (`egress.sock`). A worker that ends removes its copies,
-their state directories, the directories of its launches' sockets and the contents it was put;
-the file of records and the egress logs stay.
+directory of its own while it runs (`e/<connection>-<id>/`; off Linux, where an address holds
+103 bytes and no `/proc` reaches a longer path, `<connection>-<id>/` in a short directory of the
+worker's own under `/tmp`): its requests' (`requests.sock`) and, for a confined launch, its
+egress's (`egress.sock`). A worker that ends removes its copies, their state directories, the
+directories of its launches' sockets and the contents it was put; the file of records and the
+egress logs stay. The file of records is written only when a decision changes it.
+
+No write of the worker waits for the run to read it: its frames go through a thread of their
+own (`frames.Writer`), so a run that reads nothing (a stalled link) does not keep the worker from
+its ticks and its lease. Once its lease has passed with nothing heard since the last frame was
+read, or a frame to the run makes no progress for the lease, the worker stops its launches
+first, then tells the run why. A launch that the worker cannot prepare (its copy, its socket,
+its confinement) is refused with the reason, and one that resumes a session in a copy that is
+not on this worker (a worker before it removed it) is refused as such (`gone`), for the run to
+start the round as a session of its own; the worker serves on. Whatever a launch leaves, its
+end reaches the run.
 """
 
 from __future__ import annotations
@@ -57,6 +70,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Generator
@@ -77,17 +91,21 @@ from contraagent._internal.remote.confine import REQUESTS_SOCKET, USERNS_SYSCTLS
 from contraagent._internal.remote.mirror import declared_by
 from contraagent._internal.remote.requests import RequestSocket, relayed_server
 from contraagent._internal.remote.worker import GroupEnded, Kill, Refused, Term, WorkerFile, WorkerRecord
+from contraagent._internal.routing.config import WORKER_KILL_AFTER_S, WORKER_TICK_S
 
 #: How often the worker kills what is due and looks for groups that have ended, in seconds.
-TICK_S = 0.25
+TICK_S = WORKER_TICK_S
 #: Every how many ticks the worker tells the run the processes of its launches.
 PS_TICKS = 8
 #: The most processes of one launch the worker tells the run of.
 PS_MAX = 50
-#: How long after a worker asks a group to stop it kills it, in seconds.
-KILL_AFTER_S = 10.0
-#: How long a request of a launch waits for the run's reply, in seconds.
-REPLY_S = 110.0
+#: How long after a worker asks a group to stop it kills it, in seconds; a worker's table takes
+#: no `kill_grace_s` shorter than this and two ticks (`MIN_KILL_GRACE_S`).
+KILL_AFTER_S = WORKER_KILL_AFTER_S
+#: How long the worker waits for the run's reply to a request before it tells the launch to send
+#: it again (`again`), in seconds: a request sent again with its id waits for the same reply
+#: (`sockets.ask`).
+REPLY_S = 30.0
 #: The MCP servers of a launch whose contraagent MCP server sends its requests to the run, in the
 #: launch's copy (`requests.relayed_server`).
 MCP_SERVERS = "requests.mcp.json"
@@ -107,8 +125,9 @@ def worker_root(env: dict[str, str] | None = None) -> Path:
 
 @dataclass
 class _Asked:
-    """A request the worker sent the run, waiting for its reply."""
+    """A request the worker sent the run as its `n`th, waiting for its reply."""
 
+    n: int
     done: threading.Event = field(default_factory=threading.Event)
     reply: dict[str, Any] | None = None
 
@@ -176,22 +195,24 @@ class _File:
 
     @contextlib.contextmanager
     def held(self) -> Generator[WorkerFile]:
+        """The file's state, under its lock; written back when it changed."""
         with self._threads:
             fd = os.open(self.lock_path, os.O_RDWR | os.O_CREAT, 0o600)
             try:
                 locks.lock(fd)
-                state = self._read()
+                text, state = self._read()
                 yield state
-                self._write(state)
+                self._write(state, text)
             finally:
                 os.close(fd)
 
-    def _read(self) -> WorkerFile:
+    def _read(self) -> tuple[str, WorkerFile]:
         state = WorkerFile(kill_after_s=KILL_AFTER_S)
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
+            text = self.path.read_text(encoding="utf-8")
+            data = json.loads(text)
         except (OSError, ValueError):
-            return state
+            return "", state
         state.current = int(data.get("current", 0))
         state.closed = [int(i) for i in data.get("closed", [])]
         state.seen = [(int(i), int(d)) for i, d in data.get("seen", [])]
@@ -199,17 +220,22 @@ class _File:
             key = (int(r["incarnation"]), int(r["id"]))
             group = self.mine.get(key, r.get("group"))
             state.records.append(WorkerRecord(key[0], key[1], str(r["workspace"]), group, r.get("kill_at")))
-        return state
+        return text, state
 
-    def _write(self, state: WorkerFile) -> None:
-        data = {
-            "current": state.current,
-            "closed": state.closed,
-            "seen": [list(s) for s in state.seen],
-            "records": [_record_json(r) for r in state.records],
-        }
+    def _write(self, state: WorkerFile, was: str) -> None:
+        """Write `state` over the file, which held `was`, when it differs. The file keeps of
+        `closed` and `seen` only what a later decision reads: a worker asks `launch` only while
+        its connection is open, so the launches asked of a worker whose connection ended are
+        named by no connection any more, nor is a closed worker below the one that holds the
+        file (which `launch` refuses as not holding it); `fresh` still gives a number above
+        each, which `current` is."""
+        closed = [i for i in state.closed if i >= state.current]
+        seen = [list(s) for s in state.seen if s[0] not in state.closed]
+        data = json.dumps({"current": state.current, "closed": closed, "seen": seen, "records": [_record_json(r) for r in state.records]})
+        if data == was:
+            return
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data), encoding="utf-8", newline="\n")
+        tmp.write_text(data, encoding="utf-8", newline="\n")
         os.replace(tmp, self.path)
 
 
@@ -221,16 +247,18 @@ class Worker:
 
     def __init__(self, inp: IO[bytes], out: IO[bytes], root: Path | None = None) -> None:
         self.inp = inp
-        self.out = out
+        #: The frames to the run, written by a thread of their own: no send waits for the run.
+        self._out = frames.Writer(out, frames.WRITE_S)
         self.root = root or worker_root()
-        self._write = threading.Lock()
         self._mine: dict[tuple[int, int], _Group] = {}
+        self._groups = threading.Lock()  # over `_mine`, which the ticker and the launches change
         self._results: dict[int, dict[str, Any]] = {}
         self._ended: set[int] = set()
         self._backends: dict[str, Backend] = {}
         self._done = threading.Lock()
         self._incarnation = 0
         self._directory = self.root
+        self._sockets = self.root / "e"
         self._file: _File | None = None
         self._closing = threading.Event()
         #: What this worker measured of its confinement, which its hello tells the run.
@@ -247,46 +275,66 @@ class Worker:
         self._made: dict[str, dict[str, str]] = {}
         #: The requests sent to the run and waiting for their replies, by their number.
         self._asked: dict[int, _Asked] = {}
+        #: Each request sent to the run with its own id, by its launch's number and that id: one
+        #: sent again gets its reply, and reaches the run once.
+        self._by_id: dict[tuple[int, str], _Asked] = {}
         self._asked_count = 0
         self._asking = threading.Lock()
 
-    def send(self, frame: dict[str, Any]) -> bool:
-        """Write `frame` to the run; False when the connection is gone."""
-        with self._write:
-            try:
-                frames.write_frame(self.out, frame)
-            except (OSError, ValueError):
-                return False
-            return True
+    def send(self, frame: dict[str, Any], wait: bool = False) -> bool:
+        """Send `frame` to the run, never waiting for the run to read it (`frames.Writer`); `wait`:
+        while many frames wait to be written, wait for room first. False when the connection is
+        gone."""
+        return self._out.send(frame, wait)
 
     def relay(self, id: int, request: dict[str, Any]) -> dict[str, Any]:
-        """Send request `request` of launch `id` to the run, numbered, and return the run's reply;
-        refused, reaching no run, once the connection ended, and when the frame cannot be written
-        or no reply comes in time."""
+        """Send request `request` of launch `id` to the run, numbered, and return the run's reply.
+        A request with an id (`id`, `sockets.ask`) that came before is not sent again: it gets
+        the reply of the first. It is refused, reaching no run, once the connection ended and
+        when the frame cannot be written; when no reply comes within `REPLY_S`, the reply says
+        to send it again (`again`)."""
+        rid = request.get("id")
+        key = (id, rid) if isinstance(rid, str) and rid else None
         with self._asking:
             if self._closing.is_set():
                 return {"refused": "the worker's connection to the run has ended"}
-            self._asked_count += 1
-            n, asked = self._asked_count, _Asked()
-            self._asked[n] = asked
+            asked = self._by_id.get(key) if key is not None else None
+            new = asked is None
+            if asked is None:
+                self._asked_count += 1
+                asked = _Asked(self._asked_count)
+                self._asked[asked.n] = asked
+                if key is not None:
+                    self._by_id[key] = asked
         try:
-            if not self.send({"t": "request", "id": id, "n": n, "request": request}):
+            if new and not self.send({"t": "request", "id": id, "n": asked.n, "request": request}):
                 return {"refused": "the worker could not write to the run"}
-            if not asked.done.wait(REPLY_S) or asked.reply is None:
-                return {"refused": "the run did not reply"}
-            return asked.reply
+            deadline = time.monotonic() + REPLY_S
+            while not asked.done.wait(min(TICK_S, max(0.0, deadline - time.monotonic()))):
+                if self._out.ended():
+                    return {"refused": "the worker could not write to the run"}
+                if time.monotonic() >= deadline:
+                    return {"again": f"the run did not reply within {REPLY_S:g} s"}
+            return asked.reply if asked.reply is not None else {"refused": "the run's reply does not read"}
         finally:
-            with self._asking:
-                self._asked.pop(n, None)
+            if key is None:
+                with self._asking:
+                    self._asked.pop(asked.n, None)
 
     def _replied(self, frame: dict[str, Any]) -> None:
         """The run's reply to a request."""
         n, reply = frame.get("n"), frame.get("reply")
         with self._asking:
-            asked = self._asked.get(n) if isinstance(n, int) else None
+            asked = self._asked.pop(n, None) if isinstance(n, int) else None
         if asked is not None and not asked.done.is_set():
             asked.reply = reply if isinstance(reply, dict) else {"refused": "the run's reply does not read"}
             asked.done.set()
+
+    def _forget(self, id: int) -> None:
+        """Launch `id` ended: no request of it comes again."""
+        with self._asking:
+            for key in [key for key in self._by_id if key[0] == id]:
+                self._asked.pop(self._by_id.pop(key).n, None)
 
     def _no_more_requests(self) -> None:
         """The connection ended: each request still waiting is refused."""
@@ -307,6 +355,7 @@ class Worker:
             return 0
         if hello.get("t") != "hello" or hello.get("protocol") != frames.PROTOCOL or hello.get("version") != _version():
             self.send({"t": "error", "message": f"this worker speaks protocol {frames.PROTOCOL} of contraagent {_version()}"})
+            self._out.flush(self._out.bound_s)
             return 2
         self._directory = self.root / _part(str(hello["run"])) / _part(str(hello["name"]))
         self._file = _File(self._directory, self._mine)
@@ -316,9 +365,15 @@ class Worker:
             left = [r.group for r in state.records]
         while any(alive(group) for group in left):  # killed: their processes end before a launch starts
             time.sleep(TICK_S)
+        with self._file.held() as state:  # and their records leave the file before a launch comes
+            self._act(state.reap(self._incarnation, alive))
+        lease = hello.get("lease_s")
+        lease_s = float(lease) if isinstance(lease, (int, float)) and lease > 0 else None
+        self._out.bound_s = lease_s or frames.WRITE_S
         self._read = tuple(str(r) for r in hello.get("read", []))
         self._network = tuple(str(n) for n in hello.get("network", []))
         self.confinement = measured(self._directory, self._file.path)
+        self._sockets = _sockets_home(self._directory)
         workspaces = self._directory / "w"
         workspaces.mkdir(parents=True, exist_ok=True)
         self.send(
@@ -332,53 +387,70 @@ class Worker:
         )
         ticker = threading.Thread(target=self._tick, daemon=True)
         ticker.start()
-        lease = hello.get("lease_s")
-        self._listen(float(lease) if isinstance(lease, (int, float)) and lease > 0 else None)
+        why = self._listen(lease_s)
         self._no_more_requests()  # the connection ended: so does the ticker, once its groups have
-        with self._file.held() as state:
+        with self._file.held() as state:  # its launches are asked to stop first, then the run is told why
             self._act(state.eof(time.monotonic(), self._incarnation))
-        while any(key[0] == self._incarnation for key in self._mine):
+        if why:
+            self.send({"t": "error", "message": f"{why}: it stops its launches"})
+        while self._running():
             time.sleep(TICK_S)
-        for thread in self._runs:  # each launch's end reaches the run before the worker exits, and its copy is read first
+        for thread in self._runs:  # each launch's end is sent before the worker exits, and its copy is read first
             thread.join()
+        self._out.flush(self._out.bound_s)  # and written, unless the run reads nothing
         for workspace in self._copies:  # nothing of a launch runs any longer; rmtree goes by descriptors, through no link
             shutil.rmtree(self._directory / "w" / workspace, ignore_errors=True)
             shutil.rmtree(self._directory / "s" / workspace, ignore_errors=True)
         shutil.rmtree(self._blobs(), ignore_errors=True)
-        for sockets in (self._directory / "e").glob(f"{self._incarnation}-*"):
-            shutil.rmtree(sockets, ignore_errors=True)
+        if self._sockets.parent == self._directory:
+            for sockets in self._sockets.glob(f"{self._incarnation}-*"):
+                shutil.rmtree(sockets, ignore_errors=True)
+        else:
+            shutil.rmtree(self._sockets, ignore_errors=True)
         return 0
 
-    def _listen(self, lease: float | None) -> None:
-        """Take the run's frames until its stdin ends, a frame does not read, or nothing came for
-        `lease` seconds (None: no lease)."""
-        came: queue.Queue[dict[str, Any] | Exception | None] = queue.Queue()
+    def _running(self) -> bool:
+        """Whether the file holds a group of a launch this worker started."""
+        with self._groups:
+            return any(key[0] == self._incarnation for key in self._mine)
+
+    def _listen(self, lease: float | None) -> str:
+        """Take the run's frames until its stdin ends, a frame does not read, nothing came for
+        `lease` seconds (None: no lease) since the last frame was read, or a frame to the run
+        makes no progress (`frames.Writer.stuck`). Why the connection ended; '' at the end of
+        stdin."""
+        came: queue.Queue[tuple[float, dict[str, Any] | Exception | None]] = queue.Queue()
 
         def read() -> None:
             try:
                 while (frame := frames.read_frame(self.inp)) is not None:
-                    came.put(frame)
-                came.put(None)
+                    came.put((time.monotonic(), frame))
+                came.put((time.monotonic(), None))
             except (OSError, ValueError) as exc:
-                came.put(exc)
+                came.put((time.monotonic(), exc))
 
         threading.Thread(target=read, daemon=True).start()
         heard = time.monotonic()
         while True:
+            if self._out.stuck():
+                return f"a frame to the run made no progress for {self._out.bound_s:g} s"
+            if self._out.ended():
+                return "the run reads no frame of the worker any longer"
             try:
-                item = came.get(timeout=TICK_S)
+                at, item = came.get(timeout=TICK_S)
             except queue.Empty:
                 if lease is not None and time.monotonic() - heard > lease:
-                    self.send({"t": "error", "message": f"the worker heard nothing from the run for {lease:g} s: it stops its launches"})
-                    return
+                    return f"the worker heard nothing from the run for {lease:g} s"
                 continue
             if item is None:
-                return
+                return ""
             if isinstance(item, Exception):
-                self.send({"t": "error", "message": f"the worker could not read a frame: {item}"})
-                return
-            heard = time.monotonic()
-            self._take(item)
+                return f"the worker could not read a frame: {item}"
+            heard = at
+            try:
+                self._take(item)
+            except Exception as exc:  # the run's frame does not read: the connection ends as at a cut
+                return f"the worker could not take a {item.get('t')} frame: {exc!r}"
 
     def _blobs(self) -> Path:
         """The contents the run put on this connection: a connection of its own does not share them."""
@@ -409,7 +481,7 @@ class Worker:
                 now = time.monotonic()
                 self._act(state.tick(now, alive))
                 self._act(state.reap(self._incarnation, alive))
-            if self._closing.is_set() and not any(key[0] == self._incarnation for key in self._mine):
+            if self._closing.is_set() and not self._running():
                 return
 
     def _act(self, events: list[Any]) -> None:
@@ -423,7 +495,8 @@ class Worker:
                 self._finished(event.id, {"t": "ended", "id": event.id, "stop": Stop.LAUNCH_FAILED.value, "result": None, "files": {}})
                 self._group_ended(event.id)
             elif isinstance(event, GroupEnded):
-                self._mine.pop((event.incarnation, event.id), None)
+                with self._groups:
+                    self._mine.pop((event.incarnation, event.id), None)
                 self._group_ended(event.id)
 
     def _group_ended(self, id: int) -> None:
@@ -439,7 +512,8 @@ class Worker:
     def _report_processes(self) -> None:
         """Tell the run the processes of each of its launches that run here: each group's leader
         and what it started, at most `PS_MAX` of them."""
-        running = {key[1]: g for key, g in list(self._mine.items()) if key[0] == self._incarnation and g.pgid is not None}
+        with self._groups:
+            running = {key[1]: g for key, g in self._mine.items() if key[0] == self._incarnation and g.pgid is not None}
         if not running:
             return
         now = time.time()
@@ -490,23 +564,29 @@ class Worker:
                 self._refuse(id, agent, launch, refused)
                 return
         workspace = _part(str(frame["workspace"]))
+        fresh = bool(frame.get("fresh"))
+        if not fresh and workspace not in self._made:  # the copy was a worker's before this one, which removed it as it ended
+            self._refuse(id, agent, launch, f"the copy {workspace} it resumes in is not on this worker", gone=True)
+            return
         place = self._directory / "w" / workspace
         self._copies.add(workspace)
-        if frame.get("fresh"):
-            shutil.rmtree(place, ignore_errors=True)
-        place.mkdir(parents=True, exist_ok=True)
-        if frame.get("fresh"):
-            self._made[workspace] = {rel[4:]: sha for rel, sha, _ in frame.get("files", []) if rel.startswith("cwd/")}
         try:  # a copy a launch of an earlier round wrote: through no link it left (`beneath`)
+            if fresh:
+                shutil.rmtree(place, ignore_errors=True)
+                self._made[workspace] = {rel[4:]: sha for rel, sha, _ in frame.get("files", []) if rel.startswith("cwd/")}
+            place.mkdir(parents=True, exist_ok=True)
             for rel, sha, mode in frame.get("files", []):
-                beneath.write(place, str(rel), (self._blobs() / _part(sha)).read_bytes(), int(mode) & 0o777)
+                _put_file(place, str(rel), (self._blobs() / _part(sha)).read_bytes(), int(mode) & 0o777)
             for rel in [*frame.get("dirs", []), *(posixpath.dirname(str(r)) for r in frame.get("returns", []))]:
                 if rel:
                     beneath.make_dirs(place, str(rel))
         except (beneath.Unfit, ValueError) as exc:
             self._refuse(id, agent, launch, f"its copy is not as the worker made it: {exc}")
             return
-        sockets = self._directory / "e" / f"{self._incarnation}-{id}"
+        except OSError as exc:
+            self._refuse(id, agent, launch, f"its copy cannot be made: {exc}")
+            return
+        sockets = self._sockets / f"{self._incarnation}-{id}"
         asks = RequestSocket(sockets / REQUESTS_SOCKET, lambda request: self.relay(id, request))
         try:
             asks.start()
@@ -521,7 +601,10 @@ class Worker:
         launch = replace(launch, stream_path=place / ".stream", env=env)
         jail: confined.Confined | None = None
         if launch.confinement is not None:
-            made = self._confine(id, agent, launch, place, workspace, frame, sockets)
+            try:
+                made = self._confine(id, agent, launch, place, workspace, frame, sockets)
+            except OSError as exc:
+                made = f"its confinement cannot be made: {exc}"
             if isinstance(made, str):
                 asks.close()
                 self._refuse(id, agent, launch, made)
@@ -530,7 +613,8 @@ class Worker:
         group = _Group()
 
         def spawn() -> _Group:
-            self._mine[(self._incarnation, id)] = group
+            with self._groups:
+                self._mine[(self._incarnation, id)] = group
             group.thread = threading.Thread(
                 target=self._run,
                 args=(id, agent, launch, place, list(frame.get("returns", [])), group, self._made.get(workspace, {}), jail, asks),
@@ -544,6 +628,7 @@ class Worker:
             self._act(state.launch(self._incarnation, id, workspace, spawn))
         if group.thread is None:  # the file refused it: nothing of it runs
             asks.close()
+            self._forget(id)
 
     def _confine(
         self, id: int, agent: str, launch: Launch, place: Path, workspace: str, frame: dict[str, Any], sockets: Path
@@ -583,11 +668,13 @@ class Worker:
             login,
         )
 
-    def _refuse(self, id: int, agent: str, launch: Launch, reason: str) -> None:
-        """End a confined launch that this worker does not run (it does not confine it, or cannot
-        make its plan): it ends `launch_failed`, not retried, with the reason."""
+    def _refuse(self, id: int, agent: str, launch: Launch, reason: str, gone: bool = False) -> None:
+        """End a launch that this worker does not run (it does not confine it, cannot make its
+        copy, its socket or its plan, or the copy it resumes in is not here: `gone`): it ends
+        `launch_failed`, not retried, with the reason."""
         result = LaunchResult(label=launch.label, agent=agent, stop=Stop.LAUNCH_FAILED, retryable=False, stderr_tail=f"worker: {reason}")
-        self._finished(id, {"t": "ended", "id": id, "stop": result.stop.value, "result": frames.result_to_json(result), "files": {}})
+        ended = {"t": "ended", "id": id, "stop": result.stop.value, "result": frames.result_to_json(result), "files": {}}
+        self._finished(id, {**ended, "gone": True} if gone else ended)
         self._group_ended(id)
 
     def _run(
@@ -623,44 +710,53 @@ class Worker:
             result = LaunchResult(label=launch.label, agent=agent, stop=Stop.LAUNCH_FAILED, stderr_tail=f"worker: {exc}")
         if asks is not None:
             asks.close()
+        self._forget(id)
         ran.set()
         tail.join()
+        try:
+            why = self._read_back(result, launch, place, returns, made, jail)
+        except Exception as exc:  # whatever it left, its end reaches the run
+            why = f"worker: its end cannot be read: {exc!r}"
+        if isinstance(why, str):
+            result.stop, result.ok, result.retryable = Stop.LAUNCH_FAILED, False, False
+            result.stderr_tail = why
+            files: dict[str, str | None] = {}
+            changes: list[list[Any]] = []
+        else:
+            files, changes = why
+        ended = {"t": "ended", "id": id, "stop": result.stop.value, "result": frames.result_to_json(result), "files": files}
+        self._finished(id, {**ended, "changes": changes})
+
+    def _read_back(
+        self, result: LaunchResult, launch: Launch, place: Path, returns: list[str], made: dict[str, str], jail: confined.Confined | None
+    ) -> tuple[dict[str, str | None], list[list[Any]]] | str:
+        """What goes back to the run of a launch that ran: the files it asked back and the
+        changes of its copy's working directory; why the launch fails instead (its confinement
+        did not hold, or a file it left is not one the worker returns or cannot be read)."""
         if jail is not None:
             record, why = jail.finish()
             result.confinement = record
             if why:
                 if why.startswith("broken"):
                     self._broken = f"a launch broke out of its confinement: {why.removeprefix('broken: ')}"
-                result.stop, result.ok, result.retryable = Stop.LAUNCH_FAILED, False, False
                 said = (result.stderr_tail or "").strip().splitlines()[-1:]  # bubblewrap's own words, when it did not start
-                result.stderr_tail = f"worker: {why.removeprefix('broken: ')}" + (
-                    f" ({said[0][:300]})" if said and not why.startswith("broken") else ""
-                )
-                ended = {"t": "ended", "id": id, "stop": result.stop.value, "result": frames.result_to_json(result), "files": {}}
-                self._finished(id, {**ended, "changes": []})
-                return
+                return f"worker: {why.removeprefix('broken: ')}" + (f" ({said[0][:300]})" if said and not why.startswith("broken") else "")
         files: dict[str, str | None] = {}
         for rel in returns:  # the launch wrote them: read through no link it left (`beneath`)
             try:
                 files[rel] = frames.encode(beneath.read(place, rel, MAX_OUTPUT))
             except (beneath.Unfit, ValueError) as exc:
-                result.stop, result.ok, result.retryable = Stop.LAUNCH_FAILED, False, False
-                result.stderr_tail = f"worker: its output {rel} is not a file the worker returns: {exc}"
-                ended = {"t": "ended", "id": id, "stop": result.stop.value, "result": frames.result_to_json(result), "files": {}}
-                self._finished(id, {**ended, "changes": []})
-                return
+                return f"worker: its output {rel} is not a file the worker returns: {exc}"
             except OSError:
                 files[rel] = None
+        if not launch.changes:
+            return files, []
         try:
-            changes = _changes(place, os.path.relpath(launch.cwd, place), launch.changes, made) if launch.changes else []
+            return files, _changes(place, os.path.relpath(launch.cwd, place), launch.changes, made)
         except (beneath.Unfit, ValueError) as exc:
-            result.stop, result.ok, result.retryable = Stop.LAUNCH_FAILED, False, False
-            result.stderr_tail = f"worker: a change it left is not one the worker returns: {exc}"
-            ended = {"t": "ended", "id": id, "stop": result.stop.value, "result": frames.result_to_json(result), "files": {}}
-            self._finished(id, {**ended, "changes": []})
-            return
-        ended = {"t": "ended", "id": id, "stop": result.stop.value, "result": frames.result_to_json(result), "files": files}
-        self._finished(id, {**ended, "changes": changes})
+            return f"worker: a change it left is not one the worker returns: {exc}"
+        except OSError as exc:
+            return f"worker: a file it left under its changes cannot be read: {exc}"
 
     def _spawned(self, group: _Group, proc: Any) -> None:
         """A launch's agent process started: its group goes to the file at once, so a worker that
@@ -683,7 +779,7 @@ class Worker:
                 data = b""
             if data:
                 offset += len(data)
-                self.send({"t": "lines", "id": id, "data": frames.encode(data)})
+                self.send({"t": "lines", "id": id, "data": frames.encode(data)}, wait=True)
             if done:
                 return
             time.sleep(TICK_S)
@@ -692,6 +788,26 @@ class Worker:
         if agent not in self._backends:
             self._backends[agent] = create_backend(agent)
         return self._backends[agent]
+
+
+def _sockets_home(directory: Path) -> Path:
+    """Where a worker keeps the directories of its launches' sockets: `e/` in its own directory
+    `directory` on Linux, where an address of any length is reached through `/proc/self/fd`
+    (`sockets.address`); elsewhere a short directory of its own under `/tmp` (mode 0700), so
+    that each socket's path fits the 103 bytes an address holds there."""
+    if sys.platform.startswith("linux"):
+        return directory / "e"
+    return Path(tempfile.mkdtemp(prefix="contraagent-", dir="/tmp"))
+
+
+def _put_file(place: Path, rel: str, data: bytes, mode: int) -> None:
+    """Write a file the run sent into the copy `place`, through no link (`beneath.write`). A file
+    there that an earlier round of the copy was sent read-only is replaced, not written through."""
+    try:
+        beneath.write(place, rel, data, mode)
+    except PermissionError:
+        beneath.remove(place, rel)
+        beneath.write(place, rel, data, mode)
 
 
 def _bwrap() -> tuple[Bwrap, str | None]:

@@ -216,7 +216,10 @@ theorem Reachable.launch_alone {c : WorkerConfig} {p : HostPlay} (r : Reachable 
 connection: a frame the run sent reaches the worker at most `delay` after the run lost the
 connection, or never; the worker's clock falls behind the run's by at most `drift` over a lease
 and a kill; the worker looks at its clock at least every `tick`; and the run's kill grace covers
-them and the worker's kill time. -/
+them and the worker's kill time. The code keeps the worker's part: no write of the worker waits
+for the run to read it (`frames.Writer`), so its ticks and its lease's end come on time while the
+run reads nothing, and a worker's table takes no kill grace below the worker's kill time and two
+of its ticks (`MIN_KILL_GRACE_S`). -/
 structure LeaseFacts (cc : ConnectionConfig) (c : WorkerConfig) where
   delay : Duration
   drift : Duration

@@ -948,9 +948,9 @@
           "title": "Grace S"
         },
         "kill_grace_s": {
-          "minimum": 0,
+          "minimum": 10.5,
           "type": "number",
-          "description": "seconds the run waits for the worker to stop a launch it ended, before it cuts the connection (30)",
+          "description": "seconds the run waits for the worker to stop a launch it ended, before it cuts the connection (30); at least 10.5, the 10 seconds a worker waits before it kills a launch's processes and two of its 0.25-second looks at its clock",
           "title": "Kill Grace S"
         },
         "start_timeout_s": {

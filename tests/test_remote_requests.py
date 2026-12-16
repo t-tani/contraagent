@@ -9,6 +9,8 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -159,6 +161,8 @@ def test_the_worker_relays_a_request_and_its_reply_through_the_launch_s_socket(t
         while not out.getvalue():
             threading.Event().wait(0.01)
         frame = json.loads(out.getvalue())
+        sent = frame["request"].pop("id")
+        assert isinstance(sent, str) and sent  # the request's own id, which a request sent again keeps
         assert frame == {"t": "request", "id": 7, "n": 1, "request": {"op": "take", "point": "turn"}}
         worker._replied({"t": "reply", "id": 7, "n": 1, "reply": {"words": "w"}})
         asking.join(5)
@@ -166,6 +170,69 @@ def test_the_worker_relays_a_request_and_its_reply_through_the_launch_s_socket(t
     finally:
         socket_.close()
     assert not path.exists()
+
+
+def test_a_request_sent_again_after_the_worker_s_wait_gets_the_first_reply_and_reaches_the_run_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(serve, "REPLY_S", 0.3)
+    out = io.BytesIO()
+    worker = serve.Worker(io.BytesIO(b""), out, tmp_path)
+    path = tmp_path / "requests.sock"
+    relayed: list[dict[str, Any]] = []
+    socket_ = RequestSocket(path, lambda request: (relayed.append(request), worker.relay(7, request))[1])
+    socket_.start()
+    try:
+        got: list[dict[str, Any]] = []
+        emit = {"op": "emit", "arguments": {"text": "a row"}}
+        asking = threading.Thread(target=lambda: got.append(sockets.ask(str(path), emit, wait_s=10)))
+        asking.start()
+        deadline = time.monotonic() + 10
+        while len(relayed) < 3 and time.monotonic() < deadline:  # the run is slow: the worker says to send it again
+            time.sleep(0.05)
+        assert len(relayed) >= 3 and len({r["id"] for r in relayed}) == 1  # sent again with its id
+        sent = [json.loads(line) for line in out.getvalue().splitlines()]
+        assert len(sent) == 1  # and relayed to the run once
+        worker._replied({"t": "reply", "id": 7, "n": sent[0]["n"], "reply": {"text": "Row 1 emitted.", "error": False}})
+        asking.join(5)
+        assert got == [{"text": "Row 1 emitted.", "error": False}]
+        assert [json.loads(line) for line in out.getvalue().splitlines()] == sent
+    finally:
+        socket_.close()
+
+
+def test_a_request_the_run_never_replies_to_is_sent_again_until_the_ask_s_wait_has_passed(tmp_path: Path):
+    path = tmp_path / "requests.sock"
+    ids: list[str] = []
+    socket_ = RequestSocket(path, lambda request: (ids.append(request["id"]), {"again": "the run did not reply"})[1])
+    socket_.start()
+    try:
+        with pytest.raises(TimeoutError):
+            sockets.ask(str(path), {"op": "pending"}, wait_s=0.5)
+    finally:
+        socket_.close()
+    assert len(ids) >= 2 and len(set(ids)) == 1
+
+
+def test_a_socket_path_longer_than_an_address_is_refused_where_no_proc_path_reaches_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    path = tmp_path / ("d" * 120) / "requests.sock"
+    socket_ = RequestSocket(path, lambda request: {})
+    try:
+        with pytest.raises(OSError, match="longer than the"):
+            socket_.start()
+    finally:
+        socket_.close()
+
+
+def test_a_worker_off_linux_keeps_its_sockets_in_a_short_directory_of_its_own(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    home = serve._sockets_home(tmp_path / ("d" * 120))
+    try:
+        assert stat.S_IMODE(home.stat().st_mode) == 0o700
+        assert len(os.fsencode(str(home / "12-345" / "requests.sock"))) <= 103  # what a macOS address holds
+    finally:
+        shutil.rmtree(home)
 
 
 def test_the_mcp_tool_of_a_launch_on_a_worker_says_when_the_run_cannot_be_reached_or_refuses(tmp_path: Path):
