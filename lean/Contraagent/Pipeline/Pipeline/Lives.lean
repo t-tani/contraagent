@@ -254,7 +254,7 @@ theorem Since.taskCall {cfg : PipelineConfig} {began s : PipelineState} (h : Sin
   unfold PipelineState.taskCall
   split
   · exact graphed
-  · exact graphed.drive env _ _
+  · exact (show Since cfg began { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made } from h.same rfl rfl rfl).drive env _ _
 
 /-- In every state a run reaches, each key's log is the log the current invocation began with,
 with rows after it, each `ended` row among them of a life that began in the invocation; and a
@@ -273,6 +273,7 @@ theorem Reachable.since {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | cancelled env _ _ ih => exact ih.drive env _ _
   | ended env _ _ _ ih => exact ih.drive env _ _
   | closeStuck env _ _ ih => exact ih.drive env _ _
+  | attach env _ ih => exact ih.drive env _ _
   | endStuck env _ _ ih => exact ih.drive env _ _
   | cancelRest env _ ih => exact ih.drive env _ _
   | closeRest env _ ih => exact ih.drive env _ _

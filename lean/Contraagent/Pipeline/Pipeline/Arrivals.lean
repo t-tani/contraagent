@@ -472,7 +472,7 @@ theorem Reachable.arrivalsKept {cfg : PipelineConfig} {began : PipelineState} {i
       List.nodup_nil, rfl⟩
   | @called _ _ s env call decl unit asked after node _ made _ ih =>
     rw [taskCall_called made]
-    exact (ih.frame (t := { s with graph := (s.graphCall call decl unit asked after).1 })
+    exact (ih.frame (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made })
       ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩).driveKeeps
       env (FlowDriverState.add_quiet s.driver call node.key env.task.cancellable).toKeeps [env.task]
   | @refused _ _ s env call decl unit asked after why _ refused ih =>
@@ -550,6 +550,7 @@ theorem Reachable.arrivalsKept {cfg : PipelineConfig} {began : PipelineState} {i
     · exact ih
     · exact ih.driveKeeps env (FlowDriverState.deadline_quiet _ _ _ _).toKeeps _
   | clock env _ ih => exact ih.driveKeeps env (FlowDriverState.due_keeps _ _ _) _
+  | attach env _ ih => exact ih.driveKeeps env (FlowDriverState.attach_quiet _).toKeeps _
   | dueRecorded env _ ih => exact ih.driveKeeps env (FlowDriverState.due_keeps _ _ _) _
 
 /-- What a driver step takes the run to keeps the frame of the run: the driver's own call
@@ -646,7 +647,7 @@ theorem Reachable.started_logged {cfg : PipelineConfig} {began : PipelineState} 
   | start => intro _ mem; cases mem
   | @called _ _ s env call decl unit asked after node _ made _ ih =>
     rw [taskCall_called made]
-    exact started_drive env _ (same (s := { s with graph := (s.graphCall call decl unit asked after).1 }) ih
+    exact started_drive env _ (same (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) ih
       (FlowDriverState.add_startedKeys _ _ _ _))
   | @refused _ _ s env call decl unit asked after why _ refused ih =>
     rw [taskCall_refused refused]; exact ih
@@ -724,6 +725,7 @@ theorem Reachable.started_logged {cfg : PipelineConfig} {began : PipelineState} 
     · exact ih
     · exact started_drive env _ (same ih (by rw [(FlowDriverState.deadline_only _ _ _ _).1]))
   | clock env _ ih => exact started_drive env _ (same ih rfl)
+  | attach env _ ih => exact started_drive env _ (same ih rfl)
   | dueRecorded env _ ih => exact started_drive env _ (same ih rfl)
   | readNotices _ _ ih => exact ih
   | resume _ _ _ _ _ _ => intro _ mem; cases mem
@@ -1590,14 +1592,14 @@ theorem Reachable.outcomes_given {cfg : PipelineConfig} {began : PipelineState} 
   | @called _ _ s env call decl unit asked after node reached made _ ih =>
     rw [taskCall_called made]
     have w := reached.outcomeWaits.within
-    have graphed := Gives.quiet (cfg := cfg) (t := { s with graph := (s.graphCall call decl unit asked after).1 }) w
+    have graphed := Gives.quiet (cfg := cfg) (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) w
       (NotesStep.same rfl rfl).1 rfl rfl (List.prefix_refl _)
     exact (graphed.trans (Gives.driveKeeps env graphed.steps.within (reached.logsEnded.same rfl rfl)
       (FlowDriverState.add_quiet _ _ _ _).toKeeps _)).given (ih w)
   | @refused _ _ s env call decl unit asked after why reached refused ih =>
     rw [taskCall_refused refused]
     have w := reached.outcomeWaits.within
-    exact (Gives.quiet (cfg := cfg) (t := { s with graph := (s.graphCall call decl unit asked after).1 }) w
+    exact (Gives.quiet (cfg := cfg) (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) w
       (NotesStep.same rfl rfl).1 rfl rfl (List.prefix_refl _)).given (ih w)
   | createTop env reached ih =>
     exact (Gives.driveKeeps env reached.outcomeWaits.within reached.logsEnded (FlowDriverState.create_quiet _ _).toKeeps
@@ -1680,6 +1682,9 @@ theorem Reachable.outcomes_given {cfg : PipelineConfig} {began : PipelineState} 
   | clock env reached ih =>
     exact (Gives.driveKeeps env reached.outcomeWaits.within reached.logsEnded
       (FlowDriverState.due_keeps _ _ _) _).given (ih reached.outcomeWaits.within)
+  | attach env reached ih =>
+    exact (Gives.driveKeeps env reached.outcomeWaits.within reached.logsEnded
+      (FlowDriverState.attach_quiet _).toKeeps _).given (ih reached.outcomeWaits.within)
   | dueRecorded env reached ih =>
     exact (Gives.driveKeeps env reached.outcomeWaits.within reached.logsEnded
       (FlowDriverState.due_keeps _ _ _) _).given (ih reached.outcomeWaits.within)
@@ -1903,7 +1908,8 @@ theorem Reachable.outcomesSourced {cfg : PipelineConfig} {began : PipelineState}
   | @called _ _ s env call decl unit asked after node reached made _ ih =>
     rw [taskCall_called made]
     have w := reached.outcomeWaits.within
-    have graphed : OutcomesSourced { s with graph := (s.graphCall call decl unit asked after).1 } :=
+    have graphed : OutcomesSourced
+        { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made } :=
       ih.kept (SourcesFrom.of_cores (fun _ => False) rfl) (fun _ no => no.elim) (NotesKept.refl cfg s)
         (graphCall_keeps s call decl unit asked after)
     exact graphed.driveKeeps env w (reached.logsEnded.same rfl rfl) (FlowDriverState.add_quiet _ _ _ _).toKeeps _
@@ -1977,6 +1983,8 @@ theorem Reachable.outcomesSourced {cfg : PipelineConfig} {began : PipelineState}
         (FlowDriverState.deadline_quiet _ _ _ _).toKeeps _
   | clock env reached ih =>
     exact ih.driveKeeps env reached.outcomeWaits.within reached.logsEnded (FlowDriverState.due_keeps _ _ _) _
+  | attach env reached ih =>
+    exact ih.driveKeeps env reached.outcomeWaits.within reached.logsEnded (FlowDriverState.attach_quiet _).toKeeps _
   | dueRecorded env reached ih =>
     exact ih.driveKeeps env reached.outcomeWaits.within reached.logsEnded (FlowDriverState.due_keeps _ _ _) _
   | readNotices key reached ih =>
@@ -2086,7 +2094,7 @@ theorem Reachable.unknown_open {cfg : PipelineConfig} {began : PipelineState} {i
   have parts := h.components
   obtain ⟨node, inGraph, its⟩ := List.mem_map.mp graphed
   have queuedKey : note.key ∈ s.driver.queuedKeys := by
-    rw [← parts.driver.sent_all wired.attached, List.mem_reverse, ← its]
+    rw [← its]
     exact wired.held node inGraph
   refine FlowDriverState.open_of_queued parts.driver.keys (.inl queuedKey) ?_
   cases done : s.driver.isDone note.key with

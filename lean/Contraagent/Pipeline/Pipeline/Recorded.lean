@@ -72,7 +72,7 @@ theorem pinned_taskCall {cfg : PipelineConfig} (env : PipelineEnv) {s : Pipeline
   unfold taskCall
   split
   · exact h
-  · exact pinned_drive (s := { s with graph := (s.graphCall call decl unit asked after).1 }) env h _ _
+  · exact pinned_drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) env h _ _
 
 /-- In every state a run reaches, of every queued or running task that started an attempt, every
 start the queue's log tells of with its id carries its fingerprint. -/
@@ -308,7 +308,7 @@ theorem BegunKept.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : Begun
   unfold PipelineState.taskCall
   split
   · exact h.same rfl rfl rfl rfl rfl
-  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after).1 }) rfl rfl rfl rfl rfl).drive
+  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) rfl rfl rfl rfl rfl).drive
       env _ _
 
 /-- In every state a run reaches, of each key whose life of emitted rows began in the current
@@ -659,7 +659,7 @@ theorem Reachable.journalLives {cfg : PipelineConfig} {began : PipelineState} {i
       exact here.2
     have fitting := reached.fitting tail
     rw [taskCall_called made] at whole ⊢
-    exact ((ih reached tail start).same (t := { s with graph := (s.graphCall call decl unit asked after).1 }) rfl rfl).drive
+    exact ((ih reached tail start).same (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) rfl rfl).drive
       ⟨fitting.queue, fitting.pinned, fitting.starts, fitting.begun.same rfl rfl rfl rfl rfl, fitting.final,
         fitting.keyed⟩ env _ _ (whole.logOk here).keyed
   | refused env call decl unit asked after _ reached refused ih =>

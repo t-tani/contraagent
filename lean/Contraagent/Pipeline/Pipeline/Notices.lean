@@ -423,7 +423,7 @@ theorem Holds.taskCall {cfg : PipelineConfig} {Q : Key → List NoticeRow → Pr
   unfold PipelineState.taskCall
   split
   · exact h
-  · exact Holds.drive (s := { s with graph := (s.graphCall call decl unit asked after).1 }) h (ended.same rfl rfl)
+  · exact Holds.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) h (ended.same rfl rfl)
       keeps env _ _
 
 theorem Holds.wakeAnswered {cfg : PipelineConfig} {Q : Key → List NoticeRow → Prop} {s : PipelineState}
@@ -554,6 +554,7 @@ theorem Reachable.keeps {cfg : PipelineConfig} {began : PipelineState} {ids : Li
     · exact ih start
     · exact (ih start).drive reached.logsEnded keeps env _ _
   | clock env reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
+  | attach env reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | dueRecorded env reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | readNotices _ _ ih => exact ih start
   | cancelTask env key reason reached _ ih => exact Holds.cancelTask keeps cfg env (ih start) reached.logsEnded key reason

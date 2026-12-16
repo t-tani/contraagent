@@ -352,7 +352,8 @@ theorem FlowsHeld.drive {cfg : PipelineConfig} {began s : PipelineState} (h : Fl
   have extended := Contraagent.Reachable.extended ((s.withDriver cfg env driver : PipelineState).queueEnv cfg env) s.queue
     (made.filter fun task => (newer s.driver.sent driver.sent).contains task.key) reached
   have grew := cancelEach_log cfg env
-    ((newer s.driver.sent driver.sent).filter (fun key => (s.cancelOf cfg key).isSome) ++ newer s.driver.cancels driver.cancels)
+    ((newer s.driver.sent driver.sent).filter (fun key => (s.cancelOf cfg key).isSome) ++ newer s.driver.cancels driver.cancels
+      ++ driver.toCancel.drop s.driver.toCancel.length)
     ((s.withDriver cfg env driver : PipelineState).withQueue cfg env
       (extend ((s.withDriver cfg env driver : PipelineState).queueEnv cfg env) s.queue
         (made.filter fun task => (newer s.driver.sent driver.sent).contains task.key)))
@@ -374,7 +375,7 @@ theorem FlowsHeld.taskCall {cfg : PipelineConfig} {began s : PipelineState} (h :
   split
   · intro _; exact h
   · intro once
-    exact FlowsHeld.drive (s := { s with graph := (s.graphCall call decl unit asked after).1 }) h reached
+    exact FlowsHeld.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) h reached
       (ended.same rfl rfl) env _ _ once
 
 /-- An answer and a change of the driver about the questions keep what `FlowHeld` says. -/
@@ -545,6 +546,10 @@ theorem Reachable.flowsHeld {cfg : PipelineConfig} {began : PipelineState} {ids 
     intro apart
     exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
       ((Reachable.clock env reached).queued_once apart)
+  | attach env reached ih =>
+    intro apart
+    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
+      ((Reachable.attach env reached).queued_once apart)
   | dueRecorded env reached ih =>
     intro apart
     exact (ih apart).drive reached.components.queue reached.logsEnded env _ _

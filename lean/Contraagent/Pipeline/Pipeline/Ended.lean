@@ -243,7 +243,8 @@ theorem EndedClosed.drive {cfg : PipelineConfig} {s : PipelineState} (h : EndedC
   refine EndedClosed.withQueue (s := (s.withDriver cfg env driver)) h (ended.same rfl rfl) env
     (QueueState.Arrived.extend _ _ _).toMoved.log ?_ first once
   have grew := cancelEach_log cfg env
-    ((newer s.driver.sent driver.sent).filter (fun key => (s.cancelOf cfg key).isSome) ++ newer s.driver.cancels driver.cancels)
+    ((newer s.driver.sent driver.sent).filter (fun key => (s.cancelOf cfg key).isSome) ++ newer s.driver.cancels driver.cancels
+      ++ driver.toCancel.drop s.driver.toCancel.length)
     ((s.withDriver cfg env driver : PipelineState).withQueue cfg env
       (extend ((s.withDriver cfg env driver : PipelineState).queueEnv cfg env) s.queue
         (made.filter fun task => (newer s.driver.sent driver.sent).contains task.key)))
@@ -262,7 +263,7 @@ theorem EndedClosed.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : End
   split
   · intro _ _; exact h
   · intro first once
-    exact EndedClosed.drive (s := { s with graph := (s.graphCall call decl unit asked after).1 }) h
+    exact EndedClosed.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) h
       (ended.same rfl rfl) env _ _ first once
 
 /-- An answer and a change of the driver about the questions keep closed the notices log of every
@@ -460,6 +461,10 @@ theorem Reachable.ended_closed {cfg : PipelineConfig} {began : PipelineState} {i
   | clock env reached ih =>
     intro apart
     have next := Reachable.clock env reached
+    exact (ih apart).drive reached.logsEnded env _ _ next.components.queue.queued_first (next.queued_once apart)
+  | attach env reached ih =>
+    intro apart
+    have next := Reachable.attach env reached
     exact (ih apart).drive reached.logsEnded env _ _ next.components.queue.queued_first (next.queued_once apart)
   | dueRecorded env reached ih =>
     intro apart

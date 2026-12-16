@@ -23,17 +23,12 @@ The code makes some steps as several of the description's, or one as several, as
 lists ("The description of a run ... differs from pipeline.py on purpose", and "How it is checked
 against the code", which says how each is noted). In brief:
 
-* As the code attaches the driver, the queue's events of each task flow code created before are
-  noted in the step of the task call that made it, and of each cancel in the step that cancelled,
-  or, of a task whose cancel the cancels log recorded, in the step of the task call that made it;
-  the rows the logs gained up to the attach are compared together. An invocation that ends before
-  the attach is not played.
+* The code's attach of the driver to the queue is a step of its own (`attach`): the queue takes the
+  tasks flow code created before it, and reports their events and the skips of a resume there.
 * A notice of flow code that the run holds is written as the queue reports its task's start, end
-  or deferral, in the step of that event. One held before the attach and written as the code
-  attaches, of a task whose end the description reported in an earlier step (the task call's or
-  the cancel's), answers its ticket in the step of its `notify` (`told`). The run's reads of a
-  notices log at the poll are steps of their own (`readNotices`). A notice of a person from another
-  process is a step of its own as the next step begins.
+  or deferral, in the step of that event, the attach's included. The run's reads of a notices log
+  at the poll are steps of their own (`readNotices`). A notice of a person from another process is
+  a step of its own as the next step begins.
 * A poll of the code is one `poll` step for each row it gives the driver; the run's word that a
   task started, given inside the queue's pass, is a `started` step after it.
 * A reservation and a settle are steps of the runner's thread, and the row the code appends of
@@ -586,7 +581,6 @@ class Step:
         self.thread = threading.get_ident()
         self.started: list[str] = []  # the keys the run told the driver of as started, in a pass
         self.less: dict[str, int] = {}  # of each marker noted here, the rows to count it without (`Settled.less`)
-        self.block = False  # compared with the steps before the driver attached, together
 
     def spec(self) -> dict[str, Any]:
         return {"op": self.op, **STEP_FIELDS, **self.fields, "env": env_json(self.env)}
@@ -608,22 +602,11 @@ class RunTrace:
         self.configs: list[dict[str, Any]] = []  # each invocation's
         self.states: list[dict[str, Any]] = []  # the code's, as each invocation ended
         self.last = self.holding.now()
-        self.attached = False
-        self.attaching = False
         self.tearing = False  # the run's teardown runs (`Run.teardown`)
         # The keys whose marker could not be written, could not be removed, or stayed as the task's
         # journal row reached the disk whole and its append raised: the description leaves out each.
         self.unmarkable: set[str] = set()
-        self.task_steps: dict[str, Step] = {}  # by task id: the task call that made it
-        self.cancel_steps: dict[str, Step] = {}  # by key: the step that cancelled it before the attach
-        # The `notify` steps of the notices held before the attach, each with its handle, in order.
-        self.held_steps: list[tuple[Step, int]] = []
         self.wiring: Any = None
-        # By `Arrivals` id: its reads before the attach that waited, since its last that did not,
-        # oldest first, of which the attach woke the last (`woken`).
-        self.rewaits: dict[int, list[Step]] = {}
-        # The `Arrivals` of `rewaits` whose first read after the attach was given to an earlier one.
-        self.remapped: set[int] = set()
         self.max_emitted: dict[str, int | None] = {}
         self.max_asks: dict[str, int | None] = {}
         self.caps: dict[str, tuple[int | None, int | None]] = {}
@@ -1075,8 +1058,8 @@ def install(rec: Recorder) -> None:
 
     def notify(self: Any, task: Task, text: str, id: str | None) -> int:
         """A notice of flow code (`notify`): it answers its ticket when it has an id; one whose
-        append fails changes nothing (`notifyFailed`). One the code holds before the attach gets its
-        ticket as the attach places it (`attach`)."""
+        append fails changes nothing (`notifyFailed`). One the code holds gets its ticket as the
+        queue reports its task's start or end (`place`)."""
         with rec.step("notify", "notice", key=task.key, text=text, id=id) as step:
             try:
                 handle = real_notify(self, task, text, id)
@@ -1088,8 +1071,6 @@ def install(rec: Recorder) -> None:
             if step is not None and trace is not None:
                 ticket = self._notes[handle].ticket
                 step.answer = ticket if id is not None else None
-                if not trace.attached and ticket is None:
-                    trace.held_steps.append((step, handle))
             return handle
 
     rec._patch(pipeline_module._Wiring, "notify", notify)
@@ -1427,7 +1408,6 @@ def install(rec: Recorder) -> None:
             given = given if given is not None else trace.driver._outbox[-1] if trace.driver is not None and trace.driver._outbox else task
             step.env["task"] = task_json(given)
             step.answer = {"key": pending.key, "after": list(task.after)}
-            trace.task_steps[task.id] = step
             return pending
 
     rec._patch(Graph, "add", graph_add)
@@ -1576,37 +1556,6 @@ def install_queue(rec: Recorder) -> None:
         return None
 
     rec._patch(WorkQueue, "_on_done", on_done)
-
-    def switch(trace: RunTrace, step: Step | None) -> None:
-        """As the code attaches the driver: what the queue does from now on goes to `step`, the
-        step that made the task it is given, or that cancelled the key it cancels."""
-        here = rec.local_step()
-        trace.snapshot(here if here is not None else Step("attach", "write"))
-        rec._local.step = step
-
-    real_add = WorkQueue.add
-
-    def add(queue: WorkQueue, task: Task) -> bool:
-        trace = rec.current
-        if traced(queue) and trace is not None and trace.attaching:
-            switch(trace, trace.task_steps.get(task.id))
-        return real_add(queue, task)
-
-    rec._patch(WorkQueue, "add", add)
-
-    real_cancel = WorkQueue.cancel
-
-    def cancel(queue: WorkQueue, key: str) -> bool:
-        trace = rec.current
-        if traced(queue) and trace is not None and trace.attaching:
-            step = trace.cancel_steps.get(key)
-            if step is None:  # a cancel the log recorded: in the step of the task call that gave the task
-                task = next((t for t in queue._queued.values() if t.key == key), None)
-                step = trace.task_steps.get(task.id) if task is not None else None
-            switch(trace, step)
-        return real_cancel(queue, key)
-
-    rec._patch(WorkQueue, "cancel", cancel)
 
     real_extend = WorkQueue.extend
 
@@ -1882,36 +1831,6 @@ def install_driver(rec: Recorder) -> None:
                 super()._add_source(made, source)
 
         def _next_arrival(self, made: Any) -> Any:
-            trace = rec.current
-            reads = trace.rewaits.pop(made._id, None) if trace is not None else None
-            got = self._traced_next_arrival(made)
-            step = trace.steps[-1] if trace is not None and trace.steps else None
-            if trace is None or not reads or step is None or step.op != "nextArrival":
-                return got
-            if not isinstance(step.answer, dict):
-                _left_reads(trace, made._id, reads)
-                return got
-            # A read before the attach gave it: first an outcome, or a question of a skipped task,
-            # which the description gives at the first read after the step that made it known
-            # there; then each item the code gives after it, at the next read that waited.
-            first = made._id not in trace.remapped
-            if first and step.answer.get("notice") is None and step.answer.get("ask") is None:
-                return got
-            known = _known_at(trace, step.answer) if first else -1
-            at = next((n for n, r in enumerate(reads) if trace.steps.index(r) > known), None)
-            if at is None:
-                return got
-            waited = reads[at]
-            waited.answer, step.dropped = step.answer, True
-            waited.delta = merged(waited.delta, step.delta)
-            if reads[at + 1 :]:
-                trace.rewaits[made._id] = reads[at + 1 :]
-                trace.remapped.add(made._id)
-            else:
-                trace.remapped.discard(made._id)
-            return got
-
-        def _traced_next_arrival(self, made: Any) -> Any:
             with rec.step("nextArrival", "driver", call=call_id(self), arrivals=made._id) as step:
                 try:
                     got = super()._next_arrival(made)
@@ -1929,9 +1848,6 @@ def install_driver(rec: Recorder) -> None:
                 return got
 
         def _close_arrivals(self, made: Any) -> None:
-            trace = rec.current
-            if trace is not None and made._id in trace.rewaits:
-                _left_reads(trace, made._id, trace.rewaits.pop(made._id))
             with rec.step("closeArrivals", "driver", arrivals=made._id):
                 super()._close_arrivals(made)
 
@@ -1985,69 +1901,26 @@ def install_driver(rec: Recorder) -> None:
             with rec.step("closeRest", "driver"):
                 super()._close_rest()
 
-        def _note_cancel(self, key: str, step: Step | None, was: str | None) -> None:
-            """Before the attach, a cancel that this step recorded: the queue's events of it, as the
-            code attaches, are this step's. Of a key recorded before, they are the task call's."""
-            trace = rec.current
-            if self._queue is None and trace is not None and step is not None and was is None and self._cancel_of(key) is not None:
-                trace.cancel_steps[key] = step
-
         def cancel(self, key: str, reason: str) -> bool:
             """A cancel of flow code (`cancel`): it answers `recorded`, `late`, `stopping` or `failed`."""
             with rec.step("cancel", "driver", key=key, reason=reason) as step:
-                was = self._cancel_of(key)
                 try:
                     told = super().cancel(key, reason)
                 except OSError:
                     if step is not None:
                         step.answer = "failed"
                     raise
-                self._note_cancel(key, step, was)
                 if step is not None:
                     wiring = rec.current.wiring if rec.current is not None else None
                     late = wiring is not None and wiring.late(key)
                     step.answer = "recorded" if told else "late" if late else "stopping"
                 return told
 
-        def _cancel_task(self, key: str) -> None:
-            was = self._cancel_of(key)
-            super()._cancel_task(key)
-            self._note_cancel(key, rec.local_step(), was)
-
         def attach(self, queue: Any) -> None:
-            trace = rec.current
-            if trace is None:
-                return super().attach(queue)
-            # The `Asks` that wait as the queue takes the tasks of the outbox: one the attach feeds
-            # with a question of a task a resume skipped got it as the description's task call gives
-            # the task to the queue, before its read; its read is noted with the question it got.
-            waiting = {asks._id: asks._taken for asks in self._asks if asks._waits()}
-            merging = [made for made in self._arrivals if made._waits()]
-            with rec.lock:
-                trace.snapshot(Step("attach", "write"))  # nothing is written between steps
-                trace.attaching = True
-                try:
-                    super().attach(queue)
-                    for step in reversed(trace.steps):  # the last read of each `Asks` that waits
-                        if step.op != "nextAsk" or step.fields["asks"] not in waiting:
-                            continue
-                        asks, taken = self._asks[step.fields["asks"]], waiting.pop(step.fields["asks"])
-                        if step.answer == "waits" and not asks._waits() and asks._taken > taken:
-                            step.answer = taken
-                finally:
-                    here = rec.local_step()
-                    if here is not None:
-                        trace.snapshot(here)
-                    rec._local.step = None
-                    trace.attaching = False
-                    trace.attached = True
-                    for step in reversed(trace.steps):  # of this invocation
-                        if step.op in ("end", "resume"):
-                            break
-                        step.block = True
-                    told(trace)
-                    woken(trace, [made._id for made in merging if not made._waits()])
-            return None
+            """The run attaches the driver to the queue: a step of its own (`attach`), in which the
+            queue takes the tasks of the outbox and the run follows what it reports."""
+            with rec.step("attach", "attach"):
+                super().attach(queue)
 
     class Told(FlowTask):  # pyright: ignore[reportMissingTypeArgument]
         """A flow call's Task that tells when it is cancelled."""
@@ -2066,101 +1939,9 @@ def install_driver(rec: Recorder) -> None:
     rec._patch(flow_module, "FlowTask", Told)
 
 
-def told(trace: RunTrace) -> None:
-    """What the notices that the code held before the attach and wrote as it attached answer: of a
-    task whose end the description reported in an earlier step than the notice's `notify` (the
-    task call's or the cancel's), the description wrote the notice in that `notify` and read the
-    log, so the `notify` answers its ticket, when it has an id, and each wait for its outcome
-    before the attach answers the outcome."""
-    held, trace.held_steps = trace.held_steps, []
-    graph, wiring = trace.graph, trace.wiring
-    if graph is None or wiring is None:
-        return
-    for step, handle in held:
-        note = wiring._notes[handle]
-        node = graph._by_key.get(note.key)
-        if note.ticket is None or node is None:
-            continue
-        task_id = graph.task_of(node).id
-        at = trace.steps.index(step)
-        if not any(e[0] in ("end", "deferred") and e[1] == task_id for s in trace.steps[:at] for e in s.events):
-            continue
-        if note.id is not None:
-            step.answer = note.ticket
-        for later in trace.steps[at + 1 :]:
-            if later.op == "awaitOutcome" and later.fields.get("handle") == handle and later.answer is None:
-                later.answer = wiring.outcome_of(handle)
-
-
-def woken(trace: RunTrace, ids: list[int]) -> None:
-    """The `Arrivals` that waited as the code attached and that the attach woke, as it wrote the
-    notices the code held or gave the questions of a task a resume skipped: the reads of each
-    before the attach waited since its last read that did not, and the description, which wrote
-    the notices in their `notify` and gave the questions as the task call gave the task to the
-    queue, gave the outcome or the question the code gives at the next read (`_next_arrival`) at
-    the first of them after that step, and each item the code gives after it, at the next of them
-    while some are left: a read before the attach waited for the outcome, as the record put it
-    first, where the description gave it and went on. Each such read of the code is then no step of
-    its own, and the reads left once the code gives nothing more are left out (`_left_reads`)."""
-    for made in ids:
-        reads: list[Step] = []
-        for step in reversed(trace.steps):
-            if step.op in ("end", "resume"):
-                break
-            if step.op == "nextArrival" and step.fields.get("arrivals") == made:
-                if step.answer != "waits":
-                    break
-                reads.insert(0, step)
-        if reads:
-            trace.rewaits[made] = reads
-
-
-def _left_reads(trace: RunTrace, made: int, reads: list[Step]) -> None:
-    """The reads before the attach that waited and that no item the code gave after the attach was
-    given to, once the code's next read gives none or flow code closes the `Arrivals`: when an
-    earlier one was given an item, they are dropped, for the description gave flow code that item
-    at the earlier read, and flow code, which went on from it, made no such read."""
-    if made in trace.remapped:
-        for read in reads:
-            read.dropped = True
-    trace.remapped.discard(made)
-
-
-def _known_at(trace: RunTrace, item: dict[str, Any]) -> int:
-    """The place in `trace.steps` of the step of the current invocation that made `item` known to
-    the description: of an outcome, the `notify` of its notice, by the notice's place among those
-    flow code sent its task; of a question, the task call of its task. -1 when none is found."""
-    start = max((i for i, s in enumerate(trace.steps) if s.op in ("end", "resume")), default=-1)
-    key, notice = item.get("key"), item.get("notice")
-    sent = 0
-    for i in range(start + 1, len(trace.steps)):
-        step = trace.steps[i]
-        if notice is not None and step.op == "notify" and step.fields.get("key") == key:
-            if sent == notice:
-                return i
-            sent += 1
-        if notice is None and step.op == "call" and isinstance(step.answer, dict) and step.answer.get("key") == key:
-            return i
-    return -1
-
-
 def end_invocation(trace: RunTrace) -> None:
-    """What the run holds as an invocation ends, and the configuration it ran with. An invocation
-    that ended before the code attached the driver (its routing or its preflight raised) is no
-    step of the description, which describes a run from the attach on."""
+    """What the run holds as an invocation ends, and the configuration it ran with."""
     graph, queue, run = trace.graph, trace.queue, trace.run
-    if not trace.attached:
-        for step in reversed(trace.steps):
-            if step.op in ("end", "resume"):
-                break
-            step.dropped = True
-        trace.outside.append("an invocation ended before the driver attached")
-        trace.queue, trace.driver, trace.graph = None, None, None
-        trace.ended = trace.holding.now(full=True)
-        trace.last = trace.ended
-        if not trace.configs:  # the run begins at the next invocation, as a run of no file would
-            trace.outside.append(NOT_NOTED)
-        return
     emits, carry = [], []
     if graph is not None:
         for node in graph.nodes:
@@ -2203,9 +1984,7 @@ def end_invocation(trace: RunTrace) -> None:
         }
     )
     trace.queue, trace.driver, trace.graph = None, None, None
-    trace.attached = False
-    trace.task_steps, trace.cancel_steps, trace.held_steps, trace.wiring, trace.rewaits = {}, {}, [], None, {}
-    trace.remapped = set()
+    trace.wiring = None
     trace.steps.append(Step("end", "end"))
     trace.complete = True
 
@@ -2472,9 +2251,6 @@ def differences(record: dict[str, Any], played: dict[str, Any]) -> list[str]:
     reports = played["steps"]
     if len(reports) != len(codes):
         return [f"the player reported {len(reports)} steps of {len(codes)}"]
-    block_lean: dict[str, Any] = EMPTY_DELTA
-    block_code: dict[str, Any] = EMPTY_DELTA
-    in_block = False
     for i, (spec, code, lean) in enumerate(zip(specs, codes, reports, strict=True)):
         fields = {k: v for k, v in spec.items() if k not in ("env", "op") and v != STEP_FIELDS.get(k)}
         where = f"step {i} ({spec['op']} {json.dumps(fields, default=str)[:200]})"
@@ -2488,21 +2264,12 @@ def differences(record: dict[str, Any], played: dict[str, Any]) -> list[str]:
         if events != code["events"]:
             out.append(f"{where}: the description reports {events}, the code {code['events']}")
         lean_delta, code_delta = _without(_lean_delta(lean), unmarkable), _without(code["delta"], unmarkable)
-        if code["block"]:
-            in_block = True
-            block_lean, block_code = merged(block_lean, lean_delta), merged(block_code, code_delta)
-        else:
-            if in_block:
-                out += [f"the steps before the driver attached: {d}" for d in _same_delta(block_lean, block_code)]
-                block_lean, block_code, in_block = EMPTY_DELTA, EMPTY_DELTA, False
-            out += [f"{where}: {d}" for d in _same_delta(lean_delta, code_delta)]
+        out += [f"{where}: {d}" for d in _same_delta(lean_delta, code_delta)]
         if lean["spent"] != code["spent"] or dict(lean["held"]) != code["held"]:
             held = f"the description spent {lean['spent']} holding {lean['held']}, the code {code['spent']} holding {code['held']}"
             out.append(f"{where}: {held}")
         if len(out) > 12:
             return [*out, "..."]
-    if in_block:
-        out += [f"the steps before the driver attached: {d}" for d in _same_delta(block_lean, block_code)]
     for n, (lean, code) in enumerate(zip(played["states"], record["states"], strict=False)):
         out += [f"as invocation {n} ended: {d}" for d in _same_state(record, lean, code, unmarkable)]
     return out
@@ -2603,7 +2370,6 @@ def as_json(settled: Settled) -> dict[str, Any]:
             "delta": delta,
             "spent": s.spent,
             "held": s.held,
-            "block": s.block,
         }
         for s, delta in zip(steps, _marker_changes([_code_delta(settled, s.delta, s.less) for s in steps]), strict=True)
     ]

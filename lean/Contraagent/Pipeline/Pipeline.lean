@@ -87,7 +87,12 @@ have cut. The run neither ends that life, nor gives the driver its rows, nor nam
 journal row.
 
 The driver gives the queue what flow code created and cancelled: as it queues a task it
-extends the queue with it, and as it cancels a task it cancels it on the queue. After every
+extends the queue with it, and as it cancels a task it cancels it on the queue. Before the run
+attaches the driver to the queue (`attach`), after the flow code's first steps, the queue holds
+nothing: the driver holds the tasks the task calls made and the cancels for it (`outbox`,
+`toCancel`), the run holds the notices of flow code to them, and the attach gives the queue those
+tasks, in the order the task calls made them, then the cancels; so the queue reports the skips of a
+resume in the attach, and the run decides the notices it held for a skipped task there. After every
 call of the driver, the run appends to the arrivals log the row of each item an `Arrivals` gave
 that the driver took to record, every byte of it, before the item reaches the flow code
 (`withDriver`); then it gives the queue the task of each key the driver added to `sent`, as one
@@ -247,9 +252,7 @@ append raised once every byte of it reached the disk, which the code notes as no
 marker written in the runner's thread as the task begins to run, after the pass that started it;
 of a marker, what it holds but its place (`journal_rows`), such as the process that a marker
 written again as a deferral keeps it names no more; a marker that names no place, as one of an
-earlier release does; the time before the driver attaches to the queue, after the routing and
-the preflight, in which the tasks flow code creates wait in its outbox (the description begins
-attached); a notice of flow code to a task not queued yet as two appends, the new life and the
+earlier release does; a notice of flow code to a task not queued yet as two appends, the new life and the
 send (`notify` makes them one change); the poll of a pass as one call (it is several `poll` and
 `pollAsk` steps); the session the runner resumes and the prompt it resumes it with, once the
 answer came (`Execution/Runner.lean`'s `RetryConfig.continued`); which round of which
@@ -363,7 +366,10 @@ structure FlowNotice where
   deriving Repr
 
 /-- A run of `Pipeline.run_async`. `queue`, `driver`, `graph`: the queue, the driver and the
-graph of the current invocation. `notices`, `emitted`: each key's notices log,
+graph of the current invocation; the driver is attached to the queue at the run's `attach`, and
+before it holds the tasks and the cancels for the queue (`FlowDriverState.attach`). `made`: the task
+each task call made in the current invocation, the latest first (`Graph.task_of`), which the driver
+gives the queue as the run attaches it (`FlowDriver._outbox`). `notices`, `emitted`: each key's notices log,
 `notices/<key>.jsonl`, and emitted rows log (`Log`). `journal`: the journal's log,
 `journal.jsonl`. `inflight`: the in-flight markers, `inflight/<key>.json`, each with its key and
 how many rows the journal read as its task started (`journal_rows`). The run's own wiring:
@@ -400,8 +406,9 @@ rows as the current invocation began, which give a deadline made again its time 
 (`beginLife`), the life it carried from and how many rows it carried (`Run._carried`). -/
 structure PipelineState where
   queue : QueueState := {}
-  driver : FlowDriverState := ({} : FlowDriverState).attach
+  driver : FlowDriverState := {}
   graph : GraphState := {}
+  made : List Task := []
   notices : List (Key × Log) := []
   emitted : List (Key × Log) := []
   journal : Log := {}
@@ -905,16 +912,31 @@ def cancelsRunning (s : PipelineState) (key : Key) : Bool :=
 
 /-- The run tells the queue to cancel the task of `key` (`queue.cancel`). A cancel of a task
 that runs closes its notices (the runner's cancel), and the run reads the key's log to its end and
-tells the driver of the outcomes it knows (`readNotices`). -/
+tells the driver of the outcomes it knows (`readNotices`). Before the run attaches the driver, the
+queue holds no task, so nothing changes: the attach cancels the task of each key whose cancel the
+cancels log records as it gives the queue the task (`drive`). -/
 def tellCancel (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) : PipelineState :=
   let marked := s.cancelsRunning key
   let s := s.withQueue cfg env (cancel (s.queueEnv cfg env) s.queue key).1
   if marked then (s.withNotices cfg key Notices.close).readNotices cfg key else s
 
+/-- Whether the queue skips the task of `key` as the run attaches the driver (`_Wiring.late`, `skips`):
+the driver is not attached yet, and the queue's skip (`queueEnv`) accepts the task the task call made
+of the key, whose fingerprint is complete before it starts (`addCore`), so the driver holds its result
+from the attach on. -/
+def skipsAtAttach (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (key : Key) : Bool :=
+  !s.driver.attached && (s.made.find? (·.key == key)).any fun task =>
+    !task.fingerprintAtStart && (s.queueEnv cfg env).skip task
+
+/-- Whether a cancel of the task of `key` comes late (`_Wiring.late`): the driver holds the task's
+result, or will as the run attaches it (`skipsAtAttach`). -/
+def late (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (key : Key) : Bool :=
+  s.resultHeld key || s.skipsAtAttach cfg env key
+
 /-- What a cancel of a task gives the code that asked for it (`Pending.cancel`): `recorded`, the cancel
 holds, its row in the cancels log, appended now or before (`True`); `late`, the log holds no row of the
-key and the driver holds the task's result, which the cancel leaves as it is, and no row is appended
-(`False`); `stopping`, the run is
+key and the driver holds the task's result, or will as the run attaches it (`skipsAtAttach`), which the
+cancel leaves as it is, and no row is appended (`False`); `stopping`, the run is
 stopping, and no row is appended and nothing cancelled (`False`); `failed`, the row could not be written,
 nothing is cancelled, and the call raises. -/
 inductive CancelReply where
@@ -927,15 +949,15 @@ inductive CancelReply where
 /-- The run cancels the task of `key` for `reason` (`_Wiring.cancel`), its row first. When the cancels
 log has a row of the key, the cancel holds already: the run tells the queue, appends nothing, and answers
 `recorded`, whatever else holds, so a cancel of a key the log records answers the same in every
-invocation (`cancelTask_reply`). Else, when the driver holds the task's result, the cancel is late:
-nothing changes. While the run is stopping (`stopping`), it appends no row and tells the queue nothing. Else it appends the cancel's row
+invocation (`cancelTask_reply`). Else, when the driver holds the task's result, or will as the run
+attaches it (`skipsAtAttach`), the cancel is late: nothing changes. While the run is stopping (`stopping`), it appends no row and tells the queue nothing. Else it appends the cancel's row
 to the cancels log, every byte of it, and then tells the queue (`tellCancel`); when the append fails
 (`PipelineEnv.cancelFails`), the run truncates the log to the length it had and tells the queue nothing:
 the run is as it was, and the code that asked for the cancel gets an error. -/
 def cancelTask (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
     PipelineState × CancelReply :=
   if (s.cancelOf cfg key).isSome then (s.tellCancel cfg env key, .recorded)
-  else if s.resultHeld key then (s, .late)
+  else if s.late cfg env key then (s, .late)
   else if s.stopping then (s, .stopping)
   else if env.cancelFails key then (s, .failed)
   else
@@ -977,14 +999,17 @@ abbrev withDriver (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState)
 /-- A call of the driver took it to `driver`, given the tasks `made` that its step made: the run
 records the items the driver took to record (`withDriver`), then the queue is extended with the
 task of `made` of each key the driver added to `sent`, then each key it added to `sent` whose cancel
-the cancels log records is cancelled on the queue, and then each key it added to `cancels`, its row
-first (`cancelOne`): a task whose cancel an earlier invocation recorded is cancelled on the queue in the
-step that gives it to the queue, before any pass may start it, and the driver gets the recorded cancel
-as its result. Only a task call makes a task. -/
+the cancels log records is cancelled on the queue, then each key it added to `cancels`, its row
+first (`cancelOne`), and then each key it holds for the queue before the attach (`toCancel`), its row
+now, for the queue is told as the run attaches it (`FlowDriver._tell_cancel`): a task whose cancel an
+earlier invocation recorded is cancelled on the queue in the step that gives it to the queue, before
+any pass may start it, and the driver gets the recorded cancel as its result. Only a task call makes a
+task, and the attach gives the queue the tasks the task calls made before it (`attach`). -/
 def drive (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (driver : FlowDriverState)
     (made : List Task := []) : PipelineState :=
   let sent := newer s.driver.sent driver.sent
   let cancels := sent.filter (fun key => (s.cancelOf cfg key).isSome) ++ newer s.driver.cancels driver.cancels
+    ++ driver.toCancel.drop s.driver.toCancel.length
   let s := s.withDriver cfg env driver
   let s := s.withQueue cfg env (extend (s.queueEnv cfg env) s.queue (made.filter fun task => sent.contains task.key))
   cancels.foldl (cancelOne cfg env) s
@@ -1013,15 +1038,28 @@ def graphCall (s : PipelineState) (call : Option FlowCallPath) (decl : Declarati
   addTask s.graph decl unit asked after (callIdOf call)
 
 /-- Flow code calls a task in the flow call `call` (`Graph.add`): the graph takes the call;
-when it holds a task for it, the driver adds the task's key (`FlowDriver.add`), cancellable as
-the task is, and the queue is given the task `task_of` makes (`env.task`), when the driver
-queues it. A refused call changes nothing else: the code raises at the call. -/
+when it holds a task for it, the run keeps the task `task_of` makes (`env.task`, `made`), the driver
+adds the task's key (`FlowDriver.add`), cancellable as the task is, and the queue is given the task,
+when the driver queues it: at once once the run attached the driver, else as it attaches it
+(`attach`). A refused call changes nothing else: the code raises at the call. -/
 def taskCall (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (call : Option FlowCallPath)
     (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) : PipelineState :=
   let graphed := { s with graph := (s.graphCall call decl unit asked after).1 }
   match (s.graphCall call decl unit asked after).2 with
   | .error _ => graphed
-  | .ok node => graphed.drive cfg env (s.driver.add call node.key env.task.cancellable) [env.task]
+  | .ok node =>
+    { graphed with made := env.task :: s.made }.drive cfg env (s.driver.add call node.key env.task.cancellable)
+      [env.task]
+
+/-- The run attaches the driver to the queue (`_Wiring.attach`, `FlowDriver.attach`), once, after the
+flow code's first steps and before the queue's first pass: the driver gives the queue the tasks the
+task calls made before it, in the order they made them (`made`), and the run follows the call as it
+follows any (`drive`). So the queue reports each task's `queued`, and of a task a resume skips its
+end and its result, in this step; the notices of flow code the run held for such a task are decided
+here, in the order sent (`place`); and each task whose cancel the cancels log records, and each
+cancel the driver held, is cancelled on the queue. -/
+def attach (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) : PipelineState :=
+  s.drive cfg env s.driver.attach s.made.reverse
 
 /-- The queue's poll finds the rows of the task of `key`: when the life of its emitted rows
 began in the current invocation and holds a row the poll did not give the driver, the driver
@@ -1226,7 +1264,7 @@ a `charged` row of each reservation that no `charged` row settles, at its amount
 and begins the run spend cap with what the rows then charge and no reservation held. It reads the
 arrivals log, of which the bytes `env.arrivalsCut` names of the row under way reached the disk
 (`arrivalsRead`), once, and keeps its rows for the `Arrivals` of the invocation. It begins a
-new queue and a new driver, attached; a new graph; no attempt whose row could not be written;
+new queue and a new driver, which the run attaches later (`attach`); a new graph and no task made; no attempt whose row could not be written;
 each key's place in the journal and each key's last journal row; nothing polled; no notice of flow
 code and no row of a notices log read; and every notices log closed, before anything is queued. -/
 def resume (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appending : Option TaskResult) :
@@ -1241,8 +1279,9 @@ def resume (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appen
   let spend := (s.spendRead cfg env).changeRows cfg.spendFormat fun rows => rows ++ chargeUnsettled rows
   { s with
     queue := {}
-    driver := ({} : FlowDriverState).attach
+    driver := {}
     graph := {}
+    made := []
     journal := journal
     inflight := s.inflight.filter fun marker => unfinished.contains marker.1
     failed := []

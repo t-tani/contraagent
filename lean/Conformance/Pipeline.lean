@@ -1165,6 +1165,7 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
     let premises := if step.appending.isSome && appending.isNone then ["the result a power loss cut is of no running task"] else []
     { state := s.resume next env appending, premises := premises }
   | "stop" => { state := s.stop }
+  | "attach" => { state := s.attach cfg env }
   | "cancel" =>
     let (state, reply) := s.cancelTask cfg env step.key (step.reason.getD unawaitedReason)
     { state := state,

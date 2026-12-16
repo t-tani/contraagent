@@ -3389,6 +3389,49 @@ theorem arrivals_sent (s : FlowDriverState) (call : FlowCallPath) (oracle : List
   rcases arrivals_cases s call oracle marks sources with ⟨eq, _⟩ | ⟨found, _, eq⟩ <;> rw [eq]
   exact addEach_sent (s.openArrivals call oracle marks found.arrivals) _ _ known
 
+theorem nextArrival_queuedKeys (s : FlowDriverState) (env : ArrivalsEnv) (call : FlowCallPath) (id : Nat) :
+    (s.nextArrival env call id).1.queuedKeys = s.queuedKeys := by
+  obtain ⟨_, _, _, _, eq⟩ := nextArrival_advanced s env call id
+  rw [eq]
+
+theorem letEach_queuedKeys (s : FlowDriverState) (keys : List Key) :
+    (keys.foldl FlowDriverState.letGo s).queuedKeys = s.queuedKeys := by
+  induction keys generalizing s with
+  | nil => rfl
+  | cons key rest ih =>
+    have step : (s.letGo key).queuedKeys = s.queuedKeys := by
+      rcases letGo_cases s key with eq | ⟨_, _, eq⟩ <;> rw [eq]
+      exact cancelTask_queuedKeys s key
+    exact (ih (s.letGo key)).trans step
+
+theorem closeArrivals_queuedKeys (s : FlowDriverState) (id : Nat) :
+    (s.closeArrivals id).queuedKeys = s.queuedKeys := by
+  rcases closeArrivals_cases s id with eq | ⟨a, _, _, eq⟩ <;> rw [eq]
+  exact letEach_queuedKeys (s.closedArrivals a) (a.sources.filterMap (s.pendingKey a))
+
+theorem addEach_queuedKeys (s : FlowDriverState) (id : Nat) (sources : List ArrivalSource)
+    (known : ∀ source ∈ sources, source.ofTask = true → ∀ key, s.sourceKey source = some key →
+      key ∈ s.queuedKeys ∨ s.isDone key = true) :
+    (sources.foldl (fun t source => t.addSource id source) s).queuedKeys = s.queuedKeys := by
+  induction sources generalizing s with
+  | nil => rfl
+  | cons source rest ih =>
+    simp only [List.foldl_cons]
+    obtain ⟨_, queued, done⟩ := addSource_sent s id source (known source List.mem_cons_self)
+    rw [ih _ fun other mem task key keyed => ?_, queued]
+    rw [sourceKey_addSource] at keyed
+    rw [queued]
+    simp only [FlowDriverState.isDone, done]
+    exact known other (List.mem_cons_of_mem _ mem) task key keyed
+
+theorem arrivals_queuedKeys (s : FlowDriverState) (call : FlowCallPath) (oracle : List ArrivalItem)
+    (marks : List (Option ArrivalMark)) (sources : List ArrivalSource)
+    (known : ∀ source ∈ sources, source.ofTask = true → ∀ key, s.sourceKey source = some key →
+      key ∈ s.queuedKeys ∨ s.isDone key = true) :
+    (s.arrivals call oracle marks sources).1.queuedKeys = s.queuedKeys := by
+  rcases arrivals_cases s call oracle marks sources with ⟨eq, _⟩ | ⟨found, _, eq⟩ <;> rw [eq]
+  exact addEach_queuedKeys (s.openArrivals call oracle marks found.arrivals) _ _ known
+
 /-- The task of a source of an `EmittedRows` was given to the queue, or its result was given. -/
 theorem Reachable.rows_known {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s) (id : Nat) (key : Key)
     (keyed : s.sourceKey (.rows id) = some key) : key ∈ s.queuedKeys ∨ s.isDone key = true := by

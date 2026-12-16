@@ -178,7 +178,7 @@ theorem taskCall_frame (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineS
     exact SpendFrame.same rfl rfl rfl
   | ok node =>
     rw [taskCall_called made]
-    exact (SpendFrame.same (s := s) (t := { s with graph := (s.graphCall call decl unit asked after).1 }) rfl rfl rfl).trans
+    exact (SpendFrame.same (s := s) (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) rfl rfl rfl).trans
       (drive_frame cfg env _ _ _)
 
 theorem poll_frame (cfg : PipelineConfig) (s : PipelineState) (key : Key) : SpendFrame s (s.poll cfg key) := by
@@ -836,6 +836,7 @@ theorem Reachable.spendSince {cfg : PipelineConfig} {began : PipelineState} {ids
     · exact ih
     · exact ih.frame (drive_frame cfg env _ _ _)
   | clock env _ ih => exact ih.frame (drive_frame cfg env _ _ _)
+  | attach env _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | dueRecorded env _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | readNotices _ _ ih => exact ih.frame ⟨rfl, rfl, fun _ runs => runs⟩
   | cancelTask env key reason _ _ ih => exact ih.frame (cancelTask_frame cfg env _ key reason)

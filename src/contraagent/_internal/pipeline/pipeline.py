@@ -383,8 +383,10 @@ class _Wiring:
         self._unread: set[str] = set()
 
     def attach(self, driver: FlowDriver, queue: WorkQueue) -> None:
-        """Attach `driver` to `queue` (`FlowDriver.attach`), and poll at each pass of the queue's
-        loop, before the driver settles."""
+        """Attach `driver` to `queue` (`FlowDriver.attach`, `Pipeline.lean`'s `attach`): the queue
+        takes the tasks flow code created so far, and of a task a resume skips the run writes the
+        notices it held as the queue reports its end; then poll at each pass of the queue's loop,
+        before the driver settles."""
         self._queue = queue
         driver.attach(queue)
         queue.between_passes = self._between_passes
@@ -770,13 +772,13 @@ class _Wiring:
         return life is None or self._emitted_count(key, life) is not None
 
     def late(self, key: str) -> bool:
-        """Whether a cancel of the task of `key` is late (`cancel`): the driver was given its result,
-        or will be as the queue is attached. Before the attach the driver holds the tasks flow code
-        created, and holds each cancel for the queue until it attaches (`FlowDriver.attach`); the
-        queue skips, as it is given them, the tasks a resume skips (`skips`, the rule the queue
-        applies, asked of the task the graph made of the key), and the driver then holds their
-        result (`Pipeline.lean`'s `drive`, which gives the queue each task as its task call makes
-        it), so a cancel of such a task is late, and records nothing."""
+        """Whether a cancel of the task of `key` is late (`cancel`, `Pipeline.lean`'s `late`): the
+        driver was given its result, or will be as the queue is attached. Before the attach the
+        driver holds the tasks flow code created, and holds each cancel for the queue until it
+        attaches (`FlowDriver.attach`); the queue skips, as it is given them, the tasks a resume
+        skips (`skips`, the rule the queue applies, asked of the task the graph made of the key),
+        and the driver then holds their result (`Pipeline.lean`'s `skipsAtAttach`), so a cancel of
+        such a task is late, and records nothing."""
         if key in self._finished:
             return True
         if self._queue is not None or self.skips is None:

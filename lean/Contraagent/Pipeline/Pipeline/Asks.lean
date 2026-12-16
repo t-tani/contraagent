@@ -366,7 +366,10 @@ theorem AnswerFrame.taskCall {cfg : PipelineConfig} {s : PipelineState} (ended :
     AnswerFrame.same ended rfl rfl fun _ => rfl
   split
   · exact graphed
-  · exact graphed.trans (AnswerFrame.drive graphed.ended env _ _)
+  · have made : AnswerFrame cfg s
+        { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made } :=
+      AnswerFrame.same ended rfl rfl fun _ => rfl
+    exact made.trans (AnswerFrame.drive made.ended env _ _)
 
 theorem AnswerFrame.poll {cfg : PipelineConfig} {s : PipelineState} (ended : s.LogsEnded) (key : Key) :
     AnswerFrame cfg s (s.poll cfg key) := by
@@ -609,6 +612,7 @@ theorem Reachable.answersOk {cfg : PipelineConfig} {began : PipelineState} {ids 
     · exact ih
     · exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
   | clock env reached ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
+  | attach env reached ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
   | dueRecorded env reached ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
   | readNotices _ reached ih => exact ih.frame (AnswerFrame.same reached.logsEnded rfl rfl fun _ => rfl)
   | cancelTask env key reason reached _ ih => exact ih.frame (AnswerFrame.cancelTask reached.logsEnded env key reason)
@@ -1319,6 +1323,9 @@ theorem Reachable.answersDriven {cfg : PipelineConfig} {began : PipelineState} {
   | clock env reached ih =>
     exact ih.frame reached.answersOk (AnswerFrame.drive reached.logsEnded env _ _)
       (drive_answered cfg env _ _ _ (FlowDriverState.due_only _ _ _).asks.2.2.2)
+  | attach env reached ih =>
+    exact ih.frame reached.answersOk (AnswerFrame.drive reached.logsEnded env _ _)
+      (drive_answered cfg env _ _ _ rfl)
   | dueRecorded env reached ih =>
     exact ih.frame reached.answersOk (AnswerFrame.drive reached.logsEnded env _ _)
       (drive_answered cfg env _ _ _ (FlowDriverState.due_only _ _ _).asks.2.2.2)

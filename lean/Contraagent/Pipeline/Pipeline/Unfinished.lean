@@ -399,7 +399,7 @@ theorem FilesKeep.taskCall {cfg : PipelineConfig} {U : List Key}
   unfold PipelineState.taskCall
   split
   · exact h
-  · exact keeps.drive env (s := { s with graph := (s.graphCall call decl unit asked after).1 }) u h _ _
+  · exact keeps.drive env (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) u h _ _
 
 /-- In an invocation, the keys whose attempts the end of the previous invocation cut, as the
 invocation read them as it began, stay what the resume's skip reads. -/

@@ -577,8 +577,8 @@ theorem NotesStep.taskCall {cfg : PipelineConfig} (env : PipelineEnv) {s : Pipel
   split
   · exact NotesStep.same rfl rfl
   · rename_i node _
-    exact (NotesStep.same (t := { s with graph := (s.graphCall call decl unit asked after).1 }) rfl rfl).trans
-      (NotesStep.drive (s := { s with graph := (s.graphCall call decl unit asked after).1 }) env (ended.same rfl rfl)
+    exact (NotesStep.same (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) rfl rfl).trans
+      (NotesStep.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) env (ended.same rfl rfl)
         (s.driver.add call node.key env.task.cancellable) [env.task])
 
 /-- Every change of the notices appends to the log: the rows of a log before are the first rows
@@ -711,6 +711,7 @@ theorem Reachable.ticketsSent {cfg : PipelineConfig} {began : PipelineState} {id
     · exact ih
     · exact (NotesStep.drive env reached.logsEnded _ _).2 ih
   | clock env reached ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
+  | attach env reached ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
   | dueRecorded env reached ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
   | readNotices _ _ ih => exact ih
   | cancelTask env key reason reached _ ih => exact (NotesStep.cancelTask env reached.logsEnded key reason).2 ih
@@ -1091,7 +1092,7 @@ theorem Unplaced.taskCall {s : PipelineState} (h : Unplaced s) (ended : s.LogsEn
   split
   · exact h.same rfl rfl
   · rename_i node _
-    exact Unplaced.drive (s := { s with graph := (s.graphCall call decl unit asked after).1 }) (h.same rfl rfl)
+    exact Unplaced.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) (h.same rfl rfl)
       (ended.same rfl rfl) cfg env (s.driver.add call node.key env.task.cancellable) [env.task]
 
 theorem Unplaced.poll {s : PipelineState} (h : Unplaced s) (cfg : PipelineConfig) (key : Key) :
@@ -1192,6 +1193,7 @@ theorem Reachable.unplaced {cfg : PipelineConfig} {began : PipelineState} {ids :
     · exact ih
     · exact ih.drive reached.logsEnded cfg env _ _
   | clock env reached ih => exact ih.drive reached.logsEnded cfg env _ _
+  | attach env reached ih => exact ih.drive reached.logsEnded cfg env _ _
   | dueRecorded env reached ih => exact ih.drive reached.logsEnded cfg env _ _
   | readNotices _ _ ih => exact ih
   | cancelTask env key reason reached _ ih => exact ih.cancelTask reached.logsEnded cfg env key reason
@@ -1307,7 +1309,7 @@ theorem InOrder.taskCall {s : PipelineState} (h : InOrder s) (cfg : PipelineConf
   split
   · exact h.same rfl
   · rename_i node _
-    exact InOrder.drive (s := { s with graph := (s.graphCall call decl unit asked after).1 }) (h.same rfl) cfg env
+    exact InOrder.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) (h.same rfl) cfg env
       (s.driver.add call node.key env.task.cancellable) [env.task]
 
 theorem InOrder.poll {s : PipelineState} (h : InOrder s) (cfg : PipelineConfig) (key : Key) :
@@ -1401,6 +1403,7 @@ theorem Reachable.inOrder {cfg : PipelineConfig} {began : PipelineState} {ids : 
     · exact ih
     · exact ih.drive cfg env _ _
   | clock env _ ih => exact ih.drive cfg env _ _
+  | attach env _ ih => exact ih.drive cfg env _ _
   | dueRecorded env _ ih => exact ih.drive cfg env _ _
   | readNotices _ _ ih => exact ih
   | cancelTask env key reason _ _ ih => exact ih.cancelTask cfg env key reason

@@ -22,7 +22,9 @@ whose fingerprint is complete only as it starts, the queue takes the fingerprint
 state's digest and their parts that the runner gives (`PipelineState.Called`). The queue knows no task of that id, for `uuid4` made it new, and
 holds none of its key, for the driver gives the queue each key once; so it accepts the task.
 Flow code waits for a task and reads its rows only through what a task call returned, so the
-driver gives the queue no key but at a task call (`Wired.held`). The graph holds one task of a
+driver queues no key but at a task call (`Wired.held`, `Wired.known`), and gives the queue the key
+then once the run attached it, or else as the run attaches it, with the task the call made
+(`Wired.attach`). The graph holds one task of a
 key (`Built.keys_distinct`), so the tasks of one key in the queue have one id.
 
 So in every state a run reaches, the queue holds only tasks the graph made for their keys
@@ -67,7 +69,8 @@ theorem taskCall_called {cfg : PipelineConfig} {env : PipelineEnv} {s : Pipeline
     {decl : Declaration} {unit : String} {asked : Option Key} {after : List Key}
     {node : GraphNode} (made : (s.graphCall call decl unit asked after).2 = .ok node) :
     s.taskCall cfg env call decl unit asked after
-      = PipelineState.drive cfg env { s with graph := (s.graphCall call decl unit asked after).1 }
+      = PipelineState.drive cfg env
+          { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }
           (s.driver.add call node.key env.task.cancellable) [env.task] := by
   unfold taskCall
   rw [made]
@@ -135,6 +138,56 @@ theorem drive_graph (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineStat
   dsimp only
   rw [cancelEach_graph, withQueue_graph]
 
+/-! ## What leaves the tasks the task calls made as they were -/
+
+theorem handle_made (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (event : QueueEvent) :
+    (handle cfg env s event).made = s.made := by
+  cases event with
+  | start task attempt running slots =>
+    simp only [handle]
+    split <;> split <;> rfl
+  | asked task number =>
+    show (s.wakeAnswered cfg task.key number).made = s.made
+    unfold wakeAnswered
+    split <;> rfl
+  | _ => rfl
+
+theorem handleAll_made (cfg : PipelineConfig) (env : PipelineEnv) :
+    ∀ (events : List QueueEvent) (s : PipelineState), (events.foldl (handle cfg env) s).made = s.made := by
+  intro events
+  induction events with
+  | nil => intro s; rfl
+  | cons event rest ih => intro s; exact (ih _).trans (handle_made cfg env s event)
+
+theorem withQueue_made (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (q : QueueState) :
+    (s.withQueue cfg env q).made = s.made :=
+  handleAll_made cfg env _ _
+
+theorem tellCancel_made (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
+    (s.tellCancel cfg env key).made = s.made := by
+  unfold tellCancel
+  dsimp only
+  split
+  · exact withQueue_made cfg env _ _
+  · exact withQueue_made cfg env _ _
+
+theorem cancelTask_made (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
+    (s.cancelTask cfg env key reason).1.made = s.made :=
+  cancelTask_induct (·.made = s.made) rfl fun _ => tellCancel_made cfg env _ key
+
+theorem cancelEach_made (cfg : PipelineConfig) (env : PipelineEnv) :
+    ∀ (keys : List Key) (s : PipelineState), (keys.foldl (cancelOne cfg env) s).made = s.made := by
+  intro keys
+  induction keys with
+  | nil => intro s; rfl
+  | cons key rest ih => intro s; exact (ih _).trans (cancelTask_made cfg env s key unawaitedReason)
+
+theorem drive_made (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (driver : FlowDriverState)
+    (made : List Task) : (s.drive cfg env driver made).made = s.made := by
+  unfold drive
+  dsimp only
+  rw [cancelEach_made, withQueue_made]
+
 theorem poll_graph {cfg : PipelineConfig} (s : PipelineState) (key : Key) : (s.poll cfg key).graph = s.graph := by
   unfold poll
   split
@@ -176,6 +229,7 @@ theorem Reachable.drawn {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | cancelled _ _ _ ih => rw [drive_graph]; exact ih
   | ended _ _ _ _ ih => rw [drive_graph]; exact ih
   | closeStuck _ _ _ ih => rw [drive_graph]; exact ih
+  | attach _ _ ih => rw [PipelineState.attach, drive_graph]; exact ih
   | endStuck _ _ _ ih => rw [drive_graph]; exact ih
   | cancelRest _ _ ih => rw [drive_graph]; exact ih
   | closeRest _ _ ih => rw [drive_graph]; exact ih
@@ -527,6 +581,8 @@ structure Handled (s t : PipelineState) (events : List QueueEvent) : Prop where
   graph : t.graph = s.graph
   sent : t.driver.sent = s.driver.sent
   attached : t.driver.attached = s.driver.attached
+  queuedKeys : t.driver.queuedKeys = s.driver.queuedKeys
+  made : t.made = s.made
   done : t.driver.done = s.driver.done
   given : t.driver.given = s.driver.given
   own : t.driver.OwnResults
@@ -542,13 +598,14 @@ theorem handleAll_parts (cfg : PipelineConfig) (env : PipelineEnv) :
   induction events with
   | nil =>
     intro s _ own
-    exact ⟨.refl, rfl, rfl, rfl, rfl, rfl, rfl, own, by simp [finishedKeys], fun _ held => Or.inl held⟩
+    exact ⟨.refl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, own, by simp [finishedKeys], fun _ held => Or.inl held⟩
   | cons event rest ih =>
     intro s plain own
     obtain ⟨queue, replay, polled, how⟩ := handle_parts cfg env s event
     have restPlain : ∀ other ∈ rest, other.refused = false := fun other mem => plain other (List.mem_cons_of_mem _ mem)
     have one : (handle cfg env s event).driver.sent = s.driver.sent
         ∧ (handle cfg env s event).driver.attached = s.driver.attached
+        ∧ (handle cfg env s event).driver.queuedKeys = s.driver.queuedKeys
         ∧ (handle cfg env s event).driver.done = s.driver.done
         ∧ (handle cfg env s event).driver.given = s.driver.given
         ∧ (handle cfg env s event).driver.OwnResults
@@ -559,25 +616,27 @@ theorem handleAll_parts (cfg : PipelineConfig) (env : PipelineEnv) :
           simpa [QueueEvent.refused] using this
         obtain ⟨done, given, _⟩ :=
           FlowDriverState.followUp_frame s.replay s.driver (s.withCancel cfg (s.resultOf cfg env result))
-        refine ⟨(FlowDriverState.followUp_sent _ _ _).1, (FlowDriverState.followUp_sent _ _ _).2, done, given,
+        refine ⟨(FlowDriverState.followUp_sent _ _ _).1, (FlowDriverState.followUp_sent _ _ _).2,
+          FlowDriverState.followUp_queuedKeys _ _ _, done, given,
           FlowDriverState.ownResults_followUp own _ _ ?_, ?_⟩
         · rw [withCancel_stop, resultOf_stop]; exact dup
         · rw [finishedKeys_finished result dup, finishedKeys, List.filterMap_nil]
           have := FlowDriverState.followUp_resultKeys s.replay s.driver (s.withCancel cfg (s.resultOf cfg env result))
           rw [withCancel_key, resultOf_key] at this
           exact this
-      · refine ⟨rfl, rfl, rfl, rfl, own, ?_⟩
+      · refine ⟨rfl, rfl, rfl, rfl, rfl, own, ?_⟩
         rw [finishedKeys_other event other, finishedKeys, List.filterMap_nil, List.append_nil]
         exact List.Perm.refl _
-    have later := ih (handle cfg env s event) restPlain one.2.2.2.2.1
+    have later := ih (handle cfg env s event) restPlain one.2.2.2.2.2.1
     refine ⟨queue.trans later.queue, later.replay.trans replay, later.graph.trans (handle_graph cfg env s event),
-      later.sent.trans one.1, later.attached.trans one.2.1, later.done.trans one.2.2.1, later.given.trans one.2.2.2.1,
+      later.sent.trans one.1, later.attached.trans one.2.1, later.queuedKeys.trans one.2.2.1,
+      later.made.trans (handle_made cfg env s event), later.done.trans one.2.2.2.1, later.given.trans one.2.2.2.2.1,
       later.own, ?_, ?_⟩
     · refine later.results.trans ?_
       have split : finishedKeys (event :: rest) = finishedKeys [event] ++ finishedKeys rest := by
         rw [← finishedKeys_append]; rfl
       rw [split, ← List.append_assoc]
-      exact one.2.2.2.2.2.append_right _
+      exact one.2.2.2.2.2.2.append_right _
     · intro key held
       rcases later.polled key held with mid | ⟨task, attempt, running, slots, mem, its⟩
       · rcases polled key mid with old | ⟨task, attempt, running, slots, eq, its⟩
@@ -588,19 +647,23 @@ theorem handleAll_parts (cfg : PipelineConfig) (env : PipelineEnv) :
 /-! ## What holds of the queue and the driver in every state a run reaches -/
 
 /-- What holds of the queue, the driver and the graph of a run, with the ids `ids` `uuid4` made
-in the current invocation: the driver is attached; the queue holds and reports only tasks the
-graph made for keys the driver gave it, and none refused as a duplicate; the log tells of a
-task of each key the driver gave as queued; the keys of the results the queue gave the driver
-are those of the tasks its log shows finished; the results the driver keeps are the tasks'
-own; the driver gave the queue the key of each task the graph holds; and a key has a `polled`
-entry only when the log tells of a start of its task. -/
+in the current invocation: before the attach the driver gave the queue no key; the queue holds and
+reports only tasks the graph made for keys the driver gave it, and none refused as a duplicate; the
+log tells of a task of each key the driver gave as queued; the keys of the results the queue gave the
+driver are those of the tasks its log shows finished; the results the driver keeps are the tasks'
+own; the driver queued the key of each task the graph holds, and only those; the run keeps the tasks
+the task calls made, each what the graph decides of it; and a key has a `polled` entry only when the
+log tells of a start of its task. -/
 structure Wired (ids : List Task) (s : PipelineState) : Prop where
-  attached : s.driver.attached = true
+  unattached : s.driver.attached = false → s.driver.sent = []
   given : s.queue.Given (Made s.graph ids s.driver.sent)
   queued : ∀ key ∈ s.driver.sent, ∃ task, task.key = key ∧ QueueEvent.queued task ∈ s.queue.log
   results : s.driver.resultKeys.Perm (finishedKeys s.queue.log)
   own : s.driver.OwnResults
-  held : ∀ node ∈ s.graph.nodes, node.key ∈ s.driver.sent
+  held : ∀ node ∈ s.graph.nodes, node.key ∈ s.driver.queuedKeys
+  known : ∀ key ∈ s.driver.queuedKeys, key ∈ s.graph.nodes.map (·.key)
+  made : s.made = ids
+  graphed : ∀ task ∈ ids, ∃ node ∈ s.graph.nodes, task.graphPart = node.task task.id
   started : ∀ key, (s.polled.lookup key).isSome = true →
     ∃ task attempt running slots, QueueEvent.start task attempt running slots ∈ s.queue.log ∧ task.key = key
 
@@ -611,12 +674,20 @@ theorem Wired.resultKeys_sent {ids : List Task} {s : PipelineState} (h : Wired i
   rw [← its]
   exact (h.given.log _ held).1.1
 
+/-- A key the driver gave the queue is one it queued. -/
+theorem sent_queued {replay : List (Key × Nat)} {d : FlowDriverState} (reached : FlowDriverState.Reachable replay d)
+    {key : Key} (mem : key ∈ d.sent) : key ∈ d.queuedKeys := by
+  rw [← reached.keys.sent]
+  exact List.mem_append_left _ (List.mem_reverse.mpr mem)
+
 /-- A call of the queue that keeps what the queue holds, then the handling of what it added
 to its log. -/
 theorem wired_withQueue {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
-    {q : QueueState} (attached : s.driver.attached = true)
+    {q : QueueState} (unattached : s.driver.attached = false → s.driver.sent = [])
     (results : s.driver.resultKeys.Perm (finishedKeys s.queue.log)) (own : s.driver.OwnResults)
-    (held : ∀ node ∈ s.graph.nodes, node.key ∈ s.driver.sent)
+    (held : ∀ node ∈ s.graph.nodes, node.key ∈ s.driver.queuedKeys)
+    (known : ∀ key ∈ s.driver.queuedKeys, key ∈ s.graph.nodes.map (·.key)) (made : s.made = ids)
+    (graphed : ∀ task ∈ ids, ∃ node ∈ s.graph.nodes, task.graphPart = node.task task.id)
     (started : ∀ key, (s.polled.lookup key).isSome = true →
       ∃ task attempt running slots, QueueEvent.start task attempt running slots ∈ s.queue.log ∧ task.key = key)
     (given : q.Given (Made s.graph ids s.driver.sent)) (grew : s.queue.log <:+ q.log)
@@ -627,8 +698,10 @@ theorem wired_withQueue {cfg : PipelineConfig} {ids : List Task} {s : PipelineSt
     (given.log event (by rw [log]; exact List.mem_append_left _ (List.mem_reverse.mpr mem))).2
   have parts := handleAll_parts cfg env (addedEvents s.queue q) { s with queue := q } plain own
   unfold withQueue
-  refine ⟨by rw [parts.attached]; exact attached, by rw [parts.graph, parts.sent]; exact parts.queue.given given,
-    by rw [parts.queue.log, parts.sent]; exact queued, ?_, parts.own, by rw [parts.graph, parts.sent]; exact held, ?_⟩
+  refine ⟨by rw [parts.attached, parts.sent]; exact unattached, by rw [parts.graph, parts.sent]; exact parts.queue.given given,
+    by rw [parts.queue.log, parts.sent]; exact queued, ?_, parts.own, by rw [parts.graph, parts.queuedKeys]; exact held,
+    by rw [parts.graph, parts.queuedKeys]; exact known, by rw [parts.made]; exact made,
+    by rw [parts.graph]; exact graphed, ?_⟩
   · rw [parts.queue.log]
     refine parts.results.trans ?_
     rw [log, finishedKeys_append, finishedKeys_reverse]
@@ -651,22 +724,22 @@ theorem Wired.asksStep {ids : List Task} {s t : PipelineState} (h : Wired ids s)
 theorem Wired.withQueue {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : Wired ids s)
     (env : PipelineEnv) {q : QueueState} (keeps : QueueState.Keeps (Made s.graph ids s.driver.sent) s.queue q) :
     Wired ids (s.withQueue cfg env q) :=
-  wired_withQueue env h.attached h.results h.own h.held h.started keeps.1 keeps.2 fun key mem =>
-    (h.queued key mem).imp fun _ ⟨its, told⟩ => ⟨its, keeps.2.subset told⟩
+  wired_withQueue env h.unattached h.results h.own h.held h.known h.made h.graphed h.started keeps.1 keeps.2
+    fun key mem => (h.queued key mem).imp fun _ ⟨its, told⟩ => ⟨its, keeps.2.subset told⟩
 
 theorem Wired.withNotices {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : Wired ids s) (key : Key)
     (change : List NoticeRow → List NoticeRow) : Wired ids (s.withNotices cfg key change) :=
-  ⟨h.attached, h.given, h.queued, h.results, h.own, h.held, h.started⟩
+  ⟨h.unattached, h.given, h.queued, h.results, h.own, h.held, h.known, h.made, h.graphed, h.started⟩
 
 /-- The run's read of a notices log keeps it: it changes nothing of the driver but its waits for an
 outcome, the outcomes it gives and the `Arrivals` it wakes. -/
 theorem Wired.readNotices {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : Wired ids s) (key : Key) :
     Wired ids (s.readNotices cfg key) :=
-  ⟨h.attached, h.given, h.queued, h.results, h.own, h.held, h.started⟩
+  ⟨h.unattached, h.given, h.queued, h.results, h.own, h.held, h.known, h.made, h.graphed, h.started⟩
 
 theorem Wired.withEmitted {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : Wired ids s) (key : Key)
     (change : List EmittedRow → List EmittedRow) : Wired ids (s.withEmitted cfg key change) :=
-  ⟨h.attached, h.given, h.queued, h.results, h.own, h.held, h.started⟩
+  ⟨h.unattached, h.given, h.queued, h.results, h.own, h.held, h.known, h.made, h.graphed, h.started⟩
 
 theorem Wired.tellCancel {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : Wired ids s)
     (env : PipelineEnv) (key : Key) : Wired ids (s.tellCancel cfg env key) := by
@@ -680,7 +753,8 @@ theorem Wired.tellCancel {cfg : PipelineConfig} {ids : List Task} {s : PipelineS
 theorem Wired.cancelTask {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : Wired ids s)
     (env : PipelineEnv) (key : Key) (reason : String) : Wired ids (s.cancelTask cfg env key reason).1 :=
   cancelTask_induct (Wired ids ·) h fun c =>
-    (show Wired ids { s with cancels := c } from ⟨h.attached, h.given, h.queued, h.results, h.own, h.held, h.started⟩).tellCancel
+    (show Wired ids { s with cancels := c } from
+      ⟨h.unattached, h.given, h.queued, h.results, h.own, h.held, h.known, h.made, h.graphed, h.started⟩).tellCancel
       env key
 
 theorem Wired.cancelOne {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : Wired ids s)
@@ -694,31 +768,46 @@ theorem Wired.cancelEach {cfg : PipelineConfig} {ids : List Task} (env : Pipelin
   | nil => intro s h; exact h
   | cons key rest ih => intro s h; exact ih _ (h.cancelOne env key)
 
-/-- A call of the driver that gives the queue no key, keeps the keys of the results it was
-given and keeps them the tasks' own, with what the run gives the queue of it: the cancels. -/
+theorem newer_nil (keys : List Key) : newer [] keys = keys.reverse := by
+  simp [newer]
+
+/-- A call of the driver that gives the queue no key and queues none, keeps the keys of the results it
+was given and keeps them the tasks' own, with what the run gives the queue of it: the cancels. -/
 theorem Wired.drive {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : Wired ids s)
     (env : PipelineEnv) {driver : FlowDriverState} (sent : driver.sent = s.driver.sent)
-    (attached : driver.attached = true) (keys : driver.resultKeys.Perm s.driver.resultKeys)
-    (own : driver.OwnResults) : Wired ids (s.drive cfg env driver) := by
+    (attached : s.driver.attached = true → driver.attached = true)
+    (queuedKeys : driver.queuedKeys = s.driver.queuedKeys) (keys : driver.resultKeys.Perm s.driver.resultKeys)
+    (own : driver.OwnResults) (made : List Task := []) : Wired ids (s.drive cfg env driver made) := by
   unfold PipelineState.drive
   dsimp only
-  have moved : Wired ids ((s.withDriver cfg env driver : PipelineState).withQueue cfg env s.queue) :=
-    wired_withQueue (s := (s.withDriver cfg env driver)) env attached (keys.trans h.results) own
-      (by rw [sent]; exact h.held) h.started (by rw [sent]; exact h.given) (List.suffix_refl _)
-      (by rw [sent]; exact h.queued)
+  have none : (made.filter fun task => (newer s.driver.sent driver.sent).contains task.key) = [] := by
+    rw [sent, newer_same]; simp
+  rw [none]
+  have unattached : driver.attached = false → driver.sent = [] := fun loose => by
+    rw [sent]
+    cases was : s.driver.attached
+    · exact h.unattached was
+    · rw [attached was] at loose; cases loose
+  have moved : Wired ids ((s.withDriver cfg env driver : PipelineState).withQueue cfg env (extend
+      ((s.withDriver cfg env driver : PipelineState).queueEnv cfg env) s.queue [])) :=
+    wired_withQueue (s := (s.withDriver cfg env driver)) env unattached (keys.trans h.results) own
+      (by rw [queuedKeys]; exact h.held) (by rw [queuedKeys]; exact h.known) h.made h.graphed h.started
+      (by rw [sent]; exact h.given) (List.suffix_refl _) (by rw [sent]; exact h.queued)
   exact Wired.cancelEach env _ _ moved
 
-/-- A call of the driver that gives the queue no key and leaves the results it gave and keeps
-as they were. -/
+/-- A call of the driver that gives the queue no key, queues none, and leaves the results it gave and
+keeps as they were. -/
 theorem Wired.driveSame {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : Wired ids s)
     (env : PipelineEnv) {driver : FlowDriverState} (sent : driver.sent = s.driver.sent)
+    (queuedKeys : driver.queuedKeys = s.driver.queuedKeys)
     (grows : FlowDriverState.Grows s.driver driver) (same : FlowDriverState.SameRows s.driver driver) :
     Wired ids (s.drive cfg env driver) :=
-  h.drive env sent (grows.attached h.attached) (List.Perm.of_eq same.resultKeys) (same.ownResults h.own)
+  h.drive env sent grows.attached queuedKeys (List.Perm.of_eq same.resultKeys) (same.ownResults h.own)
 
-/-- A task call the graph takes: the driver adds the key of the task the graph holds for it,
-and the queue accepts the task `task_of` makes, for the queue knows no task of its id, as
-`uuid4` made it, and holds none of its key, which the graph holds once. -/
+/-- A task call the graph takes: the run keeps the task `task_of` makes, the driver queues the key of
+the task the graph holds for it, and, once the driver is attached, the queue accepts the task, for the
+queue knows no task of its id, as `uuid4` made it, and holds none of its key, which the graph holds
+once; before the attach the driver holds it for the queue. -/
 theorem Wired.taskCall {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : Wired ids s)
     (parts : Components cfg s) (env : PipelineEnv) (call : Option FlowCallPath) (decl : Declaration)
     (unit : String) (asked : Option Key) (after : List Key) {node : GraphNode}
@@ -733,91 +822,258 @@ theorem Wired.taskCall {cfg : PipelineConfig} {ids : List Task} {s : PipelineSta
   have frame := FlowDriverState.add_frame s.driver call node.key env.task.cancellable
   have grows := FlowDriverState.add_grows s.driver call node.key env.task.cancellable
   have reached := parts.driver
-  have sentAll := reached.sent_all h.attached
-  have sends := FlowDriverState.add_sent s.driver call node.key env.task.cancellable h.attached
+  have queuedAdd := FlowDriverState.add_queuedKeys s.driver call node.key env.task.cancellable
+  have loose := FlowDriverState.add_unattached s.driver call node.key env.task.cancellable
+  have sends := FlowDriverState.add_sent s.driver call node.key env.task.cancellable
   have once := (reached.add call node.key env.task.cancellable).sent_once
   generalize (s.graphCall call decl unit asked after).1 = graph at nodes ⊢
-  generalize s.driver.add call node.key env.task.cancellable = driver at frame grows sends once ⊢
-  have attached : driver.attached = true := grows.attached h.attached
+  generalize s.driver.add call node.key env.task.cancellable = driver at frame grows queuedAdd loose sends once ⊢
   have drawn : ∀ entry ∈ ids, entry ∈ env.task :: ids := fun _ mem => List.mem_cons_of_mem _ mem
   have more : ∀ old ∈ s.graph.nodes, old ∈ graph.nodes := fun old mem => by
     rw [nodes]; exact List.mem_append_left _ mem
   have keys : driver.resultKeys = s.driver.resultKeys := frame.resultKeys
   have own : driver.OwnResults := frame.ownResults h.own
-  -- The driver gave the queue the key of the new task: it did before, or it does now.
-  have nodeSent : node.key ∈ driver.sent := by
-    rcases sends with ⟨same, known⟩ | fresh
+  -- The driver queued the key of the new task: it did before, or it does now.
+  have nodeQueued : node.key ∈ driver.queuedKeys := by
+    rcases queuedAdd with ⟨same, known⟩ | fresh
     · rw [same]
       rcases known with queued | given
-      · rw [← sentAll] at queued; exact List.mem_reverse.mp queued
+      · exact queued
       · obtain ⟨result, held, its⟩ : ∃ result ∈ s.driver.done, result.key = node.key := by
           unfold FlowDriverState.isDone at given
           simpa using given
         rw [← its]
-        exact h.resultKeys_sent (by
+        exact sent_queued reached (h.resultKeys_sent (by
           unfold FlowDriverState.resultKeys
-          exact List.mem_append_left _ (List.mem_append_left _ (reached.done_given result held)))
-    · rw [fresh]; exact List.mem_cons_self
-  have held : ∀ other ∈ graph.nodes, other.key ∈ driver.sent := by
+          exact List.mem_append_left _ (List.mem_append_left _ (reached.done_given result held))))
+    · rw [fresh]; exact List.mem_append_right _ List.mem_cons_self
+  have held : ∀ other ∈ graph.nodes, other.key ∈ driver.queuedKeys := by
     intro other mem
     rw [nodes] at mem
     rcases List.mem_append.mp mem with old | new
-    · exact grows.sent.subset (h.held other old)
+    · rcases queuedAdd with ⟨same, _⟩ | fresh
+      · rw [same]; exact h.held other old
+      · rw [fresh]; exact List.mem_append_left _ (h.held other old)
     · simp only [List.mem_singleton] at new
       rw [new]
-      exact nodeSent
+      exact nodeQueued
+  have known : ∀ k ∈ driver.queuedKeys, k ∈ graph.nodes.map (·.key) := by
+    intro k mem
+    have graphKey : ∀ k ∈ s.graph.nodes.map (·.key), k ∈ graph.nodes.map (·.key) := fun k mem => by
+      obtain ⟨n, inGraph, its⟩ := List.mem_map.mp mem
+      exact List.mem_map.mpr ⟨n, more n inGraph, its⟩
+    rcases queuedAdd with ⟨same, _⟩ | fresh
+    · rw [same] at mem; exact graphKey k (h.known k mem)
+    · rw [fresh] at mem
+      rcases List.mem_append.mp mem with old | new
+      · exact graphKey k (h.known k old)
+      · simp only [List.mem_singleton] at new
+        rw [new, nodes]
+        exact List.mem_map.mpr ⟨node, List.mem_append_right _ List.mem_cons_self, rfl⟩
+  have madeIs : env.task :: s.made = env.task :: ids := by rw [h.made]
+  have graphed : ∀ task ∈ env.task :: ids, ∃ n ∈ graph.nodes, task.graphPart = n.task task.id := by
+    intro task mem
+    rcases List.mem_cons.mp mem with rfl | old
+    · exact ⟨node, by rw [nodes]; exact List.mem_append_right _ List.mem_cons_self, decided⟩
+    · obtain ⟨n, inGraph, its⟩ := h.graphed task old
+      exact ⟨n, more n inGraph, its⟩
   have widened : ∀ task, Made s.graph ids s.driver.sent task →
       Made graph (env.task :: ids) driver.sent task :=
     fun task made => made.mono more drawn fun _ mem => grows.sent.subset mem
+  have unattached : driver.attached = false → driver.sent = [] := by
+    intro free
+    cases was : s.driver.attached
+    · rw [(loose was).2]; exact h.unattached was
+    · rw [grows.attached was] at free; cases free
   unfold PipelineState.drive
   dsimp only
-  rcases sends with ⟨same, _⟩ | fresh
-  · -- The key was given to the queue before: the queue is given nothing.
+  cases was : s.driver.attached
+  · -- Before the attach the driver holds the task for the queue: the queue is given nothing.
+    have same := (loose was).2
     have none : ([env.task].filter fun task => (newer s.driver.sent driver.sent).contains task.key) = [] := by
       rw [same, newer_same]; rfl
     rw [none]
     have moved : Wired (env.task :: ids)
-        ((({ s with graph := graph } : PipelineState).withDriver cfg env driver).withQueue cfg env s.queue) :=
-      wired_withQueue (s := (({ s with graph := graph } : PipelineState).withDriver cfg env driver)) env attached (by rw [keys]; exact h.results)
-        own held h.started (h.given.mono widened) (List.suffix_refl _)
-        (by rw [same]; exact h.queued)
+        ((({ s with graph := graph, made := env.task :: s.made } : PipelineState).withDriver cfg env driver).withQueue
+          cfg env s.queue) :=
+      wired_withQueue (s := (({ s with graph := graph, made := env.task :: s.made } : PipelineState).withDriver cfg env
+        driver)) env unattached (by rw [keys]; exact h.results) own held known madeIs graphed h.started
+        (h.given.mono widened) (List.suffix_refl _) (by rw [same]; exact h.queued)
     exact Wired.cancelEach env _ _ moved
-  · -- The key is new to the queue: the queue accepts the task.
-    have one : ([env.task].filter fun task => (newer s.driver.sent driver.sent).contains task.key) = [env.task] := by
-      rw [fresh, newer_cons]
-      simp [key]
-    rw [one]
-    have ok : Made graph (env.task :: ids) driver.sent env.task :=
-      ⟨key ▸ nodeSent, ⟨env.task, List.mem_cons_self, .inl rfl⟩, node,
-        by rw [nodes]; exact List.mem_append_right _ List.mem_cons_self, decided⟩
-    rw [fresh] at once
-    have newId : env.task.id ∉ s.queue.known := by
+  · rcases sends was with ⟨same, _⟩ | fresh
+    · -- The key was given to the queue before: the queue is given nothing.
+      have none : ([env.task].filter fun task => (newer s.driver.sent driver.sent).contains task.key) = [] := by
+        rw [same, newer_same]; rfl
+      rw [none]
+      have moved : Wired (env.task :: ids)
+          ((({ s with graph := graph, made := env.task :: s.made } : PipelineState).withDriver cfg env driver).withQueue
+            cfg env s.queue) :=
+        wired_withQueue (s := (({ s with graph := graph, made := env.task :: s.made } : PipelineState).withDriver cfg env
+          driver)) env unattached (by rw [keys]; exact h.results) own held known madeIs graphed h.started
+          (h.given.mono widened) (List.suffix_refl _) (by rw [same]; exact h.queued)
+      exact Wired.cancelEach env _ _ moved
+    · -- The key is new to the queue: the queue accepts the task.
+      have one : ([env.task].filter fun task => (newer s.driver.sent driver.sent).contains task.key) = [env.task] := by
+        rw [fresh, newer_cons]
+        simp [key]
+      rw [one]
+      have ok : Made graph (env.task :: ids) driver.sent env.task :=
+        ⟨by rw [fresh, key]; exact List.mem_cons_self, ⟨env.task, List.mem_cons_self, .inl rfl⟩, node,
+          by rw [nodes]; exact List.mem_append_right _ List.mem_cons_self, decided⟩
+      rw [fresh] at once
+      have newId : env.task.id ∉ s.queue.known := by
+        intro mem
+        obtain ⟨task, ⟨_, called, _⟩, its⟩ := h.given.known _ mem
+        obtain ⟨made, drawnId, same | ⟨_, _, started⟩⟩ := called
+        · rw [List.map_cons, List.nodup_cons] at apart
+          exact apart.1 (List.mem_map.mpr ⟨_, drawnId, by rw [← its, same]⟩)
+        · rw [List.map_cons, List.nodup_cons] at apart
+          exact apart.1 (List.mem_map.mpr ⟨_, drawnId, by rw [← its, started]; rfl⟩)
+      have newKey : env.task.key ∉ s.queue.inflight := by
+        intro mem
+        obtain ⟨task, ⟨sentKey, _⟩, its⟩ := h.given.inflight _ mem
+        rw [its, key] at sentKey
+        exact (List.nodup_cons.mp once).1 sentKey
+      obtain ⟨keeps, told⟩ := extend_one (queueEnv_closed cfg (({ s with graph := graph, made := env.task :: s.made } :
+        PipelineState).withDriver cfg env driver) env _ _ _) (h.given.mono widened) _ ok newId newKey
+      have moved : Wired (env.task :: ids)
+          ((({ s with graph := graph, made := env.task :: s.made } : PipelineState).withDriver cfg env driver).withQueue
+            cfg env (extend ((({ s with graph := graph, made := env.task :: s.made } : PipelineState).withDriver cfg env
+              driver).queueEnv cfg env) s.queue [env.task])) := by
+        refine wired_withQueue (s := (({ s with graph := graph, made := env.task :: s.made } : PipelineState).withDriver
+          cfg env driver)) env unattached (by rw [keys]; exact h.results) own held known madeIs graphed h.started keeps.1
+          keeps.2 ?_
+        intro other mem
+        rw [fresh] at mem
+        rcases List.mem_cons.mp mem with rfl | old
+        · exact ⟨env.task, key, told⟩
+        · exact (h.queued other old).imp fun _ ⟨its, seen⟩ => ⟨its, keeps.2.subset seen⟩
+      exact Wired.cancelEach env _ _ moved
+
+/-- Tasks of ids the queue does not know and of keys not in flight, no two of one id or of one key,
+given to a queue that holds only tasks `P` accepts: each is accepted, and the log tells of each as
+queued. -/
+theorem extend_each {P : Task → Prop} {env : QueueEnv} (closed : env.Closed P) :
+    ∀ (tasks : List Task) (q : QueueState),
+      q.Given (fun task => P task ∧ ∀ t ∈ tasks, task.id ≠ t.id ∧ task.key ≠ t.key) → (∀ t ∈ tasks, P t) →
+      (tasks.map (·.id)).Nodup → (tasks.map (·.key)).Nodup →
+      QueueState.Keeps P q (extend env q tasks) ∧ ∀ t ∈ tasks, QueueEvent.queued t ∈ (extend env q tasks).log := by
+  intro tasks
+  induction tasks with
+  | nil =>
+    intro q h _ _ _
+    exact ⟨⟨h.mono fun _ ok => ok.1, List.suffix_refl _⟩, fun _ mem => nomatch mem⟩
+  | cons task rest ih =>
+    intro q h all ids keys
+    rw [List.map_cons, List.nodup_cons] at ids keys
+    let P' : Task → Prop := fun x => P x ∧ ∀ t ∈ rest, x.id ≠ t.id ∧ x.key ≠ t.key
+    have closed' : env.Closed P' :=
+      ⟨closed.followUp, fun x ok atStart => ⟨closed.started x ok.1 atStart, ok.2⟩⟩
+    have newId : task.id ∉ q.known := by
       intro mem
-      obtain ⟨task, ⟨_, called, _⟩, its⟩ := h.given.known _ mem
-      obtain ⟨made, drawnId, same | ⟨_, _, started⟩⟩ := called
-      · rw [List.map_cons, List.nodup_cons] at apart
-        exact apart.1 (List.mem_map.mpr ⟨_, drawnId, by rw [← its, same]⟩)
-      · rw [List.map_cons, List.nodup_cons] at apart
-        exact apart.1 (List.mem_map.mpr ⟨_, drawnId, by rw [← its, started]; rfl⟩)
-    have newKey : env.task.key ∉ s.queue.inflight := by
+      obtain ⟨x, ⟨_, apart⟩, its⟩ := h.known _ mem
+      exact (apart task List.mem_cons_self).1 its
+    have newKey : task.key ∉ q.inflight := by
       intro mem
-      obtain ⟨task, ⟨sentKey, _⟩, its⟩ := h.given.inflight _ mem
-      rw [its, key] at sentKey
-      exact (List.nodup_cons.mp once).1 sentKey
-    obtain ⟨keeps, told⟩ := extend_one (queueEnv_closed cfg (({ s with graph := graph } : PipelineState).withDriver cfg env driver) env _ _ _)
-      (h.given.mono widened) _ ok newId newKey
-    have moved : Wired (env.task :: ids)
-        ((({ s with graph := graph } : PipelineState).withDriver cfg env driver).withQueue cfg env
-          (extend ((({ s with graph := graph } : PipelineState).withDriver cfg env driver).queueEnv cfg env) s.queue
-            [env.task])) := by
-      refine wired_withQueue (s := (({ s with graph := graph } : PipelineState).withDriver cfg env driver)) env attached
-        (by rw [keys]; exact h.results) own held h.started keeps.1 keeps.2 ?_
-      intro other mem
-      rw [fresh] at mem
-      rcases List.mem_cons.mp mem with rfl | old
-      · exact ⟨env.task, key, told⟩
-      · exact (h.queued other old).imp fun _ ⟨its, seen⟩ => ⟨its, keeps.2.subset seen⟩
+      obtain ⟨x, ⟨_, apart⟩, its⟩ := h.inflight _ mem
+      exact (apart task List.mem_cons_self).2 its
+    have ok : P' task := ⟨all task List.mem_cons_self, fun t mem =>
+      ⟨fun same => ids.1 (List.mem_map.mpr ⟨t, mem, same.symm⟩),
+        fun same => keys.1 (List.mem_map.mpr ⟨t, mem, same.symm⟩)⟩⟩
+    have h' : q.Given P' := h.mono fun x okX => ⟨okX.1, fun t mem => okX.2 t (List.mem_cons_of_mem _ mem)⟩
+    obtain ⟨accepted, added, told⟩ := h'.add closed' task ok newId newKey
+    have known : q.known.contains task.id = false := by simpa using newId
+    have parts : Contraagent.add env q task = ((Contraagent.add env q task).1, true) := by
+      rw [← accepted]
+    have unfolded : extend env q (task :: rest) = extend env (Contraagent.add env q task).1 rest := by
+      conv => lhs; unfold Contraagent.extend
+      rw [known]
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      rw [parts]
+    rw [unfolded]
+    obtain ⟨keeps, queued⟩ := ih _ added.1 (fun t mem => all t (List.mem_cons_of_mem _ mem)) ids.2 keys.2
+    refine ⟨⟨keeps.1, added.2.trans keeps.2⟩, fun t mem => ?_⟩
+    rcases List.mem_cons.mp mem with rfl | old
+    · exact keeps.2.subset told
+    · exact queued t old
+
+/-- Before the attach, the queue takes the task each task call made of a key of the driver's outbox, in
+the order the calls made them: it knows no task then, and the tasks are of ids and keys no two alike, so
+it accepts each, and its log tells of each as queued. -/
+theorem Wired.attach_extend {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : Wired ids s)
+    (env : PipelineEnv) (apart : (ids.map (·.id)).Nodup) (keysApart : (ids.map (·.key)).Nodup)
+    (loose : s.driver.attached = false) :
+    QueueState.Keeps (Made s.graph ids (s.driver.attach).sent) s.queue
+        (extend ((s.withDriver cfg env s.driver.attach).queueEnv cfg env) s.queue
+          (ids.reverse.filter fun task => s.driver.outbox.contains task.key))
+      ∧ ∀ t ∈ ids, t.key ∈ s.driver.outbox → QueueEvent.queued t ∈ (extend
+          ((s.withDriver cfg env s.driver.attach).queueEnv cfg env) s.queue
+          (ids.reverse.filter fun task => s.driver.outbox.contains task.key)).log := by
+  have none := h.unattached loose
+  have sentIs : (s.driver.attach).sent = s.driver.outbox.reverse := by
+    simp [FlowDriverState.attach, none]
+  let L := ids.reverse.filter fun task => s.driver.outbox.contains task.key
+  have inL : ∀ t ∈ L, t ∈ ids ∧ t.key ∈ s.driver.outbox := by
+    intro t mem
+    have := List.mem_filter.mp mem
+    exact ⟨List.mem_reverse.mp this.1, by simpa using this.2⟩
+  have madeL : ∀ t ∈ L, Made s.graph ids (s.driver.attach).sent t := by
+    intro t mem
+    obtain ⟨inIds, inBox⟩ := inL t mem
+    exact ⟨by rw [sentIs]; exact List.mem_reverse.mpr inBox, ⟨t, inIds, .inl rfl⟩, h.graphed t inIds⟩
+  have sub : L.Sublist ids.reverse := List.filter_sublist
+  have idsL : (L.map (·.id)).Nodup :=
+    (sub.map _).nodup (by rw [List.map_reverse]; exact (List.reverse_perm _).nodup_iff.mpr apart)
+  have keysL : (L.map (·.key)).Nodup :=
+    (sub.map _).nodup (by rw [List.map_reverse]; exact (List.reverse_perm _).nodup_iff.mpr keysApart)
+  have empty : s.queue.Given fun task => Made s.graph ids (s.driver.attach).sent task
+      ∧ ∀ t ∈ L, task.id ≠ t.id ∧ task.key ≠ t.key :=
+    h.given.mono fun task made => by rw [none] at made; exact absurd made.1 (List.not_mem_nil)
+  obtain ⟨keeps, told⟩ := extend_each (queueEnv_closed cfg (s.withDriver cfg env s.driver.attach) env s.graph ids
+    (s.driver.attach).sent) L s.queue empty madeL idsL keysL
+  exact ⟨keeps, fun t mem box => told t (List.mem_filter.mpr ⟨List.mem_reverse.mpr mem, by simpa using box⟩)⟩
+
+/-- The attach of the driver to the queue: the driver gives the queue the keys it queued before, and
+the run gives the queue the task each task call made of them, in the order the calls made them; the
+queue knows no task then, and the tasks are of ids and keys no two alike, so it accepts each. -/
+theorem Wired.attach {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : Wired ids s)
+    (parts : Components cfg s) (env : PipelineEnv) (apart : (ids.map (·.id)).Nodup)
+    (keysApart : (ids.map (·.key)).Nodup) (drawn : ∀ k ∈ s.graph.nodes.map (·.key), ∃ t ∈ ids, t.key = k) :
+    Wired ids (s.attach cfg env) := by
+  have reached := parts.driver
+  have keysOnce := reached.keys
+  unfold PipelineState.attach
+  cases was : s.driver.attached
+  · -- The queue holds nothing yet: it takes the task of each key of the outbox.
+    have none := h.unattached was
+    obtain ⟨keeps, told⟩ := h.attach_extend (cfg := cfg) env apart keysApart was
+    unfold PipelineState.drive
+    dsimp only
+    have sentIs : (s.driver.attach).sent = s.driver.outbox.reverse := by
+      simp [FlowDriverState.attach, none]
+    have newSent : newer s.driver.sent (s.driver.attach).sent = s.driver.outbox := by
+      rw [sentIs, none, newer_nil, List.reverse_reverse]
+    rw [newSent, h.made]
+    have moved : Wired ids ((s.withDriver cfg env s.driver.attach).withQueue cfg env
+        (extend ((s.withDriver cfg env s.driver.attach).queueEnv cfg env) s.queue
+          (ids.reverse.filter fun task => s.driver.outbox.contains task.key))) := by
+      refine wired_withQueue (s := s.withDriver cfg env s.driver.attach) env
+        (fun free => by simp [FlowDriverState.attach] at free) h.results h.own h.held h.known
+        h.made h.graphed h.started keeps.1 keeps.2 ?_
+      intro key mem
+      change key ∈ (s.driver.attach).sent at mem
+      rw [sentIs] at mem
+      have box := List.mem_reverse.mp mem
+      have queuedKey : key ∈ s.driver.queuedKeys := by
+        rw [← keysOnce.sent]; exact List.mem_append_right _ box
+      obtain ⟨t, inIds, its⟩ := drawn key (h.known key queuedKey)
+      exact ⟨t, its, told t inIds (by rw [its]; exact box)⟩
     exact Wired.cancelEach env _ _ moved
+  · -- Attached already: the outbox is empty, and the attach gives the queue nothing.
+    have outbox := keysOnce.attached was
+    have sent : (s.driver.attach).sent = s.driver.sent := by
+      simp [FlowDriverState.attach, outbox]
+    exact h.drive env sent (fun _ => rfl) rfl (List.Perm.refl _) h.own s.made.reverse
 
 /-- A task call the graph refuses changes the graph's record only. -/
 theorem Wired.refused {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : Wired ids s)
@@ -827,12 +1083,20 @@ theorem Wired.refused {cfg : PipelineConfig} {ids : List Task} {s : PipelineStat
     Wired ids (s.taskCall cfg env call decl unit asked after) := by
   rw [taskCall_refused refused]
   have nodes := graphCall_error refused
-  refine ⟨h.attached, ?_, h.queued, h.results, h.own, ?_, h.started⟩
+  refine ⟨h.unattached, ?_, h.queued, h.results, h.own, ?_, ?_, h.made, ?_, h.started⟩
   · exact h.given.mono fun task made => made.mono (fun old mem => by rw [nodes]; exact mem) (fun _ mem => mem)
       (fun _ mem => mem)
   · intro node mem
     rw [nodes] at mem
     exact h.held node mem
+  · intro key mem
+    show key ∈ (s.graphCall call decl unit asked after).1.nodes.map (·.key)
+    rw [nodes]
+    exact h.known key mem
+  · intro task mem
+    show ∃ node ∈ (s.graphCall call decl unit asked after).1.nodes, _
+    rw [nodes]
+    exact h.graphed task mem
 
 /-- The queue's poll: a key keeps its `polled` entry, and the driver may keep a row. -/
 theorem Wired.poll {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : Wired ids s) (key : Key) :
@@ -842,12 +1106,13 @@ theorem Wired.poll {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} 
   · exact h
   · rename_i count entry
     split
-    · have frame := (FlowDriverState.emitted_frame s.driver key).2
-      have kept : (s.driver.emitted key).sent = s.driver.sent ∧ (s.driver.emitted key).attached = s.driver.attached := by
+    · have kept : (s.driver.emitted key).sent = s.driver.sent ∧ (s.driver.emitted key).attached = s.driver.attached
+          ∧ (s.driver.emitted key).queuedKeys = s.driver.queuedKeys := by
         unfold FlowDriverState.emitted
-        split <;> exact ⟨rfl, rfl⟩
-      refine ⟨by rw [kept.2]; exact h.attached, by rw [kept.1]; exact h.given, by rw [kept.1]; exact h.queued,
-        ?_, FlowDriverState.ownResults_emitted h.own key, by rw [kept.1]; exact h.held, fun other has => ?_⟩
+        split <;> exact ⟨rfl, rfl, rfl⟩
+      refine ⟨by rw [kept.2.1, kept.1]; exact h.unattached, by rw [kept.1]; exact h.given, by rw [kept.1]; exact h.queued,
+        ?_, FlowDriverState.ownResults_emitted h.own key, by rw [kept.2.2]; exact h.held, by rw [kept.2.2]; exact h.known,
+        h.made, h.graphed, fun other has => ?_⟩
       · exact (List.Perm.of_eq (FlowDriverState.emitted_resultKeys s.driver key)).trans h.results
       · simp only [PipelineState.withPolled, lookup_set] at has
         by_cases same : other = key
@@ -857,21 +1122,24 @@ theorem Wired.poll {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} 
           exact h.started other has
     · exact h
 
-/-- A state whose queue is empty, whose driver is attached and holds nothing, whose graph
-holds no task and in which no key has a `polled` entry. -/
-theorem wired_fresh (s : PipelineState) (queue : s.queue = {}) (driver : s.driver = ({} : FlowDriverState).attach)
-    (graph : s.graph = {}) (polled : s.polled = []) : Wired [] s := by
-  refine ⟨by rw [driver]; rfl, ?_, ?_, ?_, ?_, ?_, ?_⟩
+/-- A state whose queue is empty, whose driver holds nothing, whose graph holds no task, in which the
+run keeps no task made and no key has a `polled` entry. -/
+theorem wired_fresh (s : PipelineState) (queue : s.queue = {}) (driver : s.driver = {})
+    (graph : s.graph = {}) (made : s.made = []) (polled : s.polled = []) : Wired [] s := by
+  refine ⟨(fun _ => by rw [driver]), ?_, ?_, ?_, ?_, ?_, ?_, made, (fun _ mem => nomatch mem), ?_⟩
   · rw [queue]; exact QueueState.given_empty _
   · intro key mem
     rw [driver] at mem
-    simp [FlowDriverState.attach] at mem
+    cases mem
   · rw [queue, driver]
-    simp [FlowDriverState.resultKeys, FlowDriverState.attach, finishedKeys]
+    simp [FlowDriverState.resultKeys, finishedKeys]
   · rw [driver]
-    refine ⟨?_, ?_, ?_⟩ <;> intro _ mem <;> simp [FlowDriverState.attach] at mem
+    refine ⟨?_, ?_, ?_⟩ <;> intro _ mem <;> cases mem
   · intro node mem
     rw [graph] at mem
+    cases mem
+  · intro key mem
+    rw [driver] at mem
     cases mem
   · intro key has
     rw [polled] at has
@@ -883,7 +1151,7 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
     (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup) : Wired ids s := by
   revert apart
   induction h with
-  | start => intro _; exact wired_fresh _ rfl rfl rfl rfl
+  | start => intro _; exact wired_fresh _ rfl rfl rfl rfl rfl
   | @called _ ids s env call decl unit asked after node reached made decided ih =>
     intro apart
     have old := ih (List.nodup_cons.mp (by simpa using apart) |>.2)
@@ -893,69 +1161,90 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
     exact (ih apart).refused env call decl unit asked after refused
   | @createTop _ _ s env _ ih =>
     intro apart
-    exact (ih apart).driveSame env (FlowDriverState.create_sent _ _) (FlowDriverState.create_grows _ _)
+    exact (ih apart).driveSame env (FlowDriverState.create_sent _ _) (FlowDriverState.create_queuedKeys _ _) (FlowDriverState.create_grows _ _)
       (FlowDriverState.create_frame _ _).toSameRows
   | @create _ _ s env up _ _ ih =>
     intro apart
-    exact (ih apart).driveSame env (FlowDriverState.create_sent _ _) (FlowDriverState.create_grows _ _)
+    exact (ih apart).driveSame env (FlowDriverState.create_sent _ _) (FlowDriverState.create_queuedKeys _ _) (FlowDriverState.create_grows _ _)
       (FlowDriverState.create_frame _ _).toSameRows
   | @wait _ _ s env call key reached holds ih =>
     intro apart
     have wired := ih apart
     have queued : key ∈ s.driver.queuedKeys := by
       obtain ⟨node, mem, its⟩ := List.mem_map.mp holds
-      rw [← reached.components.driver.sent_all wired.attached, List.mem_reverse, ← its]
+      rw [← its]
       exact wired.held node mem
-    exact wired.driveSame env (FlowDriverState.wait_sent _ _ queued) (FlowDriverState.wait_grows _ _ _)
+    exact wired.driveSame env (FlowDriverState.wait_sent _ _ queued) (FlowDriverState.wait_queuedKeys _ _ queued)
+      (FlowDriverState.wait_grows _ _ _)
       (FlowDriverState.wait_frame _ _ _).toSameRows
   | @waited _ _ s env call stop past _ ih =>
     intro apart
-    exact (ih apart).driveSame env (FlowDriverState.waited_sent _ _ _ _) (FlowDriverState.waited_grows _ _ _ _)
+    exact (ih apart).driveSame env (FlowDriverState.waited_sent _ _ _ _) (FlowDriverState.waited_queuedKeys _ _ _ _)
+      (FlowDriverState.waited_grows _ _ _ _)
       (FlowDriverState.waited_frame _ _ _ _).toSameRows
   | @give _ _ s env _ ih =>
     intro apart
     have wired := ih apart
-    exact wired.drive env (FlowDriverState.give_sent _) ((FlowDriverState.give_grows _).attached wired.attached)
-      (FlowDriverState.give_resultKeys _) (FlowDriverState.ownResults_give wired.own)
+    exact wired.drive env (FlowDriverState.give_sent _) (FlowDriverState.give_grows _).attached
+      (FlowDriverState.give_queuedKeys _) (FlowDriverState.give_resultKeys _) (FlowDriverState.ownResults_give wired.own)
   | @cancelled _ _ s env call _ ih =>
     intro apart
-    exact (ih apart).driveSame env rfl (FlowDriverState.cancelled_grows _ _)
+    exact (ih apart).driveSame env rfl rfl (FlowDriverState.cancelled_grows _ _)
       (FlowDriverState.cancelled_frame _ _).toSameRows
   | @ended _ _ s env call how _ ih =>
     intro apart
-    exact (ih apart).driveSame env (FlowDriverState.ended_sent _ _ _) (FlowDriverState.ended_grows _ _ _)
+    exact (ih apart).driveSame env (FlowDriverState.ended_sent _ _ _) (FlowDriverState.ended_queuedKeys _ _ _)
+      (FlowDriverState.ended_grows _ _ _)
       (FlowDriverState.ended_frame _ _ _).toSameRows
   | @closeStuck _ _ s env ready _ ih =>
     intro apart
-    exact (ih apart).driveSame env (FlowDriverState.closeStuck_sent _ _) (FlowDriverState.closeStuck_grows _ _)
+    exact (ih apart).driveSame env (FlowDriverState.closeStuck_sent _ _) (FlowDriverState.closeStuck_queuedKeys _ _)
+      (FlowDriverState.closeStuck_grows _ _)
       (FlowDriverState.closeStuck_frame _ _).toSameRows
+  | @attach _ ids s env reached ih =>
+    intro apart
+    have keysOf : (PipelineState.drawn ids).map (·.2) = ids.map (·.key) := by
+      simp [PipelineState.drawn, Function.comp_def]
+    have keys := reached.keys_drawn
+    rw [keysOf] at keys
+    refine (ih apart).attach reached.components env apart keys ?_
+    intro k mem
+    have inDrawn : k ∈ (PipelineState.drawn ids).map (·.2) := by rw [reached.drawn]; exact List.mem_reverse.mpr mem
+    rw [keysOf] at inDrawn
+    obtain ⟨t, inIds, its⟩ := List.mem_map.mp inDrawn
+    exact ⟨t, inIds, its⟩
   | @endStuck _ _ s env ready _ ih =>
     intro apart
-    exact (ih apart).driveSame env (FlowDriverState.endStuck_sent _ _) (FlowDriverState.endStuck_grows _ _)
+    exact (ih apart).driveSame env (FlowDriverState.endStuck_sent _ _) (FlowDriverState.endStuck_queuedKeys _ _)
+      (FlowDriverState.endStuck_grows _ _)
       (FlowDriverState.endStuck_frame _ _).toSameRows
   | @cancelRest _ _ s env _ ih =>
     intro apart
-    exact (ih apart).driveSame env rfl (FlowDriverState.Grows.same rfl rfl rfl) ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+    exact (ih apart).driveSame env rfl rfl (FlowDriverState.Grows.same rfl rfl rfl) ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
   | @closeRest _ _ s env _ ih =>
     intro apart
-    exact (ih apart).driveSame env (FlowDriverState.closeEach_sent _ _) (FlowDriverState.closeEach_grows _ _)
+    exact (ih apart).driveSame env (FlowDriverState.closeEach_sent _ _) (FlowDriverState.closeEach_queuedKeys _ _)
+      (FlowDriverState.closeEach_grows _ _)
       (FlowDriverState.closeEach_frame _ _).toSameRows
   | @iterate _ _ s env call key reached holds ih =>
     intro apart
     have wired := ih apart
     have queued : key ∈ s.driver.queuedKeys := by
       obtain ⟨node, mem, its⟩ := List.mem_map.mp holds
-      rw [← reached.components.driver.sent_all wired.attached, List.mem_reverse, ← its]
+      rw [← its]
       exact wired.held node mem
-    exact wired.driveSame env (FlowDriverState.iterate_sent _ _ queued) (FlowDriverState.iterate_grows _ _ _)
+    exact wired.driveSame env (FlowDriverState.iterate_sent _ _ queued) (FlowDriverState.iterate_queuedKeys _ _ queued)
+      (FlowDriverState.iterate_grows _ _ _)
       (FlowDriverState.iterate_frame _ _ _).1
   | @nextRow _ _ s env call id _ ih =>
     intro apart
-    exact (ih apart).driveSame env (FlowDriverState.nextRow_sent _ _ _) (FlowDriverState.nextRow_grows _ _ _)
+    exact (ih apart).driveSame env (FlowDriverState.nextRow_sent _ _ _) (FlowDriverState.nextRow_queuedKeys _ _ _)
+      (FlowDriverState.nextRow_grows _ _ _)
       (FlowDriverState.nextRow_frame _ _ _).toSameRows
   | @closeRows _ _ s env id _ ih =>
     intro apart
-    exact (ih apart).driveSame env (FlowDriverState.closeRows_sent _ _) (FlowDriverState.closeRows_grows _ _)
+    exact (ih apart).driveSame env (FlowDriverState.closeRows_sent _ _) (FlowDriverState.closeRows_queuedKeys _ _)
+      (FlowDriverState.closeRows_grows _ _)
       (FlowDriverState.closeRows_frame _ _).toSameRows
   | @arrivals _ _ s env call sources reached holds ih =>
     intro apart
@@ -970,7 +1259,7 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
         subst keyed
         obtain ⟨node, nodeMem, its⟩ := List.mem_map.mp (holds (.result k) mem)
         refine Or.inl ?_
-        rw [← reached.components.driver.sent_all wired.attached, List.mem_reverse, ← its]
+        rw [← its]
         exact wired.held node nodeMem
       | outcome k place => cases task
       | deadline c n => cases task
@@ -979,9 +1268,10 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
         subst keyed
         obtain ⟨node, nodeMem, its⟩ := List.mem_map.mp (holds (.asks k) mem)
         refine Or.inl ?_
-        rw [← reached.components.driver.sent_all wired.attached, List.mem_reverse, ← its]
+        rw [← its]
         exact wired.held node nodeMem
-    exact wired.driveSame env (FlowDriverState.arrivals_sent _ _ _ _ _ known) (FlowDriverState.arrivals_grows _ _ _ _ _)
+    exact wired.driveSame env (FlowDriverState.arrivals_sent _ _ _ _ _ known)
+      (FlowDriverState.arrivals_queuedKeys _ _ _ _ _ known) (FlowDriverState.arrivals_grows _ _ _ _ _)
       (FlowDriverState.arrivals_frame _ _ _ _ _).toSameRows
   | @addSource _ _ s env id source reached holds ih =>
     intro apart
@@ -996,7 +1286,7 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
         subst keyed
         obtain ⟨node, nodeMem, its⟩ := List.mem_map.mp (show k ∈ s.graph.nodes.map (·.key) from holds)
         refine Or.inl ?_
-        rw [← reached.components.driver.sent_all wired.attached, List.mem_reverse, ← its]
+        rw [← its]
         exact wired.held node nodeMem
       | outcome k place => cases task
       | deadline c n => cases task
@@ -1005,21 +1295,24 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
         subst keyed
         obtain ⟨node, nodeMem, its⟩ := List.mem_map.mp (show k ∈ s.graph.nodes.map (·.key) from holds)
         refine Or.inl ?_
-        rw [← reached.components.driver.sent_all wired.attached, List.mem_reverse, ← its]
+        rw [← its]
         exact wired.held node nodeMem
-    exact wired.driveSame env (FlowDriverState.addSource_sent _ _ _ known).1 (FlowDriverState.addSource_grows _ _ _)
+    exact wired.driveSame env (FlowDriverState.addSource_sent _ _ _ known).1
+      (FlowDriverState.addSource_sent _ _ _ known).2.1 (FlowDriverState.addSource_grows _ _ _)
       (FlowDriverState.addSource_frame _ _ _).toSameRows
   | @nextArrival _ _ s env call id _ ih =>
     intro apart
-    exact (ih apart).driveSame env (FlowDriverState.nextArrival_sent _ _ _ _) (FlowDriverState.nextArrival_grows _ _ _ _)
+    exact (ih apart).driveSame env (FlowDriverState.nextArrival_sent _ _ _ _) (FlowDriverState.nextArrival_queuedKeys _ _ _ _)
+      (FlowDriverState.nextArrival_grows _ _ _ _)
       (FlowDriverState.nextArrival_frame _ _ _ _).toSameRows
   | @closeArrivals _ _ s env id _ ih =>
     intro apart
-    exact (ih apart).driveSame env (FlowDriverState.closeArrivals_grows _ _).2 (FlowDriverState.closeArrivals_grows _ _).1
+    exact (ih apart).driveSame env (FlowDriverState.closeArrivals_grows _ _).2
+      (FlowDriverState.closeArrivals_queuedKeys _ _) (FlowDriverState.closeArrivals_grows _ _).1
       (FlowDriverState.closeArrivals_frame _ _).toSameRows
   | @started _ _ s env key _ _ ih =>
     intro apart
-    exact (ih apart).driveSame env rfl (FlowDriverState.Grows.same rfl rfl rfl)
+    exact (ih apart).driveSame env rfl rfl (FlowDriverState.Grows.same rfl rfl rfl)
       (FlowDriverState.started_frame _ _).toSameRows
   | @pass _ _ s env _ ih =>
     intro apart
@@ -1051,20 +1344,20 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | closeAsked env ready now lost _ ih => intro apart; exact (ih apart).asksStep (closeAsked_step cfg _ env ready now lost)
   | @iterateAsks _ _ s env call key _ _ ih =>
     intro apart
-    exact (ih apart).driveSame env rfl (FlowDriverState.Grows.same rfl rfl rfl)
+    exact (ih apart).driveSame env rfl rfl (FlowDriverState.Grows.same rfl rfl rfl)
       (FlowDriverState.AsksOnly.frame (FlowDriverState.iterateAsks_only _ _ _)).toSameRows
   | @nextAsk _ _ s env call id _ ih =>
     intro apart
-    exact (ih apart).driveSame env rfl (FlowDriverState.Grows.same rfl rfl rfl)
+    exact (ih apart).driveSame env rfl rfl (FlowDriverState.Grows.same rfl rfl rfl)
       (FlowDriverState.AsksOnly.frame (FlowDriverState.nextAsk_only _ _ _)).toSameRows
   | @closeAsks _ _ s env id _ ih =>
     intro apart
-    exact (ih apart).driveSame env rfl (FlowDriverState.Grows.same rfl rfl rfl)
+    exact (ih apart).driveSame env rfl rfl (FlowDriverState.Grows.same rfl rfl rfl)
       (FlowDriverState.AsksOnly.frame (FlowDriverState.closeAsks_only _ _)).toSameRows
   | @awaitOutcome _ _ s env call i note _ _ _ ih =>
     intro apart
     have only := FlowDriverState.awaitOutcome_only s.driver call i note.key (s.knownOutcome cfg i).isSome
-    exact (ih apart).driveSame env (by rw [only]) (FlowDriverState.Grows.same (by rw [only]) (by rw [only]) (by rw [only]))
+    exact (ih apart).driveSame env (by rw [only]) (by rw [only]) (FlowDriverState.Grows.same (by rw [only]) (by rw [only]) (by rw [only]))
       (FlowDriverState.OutcomesOnly.frame only).toSameRows
   | readNotices key _ ih => intro apart; exact (ih apart).readNotices key
   | cancelTask env key reason _ _ ih => intro apart; exact (ih apart).cancelTask env key reason
@@ -1073,17 +1366,17 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
     rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih apart
     · have only := (FlowDriverState.deadline_only s.driver call time fresh).1
-      exact (ih apart).driveSame env (by rw [only]) (FlowDriverState.Grows.same (by rw [only]) (by rw [only]) (by rw [only]))
+      exact (ih apart).driveSame env (by rw [only]) (by rw [only]) (FlowDriverState.Grows.same (by rw [only]) (by rw [only]) (by rw [only]))
         (FlowDriverState.DeadlineOnly.frame (FlowDriverState.deadline_only _ _ _ _)).toSameRows
   | clock env _ ih =>
     intro apart
-    exact (ih apart).driveSame env rfl (FlowDriverState.Grows.same rfl rfl rfl)
+    exact (ih apart).driveSame env rfl rfl (FlowDriverState.Grows.same rfl rfl rfl)
       (FlowDriverState.DecidedOnly.frame (FlowDriverState.due_only _ _ _)).toSameRows
   | dueRecorded env _ ih =>
     intro apart
-    exact (ih apart).driveSame env rfl (FlowDriverState.Grows.same rfl rfl rfl)
+    exact (ih apart).driveSame env rfl rfl (FlowDriverState.Grows.same rfl rfl rfl)
       (FlowDriverState.DecidedOnly.frame (FlowDriverState.due_only _ _ _)).toSameRows
-  | resume _ _ => intro _; exact wired_fresh _ rfl rfl rfl rfl
+  | resume _ _ => intro _; exact wired_fresh _ rfl rfl rfl rfl rfl
 
 /-! ## The queue holds the graph's tasks, and each key's result reaches the driver once -/
 

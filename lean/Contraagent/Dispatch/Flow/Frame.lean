@@ -135,6 +135,9 @@ theorem waited_frame (s : FlowDriverState) (call : Option FlowCallPath) (stop : 
 theorem cancelled_frame (s : FlowDriverState) (call : FlowCallPath) : Frame s (s.cancelled call) :=
   ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, unwaitRows_ids s.emittedRows (· == call), rfl⟩
 
+theorem attach_frame (s : FlowDriverState) : Frame s s.attach :=
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
+
 theorem started_frame (s : FlowDriverState) (key : Key) : Frame s (s.started key) :=
   ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
 

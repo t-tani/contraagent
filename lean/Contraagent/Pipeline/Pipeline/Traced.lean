@@ -146,7 +146,7 @@ theorem TracedKept.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : Trac
   unfold PipelineState.taskCall
   split
   · exact h.same rfl rfl rfl rfl
-  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after).1 }) rfl rfl rfl rfl).drive
+  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) rfl rfl rfl rfl).drive
       env _ _
 
 theorem TracedKept.notify {cfg : PipelineConfig} {s : PipelineState} (h : TracedKept cfg s) (key : Key)
@@ -243,6 +243,7 @@ theorem Reachable.tracedKept {cfg : PipelineConfig} {began : PipelineState} {ids
     · exact ih
     · exact ih.drive env _ _
   | clock env _ ih => exact ih.drive env _ _
+  | attach env _ ih => exact ih.drive env _ _
   | dueRecorded env _ ih => exact ih.drive env _ _
   | readNotices key _ ih => exact ih.readNotices key
   | cancelTask env key reason _ _ ih => exact ih.cancelTask env key reason

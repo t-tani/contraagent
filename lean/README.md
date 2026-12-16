@@ -1810,12 +1810,8 @@ paragraphs above say.
 The description of a run (`Pipeline/Pipeline.lean`) also differs from `pipeline/pipeline.py`
 in a few places on purpose. None of them changes a theorem:
 
-- The code attaches the driver to the queue after the run's routing and its preflight. The
-  description begins with the driver attached and describes a run from the attach on. Until
-  then the queue holds nothing and reports nothing: the tasks flow code creates wait in the
-  driver's outbox, and `attach` gives them to the queue, as a task call of the description
-  gives its task. A notice of flow code to one of them begins its new life first, as `notify`
-  does while the queue's log tells of no task of its key as queued.
+- A notice of flow code to a task the queue holds no task of yet begins its new life first, as
+  `notify` does while the queue's log tells of no task of its key as queued.
 - A carry is one change of the key's emitted rows log in the description, its `began` row then its
   copies. The code appends them one by one. A begin that fails is described as it is for a begin
   that carries nothing, its `began` row written whole or not at all (`PipelineEnv.beginFails`,
@@ -2363,23 +2359,11 @@ run and resumed (`tests/lean/run_flows.py`). With `CONTRAAGENT_TRACE=<folder>`, 
 every run of its process too, and `uv run python tests/lean/run_trace.py <folder>` checks them.
 
 Where the code makes a step of the description otherwise, as "What stays outside the proofs"
-lists, the noting follows the description. The tasks flow code creates before the code attaches
-the driver are given to the queue as the code attaches it: the events of each are noted in the
-step of the task call that made it, and those of each cancel in the step that recorded it, or, of a
-key whose cancel an earlier invocation recorded, in the step of the task call, and the rows the
-logs gained up to the attach are compared together, since the code writes there, as it
-attaches, the notices it held for a task a resume skipped, which the description writes in their
-`notify` steps. Such a notice, of a task whose end the description reported in an earlier step,
-answers its ticket in its `notify` step, and each wait for its outcome noted before the attach
-answers the outcome, as in the description (`told`); of the reads of an `Arrivals` before the
-attach that waited, since its last that did not, which the attach woke as it wrote the notices or
-gave the questions of a task a resume skipped, the first after the `notify` or the task call that
-made the outcome or the question known in the description gives there what the code gives at its
-next read, and each next one what the code gives at the read after, while such reads are left;
-each such read of the code is then noted with the earlier one and not as a step of its own
-(`woken`), and the reads left once the code's next read gives nothing, or flow code closes the
-`Arrivals`, are left out: flow code went on from the item the description gave it earlier. An invocation that ends before the attach, its routing or its
-preflight having raised, is not played. A notice of flow code is one `notify` step, or
+lists, the noting follows the description. The code's attach of the driver to the queue, after
+the run's routing and its preflight, is one `attach` step, as in the description: the queue takes
+the tasks flow code created before it, reports their events and the skips of a resume there, and
+the run decides there the notices it held for a task the resume skipped; an invocation that ends
+before the attach, its routing or its preflight having raised, is played to its end as any other. A notice of flow code is one `notify` step, or
 `notifyFailed` when its append raised; a wait of flow code for its outcome is one `awaitOutcome`
 step, noted as the wait begins; a read of a notices log at the poll is one `readNotices` step, and
 one the run makes inside another step is part of it; an append of the notices the run held that
@@ -2391,9 +2375,7 @@ answers `waits`, and the row the code appends of a reservation or of a charge on
 changed is noted in that step. A reservation whose row a full disk refuses is given back and noted
 as no step, and a resume that cannot append its charges begins no invocation: what it wrote goes to
 the resume that follows. Each invocation is played with its own configuration, its run spend cap
-among them. A read of an `Asks` made before the code attaches the driver, which waited, and which
-the attach fed with a question of a task a resume skipped, is noted with the question it got, since
-the description gives the question as the task call gives the task to the queue. The stub agent
+among them. The stub agent
 asks through `mcp_server.Asker`, and its question and its reads of the answer are noted from the
 calls that code makes: `EmittedLog.ask` as a `question` step and `runs.notices.hand_answer` as a
 `handAnswer` step, with the life of the question it asks of; an answer of flow code that the run

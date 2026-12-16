@@ -876,7 +876,7 @@ theorem Awaits.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : Awaits c
   split
   · intro _; exact h.same rfl rfl rfl rfl
   · intro final
-    exact Awaits.drive (s := { s with graph := (s.graphCall call decl unit asked after).1 }) (h.same rfl rfl rfl rfl)
+    exact Awaits.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) (h.same rfl rfl rfl rfl)
       reached (ended.same rfl rfl) env _ _ final keyed once
 
 theorem QueueEntry.answer_cancelled (key : Key) (question : Nat) (e : QueueEntry) :
@@ -1569,9 +1569,7 @@ theorem Reachable.queued_open {cfg : PipelineConfig} {began : PipelineState} {id
   have wired := h.wired apart
   have parts := h.components
   have sent : e.task.key ∈ s.driver.sent := (wired.given.queued e mem).1
-  have queuedKey : e.task.key ∈ s.driver.queuedKeys := by
-    rw [← parts.driver.sent_all wired.attached, List.mem_reverse]
-    exact sent
+  have queuedKey : e.task.key ∈ s.driver.queuedKeys := sent_queued parts.driver sent
   refine FlowDriverState.open_of_queued parts.driver.keys (.inl queuedKey) ?_
   cases done : s.driver.isDone e.task.key with
   | false => rfl

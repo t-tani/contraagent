@@ -344,12 +344,13 @@ theorem notice_resent {cfg : PipelineConfig} {began : PipelineState} {ids : List
 /-! ## A cancel -/
 
 /-- A cancel is recorded before the queue is told. Every running task the queue marked as cancelled
-has its key's row in the cancels log (`Reachable.marked_recorded`); and a cancel whose row cannot be
-written leaves the run as it was, and the code that asked gets an error (`cancelTask_failed`). -/
+has its key's row in the cancels log (`Reachable.marked_recorded`); and a cancel that is not late
+(`late`) and whose row cannot be written leaves the run as it was, and the code that asked gets an
+error (`cancelTask_failed`). -/
 theorem cancel_recorded_first {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) :
     (∀ e ∈ s.queue.running, e.cancelled = true → (s.cancelOf cfg e.task.key).isSome = true)
-      ∧ ∀ env key reason, s.resultHeld key = false → s.cancelOf cfg key = none → s.stopping = false →
+      ∧ ∀ env key reason, s.late cfg env key = false → s.cancelOf cfg key = none → s.stopping = false →
           env.cancelFails key = true → s.cancelTask cfg env key reason = (s, .failed) :=
   ⟨h.marked_recorded, fun env key reason held none_ going fails =>
     cancelTask_failed cfg env s key reason held none_ going fails⟩

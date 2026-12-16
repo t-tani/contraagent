@@ -4,8 +4,9 @@ import Contraagent.Pipeline.Pipeline
 # The states a run reaches
 
 `Reachable` holds of a run's state after any steps, in any order, from the state of a run
-that begins: no file, an empty queue, an empty graph, and a driver attached to the queue. A
-step is a task call of flow code, which the graph takes or refuses, followed, when it takes
+that begins: no file, an empty queue, an empty graph, and a driver not attached to the queue. A
+step is the run's attach of the driver to the queue, which gives the queue the tasks the task calls
+made before it (`attach`); a task call of flow code, which the graph takes or refuses, followed, when it takes
 it, by what the driver and the queue do with it (`taskCall`); a call of the driver that flow
 code or the driver's own loop makes, followed by what the run gives the queue of it
 (`drive`); a step of the queue, a pass, a task's end or the give-up, followed by what the run
@@ -36,7 +37,8 @@ with the bytes of it that reached the disk.
 The driver is called with any arguments and in any order, under the driver's own condition
 on `create` (`FlowDriverState.Reachable`), but for four of its calls: only a task call adds a
 key (`add`), the queue alone gives the driver results (`followUp`) and rows (`emitted`),
-through the run's wiring, and the run attaches it once, as the invocation begins. Flow code
+through the run's wiring, and the run attaches it (`attach`), which may come at any time and again,
+for a second attach gives the queue nothing. Flow code
 waits for a task and reads its rows and its questions only through what a task call returned
 (`Pending`), so `wait`, `iterate` and `iterateAsks` name a key of a task the graph holds, and so does each result source of an
 `Arrivals` (`arrivals`, `addSource`). Flow code awaits the outcome of a notice through the handle
@@ -161,6 +163,8 @@ inductive Reachable (cfg : PipelineConfig) : PipelineState → List Task → Pip
   | closeStuck {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
       (ready : Bool) : Reachable cfg began ids s →
       Reachable cfg began ids (s.drive cfg env (s.driver.closeStuck ready).1)
+  | attach {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) :
+      Reachable cfg began ids s → Reachable cfg began ids (s.attach cfg env)
   | endStuck {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
       (ready : Bool) : Reachable cfg began ids s → Reachable cfg began ids (s.drive cfg env (s.driver.endStuck ready))
   | cancelRest {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) :

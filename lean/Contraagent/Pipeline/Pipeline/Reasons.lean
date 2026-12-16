@@ -73,7 +73,7 @@ theorem cancelTask_cancels (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipel
   split
   · exact Or.inl rfl
   · rename_i recorded held stopping fails
-    refine Or.inr ⟨tellCancel_cancels cfg env _ key, by simpa using held, by simpa using recorded,
+    refine Or.inr ⟨tellCancel_cancels cfg env _ key, by simp [late] at held; exact held.1, by simpa using recorded,
       by simpa using stopping, by simpa using fails⟩
 
 /-! ## What holds of the cancels -/
@@ -115,7 +115,7 @@ theorem CancelsOk.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : Cance
   unfold PipelineState.taskCall
   split
   · exact h.same rfl
-  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after).1 }) rfl).drive env _ _
+  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) rfl).drive env _ _
 
 theorem poll_cancels {cfg : PipelineConfig} (s : PipelineState) (key : Key) : (s.poll cfg key).cancels = s.cancels := by
   unfold PipelineState.poll
@@ -257,7 +257,7 @@ theorem Reasons.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : Reaso
   split
   · exact h
   rename_i recorded held _ _
-  have heldFalse : s.resultHeld key = false := by simpa using held
+  have heldFalse : s.resultHeld key = false := by simp [late] at held; exact held.1
   have none_ : s.cancelOf cfg key = none := by simpa using recorded
   have rows : ({ s with cancels := s.cancels.changeRows cfg.cancelFormat (Cancels.add key reason) } : PipelineState).cancelsOf cfg
       = Cancels.add key reason (s.cancelsOf cfg) :=
@@ -313,7 +313,7 @@ theorem Reasons.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : Reasons
   unfold PipelineState.taskCall
   split
   · exact h.same rfl rfl
-  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after).1 }) rfl rfl).drive (log.same rfl) env
+  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) rfl rfl).drive (log.same rfl) env
       (sameRows_sub (FlowDriverState.add_frame _ _ _ _).toSameRows) _
 
 theorem Reasons.asksStep {cfg : PipelineConfig} {s t : PipelineState} (h : Reasons cfg s) (step : AsksStep s t) :
@@ -329,7 +329,7 @@ theorem Reachable.reasons {cfg : PipelineConfig} {began : PipelineState} {ids : 
     (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup) : Reasons cfg s := by
   revert apart
   induction h with
-  | start => intro _ key r held; simp [FlowDriverState.resultsOf, initial, FlowDriverState.attach] at held
+  | start => intro _ key r held; simp [FlowDriverState.resultsOf, initial] at held
   | @called _ ids s env call decl unit asked after node reached made decided ih =>
     intro apart
     exact (ih (List.nodup_cons.mp (by simpa using apart) |>.2)).taskCall reached.cancelsOk env call decl unit asked after
@@ -353,6 +353,10 @@ theorem Reachable.reasons {cfg : PipelineConfig} {began : PipelineState} {ids : 
     intro apart; exact (ih apart).drive reached.cancelsOk env (sameRows_sub (FlowDriverState.ended_frame _ _ _).toSameRows) _
   | closeStuck env ready reached ih =>
     intro apart; exact (ih apart).drive reached.cancelsOk env (sameRows_sub (FlowDriverState.closeStuck_frame _ _).toSameRows) _
+  | @attach _ _ s env reached ih =>
+    intro apart
+    exact (ih apart).drive reached.cancelsOk env
+      (sameRows_sub (⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ : FlowDriverState.SameRows s.driver s.driver.attach)) _
   | endStuck env ready reached ih =>
     intro apart; exact (ih apart).drive reached.cancelsOk env (sameRows_sub (FlowDriverState.endStuck_frame _ _).toSameRows) _
   | cancelRest env reached ih =>
@@ -446,7 +450,7 @@ theorem Reachable.reasons {cfg : PipelineConfig} {began : PipelineState} {ids : 
     intro apart; exact (ih apart).cancelTask reached.cancelsOk env key reason
   | resume env appending reached _ _ _ =>
     intro _ key r held
-    simp [PipelineState.resume, FlowDriverState.resultsOf, FlowDriverState.attach] at held
+    simp [PipelineState.resume, FlowDriverState.resultsOf] at held
 
 end PipelineState
 

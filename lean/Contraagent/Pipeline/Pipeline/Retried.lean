@@ -115,7 +115,7 @@ theorem Reachable.results_kept {cfg : PipelineConfig} {began : PipelineState} {i
   | start => intro _ _ mem; cases mem
   | @called _ _ s env call decl unit asked after node _ made _ ih =>
     rw [taskCall_called made]
-    exact ResultsKept.drive (s := { s with graph := (s.graphCall call decl unit asked after).1 }) ih env _ _
+    exact ResultsKept.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) ih env _ _
   | @refused _ _ s env call decl unit asked after why _ refused ih =>
     rw [taskCall_refused refused]
     exact ih

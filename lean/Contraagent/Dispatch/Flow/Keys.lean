@@ -1196,6 +1196,155 @@ theorem followUp_sent (replay : List (Key × Nat)) (s : FlowDriverState) (result
   unfold FlowDriverState.followUp
   split <;> exact ⟨rfl, rfl⟩
 
+/-! ## Which functions queue a key
+
+Before the queue is attached, the keys the driver queued wait in its outbox, not in `sent`; so what
+a function gives the queue is told by the keys it queued (`queuedKeys`). Only `add`, and `wait`,
+`iterate` and the sources of an `Arrivals` of a key not queued yet, queue a key; every other
+function leaves the keys queued as they were. -/
+
+theorem cancelTask_queuedKeys (s : FlowDriverState) (key : Key) : (s.cancelTask key).queuedKeys = s.queuedKeys := by
+  rcases cancelTask_cases s key with ⟨_, eq⟩ | ⟨_, eq⟩ <;> rw [eq]
+
+theorem cancelUnwaited_queuedKeys (s : FlowDriverState) (key : Key) :
+    (s.cancelUnwaited key).queuedKeys = s.queuedKeys := by
+  rcases cancelUnwaited_cases s key with eq | ⟨_, _, _, eq⟩ | ⟨_, _, _, eq⟩ <;> rw [eq]
+
+theorem cancelEach_queuedKeys (keys : List Key) :
+    ∀ (s : FlowDriverState), (keys.foldl FlowDriverState.cancelUnwaited s).queuedKeys = s.queuedKeys := by
+  induction keys with
+  | nil => intro s; rfl
+  | cons key rest ih => intro s; exact (ih _).trans (cancelUnwaited_queuedKeys s key)
+
+theorem endCall_queuedKeys (s : FlowDriverState) (call : FlowCallPath) (state : FlowCallState) :
+    (s.endCall call state).queuedKeys = s.queuedKeys := by
+  unfold FlowDriverState.endCall
+  split
+  · rfl
+  · split
+    · rfl
+    · dsimp only
+      split
+      · exact cancelEach_queuedKeys _ _
+      · rfl
+
+theorem closeEach_queuedKeys (paths : List FlowCallPath) :
+    ∀ (s : FlowDriverState), (paths.foldl (fun s path => s.endCall path .closed) s).queuedKeys = s.queuedKeys := by
+  induction paths with
+  | nil => intro s; rfl
+  | cons path rest ih => intro s; exact (ih _).trans (endCall_queuedKeys s path .closed)
+
+theorem create_queuedKeys (s : FlowDriverState) (parent : Option FlowCallPath) :
+    (s.create parent).1.queuedKeys = s.queuedKeys := by
+  cases parent <;> rfl
+
+theorem waited_queuedKeys (s : FlowDriverState) (call : Option FlowCallPath) (stop : Stop) (past : Bool) :
+    (s.waited call stop past).1.queuedKeys = s.queuedKeys := by
+  unfold FlowDriverState.waited
+  cases call with
+  | none => rfl
+  | some path => dsimp only; split <;> rfl
+
+theorem give_queuedKeys (s : FlowDriverState) : s.give.1.queuedKeys = s.queuedKeys := by
+  have taken : s.takeNext.queuedKeys = s.queuedKeys := by
+    unfold FlowDriverState.takeNext
+    split <;> rfl
+  have got : ∀ result, (s.takeNext.got result).queuedKeys = s.takeNext.queuedKeys := fun result => by
+    unfold FlowDriverState.got
+    split <;> rfl
+  rcases give_cases s with ⟨key, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, _, _, _, _, eq⟩ | ⟨result, _, _, _, eq⟩
+    <;> rw [eq] <;> first | rfl | exact (got _).trans taken
+
+theorem ended_queuedKeys (s : FlowDriverState) (call : FlowCallPath) (how : TaskEnd) :
+    (s.ended call how).1.queuedKeys = s.queuedKeys := by
+  unfold FlowDriverState.ended
+  split
+  · rfl
+  · split
+    · rfl
+    · exact endCall_queuedKeys _ _ _
+
+theorem closeStuck_queuedKeys (s : FlowDriverState) (ready : Bool) : (s.closeStuck ready).1.queuedKeys = s.queuedKeys := by
+  unfold FlowDriverState.closeStuck
+  split <;> rfl
+
+theorem endStuck_queuedKeys (s : FlowDriverState) (ready : Bool) : (s.endStuck ready).queuedKeys = s.queuedKeys := by
+  unfold FlowDriverState.endStuck
+  split
+  · rfl
+  · exact closeEach_queuedKeys _ _
+
+theorem nextRow_queuedKeys (s : FlowDriverState) (call : FlowCallPath) (id : Nat) :
+    (s.nextRow call id).1.queuedKeys = s.queuedKeys := by
+  rcases nextRow_cases s call id with eq | eq <;> rw [eq] <;> rfl
+
+theorem closeRows_queuedKeys (s : FlowDriverState) (id : Nat) : (s.closeRows id).queuedKeys = s.queuedKeys := by
+  rcases closeRows_cases s id with eq | ⟨_, _, _, _, eq⟩ | ⟨rows, _, _, _, _, _, eq⟩ <;> rw [eq]
+  · rfl
+  · rw [cancelTask_queuedKeys]; rfl
+
+theorem wait_queuedKeys (s : FlowDriverState) (call : Option FlowCallPath) {key : Key} (queued : key ∈ s.queuedKeys) :
+    (s.wait call key).1.queuedKeys = s.queuedKeys := by
+  obtain ⟨keys, _⟩ := ownWaited_keys s call key
+  unfold FlowDriverState.wait
+  split
+  · exact keys
+  · have waits : ((s.ownWaited call key).waiting call key).queuedKeys = s.queuedKeys := by
+      unfold FlowDriverState.waiting
+      cases call <;> exact keys
+    show (FlowDriverState.enqueue _ key).queuedKeys = s.queuedKeys
+    rw [enqueue_queued _ (by rw [waits]; exact queued)]
+    exact waits
+
+theorem iterate_queuedKeys (s : FlowDriverState) (call : FlowCallPath) {key : Key} (queued : key ∈ s.queuedKeys) :
+    (s.iterate call key).1.queuedKeys = s.queuedKeys := by
+  obtain ⟨keys, _⟩ := ownWaited_keys s (some call) key
+  show (FlowDriverState.enqueue _ key).queuedKeys = s.queuedKeys
+  rw [enqueue_queued _ (by exact keys ▸ queued)]
+  exact keys
+
+/-- `add` queues the key, or the key was queued or its result given. -/
+theorem add_queuedKeys (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancellable : Bool) :
+    ((s.add call key cancellable).queuedKeys = s.queuedKeys ∧ (key ∈ s.queuedKeys ∨ s.isDone key = true))
+      ∨ (s.add call key cancellable).queuedKeys = s.queuedKeys ++ [key] := by
+  have same : (s.created call key cancellable).queuedKeys = s.queuedKeys
+      ∧ (s.created call key cancellable).done = s.done := by
+    unfold FlowDriverState.created
+    cases call with
+    | none => exact ⟨rfl, rfl⟩
+    | some path => dsimp only; split <;> exact ⟨rfl, rfl⟩
+  unfold FlowDriverState.add
+  rcases enqueue_cases (s.created call key cancellable) key with ⟨eq, known⟩ | ⟨fresh, _, _, eq⟩ | ⟨fresh, _, _, eq⟩
+  · rw [eq, same.1]
+    refine .inl ⟨rfl, ?_⟩
+    rcases known with queued | done
+    · exact .inl (same.1 ▸ queued)
+    · refine .inr ?_
+      simpa [FlowDriverState.isDone, same.2] using done
+  · rw [eq, same.1]; exact .inr rfl
+  · rw [eq, same.1]; exact .inr rfl
+
+/-- `add` leaves the queue unattached, and gives it no key then. -/
+theorem add_unattached (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancellable : Bool)
+    (loose : s.attached = false) :
+    (s.add call key cancellable).attached = false ∧ (s.add call key cancellable).sent = s.sent := by
+  have same : (s.created call key cancellable).attached = s.attached
+      ∧ (s.created call key cancellable).sent = s.sent := by
+    unfold FlowDriverState.created
+    cases call with
+    | none => exact ⟨rfl, rfl⟩
+    | some path => dsimp only; split <;> exact ⟨rfl, rfl⟩
+  unfold FlowDriverState.add
+  rcases enqueue_cases (s.created call key cancellable) key with ⟨eq, _⟩ | ⟨_, _, yes, eq⟩ | ⟨_, _, _, eq⟩
+  · rw [eq, same.1, same.2]; exact ⟨loose, rfl⟩
+  · rw [same.1, loose] at yes; cases yes
+  · rw [eq, same.1, same.2]; exact ⟨loose, rfl⟩
+
+theorem followUp_queuedKeys (replay : List (Key × Nat)) (s : FlowDriverState) (result : FlowResult) :
+    (followUp replay s result).queuedKeys = s.queuedKeys := by
+  unfold FlowDriverState.followUp
+  split <;> rfl
+
 end FlowDriverState
 
 /-- info: 'Contraagent.FlowDriverState.Reachable.sent_once' depends on axioms: [propext, Classical.choice, Quot.sound] -/

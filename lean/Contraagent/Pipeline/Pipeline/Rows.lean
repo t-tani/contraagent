@@ -422,7 +422,7 @@ theorem Reachable.starts {cfg : PipelineConfig} {began : PipelineState} {ids : L
   | start => exact QueueState.starts_empty ((initial cfg).Accepted cfg)
   | @called _ _ s env call decl unit asked after node _ made _ ih =>
     rw [taskCall_called made]
-    exact QueueStarts.drive (s := { s with graph := (s.graphCall call decl unit asked after).1 }) ih env _ _
+    exact QueueStarts.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) ih env _ _
   | @refused _ _ s env call decl unit asked after why _ refused ih =>
     rw [taskCall_refused refused]
     exact ih
@@ -476,6 +476,7 @@ theorem Reachable.starts {cfg : PipelineConfig} {began : PipelineState} {ids : L
     · exact ih
     · exact ih.drive env _ _
   | clock env _ ih => exact ih.drive env _ _
+  | attach env _ ih => exact ih.drive env _ _
   | dueRecorded env _ ih => exact ih.drive env _ _
   | readNotices _ _ ih => exact ih.later rfl (Extends.same rfl rfl rfl rfl)
   | cancelTask env key reason _ _ ih => exact ih.cancelTask env key reason
@@ -1395,15 +1396,14 @@ theorem lifeRows_ask (cap : Option Nat) (attempt : Nat) (session : String) (same
   · rfl
   · exact congrArg List.length (Emitted.ask_rows_kept cap attempt session same log _).1
 
-/-- A state whose driver is attached and holds nothing, and in which no key has a `polled`
-entry. -/
-theorem rowsOk_fresh {cfg : PipelineConfig} (log : List QueueEvent) (s : PipelineState) (driver : s.driver = ({} : FlowDriverState).attach)
+/-- A state whose driver holds nothing, and in which no key has a `polled` entry. -/
+theorem rowsOk_fresh {cfg : PipelineConfig} (log : List QueueEvent) (s : PipelineState) (driver : s.driver = {})
     (polled : s.polled = []) (ended : s.LogsEnded) : RowsOk cfg log s := by
   have none_ : ∀ key, s.driver.resultsOf key = [] := fun key => by
     rw [driver]; rfl
   refine ⟨fun key => ⟨fun _ => ?_, fun r held => ?_⟩, fun key has => ?_, fun key _ mem => ?_, fun key r held => ?_,
     fun key r held => ?_, fun key has => ?_, ?_, ended, fun key r held => ?_⟩
-  · rw [driver]; simp [FlowDriverState.rowsGiven, FlowDriverState.attach]
+  · rw [driver]; simp [FlowDriverState.rowsGiven]
   · rw [none_] at held; cases held
   · rw [polled] at has; cases has
   · rw [driver] at mem; cases mem
@@ -1426,7 +1426,7 @@ theorem Reachable.rows {cfg : PipelineConfig} {began : PipelineState} {ids : Lis
     have old := ih reached (List.nodup_cons.mp (by simpa using apart) |>.2)
     have logOk := reachedRows.logOk apart
     rw [taskCall_called made] at logOk ⊢
-    exact RowsOk.drive cfg env _ ((old.same (t := { s with graph := (s.graphCall call decl unit asked after).1 })
+    exact RowsOk.drive cfg env _ ((old.same (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made })
       rfl rfl rfl rfl rfl).sameRows (FlowDriverState.add_frame _ _ _ _).toSameRows) logOk (List.suffix_refl _)
   | @refused _ _ s env call decl unit asked after why reached refused ih =>
     intro apart
@@ -1593,6 +1593,11 @@ theorem Reachable.rows {cfg : PipelineConfig} {began : PipelineState} {ids : Lis
     intro apart
     exact RowsOk.drive cfg env _
       ((ih reached apart).sameRows (FlowDriverState.DecidedOnly.frame (FlowDriverState.due_only _ _ _)).toSameRows)
+      (reachedRows.logOk apart) (List.suffix_refl _)
+  | attach env reached ih =>
+    intro apart
+    exact RowsOk.drive cfg env _
+      ((ih reached apart).sameRows (FlowDriverState.attach_frame _).toSameRows)
       (reachedRows.logOk apart) (List.suffix_refl _)
   | dueRecorded env reached ih =>
     intro apart

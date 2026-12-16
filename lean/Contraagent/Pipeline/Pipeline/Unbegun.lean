@@ -302,7 +302,7 @@ theorem UnrunAll.taskCall {cfg : PipelineConfig} {began s : PipelineState} (h : 
   unfold PipelineState.taskCall
   split
   · exact h.same rfl rfl rfl
-  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after).1 }) rfl rfl rfl).drive
+  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) rfl rfl rfl).drive
       (ended.same rfl rfl) env _ _
 
 theorem poll_logs (cfg : PipelineConfig) (s : PipelineState) (key : Key) :
@@ -389,6 +389,7 @@ theorem Reachable.unrunAll {cfg : PipelineConfig} {began : PipelineState} {ids :
     · exact ih
     · exact ih.drive reached.logsEnded env _ _
   | clock env reached ih => exact ih.drive reached.logsEnded env _ _
+  | attach env reached ih => exact ih.drive reached.logsEnded env _ _
   | dueRecorded env reached ih => exact ih.drive reached.logsEnded env _ _
   | readNotices _ _ ih => exact ih
   | cancelTask env key reason reached _ ih => exact ih.cancelTask reached.logsEnded env key reason

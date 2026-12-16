@@ -9,8 +9,10 @@ that waits for what nothing will answer would keep it going for ever; the driver
 flow calls (`closeStuck`) when nothing may answer them, and a key the driver gave the queue
 may answer one until its result was given.
 
-In every state a run reaches, once the queue holds no task (none queued, running or waiting
-to finish) and the driver keeps no result, no key is open (`Reachable.none_open`): the queue
+In every state a run reaches once the run attached the driver to the queue, for the queue's loop
+runs only from then on, once the queue holds no task (none queued, running or waiting to finish)
+and the driver keeps no result, no key is open (`Reachable.none_open`); before the attach the keys
+of the tasks flow code created wait in the driver's outbox, open: the queue
 accepted a task of every key the driver gave it (`Wired.queued`), a task the queue accepted is
 held or finished (`Contraagent.Reachable.idsOnce`), and the result of each task that finished
 reached the driver (`Wired.results`) and, kept no more, was given to the flow code, which makes
@@ -32,11 +34,11 @@ namespace Contraagent
 
 namespace PipelineState
 
-/-- Once the queue holds no task and the driver keeps no result, no key is open: every task the
-driver gave the queue has given its result to the flow code. -/
+/-- Once the run attached the driver, the queue holds no task and the driver keeps no result, no
+key is open: every task the driver gave the queue has given its result to the flow code. -/
 theorem Reachable.none_open {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup)
-    (queued : s.queue.queued = []) (running : s.queue.running = []) (settling : s.queue.settling = [])
+    (attached : s.driver.attached = true) (queued : s.queue.queued = []) (running : s.queue.running = []) (settling : s.queue.settling = [])
     (results : s.driver.results = []) (replayed : s.driver.replayed = []) : s.driver.«open» = [] := by
   have wired := h.wired apart
   have parts := h.components
@@ -46,7 +48,7 @@ theorem Reachable.none_open {cfg : PipelineConfig} {began : PipelineState} {ids 
     have mem : key ∈ s.driver.«open» := by rw [opened]; exact List.mem_cons_self
     obtain ⟨queuedKey, undone⟩ := FlowDriverState.open_queued parts.driver.keys mem
     have sent : key ∈ s.driver.sent := by
-      rw [← List.mem_reverse, parts.driver.sent_all wired.attached]
+      rw [← List.mem_reverse, parts.driver.sent_all attached]
       exact queuedKey
     obtain ⟨task, its, told⟩ := wired.queued key sent
     have accepted : 0 < acceptedOf task.id s.queue.log :=
@@ -79,19 +81,20 @@ theorem Reachable.none_open {cfg : PipelineConfig} {began : PipelineState} {ids 
       cases done
     | _ => simp at same
 
-/-- In a run whose queue holds no task and whose results and rows were all given, while a flow
-call runs and no callback is ready: the driver closes the flow calls, and after their turn,
+/-- In a run attached to its queue, whose queue holds no task and whose results and rows were all
+given, while a flow call runs and no callback is ready: the driver closes the flow calls, and after their turn,
 when none of their code creates a flow call or a task, no flow call runs. The queue's loop
 then ends. -/
 theorem Reachable.settles {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup)
+    (attached : s.driver.attached = true)
     (queued : s.queue.queued = []) (running : s.queue.running = []) (settling : s.queue.settling = [])
     (results : s.driver.results = []) (replayed : s.driver.replayed = []) (kept : s.driver.emittedKept = [])
     (alive : s.driver.alive = true) (deadlines : s.driver.deadlinePending = false) :
     (s.driver.closeStuck false).2 = true
       ∧ ∀ t, FlowDriverState.Unwinds (s.driver.closeStuck false).1 t → (t.endStuck false).alive = false := by
   have closes : (s.driver.closeStuck false).2 = true := by
-    have opened := h.none_open apart queued running settling results replayed
+    have opened := h.none_open apart attached queued running settling results replayed
     have runs : (s.driver.running == 0) = false := by
       unfold FlowDriverState.alive at alive
       have positive : s.driver.running > 0 := by simpa using alive

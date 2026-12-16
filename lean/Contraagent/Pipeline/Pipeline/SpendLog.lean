@@ -171,6 +171,7 @@ theorem Reachable.spend_induction {cfg : PipelineConfig} (Q : PipelineState → 
     · exact ih
     · exact framed reached ih (drive_frame cfg env _ _ _)
   | clock env reached ih => exact framed reached ih (drive_frame cfg env _ _ _)
+  | attach env reached ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | dueRecorded env reached ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | readNotices _ reached ih => exact framed reached ih ⟨rfl, rfl, fun _ runs => runs⟩
   | cancelTask env key reason reached _ ih => exact framed reached ih (cancelTask_frame cfg env _ key reason)

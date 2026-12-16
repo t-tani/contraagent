@@ -274,7 +274,8 @@ theorem CancelClosed.drive {cfg : PipelineConfig} {s : PipelineState} (h : Cance
   · refine CancelClosed.withQueue (s := (s.withDriver cfg env driver)) h reached (ended.same rfl rfl) env
       (QueueState.Arrived.extend _ _ _).toMoved ?_ once
     have grew := cancelEach_log cfg env
-      ((newer s.driver.sent driver.sent).filter (fun key => (s.cancelOf cfg key).isSome) ++ newer s.driver.cancels driver.cancels)
+      ((newer s.driver.sent driver.sent).filter (fun key => (s.cancelOf cfg key).isSome) ++ newer s.driver.cancels driver.cancels
+        ++ driver.toCancel.drop s.driver.toCancel.length)
       ((s.withDriver cfg env driver : PipelineState).withQueue cfg env
         (extend ((s.withDriver cfg env driver : PipelineState).queueEnv cfg env) s.queue
           (made.filter fun task => (newer s.driver.sent driver.sent).contains task.key)))
@@ -305,7 +306,7 @@ theorem CancelClosed.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : Ca
   split
   · intro _; exact h
   · intro once
-    exact CancelClosed.drive (s := { s with graph := (s.graphCall call decl unit asked after).1 }) h reached
+    exact CancelClosed.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) h reached
       (ended.same rfl rfl) env _ _ once
 
 /-- An answer and a change of the driver about the questions keep every marked task's notices log
@@ -479,6 +480,10 @@ theorem Reachable.cancel_closed {cfg : PipelineConfig} {began : PipelineState} {
     intro apart
     exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
       ((Reachable.clock env reached).queued_once apart)
+  | attach env reached ih =>
+    intro apart
+    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
+      ((Reachable.attach env reached).queued_once apart)
   | dueRecorded env reached ih =>
     intro apart
     exact (ih apart).drive reached.components.queue reached.logsEnded env _ _

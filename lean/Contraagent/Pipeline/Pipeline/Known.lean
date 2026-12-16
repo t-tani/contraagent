@@ -492,8 +492,9 @@ theorem graphCall_keeps (s : PipelineState) (call : Option FlowCallPath) (decl :
   exact List.mem_append_left _ held
 
 theorem OutcomeWaits.graphed {cfg : PipelineConfig} {s : PipelineState} (h : OutcomeWaits cfg s)
-    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
-    OutcomeWaits cfg { s with graph := (s.graphCall call decl unit asked after).1 } :=
+    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key)
+    (made : List Task := s.made) :
+    OutcomeWaits cfg { s with graph := (s.graphCall call decl unit asked after).1, made := made } :=
   h.quiet (fun _ => List.prefix_refl _) (List.prefix_refl _) rfl (.refl _) (graphCall_keeps s call decl unit asked after)
 
 /-- A wait for an outcome that flow code begins: the driver marks it only when the run does not know
@@ -523,7 +524,7 @@ theorem Reachable.outcomeWaits {cfg : PipelineConfig} {began : PipelineState} {i
   | start => exact fresh rfl rfl
   | @called _ _ s env call decl unit asked after node reached made _ ih =>
     rw [taskCall_called made]
-    have graphed := ih.graphed call decl unit asked after
+    have graphed := ih.graphed call decl unit asked after (env.task :: s.made)
     exact (Moves.driveQuiet env graphed.within (reached.logsEnded.same rfl rfl)
       (FlowDriverState.add_unawaited _ _ _ _) _).waits graphed
   | @refused _ _ s env call decl unit asked after why reached refused ih =>
@@ -582,6 +583,8 @@ theorem Reachable.outcomeWaits {cfg : PipelineConfig} {began : PipelineState} {i
         (FlowDriverState.DeadlineOnly.unawaited (FlowDriverState.deadline_only _ _ _ _)) _).waits ih
   | @clock _ _ s env reached ih =>
     exact (Moves.driveQuiet env ih.within reached.logsEnded (.of_eq (t := s.driver.tick env.now) rfl) _).waits ih
+  | @attach _ _ s env reached ih =>
+    exact (Moves.driveQuiet env ih.within reached.logsEnded (driver := s.driver.attach) (fun _ mem => mem) _).waits ih
   | @dueRecorded _ _ s env reached ih =>
     exact (Moves.driveQuiet env ih.within reached.logsEnded (.of_eq (t := s.driver.dueRecorded) rfl) _).waits ih
   | readNotices key reached ih => exact (Moves.readNotices ih.within key).waits ih
@@ -935,7 +938,7 @@ theorem Reachable.endsDecided {cfg : PipelineConfig} {began : PipelineState} {id
     intro apart
     have apart' : (ids.map (·.id)).Nodup := (List.nodup_cons.mp (by simpa using apart)).2
     rw [taskCall_called made]
-    exact EndsDecided.drive (s := { s with graph := (s.graphCall call decl unit asked after).1 }) env (ih apart')
+    exact EndsDecided.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) env (ih apart')
       reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
   | @refused _ _ s env call decl unit asked after why reached refused ih =>
     intro apart
@@ -993,6 +996,8 @@ theorem Reachable.endsDecided {cfg : PipelineConfig} {began : PipelineState} {id
     · exact ih apart
     · exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
   | clock env reached ih =>
+    intro apart; exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
+  | attach env reached ih =>
     intro apart; exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
   | dueRecorded env reached ih =>
     intro apart; exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
@@ -1185,7 +1190,7 @@ theorem Reachable.awaited_open {cfg : PipelineConfig} {began : PipelineState} {i
   obtain ⟨_, graphed, _⟩ := h.outcomeWaits.waits waiter mem
   obtain ⟨node, inGraph, its⟩ := List.mem_map.mp graphed
   have queuedKey : waiter.2.1 ∈ s.driver.queuedKeys := by
-    rw [← parts.driver.sent_all wired.attached, List.mem_reverse, ← its]
+    rw [← its]
     exact wired.held node inGraph
   refine FlowDriverState.open_of_queued parts.driver.keys (.inl queuedKey) ?_
   cases done : s.driver.isDone waiter.2.1 with

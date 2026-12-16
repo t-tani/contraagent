@@ -484,7 +484,8 @@ theorem LogsEnded.taskCall {s : PipelineState} (h : s.LogsEnded) (cfg : Pipeline
   unfold PipelineState.taskCall
   split
   · exact h.same rfl rfl
-  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after).1 }) rfl rfl).drive cfg env _ _
+  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) rfl rfl).drive
+      cfg env _ _
 
 theorem LogsEnded.poll {s : PipelineState} (h : s.LogsEnded) (cfg : PipelineConfig) (key : Key) :
     (s.poll cfg key).LogsEnded := by
@@ -996,7 +997,9 @@ theorem Components.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : Comp
   unfold PipelineState.taskCall
   split
   · exact graphed
-  · exact graphed.drive env (h.driver.add _ _ _) _
+  · exact (show Components cfg { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made } from
+      ⟨h.queue, h.driver, .called _ _ _ _ _ _ h.graph, h.notices, h.emitted, h.noticesLogs, h.emittedLogs⟩).drive env
+      (h.driver.add _ _ _) _
 
 /-- The emit of a row under the cap of the key's kind is one the emitted rows reach under that
 cap. -/
@@ -1277,7 +1280,7 @@ of a cut append that the resume reads is one a change the run makes appends. -/
 theorem Components.resume {cfg : PipelineConfig} {s : PipelineState} (h : Components cfg s) (env : PipelineEnv)
     (appending : Option TaskResult) (cut : s.CutWrites cfg env appending) : Components cfg (s.resume cfg env appending) := by
   obtain ⟨noticesOnce, emittedOnce, noticesValid, emittedValid, _⟩ := cut
-  refine ⟨.start, .attach .start, .empty, fun key => ?_, fun key => ?_, fun key => ?_, fun key => ?_⟩
+  refine ⟨.start, .start, .empty, fun key => ?_, fun key => ?_, fun key => ?_, fun key => ?_⟩
   · have before : Notices.Reachable (s.noticesOf cfg key ++ cutRow cfg.noticeFormat env.noticesCut key) := by
       rcases cutRow_cases cfg.noticeFormat env.noticesCut key with none | ⟨row, one⟩
       · rw [none, List.append_nil]; exact h.notices key
@@ -1349,7 +1352,7 @@ theorem Reachable.components {cfg : PipelineConfig} {began : PipelineState} {ids
     {s : PipelineState} (h : Reachable cfg began ids s) : Components cfg s := by
   induction h with
   | start =>
-    exact ⟨.start, .attach .start, .empty, fun _ => .empty, fun _ => .now, fun _ => ⟨rfl, [], .start⟩,
+    exact ⟨.start, .start, .empty, fun _ => .empty, fun _ => .now, fun _ => ⟨rfl, [], .start⟩,
       fun _ => ⟨rfl, [], .start⟩⟩
   | called env call decl unit asked after _ _ _ _ ih => exact ih.taskCall env call decl unit asked after
   | refused env call decl unit asked after _ _ _ ih => exact ih.taskCall env call decl unit asked after
@@ -1361,6 +1364,7 @@ theorem Reachable.components {cfg : PipelineConfig} {began : PipelineState} {ids
   | cancelled env call _ ih => exact ih.drive env (ih.driver.cancelled call) _
   | ended env call how _ ih => exact ih.drive env (ih.driver.ended call how) _
   | closeStuck env ready _ ih => exact ih.drive env (ih.driver.closeStuck ready) _
+  | attach env _ ih => exact ih.drive env ih.driver.attach _
   | endStuck env ready _ ih => exact ih.drive env (ih.driver.endStuck ready) _
   | cancelRest env _ ih => exact ih.drive env ih.driver.cancelRest _
   | closeRest env _ ih => exact ih.drive env ih.driver.closeRest _

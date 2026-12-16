@@ -83,13 +83,13 @@ theorem cancelTask_first (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipelin
     rw [cancelOf_appended s log.ended key reason (by simpa using recorded)]
     rfl
 
-/-- A cancel whose row cannot be written leaves the run as it was, and the code that asked for it
-gets an error. -/
+/-- A cancel that is not late, and whose row cannot be written, leaves the run as it was, and the code
+that asked for it gets an error. -/
 theorem cancelTask_failed (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String)
-    (held : s.resultHeld key = false) (none_ : s.cancelOf cfg key = none) (going : s.stopping = false)
+    (timely : s.late cfg env key = false) (none_ : s.cancelOf cfg key = none) (going : s.stopping = false)
     (fails : env.cancelFails key = true) : s.cancelTask cfg env key reason = (s, .failed) := by
   unfold cancelTask
-  simp [held, none_, going, fails]
+  simp [timely, none_, going, fails]
 
 /-- While the run stops, a cancel appends no row and tells the queue nothing, but of a key whose row the
 log holds already, which it tells the queue of. -/
@@ -99,7 +99,7 @@ theorem cancelTask_stopping (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipe
       ∧ ((s.cancelOf cfg key).isSome = false → (s.cancelTask cfg env key reason).1 = s) := by
   unfold cancelTask
   cases recorded : (s.cancelOf cfg key).isSome
-  · cases held : s.resultHeld key
+  · cases held : s.late cfg env key
     · simp only [Bool.false_eq_true, ↓reduceIte, stopping]
       exact ⟨trivial, fun _ => trivial⟩
     · simp only [Bool.false_eq_true, ↓reduceIte]
@@ -113,7 +113,7 @@ theorem cancelTask_late (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipeline
     (unrecorded : s.cancelOf cfg key = none) (held : s.resultHeld key = true) :
     s.cancelTask cfg env key reason = (s, .late) := by
   unfold cancelTask
-  simp [unrecorded, held]
+  simp [unrecorded, late, held]
 
 /-- The reply to a cancel of a key the cancels log has a row of depends on that alone: it is `recorded`,
 and the run tells the queue, whatever the driver holds, whether the run stops, and whatever the outside
@@ -269,7 +269,7 @@ theorem Reachable.cancels_grow {cfg : PipelineConfig} {began : PipelineState} {i
   | start => exact List.prefix_refl _
   | @called _ _ s env call decl unit asked after node reached made _ ih =>
     rw [taskCall_called made]
-    exact ih.trans (drive_grows (s := { s with graph := (s.graphCall call decl unit asked after).1 }) env
+    exact ih.trans (drive_grows (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) env
       (reached.cancelsOk.same rfl) _ _)
   | @refused _ _ s env call decl unit asked after why _ refused ih =>
     rw [taskCall_refused refused]; exact grown_same ih rfl
@@ -318,17 +318,18 @@ theorem giveUp_cancels (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineS
 
 /-- A call of the driver that gives the queue no task and cancels none appends no row. -/
 theorem drive_quiet_cancels (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (driver : FlowDriverState)
-    (made : List Task) (sent : driver.sent = s.driver.sent) (cancels : driver.cancels = s.driver.cancels) :
+    (made : List Task) (sent : driver.sent = s.driver.sent) (cancels : driver.cancels = s.driver.cancels)
+    (toCancel : driver.toCancel = s.driver.toCancel) :
     (s.drive cfg env driver made).cancels = s.cancels := by
   unfold PipelineState.drive
   dsimp only
-  rw [sent, cancels, newer_same, newer_same]
+  rw [sent, cancels, toCancel, newer_same, newer_same, List.drop_length]
   exact withQueue_cancels cfg env _ _
 
 /-- The cancel of every flow call as the run is over (`_cancel_rest`) appends no row. -/
 theorem cancelRest_cancels (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) :
     (s.drive cfg env s.driver.cancelRest).cancels = s.cancels :=
-  drive_quiet_cancels cfg env s _ [] rfl rfl
+  drive_quiet_cancels cfg env s _ [] rfl rfl rfl
 
 /-! ## The queue's cancel of a key: what it marks -/
 
@@ -467,7 +468,7 @@ theorem Reachable.marked_recorded {cfg : PipelineConfig} {began : PipelineState}
   | start => intro e mem; cases mem
   | @called _ _ s env call decl unit asked after node reached made _ ih =>
     rw [taskCall_called made]
-    exact Marked.drive (s := { s with graph := (s.graphCall call decl unit asked after).1 }) ih
+    exact Marked.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) ih
       (reached.cancelsOk.same rfl) reached.components.queue env _ _
   | @refused _ _ s env call decl unit asked after why _ refused ih =>
     rw [taskCall_refused refused]; exact ih.same rfl rfl
@@ -585,7 +586,7 @@ theorem taskCall_stopped (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipelin
   unfold taskCall
   split
   · exact ⟨rfl, stopping⟩
-  · exact drive_stopped cfg env { s with graph := (s.graphCall call decl unit asked after).1 } _ _ stopping
+  · exact drive_stopped cfg env { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made } _ _ stopping
 
 /-- `t` stops when `s` does, and holds the cancels log that the run's stop found as `s` does. -/
 def SameStop (s t : PipelineState) : Prop :=
@@ -646,7 +647,7 @@ theorem taskCall_sameStop (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipeli
   unfold taskCall
   split
   · exact ⟨rfl, rfl⟩
-  · exact drive_sameStop cfg env { s with graph := (s.graphCall call decl unit asked after).1 } _ _
+  · exact drive_sameStop cfg env { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made } _ _
 
 /-- A step from `s` to `t` that keeps whether the run stops and the log its stop found, and that
 appends no cancel row while the run stops, keeps the cancels log as the stop found it. -/

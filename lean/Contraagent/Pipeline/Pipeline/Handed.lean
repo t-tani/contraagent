@@ -886,7 +886,7 @@ theorem KeptLife.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : KeptLi
   unfold PipelineState.taskCall
   split
   · exact ⟨h.same rfl rfl rfl rfl, logged⟩
-  · exact KeptLife.drive (s := { s with graph := (s.graphCall call decl unit asked after).1 }) (h.same rfl rfl rfl rfl)
+  · exact KeptLife.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) (h.same rfl rfl rfl rfl)
       logged reached env _ _
 
 /-- A task's end, as its runner returned it, when an outcome that is ok has a stop the queue
@@ -1063,6 +1063,8 @@ theorem Reachable.keptLife {cfg : PipelineConfig} {began : PipelineState} {ids :
     · exact ih start apart
     · exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | clock env reached ih =>
+    intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
+  | attach env reached ih =>
     intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | dueRecorded env reached ih =>
     intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _

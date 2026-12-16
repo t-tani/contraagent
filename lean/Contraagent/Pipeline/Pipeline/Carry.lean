@@ -675,7 +675,7 @@ theorem CarriedKept.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : Car
   unfold PipelineState.taskCall
   split
   · exact h.same rfl rfl rfl rfl
-  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after).1 }) rfl rfl rfl rfl).drive
+  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) rfl rfl rfl rfl).drive
       env _ _
 
 theorem readNotices_fields (s : PipelineState) (cfg : PipelineConfig) (key : Key) :
@@ -781,6 +781,7 @@ theorem Reachable.carriedKept {cfg : PipelineConfig} {began : PipelineState} {id
     · exact ih
     · exact ih.drive env _ _
   | clock env _ ih => exact ih.drive env _ _
+  | attach env _ ih => exact ih.drive env _ _
   | dueRecorded env _ ih => exact ih.drive env _ _
   | readNotices key _ ih => exact ih.readNotices key
   | cancelTask env key reason _ _ ih => exact ih.cancelTask env key reason
