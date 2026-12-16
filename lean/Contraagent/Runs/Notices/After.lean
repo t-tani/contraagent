@@ -221,7 +221,7 @@ theorem After.reopen {G L : List NoticeRow} (h : After G L) : After G (reopen L)
 
 theorem After.ask {G L : List NoticeRow} (h : After G L) (session : String) : After G (ask session L).1 := by
   rw [(ask_take session L).1]
-  exact h.take session .asked
+  exact h.take session .read
 
 theorem After.sendAnswer {G L : List NoticeRow} (h : After G L) (life question : Nat) (text : String) (ended : Bool) :
     After G (sendAnswer life question text ended L).1 := by

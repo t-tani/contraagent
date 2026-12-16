@@ -123,7 +123,7 @@ theorem FlowHeld.take {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c) (ses
 theorem FlowHeld.ask {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c) (session : String) :
     FlowHeld B (Notices.ask session L).1 c := by
   rw [(Notices.ask_take session L).1]
-  exact h.take session .asked
+  exact h.take session .read
 
 theorem FlowHeld.send {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c) (sender : NoticeSender) (text : String)
     (maxNotices maxLength : Option Nat) : FlowHeld B (Notices.send sender text maxNotices maxLength L).1 c := by

@@ -47,7 +47,7 @@ points: as its first round begins (`start`, with the prompt), as a later round o
 (`resume`, with that round's prompt), at a turn's end (`turn`, by the hook of its coding
 agent that runs after a turn's tool calls, before the next model call) and when the agent
 would stop (`final`: a notice handed then keeps the agent working). A Python task's attempt
-is its session: it is handed them when its function asks (`ask`, at `asked`), and its
+is its session: it is handed them when its function reads them (`ask`, at `read`), and its
 iteration ends once the current life ended. Once the current life ended, nothing is sent or
 handed in it.
 
@@ -113,7 +113,7 @@ from contraagent._internal.runs import files, layout, times
 from contraagent._internal.runs.files import append_lines, append_or_none, folder_locked, read_rows
 
 #: Where in a session a notice is handed.
-Point = Literal["start", "resume", "turn", "final", "asked"]
+Point = Literal["start", "resume", "turn", "final", "read"]
 POINTS: tuple[Point, ...] = get_args(Point)
 #: Who sent a notice: a person, with `contraagent notice send`, or flow code.
 Sender = Literal["person", "flow"]
@@ -557,9 +557,9 @@ def take(log: str | os.PathLike[str], session: str, point: Point) -> list[Notice
 
 def ask(log: str | os.PathLike[str], session: str) -> tuple[list[Notice], bool]:
     """One round of a Python task's iteration over its notices (`ask`): hand the task's attempt
-    `session` the notices it was not handed yet, at `asked`, and whether the iteration ends,
+    `session` the notices it was not handed yet, at `read`, and whether the iteration ends,
     which it does once the current life ended."""
-    return _hand(Path(log), session, "asked")
+    return _hand(Path(log), session, "read")
 
 
 def notified(log: str | os.PathLike[str]) -> bool:

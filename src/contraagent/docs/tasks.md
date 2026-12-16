@@ -1761,7 +1761,7 @@ changed or what is wanted.
 The run directory holds each task's notices in `notices/<key>.jsonl`, whose lines
 `notices.schema.json` describes: each notice, each refused notice of flow code, and each
 time a session was handed some, with the session and the point (`start`, `resume`, `turn`,
-`final` or `asked`). The monitor lists them on the task's page, each with who sent it and
+`final` or `read`). The monitor lists them on the task's page, each with who sent it and
 where it was handed or why it was not sent, and a relay ships them to a hub with the
 run's other logs. A notice counts as handed once a hook of the coding agent took it; whether the model
 followed it, the records do not say. The notices of a task are kept by life: a life begins as

@@ -625,7 +625,7 @@ theorem Reachable.answersOk {cfg : PipelineConfig} {began : PipelineState} {ids 
   | ask key session reached _ _ ih =>
     refine ih.frame (AnswerFrame.withNotices reached.logsEnded key _ (Notices.ask_grows session) ?_)
     rw [(Notices.ask_take session _).1]
-    exact take_noAnswer session .asked _
+    exact take_noAnswer session .read _
   | emit key attempt session reached _ _ ih =>
     exact ih.frame (AnswerFrame.withEmitted reached.logsEnded key _ (Emitted.emit_prefix _ attempt session)
       fun life is => emit_keeps _ attempt session _ life (lifeOf_current is))
@@ -1346,7 +1346,7 @@ theorem Reachable.answersDriven {cfg : PipelineConfig} {began : PipelineState} {
   | ask key session reached _ _ ih =>
     refine ih.frame reached.answersOk (AnswerFrame.withNotices reached.logsEnded key _ (Notices.ask_grows session) ?_) rfl
     rw [(Notices.ask_take session _).1]
-    exact take_noAnswer session .asked _
+    exact take_noAnswer session .read _
   | emit key attempt session reached _ _ ih =>
     exact ih.frame reached.answersOk (AnswerFrame.withEmitted reached.logsEnded key _ (Emitted.emit_prefix _ attempt session)
       fun life is => emit_keeps _ attempt session _ life (lifeOf_current is)) rfl

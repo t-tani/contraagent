@@ -852,13 +852,13 @@ theorem send_reopen (sender : NoticeSender) (text : String) (log : List NoticeRo
   unfold Notices.reopen
   split <;> simp [sentCount]
 
-/-- A round of a Python task's iteration hands what a take at `asked` hands. -/
+/-- A round of a Python task's iteration hands what a take at `read` hands. -/
 theorem ask_take (session : String) (log : List NoticeRow) :
-    (ask session log).1 = (take session .asked log).1 ∧ (ask session log).2.1 = (take session .asked log).2 := by
+    (ask session log).1 = (take session .read log).1 ∧ (ask session log).2.1 = (take session .read log).2 := by
   unfold ask
   split
   · rename_i ended
-    simp [take_closed log session .asked ended]
+    simp [take_closed log session .read ended]
   · simp
 
 /-- The iteration of a Python task ends exactly when the current life ended. -/
@@ -879,7 +879,7 @@ theorem ask_close (session : String) (log : List NoticeRow) : (ask session (clos
 
 theorem Reachable.ask {log : List NoticeRow} (h : Reachable log) (session : String) : Reachable (ask session log).1 := by
   rw [(ask_take session log).1]
-  exact .take log session .asked h
+  exact .take log session .read h
 
 /-- Notices keep a session's agent working, when it would stop, at most once for each notice
 sent: a take at `final` that hands nothing lets the agent stop. -/

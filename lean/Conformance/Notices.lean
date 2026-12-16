@@ -54,7 +54,7 @@ def pointOf : String → NoticePoint
   | "start" => .start
   | "resume" => .resume
   | "turn" => .turn
-  | "asked" => .asked
+  | "read" => .read
   | _ => .final
 
 def pointName : NoticePoint → String
@@ -62,7 +62,7 @@ def pointName : NoticePoint → String
   | .resume => "resume"
   | .turn => "turn"
   | .final => "final"
-  | .asked => "asked"
+  | .read => "read"
 
 def senderOf : Option String → NoticeSender
   | some "flow" => .flow

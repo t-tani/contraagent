@@ -596,7 +596,7 @@ class NoticesHanded(RecordModel):
     session: str = Field(description="the session that was handed them: of an agent task, one session of its coding agent")
     point: Point = Field(
         description="where: `start` and `resume` with a round's prompt, `turn` after a turn's tool calls, "
-        "`final` as the agent would stop, `asked` by a Python task's `contraagent.notices()`"
+        "`final` as the agent would stop, `read` as a Python task read them (`contraagent.notices()`)"
     )
     at: str = _at()
 

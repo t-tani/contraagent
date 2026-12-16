@@ -220,7 +220,7 @@ def test_a_python_task_s_iteration_ends_once_its_life_ended(tmp_path):
     notices.reopen(log)
     handed, ended = notices.ask(log, "1.b")  # the attempt of the new life is handed the person's notices
     assert [n.number for n in handed] == [0, 1] and not ended
-    assert [h.point for h in notices.read(log).handings] == ["asked", "asked"]
+    assert [h.point for h in notices.read(log).handings] == ["read", "read"]
 
 
 def test_notified_counts_flow_code_s_notices_of_the_current_life(tmp_path):

@@ -70,8 +70,8 @@ export function handedText(point: string): string {
       });
     case 'final':
       return msg('handed as the agent was about to stop');
-    case 'asked':
-      return msg('handed as the task asked', { desc: 'A notice a Python task read (contraagent.notices())' });
+    case 'read':
+      return msg('handed as the task read them', { desc: 'A notice a Python task read (contraagent.notices())' });
     default:
       return msg(str`handed at ${point}`);
   }

@@ -179,7 +179,7 @@ theorem take_quiet (session : String) (point : NoticePoint) (log : List NoticeRo
 theorem ask_quiet (session : String) (log : List NoticeRow) :
     ∃ rows, (Notices.ask session log).1 = log ++ rows ∧ QuietRows rows := by
   rw [(Notices.ask_take session log).1]
-  exact take_quiet session .asked log
+  exact take_quiet session .read log
 
 theorem send_quiet (sender : NoticeSender) (text : String) (maxNotices maxLength : Option Nat) (log : List NoticeRow) :
     ∃ rows, (Notices.send sender text maxNotices maxLength log).1 = log ++ rows ∧ QuietRows rows := by
