@@ -2,7 +2,8 @@
 
 `tests/fixtures/agy/<version>/` holds a launch (`json.jsonl`), a launch that resumed its
 conversation (`resume.jsonl`) and one whose task denied a command (`denied.jsonl`), slimmed
-by `fixtures/agy/record.py`. A newer agy gets a new directory recorded the same way; the
+by `fixtures/agy/record.py`; 1.5.30 also a launch that started one subagent (`subagent.jsonl`)
+and the subagent's transcript (`subagent-transcript.jsonl`). A newer agy gets a new directory recorded the same way; the
 tests run on every recording. The refusals below are what agy 1.5.9 printed in live runs.
 """
 
@@ -12,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from contraagent._internal.backends.agy import hooks as agy_hooks
-from contraagent._internal.backends.agy.wire import StreamReader, call_usage, normalize_event, resets_in
+from contraagent._internal.backends.agy.wire import StreamReader, call_usage, normalize_event, resets_in, transcript_calls
 from contraagent._internal.backends.streams import normalize_stream_line
 from contraagent.backends import AgyBackend, Launch, LaunchResult, LimitsWatch, Stop
 from contraagent.config import Limits
@@ -185,11 +186,36 @@ def test_the_answer_is_the_last_response_that_has_text():
     assert r.result_text == '{"title": "x"}\n' and r.num_turns == 3 and r.tool_uses == {"read_file": 1}
 
 
-def test_a_step_of_another_conversation_is_a_subagent_s_call_but_no_turn_and_no_tool_call_of_the_launch():
-    """A subagent runs in a conversation of its own, whose steps come on the same wire (synthetic:
-    agy's documented `stream-json` form, https://antigravity.google/docs/cli/headless/; no
-    recording runs a subagent yet). Its responses' tokens are the launch's calls; agy reports no
-    cost, with a subagent or without."""
+def test_a_recorded_subagent_s_steps_do_not_show_and_its_calls_are_in_its_transcript():
+    """agy 1.5.30's `subagent` recording: the `subagent` step names the conversation the
+    subagent ran in, and the wire prints none of that conversation's steps; the result's
+    tokens are the launch's own responses'. The subagent's response is in its transcript,
+    which `AgyBackend.exchange` reads once the launch ended. agy reports no cost."""
+    evs = events("1.5.30", "subagent")
+    launch = evs[0]["conversation_id"]
+    (sub,) = {
+        s["subagent_info"]["subagents"][0]["conversation_id"] for s in (e["step_update"] for e in evs[1:-1]) if s["step_type"] == "subagent"
+    }
+    assert {e["step_update"]["conversation_id"] for e in evs if e["event"] == "step_update"} == {launch} != {sub}
+    fold = StreamReader()
+    for ev in evs:
+        fold.feed_line(json.dumps(ev))
+    assert fold.subagents == [sub]
+    r = fold.result(LAUNCH, "agy", exit_code=0, killed=None)
+    total = evs[-1]["result"]["usage"]
+    assert r.ok and r.result_text.endswith("done\n") and r.num_turns == 3 and r.tool_uses == {} and r.cost_usd is None
+    assert (sum(c.input for c in r.usage.calls), sum(c.output for c in r.usage.calls)) == (total["input_tokens"], total["output_tokens"])
+    (answer,) = [e for e in events("1.5.30", "subagent-transcript") if e["type"] == "PLANNER_RESPONSE"]
+    calls = transcript_calls(FIXTURES / "1.5.30" / "subagent-transcript.jsonl")
+    assert [(c.model, c.input, c.cache_read, c.output) for c in calls] == [
+        (answer["model"], answer["input_tokens"], answer["cache_read_tokens"], answer["output_tokens"])
+    ]
+    assert transcript_calls(FIXTURES / "1.5.30" / "none.jsonl") == []
+
+
+def test_a_step_of_another_conversation_is_no_turn_no_tool_call_and_no_call_of_the_launch():
+    """Should the wire print a subagent's steps (synthetic: agy 1.5.30 prints none), its calls
+    still come from its transcript alone."""
     evs = [
         init(),
         step(1, "agent_response", usage=usage(10, 5)),
@@ -200,7 +226,7 @@ def test_a_step_of_another_conversation_is_a_subagent_s_call_but_no_turn_and_no_
         result(),
     ]
     r = read(evs)
-    assert r.num_turns == 2 and r.tool_uses == {} and [c.input for c in r.usage.calls] == [10, 900, 11]
+    assert r.num_turns == 2 and r.tool_uses == {} and [c.input for c in r.usage.calls] == [10, 11]
     assert r.result_text == "ok" and r.cost_usd is None
 
 

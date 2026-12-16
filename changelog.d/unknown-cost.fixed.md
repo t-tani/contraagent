@@ -10,6 +10,7 @@ counts the rounds that reported none in a new `cost_unknown` (`LaunchResult`, `H
 launch rows, `RunReport.summary`, the monitor's `RunSummary`, `ModelUsage`, `TrendTotals`,
 `TrendKind` and `TrendRun`); with any, `cost_usd` is a lower bound. The monitor shows such a cost as
 "not reported", or the known part with the number of rounds not reported. A launch's cost holds its
-subagents': omp's `task` results and opencode's child sessions where its output shows them (else
-the cost is not known); agy's other conversations and Codex's child threads add their tokens. A
+subagents': Claude Code's result and omp's `task` results hold them, opencode's child sessions
+and omp's subagents in the background make the cost not known, and the transcripts of agy's
+subagents and the rollout files of Codex's child threads add their tokens. A
 backend's reader says that a launch's cost is not known with `EventFold.add_cost(None)`.

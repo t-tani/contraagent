@@ -4,7 +4,8 @@
 (read a file, run `echo hi`, one `web_search`, reply "done") and slimmed (long strings cut,
 paths replaced) by `fixtures/omp/record.py`, and `stop.jsonl`, a launch whose plugin's stop
 hook objected once and whose task denied a command. A newer omp gets a new directory recorded the
-same way; the tests run on every recording.
+same way; the tests run on every recording. `task.jsonl` and `background.jsonl` (omp 19.6.0)
+are launches that ran one subagent, in the `task` call and in the background.
 """
 
 import json
@@ -304,8 +305,8 @@ def usage(cost: float, **fields) -> dict:
 
 
 def task_end(details: dict | None) -> dict:
-    """The end of a `task` call (synthetic: omp 19.6.0, `docs/tools/task.md` and
-    `src/task/task-details.ts`; no recording runs a subagent yet)."""
+    """The end of a `task` call (synthetic: omp 19.6.0, `src/task/task-details.ts`), for the
+    results no recording has."""
     result: dict = {"content": [{"type": "text", "text": "Spawned."}]}
     if details is not None:
         result["details"] = details
@@ -317,30 +318,59 @@ def with_task(version: str, details: dict | None):
     return read_events([*evs[:-1], task_end(details), evs[-1]]), sum(call_costs(evs))
 
 
+def task_details(evs: list[dict]) -> dict:
+    (end,) = [e for e in evs if e["type"] == "tool_execution_end" and e["toolName"] == "task"]
+    return end["result"]["details"]
+
+
+def test_a_recorded_subagent_s_cost_is_in_its_task_call_s_result():
+    """omp 19.6.0 ran the `task` recording's subagent in the call (a project agent that blocks):
+    the call's result gives what it used, summed over the call's spawns (`details.usage`) and
+    for each (`details.results[].usage`). The launch costs its own calls and that; its calls
+    are its own, as the result gives the subagent's tokens summed, not by call."""
+    evs = events("19.6.0", "task")
+    details = task_details(evs)
+    (spawn,) = details["results"]
+    assert "async" not in details and spawn["usage"] == details["usage"] and details["usage"]["cost"]["total"] > 0
+    result = read_events(evs)
+    assert result.cost_usd == round(sum(call_costs(evs)) + details["usage"]["cost"]["total"], 6)
+    assert result.ok and result.tool_uses == {"task": 1} and len(result.usage.calls) == len(call_costs(evs)) == 2
+
+
+def test_a_recorded_subagent_in_the_background_makes_the_launch_s_cost_unknown():
+    """omp 19.6.0's `-p` ran the `background` recording's subagent in the background: the `task`
+    call's result says so (`details.async`) and gives no usage, and the agent then waited for it
+    with the `wait` tool, whose result gives none either. The launch's own calls report their
+    costs, and its cost is unknown."""
+    evs = events("19.6.0", "background")
+    details = task_details(evs)
+    assert details["async"]["state"] == "running" and "usage" not in details and details["results"] == []
+    (wait,) = [e for e in evs if e["type"] == "tool_execution_end" and e["toolName"] == "wait"]
+    assert [job["status"] for job in wait["result"]["details"]["jobs"]] == ["completed"] and "usage" not in json.dumps(wait)
+    assert all(cost > 0 for cost in call_costs(evs))
+    result = read_events(evs)
+    assert result.cost_usd is None and result.ok and result.tool_uses == {"task": 1, "wait": 1}
+    assert len(result.usage.calls) == len(call_costs(evs)) == 3
+
+
 @pytest.mark.parametrize("version", VERSIONS)
-def test_a_subagent_s_cost_is_in_its_task_call_s_result(version):
-    """A `task` call that ran its spawns inline sums their usage in `details.usage`, and gives
-    each spawn's in `details.results[].usage`."""
+def test_a_task_call_s_result_with_no_sum_costs_the_sum_of_its_spawns(version):
     spawns = [{"id": "a", "usage": usage(0.01)}, {"id": "b", "usage": usage(0.02)}]
-    result, own = with_task(version, {"results": spawns, "totalDurationMs": 1, "usage": usage(0.03)})
-    assert result.cost_usd == round(own + 0.03, 6) and len(result.usage.calls) == 2
     result, own = with_task(version, {"results": spawns, "totalDurationMs": 1})
-    assert result.cost_usd == round(own + 0.03, 6)
+    assert result.cost_usd == round(own + 0.03, 6) and len(result.usage.calls) == 2
 
 
 @pytest.mark.parametrize("version", VERSIONS)
 @pytest.mark.parametrize(
     "details",
     [
-        # A background spawn: its result comes after the call's, and carries no usage on this wire.
-        {"results": [], "totalDurationMs": 1, "async": {"state": "running", "jobId": "a", "type": "task"}},
         {"results": [], "totalDurationMs": 1},
         {"results": [{"id": "a"}], "totalDurationMs": 1},
         {"results": [{"id": "a", "usage": usage(0.01, tokensMissing=True)}], "totalDurationMs": 1},
         {"results": [], "totalDurationMs": 1, "usage": usage(0)},
         None,
     ],
-    ids=["background", "no-spawn", "no-usage", "tokens-missing", "zero", "no-details"],
+    ids=["no-spawn", "no-usage", "tokens-missing", "zero", "no-details"],
 )
 def test_a_subagent_whose_cost_its_task_call_does_not_give_makes_the_launch_s_cost_unknown(version, details):
     result, _ = with_task(version, details)

@@ -1,7 +1,8 @@
 """Claude Code's event wire, read from recordings of a real Claude Code (`--output-format stream-json`).
 
 `tests/fixtures/claude/<version>/json.jsonl` holds one launch (read a file, run `echo hi`,
-reply "done"), slimmed by `fixtures/claude/record.py`. A newer Claude Code gets a new
+reply "done"), slimmed by `fixtures/claude/record.py`; 2.1.347 holds the recorder's other
+scenarios (`turns.jsonl`, `killed.jsonl`, `task.jsonl`). A newer Claude Code gets a new
 directory recorded the same way; the tests run on every recording. A recording also checks
 `READ_FIELDS`: each field it names is on every event of its kind there.
 """
@@ -114,14 +115,59 @@ def result_event(evs: list[dict]) -> dict:
 @pytest.mark.parametrize("version", VERSIONS)
 def test_a_launch_costs_what_its_result_reports_its_subagents_included(version):
     """Claude Code's `total_cost_usd` holds a subagent's cost too
-    (https://code.claude.com/docs/en/agent-sdk/cost-tracking): a subagent's response adds its
-    tokens and nothing to the cost."""
+    (https://code.claude.com/docs/en/agent-sdk/cost-tracking): a subagent's response, should
+    the stream show one (synthetic: 2.1.347 shows none), adds its tokens and nothing to the cost."""
     evs = events(version)
     assert read(evs).cost_usd == result_event(evs)["total_cost_usd"] > 0
     usage = {"input_tokens": 100, "output_tokens": 10}
     sub = {"type": "assistant", "parent_tool_use_id": "toolu_1", "message": {"id": "sub", "content": [], "usage": usage}}
     result = read([*evs[:-1], sub, evs[-1]])
     assert result.cost_usd == result_event(evs)["total_cost_usd"] and len(result.usage.calls) == 3
+
+
+def scenario(name: str) -> list[dict]:
+    """A scenario of the recorder other than `json` (Claude Code 2.1.347)."""
+    return [json.loads(line) for line in (FIXTURES / "2.1.347" / f"{name}.jsonl").read_text().splitlines() if line.strip()]
+
+
+def test_a_recorded_launch_stopped_by_its_max_turns_costs_what_its_result_reports():
+    """Claude Code 2.1.347 ends a launch past `--max-turns` with an `error_max_turns` result
+    (not `error_during_execution`), which reports what it spent."""
+    evs = scenario("turns")
+    res = result_event(evs)
+    assert res["subtype"] == "error_max_turns" and res["total_cost_usd"] > 0
+    result = read(evs)
+    assert result.stop is Stop.MAX_TURNS and result.cost_usd == res["total_cost_usd"] and len(result.usage.calls) == 1
+
+
+def test_a_recorded_launch_stopped_before_its_result_has_an_unknown_cost():
+    """Claude Code 2.1.347, sent SIGTERM (as contraagent stops a launch) once its first
+    response arrived, ends with no `result`: its responses show, and its cost is unknown."""
+    evs = scenario("killed")
+    assert not [e for e in evs if e["type"] == "result"] and [e for e in evs if e["type"] == "assistant"]
+    reader = StreamReader(Limits())
+    reader.read("".join(json.dumps(e) + "\n" for e in evs).encode())
+    result = reader.result(LAUNCH, "claude", exit_code=-15, killed=Stop.TIMEOUT)
+    assert result.stop is Stop.TIMEOUT and result.cost_usd is None and len(result.usage.calls) == 1
+    assert result.usage.calls[0].context > 0
+
+
+def test_a_recorded_subagent_s_cost_is_in_the_result_s_and_its_responses_do_not_show():
+    """Claude Code 2.1.347's `task` recording: the stream shows the `Agent` call and the prompt
+    it gave the subagent, none of the subagent's responses; the result's `total_cost_usd` and
+    `modelUsage` hold the subagent's spend, its `usage` the launch's own responses'. The
+    launch's cost is the result's; its calls are its own."""
+    evs = scenario("task")
+    res = result_event(evs)
+    assert not [e for e in evs if e["type"] == "assistant" and e.get("parent_tool_use_id")]
+    assert res["subagent_stats"]["completed"] == 1
+    (model,) = res["modelUsage"].values()
+    assert model["costBasis"] == "list" and model["costUSD"] == res["total_cost_usd"] > 0
+    assert model["cacheCreationInputTokens"] > res["usage"]["cache_creation_input_tokens"]
+    result = read(evs)
+    assert result.ok and result.result_text == "done" and result.tool_uses == {"Agent": 1}
+    assert result.cost_usd == res["total_cost_usd"] and len(result.usage.calls) == 2
+    assert sum(c.cache_creation for c in result.usage.calls) == res["usage"]["cache_creation_input_tokens"]
 
 
 @pytest.mark.parametrize("version", VERSIONS)

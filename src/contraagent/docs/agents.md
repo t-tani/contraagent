@@ -42,8 +42,8 @@ budget and ends the launch itself.
 | A launch's cost reported (`reports_cost`) | yes | yes | yes, at the prices of its model catalogue (`opencode models --verbose`) for the hop's credential: on a model it prices at 0, as it prices each OpenAI model with a ChatGPT login, each call reports 0, and a kind with a `max_spend_usd`, and every kind in a run with a `max_run_spend_usd`, is refused on it (`zero_cost_problem`) | yes | no: a kind with a `max_spend_usd`, and every kind in a run with a `max_run_spend_usd`, is refused on it | no: a kind with a `max_spend_usd`, and every kind in a run with a `max_run_spend_usd`, is refused on it |
 | A session resumed for a correction, continuation or answer round (`resumable`, `resumed`) | yes: `--resume <id>`, the session kept until the task no longer needs it (`discard_session`) | yes: in a session directory of the launch's own (`--session-dir`), `--resume <id>` | yes: in a database of the launch's own (`OPENCODE_DB`), `--session=<id>` | yes: in a session directory of the launch's own (`--session-dir`), `--session <id>` | yes: `codex exec resume <id>`, the session kept until the task no longer needs it | yes: `--conversation <id>`, the conversation kept until the task no longer needs it |
 | Cost of a resumed session (`cost_is_session_total`) | the session's so far | each launch's own | each launch's own | each launch's own | none reported | none reported |
-| A launch's cost [not known](concepts.md) | no `result` (killed or crashed before it reported), a cost of 0 for responses that used tokens, or a model it does not price (`costBasis` `unknown`) | a call with `tokensMissing` or a cost of 0 for tokens it used, or a `task` call whose result holds no usage (a subagent that runs on in the background) | a call with a cost of 0 for tokens it used (a model its catalogue prices at 0), or a subagent whose calls its output does not show | a call with `tokensMissing` or a cost of 0 for tokens it used | always | always |
-| A subagent's spend in the launch's | in its cost | the usage of each `task` call's result, added | its calls, where its output shows them | it has no subagents; the child processes of an extension are not seen | the tokens of its child threads' rollout files, added | the tokens of the steps of another conversation, added |
+| A launch's cost [not known](concepts.md) | no `result` (killed or crashed before it reported), a cost of 0 for responses that used tokens, or a model it does not price (`costBasis` `unknown`) | a call with `tokensMissing` or a cost of 0 for tokens it used, or a `task` call whose result holds no usage (a subagent that runs on in the background, as `omp -p` runs its own `task` agent) | a call with a cost of 0 for tokens it used (a model its catalogue prices at 0), or a `task` call, as its output shows none of a subagent's calls | a call with `tokensMissing` or a cost of 0 for tokens it used | always | always |
+| A subagent's spend in the launch's | in its cost; its responses are not among the launch's calls | the usage of each `task` call's result, added | none: the cost is not known | it has no subagents; the child processes of an extension are not seen | the tokens of its child threads' rollout files, added | the tokens of each response in its subagents' transcripts, added |
 
 A kind that emits rows (`agent_task(emits=)`) or asks questions (`agent_task(asks=)`) has
 contraagent's own MCP server among the MCP servers of each launch, named `contraagent`, after
@@ -98,6 +98,13 @@ the printed totals as one call, has no quota reading, and its journal row says s
 `usage_unknown` is `calls`, or `tokens` when the launch printed no totals either. The
 monitor marks such an attempt. After a newer Codex, a run whose rows show
 `usage_unknown` needs a newer contraagent for its per-call tokens and its peak context.
+
+A launch's tokens are the tokens that its agent's output shows, so they can be fewer than
+the launch used. The output of Claude Code and of omp gives the cost of a subagent but
+not its tokens: the launch's cost includes the subagent, and its tokens do not. The tokens
+of a Codex subagent count when contraagent finds the rollout file of its thread, and those
+of an agy subagent when it finds the subagent's transcript. opencode shows neither the
+tokens nor the cost of a subagent. The cost is what says when a part is not known.
 
 No text of a task is on an agent's command line or in its environment: Linux does not
 start a process with one argument or variable longer than 131,072 bytes, and the

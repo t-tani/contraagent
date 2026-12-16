@@ -1,0 +1,8 @@
+{"type": "thread.started", "thread_id": "01a27d5c-6155-75a3-a52b-cd5c5632f5d8"}
+{"type": "turn.started"}
+{"type": "item.started", "item": {"id": "item_0", "type": "collab_tool_call", "tool": "spawn_agent", "sender_thread_id": "01a27d5c-6155-75a3-a52b-cd5c5632f5d8", "receiver_thread_ids": [], "prompt": "Reply with the single word yes. Use no tool.", "agents_states": {}, "status": "in_progress"}}
+{"type": "item.completed", "item": {"id": "item_0", "type": "collab_tool_call", "tool": "spawn_agent", "sender_thread_id": "01a27d5c-6155-75a3-a52b-cd5c5632f5d8", "receiver_thread_ids": ["01a27d5c-7fde-70b2-9043-9f9197d32035"], "prompt": "Reply with the single word yes. Use no tool.", "agents_states": {"01a27d5c-7fde-70b2-9043-9f9197d32035": {"status": "pending_init", "message": null}}, "status": "completed"}}
+{"type": "item.started", "item": {"id": "item_1", "type": "collab_tool_call", "tool": "wait", "sender_thread_id": "01a27d5c-6155-75a3-a52b-cd5c5632f5d8", "receiver_thread_ids": ["01a27d5c-7fde-70b2-9043-9f9197d32035"], "prompt": null, "agents_states": {}, "status": "in_progress"}}
+{"type": "item.completed", "item": {"id": "item_1", "type": "collab_tool_call", "tool": "wait", "sender_thread_id": "01a27d5c-6155-75a3-a52b-cd5c5632f5d8", "receiver_thread_ids": ["01a27d5c-7fde-70b2-9043-9f9197d32035"], "prompt": null, "agents_states": {"01a27d5c-7fde-70b2-9043-9f9197d32035": {"status": "completed", "message": "yes"}}, "status": "completed"}}
+{"type": "item.completed", "item": {"id": "item_2", "type": "agent_message", "text": "done"}}
+{"type": "turn.completed", "usage": {"input_tokens": 53509, "cached_input_tokens": 42518, "cache_write_input_tokens": 0, "output_tokens": 182, "reasoning_output_tokens": 67}}

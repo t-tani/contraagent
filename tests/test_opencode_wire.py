@@ -1,8 +1,9 @@
 """opencode's event wire, read from recordings of a real opencode (`opencode run --format json`).
 
 `tests/fixtures/opencode/<version>/json.jsonl` holds one launch, recorded with the same prompt
-(read a file, run `echo hi`, reply "done") and slimmed by `fixtures/opencode/record.py`. A newer
-opencode gets a new directory recorded the same way; the tests run on every recording. The error
+(read a file, run `echo hi`, reply "done") and slimmed by `fixtures/opencode/record.py`; `task.jsonl`
+beside it, one launch that ran a subagent. A newer opencode gets a new directory recorded the same
+way; the tests run on every recording. The error
 events and the log line are copied from real launches that failed.
 """
 
@@ -179,16 +180,30 @@ def step_finish(session: str, cost: float, reason: str = "stop") -> dict:
     return {"type": "step_finish", "sessionID": session, "part": {"reason": reason, "tokens": tokens, "cost": cost}}
 
 
-@pytest.mark.parametrize("background", [False, True])
-def test_a_subagent_whose_calls_the_wire_does_not_show_makes_the_launch_s_cost_unknown(background):
-    """`opencode run` prints no event of a subagent's session (synthetic: opencode 1.19.0,
-    `src/cli/cmd/run.ts` skips a part of another session; no recording runs a subagent yet)."""
-    evs = [{"type": "step_start", "sessionID": "ses_1", "part": {}}, subagent("ses_child", background=background)]
+def test_a_recorded_subagent_s_calls_do_not_show_and_make_the_launch_s_cost_unknown():
+    """The recording of 1.19.0's `task` scenario ran one subagent in a session of its own, and
+    `opencode run` printed no event of that session: the stream shows the launch's own two
+    calls only. Even when those report a price, the launch's cost is unknown."""
+    evs = [json.loads(line) for line in (FIXTURES / "1.19.0" / "task.jsonl").read_text().splitlines()]
+    (call,) = [e for e in evs if e["type"] == "tool_use"]
+    child = call["part"]["state"]["metadata"]["sessionId"]
+    assert child != call["sessionID"] and {e["sessionID"] for e in evs} == {call["sessionID"]}
+    for result in (read(evs), read(priced(evs, 0.001, 0.002))):
+        assert result.cost_usd is None and result.ok and result.result_text.strip(".").lower() == "done"
+        assert result.tool_uses == {"task": 1} and len(result.usage.calls) == 2 and result.num_turns == 2
+        assert all(c.input + c.output > 0 for c in result.usage.calls)
+
+
+def test_a_subagent_in_the_background_makes_the_launch_s_cost_unknown():
+    """A `task` call that runs its subagent in the background (synthetic: no recording has one)."""
+    evs = [{"type": "step_start", "sessionID": "ses_1", "part": {}}, subagent("ses_child", background=True)]
     result = read([*evs, step_finish("ses_1", 0.001, "tool-calls"), step_finish("ses_1", 0.002)])
     assert result.cost_usd is None and result.tool_uses == {"task": 1} and result.ok
 
 
 def test_a_subagent_whose_calls_the_wire_shows_adds_them_and_no_turn():
+    """Synthetic: `opencode run` 1.19.0 prints no event of another session, and the reader
+    counts them should a later one print them."""
     evs = [
         {"type": "step_start", "sessionID": "ses_1", "part": {}},
         subagent("ses_child"),

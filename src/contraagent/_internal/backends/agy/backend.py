@@ -129,6 +129,9 @@ ACTION_OF = {
 _RULE_RE = re.compile(r"^(\w+)(?:\((.*)\))?$")
 #: An agy conversation id, before it is joined into a path.
 _CONVERSATION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z-]{0,63}$")
+#: The file in a kept conversation's directory (`brain/<id>/`) that lists the conversations
+#: its subagents ran in, one id a line: `discard_session` removes them with it.
+SUBAGENTS_FILE = ".contraagent-subagents"
 #: How long agy may take to report the plan's usage, in seconds.
 USAGE_TIMEOUT_S = 30.0
 #: How long one usage report serves the launches that start, in seconds: the report is the
@@ -428,20 +431,43 @@ class AgyBackend(ResumeById, Backend):
         return Path(self._base_env.get("HOME") or Path.home()) / ".gemini" / "antigravity-cli"
 
     def discard_session(self, launch: Launch, session_id: str) -> None:
-        """Remove the conversation agy saved for a launch. A caller who asked for persistence
-        keeps it."""
+        """Remove the conversation agy saved for a launch, and those of its subagents. A caller
+        who asked for persistence keeps them."""
         if not launch.persist_session:
             self._remove_conversation(session_id)
 
+    def _transcript(self, session_id: str) -> Path:
+        """The transcript agy writes of one conversation (`agy_wire.transcript_calls`)."""
+        return self._data_dir() / "brain" / session_id / ".system_generated" / "logs" / "transcript.jsonl"
+
+    def _keep_subagents(self, session_id: str, subagents: list[str]) -> None:
+        """Note the conversations of a kept conversation's subagents in it (`SUBAGENTS_FILE`),
+        with those its earlier launches noted."""
+        if not subagents or not _CONVERSATION_RE.match(session_id or ""):
+            return
+        known = self._kept_subagents(session_id)
+        path = self._data_dir() / "brain" / session_id / SUBAGENTS_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(f"{c}\n" for c in [*known, *(c for c in subagents if c not in known)]), encoding="utf-8", newline="\n")
+
+    def _kept_subagents(self, session_id: str) -> list[str]:
+        """The conversations of a kept conversation's subagents (`SUBAGENTS_FILE`)."""
+        try:
+            lines = (self._data_dir() / "brain" / session_id / SUBAGENTS_FILE).read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            return []
+        return [c for c in lines if _CONVERSATION_RE.match(c) and c != session_id]
+
     def _remove_conversation(self, session_id: str) -> None:
-        """Remove what agy keeps of one conversation alone: its database, its transcript
-        directory and the lock file of the process that ran it."""
+        """Remove what agy keeps of one conversation and of the subagents' noted in it: the
+        database of each, its transcript directory and the lock file of the process that ran it."""
         if not _CONVERSATION_RE.match(session_id or ""):
             return
         root = self._data_dir()
-        (root / "conversations" / f"{session_id}.db").unlink(missing_ok=True)
-        (root / "presence" / f"{session_id}.lock").unlink(missing_ok=True)
-        shutil.rmtree(root / "brain" / session_id, ignore_errors=True)
+        for conversation in [*self._kept_subagents(session_id), session_id]:
+            (root / "conversations" / f"{conversation}.db").unlink(missing_ok=True)
+            (root / "presence" / f"{conversation}.lock").unlink(missing_ok=True)
+            shutil.rmtree(root / "brain" / conversation, ignore_errors=True)
 
     # --- argv --------------------------------------------------------------
 
@@ -514,7 +540,10 @@ class AgyBackend(ResumeById, Backend):
         """The process run to its end, with a prompt past `STDIN_THRESHOLD` given as one JSON
         message on stdin. The hooks' state starts empty, and a launch that keeps no session
         leaves no conversation behind; nor does one that was to continue a conversation agy
-        did not find, of the conversation agy started instead."""
+        did not find, of the conversation agy started instead, nor of its subagents'; a kept
+        conversation notes its subagents' (`SUBAGENTS_FILE`), which `discard_session` removes
+        with it. The calls of the launch's subagents are read from their transcripts once it
+        ended."""
         state = self._hook_state(launch)
         for name in (OBJECTIONS, PENDING):
             (state / name).unlink(missing_ok=True)
@@ -529,10 +558,18 @@ class AgyBackend(ResumeById, Backend):
         finally:
             if own is not None:  # the descriptions agy wrote of its tools: no other launch reads them
                 shutil.rmtree(self._data_dir() / "mcp" / own, ignore_errors=True)
-            if isinstance(fold, agy_wire.StreamReader) and fold.resume_missed:
+            listed = fold.subagents if isinstance(fold, agy_wire.StreamReader) else []
+            subagents = [c for c in listed if _CONVERSATION_RE.match(c)]  # an id, never a path
+            for conversation in subagents:
+                for call in agy_wire.transcript_calls(self._transcript(conversation)):
+                    fold.add_call(call)
+            removed = (isinstance(fold, agy_wire.StreamReader) and fold.resume_missed) or not launch.persist_session
+            if removed:
+                for conversation in subagents:
+                    self._remove_conversation(conversation)
                 self._remove_conversation(fold.session_id)
             else:
-                self.discard_session(launch, fold.session_id)
+                self._keep_subagents(fold.session_id, subagents)
 
     # --- what agy says about itself ---------------------------------------------
 
