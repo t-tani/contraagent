@@ -45,6 +45,7 @@ from contraagent._internal.pipeline.adapter import SpecAdapter
 from contraagent._internal.pipeline.graph import Graph, Node, called_as, kind_clash, pending_guidance
 from contraagent._internal.pipeline.reach import reachable
 from contraagent._internal.platform import envvars
+from contraagent._internal.remote.refusals import check_messages
 from contraagent._internal.routing.plan import RoutingError, RoutingPlan, check_task_tables
 
 if TYPE_CHECKING:
@@ -508,6 +509,7 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
     ]
     report.add("routing", refused)
     report.add("contracts", _partial_errors(specs, plan))
+    report.add("workers", check_messages(plan, {kind: spec.changes for kind, spec in specs.items()}))
     report.add(
         "tasks",
         [

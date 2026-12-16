@@ -68,6 +68,14 @@ max_concurrent = 2                  # tasks of this kind at once (the run's own 
 retries = 2                         # fresh-session attempts after the first, each after one that made no progress
 retry_backoff_base = 2.0            # seconds, doubled per attempt
 # keep_failed_changes = false       # leave the files a failed attempt created under its changes= patterns in place
+# What its coding agent may read, write and connect to; each key outranks agent_task(..., confinement=Confinement(...)).
+# A worker confines each launch to it: give the kind a worker, an api_key, oauth_token, gateway, bedrock or vertex
+# credential, and changes= under write (contraagent docs workers).
+
+[tasks.summarize.confinement]
+read = ["docs/**", "!docs/private/**"]  # the files of the working directory shown read-only, patterns as changes= reads them
+write = ["out/{unit}"]                  # the directories of the working directory shown writable
+network = ["pypi.org", "*.github.com"]  # the names a launch may connect to besides its route's: a DNS name, *. and one, or *
 
 [tasks.analyze]                     # agent_task("analyze", ..., requires=["zdr"])
 credential = "zdr"                  # must carry every trait the task requires
@@ -209,6 +217,8 @@ start_timeout_s = 120               # how long the worker may take to answer onc
 
 [workers.sandbox]                   # a container started for the run, gone when the run ends
 command = ["docker", "run", "--rm", "-i", "--network", "agents", "my-agents", "contraagent", "worker"]
+read = ["/opt/toolchains"]          # for a kind with a confinement: paths of its host every launch sees read-only
+network = ["pypi.internal.example"]  # for a kind with a confinement: names every launch may connect to
 
 # --- the pipeline's own tables ------------------------------------------------
 

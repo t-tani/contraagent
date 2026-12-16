@@ -24,6 +24,7 @@ task's declared defaults, an `AgentRunner` with failover and retry, and a
 
 from __future__ import annotations
 
+import copy
 import functools
 import inspect
 import os
@@ -62,6 +63,7 @@ from contraagent._internal.pipeline.adapter import SpecAdapter
 from contraagent._internal.pipeline.check import CheckReport, check_flow
 from contraagent._internal.pipeline.graph import MAX_PASSES, Graph, called_as
 from contraagent._internal.pipeline.reach import reachable
+from contraagent._internal.remote.refusals import start_messages
 from contraagent._internal.remote.workers import Workers
 from contraagent._internal.routing.config import ConfigError, PerTask, PipelineConfig
 from contraagent._internal.routing.plan import Overrides, RoutingError, RoutingPlan, call_credential_problems, check_task_tables
@@ -735,6 +737,9 @@ class Pipeline:
                     ]
                     if refused:
                         raise RoutingError(*refused)
+                    # A kind with a confinement runs only on a worker that confines: the workers they name start now.
+                    if confined := start_messages(plan, {kind: spec.changes for kind, spec in specs.items()}, workers.hello):
+                        raise RoutingError(*confined)
                     try:
                         preflight = plan.preflight(self.preflight)
                     except PreflightStopped as exc:
@@ -771,7 +776,7 @@ class Pipeline:
                         enrichers=enrichers,
                         on_worker=workers.on,
                     )
-                    graph.new_kind = lambda spec: self._route(spec, runner)
+                    graph.new_kind = lambda spec: self._route(spec, runner, workers)
                     graph.check_credential = lambda kind, credential, cwd: call_credential_problems(
                         runner.configs[kind],
                         runner.routers.get(kind),
@@ -870,10 +875,11 @@ class Pipeline:
             return task.fn is None or self.stub.plays(task.kind)
         return self.replay is not None and self.replay.plays_task(task)
 
-    def _route(self, spec: Any, runner: AgentRunner) -> None:
+    def _route(self, spec: Any, runner: AgentRunner, workers: Workers) -> None:
         """Route a kind while the run runs: one first created then, or one created by another
         declaration than the reachable one routed before the first launch. A config problem
-        raises at its task call."""
+        raises at its task call, and so does a confinement the run's start would refuse, beside
+        the kinds routed before (`workers`: the run's, whose hellos say whether they confine)."""
         plan = RoutingPlan._build(
             self.config,
             [spec.kind],
@@ -886,6 +892,11 @@ class Pipeline:
             all_kinds=False,
             cwd=self.cwd,
         )
+        routed = copy.copy(plan)  # the new kind, and those routed before: they may share a worker
+        routed.configs = {**{kind: rc for kind, rc in runner.configs.items() if kind not in plan.configs}, **plan.configs}
+        confined = start_messages(routed, {spec.kind: spec.changes}, workers.hello)
+        if confined:
+            raise RoutingError(*confined)
         plan.log()
         runner.configs = {**runner.configs, **plan.configs}
         if self.replay is None or self.replay.record_missing:

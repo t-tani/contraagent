@@ -31,7 +31,7 @@ from types import ModuleType
 from typing import Any, Protocol
 
 from contraagent._internal.backends.credentials import Ambient, Credential, CredentialBinding, CredentialError
-from contraagent._internal.backends.launch import Launch, LaunchResult, Stop
+from contraagent._internal.backends.launch import Launch, LaunchResult, Needs, Stop
 from contraagent._internal.backends.process import LaunchError, Sink, SpawnRefused, run_process, write_launch_marker
 from contraagent._internal.backends.refusal import Signals, quota_refusal
 from contraagent._internal.backends.wire import EventFold, LimitsWatch
@@ -554,6 +554,13 @@ class Backend(abc.ABC):
         hop here. Returns why the hop fails (a change it could not write back), '' when it does
         not. Default: nothing to settle."""
         return ""
+
+    def confined(self, launch: Launch) -> Needs | None:
+        """What the coding agent needs to run `launch` confined on a worker (`Launch.confinement`,
+        contraagent docs workers): its install, its variables and the names its route uses, for
+        `launch`'s model and credential. None: it cannot run confined, and `contraagent check`
+        refuses a kind with a confinement that has a route on it. Default: None."""
+        return None
 
     def discard_session(self, launch: Launch, session_id: str) -> None:
         """Delete a session `resumable` kept only so it could be resumed.

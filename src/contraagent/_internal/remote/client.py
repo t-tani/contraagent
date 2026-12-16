@@ -30,6 +30,7 @@ from typing import IO, Any, Protocol
 from contraagent._internal.backends.launch import LaunchResult, Stop
 from contraagent._internal.backends.process import stop_requested
 from contraagent._internal.remote import frames
+from contraagent._internal.remote.confine import Bwrap, Hello, admits, unconfining
 from contraagent._internal.remote.connection import (
     Connection,
     Cut,
@@ -81,6 +82,8 @@ class Outcome:
     why: str = ""
     #: The changes the worker reports of the copy's working directory since it was made.
     changes: list[Reported] = field(default_factory=list)
+    #: False for a launch the run refused before sending it, which would be refused again.
+    retryable: bool = True
 
 
 @dataclass
@@ -107,6 +110,8 @@ class _Wire:
         self.payloads: dict[int, dict[str, Any]] = {}
         self.sent: set[str] = set()
         self.workspaces = ""
+        #: What the worker's hello says of its confinement, for the connection's life.
+        self.confinement = Hello("", Bwrap.MISSING)
         self.closing = False
         self.reader: threading.Thread | None = None
         self.proc = subprocess.Popen(list(client.command), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=client.stderr, bufsize=0)
@@ -152,6 +157,7 @@ class _Wire:
             self.close()
             raise WorkerError(f"worker {name}: {message} (its command: {' '.join(self.client.command)})")
         self.workspaces = str(frame.get("workspaces", ""))
+        self.confinement = Hello.from_json(frame.get("confinement"))
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
         threading.Thread(target=self._tick, daemon=True).start()
@@ -341,6 +347,10 @@ class WorkerClient:
         """The directory on the worker's host its copies are in (it starts the worker when none runs)."""
         return self._open().workspaces
 
+    def hello(self) -> Hello:
+        """What the worker's hello says of its confinement (it starts the worker when none runs)."""
+        return self._open().confinement
+
     def launch(
         self,
         key: str,
@@ -348,12 +358,20 @@ class WorkerClient:
         timeout_s: float,
         build: Callable[[str, Callable[[bytes], str]], dict[str, Any]],
         lines: Callable[[bytes], None],
+        confined: bool = False,
     ) -> Outcome:
         """Run one launch of task `key` in `workspace` on the worker, to its end. `build(root,
         put)` gives the launch frame's fields for the copy at `root` on the worker's host, putting
         the files it names with `put` (which gives a content's SHA-256). `lines` takes what the
-        launch's agent prints, as it comes."""
+        launch's agent prints, as it comes. A `confined` launch is sent only when the worker's
+        hello says it confines (`admits`); else it ends `launch_failed`, not retried."""
         wire = self._open()
+        if not admits(wire.confinement, confined):
+            why = wire.confinement.why()
+            assert why is not None
+            return Outcome(
+                Stop.LAUNCH_FAILED.value, False, why=f"it does not confine: {unconfining(why, wire.confinement)}", retryable=False
+            )
         fields = build(f"{wire.workspaces}/{workspace}", wire.put)
         waiter = _Waiter(lines=lines, key=key)
         with wire.lock:

@@ -37,6 +37,7 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Remote/Connection.lean` | `remote/connection.py` | the connection to a worker: the launches it sends, which frame of the worker ends which, the deadline on the run's own clock, a cancel and a cut |
 | `Contraagent/Remote/Mirror.lean` | `remote/mirror.py` | which changes of a worker's copy of a working directory are written back, and when |
 | `Contraagent/Remote/Worker.lean` | `remote/worker.py` | a worker's file of records on its host: which launch it starts or refuses, when it stops a group, and when it tells its connection that a launch ended |
+| `Contraagent/Remote/Confine.lean` | `remote/confine.py` | a kind's confinement: the files the run sends a worker, the plan a worker builds for a launch (what it mounts read-only or writable, the Landlock rules, the namespaces, the variables, the names its egress lets through), what the egress answers, the canary's verdict, and what the check, the run's start and the worker refuse |
 
 A description holds the fields that its module decides by. What only travels with
 a task or a result is left out, and the first comment of each file says what.
@@ -338,6 +339,96 @@ group (`Reachable.ended_dead`); that a worker that starts leaves no group of the
 (`start_none_alive`); and that once a worker's connection ended, a tick the kill time later
 leaves no group it started alive (`Reachable.eof_none_alive`).
 
+A kind's confinement lists what its coding agent may read, write and connect to. The proofs
+about it are in `Contraagent/Remote/Confine/` and `Contraagent/Remote/Worker/Confined.lean`,
+one or more for each promise of the documentation:
+
+- A confined kind runs on no host but a worker's, and on no worker whose canary did not pass.
+  With no problem from the check, each confined kind has a worker and each of its routes can run
+  confined with an accepted credential (`problems_none_has_worker`); with none at the run's
+  start, its worker confines (`start_none_confines`); the run sends a confined launch only on a
+  connection whose hello said the worker confines (`WirePlay.Reachable.confined_after_canary`),
+  and the worker, as installed, prepares one only when every item of its canary passed
+  (`prepare_after_canary`).
+- A launch's processes see nothing but what the confinement shows, what the launch needs and
+  what the worker shows every launch: what a plan shows is under one of them, and any other path
+  does not exist in it, but as a directory above a mount (`Plan.sees_listed`,
+  `Plan.unlisted_absent`).
+- They write only in the `write` directories, the output files' directories, the state
+  directory and `/tmp` (`Plan.writes_listed`), and never a file shown read-only
+  (`Plan.readOnly_unwritten`).
+- They connect only to the names of the confinement, the worker and the route, never to a
+  loopback or link-local address or one of the host's, whatever name was asked for
+  (`egress_listed`, `egress_never_local`, `Plan.only_egress`, `Plan.egress_listed`,
+  `egress_promise`).
+- So do the coding agent's subagents, shell commands, MCP servers and hooks: every process of the
+  launch, and what a process outside does at its request (`Plan.descendants_within`,
+  `Plan.descendants_connect`).
+- A worker makes no weaker plan: a plan that is made rests on every mechanism and allows only
+  what the confinement permits (`compile_ok_sound`, `Plan.sound`); it is refused when a
+  mechanism was not measured, naming exactly those, or when its paths are misplaced
+  (`compile_error_missing`, `compile_error_misplaced`); and it is made otherwise
+  (`compile_complete`). A Landlock layer more never allows more (`Restriction.allows_more`,
+  `Descends.allows`), and the Landlock rules alone keep writes in the writable directories
+  (`Plan.rules_write_within`).
+- The canary's plan uses every kind of rule a plan can use, and the canary checks each
+  (`canary_covers`); an item with no outcome or an unexpected one fails it
+  (`Hello.unknown_fails`).
+- Two launches of a worker share only the worker's shared paths, read-only
+  (`Plan.copies_apart`).
+- A file the confinement hides is not sent, is in no copy, and the run's working directory is
+  not shown (`copy_within`, `copy_hidden`, `begin_hidden`, `Plan.hidden_unmounted`), whatever
+  the worker does.
+- A launch's variables are contraagent's, the backend's, the credential's, `Pipeline(env=)`'s
+  and the egress's: none is the worker's (`Plan.env_listed`).
+- A confined launch cannot reach its worker: no plan shows the file of records, the launch has
+  its own PID namespace, and no shared path is writable (`Plan.apart_worker`,
+  `Plan.shared_unwritten`, `agent_apart`). So when a worker's every launch is confined, each
+  step its agents take, or a process outside takes for them, is one `HostPlay` has already, and
+  every play the worker reaches is one `HostPlay` reaches (`ConfinedReachable.host`). The
+  theorems of `Worker/Host.lean` then hold with no assumption on the agent
+  (`ConfinedReachable.workspace_alone`, `.started_once`, `.ended_dead`, `.eof_none_alive`,
+  `confined_start_none_alive`).
+- Each refusal of the check and the run's start is exactly its condition: a confined kind with no
+  worker (`here_iff`), a route that cannot run confined (`unconfinable_iff`), a credential type other than
+  `api_key`, `oauth_token`, `gateway`, `bedrock` and `vertex` (`unaccepted_iff`), a `changes`
+  pattern under no `write` directory (`outside_iff`) or one that may cover `.git` when the
+  patterns do not leave it out (`git_iff`), a kind without a confinement on a worker of a
+  confined kind (`mixed_iff`), and a worker that does not confine, macOS among them
+  (`unverified_iff`, `not_linux_refused`).
+
+## What stays outside the proofs
+
+The theorems about a confined launch rest on six assumptions of its surroundings, each a
+hypothesis of the theorems that need it (`Contraagent/Remote/Confine/Assumptions.lean`).
+
+1. The kernel enforces a launch's plan and passes it on to every process of the launch: the
+   namespaces, the mounts, seccomp, Landlock and `no_new_privs`. It judges a path once it has
+   resolved it (`KernelEnforces`, `KernelEnforcesActs`). The canary of each worker, the e2e and
+   live tests support it.
+2. What the canary measured is what the launch's child sees, since the canary starts the way a
+   launch starts (`MeasuredAsSeen`).
+3. No process outside the confinement acts for the launch (`NoOutsideActs`). A plan mounts no
+   socket but the egress's and passes no descriptor but 0, 1 and 2 (`Plan.only_egress`), which is
+   proved; what remains is the egress itself and what runs behind a name the confinement lists.
+4. The egress resolves names and tells the host's own addresses right (`EgressResolves`). Its
+   decision is proved; domain fronting, data sent through DNS or through a listed API, and what a
+   listed service does are not described.
+5. bubblewrap makes the mounts it is given (`BwrapMounts`). The arguments a plan becomes are
+   tested, not proved.
+6. The worker that said hello runs the code as it was installed (`WorkerAsInstalled`, and `h6`
+   of `Worker/Confined.lean`). A container per run starts from its image each time; an ssh
+   worker needs a user that never ran an unconfined agent, or an install that user cannot write.
+   A worker whose launches are all confined keeps it, since no plan lets a launch write the
+   install (`Plan.shared_unwritten`).
+
+Outside the promises too, as the documentation says: what a launch can read, it can send to the
+model's provider and to a listed name; the credential a launch uses is readable inside it; a
+fault of the kernel breaks every namespace; a launch may use all the CPU, memory and disk; the
+content of what it writes is the contract's and the write-back's to check; a run's own host
+gets nothing from confinement; and a launch sees the system directories, the coding agent's
+install and the names of the directories above a mount.
+
 ## How it is checked against the code
 
 `tests/test_lean.py` and `tests/test_lean_scenarios.py` run with the other tests of
@@ -387,6 +478,13 @@ the Python package:
   `tests/lean/mirror_scenarios.jsonl`). A scenario of the workers on a host is a list of their
   calls and of groups that end on their own (`Conformance/Worker.lean`,
   `tests/lean/worker_scenarios.py`, 120 scenarios in `tests/lean/worker_scenarios.jsonl`).
+  A scenario of a kind's confinement is a launch's input over host paths that may meet and the
+  mechanisms a worker measured, an egress's names, addresses and requests, hellos, kinds with
+  their routes, workers and `changes` patterns, and the files of a working directory; the plans
+  or refusals of the launch and of its canary, the egress's answers, each hello's verdict and
+  mechanisms, the problems of the check and of the run's start in order, and the files sent are
+  compared (`Conformance/Confine.lean`, `tests/lean/confine_scenarios.py`, 70 scenarios in
+  `tests/lean/confine_scenarios.jsonl`).
   A scenario of the graph is some declarations
   and a list of task calls, each by a flow call (`Conformance/Graph.lean`,
   `tests/lean/graph_scenarios.py`, 150 scenarios in

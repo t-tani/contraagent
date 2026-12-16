@@ -244,6 +244,36 @@ def spend_in_force() -> Spend | None:
 
 
 @dataclass(frozen=True)
+class Confinement:
+    """What a kind's coding agent may read, write and connect to (`agent_task(confinement=)`,
+    `[tasks.<kind>.confinement]`); nothing else exists for it. A worker confines each launch of
+    the kind, and every process the launch starts, to it (contraagent docs workers).
+
+    `read`: the files of the working directory shown read-only, patterns as `changes` reads them
+    (`"tests/**"`, `"!secrets/**"`, `{unit}`, `{key}` and `{kind}` filled in). `write`: the
+    directories of the working directory shown writable, relative, with no `..`. `network`: the
+    names a launch may connect to, over HTTP and HTTPS: a full DNS name, `*.` and a name (every
+    name under it), or `*` (any name); the names the route's coding agent uses are added. With
+    none of them, a launch sees no file of the working directory, writes only its output and
+    connects only to its route's names."""
+
+    read: tuple[str, ...] = ()
+    write: tuple[str, ...] = ()
+    network: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Needs:
+    """What a coding agent needs to run confined (`Backend.confined`): the paths of its install
+    on the worker's host, shown read-only; the variables it adds; and the names its route uses
+    (the model's API, the login's)."""
+
+    install: tuple[str, ...] = ()
+    env: tuple[tuple[str, str], ...] = ()
+    names: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Launch:
     """One backend invocation's launch options. Immutable.
 
@@ -282,6 +312,9 @@ class Launch:
     coding agent that reads only under its working directory by default is allowed to read
     each one outside `cwd` too (`readable_roots`): Claude Code and agy take it as `--add-dir`,
     opencode as an allowed `external_directory`. Codex's sandbox reads every directory.
+
+    `confinement` is its kind's, as declared: a launch with one runs only on a worker that
+    confines it. None: the launch is not confined.
     """
 
     prompt: str
@@ -318,6 +351,7 @@ class Launch:
     out_dir: Path | None = None
     input_roots: tuple[Path, ...] = ()
     changes: tuple[str, ...] = ()
+    confinement: Confinement | None = None
 
 
 def writable_out(launch: Launch) -> Path | None:

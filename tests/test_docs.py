@@ -514,7 +514,7 @@ def test_the_reference_config_writes_every_key_of_the_schema():
             sub = parts[-1] if len(parts) == (2 if parts[0] == "defaults" else 3) else None
             if parent and sub:  # a sub-table: [defaults.claim_capacity], [[tasks.x.fallbacks]]
                 written[parent].add(sub)
-            table = "FallbackTable" if sub == "fallbacks" else None if sub else parent
+            table = {"fallbacks": "FallbackTable", "confinement": "ConfinementTable"}.get(sub) if sub else parent
         elif (key := re.match(r"^#?\s*(\w+)\s*=", line)) and table is not None:
             written[table].add(key[1])
     for entry in config["defaults"]["claim_capacity"].values():

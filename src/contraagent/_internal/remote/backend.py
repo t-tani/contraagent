@@ -40,14 +40,15 @@ from typing import Any
 
 from contraagent._internal.backends.base import Backend, safe_label
 from contraagent._internal.backends.credentials import Credential, CredentialBinding
-from contraagent._internal.backends.launch import Launch, LaunchResult, Stop
+from contraagent._internal.backends.launch import Launch, LaunchResult, Needs, Stop
 from contraagent._internal.backends.transcript import Transcript
 from contraagent._internal.contracts.calls import CallFile
 from contraagent._internal.contracts.input_file import input_files_of
-from contraagent._internal.execution.changes import excluded
+from contraagent._internal.execution.changes import covered, excluded
 from contraagent._internal.platform import envvars
 from contraagent._internal.remote import frames
 from contraagent._internal.remote.client import Outcome, Reported, WorkerClient
+from contraagent._internal.remote.confine import sends
 from contraagent._internal.remote.mirror import Change, Mirror, Refused, Written, declared_by
 from contraagent._internal.runs.times import now_iso
 
@@ -159,6 +160,9 @@ class RemoteBackend(Backend):
     def read_models(self) -> dict[str, int | None] | None:
         return self.inner.models()
 
+    def confined(self, launch: Launch) -> Needs | None:
+        return self.inner.confined(launch)
+
     def run(self, launch: Launch) -> LaunchResult:
         started_at, t0 = now_iso(), time.monotonic()
         fresh = launch.resume is None
@@ -181,7 +185,9 @@ class RemoteBackend(Backend):
         transcript = Transcript(launch)
         try:
             try:
-                outcome = self.worker.launch(launch.label, workspace, launch.limits.timeout_s, build, transcript.write)
+                outcome = self.worker.launch(
+                    launch.label, workspace, launch.limits.timeout_s, build, transcript.write, confined=launch.confinement is not None
+                )
             except Exception as exc:  # a worker that cannot be reached fails the launch, which may fail over
                 outcome = Outcome(Stop.LAUNCH_FAILED.value, False, why=f"worker {self.worker.name}: {exc}")
         finally:
@@ -239,6 +245,7 @@ class RemoteBackend(Backend):
             credential=launch.credential.label,
             worker=self.worker.name,
             stderr_tail=f"worker {self.worker.name}: {outcome.why}",
+            retryable=outcome.retryable,
         )
 
 
@@ -314,11 +321,14 @@ def _bring_back(local: Path, data: bytes | None) -> None:
 
 def _ship_tree(launch: Launch, copy: _Copy, put: Callable[[bytes], str], files: list[list[Any]], exclude: Sequence[str]) -> dict[str, str]:
     """Put the task's working directory in the copy: each of its files but those `exclude` leaves
-    out, the run's own directory (which holds `out/`, sent apart) and symbolic links. Returns
+    out, the run's own directory (which holds `out/`, sent apart) and symbolic links; for a
+    confined launch, only those its confinement shows (`sends`). Returns
     each file's digest by its path relative to the working directory: what the copy was made of."""
     cwd = Path(launch.cwd)
     leave = [f"!{p}" for p in exclude]
     runs = [Path(d).resolve() for d in (launch.out_dir.parent if launch.out_dir is not None else None,) if d is not None]
+    shown = launch.confinement
+    reads = covered(shown.read if shown is not None else ())
     before: dict[str, str] = {}
     for top, dirs, names in os.walk(cwd):
         here = Path(top)
@@ -334,6 +344,8 @@ def _ship_tree(launch: Launch, copy: _Copy, put: Callable[[bytes], str], files: 
             rel = path.relative_to(cwd).as_posix()
             if path.is_symlink() or not path.is_file() or excluded(leave, rel):
                 continue
+            if shown is not None and not sends(reads, lambda rel: False, shown, (), rel):
+                continue  # a file the confinement hides does not leave this host
             data = path.read_bytes()
             sha = put(data)
             files.append([copy.rel(path), sha, path.stat().st_mode & 0o777])

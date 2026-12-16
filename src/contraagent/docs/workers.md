@@ -44,6 +44,44 @@ Every hop of the kind's failover chain runs on its worker: a hop changes the cod
 the model or the credential, never the host. A run checks the kind's worker when it routes
 the kind, and refuses a kind that names a worker with no `[workers.<name>]` table.
 
+## Confine a kind
+
+A kind's confinement lists what its coding agent may read, write and connect to. Whatever
+it does not list does not exist for the agent, and a worker confines each launch of the
+kind to it, with every process the launch starts. It has three keys:
+
+- `read`: the files of the working directory shown read-only, patterns as `changes` reads
+  them (`"tests/**"`, `"!tests/fixtures/secrets/**"`).
+- `write`: the directories of the working directory shown writable, relative, with no `..`.
+- `network`: the names a launch may connect to besides those its route uses: a DNS name,
+  `*.` and a name for every name under it, or `*` for any name.
+
+`agent_task(..., confinement=Confinement(read=[...], write=[...], network=[...]))` declares
+it, and `[tasks.<kind>.confinement]` in the config outranks the declaration key by key.
+`Confinement()` with no key is the narrowest: the agent sees no file of the working
+directory, writes only its output and connects only to its route's names. A worker's
+`read`, paths of its host, and `network` add to the confinement of every launch it runs.
+`examples/reference/pipeline.toml` shows each key.
+
+`contraagent check`, and the run's start, refuse a kind with a confinement:
+
+- that has no worker: only a worker confines a launch;
+- that has a route whose coding agent cannot run confined (`Backend.confined`);
+- that has a route whose credential is not of type `api_key`, `oauth_token`, `gateway`,
+  `bedrock` or `vertex`: a login refreshes its secret inside a launch, and `ambient` is
+  whatever the worker's host has set up;
+- whose `changes` pattern is under no `write` directory, as its agent could not make such
+  a change;
+- whose `changes` patterns may cover `.git` and do not leave it out with `"!.git"` or
+  `"!.git/**"`, as what a launch writes there would run outside the confinement later.
+
+They also refuse a worker that runs both kinds with a confinement and kinds without one.
+The run's start then starts each worker that a kind with a confinement names, before any
+launch, and refuses the run when the worker's hello does not say that it confines. A worker
+of this version runs no canary, so its hello never says so, and a run with a kind that has
+a confinement stops at its start. A launch of such a kind that reaches a worker anyway ends
+`launch_failed`, not retried, with the reason.
+
 ## What goes to the worker and what comes back
 
 Each launch runs in a copy on the worker's host, made as its hop starts. The copy holds the

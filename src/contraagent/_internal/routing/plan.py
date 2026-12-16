@@ -31,6 +31,7 @@ from contraagent._internal.routing.config import ConfigError, PipelineConfig
 from contraagent._internal.routing.kind_config import (
     KindConfig,
     configs_from_tables,
+    confinement_of,
     context_warn_problems,
     missing_budgets,
     with_context_warn,
@@ -137,13 +138,18 @@ def resolved_task_tables(
     """Each kind's task table, key by key, lowest first: what its code declares
     (`declared`), the config file's table of its base kind (`bases`: an implementation
     kind's, `agent_task(implementations=)`), the config file's table of the kind itself.
-    A key the kind's own table gives replaces the base kind's whole (`fallbacks` too).
+    A key the kind's own table gives replaces the base kind's whole (`fallbacks` too), but
+    `confinement`, whose `read`, `write` and `network` each replace the one below.
     The config file's other tables are kept as they are; a kind with an empty table has none."""
     names = {*map(kind_name, kinds), *file_tables}
-    tables = {
-        name: {**declared.get(name, {}), **(file_tables.get(bases[name], {}) if bases.get(name) else {}), **file_tables.get(name, {})}
-        for name in names
-    }
+    tables = {}
+    for name in names:
+        layers = [declared.get(name, {}), file_tables.get(bases[name], {}) if bases.get(name) else {}, file_tables.get(name, {})]
+        table = {key: value for layer in layers for key, value in layer.items()}
+        confinements = [layer["confinement"] for layer in layers if "confinement" in layer]
+        if confinements:
+            table["confinement"] = {key: value for c in confinements for key, value in c.items()}
+        tables[name] = table
     return {name: table for name, table in tables.items() if table}
 
 
@@ -199,6 +205,8 @@ def resolve_routing(
         }
         if "disallowed_tools" in rest:  # a list in TOML and in a declaration; the config holds a tuple
             rest["disallowed_tools"] = tuple(rest["disallowed_tools"])
+        if "confinement" in rest:  # a table in TOML and in a declaration; the config holds a `Confinement`
+            rest["confinement"] = confinement_of(rest["confinement"])
         credential = overrides.credential or str(table.get("credential") or "") or str(defaults.get("credential") or "") or "ambient"
         out[kind] = dataclasses.replace(
             rc,

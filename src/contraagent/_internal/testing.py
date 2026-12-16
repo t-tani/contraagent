@@ -20,7 +20,7 @@ from pydantic import BaseModel
 
 from contraagent._internal.backends import Backend, backend_class, known_agents, notice_hooks
 from contraagent._internal.backends.credentials import Credential, CredentialBinding
-from contraagent._internal.backends.launch import CallUsage, Launch, LaunchResult, QuotaRefusal, Stop, Usage
+from contraagent._internal.backends.launch import CallUsage, Launch, LaunchResult, Needs, QuotaRefusal, Stop, Usage
 from contraagent._internal.backends.streams import resolve_format
 from contraagent._internal.backends.transcript import Transcript
 from contraagent._internal.backends.wire import feedback_errors
@@ -249,6 +249,15 @@ class StubAgent(Backend):
     ) -> CredentialBinding:
         """Any credential: the stub makes no API call, so none is used in place of another."""
         return CredentialBinding(isolated=True, isolation="stub: no API calls")
+
+    def confined(self, launch: Launch) -> Needs | None:
+        """Nothing to add under its own name: it starts no process and calls no API, so it runs
+        confined anywhere. Under a coding agent's name, None when that agent cannot run confined,
+        so routing refuses there what it refuses for real."""
+        cls = backend_class(self.name)
+        if cls is not None and cls.confined is Backend.confined:
+            return None
+        return Needs()
 
     def resumable(self, launch: Launch) -> Launch:
         return launch  # the session id in each result is enough to resume

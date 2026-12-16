@@ -9,6 +9,10 @@ and does what that decides: it starts each launch's coding agent with the agent'
 process groups, and tells the run that a launch ended once no process of its group is alive,
 with the launch's result and the files the run asked back.
 
+Its hello tells the run what it measured of a confinement (`measured`: the operating system and
+bubblewrap). It runs no canary yet, so it confines nothing, and it refuses a launch of a kind with
+a confinement: the launch ends `launch_failed`, not retried, with the reason.
+
 When its stdin ends, the worker stops every group it started, waits for them to end, and exits.
 A worker that starts kills the groups that a worker before it of the same run left alive.
 
@@ -28,6 +32,7 @@ import json
 import os
 import shutil
 import signal
+import stat
 import sys
 import threading
 import time
@@ -38,11 +43,12 @@ from typing import IO, Any
 
 from contraagent._internal.backends import create_backend, live_processes
 from contraagent._internal.backends.base import Backend
-from contraagent._internal.backends.launch import LaunchResult, Stop
+from contraagent._internal.backends.launch import Launch, LaunchResult, Stop
 from contraagent._internal.backends.process import stopped_by
 from contraagent._internal.platform import processes
 from contraagent._internal.platform.locks import locks
 from contraagent._internal.remote import frames
+from contraagent._internal.remote.confine import Bwrap, Hello, unconfining
 from contraagent._internal.remote.mirror import declared_by
 from contraagent._internal.remote.worker import GroupEnded, Kill, Refused, Term, WorkerFile, WorkerRecord
 
@@ -202,6 +208,8 @@ class Worker:
         self._directory = self.root
         self._file: _File | None = None
         self._closing = threading.Event()
+        #: What this worker measured of its confinement, which its hello tells the run.
+        self.confinement = measured()
         self._copies: set[str] = set()  # the copies this worker made, removed as it ends
         #: What each copy's working directory held when it was made: each file's digest, by its path.
         self._made: dict[str, dict[str, str]] = {}
@@ -229,7 +237,15 @@ class Worker:
             self._act(state.start(self._incarnation, alive))
         workspaces = self._directory / "w"
         workspaces.mkdir(parents=True, exist_ok=True)
-        self.send({"t": "hello", "protocol": frames.PROTOCOL, "version": _version(), "workspaces": workspaces.as_posix()})
+        self.send(
+            {
+                "t": "hello",
+                "protocol": frames.PROTOCOL,
+                "version": _version(),
+                "workspaces": workspaces.as_posix(),
+                "confinement": self.confinement.to_json(),
+            }
+        )
         ticker = threading.Thread(target=self._tick, daemon=True)
         ticker.start()
         try:
@@ -346,6 +362,10 @@ class Worker:
     def _launch(self, frame: dict[str, Any]) -> None:
         assert self._file is not None
         id = int(frame["id"])
+        launch = frames.launch_from_json(frame["launch"])
+        if launch.confinement is not None:
+            self._refuse(id, str(frame["agent"]), launch)
+            return
         workspace = _part(str(frame["workspace"]))
         place = self._directory / "w" / workspace
         self._copies.add(workspace)
@@ -361,7 +381,6 @@ class Worker:
             os.chmod(target, int(mode) & 0o777)
         for rel in [*frame.get("dirs", []), *(str(Path(r).parent) for r in frame.get("returns", []))]:
             _inside(place, rel).mkdir(parents=True, exist_ok=True)
-        launch = frames.launch_from_json(frame["launch"])
         launch = replace(launch, stream_path=place / ".stream", env={**launch.env, "CONTRAAGENT_PYTHON": sys.executable})
         group = _Group()
 
@@ -377,6 +396,15 @@ class Worker:
 
         with self._file.held() as state:
             self._act(state.launch(self._incarnation, id, workspace, spawn))
+
+    def _refuse(self, id: int, agent: str, launch: Launch) -> None:
+        """End a confined launch before anything of it is made: this worker does not confine
+        (`prepare` would refuse it), so it ends `launch_failed`, not retried, with the reason."""
+        why = self.confinement.why()
+        reason = f"it does not confine: {unconfining(why, self.confinement)}" if why is not None else "it makes no plan of a launch"
+        result = LaunchResult(label=launch.label, agent=agent, stop=Stop.LAUNCH_FAILED, retryable=False, stderr_tail=f"worker: {reason}")
+        self._finished(id, {"t": "ended", "id": id, "stop": result.stop.value, "result": frames.result_to_json(result), "files": {}})
+        self._group_ended(id)
 
     def _run(self, id: int, agent: str, launch: Any, place: Path, returns: list[str], group: _Group, made: dict[str, str]) -> None:
         try:  # a round that resumes a session appends to the transcript of the rounds before
@@ -434,6 +462,17 @@ class Worker:
         if agent not in self._backends:
             self._backends[agent] = create_backend(agent)
         return self._backends[agent]
+
+
+def measured() -> Hello:
+    """What this host offers a confinement: its operating system and bubblewrap. This version runs
+    no canary, so the hello reports none and the worker confines no launch (`Hello.why`)."""
+    found = shutil.which("bwrap")
+    if found is None:
+        bwrap = Bwrap.MISSING
+    else:
+        bwrap = Bwrap.SETUID if os.stat(found).st_mode & stat.S_ISUID else Bwrap.FOUND
+    return Hello("linux" if sys.platform.startswith("linux") else sys.platform, bwrap)
 
 
 def _changes(cwd: Path, patterns: tuple[str, ...], made: dict[str, str]) -> list[list[Any]]:

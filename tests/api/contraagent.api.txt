@@ -136,6 +136,18 @@ class CommandValidator
 
 class ConfigError(ContraagentError, ValueError)
 
+@dataclass(frozen=True)
+class Confinement
+    def __init__(
+        self,
+        read: tuple[str, ...] = (),
+        write: tuple[str, ...] = (),
+        network: tuple[str, ...] = (),
+    ) -> None
+    network: tuple[str, ...] = ()
+    read: tuple[str, ...] = ()
+    write: tuple[str, ...] = ()
+
 class ContraagentDeprecationWarning(DeprecationWarning)
 
 class ContraagentError(Exception)
@@ -702,6 +714,7 @@ def agent_task(
     effort: str | None = None,
     credential: str | None = None,
     worker: str | None = None,
+    confinement: Confinement | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
@@ -751,6 +764,7 @@ def agent_task(
     effort: str | None = None,
     credential: str | None = None,
     worker: str | None = None,
+    confinement: Confinement | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
@@ -800,6 +814,7 @@ def agent_task(
     effort: str | None = None,
     credential: str | None = None,
     worker: str | None = None,
+    confinement: Confinement | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
@@ -849,6 +864,7 @@ def agent_task(
     effort: str | None = None,
     credential: str | None = None,
     worker: str | None = None,
+    confinement: Confinement | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
@@ -897,6 +913,7 @@ def agent_task(
     effort: str | None = None,
     credential: str | None = None,
     worker: str | None = None,
+    confinement: Confinement | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
@@ -1050,10 +1067,12 @@ class KindConfig
         max_turns_growth: float = 1.0,
         max_spend_usd: float | None = None,
         worker: str = '',
+        confinement: Confinement | None = None,
     ) -> None
     agent: str = 'claude'
     @classmethod
     def build(cls, defaults: dict[str, Any], overrides: dict[str, Any] | None) -> KindConfig
+    confinement: Confinement | None = None
     context_budget: int | None = None
     context_warn_pct: int | None = None
     credential: str = 'ambient'
@@ -1182,6 +1201,8 @@ class WorkerSpec
         name: str,
         command: tuple[str, ...],
         exclude: tuple[str, ...] = (),
+        read: tuple[str, ...] = (),
+        network: tuple[str, ...] = (),
         grace_s: float = 30.0,
         kill_grace_s: float = 30.0,
         start_timeout_s: float = 120.0,
@@ -1191,6 +1212,8 @@ class WorkerSpec
     grace_s: float = 30.0
     kill_grace_s: float = 30.0
     name: str
+    network: tuple[str, ...] = ()
+    read: tuple[str, ...] = ()
     start_timeout_s: float = 120.0
 
 class WorkloadIdentity(Credential)
@@ -1262,6 +1285,7 @@ class Backend(abc.ABC)
     ) -> CredentialBinding
     def catalogue(self) -> set[str] | None
     catalogue_timeout_s: float = 30.0
+    def confined(self, launch: Launch) -> Needs | None
     def context_window(self, model: str) -> int | None
     cost_is_session_total: bool = False
     def discard_session(self, launch: Launch, session_id: str) -> None
@@ -1559,10 +1583,12 @@ class Launch
         out_dir: Path | None = None,
         input_roots: tuple[Path, ...] = (),
         changes: tuple[str, ...] = (),
+        confinement: Confinement | None = None,
     ) -> None
     allowed_tools: tuple[str, ...] = ()
     append_system_prompt: str | None = None
     changes: tuple[str, ...] = ()
+    confinement: Confinement | None = None
     context_files: tuple[str, ...] = ()
     credential: Credential = AMBIENT
     cwd: Path = field(default_factory=Path.cwd)
@@ -1711,6 +1737,18 @@ class LimitsWatch
 
 class ModelChains(Protocol)
     def describe(self, model: str) -> str
+
+@dataclass(frozen=True)
+class Needs
+    def __init__(
+        self,
+        install: tuple[str, ...] = (),
+        env: tuple[tuple[str, str], ...] = (),
+        names: tuple[str, ...] = (),
+    ) -> None
+    env: tuple[tuple[str, str], ...] = ()
+    install: tuple[str, ...] = ()
+    names: tuple[str, ...] = ()
 
 class OmpBackend(Backend)
     def __init__(
@@ -3944,6 +3982,7 @@ class StubAgent(Backend)
         env: dict[str, str] | None = None,
         label: str = '',
     ) -> CredentialBinding
+    def confined(self, launch: Launch) -> Needs | None
     default
     delay_s
     def env(self, launch: Launch) -> dict[str, str]

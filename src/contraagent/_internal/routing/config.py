@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import difflib
 import re
+import string
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -58,7 +59,7 @@ ROUTING_KEYS = ("agent", "model", "effort", "credential", "model_failover", "fal
 DEFAULTS_KEYS = (*ROUTING_KEYS, "worker", "max_passes", "preflight", "claim_capacity", "context_warn_pct")
 
 #: The keys of a task table beside `TASK_TABLE_KEYS` and `TASK_ATTEMPT_KEYS` (and `_comment`).
-TASK_ROUTING_KEYS = (*ROUTING_KEYS, "worker", "disallowed_tools", "partial_on", "safety_stop_failover")
+TASK_ROUTING_KEYS = (*ROUTING_KEYS, "worker", "confinement", "disallowed_tools", "partial_on", "safety_stop_failover")
 
 #: The keys of a task table that say what becomes of an attempt's work: booleans.
 TASK_ATTEMPT_KEYS = ("keep_failed_changes",)
@@ -69,7 +70,14 @@ TASK_KEYS = (*TASK_ROUTING_KEYS, *TASK_TABLE_KEYS, *TASK_ATTEMPT_KEYS)
 
 
 #: The keys of a worker's table (`[workers.<name>]`).
-WORKER_KEYS = ("command", "exclude", "grace_s", "kill_grace_s", "start_timeout_s")
+WORKER_KEYS = ("command", "exclude", "read", "network", "grace_s", "kill_grace_s", "start_timeout_s")
+
+#: The keys of a kind's confinement (`[tasks.<kind>.confinement]`).
+CONFINEMENT_KEYS = ("read", "write", "network")
+
+#: A name a confinement or a worker lets a launch connect to: a DNS name in lower case, `*.`
+#: and such a name (every name under it), or `*` (any name).
+NETWORK_NAME = re.compile(r"\*|(\*\.)?[a-z0-9_-]+(\.[a-z0-9_-]+)*")
 
 
 @dataclass(frozen=True)
@@ -79,11 +87,16 @@ class WorkerSpec:
     out (`exclude`, patterns as a task's `changes`); how long past a launch's `timeout_s` the run waits for
     the worker's end (`grace_s`); how long after the run ends a launch itself it waits for the
     worker to say the launch's processes ended before it cuts the connection (`kill_grace_s`);
-    and how long the worker may take to answer once its command starts (`start_timeout_s`)."""
+    and how long the worker may take to answer once its command starts (`start_timeout_s`).
+    For the kinds with a confinement it runs: the paths of its host every launch sees read-only
+    besides the confinement's (`read`, absolute), and the names every launch may connect to
+    (`network`)."""
 
     name: str
     command: tuple[str, ...]
     exclude: tuple[str, ...] = ()
+    read: tuple[str, ...] = ()
+    network: tuple[str, ...] = ()
     grace_s: float = 30.0
     kill_grace_s: float = 30.0
     start_timeout_s: float = 120.0
@@ -101,6 +114,53 @@ def _unknown_keys(where: str, unknown: set[str], allowed, elsewhere: tuple[str, 
 
     keys = ", ".join(f"{k!r}{hint(k)}" for k in sorted(unknown))
     return f"{where} has unknown keys {keys}; expected {', '.join(named)}"
+
+
+def _bad_names(names: object) -> str:
+    """What is wrong with a list of network names (`NETWORK_NAME`); '' when nothing is."""
+    if not isinstance(names, list):
+        return f"= {names!r} is not a list of names"
+    bad = [n for n in names if not isinstance(n, str) or not NETWORK_NAME.fullmatch(n)]
+    if bad:
+        return f"holds {', '.join(repr(b) for b in bad)}: each is a DNS name in lower case (pypi.org), *. and one (*.github.com), or *"
+    return ""
+
+
+def _confinement_problems(value: object) -> list[str]:
+    """What is wrong with a `[tasks.<kind>.confinement]` table: its keys, `read` patterns as
+    `changes` takes them, `write` directories inside the working directory, `network` names."""
+    if not isinstance(value, dict):
+        return [f"= {value!r} is not a table of {', '.join(CONFINEMENT_KEYS)}"]
+    out = []
+    if unknown := set(value) - set(CONFINEMENT_KEYS) - {"_comment"}:
+        out.append(f"has unknown keys {', '.join(repr(k) for k in sorted(unknown))}; expected {', '.join(CONFINEMENT_KEYS)}")
+    for key, example in (("read", '"tests/**"'), ("write", '"src"')):
+        given = value.get(key, [])
+        if not isinstance(given, list) or not all(isinstance(g, str) and g for g in given):
+            out.append(f"{key} = {given!r} is not a list of paths, such as [{example}]")
+            continue
+        for path in given:
+            if problem := _path_problem(path, pattern=key == "read"):
+                out.append(f"{key} holds {path!r}: {problem}")
+    if bad := _bad_names(value.get("network", [])):
+        out.append(f"network {bad}")
+    return out
+
+
+def _path_problem(path: str, *, pattern: bool) -> str:
+    """Why a `read` pattern (`pattern`) or a `write` directory is not one; '' when it is."""
+    text = path.removeprefix("!") if pattern else path
+    try:
+        fields = {f for _, f, _, _ in string.Formatter().parse(text) if f is not None}
+    except ValueError as exc:
+        return str(exc)
+    if unknown := sorted(fields - {"unit", "key", "kind"}):
+        return f"it names {', '.join(unknown)}; it may name unit, key and kind"
+    if text.startswith(("/", "\\")) or re.match(r"[A-Za-z]:", text) or ".." in re.split(r"[/\\]", text):
+        return "it is not inside the working directory"
+    if not pattern and (text.startswith("!") or any(c in text for c in "*?[")):
+        return "a write entry is a directory, not a pattern"
+    return ""
 
 
 #: What a `context_warn_pct` that is not one says.
@@ -397,6 +457,13 @@ class PipelineConfig:
                 )
             else:
                 table["safety_stop_failover"] = list(dict.fromkeys(failover))
+        confinement = entry.get("confinement")
+        if confinement is not None:
+            found = _confinement_problems(confinement)
+            for problem in found:
+                _problem(errors, f"{self.source}: [tasks.{kind}.confinement] {problem}")
+            if not found:
+                table["confinement"] = {key: list(confinement[key]) for key in CONFINEMENT_KEYS if key in confinement}
         fb = entry.get("fallbacks")
         if fb is not None:
             if not isinstance(fb, list):
@@ -445,15 +512,21 @@ class PipelineConfig:
             exclude = entry.get("exclude", [])
             if not isinstance(exclude, list) or not all(isinstance(e, str) and e for e in exclude):
                 raise ConfigError(f'{where}.exclude must be a list of patterns, such as [".git", "node_modules"]')
+            read = entry.get("read", [])
+            if not isinstance(read, list) or not all(isinstance(r, str) and r.startswith("/") and ".." not in r.split("/") for r in read):
+                raise ConfigError(f'{where}.read must be a list of absolute paths of the worker\'s host, such as ["/opt/toolchains"]')
+            network = entry.get("network", [])
+            if bad := _bad_names(network):
+                raise ConfigError(f"{where}.network {bad}")
             times: dict[str, float] = {}
-            for key in WORKER_KEYS[2:]:
+            for key in WORKER_KEYS[4:]:
                 value = entry.get(key)
                 if value is None:
                     continue
                 if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
                     raise ConfigError(f"{where}.{key} = {value!r} is not a number of seconds, 0 or more")
                 times[key] = float(value)
-            out[name] = WorkerSpec(name, tuple(command), tuple(exclude), **times)
+            out[name] = WorkerSpec(name, tuple(command), tuple(exclude), tuple(read), tuple(network), **times)
         return out
 
     def table(self, name: str) -> dict[str, Any]:

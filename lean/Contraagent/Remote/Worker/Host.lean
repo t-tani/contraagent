@@ -28,7 +28,8 @@ worker's process, change or remove the file of records, or write to the worker's
 agent runs as another user of the host, in a cgroup the worker made, or in a container or a
 virtual machine the worker starts. Where the worker and the agent run as one user in one
 place, it does not hold, and what is left is what `Connection` and `Mirror` prove whatever
-the worker sends.
+the worker sends. For a worker whose every launch is confined, `Worker/Confined.lean` proves it
+from the plans the worker makes and the assumptions of `Confine/Assumptions.lean`.
 -/
 
 namespace Contraagent

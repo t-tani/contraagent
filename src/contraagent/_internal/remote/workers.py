@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from contraagent._internal.backends.base import Backend
 from contraagent._internal.remote.backend import RemoteBackend
 from contraagent._internal.remote.client import Note, WorkerClient
+from contraagent._internal.remote.confine import Hello
 from contraagent._internal.routing.config import WorkerSpec
 
 
@@ -29,19 +30,29 @@ class Workers:
         with self._lock:
             key = (worker, backend.name)
             if key not in self._backends:
-                if worker not in self._clients:
-                    spec = self.specs[worker]
-                    self._clients[worker] = WorkerClient(
-                        spec.name,
-                        spec.command,
-                        self.run,
-                        grace_s=spec.grace_s,
-                        kill_grace_s=spec.kill_grace_s,
-                        start_timeout_s=spec.start_timeout_s,
-                        note=self.note,
-                    )
-                self._backends[key] = RemoteBackend(backend, self._clients[worker], exclude=self.specs[worker].exclude)
+                self._backends[key] = RemoteBackend(backend, self._client(worker), exclude=self.specs[worker].exclude)
             return self._backends[key]
+
+    def hello(self, worker: str) -> Hello:
+        """What `worker`'s hello says of its confinement; it starts the worker when none runs (a
+        `WorkerError` when it does not answer)."""
+        with self._lock:
+            client = self._client(worker)
+        return client.hello()
+
+    def _client(self, worker: str) -> WorkerClient:
+        if worker not in self._clients:
+            spec = self.specs[worker]
+            self._clients[worker] = WorkerClient(
+                spec.name,
+                spec.command,
+                self.run,
+                grace_s=spec.grace_s,
+                kill_grace_s=spec.kill_grace_s,
+                start_timeout_s=spec.start_timeout_s,
+                note=self.note,
+            )
+        return self._clients[worker]
 
     def close(self) -> None:
         """End every connection: each worker stops what it started and exits."""
