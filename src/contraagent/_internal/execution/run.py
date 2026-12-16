@@ -19,6 +19,7 @@ import threading
 import uuid
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -842,6 +843,25 @@ class Run:
         for n in found.unread:
             self._log(logging.WARNING, f"[error] {log.as_posix()} line {n} does not read; the order it records is not followed")
         return arrivals_log.records(found.rows)
+
+    def _deadline_times(self) -> dict[tuple[str, int], datetime]:
+        """The time of each deadline of the run's earlier invocations, by the id of its flow call
+        and its number in that flow call, read once from the deadlines log (`runs.arrivals`) before
+        anything is queued, after the run ended the log's cut last line: a deadline made again
+        passes then. A line that does not read is a warning line. A log that cannot be read raises
+        `ContraagentError`, as the cancels log does: the deadlines it records would pass at another
+        time."""
+        log = arrivals_log.deadlines_path_of(self.dir)
+        try:
+            found = arrivals_log.read_deadlines(log)
+        except OSError as exc:
+            raise ContraagentError(
+                f"cannot read {log.as_posix()} ({type(exc).__name__}: {exc}); the deadlines it records would pass "
+                "at another time, so the run is left as it is"
+            ) from exc
+        for n in found.unread:
+            self._log(logging.WARNING, f"[error] {log.as_posix()} line {n} does not read; it records no deadline")
+        return arrivals_log.deadline_times(found.rows)
 
     def _cap_spend(self, cap: float | None) -> RunSpend:
         """The run's spend (`RunSpend`) under the run spend cap `cap` for this invocation (None:

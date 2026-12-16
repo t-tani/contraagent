@@ -17,6 +17,7 @@ from contraagent._internal.dispatch.flow import (
     Notify,
     OnAnswer,
     OnArrival,
+    OnDeadline,
     OnFlowCall,
     OutcomeOf,
     QuestionValue,
@@ -47,7 +48,7 @@ from contraagent._internal.public import publish
 from contraagent._internal.routing.plan import RoutingPlan
 from contraagent._internal.routing.quota import AccountOf, CredentialRests
 from contraagent._internal.routing.router import Router
-from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, NoticeMark, RecordedArrival
+from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, DeadlineMark, NoticeMark, RecordedArrival
 
 __all__ = [
     "AccountOf",
@@ -63,6 +64,7 @@ __all__ = [
     "ClaimCapacity",
     "Cursor",
     "CursorStore",
+    "DeadlineMark",
     "Deferral",
     "FinishChance",
     "FlowCall",
@@ -78,6 +80,7 @@ __all__ = [
     "Notify",
     "OnAnswer",
     "OnArrival",
+    "OnDeadline",
     "OnEvent",
     "OnFlowCall",
     "OnResult",

@@ -24,6 +24,7 @@ from contraagent._internal.execution.schemas import (
     ArrivalsLogRow,
     CancelsLogRow,
     Cursor,
+    DeadlinesLogRow,
     DeferredRow,
     EmittedLogRow,
     FlowCallRow,
@@ -57,6 +58,7 @@ RECORDS: dict[str, type[BaseModel]] = {
     layout.ARRIVALS: ArrivalsLogRow,
     layout.WORKERS: WorkerRow,
     layout.CANCELS: CancelsLogRow,
+    layout.DEADLINES: DeadlinesLogRow,
     layout.CURSOR: Cursor,
 }
 

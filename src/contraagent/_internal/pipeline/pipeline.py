@@ -41,6 +41,7 @@ import json
 import os
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from types import GeneratorType
 from typing import Any
@@ -112,7 +113,7 @@ from contraagent._internal.routing.plan import (
 from contraagent._internal.routing.preflight import PreflightPolicy, PreflightStopped, check_policy
 from contraagent._internal.routing.quota import QuotaRule
 from contraagent._internal.runs import arrivals, cancels, emitted, files, layout, notices
-from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, NoticeMark
+from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, DeadlineMark, DeadlineRow, NoticeMark
 from contraagent._internal.runs.emitted import Emitted
 from contraagent._internal.runs.names import check_portable, portable
 from contraagent._internal.runs.spend import CostTotal
@@ -670,27 +671,38 @@ class _Wiring:
             self._lost.add((row.call, row.arrivals))
             self._run._record_failed(layout.ARRIVALS, exc, f"flow call {row.call}", log)
 
-    def mark_of(self, item: ArrivalItem) -> str | int | NoticeMark | None:
+    def mark_of(self, item: ArrivalItem) -> str | int | NoticeMark | DeadlineMark | None:
         """What an item of an `Arrivals` is of (`Pipeline.lean`'s `markOf`): of an outcome, its
         notice, by its number in the task's notices log, none while the run holds it or for one
-        refused (`noticeMark`); of a task a resume skipped, the `attempt_id` of its last journal row
-        as the invocation began, for its result, and the life that row names, for its rows; of any
-        other, the `attempt_id` of the journal row this invocation made of it
-        (`Journal.attempt_of`), written or not, for its result, and the life of its emitted rows
-        that began in this invocation, for its rows."""
-        key, row = item.key, item.row
+        refused (`noticeMark`); of a deadline, its number (`DeadlineMark`); of a task a resume
+        skipped, the `attempt_id` of its last journal row as the invocation began, for its result,
+        and the life that row names, for its rows and its questions; of any other, the `attempt_id`
+        of the journal row this invocation made of it (`Journal.attempt_of`), written or not, for
+        its result, and the life of its emitted rows that began in this invocation, for its rows
+        and its questions."""
+        key = item.key
         if item.notice is not None:
             to = [note for note in self._notes if note.key == key]
             ticket = to[item.notice].ticket if item.notice < len(to) else None
             return NoticeMark(ticket) if isinstance(ticket, int) else None
+        if item.deadline is not None:
+            return DeadlineMark(item.deadline[1])
+        result = item.row is None and item.ask is None
         if key in self._skipped:
             last = self._last.get(key)
             if last is None:
                 return None
-            return (str(last.get("attempt_id") or "") or None) if row is None else named_life(last)
-        if row is None:
+            return (str(last.get("attempt_id") or "") or None) if result else named_life(last)
+        if result:
             return self._run.journal.attempt_of(key)
         return self._run._lives.get(key)
+
+    def deadline(self, call: str, number: int, time: datetime) -> None:
+        """Record the time of the `number`-th deadline of the flow call `call`, which no earlier
+        invocation made (`FlowDriver`'s `on_deadline`, `Pipeline.lean`'s `deadline`): its row is
+        appended to the deadlines log, on disk, before the deadline exists. `OSError` when it cannot
+        be written: the log is as it was, and flow code gets the error and no deadline."""
+        arrivals.append_deadline(arrivals.deadlines_path_of(self._run.dir), DeadlineRow(call, number, time))
 
     def notify(self, task: Task, text: str, id: str | None) -> int:
         """Send `task` the notice of flow code `text` with the id `id` (`Pipeline.lean`'s `notify`):
@@ -1474,6 +1486,9 @@ class Pipeline:
                 records=run._arrival_records() if resume or earlier is not None else None,
                 on_arrival=wiring.arrival,
                 mark_of=wiring.mark_of,
+                # The time of each deadline of an earlier invocation, read once.
+                deadlines=run._deadline_times() if resume or earlier is not None else None,
+                on_deadline=wiring.deadline,
                 question_value=wiring.question_value,
                 on_answer=wiring.answer,
                 notify=wiring.notify,

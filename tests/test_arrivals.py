@@ -1081,7 +1081,10 @@ def test_a_resume_chooses_anew_from_the_first_row_of_a_survey_that_runs_again_an
     [call] = [c for c in Monitor(tmp_path / "runs").plan("r")["flow_calls"] if c["id"] == "0"]
     [order] = call["arrivals"]
     assert order["number"] == 0 and order["chosen_anew"] == 0
-    assert order["items"] == [{"key": r["key"], "row": r["row"], "notice": None, "mark": r["mark"]} for r in after[len(before) :]]
+    shown = [
+        {"key": r["key"], "row": r["row"], "notice": None, "ask": None, "deadline": None, "mark": r["mark"]} for r in after[len(before) :]
+    ]
+    assert order["items"] == shown
 
 
 def test_a_resume_ends_the_log_s_cut_line_and_passes_over_a_line_that_does_not_read(tmp_path: Path):

@@ -3688,6 +3688,15 @@
   <note from="lit-localize">Why the run cancelled a task: it was called with cancellable=True, and no flow call waited for its result any longer</note>
   <target>待つフロー呼び出しがなくなった</target>
 </trans-unit>
+<trans-unit id="s19c827256eba2f9e">
+  <source>question #<x id="0" equiv-text="${ask + 1}"/></source>
+  <target>質問 #<x id="0" equiv-text="${ask + 1}"/></target>
+</trans-unit>
+<trans-unit id="s4abbaca40bb6fe75">
+  <source>deadline</source>
+  <note from="lit-localize">An item of an arrival order: a deadline flow code made (contraagent.deadline), which arrived</note>
+  <target>締め切り</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

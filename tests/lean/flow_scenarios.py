@@ -5,15 +5,17 @@
 A scenario is a flow made as data (waits, tasks, `gather`, Tasks awaited or not, Tasks that
 are cancelled when one of them fails, failures caught or not, the emitted rows of tasks read to
 their end, left by a `break` or closed before it, each row starting work of its own, and asked
-for in a flow call other than the one that created them, which the driver refuses; the rows
-and results of several tasks read through an `Arrivals`, as a race that takes the first result
-that is ok, as a merge to its end that adds sources as items come, or as far as a few items and
-then left, closed by `async with` or at once, read or closed in another flow call), how its
-tasks end, how many rows each emits and when the queue's poll finds them, which tasks start in
-the invocation, the order in which their results come, on a resume the record of each
-`Arrivals` (`records`, made by a first invocation of the same flow and followed, cut short or
-changed) with the mark of the attempt of each item, and the attempt each skipped task gives
-(`skipMarks`), and the calls that the run of that flow makes on its driver (`ops`), which
+for in a flow call other than the one that created them, which the driver refuses; the rows,
+results and questions of several tasks and deadlines read through an `Arrivals`, as a race that
+takes the first result that is ok, as a merge to its end that adds sources as items come, or as
+far as a few items and then left, closed by `async with` or at once, read or closed in another
+flow call), how its tasks end, how many rows each emits and when the queue's poll finds them,
+which tasks start in the invocation, the order in which their results come and how far the clock
+moves between two settles (`order`), on a resume the record of each `Arrivals` (`records`, made by
+a first invocation of the same flow and followed, cut short or changed) with the mark of the
+attempt of each item, the attempt each skipped task gives (`skipMarks`) and the time of each
+deadline of the first invocation (`deadlines`), and the calls that the run of that flow makes on
+its driver (`ops`), which
 `scenarios` records by running it. `lean/Conformance/Flow.lean` has the fields of a call. The
 specification is played on the calls. `play` runs the flow again on `FlowDriver`, where no
 event loop runs and with a board in the queue's place, checks that it makes the same calls,
@@ -31,6 +33,7 @@ import asyncio
 import importlib.util
 import json
 import random
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +42,7 @@ from contraagent._internal.dispatch import flow as flow_module
 from contraagent._internal.dispatch import result_or_raise
 from contraagent._internal.dispatch.flowloop import FlowTask
 from contraagent._internal.runs.arrivals import records
-from contraagent.engine import ArrivalItem, ArrivalRow, FlowDriver, RecordedArrival
+from contraagent.engine import ArrivalItem, ArrivalRow, DeadlineMark, FlowDriver, NoticeMark, RecordedArrival
 
 FILE = Path(__file__).with_name("flow_scenarios.jsonl")
 #: What `lake exe contraagent-lean` is asked to play.
@@ -86,10 +89,51 @@ class Board:
         return False
 
 
+#: The time 0 of the scenarios' clock, which counts whole microseconds from it.
+EPOCH = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def at(time: int) -> datetime:
+    """The scenarios' time `time` as a time of the wall clock."""
+    return EPOCH + timedelta(microseconds=time)
+
+
+def micro(when: datetime) -> int:
+    """A time of the wall clock as the scenarios' time."""
+    return (when - EPOCH) // timedelta(microseconds=1)
+
+
+def mark_json(mark: Any) -> Any:
+    """A mark as the specification's player reads it: `{"notice": n}` and `{"deadline": n}`."""
+    if isinstance(mark, NoticeMark):
+        return {"notice": mark.number}
+    if isinstance(mark, DeadlineMark):
+        return {"deadline": mark.number}
+    return mark
+
+
+def mark_of(json: Any) -> Any:
+    """A mark of a scenario as the code holds it."""
+    if isinstance(json, dict) and "notice" in json:
+        return NoticeMark(json["notice"])
+    if isinstance(json, dict) and "deadline" in json:
+        return DeadlineMark(json["deadline"])
+    return json
+
+
 def _item(item: Any, mark: Any = None, *, marked: bool = False) -> dict[str, Any]:
-    """An item of an `Arrivals` as the specification's player names it; with `marked`, with the
-    mark of its attempt too."""
-    return {"key": item.key, "row": item.row, **({"mark": mark} if marked else {})}
+    """An item of an `Arrivals` as the specification's player names it: its key and its row, and
+    the number of a question and the flow call and the number of a deadline, each only for such
+    an item; with `marked`, with the mark of its attempt too."""
+    ask = {"ask": item.ask} if item.ask is not None else {}
+    deadline = {"call": item.deadline[0], "deadline": item.deadline[1]} if item.deadline is not None else {}
+    return {"key": item.key, "row": item.row, **ask, **deadline, **({"mark": mark_json(mark)} if marked else {})}
+
+
+def item_of(spec: dict[str, Any]) -> ArrivalItem:
+    """An item of a scenario's record as the code holds it."""
+    deadline = (spec.get("call", ""), spec["deadline"]) if spec.get("deadline") is not None else None
+    return ArrivalItem(spec["key"], spec["row"], ask=spec.get("ask"), deadline=deadline)
 
 
 def live_mark(key: str, row: int | None) -> str | int:
@@ -109,6 +153,7 @@ class Noted(FlowDriver):
         replay: dict[str, int],
         records: dict[tuple[str, int], list[Any]] | None = None,
         skip_marks: dict[str, list[Any]] | None = None,
+        deadlines: dict[tuple[str, int], datetime] | None = None,
     ) -> None:
         self.ops: list[dict[str, Any]] = []
         self.answers: list[Any] = []
@@ -121,6 +166,8 @@ class Noted(FlowDriver):
         self.asks_waits: list[list[int]] = []
         self.marked: list[dict[str, Any]] = []
         self._skip_marks = skip_marks or {}
+        # The scenarios' clock, which the run moves between two settles.
+        self.now = 0
         super().__init__(
             answer=self._answered,
             past_grace=self._past,
@@ -130,6 +177,8 @@ class Noted(FlowDriver):
             records=records,
             on_arrival=self.recorded.append,
             mark_of=self._marked,
+            deadlines=deadlines,
+            clock=lambda: at(self.now),
         )
 
     def waiting(self) -> list[int]:
@@ -140,13 +189,22 @@ class Noted(FlowDriver):
         """The ids of the `Asks` whose flow code waits."""
         return [asks._id for asks in self._asks if asks._waits()]
 
-    def _marked(self, item: Any) -> str | int:
-        """The mark of an item's attempt: of a skipped task, the scenario's; else its own."""
+    def _marked(self, item: Any) -> Any:
+        """The mark of an item: of a deadline, its number; of a skipped task's result, the
+        attempt the scenario gives, and of its rows and questions, the life; else its own."""
         key, row = item.key, item.row
+        life = row is not None or item.ask is not None
         given = self._skip_marks.get(key) if key in self._replay else None
-        mark = (given[0] if row is None else given[1]) if given is not None else live_mark(key, row)
-        if not any(m["key"] == key and m["row"] == row for m in self.marked):
-            self.marked.append({"key": key, "row": row, "mark": mark})
+        if item.deadline is not None:
+            mark: Any = DeadlineMark(item.deadline[1])
+        elif given is not None:
+            mark = given[1] if life else given[0]
+        else:
+            mark = live_mark(key, 0 if life else None)
+        number = item.deadline[1] if item.deadline is not None else None
+        if not any(m["key"] == key and m["row"] == row and m.get("ask") == item.ask and m.get("deadline") == number for m in self.marked):
+            fields = {**({"ask": item.ask} if item.ask is not None else {}), **({"deadline": number} if number is not None else {})}
+            self.marked.append({"key": key, "row": row, **fields, "mark": mark_json(mark)})
         return mark
 
     def note(
@@ -258,14 +316,36 @@ class Noted(FlowDriver):
     def _source(self, source: Any) -> dict[str, Any]:
         if isinstance(source, flow_module.EmittedRows):
             return {"rows": source.id}
+        if isinstance(source, flow_module.Asks):
+            return {"asks": source.key}
+        if isinstance(source, flow_module.Deadline):
+            return {"deadline": source._call_id, "place": source._number}
         return {"result": self._waits_for(source).key}
+
+    def deadline(self, seconds: float) -> Any:
+        call = self.current
+        fresh = call is None or (call.id, len(call._deadlines)) not in self._deadline_times
+        place = self.note("deadline", None, flag=fresh)
+        made = super().deadline(seconds)
+        self.answers[place] = made._number
+        self.ops[place]["time"] = micro(made.time)
+        return made
+
+    def _tick(self) -> bool:
+        self.note("tick", call=None, time=self.now)
+        return super()._tick()
+
+    def _due_recorded(self) -> bool:
+        self.note("dueRecorded", call=None)
+        return super()._due_recorded()
 
     def arrivals(self, *sources: Any) -> Any:
         call = self.current
         number = len(call._arrivals) if call is not None else 0
         record = self._records.get((call.id, number), []) if call is not None else []
         spec = [self._source(source) for source in sources]
-        at = self.note("arrivals", len(self._arrivals), sources=spec, oracle=[_item(item, mark, marked=True) for item, mark in record])
+        oracle = [_item(item, mark, marked=True) for item, mark in record]
+        at = self.note("arrivals", len(self._arrivals), sources=spec, oracle=oracle)
         try:
             return super().arrivals(*sources)
         finally:
@@ -353,10 +433,11 @@ def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]
     """Run the scenario's flow on a driver: the calls made on it, and what it showed."""
     given = scenario.get("records", [])
     records = {
-        (call, number): [RecordedArrival(ArrivalItem(item["key"], item["row"]), item.get("mark")) for item in items]
-        for call, number, items in given
+        (call, number): [RecordedArrival(item_of(item), mark_of(item.get("mark"))) for item in items] for call, number, items in given
     }
-    driver = Noted(scenario["pastGrace"], dict(scenario["replay"]), records, {key: marks for key, *marks in scenario.get("skipMarks", [])})
+    deadlines = {(call, number): at(time) for call, number, time in scenario.get("deadlines", [])}
+    skip_marks = {key: marks for key, *marks in scenario.get("skipMarks", [])}
+    driver = Noted(scenario["pastGrace"], dict(scenario["replay"]), records, skip_marks, deadlines)
     board = Board([key for key, _ in scenario["own"]], driver.follow_up)
     stops: dict[str, str] = dict(scenario["own"])  # a key of the queue's own ends as the queue says
     emits: dict[str, int] = dict(scenario["emits"])  # how many rows the task of a key emits in its life
@@ -497,21 +578,26 @@ def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]
 
     async def merge(step: list[Any]) -> None:
         """Read the items of several sources through an `Arrivals`: each source the rows of a task
-        (`rows`) or its result (`result`), the task created first when `added`. `mode`: read to
-        the end (`all`); a race that returns at the first result that is ok, in `async with`
-        (`first`); as far as `count` items, then left by a `break` (`break`), closed by
-        `async with` (`with`) or at once (`close`). Each row starts work: none, or a source of a new
-        task named after it, its result (`add`) or its rows (`addrows`); each result is awaited
-        (`wait`) in the modes that do not race. With a
+        (`rows`), its questions (`asks`) or its result (`result`), the task created first when
+        `added`, or a deadline that the flow call makes, some microseconds from now (`deadline`).
+        `mode`: read to the end (`all`); a race that returns at the first result that is ok, in
+        `async with` (`first`); as far as `count` items, then left by a `break` (`break`), closed
+        by `async with` (`with`) or at once (`close`). Each row starts work: none, or a source of a
+        new task named after it, its result (`add`) or its rows (`addrows`); each result is
+        awaited (`wait`) in the modes that do not race; each question is answered. With a
         seventh item (`ask` or `close`), a Task of its own asks the `Arrivals` for an item
         (`borrow`), and closes it when `close`."""
         _, sources, mode, count, action, row_stop, *lent = step
         given: list[Any] = []
-        for kind, key, stop, cancellable, added in sources:
+        for source in sources:
+            if source[0] == "deadline":
+                given.append(driver.deadline(source[1] / 1_000_000))
+                continue
+            kind, key, stop, cancellable, added = source
             made = task(key, stop, cancellable)
             if added:
                 driver.add(made)
-            given.append(driver.iterate(made) if kind == "rows" else made)
+            given.append(driver.iterate(made) if kind == "rows" else driver.iterate_asks(made) if kind == "asks" else made)
         try:
             arrived = driver.arrivals(*given)
         except ValueError:  # a source it cannot take: the flow code goes on without it
@@ -521,7 +607,9 @@ def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]
         async def take() -> None:
             taken = 0
             async for _, item in arrived:
-                result = isinstance(item, Task)
+                result, row = isinstance(item, Task), isinstance(item, str)
+                if isinstance(item, flow_module.Ask):
+                    respond(item, "each")
                 name = f"{item.key}.r" if result else str(item)
                 if mode == "first" and result:
                     try:
@@ -534,9 +622,9 @@ def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]
                         await driver.wait(item)
                     except (TaskFailed, TaskDeferred):
                         pass
-                elif action == "add" and not result:
+                elif action == "add" and row:
                     arrived.add(task(name, row_stop, True))
-                elif action == "addrows" and not result:
+                elif action == "addrows" and row:
                     arrived.add(driver.iterate(task(name, row_stop, True)))
                 taken += 1
                 if mode in ("break", "with", "close") and taken >= count:
@@ -615,7 +703,13 @@ def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]
                 driver.settle_here()
                 waits = list(board.flying)
                 if not waits:
-                    break
+                    if not (driver.alive() and driver._deadline_pending()):
+                        break
+                    # Only a deadline may answer a flow call: the clock moves to the first, as the
+                    # queue waits for it.
+                    driver.now = max(driver.now, min(micro(d.time) for d in driver._deadlines if d._item not in driver._gave))
+                    continue
+                driver.now += rng.choice([0, 0, 100_000, 400_000, 1_000_000])  # the clock moves between two settles
                 for key in waits:  # some tasks start, and a task that runs writes rows, which the poll finds
                     if key not in driver._replay and key not in driver._started and rng.random() < 0.5:
                         driver.started(key)
@@ -667,7 +761,7 @@ def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]
             [made._id, made._call.id, made._number, [_item(item) for item in made._taken], made._follows, made.state]
             for made in driver._arrivals
         ]
-        shown["arrivalRows"] = [[row.call, row.arrivals, row.place, _item(row.item), row.mark] for row in driver.recorded]
+        shown["arrivalRows"] = [[row.call, row.arrivals, row.place, _item(row.item), mark_json(row.mark)] for row in driver.recorded]
         shown["waits"] = [*driver.waits, driver.waiting()]
     questions = ("asked", "iterateAsks", "nextAsk", "closeAsks", "answer", "waitsForTasks")
     if any(op["op"] in questions for op in driver.ops):
@@ -731,12 +825,16 @@ def _steps(rng: random.Random, names: Any, used: list[str], depth: int, busy: bo
             lent = [rng.choice(["ask", "close"])] if rng.random() < 0.1 else []
             made.append(["asks", name(), stop, cancellable, rng.random() < 0.7, mode, rng.randint(0, 3), how, *lent])
         elif kind == "merge":
-            # Read the rows and results of a few tasks through an `Arrivals`, to the end, as a race,
-            # or as far as a few items; each item starting nothing, a wait or a new source.
-            sources = [
-                [rng.choice(["result", "result", "rows"]), name(), rng.choice([stop, "completed"]), cancellable, rng.random() < 0.7]
-                for _ in range(rng.randint(1, 3))
-            ]
+            # Read the rows, results and questions of a few tasks and deadlines through an
+            # `Arrivals`, to the end, as a race, or as far as a few items; each item starting
+            # nothing, a wait or a new source.
+            sources: list[Any] = []
+            for _ in range(rng.randint(1, 3)):
+                which = rng.choice(["result", "result", "rows", "asks", "deadline"])
+                if which == "deadline":
+                    sources.append(["deadline", rng.choice([0, 200_000, 500_000, 1_500_000, 3_000_000])])
+                else:
+                    sources.append([which, name(), rng.choice([stop, "completed"]), cancellable, rng.random() < 0.7])
             mode = rng.choice(["all", "first", "break", "with", "close"])
             action = rng.choice(["none", "none", "wait", "add", "addrows"])
             row_stop = rng.choices(["completed", "error"], [85, 15])[0]
@@ -878,6 +976,14 @@ def scenario(rng: random.Random) -> dict[str, Any]:
         # A merge that a Task of its own asks for an item, which the driver refuses, and closes or not.
         both = [["rows", next(source), "completed", True, True], ["result", next(source), "completed", True, True]]
         flow = [["merge", both, rng.choice(["all", "break", "with"]), 1, "none", "completed", rng.choice(["ask", "close"])], *flow]
+    elif merging < 0.55:
+        # A task's result, or its rows, against a deadline, to the end or as a race: on a resume
+        # that follows the record, the deadline comes at its recorded place, by the clock or by
+        # the record.
+        work = [rng.choice(["result", "rows"]), next(source), rng.choice(["completed", "error"]), True, True]
+        limit = ["deadline", rng.choice([0, 300_000, 1_000_000, 2_000_000])]
+        pair = [work, limit] if rng.random() < 0.5 else [limit, work]
+        flow = [["merge", pair, rng.choice(["all", "first", "break"]), 1, "none", "completed"], *flow]
     keys = [f"t{i}" for i in range(count[0])]
     own = [[key, rng.choice(["completed", "completed", "error"])] for key in [*keys, "own"] if rng.random() < 0.12]
     emits = [[key, rng.randint(1, 4)] for key in keys if rng.random() < 0.6]
@@ -899,13 +1005,18 @@ def scenario(rng: random.Random) -> dict[str, Any]:
     # `Arrivals`, as the first invocation left it or changed, and the tasks of the record's items
     # skipped more often than the others.
     records: list[Any] = []
+    deadlines: list[Any] = []
     if '"merge"' in json.dumps(flow) and rng.random() < 0.6:
-        first = _run({**made, "records": [], "ops": []})[1]
+        ops, first = _run({**made, "records": [], "ops": []})
         records = _records(rng, first.get("arrivalRows", []))
+        # The time of each deadline the first invocation made, which the resume's deadlines take.
+        deadlines = [[op["call"], first["answers"][i], op["time"]] for i, op in enumerate(ops) if op["op"] == "deadline"]
     named = {item["key"] for _, _, items in records for item in items}
     skipped = [key for key in keys if rng.random() < (0.7 if key in named else 0.15)]
     rng.shuffle(skipped)
     made["replay"] = [[key, place] for place, key in enumerate(skipped)]
+    if deadlines:
+        made["deadlines"] = deadlines
     if records:
         made["records"] = records
         # The attempt each skipped task gives: mostly the one the first invocation marked, now and
@@ -925,10 +1036,9 @@ def scenario(rng: random.Random) -> dict[str, Any]:
 def _records(rng: random.Random, rows: list[Any]) -> list[Any]:
     """The record of each `Arrivals` that the rows of a first invocation hold, as a reader reads
     them (`runs.arrivals.records`), each kept as it is or changed: cut short, two items swapped,
-    an item of another task put in, or a row past those its task emitted."""
-    read = records(
-        [ArrivalRow(call, number, place, ArrivalItem(item["key"], item["row"]), mark) for call, number, place, item, mark in rows]
-    )
+    an item of another task put in, a row past those its task emitted, or an item of a shape the
+    driver does not give."""
+    read = records([ArrivalRow(call, number, place, item_of(item), mark_of(mark)) for call, number, place, item, mark in rows])
     out: list[Any] = []
     for (call, number), items in read.items():
         kept = [_item(item, mark, marked=True) for item, mark in items]
@@ -941,8 +1051,11 @@ def _records(rng: random.Random, rows: list[Any]) -> list[Any]:
         elif change < 0.4:
             kept.insert(rng.randint(0, len(kept)), {"key": "elsewhere", "row": None, "mark": "attempt-0"})
         elif change < 0.5 and any(item["row"] is not None for item in kept):
-            at = next(i for i, item in enumerate(kept) if item["row"] is not None)
-            kept[at] = {**kept[at], "row": kept[at]["row"] + 5}
+            place = next(i for i, item in enumerate(kept) if item["row"] is not None)
+            kept[place] = {**kept[place], "row": kept[place]["row"] + 5}
+        elif change < 0.55 and kept:
+            place = rng.randrange(len(kept))
+            kept[place] = {**kept[place], "row": 0, "ask": 0}
         out.append([call, number, kept])
     return out
 

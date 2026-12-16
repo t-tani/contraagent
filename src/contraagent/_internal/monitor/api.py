@@ -409,22 +409,35 @@ class JournalPage(Closed):
 TaskState = Literal["pending", "running", "asked", "done", "partial", "failed", "skipped", "blocked", "cancelled"]
 
 
-class ArrivalOrderItem(Closed):
-    """An item an `Arrivals` gave the flow code (`arrivals.jsonl`): a row a task emitted, the
-    outcome of a notice flow code sent the task, or the task's result."""
+class ArrivalDeadline(Closed):
+    """A deadline an `Arrivals` gave the flow code: the flow call that made it and its number there."""
 
-    key: str = Field(description="the key of the task the item is of")
-    row: int | None = Field(None, description="the number of the row the task emitted, from 0; null for the task's result and an outcome")
+    call: str = Field(description="the id of the flow call that made the deadline (`contraagent.deadline`)")
+    number: int = Field(description="the number of the deadline among those that flow call made, from 0")
+
+
+class ArrivalOrderItem(Closed):
+    """An item an `Arrivals` gave the flow code (`arrivals.jsonl`): a row a task emitted, a question
+    it asked, the outcome of a notice flow code sent the task, the task's result, or a deadline."""
+
+    key: str = Field(description="the key of the task the item is of; empty for a deadline, which is of no task")
+    row: int | None = Field(
+        None, description="the number of the row the task emitted, from 0; null for the task's result and any other item"
+    )
     notice: int | None = Field(
         None,
         description="of the outcome of a notice flow code sent the task, the notice's place among the notices flow code "
-        "sent the task in the invocation, from 0; null for a row and a result",
+        "sent the task in the invocation, from 0; null for any other item",
     )
+    ask: int | None = Field(
+        None, description="of a question the task asked, its number among the questions of its life, from 0; null for any other item"
+    )
+    deadline: ArrivalDeadline | None = Field(None, description="of a deadline (`contraagent.deadline`), which one; null for any other item")
     mark: str | int | None = Field(
         None,
-        description="what the item is of: of a result, the `attempt_id` of its journal row; of a row, the life of the "
-        "task's emitted rows it is in; of an outcome, the number of its notice in the task's notices log; null when the "
-        "run knew none",
+        description="what the item is of: of a result, the `attempt_id` of its journal row; of a row or a question, the "
+        "life of the task's emitted rows it is in; of an outcome, the number of its notice in the task's notices log; of a "
+        "deadline, its number; null when the run knew none",
     )
 
 

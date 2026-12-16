@@ -1037,6 +1037,42 @@ def test_the_race_example_takes_the_first_attempt_that_ends_ok_and_a_resume_take
     assert _arrival_rows(again.run_dir) == recorded
 
 
+def test_the_deadline_example_cancels_a_review_the_deadline_beat_and_a_resume_takes_the_same_path(tmp_path):
+    """The tasks topic's deadline: the review runs past the deadline, which arrives first, and the
+    flow cancels the review with the reason `deadline`. The resume gives the deadline first again,
+    with its recorded time, and does not start the review: nothing new is written. A review that
+    ends in time gives its verdict."""
+    from contraagent import Pipeline
+    from contraagent._internal.backends.process import stop_requested
+    from contraagent.docs.examples.deadline import flow
+    from contraagent.testing import StubAgent, fails
+
+    def late(launch):
+        assert _waits_for(stop_requested)  # cancelled once the deadline arrived
+        return fails(reason="stub: stopped")
+
+    def run(agent, seconds, **kwargs):
+        pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+        return pipeline.run(flow.review_in_time, "change-1", seconds, **kwargs)
+
+    report = run(StubAgent({"review": late}), 0.2, run_id="late")
+    assert report.ok and report.value is None, report.failed
+    cancelled = report.results["review-change-1"]
+    assert (cancelled.stop, cancelled.reason) == ("cancelled", "deadline")
+    recorded = _arrival_rows(report.run_dir)
+    assert [(r["place"], r["key"], r.get("deadline")) for r in recorded] == [(0, "", {"call": "0", "number": 0})]
+    deadlines = (report.run_dir / "deadlines.jsonl").read_text(encoding="utf-8")
+
+    agent = StubAgent({"review": {"approved": True, "note": ""}})
+    again = run(agent, 0.2, run_id="late", resume=True)
+    assert again.ok and again.value is None and agent.launches == []
+    assert _arrival_rows(again.run_dir) == recorded
+    assert (again.run_dir / "deadlines.jsonl").read_text(encoding="utf-8") == deadlines
+
+    on_time = run(StubAgent({"review": {"approved": True, "note": "fine"}}), 600, run_id="on-time")
+    assert on_time.ok and on_time.value is not None and on_time.value.note == "fine"
+
+
 def test_the_quorum_example_keeps_the_first_real_findings_and_cancels_the_rest(tmp_path):
     """The tasks topic's quorum: two surveys emit their findings and work on; each finding is
     verified as it comes, and the second real verdict ends the reading, which cancels the

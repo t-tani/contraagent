@@ -19,9 +19,11 @@ in their order, before its result), `notices/` (the notices sent to each task, s
 person's notices stay in force for a task the new run runs again, as on a resume),
 `pipeline/` (the pipeline logs and documents), `definitions/`, `arrivals.jsonl` (the order
 in which each `Arrivals` of the flow code gave its items, which the new run follows while the
-items come from tasks it skips) and `cancels.jsonl` (the tasks the earlier run cancelled, which
-the new run cancels as they are queued). A copied log's last line cut short is ended, as a resume ends its own (`runs.emitted.end_line`,
-`runs.notices.end_line`), and a copied notices log whose life the earlier run left open is
+items come from tasks it skips), `cancels.jsonl` (the tasks the earlier run cancelled, which
+the new run cancels as they are queued) and `deadlines.jsonl` (the time of each deadline the
+earlier run's flow code made, which the new run's deadlines take). A copied log's last line
+cut short is ended, as a resume ends its own (`runs.emitted.end_line`, `runs.notices.end_line`),
+and a copied notices log whose life the earlier run left open is
 closed (`runs.notices.close`), as a resume closes its own: a notice of flow code is handed
 only in the invocation that sent it. As the flow is given the result of a task it skips
 (`take_over`), the task's contract record and call file are copied too, their paths into
@@ -59,7 +61,7 @@ from contraagent._internal.runs.files import end_line, read_document, read_log, 
 #: The folders copied into the new run directory as it starts.
 COPIED = (layout.OUT, layout.EMITTED, layout.NOTICES, layout.PIPELINE, layout.DEFINITIONS)
 #: The logs copied into the new run directory as it starts.
-COPIED_LOGS = (layout.ARRIVALS, layout.CANCELS)
+COPIED_LOGS = (layout.ARRIVALS, layout.CANCELS, layout.DEADLINES)
 #: The folders of a task's own documents, copied as the flow is given its result.
 TAKEN_OVER = (layout.CONTRACTS, layout.CALLS)
 

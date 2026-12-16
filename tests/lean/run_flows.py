@@ -3,7 +3,8 @@
 
 A flow is made as data, as `tests/lean/flow_scenarios.py` makes one: steps that call tasks,
 await them alone or together, read their emitted rows to their end or leave them early, read
-the rows and results of several of them through an `Arrivals`, send them notices, read and
+the rows, results and questions of several of them, the outcomes of notices and deadlines through
+an `Arrivals`, send them notices, read and
 answer their questions, leave them unread or hold them open while the flow awaits the task,
 cancel them with a reason (`Pending.cancel`), and run part of the flow in a child flow call. Its
 tasks are agent tasks the stub agent plays, which write their output, emit rows, ask questions
@@ -154,7 +155,11 @@ def scenario(rng: random.Random) -> dict[str, Any]:
             elif what == "read":
                 out.append(["read", task(), rng.choice(["all", "all", "break", "close"]), rng.randint(0, 2)])
             elif what == "merge":
-                sources = [[rng.choice(["rows", "result", "result", "notice"]), task()] for _ in range(rng.randint(1, 3))]
+                sources = []
+                for _ in range(rng.randint(1, 3)):
+                    how = rng.choice(["rows", "result", "result", "notice", "asks", "deadline"])
+                    # A deadline some seconds from now; any other source, of a task.
+                    sources.append([how, rng.choice([0.0, 0.05, 0.3]) if how == "deadline" else task()])
                 out.append(["merge", sources, rng.choice(["all", "break"]), rng.randint(1, 3)])
             elif what == "notify":
                 # A notice with one of two ids or none, of one of two texts, so that an id is sent
@@ -244,9 +249,15 @@ def _flow(sc: dict[str, Any]) -> Any:
             elif what == "merge":
                 sources = []
                 for how, name in step[1]:
+                    if how == "deadline":
+                        sources.append(contraagent.deadline(name))
+                        continue
                     p = pending(name)
                     if how == "notice":  # the outcome of a notice it is sent now
                         sources.append(p.notify("merged", id="m"))
+                        continue
+                    if how == "asks" and tasks[name]["kind"] == "asking":  # its questions, each answered
+                        sources.append(p.asks())
                         continue
                     sources.append(p.emitted() if how == "rows" and tasks[name]["kind"] in ("rows", "pyrows") else p)
                 try:
@@ -254,7 +265,12 @@ def _flow(sc: dict[str, Any]) -> Any:
                 except (ValueError, TypeError):  # a source it cannot take: the flow goes on
                     continue
                 got = 0
-                async for _ in arrived:
+                async for _, item in arrived:
+                    if isinstance(item, contraagent.Ask):
+                        try:
+                            item.answer(Answer(i=item.question.i))
+                        except RuntimeError:  # the run answered it with no value
+                            pass
                     got += 1
                     if step[2] == "break" and got >= step[3]:
                         break

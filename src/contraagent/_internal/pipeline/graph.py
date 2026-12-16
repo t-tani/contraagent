@@ -276,8 +276,10 @@ class Pending[Out]:
         `contraagent docs tasks` (questions) says more of a resume.
 
         `async with pending.asks() as asks:` stops reading where the block ends; closing it
-        cancels nothing. TypeError for a task whose kind declares no `asks`; RuntimeError
-        outside the code of an async flow that a run drives."""
+        cancels nothing. An `Asks` is a source of an `Arrivals` too (`contraagent.arrivals`),
+        which then reads the questions in their order among the items of its other sources, and
+        counts as a reader of them while it is open. TypeError for a task whose kind declares no
+        `asks`; RuntimeError outside the code of an async flow that a run drives."""
         if getattr(self._node.spec, "asks", None) is None:
             kind = self._node.spec.kind
             raise TypeError(

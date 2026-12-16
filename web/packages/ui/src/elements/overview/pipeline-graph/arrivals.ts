@@ -1,12 +1,14 @@
 // The arrival orders of a flow call (`FlowCallNode.arrivals`): the items each `Arrivals` of
-// its code gave, in order, as a task's chip with its emitted row or its result, and a divider
-// where a resume chose anew. A flow call's mark shows its own in its card; the top flow call's
+// its code gave, in order, as a task's chip with its emitted row, its question or its result, or
+// a deadline, and a divider where a resume chose anew. A flow call's mark shows its own in its card; the top flow call's
 // are a line above the graph.
 import type { ArrivalOrder, FlowCallNode } from '@contraagent/api';
 import { html, nothing } from 'lit';
 import {
   arrivalOrderLabel,
   arrivalOrderTip,
+  arrivedDeadlineText,
+  arrivedDeadlineTip,
   arrivedItemText,
   chosenAnewText,
   chosenAnewTip,
@@ -22,12 +24,15 @@ const SHOWN = 12;
 /** The arrival orders of the flow call `id`; none for a flow call that has none. */
 export const ordersOf = (h: PipelineHost, id: string): ArrivalOrder[] => h.plan.flow_calls?.find((f) => f.id === id)?.arrivals ?? [];
 
-/** One item, a line: its place, the task's name (a link to it), and its emitted row or its result. */
+/** One item, a line: its place, the task's name (a link to it), and its emitted row, its question or its result; a deadline, of no task, alone. */
 function arrivedItem(h: PipelineHost, order: ArrivalOrder, place: number) {
   const item = order.items[place]!;
+  if (item.deadline) {
+    return html`<li class="ar"><span class="n">${place + 1}</span><span class="what" title=${arrivedDeadlineTip()}>${arrivedDeadlineText()}</span></li>`;
+  }
   const task = h.links.byKey.get(item.key);
   const chip = taskChip(h.el, task ? kindUnit(task) : item.key, task ?? { key: item.key });
-  return html`<li class="ar"><span class="n">${place + 1}</span><span class="who">${chip}</span><span class="what">${arrivedItemText(item.row)}</span></li>`;
+  return html`<li class="ar"><span class="n">${place + 1}</span><span class="who">${chip}</span><span class="what">${arrivedItemText(item.row, item.ask)}</span></li>`;
 }
 
 /** The item at `place`, after a divider when a resume chose anew from it: the items from there came in the resumed run's order. */

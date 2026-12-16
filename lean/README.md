@@ -2129,9 +2129,9 @@ attaches, the notices it held for a task a resume skipped, which the description
 `notify` steps. Such a notice, of a task whose end the description reported in an earlier step,
 answers its ticket in its `notify` step, and each wait for its outcome noted before the attach
 answers the outcome, as in the description (`told`); a read of an `Arrivals` before the attach
-that waited, and that the attach woke as it wrote the notices, gives in the description the
-outcome that the code gives at its next read, which is then noted with the earlier read and not as
-a step of its own (`woken`). An invocation that ends before the attach, its routing or its
+that waited, and that the attach woke as it wrote the notices or gave the questions of a task a
+resume skipped, gives in the description the outcome or the question that the code gives at its
+next read, which is then noted with the earlier read and not as a step of its own (`woken`). An invocation that ends before the attach, its routing or its
 preflight having raised, is not played. A notice of flow code is one `notify` step, or
 `notifyFailed` when its append raised; a wait of flow code for its outcome is one `awaitOutcome`
 step, noted as the wait begins; a read of a notices log at the poll is one `readNotices` step, and

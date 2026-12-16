@@ -99,6 +99,7 @@ through the monitor's API, which is public.
 | `arrivals.jsonl` | the order in which each `Arrivals` of the flow code gave its items, which a resume follows | yes: `arrivals.schema.json` |
 | `workers.jsonl` | each worker's hello, once per connection: its host and its canary ([Workers](workers.md#check-a-worker)) | yes: `workers.schema.json` |
 | `cancels.jsonl` | each task the run cancelled, with the reason, which every later invocation keeps cancelled | yes: `cancels.schema.json` |
+| `deadlines.jsonl` | the time of each deadline flow code made, which a deadline made again on a resume takes | yes: `deadlines.schema.json` |
 | `cursor.json` | a resume cursor (`CursorStore`), when a pipeline keeps one | yes: `cursor.schema.json` |
 | `emitted/<key>.jsonl` | the rows a task emitted while it ran and the questions it asked, by life | yes: `emitted.schema.json` |
 | `notices/<key>.jsonl` | the notices sent to a task, the answers to its questions among them, each handing of them to a session, and the refused notices and answers of flow code | yes: `notices.schema.json` |
@@ -142,6 +143,7 @@ This release writes run format 1 and reads run format 1. A `run.json` without
 | `arrivals.jsonl` | `arrivals.schema.json` (one line) |
 | `workers.jsonl` | `workers.schema.json` (one line) |
 | `cancels.jsonl` | `cancels.schema.json` (one line) |
+| `deadlines.jsonl` | `deadlines.schema.json` (one line) |
 | `cursor.json` | `cursor.schema.json` |
 | `emitted/<key>.jsonl` | `emitted.schema.json` (one line) |
 | `notices/<key>.jsonl` | `notices.schema.json` (one line) |

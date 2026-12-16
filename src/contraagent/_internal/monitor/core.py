@@ -1015,7 +1015,9 @@ class Monitor:
                                 "key": item.key,
                                 "row": item.row,
                                 "notice": item.notice,
-                                "mark": mark.number if isinstance(mark, arrivals_log.NoticeMark) else mark,
+                                "ask": item.ask,
+                                "deadline": {"call": item.deadline[0], "number": item.deadline[1]} if item.deadline is not None else None,
+                                "mark": mark.number if isinstance(mark, arrivals_log.NoticeMark | arrivals_log.DeadlineMark) else mark,
                             }
                             for item, mark in record.items
                         ],

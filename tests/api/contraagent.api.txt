@@ -184,6 +184,10 @@ class ContraagentError(Exception)
 
 class CredentialError(ContraagentError)
 
+class Deadline
+    def __init__(self) -> None
+    @property time: datetime
+
 class DeferralCause(RecordModel)
     cause: str
     dependency: str | None = Field(default=None, description='`dependency_deferred` (releases before 0.7): the key of the deferred task whose output it read')
@@ -1054,6 +1058,8 @@ def agent_task(
 ) -> AgentTask[Any, Any] | Implementations[Any, Any]
 
 def arrivals(*sources: Any) -> Arrivals
+
+def deadline(seconds: float) -> Deadline
 
 def emit(row: BaseModel | Mapping[str, Any]) -> int
 
@@ -2205,15 +2211,18 @@ class Answer(Protocol)
     def __call__(self, item: Any, result: TaskResult, /) -> Any
 
 class ArrivalItem(NamedTuple)
+    ask: int | None = None
+    deadline: tuple[str, int] | None = None
     key: str
     notice: int | None = None
     row: int | None = None
+    def well_formed(self) -> bool
 
 class ArrivalRow(NamedTuple)
     arrivals: int
     call: str
     item: ArrivalItem
-    mark: str | int | NoticeMark | None = None
+    mark: str | int | NoticeMark | DeadlineMark | None = None
     place: int
 
 @dataclass(frozen=True)
@@ -2347,6 +2356,9 @@ class CursorStore
     def set_inflight(self, unit: str, item_ids: list[str], at: datetime | None = None) -> Cursor
     def steps_to_run(self, unit: str) -> list[str]
 
+class DeadlineMark(NamedTuple)
+    number: int
+
 @dataclass(frozen=True)
 class Deferral
     def __init__(self, reason: str, cause: DeferralCause) -> None
@@ -2418,6 +2430,9 @@ class FlowDriver
         outcome_of: OutcomeOf | None = None,
         cancel_record: CancelRecord | None = None,
         cancel_of: CancelOf | None = None,
+        deadlines: Mapping[tuple[str, int], datetime] | None = None,
+        on_deadline: OnDeadline | None = None,
+        clock: Callable[[], datetime] | None = None,
     ) -> None
     def add(self, task: Task) -> None
     def alive(self) -> bool
@@ -2429,6 +2444,7 @@ class FlowDriver
     def cancel(self, key: str, reason: str) -> bool
     def closed(self, key: str, number: int) -> None
     @property current: FlowCall | None
+    def deadline(self, seconds: float) -> Deadline
     def decided(self, handles: Iterable[int], known: Iterable[tuple[str, int]]) -> None
     done: dict[str, TaskResult]
     def driving(self) -> Generator[FlowDriver]
@@ -2506,7 +2522,7 @@ class JournalEstimates
     def tail(self, task: Task) -> float | None
 
 class MarkOf(Protocol)
-    def __call__(self, item: ArrivalItem, /) -> str | int | NoticeMark | None
+    def __call__(self, item: ArrivalItem, /) -> str | int | NoticeMark | DeadlineMark | None
 
 class NoticeMark(NamedTuple)
     number: int
@@ -2519,6 +2535,9 @@ class OnAnswer(Protocol)
 
 class OnArrival(Protocol)
     def __call__(self, row: ArrivalRow, /) -> None
+
+class OnDeadline(Protocol)
+    def __call__(self, call: str, number: int, time: datetime, /) -> None
 
 class OnEvent(Protocol)
     def __call__(self, event: str, task: Task | None, /, **fields: Any) -> None
@@ -2586,7 +2605,7 @@ class QuestionValue(Protocol)
 
 class RecordedArrival(NamedTuple)
     item: ArrivalItem
-    mark: str | int | NoticeMark | None = None
+    mark: str | int | NoticeMark | DeadlineMark | None = None
 
 class Rest(RecordModel)
     account: str = ''
@@ -3440,6 +3459,11 @@ class AnswerHanding(Closed)
 
 AnyTranscriptEvent = Annotated[Annotated[LaunchEvent, Tag('LaunchEvent')] | Annotated[MessageUpdateEvent, Tag('MessageUpdateEvent')] | Annotated[ToolStartEvent, Tag('ToolStartEvent')] | Annotated[ToolEndEvent, Tag('ToolEndEvent')] | Annotated[ToolCallEchoEvent, Tag('ToolCallEchoEvent')] | Annotated[ToolResultEchoEvent, Tag('ToolResultEchoEvent')] | Annotated[MessageEvent, Tag('MessageEvent')] | Annotated[SessionLineEvent, Tag('SessionLineEvent')] | Annotated[RetryEvent, Tag('RetryEvent')] | Annotated[OtherEvent, Tag('other')], Discriminator(_event_tag), WrapValidator(_lenient)]
 
+class ArrivalDeadline(Closed)
+    call: str = Field(description='the id of the flow call that made the deadline (`contraagent.deadline`)')
+    model_config: ConfigDict = ConfigDict(extra='forbid')
+    number: int = Field(description='the number of the deadline among those that flow call made, from 0')
+
 class ArrivalOrder(Closed)
     chosen_anew: int | None = Field(None, description='the place, from 0, of the first item that a resume chose anew in the order the items arrived, because the recorded item at that place could not come from the tasks it skipped; null when no resume did')
     items: list[ArrivalOrderItem] = Field(description='the items it gave, in order')
@@ -3447,11 +3471,13 @@ class ArrivalOrder(Closed)
     number: int = Field(description='its number among the `Arrivals` its flow call created, from 0')
 
 class ArrivalOrderItem(Closed)
-    key: str = Field(description='the key of the task the item is of')
-    mark: str | int | None = Field(None, description="what the item is of: of a result, the `attempt_id` of its journal row; of a row, the life of the task's emitted rows it is in; of an outcome, the number of its notice in the task's notices log; null when the run knew none")
+    ask: int | None = Field(None, description='of a question the task asked, its number among the questions of its life, from 0; null for any other item')
+    deadline: ArrivalDeadline | None = Field(None, description='of a deadline (`contraagent.deadline`), which one; null for any other item')
+    key: str = Field(description='the key of the task the item is of; empty for a deadline, which is of no task')
+    mark: str | int | None = Field(None, description="what the item is of: of a result, the `attempt_id` of its journal row; of a row or a question, the life of the task's emitted rows it is in; of an outcome, the number of its notice in the task's notices log; of a deadline, its number; null when the run knew none")
     model_config: ConfigDict = ConfigDict(extra='forbid')
-    notice: int | None = Field(None, description="of the outcome of a notice flow code sent the task, the notice's place among the notices flow code sent the task in the invocation, from 0; null for a row and a result")
-    row: int | None = Field(None, description="the number of the row the task emitted, from 0; null for the task's result and an outcome")
+    notice: int | None = Field(None, description="of the outcome of a notice flow code sent the task, the notice's place among the notices flow code sent the task in the invocation, from 0; null for any other item")
+    row: int | None = Field(None, description="the number of the row the task emitted, from 0; null for the task's result and any other item")
 
 class AsksMessage(Closed)
     data: TaskAsks

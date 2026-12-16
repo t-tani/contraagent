@@ -91,6 +91,11 @@ the driver:
 * `notify(task, text, id) -> handle`: sends a notice of flow code (`Notify`, `notify`); default:
   a handle and no notice, whose outcome no one knows. `outcome_of(handle)`: the outcome of the
   notice of that handle as the run knows it (`OutcomeOf`); default: none.
+* `deadlines`, on a resume: the time of each deadline of an earlier invocation, by the id of its
+  flow call and its number in that flow call; `on_deadline(call, number, time)`: records the time
+  of a deadline no earlier invocation made (`OnDeadline`), before the deadline exists; `clock()`:
+  the wall clock, which the driver reads to give the deadlines whose time passed. Default: no
+  record, nothing recorded, and the time of the run (`runs.times.now`).
 
 Rules:
 
@@ -193,6 +198,26 @@ Rules:
   quiescent and no result or row is kept, only a task may answer a flow call
   (`waits_for_tasks`); the run then answers with no value the question each waiting task waits
   for, when nothing else may let a queued task start, and notes each answered (`closed`).
+* The questions of a task are a source of an `Arrivals` too, through an `Asks` of it, which the
+  `Arrivals` reads in its place: each question is an item (`ArrivalItem.ask`), given as the
+  driver gives the question to the flow code, and the source ends once the task's result was
+  given and the `Arrivals` gave every question given. While an open `Arrivals` reads them, the
+  run does not answer a question with no value as no flow call reads it. As for a wait, the task
+  is queued when it is not; closing the `Arrivals` cancels nothing for the questions.
+* Flow code makes a **deadline** in a flow call (`deadline(seconds)`, `contraagent.deadline`), a
+  source of an `Arrivals` whose one item (`ArrivalItem.deadline`) the driver gives once its time
+  passes, by the wall clock. Its time is that the record of an earlier invocation holds for the
+  flow call's id and the deadline's number among those the flow call made, from 0 (`deadlines`);
+  else the clock's reading and the seconds, which the run records (`on_deadline`) before the
+  deadline exists: when that raises, flow code's call raises it and no deadline is made. The
+  driver reads the clock as it lets the flow code run (`_tick`), and gives each deadline whose
+  time passed that it did not give; the record of an `Arrivals` that follows its record gives the
+  deadline it names at its place with its mark, without the clock (`_due_recorded`). Each give
+  wakes each `Arrivals` that waits with the deadline as a source. A deadline is of no task: it
+  queues nothing, and closing the `Arrivals` cancels nothing for it. While an open `Arrivals` has
+  a deadline as a source that was not given, the driver closes no flow call as stuck and the
+  flow is not quiescent (`waits_for_tasks`): the clock will give it.
+  `lean/Contraagent/Dispatch/Flow/Deadlines.lean` proves the laws of the clock.
 * A **time box** (`time_box(coroutine, deadline_s=, ...)`) runs the coroutine as a
   flow call with a deadline of its own, counted from its creation: every task created
   in it, or in a flow call it starts, carries its `TimeBox` (`Task.time_boxes`,
@@ -269,12 +294,14 @@ import heapq
 import inspect
 import itertools
 import logging
+import math
 import re
 import sys
 import time
 import warnings
 from collections.abc import Awaitable, Callable, Coroutine, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
 from types import CodeType, FrameType, GeneratorType, TracebackType
 from typing import Any, Literal, NoReturn, Protocol
 
@@ -284,7 +311,8 @@ from contraagent._internal.dispatch.flowloop import DRAIN_CODE, Cause, FlowLoop,
 from contraagent._internal.dispatch.queue import GRACE_S, SLACK_SHARE, WorkQueue
 from contraagent._internal.dispatch.records import Frame
 from contraagent._internal.dispatch.task import STOP_CANCELLED, STOP_DEFERRED, STOP_DUPLICATE_KEY, STOP_SKIPPED, Task, TaskResult, TimeBox
-from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, NoticeMark, RecordedArrival
+from contraagent._internal.runs import times
+from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, DeadlineMark, NoticeMark, RecordedArrival, same_mark
 from contraagent._internal.runs.cancels import UNAWAITED
 from contraagent._internal.runs.notices import Outcome
 
@@ -332,11 +360,19 @@ class OnArrival(Protocol):
 
 class MarkOf(Protocol):
     """`mark_of(item)`: what an item of an `Arrivals` is of, as the run knows it: of the result of
-    a task, the `attempt_id` of its journal row; of a row it emitted, the life of its emitted rows
-    it is in; of the outcome of a notice, the notice, by its number in the task's notices log;
-    None when the run knows none."""
+    a task, the `attempt_id` of its journal row; of a row it emitted or a question it asked, the
+    life of its emitted rows it is in; of the outcome of a notice, the notice, by its number in the
+    task's notices log; of a deadline, its number (`DeadlineMark`); None when the run knows none."""
 
-    def __call__(self, item: ArrivalItem, /) -> str | int | NoticeMark | None: ...
+    def __call__(self, item: ArrivalItem, /) -> str | int | NoticeMark | DeadlineMark | None: ...
+
+
+class OnDeadline(Protocol):
+    """`on_deadline(call, number, time)`: the flow call of id `call` makes its `number`-th deadline
+    (from 0), which no earlier invocation made, to pass at `time`: the run records it before the
+    deadline exists. What it raises reaches flow code, and no deadline is made."""
+
+    def __call__(self, call: str, number: int, time: datetime, /) -> None: ...
 
 
 class Notify(Protocol):
@@ -580,6 +616,8 @@ class FlowCall:
     _arrivals: list[Arrivals] = field(default_factory=list, init=False, repr=False)
     # The `Asks` its code created, in that order: they close as it ends.
     _asks: list[Asks[Any]] = field(default_factory=list, init=False, repr=False)
+    # The deadlines its code made, in that order (the number of each is its place here).
+    _deadlines: list[Deadline] = field(default_factory=list, init=False, repr=False)
     # The top flow call it was started in (itself for a top flow call).
     _top: FlowCall | None = field(default=None, init=False, repr=False)
     # For a top flow call: how many of the flow calls started in it (itself included) run.
@@ -625,7 +663,10 @@ class FlowDriver:
     `outcome_of(handle)`: the outcome of a notice as the run knows it; `decided(handles, known)`:
     the run knows those outcomes now (see the module docstring). `cancel_record(key, reason)`: the
     run's record of a cancel, before the queue is told; `cancel_of(key)`: the reason of the cancel
-    the run recorded of a key (see the module docstring).
+    the run recorded of a key (see the module docstring). `deadlines`, on a resume: the time of each
+    deadline of an earlier invocation, by the id of its flow call and its number in that flow call;
+    `on_deadline(call, number, time)`: records the time of a new deadline before it exists;
+    `clock()`: the wall clock (see the module docstring).
     """
 
     def __init__(
@@ -649,6 +690,9 @@ class FlowDriver:
         outcome_of: OutcomeOf | None = None,
         cancel_record: CancelRecord | None = None,
         cancel_of: CancelOf | None = None,
+        deadlines: Mapping[tuple[str, int], datetime] | None = None,
+        on_deadline: OnDeadline | None = None,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._waits_for = waits_for or _task_itself
         self._on_give = on_give
@@ -735,6 +779,14 @@ class FlowDriver:
         self._noticed: dict[str, int] = {}
         # The waits for the outcome of a notice that go on, by its handle (`awaitOutcome`).
         self._outcome_waiters: dict[int, list[tuple[asyncio.Future[None], FlowCall]]] = {}
+        # The time of each deadline of an earlier invocation, by its flow call's id and number;
+        # every deadline flow code made, in that order; the wall clock; the timer that wakes the
+        # queue as the first deadline not given passes.
+        self._deadline_times: Mapping[tuple[str, int], datetime] = deadlines or {}
+        self._on_deadline = on_deadline
+        self._deadlines: list[Deadline] = []
+        self._clock: Callable[[], datetime] = clock or times.now
+        self._timer: asyncio.TimerHandle | None = None
         self._queue: WorkQueue | None = None
         self._main: asyncio.AbstractEventLoop | None = None
         self._driving = False
@@ -872,32 +924,44 @@ class FlowDriver:
         """The queue's poll found a new question that the running task of `key` asked: it is
         given to the flow code at once, numbered by the questions of the key given before, and
         each `Asks` of the key that waits gets it. A question of a key whose result was given is
-        not given. Whether nothing reads it, no flow call having an open `Asks` of the key: then
-        it is noted answered, and the run answers it at once with no value."""
+        not given. Whether nothing reads it, no flow call having an open `Asks` of the key, nor an
+        open `Arrivals` that reads its questions: then it is noted answered, and the run answers it
+        at once with no value."""
         if key in self.done:
             return False
         number = self.asks_given(key)
-        unread = not any(asks._state == "open" for asks in self._asks_of.get(key, ()))
+        unread = not self._reads_asks(key)
         self._raise_asks(key, number + 1)
         if unread:
             self._answered[(key, number)] = None
         return unread
 
+    def _reads_asks(self, key: str) -> bool:
+        """Whether a flow call reads the questions of `key`: an `Asks` of it is open, or an open
+        `Arrivals` reads one."""
+        return any(asks._state == "open" for asks in self._asks_of.get(key, ())) or any(
+            made._state == "open" and any(source.asks for source in made._sources if source.key == key)
+            for made in self._arrivals_of.get(key, ())
+        )
+
     def _raise_asks(self, key: str, count: int) -> bool:
         """The questions of `key` given to the flow code are at least `count`: when fewer were,
-        they are `count`, and each open `Asks` of the key that waits gets the next, its callback
-        caused by the key. Whether one got it."""
+        they are `count`, each is given as an item too, in its order (`gave`), each open `Asks` of
+        the key that waits gets the next, its callback caused by the key, and each `Arrivals` that
+        waits with a source of the task is woken (`_wake`). Whether one got it or woke."""
         given = self.asks_given(key)
         if count <= given:
             return False
         self._asks_given[key] = count
+        for number in range(given, count):
+            self._gave.setdefault(ArrivalItem(key, ask=number), len(self._gave))
         fed = False
         with self._loop.caused_by(_Led((key,), frozenset((key,)))):
             for asks in self._asks_of.get(key, ()):
                 if asks._state == "open" and asks._waits() and asks._taken == given:
                     asks._answer(asks._take())
                     fed = True
-        return fed
+        return self._wake(key) or fed
 
     def closed(self, key: str, number: int) -> None:
         """The run answered question `number` of the task of `key` with no value, as it closed the
@@ -908,9 +972,10 @@ class FlowDriver:
 
     def waits_for_tasks(self) -> bool:
         """Whether the flow is quiescent and only a task may answer a flow call
-        (`_waits_for_tasks`): no callback of the flow loop is ready, and no result, replayed
-        result or row is kept to give."""
-        return not (self._loop.ready() or self._results or self._replayed or self._kept)
+        (`_waits_for_tasks`): no callback of the flow loop is ready, no result, replayed result or
+        row is kept to give, and no open `Arrivals` has a deadline as a source that the clock is
+        still to give (`_deadline_pending`)."""
+        return not (self._loop.ready() or self._results or self._replayed or self._kept or self._deadline_pending())
 
     def _wake_for(self, key: str) -> None:
         """A result or a row of `key` came: when a flow call waits for it, a wait of the queue
@@ -1006,20 +1071,27 @@ class FlowDriver:
 
     def _run_flows(self) -> None:
         """Let the flow code run until it waits, then give it the rows and results that came,
-        one at a time, letting it run until it waits again after each."""
+        one at a time, letting it run until it waits again after each; then the deadlines that
+        are due (`_give_due`), and again, until none is."""
         self._loop.drain()
-        while self._kept or self._replayed or self._results:
-            self._give_next()
+        while True:
+            while self._kept or self._replayed or self._results:
+                self._give_next()
+                self._loop.drain()
+            if not self._give_due():
+                return
             self._loop.drain()
 
     async def settle(self) -> bool:
         """Let the flow calls run until each waits (until the flow loop has no callback
         ready), from a callback of the running event loop; close a flow call that waits for
-        what nothing will answer (see the module docstring). Whether a flow call still runs."""
+        what nothing will answer (see the module docstring). Whether a flow call still runs.
+        While a deadline is still to be given, the queue is woken as the first passes (`_arm`)."""
         await self._drained()
         if self._close_stuck():
             await self._drained()
             self._end_stuck()
+        self._arm()
         return self._running > 0
 
     def settle_here(self) -> bool:
@@ -1038,6 +1110,9 @@ class FlowDriver:
     async def finish(self) -> None:
         """Cancel every flow call still running and let it end (recorded `closed`), and every
         other Task of the flow loop. The tasks they created are not cancelled."""
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
         self._cancel_rest()
         await self._drained()
         self._close_rest()
@@ -1090,7 +1165,7 @@ class FlowDriver:
     async def _drained(self) -> None:
         """Run the flows (`_run_flows`) from a plain callback of the running event loop (from
         Python 3.14 a drain inside a Task step raises), and wait for it to end."""
-        if not self._loop.ready() and not self._results and not self._replayed and not self._kept:
+        if not self._loop.ready() and not self._results and not self._replayed and not self._kept and not self._undue():
             return
         main = asyncio.get_running_loop()
         ended: asyncio.Future[None] = main.create_future()
@@ -1125,8 +1200,9 @@ class FlowDriver:
     def _close_stuck(self) -> bool:
         """When the flows are quiescent, no row is kept and no task queued here is still to
         give its result, close every flow call still running: nothing will answer any of
-        them. Whether it did."""
-        if not self._running or self._answerable():
+        them; not while an open `Arrivals` waits for a deadline the clock is still to give
+        (`_deadline_pending`), which the clock will wake. Whether it did."""
+        if not self._running or self._answerable() or self._deadline_pending():
             return False
         self._stuck = []
         for call in self.calls.values():
@@ -1326,11 +1402,12 @@ class FlowDriver:
         first question. It waits for no task: it queues nothing and cancels nothing. Called in
         the code of a flow call, which reads it (see the module docstring); RuntimeError
         elsewhere."""
-        key = self._waits_for(item).key
+        task = self._waits_for(item)
+        key = task.key
         call = _call.get()
         if call is None or self.calls.get(call.id) is not call:
             raise RuntimeError("questions are read in the code of an async flow that a run drives")
-        asks: Asks[Any] = Asks._of(self, len(self._asks), key, call)
+        asks: Asks[Any] = Asks._of(self, len(self._asks), key, call, task)
         self._asks.append(asks)
         self._asks_of.setdefault(key, []).append(asks)
         call._asks.append(asks)
@@ -1450,14 +1527,14 @@ class FlowDriver:
         """A new `Arrivals` over `sources`, given the record of its flow call and number
         (`records`): each source joins it as `Arrivals.add` adds one. Called in the code of a
         flow call, which reads it (see the module docstring); RuntimeError elsewhere. A value that
-        is neither an `EmittedRows`, a `SentNotice` nor what a wait waits for raises TypeError
-        (`waits_for`'s) before anything changes; a source it cannot take raises ValueError once
-        every other source joined it."""
+        is neither an `EmittedRows`, a `SentNotice`, an `Asks`, a `Deadline` nor what a wait waits
+        for raises TypeError (`waits_for`'s) before anything changes; a source it cannot take
+        raises ValueError once every other source joined it."""
         call = _call.get()
         if call is None or self.calls.get(call.id) is not call:
             raise RuntimeError("contraagent.arrivals() is called in the code of an async flow that a run drives")
         for source in sources:  # a value that is no source at all: nothing changes
-            if not isinstance(source, EmittedRows | SentNotice):
+            if not isinstance(source, EmittedRows | SentNotice | Asks | Deadline):
                 self._waits_for(source)
         self._record(call)  # the monitor shows the order each `Arrivals` gave its items in
         number = len(call._arrivals)
@@ -1485,11 +1562,13 @@ class FlowDriver:
     def _join(self, made: Arrivals, source: Any) -> None:
         """`source` joins `made`: an `EmittedRows` that the flow call of `made` created, that no
         `Arrivals` reads, on which no read waits, and of a task of which `made` reads no other
-        rows; a `SentNotice` of this driver whose outcome `made` does not have; or what a wait
-        waits for (`waits_for`), whose result `made` does not have. Any other raises ValueError,
-        and nothing changes. As a wait does, the task of an `EmittedRows` or of a result is counted
-        among the own of the flow call of `made` (a cancellable one with a creator), and queued
-        when it is not; a `SentNotice` is no wait for its task."""
+        rows; a `SentNotice` of this driver whose outcome `made` does not have; an `Asks` of this
+        driver, of a task whose questions `made` does not read; a `Deadline` of this driver that
+        `made` does not have; or what a wait waits for (`waits_for`), whose result `made` does not
+        have. Any other raises ValueError, and nothing changes. As a wait does, the task of an
+        `EmittedRows`, of an `Asks` or of a result is counted among the own of the flow call of
+        `made` (a cancellable one with a creator), and queued when it is not; a `SentNotice` is no
+        wait for its task, and a `Deadline` is of no task."""
         call = made._call
         if isinstance(source, EmittedRows):
             rows: EmittedRows[Any] = source
@@ -1517,10 +1596,25 @@ class FlowDriver:
             if any(other.notice == notice._place and other.key == key for other in made._sources):
                 raise ValueError(f"the Arrivals has the outcome of notice {notice._place} to {key} as a source already")
             made._sources.append(_Source(key, source, notice=notice._place))
+        elif isinstance(source, Asks):
+            asks: Asks[Any] = source
+            key, task = asks.key, asks._task
+            if asks._driver is not self:
+                raise ValueError(f"the Asks of {key} is of another run")
+            if any(other.asks and other.key == key for other in made._sources):
+                raise ValueError(f"the Arrivals reads the questions of {key} already")
+            made._sources.append(_Source(key, source, asks=True))
+        elif isinstance(source, Deadline):
+            if source._driver is not self:
+                raise ValueError(f"the deadline {source._call_id}#{source._number} is of another run")
+            if any(other.deadline is source for other in made._sources):
+                raise ValueError(f"the Arrivals has the deadline {source._call_id}#{source._number} as a source already")
+            made._sources.append(_Source("", source, deadline=source))
+            return  # of no task: it queues nothing
         else:
             task = self._waits_for(source)
             key = task.key
-            if any(other._rows is None and other.notice is None and other.key == key for other in made._sources):
+            if any(other.result and other.key == key for other in made._sources):
                 raise ValueError(f"the Arrivals has the result of {key} as a source already")
             made._sources.append(_Source(key, source))
         if isinstance(source, SentNotice):  # no wait for its task: it queues nothing
@@ -1593,9 +1687,8 @@ class FlowDriver:
         (`on_arrival`). The item resumes the flow call by its task's key, as a row given before
         does."""
         place = len(made._taken)
-        source = next(
-            s for s in made._sources if s.key == item.key and (s._rows is not None) == (item.row is not None) and s.notice == item.notice
-        )
+        source = self._source_of(made, item)
+        assert source is not None
         if source._rows is not None:
             source._rows._take()
         made._taken.append(item)
@@ -1603,7 +1696,7 @@ class FlowDriver:
         if not follows and self._on_arrival is not None:
             with not_flow_code():  # contraagent's own work: the record on disk
                 self._on_arrival(ArrivalRow(made._call.id, made._number, place, item, self._mark_of(item)))
-        if item.notice is not None:  # an outcome is no result: the frontier stays
+        if item.notice is not None or item.deadline is not None:  # no item of a task: the frontier stays
             return source
         call = made._call
         call.frontier, call._reached = (item.key,), {}
@@ -1612,44 +1705,88 @@ class FlowDriver:
         return source
 
     def _next_of(self, made: Arrivals, source: _Source) -> ArrivalItem | None:
-        """The next item of `source`, a source of `made`: the next row of an open `EmittedRows`, a
-        result or an outcome `made` did not give; None when it has none."""
+        """The next item of `source`, a source of `made`: the next row of an open `EmittedRows`;
+        of the questions of a task, the first `made` did not give, once it was given to the flow
+        code; a result, an outcome or a deadline `made` did not give; None when it has none."""
         if source._rows is not None:
             return ArrivalItem(source.key, source._rows._taken) if source._rows._state == "open" else None
+        if source.asks:
+            taken = {item.ask for item in made._taken if item.ask is not None and item.key == source.key}
+            number = next(n for n in itertools.count() if n not in taken)
+            return ArrivalItem(source.key, ask=number) if number < self.asks_given(source.key) else None
         item = source.item()
         return None if item in made._taken else item
 
+    def _source_of(self, made: Arrivals, item: ArrivalItem) -> _Source | None:
+        """The source of `made` that `item` is of: the `EmittedRows` of the task of a row, the
+        outcome of its notice, its deadline, the questions of its task, or its task's result."""
+        for source in made._sources:
+            if item.row is not None and item.notice is None and item.ask is None and item.deadline is None:
+                if source._rows is not None and source.key == item.key:
+                    return source
+            elif item.notice is not None:
+                if source.notice == item.notice and source.key == item.key:
+                    return source
+            elif item.deadline is not None:
+                if source.deadline is not None and source.deadline._item == item:
+                    return source
+            elif item.ask is not None:
+                if source.asks and source.key == item.key:
+                    return source
+            elif source.result and source.key == item.key:
+                return source
+        return None
+
     def _offers(self, made: Arrivals, item: ArrivalItem) -> bool:
-        """Whether `item` is the next item of a source of `made`."""
-        return any(self._next_of(made, source) == item for source in made._sources if source.key == item.key)
+        """Whether `item` is the next item of a source of `made`: of a shape the driver gives
+        (`ArrivalItem.well_formed`); a row, the next row of an open `EmittedRows` that `made`
+        reads; a result, an outcome, a question or a deadline, of a source of `made`, that `made`
+        did not give."""
+        if not item.well_formed():
+            return False
+        if item.row is not None:
+            return any(
+                s._rows is not None and s.key == item.key and s._rows._state == "open" and s._rows._taken == item.row for s in made._sources
+            )
+        return self._source_of(made, item) is not None and item not in made._taken
 
     def _over(self, made: Arrivals, source: _Source) -> bool:
         """Whether `source`, a source of `made`, gives no more items: an `EmittedRows` that is not
-        open, or that got every row given once its task's result was given; a result or an outcome
-        `made` gave."""
+        open, or that got every row given once its task's result was given; the questions of a task
+        whose result was given, each question given to the flow code given by `made`; a result, an
+        outcome or a deadline `made` gave."""
         rows = source._rows
         if rows is not None:
             return rows._state != "open" or (rows._taken >= self._rows_given.get(rows.key, 0) and rows.key in self.done)
+        if source.asks:
+            key = source.key
+            return key in self.done and all(ArrivalItem(key, ask=n) in made._taken for n in range(self.asks_given(key)))
         return source.item() in made._taken
 
-    def _from_record(self, item: ArrivalItem, mark: str | int | NoticeMark | None) -> bool:
-        """Whether `item`, which the record marks with `mark`, is available from the record: it was
-        given to the flow code, and its content is what the record's invocation gave. Of a result
-        or a row: its task's result is that of a task a resume skipped, and the attempt the
-        skipped task gives (`mark_of`) is the one the record marks. Of an outcome: the notice it is
-        of, as the run marks it, is the one the record marks, whose outcome is final once
-        decided."""
-        if item.notice is not None:
-            return item in self._gave and mark is not None and self._mark_of(item) == mark
-        given = item.row < self._rows_given.get(item.key, 0) if item.row is not None else item.key in self.done
-        return given and item.key in self._skipped and mark is not None and self._mark_of(item) == mark
+    def _given_item(self, item: ArrivalItem) -> bool:
+        """Whether `item` was given to the flow code: a row, once that many rows of its task were;
+        a result, once it was; an outcome, a question or a deadline, once the driver gave it."""
+        if item.notice is not None or item.ask is not None or item.deadline is not None:
+            return item in self._gave
+        return item.row < self._rows_given.get(item.key, 0) if item.row is not None else item.key in self.done
 
-    def _lost(self, item: ArrivalItem, mark: str | int | NoticeMark | None) -> bool:
+    def _from_record(self, item: ArrivalItem, mark: str | int | NoticeMark | DeadlineMark | None) -> bool:
+        """Whether `item`, which the record marks with `mark`, is available from the record: it was
+        given to the flow code, and its content is what the record's invocation gave. Of a result,
+        a row or a question: its task's result is that of a task a resume skipped, and the attempt
+        or the life the skipped task gives (`mark_of`) is the one the record marks. Of an outcome:
+        the notice it is of, as the run marks it, is the one the record marks, whose outcome is
+        final once decided. Of a deadline: the run marks it as the record does."""
+        special = item.notice is not None or item.deadline is not None or item.key in self._skipped
+        return self._given_item(item) and special and mark is not None and same_mark(self._mark_of(item), mark)
+
+    def _lost(self, item: ArrivalItem, mark: str | int | NoticeMark | DeadlineMark | None) -> bool:
         """Whether `item`, which the record marks with `mark`, can no longer be available from the
-        record: of a result or a row, its task started in this invocation, so what it gives is new,
-        or its result was given and the item is not; of an outcome, it was given and is not."""
-        if item.notice is not None:
-            return item in self._gave and not self._from_record(item, mark)
+        record: of a result, a row or a question, its task started in this invocation, so what it
+        gives is new, or its result was given and the item is not; of an outcome or a deadline, it
+        was given and is not."""
+        if item.notice is not None or item.deadline is not None:
+            return self._given_item(item) and not self._from_record(item, mark)
         return item.key in self._started or (item.key in self.done and not self._from_record(item, mark))
 
     def _close_arrivals(self, made: Arrivals) -> None:
@@ -1660,7 +1797,11 @@ class FlowDriver:
         it any more, as closing an `EmittedRows` cancels one."""
         if made._state != "open":
             return
-        pending = [source.key for source in made._sources if source.notice is None and self._next_of(made, source) is not None]
+        pending = [
+            source.key
+            for source in made._sources
+            if (source.result or source._rows is not None) and self._next_of(made, source) is not None
+        ]
         made._state = "closed"
         made._answer()
         for source in made._sources:
@@ -1669,6 +1810,111 @@ class FlowDriver:
         for key in pending:
             if key in self._creators and not self._waited_for(key):
                 self._cancel_task(key)
+
+    # --- deadlines -----------------------------------------------------------------
+
+    def deadline(self, seconds: float) -> Deadline:
+        """A new deadline of the flow call whose code runs (`contraagent.deadline`), its next: its
+        time is the one the record of an earlier invocation holds for the flow call's id and the
+        deadline's number (`deadlines`); else the clock's reading and `seconds`, which the run
+        records (`on_deadline`) before the deadline exists. What `on_deadline` raises reaches flow
+        code, and no deadline is made. RuntimeError outside the code of a flow call; ValueError for
+        seconds that are no finite number at least 0, before anything changes."""
+        call = _call.get()
+        if call is None or self.calls.get(call.id) is not call:
+            raise RuntimeError("contraagent.deadline() is called in the code of an async flow that a run drives")
+        if isinstance(seconds, bool) or not isinstance(seconds, int | float) or not math.isfinite(seconds) or seconds < 0:
+            raise ValueError(f"contraagent.deadline() takes the seconds until the deadline, a finite number at least 0, not {seconds!r}")
+        number = len(call._deadlines)
+        time = self._deadline_times.get((call.id, number))
+        if time is None:
+            time = self._clock() + timedelta(seconds=seconds)
+            if self._on_deadline is not None:
+                with not_flow_code():  # contraagent's own work: the record on disk
+                    self._on_deadline(call.id, number, time)
+        made = Deadline._of(self, call.id, number, time)
+        call._deadlines.append(made)
+        self._deadlines.append(made)
+        return made
+
+    def _fresh(self, deadlines: Iterable[Deadline]) -> list[Deadline]:
+        """The deadlines of `deadlines` that were not given, each once."""
+        seen: set[ArrivalItem] = set()
+        out: list[Deadline] = []
+        for made in deadlines:
+            if made._item not in self._gave and made._item not in seen:
+                seen.add(made._item)
+                out.append(made)
+        return out
+
+    def _due(self, due: list[Deadline]) -> bool:
+        """Give the flow code the deadlines `due`, each as its item, in their order (`gave`), and
+        wake each `Arrivals` that waits with one of them as a source: its flow code asks it again,
+        its flow call's frontier as it was. Whether any was given."""
+        for made in due:
+            self._gave.setdefault(made._item, len(self._gave))
+        for arrived in self._arrivals:
+            if arrived._waits() and any(source.deadline in due for source in arrived._sources):
+                call = arrived._call
+                with self._loop.caused_by(_Led(call.frontier, frozenset(call._received))):
+                    arrived._answer()
+        return bool(due)
+
+    def _tick(self) -> bool:
+        """Read the clock: each deadline whose time passed by the reading and that was not given
+        is given (`_due`). Whether any was."""
+        now = self._clock()
+        return self._due(self._fresh(made for made in self._deadlines if made._time <= now))
+
+    def _due_recorded(self) -> bool:
+        """Let the records of the `Arrivals` give the deadlines they name, without the clock: each
+        deadline not given that an open `Arrivals` that follows its record waits for at its place,
+        the record naming its item there with its mark, the item the next of one of its sources
+        (`_offers`), is given (`_due`). Whether any was."""
+
+        def recalled(made: Deadline) -> bool:
+            for arrived in self._arrivals:
+                place = len(arrived._taken)
+                if arrived._state != "open" or not arrived._follows or place >= len(arrived._record):
+                    continue
+                item, mark = arrived._record[place]
+                if item == made._item and same_mark(mark, DeadlineMark(made._number)) and self._offers(arrived, item):
+                    return True
+            return False
+
+        return self._due(self._fresh(made for made in self._deadlines if recalled(made)))
+
+    def _undue(self) -> bool:
+        """Whether a deadline flow code made was not given yet."""
+        return any(made._item not in self._gave for made in self._deadlines)
+
+    def _give_due(self) -> bool:
+        """Give the deadlines that are due, while one was not given (`_undue`): those the records
+        name (`_due_recorded`), then those whose time passed (`_tick`). Whether any was."""
+        if not self._undue():
+            return False
+        recorded = self._due_recorded()
+        return self._tick() or recorded
+
+    def _deadline_pending(self) -> bool:
+        """Whether an open `Arrivals` has a deadline as a source that was not given: the clock gives
+        it once its time passes, and so may answer the flow call that reads the `Arrivals`."""
+        return any(
+            arrived._state == "open" and any(s.deadline is not None and s.deadline._item not in self._gave for s in arrived._sources)
+            for arrived in self._arrivals
+        )
+
+    def _arm(self) -> None:
+        """Wake the queue as the first deadline that was not given passes (`_wake_soon`), by a
+        timer of the event loop in place of the one before, so that its next pass reads the clock
+        then."""
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+        left = [made._time for made in self._deadlines if made._item not in self._gave]
+        if left and self._main is not None:
+            delay = (min(left) - self._clock()).total_seconds()
+            self._timer = self._main.call_later(max(0.0, delay), self._wake_soon)
 
     def _enqueue(self, task: Task, call: FlowCall | None) -> None:
         if task.key in self._queued_keys or task.key in self.done:
@@ -2285,12 +2531,18 @@ class Asks[Question]:
     `key`: the task's. `state`: `open`; `ended`, once it gave every question and the task's
     result was given; or `closed` before that. `taken`: how many questions it gave. `numbers`:
     the number of each question it gave, in that order, from 0. `id`: its number in the run, in
-    the order flow code created them."""
+    the order flow code created them.
+
+    It is a source of an `Arrivals` too (`contraagent.arrivals`), which reads it in its place: each
+    question is an item, and while the `Arrivals` is open the run does not answer a question with
+    no value as no flow call reads it."""
 
     _driver: FlowDriver
     _id: int
     _key: str
     _call: FlowCall
+    # The task whose questions it reads, which an `Arrivals` that reads it queues.
+    _task: Task
     _taken: int
     _numbers: list[int]
     _state: EmittedState
@@ -2301,9 +2553,9 @@ class Asks[Question]:
         raise TypeError("an Asks is what reading a task's questions returns; it is not built by hand")
 
     @classmethod
-    def _of(cls, driver: FlowDriver, number: int, key: str, call: FlowCall) -> Asks[Question]:
+    def _of(cls, driver: FlowDriver, number: int, key: str, call: FlowCall, task: Task) -> Asks[Question]:
         asks = object.__new__(cls)
-        asks._driver, asks._id, asks._key, asks._call = driver, number, key, call
+        asks._driver, asks._id, asks._key, asks._call, asks._task = driver, number, key, call, task
         asks._taken, asks._numbers, asks._state, asks._waiter = 0, [], "open", None
         return asks
 
@@ -2383,28 +2635,77 @@ class _Source:
     """A source of an `Arrivals`: the task of `key`, through `given`, what flow code gave
     (`Arrivals.add`): an `EmittedRows` (`rows`, its items the task's rows), a `SentNotice` (its
     item the notice's outcome; `notice`, the notice's place among those flow code sent the task),
-    or what a wait waits for (its item the task's result)."""
+    an `Asks` (`asks`, its items the task's questions), or what a wait waits for (its item the
+    task's result); or a `Deadline` (`deadline`, its item the deadline, with the empty key)."""
 
     key: str
     given: Any
     _rows: EmittedRows[Any] | None = None
     notice: int | None = None
+    asks: bool = False
+    deadline: Deadline | None = None
+
+    @property
+    def result(self) -> bool:
+        """Whether its item is its task's result."""
+        return self._rows is None and self.notice is None and not self.asks and self.deadline is None
 
     def item(self) -> ArrivalItem | None:
-        """The one item of a source that is no `EmittedRows`: the outcome, or the result."""
-        return None if self._rows is not None else ArrivalItem(self.key, notice=self.notice)
+        """The one item of a source that gives one: the outcome, the deadline, or the result."""
+        if self._rows is not None or self.asks:
+            return None
+        return self.deadline._item if self.deadline is not None else ArrivalItem(self.key, notice=self.notice)
+
+
+class Deadline:
+    """A time by the wall clock that flow code waits for through an `Arrivals`
+    (`contraagent.deadline(seconds)`): a source whose one item, the `Deadline` itself, arrives once
+    its time passed, and once only. The run writes its time (`deadlines.jsonl`) before flow code
+    gets it, and a resume makes it again with that time: it passes when it passed before, at once
+    when that time is past, and while an `Arrivals` follows its record it arrives at the place the
+    record names, without the clock. It is of no task: it queues nothing, and closing an `Arrivals`
+    cancels nothing for it.
+
+    `time`: when it passes, in UTC."""
+
+    _driver: FlowDriver
+    _call_id: str
+    _number: int
+    _time: datetime
+    _item: ArrivalItem
+
+    def __init__(self) -> None:
+        raise TypeError("a Deadline is what contraagent.deadline() returns; it is not built by hand")
+
+    @classmethod
+    def _of(cls, driver: FlowDriver, call_id: str, number: int, time: datetime) -> Deadline:
+        made = object.__new__(cls)
+        made._driver, made._call_id, made._number, made._time = driver, call_id, number, time
+        made._item = ArrivalItem("", deadline=(call_id, number))
+        return made
+
+    @property
+    def time(self) -> datetime:
+        return self._time
+
+    def __repr__(self) -> str:
+        return f"Deadline({self._call_id}#{self._number}, {self._time.isoformat(timespec='seconds')})"
 
 
 class Arrivals:
-    """The rows and the results of several tasks, as flow code reads them in the order they
-    arrive (`contraagent.arrivals(*sources)`): `async for source, item in arrived` gives each
-    item of each source once. A source is an `EmittedRows` (`Pending.emitted()`), whose items
-    are its task's rows, in their order, and `item` the row; a `Pending`, whose item is its
-    task's result, once, and `item` the `Pending` itself, which `await` answers at once (its
-    output, or `TaskFailed` / `TaskDeferred`); or a `SentNotice` (`Pending.notify()`), whose item
-    is the notice's outcome, once, and `item` the `SentNotice` itself, whose `outcome()` answers at
-    once. It ends once every source ended: each `EmittedRows` gave its last row and its task's
-    result was given, and each `Pending`'s result and each `SentNotice`'s outcome was given.
+    """The rows, the results and the questions of several tasks, the outcomes of notices and
+    deadlines, as flow code reads them in the order they arrive (`contraagent.arrivals(*sources)`):
+    `async for source, item in arrived` gives each item of each source once. A source is an
+    `EmittedRows` (`Pending.emitted()`), whose items are its task's rows, in their order, and
+    `item` the row; a `Pending`, whose item is its task's result, once, and `item` the `Pending`
+    itself, which `await` answers at once (its output, or `TaskFailed` / `TaskDeferred`); a
+    `SentNotice` (`Pending.notify()`), whose item is the notice's outcome, once, and `item` the
+    `SentNotice` itself, whose `outcome()` answers at once; an `Asks` (`Pending.asks()`), whose
+    items are its task's questions, in their order, and `item` the `Ask`; or a `Deadline`
+    (`contraagent.deadline()`), whose item arrives once its time passed, once, and `item` the
+    `Deadline` itself. It ends once every source ended: each `EmittedRows` gave its last row and
+    its task's result was given, each `Asks` gave every question and its task's result was given,
+    and each `Pending`'s result, each `SentNotice`'s outcome and each `Deadline` was given.
     `add(source)` adds a source while it is open, as a row or a result suggests more work. It is
     read in the flow call that created it: RuntimeError in another.
 
@@ -2415,9 +2716,9 @@ class Arrivals:
     `async with contraagent.arrivals(...) as arrived:` closes it as the block ends, `await
     arrived.aclose()` at once: closing it before its end closes each `EmittedRows` it reads, and
     cancels the task of each source it still waited on, called with
-    `.options(cancellable=True)`, that no flow call waits for any more; a `SentNotice` is no wait
-    for its task, and cancels nothing. One left open, as a `break` leaves it, closes as its flow
-    call ends, and cancels nothing.
+    `.options(cancellable=True)`, that no flow call waits for any more; a `SentNotice` and an
+    `Asks` are no wait for their task, and a `Deadline` is of no task: they cancel nothing. One
+    left open, as a `break` leaves it, closes as its flow call ends, and cancels nothing.
 
     `state`: `open`; `ended`, once every source ended and it gave every item; or `closed`
     before that."""
@@ -2452,12 +2753,13 @@ class Arrivals:
         return f"Arrivals({self._call.id}#{self._number}, {self._state}, taken={len(self._taken)})"
 
     def add(self, source: Any) -> None:
-        """Add `source`, an `EmittedRows`, a `Pending` or a `SentNotice`, to the sources: its items
-        come from now on, in the order they arrive. ValueError for a source it cannot take: an
-        `EmittedRows` made in another flow call, one that another `Arrivals` reads, one a read of
-        which waits, a second `EmittedRows` of one task, a second `Pending` of one task, a second
-        `SentNotice` of one notice; RuntimeError once it is closed or ended. The task of an
-        `EmittedRows` or a `Pending` is queued when it is not, as an await queues it."""
+        """Add `source`, an `EmittedRows`, a `Pending`, a `SentNotice`, an `Asks` or a `Deadline`,
+        to the sources: its items come from now on, in the order they arrive. ValueError for a
+        source it cannot take: an `EmittedRows` made in another flow call, one that another
+        `Arrivals` reads, one a read of which waits, a second `EmittedRows` of one task, a second
+        `Pending` of one task, a second `SentNotice` of one notice, a second `Asks` of one task, a
+        second `Deadline` that is one; RuntimeError once it is closed or ended. The task of an
+        `EmittedRows`, a `Pending` or an `Asks` is queued when it is not, as an await queues it."""
         self._driver._add_source(self, source)
 
     def __aiter__(self) -> Arrivals:
@@ -2475,11 +2777,14 @@ class Arrivals:
             finally:
                 if self._waiter is got:
                     self._waiter = None
+        last = self._taken[-1]
+        if got.asks:
+            assert last.ask is not None
+            return got.given, Ask._of(self._driver, got.key, last.ask, self._driver._question_value(got.key, last.ask))
         if got._rows is None:
             return got.given, got.given
-        number = self._taken[-1].row
-        assert number is not None
-        return got.given, self._driver._row_value(got.key, number)
+        assert last.row is not None
+        return got.given, self._driver._row_value(got.key, last.row)
 
     async def aclose(self) -> None:
         """Stop reading the sources (see the class docstring); a read that waits ends."""
@@ -2497,7 +2802,7 @@ class Arrivals:
 
     def _awaits(self, key: str) -> bool:
         """Whether it is open and waits for the result of `key`, which it has as a source."""
-        has = any(s._rows is None and s.notice is None and s.key == key for s in self._sources)
+        has = any(s.result and s.key == key for s in self._sources)
         return self._state == "open" and has and ArrivalItem(key) not in self._taken
 
     def _wait(self, loop: FlowLoop) -> asyncio.Future[None]:
@@ -2513,9 +2818,10 @@ class Arrivals:
 
 
 def arrivals(*sources: Any) -> Arrivals:
-    """The rows, the results and the outcomes of `sources`, each an `EmittedRows`
-    (`Pending.emitted()`), a `Pending` or a `SentNotice` (`Pending.notify()`), as flow code reads
-    them in the order they arrive: an `Arrivals` (see its docstring). Call it in the code of an
+    """The rows, the results, the outcomes, the questions and the deadlines of `sources`, each an
+    `EmittedRows` (`Pending.emitted()`), a `Pending`, a `SentNotice` (`Pending.notify()`), an
+    `Asks` (`Pending.asks()`) or a `Deadline` (`contraagent.deadline()`), as flow code reads them
+    in the order they arrive: an `Arrivals` (see its docstring). Call it in the code of an
     async flow that a run drives (RuntimeError elsewhere), and read it in the same flow call.
     TypeError for a value that is none of them, before anything changes; ValueError for a source
     it cannot take (`Arrivals.add`), once the others joined it.
@@ -2536,6 +2842,30 @@ def arrivals(*sources: Any) -> Arrivals:
     if driver is None or _call.get() is None:
         raise RuntimeError("contraagent.arrivals() is called in the code of an async flow that a run drives")
     return driver.arrivals(*sources)
+
+
+def deadline(seconds: float) -> Deadline:
+    """A deadline `seconds` from now by the wall clock, as a source of an `Arrivals`: its one item
+    arrives once its time passed (see `Deadline`). Call it in the code of an async flow that a run
+    drives (RuntimeError elsewhere); ValueError for seconds that are no finite number at least 0.
+    The run writes its time before it returns; when that write fails, it raises the `OSError`, and
+    makes no deadline.
+
+        limit = contraagent.deadline(600)
+        async with contraagent.arrivals(review, limit) as arrived:
+            async for source, _ in arrived:
+                if source is limit:  # ten minutes passed first: the review is no longer needed
+                    review.cancel("deadline")
+                    return None
+                return await review
+
+    A flow that decides by a time decides through it, never by reading a clock: the run records the
+    deadline's time and the place it arrived at, and a resume gives the flow the same path
+    (`contraagent docs tasks`)."""
+    driver = _driver_here()
+    if driver is None or _call.get() is None:
+        raise RuntimeError("contraagent.deadline() is called in the code of an async flow that a run drives")
+    return driver.deadline(seconds)
 
 
 def failed_key(error: BaseException) -> str | None:

@@ -1551,8 +1551,9 @@ the flow summarizes each page as it comes:
 
 ## Choosing by arrival order
 
-`contraagent.arrivals(*sources)` reads the emitted rows and the results of several tasks in
-the order they reach the flow call: their arrival order. A source is an `EmittedRows`
+`contraagent.arrivals(*sources)` reads the emitted rows, the results and the questions of
+several tasks, the outcomes of notices and deadlines in the order they reach the flow call:
+their arrival order. A source is an `EmittedRows`
 (`pending.emitted()`), whose items are its task's rows, or a `Pending`, whose one item is its
 task's result. `async for source, item in arrived` gives each item once. For an `EmittedRows`,
 it gives the source and the row, an instance of the row's model. For a `Pending`, the source and the
@@ -1561,10 +1562,13 @@ item are both that `Pending`, done, so `await item` gives its output at once, or
 outcome of the notice: the source and the item are both that `SentNotice`, and `await
 item.outcome()` gives the outcome at once, as [Notices from flow code](#notices-from-flow-code)
 says. It is no wait for its task, so it queues nothing. The rows of one task come in their order.
+An `Asks` and a `Deadline` are sources too, as
+[Questions and deadlines](#questions-and-deadlines) says.
 `arrived.add(source)` adds a source while the `Arrivals` is open, so that the work an item calls
 for comes in the same order. The iteration ends once every source ended: each `EmittedRows` gave
-its last row and its task's result was given, each `Pending`'s result was given, and each
-`SentNotice`'s outcome was given.
+its last row and its task's result was given, each `Asks` gave every question and its task's
+result was given, each `Pending`'s result was given, and each `SentNotice`'s outcome and each
+`Deadline` was given.
 
 Two uses need the order. A race starts the same work in several ways at once, takes the first
 that ends ok, and cancels the others. Here two attempts at one fix each work in a git worktree
@@ -1603,13 +1607,41 @@ call, one that another `Arrivals` reads or that a read waits on, a second `Emitt
 task, or a second `Pending` of one task. `add` raises `RuntimeError` once the `Arrivals` ended
 or was closed.
 
+### Questions and deadlines
+
+An `Asks` (`pending.asks()`) is a source whose items are the questions its task asks, in the
+order asked, each once. The source is the `Asks`, and the item is the `Ask`, which flow code
+answers as [Reading and answering questions](#reading-and-answering-questions) says. While an
+open `Arrivals` reads the questions of a task, the run does not answer them with no value as
+[Questions that no flow call reads](#questions-that-no-flow-call-reads) says. The task is queued
+as for a wait, and closing the `Arrivals` cancels nothing for the questions.
+
+`contraagent.deadline(seconds)` makes a deadline: a source whose one item arrives once the wall
+clock passes its time, `seconds` from the call, and arrives once. The source and the item are
+both the `Deadline`, and `deadline.time` is its time, in UTC. The run writes the time to
+`deadlines.jsonl` before `contraagent.deadline` returns; when that write fails, as on a full disk,
+the call raises the `OSError` and makes no deadline. A deadline is of no task: it queues nothing,
+and closing the `Arrivals` cancels nothing for it. A flow call that waits only for a deadline is
+not closed as one that waits for what can never come: the run reads the clock, and the deadline
+arrives within a moment of its time.
+
+A flow that waits for a task for a limited time reads the task and a deadline through one
+`Arrivals`, and cancels the task when the deadline arrives first:
+
+::code{file="examples/deadline/flow.py" from="async def review_in_time("}
+
+The flow decides by a time only through a deadline, never by reading a clock: the run records
+the deadline's time and the place where it arrived, so a resume takes the same path, and does not
+start the cancelled review again.
+
 ### What a resume does with the order
 
 The run records the arrival order of each `Arrivals` in `arrivals.jsonl`, by the id of its
 flow call and its number among the `Arrivals` that flow call created. Each line holds an item
-at its place: the task's key, the row's number, the result or the outcome of a notice, and the
-attempt the result is of (the `attempt_id` of the attempt's journal row), the life of the task's
-emitted rows the row is in, or the number of the notice in the task's notices log. It is on disk
+at its place: the task's key, the row's number, the result, the outcome of a notice, a question or
+a deadline, and the attempt the result is of (the `attempt_id` of the attempt's journal row), the
+life of the task's emitted rows the row or the question is in, the number of the notice in the
+task's notices log, or the deadline's number. It is on disk
 before the item reaches the flow code. A resume reads the log once as
 it starts, and gives each `Arrivals` of the same flow call and number its record.
 
@@ -1623,6 +1655,14 @@ creates from the items have the same params and are skipped in turn. An outcome 
 record once the run gave it and the notice is the one the record names: a notice with an id that
 flow code sends again to a task the resume skips is the recorded notice of that id, whose outcome
 does not change.
+
+A deadline is named by the id of the flow call that made it and its number among the deadlines
+that flow call made, from 0. A resume reads `deadlines.jsonl` as it starts, and a deadline made
+again takes the time the run wrote for it, not the clock's reading and the seconds. While the
+`Arrivals` follows its record, the deadline arrives at its recorded place, whether its time passed
+or not. Past that place, it arrives once its recorded time passed, at once on a resume after that
+time. A `deadlines.jsonl` that cannot be read stops the resume, as its deadlines would pass at
+another time.
 
 From the first recorded item that cannot come so, the `Arrivals` chooses anew in the order the
 items arrive on the resume, and records each item from that place. An item cannot come from the
@@ -1643,8 +1683,8 @@ that place and chooses anew from there; only when the lost row was the first row
 wrote of that `Arrivals` is the record the one the invocation was given. A line of the log that
 does not read ends the record at its place in the same way. A log that cannot be read at all is
 said and counted the same way, and the run goes on with no record, so each `Arrivals` chooses in
-the order the items arrive. A run that resumes from another copies its `arrivals.jsonl`, and
-follows it.
+the order the items arrive. A run that resumes from another copies its `arrivals.jsonl` and its
+`deadlines.jsonl`, and follows them.
 
 ### What flow code keeps to
 
@@ -1654,7 +1694,7 @@ which is one the run could have taken too. Two rules make the record useful:
 
 - Given the same items, the flow code adds the same sources in the same order, at the same
   items. It decides from the items, never from a clock, a file or the state of another flow
-  call. An `Arrivals` that its own flow call reads, and whose sources are added as its items
+  call: a time it waits for is a deadline, whose arrival is an item too. An `Arrivals` that its own flow call reads, and whose sources are added as its items
   come, keeps to this.
 - What the flow code decides from the order goes into the params of the tasks it creates, as
   `fastest` gives the winning patch to `review`. A task whose params changed runs again on a
@@ -1662,8 +1702,8 @@ which is one the run could have taken too. Two rules make the record useful:
 
 The monitor shows the arrival orders of each flow call: the items in order, each task with its
 emitted row or its result, and the first item a resume chose anew.
-`arrivals.schema.json` describes the lines of `arrivals.jsonl`, and
-[Compatibility](compatibility.md#run-formats-and-schemas) lists the schemas.
+`arrivals.schema.json` describes the lines of `arrivals.jsonl`, `deadlines.schema.json` those of
+`deadlines.jsonl`, and [Compatibility](compatibility.md#run-formats-and-schemas) lists the schemas.
 
 ## Notices
 
@@ -1961,8 +2001,8 @@ again, as it runs every task that has no row of a finished attempt.
 
 ### Questions that no flow call reads
 
-A question that comes while no flow call has an open `Asks` of its task is answered at once,
-with no value, so that a flow that does not read the questions of a task never keeps the task
+A question that comes while no flow call has an open `Asks` of its task, nor an open `Arrivals`
+that reads one, is answered at once, with no value, so that a flow that does not read the questions of a task never keeps the task
 waiting. The task's notices log records the answer as `no_reader`. A question that comes once
 every `Asks` of the task was closed is answered so too. Open `asks()` in the flow call that
 calls the task, before that flow call awaits anything, as `review_change` does. The run lets

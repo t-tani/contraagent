@@ -107,6 +107,17 @@ EXTRA_ROWS = {
     ],
     layout.ARRIVALS: [
         {"call": "0", "arrivals": 0, "place": 0, "key": "review-alpha", "row": None, "mark": 3, "at": "2026-10-15T10:47:50+00:00"},
+        {"call": "0", "arrivals": 0, "place": 1, "key": "review-alpha", "row": None, "ask": 0, "mark": 3, "at": "2026-10-15T10:47:51Z"},
+        {
+            "call": "0",
+            "arrivals": 0,
+            "place": 2,
+            "key": "",
+            "row": None,
+            "deadline": {"call": "0", "number": 0},
+            "mark": {"deadline": 0},
+            "at": "2026-10-15T10:57:50+00:00",
+        },
     ],
     layout.WORKERS: [
         {
@@ -137,6 +148,9 @@ EXTRA_ROWS = {
     ],
     layout.CANCELS: [
         {"key": "review-later", "reason": "enough found", "at": "2026-10-15T10:47:50+00:00"},
+    ],
+    layout.DEADLINES: [
+        {"call": "0", "number": 0, "time": "2026-10-15T10:57:50.000000+00:00", "at": "2026-10-15T10:47:50+00:00"},
     ],
 }
 

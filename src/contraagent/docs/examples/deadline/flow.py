@@ -1,0 +1,41 @@
+"""A review with a time limit: the flow waits ten minutes at most for it.
+
+`review_in_time` reads the review's result and a deadline through one `Arrivals`, and takes
+the first that arrives. When the review ends first, the flow returns its verdict. When the
+deadline arrives first, the flow cancels the review with the reason `deadline` and returns
+None. The run writes the deadline's time before the flow gets the deadline, and records which
+of the two arrived first: a resume takes the same path, and does not start the cancelled review
+again.
+"""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+import contraagent
+from contraagent import agent_task
+
+
+class Verdict(BaseModel):
+    approved: bool = Field(description="the change may be merged as it is")
+    note: str = Field(examples=["The new test covers the empty list."])
+
+
+review = agent_task(
+    "review",
+    instructions="Review the change ${unit} and say whether it may be merged.",
+    output=Verdict,
+    max_turns=20,
+    timeout_s=1800,
+)
+
+
+async def review_in_time(change: str, seconds: float = 600) -> Verdict | None:
+    pending = review(change)
+    limit = contraagent.deadline(seconds)
+    async with contraagent.arrivals(pending, limit) as arrived:
+        first, _ = await anext(arrived)
+    if first is limit:  # the time passed before the review ended: it is no longer needed
+        pending.cancel("deadline")
+        return None
+    return await pending

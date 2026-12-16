@@ -30,10 +30,14 @@ const opened = (box: Element) => [...box.querySelectorAll('.more')].map((m) => [
 
 describe('arrival orders', () => {
   it('lists the items in order, puts a divider before the first one a resume chose anew, and folds those past twelve into their count', () => {
-    const items = [
+    // Rows, a result, a question a task asked, and a deadline, of no task.
+    const items: Record<string, unknown>[] = [
       { key: 'survey-a', row: 0 },
       { key: 'verify-a-0', row: null },
-      ...Array.from({ length: 12 }, (_, i) => ({ key: 'survey-a', row: i + 1 })),
+      { key: 'survey-a', row: 1 },
+      { key: 'survey-a', row: null, ask: 0 },
+      { key: '', row: null, deadline: { call: '0', number: 0 } },
+      ...Array.from({ length: 9 }, (_, i) => ({ key: 'survey-a', row: i + 2 })),
     ];
     const plan = {
       nodes: [],
@@ -47,16 +51,18 @@ describe('arrival orders', () => {
     const box = document.createElement('div');
     render(arrivedList(h, order!), box);
     // A line an item: its place, its task, its emitted row or its result.
-    expect(lines(box).slice(0, 4)).toEqual([
+    expect(lines(box).slice(0, 6)).toEqual([
       '1 survey · a emitted row 1',
       'Resumed run',
       '2 verify-a-0 result',
       '3 survey · a emitted row 2',
+      '4 survey · a question #1',
+      '5 deadline',
     ]);
     expect(box.querySelector('li.anew')?.getAttribute('title')).toBe('chosen_anew');
     expect(lines(box)).toHaveLength(14);
     expect(lines(box).at(-1)).toBe('+2');
-    expect(opened(box)).toEqual([['13 survey · a emitted row 12', '14 survey · a emitted row 13']]);
+    expect(opened(box)).toEqual([['13 survey · a emitted row 10', '14 survey · a emitted row 11']]);
     expect(ordersOf(h, '0.1')).toEqual([]);
   });
 

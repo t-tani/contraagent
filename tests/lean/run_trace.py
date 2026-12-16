@@ -68,6 +68,7 @@ import threading
 import traceback
 import types
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -99,6 +100,12 @@ MICRO = 1_000_000
 def us(seconds: float | None) -> int | None:
     """A time or a length of time in seconds, in whole microseconds."""
     return None if seconds is None else round(seconds * MICRO)
+
+
+def wall(when: datetime) -> int:
+    """A time of the wall clock in the trace: whole microseconds from 1970 (UTC). A deadline's time
+    and the reading of the clock that makes or gives a deadline are noted so, as `now`."""
+    return (when - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)
 
 
 def usd(amount: float | None) -> int | None:
@@ -185,6 +192,7 @@ def blank_env() -> dict[str, Any]:
         "beganWritten": [],
         "placeFails": [],
         "cancelFails": [],
+        "deadlineFails": False,
     }
 
 
@@ -231,6 +239,7 @@ STEP_FIELDS: dict[str, Any] = {
     "lost": [],
     "handle": None,
     "reason": None,
+    "seconds": None,
 }
 
 
@@ -450,12 +459,19 @@ def _spend_row(row: dict[str, Any]) -> dict[str, Any] | None:
 
 def item_json(item: Any) -> dict[str, Any]:
     """An item of an `Arrivals` as the player writes it (`Conformance.Flow.itemJson`)."""
-    return {"key": item.key, "row": item.row, **({"notice": item.notice} if item.notice is not None else {})}
+    notice = {"notice": item.notice} if item.notice is not None else {}
+    ask = {"ask": item.ask} if item.ask is not None else {}
+    deadline = {"call": item.deadline[0], "deadline": item.deadline[1]} if item.deadline is not None else {}
+    return {"key": item.key, "row": item.row, **notice, **ask, **deadline}
 
 
 def mark_json(mark: Any) -> Any:
     """A mark as the player writes it (`Conformance.Flow.markJson`)."""
-    return {"notice": mark.number} if isinstance(mark, arrivals_log.NoticeMark) else mark
+    if isinstance(mark, arrivals_log.NoticeMark):
+        return {"notice": mark.number}
+    if isinstance(mark, arrivals_log.DeadlineMark):
+        return {"deadline": mark.number}
+    return mark
 
 
 def _arrival_row(row: dict[str, Any]) -> list[Any] | None:
@@ -1674,6 +1690,15 @@ def install_driver(rec: Recorder) -> None:
             self._quiet = False
             if rec.current is not None:
                 rec.current.driver = self
+            # The clock's last reading, which the step that read it notes as `now`.
+            self._read: datetime | None = None
+            clock = self._clock
+
+            def read() -> datetime:
+                self._read = clock()
+                return self._read
+
+            self._clock = read
 
         def _answered_by(self, answer: Any) -> Any:
             def answered(item: Any, result: TaskResult) -> Any:
@@ -1784,7 +1809,43 @@ def install_driver(rec: Recorder) -> None:
                 return {"rows": source.id, "result": None}
             if isinstance(source, flow_module.SentNotice):
                 return {"rows": None, "result": None, "outcome": source.key, "place": source._place}
+            if isinstance(source, flow_module.Asks):
+                return {"rows": None, "result": None, "asks": source.key}
+            if isinstance(source, flow_module.Deadline):
+                return {"rows": None, "result": None, "deadline": source._call_id, "place": source._number}
             return {"rows": None, "result": self._waits_for(source).key}
+
+        def deadline(self, seconds: float) -> Any:
+            # The seconds and the clock's reading in microseconds, so that the description's time,
+            # their sum, is the code's; null when no deadline is made, as when its row is not written.
+            length = timedelta(seconds=seconds) // timedelta(microseconds=1)
+            with rec.step("deadline", "driver", call=call_id(self), seconds=length) as step:
+                self._read = None
+                try:
+                    made = super().deadline(seconds)
+                except OSError:
+                    if step is not None:
+                        step.env["deadlineFails"] = True
+                    raise
+                finally:
+                    if step is not None and self._read is not None:
+                        step.env["now"] = wall(self._read)
+                if step is not None:
+                    step.answer = wall(made.time)
+                return made
+
+        def _tick(self) -> bool:
+            with rec.step("clock", "driver") as step:
+                self._read = None
+                try:
+                    return super()._tick()
+                finally:
+                    if step is not None and self._read is not None:
+                        step.env["now"] = wall(self._read)
+
+        def _due_recorded(self) -> bool:
+            with rec.step("dueRecorded", "driver"):
+                return super()._due_recorded()
 
         def _await_outcome(self, sent: Any) -> Any:
             # The step is noted as the wait begins: the outcome when the run knows it, else null.
@@ -1815,7 +1876,8 @@ def install_driver(rec: Recorder) -> None:
             got = self._traced_next_arrival(made)
             step = trace.steps[-1] if trace is not None and trace.steps else None
             if waited is not None and step is not None and step.op == "nextArrival" and isinstance(step.answer, dict):
-                if step.answer.get("notice") is not None:  # the read before the attach gave it
+                # The read before the attach gave it: an outcome, or a question of a skipped task.
+                if step.answer.get("notice") is not None or step.answer.get("ask") is not None:
                     waited.answer, step.dropped = step.answer, True
                     waited.delta = merged(waited.delta, step.delta)
             return got
@@ -2000,9 +2062,10 @@ def told(trace: RunTrace) -> None:
 
 def woken(trace: RunTrace, ids: list[int]) -> None:
     """The `Arrivals` that waited as the code attached and that the attach woke, as it wrote the
-    notices the code held: the last read of each before the attach waited, and the description,
-    which wrote them in their `notify`, gave there the outcome the code gives at the next read
-    (`_next_arrival`), which is then no step of its own."""
+    notices the code held or gave the questions of a task a resume skipped: the last read of each
+    before the attach waited, and the description, which wrote the notices in their `notify` and
+    gave the questions as the task call gave the task to the queue, gave there the outcome or the
+    question the code gives at the next read (`_next_arrival`), which is then no step of its own."""
     for made in ids:
         for step in reversed(trace.steps):
             if step.op in ("end", "resume"):

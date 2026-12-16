@@ -45,11 +45,23 @@ export const arrivalOrderLabel = (number: number, many: boolean): string =>
 /** What an arrival order is, as its tooltip names it: the code that makes one. */
 export const arrivalOrderTip = (): string => 'contraagent.arrivals';
 
-/** An item of an arrival order: a row the task emitted, numbered from 1 as the task's emitted rows are, or the task's result. */
-export const arrivedItemText = (row: number | null | undefined): string =>
-  row === null || row === undefined
-    ? msg('result', { desc: 'An item of an arrival order: the result of a task' })
-    : msg(str`emitted row ${row + 1}`);
+/**
+ * An item of an arrival order: a row the task emitted, numbered from 1 as the task's emitted rows are,
+ * a question it asked, numbered from 1 as its questions are, or the task's result.
+ */
+export const arrivedItemText = (row: number | null | undefined, ask?: number | null): string =>
+  ask !== null && ask !== undefined
+    ? msg(str`question #${ask + 1}`)
+    : row === null || row === undefined
+      ? msg('result', { desc: 'An item of an arrival order: the result of a task' })
+      : msg(str`emitted row ${row + 1}`);
+
+/** An item of an arrival order that is of no task: a deadline (`contraagent.deadline`) that arrived. */
+export const arrivedDeadlineText = (): string =>
+  msg('deadline', { desc: 'An item of an arrival order: a deadline flow code made (contraagent.deadline), which arrived' });
+
+/** The tooltip of a deadline in an arrival order: the API that makes one. */
+export const arrivedDeadlineTip = (): string => 'contraagent.deadline';
 
 /** The divider before the first item a resume chose anew: the items from there came in the resumed run's own order. */
 export const chosenAnewText = (): string => resumedRunText();
