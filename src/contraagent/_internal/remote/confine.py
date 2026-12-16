@@ -588,15 +588,83 @@ class CanaryFailed:
 #: Why a worker does not confine.
 Unconfining = NotLinux | NoBwrap | CanaryFailed
 
+#: The settings of a Linux host that let a process without privileges make a user namespace,
+#: which bubblewrap needs: AppArmor's restriction (Ubuntu 23.10 and later), Debian's older
+#: switch, and the most a user may make.
+USERNS_SYSCTLS = (
+    "kernel.apparmor_restrict_unprivileged_userns",
+    "kernel.unprivileged_userns_clone",
+    "user.max_user_namespaces",
+)
+
+
+@dataclass(frozen=True)
+class HostFacts:
+    """What a worker tells of its host beside its canary, for a person to read (no decision
+    rests on it): the kernel's release, where bubblewrap is and its version, the Landlock ABI
+    (None: not measured; 0: none), the settings of `USERNS_SYSCTLS` it could read, and why the
+    canary gave no outcome for some items (`note`, '' when it gave one for each)."""
+
+    kernel: str = ""
+    bwrap_path: str = ""
+    bwrap_version: str = ""
+    landlock: int | None = None
+    userns: tuple[tuple[str, str], ...] = ()
+    note: str = ""
+
+    def to_json(self) -> dict[str, object]:
+        return {
+            "kernel": self.kernel,
+            "bwrap_path": self.bwrap_path,
+            "bwrap_version": self.bwrap_version,
+            "landlock": self.landlock,
+            "userns": dict(self.userns),
+            "note": self.note,
+        }
+
+    @classmethod
+    def from_json(cls, value: object) -> HostFacts:
+        """The facts a hello gave, read as anything: what does not read is what was not said."""
+        given = value if isinstance(value, dict) else {}
+
+        def text(key: str) -> str:
+            v = given.get(key)
+            return v if isinstance(v, str) else ""
+
+        landlock = given.get("landlock")
+        userns = given.get("userns")
+        return cls(
+            text("kernel"),
+            text("bwrap_path"),
+            text("bwrap_version"),
+            landlock if type(landlock) is int else None,
+            tuple((k, v) for k, v in (userns.items() if isinstance(userns, dict) else ()) if isinstance(k, str) and isinstance(v, str)),
+            text("note"),
+        )
+
+    def restriction(self) -> str:
+        """The setting of its host that keeps bubblewrap from making a user namespace, in words;
+        '' when none of those it read does."""
+        said = dict(self.userns)
+        if said.get("kernel.apparmor_restrict_unprivileged_userns") == "1":
+            return "AppArmor restricts user namespaces on its host (kernel.apparmor_restrict_unprivileged_userns=1)"
+        if said.get("kernel.unprivileged_userns_clone") == "0":
+            return "its host lets no user without privileges make a user namespace (kernel.unprivileged_userns_clone=0)"
+        if said.get("user.max_user_namespaces") == "0":
+            return "its host allows no user namespace (user.max_user_namespaces=0)"
+        return ""
+
 
 @dataclass(frozen=True)
 class Hello:
-    """What a worker's hello says of its confinement: its operating system, bubblewrap, and each
-    item's outcome in the canary (`canary`, by item; empty when no canary ran)."""
+    """What a worker's hello says of its confinement: its operating system, bubblewrap, each
+    item's outcome in the canary (`canary`, by item; empty when no canary ran), and what it
+    tells of its host (`host`), which no decision rests on."""
 
     os: str
     bwrap: Bwrap
     canary: tuple[tuple[int, str], ...] = ()
+    host: HostFacts = field(default_factory=HostFacts)
 
     def why(self) -> Unconfining | None:
         """Why the worker does not confine: an operating system other than Linux, bubblewrap
@@ -621,7 +689,8 @@ class Hello:
 
     def to_json(self) -> dict[str, object]:
         """The hello as the worker's hello frame carries it (`confinement`)."""
-        return {"os": self.os, "bwrap": self.bwrap.value, "canary": [[item, outcome] for item, outcome in self.canary]}
+        canary = [[item, outcome] for item, outcome in self.canary]
+        return {"os": self.os, "bwrap": self.bwrap.value, "canary": canary, "host": self.host.to_json()}
 
     @classmethod
     def from_json(cls, value: object) -> Hello:
@@ -640,7 +709,7 @@ class Hello:
             for pair in (items if isinstance(items, list) else [])
             if isinstance(pair, list) and len(pair) == 2 and type(pair[0]) is int and isinstance(pair[1], str)
         )
-        return cls(os if isinstance(os, str) else "", bwrap, canary)
+        return cls(os if isinstance(os, str) else "", bwrap, canary, HostFacts.from_json(given.get("host")))
 
 
 #: What each item of the canary checks.
@@ -675,10 +744,50 @@ def unconfining(why: Unconfining, hello: Hello) -> str:
             return "bubblewrap (bwrap) is not on its PATH"
         case CanaryFailed(item=item):
             if not hello.canary:
-                return "its canary gave no outcome; the worker's stderr says why"
+                said = f"its canary gave no outcome ({hello.host.note})" if hello.host.note else "its canary gave no outcome"
+                restricted = hello.host.restriction()
+                if restricted:
+                    return f"{said}; {restricted} (contraagent docs workers, Check a worker)"
+                return said if hello.host.note else f"{said}; the worker's stderr says why"
             outcome = dict(hello.canary).get(item)
             expected = next(p.expected for p in PROBES if p.item == item)
             return f"canary item {item} ({ITEMS[item]}) gave {outcome or 'no outcome'}, not {' or '.join(expected)}"
+
+
+def hello_row(worker: str, connection: int, hello: Hello, at: str) -> dict[str, object]:
+    """A worker's hello on its connection number `connection`, read at `at`, as `workers.jsonl`
+    records it (`WorkerRow`): each item of its canary with what it expects and what it gave,
+    when one ran."""
+    seen = dict(hello.canary)
+    ran = hello.os == "linux" and hello.bwrap is Bwrap.FOUND
+    why = hello.why()
+    items = [
+        {
+            "item": p.item,
+            "checks": ITEMS[p.item],
+            "mechanism": p.mechanism.value,
+            "expected": list(p.expected),
+            "seen": seen.get(p.item),
+            "passed": p.passes(hello.canary),
+        }
+        for p in PROBES
+    ]
+    return {
+        "ts": at,
+        "worker": worker,
+        "connection": connection,
+        "os": hello.os,
+        "kernel": hello.host.kernel,
+        "bwrap": hello.bwrap.value,
+        "bwrap_path": hello.host.bwrap_path,
+        "bwrap_version": hello.host.bwrap_version,
+        "landlock": hello.host.landlock,
+        "userns": dict(hello.host.userns),
+        "canary": items if ran else [],
+        "note": hello.host.note,
+        "confines": why is None,
+        "why": "" if why is None else unconfining(why, hello),
+    }
 
 
 # --- what starts a confined launch -----------------------------------------------------------

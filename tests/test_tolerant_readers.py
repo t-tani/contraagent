@@ -41,6 +41,7 @@ FREE = {
     "units",
     "windows",
     "reading",
+    "userns",
 }
 
 
@@ -99,6 +100,33 @@ EXTRA_ROWS = {
     ],
     layout.SERVICES: [
         {"ts": "2026-10-15T10:47:45+00:00", "event": "start", "name": "db", "key": "review-alpha", "address": "localhost:5432"},
+    ],
+    layout.WORKERS: [
+        {
+            "ts": "2026-10-15T10:47:45+00:00",
+            "worker": "box",
+            "connection": 1,
+            "os": "linux",
+            "kernel": "6.8.0",
+            "bwrap": "found",
+            "bwrap_path": "/usr/bin/bwrap",
+            "bwrap_version": "0.9.0",
+            "landlock": 4,
+            "userns": {"kernel.apparmor_restrict_unprivileged_userns": "0"},
+            "canary": [
+                {
+                    "item": 1,
+                    "checks": "a write to a read-only file",
+                    "mechanism": "mount",
+                    "expected": ["EROFS"],
+                    "seen": "EROFS",
+                    "passed": True,
+                }
+            ],
+            "note": "",
+            "confines": False,
+            "why": "canary item 2 (a rename over a read-only file) gave no outcome, not EBUSY",
+        },
     ],
 }
 

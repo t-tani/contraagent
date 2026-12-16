@@ -308,7 +308,8 @@ class WorkerClient:
     starts it with the connection on its stdin and stdout; `run` names the run on the worker's
     host (the run's uid); `grace_s`, `kill_grace_s`: those of `Connection`; `start_timeout_s`: how
     long the worker may take to say hello; `read`, `network`: those of its table, which its hello
-    tells the worker for the plans of its confined launches."""
+    tells the worker for the plans of its confined launches; `on_hello`: told the worker's hello
+    on each connection, with the connection's number (`workers.jsonl`)."""
 
     def __init__(
         self,
@@ -323,8 +324,10 @@ class WorkerClient:
         note: Note | None = None,
         read: Sequence[str] = (),
         network: Sequence[str] = (),
+        on_hello: Callable[[str, int, Hello], None] | None = None,
     ) -> None:
         self.name = name
+        self.on_hello = on_hello
         self.command = tuple(command)
         self.run = run
         self.read = tuple(read)
@@ -348,6 +351,8 @@ class WorkerClient:
                     raise WorkerError(f"worker {self.name}: its command does not start: {exc}") from exc
                 wire.hello(self.run, self.name, self.start_timeout_s)
                 self._wire = wire
+                if self.on_hello is not None:
+                    self.on_hello(self.name, self._incarnation, wire.confinement)
             return self._wire
 
     def workspaces(self) -> str:

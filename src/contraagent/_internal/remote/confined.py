@@ -14,16 +14,19 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+import shutil
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from contraagent._internal.backends.base import Backend
 from contraagent._internal.backends.launch import Confinement, Launch, Needs
 from contraagent._internal.backends.process import Wrapped
 from contraagent._internal.execution.changes import covered
 from contraagent._internal.remote import bwrap
 from contraagent._internal.remote.confine import (
+    STATE_VARIABLES,
     ConfineInput,
     Hello,
     HostPath,
@@ -166,23 +169,51 @@ class Worker:
     network: tuple[str, ...] = ()
 
 
+#: The variables of a credential that name a file of the worker's host (a key file): a confined
+#: launch gets a copy of the file in its state directory.
+CREDENTIAL_FILES = ("GOOGLE_APPLICATION_CREDENTIALS",)
+
+
+def credential_env(backend: Backend, agent: str, launch: Launch, state: Path, env: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
+    """The variables of a confined launch's credential, its secrets read from the worker's
+    variables (`env`): the credential as its coding agent takes it, but with no directory of the
+    worker's (the launch's state directory stands for its config directories, `STATE_VARIABLES`),
+    and a key file a variable names copied into the state directory, owner-only."""
+    credential = launch.credential.model_copy(update={"isolate": False})
+    bound = backend.bind_credential(credential, launch.model, env=dict(env), label=launch.label).env
+    own = {"HOME", "TMPDIR", *(name for name, _ in STATE_VARIABLES.get(agent, ()))}
+    out: list[tuple[str, str]] = []
+    for name, value in bound.items():
+        if name in own:
+            continue
+        if name in CREDENTIAL_FILES and value:
+            copy = state / ".credentials" / Path(value).name
+            copy.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            shutil.copyfile(value, copy)
+            os.chmod(copy, 0o600)
+            value = str(copy)
+        out.append((name, value))
+    return tuple(out)
+
+
 def confine(
     worker: Worker,
     agent: str,
     launch: Launch,
-    needs: Needs | None,
+    needs: Needs,
     place: Path,
     state: Path,
     socket: Path,
     log: Path,
     frame: dict[str, Any],
+    credential: Sequence[tuple[str, str]] = (),
 ) -> Confined | str:
-    """The confinement of a launch in the copy `place`, with its state directory and its egress's
-    socket; why the worker refuses it when it cannot be made."""
+    """The confinement of a launch in the copy `place`, with its state directory, its egress's
+    socket and its credential's variables (`credential_env`); why the worker refuses it when it
+    cannot be made."""
     confinement = launch.confinement
     assert confinement is not None
-    if needs is None:
-        return f"its coding agent {agent} cannot run confined"
+    needs = replace(needs, install=_own_install(needs.install, worker.host.system))
     write = tuple(("cwd", *rel_segments(w)) for w in confinement.write)
     outputs = tuple(dict.fromkeys(tuple(rel_segments(str(r)))[:-1] for r in frame.get("returns", [])))
     if launch.session_dir is not None:
@@ -210,6 +241,7 @@ def confine(
         worker_read=tuple(host_path(os.path.realpath(r)) for r in worker.read),
         needs=needs,
         network=confinement.network,
+        credential_env=tuple(credential),
         worker_network=worker.network,
         pipeline_env=tuple((k, v) for k, v in env if not k.startswith("CONTRAAGENT_")),
         run_env=tuple((k, v) for k, v in env if k.startswith("CONTRAAGENT_")),
@@ -220,6 +252,15 @@ def confine(
         return refusal(made, worker.hello)
     gate = Egress(socket, made.names, own_addresses())
     return Confined(made, given, gate, worker.executable, worker.host, place, split.fixed, log, confinement)
+
+
+def _own_install(install: Sequence[str], system: Sequence[HostPath]) -> tuple[str, ...]:
+    """The paths of a coding agent's install that a plan mounts: each one that no system path and
+    no other path of the install holds (the system's `/usr/bin/node`, a script inside its
+    package), so no mount lands inside one made read-only before it."""
+    paths = [host_path(p) for p in install]
+    held = [*system, *paths]
+    return tuple(dict.fromkeys(render_path(p) for p in paths if not any(q != p and q[: len(q)] == p[: len(q)] for q in held)))
 
 
 def refusal(why: Refusal, hello: Hello) -> str:

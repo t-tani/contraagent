@@ -50,7 +50,16 @@ from pathlib import Path
 from types import ModuleType
 
 from contraagent._internal.backends import plugin_files
-from contraagent._internal.backends.base import PARENT_SESSION_ENV, Backend, ResumeById, context_in_prompt, safe_label, temp_root
+from contraagent._internal.backends.base import (
+    PARENT_SESSION_ENV,
+    Backend,
+    ResumeById,
+    context_in_prompt,
+    installed,
+    safe_label,
+    temp_root,
+    url_names,
+)
 from contraagent._internal.backends.codex import wire as codex_wire
 from contraagent._internal.backends.codex.hooks import HOOKS_FILE, hooks_config
 from contraagent._internal.backends.codex.wire import EventReader, RolloutTail, find_rollout
@@ -65,8 +74,8 @@ from contraagent._internal.backends.credentials import (
     child_env,
     secret_value,
 )
-from contraagent._internal.backends.launch import Launch, Stop, writable_out
-from contraagent._internal.backends.process import via_stdin
+from contraagent._internal.backends.launch import Launch, Needs, Stop, writable_out
+from contraagent._internal.backends.process import confined_state, via_stdin
 from contraagent._internal.backends.refusal import Signals
 from contraagent._internal.backends.wire import EventFold, LimitsWatch
 from contraagent._internal.platform.links import links
@@ -87,6 +96,13 @@ ISOLATION_ARGS = (
 TMP_VARS = ("TMPDIR", "TMP", "TEMP")
 #: `Launch.permission_mode` (Claude Code's names) to codex's sandbox.
 SANDBOX = {"bypassPermissions": "danger-full-access", "plan": "read-only"}
+#: The sandbox of a confined launch: none of codex's own. Its sandbox makes a user namespace,
+#: which a confinement does not let a launch make, so each command would fail in it; the
+#: confinement holds every command codex runs instead.
+CONFINED_SANDBOX = "danger-full-access"
+#: Config a confined launch gets: no usage data sent and no check for a newer codex, so it
+#: connects only to its model's API.
+CONFINED_ARGS = ("-c", "analytics.enabled=false", "-c", "check_for_update_on_startup=false")
 #: Provider ids codex defines itself; a gateway may not reuse one.
 _BUILTIN_PROVIDERS = ("openai", "oss", "ollama", "lmstudio")
 
@@ -253,6 +269,8 @@ class CodexBackend(ResumeById, Backend):
         binding = self.bind_credential(launch.credential, launch.model, env=self._base_env, label=launch.label)
         defaults = {} if launch.persist_session else {"CODEX_SQLITE_HOME": str(self.scratch(launch.label, "state"))}
         env = child_env(self._base_env, launch.credential, binding, launch.env, drop=PARENT_SESSION_ENV, defaults=defaults)
+        if confined_state() is not None:  # the state directory, as `CODEX_HOME` names it inside
+            env["CODEX_HOME"] = str(self.codex_home(launch))
         env.setdefault("CODEX_HOME", str(self.codex_home(launch)))
         env["HOME"] = str(self.skill_home(launch))
         env.update(dict.fromkeys(TMP_VARS, str(self.launch_tmp(launch))))
@@ -266,11 +284,19 @@ class CodexBackend(ResumeById, Backend):
         return temp_root() / f"codex-{safe_label(launch.label)}-{token}"
 
     def real_home(self) -> str:
-        """The user's own `HOME`: what the commands codex runs see."""
+        """The user's own `HOME`: what the commands codex runs see; for a confined launch, its
+        state directory (`confined_in`), its `HOME` inside."""
+        state = confined_state()
+        if state is not None:
+            return str(state)
         return self._base_env.get("HOME") or str(Path.home())
 
     def codex_home(self, launch: Launch) -> Path:
-        """Where the launch's codex keeps its login and sessions."""
+        """Where the launch's codex keeps its login and sessions: for a confined launch, its state
+        directory, which `CODEX_HOME` names inside."""
+        state = confined_state()
+        if state is not None:
+            return state
         try:
             home = self.bind_credential(launch.credential, launch.model, label=launch.label).env.get("CODEX_HOME")
         except CredentialError:
@@ -280,8 +306,9 @@ class CodexBackend(ResumeById, Backend):
     def skill_home(self, launch: Launch) -> Path:
         """The `HOME` codex runs with: its `.agents/skills` holds a link to each skill
         (`skills/<name>/SKILL.md`) of the launch's plugins, the task's own first; a name
-        already linked is not linked again. Made afresh for every launch."""
-        home = self.scratch(launch.label, "home")
+        already linked is not linked again. Made afresh for every launch. A confined launch's
+        `HOME` is its state directory, so its links are made there."""
+        home = confined_state() or self.scratch(launch.label, "home")
         skills = home / ".agents" / "skills"
         shutil.rmtree(skills, ignore_errors=True)  # removes the links, never what they point to
         skills.mkdir(parents=True)
@@ -291,6 +318,27 @@ class CodexBackend(ResumeById, Backend):
                 if not link.exists(follow_symlinks=False):  # a symbolic link, or a junction on Windows
                     links.link(found.parent.resolve(), link)
         return home
+
+    # --- confinement -------------------------------------------------------
+
+    def confined(self, launch: Launch) -> Needs | None:
+        """What codex needs to run `launch` confined: its install (the `codex` script, its npm
+        package with the native program, and `node`), the `PATH` of their directories, and the
+        name of its model's API: `api.openai.com` for an `api_key`, the `base_url`'s for a
+        `gateway` (as this host reads an `env:` one; none when it cannot). Its state is the
+        launch's state directory (`CODEX_HOME`), and its sandbox is off inside the confinement
+        (`CONFINED_SANDBOX`). None for any other credential: a ChatGPT login is refreshed inside
+        a launch."""
+        c = launch.credential
+        match c:
+            case ApiKey() if c.provider == "openai":
+                names: tuple[str, ...] = ("api.openai.com",)
+            case Gateway():
+                names = url_names(lambda: c.endpoint(self._base_env))
+            case _:
+                return None
+        found = installed(self.binary, self._base_env.get("PATH"))
+        return Needs(install=found.paths, env=found.env(), names=names)
 
     # --- sessions ----------------------------------------------------------
 
@@ -322,13 +370,16 @@ class CodexBackend(ResumeById, Backend):
         a += ["--json", "--skip-git-repo-check", *ISOLATION_ARGS, *self.hook_args(launch)]
         # codex runs with the launch's own HOME (`skill_home`); the commands it runs do not.
         a += ["-c", f"shell_environment_policy.set.HOME={toml(self.real_home())}"]
-        a += self.tmp_args(launch)
+        confined = launch.confinement is not None
+        # A confined launch's commands keep the `/tmp` of its confinement, and codex's own sandbox is off.
+        a += [*CONFINED_ARGS] if confined else self.tmp_args(launch)
         # The project's own skills: codex has no switch for them, only a per-file `enabled = false`.
         keep = {(Path(p) / "skills").resolve() for p in launch.plugin_dirs}
         disabled = [{"path": str(f), "enabled": False} for f in project_skills(Path(launch.cwd), keep)]
         if disabled:
             a += ["-c", f"skills.config={toml(disabled)}"]
-        a += ["-c", f"sandbox_mode={toml(SANDBOX.get(launch.permission_mode or '', 'workspace-write'))}"]
+        sandbox = CONFINED_SANDBOX if confined else SANDBOX.get(launch.permission_mode or "", "workspace-write")
+        a += ["-c", f"sandbox_mode={toml(sandbox)}"]
         if launch.model:
             a += ["-m", launch.model]
         if launch.effort:

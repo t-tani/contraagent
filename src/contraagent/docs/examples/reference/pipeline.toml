@@ -216,7 +216,14 @@ kill_grace_s = 30                   # how long the run waits for the worker to s
 start_timeout_s = 120               # how long the worker may take to answer once its command starts
 
 [workers.sandbox]                   # a container started for the run, gone when the run ends
-command = ["docker", "run", "--rm", "-i", "--network", "agents", "my-agents", "contraagent", "worker"]
+# The three --security-opt let bubblewrap confine a launch in the container (docker's seccomp and
+# AppArmor profiles refuse its user namespace and mounts, the masked /proc a new one); a worker
+# without confined kinds needs none of them. --init reaps what a stopped launch leaves.
+command = [
+  "docker", "run", "--rm", "-i", "--init", "--network", "agents",
+  "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined", "--security-opt", "systempaths=unconfined",
+  "my-agents", "contraagent", "worker",
+]
 read = ["/opt/toolchains"]          # for a kind with a confinement: paths of its host every launch sees read-only
 network = ["pypi.internal.example"]  # for a kind with a confinement: names every launch may connect to
 

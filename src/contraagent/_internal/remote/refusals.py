@@ -5,15 +5,17 @@ agent that writes the pipeline (contraagent docs workers)."""
 
 from __future__ import annotations
 
+import secrets
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 
 from contraagent._internal.backends.credentials import AMBIENT, Credential, Pool
 from contraagent._internal.backends.launch import Launch
 from contraagent._internal.dispatch.task import kind_name
-from contraagent._internal.remote.client import WorkerError
+from contraagent._internal.remote.client import WorkerClient, WorkerError
 from contraagent._internal.remote.confine import (
     ACCEPTED_CREDENTIALS,
+    PROBES,
     Bwrap,
     Git,
     Hello,
@@ -30,6 +32,7 @@ from contraagent._internal.remote.confine import (
     start_problems,
     unconfining,
 )
+from contraagent._internal.routing.config import WorkerSpec
 from contraagent._internal.routing.plan import RoutingPlan
 from contraagent._internal.routing.router import Route
 
@@ -105,12 +108,55 @@ def route_facts(plan: RoutingPlan) -> RouteFacts:
         return [plan.credentials[m] for m in credential.members] if isinstance(credential, Pool) else [credential]
 
     def confinable(route: Route) -> bool:
+        """Whether the route's coding agent can run it confined with each credential the check
+        accepts (one it does not accept is refused as such, not twice)."""
         backend = plan.backends.get(route.agent)
+        accepted = [m for m in members(route) or [AMBIENT] if m.type in ACCEPTED_CREDENTIALS]
         return backend is not None and all(
-            backend.confined(Launch(prompt="", model=route.model, credential=m)) is not None for m in members(route) or [AMBIENT]
+            backend.confined(Launch(prompt="", model=route.model, credential=m)) is not None for m in accepted
         )
 
     return RouteFacts(confinable, lambda route: [m.type for m in members(route)])
+
+
+def worker_line(name: str, hello: Hello) -> str:
+    """What `contraagent check --workers` says of a worker by its hello: what confines and how
+    much of its canary passed, or why it does not confine."""
+    why = hello.why()
+    if why is not None:
+        return f"worker {name} does not confine: {unconfining(why, hello)}"
+    host = hello.host
+    passed = sum(p.passes(hello.canary) for p in PROBES)
+    landlock = f", Landlock ABI {host.landlock}" if host.landlock is not None else ""
+    kernel, bwrap = host.kernel or "(release not given)", host.bwrap_version or "(version not given)"
+    return f"worker {name} confines: Linux {kernel}, bubblewrap {bwrap}{landlock}; canary {passed} of {len(PROBES)}"
+
+
+def check_workers(specs: Mapping[str, WorkerSpec], names: Sequence[str]) -> list[tuple[bool, str]]:
+    """Start each worker of `names` as a run would, read its hello and its canary, end its
+    connection: whether it confines, and what `worker_line` says (or why it did not answer)."""
+    out: list[tuple[bool, str]] = []
+    run = f"check-{secrets.token_hex(6)}"
+    for name in names:
+        spec = specs[name]
+        client = WorkerClient(
+            name,
+            spec.command,
+            run,
+            start_timeout_s=spec.start_timeout_s,
+            kill_grace_s=spec.kill_grace_s,
+            read=spec.read,
+            network=spec.network,
+        )
+        try:
+            hello = client.hello()
+        except WorkerError as exc:
+            out.append((False, f"worker {name} does not confine: it did not answer ({exc})"))
+            continue
+        finally:
+            client.close()
+        out.append((hello.confines(), worker_line(name, hello)))
+    return out
 
 
 def check_messages(plan: RoutingPlan, changes: Mapping[str, Sequence[str]]) -> list[str]:

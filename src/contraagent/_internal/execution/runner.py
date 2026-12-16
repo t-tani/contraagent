@@ -45,7 +45,16 @@ from contraagent._internal.backends.launch import Launch, LaunchResult, Limits, 
 from contraagent._internal.backends.process import signal_of, stop_requested, stopped_by
 from contraagent._internal.contracts.contract import check_input, fold_spend, record_contracts, run_checked
 from contraagent._internal.dispatch.interceptors import ResultEnricher, TaskScope, enriched
-from contraagent._internal.dispatch.records import DeferralCause, Hop, Rest, SafetyStop, SkippedHop, TokenUsage
+from contraagent._internal.dispatch.records import (
+    DeferralCause,
+    Hop,
+    HopConfinement,
+    RefusedRequest,
+    Rest,
+    SafetyStop,
+    SkippedHop,
+    TokenUsage,
+)
 from contraagent._internal.dispatch.task import (
     CANCELLED_REASON,
     STOP_CANCELLED,
@@ -137,6 +146,21 @@ def _signalled(o: LaunchResult | None) -> int | None:
     return signal_of(o.exit_code) if o is not None and not o.killed else None
 
 
+#: How many of the requests its egress refused a hop records (`launches.jsonl` holds 20).
+HOP_REFUSED = 5
+
+
+def _confinement(o: LaunchResult | None) -> HopConfinement | None:
+    """How its worker confined a launch, as its hop records it; None for one not confined."""
+    record = o.confinement if o is not None else None
+    if not record:
+        return None
+    first = [RefusedRequest.model_validate(r) for r in record.get("first_refused", [])[:HOP_REFUSED]]
+    return HopConfinement(
+        held=bool(record.get("held")), requests=int(record.get("requests", 0)), refused=int(record.get("refused", 0)), first_refused=first
+    )
+
+
 def _hop(label: str, result: TaskResult, limits: Limits) -> Hop:
     """One launch on one route under `limits`: where it ran, how it ended (its launch's stop:
     `timeout` for a partial result too), its budget and what it spent. Taken before the hops
@@ -152,6 +176,7 @@ def _hop(label: str, result: TaskResult, limits: Limits) -> Hop:
         model=o.model if o else "",
         credential=o.credential if o else "",
         worker=o.worker if o else "",
+        confinement=_confinement(o),
         stop=o.stop.value if o is not None else result.stop,
         wall_s=round(result.wall_s, 1),  # this hop, pool members tried on it included
         num_turns=o.num_turns if o else None,

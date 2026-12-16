@@ -25,6 +25,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -32,7 +33,7 @@ from typing import Any, Protocol
 
 from contraagent._internal.backends.credentials import Ambient, Credential, CredentialBinding, CredentialError
 from contraagent._internal.backends.launch import Launch, LaunchResult, Needs, Stop
-from contraagent._internal.backends.process import LaunchError, Sink, SpawnRefused, run_process, write_launch_marker
+from contraagent._internal.backends.process import LaunchError, Sink, SpawnRefused, confined_state, run_process, write_launch_marker
 from contraagent._internal.backends.refusal import Signals, quota_refusal
 from contraagent._internal.backends.wire import EventFold, LimitsWatch
 from contraagent._internal.dispatch.records import QuotaReading
@@ -57,6 +58,81 @@ PARENT_SESSION_ENV = (
     "AI_AGENT",
     "CLAUDE_PID",
 )
+
+#: The folder of a confined launch's state directory that holds the files its backend makes
+#: for it (`Backend.scratch`).
+CONFINED_SCRATCH = ".contraagent"
+
+#: The directories of programs that a confined launch's `PATH` names after its coding agent's:
+#: each is under a system directory that a worker shows read-only.
+SYSTEM_PATH = ("/usr/local/bin", "/usr/bin", "/bin")
+
+
+@dataclasses.dataclass(frozen=True)
+class Installed:
+    """Where a coding agent's program is on this host, as a confined launch needs it shown
+    (`installed`): the files and directories (`paths`), and the directories its `PATH` names."""
+
+    paths: tuple[str, ...] = ()
+    path: tuple[str, ...] = ()
+
+    def env(self) -> tuple[tuple[str, str], ...]:
+        """The `PATH` of a confined launch: the program's directories, then the system's."""
+        return (("PATH", os.pathsep.join(dict.fromkeys((*self.path, *SYSTEM_PATH)))),)
+
+
+def _interpreter(script: Path, path: str | None) -> Path | None:
+    """The program a script's `#!` line names, found on `path` for `#!/usr/bin/env <name>`;
+    None for a file that is no script, or a program not found."""
+    try:
+        with open(script, "rb") as f:
+            line = f.readline(256)
+    except OSError:
+        return None
+    if not line.startswith(b"#!"):
+        return None
+    words = line[2:].decode(errors="replace").split()
+    if not words:
+        return None
+    if Path(words[0]).name == "env":
+        name = next((w for w in words[1:] if not w.startswith("-")), None)
+        found = shutil.which(name, path=path) if name else None
+        return Path(found) if found else None
+    return Path(words[0])
+
+
+def url_names(url: Callable[[], str]) -> tuple[str, ...]:
+    """The name of the host the URL `url()` gives, as a confined launch's egress lists it; none
+    when the URL cannot be read on this host (an `env:` one it does not set) or names no host."""
+    try:
+        host = urllib.parse.urlsplit(url()).hostname
+    except (CredentialError, ValueError):
+        return ()
+    return (host,) if host else ()
+
+
+def installed(binary: str, path: str | None) -> Installed:
+    """Where `binary` is installed on this host, found on `path` as a launch finds it: the file
+    found under its name (`~/.local/bin/claude`) and the file it leads to; for a script, the
+    package it is part of (the nearest directory above it with a `package.json`, as npm
+    installs one) and the program its `#!` line names (`node`). Nothing when it is not found:
+    a host that does not have it shows nothing of it."""
+    found = shutil.which(binary, path=path) if not os.path.isabs(binary) else binary
+    if not found or not os.path.exists(found):
+        return Installed()
+    named = Path(os.path.abspath(found))
+    real = Path(os.path.realpath(named))
+    paths = [str(named), str(real)]
+    dirs = [str(named.parent)]
+    interpreter = _interpreter(real, path)
+    if interpreter is not None:
+        package = next((d for d in real.parents if (d / "package.json").is_file()), None)
+        if package is not None:
+            paths.append(str(package))
+        run = Path(os.path.realpath(interpreter))
+        paths += [str(interpreter), str(run)]
+        dirs.append(str(interpreter.parent))
+    return Installed(tuple(dict.fromkeys(paths)), tuple(dict.fromkeys(dirs)))
 
 
 def temp_root() -> Path:
@@ -395,8 +471,12 @@ class Backend(abc.ABC):
 
     def scratch(self, label: str, which: str, create: bool = True) -> Path:
         """A directory per launch label and purpose (a resumed launch keeps its label, and so
-        its directory), under one root this process removes as it ends (`exit_dir`)."""
-        d = self._once("_scratch_root", self._make_scratch_root) / safe_label(label) / which
+        its directory), under one root this process removes as it ends (`exit_dir`); for a
+        confined launch, under its state directory (`confined_in`), the one directory of the
+        worker's host it sees and writes, removed with its copy."""
+        state = confined_state()
+        root = state / CONFINED_SCRATCH if state is not None else self._once("_scratch_root", self._make_scratch_root)
+        d = root / safe_label(label) / which
         if create:
             d.mkdir(parents=True, exist_ok=True)
         return d

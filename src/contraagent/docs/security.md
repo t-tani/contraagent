@@ -201,6 +201,50 @@ process group is not stopped with the group.
 To keep a task's coding agent apart from this host, run its kind on a
 [worker](workers.md#what-keeps-this-host-apart), on another host or in a container.
 
+## What a confinement promises
+
+A kind's [confinement](workers.md#confine-a-kind) narrows what its coding agent reaches on
+its worker. The promises hold for the agent and for every process it starts: a subagent, a
+shell command, a stdio MCP server, a hook and contraagent's own stop hook.
+
+- A file of the working directory that the confinement does not show is not sent to the
+  worker, and never leaves this host.
+- Of the worker's host, a launch sees the system directories, the coding agent's install,
+  the worker's `read` and its own copy and state directory. It sees no home directory, no
+  credential file and no variable of the worker's but its route's credential. It sees no
+  other launch's copy and nothing of the worker: its records, its processes and its
+  connection.
+- A file shown read-only stays as the run sent it. The worker compares each one after the
+  launch, and a launch that changed one fails, and the worker confines no other.
+- A launch connects only through its egress, and only to the names that the confinement,
+  the worker and its route list: never to an address of the worker's host, a loopback
+  address or a link-local one (a cloud's metadata), whatever name leads there.
+- A change comes back only under the kind's `changes` patterns, inside a `write` directory,
+  and never into `.git`, whose hooks would later run outside the confinement on this host.
+
+The proofs of `lean/README.md` state these promises over the plan a worker runs. They rest on
+the kernel, bubblewrap and the egress doing what they are given, which each worker's canary
+and the tests check, and on the worker's install being as it was installed: a container
+started for the run, or an SSH user that never ran an unconfined coding agent and cannot
+write the install.
+
+A confinement does not promise the rest:
+
+- What a launch can read, it can send to its model's provider and to any name the
+  confinement lists. Only what it does not see stays secret.
+- The credential a launch uses can be read inside the launch. Use a key that can be revoked,
+  or a gateway with a short-lived token.
+- A fault of the kernel breaks every namespace. For a stronger boundary, run the worker in a
+  virtual machine; the confinement still applies inside it.
+- A launch may use all the processor time, memory and disk of the worker's host.
+- What it writes in its `write` directories and its output is the contract's and the
+  write-back's to check, not the confinement's.
+- What goes through a listed name is beyond the egress: data sent through DNS or by domain
+  fronting, an API call such as a push, and what a remote MCP server or a provider's own
+  agent does.
+- A run's own host gets nothing from a confinement: a confined kind never runs there.
+- A launch sees the names of the directories above each path it is shown.
+
 ## What a run records
 
 | What | Where it is enforced or recorded |
@@ -208,11 +252,13 @@ To keep a task's coding agent apart from this host, run its kind on a
 | Tools a kind may not use | `disallowed_tools` in the config. A route whose coding agent cannot deny the tools is refused before anything launches. |
 | Limits of a launch | `timeout_s` and `max_turns` for every kind; `max_budget_usd`, `stall_s` and `context_budget` when they are set. |
 | The processes of a launch | A process group of its own, and the watchdog after a SIGKILL; on Windows a Job Object the OS ends with the pipeline. |
-| Codex's sandbox | `workspace-write`, with the network on. |
+| Codex's sandbox | `workspace-write`, with the network on; `danger-full-access` in a confined launch, which the confinement holds instead. |
 | Scratch directories | `<temp dir>/contraagent-<uid>/`, owner-only. |
 | Each attempt | `journal.jsonl`: the coding agent, model, credential name, hops, tokens, cost, web searches, and the changed files among those the task declares with `changes=`. |
 | Each service | `services.jsonl`: each start, with the task that started it and its address, and each stop. |
 | Each launch | `launches.jsonl`: the command line, with the prompt cut to 200 characters, and the refused tool calls. |
+| A confined launch | `launches.jsonl` `confinement`: a digest of what its worker enforced, whether it held, and the requests its egress refused; `journal.jsonl` `Hop.confinement`: the counts and the first refused requests. |
+| Each worker | `workers.jsonl`: its hello on each connection, with its host's kernel, bubblewrap, Landlock ABI and settings of user namespaces, and each item of its canary. |
 | What each agent was given, and what it did | The run directory: the call file of each task (`calls/`) and the transcript of each task (`streams/`). |
 
 The journal and the transcripts hold what each coding agent reports in its own

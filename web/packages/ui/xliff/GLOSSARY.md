@@ -121,6 +121,7 @@ wherever the UI shows a state or a count to the reader.
 | Models (a run's use of each model, `Plan.models`), Share, Measure, Other models (the models past the sixth colour, folded into one part of the bar) | モデル別の内訳, 割合, 指標, その他のモデル |
 | identity (the credential an attempt authenticated as) | 認証情報 |
 | worker (the host or container a kind's launches ran on, `[workers.<name>]`) | ワーカー |
+| confinement (what a kind's coding agent may read, write and connect to) | 閉じ込め |
 | default (the built-in credential `ambient`: local credentials) | 既定 |
 | No unit (a row for tasks that run once per run, not once per unit) | ユニットなし |
 | Locks (a task's claims: the names it holds while it runs) | ロック; tooltip: 実行中にこのタスクが占有する名前（claims） |

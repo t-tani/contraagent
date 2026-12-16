@@ -66,7 +66,8 @@ directory, writes only its output and connects only to its route's names. A work
 `contraagent check`, and the run's start, refuse a kind with a confinement:
 
 - that has no worker: only a worker confines a launch;
-- that has a route whose coding agent cannot run confined (`Backend.confined`);
+- that has a route whose coding agent cannot run confined (`Backend.confined`): Claude Code
+  and Codex run confined; the other coding agents do not yet;
 - that has a route whose credential is not of type `api_key`, `oauth_token`, `gateway`,
   `bedrock` or `vertex`: a login refreshes its secret inside a launch, and `ambient` is
   whatever the worker's host has set up;
@@ -102,9 +103,83 @@ launch ends.
 
 The launch's row of `launches.jsonl` holds its `confinement`: a digest of what the worker
 enforced, whether the confinement held, and the requests its egress refused, with the
-egress's log on the worker's host. A confinement that did not hold ends the launch `launch_failed`, not retried, and
-nothing of it comes back. When a file the launch could not write changed anyway, the worker
-confines no other launch.
+egress's log on the worker's host. Its hop in `journal.jsonl` holds the counts and the first
+requests refused (`Hop.confinement`), which the monitor shows under the task's output. A
+confinement that did not hold ends the launch `launch_failed`, not retried, and nothing of it
+comes back. When a file the launch could not write changed anyway, the worker confines no
+other launch.
+
+### Claude Code and Codex inside a confinement
+
+A confined launch's coding agent sees its own install read-only: for Claude Code,
+`~/.local/bin/claude` and the version it leads to; for Codex, the `codex` script, its npm
+package with the native program, and `node`. Its `PATH` names their directories and the
+system's. Its state directory is its `HOME` and its config directory (`CLAUDE_CONFIG_DIR`,
+`CODEX_HOME`), made for the copy and removed with it, so the rounds that resume a session
+find it. The files the backend writes for a launch (a system prompt, an output schema, the
+links to a plugin's skills) are in the state directory too.
+
+Its variables are built from nothing of the worker's: those above, the coding agent's own
+(Claude Code gets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `DISABLE_AUTOUPDATER=1`),
+the credential's, `Pipeline(env=)`'s, the run's `CONTRAAGENT_*` and the egress's. The worker
+reads the credential's secrets from its own variables, as for any launch on it, and passes
+only those; a `vertex` key file is copied into the state directory.
+
+The names its route uses are added to the egress: `api.anthropic.com` for Claude Code with an
+`api_key` or `oauth_token`, `api.openai.com` for Codex with an `api_key`, the `base_url`'s name
+for a `gateway`, `bedrock-runtime.<region>.amazonaws.com` for `bedrock` with a `bearer` token,
+and `<region>-aiplatform.googleapis.com` and `oauth2.googleapis.com` for `vertex` with a
+`credentials_file`. A `bedrock` credential with an AWS profile and a `vertex` one without a key
+file read files of the worker's home, which no launch sees, so they do not run confined.
+
+The coding agent's own sandbox is off inside: the confinement does not let a launch make a user
+namespace, which both sandboxes need. Codex runs with `sandbox_mode = "danger-full-access"`,
+with no usage data sent and no check for a newer version. Claude Code runs with the permission
+mode of the launch, as on any host. When the worker runs as root, a launch runs as another
+user inside (uid 1000), as Claude Code refuses to skip its permissions as root.
+
+### A worker in a container or over SSH
+
+bubblewrap runs in a container only when the container's seccomp profile, its AppArmor
+profile and the masked paths of its `/proc` are lifted: docker's default seccomp profile
+refuses a new user namespace, its AppArmor profile refuses the mounts, and the masked paths
+keep a new `/proc` from being made. With any one of the three left in place, the canary does
+not start. The `[workers.sandbox]` table in [Start a worker](#start-a-worker) gives the
+options: `--security-opt` with `seccomp=unconfined`, `apparmor=unconfined` and
+`systempaths=unconfined`.
+
+The image holds bubblewrap, contraagent and the coding agents. `--init` makes a small init the
+container's first process, which reaps what a stopped launch leaves. The launches stay
+confined by the plan: the options lift docker's limits on the container, not the worker's on
+each launch, and the worker is the only process that runs in the container unconfined.
+
+A worker over SSH needs no option of its own: its host runs Linux with bubblewrap, and its
+user may make user namespaces, as `[workers.gpu]` shows.
+
+## Check a worker
+
+`contraagent check --workers` starts each worker that a kind with a confinement names, reads
+its hello and its canary, and ends its connection. For each worker it prints one line:
+
+```
+✓ worker box confines: Linux 6.8.0, bubblewrap 0.9.0, Landlock ABI 4; canary 16 of 16
+✗ worker gpu does not confine: its canary gave no outcome (bwrap: setting up uid map: Permission denied); AppArmor restricts user namespaces on its host (kernel.apparmor_restrict_unprivileged_userns=1)
+✗ worker old does not confine: canary item 11 (a new user namespace) gave ok, not ENOSPC
+```
+
+The check fails when one does not confine. Each run records every worker's hello in
+`workers.jsonl`, once per connection: its kernel, bubblewrap, the Landlock ABI, the settings
+of user namespaces, and each item of its canary with what it should give and what it gave.
+
+When the canary does not start, the host keeps bubblewrap from making a user namespace:
+
+- On Ubuntu 23.10 and later, AppArmor restricts user namespaces
+  (`kernel.apparmor_restrict_unprivileged_userns=1`). Load an AppArmor profile that lets
+  `/usr/bin/bwrap` make them, as Ubuntu's `bwrap-userns-restrict` profile does, or set the
+  setting to 0 on a host that runs only workers.
+- On a host with `kernel.unprivileged_userns_clone=0` or `user.max_user_namespaces=0`, set
+  them to 1 and to a number above 0.
+- In a container, start it with the options of the section above.
 
 ## What goes to the worker and what comes back
 

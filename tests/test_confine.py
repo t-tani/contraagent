@@ -93,9 +93,9 @@ def test_a_launch_frame_carries_its_confinement():
 # --- what the check and the run's start refuse -----------------------------------------------
 
 
-def _check(tmp_path: Path, tasks: dict, workers: dict | None = None, **declared: object) -> str:
+def _check(tmp_path: Path, tasks: dict, workers: dict | None = None, credentials: dict | None = None, **declared: object) -> str:
     fix = _fix(**declared)
-    config = PipelineConfig({"workers": workers or {}, "tasks": tasks})
+    config = PipelineConfig({"workers": workers or {}, "credentials": credentials or {}, "tasks": tasks})
     report = Pipeline(config, runs_dir=tmp_path / "runs", backends=StubAgent().backends(), cwd=tmp_path).check(lambda: [fix("a")])
     return "\n".join(report.errors)
 
@@ -107,8 +107,11 @@ def test_check_refuses_a_confined_kind_on_this_host(tmp_path: Path):
 
 def test_check_refuses_a_route_that_cannot_run_confined(tmp_path: Path):
     workers = {"box": {"command": ["true"]}}
-    said = _check(tmp_path, {"fix": {"agent": "claude", "worker": "box", "confinement": {}}}, workers)
-    assert "kind fix has a confinement, and its route claude cannot run confined" in said
+    key = {"key": {"type": "api_key", "provider": "anthropic", "key": "env:NO_SUCH_KEY"}}
+    said = _check(tmp_path, {"fix": {"agent": "opencode", "worker": "box", "credential": "key", "confinement": {}}}, workers, key)
+    assert "kind fix has a confinement, and its route opencode@key cannot run confined" in said
+    said = _check(tmp_path, {"fix": {"agent": "claude", "worker": "box", "credential": "key", "confinement": {}}}, workers, key)
+    assert "cannot run confined" not in said
 
 
 def test_check_refuses_a_login_and_the_host_s_own_credential(tmp_path: Path):

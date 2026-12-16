@@ -1338,6 +1338,7 @@ export type components = {
              * @default
              */
             worker?: string;
+            confinement?: components["schemas"]["HopConfinement"] | null;
             /**
              * Stop
              * @default
@@ -1363,6 +1364,22 @@ export type components = {
             };
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * HopConfinement
+         * @description How its worker confined a hop's launch: whether the confinement held, the requests its
+         *     egress answered and refused, and the first of those it refused (`launches.jsonl` holds the
+         *     rest of the record, `LaunchConfinement`).
+         */
+        HopConfinement: {
+            /** Held */
+            held: boolean;
+            /** Requests */
+            requests: number;
+            /** Refused */
+            refused: number;
+            /** First Refused */
+            first_refused?: components["schemas"]["RefusedRequest"][];
         };
         /**
          * HostSummary
@@ -2491,6 +2508,22 @@ export type components = {
              */
             event: "ready";
             data: components["schemas"]["FeedReady"];
+        };
+        /**
+         * RefusedRequest
+         * @description A request a confined launch's egress refused (`403`).
+         */
+        RefusedRequest: {
+            /** Name */
+            name: string;
+            /** Port */
+            port: number;
+            /**
+             * Why
+             * @description not a request it takes, a name not listed, a name that resolves to nothing, or one with an address it refuses
+             * @enum {string}
+             */
+            why: "method" | "name" | "unresolved" | "address";
         };
         /**
          * RetryEvent

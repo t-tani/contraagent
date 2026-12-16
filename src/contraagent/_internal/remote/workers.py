@@ -4,7 +4,7 @@ each kind's backend on a worker, made once."""
 from __future__ import annotations
 
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from contraagent._internal.backends.base import Backend
 from contraagent._internal.remote.backend import RemoteBackend
@@ -15,12 +15,16 @@ from contraagent._internal.routing.config import WorkerSpec
 
 class Workers:
     """`[workers.<name>]` of one run (`run`: its uid, which names it on each worker's host);
-    `note`: where the processes each worker reports of a running launch are recorded."""
+    `note`: where the processes each worker reports of a running launch are recorded;
+    `on_hello`: where each worker's hello is, on each connection (`WorkerClient`)."""
 
-    def __init__(self, specs: Mapping[str, WorkerSpec], run: str, note: Note | None = None) -> None:
+    def __init__(
+        self, specs: Mapping[str, WorkerSpec], run: str, note: Note | None = None, on_hello: Callable[[str, int, Hello], None] | None = None
+    ) -> None:
         self.specs = dict(specs)
         self.run = run
         self.note = note
+        self.on_hello = on_hello
         self._clients: dict[str, WorkerClient] = {}
         self._backends: dict[tuple[str, str], Backend] = {}
         self._lock = threading.Lock()
@@ -53,6 +57,7 @@ class Workers:
                 note=self.note,
                 read=spec.read,
                 network=spec.network,
+                on_hello=self.on_hello,
             )
         return self._clients[worker]
 

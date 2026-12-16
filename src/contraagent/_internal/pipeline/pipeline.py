@@ -63,6 +63,7 @@ from contraagent._internal.pipeline.adapter import SpecAdapter
 from contraagent._internal.pipeline.check import CheckReport, check_flow
 from contraagent._internal.pipeline.graph import MAX_PASSES, Graph, called_as
 from contraagent._internal.pipeline.reach import reachable
+from contraagent._internal.remote.confine import hello_row
 from contraagent._internal.remote.refusals import start_messages
 from contraagent._internal.remote.workers import Workers
 from contraagent._internal.routing.config import ConfigError, PerTask, PipelineConfig
@@ -71,6 +72,7 @@ from contraagent._internal.routing.preflight import PreflightPolicy, PreflightSt
 from contraagent._internal.routing.quota import QuotaRule
 from contraagent._internal.runs import layout
 from contraagent._internal.runs.names import check_portable, portable
+from contraagent._internal.runs.times import now_iso
 
 
 @dataclass
@@ -617,7 +619,12 @@ class Pipeline:
                 on_record_failed=run._record_failed,
             )
             run.on_teardown(services.interrupted)  # SIGTERM or Ctrl-C stops them too
-            workers = Workers(self.config.workers() if self.config is not None else {}, run.uid, run.note_remote)
+            workers = Workers(
+                self.config.workers() if self.config is not None else {},
+                run.uid,
+                run.note_remote,
+                lambda name, connection, hello: run.note_worker(hello_row(name, connection, hello, now_iso())),
+            )
             run.on_teardown(workers.close)  # SIGTERM or Ctrl-C ends their connections too
             if self.input_roots:
                 run.update_info(input_roots={name: d.as_posix() for name, d in self.input_roots.items()})

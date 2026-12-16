@@ -43,6 +43,7 @@ from contraagent._internal.dispatch.records import (
     Played,
     QuotaReading,
     RecordModel,
+    RefusedRequest,
     SafetyStop,
     SkippedHop,
     TimeBoxRecord,
@@ -201,16 +202,6 @@ class DeniedCall(RecordModel):
     input: str = Field(description="the call's input as JSON, cut at 160 characters")
 
 
-class RefusedRequest(RecordModel):
-    """A request a confined launch's egress refused (`403`)."""
-
-    name: str
-    port: int
-    why: Literal["method", "name", "unresolved", "address"] = Field(
-        description="not a request it takes, a name not listed, a name that resolves to nothing, or one with an address it refuses"
-    )
-
-
 class LaunchConfinement(RecordModel):
     """How a worker confined a launch (`LaunchResult.confinement`)."""
 
@@ -276,6 +267,41 @@ class LaunchRow(RecordModel):
     hook_errors: list[list[str]]
     context_budget: int | None
     context_warned: bool
+
+
+# --- workers ---------------------------------------------------------------
+
+
+class CanaryItem(RecordModel):
+    """One item of a worker's canary: what it checks, the mechanism that answers it, the outcomes
+    it passes with, the outcome it gave, and whether it passed."""
+
+    item: int
+    checks: str
+    mechanism: str
+    expected: list[str]
+    seen: str | None = Field(description="the outcome it gave: `ok`, an errno's name or an HTTP status; null when it gave none")
+    passed: bool
+
+
+class WorkerRow(RecordModel):
+    """One line of `runs/<run>/workers.jsonl`: a worker's hello on one connection, what it tells
+    of its host and its canary, and whether it confines."""
+
+    ts: str = Field(description="when the run read the hello")
+    worker: str = Field(description="the worker (`[workers.<name>]`)")
+    connection: int = Field(description="the connection's number: 1 for the first, one more each time the worker is started again")
+    os: str = Field(description="its operating system: `linux`, `darwin`, ...")
+    kernel: str = Field(description="its kernel's release")
+    bwrap: Literal["missing", "setuid", "found"] = Field(description="what it found of bubblewrap on its PATH")
+    bwrap_path: str
+    bwrap_version: str
+    landlock: int | None = Field(description="its Landlock ABI: 0 for none; null when not measured")
+    userns: dict[str, str] = Field(description="its settings of user namespaces, by sysctl name, those it could read")
+    canary: list[CanaryItem] = Field(description="each item of its canary; empty when none ran")
+    note: str = Field(description="why the canary gave no outcome for some items; empty when it gave one for each")
+    confines: bool = Field(description="whether it confines launches")
+    why: str = Field(description="why it does not confine; empty when it does")
 
 
 # --- plan, flow calls, deferrals ------------------------------------------

@@ -53,7 +53,7 @@ from contraagent._internal.execution.journal import Journal, unfinished_keys, un
 from contraagent._internal.execution.pipeline_files import writing_into
 from contraagent._internal.execution.python_tasks import PythonTaskRunner
 from contraagent._internal.execution.runner import AgentRunner
-from contraagent._internal.execution.schemas import DeferredRow, FlowCallRow, PlanRow
+from contraagent._internal.execution.schemas import DeferredRow, FlowCallRow, PlanRow, WorkerRow
 from contraagent._internal.platform import processes
 from contraagent._internal.platform.flushing import flush_folder
 from contraagent._internal.platform.locks import locks
@@ -307,6 +307,7 @@ class Run:
                                 (`reason`, and `cause` as data: `Deferral`)
         rests.jsonl             each start and end of a credential's quota rest (`CredentialRests`)
         services.jsonl          each start and stop of a service (`execution.services`)
+        workers.jsonl           each worker's hello, once per connection (`note_worker`)
         inflight/<key>.json     one marker per running task
         contracts/, definitions/  what each task declared, for the monitor
         pipeline/<name>.jsonl   a pipeline log: the rows of `contraagent.log(name, row)`
@@ -1094,6 +1095,13 @@ class Run:
                 return
             path.parent.mkdir(exist_ok=True)
             write_document(path, json.dumps({"key": key, "worker": worker, "at": now_iso(), "processes": processes}))
+
+    def note_worker(self, row: dict[str, Any]) -> None:
+        """Record a worker's hello on one connection (`workers.jsonl`, a `WorkerRow`): what it
+        tells of its host and each item of its canary. A row that cannot be written is said and
+        counted (`_never_fails`)."""
+        with self._never_fails(layout.WORKERS, str(row.get("worker", ""))):
+            self._append(layout.WORKERS, WorkerRow.model_validate(row).model_dump(mode="json"))
 
     def _unmark(self, task: Task) -> None:
         """Remove `task`'s in-flight marker, as the task ends. One that cannot be removed is

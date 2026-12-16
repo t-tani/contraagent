@@ -2740,6 +2740,16 @@
             "title": "Worker",
             "default": ""
           },
+          "confinement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HopConfinement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "stop": {
             "type": "string",
             "title": "Stop",
@@ -2816,6 +2826,37 @@
         "type": "object",
         "title": "Hop",
         "description": "One launch of an attempt on one route of its failover chain: where it ran and how\nit ended."
+      },
+      "HopConfinement": {
+        "properties": {
+          "held": {
+            "type": "boolean",
+            "title": "Held"
+          },
+          "requests": {
+            "type": "integer",
+            "title": "Requests"
+          },
+          "refused": {
+            "type": "integer",
+            "title": "Refused"
+          },
+          "first_refused": {
+            "items": {
+              "$ref": "#/components/schemas/RefusedRequest"
+            },
+            "type": "array",
+            "title": "First Refused"
+          }
+        },
+        "type": "object",
+        "required": [
+          "held",
+          "requests",
+          "refused"
+        ],
+        "title": "HopConfinement",
+        "description": "How its worker confined a hop's launch: whether the confinement held, the requests its\negress answered and refused, and the first of those it refused (`launches.jsonl` holds the\nrest of the record, `LaunchConfinement`)."
       },
       "HostSummary": {
         "properties": {
@@ -5012,6 +5053,37 @@
         ],
         "title": "ReadyMessage",
         "type": "object"
+      },
+      "RefusedRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "port": {
+            "type": "integer",
+            "title": "Port"
+          },
+          "why": {
+            "type": "string",
+            "enum": [
+              "method",
+              "name",
+              "unresolved",
+              "address"
+            ],
+            "title": "Why",
+            "description": "not a request it takes, a name not listed, a name that resolves to nothing, or one with an address it refuses"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "port",
+          "why"
+        ],
+        "title": "RefusedRequest",
+        "description": "A request a confined launch's egress refused (`403`)."
       },
       "RetryEvent": {
         "properties": {

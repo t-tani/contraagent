@@ -31,8 +31,13 @@ matcher, an argument here, as `declared` is in `Mirror`); the spelling of bubble
 arguments (one group per mount of a plan, in its order: `BwrapMounts`), the seccomp program, the inner program that applies Landlock and relays to the
 egress, and the uid a launch runs as; the bytes of an egress request and the copy of the
 connection it passes; how the egress folds a name's case and a final dot; a file's content
-and the check after a launch that the read-only files still hold it; the records a run keeps
-(`workers.jsonl`, `launches.jsonl`); and the words of a refusal.
+and the check after a launch that the read-only files still hold it; what a hello tells of its
+host beside the canary (`HostFacts`: the kernel, bubblewrap's version, the Landlock ABI, the
+settings of user namespaces, why the canary gave no outcome), on which nothing is decided; the
+pid the canary signals from inside, which the worker picks so that no process inside has it;
+which of the coding agent's install paths a worker mounts when one lies in another or in a
+system directory; the records a run keeps (`workers.jsonl`, `launches.jsonl`); and the words
+of a refusal.
 -/
 
 namespace Contraagent

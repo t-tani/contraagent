@@ -8,6 +8,7 @@ from pathlib import Path
 
 from contraagent._internal.backends import register_backend
 from contraagent._internal.backends.base import Backend
+from contraagent._internal.backends.credentials import Credential, CredentialBinding
 from contraagent._internal.backends.launch import Launch, LaunchResult, Needs, Stop
 from contraagent._internal.backends.process import run_process
 from contraagent._internal.remote import bwrap, serve
@@ -26,6 +27,12 @@ class Attempts(Backend):
 
     def env(self, launch: Launch) -> dict[str, str]:
         return dict(launch.env)
+
+    def bind_credential(
+        self, credential: Credential, model: str = "", *, env: dict[str, str] | None = None, label: str = ""
+    ) -> CredentialBinding:
+        """Any credential, with no variable: the process calls no API."""
+        return CredentialBinding(isolated=True)
 
     def confined(self, launch: Launch) -> Needs | None:
         return Needs(install=(str(HERE),))

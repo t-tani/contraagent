@@ -146,6 +146,28 @@ def wrapped_by(wrap: Wrap) -> Generator[None]:
         _wrap.reset(token)
 
 
+#: The state directory of the confined launch this thread makes (`confined_in`).
+_confined_state: contextvars.ContextVar[Path | None] = contextvars.ContextVar("contraagent_confined_state", default=None)
+
+
+@contextlib.contextmanager
+def confined_in(state: Path) -> Generator[None]:
+    """The launches made in the block are confined, with `state` as their state directory: the
+    one writable directory of the worker's host they see besides their copy, where a backend
+    puts the files it makes for a launch (`Backend.scratch`) and which is their `HOME`."""
+    token = _confined_state.set(state)
+    try:
+        yield
+    finally:
+        _confined_state.reset(token)
+
+
+def confined_state() -> Path | None:
+    """The state directory of the confined launch this thread makes (`confined_in`); None when it
+    is not confined."""
+    return _confined_state.get()
+
+
 class Sink(Protocol):
     """`sink(line)`: one line of a coding agent's output, its newline stripped, as it comes
     (`Backend.watch_stderr`). It returns a `Stop` to end the launch there, as a limit does,

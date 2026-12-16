@@ -8,6 +8,8 @@ refuses a copy beneath it (`ConfineInput.misplaced`)."""
 
 from __future__ import annotations
 
+import contextlib
+import io
 import ipaddress
 import json
 import os
@@ -25,6 +27,7 @@ from pydantic import BaseModel
 
 from contraagent import Pipeline, PipelineConfig, RoutingError, agent_task
 from contraagent._internal.backends.launch import Needs
+from contraagent._internal.cli import main
 from contraagent._internal.remote import bwrap, canary, confine, enter
 from contraagent._internal.remote.confine import CANARY_NAME, ConfineInput, Mode, Plan
 from contraagent._internal.remote.egress import Egress
@@ -336,6 +339,12 @@ def test_a_confined_launch_and_its_child_reach_only_what_the_confinement_shows(t
     assert record["refused"] == 2 and record["first_refused"][0] == {"name": "unlisted.example", "port": 443, "why": "name"}
     assert Path(record["egress"]).is_file() and Path(record["egress"]).is_relative_to(outside_tmp)
     assert not list(outside_tmp.glob("contraagent/workers/*/box/e/*"))  # the egress's socket went with the launch
+    hop = json.loads(next((tmp_path / "runs").glob("*/journal.jsonl")).read_text().splitlines()[-1])["hops"][0]
+    assert hop["confinement"] == {"held": True, "requests": record["requests"], "refused": 2, "first_refused": record["first_refused"][:5]}
+    hello = json.loads(next((tmp_path / "runs").glob("*/workers.jsonl")).read_text())
+    assert hello["worker"] == "box" and hello["connection"] == 1 and hello["confines"] and hello["why"] == ""
+    assert [i["item"] for i in hello["canary"] if i["passed"]] == list(range(1, 17))
+    assert hello["kernel"] and hello["bwrap_version"] and hello["landlock"] >= 2
 
 
 @needs_bwrap
@@ -352,3 +361,66 @@ def test_a_plan_s_canary_input_holds_every_kind_of_rule():
     assert isinstance(plan, Plan)
     assert set(plan.probe(given.copy + ("l",)).kinds()) == set(confine.RuleKind)
     assert CANARY_NAME in plan.names
+
+
+# --- contraagent check --workers --------------------------------------------------------------
+
+CHECK_FLOW = """\
+from pydantic import BaseModel
+
+from contraagent import agent_task
+
+
+class Out(BaseModel):
+    text: str
+
+
+fix = agent_task("fix", instructions="Fix.", output=Out, changes=["src/**"], max_turns=3, timeout_s=60)
+
+
+def flow():
+    return [fix("a")]
+"""
+
+
+def _check_workers(tmp_path: Path, cache: Path, *left_out: str) -> tuple[int, str]:
+    (tmp_path / "flows.py").write_text(CHECK_FLOW)
+    worker = json.dumps(_worker(cache, *left_out))
+    (tmp_path / "pipeline.toml").write_text(
+        f"[workers.box]\ncommand = {worker}\n\n"
+        '[credentials.key]\ntype = "api_key"\nprovider = "anthropic"\nkey = "env:NO_SUCH_KEY"\n\n'
+        '[tasks.fix]\nagent = "stub"\nworker = "box"\ncredential = "key"\nconfinement = { write = ["src"] }\n'
+    )
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = main(["check", f"{tmp_path / 'flows.py'}:flow", "--config", str(tmp_path / "pipeline.toml"), "--stub", "--workers"])
+    return code, out.getvalue()
+
+
+@needs_bwrap
+def test_check_workers_says_a_worker_confines_with_its_kernel_bubblewrap_and_canary(tmp_path: Path, outside_tmp: Path):
+    code, said = _check_workers(tmp_path, outside_tmp)
+    assert code == 0, said
+    line = next(x for x in said.splitlines() if "worker box" in x)
+    assert line.startswith("✓ worker box confines: Linux ") and ", bubblewrap " in line and line.endswith("; canary 16 of 16"), line
+
+
+@needs_bwrap
+def test_check_workers_fails_on_a_worker_whose_canary_fails_and_says_which_item(tmp_path: Path, outside_tmp: Path):
+    code, said = _check_workers(tmp_path, outside_tmp, "--disable-userns")
+    assert code == 1
+    assert "✗ worker box does not confine: canary item 11 (a new user namespace) gave ok, not ENOSPC" in said
+
+
+def test_a_canary_that_did_not_start_names_its_reason_and_the_host_s_restriction():
+    facts = confine.HostFacts(
+        kernel="6.8.0",
+        note="bwrap: setting up uid map: Permission denied",
+        userns=(("kernel.apparmor_restrict_unprivileged_userns", "1"),),
+    )
+    hello = confine.Hello("linux", confine.Bwrap.FOUND, (), facts)
+    assert confine.unconfining(confine.CanaryFailed(1), hello) == (
+        "its canary gave no outcome (bwrap: setting up uid map: Permission denied); AppArmor restricts user namespaces "
+        "on its host (kernel.apparmor_restrict_unprivileged_userns=1) (contraagent docs workers, Check a worker)"
+    )
+    assert confine.Hello.from_json(json.loads(json.dumps(hello.to_json()))) == hello

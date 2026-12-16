@@ -32,6 +32,10 @@ RELAY_PORT = 3128
 #: The file of the state directory in which `enter.py` writes its mark.
 MARK = ".contraagent-confined"
 
+#: The user and group a launch runs as inside when its worker runs as root: a coding agent may
+#: refuse to run as root (Claude Code with its permissions skipped), and none needs to.
+INSIDE_ID = 1000
+
 #: The directories of a host that hold its programs, libraries and their settings.
 SYSTEM = ("usr", "bin", "sbin", "lib", "lib32", "lib64", "libx32", "etc")
 
@@ -96,12 +100,14 @@ def bind_group(bind: Bind) -> list[str]:
 
 
 def arguments(plan: Plan) -> list[str]:
-    """bubblewrap's options for a plan: the namespaces and a new session, each mount of the plan
-    by `bind_group` in its order and no other, the plan's variables alone, and its working
-    directory."""
+    """bubblewrap's options for a plan: the namespaces and a new session, a user other than root
+    inside when the worker runs as root, each mount of the plan by `bind_group` in its order and
+    no other, the plan's variables alone, and its working directory."""
     if set(plan.namespaces) != set(Namespace):
         raise ValueError(f"a plan without each namespace: {sorted(n.value for n in plan.namespaces)}")
     out = ["--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent", "--new-session"]
+    if os.geteuid() == 0:  # root outside: another user inside (`INSIDE_ID`), mapped to root
+        out += ["--uid", str(INSIDE_ID), "--gid", str(INSIDE_ID)]
     for bind in plan.binds:
         out += bind_group(bind)
     out.append("--clearenv")

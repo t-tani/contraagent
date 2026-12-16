@@ -96,9 +96,11 @@ class CheckReport
         built: bool = True,
         routes: dict[str, str] = dict(),
         later_kinds: list[str] = list(),
+        confined_workers: list[str] = list(),
     ) -> None
     def add(self, topic: str, errors: list[str]) -> None
     built: bool = True
+    confined_workers: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     kinds: dict[str, int] = field(default_factory=dict)
     later_kinds: list[str] = field(default_factory=list)
@@ -175,6 +177,7 @@ class Frame(RecordModel)
 
 class Hop(RecordModel)
     agent: str = ''
+    confinement: HopConfinement | None = None
     cost_usd: float | None = None
     credential: str = ''
     max_turns: int | None = None
@@ -188,6 +191,13 @@ class Hop(RecordModel)
     usage: TokenUsage | None = None
     wall_s: float = 0.0
     worker: str = ''
+
+class HopConfinement(RecordModel)
+    first_refused: list[RefusedRequest] = Field(default_factory=list)
+    held: bool
+    model_config: ConfigDict = ConfigDict(extra='ignore')
+    refused: int
+    requests: int
 
 class Implementations[ParamsT: BaseModel | None, Out](Mapping[str, AgentTask[ParamsT, Out]])
     def __init__(self, kind: str, tasks: Mapping[str, AgentTask[ParamsT, Out]]) -> None
@@ -469,6 +479,12 @@ class RecordingImport
     @property ok: bool
     run_dir: Path
     unfinished: Mapping[str, str] = field(default_factory=dict)
+
+class RefusedRequest(RecordModel)
+    model_config: ConfigDict = ConfigDict(extra='ignore')
+    name: str
+    port: int
+    why: Literal['method', 'name', 'unresolved', 'address'] = Field(description='not a request it takes, a name not listed, a name that resolves to nothing, or one with an address it refuses')
 
 class ResultEnricher(Protocol)
     def enrich(self, task: Task, before: Any, result: TaskResult) -> TaskResult | None
@@ -1391,6 +1407,7 @@ class ClaudeBackend(ResumeById, Backend)
         env: dict[str, str] | None = None,
         label: str = '',
     ) -> CredentialBinding
+    def confined(self, launch: Launch) -> Needs | None
     cost_is_session_total = True
     def discard_session(self, launch: Launch, session_id: str) -> None
     drivable_model_chain = True
@@ -1422,6 +1439,7 @@ class CodexBackend(ResumeById, Backend)
         label: str = '',
     ) -> CredentialBinding
     def codex_home(self, launch: Launch) -> Path
+    def confined(self, launch: Launch) -> Needs | None
     def discard_session(self, launch: Launch, session_id: str) -> None
     effort_levels: tuple[str, ...] | None = ('low', 'medium', 'high', 'xhigh', 'max', 'ultra')
     def env(self, launch: Launch) -> dict[str, str]
@@ -2502,6 +2520,7 @@ class Run
     def install_signal_handlers(self) -> None
     journal: Journal
     def note_remote(self, key: str, worker: str, processes: list[dict[str, Any]] | None) -> None
+    def note_worker(self, row: dict[str, Any]) -> None
     def on_teardown(self, callback: Callable[[], None]) -> None
     def progress(self, line: str, *, warning: bool = False) -> None
     def python_runner(

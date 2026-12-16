@@ -35,9 +35,11 @@ import contextlib
 import hashlib
 import json
 import os
+import platform
 import shutil
 import signal
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -48,12 +50,13 @@ from typing import IO, Any
 
 from contraagent._internal.backends import create_backend, live_processes
 from contraagent._internal.backends.base import Backend
+from contraagent._internal.backends.credentials import CredentialError
 from contraagent._internal.backends.launch import Launch, LaunchResult, Stop
-from contraagent._internal.backends.process import stopped_by, wrapped_by
+from contraagent._internal.backends.process import confined_in, stopped_by, wrapped_by
 from contraagent._internal.platform import processes
 from contraagent._internal.platform.locks import locks
-from contraagent._internal.remote import bwrap, canary, confined, frames
-from contraagent._internal.remote.confine import Bwrap, Hello, unconfining
+from contraagent._internal.remote import bwrap, canary, confined, enter, frames
+from contraagent._internal.remote.confine import USERNS_SYSCTLS, Bwrap, Hello, HostFacts, render_path, unconfining
 from contraagent._internal.remote.mirror import declared_by
 from contraagent._internal.remote.worker import GroupEnded, Kill, Refused, Term, WorkerFile, WorkerRecord
 
@@ -429,10 +432,19 @@ class Worker:
         if found is not Bwrap.FOUND or executable is None:
             return "bubblewrap (bwrap) is not on its PATH"
         worker = confined.Worker(self._directory, self._file.path, self.confinement, bwrap.host(), executable, self._read, self._network)
+        backend = self._backend(agent)
+        state = self._directory / "s" / workspace
         try:
-            needs = self._backend(agent).confined(launch)
+            needs = backend.confined(launch)
         except Exception as exc:  # a backend that cannot tell what it needs cannot run confined
             return f"its coding agent {agent} cannot tell what it needs to run confined: {exc}"
+        if needs is None:
+            return f"its coding agent {agent} cannot run confined with credential {launch.credential.label} ({launch.credential.type})"
+        state.mkdir(parents=True, exist_ok=True)
+        try:
+            credential = confined.credential_env(backend, agent, launch, state, os.environ)
+        except (CredentialError, OSError) as exc:
+            return f"its credential {launch.credential.label} cannot be read on this worker: {exc}"
         name = f"{self._incarnation}-{id}"
         return confined.confine(
             worker,
@@ -440,10 +452,11 @@ class Worker:
             launch,
             needs,
             place,
-            self._directory / "s" / workspace,
+            state,
             self._directory / "e" / f"{name}.sock",
             self._directory / "egress" / f"{name}.jsonl",
             frame,
+            credential,
         )
 
     def _refuse(self, id: int, agent: str, launch: Launch, reason: str) -> None:
@@ -479,6 +492,7 @@ class Worker:
                 if jail is not None:
                     jail.start()
                     stack.enter_context(wrapped_by(jail.wrap))
+                    stack.enter_context(confined_in(Path(render_path(jail.given.state))))
                 result = backend.run(launch)
         except Exception as exc:  # a launch that could not run is a launch that failed
             result = LaunchResult(label=launch.label, agent=agent, stop=Stop.LAUNCH_FAILED, stderr_tail=f"worker: {exc}")
@@ -491,7 +505,10 @@ class Worker:
                 if why.startswith("broken"):
                     self._broken = f"a launch broke out of its confinement: {why.removeprefix('broken: ')}"
                 result.stop, result.ok, result.retryable = Stop.LAUNCH_FAILED, False, False
-                result.stderr_tail = f"worker: {why.removeprefix('broken: ')}"
+                said = (result.stderr_tail or "").strip().splitlines()[-1:]  # bubblewrap's own words, when it did not start
+                result.stderr_tail = f"worker: {why.removeprefix('broken: ')}" + (
+                    f" ({said[0][:300]})" if said and not why.startswith("broken") else ""
+                )
                 ended = {"t": "ended", "id": id, "stop": result.stop.value, "result": frames.result_to_json(result), "files": {}}
                 self._finished(id, {**ended, "changes": []})
                 return
@@ -545,18 +562,47 @@ def _bwrap() -> tuple[Bwrap, str | None]:
     return (Bwrap.SETUID if os.stat(found).st_mode & stat.S_ISUID else Bwrap.FOUND), found
 
 
+def host_facts(executable: str | None, note: str = "") -> HostFacts:
+    """What this host tells of itself beside its canary: its kernel's release, bubblewrap at
+    `executable` and its version, its Landlock ABI, and its settings of user namespaces."""
+    version = ""
+    if executable is not None:
+        try:
+            said = subprocess.run(
+                [executable, "--version"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=10,
+                stdin=subprocess.DEVNULL,
+            )
+            version = said.stdout.strip().removeprefix("bubblewrap ").strip()
+        except (OSError, subprocess.SubprocessError):
+            version = ""
+    userns: list[tuple[str, str]] = []
+    for name in USERNS_SYSCTLS:
+        try:
+            userns.append((name, Path("/proc/sys", *name.split(".")).read_text(encoding="ascii").strip()))
+        except OSError:
+            continue
+    landlock = enter.landlock_abi() if sys.platform.startswith("linux") else None
+    return HostFacts(platform.release(), executable or "", version, landlock, tuple(userns), note)
+
+
 def measured(directory: Path, records: Path) -> Hello:
     """What this host offers a confinement: its operating system, bubblewrap, and on Linux with
     bubblewrap (not setuid) the outcome of each item of the canary, run in `directory` with the
-    file of records `records` hidden. Why an item has no outcome goes to stderr."""
+    file of records `records` hidden, with what it tells of itself (`host_facts`). Why an item
+    has no outcome goes to stderr too."""
     os_name = "linux" if sys.platform.startswith("linux") else sys.platform
     found, executable = _bwrap()
     if os_name != "linux" or found is not Bwrap.FOUND or executable is None:
-        return Hello(os_name, found)
+        return Hello(os_name, found, host=host_facts(executable))
     ran = canary.run(directory, records, executable, bwrap.host())
     if ran.note:
         sys.stderr.write(f"contraagent worker: the canary: {ran.note}\n")
-    return Hello(os_name, found, ran.outcomes)
+    return Hello(os_name, found, ran.outcomes, host_facts(executable, ran.note))
 
 
 def _changes(cwd: Path, patterns: tuple[str, ...], made: dict[str, str]) -> list[list[Any]]:

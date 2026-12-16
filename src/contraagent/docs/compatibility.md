@@ -95,6 +95,7 @@ through the monitor's API, which is public.
 | `deferred.jsonl` | each deferred task and its cause | yes: `deferred.schema.json` |
 | `rests.jsonl` | each start and end of a credential's quota rest | yes: `rests.schema.json` |
 | `services.jsonl` | each start and stop of a service | yes: `services.schema.json` |
+| `workers.jsonl` | each worker's hello, once per connection: its host and its canary ([Workers](workers.md#check-a-worker)) | yes: `workers.schema.json` |
 | `cursor.json` | a resume cursor (`CursorStore`), when a pipeline keeps one | yes: `cursor.schema.json` |
 | `calls/<key>.json` | the call file an agent task's launch was given | yes: the model `contraagent.backends.CallFile` |
 | `out/` | the tasks' outputs, at the paths their kinds' `output_name` gives | yes: each one's schema is its task's output; for rows, each line's is the row's model |
@@ -128,6 +129,7 @@ This release writes run format 1 and reads run format 1. A `run.json` without
 | `deferred.jsonl` | `deferred.schema.json` (one line) |
 | `rests.jsonl` | `rests.schema.json` (one line) |
 | `services.jsonl` | `services.schema.json` (one line) |
+| `workers.jsonl` | `workers.schema.json` (one line) |
 | `cursor.json` | `cursor.schema.json` |
 | the config file (`pipeline.toml`) | `pipeline.schema.json` |
 

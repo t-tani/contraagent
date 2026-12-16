@@ -22,6 +22,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
@@ -37,6 +38,10 @@ TIMEOUT_S = 10.0
 END_S = 5.0
 #: A name the canary's egress does not list.
 UNLISTED = "unlisted.contraagent.invalid"
+#: The least pid the canary signals from inside (item 10): more than its own namespace numbers
+#: while it runs, threads included, so the number names no process inside. A worker that is
+#: the first process of a container has a pid below it.
+OUTSIDE_PID = 1000
 #: The seccomp filters a confined process runs under: `enter.py`'s alone.
 FILTERS = 1
 #: The canary's program, run by its path inside.
@@ -52,13 +57,24 @@ class Canary:
     note: str = ""
 
 
+def _ended(pid: str) -> bool:
+    """Whether process `pid` has ended and waits only to be reaped (a zombie): runs nothing. A
+    worker that is the first process of a container is the parent of what a killed
+    confinement leaves, and reaps nothing it did not start."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            return f.read().rsplit(b")", 1)[1].split()[0] == b"Z"
+    except (OSError, IndexError):
+        return True
+
+
 def _in_namespace(inode: int) -> list[int]:
-    """The processes of this host in the PID namespace `inode`."""
+    """The processes of this host in the PID namespace `inode` that have not ended."""
     found = []
     for entry in os.listdir("/proc"):
         if entry.isdigit():
             with contextlib.suppress(OSError):
-                if os.stat(f"/proc/{entry}/ns/pid").st_ino == inode:
+                if os.stat(f"/proc/{entry}/ns/pid").st_ino == inode and not _ended(entry):
                     found.append(int(entry))
     return found
 
@@ -111,7 +127,36 @@ def run(home: Path, records: Path, executable: str, host: bwrap.Host) -> Canary:
         shutil.rmtree(base, ignore_errors=True)
 
 
+@contextlib.contextmanager
+def outside_pid() -> Generator[int]:
+    """A process of the worker's namespace whose pid is at least `OUTSIDE_PID`, alive in the
+    block: the worker itself, else a child of its own, made once the pids pass it (children that
+    end at once take the numbers below) and ended after."""
+    if os.getpid() >= OUTSIDE_PID:
+        yield os.getpid()
+        return
+    while True:
+        pid = os.fork()
+        if pid == 0:  # the child: it ends at once, or waits for its end as the one signalled
+            if os.getpid() >= OUTSIDE_PID:
+                signal.pause()
+            os._exit(0)
+        if pid >= OUTSIDE_PID:
+            break
+        os.waitpid(pid, 0)
+    try:
+        yield pid
+    finally:
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+
+
 def _run(plan: Plan, given: ConfineInput, executable: str, host: bwrap.Host, read_only: Path, before: str) -> Canary:
+    with outside_pid() as worker:
+        return _probe(plan, given, executable, host, read_only, before, worker)
+
+
+def _probe(plan: Plan, given: ConfineInput, executable: str, host: bwrap.Host, read_only: Path, before: str, worker: int) -> Canary:
     copy = Path(render_path(given.copy))
     gate = Egress(Path(render_path(given.socket)), plan.names, own_addresses(), itself=CANARY_NAME)
     gate.start()
@@ -131,7 +176,7 @@ def _run(plan: Plan, given: ConfineInput, executable: str, host: bwrap.Host, rea
         "unlisted": UNLISTED,
         "direct": [*outside, "192.0.2.1", "2001:db8::1"],
         "abstract": name,
-        "worker": os.getpid(),
+        "worker": worker,
         "filters": FILTERS,
         "env": {"names": sorted(env), "digest": enter.env_digest(env)},
     }
