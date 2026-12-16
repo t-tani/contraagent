@@ -470,7 +470,7 @@ theorem resume_takes_record {cfg : PipelineConfig}
     a.oracle = recordOf (began.arrivals.rows cfg.arrivalsFormat) a.call.id a.number
       ∧ (∃ row, s.lastRows.find? (·.key == item.key) = some row ∧ row ∈ journalRows cfg.format began.journal
           ∧ s.markOf cfg item = match item.row with
-            | some _ => row.emittedLife.map .life
+            | some n => row.emittedLife.map fun life => .life (Emitted.firstLife (s.emittedOf cfg item.key) life n)
             | none => some (.attempt row.attemptId))
       ∧ (((s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).2 = .item item
           ∧ (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).1.arrivalsOf a.id
@@ -494,7 +494,8 @@ theorem resume_takes_record {cfg : PipelineConfig}
 `Arrivals` follows its record, when flow code decides by what it read (`FlowDecides`), an item it gives
 from its record, a result or a row of a task the resume skipped, is of the attempt the record marks,
 which is the attempt of the key's last journal row as the invocation began: its id, for a result, and
-the life of emitted rows it names, for a row (`Invocations.arrivals_same_attempt`). -/
+the life of emitted rows it names, followed back to the life the row was first emitted in
+(`Emitted.firstLife`), for a row (`Invocations.arrivals_same_attempt`). -/
 theorem resume_same_attempt {cfg : PipelineConfig}
     {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState}
     (chain : Invocations cfg done began) (before : ∀ inv ∈ done, IdsApart inv.2.1)
@@ -508,7 +509,7 @@ theorem resume_same_attempt {cfg : PipelineConfig}
     (still : ∀ b, (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).1.arrivalsOf a.id = some b → b.follows = true) :
     ∃ row, s.lastRows.find? (·.key == item.key) = some row ∧ row ∈ journalRows cfg.format began.journal
       ∧ a.markAt = match item.row with
-        | some _ => row.emittedLife.map .life
+        | some n => row.emittedLife.map fun life => .life (Emitted.firstLife (s.emittedOf cfg item.key) life n)
         | none => some (.attempt row.attemptId) :=
   chain.arrivals_same_attempt before h here mem opened follows at_ (decides follows item at_) notice ask deadline
     finished skipped its gives still
@@ -579,11 +580,12 @@ theorem rows_carried {cfg : PipelineConfig} {began : PipelineState} {ids : List 
 /-- The rows of a cut life reach flow code again on a resume, at the same places. Of an `Arrivals` that
 follows its record, at a place where the record names the row numbered `n` of a key the run carried
 more than `n` rows of from the life `source`, when flow code decides by what it read (`FlowDecides`):
-the read takes the row there, still following its record, and it is the row numbered `n` of `source`,
-with its attempt and its session; or it waits for it, still following its record, while the driver
-was not given the row and the task's result was not given; or the row or the result was given and the
-record marks the row with another life, or none, and the read gives its next item in the order its
-items arrived (`Reachable.reads_carried`). -/
+the read takes the row there, still following its record, which marks it with the life the row was
+first emitted in, followed back from `source` (`Emitted.firstLife`), as every invocation does, and it
+is the row numbered `n` of `source`, with its attempt and its session; or it waits for it, still
+following its record, while the driver was not given the row and the task's result was not given; or
+the row or the result was given and the record marks the row with another life, or none, and the read
+gives its next item in the order its items arrived (`Reachable.reads_carried`). -/
 theorem carried_reread {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) (here : IdsApart ids) {a : Arrivals} (decides : FlowDecides s a)
     (mem : a ∈ s.driver.arrivalsMade) (opened : a.state = .«open») (follows : a.follows = true)
@@ -591,14 +593,14 @@ theorem carried_reread {cfg : PipelineConfig} {began : PipelineState} {ids : Lis
     (notice : item.notice = none) (deadline : item.deadline = none) (ask : item.ask = none) {n source count : Nat}
     (row : item.row = some n) (carried : s.carried.lookup item.key = some (source, count)) (below : n < count) :
     ((s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).2 = .item item
-        ∧ s.driver.givenItem item = true ∧ a.markAt = some (.life source)
+        ∧ s.driver.givenItem item = true ∧ a.markAt = some (.life (Emitted.firstLife (s.emittedOf cfg item.key) source n))
         ∧ ∃ life, s.lifeOf cfg item.key = some life
           ∧ (Emitted.rowsOf life (s.emittedOf cfg item.key))[n]? = (Emitted.rowsOf source (s.emittedOf cfg item.key))[n]?)
       ∨ ((s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).2 = .waits
         ∧ s.driver.givenItem item = false ∧ s.driver.isDone item.key = false)
       ∨ (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id = s.driver.liveNext (s.arrivalsEnv cfg) a false
         ∧ (s.driver.givenItem item = true ∨ s.driver.isDone item.key = true)
-        ∧ ¬(s.driver.givenItem item = true ∧ a.markAt = some (.life source))) :=
+        ∧ ¬(s.driver.givenItem item = true ∧ a.markAt = some (.life (Emitted.firstLife (s.emittedOf cfg item.key) source n)))) :=
   h.reads_carried here mem opened follows at_ (decides follows item at_) notice deadline ask row carried below
 /-- info: 'Contraagent.PipelineState.Promises.carried_reread' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

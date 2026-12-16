@@ -682,7 +682,10 @@ class _Wiring:
         of the journal row this invocation made of it (`Journal.attempt_of`), written or not, for
         its result; the life the run carried a row from, for a row it carried into the life that
         began in this invocation (`carried_of`); and the life of its emitted rows that began in
-        this invocation, for its other rows and its questions."""
+        this invocation, for its other rows and its questions. A row a carry copied is named by the
+        life it was first emitted in (`runs.emitted.EmittedLog.first_life`), each copy followed back
+        to the row it copied: so every invocation names a row by one life, the one that carried it,
+        a later one that carries it again, and one that skips the task."""
         key = item.key
         if item.notice is not None:
             to = [note for note in self._notes if note.key == key]
@@ -695,12 +698,15 @@ class _Wiring:
             last = self._last.get(key)
             if last is None:
                 return None
-            return (str(last.get("attempt_id") or "") or None) if result else named_life(last)
+            if result:
+                return str(last.get("attempt_id") or "") or None
+            life = named_life(last)
+            return self._log(key).first_life(life, item.row) if life is not None and item.row is not None else life
         if result:
             return self._run.journal.attempt_of(key)
         carried = self._run._carried.get(key)
-        if carried is not None and item.row is not None and item.row < carried.copied:
-            return carried.source
+        if carried is not None and carried.source is not None and item.row is not None and item.row < carried.copied:
+            return self._log(key).first_life(carried.source, item.row)
         return self._run._lives.get(key)
 
     def carried_of(self, key: str) -> int:

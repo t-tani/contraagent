@@ -55,7 +55,7 @@ the kind carries (`PipelineConfig.carryEmitted`), the task does not rerun on res
 began with the fingerprint the task starts with (`carries`, `beginLife`): the rows of that life are
 copied first into the new one, which the poll gives the driver from 0, so the task goes on from them,
 and the run notes the life it carried from and how many rows (`carried`), which marks a carried row
-for an `Arrivals` by the life it came from (`markOf`) and tells the driver how many rows it carried of
+for an `Arrivals` by the life it was first emitted in (`markOf`) and tells the driver how many rows it carried of
 each key (`arrivalsEnv`). That begin may fail, as the outside answers
 (`PipelineEnv.beginFails`), its `began` row written whole or not at all
 (`PipelineEnv.beganWritten`): the key gets no entry in `polled`, and the task does not start
@@ -1451,7 +1451,10 @@ its rows and its questions; of any other, the id of the journal row the run made
 in the current invocation, written or not (`attempted`), for its result; the life the run carried a
 row from, for a row it carried into the life that began in the current invocation (`carried`); and
 the life of its emitted rows that began in the current invocation (`lifeOf`), for its other rows and
-its questions. The number of
+its questions. A row of a life a carry copied it into is named by the life it was first emitted in
+(`Emitted.firstLife`), following each copy back to the row it copied: so every invocation names a
+row by one life, the one that carried it, a later one that carries it again, and one that skips the
+task. The number of
 a notice names it in every invocation: a log keeps its rows, and a notice of flow code with an id,
 sent again in a resume to a task the resume skipped, takes effect in the life of the task's record,
 which holds the notice of that id, so it gets that notice's number (`Notices.notify`); a notice with
@@ -1466,14 +1469,17 @@ def markOf (s : PipelineState) (cfg : PipelineConfig) (item : ArrivalItem) : Opt
       if s.skippedKey item.key then
         match item.row, item.ask with
         | none, none => (s.lastRows.find? (·.key == item.key)).map fun row => .attempt row.attemptId
-        | _, _ => ((s.lastRows.find? (·.key == item.key)).bind (·.emittedLife)).map .life
+        | some n, _ => ((s.lastRows.find? (·.key == item.key)).bind (·.emittedLife)).map fun life =>
+          .life (Emitted.firstLife (s.emittedOf cfg item.key) life n)
+        | none, _ => ((s.lastRows.find? (·.key == item.key)).bind (·.emittedLife)).map .life
       else
         match item.row, item.ask with
         | none, none => (s.attempted.lookup item.key).map .attempt
-        | _, _ =>
+        | some n, _ =>
           if carriedBelow s.carriedOf item then
-            (s.carried.lookup item.key).map fun entry => .life entry.1
+            (s.carried.lookup item.key).map fun entry => .life (Emitted.firstLife (s.emittedOf cfg item.key) entry.1 n)
           else (s.lifeOf cfg item.key).map .life
+        | none, _ => (s.lifeOf cfg item.key).map .life
 
 /-- What the run answers a read of an `Arrivals`: the mark of each item (`markOf`). -/
 def arrivalsEnv (s : PipelineState) (cfg : PipelineConfig) : ArrivalsEnv :=

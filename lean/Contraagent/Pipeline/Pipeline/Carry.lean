@@ -22,10 +22,12 @@ does not carry gets none of them: its task starts over, in a life with no row
 (`handle_starts_over`).
 
 In every state an invocation reaches, each carried row is the row of that number of the life it
-came from, which stays in the log as it was (`Reachable.carried`). The record of an `Arrivals`
-marks a row by the life it is in, and the run marks a carried row by the life it came from. So an
-`Arrivals` that follows its record, at a place where the record names a carried row with the life it
-came from, takes that row at that place once the driver was given it (`Reachable.reads_carried`): a
+came from, which stays in the log as it was (`Reachable.carried`). The run marks a row by the life
+it was first emitted in, following each copy back to the row it copied (`Emitted.firstLife`,
+`Emitted.firstLife_copy`), so the record of an `Arrivals` marks a carried row as every later
+invocation marks it, whether it carries the row again or skips the task. So an `Arrivals` that
+follows its record, at a place where the record names a carried row with that life, takes that row at
+that place once the driver was given it (`Reachable.reads_carried`): a
 resume that follows its record gives the flow code the rows of a cut life again, at the same places.
 It waits for a carried row only while the row was not given and the task's result was not, and
 the row is then one of the life that began in the invocation, which the poll gives
@@ -813,12 +815,14 @@ theorem Reachable.carried {cfg : PipelineConfig} {began : PipelineState} {ids : 
 
 /-! ## The recorded merge across a carried row -/
 
-/-- The run marks a row it carried by the life it came from, and tells the driver it carried it. -/
+/-- The run marks a row it carried by the life the row was first emitted in, following it back from
+the life it came from (`Emitted.firstLife`), and tells the driver it carried it. -/
 theorem markOf_carried {cfg : PipelineConfig} {s : PipelineState} {item : ArrivalItem} {n source count : Nat}
     (notice : item.notice = none) (deadline : item.deadline = none) (ask : item.ask = none) (row : item.row = some n)
     (unskipped : s.skippedKey item.key = false) (polled : (s.polled.lookup item.key).isSome = true)
     (found : s.carried.lookup item.key = some (source, count)) (below : n < count) :
-    s.markOf cfg item = some (.life source) ∧ (s.arrivalsEnv cfg).carriedRow item = true := by
+    s.markOf cfg item = some (.life (Emitted.firstLife (s.emittedOf cfg item.key) source n))
+      ∧ (s.arrivalsEnv cfg).carriedRow item = true := by
   have carriedOfIs : s.carriedOf item.key = count := by
     unfold carriedOf
     cases p : s.polled.lookup item.key with
@@ -889,8 +893,9 @@ places. In every state a run reaches, when the ids of the invocation do not coll
 that follows its record, at a place where the record names the row numbered `n` of a key, the next of
 one of its sources (`offers`, flow code's determinism), when the run carried more than `n` rows of the
 key from the life `source` in the current invocation, one of three. The read takes the row at that
-place, still following its record: the driver was given it, and the record marks it with `source`,
-the life the run marks it with; and the row is the row numbered `n` of `source`, with its attempt and
+place, still following its record: the driver was given it, and the record marks it with the life
+the run marks it with, the life the row was first emitted in, followed back from `source`
+(`Emitted.firstLife`); and the row is the row numbered `n` of `source`, with its attempt and
 its session, the row the record's invocation gave. Or it waits for it, still following its record,
 while the driver was not given the row and the task's result was not given. Or the row or the task's
 result was given and the record marks the row with another life, or none: it stops following its
@@ -902,21 +907,21 @@ theorem Reachable.reads_carried {cfg : PipelineConfig} {began : PipelineState} {
     (notice : item.notice = none) (deadline : item.deadline = none) (ask : item.ask = none) {n source count : Nat}
     (row : item.row = some n) (carried : s.carried.lookup item.key = some (source, count)) (below : n < count) :
     ((s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).2 = .item item
-        ∧ s.driver.givenItem item = true ∧ a.markAt = some (.life source)
+        ∧ s.driver.givenItem item = true ∧ a.markAt = some (.life (Emitted.firstLife (s.emittedOf cfg item.key) source n))
         ∧ ∃ life, s.lifeOf cfg item.key = some life
           ∧ (Emitted.rowsOf life (s.emittedOf cfg item.key))[n]? = (Emitted.rowsOf source (s.emittedOf cfg item.key))[n]?)
       ∨ ((s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).2 = .waits
         ∧ s.driver.givenItem item = false ∧ s.driver.isDone item.key = false)
       ∨ (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id = s.driver.liveNext (s.arrivalsEnv cfg) a false
         ∧ (s.driver.givenItem item = true ∨ s.driver.isDone item.key = true)
-        ∧ ¬(s.driver.givenItem item = true ∧ a.markAt = some (.life source))) := by
+        ∧ ¬(s.driver.givenItem item = true ∧ a.markAt = some (.life (Emitted.firstLife (s.emittedOf cfg item.key) source n)))) := by
   have found := arrivalsOf_held h.components.driver.arrivalsHold.agree mem
   have polled := (h.carriedKept.1 item.key source count carried).1
   obtain ⟨mark, isCarried⟩ := markOf_carried (cfg := cfg) notice deadline ask row (h.polled_unskipped here polled)
     polled carried below
   have recordedIff : s.driver.fromRecord (s.arrivalsEnv cfg) item a.markAt = true
-      ↔ s.driver.givenItem item = true ∧ a.markAt = some (.life source) := by
-    have envMark : (s.arrivalsEnv cfg).markOf item = some (.life source) := mark
+      ↔ s.driver.givenItem item = true ∧ a.markAt = some (.life (Emitted.firstLife (s.emittedOf cfg item.key) source n)) := by
+    have envMark : (s.arrivalsEnv cfg).markOf item = some (.life (Emitted.firstLife (s.emittedOf cfg item.key) source n)) := mark
     unfold FlowDriverState.fromRecord
     rw [isCarried, envMark]
     constructor
@@ -935,7 +940,7 @@ theorem Reachable.reads_carried {cfg : PipelineConfig} {began : PipelineState} {
     rw [found]
     simp only [bne_self_eq_false, opened, Bool.false_eq_true, ↓reduceIte, follows, Bool.not_true, at_]
   cases recorded : s.driver.fromRecord (s.arrivalsEnv cfg) item a.markAt
-  · have notBoth : ¬(s.driver.givenItem item = true ∧ a.markAt = some (.life source)) := fun both => by
+  · have notBoth : ¬(s.driver.givenItem item = true ∧ a.markAt = some (.life (Emitted.firstLife (s.emittedOf cfg item.key) source n))) := fun both => by
       rw [recordedIff.mpr both] at recorded; cases recorded
     cases lostIs : s.driver.lost (s.arrivalsEnv cfg) item a.markAt
     · obtain ⟨ungiven, undone⟩ := FlowDriverState.carried_unlost notice deadline isCarried recorded lostIs
