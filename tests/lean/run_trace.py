@@ -773,7 +773,10 @@ LARGEST, CAUGHT = 300, 60
 NOT_DESCRIBED = "it resumes from another run (resume_from), which the description does not describe"
 NOT_NOTED = "it begins with a run directory that no noted invocation wrote"
 TOO_LARGE = f"it has more than {LARGEST} tasks"
-NOT_CLOSED = "a notices log could not be closed, which the description's close always does"
+NOT_CLOSED = (
+    "a notices log could not be closed: the description holds the log as the run knows it, closed, and the recorder reads "
+    "the file, which lacks the row"
+)
 NOT_CARRIED = "a copy of a carry could not be appended, which the description's carry under the kind's cap always appends"
 
 

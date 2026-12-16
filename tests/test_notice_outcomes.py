@@ -19,7 +19,7 @@ from contraagent import Pipeline, PipelineConfig, agent_task
 from contraagent._internal.backends import plugin_files
 from contraagent._internal.contracts import mcp_server
 from contraagent._internal.platform import envvars
-from contraagent._internal.runs import arrivals, files, notices
+from contraagent._internal.runs import arrivals, files, layout, notices
 from contraagent.backends import Stop
 from contraagent.testing import StubAgent, StubLaunch, fails, writes
 
@@ -309,3 +309,63 @@ def test_held_notices_decided_in_memory_are_decided_in_the_order_sent(tmp_path, 
     report = pipeline(tmp_path, agent).run(flow, run_id="r")
     assert report.value == ["ended", "reused"] and refused
     assert not any("refused" in row for row in rows_of(report.run_dir, "survey-alpha"))
+
+
+def closing_fails(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every append of a `closed` row of a notices log fails, as on a full disk; the logs it was
+    refused for."""
+    refused: list[str] = []
+
+    def close(log):
+        refused.append(str(log))
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(notices, "close", close)
+    return refused
+
+
+def test_a_notice_is_decided_at_its_task_s_end_although_the_closed_row_cannot_be_written(tmp_path, monkeypatch):
+    """The run knows the life ended whether or not its `closed` row reaches the file: a notice no
+    session took is `untaken` at the task's end, a notice sent after it is refused `ended`, and a
+    resume writes the missing row before anything starts."""
+    refused = closing_fails(monkeypatch)
+
+    def surveys(launch):
+        emit_now(launch, [Finding(id="a")])
+        assert wait_for(lambda: len(notices.read(log_of(launch)).notices) == 1)
+        return writes(Report(count=1))  # takes no notice
+
+    async def flow():
+        s = survey("alpha")
+        async for _ in s.emitted():
+            sent = s.notify("Stop after this one.", id="stop")
+            break
+        await s
+        late = s.notify("Too late.")
+        return [await sent.outcome(), await late.outcome()]
+
+    report = pipeline(tmp_path, StubAgent({"survey": surveys})).run(flow, run_id="r")
+    assert report.ok and report.value == ["untaken", "ended"] and refused
+    assert report.summary["record_failures"][layout.NOTICES] >= 1
+    log = notices.path_of(report.run_dir, "survey-alpha")
+    assert not notices.read(log).closed  # the file lacks the row the run could not write
+    monkeypatch.undo()
+    again = pipeline(tmp_path, StubAgent({"survey": surveys})).run(flow, run_id="r", resume=True)
+    assert again.ok and again.value == ["untaken", "ended"]
+    shapes = [next(iter(row)) for row in rows_of(report.run_dir, "survey-alpha")]
+    assert shapes[:4] == ["sent", "refused", "closed", "reopened"]  # the row the resume wrote before it queued the task
+
+
+def test_a_new_life_begins_after_the_closed_row_the_run_could_not_write(tmp_path):
+    """A new life of a task whose `closed` row the run could not write begins after that row: the
+    run writes both in one append (`notices.reopen` with `ended`)."""
+    log = tmp_path / "notices" / "t.jsonl"
+    notices.send(log, "Use base 10.", sender="flow")
+    notices.reopen(log)  # the current life goes on: it did not end
+    assert notices.read(log).life == 0
+    notices.reopen(log, ended=True)
+    now = notices.read(log)
+    assert now.life == 1 and not now.closed and [n.eligible(1) for n in now.notices] == [False]
+    assert [next(iter(row)) for row in files.read_rows(log)] == ["sent", "closed", "reopened"]
+    assert notices.ended_at(1)([{"sent": "a"}, {"sent": "b"}]) == [{"sent": "a"}, {"closed": True}, {"sent": "b"}]
+    assert notices.ended_at(None)([{"sent": "a"}]) == [{"sent": "a"}, {"closed": True}]

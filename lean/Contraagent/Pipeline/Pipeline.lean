@@ -35,6 +35,19 @@ it returns, for it flushes the log (`fsync`): the journal's append, and each cha
 log or of an emitted rows log. A power loss takes back no change that returned, and may cut
 only the change under way (`resume`).
 
+A notices log here is the log as the run knows it: the rows it reads of the file, and the end of each
+life of the task that it made (`Notices.close`). The append of a `closed` row may fail while the run
+goes on (a full disk): the run knows the life ended all the same and keeps the end in memory
+(`Run._unclosed`), so the row is a row of the log here whether or not it reached the file. The run
+decides every outcome against it and refuses a later notice as of a closed life; a Python task that
+runs in the run's own process reads its notices from it (`Notices.ask`), so its iteration ends
+(`Promises.python_reading_ends`); as the key is queued again, the run writes the row before the
+`reopened` row of the new life; and a resume writes every missing `closed` row before it queues
+anything (`resume`). What this leaves out: until then a reader in another process reads the file, which
+says the life goes on, so a person's `notice send` adds its notice to the file, and a hook of a
+cancelled agent task, in the moment before its launch stops, may be handed a notice, a handing the
+run reads.
+
 Flow code calls a task as one step (`taskCall`): the graph takes the call (`addTask`), and
 when it holds a task for it, the driver adds the task's key (`FlowDriver.add`), and the queue
 is given the task `task_of` makes of the graph's node. Of that task, the graph's description

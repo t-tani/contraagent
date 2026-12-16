@@ -89,7 +89,7 @@ from contraagent._internal.runs import cancels as cancels_log
 from contraagent._internal.runs import emitted, layout, notices
 from contraagent._internal.runs import spend as spend_log
 from contraagent._internal.runs.arrivals import RecordedArrival
-from contraagent._internal.runs.files import LogRows, append_lines, end_line, parse_rows, read_document, read_log, write_document
+from contraagent._internal.runs.files import LogRows, append_lines, end_line, parse_rows, read_document, read_log, read_rows, write_document
 from contraagent._internal.runs.names import check_portable
 from contraagent._internal.runs.source import DirectorySource, parse_info
 from contraagent._internal.runs.times import iso_of, now_iso, parse_iso
@@ -584,6 +584,9 @@ class Run:
         # The tasks whose life of emitted rows could not begin as they started, with why
         # (`_begin_life`): they do not start (`_mark_started`).
         self._unbegun: dict[str, str] = {}
+        # The keys whose current life of notices the run ended without its `closed` row reaching
+        # the file (`_end_notices`), with the number of rows the file held then (None: not known).
+        self._unclosed: dict[str, int | None] = {}
         # What the run's launches spent, every invocation's, and its run spend cap (`RunSpend`):
         # read from the spend log as the run opens (`_open`), the cap set by `_cap_spend`.
         self._spend = RunSpend()
@@ -754,21 +757,25 @@ class Run:
         and at its teardown, so that a Python task that reads its notices ends. At the teardown
         the log of each task this process started is closed too, made when there is none: a
         Python task that was never sent a notice asks a log that does not exist, and its
-        iteration ends only once the log says its life ended. As the run opens (`queued`), so is
+        iteration ends only once the log says its life ended, or the run knows it did
+        (`_end_notices`). As the run opens (`queued`), so is
         the log of each task an earlier invocation queued (`plan.jsonl`) and left with none: its
         first life began as it was queued, and the end of that invocation, by an error that left
-        the queue or a signal, closed no log of it. A log that cannot be closed is said and
-        counted (`_never_fails`)."""
-        logs = set((self.dir / layout.NOTICES).glob("*.jsonl"))
-        logs |= {notices.path_of(self.dir, key) for key in list(self._marked)}
+        the queue or a signal, closed no log of it. A `closed` row this invocation could not write
+        is tried again. A log of a task whose key the run does not know that cannot be closed is said and
+        counted (`_never_fails`); one of a task it knows is ended in memory (`_end_notices`)."""
+        keys = set(self._marked)
         if queued:
             try:
                 plan = read_log(self.dir / layout.PLAN).rows
             except OSError as exc:  # the logs of the tasks it names stay as they are
                 self._record_failed(layout.PLAN, exc, path=self.dir / layout.PLAN, done="read")
                 plan = []
-            logs |= {notices.path_of(self.dir, row["key"]) for row in plan if isinstance(row.get("key"), str) and row["key"]}
-        for log in sorted(logs):
+            keys |= {row["key"] for row in plan if isinstance(row.get("key"), str) and row["key"]}
+        for key in sorted(keys):
+            self._end_notices(key, again=True)
+        named = {notices.path_of(self.dir, key) for key in keys}
+        for log in sorted(set((self.dir / layout.NOTICES).glob("*.jsonl")) - named):
             with self._never_fails(layout.NOTICES, path=log):
                 notices.close(log)
 
@@ -1288,6 +1295,7 @@ class Run:
             config=self.config,
         )
         runner._report = self._record_failed
+        runner._notices_ended = self._notices_ended
         return runner
 
     def estimator(self) -> JournalEstimates:
@@ -1511,12 +1519,48 @@ class Run:
 
     def _close_notices(self, task: Task) -> None:
         """The task's current life ended, as it ended, was deferred or was cancelled while it
-        ran: no notice is sent to it or handed after (`runs.notices.close`), so a Python task's
-        iteration of its notices ends. A log that cannot be closed is said and counted
-        (`_never_fails`)."""
-        log = notices.path_of(self.dir, task.key)
-        with self._never_fails(layout.NOTICES, task.key, log):
+        ran (`_end_notices`)."""
+        self._end_notices(task.key)
+
+    def _end_notices(self, key: str, *, again: bool = False) -> None:
+        """The current life of the notices of `key` ended: no notice is sent to it or handed after
+        (`runs.notices.close`), so a Python task's iteration of its notices ends. The run knows the
+        life ended whether or not its `closed` row reaches the file. A row that cannot be appended
+        (a full disk) is said and counted, and the run keeps the end in memory (`_unclosed`), with
+        the rows the file held then: a Python task of this process that reads its notices stops
+        (`_notices_ended`), the run reads the log with the row among them (`_known_notices`), so it
+        decides each outcome and refuses a later notice as of a closed life, and the row is written
+        as a new life begins (`_reopen_notices`), at the run's teardown (`again`) or as a resume
+        opens the run (`_close_notices_left`). `lean/Contraagent/Pipeline/Pipeline.lean` describes
+        the log as the run knows it."""
+        if key in self._unclosed and not again:
+            return
+        log = notices.path_of(self.dir, key)
+        try:
             notices.close(log)
+        except Exception as exc:
+            self._record_failed(layout.NOTICES, exc, key, log)
+            if key not in self._unclosed:
+                try:
+                    held: int | None = len(read_rows(log))
+                except OSError:
+                    held = None
+                self._unclosed[key] = held
+            return
+        self._unclosed.pop(key, None)
+
+    def _notices_ended(self, key: str) -> bool:
+        """Whether the run ended the current life of the notices of `key` without its `closed` row
+        reaching the file (`_end_notices`): a Python task that reads its notices stops."""
+        return key in self._unclosed
+
+    def _known_notices(self, key: str) -> Callable[[list[dict]], list[dict]] | None:
+        """The log of the notices of `key` as the run knows it, of the rows of its file: with the
+        `closed` row the run could not write (`runs.notices.ended_at`); None when the file holds
+        what the run knows."""
+        if key not in self._unclosed:
+            return None
+        return notices.ended_at(self._unclosed[key])
 
     def _cancel_closes(self, task: Task) -> None:
         """The queue cancels `task`, which runs: its notices close (`_close_notices`), and whoever
@@ -1527,11 +1571,13 @@ class Run:
 
     def _reopen_notices(self, task: Task) -> None:
         """The task was queued: a new life of its notices begins when the one before it ended
-        (`runs.notices.reopen`), so a notice sent while the task is queued is held for it. A log
-        that cannot be reopened is said and counted (`_never_fails`)."""
+        (`runs.notices.reopen`), so a notice sent while the task is queued is held for it, after the
+        `closed` row the run could not write as the life before it ended (`_unclosed`). A log that
+        cannot be reopened is said and counted (`_never_fails`)."""
         log = notices.path_of(self.dir, task.key)
         with self._never_fails(layout.NOTICES, task.key, log):
-            notices.reopen(log)
+            notices.reopen(log, ended=task.key in self._unclosed)
+            self._unclosed.pop(task.key, None)
 
     def _begin_life(self, task: Task) -> None:
         """The task starts, and no life of its emitted rows began in this invocation: when its

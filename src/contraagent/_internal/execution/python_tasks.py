@@ -33,6 +33,7 @@ and, when given, from a `TaskAdapter`, exactly as for agent tasks.
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import logging
 import secrets
@@ -124,6 +125,9 @@ class PythonTaskRunner:
         self._defined: set[str] = set()
         #: Where a record that cannot be written is reported; the run that makes the runner sets it.
         self._report: failures.RecordFailed | None = None
+        #: Whether the run ended a task's current life of notices in memory, by its key
+        #: (`Run._notices_ended`); the run that makes the runner sets it.
+        self._notices_ended: Callable[[str], bool] | None = None
 
     def config(self, task: Task) -> RunnerConfig:
         if task.fn is not None or self._inner is None:
@@ -278,6 +282,7 @@ class PythonTaskRunner:
             session=f"{task.attempt}.{secrets.token_hex(3)}",
             emits=getattr(payload, "emits", None),
             max_emitted=getattr(payload, "max_emitted", None),
+            notices_ended=functools.partial(ended, task.key) if (ended := self._notices_ended) is not None else (lambda: False),
         )
         try:
             with (

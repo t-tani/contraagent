@@ -549,7 +549,7 @@ class _Wiring:
         (`live`). Once it is appended, the queue is told (`WorkQueue.answered`, `wakeAnswered`),
         so a task that waits for it may run again. OSError when it cannot be written."""
         log = notices.path_of(self._run.dir, key)
-        live = self.live(key, number)
+        live = self.live(key, number) and not self._run._notices_ended(key)
         notices.send_answer(log, self.question_life(key), number, text, ended=not live)
         if live and self._queue is not None:
             self._queue.answered(key, number)
@@ -734,7 +734,8 @@ class _Wiring:
         else:
             log = notices.path_of(self._run.dir, key)
             try:
-                ticket = notices.notify(log, [(id, text)], life=self._life_of(key), **self._caps(task))[0]
+                known = self._run._known_notices(key)
+                ticket = notices.notify(log, [(id, text)], life=self._life_of(key), known=known, **self._caps(task))[0]
             except OSError as exc:
                 self._run._record_failed(layout.NOTICES, exc, key, log)
                 raise
@@ -870,7 +871,7 @@ class _Wiring:
             sent = [(note.id, note.text) for note in held]
             tickets: list[notices.Ticket] | None
             try:
-                tickets = notices.notify(log, sent, life=life, **caps)
+                tickets = notices.notify(log, sent, life=life, known=self._run._known_notices(key), **caps)
             except OSError as exc:
                 self._run._record_failed(layout.NOTICES, exc, key, log)
                 tickets = self._decided(key, sent, life, caps) if ended else None
@@ -887,12 +888,18 @@ class _Wiring:
         return notices.decide(self._notice_rows(key), sent, life=life, **caps)[1]
 
     def _notice_rows(self, key: str) -> list[dict]:
-        """The rows of the notices log of `key` as they are; those the run last read when the log
-        cannot be read."""
+        """The rows of the notices log of `key` as the run knows them (`Run._known_notices`); those
+        the run last read when the log cannot be read."""
         try:
-            return files.read_rows(notices.path_of(self._run.dir, key))
+            return self._known_rows(key, files.read_rows(notices.path_of(self._run.dir, key)))
         except OSError:
             return self._known[key][0] if key in self._known else []
+
+    def _known_rows(self, key: str, rows: list[dict]) -> list[dict]:
+        """The rows of the file of the notices log of `key` as the run knows them: with the `closed`
+        row of a life the run ended and could not write (`Run._known_notices`)."""
+        known = self._run._known_notices(key)
+        return known(rows) if known is not None else rows
 
     def read_notices(self, key: str) -> None:
         """Read the notices log of `key` to its end (`Pipeline.lean`'s `readNotices`), and tell the
@@ -901,7 +908,7 @@ class _Wiring:
         that cannot be read is read again later."""
         assert self.driver is not None
         try:
-            rows = files.read_rows(notices.path_of(self._run.dir, key))
+            rows = self._known_rows(key, files.read_rows(notices.path_of(self._run.dir, key)))
         except OSError:
             return
         self._known[key] = (rows, notices.parse(rows))

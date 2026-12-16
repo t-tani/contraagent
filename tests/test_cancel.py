@@ -15,7 +15,7 @@ import pytest
 from pydantic import BaseModel
 
 import contraagent
-from contraagent import ContraagentError, Pipeline, TaskFailed, agent_task, python_task
+from contraagent import ContraagentError, Pipeline, RunReport, TaskFailed, agent_task, python_task
 from contraagent._internal.backends.process import stop_requested
 from contraagent._internal.execution import journal as journal_module
 from contraagent._internal.execution.journal import Journal
@@ -336,6 +336,49 @@ def test_a_running_python_task_runs_to_its_end_when_it_is_cancelled_and_the_flow
     assert (result.ok, result.stop, result.reason) == (False, "cancelled", "unawaited") and report.cancelled == [result]
     [row] = [row for row in journal(report) if row["key"] == "python:slow-s"]
     assert row["ok"] and row["stop"] == "completed"  # the attempt ran to its end, journaled as it ended
+
+
+class Seen(BaseModel):
+    id: str
+
+
+@pytest.mark.parametrize("closes", [True, False], ids=["closed", "close_fails"])
+def test_a_cancelled_python_task_reading_its_notices_ends_although_its_closed_row_cannot_be_written(tmp_path, monkeypatch, closes):
+    """A running Python task that reads its notices runs to its end when it is cancelled: the run
+    ends its life of notices, and its iteration ends, also when the `closed` row cannot be
+    appended (a full disk), for the run knows the life ended."""
+    from contraagent._internal.runs import notices
+
+    refused: list[str] = []
+
+    def full(log):
+        refused.append(str(log))
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    if not closes:
+        monkeypatch.setattr(notices, "close", full)
+
+    @python_task(emits=Seen)
+    def listens() -> int:
+        contraagent.emit(Seen(id="first"))
+        return sum(1 for _ in contraagent.notices())
+
+    async def flow():
+        pending = listens()
+        async for _ in pending.emitted():
+            assert pending.cancel("enough")
+            break
+        try:
+            await pending
+        except TaskFailed as failed:
+            return failed.stop
+
+    reports: list[RunReport] = []
+    runner = threading.Thread(target=lambda: reports.append(pipeline(tmp_path, StubAgent()).run(flow, run_id="r")), daemon=True)
+    runner.start()
+    runner.join(30)
+    assert not runner.is_alive(), "the cancelled Python task's reading of its notices never ended"
+    assert reports[0].value == "cancelled" and bool(refused) is not closes
 
 
 SLOW_CLAUDE = r"""

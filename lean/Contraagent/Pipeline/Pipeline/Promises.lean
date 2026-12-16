@@ -25,7 +25,9 @@ The promises:
 - A notice of flow code with an id takes effect once in each life of the task's notices
   (`notice_once`); flow code reads whether it was handed or not taken (`notice_outcome_true`); the
   outcome stays once it is read (`notice_outcome_final`), every notice has one once its task ended
-  (`notice_decided_at_end`), a notice whose write failed once its task ended gets the outcome the
+  (`notice_decided_at_end`), whether or not the `closed` row of its life reached the file, a Python
+  task's reading of its notices ends once its task ended (`python_reading_ends`), a notice whose
+  write failed once its task ended gets the outcome the
   write would have given (`notice_failed_decided`), and a resume keeps them
   (`notice_outcomes_resumed`, `notice_resent`).
 - A cancel is recorded before the queue is told (`cancel_recorded_first`); flow code gets the
@@ -277,7 +279,9 @@ theorem notice_outcome_final {cfg : PipelineConfig} {began began' : PipelineStat
 
 /-- Every notice has its outcome once its task ended. Once the queue's log tells of the end or the
 deferral of the task of `key`, every notice flow code sent the task has a ticket, and flow code reads
-an outcome of it (`Reachable.ended_decided`). -/
+an outcome of it (`Reachable.ended_decided`). The log is the log as the run knows it, closed whether or
+not its `closed` row reached the file (`Pipeline.lean`): the run decides in memory what the file could
+not record. -/
 theorem notice_decided_at_end {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) (here : IdsApart ids) {key : Key}
     (ended : s.endedKey key = true) {i : Nat} {note : FlowNotice} (held : s.notes[i]? = some note)
@@ -286,6 +290,22 @@ theorem notice_decided_at_end {cfg : PipelineConfig} {began : PipelineState} {id
 /-- info: 'Contraagent.PipelineState.Promises.notice_decided_at_end' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms notice_decided_at_end
+
+/-- A Python task's reading of its notices ends once its task ended. Once the queue's log tells of the
+end or the deferral of the task of `key`, a round of the iteration of any session over the task's
+notices (`contraagent.notices()`, `Notices.ask`) hands nothing and ends it: the log as the run knows it
+is closed (`Reachable.ended_closed`), whether or not its `closed` row reached the file, and the run's
+own process reads it so. -/
+theorem python_reading_ends {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
+    {s : PipelineState} (h : Reachable cfg began ids s) (here : IdsApart ids) {key : Key}
+    (ended : s.endedKey key = true) (session : String) :
+    (Notices.ask session (s.noticesOf cfg key)).2 = ([], true) := by
+  have closed := h.ended_closed here key ended
+  unfold Notices.ask
+  simp [closed]
+/-- info: 'Contraagent.PipelineState.Promises.python_reading_ends' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms python_reading_ends
 
 /-- A notice whose write failed once its task's life ended gets the outcome the write would have given.
 When the append of the notices the run holds for `key` fails and the current life of the key's notices

@@ -26,7 +26,10 @@ A task's life is one run of it in one invocation of the run. The run ends it (`c
 task ends, as it is deferred and as a running task is cancelled, an agent task or a Python
 task; a resume closes every life the earlier invocation left open, before it queues anything,
 and as it queues the task again it begins a new one (`reopen`), so that a notice sent while the
-task is queued is held. A row's life is the number of `reopened` rows before it. The sessions
+task is queued is held. A run that cannot append a `closed` row (a full disk) keeps the end of the
+life in memory: it reads the log with that row among the file's rows (`ended_at`), and writes the row
+before the `reopened` row of the next life (`reopen` with `ended`), or as a resume closes the lives
+left open. A row's life is the number of `reopened` rows before it. The sessions
 of a life are handed every notice of a person, sent in any life, and the notices of flow code
 sent in that life only: flow code that runs again on a resume sends its notices again, and a
 person's notice stays in force. `notified` says whether flow code sent the current life a
@@ -101,7 +104,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol, get_args
@@ -452,6 +455,18 @@ def decide(
     return added, tickets
 
 
+def ended_at(at: int | None) -> Callable[[list[dict]], list[dict]]:
+    """The log as a run knows it that ended the current life and could not write the `closed` row
+    (`Run._unclosed`): the rows of the file with that row among them, after the first `at` rows the
+    file held as the run ended the life (after all of them for None)."""
+
+    def known(rows: list[dict]) -> list[dict]:
+        cut = len(rows) if at is None else at
+        return [*rows[:cut], {"closed": True}, *rows[cut:]]
+
+    return known
+
+
 def notify(
     log: str | os.PathLike[str],
     notes: Sequence[Note],
@@ -459,15 +474,19 @@ def notify(
     life: LifeOf = current_life,
     max_notices: int | None = None,
     max_length: int | None = None,
+    known: Callable[[list[dict]], list[dict]] | None = None,
 ) -> list[Ticket]:
     """Send the task the notices of flow code `notes`, in their order (`notify`), under the caps
     `max_notices` and `max_length`, each id taking effect in the life `life` names: the rows
-    `decide` makes, appended in one append under the lock, and the ticket of each. `OSError` when
-    the log cannot be read or the rows cannot be written: then none of them is a row of the log,
-    for a write that fails part of the way is taken back (`files.append_or_none`)."""
+    `decide` makes, appended in one append under the lock, and the ticket of each. `known`: the
+    log as the caller knows it, of the rows of the file (`ended_at`), which the rows are decided
+    against. `OSError` when the log cannot be read or the rows cannot be written: then none of them
+    is a row of the log, for a write that fails part of the way is taken back
+    (`files.append_or_none`)."""
     path = Path(log)
     with folder_locked(path):
-        rows, tickets = decide(read_rows(path), notes, life=life, max_notices=max_notices, max_length=max_length)
+        rows = read_rows(path)
+        rows, tickets = decide(known(rows) if known is not None else rows, notes, life=life, max_notices=max_notices, max_length=max_length)
         if rows:
             at = times.now_iso()
             append_or_none(path, [json.dumps({**row, "at": at}, ensure_ascii=False) for row in rows])
@@ -565,15 +584,19 @@ def close(log: str | os.PathLike[str]) -> None:
             _append(path, {"closed": True})
 
 
-def reopen(log: str | os.PathLike[str]) -> None:
+def reopen(log: str | os.PathLike[str], *, ended: bool = False) -> None:
     """A new life of the task begins (`reopen`) when the current one ended; otherwise the
-    current one goes on."""
+    current one goes on. `ended`: the caller ended the current life and could not write its
+    `closed` row (`Run._unclosed`): that row is written first, in the same append."""
     path = Path(log)
-    if not path.exists():  # an empty log: its first life goes on
+    if not path.exists() and not ended:  # an empty log: its first life goes on
         return
     with _locked(path) as now:
         if now.closed:
             _append(path, {"reopened": True})
+        elif ended:
+            at = times.now_iso()
+            append_or_none(path, [json.dumps({"closed": True, "at": at}), json.dumps({"reopened": True, "at": at})])
 
 
 #: How the notices a coding agent is handed begin, before the session's mark.
