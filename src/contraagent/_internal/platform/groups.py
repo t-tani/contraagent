@@ -377,19 +377,34 @@ def signal_named(pgid: int | None, start: int | None, signum: int) -> None:
             os.killpg(pgid, signum)
 
 
+class GroupsAlive(Exception):
+    """Process groups that `stop_named` asked to stop and then killed, and that are still alive
+    when it gives up: a process the kernel holds, or one this user may not signal. `left`: each
+    group's number and its leader's start."""
+
+    def __init__(self, left: list[tuple[int, int | None]]) -> None:
+        self.left = left
+        super().__init__(", ".join(f"process group {pgid}" for pgid, _ in left))
+
+
 def stop_named(named: list[tuple[int, int | None]], kill_after_s: float = KILL_AFTER_S) -> int:
     """Stop the groups `named` (each its number and its leader's start) that are alive: asked
-    first, killed when alive `kill_after_s` later, and waited for until none is alive. Returns
-    how many were alive."""
+    first, killed when alive `kill_after_s` later, killed again when alive `REAP_S` after that,
+    and waited for until none is alive. Returns how many were alive. Raises `GroupsAlive`, with
+    those still alive, when some are alive `REAP_S` after the second kill: no wait is longer."""
     left = [g for g in named if named_alive(*g)]
     for pgid, start in left:
         signal_named(pgid, start, signal.SIGTERM)
     alive = len(left)
     deadline = time.monotonic() + kill_after_s
+    kills = 0
     while left := [g for g in left if named_alive(*g)]:
         if time.monotonic() >= deadline:
+            if kills == 2:
+                raise GroupsAlive(left)
             for pgid, start in left:
                 signal_named(pgid, start, getattr(signal, "SIGKILL", signal.SIGTERM))
+            kills += 1
             deadline = time.monotonic() + REAP_S  # sent again while the kernel holds one
         time.sleep(_POLL_S)
     return alive

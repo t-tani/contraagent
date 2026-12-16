@@ -77,7 +77,7 @@ from contraagent._internal.execution.schemas import (
 )
 from contraagent._internal.platform import processes
 from contraagent._internal.platform.flushing import flush_folder
-from contraagent._internal.platform.groups import stop_named
+from contraagent._internal.platform.groups import GroupsAlive, stop_named
 from contraagent._internal.platform.locks import locks
 from contraagent._internal.routing.capacity import sized
 from contraagent._internal.routing.config import PerTask, PipelineConfig
@@ -682,7 +682,9 @@ class Run:
         may run there: the task's next start waits until then (`_wait_lost`), and every other
         task goes on. A run that resumes from another (`resumed_from`, `EarlierRun.info`, whose
         lock `EarlierRun` holds) reads the other run's in-flight markers too, and does the same
-        of them, for it runs that run's unfinished tasks again in the same working directory."""
+        of them, for it runs that run's unfinished tasks again in the same working directory.
+        Raises `ContraagentError`, naming the groups, when a group is still alive after its kill
+        (`stop_named`, `GroupsAlive`): the run starts no task."""
         folders = [self.dir / layout.INFLIGHT]
         if resumed_from is not None and (earlier := resumed_from.get("run_id")):
             folders.append(self.runs_dir / earlier / layout.INFLIGHT)
@@ -702,7 +704,14 @@ class Run:
             lost, key = marker.get("lost"), marker.get("key")
             if isinstance(lost, dict) and isinstance(key, str) and (until := parse_iso(lost.get("until"))) is not None:
                 self._lost[key] = (str(lost.get("worker") or ""), until.timestamp())
-        if stopped := stop_named(named):
+        try:
+            stopped = stop_named(named)
+        except GroupsAlive as exc:
+            raise ContraagentError(
+                f"{exc} of agents that an earlier attempt of this run left running did not end when killed: "
+                "no task starts beside them; end them, then resume"
+            ) from None
+        if stopped:
             self._log(logging.WARNING, f"stopped {stopped} process group(s) of agents that an earlier attempt of this run left running")
 
     def _clear_inflight(self) -> None:

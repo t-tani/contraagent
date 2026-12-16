@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import PipelineConfig, RunLocked, Task
+from contraagent import ContraagentError, PipelineConfig, RunLocked, Task
 from contraagent._internal.backends.omp import wire as omp_trace
 from contraagent._internal.platform import processes
 from contraagent._internal.runs import layout
@@ -472,6 +472,36 @@ def test_a_resume_stops_the_agents_an_earlier_attempt_left_before_it_starts_a_ta
                 p.wait()
             if p.stdout is not None:
                 p.stdout.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX process group")
+def test_a_resume_that_cannot_stop_an_agent_an_earlier_attempt_left_fails_in_bounded_time_naming_its_group(tmp_path, monkeypatch):
+    # As a process the kernel holds, or one this user may not signal: no signal ends it.
+    from contraagent._internal.execution import run as run_module
+    from contraagent._internal.platform import groups
+
+    run = Run("r1", tmp_path / "runs", log=lambda line: None)
+    left = subprocess.Popen(
+        [sys.executable, "-c", "import time; print(flush=True); time.sleep(60)"], stdout=subprocess.PIPE, start_new_session=True
+    )
+    try:
+        assert left.stdout is not None and left.stdout.readline() == b"\n"  # ready
+        me = {"pid": os.getpid(), "start_ticks": processes.start_ticks(os.getpid())}
+        inflight_marker(run, "agent:cut", **me, groups=[{"pgid": left.pid, "start": processes.start_ticks(left.pid)}])
+        run.close()
+        monkeypatch.setattr(groups, "signal_named", lambda pgid, start, signum: None)
+        monkeypatch.setattr(groups, "REAP_S", 0.2)
+        monkeypatch.setattr(run_module, "stop_named", lambda named: groups.stop_named(named, kill_after_s=0.2))
+        began = time.monotonic()
+        with pytest.raises(ContraagentError, match=f"process group {left.pid} of agents"):
+            Run("r1", tmp_path / "runs", log=lambda line: None)
+        assert time.monotonic() - began < 5 and left.poll() is None
+    finally:
+        if left.poll() is None:
+            left.kill()
+            left.wait()
+        if left.stdout is not None:
+            left.stdout.close()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a POSIX process group")
