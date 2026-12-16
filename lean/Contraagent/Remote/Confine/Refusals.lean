@@ -8,8 +8,8 @@ Of `checkProblems` and `startProblems`, each refusal exactly when its condition 
 * `here_iff`: a kind with a confinement and no worker (it would run on this host).
 * `unconfinable_iff`: a kind with a confinement and a route its backend cannot run confined.
 * `unaccepted_iff`: a kind with a confinement and a route that may launch with a credential type
-  other than `api_key`, `oauth_token`, `gateway`, `bedrock` and `vertex` (a login and the
-  host's own among them).
+  other than `api_key`, `oauth_token`, `gateway`, `bedrock`, `vertex`, `subscription` and
+  `ambient` (the worker host's own identity among them).
 * `outside_iff`: a kind with a confinement and a `changes` pattern under no `write` directory.
 * `git_iff`: a kind with a confinement whose `changes` patterns may cover `.git` and do not
   leave it out.
@@ -99,8 +99,8 @@ theorem unconfinable_iff {facts : RouteFacts} {ks : List KindSpec} {name : Strin
     obtain ⟨c, e⟩ := Option.isSome_iff_exists.mp conf
     exact ⟨k, mem, c, e, h, ⟨hm, hc⟩, rfl, rfl⟩
 
-/-- A kind with a confinement and a route whose credential may be of a type not accepted (a
-login, `subscription`, and the host's own, `ambient`, among them): refused. -/
+/-- A kind with a confinement and a route whose credential may be of a type not accepted (the
+worker host's own identity, `workload_identity`, among them): refused. -/
 theorem unaccepted_iff {facts : RouteFacts} {ks : List KindSpec} {name credential type : String} :
     Problem.unaccepted name credential type ∈ checkProblems facts ks ↔
       ∃ k ∈ ks, k.name = name ∧ k.confinement.isSome = true ∧

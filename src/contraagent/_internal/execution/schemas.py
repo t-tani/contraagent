@@ -217,6 +217,17 @@ class LaunchConfinement(RecordModel):
     refused: int = Field(description="the requests its egress refused")
     first_refused: list[RefusedRequest] = Field(description="the first 20 requests its egress refused")
     egress: str = Field(description="the egress's log on the worker's host, one JSON line per request")
+    login: str = Field(
+        "",
+        description=(
+            "what the worker did with the launch's copy of its login: `written` over its own, `unchanged`, or kept its own "
+            "because the copy is `unfit` (not a regular file it reads), `malformed`, names no account (`unnamed`) or "
+            "`other_account`, or is `not_newer`, or because its own is no longer a login (`source`); empty without a copy"
+        ),
+    )
+    login_why: str = Field(
+        "", description="why the worker kept its own login, in words; empty when it wrote the copy back or it was unchanged"
+    )
 
 
 class LaunchRow(RecordModel):

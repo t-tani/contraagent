@@ -1336,6 +1336,7 @@ class Backend(abc.ABC)
     needs_inline_role_file: bool = False
     plaintext_stream: bool = False
     def prepare(self, launch: Launch) -> Launch
+    def read_login(self, data: bytes) -> Login | None
     def read_models(self) -> dict[str, int | None] | None
     def reclassify(self, launch_result: LaunchResult, stderr: str) -> None
     reports_cost: bool = True
@@ -1417,6 +1418,7 @@ class ClaudeBackend(ResumeById, Backend)
     light_launch = True
     name = 'claude'
     native_model_chain = True
+    def read_login(self, data: bytes) -> Login | None
     def resumable(self, launch: Launch) -> Launch
     def resumed(self, launch: Launch, prior: LaunchResult, prompt: str) -> Launch | None
     signals: Signals = claude_wire.SIGNALS
@@ -1457,6 +1459,7 @@ class CodexBackend(ResumeById, Backend)
     name = 'codex'
     needs_inline_role_file = True
     def prepare(self, launch: Launch) -> Launch
+    def read_login(self, data: bytes) -> Login | None
     def real_home(self) -> str
     reports_cost = False
     def resumable(self, launch: Launch) -> Launch
@@ -1755,6 +1758,12 @@ class LimitsWatch
     fold
     max_turns: int | None
 
+@dataclass(frozen=True)
+class Login
+    def __init__(self, account: str | None, fresh: int) -> None
+    account: str | None
+    fresh: int
+
 class ModelChains(Protocol)
     def describe(self, model: str) -> str
 
@@ -1765,9 +1774,11 @@ class Needs
         install: tuple[str, ...] = (),
         env: tuple[tuple[str, str], ...] = (),
         names: tuple[str, ...] = (),
+        login: str = '',
     ) -> None
     env: tuple[tuple[str, str], ...] = ()
     install: tuple[str, ...] = ()
+    login: str = ''
     names: tuple[str, ...] = ()
 
 class OmpBackend(Backend)

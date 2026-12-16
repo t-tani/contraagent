@@ -63,6 +63,7 @@ from contraagent._internal.backends.base import (
 )
 from contraagent._internal.backends.codex import wire as codex_wire
 from contraagent._internal.backends.codex.hooks import HOOKS_FILE, hooks_config
+from contraagent._internal.backends.codex.login import AUTH, read_auth
 from contraagent._internal.backends.codex.wire import EventReader, RolloutTail, find_rollout, rollout_size
 from contraagent._internal.backends.credentials import (
     Ambient,
@@ -75,7 +76,7 @@ from contraagent._internal.backends.credentials import (
     child_env,
     secret_value,
 )
-from contraagent._internal.backends.launch import Launch, Needs, Stop, writable_out
+from contraagent._internal.backends.launch import Launch, Login, Needs, Stop, writable_out
 from contraagent._internal.backends.process import confined_state, via_stdin
 from contraagent._internal.backends.refusal import Signals
 from contraagent._internal.backends.wire import EventFold, LimitsWatch
@@ -107,6 +108,9 @@ CONFINED_SANDBOX = "danger-full-access"
 CONFINED_ARGS = ("-c", "analytics.enabled=false", "-c", "check_for_update_on_startup=false")
 #: Provider ids codex defines itself; a gateway may not reuse one.
 _BUILTIN_PROVIDERS = ("openai", "oss", "ollama", "lmstudio")
+# The names a ChatGPT login uses: its model route (`chatgpt.com/backend-api/codex`) and its
+# tokens' refresh (`auth.openai.com/oauth/token`), as the codex program names them.
+CHATGPT_NAMES = ("chatgpt.com", "auth.openai.com")
 
 
 def toml(value: object) -> str:
@@ -335,21 +339,40 @@ class CodexBackend(ResumeById, Backend):
     def confined(self, launch: Launch) -> Needs | None:
         """What codex needs to run `launch` confined: its install (the `codex` script, its npm
         package with the native program, and `node`), the `PATH` of their directories, and the
-        name of its model's API: `api.openai.com` for an `api_key`, the `base_url`'s for a
-        `gateway` (as this host reads an `env:` one; none when it cannot). Its state is the
-        launch's state directory (`CODEX_HOME`), and its sandbox is off inside the confinement
-        (`CONFINED_SANDBOX`). None for any other credential: a ChatGPT login is refreshed inside
-        a launch."""
+        names of its model's API: `api.openai.com` for an `api_key`, `CHATGPT_NAMES` for a
+        ChatGPT login (`subscription`), both for `ambient` (the worker's own `auth.json`, which
+        holds either), the `base_url`'s for a `gateway` (as this host reads an `env:` one; none
+        when it cannot). Its state is the launch's state directory (`CODEX_HOME`), and its
+        sandbox is off inside the confinement (`CONFINED_SANDBOX`). A login's `auth.json` (in its
+        `config_dir`, else in the worker's `CODEX_HOME` or `~/.codex`) is copied there
+        (`Needs.login`). None for any other credential."""
         c = launch.credential
+        login = ""
         match c:
             case ApiKey() if c.provider == "openai":
                 names: tuple[str, ...] = ("api.openai.com",)
             case Gateway():
                 names = url_names(lambda: c.endpoint(self._base_env))
+            case Subscription() if c.provider == "openai":
+                names, login = CHATGPT_NAMES, str(self._login_home(c) / AUTH)
+            case Ambient():
+                names, login = ("api.openai.com", *CHATGPT_NAMES), str(self._login_home(c) / AUTH)
             case _:
                 return None
         found = installed(self.binary, self._base_env.get("PATH"))
-        return Needs(install=found.paths, env=found.env(), names=names)
+        return Needs(install=found.paths, env=found.env(), names=names, login=login)
+
+    def _login_home(self, c: Subscription | Ambient) -> Path:
+        """The `CODEX_HOME` of a login: a subscription's `config_dir`, else the one this host's
+        `CODEX_HOME` names, else `~/.codex`."""
+        named = c.config_dir if isinstance(c, Subscription) else None
+        home = self._base_env.get("HOME") or str(Path.home())
+        return Path(named or self._base_env.get("CODEX_HOME") or Path(home) / ".codex").expanduser()
+
+    def read_login(self, data: bytes) -> Login | None:
+        """An `auth.json` of a ChatGPT login (`read_auth`): its account id with its email, and its
+        `last_refresh`."""
+        return read_auth(data)
 
     # --- sessions ----------------------------------------------------------
 

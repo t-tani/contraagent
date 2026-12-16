@@ -69,8 +69,8 @@ retries = 2                         # fresh-session attempts after the first, ea
 retry_backoff_base = 2.0            # seconds, doubled per attempt
 # keep_failed_changes = false       # leave the files a failed attempt created under its changes= patterns in place
 # What its coding agent may read, write and connect to; each key outranks agent_task(..., confinement=Confinement(...)).
-# A worker confines each launch to it: give the kind a worker, an api_key, oauth_token, gateway, bedrock or vertex
-# credential, and changes= under write (contraagent docs workers).
+# A worker confines each launch to it: give the kind a worker, a credential other than workload_identity
+# (a login's copy comes back only for the same account, newer), and changes= under write (contraagent docs workers).
 
 [tasks.summarize.confinement]
 read = ["docs/**", "!docs/private/**"]  # the files of the working directory shown read-only, patterns as changes= reads them

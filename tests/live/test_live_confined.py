@@ -1,8 +1,9 @@
 """Claude Code and Codex confined on a worker of this host, against the real CLIs (`docs/workers.md`,
 Confine a kind). It spends tokens, so it takes two steps to run: the `live` marker and
-CONTRAAGENT_LIVE=1. Each agent needs an API key in this host's environment, which the worker
-reads: ANTHROPIC_API_KEY for Claude Code, OPENAI_API_KEY for Codex; an agent whose key is not set
-is skipped.
+CONTRAAGENT_LIVE=1. Each agent runs on a secret of this host's environment, which the worker
+reads, else on this host's login: for Claude Code CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY, or
+its /login in `~/.claude`; for Codex OPENAI_API_KEY, or its ChatGPT login in `~/.codex`. An agent
+with none of them is skipped.
 
     CONTRAAGENT_LIVE=1 uv run pytest -m live -s tests/live/test_live_confined.py
 
@@ -11,10 +12,17 @@ What each test shows, by the design's numbers:
 - L1: the CLI's API traffic goes through the egress: the egress's log holds a `CONNECT` to the
   route's name, and the launch succeeded with `network = []`.
 - L2: the CLI runs with a writable state directory of its own and nothing else of the worker's
-  home: it writes its state there (Claude Code's `.claude.json`, Codex's `sessions/`).
+  home: it writes its state there (Claude Code's `.claude.json`, Codex's `sessions/`), and no
+  file of the CLI's own directories on this host (`~/.claude`, `~/.codex`) names the confined
+  launch's copy afterwards.
+- L5: on a login, the launch's copy of it comes back only as a refresh of the same account: the
+  test prints what became of the copy (`written` after a refresh, `unchanged` without one), and
+  this host's login is still a login of its account, as fresh as before or fresher.
 - L8: what the CLI starts runs inside: a stdio MCP server (it reports its own view of the
-  file system), contraagent's stop hook (the output is checked in the session), and a subagent
-  (Claude Code's Task tool; a Codex command it runs).
+  file system, its `HOME` among it), contraagent's stop hook (the output is checked in the
+  session), and a subagent (Claude Code's Task tool; a Codex command it runs). The server's
+  script is in a directory of the worker's `read`, as a confined launch sees no `/tmp` of the
+  host.
 - L9: the CLI's own sandbox is off and its shell commands run: the agent runs `python3` and
   writes a file under `write`.
 - L11: the added start time: the same task unconfined and confined on the same worker; the
@@ -29,6 +37,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 from collections.abc import Generator
 from pathlib import Path
 
@@ -48,20 +57,29 @@ pytestmark = [
 from pydantic import BaseModel  # noqa: E402
 
 from contraagent import Pipeline, PipelineConfig, agent_task  # noqa: E402
+from contraagent.backends import create_backend  # noqa: E402
+from contraagent.plugins import new_plugin  # noqa: E402
 
-#: The routes: the cheapest model of each, with a credential the worker reads from its environment:
-#: Claude Code's long-lived OAuth token (`claude setup-token`) when `CLAUDE_CODE_OAUTH_TOKEN` is set,
-#: else an API key.
-ROUTES = {
-    "claude": (
-        "claude-haiku-5-5",
-        {"type": "oauth_token", "provider": "anthropic", "token": "env:CLAUDE_CODE_OAUTH_TOKEN"}
-        if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")
-        else {"type": "api_key", "provider": "anthropic", "key": "env:ANTHROPIC_API_KEY"},
-        "api.anthropic.com",
-    ),
-    "codex": ("gpt-5.6-luna", {"type": "api_key", "provider": "openai", "key": "env:OPENAI_API_KEY"}, "api.openai.com"),
-}
+#: This host's logins: Claude Code's /login and Codex's ChatGPT login.
+LOGINS = {"claude": Path.home() / ".claude" / ".credentials.json", "codex": Path.home() / ".codex" / "auth.json"}
+
+
+def _credential(agent: str) -> tuple[dict, str] | None:
+    """The route's credential, with the name of its model's API: a secret the worker reads from its
+    environment when one is set, else this host's login; None with neither."""
+    if agent == "claude":
+        if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):  # a long-lived OAuth token (`claude setup-token`)
+            return {"type": "oauth_token", "provider": "anthropic", "token": "env:CLAUDE_CODE_OAUTH_TOKEN"}, "api.anthropic.com"
+        if os.environ.get("ANTHROPIC_API_KEY"):
+            return {"type": "api_key", "provider": "anthropic", "key": "env:ANTHROPIC_API_KEY"}, "api.anthropic.com"
+        return ({"type": "subscription"}, "api.anthropic.com") if LOGINS["claude"].is_file() else None
+    if os.environ.get("OPENAI_API_KEY"):
+        return {"type": "api_key", "provider": "openai", "key": "env:OPENAI_API_KEY"}, "api.openai.com"
+    return ({"type": "subscription", "provider": "openai"}, "chatgpt.com") if LOGINS["codex"].is_file() else None
+
+
+#: The routes: the cheapest model of each, with its credential (`_credential`).
+ROUTES = {"claude": "claude-haiku-5-5", "codex": "gpt-5.6-luna"}
 
 #: A stdio MCP server that answers one tool, `where`, with what it sees of the file system.
 MCP_SERVER = """
@@ -81,7 +99,13 @@ for line in sys.stdin:
         tool = {"name": "where", "description": "What this server sees of its host", "inputSchema": {"type": "object"}}
         result = {"tools": [tool]}
     elif method == "tools/call":
-        seen = {"home": os.path.exists(os.path.expanduser("~/.ssh")), "etc_shadow": os.access("/etc/shadow", os.R_OK), "cwd": os.getcwd()}
+        home = os.path.expanduser("~")
+        seen = {
+            "home": os.path.exists(os.path.join(home, ".ssh")),
+            "home_entries": sorted(os.listdir(home))[:40],
+            "etc_shadow": os.access("/etc/shadow", os.R_OK),
+            "cwd": os.getcwd(),
+        }
         result = {"content": [{"type": "text", "text": json.dumps(seen)}]}
     else:
         result = {}
@@ -117,24 +141,50 @@ def outside_tmp() -> Generator[Path]:
 
 
 def _pipeline(tmp_path: Path, cache: Path, agent: str, confined: bool) -> Pipeline:
-    model, credential, _ = ROUTES[agent]
+    model, (credential, _) = ROUTES[agent], _credential(agent) or ({}, "")
     project = tmp_path / ("confined" if confined else "open")
     (project / "src").mkdir(parents=True, exist_ok=True)
     (project / "src" / "main.py").write_text("print('main')\n")
-    server = tmp_path / "where_server.py"
+    server = cache / "mcp" / "where_server.py"
+    server.parent.mkdir(exist_ok=True)
     server.write_text(MCP_SERVER)
     worker = ["env", f"XDG_CACHE_HOME={cache}", sys.executable, "-m", "contraagent", "worker"]
-    task = {"agent": agent, "model": model, "worker": "box", "credential": "key", "max_turns": 20, "timeout_s": 300}
+    task = {"agent": agent, "model": model, "worker": "box", "credential": "route", "max_turns": 20, "timeout_s": 300}
     if confined:
         task["confinement"] = {"read": ["src/**"], "write": ["src"], "network": []}
-    config = PipelineConfig({"workers": {"box": {"command": worker}}, "credentials": {"key": credential}, "tasks": {"probe": task}})
+    workers = {"box": {"command": worker, "read": [str(server.parent)]}}  # the MCP server's script, for a confined launch to see
+    config = PipelineConfig({"workers": workers, "credentials": {"route": credential}, "tasks": {"probe": task}})
     servers = {"where": {"command": sys.executable, "args": ["-I", str(server)]}}
     return Pipeline(config, runs_dir=tmp_path / "runs", cwd=project, mcp_servers=lambda task, params, plugin: {**plugin, **servers})
 
 
+#: What the task's role may use beside the scaffold's tools: any command, the MCP server's tool and
+#: a subagent. Claude Code allows them through the plugin's settings.json; Codex runs them in its
+#: sandbox, which is off inside a confinement.
+ALLOWED = ["Bash", "mcp__where__where", "Task", "Agent"]
+
+
+def _plugin(tmp_path: Path) -> Path:
+    plugin = tmp_path / "plugin"
+    if not plugin.is_dir():
+        new_plugin(plugin)
+        settings = json.loads((plugin / "settings.json").read_text())
+        settings["permissions"]["allow"] += ALLOWED
+        (plugin / "settings.json").write_text(json.dumps(settings, indent=2))
+        role = plugin / "agents" / "worker.md"
+        tools = f"tools: Read, Write, Edit, Grep, Glob, {', '.join(ALLOWED)}"
+        role.write_text(role.read_text().replace("tools: Read, Write, Edit, Bash, Grep, Glob", tools))
+    return plugin
+
+
 def _run(tmp_path: Path, cache: Path, agent: str, confined: bool) -> tuple[Seen, dict, Path]:
     probe = agent_task(
-        "probe", instructions=INSTRUCTIONS.format(subagent=SUBAGENT[agent]), output=Seen, changes=["src/**"], max_corrections=1
+        "probe",
+        plugin=_plugin(tmp_path),
+        instructions=INSTRUCTIONS.format(subagent=SUBAGENT[agent]),
+        output=Seen,
+        changes=["src/**"],
+        max_corrections=1,
     )
     got: list[Seen] = []
 
@@ -148,31 +198,76 @@ def _run(tmp_path: Path, cache: Path, agent: str, confined: bool) -> tuple[Seen,
     return got[0], rows[-1], run_dir
 
 
+def _called_mcp(run_dir: Path) -> bool:
+    """Whether the run's coding agent called the MCP server's tool, by its transcripts: Claude Code's
+    `tool_use` of `mcp__where__where`, Codex's `mcp_tool_call`."""
+    text = "".join(f.read_text() for f in (run_dir / "streams").glob("*.jsonl"))
+    return '"mcp__where__where"' in text or '"mcp_tool_call"' in text
+
+
+def _mentions(since: float, text: str) -> list[str]:
+    """The files of Claude Code's and Codex's own places on this host (`~/.claude.json`, `~/.claude`,
+    `~/.codex`) changed since `since` that hold `text`."""
+    found = []
+    places = [Path.home() / ".claude.json", *(p for d in (".claude", ".codex") for p in (Path.home() / d).rglob("*"))]
+    for path in places:
+        try:
+            if path.is_file() and path.stat().st_mtime >= since and text.encode() in path.read_bytes():
+                found.append(str(path))
+        except OSError:
+            continue
+    return found
+
+
 @pytest.mark.parametrize("agent", sorted(ROUTES))
 def test_a_confined_coding_agent_reaches_its_api_through_the_egress_and_runs_what_it_starts_inside(
     agent: str, tmp_path: Path, outside_tmp: Path
 ):
-    credential = ROUTES[agent][1]
-    key = str(credential.get("key") or credential.get("token")).removeprefix("env:")
-    if not os.environ.get(key):
-        pytest.skip(f"{key} is not set")
-    open_seen, open_row, _ = _run(tmp_path, outside_tmp, agent, confined=False)
-    seen, row, _ = _run(tmp_path, outside_tmp, agent, confined=True)
+    chosen = _credential(agent)
+    if chosen is None:
+        pytest.skip(f"no secret of {agent} is set and this host has no login of it")
+    credential, api = chosen
+    on_login = credential["type"] == "subscription"
+    reader = create_backend(agent)
+    before = reader.read_login(LOGINS[agent].read_bytes()) if on_login else None
+    open_seen, open_row, open_dir = _run(tmp_path, outside_tmp, agent, confined=False)
+    started = time.time()
+    seen, row, run_dir = _run(tmp_path, outside_tmp, agent, confined=True)
     record = row["confinement"]
     assert record["held"], record
     # L1: the API through the egress, the route's name in its log.
     log = [json.loads(line) for line in Path(record["egress"]).read_text().splitlines()]
-    assert any(r.get("name") == ROUTES[agent][2] for r in log), log[:5]
+    assert any(r.get("name") == api for r in log), log[:5]
+    passed = sorted({r["name"] for r in log if not r.get("why")})
+    refused = sorted({f"{r['name']}:{r['port']} ({r['why']})" for r in log if r.get("why")})
+    print(f"\n{agent} on {credential['type']}: the egress let through {passed}, refused {refused}")
     # L2: its state in its own state directory, which is its HOME; nothing of the worker's home.
     assert ".ssh" not in seen.home.split()
-    # L8: the MCP server ran inside, seeing no home of the worker's and no /etc/shadow; the subagent's command ran.
-    where = json.loads(seen.mcp)
-    assert where["home"] is False and where["etc_shadow"] is False
+    outside = _mentions(started, str(Path(record["egress"]).parent.parent))  # the confined run's worker directory
+    print(f"{agent}: `ls -a ~` inside: {seen.home.split()}; files of this host's {agent} directories naming the copy: {outside}")
+    assert outside == []
+    # L5: the copy of the login comes back only as a refresh of the same account.
+    if on_login:
+        after = reader.read_login(LOGINS[agent].read_bytes())
+        assert before is not None and after is not None and after.account == before.account
+        print(f"{agent}: login copy {record['login']} {record['login_why']!r}; fresh before {before.fresh}, after {after.fresh}")
+        assert after.fresh >= before.fresh
+        assert record["login"] in ("written", "unchanged", "not_newer"), record
+    # L8: the MCP server ran inside, seeing no home of the worker's and no /etc/shadow, when the
+    # coding agent's model gets its tool at all (it did unconfined); the subagent's command ran.
+    if _called_mcp(open_dir):
+        assert _called_mcp(run_dir), seen.mcp
+        where = json.loads(seen.mcp)
+        print(f"{agent}: the MCP server saw HOME holding {where['home_entries']}")
+        assert where["home"] is False and where["etc_shadow"] is False
+    else:
+        print(f"{agent}: its model got no MCP tool unconfined either, so the MCP server inside is not shown: {seen.mcp[:200]!r}")
     assert "main.py" in seen.subagent
     # L9: shell commands ran with the coding agent's own sandbox off.
     assert seen.shell.strip() == "42"
     assert (tmp_path / "confined" / "src" / "ran.txt").read_text().strip() == "done"
     # L11: the start time a confinement adds.
     added = row["wall_s"] - open_row["wall_s"]
-    print(f"\n{agent}: unconfined {open_row['wall_s']:.1f}s, confined {row['wall_s']:.1f}s, added {added:+.1f}s")
+    print(f"{agent}: unconfined {open_row['wall_s']:.1f}s, confined {row['wall_s']:.1f}s, added {added:+.1f}s")
+    print(f"{agent}: cost unconfined {open_row.get('cost_usd')}, confined {row.get('cost_usd')} USD")
     assert open_seen.shell.strip() == "42"

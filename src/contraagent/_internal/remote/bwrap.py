@@ -164,6 +164,25 @@ def command(bwrap: str, options: Sequence[str], inner: dict[str, object], argv: 
 
 def resolve(argv: Sequence[str], path: str | None) -> list[str]:
     """`argv` with its program as an absolute path, found on `path` as the launch's variables
-    give it: inside, a plan's variables hold no `PATH` of the worker's."""
-    found = shutil.which(argv[0], path=path) if argv and not os.path.isabs(argv[0]) else None
-    return [found or argv[0], *argv[1:]] if argv else []
+    give it (inside, a plan's variables hold no `PATH` of the worker's). A program that is a
+    symbolic link to a script (`#!`) runs as the script it leads to: a plan mounts the file a
+    coding agent's install link leads to at the link's path, as a file, and a script finds its
+    own files beside itself (Codex's `codex.js` finds its native program in its package). A link
+    to any other program keeps its path (a virtual environment's `python` finds the environment
+    beside the link)."""
+    if not argv:
+        return []
+    found = argv[0] if os.path.isabs(argv[0]) else shutil.which(argv[0], path=path)
+    if not found:
+        return list(argv)
+    real = os.path.realpath(found)
+    return [real if real != found and _script(real) else found, *argv[1:]]
+
+
+def _script(path: str) -> bool:
+    """Whether the file at `path` is a script: it starts with `#!`."""
+    try:
+        with open(path, "rb") as f:
+            return f.read(2) == b"#!"
+    except OSError:
+        return False

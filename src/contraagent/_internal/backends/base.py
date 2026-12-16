@@ -32,7 +32,7 @@ from types import ModuleType
 from typing import Any, Protocol
 
 from contraagent._internal.backends.credentials import Ambient, Credential, CredentialBinding, CredentialError
-from contraagent._internal.backends.launch import Launch, LaunchResult, Needs, Stop
+from contraagent._internal.backends.launch import Launch, LaunchResult, Login, Needs, Stop
 from contraagent._internal.backends.process import LaunchError, Sink, SpawnRefused, confined_state, run_process, write_launch_marker
 from contraagent._internal.backends.refusal import Signals, quota_refusal
 from contraagent._internal.backends.wire import EventFold, LimitsWatch
@@ -652,6 +652,12 @@ class Backend(abc.ABC):
         contraagent docs workers): its install, its variables and the names its route uses, for
         `launch`'s model and credential. None: it cannot run confined, and `contraagent check`
         refuses a kind with a confinement that has a route on it. Default: None."""
+        return None
+
+    def read_login(self, data: bytes) -> Login | None:
+        """What the login file `data` names (`Needs.login`): the account it signs in as and when it
+        was last refreshed. None when `data` is not a login of this coding agent: the worker then
+        keeps its own login and does not write a launch's copy back. Default: None."""
         return None
 
     def discard_session(self, launch: Launch, session_id: str) -> None:

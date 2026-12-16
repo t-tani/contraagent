@@ -1,9 +1,10 @@
 """A kind's confinement (`Confinement`): what the run sends a worker for a confined launch
 (`sends`), the plan a worker builds for one (`compile`), what its egress answers a request
 (`egress`), the verdict of its canary (`Hello.why`), when the worker refuses a confined launch
-(`prepare`) and when the run does (`admits`), and what `contraagent check` and the run's start
-refuse (`check_problems`, `start_problems`). `lean/Contraagent/Remote/Confine.lean` describes
-each, under the same names.
+(`prepare`) and when the run does (`admits`), what `contraagent check` and the run's start
+refuse (`check_problems`, `start_problems`), and what the worker writes back of a launch's copy
+of its login (`login_write_back`, `settle_login`). `lean/Contraagent/Remote/Confine.lean`
+describes each, under the same names.
 
 Each function decides and does nothing else: a plan lists the mounts, the Landlock rules, the
 system calls seccomp refuses, the names the egress lets through, the variables, the namespaces
@@ -20,7 +21,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
-from contraagent._internal.backends.launch import Confinement, Needs
+from contraagent._internal.backends.launch import Confinement, Login, Needs
 from contraagent._internal.execution.changes import meet, split
 from contraagent._internal.remote.mirror import git_name
 from contraagent._internal.routing.router import Route
@@ -942,10 +943,11 @@ def copy_of[T](
 
 # --- what `contraagent check` and the run's start refuse ---------------------------------------
 
-#: The credential types a confined kind may launch with: their secret does not change during a
-#: launch. A login (`subscription`) and the host's own (`ambient`, `workload_identity`) are
-#: refused, as is any other.
-ACCEPTED_CREDENTIALS: tuple[str, ...] = ("api_key", "oauth_token", "gateway", "bedrock", "vertex")
+#: The credential types a confined kind may launch with: a secret the worker passes, or a login of
+#: the worker's (`subscription`, and `ambient`, the worker's own), of which the launch gets a copy
+#: that the worker writes back only as `settle_login` says. Any other (`workload_identity`, the
+#: worker host's own identity) is refused.
+ACCEPTED_CREDENTIALS: tuple[str, ...] = ("api_key", "oauth_token", "gateway", "bedrock", "vertex", "subscription", "ambient")
 
 
 def _wild(segment: str) -> bool:
@@ -1126,3 +1128,68 @@ def start_problems(facts: RouteFacts, kinds: Sequence[KindSpec], hello: Callable
     not confine, by its hello (`hello`)."""
     unverified: list[Problem] = [Unverified(w, why) for w in confined_workers(kinds) if (why := hello(w).why()) is not None]
     return check_problems(facts, kinds) + unverified
+
+
+# --- a launch's copy of its login ---------------------------------------------------------------
+#
+# A launch on a login of the worker's gets a copy of the login file in its state directory, and
+# its coding agent may refresh the copy there. After the launch, the worker writes the copy back
+# over its own login only when the copy changed into a login that names the same account as the
+# worker's and is newer; otherwise it keeps its own and records why. The worker reads the copy
+# through no link the launch left, and reads, decides and replaces its own login under a lock.
+
+
+class LoginOutcome(str, enum.Enum):
+    """What the worker does with a launch's copy of its login: writes it back (`written`), has
+    nothing to write (`unchanged`), or keeps its own login, because the copy is not a regular file
+    it reads (`unfit`) or not a login of the coding agent (`malformed`), its own is no longer a
+    login (`source`), one of the two names no account (`unnamed`), the copy names another account
+    (`other_account`), or the copy is not newer (`not_newer`)."""
+
+    WRITTEN = "written"
+    UNCHANGED = "unchanged"
+    UNFIT = "unfit"
+    MALFORMED = "malformed"
+    SOURCE = "source"
+    UNNAMED = "unnamed"
+    OTHER_ACCOUNT = "other_account"
+    NOT_NEWER = "not_newer"
+
+
+#: A launch's copy of its login after the launch, as the worker reads it: not a regular file it
+#: reads (`unfit`), as the worker placed it (`unchanged`), changed into no login of the coding
+#: agent (`malformed`), or changed into a login.
+LoginCopy = Login | Literal["unfit", "unchanged", "malformed"]
+
+
+def login_write_back(source: Login | None, copy: LoginCopy) -> LoginOutcome:
+    """The decision on a launch's copy of its login, given the worker's own login as it reads it
+    now (`source`, None when it is not a login)."""
+    if not isinstance(copy, Login):
+        return LoginOutcome(copy)
+    if source is None:
+        return LoginOutcome.SOURCE
+    if source.account is None or copy.account is None:
+        return LoginOutcome.UNNAMED
+    if source.account != copy.account:
+        return LoginOutcome.OTHER_ACCOUNT
+    return LoginOutcome.WRITTEN if source.fresh < copy.fresh else LoginOutcome.NOT_NEWER
+
+
+def login_copy[T](parse: Callable[[T], Login | None], placed: T, copy: T | None) -> LoginCopy:
+    """The copy as the worker finds it: its content (None when it is not a regular file the worker
+    reads), against the content the worker placed, read by `parse` (`Backend.read_login`)."""
+    if copy is None:
+        return "unfit"
+    if copy == placed:
+        return "unchanged"
+    found = parse(copy)
+    return "malformed" if found is None else found
+
+
+def settle_login[T](parse: Callable[[T], Login | None], placed: T, source: T | None, copy: T | None) -> tuple[T | None, LoginOutcome]:
+    """The write-back of a launch's copy of its login: the worker's login after it (None when it
+    has none) and the outcome. `source` is the content of the worker's login, `placed` the content
+    of the copy it placed, and `copy` the content it reads back."""
+    outcome = login_write_back(None if source is None else parse(source), login_copy(parse, placed, copy))
+    return (copy, outcome) if outcome is LoginOutcome.WRITTEN else (source, outcome)

@@ -9,9 +9,10 @@ canary's), an egress's names, the worker host's own addresses, what DNS answers 
 it is asked (`egress`), hellos (`Hello.why`, `Hello.features`), kinds with their routes, what
 each route can do and the hello of each worker (`check_problems`, `start_problems`), pairs of a
 pattern and a directory (`within_dir`), patterns (`covers_git`), lists of patterns
-(`keeps_git_out`), and the files of a working directory with what a `read` pattern matches, what
-the worker leaves out and what the launch needs (`sends`, `copy_of`). `play` plays one on the
-code (`lake exe contraagent-lean confine`). The host paths are over a few names, so that they
+(`keeps_git_out`), the files of a working directory with what a `read` pattern matches, what
+the worker leaves out and what the launch needs (`sends`, `copy_of`), and a launch's copies of its
+login, as logins (`login_write_back`) and as contents with what each names (`settle_login`).
+`play` plays one on the code (`lake exe contraagent-lean confine`). The host paths are over a few names, so that they
 overlap and some inputs are misplaced; the addresses are public, private, loopback, link-local,
 unspecified, the host's own, and IPv4 ones written in IPv6.
 """
@@ -24,7 +25,7 @@ import random
 from pathlib import Path
 from typing import Any
 
-from contraagent._internal.backends.launch import Confinement, Needs
+from contraagent._internal.backends.launch import Confinement, Login, Needs
 from contraagent._internal.remote.confine import (
     PROBES,
     Address,
@@ -38,6 +39,7 @@ from contraagent._internal.remote.confine import (
     Here,
     Http,
     KindSpec,
+    LoginCopy,
     Mechanism,
     Misplaced,
     Missing,
@@ -63,8 +65,10 @@ from contraagent._internal.remote.confine import (
     covers_git,
     egress,
     keeps_git_out,
+    login_write_back,
     render_path,
     sends,
+    settle_login,
     start_problems,
     within_dir,
 )
@@ -317,6 +321,23 @@ def _confinement(j: dict[str, Any]) -> Confinement:
 DEFAULT_HELLO = Hello("linux", Bwrap.FOUND, tuple((p.item, p.expected[0]) for p in PROBES))
 
 
+def _login(j: dict[str, Any] | None) -> Login | None:
+    return None if j is None else Login(j["account"], j["fresh"])
+
+
+def _copy(j: dict[str, Any]) -> LoginCopy:
+    login = _login(j["login"])
+    return login if j["kind"] == "login" and login is not None else j["kind"]
+
+
+def _settle(j: dict[str, Any]) -> list[Any]:
+    table: dict[str, Login | None] = {}
+    for content, login in j["parse"]:
+        table.setdefault(content, _login(login))
+    after, outcome = settle_login(lambda c: table.get(c), j["placed"], j["source"], j["copy"])
+    return [after, outcome.value]
+
+
 def play(scenario: dict[str, Any]) -> dict[str, Any]:
     """Play `scenario` on `remote/confine.py`."""
     features = [Mechanism(m) for m in scenario["features"] if m in Mechanism._value2member_map_]
@@ -373,6 +394,8 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
         "keepsGitOut": [keeps_git_out(ps) for ps in scenario["keepsGitOut"]],
         "sends": [sends(read.__contains__, excluded.__contains__, c, needed, p) for p in s["paths"]],
         "copy": [[p, copy.get(p)] for p in s["paths"]],
+        "logins": [login_write_back(_login(c["source"]), _copy(c["copy"])).value for c in scenario["logins"]],
+        "settles": [_settle(j) for j in scenario["settles"]],
     }
 
 
@@ -518,6 +541,39 @@ def scenario(rng: random.Random) -> dict[str, Any]:
             "paths": paths,
             "dir": [[p, f"d{i}"] for i, p in enumerate(paths) if rng.random() < 0.8],
         },
+        **_logins(rng),
+    }
+
+
+ACCOUNTS = ["a", "a", "b", None]
+CONTENTS = ["placed", "own", "refreshed", "theirs", "older", "junk"]
+
+
+def _login_json(rng: random.Random) -> dict[str, Any]:
+    return {"account": rng.choice(ACCOUNTS), "fresh": rng.randint(0, 3)}
+
+
+def _copy_json(rng: random.Random) -> dict[str, Any]:
+    kind = rng.choices(["unfit", "unchanged", "malformed", "login"], [1, 1, 1, 5])[0]
+    return {"kind": kind, "login": _login_json(rng) if kind == "login" else None}
+
+
+def _settle_json(rng: random.Random) -> dict[str, Any]:
+    parse = [[c, None if rng.random() < 0.2 else _login_json(rng)] for c in _some(rng, CONTENTS, 0.8)]
+    return {
+        "parse": parse,
+        "placed": rng.choice(CONTENTS),
+        "source": rng.choice([*CONTENTS, None]),
+        "copy": rng.choice([*CONTENTS, "placed", None]),
+    }
+
+
+def _logins(rng: random.Random) -> dict[str, Any]:
+    return {
+        "logins": [
+            {"source": None if rng.random() < 0.15 else _login_json(rng), "copy": _copy_json(rng)} for _ in range(rng.randint(1, 6))
+        ],
+        "settles": [_settle_json(rng) for _ in range(rng.randint(1, 4))],
     }
 
 

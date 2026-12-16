@@ -449,6 +449,7 @@ class Worker:
         state.mkdir(parents=True, exist_ok=True)
         try:
             credential = confined.credential_env(backend, agent, launch, state, os.environ)
+            login = confined.place_login(needs.login, state, backend.read_login) if needs.login else None
         except (CredentialError, OSError) as exc:
             return f"its credential {launch.credential.label} cannot be read on this worker: {exc}"
         name = f"{self._incarnation}-{id}"
@@ -463,6 +464,7 @@ class Worker:
             self._directory / "egress" / f"{name}.jsonl",
             frame,
             credential,
+            login,
         )
 
     def _refuse(self, id: int, agent: str, launch: Launch, reason: str) -> None:

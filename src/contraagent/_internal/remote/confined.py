@@ -13,29 +13,39 @@ removed one (by renaming a directory above it) broke only its own copy.
 The launch writes its state directory and the writable directories of its copy, so the worker
 reads and writes there through no link the launch left, and never waits on what it finds
 (`platform/beneath.py`).
+
+A launch on a login of the worker's gets a copy of the login file in its state directory
+(`place_login`). Once it ended, the worker reads the copy back and, under a lock on the
+directory of its own login, writes it over its own login only as `confine.settle_login` decides:
+a login of the same account, newer; the record says what became of the copy (`Placed.settle`).
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
-from collections.abc import Mapping, Sequence
+import secrets
+import stat
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from contraagent._internal.backends.base import Backend
-from contraagent._internal.backends.launch import Confinement, Launch, Needs
+from contraagent._internal.backends.launch import Confinement, Launch, Login, Needs
 from contraagent._internal.backends.process import Wrapped
 from contraagent._internal.execution.changes import covered
 from contraagent._internal.platform import beneath
+from contraagent._internal.platform.locks import locks
 from contraagent._internal.remote import bwrap
 from contraagent._internal.remote.confine import (
     STATE_VARIABLES,
     ConfineInput,
     Hello,
     HostPath,
+    LoginOutcome,
     Misplaced,
     Missing,
     Plan,
@@ -44,6 +54,7 @@ from contraagent._internal.remote.confine import (
     prepare,
     rel_segments,
     render_path,
+    settle_login,
     unconfining,
 )
 from contraagent._internal.remote.egress import Egress, own_addresses
@@ -56,6 +67,105 @@ MARK_LIMIT = 4096
 
 #: The longest key file a credential names that the worker copies into a state directory.
 KEY_LIMIT = 1 << 20
+
+#: The longest login file the worker copies into a state directory and reads back.
+LOGIN_LIMIT = 1 << 20
+
+#: Why the worker kept its own login, in words, by the outcome of a launch's copy.
+_KEPT = {
+    LoginOutcome.UNFIT: "the copy is not a regular file the worker reads",
+    LoginOutcome.MALFORMED: "the copy is not a login of its coding agent",
+    LoginOutcome.SOURCE: "the worker's own login is no longer a login it reads",
+    LoginOutcome.UNNAMED: "the copy or the worker's own login names no account",
+    LoginOutcome.OTHER_ACCOUNT: "the copy names another account than the worker's own login",
+    LoginOutcome.NOT_NEWER: "the copy is not newer than the worker's own login",
+}
+
+
+def _read_own(path: Path) -> bytes | None:
+    """The worker's own login file, a regular file of at most `LOGIN_LIMIT` bytes; None when it is
+    missing or not one."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > LOGIN_LIMIT:
+            return None
+        data = f.read(LOGIN_LIMIT + 1)
+    return data if len(data) <= LOGIN_LIMIT else None
+
+
+@dataclass(frozen=True)
+class Placed:
+    """A launch's copy of its login: the worker's login file (`source`, its links resolved), the
+    copy's name in the launch's state directory, the content the worker placed, and how the
+    launch's coding agent reads a login (`Backend.read_login`)."""
+
+    source: Path
+    name: str
+    placed: bytes
+    parse: Callable[[bytes], Login | None]
+
+    def settle(self, state: Path) -> tuple[LoginOutcome, str]:
+        """Read the copy back through no link the launch left, and, holding the lock on the
+        directory of the worker's login, write it over that login by replacing the file, when
+        `settle_login` says so; the outcome and, for a copy the worker did not write, why."""
+        try:
+            copy: bytes | None = beneath.read(state, self.name, LOGIN_LIMIT)
+            unfit = ""
+        except (OSError, ValueError) as exc:
+            copy, unfit = None, str(exc)
+        try:
+            directory = os.open(self.source.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0))
+        except OSError as exc:
+            return LoginOutcome.SOURCE, f"{_KEPT[LoginOutcome.SOURCE]}: {exc}"
+        try:
+            locks.lock(directory)  # every worker on this host writing this login back takes it
+            source = _read_own(self.source)
+            after, outcome = settle_login(self.parse, self.placed, source, copy)
+            if outcome is LoginOutcome.WRITTEN and after is not None:
+                try:
+                    _replace(directory, self.source.name, after)
+                except OSError as exc:  # the old login stays whole: the new one is renamed over it, or not at all
+                    return LoginOutcome.SOURCE, f"the worker's own login could not be replaced: {exc}"
+        finally:
+            os.close(directory)  # and so lets go of the lock
+        why = _KEPT.get(outcome, "")
+        return outcome, f"{why}: {unfit}" if unfit else why
+
+
+def _replace(directory: int, name: str, data: bytes) -> None:
+    """Replace the file `name` in the open `directory` with `data`, owner-only: a new file of its
+    own, written whole, then renamed over it, so a reader finds the old login or the new one."""
+    made = f".{name}.contraagent-{secrets.token_hex(6)}"
+    fd = os.open(made, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600, dir_fd=directory)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(made, name, src_dir_fd=directory, dst_dir_fd=directory)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(made, dir_fd=directory)
+        raise
+    os.fsync(directory)
+
+
+def place_login(source: str, state: Path, parse: Callable[[bytes], Login | None]) -> Placed:
+    """Copy the worker's login file `source` into the state directory under its name, owner-only,
+    through no link a launch before this one left there (`beneath`). Raises `OSError` when the
+    worker has no such login: no regular file there of at most `LOGIN_LIMIT` bytes."""
+    real = Path(os.path.realpath(source))
+    data = _read_own(real)
+    if data is None:
+        raise FileNotFoundError(f"no login file at {source}")
+    name = Path(source).name
+    beneath.remove(state, name)
+    beneath.write(state, name, data, 0o600)
+    return Placed(real, name, data, parse)
 
 
 @dataclass(frozen=True)
@@ -108,6 +218,8 @@ class Confined:
     #: The device and inode of each file of `fixed` as the copy held it when the launch started.
     inodes: dict[str, tuple[int, int]] = field(default_factory=dict)
     started: int = 0
+    #: The launch's copy of its login; None for a credential that is not a login.
+    login: Placed | None = None
 
     @property
     def state(self) -> Path:
@@ -155,9 +267,10 @@ class Confined:
         return ""
 
     def finish(self) -> tuple[dict[str, Any], str]:
-        """Stop the egress and write its log; the launch's record, and why the confinement did
-        not hold (`why`)."""
+        """Stop the egress and write its log, and settle the launch's copy of its login
+        (`Placed.settle`); the launch's record, and why the confinement did not hold (`why`)."""
         self.egress.close()
+        login, login_why = self.login.settle(self.state) if self.login is not None else ("", "")
         self.log.parent.mkdir(parents=True, exist_ok=True)
         self.log.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in self.egress.log), encoding="utf-8", newline="\n")
         why = self.why()
@@ -173,6 +286,8 @@ class Confined:
             "refused": len(refused),
             "first_refused": [{"name": r["name"], "port": r["port"], "why": r["why"]} for r in refused[:FIRST_REFUSED]],
             "egress": str(self.log),
+            "login": login,
+            "login_why": login_why,
         }
         return record, why
 
@@ -267,10 +382,11 @@ def confine(
     log: Path,
     frame: dict[str, Any],
     credential: Sequence[tuple[str, str]] = (),
+    login: Placed | None = None,
 ) -> Confined | str:
     """The confinement of a launch in the copy `place`, with its state directory, its egress's
-    socket and its credential's variables (`credential_env`); why the worker refuses it when it
-    cannot be made."""
+    socket, its credential's variables (`credential_env`) and its copy of its login
+    (`place_login`); why the worker refuses it when it cannot be made."""
     confinement = launch.confinement
     assert confinement is not None
     needs = replace(needs, install=_own_install(needs.install, worker.host.system))
@@ -317,7 +433,7 @@ def confine(
     if isinstance(inodes, str):
         return inodes
     gate = Egress(socket, made.names, own_addresses())
-    return Confined(made, given, gate, worker.executable, worker.host, place, split.fixed, log, confinement, inodes)
+    return Confined(made, given, gate, worker.executable, worker.host, place, split.fixed, log, confinement, inodes, login=login)
 
 
 def _own_install(install: Sequence[str], system: Sequence[HostPath]) -> tuple[str, ...]:

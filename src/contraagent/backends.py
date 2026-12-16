@@ -12,7 +12,7 @@ from contraagent._internal.backends.base import Backend, ModelChains
 from contraagent._internal.backends.claude import ClaudeBackend
 from contraagent._internal.backends.codex import CodexBackend
 from contraagent._internal.backends.credentials import CredentialBinding
-from contraagent._internal.backends.launch import CallUsage, Launch, LaunchResult, Needs, QuotaRefusal, Stop, Usage
+from contraagent._internal.backends.launch import CallUsage, Launch, LaunchResult, Login, Needs, QuotaRefusal, Stop, Usage
 from contraagent._internal.backends.omp import OmpBackend, OmpRpcBackend
 from contraagent._internal.backends.opencode import OpencodeBackend
 from contraagent._internal.backends.pi import PiBackend
@@ -37,6 +37,7 @@ __all__ = [
     "Launch",
     "LaunchResult",
     "LimitsWatch",
+    "Login",
     "ModelChains",
     "Needs",
     "OmpBackend",

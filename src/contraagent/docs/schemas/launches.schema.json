@@ -83,6 +83,18 @@
           "description": "the egress's log on the worker's host, one JSON line per request",
           "title": "Egress",
           "type": "string"
+        },
+        "login": {
+          "default": "",
+          "description": "what the worker did with the launch's copy of its login: `written` over its own, `unchanged`, or kept its own because the copy is `unfit` (not a regular file it reads), `malformed`, names no account (`unnamed`) or `other_account`, or is `not_newer`, or because its own is no longer a login (`source`); empty without a copy",
+          "title": "Login",
+          "type": "string"
+        },
+        "login_why": {
+          "default": "",
+          "description": "why the worker kept its own login, in words; empty when it wrote the copy back or it was unchanged",
+          "title": "Login Why",
+          "type": "string"
         }
       },
       "required": [

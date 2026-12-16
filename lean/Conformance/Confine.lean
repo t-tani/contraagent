@@ -9,9 +9,10 @@ A scenario has a part for each decision: a launch's input and the mechanisms a w
 addresses, what DNS answers and the requests it is asked (`egress`), hellos (`Hello.why`,
 `Hello.features`), kinds with their routes, what each route can do and the hello of each worker
 (`checkProblems`, `startProblems`), pairs of a pattern and a directory (`withinDir`), patterns
-(`coversGit`), lists of patterns (`keepsGitOut`), and the files of a working directory with what
+(`coversGit`), lists of patterns (`keepsGitOut`), the files of a working directory with what
 a `read` pattern matches, what the worker leaves out and what the launch needs (`sends`,
-`copyOf`). `runScenario` plays it on the specification and returns what each answers.
+`copyOf`), and a launch's copies of its login, as logins (`loginWriteBack`) and as contents
+(`settleLogin`). `runScenario` plays it on the specification and returns what each answers.
 `tests/lean/confine_scenarios.py` plays the same scenario on `remote/confine.py`.
 -/
 
@@ -291,6 +292,57 @@ structure SendsJ where
   dir : List (String × String)
   deriving FromJson
 
+structure LoginJ where
+  account : Option String
+  fresh : Int
+  deriving FromJson
+
+def LoginJ.login (l : LoginJ) : Login := { account := l.account, fresh := l.fresh }
+
+/-- A launch's copy of its login: `kind` is `unfit`, `unchanged`, `malformed` or `login`, and
+`login` is the login it names for the last. -/
+structure CopyJ where
+  kind : String
+  login : Option LoginJ
+  deriving FromJson
+
+def CopyJ.copy (c : CopyJ) : LoginCopy :=
+  match c.kind, c.login with
+  | "unchanged", _ => .unchanged
+  | "malformed", _ => .malformed
+  | "login", some l => .login l.login
+  | _, _ => .unfit
+
+structure LoginCaseJ where
+  source : Option LoginJ
+  copy : CopyJ
+  deriving FromJson
+
+/-- A write-back over contents: what `parse` reads of each content (none: not a login), the
+content the worker placed, its own login's and the copy's (none: missing, or not a regular file
+it reads). -/
+structure SettleJ where
+  parse : List (String × Option LoginJ)
+  placed : String
+  source : Option String
+  copy : Option String
+  deriving FromJson
+
+def outcomeName : LoginOutcome → String
+  | .written => "written"
+  | .unchanged => "unchanged"
+  | .unfit => "unfit"
+  | .malformed => "malformed"
+  | .source => "source"
+  | .unnamed => "unnamed"
+  | .otherAccount => "other_account"
+  | .notNewer => "not_newer"
+
+def SettleJ.play (s : SettleJ) : Json :=
+  let parse := fun (c : String) => ((s.parse.find? (·.1 == c)).bind (·.2)).map LoginJ.login
+  let (after, outcome) := settleLogin parse s.placed s.source s.copy
+  Json.arr #[optionJson Json.str after, Json.str (outcomeName outcome)]
+
 structure Scenario where
   features : List String
   input : InputJ
@@ -303,6 +355,8 @@ structure Scenario where
   coversGit : List String
   keepsGitOut : List (List String)
   sends : SendsJ
+  logins : List LoginCaseJ
+  settles : List SettleJ
   deriving FromJson
 
 /-- The hello of a worker the scenario gives none: one that confines. -/
@@ -339,6 +393,9 @@ def runScenario (text : String) : Json :=
        ("coversGit", toJson (sc.coversGit.map coversGit)),
        ("keepsGitOut", toJson (sc.keepsGitOut.map keepsGitOut)),
        ("sends", toJson (s.paths.map (sends readMatches excluded c s.needed))),
-       ("copy", Json.arr (s.paths.map fun p => Json.arr #[Json.str p, optionJson Json.str (copy p)]).toArray)]
+       ("copy", Json.arr (s.paths.map fun p => Json.arr #[Json.str p, optionJson Json.str (copy p)]).toArray),
+       ("logins", Json.arr (sc.logins.map fun l =>
+          Json.str (outcomeName (loginWriteBack (l.source.map LoginJ.login) l.copy.copy))).toArray),
+       ("settles", Json.arr (sc.settles.map SettleJ.play).toArray)]
 
 end Conformance.Confine

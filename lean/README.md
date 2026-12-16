@@ -37,7 +37,7 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Remote/Connection.lean` | `remote/connection.py` | the connection to a worker: the launches it sends, which frame of the worker ends which, the deadline on the run's own clock, a cancel and a cut |
 | `Contraagent/Remote/Mirror.lean` | `remote/mirror.py` | which changes of a worker's copy of a working directory are written back, and when |
 | `Contraagent/Remote/Worker.lean` | `remote/worker.py` | a worker's file of records on its host: which launch it starts or refuses, when it stops a group, and when it tells its connection that a launch ended |
-| `Contraagent/Remote/Confine.lean` | `remote/confine.py` | a kind's confinement: the files the run sends a worker, the plan a worker builds for a launch (what it mounts read-only or writable, the Landlock rules, the namespaces, the variables, the names its egress lets through), what the egress answers, the canary's verdict, and what the check, the run's start and the worker refuse |
+| `Contraagent/Remote/Confine.lean` | `remote/confine.py` | a kind's confinement: the files the run sends a worker, the plan a worker builds for a launch (what it mounts read-only or writable, the Landlock rules, the namespaces, the variables, the names its egress lets through), what the egress answers, the canary's verdict, what the check, the run's start and the worker refuse, and what the worker writes back of a launch's copy of its login |
 
 A description holds the fields that its module decides by. What only travels with
 a task or a result is left out, and the first comment of each file says what.
@@ -398,9 +398,17 @@ one or more for each promise of the documentation:
   theorems of `Worker/Host.lean` then hold with no assumption on the agent
   (`ConfinedReachable.workspace_alone`, `.started_once`, `.ended_dead`, `.eof_none_alive`,
   `confined_start_none_alive`).
+- A launch on a login gets a copy of it, and the worker's login changes only to a login of the
+  account it named, newer than it: the decision writes back exactly then
+  (`loginWriteBack_written_iff`), a write-back puts the copy's content in place and nothing
+  else (`settleLogin_written`), any other outcome leaves the worker's login as it was
+  (`settleLogin_kept`), so the login after a launch is one of the two (`settleLogin_only`); a
+  copy as the worker placed it writes nothing, and one that is not a regular file the worker
+  reads is discarded (`settleLogin_unchanged`, `settleLogin_unfit`).
 - Each refusal of the check and the run's start is exactly its condition: a confined kind with no
   worker (`here_iff`), a route that cannot run confined (`unconfinable_iff`), a credential type other than
-  `api_key`, `oauth_token`, `gateway`, `bedrock` and `vertex` (`unaccepted_iff`), a `changes`
+  `api_key`, `oauth_token`, `gateway`, `bedrock`, `vertex`, `subscription` and `ambient`
+  (`unaccepted_iff`), a `changes`
   pattern under no `write` directory (`outside_iff`) or one that may cover `.git` when the
   patterns do not leave it out (`git_iff`), a kind without a confinement on a worker of a
   confined kind (`mixed_iff`), and a worker that does not confine, macOS and a worker that runs
@@ -434,7 +442,8 @@ hypothesis of the theorems that need it (`Contraagent/Remote/Confine/Assumptions
    install (`Plan.shared_unwritten`).
 
 Outside the promises too, as the documentation says: what a launch can read, it can send to the
-model's provider and to a listed name; the credential a launch uses is readable inside it; a
+model's provider and to a listed name; the credential a launch uses is readable inside it, and
+a copy of a login is judged by the account its file names, not by the provider; a
 fault of the kernel breaks every namespace; a launch may use all the CPU, memory and disk; the
 content of what it writes is the contract's and the write-back's to check; a run's own host
 gets nothing from confinement; and a launch sees the system directories, the coding agent's
@@ -493,7 +502,8 @@ the Python package:
   mechanisms a worker measured, an egress's names, addresses and requests, hellos, kinds with
   their routes, workers and `changes` patterns, and the files of a working directory; the plans
   or refusals of the launch and of its canary, the egress's answers, each hello's verdict and
-  mechanisms, the problems of the check and of the run's start in order, and the files sent are
+  mechanisms, the problems of the check and of the run's start in order, the files sent, and
+  what the worker does with copies of a login, given as logins and as contents, are
   compared (`Conformance/Confine.lean`, `tests/lean/confine_scenarios.py`, 70 scenarios in
   `tests/lean/confine_scenarios.jsonl`).
   A scenario of the graph is some declarations

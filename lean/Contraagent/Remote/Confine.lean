@@ -9,8 +9,9 @@ of the working directory the run sends a worker (`sends`); the plan a worker bui
 launch (`compile`): what it mounts read-only or writable over an empty root, the Landlock rules,
 the namespaces, the variables and the names its egress lets through; what the egress answers
 a request (`egress`); what the canary checks and the verdict it gives (`Hello.why`); when a
-worker refuses a confined launch (`prepare`) and when the run does (`admits`); and what
-`contraagent check` and the run's start refuse (`checkProblems`, `startProblems`).
+worker refuses a confined launch (`prepare`) and when the run does (`admits`); what
+`contraagent check` and the run's start refuse (`checkProblems`, `startProblems`); and what the
+worker writes back of a launch's copy of its login (`settleLogin`).
 
 A confinement lists what a kind's coding agent may read, write and connect to; whatever it
 does not list does not exist for the agent. The run keeps the hidden files of the working
@@ -36,8 +37,9 @@ host beside the canary (`HostFacts`: the kernel, bubblewrap's version, the Landl
 settings of user namespaces, why the canary gave no outcome), on which nothing is decided; the
 pid the canary signals from inside, which the worker picks so that no process inside has it;
 which of the coding agent's install paths a worker mounts when one lies in another or in a
-system directory; the records a run keeps (`workers.jsonl`, `launches.jsonl`); and the words
-of a refusal.
+system directory; the records a run keeps (`workers.jsonl`, `launches.jsonl`); the words
+of a refusal; and how a backend reads a login file (`parse`, an argument of `settleLogin`), and
+the lock and the replacing of the file that make a write-back one step.
 -/
 
 namespace Contraagent
@@ -741,10 +743,12 @@ structure RouteFacts where
   confinable : Route → Bool
   types : Route → List String
 
-/-- The credential types a confined kind may launch with: their secret does not change during a
-launch. A login (`subscription`) and the host's own (`ambient`) are refused, as is any other. -/
+/-- The credential types a confined kind may launch with: a secret the worker passes, or a login of
+the worker's (`subscription`, and `ambient`, the worker's own), of which the launch gets a copy
+that the worker writes back only as `settleLogin` says. Any other (`workload_identity`, the
+worker host's own identity) is refused. -/
 def acceptedCredentials : List String :=
-  ["api_key", "oauth_token", "gateway", "bedrock", "vertex"]
+  ["api_key", "oauth_token", "gateway", "bedrock", "vertex", "subscription", "ambient"]
 
 /-- A directory of the working directory, as the segments of a pattern that spells it. -/
 def literalParts (dir : String) : List RawPart :=
@@ -834,5 +838,77 @@ def confinedWorkers (ks : List KindSpec) : List String :=
 confine, by its hello (`hello`). -/
 def startProblems (facts : RouteFacts) (ks : List KindSpec) (hello : String → Hello) : List Problem :=
   checkProblems facts ks ++ (confinedWorkers ks).filterMap fun w => (hello w).why.map (Problem.unverified w)
+
+/-! ## A launch's copy of its login
+
+A launch on a login of the worker's (`subscription`, `ambient`) gets a copy of the login file in
+its state directory, and its coding agent may refresh it there. After the launch, the worker
+writes the copy back over its own login only when the copy changed into a login that names the
+same account as the worker's and is newer; otherwise it keeps its own and records why. The
+worker reads the copy through no link the launch left, and reads, decides and replaces its own
+login under a lock, so `settleLogin` is one step. -/
+
+/-- What a login file of a coding agent names, as its backend reads it (`Backend.read_login`): the
+account it signs in as (none when the file names none) and when it was last refreshed or
+expires, which a refresh makes later. -/
+structure Login where
+  account : Option String
+  fresh : Int
+  deriving DecidableEq, Repr
+
+/-- A launch's copy of its login after the launch, as the worker reads it: not a regular file it
+reads (`unfit`: missing, a link, a FIFO or a device, or longer than it takes), as the worker
+placed it, changed into no login of the coding agent (`malformed`), or changed into a login. -/
+inductive LoginCopy where
+  | unfit
+  | unchanged
+  | malformed
+  | login (login : Login)
+  deriving DecidableEq, Repr
+
+/-- What the worker does with a launch's copy of its login: writes it back (`written`), has
+nothing to write (`unchanged`), or keeps its own login, because the copy is `unfit` or
+`malformed`, its own is no longer a login (`source`), one of the two names no account
+(`unnamed`), the copy names another account (`otherAccount`), or the copy is not newer
+(`notNewer`). -/
+inductive LoginOutcome where
+  | written
+  | unchanged
+  | unfit
+  | malformed
+  | source
+  | unnamed
+  | otherAccount
+  | notNewer
+  deriving DecidableEq, Repr
+
+/-- The decision on a launch's copy of its login (`login_write_back`), given the worker's own login
+as it reads it now (`source`, none when it is not a login). -/
+def loginWriteBack (source : Option Login) : LoginCopy → LoginOutcome
+  | .unfit => .unfit
+  | .unchanged => .unchanged
+  | .malformed => .malformed
+  | .login c =>
+    match source with
+    | none => .source
+    | some s =>
+      match s.account, c.account with
+      | some a, some b => if a = b then (if s.fresh < c.fresh then .written else .notNewer) else .otherAccount
+      | _, _ => .unnamed
+
+/-- The copy as the worker finds it: its content (none when it is not a regular file the worker
+reads), against the content the worker placed, read by `parse` (`Backend.read_login`). -/
+def LoginCopy.of {α : Type} [DecidableEq α] (parse : α → Option Login) (placed : α) : Option α → LoginCopy
+  | none => .unfit
+  | some c => if c = placed then .unchanged else ((parse c).map .login).getD .malformed
+
+/-- The write-back of a launch's copy of its login (`settle_login`): the worker's login after it
+(none when it has none) and the outcome. `source` is the content of the worker's login, `placed`
+the content of the copy it placed, and `copy` the content it reads back. -/
+def settleLogin {α : Type} [DecidableEq α] (parse : α → Option Login) (placed : α) (source copy : Option α) :
+    Option α × LoginOutcome :=
+  match loginWriteBack (source.bind parse) (LoginCopy.of parse placed copy) with
+  | .written => (copy, .written)
+  | o => (source, o)
 
 end Contraagent

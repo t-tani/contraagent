@@ -70,9 +70,8 @@ directory, writes only its output and connects only to its route's names. A work
 - that has no worker: only a worker confines a launch;
 - that has a route whose coding agent cannot run confined (`Backend.confined`): Claude Code
   and Codex run confined; the other coding agents do not yet;
-- that has a route whose credential is not of type `api_key`, `oauth_token`, `gateway`,
-  `bedrock` or `vertex`: a login refreshes its secret inside a launch, and `ambient` is
-  whatever the worker's host has set up;
+- that has a route whose credential is of type `workload_identity`: it is the worker host's
+  own identity, which no launch sees;
 - whose `changes` pattern is under no `write` directory, as its agent could not make such
   a change;
 - whose `changes` patterns may cover `.git` and do not leave it out with `"!.git"` or
@@ -142,12 +141,42 @@ the credential's, `Pipeline(env=)`'s, the run's `CONTRAAGENT_*` and the egress's
 reads the credential's secrets from its own variables, as for any launch on it, and passes
 only those; a `vertex` key file is copied into the state directory.
 
+A launch on a login, `subscription` or `ambient`, gets a copy of the login's file in its state
+directory, owner-only. For Claude Code it is `.credentials.json` from the subscription's
+`config_dir`, else from the worker's `CLAUDE_CONFIG_DIR` or `~/.claude`. For Codex it is
+`auth.json` from the `config_dir`, else from the worker's `CODEX_HOME` or `~/.codex`. On
+`ambient` the launch gets the worker's own login file and none of the worker's variables. A
+worker that has no such file refuses the launch.
+
+The coding agent may refresh its copy during the launch. When the launch ends, the worker writes
+the copy back over its own login only when the copy is a login of that coding agent, names the
+same account as the worker's login, and is newer:
+
+| Coding agent | Account | Newer |
+|---|---|---|
+| Claude Code | `claudeAiOauth.accountUuid` | a later `claudeAiOauth.expiresAt` |
+| Codex | `tokens.account_id` with the `email` of `tokens.id_token` | a later `last_refresh` |
+
+The worker reads the copy through no link the launch left. Then, under a lock on the directory
+of its own login that every worker of the host takes, it reads its own login again, decides,
+and replaces the file whole, so a reader finds the old login or the new one. It keeps its own
+login in any other case: a copy that is not a regular file, not a login, of no account or
+of another, or not newer, and a login of its own that is gone. The launch's row of
+`launches.jsonl` says what became of the copy (`confinement.login`) and why the worker kept its
+own (`confinement.login_why`).
+
 The names its route uses are added to the egress: `api.anthropic.com` for Claude Code with an
-`api_key` or `oauth_token`, `api.openai.com` for Codex with an `api_key`, the `base_url`'s name
+`api_key` or `oauth_token`, and with `platform.claude.com` and `claude.ai` on a login;
+`api.openai.com` for Codex with an `api_key`, `chatgpt.com` and `auth.openai.com` on a ChatGPT
+login, and all three on `ambient`, whose `auth.json` may hold either; the `base_url`'s name
 for a `gateway`, `bedrock-runtime.<region>.amazonaws.com` for `bedrock` with a `bearer` token,
 and `<region>-aiplatform.googleapis.com` and `oauth2.googleapis.com` for `vertex` with a
 `credentials_file`. A `bedrock` credential with an AWS profile and a `vertex` one without a key
 file read files of the worker's home, which no launch sees, so they do not run confined.
+
+A stdio MCP server runs inside the launch's confinement too, so its program and its files must
+be among what the launch sees: the system directories, the worker's `read`, or the files of the
+working directory that the confinement shows. The worker's `/tmp` is not among them.
 
 The coding agent's own sandbox is off inside: the confinement does not let a launch make a user
 namespace, which both sandboxes need. Codex runs with `sandbox_mode = "danger-full-access"`,

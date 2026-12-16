@@ -37,11 +37,7 @@ from contraagent._internal.routing.plan import RoutingPlan
 from contraagent._internal.routing.router import Route
 
 #: Why a credential type is not accepted for a confined kind, by type.
-_REFUSED_TYPES = {
-    "subscription": "a login that its coding agent refreshes inside a launch",
-    "ambient": "the worker host's own setup, which no check can see",
-    "workload_identity": "the worker host's own identity",
-}
+_REFUSED_TYPES = {"workload_identity": "the worker host's own identity, which no launch sees"}
 
 
 def _route(route: tuple[str, str, str]) -> str:

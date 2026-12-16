@@ -1,7 +1,9 @@
 """The process of the tests' confined coding agent (`confined_worker.py`): it tries to read, write
 and connect where `ATTEMPT_*` (`Pipeline(env=)`) and its call file point, starts itself again as a
 child that tries the same, and writes `{"own": {...}, "child": {...}}` to its output file: `ok`
-or the errno's name of each attempt, or the HTTP status of a request through the egress."""
+or the errno's name of each attempt, or the HTTP status of a request through the egress. With
+`ATTEMPT_LOGIN` it first writes that text over its copy of its login (`login.json` in its `HOME`),
+as a coding agent that refreshes its login does."""
 
 import errno
 import json
@@ -60,6 +62,9 @@ def attempts():
 
 
 if __name__ == "__main__":
+    if os.environ.get("ATTEMPT_LOGIN") and sys.argv[1:] != ["child"]:
+        with open(os.path.join(os.environ["HOME"], "login.json"), "w") as f:
+            f.write(os.environ["ATTEMPT_LOGIN"])
     own = attempts()
     if sys.argv[1:] == ["child"]:
         print(json.dumps(own))

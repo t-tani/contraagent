@@ -1,15 +1,19 @@
 """A worker for the tests of confined launches: `contraagent worker`, whose coding agent `stub`
 runs `attempts.py` as its process. Each argument names a bubblewrap option the worker leaves out
-(`--disable-userns`), so a test sees the canary fail when a mechanism is missing."""
+(`--disable-userns`), so a test sees the canary fail when a mechanism is missing. A launch on a
+login gets a copy of the file `ATTEMPT_LOGIN_SOURCE` (the worker's variable) names, a login of
+the form `{"account": ..., "fresh": ...}`."""
 
 import argparse
+import json
+import os
 import sys
 from pathlib import Path
 
 from contraagent._internal.backends import register_backend
 from contraagent._internal.backends.base import Backend
 from contraagent._internal.backends.credentials import Credential, CredentialBinding
-from contraagent._internal.backends.launch import Launch, LaunchResult, Needs, Stop
+from contraagent._internal.backends.launch import Launch, LaunchResult, Login, Needs, Stop
 from contraagent._internal.backends.process import run_process
 from contraagent._internal.remote import bwrap, serve
 
@@ -35,7 +39,15 @@ class Attempts(Backend):
         return CredentialBinding(isolated=True)
 
     def confined(self, launch: Launch) -> Needs | None:
-        return Needs(install=(str(HERE),))
+        login = os.environ.get("ATTEMPT_LOGIN_SOURCE", "") if launch.credential.type in ("subscription", "ambient") else ""
+        return Needs(install=(str(HERE),), login=login)
+
+    def read_login(self, data: bytes) -> Login | None:
+        try:
+            found = json.loads(data)
+            return Login(found["account"], int(found["fresh"]))
+        except (ValueError, KeyError, TypeError):
+            return None
 
     def run(self, launch: Launch) -> LaunchResult:
         _, err, code, _ = run_process(self.argv(launch), self.env(launch), launch)

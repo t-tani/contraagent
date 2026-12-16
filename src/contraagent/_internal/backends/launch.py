@@ -266,12 +266,26 @@ class Confinement:
 @dataclass(frozen=True)
 class Needs:
     """What a coding agent needs to run confined (`Backend.confined`): the paths of its install
-    on the worker's host, shown read-only; the variables it adds; and the names its route uses
-    (the model's API, the login's)."""
+    on the worker's host, shown read-only; the variables it adds; the names its route uses
+    (the model's API, the login's); and, for a launch on a login of the worker's
+    (`subscription`, `ambient`), the path of that login's file on the worker's host (`login`, ''
+    for none). The launch gets a copy of the file under the same name in its state directory,
+    and the worker writes a refreshed copy back as `Backend.read_login` lets it."""
 
     install: tuple[str, ...] = ()
     env: tuple[tuple[str, str], ...] = ()
     names: tuple[str, ...] = ()
+    login: str = ""
+
+
+@dataclass(frozen=True)
+class Login:
+    """What a login file of a coding agent names (`Backend.read_login`): the account it signs in
+    as (None when the file names none) and when it was last refreshed or expires, as a number
+    that a refresh makes larger (milliseconds since the epoch)."""
+
+    account: str | None
+    fresh: int
 
 
 @dataclass(frozen=True)

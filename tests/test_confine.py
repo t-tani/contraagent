@@ -116,11 +116,17 @@ def test_check_refuses_a_route_that_cannot_run_confined(tmp_path: Path):
     assert "cannot run confined" not in said
 
 
-def test_check_refuses_a_login_and_the_host_s_own_credential(tmp_path: Path):
+def test_check_accepts_a_login_and_refuses_the_host_s_own_identity(tmp_path: Path):
     workers = {"box": {"command": ["true"]}}
     said = _check(tmp_path, {"fix": {"agent": "stub", "worker": "box", "confinement": {}}}, workers)
-    assert "its credential ambient is the worker host's own setup" in said
-    assert "give the kind an api_key, oauth_token, gateway, bedrock or vertex credential" in said
+    assert "credential" not in said
+    login = {"login": {"type": "subscription"}}
+    said = _check(tmp_path, {"fix": {"agent": "stub", "worker": "box", "credential": "login", "confinement": {}}}, workers, login)
+    assert "credential" not in said
+    identity = {"wif": {"type": "workload_identity", "federation_rule_id": "r", "organization_id": "o", "identity_token_file": "/t"}}
+    said = _check(tmp_path, {"fix": {"agent": "stub", "worker": "box", "credential": "wif", "confinement": {}}}, workers, identity)
+    assert "its credential wif is the worker host's own identity, which no launch sees" in said
+    assert "give the kind an api_key, oauth_token, gateway, bedrock, vertex, subscription or ambient credential" in said
 
 
 def test_check_refuses_changes_a_confined_agent_could_not_make_or_that_reach_git(tmp_path: Path):

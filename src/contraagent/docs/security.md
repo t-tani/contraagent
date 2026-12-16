@@ -225,6 +225,10 @@ shell command, a stdio MCP server, a hook and contraagent's own stop hook.
   agent's own files there, and the copy that a later round of the same session reuses: the
   files the run sends it and the directories a plan mounts writable. A launch that left a
   link where the worker reads or writes fails, and no file of the worker changes.
+- A launch on a login gets a copy of the login's file. The worker writes the copy back over
+  its own login only when the copy is a login of the same account, newer than the worker's,
+  as a refresh makes it. It keeps its own login, byte for byte, in any other case, and the
+  launch's record says why.
 - A launch's record says that its confinement held only when its coding agent started under
   the plan, each of its processes got past the plan's start, and each read-only file is as
   the run sent it.
@@ -253,8 +257,11 @@ A confinement does not promise the rest:
 
 - What a launch can read, it can send to its model's provider and to any name the
   confinement lists. Only what it does not see stays secret.
-- The credential a launch uses can be read inside the launch. Use a key that can be revoked,
-  or a gateway with a short-lived token.
+- The credential a launch uses can be read inside the launch, a copy of a login among them.
+  Use a key that can be revoked, or a gateway with a short-lived token.
+- The worker judges a copy of a login by the account its file names, and does not ask the
+  provider. A refresh inside a launch whose copy the worker does not write back can leave the
+  worker's login signed out; sign in on the worker again.
 - A fault of the kernel breaks every namespace. For a stronger boundary, run the worker in a
   virtual machine; the confinement still applies inside it.
 - A launch may use all the processor time, memory and disk of the worker's host.
