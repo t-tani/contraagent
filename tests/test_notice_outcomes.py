@@ -315,12 +315,15 @@ def closing_fails(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Every append of a `closed` row of a notices log fails, as on a full disk; the logs it was
     refused for."""
     refused: list[str] = []
+    real = notices._append
 
-    def close(log):
-        refused.append(str(log))
-        raise OSError(28, "No space left on device")
+    def append(log, row):
+        if row.get("closed") is True:
+            refused.append(str(log))
+            raise OSError(28, "No space left on device")
+        real(log, row)
 
-    monkeypatch.setattr(notices, "close", close)
+    monkeypatch.setattr(notices, "_append", append)
     return refused
 
 

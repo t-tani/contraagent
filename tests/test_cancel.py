@@ -350,13 +350,16 @@ def test_a_cancelled_python_task_reading_its_notices_ends_although_its_closed_ro
     from contraagent._internal.runs import notices
 
     refused: list[str] = []
+    real = notices._append
 
-    def full(log):
-        refused.append(str(log))
-        raise OSError(errno.ENOSPC, "No space left on device")
+    def full(log, row):
+        if row.get("closed") is True:
+            refused.append(str(log))
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real(log, row)
 
     if not closes:
-        monkeypatch.setattr(notices, "close", full)
+        monkeypatch.setattr(notices, "_append", full)
 
     @python_task(emits=Seen)
     def listens() -> int:

@@ -1573,11 +1573,13 @@ class Run:
         """The task was queued: a new life of its notices begins when the one before it ended
         (`runs.notices.reopen`), so a notice sent while the task is queued is held for it, after the
         `closed` row the run could not write as the life before it ended (`_unclosed`). A log that
-        cannot be reopened is said and counted (`_never_fails`)."""
+        cannot be reopened is said and counted (`_never_fails`), and the run no longer holds the end
+        in memory: the task runs in the life the file holds, its answers and its notices go on."""
         log = notices.path_of(self.dir, task.key)
+        ended = task.key in self._unclosed
+        self._unclosed.pop(task.key, None)  # the new life goes on, whether or not its row is written
         with self._never_fails(layout.NOTICES, task.key, log):
-            notices.reopen(log, ended=task.key in self._unclosed)
-            self._unclosed.pop(task.key, None)
+            notices.reopen(log, ended=ended)
 
     def _begin_life(self, task: Task) -> None:
         """The task starts, and no life of its emitted rows began in this invocation: when its

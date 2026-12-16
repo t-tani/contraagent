@@ -1046,10 +1046,10 @@ def install(rec: Recorder) -> None:
 
     for name in ("close", "reopen", "end_line"):
 
-        def changing(log: Any, real: Any = getattr(notices_log, name), name: str = name) -> Any:
+        def changing(log: Any, *, real: Any = getattr(notices_log, name), name: str = name, **kwargs: Any) -> Any:
             with rec.write("notices", key=keyed(log, "notices"), what=name):
                 try:
-                    return real(log)
+                    return real(log, **kwargs)
                 except OSError:
                     if name == "close" and rec.current is not None:
                         rec.current.outside.append(NOT_CLOSED)
