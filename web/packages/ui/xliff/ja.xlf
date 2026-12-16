@@ -3622,6 +3622,16 @@
   <note from="lit-localize">A cost: no agent session reported one</note>
   <target>未報告</target>
 </trans-unit>
+<trans-unit id="s9f4bfdc549ba40da">
+  <source>id <x id="0" equiv-text="${id}"/></source>
+  <note from="lit-localize">The id flow code gave a notice (Pending.notify(id=))</note>
+  <target>ID <x id="0" equiv-text="${id}"/></target>
+</trans-unit>
+<trans-unit id="s1b12c98edbb0a4cc">
+  <source>id reused</source>
+  <note from="lit-localize">Why a notice was not sent: in the same run of the task, flow code had sent a notice of the same id with another text</note>
+  <target>ID の重複</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

@@ -3601,6 +3601,11 @@ export type components = {
              */
             sender: "person" | "flow";
             /**
+             * Id
+             * @description the id flow code gave it (`Pending.notify(id=)`); null for a notice with none
+             */
+            id?: string | null;
+            /**
              * Life
              * @description the life of the task it was sent or refused in, from 0
              */
@@ -3617,7 +3622,7 @@ export type components = {
             handed?: components["schemas"]["NoticeHanding"][];
             /**
              * Refused
-             * @description why it was not sent: `ended`, the task's life had ended; `full`, the life held `max_notices` notices; `long`, it was longer than `max_notice_length`; null for a notice sent
+             * @description why it was not sent: `ended`, the task's life had ended; `full`, the life held `max_notices` notices; `long`, it was longer than `max_notice_length`; `reused`, the life held a notice of its id with another text; null for a notice sent
              */
             refused?: ("ended" | "full" | "long" | "reused") | null;
             /**
@@ -3625,6 +3630,11 @@ export type components = {
              * @description a refused text's whole length in characters, when `text` holds only its first ones
              */
             length?: number | null;
+            /**
+             * Outcome
+             * @description of a notice of flow code, what became of it, as `SentNotice.outcome()` gives it: `handed` once a session of the task took it, `untaken` once its life ended before any session took it, or its refusal; null while neither happened, and for a person's notice
+             */
+            outcome?: ("handed" | "untaken" | "ended" | "full" | "long" | "reused") | null;
         };
         /**
          * TaskNotices

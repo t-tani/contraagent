@@ -163,7 +163,7 @@ export const taskViewStyles = css`
   }
 
   /* The notices: a short timeline in the rest about the task, a notice its text (two lines at most, the time at the end of
-     the first), then who sent it and what became of it, its mark in its status colour. */
+     the first), then who sent it, its id and what became of it, its mark in its status colour. */
   .notices { margin-top: 10px; }
   .notices .nh { margin: 0 0 2px; font-size: var(--font-size-xs); font-weight: 600; color: var(--text-2); }
   .ntl { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
@@ -174,6 +174,7 @@ export const taskViewStyles = css`
   .nt .nat { flex: none; }
   .nt .meta { font-variant-numeric: tabular-nums; }
   .nt .mk { font-weight: 700; }
+  .nt .nid { overflow-wrap: anywhere; }
   .nt[data-state='handed'] .mk { color: var(--status-done); }
   .nt[data-state='refused'] .mk { color: var(--status-failed); }
   .nt[data-state='refused'] .ntext { color: var(--text-2); }

@@ -1723,8 +1723,8 @@ def emitted_lives(rows: Iterable[emitted.Began | emitted.Emitted | emitted.Ended
 def notice_timeline(log: notices.NoticeLog) -> list[dict[str, Any]]:
     """A task's notices log as one list in the order of the log (`api.TaskNotice`): each
     notice sent, with the sessions it was handed to, and each refused notice of flow code at
-    its place among them; but the answers, sent or refused, which are their questions'
-    (`ask_timeline`)."""
+    its place among them, a notice of flow code with its outcome (`NoticeLog.outcome`); but the
+    answers, sent or refused, which are their questions' (`ask_timeline`)."""
     handed: dict[int, list[dict[str, Any]]] = {}
     for h in log.handings:
         for n in h.numbers:
@@ -1736,13 +1736,13 @@ def notice_timeline(log: notices.NoticeLog) -> list[dict[str, Any]]:
         place = len(log.notices) if n is None else n.number
         while i < len(refused) and refused[i].sent_before <= place:
             r = refused[i]
-            out.append(
-                {"number": None, "text": r.text, "sender": "flow", "life": r.life, "at": r.at, "refused": r.reason, "length": r.length}
-            )
+            refusal = {"refused": r.reason, "length": r.length, "outcome": log.outcome(r.reason)}
+            out.append({"number": None, "text": r.text, "sender": "flow", "id": r.id, "life": r.life, "at": r.at, **refusal})
             i += 1
         if n is not None and n.answers is None:
-            sent = {"number": n.number, "text": n.text, "sender": n.sender, "life": n.life, "at": n.at}
-            out.append({**sent, "handed": handed.get(n.number, [])})
+            sent = {"number": n.number, "text": n.text, "sender": n.sender, "id": n.id, "life": n.life, "at": n.at}
+            outcome = log.outcome(n.number) if n.sender == "flow" else None
+            out.append({**sent, "handed": handed.get(n.number, []), "outcome": outcome})
     return out
 
 

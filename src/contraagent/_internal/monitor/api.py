@@ -62,6 +62,7 @@ from contraagent._internal.execution.schemas import JournalRow, PlanRow, QuotaRe
 from contraagent._internal.routing.preflight import PreflightRecord
 from contraagent._internal.routing.quota import QuotaCap
 from contraagent._internal.runs.notices import NoValue as AnswerNoValue
+from contraagent._internal.runs.notices import Outcome as NoticeOutcome
 from contraagent._internal.runs.notices import Refusal as NoticeRefusal
 from contraagent._internal.runs.notices import Sender as NoticeSender
 
@@ -1005,15 +1006,23 @@ class TaskNotice(Closed):
     number: int | None = Field(description="its number, from 0 in the order sent; null for a refused one")
     text: str = Field(description="its text; of a refused one longer than the cap, its first characters (`length`)")
     sender: NoticeSender = Field(description="who sent it: `person` (`contraagent notice send`) or `flow` (`Pending.notify`)")
+    id: str | None = Field(None, description="the id flow code gave it (`Pending.notify(id=)`); null for a notice with none")
     life: int = Field(description="the life of the task it was sent or refused in, from 0")
     at: str = Field(description="when it was sent or refused (ISO 8601); empty when its line records no time")
     handed: list[NoticeHanding] = Field(default_factory=list, description="each session it was handed to, in the order handed")
     refused: NoticeRefusal | None = Field(
         None,
         description="why it was not sent: `ended`, the task's life had ended; `full`, the life held `max_notices` notices; "
-        "`long`, it was longer than `max_notice_length`; null for a notice sent",
+        "`long`, it was longer than `max_notice_length`; `reused`, the life held a notice of its id with another text; "
+        "null for a notice sent",
     )
     length: int | None = Field(None, description="a refused text's whole length in characters, when `text` holds only its first ones")
+    outcome: NoticeOutcome | None = Field(
+        None,
+        description="of a notice of flow code, what became of it, as `SentNotice.outcome()` gives it: `handed` once a session "
+        "of the task took it, `untaken` once its life ended before any session took it, or its refusal; null while neither "
+        "happened, and for a person's notice",
+    )
 
 
 class AnswerHanding(Closed):

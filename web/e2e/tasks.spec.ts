@@ -119,12 +119,14 @@ test("a task's emitted rows have a view of their own, and the notices sent to it
   await expect(rows).toHaveCount(3);
   await expect(rows.first().locator('td').nth(1)).toHaveText('f3');
   await expect(view.locator('.erows thead th')).toHaveText(['#Number', 'id', 'where', 'summary', 'Emitted at']);
-  // Two lines a notice: the person's was handed after a turn; the flow's came after the survey ended.
+  // Two lines a notice: the person's was handed after a turn; the flow's, of the id of the finding, came after the survey ended.
   const notices = view.locator('.notices .nt');
   await expect(view.locator('.notices .nh')).toHaveText('2 notices');
   await expect(notices.nth(0).locator('.nfrom')).toContainText('From a person');
+  await expect(notices.nth(0).locator('.nid')).toHaveCount(0);
   await expect(notices.nth(0).locator('.nout')).toContainText('✓ handed after tool calls');
   await expect(notices.nth(1).locator('.nfrom')).toContainText('From flow code');
+  await expect(notices.nth(1).locator('.nid')).toHaveText('id f2');
   await expect(notices.nth(1).locator('.nout')).toHaveText('✕ not sent | task ended');
   // A task that emits no rows and was sent no notice shows neither.
   await page.goto('/?run=survey&tab=stream&key=verify-f1');

@@ -7089,6 +7089,18 @@
             "title": "Sender",
             "description": "who sent it: `person` (`contraagent notice send`) or `flow` (`Pending.notify`)"
           },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id",
+            "description": "the id flow code gave it (`Pending.notify(id=)`); null for a notice with none"
+          },
           "life": {
             "type": "integer",
             "title": "Life",
@@ -7123,7 +7135,7 @@
               }
             ],
             "title": "Refused",
-            "description": "why it was not sent: `ended`, the task's life had ended; `full`, the life held `max_notices` notices; `long`, it was longer than `max_notice_length`; null for a notice sent"
+            "description": "why it was not sent: `ended`, the task's life had ended; `full`, the life held `max_notices` notices; `long`, it was longer than `max_notice_length`; `reused`, the life held a notice of its id with another text; null for a notice sent"
           },
           "length": {
             "anyOf": [
@@ -7136,6 +7148,26 @@
             ],
             "title": "Length",
             "description": "a refused text's whole length in characters, when `text` holds only its first ones"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "handed",
+                  "untaken",
+                  "ended",
+                  "full",
+                  "long",
+                  "reused"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome",
+            "description": "of a notice of flow code, what became of it, as `SentNotice.outcome()` gives it: `handed` once a session of the task took it, `untaken` once its life ended before any session took it, or its refusal; null while neither happened, and for a person's notice"
           }
         },
         "additionalProperties": false,

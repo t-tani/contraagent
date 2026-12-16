@@ -67,22 +67,37 @@ export function handedText(point: string): string {
   }
 }
 
+/** The id flow code gave a notice: `id review-1`. */
+export const noticeIdText = (id: string): string => msg(str`id ${id}`, { desc: 'The id flow code gave a notice (Pending.notify(id=))' });
+
+/** Where a notice's id comes from, as its tooltip names it. */
+export const noticeIdTip = (): string => 'Pending.notify(id=)';
+
 /** A notice no session was handed: one the task may still be handed (`pending`), or not. */
 export const notHandedText = (pending: boolean): string => (pending ? msg('not handed yet') : msg('not handed'));
 
 /** The sessions a notice was handed to past the first: `+1`. */
 export const handedMore = (n: number): string => msg(str`+${n}`);
 
-/** Why a notice of flow code was not sent, after the state: `not sent | task ended`. */
-export function refusedText(reason: NoticeRefusal): string {
-  const why =
-    reason === 'ended'
-      ? msg('task ended', { desc: 'Why a notice was not sent: its task had ended' })
-      : reason === 'full'
-        ? msg('notice limit', { desc: 'Why a notice was not sent: the task had as many notices as its kind allows' })
-        : msg('length limit', { desc: 'Why a notice was not sent: it was longer than its kind allows' });
-  return facts(msg('not sent', { desc: 'A notice of flow code that was refused' }), why);
+/** Why a notice of flow code was not sent, in words. */
+function refusalText(reason: NoticeRefusal): string {
+  switch (reason) {
+    case 'ended':
+      return msg('task ended', { desc: 'Why a notice was not sent: its task had ended' });
+    case 'full':
+      return msg('notice limit', { desc: 'Why a notice was not sent: the task had as many notices as its kind allows' });
+    case 'long':
+      return msg('length limit', { desc: 'Why a notice was not sent: it was longer than its kind allows' });
+    case 'reused':
+      return msg('id reused', {
+        desc: 'Why a notice was not sent: in the same run of the task, flow code had sent a notice of the same id with another text',
+      });
+  }
 }
+
+/** Why a notice of flow code was not sent, after the state: `not sent | task ended`. */
+export const refusedText = (reason: NoticeRefusal): string =>
+  facts(msg('not sent', { desc: 'A notice of flow code that was refused' }), refusalText(reason));
 
 /** The cap behind a refusal, as its tooltip names it. */
 export const refusedTip = (reason: NoticeRefusal): string =>

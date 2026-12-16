@@ -837,6 +837,38 @@ def test_the_run_feed_sends_a_notice_refused_to_a_task_that_ended(demo_runs, tmp
     assert dict((name, size) for _, name, size in stopped._task_logs("docs")) == before  # the plan alone says when to look
 
 
+def test_a_notice_of_flow_code_carries_its_id_and_what_became_of_it(demo_runs, tmp_path):
+    """Each notice of flow code carries the id it was given and its outcome as `SentNotice.outcome()`
+    reads it: `handed` once a session took it, `untaken` once its life ended first, its refusal (an
+    id sent again with another text, `reused`), null while its life goes on; a person's has none."""
+    shutil.copytree(demo_runs / "docs", tmp_path / "docs")
+    run, key = tmp_path / "docs", "summarize-alpha"
+    log = run / "notices" / f"{key}.jsonl"
+    log.parent.mkdir(exist_ok=True)
+    log.write_text(
+        _lines(
+            {"sent": "Look at f1.", "sender": "flow", "id": "f1"},
+            {"sent": "Look at the tests too."},
+            {"refused": "reused", "text": "Look at f2.", "id": "f1"},
+            {"sent": "Stop after f2.", "sender": "flow"},
+            {"handed": [1, 2], "session": "0.a1", "point": "turn"},
+            {"closed": True},
+            {"reopened": True},
+            {"sent": "Look at f1.", "sender": "flow", "id": "f1"},
+        ),
+        newline="\n",
+    )
+    detail = json.loads(client_for(Monitor(tmp_path)).get(f"/api/runs/docs/task/{key}").text)
+    assert [(n["number"], n["sender"], n["life"], n["id"], n["outcome"]) for n in detail["notices"]] == [
+        (0, "flow", 0, "f1", "untaken"),
+        (1, "person", 0, None, None),
+        (None, "flow", 0, "f1", "reused"),
+        (2, "flow", 0, None, "handed"),
+        (3, "flow", 1, "f1", None),
+    ]
+    assert detail["notices"][2]["refused"] == "reused"
+
+
 def test_a_task_detail_is_one_task_key(demo_runs):
     """Two passes of one task are two tasks: review-gamma's detail holds none of review-gamma~2's rows."""
     mon = Monitor(demo_runs)

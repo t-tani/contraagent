@@ -528,6 +528,32 @@ describe('ca-task-view', () => {
     el.remove();
   });
 
+  it('shows the id flow code gave a notice, and what became of it as flow code reads it, while the run goes on', async () => {
+    const notice = (n: Partial<TaskNotice>): TaskNotice => ({ number: 0, text: '', sender: 'flow', life: 0, at: '', handed: [], ...n });
+    const notices = [
+      notice({ text: 'Look at f1.', id: 'f1-hint', outcome: 'untaken' }),
+      notice({ number: null, text: 'Look at f2.', id: 'f1-hint', refused: 'reused', outcome: 'reused' }),
+      notice({ number: 1, text: 'Stop after f3.', outcome: null }),
+      notice({ number: 2, text: 'Look at the tests too.', sender: 'person' }),
+    ];
+    const plan = { nodes: [{ key: 'review-a', kind: 'review', unit: 'a', after: [], state: 'running' }], groups: [] } as unknown as Plan;
+    const { client } = fakeClient({ 'review-a': { ...review, rows: [], notices } });
+    const el = await view({ client, taskKey: 'review-a', plan, live: true });
+    const items = [...root(el).querySelectorAll('.notices .nt')];
+    expect(items.map((li) => li.getAttribute('data-state'))).toEqual(['waiting', 'refused', 'waiting', 'waiting']);
+    // A decided outcome holds while the task goes on: its life ended before a session took it. An id flow code reused
+    // with another text is its own refusal, never a length limit.
+    expect(items.map((li) => text(li.querySelector('.nl')))).toEqual([
+      'From flow code | id f1-hint | ◌ not handed',
+      'From flow code | id f1-hint | ✕ not sent | id reused',
+      'From flow code | ◌ not handed yet',
+      'From a person | ◌ not handed yet',
+    ]);
+    expect(items[1]!.querySelector('.nid')?.getAttribute('title')).toBe('Pending.notify(id=)');
+    expect(items[2]!.querySelector('.nid')).toBeNull();
+    el.remove();
+  });
+
   it('shows the questions it asked on a view of their own, the newest first, each with its answer and when a session was handed it', async () => {
     const at = (s: number) => `2026-10-11T00:00:0${s}`;
     const ask = (number: number, answer: TaskAsk['answer']): TaskAsk => ({

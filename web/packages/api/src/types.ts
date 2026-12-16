@@ -107,8 +107,13 @@ export type TaskNotice = S['TaskNotice'];
 export type NoticeHanding = S['NoticeHanding'];
 /** Who sent a notice: a person (`contraagent notice send`) or flow code (`Pending.notify`). */
 export type NoticeSender = TaskNotice['sender'];
-/** Why a notice of flow code was refused: the task's life ended, it held the most notices, or the text was too long. */
+/**
+ * Why a notice of flow code was refused: the task's life ended, it held the most notices, the text was too long, or
+ * the life held a notice of its id with another text.
+ */
 export type NoticeRefusal = NonNullable<TaskNotice['refused']>;
+/** What became of a notice of flow code: a session took it, its life ended first, or its refusal. */
+export type NoticeOutcome = NonNullable<TaskNotice['outcome']>;
 /** A question a task's coding agent asked flow code while it ran, with its answer; null while none was sent. */
 export type TaskAsk = S['TaskAsk'];
 /** The answer to a question: flow code's value, the run's with no value, or one refused, with each session it was handed to. */

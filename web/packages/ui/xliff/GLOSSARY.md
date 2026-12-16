@@ -124,8 +124,9 @@ wherever the UI shows a state or a count to the reader.
 | First run / Resumed run (the rows or notices of one start of the run that ran the task; Resumed run also heads the part of an arrival order a resume chose anew) | 初回 / 再開後 |
 | notice (text sent to a task while it is queued or runs) / N notices | 通知 / 通知 N 件 |
 | From a person / From flow code (who sent a notice; never 送信, as one of flow code may not be sent) | 手動 / フロー |
-| handed (a session of the task took a notice): with the prompt, with the next round's prompt, after tool calls, as the agent was about to stop, as the task asked / not handed yet / not handed | 配信（「伝達」「渡した」と書かない）: 最初のプロンプトで配信, 次のラウンドのプロンプトで配信, ツール呼び出し後に配信, 停止直前に配信, タスクが読み取り / 配信待ち / 未配信 |
-| not sent (a notice of flow code refused by a cap, or after the task ended) \| task ended, notice limit, length limit | 未送信（「拒否」と書かない） \| タスク終了済み, 件数の上限, 長さの上限 |
+| handed (a session of the task took a notice): with the prompt, with the next round's prompt, after tool calls, as the agent was about to stop, as the task asked / not handed yet / not handed (also a notice of flow code whose life ended first, `untaken`) | 配信（「伝達」「渡した」「受け取り」と書かない: 受け取るのはフロー呼び出し）: 最初のプロンプトで配信, 次のラウンドのプロンプトで配信, ツール呼び出し後に配信, 停止直前に配信, タスクが読み取り / 配信待ち / 未配信 |
+| not sent (a notice of flow code refused by a cap, after the task ended, or for an id its run of the task gave another text) \| task ended, notice limit, length limit, id reused | 未送信（「拒否」と書かない） \| タスク終了済み, 件数の上限, 長さの上限, ID の重複 |
+| id `x` (the id flow code gave a notice) | ID `x`（「識別子」と書かない: ホスト ID と同じ ID） |
 | arrival order (the order in which a flow call received the emitted rows and results of several tasks) / emitted row N, result (its items) | 受け取った順（「届いた順」「到着順」と書かない） / 途中結果 #N, 最終結果（a task's outcome is 結果: not here） |
 | Models (a run's use of each model, `Plan.models`), Share, Measure, Other models (the models past the sixth colour, folded into one part of the bar) | モデル別の内訳, 割合, 指標, その他のモデル |
 | identity (the credential an attempt authenticated as) | 認証情報 |
