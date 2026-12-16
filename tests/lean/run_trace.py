@@ -2033,10 +2033,12 @@ class Settled:
     of the attempts before the last of one running period), and the writes that are of no step
     of the description (`outside`).
 
-    `less`: of each key, how many rows the journal gained between the pass that started its task
-    and the marker the runner's thread wrote as the task began to run, which the description writes
-    in that pass: the marker's place is compared less those rows (`lean/README.md`, "What stays
-    outside the proofs").
+    `less`: of each invocation, as it ended, and of each key, how many rows the journal gained
+    between the pass that started its task and the marker the runner's thread wrote as the task
+    began to run, which the description writes in that pass: the marker the key held then is
+    compared less those rows (`lean/README.md`, "What stays outside the proofs"). It is of the
+    last marker written up to that end, so a later invocation's start of the task does not change
+    what an earlier one's end is compared with.
     """
 
     def __init__(self, trace: RunTrace) -> None:
@@ -2044,7 +2046,8 @@ class Settled:
         self.steps: list[Step] = []
         self.left_out: set[str] = set()
         self.outside: list[str] = list(trace.outside)
-        self.less: dict[str, int] = {}
+        self.less: list[dict[str, int]] = []
+        self._less: dict[str, int] = {}  # of the last marker of each key the runner's thread wrote
         pending: dict[str, list[Step]] = {}
         aborted: Step | None = None
         # The teardown's writes of each invocation (the notices logs it closes): the resume that
@@ -2060,6 +2063,7 @@ class Settled:
                 continue
             if step.op == "end":
                 self.torn.append(torn)
+                self.less.append(dict(self._less))
             if step.op == "resume" and step.of.get("aborted"):
                 aborted = step
                 continue
@@ -2098,7 +2102,7 @@ class Settled:
             target = self.steps[started] if started is not None else None
             if started is not None:  # the rows the journal gained since the pass that started the task
                 gained = sum(len(s.delta["journal"]) for s in self.steps[started + 1 :])
-                self.less[step.of.get("key", "")] = gained
+                self._less[step.of.get("key", "")] = gained
                 target.less[step.of.get("key", "")] = gained
         elif of == "spend":
             key = step.of.get("key")
@@ -2271,7 +2275,7 @@ def differences(record: dict[str, Any], played: dict[str, Any]) -> list[str]:
         if len(out) > 12:
             return [*out, "..."]
     for n, (lean, code) in enumerate(zip(played["states"], record["states"], strict=False)):
-        out += [f"as invocation {n} ended: {d}" for d in _same_state(record, lean, code, unmarkable)]
+        out += [f"as invocation {n} ended: {d}" for d in _same_state(record, lean, code, record["less"][n], unmarkable)]
     return out
 
 
@@ -2286,7 +2290,9 @@ def _without(delta: dict[str, Any], keys: set[str]) -> dict[str, Any]:
     }
 
 
-def _same_state(record: dict[str, Any], lean: dict[str, Any], code: dict[str, Any], unmarkable: set[str] = frozenset()) -> list[str]:
+def _same_state(
+    record: dict[str, Any], lean: dict[str, Any], code: dict[str, Any], less: dict[str, int], unmarkable: set[str] = frozenset()
+) -> list[str]:
     left_out, kept = set(record["leftOut"]), record["kept"]
     out = []
     pairs = {
@@ -2298,11 +2304,7 @@ def _same_state(record: dict[str, Any], lean: dict[str, Any], code: dict[str, An
         "cancels": (lean["cancelRows"], code["cancels"]),
         "inflight": (
             {k: v for k, v in lean["inflight"] if k not in unmarkable},
-            {
-                k: _place(kept, v) - record.get("less", {}).get(k, 0)
-                for k, v in code["inflight"].items()
-                if k not in unmarkable and isinstance(v, int)
-            },
+            {k: _place(kept, v) - less.get(k, 0) for k, v in code["inflight"].items() if k not in unmarkable and isinstance(v, int)},
         ),
         "spent": (lean["spent"], code["spent"]),
         "held": (dict(lean["held"]), code["held"]),
