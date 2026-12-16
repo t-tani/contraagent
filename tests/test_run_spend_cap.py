@@ -5,7 +5,9 @@ needs, runs under a cost cap no larger than its reservation, and is settled afte
 run spent its cap, no round launches, and the tasks not yet run are deferred (`run_spend`)."""
 
 import json
+import os
 import random
+import sys
 import threading
 import time
 
@@ -13,8 +15,10 @@ import pytest
 from pydantic import BaseModel
 
 from contraagent import ConfigError, ContraagentError, Pipeline, PipelineConfig, RoutingError, Task, TaskDeferred, agent_task, python_task
-from contraagent._internal.backends.launch import RunSpend, Spend, spending
+from contraagent._internal.backends import live_processes, process
+from contraagent._internal.backends.launch import Launch, RunSpend, Spend, spending
 from contraagent._internal.contracts.calls import cost_words
+from contraagent._internal.contracts.contract import run_checked
 from contraagent._internal.dispatch.records import Rest
 from contraagent._internal.execution.run import Run
 from contraagent._internal.execution.schemas import SpendLogRow
@@ -718,6 +722,71 @@ def test_a_round_whose_coding_agent_reported_no_cost_is_charged_its_reservation(
     runner(tmp_path, Priced(cost=None), uncapped).run(Task("k", key="u"))
     assert uncapped.spent == 0
     assert [{k: v for k, v in r.items() if k != "at"} for r in rows_of(uncapped.log)] == [{"key": "u", "charged": 0.0, "unknown": True}]
+
+
+class NotSpawned(Backend):
+    """A coding agent whose launches go through `run_process`, which refuses them before any
+    process starts while the run is stopping."""
+
+    drivable_model_chain = False
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.name = self.binary = "claude"
+        self.started = 0
+
+    def argv(self, launch):
+        return [sys.executable, "-c", "pass"]
+
+    def env(self, launch):
+        return {}
+
+    def run(self, launch):
+        process.run_process(self.argv(launch), {}, launch)
+        self.started += 1
+        raise AssertionError("the run is stopping: no process starts")
+
+
+def test_a_round_whose_launch_started_no_process_is_charged_nothing(tmp_path):
+    # A launch refused before its process started ran nothing: a known 0, not its reservation.
+    run_spend = RunSpend(cap=10.0, log=tmp_path / "spend.jsonl")
+    spend = Spend(run=run_spend, key="t")
+    launch = Launch(prompt="p", cwd=str(tmp_path), limits=Limits(max_budget_usd=4.0))
+    agent = NotSpawned()
+    live_processes.refuse_launches()
+    try:
+        with pytest.raises(process.NotStarted):
+            run_checked(agent, launch, [], 0, spend=spend)
+    finally:
+        live_processes.allow_launches()
+    assert agent.started == 0 and run_spend.held == {} and run_spend.spent == 0 and spend.spent == 0
+    assert [{k: v for k, v in r.items() if k != "at"} for r in rows_of(run_spend.log)] == [
+        {"key": "t", "reserved": 4.0},
+        {"key": "t", "charged": 0.0},
+    ]
+    assert spend_log.read(run_spend.log).spent == 0
+
+
+def test_once_the_run_is_stopping_no_later_hop_and_no_fresh_attempt_launches_and_a_refused_launch_costs_nothing(tmp_path):
+    # Claude Code's own `run`: a launch refused before its process started is `launch_failed`, of cost 0.
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    script = bindir / "claude"
+    script.write_text(f"#!{sys.executable}\nimport sys; sys.exit(1)\n")
+    script.chmod(0o755)
+    agent = ClaudeBackend(base_env={"PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}"})
+    run_spend = RunSpend(cap=100.0, log=tmp_path / "spend.jsonl")
+    router = Router(Route("claude", "m1"), (Route("claude", "m2"),))
+    live_processes.refuse_launches()
+    try:
+        result = RetryingRunner(runner(tmp_path, agent, run_spend, router=router, retries=2)).run(Task("k", key="t"))
+    finally:
+        live_processes.allow_launches()
+    assert result.stop == Stop.LAUNCH_FAILED.value and not result.retryable
+    assert len(result.hops) == 1  # one launch: no later hop, no fresh attempt
+    charged = [r for r in rows_of(run_spend.log) if "charged" in r]
+    assert [(r["charged"], r.get("unknown", False)) for r in charged] == [(0.0, False)]
+    assert run_spend.spent == 0 and result.launch_result is not None and result.launch_result.cost_usd == 0
 
 
 # --- the config and the refusals --------------------------------------------

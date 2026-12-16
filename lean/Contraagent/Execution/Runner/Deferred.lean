@@ -361,7 +361,7 @@ theorem choose_deferral (cfg : RouterConfig) (out : HopOutside) (s : RouterState
     rw [picked] at same
     dsimp only at same
     rw [← same]
-    have first : (if out.cancelled = true then ({} : Walk).last else none) = none := by
+    have first : (if (out.cancelled || out.stopping) = true then ({} : Walk).last else none) = none := by
       split <;> rfl
     simp only [first]
     cases route with

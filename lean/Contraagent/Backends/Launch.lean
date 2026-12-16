@@ -27,7 +27,9 @@ reported it cost (`settle`).
 
 A launch round reports what it cost, or reports no cost (`none`): a launch killed before its
 coding agent reported, a coding agent that raised, or one that reported a cost of 0 for tokens it
-used. Its cost is then not known, and it is not 0. A settle takes what the round reported: a cost
+used. Its cost is then not known, and it is not 0. A round whose launch started no process (the
+run is stopping, its task was cancelled, or its command could not start: `process.NotStarted`)
+ran nothing, and reports a cost of 0. A settle takes what the round reported: a cost
 is charged as it is, and a round whose cost is not known is charged the most it could cost but
 for one API call, the cost cap it ran under: the run its reservation (`RunSpend.charge`), 0 when it
 held none, and the task the same where the task's spend cap gave the cost cap

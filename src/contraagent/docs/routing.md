@@ -82,7 +82,8 @@ round reserves all that is left and launches under it. After the round, its rese
 released and the run is charged what the round cost. A round of unknown cost, such as one
 whose launch raised an exception after its coding agent may have run, is charged what it
 reserved, the most it could cost but for one API call, and its `charged` row in `spend.jsonl`
-says `"unknown": true`. A round that waits has not launched,
+says `"unknown": true`. A round whose launch started no process, such as one refused because
+the run is stopping, cost nothing and is charged 0. A round that waits has not launched,
 so `stall_s` does not count the wait, and a cancel of its task ends the wait. Each launch
 can go past its cost cap by what one API call costs, so the run can go past its cap by that
 much for each launch that runs at once. Across the invocations of the run, a launch that the
@@ -251,8 +252,9 @@ Any other failure of a launch (an error, a refusal, a timeout, an output still
 off-contract after its correction rounds, ...) moves only that task to the next hop; the
 next task still starts on the primary. Two failures do not move it: an input
 that is off-contract (nothing was launched) and a launch that ran as another
-identity than its credential (`credential_mismatch`). A launch ended by a signal
-(the run is stopping) does not either.
+identity than its credential (`credential_mismatch`). A launch ended by a signal does
+not either. Once the run's stop began (on SIGTERM or SIGINT), no task moves to a later hop
+and no fresh attempt follows: the attempt ends on its last launch.
 
 A failover hop can name the stops it is for (`stops`): the stops of an earlier hop's
 launch after which a task may take it. A hop without `stops` is for every stop. A task

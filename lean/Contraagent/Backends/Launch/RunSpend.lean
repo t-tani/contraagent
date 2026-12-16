@@ -360,6 +360,19 @@ theorem Steps.settle_last {δ : Cost} {m : Nat} {r t : RunSpend} (h : Steps δ m
   | reserve r t k n nonneg room _ ih => exact .reserve r _ k n nonneg room (ih held)
   | settle r t k a x c held' told' within' _ ih => exact .settle r _ k a x c held' told' within' (ih held)
 
+/-- The settle of a launch round that started no process (`process.NotStarted`), which reports a
+cost of 0: the run is charged nothing, and the round's reservation is no longer held. -/
+theorem settle_unstarted (r : RunSpend) (key : Key) :
+    (r.settle key (some 0)).spent = r.spent ∧ (r.settle key (some 0)).held = r.held.filter (·.1 != key) := by
+  simp [settle, charge]
+
+/-- Reservations and settles followed by the settle of a round that started no process: it truly
+cost 0, what it reports, so it is a step of `Steps` for any reservation and overshoot not below 0. -/
+theorem Steps.settle_unstarted {δ : Cost} {m : Nat} {r t : RunSpend} (h : Steps δ m r t) (key : Key) (amount : Cost)
+    (held : t.held.lookup key = some amount) (nonneg : 0 ≤ amount) (overshoot : 0 ≤ δ) :
+    Steps δ m r (t.settle key (some 0)) :=
+  h.settle_last key amount 0 (some 0) held (fun _ told => (Option.some.inj told).symm) (by cost_omega)
+
 /-- A reservation keeps every reservation not below 0, and raises what is committed to at most
 the cap and `δ` for each reservation then held, or leaves it as it was. -/
 theorem reserve_committed (r : RunSpend) (key : Key) (need : Option Cost) (cap δ : Cost)

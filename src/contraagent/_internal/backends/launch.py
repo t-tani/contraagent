@@ -201,7 +201,9 @@ class RunSpend:
     cap no larger, and is settled after it (`settle`): its reservation removed, its cost added
     to `spent`; a round whose cost is not known (its coding agent reported none, raised, or was
     killed before it reported) adds its reservation, the most it could cost but for one API
-    call. A round reserves `need` when it fits in `free`; else, while another round holds
+    call. A round whose launch started no process (`process.NotStarted`: the run is stopping,
+    its task was cancelled, or its command could not start) cost nothing, and is settled at 0.
+    A round reserves `need` when it fits in `free`; else, while another round holds
     a reservation, it waits until one is settled and asks again; else, with nothing held, all
     of `free` when there is some. With `free` 0 or less and nothing held the run spent its cap
     (`spent_out`), and no round of the invocation launches again. A coding agent reads its cost

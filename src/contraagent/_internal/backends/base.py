@@ -33,7 +33,15 @@ from typing import Any, Protocol
 
 from contraagent._internal.backends.credentials import Ambient, Credential, CredentialBinding, CredentialError
 from contraagent._internal.backends.launch import Launch, LaunchResult, Login, Needs, Stop
-from contraagent._internal.backends.process import LaunchError, Sink, SpawnRefused, confined_state, run_process, write_launch_marker
+from contraagent._internal.backends.process import (
+    LaunchError,
+    NotStarted,
+    Sink,
+    SpawnRefused,
+    confined_state,
+    run_process,
+    write_launch_marker,
+)
 from contraagent._internal.backends.refusal import Signals, quota_refusal
 from contraagent._internal.backends.wire import EventFold, LimitsWatch
 from contraagent._internal.dispatch.records import QuotaReading
@@ -416,7 +424,8 @@ class Backend(abc.ABC):
         try:
             _, stderr, exit_code, killed = self.exchange(launch, argv, env, fold, LimitsWatch(launch.limits, self.watched_limits, fold))
         except LaunchError as exc:
-            failed = self.launch_failed(launch, str(exc), argv=argv, started_at=started_at, t0=t0)
+            started = not isinstance(exc, NotStarted)
+            failed = self.launch_failed(launch, str(exc), argv=argv, started_at=started_at, t0=t0, started=started)
             # A command the operating system refuses fails the same way on every launch.
             failed.retryable = not isinstance(exc, SpawnRefused)
             return failed
@@ -436,9 +445,20 @@ class Backend(abc.ABC):
         return result
 
     def launch_failed(
-        self, launch: Launch, why: str, *, argv: list[str] | None = None, started_at: str = "", t0: float | None = None
+        self,
+        launch: Launch,
+        why: str,
+        *,
+        argv: list[str] | None = None,
+        started_at: str = "",
+        t0: float | None = None,
+        started: bool = False,
     ) -> LaunchResult:
-        """The result of a launch that never ran: `why` is its reason."""
+        """The result of a launch that failed before its coding agent ran to an end: `why` is
+        its reason. One that started no process (`started` False: a missing program, a launch
+        that could not be set up, one refused before its process started) cost nothing, and
+        its cost is 0; one whose process started may have run its coding agent, and its cost
+        is not known (None)."""
         return LaunchResult(
             label=launch.label,
             agent=self.name,
@@ -451,6 +471,7 @@ class Backend(abc.ABC):
             model=launch.model,
             credential=launch.credential.label,
             stderr_tail=why,
+            cost_usd=None if started else 0.0,
         )
 
     # --- what the CLI says about itself ---------------------------------------
