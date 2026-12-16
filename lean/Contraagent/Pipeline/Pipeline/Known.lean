@@ -11,7 +11,7 @@ row that a hook of the task appends in another process, so the run knows it only
 log: it reads a key's log to its end as it writes the notices it holds (`place`, at the task's
 start, end or deferral), as it sends a notice of flow code (`notify`), as it closes the log of a
 running task it cancels (`cancelOne`), and as the queue's poll reads it (`readNotices`). Each such
-read tells the driver of every notice whose outcome the run knows then (`FlowDriver.decided`), which
+read tells the driver of every notice whose outcome the run knows then (`FlowDriver._decided`), which
 ends every wait for it and gives the outcome to the flow code, as the item of an `Arrivals` that has
 it as a source (`Pipeline/Pipeline/Arrivals.lean`). A flow call awaits an outcome through the driver (`FlowDriver.awaitOutcome`),
 which waits only while the run does not know it.

@@ -41,8 +41,8 @@ from contraagent import Task, TaskDeferred, TaskFailed, TaskResult
 from contraagent._internal.dispatch import flow as flow_module
 from contraagent._internal.dispatch import result_or_raise
 from contraagent._internal.dispatch.flowloop import FlowTask
-from contraagent._internal.runs.arrivals import records
-from contraagent.engine import ArrivalItem, ArrivalRow, DeadlineMark, FlowDriver, NoticeMark, RecordedArrival
+from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, DeadlineMark, NoticeMark, RecordedArrival, records
+from contraagent.engine import FlowDriver
 
 FILE = Path(__file__).with_name("flow_scenarios.jsonl")
 #: What `lake exe contraagent-lean` is asked to play.
@@ -143,6 +143,34 @@ def live_mark(key: str, row: int | None) -> str | int:
     return f"attempt-{number}" if row is None else 1000 + number
 
 
+class _ScenarioRun(flow_module.NoRun):
+    """The run of a scenario: rows named by `Noted._row`, the records and the deadlines the
+    scenario gives, the items it records noted in `Noted.recorded`, the marks of
+    `Noted._marked`, and the scenario's clock."""
+
+    def __init__(self, driver: Noted, records: dict[tuple[str, int], list[Any]], deadlines: dict[tuple[str, int], datetime]) -> None:
+        super().__init__()
+        self._driver, self._records, self._deadlines = driver, records, deadlines
+
+    def row_value(self, key: str, number: int, /) -> Any:
+        return self._driver._row(key, number)
+
+    def recorded(self, call: str, number: int, /) -> Any:
+        return self._records.get((call, number), ())
+
+    def arrival(self, row: Any, /) -> None:
+        self._driver.recorded.append(row)
+
+    def mark_of(self, item: Any, /) -> Any:
+        return self._driver._marked(item)
+
+    def deadline_time(self, call: str, number: int, /) -> datetime | None:
+        return self._deadlines.get((call, number))
+
+    def now(self) -> datetime:
+        return at(self._driver.now)
+
+
 class Noted(FlowDriver):
     """A driver that notes each call made on it (`ops`) and what it answered (`answers`), and
     the rows it records of the items its `Arrivals` give (`recorded`)."""
@@ -168,18 +196,8 @@ class Noted(FlowDriver):
         self._skip_marks = skip_marks or {}
         # The scenarios' clock, which the run moves between two settles.
         self.now = 0
-        super().__init__(
-            answer=self._answered,
-            past_grace=self._past,
-            replay=replay,
-            on_give=self._given,
-            row_value=self._row,
-            records=records,
-            on_arrival=self.recorded.append,
-            mark_of=self._marked,
-            deadlines=deadlines,
-            clock=lambda: at(self.now),
-        )
+        super().__init__(answer=self._answered, past_grace=self._past, replay=replay, on_give=self._given)
+        self._in_run(_ScenarioRun(self, records or {}, deadlines or {}))
 
     def waiting(self) -> list[int]:
         """The ids of the `Arrivals` whose flow code waits."""
@@ -240,9 +258,9 @@ class Noted(FlowDriver):
         self.note("give", key, call=None)
         super()._give_row(key)
 
-    def emitted(self, key: str) -> None:
+    def _emitted(self, key: str) -> None:
         self.note("emitted", call=None, key=key)
-        super().emitted(key)
+        super()._emitted(key)
 
     def iterate(self, item: Any) -> Any:
         task = self._waits_for(item)
@@ -265,13 +283,13 @@ class Noted(FlowDriver):
         self.note("closeRows", rows=rows.id)
         super()._close_rows(rows)
 
-    def started(self, key: str) -> None:
+    def _started(self, key: str) -> None:
         self.note("started", call=None, key=key)
-        super().started(key)
+        super()._started(key)
 
-    def asked(self, key: str) -> bool:
+    def _asked(self, key: str) -> bool:
         at = self.note("asked", call=None, key=key)
-        unread = super().asked(key)
+        unread = super()._asked(key)
         self.answers[at] = unread
         return unread
 
@@ -301,17 +319,17 @@ class Noted(FlowDriver):
         super()._answer_question(key, number, answer)
         self.answers[at] = True
 
-    def waits_for_tasks(self) -> bool:
+    def _waits_for_tasks(self) -> bool:
         at = self.note("waitsForTasks", call=None, flag=bool(self._loop.ready()))
-        quiet = super().waits_for_tasks()
+        quiet = super()._waits_for_tasks()
         self.answers[at] = quiet
         return quiet
 
-    def closed(self, key: str, number: int) -> None:
+    def _closed(self, key: str, number: int) -> None:
         # The run's close answers as flow code does (`FlowDriverState.answer`).
-        accepted = number < self.asks_given(key) and (key, number) not in self._answered
+        accepted = number < self._asks_given_of(key) and (key, number) not in self._answered
         self.note("answer", accepted, call=None, key=key, question=number)
-        super().closed(key, number)
+        super()._closed(key, number)
 
     def _source(self, source: Any) -> dict[str, Any]:
         if isinstance(source, flow_module.EmittedRows):
@@ -324,7 +342,7 @@ class Noted(FlowDriver):
 
     def deadline(self, seconds: float) -> Any:
         call = self.current
-        fresh = call is None or (call.id, len(call._deadlines)) not in self._deadline_times
+        fresh = call is None or self._run.deadline_time(call.id, len(call._deadlines)) is None
         place = self.note("deadline", None, flag=fresh)
         made = super().deadline(seconds)
         self.answers[place] = made._number
@@ -342,7 +360,7 @@ class Noted(FlowDriver):
     def arrivals(self, *sources: Any) -> Any:
         call = self.current
         number = len(call._arrivals) if call is not None else 0
-        record = self._records.get((call.id, number), []) if call is not None else []
+        record = self._run.recorded(call.id, number) if call is not None else []
         spec = [self._source(source) for source in sources]
         oracle = [_item(item, mark, marked=True) for item, mark in record]
         at = self.note("arrivals", len(self._arrivals), sources=spec, oracle=oracle)
@@ -388,10 +406,10 @@ class Noted(FlowDriver):
         self.note("wait", task.key in self.done, key=task.key)
         return (yield from super()._waiting(item))
 
-    def follow_up(self, result: TaskResult, *, emitted: int = 0, asked: int = 0) -> list[Task]:
+    def _follow_up(self, result: TaskResult, emitted: int = 0, asked: int = 0) -> list[Task]:
         counts = {**({"emitted": emitted} if emitted else {}), **({"asked": asked} if asked else {})}
         self.note("result", call=None, key=result.task.key, stop=result.stop, **counts)
-        return super().follow_up(result, emitted=emitted, asked=asked)
+        return super()._follow_up(result, emitted, asked)
 
     def _task_done(self, call: Any, task: Any) -> None:
         if call.state != "running":
@@ -711,25 +729,26 @@ def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]
                     continue
                 driver.now += rng.choice([0, 0, 100_000, 400_000, 1_000_000])  # the clock moves between two settles
                 for key in waits:  # some tasks start, and a task that runs writes rows, which the poll finds
-                    if key not in driver._replay and key not in driver._started and rng.random() < 0.5:
-                        driver.started(key)
+                    if key not in driver._replay and key not in driver._started_keys and rng.random() < 0.5:
+                        driver._started(key)
                     if key in emits and key not in driver._replay:
                         written = board.written.get(key, 0) + rng.randint(0, emits[key] - board.written.get(key, 0))
                         board.written[key] = written
                         found = rng.randint(0, written - board.polled.get(key, 0))
                         board.polled[key] = board.polled.get(key, 0) + found
                         for _ in range(found):
-                            driver.emitted(key)
+                            driver._emitted(key)
                     if key in asks and key not in driver._replay:  # a running task asks questions, which the poll finds
                         asked[key] = asked.get(key, 0) + rng.randint(0, asks[key] - asked.get(key, 0))
                         found = rng.randint(0, asked[key] - polled.get(key, 0))
                         polled[key] = polled.get(key, 0) + found
                         for _ in range(found):
-                            driver.asked(key)
-                if asks and driver.waits_for_tasks():  # the run's close may answer a question with no value
-                    given = [(key, n) for key in sorted(asks) for n in range(driver.asks_given(key)) if (key, n) not in driver._answered]
+                            driver._asked(key)
+                if asks and driver._waits_for_tasks():  # the run's close may answer a question with no value
+                    given = [(key, n) for key in sorted(asks) for n in range(driver._asks_given_of(key))]
+                    given = [question for question in given if question not in driver._answered]
                     if given and rng.random() < 0.5:
-                        driver.closed(*rng.choice(given))
+                        driver._closed(*rng.choice(given))
                 rng.shuffle(waits)
                 for key in waits[: rng.randint(1, len(waits))]:
                     flown = board.flying.pop(key)
@@ -741,7 +760,7 @@ def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]
                     rows = emits.get(key, 0) if stop == "skipped" else board.written.get(key, 0)
                     questions = asks.get(key, 0) if stop == "skipped" else asked.get(key, 0)
                     result = TaskResult(task=flown, ok=stop in ("completed", "skipped"), stop=stop)
-                    driver.follow_up(result, emitted=rows, asked=questions)
+                    driver._follow_up(result, rows, questions)
             driver.finish_here()
     finally:
         flow_module.FlowTask = real  # pyright: ignore[reportAttributeAccessIssue]

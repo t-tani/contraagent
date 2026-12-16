@@ -19,8 +19,10 @@ import contraagent
 from contraagent import Ask, ContraagentError, Deadline, Pipeline, PipelineConfig, Task, TaskResult, agent_task, python_task
 from contraagent._internal.runs import arrivals as arrivals_log
 from contraagent._internal.runs import files, layout, notices
-from contraagent.engine import ArrivalItem, ArrivalRow, DeadlineMark, FlowDriver, NoticeMark, RecordedArrival
+from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, DeadlineMark, NoticeMark, RecordedArrival
+from contraagent.engine import FlowDriver
 from contraagent.testing import StubAgent, asks, writes
+from flow_run import GivenRun, driver_in
 
 #: The time 0 of the tests' clock.
 EPOCH = datetime(2026, 1, 1, tzinfo=UTC)
@@ -76,7 +78,7 @@ def drive(driver: FlowDriver, flow: Any, *steps: Any) -> Board:
 
 def finished(driver: FlowDriver, board: Board, key: str, *, asked: int = 0, stop: str = "completed") -> None:
     task = board.tasks.get(key) or Task("step", key=key)
-    driver.follow_up(TaskResult(task=task, ok=stop in ("completed", "skipped"), stop=stop), asked=asked)
+    driver._follow_up(TaskResult(task=task, ok=stop in ("completed", "skipped"), stop=stop), asked=asked)
 
 
 def named(item: Any) -> str:
@@ -108,7 +110,7 @@ def test_a_deadline_arrives_once_its_time_passed_never_before_and_once_only():
 
         return move
 
-    driver = FlowDriver(clock=clock)
+    driver = driver_in(GivenRun(clock=clock))
     drive(driver, flow(), at(5), at(9.999), at(10), at(30), lambda b: finished(driver, b, "a"), at(60))
     assert seen == [(10, "deadline"), (30, "a result")]
     assert driver.calls["0"].state == "returned"
@@ -116,7 +118,7 @@ def test_a_deadline_arrives_once_its_time_passed_never_before_and_once_only():
 
 def test_a_flow_call_that_waits_only_for_a_deadline_is_woken_by_the_clock_and_not_closed_as_stuck():
     clock = Clock()
-    driver = FlowDriver(clock=clock)
+    driver = driver_in(GivenRun(clock=clock))
 
     async def flow():
         async for _, item in contraagent.arrivals(contraagent.deadline(60)):
@@ -130,7 +132,7 @@ def test_a_flow_call_that_waits_only_for_a_deadline_is_woken_by_the_clock_and_no
         # Nothing else will answer the flow call, but the clock will: it is not closed, and the
         # flow is not quiescent, so the run answers no waiting task's question with no value.
         assert driver.alive() and driver.calls["0"].state == "running"
-        assert not driver.waits_for_tasks()
+        assert not driver._waits_for_tasks()
         clock.now = 61
         driver.settle_here()
         driver.finish_here()
@@ -156,7 +158,7 @@ def test_while_an_arrivals_follows_its_record_the_deadline_arrives_at_its_record
         async for _, item in contraagent.arrivals(Task("step", key="a"), limit):
             seen.append(named(item))
 
-    driver = FlowDriver(clock=clock, replay={"a": 0}, records=record, deadlines=times, mark_of=mark_of, on_arrival=recorded.append)
+    driver = driver_in(GivenRun(clock=clock, records=record, deadlines=times, mark_of=mark_of, on_arrival=recorded.append), replay={"a": 0})
     drive(driver, flow(), lambda b: finished(driver, b, "a", stop="skipped"))
     assert seen == ["deadline", "a result"] and recorded == [] and clock.now == 0
 
@@ -179,7 +181,7 @@ def test_past_the_record_a_deadline_arrives_once_its_recorded_time_passed():
 
         return move
 
-    driver = FlowDriver(clock=clock, deadlines=times, mark_of=lambda item: DeadlineMark(0), on_arrival=recorded.append)
+    driver = driver_in(GivenRun(clock=clock, deadlines=times, mark_of=lambda item: DeadlineMark(0), on_arrival=recorded.append))
     drive(driver, flow(), at(10), at(29), at(31))
     assert seen == [(31, "deadline")]
     assert recorded == [ArrivalRow("0", 0, 0, ArrivalItem("", deadline=("0", 0)), DeadlineMark(0))]
@@ -202,7 +204,7 @@ def test_a_deadline_whose_time_cannot_be_recorded_raises_and_makes_no_deadline()
         made = contraagent.deadline(5)  # the first deadline the flow call made: number 0
         return made.time
 
-    driver = FlowDriver(clock=clock, on_deadline=on_deadline)
+    driver = driver_in(GivenRun(clock=clock, on_deadline=on_deadline))
     drive(driver, flow())
     assert written == [("0", 0, EPOCH + timedelta(seconds=5))]
     assert driver.calls["0"].value == EPOCH + timedelta(seconds=5) and len(driver._deadlines) == 1
@@ -221,7 +223,7 @@ def test_a_deadline_is_made_in_a_flow_call_and_takes_seconds_at_least_0():
                 errors.append(str(exc))
         return len(contraagent.arrivals(contraagent.deadline(0))._sources)
 
-    driver = FlowDriver(clock=Clock())
+    driver = driver_in(GivenRun(clock=Clock()))
     drive(driver, flow())
     assert len(errors) == 5 and all("finite number at least 0" in e for e in errors)
     assert driver.calls["0"].value == 1 and len(driver._deadlines) == 1
@@ -236,7 +238,7 @@ def test_a_deadline_is_a_source_once_and_of_no_task():
             pass
         return arrived.state
 
-    driver = FlowDriver(clock=Clock())
+    driver = driver_in(GivenRun(clock=Clock()))
     board = drive(driver, flow())
     assert driver.calls["0"].value == "closed" and board.tasks == {} and board.cancels == []
 
@@ -251,7 +253,7 @@ def test_a_record_item_of_another_shape_is_no_item_of_any_source():
         async for _, item in contraagent.arrivals(Task("step", key="a")):
             seen.append(named(item))
 
-    driver = FlowDriver(records=record, mark_of=lambda item: 1, on_arrival=recorded.append)
+    driver = driver_in(GivenRun(records=record, mark_of=lambda item: 1, on_arrival=recorded.append))
     drive(driver, flow(), lambda b: finished(driver, b, "a"))
     assert seen == ["a result"] and [row.place for row in recorded] == [0]
 
@@ -280,14 +282,14 @@ def test_questions_arrive_as_items_in_the_order_given_and_an_arrivals_reading_th
     def contraagent_asks(task: Task) -> Any:
         return driver.iterate_asks(task)
 
-    driver = FlowDriver(on_answer=lambda key, number, answer: answered.append((key, number, answer)))
+    driver = driver_in(GivenRun(on_answer=lambda key, number, answer: answered.append((key, number, answer))))
     board = drive(
         driver,
         flow(),
-        lambda b: unread.append(driver.asked("a")),
+        lambda b: unread.append(driver._asked("a")),
         lambda b: finished(driver, b, "b"),
-        lambda b: unread.append(driver.asked("a")),
-        lambda b: unread.append(driver.asked("a")),
+        lambda b: unread.append(driver._asked("a")),
+        lambda b: unread.append(driver._asked("a")),
     )
     assert seen == ["a question 0", "b result", "a question 1"]
     assert answered == [("a", 0, "answer 0"), ("a", 1, "answer 1")]

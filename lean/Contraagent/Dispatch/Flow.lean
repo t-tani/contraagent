@@ -334,11 +334,11 @@ inductive NextArrival where
   deriving DecidableEq, Repr
 
 /-- What the run answers a read of an `Arrivals`: the mark of what an item is of (`markOf`,
-`FlowDriver(mark_of=)`): of a result, the id of the journal row of its attempt; of a row, the life
+`FlowRun.mark_of`): of a result, the id of the journal row of its attempt; of a row, the life
 of the task's emitted rows it is in, or, of a row the run carried, the life it carried it from; of an
 outcome, the number of its notice in the task's notices log; `none` when the run knows none. And of
 each key, how many rows the run carried into the life of the task's emitted rows that began in the
-current invocation (`carried`, `FlowDriver(carried_of=)`): 0 for a key it carried none of. -/
+current invocation (`carried`, `FlowRun.carried_of`): 0 for a key it carried none of. -/
 structure ArrivalsEnv where
   markOf : ArrivalItem → Option ArrivalMark
   carried : Key → Nat := fun _ => 0
@@ -900,7 +900,7 @@ def cancelRest (s : FlowDriverState) : FlowDriverState :=
 def closeRest (s : FlowDriverState) : FlowDriverState :=
   ((s.calls.filter (·.state == .running)).map (·.path)).foldl (fun s path => s.endCall path .closed) s
 
-/-- The queue started the task of `key` in the current invocation (`FlowDriver.started`), as the run
+/-- The queue started the task of `key` in the current invocation (`FlowDriver._started`), as the run
 tells the driver once the queue reports the `start`: what the task gives from now on is new, so no
 `Arrivals` takes an item of it from its record (`lost`); and each `Arrivals` that waits with a
 source of the task no longer waits (`wake`), so that its flow code asks it again. -/
@@ -1218,7 +1218,7 @@ def freshOutcomes (s : FlowDriverState) (known : List (Key × Nat)) : List Arriv
   (known.map fun o => outcomeItem o.1 o.2).filter fun item => !s.gave.contains item
 
 /-- The run tells the driver that it knows the outcome of the notice of each handle of `handles`
-(`FlowDriver.decided`), each also named in `known` by its task's key and its place among the notices
+(`FlowDriver._decided`), each also named in `known` by its task's key and its place among the notices
 flow code sent the task: every wait for one of them ends, and its flow code reads the outcome; each
 outcome the driver did not give is given to the flow code (`gave`), in that order, as an item
 (`outcomeItem`); and each `Arrivals` that waits with one of them as a source no longer waits, so

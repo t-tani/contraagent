@@ -282,17 +282,7 @@ def test_a_callable_a_user_writes_is_a_protocol_with_its_call_documented():
     signature, so `help()` and a type checker both show it."""
     callables = {
         "contraagent": ["QuotaRule", "TaskScope", "Validator"],
-        "contraagent.engine": [
-            "AccountOf",
-            "Answer",
-            "BetweenPasses",
-            "FollowUp",
-            "OnEvent",
-            "OnFlowCall",
-            "OnResult",
-            "RowValue",
-            "WaitsFor",
-        ],
+        "contraagent.engine": ["AccountOf", "Answer", "BetweenPasses", "FollowUp", "OnEvent", "OnFlowCall", "OnResult", "WaitsFor"],
         "contraagent.monitor": ["PanelFn", "TaskDetailFn", "TrendsPanelFn"],
         "contraagent.backends": ["Sink"],
     }
@@ -590,6 +580,10 @@ def test_serve_and_create_app_are_published_when_first_named():
         "MemorySource",
         "PlanRow",
         "RestEvent",
+        "FlowRun",
+        "NoRun",
+        "ArrivalRow",
+        "RecordedArrival",
     ],
 )
 def test_internal_helpers_are_not_public(name):

@@ -1655,13 +1655,10 @@ def install_driver(rec: Recorder) -> None:
                 rec.current.driver = self
             # The clock's last reading, which the step that read it notes as `now`.
             self._read: datetime | None = None
-            clock = self._clock
 
-            def read() -> datetime:
-                self._read = clock()
-                return self._read
-
-            self._clock = read
+        def _now(self) -> datetime:
+            self._read = super()._now()
+            return self._read
 
         def _answered_by(self, answer: Any) -> Any:
             def answered(item: Any, result: TaskResult) -> Any:
@@ -1688,9 +1685,9 @@ def install_driver(rec: Recorder) -> None:
                     step.answer = key
                 super()._give_next()
 
-        def emitted(self, key: str) -> None:
+        def _emitted(self, key: str) -> None:
             with rec.step("poll", "task", key=key):
-                super().emitted(key)
+                super()._emitted(key)
 
         def iterate(self, item: Any) -> Any:
             task = self._waits_for(item)
@@ -1758,13 +1755,13 @@ def install_driver(rec: Recorder) -> None:
                 if step is not None:
                     step.answer = True
 
-        def started(self, key: str) -> None:
+        def _started(self, key: str) -> None:
             step = rec.local_step()
             if step is not None and step.kind == "queue":  # a step of its own, after the pass
                 step.started.append(key)
-                return super().started(key)
+                return super()._started(key)
             with rec.step("started", "driver", key=key):
-                super().started(key)
+                super()._started(key)
             return None
 
         def _source(self, source: Any) -> dict[str, Any]:
@@ -1814,7 +1811,7 @@ def install_driver(rec: Recorder) -> None:
             # The step is noted as the wait begins: the outcome when the run knows it, else null.
             with rec.step("awaitOutcome", "driver", call=call_id(self), handle=sent._handle) as step:
                 if step is not None:
-                    step.answer = self._outcome_of(sent._handle)
+                    step.answer = self._run.outcome_of(sent._handle)
             return (yield from super()._await_outcome(sent))
 
         def arrivals(self, *sources: Any) -> Any:

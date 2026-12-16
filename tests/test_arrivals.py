@@ -21,10 +21,12 @@ from contraagent._internal.backends.process import stop_requested
 from contraagent._internal.contracts import mcp_server
 from contraagent._internal.runs import arrivals as arrivals_log
 from contraagent._internal.runs import emitted, files, layout
+from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, RecordedArrival
 from contraagent.backends import Stop
-from contraagent.engine import ArrivalItem, ArrivalRow, FlowDriver, RecordedArrival, RetryingRunner
+from contraagent.engine import FlowDriver, RetryingRunner
 from contraagent.monitor import Monitor
 from contraagent.testing import StubAgent, fails, writes
+from flow_run import GivenRun, driver_in
 
 
 class Board:
@@ -57,7 +59,7 @@ def t(key: str, *, cancellable: bool = False) -> Task:
 def finished(driver: FlowDriver, board: Board, key: str, stop: str = "completed", *, emitted: int = 0) -> None:
     """The task of `key` finished with `stop`, having emitted `emitted` rows in all."""
     task = board.tasks.get(key) or t(key)
-    driver.follow_up(TaskResult(task=task, ok=stop in ("completed", "skipped"), stop=stop), emitted=emitted)
+    driver._follow_up(TaskResult(task=task, ok=stop in ("completed", "skipped"), stop=stop), emitted)
 
 
 def drive(driver: FlowDriver, flow: Any, *steps: Any) -> Board:
@@ -97,7 +99,7 @@ def named(item: Any) -> str:
 def test_rows_and_results_come_in_the_order_the_driver_gave_them():
     """The rows of two tasks and the result of a third, merged: each once, the rows of a task in
     their order, and the end once every source ended."""
-    driver = FlowDriver(row_value=lambda key, number: f"{key}:{number}")
+    driver = driver_in(GivenRun(row_value=lambda key, number: f"{key}:{number}"))
     seen: list[str] = []
 
     async def flow():
@@ -109,10 +111,10 @@ def test_rows_and_results_come_in_the_order_the_driver_gave_them():
     drive(
         driver,
         flow(),
-        lambda b: driver.emitted("b"),
-        lambda b: driver.emitted("a"),
+        lambda b: driver._emitted("b"),
+        lambda b: driver._emitted("a"),
         lambda b: finished(driver, b, "c"),
-        lambda b: driver.emitted("b"),
+        lambda b: driver._emitted("b"),
         lambda b: finished(driver, b, "b", emitted=2),
         lambda b: finished(driver, b, "a", emitted=2),
     )
@@ -146,7 +148,7 @@ def _ok(item: Any, result: TaskResult) -> TaskResult:
 def test_a_source_added_while_reading_comes_in_its_order_too():
     """A row suggests more work: its task becomes a source of the same `Arrivals`, and the
     reading ends once every source, the added ones too, ended."""
-    driver = FlowDriver(row_value=lambda key, number: f"{key}:{number}")
+    driver = driver_in(GivenRun(row_value=lambda key, number: f"{key}:{number}"))
     seen: list[str] = []
 
     async def flow():
@@ -159,7 +161,7 @@ def test_a_source_added_while_reading_comes_in_its_order_too():
     board = drive(
         driver,
         flow(),
-        lambda b: driver.emitted("survey"),
+        lambda b: driver._emitted("survey"),
         lambda b: finished(driver, b, "survey", emitted=2),
         lambda b: finished(driver, b, "verify-survey:1"),
         lambda b: finished(driver, b, "verify-survey:0"),
@@ -174,7 +176,7 @@ def test_a_source_added_while_reading_comes_in_its_order_too():
 def test_each_item_is_recorded_at_its_place_before_it_reaches_the_flow_code():
     rows: list[ArrivalRow] = []
     seen: list[tuple[str, int]] = []
-    driver = FlowDriver(on_arrival=rows.append, row_value=lambda key, number: f"{key}:{number}")
+    driver = driver_in(GivenRun(on_arrival=rows.append, row_value=lambda key, number: f"{key}:{number}"))
 
     async def child():
         async for _, item in arrivals(t("a"), driver.iterate(t("b"))):
@@ -183,7 +185,7 @@ def test_each_item_is_recorded_at_its_place_before_it_reaches_the_flow_code():
     async def flow():
         await asyncio.create_task(child())
 
-    drive(driver, flow(), lambda b: driver.emitted("b"), lambda b: finished(driver, b, "a"), lambda b: finished(driver, b, "b", emitted=1))
+    drive(driver, flow(), lambda b: driver._emitted("b"), lambda b: finished(driver, b, "a"), lambda b: finished(driver, b, "b", emitted=1))
     assert seen == [("b:0", 1), ("a result", 2)]
     assert rows == [ArrivalRow("0.1", 0, 0, ArrivalItem("b", 0)), ArrivalRow("0.1", 0, 1, ArrivalItem("a"))]
 
@@ -207,16 +209,16 @@ def test_a_resume_follows_the_record_while_its_items_come_from_skipped_tasks():
     cancelled."""
     rows: list[ArrivalRow] = []
     won: list[str] = []
-    first = FlowDriver(on_arrival=rows.append, mark_of=lambda item: 5)
+    first = driver_in(GivenRun(on_arrival=rows.append, mark_of=lambda item: 5))
     board = drive(first, _race(first, won), lambda b: finished(first, b, "b"), lambda b: finished(first, b, "a"))
     assert won == ["b"] and board.cancels == ["a"] and rows == [ArrivalRow("0", 0, 0, ArrivalItem("b"), 5)]
 
     again: list[ArrivalRow] = []
-    driver = FlowDriver(records=arrivals_log.records(rows), replay={"b": 0}, on_arrival=again.append, mark_of=lambda item: 5)
+    driver = driver_in(GivenRun(records=arrivals_log.records(rows), on_arrival=again.append, mark_of=lambda item: 5), replay={"b": 0})
     board = drive(
         driver,
         _race(driver, won),
-        lambda b: driver.started("a"),
+        lambda b: driver._started("a"),
         lambda b: finished(driver, b, "a"),
         lambda b: finished(driver, b, "b", "skipped"),
     )
@@ -232,12 +234,9 @@ def test_a_resume_chooses_anew_from_an_item_of_a_task_that_runs_again():
     record = {("0", 0): [ArrivalItem("a", 0), ArrivalItem("b")]}
     rows: list[ArrivalRow] = []
     seen: list[str] = []
-    driver = FlowDriver(
-        mark_of=same_attempt,
-        records=_recorded(record),
+    driver = driver_in(
+        GivenRun(mark_of=same_attempt, records=_recorded(record), on_arrival=rows.append, row_value=lambda key, number: f"{key}:{number}"),
         replay={"b": 0},
-        on_arrival=rows.append,
-        row_value=lambda key, number: f"{key}:{number}",
     )
 
     async def flow():
@@ -247,9 +246,9 @@ def test_a_resume_chooses_anew_from_an_item_of_a_task_that_runs_again():
     drive(
         driver,
         flow(),
-        lambda b: driver.started("a"),
+        lambda b: driver._started("a"),
         lambda b: finished(driver, b, "b", "skipped"),
-        lambda b: driver.emitted("a"),
+        lambda b: driver._emitted("a"),
         lambda b: finished(driver, b, "a", emitted=1),
     )
     assert seen == ["b result", "a:0"]
@@ -265,7 +264,7 @@ def test_a_task_that_starts_wakes_an_arrivals_that_waits_for_its_recorded_item()
     record = {("0", 0): [ArrivalItem("a"), ArrivalItem("b")]}
     seen: list[str] = []
     after_start: list[list[str]] = []
-    driver = FlowDriver(mark_of=same_attempt, records=_recorded(record), replay={"b": 0})
+    driver = driver_in(GivenRun(mark_of=same_attempt, records=_recorded(record)), replay={"b": 0})
 
     async def flow():
         async for _, item in arrivals(t("a", cancellable=True), t("b")):
@@ -275,7 +274,7 @@ def test_a_task_that_starts_wakes_an_arrivals_that_waits_for_its_recorded_item()
         driver,
         flow(),
         lambda b: finished(driver, b, "b", "skipped"),
-        lambda b: driver.started("a"),
+        lambda b: driver._started("a"),
         lambda b: after_start.append(list(seen)),
         lambda b: finished(driver, b, "a"),
     )
@@ -286,7 +285,7 @@ def test_a_race_on_a_resume_cancels_the_task_that_runs_again_once_it_starts():
     """The record says `a` (failed) came first, then `b`, which won. On the resume `b` is skipped
     and `a` runs again: once `a` starts, the race takes `b`, and leaving the block cancels `a`."""
     record = {("0", 0): [ArrivalItem("a"), ArrivalItem("b")]}
-    driver = FlowDriver(mark_of=same_attempt, records=_recorded(record), replay={"b": 0})
+    driver = driver_in(GivenRun(mark_of=same_attempt, records=_recorded(record)), replay={"b": 0})
     won: list[str] = []
     cancels: list[list[str]] = []
 
@@ -305,7 +304,7 @@ def test_a_race_on_a_resume_cancels_the_task_that_runs_again_once_it_starts():
         driver,
         flow(),
         lambda b: finished(driver, b, "b", "skipped"),
-        lambda b: driver.started("a"),
+        lambda b: driver._started("a"),
         lambda b: cancels.append(list(b.cancels)),
         lambda b: finished(driver, b, "a", "error"),
     )
@@ -319,7 +318,7 @@ def test_a_record_is_followed_only_for_the_attempt_it_marks():
     marks = {"a": 7, "b": 2}
     record = {("0", 0): [RecordedArrival(ArrivalItem("a"), 3), RecordedArrival(ArrivalItem("b"), 2)]}
     rows: list[ArrivalRow] = []
-    driver = FlowDriver(records=record, replay={"b": 2, "a": 7}, on_arrival=rows.append, mark_of=lambda item: marks[item.key])
+    driver = driver_in(GivenRun(records=record, on_arrival=rows.append, mark_of=lambda item: marks[item.key]), replay={"b": 2, "a": 7})
 
     async def flow():
         return [named(item) async for _, item in arrivals(t("a"), t("b"))]
@@ -333,7 +332,7 @@ def test_a_record_of_the_same_attempts_is_followed_and_nothing_is_written():
     marks = {"a": 3, "b": 2}
     record = {("0", 0): [RecordedArrival(ArrivalItem("a"), 3), RecordedArrival(ArrivalItem("b"), 2)]}
     rows: list[ArrivalRow] = []
-    driver = FlowDriver(records=record, replay={"b": 2, "a": 3}, on_arrival=rows.append, mark_of=lambda item: marks[item.key])
+    driver = driver_in(GivenRun(records=record, on_arrival=rows.append, mark_of=lambda item: marks[item.key]), replay={"b": 2, "a": 3})
 
     async def flow():
         return [named(item) async for _, item in arrivals(t("a"), t("b"))]
@@ -393,14 +392,14 @@ def test_a_value_that_is_no_source_raises_type_error_and_changes_nothing():
 def test_closing_an_emitted_rows_after_the_arrivals_that_read_it_ended_is_no_error():
     """`async with rows:` around an `Arrivals` that reads `rows` to its end: the block's end closes
     `rows`, which the `Arrivals` ended, and that changes nothing."""
-    driver = FlowDriver(row_value=lambda key, number: f"{key}:{number}")
+    driver = driver_in(GivenRun(row_value=lambda key, number: f"{key}:{number}"))
 
     async def flow():
         async with driver.iterate(t("a")) as rows:
             seen = [item async for _, item in arrivals(rows)]
         return seen, rows.state
 
-    drive(driver, flow(), lambda b: driver.emitted("a"), lambda b: finished(driver, b, "a", emitted=1))
+    drive(driver, flow(), lambda b: driver._emitted("a"), lambda b: finished(driver, b, "a", emitted=1))
     assert driver.calls["0"].value == (["a:0"], "ended")
 
 
@@ -408,7 +407,7 @@ def test_a_wake_while_waiting_for_the_record_s_item_brings_the_flow_call_nothing
     """The record names `b` first. `a`'s result is given while the `Arrivals` waits for `b`: it is
     woken and waits again, and the flow call has not received `a` when it reads `b`."""
     received: list[frozenset[str]] = []
-    driver = FlowDriver(mark_of=same_attempt, records=_recorded({("0", 0): [ArrivalItem("b"), ArrivalItem("a")]}), replay={"b": 0})
+    driver = driver_in(GivenRun(mark_of=same_attempt, records=_recorded({("0", 0): [ArrivalItem("b"), ArrivalItem("a")]})), replay={"b": 0})
 
     async def flow():
         async for _, item in arrivals(t("a"), t("b")):
@@ -423,7 +422,7 @@ def test_a_wake_while_waiting_for_the_record_s_item_brings_the_flow_call_nothing
 def test_a_record_that_names_an_item_of_no_source_is_left_there():
     record = {("0", 0): [ArrivalItem("elsewhere"), ArrivalItem("a")]}
     rows: list[ArrivalRow] = []
-    driver = FlowDriver(mark_of=same_attempt, records=_recorded(record), on_arrival=rows.append)
+    driver = driver_in(GivenRun(mark_of=same_attempt, records=_recorded(record), on_arrival=rows.append))
 
     async def flow():
         return [named(item) async for _, item in arrivals(t("a"))]
@@ -437,7 +436,7 @@ def test_a_record_that_names_a_row_past_those_a_skipped_task_emitted_is_left_the
     come from the record: the `Arrivals` goes on in the order the items arrive."""
     record = {("0", 0): [ArrivalItem("a", 0), ArrivalItem("a", 3)]}
     rows: list[ArrivalRow] = []
-    driver = FlowDriver(mark_of=same_attempt, records=_recorded(record), replay={"a": 0}, on_arrival=rows.append)
+    driver = driver_in(GivenRun(mark_of=same_attempt, records=_recorded(record), on_arrival=rows.append), replay={"a": 0})
 
     async def flow():
         return [item async for _, item in arrivals(driver.iterate(t("a")))]
@@ -452,7 +451,7 @@ def test_a_wait_for_the_record_s_item_is_answered_and_closes_no_flow_call():
     """While the `Arrivals` waits for the record's item, its task is still to give its result:
     the driver does not close the flow call as one that waits for what nothing answers."""
     record = {("0", 0): [ArrivalItem("b")]}
-    driver = FlowDriver(mark_of=same_attempt, records=_recorded(record), replay={"b": 0})
+    driver = driver_in(GivenRun(mark_of=same_attempt, records=_recorded(record)), replay={"b": 0})
 
     async def flow():
         return [named(item) async for _, item in arrivals(t("a"), t("b"))]

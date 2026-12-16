@@ -1,0 +1,71 @@
+"""A run for a `FlowDriver` in the tests: `NoRun` but for what a test gives."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
+from typing import Any
+
+from contraagent._internal.dispatch.flow import FlowDriver, Mark, NoRun
+from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, RecordedArrival
+
+
+class GivenRun(NoRun):
+    """A run whose answers are those given: `row_value(key, number)`, the record of each
+    `Arrivals` (`records`) and the time of each deadline (`deadlines`) of an earlier invocation,
+    `on_arrival(row)` and `on_deadline(call, number, time)` for what the run records,
+    `mark_of(item)`, `on_answer(key, number, answer)` and `clock()`."""
+
+    def __init__(
+        self,
+        *,
+        row_value: Callable[[str, int], Any] | None = None,
+        records: Mapping[tuple[str, int], Sequence[RecordedArrival]] | None = None,
+        on_arrival: Callable[[ArrivalRow], None] | None = None,
+        mark_of: Callable[[ArrivalItem], Mark] | None = None,
+        deadlines: Mapping[tuple[str, int], datetime] | None = None,
+        on_deadline: Callable[[str, int, datetime], None] | None = None,
+        on_answer: Callable[[str, int, Any], None] | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        super().__init__()
+        self._row_value = row_value
+        self._records = records or {}
+        self._on_arrival = on_arrival
+        self._mark_of = mark_of
+        self._deadlines = deadlines or {}
+        self._on_deadline = on_deadline
+        self._on_answer = on_answer
+        self._clock = clock
+
+    def row_value(self, key: str, number: int, /) -> Any:
+        return self._row_value(key, number) if self._row_value is not None else super().row_value(key, number)
+
+    def recorded(self, call: str, number: int, /) -> Sequence[RecordedArrival]:
+        return self._records.get((call, number), ())
+
+    def arrival(self, row: ArrivalRow, /) -> None:
+        if self._on_arrival is not None:
+            self._on_arrival(row)
+
+    def mark_of(self, item: ArrivalItem, /) -> Mark:
+        return self._mark_of(item) if self._mark_of is not None else None
+
+    def deadline_time(self, call: str, number: int, /) -> datetime | None:
+        return self._deadlines.get((call, number))
+
+    def deadline(self, call: str, number: int, time: datetime, /) -> None:
+        if self._on_deadline is not None:
+            self._on_deadline(call, number, time)
+
+    def answer(self, key: str, number: int, answer: Any, /) -> None:
+        if self._on_answer is not None:
+            self._on_answer(key, number, answer)
+
+    def now(self) -> datetime:
+        return self._clock() if self._clock is not None else super().now()
+
+
+def driver_in(run: GivenRun, *, replay: Mapping[str, int] | None = None) -> FlowDriver:
+    """A driver of the flow code in `run`, with `replay` on a resume."""
+    return FlowDriver(replay=replay)._in_run(run)

@@ -64,7 +64,7 @@ notice by its task's key and its place among the notices flow code sent the task
 (`outcomeItem`, `noticePlace`), which flow code that runs again gives again; its mark names the notice
 by its number in the task's notices log (`ArrivalMark.notice`, `noticeMark`). `Reachable.outcomes_given`:
 the run gives the flow code the outcome of each notice whose outcome it knows, in the step that lets it
-know it, the read of the notices log (`readNotices`, `FlowDriver.decided`); so the outcome arrives in
+know it, the read of the notices log (`readNotices`, `FlowDriver._decided`); so the outcome arrives in
 the order of the items given as the run knows it, and its row reaches the arrivals log before flow code
 reads it, as any other item's (`Reachable.arrivalsKept`). `Reachable.arrivals_take_outcome`: an
 `Arrivals` that follows its record at an outcome gives it from its record once the run gave it and
@@ -1580,7 +1580,7 @@ theorem nextArrival_gave (d : FlowDriverState) (env : ArrivalsEnv) (call : FlowC
 
 /-- In every state a run reaches, the run gave the flow code the outcome of each notice of the
 invocation whose outcome it knows: it gives it in the step that lets it know it, the read of the
-notices log (`readNotices`), which tells the driver (`FlowDriver.decided`); and no step lets it know an
+notices log (`readNotices`), which tells the driver (`FlowDriver._decided`); and no step lets it know an
 outcome without that read. The driver gives an outcome only so, and so an `Arrivals` with the outcome
 as a source takes it in the order the outcomes, the rows and the results were given. -/
 theorem Reachable.outcomes_given {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}

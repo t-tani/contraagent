@@ -1264,7 +1264,7 @@ knows it only once it reads the log: it reads a key's log to its end as it write
 holds (`place`, at the task's start, end or deferral), as it sends a notice of flow code
 (`notify`), as it closes the log of a running task it cancels (`cancelOne`), and as the queue's poll
 reads it (`readNotices`), and each read tells the driver of every notice whose outcome it knows
-then (`FlowDriver.decided`). The run reads at most the rows a log holds, and what it read only grows
+then (`FlowDriver._decided`). The run reads at most the rows a log holds, and what it read only grows
 in an invocation (`Steps`, `Learns`), so an outcome it knows stays known; it is the outcome the
 log decided (`Reachable.known_decided`), which is final. In every state a run reaches, no flow call
 waits for an outcome that the run knows (`Reachable.awaits_unknown`): each wait is of a notice flow
@@ -1525,7 +1525,7 @@ again; its mark names the notice by its number in the task's notices log (`Arriv
 `noticeMark`), or none for a notice the run holds or refused. In every state a run reaches, the run
 gave the flow code the outcome of each notice whose outcome it knows, in the step that lets it know
 it, its read of the notices log, which tells the driver (`Reachable.outcomes_given`,
-`FlowDriver.decided`): the outcome arrives as the run knows it, in the order of every item given,
+`FlowDriver._decided`): the outcome arrives as the run knows it, in the order of every item given,
 and its row reaches the arrivals log before the flow code reads it, as every row does
 (`Reachable.arrivalsKept`). So does a question, given as the poll finds it, and a deadline, given by
 the clock step or by the record (`Contraagent/Pipeline/Pipeline/Deadlines.lean`): as flow code makes a

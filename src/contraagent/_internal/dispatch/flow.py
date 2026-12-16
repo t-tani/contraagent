@@ -82,22 +82,12 @@ the driver:
   with it, and the parent receives it where it awaits the child.
 * `holds(value) -> keys`: the keys of the tasks whose results `value`, what a flow call
   returned, holds (a typed layer's references to tasks). Default: none.
-* `row_value(key, number) -> value`: what an `EmittedRows` gives for the row of that
-  number (from 0) that the task of `key` emitted. Default: the number.
-* `on_arrival(row)`: an `Arrivals` that does not follow its record gives the flow code an
-  item, which `row` records at its place; called before the item reaches the flow code.
-* `mark_of(item) -> mark`: what an item of an `Arrivals` is of (`MarkOf`). Default: none, so
-  that no item is taken from a record.
-* `carried_of(key) -> count`: how many rows the run carried into the life of the task's emitted
-  rows that began in this invocation, its first rows (`CarriedOf`). Default: 0.
-* `notify(task, text, id) -> handle`: sends a notice of flow code (`Notify`, `notify`); default:
-  a handle and no notice, whose outcome no one knows. `outcome_of(handle)`: the outcome of the
-  notice of that handle as the run knows it (`OutcomeOf`); default: none.
-* `deadlines`, on a resume: the time of each deadline of an earlier invocation, by the id of its
-  flow call and its number in that flow call; `on_deadline(call, number, time)`: records the time
-  of a deadline no earlier invocation made (`OnDeadline`), before the deadline exists; `clock()`:
-  the wall clock, which the driver reads to give the deadlines whose time passed. Default: no
-  record, nothing recorded, and the time of the run (`runs.times.now`).
+
+What the driver needs of the run it drives the flow code in is one `FlowRun`, given by
+`_in_run`: the values of rows and questions, the answers, notices and cancels it sends, and
+its records of arrivals and deadlines, with the wall clock. A driver used without a run has
+`NoRun`. The run tells the driver what its tasks did through the driver's private methods
+(`_started`, `_emitted`, `_asked`, `_closed`, `_decided`, `_follow_up`).
 
 Rules:
 
@@ -118,15 +108,15 @@ Rules:
   the reason `unawaited` (`runs.cancels.UNAWAITED`). A flow call that returns or raises
   does not cancel what it created.
 * Flow code cancels a task for a reason of its own (`cancel(key, reason)`, what
-  `Pending.cancel` calls). Every cancel goes through `cancel_record(key, reason)`, the run's
+  `Pending.cancel` calls). Every cancel goes through `FlowRun.cancel(key, reason)`, the run's
   record of it, before the queue is told; one it does not record (late, or the run stops)
-  tells the queue nothing. A task the run recorded a cancel of (`cancel_of(key)`) is
+  tells the queue nothing. A task the run recorded a cancel of (`FlowRun.cancel_of(key)`) is
   cancelled in the call that queues it, before the queue's next pass, so it never starts.
   The driver keeps the result the queue gave of such a task, and flow code that waits for it
   gets the cancel in its place (`as_cancelled`), with the recorded reason.
 * A task may emit rows while it runs, each final once emitted (**emitted rows**). The
-  queue's poll gives the driver each new row of a running task (`emitted(key)`), and a
-  result counts the rows its task's life emitted in all (`follow_up(result, emitted=n)`;
+  queue's poll gives the driver each new row of a running task (`_emitted(key)`), and a
+  result counts the rows its task's life emitted in all (`_follow_up(result, emitted=n)`;
   for a task skipped on a resume, those its recorded life had). Flow code reads a task's
   rows through an `EmittedRows` (`iterate(item)`, what `Pending.emitted()` returns), which
   queues the task as a wait does: `async for row in rows` gives each row once, in the
@@ -137,7 +127,7 @@ Rules:
   rows of a task skipped on a resume come right before its result, in the order of
   `replay`. A row reaches the flow call that reads it as its task's result would (its
   frontier, what it received). The driver decides only how many rows there are and in
-  which order they come; the value of each is `row_value(key, number)`, the row's
+  which order they come; the value of each is `FlowRun.row_value(key, number)`, the row's
   number by default. An `EmittedRows` is read in the flow call that created it: each
   flow call that reads a task's rows makes its own (RuntimeError in another).
 * Closing an `EmittedRows` before its end (`await rows.aclose()`, or the end of
@@ -153,27 +143,27 @@ Rules:
   the task's result). The driver records every row and result it gives the flow code, in the
   order it gives them (`gave`), and an `Arrivals` takes that order as the order its items
   arrive. As it is created, it is given the record of the order in which the `Arrivals` of the
-  same flow call and number gave its items in an earlier invocation (`records`, by the flow
+  same flow call and number gave its items in an earlier invocation (`FlowRun.recorded`, by the flow
   call's id and the `Arrivals`'s number among those the flow call created, from 0), each item
   with the mark of the attempt it is of. It follows the record while the item the record names at
   its place is available from it: given to the flow code, of a task whose result is a skipped
-  one, and of the attempt the record marks (`mark_of`), so that its content is what the record's
-  invocation gave; or a row the run carried (`carried_of`) from the life the record marks, a copy
+  one, and of the attempt the record marks (`FlowRun.mark_of`), so that its content is what the record's
+  invocation gave; or a row the run carried (`FlowRun.carried_of`) from the life the record marks, a copy
   of the row of that number of that life; it waits for that item while its task may still give
   it so. It stops following the record at an item that is not the next of one of its sources, or
   that can no longer be available from the record: a row the run carried, once it or its task's
-  result was given otherwise; any other, once its task started in this invocation (`started`), or
+  result was given otherwise; any other, once its task started in this invocation (`_started`), or
   its result was given otherwise. From then on, and past the record's end, it gives the first item
-  the driver gave that it did not give, each recorded at its place (`on_arrival`) before it
+  the driver gave that it did not give, each recorded at its place (`FlowRun.arrival`) before it
   reaches the flow code. A give of an item wakes each `Arrivals` that waits with a source of its
   task, and its flow code asks it again. Closing an `Arrivals` before its end (`aclose`, the end
   of `async with`) closes the `EmittedRows` it reads, and a `Task.cancellable` task with a
   creator of a source it still waited on is cancelled when no flow call waits for it any more,
   as closing an `EmittedRows` does; one left open closes as its flow call ends, which cancels
   nothing by itself. `lean/Contraagent/Dispatch/Flow.lean` describes the rules.
-* Flow code sends a task a notice (`notify`, `Pending.notify`), which gives a `SentNotice`, and
+* Flow code sends a task a notice (`FlowRun.notify`, `Pending.notify`), which gives a `SentNotice`, and
   awaits what became of it (`SentNotice.outcome`): at once when the run knows the outcome
-  (`outcome_of`), else once the run tells the driver that it knows it (`decided`, with the
+  (`FlowRun.outcome_of`), else once the run tells the driver that it knows it (`_decided`, with the
   handles of every notice whose outcome it knows). A cancel of the flow call ends the wait, as it
   ends a wait for a result. A `SentNotice` is a source of an `Arrivals` too: its item is the
   outcome, named by the task's key and the notice's place among the notices flow code sent the
@@ -181,26 +171,26 @@ Rules:
   outcome, and which wakes each `Arrivals` that waits with it as a source. It is no wait for the
   task: it queues nothing, and closing the `Arrivals` cancels nothing for it. An `Arrivals` that
   follows its record gives an outcome from the record once the driver gave it and the run marks
-  the notice the record marks (`mark_of`); the run's notices log decides one outcome of a
+  the notice the record marks (`FlowRun.mark_of`); the run's notices log decides one outcome of a
   notice, final once decided. `lean/Contraagent/Dispatch/Flow/Outcomes.lean` proves the laws of
   the wait.
 * A task whose kind declares questions asks them while it runs: the queue's poll finds a new
   one (`asked`), and the driver gives it to the flow code at once, numbered from 0 among the
-  questions of the task, so the questions a result counts (`follow_up(asked=)`, those a
+  questions of the task, so the questions a result counts (`_follow_up(asked=)`, those a
   skipped task's recorded life asked on a resume) that were not given yet are given as the
   result comes, before it is given. Flow code reads them through an `Asks` (`iterate_asks`,
   `Pending.asks()`): `async for ask in asks` gives each question once, in their order, from
   the first, and ends once the task's result was given. Reading the questions waits for no
   task: it queues nothing and closing an `Asks` cancels nothing. An `Asks` is read in the flow
   call that created it (RuntimeError in another), and closes as that flow call ends. Flow code
-  answers a question it was given once (`Ask.answer`): the run sends the answer (`on_answer`),
+  answers a question it was given once (`Ask.answer`): the run sends the answer (`FlowRun.answer`),
   and only once that returned does the driver note the question answered, so an answer the run
   could not send leaves it unanswered; a second answer raises RuntimeError. A question that
   comes while no flow call has an open `Asks` of its task is answered at once by the run, with no
   value (`asked` says so). A task that waits for an answer is queued again (`WorkQueue`), so it
   is still to give its result, and no flow call is closed while it waits. When the flows are
   quiescent and no result or row is kept, only a task may answer a flow call
-  (`waits_for_tasks`); the run then answers with no value the question each waiting task waits
+  (`_waits_for_tasks`); the run then answers with no value the question each waiting task waits
   for, when nothing else may let a queued task start, and notes each answered (`closed`).
 * The questions of a task are a source of an `Arrivals` too, through an `Asks` of it, which the
   `Arrivals` reads in its place: each question is an item (`ArrivalItem.ask`), given as the
@@ -211,8 +201,8 @@ Rules:
 * Flow code makes a **deadline** in a flow call (`deadline(seconds)`, `contraagent.deadline`), a
   source of an `Arrivals` whose one item (`ArrivalItem.deadline`) the driver gives once its time
   passes, by the wall clock. Its time is that the record of an earlier invocation holds for the
-  flow call's id and the deadline's number among those the flow call made, from 0 (`deadlines`);
-  else the clock's reading and the seconds, which the run records (`on_deadline`) before the
+  flow call's id and the deadline's number among those the flow call made, from 0 (`FlowRun.deadline_time`);
+  else the clock's reading and the seconds, which the run records (`FlowRun.deadline`) before the
   deadline exists: when that raises, flow code's call raises it and no deadline is made. The
   driver reads the clock as it lets the flow code run (`_tick`), and gives each deadline whose
   time passed that it did not give; the record of an `Arrivals` that follows its record gives the
@@ -220,7 +210,7 @@ Rules:
   wakes each `Arrivals` that waits with the deadline as a source. A deadline is of no task: it
   queues nothing, and closing the `Arrivals` cancels nothing for it. While an open `Arrivals` has
   a deadline as a source that was not given, the driver closes no flow call as stuck and the
-  flow is not quiescent (`waits_for_tasks`): the clock will give it.
+  flow is not quiescent (`_waits_for_tasks`): the clock will give it.
   `lean/Contraagent/Dispatch/Flow/Deadlines.lean` proves the laws of the clock.
 * A **time box** (`time_box(coroutine, deadline_s=, ...)`) runs the coroutine as a
   flow call with a deadline of its own, counted from its creation: every task created
@@ -348,90 +338,116 @@ class Holds(Protocol):
     def __call__(self, value: Any, /) -> Iterable[str]: ...
 
 
-class RowValue(Protocol):
-    """`row_value(key, number)`: what an `EmittedRows` gives for the row of that number
-    (from 0) that the task of `key` emitted; by default the number itself."""
-
-    def __call__(self, key: str, number: int, /) -> Any: ...
+#: What an item of an `Arrivals` is of, as the run knows it (`FlowRun.mark_of`).
+Mark = str | int | NoticeMark | DeadlineMark | None
 
 
-class OnArrival(Protocol):
-    """`on_arrival(row)`: an `Arrivals` that does not follow its record gives the flow code an
-    item, which `row` records at its place; called before the item reaches the flow code."""
+class FlowRun(Protocol):
+    """The run a `FlowDriver` drives flow code in, as the driver asks it (`FlowDriver._in_run`):
+    the run's records of what flow code was given and did, which it writes before flow code goes
+    on and which a resume reads back, and what flow code sends to the run's tasks. `NoRun` is a
+    driver's own, used without a run. What a method raises reaches the flow code that caused the
+    call, and nothing of it took effect.
 
-    def __call__(self, row: ArrivalRow, /) -> None: ...
+    * `row_value(key, number)`: what an `EmittedRows` gives for the row of that number (from 0)
+      that the task of `key` emitted. `question_value(key, number)`: the question of that number
+      of the task of `key`, as flow code reads it (`Ask.question`).
+    * `answer(key, number, answer)`: send flow code's `answer` to the question of that number of
+      the task of `key` (`Ask.answer`).
+    * `notify(task, text, id)`: send `task` the notice of flow code `text` with the id `id` (None
+      for a notice with none); its handle, its place among the notices flow code sent in the
+      invocation, from 0. `outcome_of(handle)`: the outcome of that notice as the run knows it,
+      None while it knows none; once it knows one, it gives that one ever after.
+    * `cancel(key, reason)`: record the cancel of the task of `key` for `reason`, on disk, before
+      the queue is told of it. Whether the queue is to be told: True when the cancel holds,
+      recorded now or before; False when it is late (the task's result came) or the run is
+      stopping, and nothing was recorded. `cancel_of(key)`: the reason of the cancel the run
+      recorded of the task of `key`, in this invocation or an earlier one; None when none.
+    * `recorded(call, number)`: the items, each with its mark, that the `Arrivals` the flow call
+      of id `call` created as its `number`-th (from 0) gave in an earlier invocation; empty when
+      none. `arrival(row)`: an `Arrivals` that does not follow its record gives the flow code an
+      item, which `row` records at its place, before the item reaches the flow code.
+      `mark_of(item)`: what an item is of: of the result of a task, the `attempt_id` of its
+      journal row; of a row it emitted or a question it asked, the life it is in; of the outcome
+      of a notice, the notice, by its number in the task's notices log (`NoticeMark`); of a
+      deadline, its number (`DeadlineMark`); None when the run knows none. `carried_of(key)`: how
+      many rows the run carried into the life of the emitted rows of the task of `key` that began
+      in this invocation, from the life before it: its rows 0 to that count less 1, which the run
+      marks by the life they came from; 0 when it carried none.
+    * `deadline_time(call, number)`: the time of the `number`-th deadline (from 0) the flow call
+      of id `call` made in an earlier invocation; None when none. `deadline(call, number, time)`:
+      record that the flow call makes its `number`-th deadline, which no earlier invocation made,
+      to pass at `time`, before the deadline exists. `now()`: the wall clock, which the driver
+      reads to make deadlines and to give those whose time passed.
+    """
 
-
-class MarkOf(Protocol):
-    """`mark_of(item)`: what an item of an `Arrivals` is of, as the run knows it: of the result of
-    a task, the `attempt_id` of its journal row; of a row it emitted or a question it asked, the
-    life of its emitted rows it is in; of the outcome of a notice, the notice, by its number in the
-    task's notices log; of a deadline, its number (`DeadlineMark`); None when the run knows none."""
-
-    def __call__(self, item: ArrivalItem, /) -> str | int | NoticeMark | DeadlineMark | None: ...
-
-
-class CarriedOf(Protocol):
-    """`carried_of(key)`: how many rows the run carried into the life of the emitted rows of the
-    task of `key` that began in this invocation, from the life before it: its rows 0 to that
-    count less 1, which a run marks by the life they came from (`MarkOf`); 0 when it carried none."""
-
-    def __call__(self, key: str, /) -> int: ...
-
-
-class OnDeadline(Protocol):
-    """`on_deadline(call, number, time)`: the flow call of id `call` makes its `number`-th deadline
-    (from 0), which no earlier invocation made, to pass at `time`: the run records it before the
-    deadline exists. What it raises reaches flow code, and no deadline is made."""
-
-    def __call__(self, call: str, number: int, time: datetime, /) -> None: ...
-
-
-class Notify(Protocol):
-    """`notify(task, text, id)`: send `task` the notice of flow code `text` with the id `id` (None
-    for a notice with none), and return its handle, its place among the notices flow code sent in
-    the invocation, from 0. What it raises reaches flow code, and no notice was sent."""
-
-    def __call__(self, task: Task, text: str, id: str | None, /) -> int: ...
-
-
-class OutcomeOf(Protocol):
-    """`outcome_of(handle)`: the outcome of the notice of `handle` as the run knows it; None while
-    the run knows none. Once it knows one, it gives that one ever after."""
-
-    def __call__(self, handle: int, /) -> Outcome | None: ...
-
-
-class CancelRecord(Protocol):
-    """`cancel_record(key, reason)`: the run records the cancel of the task of `key` for `reason`,
-    on disk, before the queue is told of it. Whether the queue is to be told: True when the cancel
-    holds, recorded now or before; False when it is late (the task's result came) or the run is
-    stopping, and nothing was recorded. What it raises reaches the code that asked, and nothing
-    was cancelled."""
-
-    def __call__(self, key: str, reason: str, /) -> bool: ...
+    def row_value(self, key: str, number: int, /) -> Any: ...
+    def question_value(self, key: str, number: int, /) -> Any: ...
+    def answer(self, key: str, number: int, answer: Any, /) -> None: ...
+    def notify(self, task: Task, text: str, id: str | None, /) -> int: ...
+    def outcome_of(self, handle: int, /) -> Outcome | None: ...
+    def cancel(self, key: str, reason: str, /) -> bool: ...
+    def cancel_of(self, key: str, /) -> str | None: ...
+    def recorded(self, call: str, number: int, /) -> Sequence[RecordedArrival]: ...
+    def arrival(self, row: ArrivalRow, /) -> None: ...
+    def mark_of(self, item: ArrivalItem, /) -> Mark: ...
+    def carried_of(self, key: str, /) -> int: ...
+    def deadline_time(self, call: str, number: int, /) -> datetime | None: ...
+    def deadline(self, call: str, number: int, time: datetime, /) -> None: ...
+    def now(self) -> datetime: ...
 
 
-class CancelOf(Protocol):
-    """`cancel_of(key)`: the reason of the cancel the run recorded of the task of `key`, in this
-    invocation or an earlier one; None when it recorded none."""
+class NoRun:
+    """The `FlowRun` of a driver used without a run: rows and questions are their numbers, no
+    task emits or asks any, an answer and a notice go nowhere and no outcome is ever known, a
+    cancel always holds, nothing is recorded and no record is read, and the clock is the run's
+    (`runs.times.now`)."""
 
-    def __call__(self, key: str, /) -> str | None: ...
+    def __init__(self) -> None:
+        self._sent = 0
 
+    def row_value(self, key: str, number: int, /) -> Any:
+        return number
 
-class QuestionValue(Protocol):
-    """`question_value(key, number)`: the question of `number` of the task of `key`, as flow
-    code reads it (`Ask.question`)."""
+    def question_value(self, key: str, number: int, /) -> Any:
+        return number
 
-    def __call__(self, key: str, number: int, /) -> Any: ...
+    def answer(self, key: str, number: int, answer: Any, /) -> None:
+        return None
 
+    def notify(self, task: Task, text: str, id: str | None, /) -> int:
+        handle, self._sent = self._sent, self._sent + 1
+        return handle
 
-class OnAnswer(Protocol):
-    """`on_answer(key, number, answer)`: send flow code's `answer` to the question of `number`
-    of the task of `key` (`Ask.answer`). What it raises reaches flow code, and the question
-    stays unanswered."""
+    def outcome_of(self, handle: int, /) -> Outcome | None:
+        return None
 
-    def __call__(self, key: str, number: int, answer: Any, /) -> None: ...
+    def cancel(self, key: str, reason: str, /) -> bool:
+        return True
+
+    def cancel_of(self, key: str, /) -> str | None:
+        return None
+
+    def recorded(self, call: str, number: int, /) -> Sequence[RecordedArrival]:
+        return ()
+
+    def arrival(self, row: ArrivalRow, /) -> None:
+        return None
+
+    def mark_of(self, item: ArrivalItem, /) -> Mark:
+        return None
+
+    def carried_of(self, key: str, /) -> int:
+        return 0
+
+    def deadline_time(self, call: str, number: int, /) -> datetime | None:
+        return None
+
+    def deadline(self, call: str, number: int, time: datetime, /) -> None:
+        return None
+
+    def now(self) -> datetime:
+        return times.now()
 
 
 class OnFlowCall(Protocol):
@@ -663,23 +679,12 @@ class FlowDriver:
     `replay`, on a resume: each task key's place in the journal of the run's earlier
     attempts (the index of its last journal row); the results of skipped tasks are given
     to the flow code in that order (see the module docstring). `on_give(result)` is called
-    with each result as the flow code is given it, in that order. `row_value(key, number)`:
-    the value an `EmittedRows` gives for each row (see the module docstring). `records`, on a
-    resume: the record of each `Arrivals` of an earlier invocation, by the id of its flow call
-    and its number in that flow call, each item with its mark; `on_arrival(row)`: an item an
-    `Arrivals` gives while it does not follow its record, before the item reaches the flow code;
-    `mark_of(item)`: what an item is of, and `carried_of(key)`: how many rows of the task of `key`
-    the run carried (see the module docstring). `started(key)`: the queue
-    started the task of `key` in this invocation. `question_value(key, number)`: the value an `Ask`
-    gives as its question; `on_answer(key, number, answer)`: sends flow code's answer to a
-    question (see the module docstring). `notify(task, text, id)`: sends a notice of flow code;
-    `outcome_of(handle)`: the outcome of a notice as the run knows it; `decided(handles, known)`:
-    the run knows those outcomes now (see the module docstring). `cancel_record(key, reason)`: the
-    run's record of a cancel, before the queue is told; `cancel_of(key)`: the reason of the cancel
-    the run recorded of a key (see the module docstring). `deadlines`, on a resume: the time of each
-    deadline of an earlier invocation, by the id of its flow call and its number in that flow call;
-    `on_deadline(call, number, time)`: records the time of a new deadline before it exists;
-    `clock()`: the wall clock (see the module docstring).
+    with each result as the flow code is given it, in that order.
+
+    A driver that a program makes drives its flows without a run: no task emits rows or asks
+    questions that the flow code reads, a notice flow code sends goes nowhere and its outcome
+    stays unknown, a cancel always holds, and nothing is recorded for a resume. The driver of
+    `Pipeline.run` has the run, which does each of these.
     """
 
     def __init__(
@@ -693,27 +698,14 @@ class FlowDriver:
         slow_step_s: float = 1.0,
         replay: Mapping[str, int] | None = None,
         on_give: Callable[[TaskResult], None] | None = None,
-        row_value: RowValue | None = None,
-        records: Mapping[tuple[str, int], Sequence[RecordedArrival]] | None = None,
-        on_arrival: OnArrival | None = None,
-        mark_of: MarkOf | None = None,
-        carried_of: CarriedOf | None = None,
-        question_value: QuestionValue | None = None,
-        on_answer: OnAnswer | None = None,
-        notify: Notify | None = None,
-        outcome_of: OutcomeOf | None = None,
-        cancel_record: CancelRecord | None = None,
-        cancel_of: CancelOf | None = None,
-        deadlines: Mapping[tuple[str, int], datetime] | None = None,
-        on_deadline: OnDeadline | None = None,
-        clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._waits_for = waits_for or _task_itself
         self._on_give = on_give
         self._answer = answer or (lambda item, result: result)
         self._on_flow_call = on_flow_call or (lambda event, call: None)
         self._holds: Holds = holds or (lambda value: ())
-        self._row_value: RowValue = row_value or (lambda key, number: number)
+        # The run the flow code runs in (`_in_run`); `NoRun` until one is given.
+        self._run: FlowRun = NoRun()
         #: Whether the queue is past its grace window; `attach()` sets the queue's
         #: `past_hard_stop` when none is given.
         self.past_grace: Callable[[], bool] | None = past_grace
@@ -764,14 +756,9 @@ class FlowDriver:
         # driver gave them (`gave`): the order in which the items of an `Arrivals` arrive.
         self._gave: dict[ArrivalItem, int] = {}
         # The keys whose result is that of a task a resume skipped, and those the queue started
-        # in this invocation (`started`).
+        # in this invocation (`_started`).
         self._skipped: set[str] = set()
-        self._started: set[str] = set()
-        # The record of each `Arrivals` of an earlier invocation, by its flow call's id and number.
-        self._records: Mapping[tuple[str, int], Sequence[RecordedArrival]] = records or {}
-        self._on_arrival = on_arrival
-        self._mark_of: MarkOf = mark_of or (lambda item: None)
-        self._carried_of: CarriedOf = carried_of or (lambda key: 0)
+        self._started_keys: set[str] = set()
         # Every `Arrivals` flow code created, in that order (the `id` of each is its place here),
         # and the same by the key of each task it has a source of.
         self._arrivals: list[Arrivals] = []
@@ -783,24 +770,14 @@ class FlowDriver:
         self._asks: list[Asks[Any]] = []
         self._asks_of: dict[str, list[Asks[Any]]] = {}
         self._answered: dict[tuple[str, int], None] = {}
-        self._question_value: QuestionValue = question_value or (lambda key, number: number)
-        self._on_answer: OnAnswer = on_answer or (lambda key, number, answer: None)
-        self._notify = notify
-        self._outcome_of: OutcomeOf = outcome_of or (lambda handle: None)
-        self._cancel_record: CancelRecord = cancel_record or (lambda key, reason: True)
-        self._cancel_of: CancelOf = cancel_of or (lambda key: None)
         # Every notice flow code sent, by its handle, and the count sent to each key (its place).
         self._notices: list[SentNotice] = []
         self._noticed: dict[str, int] = {}
         # The waits for the outcome of a notice that go on, by its handle (`awaitOutcome`).
         self._outcome_waiters: dict[int, list[tuple[asyncio.Future[None], FlowCall]]] = {}
-        # The time of each deadline of an earlier invocation, by its flow call's id and number;
-        # every deadline flow code made, in that order; the wall clock; the timer that wakes the
-        # queue as the first deadline not given passes.
-        self._deadline_times: Mapping[tuple[str, int], datetime] = deadlines or {}
-        self._on_deadline = on_deadline
+        # Every deadline flow code made, in that order; the timer that wakes the queue as the
+        # first deadline not given passes.
         self._deadlines: list[Deadline] = []
-        self._clock: Callable[[], datetime] = clock or times.now
         self._timer: asyncio.TimerHandle | None = None
         self._queue: WorkQueue | None = None
         self._main: asyncio.AbstractEventLoop | None = None
@@ -875,6 +852,16 @@ class FlowDriver:
         assert self._made is not None
         return self._made
 
+    def _in_run(self, run: FlowRun) -> FlowDriver:
+        """Drive the flow code in `run` (`FlowRun`), given before the first flow starts; the
+        driver itself."""
+        self._run = run
+        return self
+
+    def _now(self) -> datetime:
+        """The wall clock, as the run reads it (`FlowRun.now`)."""
+        return self._run.now()
+
     def attach(self, queue: WorkQueue) -> None:
         """Queue on `queue` from now on: the tasks created so far go to it, and it does not
         end while a flow call runs (its `between_passes` is `settle`). Sets `past_grace` to
@@ -891,14 +878,18 @@ class FlowDriver:
         for key in doomed:
             queue.cancel(key)
 
-    def follow_up(self, result: TaskResult, *, emitted: int = 0, asked: int = 0) -> list[Task]:
-        """`WorkQueue`'s `follow_up`: keep the result for the flow code, which receives it at
-        the next drain, when the queue next settles (one result at a time, in the order they
-        came; a skipped task's on a resume, in the order of `replay`). `emitted`: how many
-        rows the task's life emitted in all (for a task skipped on a resume, those its
-        recorded life had); the flow code is given each of them before the result. `asked`:
-        how many questions it asked, counted as `emitted` is; those not given yet are given
-        now (`_raise_asks`). Queues nothing itself: an empty list."""
+    def follow_up(self, result: TaskResult) -> list[Task]:
+        """`WorkQueue`'s `follow_up`: keep the result for the flow code, which receives it once
+        the queue next lets the flow calls run (one result at a time, in the order they came; on
+        a resume, a skipped task's in the order of `replay`). Queues nothing itself: an empty
+        list."""
+        return self._follow_up(result)
+
+    def _follow_up(self, result: TaskResult, emitted: int = 0, asked: int = 0) -> list[Task]:
+        """`follow_up`, as the run calls it: `emitted`, how many rows the task's life emitted in
+        all (for a task skipped on a resume, those its recorded life had); the flow code is given
+        each of them before the result. `asked`: how many questions it asked, counted as
+        `emitted` is; those not given yet are given now (`_raise_asks`)."""
         key = result.task.key
         place = self._replay.get(key) if result.stop == STOP_SKIPPED else None
         if result.stop == STOP_SKIPPED:
@@ -913,16 +904,16 @@ class FlowDriver:
         self._wake_for(key)
         return []
 
-    def started(self, key: str) -> None:
+    def _started(self, key: str) -> None:
         """The queue started the task of `key` in this invocation: what it gives is new, so no
         `Arrivals` takes an item of it from its record. Each `Arrivals` that waits with a source of
         the task is woken, its flow call's frontier as it was, and its flow code asks it again at
         the next drain, which comes soon: a wait of the queue that has begun ends."""
-        self._started.add(key)
+        self._started_keys.add(key)
         if self._wake(key):
             self._wake_soon()
 
-    def emitted(self, key: str) -> None:
+    def _emitted(self, key: str) -> None:
         """The queue's poll found a new row that the running task of `key` emitted: keep it
         for the flow code, which receives it at the next drain, before any result. A row of a
         key whose result was given is not kept."""
@@ -931,11 +922,11 @@ class FlowDriver:
         self._kept.append(key)
         self._wake_for(key)
 
-    def asks_given(self, key: str) -> int:
+    def _asks_given_of(self, key: str) -> int:
         """How many questions of the task of `key` were given to the flow code."""
         return self._asks_given.get(key, 0)
 
-    def asked(self, key: str) -> bool:
+    def _asked(self, key: str) -> bool:
         """The queue's poll found a new question that the running task of `key` asked: it is
         given to the flow code at once, numbered by the questions of the key given before, and
         each `Asks` of the key that waits gets it. A question of a key whose result was given is
@@ -944,7 +935,7 @@ class FlowDriver:
         at once with no value."""
         if key in self.done:
             return False
-        number = self.asks_given(key)
+        number = self._asks_given_of(key)
         unread = not self._reads_asks(key)
         self._raise_asks(key, number + 1)
         if unread:
@@ -964,7 +955,7 @@ class FlowDriver:
         they are `count`, each is given as an item too, in its order (`gave`), each open `Asks` of
         the key that waits gets the next, its callback caused by the key, and each `Arrivals` that
         waits with a source of the task is woken (`_wake`). Whether one got it or woke."""
-        given = self.asks_given(key)
+        given = self._asks_given_of(key)
         if count <= given:
             return False
         self._asks_given[key] = count
@@ -978,14 +969,14 @@ class FlowDriver:
                     fed = True
         return self._wake(key) or fed
 
-    def closed(self, key: str, number: int) -> None:
+    def _closed(self, key: str, number: int) -> None:
         """The run answered question `number` of the task of `key` with no value (`no_answer`), as it
         closed the questions the waiting tasks wait for once nothing else could answer them: noted
         answered, as flow code's answer is, when the flow code was given it and it has no answer yet."""
-        if number < self.asks_given(key):
+        if number < self._asks_given_of(key):
             self._answered[(key, number)] = None
 
-    def waits_for_tasks(self) -> bool:
+    def _waits_for_tasks(self) -> bool:
         """Whether the flow is quiescent and only a task may answer a flow call
         (`_waits_for_tasks`): no callback of the flow loop is ready, no result, replayed result or
         row is kept to give, and no open `Arrivals` has a deadline as a source that the clock is
@@ -1101,7 +1092,7 @@ class FlowDriver:
         """Let the flow calls run until each waits (until the flow loop has no callback
         ready), from a callback of the running event loop; close a flow call that waits for
         what nothing will answer (see the module docstring). Whether a flow call still runs.
-        While a deadline is still to be given, the queue is woken as the first passes (`_arm`)."""
+        While a deadline is still to be given, the queue is woken once the first of them passes."""
         await self._drained()
         if self._close_stuck():
             await self._drained()
@@ -1320,7 +1311,7 @@ class FlowDriver:
             self._waiters.setdefault(key, []).append(fut)
             self._enqueue(task, call)  # a key the queue refuses answers `fut` at once
             result = yield from fut.__await__()
-        if (reason := self._cancel_of(key)) is not None and result.stop != STOP_DUPLICATE_KEY:
+        if (reason := self._run.cancel_of(key)) is not None and result.stop != STOP_DUPLICATE_KEY:
             result = as_cancelled(result, reason)  # the cancel, in place of what the queue gave
         if result.stop == STOP_DEFERRED and self.past_grace is not None and self.past_grace() and call is not None:
             self._cancel(call, own)
@@ -1440,7 +1431,7 @@ class FlowDriver:
             )
         if asks._state != "open":
             return None
-        if asks._taken < self.asks_given(asks.key):
+        if asks._taken < self._asks_given_of(asks.key):
             number = asks._take()
         elif asks.key in self.done:
             asks._state = "ended"
@@ -1465,15 +1456,15 @@ class FlowDriver:
 
     def _answer_question(self, key: str, number: int, answer: Any) -> None:
         """Flow code answers the question of `number` of the task of `key` (`Ask.answer`), once:
-        the run sends the answer (`on_answer`), and once it returned the question is noted
-        answered. What `on_answer` raises reaches flow code, and the question stays unanswered.
+        the run sends the answer (`FlowRun.answer`), and once it returned the question is noted
+        answered. What sending it raises reaches flow code, and the question stays unanswered.
         RuntimeError for a second answer, or one to a question the flow code was not given."""
         if (key, number) in self._answered:
             raise RuntimeError(f"{key}: question {number} has an answer already; a question is answered once")
-        if number >= self.asks_given(key):
+        if number >= self._asks_given_of(key):
             raise RuntimeError(f"{key}: question {number} was not given to the flow code; answer the questions an Asks gives")
         with not_flow_code():  # contraagent's own work, not the flow step's (`FlowLoop.slow_s`)
-            self._on_answer(key, number, answer)
+            self._run.answer(key, number, answer)
         self._answered[(key, number)] = None
 
     # --- arrivals ----------------------------------------------------------------
@@ -1482,11 +1473,11 @@ class FlowDriver:
 
     def notify(self, task: Task, text: str, id: str | None = None) -> SentNotice:
         """Send `task` the notice of flow code `text` with the id `id` (`Pending.notify`): the run
-        sends it (`notify`), and flow code gets a `SentNotice` of its handle, its task's key and
-        its place among the notices flow code sent the task. What `notify` raises reaches flow
-        code, and no notice was sent."""
+        sends it, and flow code gets a `SentNotice` of it, which knows its task's key and its
+        place among the notices flow code sent the task. When the run cannot send it, the error
+        reaches flow code and no notice was sent."""
         with not_flow_code():  # contraagent's own work, not the flow step's (`FlowLoop.slow_s`)
-            handle = self._notify(task, text, id) if self._notify is not None else len(self._notices)
+            handle = self._run.notify(task, text, id)
         place = self._noticed.get(task.key, 0)
         self._noticed[task.key] = place + 1
         sent = SentNotice._of(self, handle, task.key, place, id, text)
@@ -1495,10 +1486,10 @@ class FlowDriver:
 
     def _await_outcome(self, sent: SentNotice) -> Generator[Any, None, Outcome]:
         """Flow code awaits the outcome of `sent` (`awaitOutcome`): at once when the run knows it
-        (`outcome_of`); else, in a flow call, once the run tells the driver that it knows it
-        (`decided`), or never, when the flow call is cancelled first. Outside any flow call
+        (`FlowRun.outcome_of`); else, in a flow call, once the run tells the driver that it knows
+        it (`_decided`), or never, when the flow call is cancelled first. Outside any flow call
         nothing waits: RuntimeError."""
-        known = self._outcome_of(sent._handle)
+        known = self._run.outcome_of(sent._handle)
         if known is not None:
             return known
         call = _call.get()
@@ -1508,10 +1499,10 @@ class FlowDriver:
             fut: asyncio.Future[None] = self._loop.create_future()
             self._outcome_waiters.setdefault(sent._handle, []).append((fut, call))
             yield from fut.__await__()
-            known = self._outcome_of(sent._handle)
+            known = self._run.outcome_of(sent._handle)
         return known
 
-    def decided(self, handles: Iterable[int], known: Iterable[tuple[str, int]]) -> None:
+    def _decided(self, handles: Iterable[int], known: Iterable[tuple[str, int]]) -> None:
         """The run knows the outcome of the notice of each handle of `handles` (`decided`), each
         also named in `known` by its task's key and its place among the notices flow code sent the
         task: every wait for one of them ends, and its flow code reads the outcome; each outcome
@@ -1539,9 +1530,11 @@ class FlowDriver:
             self._wake_soon()
 
     def arrivals(self, *sources: Any) -> Arrivals:
-        """A new `Arrivals` over `sources`, given the record of its flow call and number
-        (`records`): each source joins it as `Arrivals.add` adds one. Called in the code of a
-        flow call, which reads it (see the module docstring); RuntimeError elsewhere. A value that
+        """A new `Arrivals` over `sources` (`contraagent.arrivals`): each source joins it as
+        `Arrivals.add` adds one. On a resume it gives its items in the order the `Arrivals` that
+        the same flow call created as its same number gave them in an earlier invocation, while
+        they can come so. Called in the code of a flow call, which reads it; RuntimeError
+        elsewhere. A value that
         is neither an `EmittedRows`, a `SentNotice`, an `Asks`, a `Deadline` nor what a wait waits
         for raises TypeError (`waits_for`'s) before anything changes; a source it cannot take
         raises ValueError once every other source joined it."""
@@ -1553,7 +1546,7 @@ class FlowDriver:
                 self._waits_for(source)
         self._record(call)  # the monitor shows the order each `Arrivals` gave its items in
         number = len(call._arrivals)
-        made = Arrivals._of(self, len(self._arrivals), call, number, tuple(self._records.get((call.id, number), ())))
+        made = Arrivals._of(self, len(self._arrivals), call, number, tuple(self._run.recorded(call.id, number)))
         self._arrivals.append(made)
         call._arrivals.append(made)
         refused: list[str] = []
@@ -1699,7 +1692,7 @@ class FlowDriver:
     def _take(self, made: Arrivals, item: ArrivalItem, follows: bool) -> _Source:
         """`made` gives `item` at its place: a row is taken from the `EmittedRows` it reads of the
         item's task. One it gives while it does not follow its record is recorded at its place
-        (`on_arrival`). The item resumes the flow call by its task's key, as a row given before
+        (`FlowRun.arrival`). The item resumes the flow call by its task's key, as a row given before
         does."""
         place = len(made._taken)
         source = self._source_of(made, item)
@@ -1708,9 +1701,9 @@ class FlowDriver:
             source._rows._take()
         made._taken.append(item)
         made._follows = follows
-        if not follows and self._on_arrival is not None:
+        if not follows:
             with not_flow_code():  # contraagent's own work: the record on disk
-                self._on_arrival(ArrivalRow(made._call.id, made._number, place, item, self._mark_of(item)))
+                self._run.arrival(ArrivalRow(made._call.id, made._number, place, item, self._run.mark_of(item)))
         if item.notice is not None or item.deadline is not None:  # no item of a task: the frontier stays
             return source
         call = made._call
@@ -1728,7 +1721,7 @@ class FlowDriver:
         if source.asks:
             taken = {item.ask for item in made._taken if item.ask is not None and item.key == source.key}
             number = next(n for n in itertools.count() if n not in taken)
-            return ArrivalItem(source.key, ask=number) if number < self.asks_given(source.key) else None
+            return ArrivalItem(source.key, ask=number) if number < self._asks_given_of(source.key) else None
         item = source.item()
         return None if item in made._taken else item
 
@@ -1775,7 +1768,7 @@ class FlowDriver:
             return rows._state != "open" or (rows._taken >= self._rows_given.get(rows.key, 0) and rows.key in self.done)
         if source.asks:
             key = source.key
-            return key in self.done and all(ArrivalItem(key, ask=n) in made._taken for n in range(self.asks_given(key)))
+            return key in self.done and all(ArrivalItem(key, ask=n) in made._taken for n in range(self._asks_given_of(key)))
         return source.item() in made._taken
 
     def _given_item(self, item: ArrivalItem) -> bool:
@@ -1787,22 +1780,22 @@ class FlowDriver:
 
     def _carried_row(self, item: ArrivalItem) -> bool:
         """Whether `item` is a row the run carried into the life of its task's emitted rows that
-        began in this invocation (`ArrivalsEnv.carriedRow`): numbered below the count `carried_of`
-        gives of its key."""
-        return item.row is not None and item.row < self._carried_of(item.key)
+        began in this invocation (`ArrivalsEnv.carriedRow`): numbered below the count
+        `FlowRun.carried_of` gives of its key."""
+        return item.row is not None and item.row < self._run.carried_of(item.key)
 
     def _from_record(self, item: ArrivalItem, mark: str | int | NoticeMark | DeadlineMark | None) -> bool:
         """Whether `item`, which the record marks with `mark`, is available from the record: it was
         given to the flow code, and its content is what the record's invocation gave. Of a result,
         a row or a question: its task's result is that of a task a resume skipped, or it is a row
         the run carried (`_carried_row`), and the attempt or the life the skipped task gives, or
-        the life the run carried the row from (`mark_of`), is the one the record marks: a row is
+        the life the run carried the row from (`FlowRun.mark_of`), is the one the record marks: a row is
         final once emitted, and a carried row is a copy of the row of that number of the life it
         came from. Of an outcome: the notice it is of, as the run marks it, is the one the record
         marks, whose outcome is final once decided. Of a deadline: the run marks it as the record
         does."""
         special = item.notice is not None or item.deadline is not None or item.key in self._skipped or self._carried_row(item)
-        return self._given_item(item) and special and mark is not None and same_mark(self._mark_of(item), mark)
+        return self._given_item(item) and special and mark is not None and same_mark(self._run.mark_of(item), mark)
 
     def _lost(self, item: ArrivalItem, mark: str | int | NoticeMark | DeadlineMark | None) -> bool:
         """Whether `item`, which the record marks with `mark`, can no longer be available from the
@@ -1814,7 +1807,7 @@ class FlowDriver:
             return self._given_item(item) and not self._from_record(item, mark)
         if self._carried_row(item):
             return (self._given_item(item) or item.key in self.done) and not self._from_record(item, mark)
-        return item.key in self._started or (item.key in self.done and not self._from_record(item, mark))
+        return item.key in self._started_keys or (item.key in self.done and not self._from_record(item, mark))
 
     def _close_arrivals(self, made: Arrivals) -> None:
         """Flow code closes `made`, in any flow call: one that is open is closed, and so is each
@@ -1841,24 +1834,23 @@ class FlowDriver:
     # --- deadlines -----------------------------------------------------------------
 
     def deadline(self, seconds: float) -> Deadline:
-        """A new deadline of the flow call whose code runs (`contraagent.deadline`), its next: its
-        time is the one the record of an earlier invocation holds for the flow call's id and the
-        deadline's number (`deadlines`); else the clock's reading and `seconds`, which the run
-        records (`on_deadline`) before the deadline exists. What `on_deadline` raises reaches flow
-        code, and no deadline is made. RuntimeError outside the code of a flow call; ValueError for
-        seconds that are no finite number at least 0, before anything changes."""
+        """A new deadline of the flow call whose code runs, `seconds` from now by the wall clock
+        (`contraagent.deadline`). On a resume, a deadline the same flow call made as its same
+        number in an earlier invocation keeps the time recorded then. The run records the time of
+        a new one before the deadline exists; when it cannot, the error reaches the flow code and
+        no deadline is made. RuntimeError outside the code of a flow call; ValueError for seconds
+        that are no finite number at least 0, before anything changes."""
         call = _call.get()
         if call is None or self.calls.get(call.id) is not call:
             raise RuntimeError("contraagent.deadline() can be called only in the code of an async flow that a run drives")
         if isinstance(seconds, bool) or not isinstance(seconds, int | float) or not math.isfinite(seconds) or seconds < 0:
             raise ValueError(f"contraagent.deadline() takes the seconds until the deadline, a finite number at least 0, not {seconds!r}")
         number = len(call._deadlines)
-        time = self._deadline_times.get((call.id, number))
+        time = self._run.deadline_time(call.id, number)
         if time is None:
-            time = self._clock() + timedelta(seconds=seconds)
-            if self._on_deadline is not None:
-                with not_flow_code():  # contraagent's own work: the record on disk
-                    self._on_deadline(call.id, number, time)
+            time = self._now() + timedelta(seconds=seconds)
+            with not_flow_code():  # contraagent's own work: the record on disk
+                self._run.deadline(call.id, number, time)
         made = Deadline._of(self, call.id, number, time)
         call._deadlines.append(made)
         self._deadlines.append(made)
@@ -1890,7 +1882,7 @@ class FlowDriver:
     def _tick(self) -> bool:
         """Read the clock: each deadline whose time passed by the reading and that was not given
         is given (`_due`). Whether any was."""
-        now = self._clock()
+        now = self._now()
         return self._due(self._fresh(made for made in self._deadlines if made._time <= now))
 
     def _due_recorded(self) -> bool:
@@ -1940,7 +1932,7 @@ class FlowDriver:
             self._timer = None
         left = [made._time for made in self._deadlines if made._item not in self._gave]
         if left and self._main is not None:
-            delay = (min(left) - self._clock()).total_seconds()
+            delay = (min(left) - self._now()).total_seconds()
             self._timer = self._main.call_later(max(0.0, delay), self._wake_soon)
 
     def _enqueue(self, task: Task, call: FlowCall | None) -> None:
@@ -2262,16 +2254,16 @@ class FlowDriver:
 
     def _cancel_recorded(self, key: str) -> None:
         """Cancel on the queue the task of `key`, which the driver just queued, when the run
-        recorded a cancel of it (`cancel_of`): it leaves the queue before any pass may start it."""
-        if self._cancel_of(key) is not None:
+        recorded a cancel of it (`FlowRun.cancel_of`): it leaves the queue before any pass may start it."""
+        if self._run.cancel_of(key) is not None:
             self._tell_cancel(key, UNAWAITED)
 
     def _tell_cancel(self, key: str, reason: str) -> bool:
-        """Cancel the task of `key` for `reason`: the run records it (`cancel_record`), then the
+        """Cancel the task of `key` for `reason`: the run records it (`FlowRun.cancel`), then the
         queue is told (`WorkQueue.cancel`; before `attach`, as it attaches). Whether the cancel
         holds; what recording it raises, and nothing was cancelled."""
         with not_flow_code():  # contraagent's own work, not the flow step's (`FlowLoop.slow_s`)
-            if not self._cancel_record(key, reason):
+            if not self._run.cancel(key, reason):
                 return False
         if self._queue is not None:
             self._queue.cancel(key)
@@ -2410,7 +2402,7 @@ class EmittedRows[Row]:
             number = got
         if number is None:
             raise StopAsyncIteration
-        return self._driver._row_value(self._key, number)
+        return self._driver._run.row_value(self._key, number)
 
     async def aclose(self) -> None:
         """Stop reading the rows (see the class docstring); a read that waits for the next row ends."""
@@ -2624,7 +2616,7 @@ class Asks[Question]:
             number = got
         if number is None:
             raise StopAsyncIteration
-        return Ask._of(self._driver, self._key, number, self._driver._question_value(self._key, number))
+        return Ask._of(self._driver, self._key, number, self._driver._run.question_value(self._key, number))
 
     async def aclose(self) -> None:
         """Stop reading the questions (see the class docstring); a read that waits for the next one ends."""
@@ -2807,11 +2799,11 @@ class Arrivals:
         last = self._taken[-1]
         if got.asks:
             assert last.ask is not None
-            return got.given, Ask._of(self._driver, got.key, last.ask, self._driver._question_value(got.key, last.ask))
+            return got.given, Ask._of(self._driver, got.key, last.ask, self._driver._run.question_value(got.key, last.ask))
         if got._rows is None:
             return got.given, got.given
         assert last.row is not None
-        return got.given, self._driver._row_value(got.key, last.row)
+        return got.given, self._driver._run.row_value(got.key, last.row)
 
     async def aclose(self) -> None:
         """Stop reading the sources (see the class docstring); a read that waits ends."""

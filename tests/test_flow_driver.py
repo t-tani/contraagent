@@ -12,6 +12,7 @@ import pytest
 from contraagent import Task, TaskDeferred, TaskFailed, TaskResult
 from contraagent._internal.dispatch import result_or_raise, time_box
 from contraagent.engine import FlowDriver, WorkQueue
+from flow_run import GivenRun, driver_in
 
 
 class Runner:
@@ -596,20 +597,20 @@ class Board:
 def finished(driver: FlowDriver, board: Board, key: str, stop: str = "completed", *, emitted: int = 0) -> None:
     """The task of `key` finished with `stop`, having emitted `emitted` rows in all."""
     task = board.tasks.get(key) or t(key)
-    driver.follow_up(TaskResult(task=task, ok=stop in ("completed", "skipped"), stop=stop), emitted=emitted)
+    driver._follow_up(TaskResult(task=task, ok=stop in ("completed", "skipped"), stop=stop), emitted)
 
 
 def test_async_for_reads_the_rows_of_a_task_while_it_runs():
     """Each row reaches the flow code while its task still runs: the task emits the next row
     only once the flow code read the one before."""
     read = [threading.Event() for _ in range(3)]
-    driver = FlowDriver(row_value=lambda key, number: f"{key}:{number}")
+    driver = driver_in(GivenRun(row_value=lambda key, number: f"{key}:{number}"))
     loops: list[asyncio.AbstractEventLoop] = []
 
     class Emitting(Runner):
         def run(self, task: Task) -> TaskResult:
             for number in range(3):  # as the queue's poll finds each row, on the queue's event loop
-                loops[0].call_soon_threadsafe(driver.emitted, task.key)
+                loops[0].call_soon_threadsafe(driver._emitted, task.key)
                 assert read[number].wait(10), f"row {number} did not reach the flow code"
             return super().run(task)
 
@@ -624,7 +625,7 @@ def test_async_for_reads_the_rows_of_a_task_while_it_runs():
         loops.append(asyncio.get_running_loop())
         queue = WorkQueue(Emitting())
         with driver.driving():
-            queue.follow_up = lambda result: driver.follow_up(result, emitted=3)
+            queue.follow_up = lambda result: driver._follow_up(result, 3)
             driver.start(flow())
             driver.attach(queue)
             try:
@@ -652,7 +653,7 @@ def test_a_result_comes_after_every_row_it_counts():
         driver.start(flow())
         driver.attach(board)
         driver.settle_here()
-        driver.emitted("survey-1")
+        driver._emitted("survey-1")
         finished(driver, board, "survey-1", emitted=3)
         driver.settle_here()
         driver.finish_here()
@@ -699,7 +700,7 @@ def test_leaving_the_rows_by_async_with_cancels_a_cancellable_task_nothing_else_
         driver.start(flow())
         driver.attach(board)
         driver.settle_here()
-        driver.emitted("survey-1")
+        driver._emitted("survey-1")
         driver.settle_here()
         assert board.cancels == ["survey-1"]
         driver.finish_here()
@@ -727,7 +728,7 @@ def test_closing_the_rows_cancels_nothing_while_another_flow_call_waits_for_the_
         driver.start(flow())
         driver.attach(board)
         driver.settle_here()
-        driver.emitted("survey-1")
+        driver._emitted("survey-1")
         driver.settle_here()
         finished(driver, board, "survey-1", emitted=2)
         driver.settle_here()
@@ -753,7 +754,7 @@ def test_rows_left_by_a_break_close_as_their_flow_call_ends_and_cancel_nothing()
         driver.start(flow())
         driver.attach(board)
         driver.settle_here()
-        driver.emitted("survey-1")
+        driver._emitted("survey-1")
         driver.settle_here()
         assert driver.calls["0"].value.state == "closed"
         driver.finish_here()
@@ -775,10 +776,10 @@ def test_each_emitted_rows_reads_every_row_from_the_first():
         driver.start(flow())
         driver.attach(board)
         driver.settle_here()
-        driver.emitted("survey-1")
+        driver._emitted("survey-1")
         driver.settle_here()
         finished(driver, board, "survey-1", emitted=2)
-        driver.emitted("survey-1")  # after the result: not a row of its life
+        driver._emitted("survey-1")  # after the result: not a row of its life
         driver.settle_here()
         driver.finish_here()
     assert driver.calls["0"].value == ([0, 1], [0, 1])
@@ -832,9 +833,9 @@ def test_a_row_reaches_the_flow_call_that_reads_it():
         driver.settle_here()
         finished(driver, board, "other-1")
         driver.settle_here()
-        driver.emitted("survey-1")
+        driver._emitted("survey-1")
         driver.settle_here()  # row 0 while it waits for it
-        driver.emitted("survey-1")
+        driver._emitted("survey-1")
         driver.settle_here()  # row 1 while it waits for other-2
         finished(driver, board, "other-2")
         driver.settle_here()  # row 1 at once

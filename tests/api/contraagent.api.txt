@@ -2223,21 +2223,6 @@ class AgentRunner
 class Answer(Protocol)
     def __call__(self, item: Any, result: TaskResult, /) -> Any
 
-class ArrivalItem(NamedTuple)
-    ask: int | None = None
-    deadline: tuple[str, int] | None = None
-    key: str
-    notice: int | None = None
-    row: int | None = None
-    def well_formed(self) -> bool
-
-class ArrivalRow(NamedTuple)
-    arrivals: int
-    call: str
-    item: ArrivalItem
-    mark: str | int | NoticeMark | DeadlineMark | None = None
-    place: int
-
 @dataclass(frozen=True)
 class Before
     def __init__(
@@ -2256,15 +2241,6 @@ class Before
 
 class BetweenPasses(Protocol)
     def __call__(self) -> Awaitable[bool]
-
-class CancelOf(Protocol)
-    def __call__(self, key: str, /) -> str | None
-
-class CancelRecord(Protocol)
-    def __call__(self, key: str, reason: str, /) -> bool
-
-class CarriedOf(Protocol)
-    def __call__(self, key: str, /) -> int
 
 @dataclass
 class Check
@@ -2372,9 +2348,6 @@ class CursorStore
     def set_inflight(self, unit: str, item_ids: list[str], at: datetime | None = None) -> Cursor
     def steps_to_run(self, unit: str) -> list[str]
 
-class DeadlineMark(NamedTuple)
-    number: int
-
 @dataclass(frozen=True)
 class Deferral
     def __init__(self, reason: str, cause: DeferralCause) -> None
@@ -2436,40 +2409,21 @@ class FlowDriver
         slow_step_s: float = 1.0,
         replay: Mapping[str, int] | None = None,
         on_give: Callable[[TaskResult], None] | None = None,
-        row_value: RowValue | None = None,
-        records: Mapping[tuple[str, int], Sequence[RecordedArrival]] | None = None,
-        on_arrival: OnArrival | None = None,
-        mark_of: MarkOf | None = None,
-        carried_of: CarriedOf | None = None,
-        question_value: QuestionValue | None = None,
-        on_answer: OnAnswer | None = None,
-        notify: Notify | None = None,
-        outcome_of: OutcomeOf | None = None,
-        cancel_record: CancelRecord | None = None,
-        cancel_of: CancelOf | None = None,
-        deadlines: Mapping[tuple[str, int], datetime] | None = None,
-        on_deadline: OnDeadline | None = None,
-        clock: Callable[[], datetime] | None = None,
     ) -> None
     def add(self, task: Task) -> None
     def alive(self) -> bool
     def arrivals(self, *sources: Any) -> Arrivals
-    def asked(self, key: str) -> bool
-    def asks_given(self, key: str) -> int
     def attach(self, queue: WorkQueue) -> None
     calls: dict[str, FlowCall]
     def cancel(self, key: str, reason: str) -> bool
-    def closed(self, key: str, number: int) -> None
     @property current: FlowCall | None
     def deadline(self, seconds: float) -> Deadline
-    def decided(self, handles: Iterable[int], known: Iterable[tuple[str, int]]) -> None
     done: dict[str, TaskResult]
     def driving(self) -> Generator[FlowDriver]
-    def emitted(self, key: str) -> None
     async def finish(self) -> None
     def finish_here(self) -> None
     def flow_errors(self) -> list[FlowCall]
-    def follow_up(self, result: TaskResult, *, emitted: int = 0, asked: int = 0) -> list[Task]
+    def follow_up(self, result: TaskResult) -> list[Task]
     def iterate(self, item: Any) -> EmittedRows[Any]
     def iterate_asks(self, item: Any) -> Asks[Any]
     def notify(self, task: Task, text: str, id: str | None = None) -> SentNotice
@@ -2481,11 +2435,9 @@ class FlowDriver
     def settle_here(self) -> bool
     slow_step_s
     def start(self, flow: Coroutine[Any, Any, Any]) -> FlowCall
-    def started(self, key: str) -> None
     def time_boxes(self, call: FlowCall | None) -> tuple[TimeBox, ...]
     def unawaited(self, value: Any = None) -> tuple[str, ...]
     def wait(self, item: Any) -> Coroutine[Any, Any, Any]
-    def waits_for_tasks(self) -> bool
 
 class FollowUp(Protocol)
     def __call__(self, result: TaskResult, /) -> list[Task]
@@ -2538,24 +2490,6 @@ class JournalEstimates
     def observe_plan(self, row: dict[str, Any]) -> None
     def tail(self, task: Task) -> float | None
 
-class MarkOf(Protocol)
-    def __call__(self, item: ArrivalItem, /) -> str | int | NoticeMark | DeadlineMark | None
-
-class NoticeMark(NamedTuple)
-    number: int
-
-class Notify(Protocol)
-    def __call__(self, task: Task, text: str, id: str | None, /) -> int
-
-class OnAnswer(Protocol)
-    def __call__(self, key: str, number: int, answer: Any, /) -> None
-
-class OnArrival(Protocol)
-    def __call__(self, row: ArrivalRow, /) -> None
-
-class OnDeadline(Protocol)
-    def __call__(self, call: str, number: int, time: datetime, /) -> None
-
 class OnEvent(Protocol)
     def __call__(self, event: str, task: Task | None, /, **fields: Any) -> None
 
@@ -2564,9 +2498,6 @@ class OnFlowCall(Protocol)
 
 class OnResult(Protocol)
     def __call__(self, result: TaskResult, attempt: int, /) -> None
-
-class OutcomeOf(Protocol)
-    def __call__(self, handle: int, /) -> Outcome | None
 
 @dataclass(frozen=True)
 class OutputContract(_FileContract)
@@ -2616,13 +2547,6 @@ class PythonTaskRunner
     def deferral(self, task: Task) -> Deferral | None
     def end_asked(self, task: Task, asked: TaskResult) -> TaskResult
     def run(self, task: Task) -> TaskResult
-
-class QuestionValue(Protocol)
-    def __call__(self, key: str, number: int, /) -> Any
-
-class RecordedArrival(NamedTuple)
-    item: ArrivalItem
-    mark: str | int | NoticeMark | DeadlineMark | None = None
 
 class Rest(RecordModel)
     account: str = ''
@@ -2727,9 +2651,6 @@ class RoutingPlan
     def preflight(self, policy: PreflightPolicy) -> PreflightRecord
     routers: dict[str, Router] = field(default_factory=dict)
     def routes(self) -> dict[str, str]
-
-class RowValue(Protocol)
-    def __call__(self, key: str, number: int, /) -> Any
 
 class Run
     def __init__(

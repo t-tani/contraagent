@@ -112,8 +112,8 @@ from contraagent._internal.routing.plan import (
 )
 from contraagent._internal.routing.preflight import PreflightPolicy, PreflightStopped, check_policy
 from contraagent._internal.routing.quota import QuotaRule
-from contraagent._internal.runs import arrivals, cancels, emitted, files, layout, notices
-from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, DeadlineMark, DeadlineRow, NoticeMark
+from contraagent._internal.runs import arrivals, cancels, emitted, files, layout, notices, times
+from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, DeadlineMark, DeadlineRow, NoticeMark, RecordedArrival
 from contraagent._internal.runs.emitted import Emitted
 from contraagent._internal.runs.names import check_portable, portable
 from contraagent._internal.runs.spend import CostTotal
@@ -246,16 +246,17 @@ class _AsStarting:
 class _Wiring:
     """What `Pipeline.run_async` joins beside the queue's own callbacks, as
     `lean/Contraagent/Pipeline/Pipeline.lean` says, for the emitted rows and the notices of the
-    run's tasks; the `Run` begins and ends their lives as the queue reports each task.
+    run's tasks; the `Run` begins and ends their lives as the queue reports each task. It is the
+    driver's run (`dispatch.flow.FlowRun`).
 
     * The poll (`poll`, at each pass of the queue's loop, before the driver settles): each new
       row of the current life of a task that the queue holds as running, or queued with an
       attempt that goes on once the answer it waits for came (`goesOn`), and whose life began in
-      this invocation (`Run._lives`) goes to the driver (`FlowDriver.emitted`). A task that
+      this invocation (`Run._lives`) goes to the driver (`FlowDriver._emitted`). A task that
       waits for its retry is not polled: its rows go to the driver once the retry runs, or with
       its result. Each log is kept by its place (`runs.emitted.EmittedLog`), so a pass reads only
       the rows appended since the one before.
-    * The count (`count`) a result gives the driver (`follow_up(result, emitted=)`): of a task a
+    * The count (`rows_of`) a result gives the driver (`FlowDriver._follow_up`): of a task a
       resume skipped, the rows of the life its last journal row names (`skipped_emitted`); of a
       task whose life began in this invocation, the rows of its current life, which ended; else
       none, as of a task cancelled or deferred before it started.
@@ -263,9 +264,9 @@ class _Wiring:
       task that ran, the recorded life of one a resume skipped), as an instance of the model its
       kind emits.
     * The questions (`Pipeline.lean`'s `pollAsk`, `answer`, `closeAsked`): the poll gives the
-      driver each question of the same lives that it was not given (`FlowDriver.asked`), and
+      driver each question of the same lives that it was not given (`FlowDriver._asked`), and
       answers at once, with no value (`runs.notices.NO_READER`), one that no flow call reads. The
-      count of questions a result gives the driver (`asked`) is taken as that of its rows. The
+      count of questions a result gives the driver (`asks_of`) is taken as that of its rows. The
       value of a question (`question_value`) is read as a row's is, under the model its kind asks
       with. Flow code's answer (`answer`, `Ask.answer`) is appended to the task's notices log
       (`runs.notices.send_answer`) before the driver notes the question answered: to the life
@@ -275,7 +276,7 @@ class _Wiring:
       tells the queue (`WorkQueue.answered`), which wakes the task that waits for it; so does the
       `asked` end of a task whose answer the log already holds (`wake_answered`). After the driver
       settles, when the flow is quiescent and only a task may answer a flow call
-      (`FlowDriver.waits_for_tasks`), no task runs, no retry is waited for, every queued task
+      (`FlowDriver._waits_for_tasks`), no task runs, no retry is waited for, every queued task
       waits for an answer, or for a task it comes after, or is kept from beginning an attempt
       only by what the waiting tasks hold, or by the starvation guard for such a task, one of
       them for an answer (`WorkQueue._waits_for_answers`), and the poll gave the
@@ -305,13 +306,13 @@ class _Wiring:
       log. The run reads a key's log to its end (`read_notices`) as it writes the notices it holds,
       as it sends a notice, as a cancel closes the log of a running task, and at each poll, the
       log of each key with a notice whose outcome it does not know yet (`poll`); each read tells the
-      driver of every outcome it knows (`FlowDriver.decided`).
+      driver of every outcome it knows (`FlowDriver._decided`).
     * An item an `Arrivals` gives while it does not follow its record (`arrival`,
       `Pipeline.lean`'s `withDriver`): its row is appended to the arrivals log, on disk, before
       the item reaches the flow code; once a row of an `Arrivals` cannot be written, no later row
       of it is (`arrivalsLost`). The mark of the attempt an item is of (`mark_of`,
       `Pipeline.lean`'s `markOf`). The driver is told of each task the queue starts
-      (`FlowDriver.started`, `Pipeline.lean`'s `started`), after the run wrote the notices it
+      (`FlowDriver._started`, `Pipeline.lean`'s `started`), after the run wrote the notices it
       held for it.
 
     * A cancel (`cancel`, `Pipeline.lean`'s `cancelTask`), flow code's (`Pending.cancel`) or the
@@ -344,8 +345,14 @@ class _Wiring:
         emitted_count: EmittedCount,
         asks_count: EmittedCount,
         cancelled: Mapping[str, str],
+        records: Mapping[tuple[str, int], Sequence[RecordedArrival]] | None = None,
+        deadlines: Mapping[tuple[str, int], datetime] | None = None,
     ) -> None:
         self._run, self._graph, self._config = run, graph, config
+        # On a resume, the record of each `Arrivals` and the time of each deadline of an earlier
+        # invocation, by the id of its flow call and its number there, read once.
+        self._records: Mapping[tuple[str, int], Sequence[RecordedArrival]] = records or {}
+        self._deadline_times: Mapping[tuple[str, int], datetime] = deadlines or {}
         # The reason of each cancel the cancels log records, by key, and the keys it recorded as the
         # invocation began; whether the run stops.
         self._cancels: dict[str, str] = dict(cancelled)
@@ -444,7 +451,7 @@ class _Wiring:
                 continue
             self._unread.discard(key)
             for _ in range(self._polled.get(key, 0), held):
-                self.driver.emitted(key)
+                self.driver._emitted(key)
             self._polled[key] = max(held, self._polled.get(key, 0))
             self._poll_asks(key, asked)
         for key in self._undecided():
@@ -455,7 +462,7 @@ class _Wiring:
         not given yet (`Pipeline.lean`'s `pollAsk`), one at a time, and answer at once with no
         value (`runs.notices.NO_READER`) each that no flow call reads."""
         assert self.driver is not None
-        while self.driver.asks_given(key) < asked:
+        while self.driver._asks_given_of(key) < asked:
             if not self.poll_ask(key):  # the driver takes no question of a key it gave the result of
                 return
 
@@ -463,12 +470,12 @@ class _Wiring:
         """Give the driver the next question of `key` (`Pipeline.lean`'s `pollAsk`), answered at
         once with no value when no flow call reads it. Whether the driver took it."""
         assert self.driver is not None
-        number = self.driver.asks_given(key)
-        if self.driver.asked(key):
+        number = self.driver._asks_given_of(key)
+        if self.driver._asked(key):
             self._send_mark(key, number, notices.NO_READER)
-        return self.driver.asks_given(key) > number
+        return self.driver._asks_given_of(key) > number
 
-    def count(self, result: TaskResult) -> int:
+    def rows_of(self, result: TaskResult) -> int:
         """How many rows `result` counts (`Pipeline.lean`'s `resultOf`)."""
         key = result.task.key
         if result.stop == STOP_DUPLICATE_KEY:
@@ -484,9 +491,9 @@ class _Wiring:
         except OSError:  # its rows are those the poll found
             return self._polled.get(key, 0)
 
-    def asked(self, result: TaskResult) -> int:
-        """How many questions `result` counts (`Pipeline.lean`'s `resultOf`), as `count` counts its
-        rows; called after `count`, which notes the result."""
+    def asks_of(self, result: TaskResult) -> int:
+        """How many questions `result` counts (`Pipeline.lean`'s `resultOf`), as `rows_of` counts
+        its rows; called after `rows_of`, which notes the result."""
         assert self.driver is not None
         key = result.task.key
         if result.stop == STOP_DUPLICATE_KEY:
@@ -499,7 +506,7 @@ class _Wiring:
         try:
             return len(self._log(key).asks_of(life))
         except OSError:  # its questions are those the poll gave
-            return self.driver.asks_given(key)
+            return self.driver._asks_given_of(key)
 
     def question_value(self, key: str, number: int) -> Any:
         """The question of `number` of the task of `key`, as an instance of its kind's `asks`
@@ -607,14 +614,14 @@ class _Wiring:
                 rows, asked = len(self._log(key).told()), len(self._log(key).told_asks())
             except OSError:
                 return False
-            if rows != self._polled.get(key, 0) or asked > self.driver.asks_given(key):
+            if rows != self._polled.get(key, 0) or asked > self.driver._asks_given_of(key):
                 return False
         return True
 
     def closes(self) -> bool:
         """Whether the run closes the questions the queued tasks wait for (`Pipeline.lean`'s
         `closes`): the flow is quiescent and only a task may answer a flow call
-        (`FlowDriver.waits_for_tasks`), no task runs, no retry is waited for, only answers may let
+        (`FlowDriver._waits_for_tasks`), no task runs, no retry is waited for, only answers may let
         a queued task start (`WorkQueue._waits_for_answers`, which asks the queue's runner of
         caps, claims and conflicts), and the poll gave the driver every row and every question of
         each task that runs or waits (`polled_all`)."""
@@ -622,12 +629,12 @@ class _Wiring:
         queue = self._queue
         if queue is None or queue._running or queue._retry_due() or not queue._waits_for_answers():
             return False
-        return self.driver.waits_for_tasks() and self.polled_all()
+        return self.driver._waits_for_tasks() and self.polled_all()
 
     def close_asked(self) -> None:
         """Answer with no value the question each waiting task waits for (`Pipeline.lean`'s
         `closeAsked`), when nothing else will (`closes`), in the order of the queue: the driver
-        notes it answered (`FlowDriver.closed`), and the answer (`runs.notices.NO_ANSWER`) is
+        notes it answered (`FlowDriver._closed`), and the answer (`runs.notices.NO_ANSWER`) is
         appended to the task's notices log, which wakes the task. One whose append fails changes
         nothing: its task still waits, and a later close answers it."""
         assert self.driver is not None
@@ -635,7 +642,7 @@ class _Wiring:
             return
         for key, number in self._queue._awaited():
             if self._send_mark(key, number, notices.NO_ANSWER):
-                self.driver.closed(key, number)
+                self.driver._closed(key, number)
 
     def row_value(self, key: str, number: int) -> Any:
         """The row of `number` of the task of `key`, as an instance of its kind's model, read
@@ -715,9 +722,23 @@ class _Wiring:
         carried = self._run._carried.get(key)
         return carried.copied if carried is not None else 0
 
+    def recorded(self, call: str, number: int) -> Sequence[RecordedArrival]:
+        """The record of the `number`-th `Arrivals` of the flow call `call` that an earlier
+        invocation wrote, read as the invocation began; empty when none."""
+        return self._records.get((call, number), ())
+
+    def deadline_time(self, call: str, number: int) -> datetime | None:
+        """The time of the `number`-th deadline of the flow call `call` that an earlier invocation
+        recorded, read as the invocation began; None when none."""
+        return self._deadline_times.get((call, number))
+
+    def now(self) -> datetime:
+        """The wall clock (`runs.times.now`)."""
+        return times.now()
+
     def deadline(self, call: str, number: int, time: datetime) -> None:
         """Record the time of the `number`-th deadline of the flow call `call`, which no earlier
-        invocation made (`FlowDriver`'s `on_deadline`, `Pipeline.lean`'s `deadline`): its row is
+        invocation made (`FlowRun.deadline`, `Pipeline.lean`'s `deadline`): its row is
         appended to the deadlines log, on disk, before the deadline exists. `OSError` when it cannot
         be written: the log is as it was, and flow code gets the error and no deadline."""
         arrivals.append_deadline(arrivals.deadlines_path_of(self._run.dir), DeadlineRow(call, number, time))
@@ -744,8 +765,8 @@ class _Wiring:
         return len(self._notes) - 1
 
     def cancel(self, key: str, reason: str) -> bool:
-        """The run's record of the cancel of the task of `key` for `reason` (`FlowDriver`'s
-        `cancel_record`, `Pipeline.lean`'s `cancelTask`): whether the queue is to be told. True for a
+        """The run's record of the cancel of the task of `key` for `reason` (`FlowRun.cancel`,
+        `Pipeline.lean`'s `cancelTask`): whether the queue is to be told. True for a
         key the cancels log has a row of, with no row appended, whatever else holds, so the reply is
         the same in every invocation; else False, and nothing recorded, when the cancel is late
         (`late`) or the run is stopping; else True once the cancel's row is on disk. `OSError` when it
@@ -843,11 +864,11 @@ class _Wiring:
     def started(self, task: Task) -> None:
         """The queue started `task` in this invocation: the run writes the notices it holds for it
         into the life its `queued` event began (`place`), then tells the driver
-        (`FlowDriver.started`)."""
+        (`FlowDriver._started`)."""
         assert self.driver is not None
         self._started.add(task.key)
         self.place(task, ended=False)
-        self.driver.started(task.key)
+        self.driver._started(task.key)
 
     def ended(self, task: Task, stop: str) -> None:
         """The queue ended or deferred `task`, and its notices log closed: the run writes the
@@ -903,7 +924,7 @@ class _Wiring:
 
     def read_notices(self, key: str) -> None:
         """Read the notices log of `key` to its end (`Pipeline.lean`'s `readNotices`), and tell the
-        driver of every notice whose outcome the run knows then (`FlowDriver.decided`), each by its
+        driver of every notice whose outcome the run knows then (`FlowDriver._decided`), each by its
         handle and by its task's key and place among the notices flow code sent the task. A log
         that cannot be read is read again later."""
         assert self.driver is not None
@@ -921,7 +942,7 @@ class _Wiring:
             if self.outcome_of(handle) is not None:
                 handles.append(handle)
                 known.append((note.key, place))
-        self.driver.decided(handles, known)
+        self.driver._decided(handles, known)
 
     def outcome_of(self, handle: int) -> notices.Outcome | None:
         """The outcome of the notice of `handle` as the run knows it (`Pipeline.lean`'s
@@ -1500,7 +1521,20 @@ class Pipeline:
             # run's copied into it.
             last = earlier.last_rows if earlier is not None else run.journal.last_rows() if resume else {}
             counts = emitted_counts(run.dir)
-            wiring = _Wiring(run, graph, self.config, last, counts, asks_counts(run.dir), run._cancel_reasons())
+            # The record of each `Arrivals` and the time of each deadline of an earlier invocation
+            # (the earlier run's, copied into this one).
+            resumes = resume or earlier is not None
+            wiring = _Wiring(
+                run,
+                graph,
+                self.config,
+                last,
+                counts,
+                asks_counts(run.dir),
+                run._cancel_reasons(),
+                records=run._arrival_records() if resumes else None,
+                deadlines=run._deadline_times() if resumes else None,
+            )
             driver = FlowDriver(
                 waits_for=graph.waits_for,
                 answer=graph.answer,
@@ -1508,22 +1542,7 @@ class Pipeline:
                 holds=graph.holds,
                 replay=earlier.places if earlier is not None else run.journal.places() if resume else None,
                 on_give=take_over if earlier is not None else None,
-                row_value=wiring.row_value,
-                # The record of each `Arrivals`, read once (the earlier run's, copied into this one).
-                records=run._arrival_records() if resume or earlier is not None else None,
-                on_arrival=wiring.arrival,
-                mark_of=wiring.mark_of,
-                carried_of=wiring.carried_of,
-                # The time of each deadline of an earlier invocation, read once.
-                deadlines=run._deadline_times() if resume or earlier is not None else None,
-                on_deadline=wiring.deadline,
-                question_value=wiring.question_value,
-                on_answer=wiring.answer,
-                notify=wiring.notify,
-                outcome_of=wiring.outcome_of,
-                cancel_record=wiring.cancel,
-                cancel_of=wiring.cancel_of,
-            )
+            )._in_run(wiring)
             run._on_start = wiring.started
             run._on_end = wiring.ended
             run._on_closed = wiring.read_notices
@@ -1542,8 +1561,7 @@ class Pipeline:
 
             def follow_up(result: TaskResult) -> list[Task]:
                 graph.record(wiring.with_cancel(result))  # the journal row is the attempt's; flow code gets the cancel
-                emitted = wiring.count(result)
-                return driver.follow_up(result, emitted=emitted, asked=wiring.asked(result))
+                return driver._follow_up(result, wiring.rows_of(result), wiring.asks_of(result))
 
             with graph.building(), driver.driving(), never_awaited() as forgotten:
                 try:

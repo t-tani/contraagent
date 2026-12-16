@@ -160,7 +160,7 @@ only once it reads the log: it reads a key's log to its end as it writes the not
 key (`place`), as it sends a notice of flow code to the key's task (`notify`), as it closes the log of
 a running task it cancels (`tellCancel`), and as the queue's poll reads it (`readNotices`). Flow code awaits an outcome through the driver
 (`FlowDriver.awaitOutcome`): the wait ends at once when the run knows the outcome, and else in the
-step that lets the run know it, which tells the driver (`FlowDriver.decided`). Flow code may also add
+step that lets the run know it, which tells the driver (`FlowDriver._decided`). Flow code may also add
 the outcome as a source of an `Arrivals`, by the notice's handle: the driver names it by its task's
 key and its place among the notices flow code sent the task in the invocation (`noticePlace`), and
 gives it to the flow code in that same step (`knownOutcomes`). While the queue's log tells of no
@@ -778,7 +778,7 @@ def knownOutcomes (s : PipelineState) (cfg : PipelineConfig) : List (Key × Nat)
   (s.knownHandles cfg).filterMap fun i => s.notes[i]?.map fun note => (note.key, s.noticePlace i)
 
 /-- The run reads the notices log of `key` to its end (`_Wiring.read_notices`), and tells the driver
-of each notice whose outcome it knows then (`FlowDriver.decided`), which ends every wait for those
+of each notice whose outcome it knows then (`FlowDriver._decided`), which ends every wait for those
 outcomes and gives the flow code each of them it did not give, as the item of an `Arrivals` that has
 it as a source (`knownOutcomes`). The run reads it as it writes the notices it holds (`place`), as it
 sends a notice of flow code (`notify`), as it closes the log of a running task it cancels
@@ -1076,7 +1076,7 @@ def attach (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) : Pipe
 
 /-- The queue's poll finds the rows of the task of `key`: when the life of its emitted rows
 began in the current invocation and holds a row the poll did not give the driver, the driver
-gets it (`FlowDriver.emitted`). -/
+gets it (`FlowDriver._emitted`). -/
 def poll (s : PipelineState) (cfg : PipelineConfig) (key : Key) : PipelineState :=
   match s.polled.lookup key with
   | none => s
@@ -1106,7 +1106,7 @@ def sendAnswer (s : PipelineState) (cfg : PipelineConfig) (key : Key) (number : 
 
 /-- The queue's poll finds a question of the task of `key` (`pollAsk`): when the life of its
 emitted rows began in the current invocation and holds a question the driver was not given, the
-driver gets the first of those (`FlowDriver.asked`); when no flow call reads the task's
+driver gets the first of those (`FlowDriver._asked`); when no flow call reads the task's
 questions, the run answers it at once with no value (`Notices.noReader`). `written`: whether the
 append of that answer returned. When it failed (a full disk), the log gains nothing, so the
 question has no answer: its task waits for it, and the run's close answers it (`closeAsked`). -/

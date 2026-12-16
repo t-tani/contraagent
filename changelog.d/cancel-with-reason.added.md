@@ -7,5 +7,4 @@ that no flow call waits for any more is recorded the same way, with the reason `
 a resume no longer runs such a task again: it gives the rows the task emitted before its cancel,
 then the cancel, so an `Arrivals` follows its record. What the end of a run stops is no cancel. The monitor shows a cancelled task with its reason (`PlanNode.cancelled`),
 and its state follows the cancels log. `lean/Contraagent/Pipeline/Pipeline/Cancels.lean`, `Reasons.lean`
-and `Unstarted.lean` prove what a run promises of a cancel. `FlowDriver` takes `cancel_record` and `cancel_of`
-(`CancelRecord`, `CancelOf`) and has `cancel(key, reason)`.
+and `Unstarted.lean` prove what a run promises of a cancel. `FlowDriver` has `cancel(key, reason)`.
