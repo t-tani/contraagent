@@ -290,6 +290,14 @@ worker's host is out of reach, no hello comes: the launch returns once the worke
 within the lease (30 seconds), and a worker that hears nothing for its lease stops its
 launches as it does when its connection ends, so by then it has killed what was left.
 
+When the run is stopped while such a launch waits, the launch goes on waiting. When the
+run's process ends first, the task's in-flight marker (`inflight/<key>.json`) holds the time
+of the cut and the time until which the launch must wait (`lost`), and a resume of the run
+starts that task, on any route, no earlier. The task holds its slot while it waits, and the
+other tasks go on. A process that is killed outright while a launch runs on a connection that
+is not cut leaves no such time: the worker stops the launch once its connection ends, and a
+resume may start the task on another route before that.
+
 ## What a worker does not do
 
 - The run sends the input files that the call file names, not the input roots whole.

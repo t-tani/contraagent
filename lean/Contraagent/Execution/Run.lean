@@ -51,6 +51,13 @@ life may be one that an earlier invocation began, and the row names none when no
 the invocation. A task whose kind emits rows and whose life could not begin does not start
 (`Run._begin_life`, `NotStarted`): its row is a `launch_failed` that names no life.
 
+A resume may start a task whose in-flight marker an earlier invocation left with a launch on a
+worker whose connection that invocation lost before the worker released it. The marker holds until
+when a process of that launch may run on the worker's host (`lost`, `Run._note_lost`), and the
+resume starts the task, on whatever route, no earlier (`resumeStart`, `Run._wait_lost`): its runner
+waits for that bound, and every other task goes on. `Pipeline/Pipeline/Workers.lean` proves that the
+launch is over then (`HostPlay.LaunchOver.resumed`).
+
 Left out: the run itself (its lock, its files, its queue and its records); the fields of a
 journal row that a resume does not read, but `notified`; the order in which the run records a row and
 writes the task's other logs; and the text of a reason, which `RerunReason` holds as data. The
@@ -331,5 +338,15 @@ def skippedResult (env : ResumeEnv) (rows : List JournalRow) (task : Task) : Flo
       row.emittedLife.bind (env.emittedCount task.key)).getD 0
     asked := ((rows.find? (·.key == task.key)).bind fun row =>
       row.emittedLife.bind (env.asksCount task.key)).getD 0 }
+
+/-- When a resume starts a task that its runner takes at `now`, the clock's reading
+(`Run._wait_lost`): when the in-flight marker an earlier invocation left of the task holds until
+when a process of a launch on a worker whose connection that invocation lost may run
+(`lostUntil`, the `until` of its `lost`), not before then; else at once. The clock is the wall
+clock, which the marker's times are of, for the resume is another process. -/
+def resumeStart (lostUntil : Option Time) (now : Time) : Time :=
+  match lostUntil with
+  | some bound => max now bound
+  | none => now
 
 end Contraagent

@@ -1409,6 +1409,7 @@ class Pipeline:
                 run.uid,
                 run.note_remote,
                 lambda name, connection, hello: run.note_worker(hello_row(name, connection, hello, now_iso())),
+                run._note_lost,
             )
             run.on_teardown(workers.close)  # SIGTERM or Ctrl-C ends their connections too
             if self.input_roots:

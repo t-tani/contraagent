@@ -12,21 +12,25 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task
+from contraagent import Pipeline, PipelineConfig, Task, TaskResult, agent_task
 from contraagent._internal.backends.claude import ClaudeBackend
 from contraagent._internal.backends.credentials import ApiKey, Secret
 from contraagent._internal.backends.launch import CallUsage, Launch, LaunchResult, Limits, QuotaRefusal, Stop, Usage
 from contraagent._internal.contracts.calls import CallFile, CallOutput
+from contraagent._internal.execution.run import Run, _Marking
 from contraagent._internal.platform import processes
 from contraagent._internal.remote import frames
 from contraagent._internal.remote.backend import RemoteBackend
 from contraagent._internal.remote.client import WorkerClient
 from contraagent._internal.routing.config import ConfigError
+from contraagent._internal.runs import layout
+from contraagent._internal.runs.times import parse_iso
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="a worker runs on Linux and macOS")
 
@@ -208,6 +212,77 @@ def test_a_launch_on_a_worker_out_of_reach_returns_once_its_lease_and_kill_grace
     finally:
         client.close()
         thread.join(30)
+
+
+def test_a_resume_starts_a_task_whose_lost_launch_may_still_run_once_its_lease_and_kill_grace_have_passed(tmp_path: Path):
+    """The run loses the connection of a launch on a worker whose host is out of reach, then ends its
+    connections and its process while the worker's lease runs. The task's in-flight marker holds until
+    when a process of the launch may run there, and a resume right after starts the task no earlier,
+    on whatever route, while it starts another task at once."""
+    launch, _ = _task(tmp_path)
+    launch = Launch(**{**launch.__dict__, "limits": Limits(timeout_s=60)})
+    pid_file, down = tmp_path / "agent.pid", tmp_path / "down"
+    given = {"PATH": f"{HERE}:{os.environ['PATH']}", "XDG_CACHE_HOME": str(tmp_path / "cache")}
+    given |= {"FAKE_AGENT_SLEEP": "60", "FAKE_AGENT_PID": str(pid_file)}
+    command = ["env", *(f"{k}={v}" for k, v in given.items()), sys.executable, str(HERE / "partition_worker.py"), str(down)]
+    run = Run("r1", tmp_path / "runs", log=lambda line: None)
+    client = WorkerClient("far", command, run="uid-16", grace_s=1, kill_grace_s=3, lease_s=3, start_timeout_s=10, lost=run._note_lost)
+
+    class OnTheWorker:
+        def config(self, task: Task) -> Any:
+            return SimpleNamespace(max_concurrent=None)
+
+        def run(self, task: Task) -> TaskResult:
+            RemoteBackend(ClaudeBackend(), client).run(launch)
+            return TaskResult(task=task, ok=False, stop="launch_failed")
+
+    def first_attempt() -> None:
+        _Marking(OnTheWorker(), run._mark_started, on_cancel=lambda t: None).run(Task("summarize", key="summarize-a", unit="a"))
+
+    first, closing = threading.Thread(target=first_attempt), threading.Thread(target=client.close)
+    first.start()
+    marker = run.dir / layout.task_entry(layout.INFLIGHT, "summarize-a")
+    try:
+        deadline = time.monotonic() + 20
+        while not pid_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        pid = int(pid_file.read_text())
+        down.write_text("")  # the link goes down: the run loses the connection, the worker hears nothing
+        while "lost" not in json.loads(marker.read_text()) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        lost = json.loads(marker.read_text())["lost"]
+        at, until = parse_iso(lost["at"]), parse_iso(lost["until"])
+        assert lost["worker"] == "far" and at is not None and until is not None
+        assert until.timestamp() - at.timestamp() == pytest.approx(6, abs=0.002)  # the lease (3 s) and the kill grace (3 s)
+        closing.start()  # the run ends its connections while the lease runs
+        time.sleep(1)
+        assert first.is_alive(), "the launch returned while a process of it could still run"
+        run.close()  # and its process ends: a resume takes the run over, the launch still waiting
+
+        resumed = Run("r1", tmp_path / "runs", log=lambda line: None)
+        starts: dict[str, tuple[float, bool]] = {}
+
+        class Records:
+            def config(self, task: Task) -> Any:
+                return SimpleNamespace(max_concurrent=None)
+
+            def run(self, task: Task) -> TaskResult:
+                starts[task.key] = (time.time(), processes.alive(pid))
+                return TaskResult(task=task, ok=True, stop="completed")
+
+        queue = resumed.queue(Records(), max_concurrent=2)
+        queue.add(Task("summarize", key="summarize-a", unit="a"))
+        queue.add(Task("other", key="other-b", unit="b"))
+        queue.run()
+        resumed.close()
+        assert starts["summarize-a"][0] >= until.timestamp(), "the resume started the task before its lost launch had to end"
+        assert not starts["summarize-a"][1], "the agent of the lost launch still ran as the task started again"
+        assert starts["other-b"][0] < until.timestamp() - 1, "the wait held another task"
+    finally:
+        client.close()
+        first.join(30)
+        if closing.is_alive():
+            closing.join(60)
 
 
 def test_a_resumed_run_launches_on_the_worker_its_earlier_process_used(tmp_path: Path):

@@ -2127,7 +2127,8 @@ agents on SIGTERM and SIGINT before the process ends. A process killed outright
 (SIGKILL, out of memory) runs nothing, so a watchdog process, started with the
 first agent, stops the agents still running once that process is gone, and a resume
 of the run stops the agents that its in-flight markers name, and waits until none is
-left, before it starts a task.
+left, before it starts a task. A task whose launch on a worker lost its connection
+starts again only once [that worker has stopped the launch](workers.md#what-goes-to-the-worker-and-what-comes-back).
 
 ## The engine underneath
 

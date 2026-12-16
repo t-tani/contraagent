@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 
 from contraagent._internal.backends.base import Backend
 from contraagent._internal.remote.backend import RemoteBackend
-from contraagent._internal.remote.client import Note, WorkerClient
+from contraagent._internal.remote.client import Lost, Note, WorkerClient
 from contraagent._internal.remote.confine import Hello
 from contraagent._internal.routing.config import WorkerSpec
 
@@ -16,15 +16,22 @@ from contraagent._internal.routing.config import WorkerSpec
 class Workers:
     """`[workers.<name>]` of one run (`run`: its uid, which names it on each worker's host);
     `note`: where the processes each worker reports of a running launch are recorded;
-    `on_hello`: where each worker's hello is, on each connection (`WorkerClient`)."""
+    `on_hello`: where each worker's hello is, on each connection; `lost`: where each launch whose
+    connection was lost is, with until when a process of it may run (`WorkerClient`)."""
 
     def __init__(
-        self, specs: Mapping[str, WorkerSpec], run: str, note: Note | None = None, on_hello: Callable[[str, int, Hello], None] | None = None
+        self,
+        specs: Mapping[str, WorkerSpec],
+        run: str,
+        note: Note | None = None,
+        on_hello: Callable[[str, int, Hello], None] | None = None,
+        lost: Lost | None = None,
     ) -> None:
         self.specs = dict(specs)
         self.run = run
         self.note = note
         self.on_hello = on_hello
+        self.lost = lost
         self._clients: dict[str, WorkerClient] = {}
         self._backends: dict[tuple[str, str], Backend] = {}
         self._lock = threading.Lock()
@@ -58,11 +65,13 @@ class Workers:
                 read=spec.read,
                 network=spec.network,
                 on_hello=self.on_hello,
+                lost=self.lost,
             )
         return self._clients[worker]
 
     def close(self) -> None:
-        """End every connection: each worker stops what it started and exits."""
+        """End every connection: each worker stops what it started and exits. A launch that waits
+        after a lost connection waits on for its bound (`WorkerClient.close`)."""
         with self._lock:
             clients, self._clients, self._backends = list(self._clients.values()), {}, {}
         for client in clients:

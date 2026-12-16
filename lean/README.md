@@ -33,7 +33,7 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Execution/Changes.lean` | `execution/changes.py` | whether two tasks' `changes` patterns may cover one file: how the code reads a pattern and folds it, the test of two folded segments and of two folded patterns, and of two working directories one under the other |
 | `Contraagent/Execution/Services.lean` | `execution/services.py` | the services of a run: when the service a claim name stands for starts, which tasks a start that raised fails and for how long, and what the run's end stops, in which order |
 | `Contraagent/Execution/Journal.lean` | `execution/journal.py` | the journal a resume reads: the rows of its log, each key's last row, each key's place in the journal, how an in-flight marker is read, and the tasks an attempt of which the run's end cut |
-| `Contraagent/Execution/Run.lean` | `execution/run.py` | what a resume skips, given each key's last journal row and the count of the rows its task emitted, and why it runs a finished task again, as it does a task whose life got an answer; whether a task that starts carries the current life of its emitted rows into the life it begins (`carries`), and the rows the run appends as it begins it; the journal row the run records for an attempt, with its id, from the task's notices as they are then and the life of its emitted rows that began in the invocation, and the result a resume gives the flow driver for a task it skips, with the count of its rows and of its questions |
+| `Contraagent/Execution/Run.lean` | `execution/run.py` | what a resume skips, given each key's last journal row and the count of the rows its task emitted, and why it runs a finished task again, as it does a task whose life got an answer; whether a task that starts carries the current life of its emitted rows into the life it begins (`carries`), and the rows the run appends as it begins it; the journal row the run records for an attempt, with its id, from the task's notices as they are then and the life of its emitted rows that began in the invocation, and the result a resume gives the flow driver for a task it skips, with the count of its rows and of its questions; and when a resume starts a task whose in-flight marker holds a launch on a worker that an earlier invocation lost (`resumeStart`) |
 | `Contraagent/Pipeline/Graph.lean` | `pipeline/graph.py` | what the graph decides of a task call: its key, its output file and the tasks it waits for, or why the call is refused; and the task it gives the queue for a task it holds |
 | `Contraagent/Pipeline/Pipeline.lean` | `pipeline/pipeline.py` | a run of `Pipeline.run_async`, which joins the queue, the flow driver, the graph, the notices, the emitted rows, the run spend cap, the cancels log and the journal: a cancel of a task, its row before the queue is told, and the cancel the driver gets in place of the task's result; the reservations and settles of the launches of running tasks under the run spend cap, the rows they append to the spend log, and the deferral with cause `run_spend` once the run spent its cap; what a task call of flow code gives the graph, the driver and the queue, what the run does with each event the queue reports, what it gives the queue of each call of the driver, the poll of a running task's rows and questions, the answer it sends at once to a question nothing reads, the answers of flow code, which it sends to the notices log of the life that asked or records as refused, the wake of the task that waits for an answer as the answer is appended, and the answers with no value it sends to the questions the waiting tasks wait for once the flow is quiescent and only answers may let a task start; which life of a task's emitted rows it begins, as a carry of the cut life or not, ends, counts and names in a journal row, what it carried of each key and how it marks a carried row for an `Arrivals`, and a task whose life could not begin, which does not start; the caps of the notices flow code sends a task, its kind's, and the new life a notice of flow code begins before its task is queued; the logs of the run, the journal, each task's notices and emitted rows, and the arrivals log, to which it appends the rows of each change, whole, but for a journal row whose append a full disk cuts short; the item of each `Arrivals` that the driver records, which it appends before the item reaches the flow code, or loses when a full disk refuses the append, with every later row of that `Arrivals` in the invocation, and the record it gives each new `Arrivals`; the in-flight marker each attempt writes, which a deferral leaves for a key whose attempt an earlier end cut, and the end and the deferral of a task leave when a journal row of the task could not be written; and what a resume reads of them after an end that may have cut the last append of each log, once it ends every log's line with no end, the charges of the reservations it finds unsettled in the spend log, and the rows it writes of the attempts of cancelled tasks that the end cut |
 | `Contraagent/Pipeline/Pipeline/Promises.lean` | `pipeline/pipeline.py` | what flow code may rely on: each promise a run makes to flow code as one theorem, proved from the theorems of the other files, and what the promises assume of the outside |
@@ -1701,6 +1701,9 @@ reaches (`PipelineState.Reachable`), after the earlier invocations of the run
   alive, on the run's own host or on a worker's, so a key's next attempt starts when no process of an
   earlier one is alive (`one_live_attempt`); the runner's promise holds of the processes on both
   (`runner_stops`).
+- When the run's process ends while a launch on a worker waits after a lost connection, a resume
+  starts the task, on whatever route, only once the worker has killed what was left of the launch,
+  and no process of it is alive then or after (`resume_waits_lost`).
 - A confined launch, and every process it starts, reads and writes only what its confinement
   permits, and connects only to a name the confinement, the worker or the route lists, at a global
   address of that name that is not one of the host's (`confined_within`).
@@ -1731,9 +1734,12 @@ the steps of `PipelineState.Reachable`, which the file lists.
 
 Some promises are not stated as theorems there. A `charged` row whose append fails is counted only
 on the rows of the spend log (`lost_counted`), not in a run. `LocalGroupStops` does not hold of a
-process that leaves its launch's group on macOS, where no reaper runs. When the run ends its
-connections, a launch that waits after a lost connection returns at once, so `WaitsOver` does not
-hold of its task until the next worker of the run kills what was left before its hello. A worker
+process that leaves its launch's group on macOS, where no reaper runs. A launch on a worker waits
+as `WaitsOver` says also after the run ends its connections, and the bound that a resume waits for
+is in the task's in-flight marker; both are code that `tests/test_remote.py` checks. A process of
+the run that is killed outright while a launch on a worker runs on a connection that is up leaves
+no such bound, so a resume may start the task on another route before the worker stopped the
+launch; the next worker of the run kills what was left before its hello. A worker
 takes the file over only with the number `fresh` gives, which the description of the worker does
 not require, so that a worker before the hello never holds the file again is code, not a theorem.
 
@@ -2037,9 +2043,12 @@ the lease and the kill grace passed; then no process of the launch is alive (`La
 Its first comment names what it takes of the operating system: process group numbers, a kill
 that ends a group before the worker's hello, and a PID namespace around a confined launch.
 `Contraagent/Pipeline/Pipeline/Workers.lean` joins this to the run: when every process on a
-worker's host is in the group of one of the run's launches (`InLaunchGroups`) and the run takes each
-launch of a task that does not run as over (`WaitsOver`), a process of a task runs on a worker only
-while the queue runs the task (`runnerStops_workers`).
+worker's host is in the group of one of the invocation's launches (`InLaunchGroups`) and the run
+takes each launch of a task that does not run as over (`WaitsOver`), a process of a task runs on a
+worker only while the queue runs the task (`runnerStops_workers`). When the run's process ends while
+a launch waits after a lost connection, the task's in-flight marker holds the lease and the kill
+grace after the loss, and a resume starts the task no earlier (`resumeStart`); the launch is over
+then (`HostPlay.LaunchOver.resumed`).
 
 A kind's confinement lists what its coding agent may read, write and connect to. The proofs
 about it are in `Contraagent/Remote/Confine/` and `Contraagent/Remote/Worker/Confined.lean`,

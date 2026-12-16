@@ -48,7 +48,9 @@ The promises:
   waiting for an answer once the flow is quiescent (`no_wait_left`).
 - One attempt of a key is alive at a time, on the run's own host and on workers: no two tasks of one
   key run at once, and no process of the launches of a task that does not run is alive
-  (`one_live_attempt`), since the runner's promise holds on both (`runner_stops`).
+  (`one_live_attempt`), since the runner's promise holds on both (`runner_stops`); and a resume
+  starts no attempt of a key beside a launch that an earlier invocation lost on a worker
+  (`resume_waits_lost`).
 - A confined launch, and every process it starts, reads and writes only what its confinement
   permits, and connects only to a name the confinement, the worker or the route lists, at a global
   address of that name that is not the host's own (`confined_within`); it cannot reach its worker
@@ -77,11 +79,13 @@ Each assumption is named once, and a theorem takes, besides the state of a run, 
   worker kills has no process alive after, and the coding agent cannot reach the worker, which
   `confined_apart_worker` proves of a confined worker); a process stays in the group of its launch
   (`InLaunchGroups`); the run's side of a worker returns a launch's outcome only once the launch is
-  over (`WaitsOver`, code of `remote/client.py` that `tests/test_remote.py` checks); and, after a
-  lost connection that no hello follows, `LeaseFacts`: a frame's delivery, the clocks' drift and
-  the worker's tick are bounded, and the kill grace covers them and the worker's kill time.
-  `RunnerStops` is so no assumption of its own: `runner_stops` gives it from these, and
-  `cancel_stopped` takes it.
+  over, also after the run ends its connections (`WaitsOver`, code of `remote/client.py` that
+  `tests/test_remote.py` checks); and, after a lost connection that no hello follows, `LeaseFacts`:
+  a frame's delivery, the clocks' drift and the worker's tick are bounded, and the kill grace covers
+  them and the worker's kill time. `RunnerStops` is so no assumption of its own: `runner_stops`
+  gives it from these, and `cancel_stopped` takes it. `resume_waits_lost` takes the same play of
+  the worker's host and `LeaseFacts`; across the two processes of a run, the run's clock is the
+  wall clock, which the times of an in-flight marker are of.
 - `ReportsTrue`: a coding agent that reports a cost reports what its session truly cost. Over the
   spend log it is `Spends` (`Runs/Spend/Charges.lean`): each round that reported a cost cost that,
   and each round whose cost was not known cost at most its reservation and `δ`.
@@ -113,10 +117,18 @@ last append of each log (`CutWrites`).
   hold of a process that leaves its launch's group on macOS, where no reaper runs, nor on Linux of
   one whose reaper was killed before it stopped it, nor of a process the kernel keeps past the
   wait for the group (`REAP_S`).
-- `WaitsOver` is not proved: no description holds the wait of `WorkerClient.launch`. When the run
-  ends its connections (`WorkerClient.close`), a launch that waits after a lost connection returns
-  at once, so its task may end before the worker killed what was left; the next worker of the run
-  kills it before its hello (`LaunchOver.hello`).
+- `WaitsOver` is not proved: no description holds the wait of `WorkerClient.launch`, which is code
+  that `tests/test_remote.py` checks. A launch that waits after a lost connection waits on when the
+  run ends its connections (`WorkerClient.close`), so its task does not end before the worker
+  killed what was left. That the task's in-flight marker holds the bound of such a launch
+  (`Run._note_lost`), and that a resume waits for it (`Run._wait_lost`, `resumeStart`), is code that
+  the same file checks
+  (`test_a_resume_starts_a_task_whose_lost_launch_may_still_run_once_its_lease_and_kill_grace_have_passed`);
+  `resume_waits_lost` proves that the launch is over when the resume starts the task.
+- A process of the run that is killed outright while a launch on a worker runs on a connection
+  that is up leaves no bound in the task's marker. The worker stops the launch once its connection
+  ends or its lease passes, and the next worker of the run kills what is left before its hello
+  (`LaunchOver.hello`), but a resume may start the task on another route before then.
 - A worker takes the file over only with the number `fresh` gives (`WorkerState.fresh_new`), so
   after a hello the worker that holds the file is never one before it (`LaunchOver.takenOver`).
   The description of the worker lets a worker take it with any number, so this is code, not a
@@ -686,6 +698,31 @@ theorem one_live_attempt {cfg : PipelineConfig} {began : PipelineState} {ids : L
 /-- info: 'Contraagent.PipelineState.Promises.one_live_attempt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms one_live_attempt
+
+/-- A resume starts no attempt of a key beside a launch that an earlier invocation lost on a worker.
+When the run loses the connection of launch `id` of worker `inc` at `lostAt`, before the worker
+released it, the launch waits, also after the run ends its connections, and the task's in-flight
+marker holds until when a process of it may run on the worker's host: the lease and the kill grace
+after the loss (`ConnectionConfig.freeAfter`). When the run's process ends first, a resume, whose
+runner takes the task at `now`, starts it, on whatever route, at `resumeStart` of that bound. The
+worker, which last heard from the run at `heard`, ended its connection at `t0` once its lease had
+passed, and killed what was left at its tick `t1`: that tick came before the task starts, and in the
+play `z` of the worker's host from then on, no process of the launch is alive
+(`HostPlay.LaunchOver.resumed`, `HostPlay.LaunchOver.dead`). -/
+theorem resume_waits_lost {cc : ConnectionConfig} {c : WorkerConfig} (f : HostPlay.LeaseFacts cc c)
+    {p q z : HostPlay} (rp : HostPlay.Reachable c p) (rz : HostPlay.Reachable c z) {inc : Nat} {id : LaunchId}
+    {lostAt heard t0 t1 now : Time} (delivered : heard ≤ lostAt + f.delay)
+    (quiet : t0 ≤ heard + cc.lease + f.drift + f.tick) (late0 : p.clock ≤ t0)
+    (between : HostPlay.Follows c (p.eof c t0 inc) q) (waited : t0 + c.killAfter ≤ t1)
+    (ticked : t1 ≤ t0 + c.killAfter + f.drift + f.tick)
+    (timeline : t1 ≤ resumeStart (some (cc.freeAfter lostAt)) now → HostPlay.Follows c (q.tick t1) z) :
+    t1 ≤ resumeStart (some (cc.freeAfter lostAt)) now
+      ∧ ∀ g, WorkerEvent.started inc id g ∈ z.state.log → g ∉ z.alive :=
+  ⟨f.killed_before delivered quiet ticked (resumeStart_after _ now), fun _ started =>
+    (HostPlay.LaunchOver.resumed f rp delivered quiet late0 between waited ticked timeline).dead rz started⟩
+/-- info: 'Contraagent.PipelineState.Promises.resume_waits_lost' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms resume_waits_lost
 
 /-! ## A confined launch -/
 

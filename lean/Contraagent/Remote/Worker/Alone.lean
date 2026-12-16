@@ -32,7 +32,9 @@ time, of the description of `Worker` beside the operating system of its host (`H
   launch's outcome only once the launch is over (`LaunchOver`): the worker said it ended or
   refused it, the next worker took the file over (`LaunchOver.hello`), or the lease passed.
   Then no process of the launch is alive. `Pipeline/Pipeline/Workers.lean` joins this to the
-  run's promise that a task's processes run only while the task runs.
+  run's promise that a task's processes run only while the task runs, and, when the run's
+  process ended while the launch waited after a lost connection, to a resume, which starts the
+  task no earlier than the bound the task's in-flight marker holds (`LaunchOver.resumed`).
 
 The theorems take the host's operating system as `HostPlay` does, which rests on these facts
 of it:
@@ -379,10 +381,11 @@ task or starts its next attempt, only once one of these holds.
   the worker that holds the file is not `inc`. A worker takes the file over only with such a
   number, so it stays so.
 * `leased`: the connection was lost and no hello came. The run waited until `start`, no earlier
-  than `freeAfter lostAt`; the worker, which last heard from the run at `heard`, ended its
-  connection at `t0` once its lease had passed, and killed what was left at its tick `t1`; and
-  `z` follows that tick when the tick came before `start`, as all that came before on the host
-  does. -/
+  than `freeAfter lostAt`: the launch waited so, or, when the run's process ended first, a resume
+  waited for the bound the task's in-flight marker holds. The worker, which last heard from the
+  run at `heard`, ended its connection at `t0` once its lease had passed, and killed what was
+  left at its tick `t1`; and `z` follows that tick when the tick came before `start`, as all
+  that came before on the host does. -/
 inductive LaunchOver (cc : ConnectionConfig) (c : WorkerConfig) (inc : Nat) (id : LaunchId) (z : HostPlay) : Prop
   | released : WorkerEvent.ended inc id ∈ z.state.log ∨ WorkerEvent.refused inc id ∈ z.state.log →
       LaunchOver cc c inc id z

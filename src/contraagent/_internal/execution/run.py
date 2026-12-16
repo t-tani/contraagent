@@ -13,9 +13,11 @@ import contextlib
 import itertools
 import json
 import logging
+import math
 import os
 import sys
 import threading
+import time
 import uuid
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from dataclasses import replace
@@ -90,7 +92,7 @@ from contraagent._internal.runs.arrivals import RecordedArrival
 from contraagent._internal.runs.files import LogRows, append_lines, end_line, parse_rows, read_document, read_log, write_document
 from contraagent._internal.runs.names import check_portable
 from contraagent._internal.runs.source import DirectorySource, parse_info
-from contraagent._internal.runs.times import iso_of, now_iso
+from contraagent._internal.runs.times import iso_of, now_iso, parse_iso
 
 _logger = logging.getLogger(__name__)
 
@@ -460,7 +462,9 @@ class Run:
                                 every later invocation cancels it as it is queued
         inflight/<key>.json     one marker per running task, and of a task an attempt of which
                                 the run's end cut or whose journal row could not be written,
-                                until an attempt of it finishes
+                                until an attempt of it finishes; of a launch on a worker whose
+                                connection was lost, until when a resume waits to start the
+                                task (`lost`)
         notices/<key>.jsonl     the notices sent to a task and those handed (`runs.notices`):
                                 a life of them begins as the task is queued, and ends as it
                                 ends, is deferred, or is cancelled while it runs
@@ -556,6 +560,11 @@ class Run:
         # The tasks a journal row of whose attempts could not be written by this process
         # (`record_attempt`): their marker stays at their end and at a deferral.
         self._row_failed: set[str] = set()
+        # Of each task whose marker an earlier invocation of this run left with a launch on a
+        # worker whose connection was lost (`_note_lost`), the worker and until when a process of
+        # it may run there, in seconds since the epoch (`_stop_left`): the task's next start
+        # waits until then (`_wait_lost`).
+        self._lost: dict[str, tuple[str, float]] = {}
         # The life of each task's emitted rows that began in this invocation of the run, by key
         # (`_begin_life`): only those lives does it end, only theirs are polled, and a journal
         # row names no other (`Journal.life_of`).
@@ -668,18 +677,26 @@ class Run:
         name (`_note_group`), and wait until no process of them is alive, before this attempt
         starts a task. With the run lock held, the attempt that started them has ended, killed
         outright when it left them: its watchdog stops them too, but this attempt does not
-        start a task's next attempt beside its last one."""
+        start a task's next attempt beside its last one. Of a launch on a worker whose
+        connection that invocation lost (`lost`, `_note_lost`), note until when a process of it
+        may run there: the task's next start waits until then (`_wait_lost`), and every other
+        task goes on."""
         named: list[tuple[int, int | None]] = []
         for path in (self.dir / layout.INFLIGHT).glob("*.json"):
             try:
                 marker = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            groups = marker.get("groups") if isinstance(marker, dict) else None
+            if not isinstance(marker, dict):
+                continue
+            groups = marker.get("groups")
             for group in groups if isinstance(groups, list) else []:
                 if isinstance(group, dict) and isinstance(group.get("pgid"), int):
                     start = group.get("start")
                     named.append((group["pgid"], start if isinstance(start, int) else None))
+            lost, key = marker.get("lost"), marker.get("key")
+            if isinstance(lost, dict) and isinstance(key, str) and (until := parse_iso(lost.get("until"))) is not None:
+                self._lost[key] = (str(lost.get("worker") or ""), until.timestamp())
         if stopped := stop_named(named):
             self._log(logging.WARNING, f"stopped {stopped} process group(s) of agents that an earlier attempt of this run left running")
 
@@ -1354,7 +1371,7 @@ class Run:
                 emitted_count=emitted_counts(self.dir),
             )
         q = WorkQueue(
-            _Marking(runner, self._mark_started, on_cancel=self._cancel_closes, note=self._note_group),
+            _Marking(runner, self._mark_started, on_cancel=self._cancel_closes, note=self._note_group, wait=self._wait_lost),
             follow_up=follow_up,
             on_event=self._on_event,
             on_result=self._journal_queue_result,
@@ -1792,6 +1809,44 @@ class Run:
             marker["groups"] = list(groups)
             write_document(path, json.dumps(marker), fsync=True)
 
+    def _note_lost(self, key: str, worker: str, lost_at: float, until: float) -> None:
+        """Record in task `key`'s in-flight marker that the run lost the connection of its launch on
+        `worker` at `lost_at`, before the worker released it, and that a process of the launch may
+        run on the worker's host until `until` (`lost`; `WorkerClient`), on disk when this returns.
+        The launch waits until then, or until the next connection's hello; when this process ends
+        first, a resume does not start the task before `until` (`_wait_lost`). The times are of
+        the wall clock, to the millisecond, `until` rounded up. A marker that cannot be written is
+        said and counted (`_never_fails`)."""
+        path = self.dir / layout.task_entry(layout.INFLIGHT, key)
+        with self._never_fails(layout.INFLIGHT, key, path):
+            marker = json.loads(path.read_text(encoding="utf-8"))
+            marker["lost"] = {
+                "worker": worker,
+                "at": iso_of(lost_at, "milliseconds"),
+                "until": iso_of(math.ceil(until * 1000) / 1000, "milliseconds"),
+            }
+            write_document(path, json.dumps(marker), fsync=True)
+
+    def _wait_lost(self, task: Task) -> None:
+        """Wait, in the thread of `task`'s runner, until a process of the launch on a worker whose
+        connection an earlier invocation of this run lost may no longer run there (`_stop_left`),
+        before the task starts and its marker is written anew (`_Marking`): the task's next
+        attempt, on any route, never runs beside that launch. Every other task goes on; this one
+        holds its slot meanwhile, as the launch's own wait does. Until then the marker that
+        invocation left holds the bound, so a resume after this process ends waits for it too."""
+        lost = self._lost.pop(task.key, None)
+        if lost is None:
+            return
+        worker, until = lost
+        if until > time.time():
+            self._log(
+                logging.INFO,
+                f"[wait] {task.key}: an earlier invocation of the run lost its connection to worker {worker} "
+                f"while the task ran there; the task starts at {iso_of(until)}, once the worker has stopped it",
+            )
+        while (left := until - time.time()) > 0:
+            time.sleep(min(left, 1.0))
+
     def note_remote(self, key: str, worker: str, processes: list[dict[str, Any]] | None) -> None:
         """Record the processes that `worker` reports of task `key`'s running launch, its own
         host's (`remote/<key>.json`); None, as the launch ends, removes the record. The monitor
@@ -1850,7 +1905,8 @@ class _Marking:
     cancel of a running task closes its notices first (`on_cancel`), then asks `runner`'s
     cancel, when it has one. A task whose attempt goes on once its answer came (`going_on`) keeps
     the marker its attempt began with. `note` hears of each agent process group a launch of the
-    task starts on this host (`Run._note_group`). Everything else is `runner`'s."""
+    task starts on this host (`Run._note_group`). `wait` returns once the task may start, before
+    its marker is written (`Run._wait_lost`). Everything else is `runner`'s."""
 
     def __init__(
         self,
@@ -1858,8 +1914,9 @@ class _Marking:
         mark: Callable[[Task], None],
         on_cancel: Callable[[Task], None],
         note: Callable[[Task, Any], None] | None = None,
+        wait: Callable[[Task], None] | None = None,
     ) -> None:
-        self._runner, self._mark, self._on_cancel, self._note = runner, mark, on_cancel, note
+        self._runner, self._mark, self._on_cancel, self._note, self._wait = runner, mark, on_cancel, note, wait
 
     def config(self, task: Task) -> RunnerConfig:
         return self._runner.config(task)
@@ -1874,6 +1931,8 @@ class _Marking:
 
     def run(self, task: Task) -> TaskResult:
         if going_on() is None:  # an attempt that goes on keeps the marker it began with
+            if self._wait is not None:
+                self._wait(task)
             try:
                 self._mark(task)
             except Exception as exc:

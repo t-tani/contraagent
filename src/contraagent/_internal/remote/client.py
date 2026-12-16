@@ -18,7 +18,11 @@ launch is alive on the worker's host: once the worker released it (its `ended`),
 connection was lost first, once the next connection said hello (that worker killed what the
 lost one left), or, when that hello does not come (the worker's host is out of reach), once the
 lease and the kill grace have passed since the loss (`Connection.free_after`), by when the
-worker, hearing nothing, has stopped the launch and killed what was left.
+worker, hearing nothing, has stopped the launch and killed what was left. It waits so after the
+run ends its connections too (`close`), when no hello can come. Before that wait, it tells the
+run when the connection was lost and that bound (`Lost`), which the task's in-flight marker
+holds: when the run's process ends during the wait, a resume does not start the task before
+the bound.
 
 What comes from the worker is read as anything (`frames.py`): a frame that does not read cuts
 the connection, and only a launch whose end is the worker's (`LaunchEnded.reported`) gets the
@@ -73,6 +77,16 @@ class Note(Protocol):
     launch, on the worker's host; None once the launch has ended (`Run.note_remote`)."""
 
     def __call__(self, key: str, worker: str, processes: list[dict[str, Any]] | None, /) -> None: ...
+
+
+class Lost(Protocol):
+    """`lost(key, worker, lost_at, until)`: the run lost the connection of task `key`'s launch on
+    `worker` at `lost_at`, before the worker released the launch, and a process of the launch
+    may run on the worker's host until `until`, the lease and the kill grace after the loss
+    (`Connection.free_after`); both in seconds since the epoch, for a resume of the run reads
+    them in another process (`Run._note_lost`)."""
+
+    def __call__(self, key: str, worker: str, lost_at: float, until: float, /) -> None: ...
 
 
 class Replier(Protocol):
@@ -371,7 +385,8 @@ class WorkerClient:
     host (the run's uid); `grace_s`, `kill_grace_s`: those of `Connection`; `start_timeout_s`: how
     long the worker may take to say hello; `read`, `network`: those of its table, which its hello
     tells the worker for the plans of its confined launches; `on_hello`: told the worker's hello
-    on each connection, with the connection's number (`workers.jsonl`)."""
+    on each connection, with the connection's number (`workers.jsonl`); `lost`: told of each
+    launch whose connection was lost before the worker released it, as it begins to wait."""
 
     def __init__(
         self,
@@ -388,9 +403,11 @@ class WorkerClient:
         read: Sequence[str] = (),
         network: Sequence[str] = (),
         on_hello: Callable[[str, int, Hello], None] | None = None,
+        lost: Lost | None = None,
     ) -> None:
         self.name = name
         self.on_hello = on_hello
+        self.lost = lost
         self.command = tuple(command)
         self.run = run
         self.read = tuple(read)
@@ -477,7 +494,7 @@ class WorkerClient:
                 waiter.cancel = waiter.cancel or stop_requested()
             while not waiter.released.wait(TICK_S):  # an end the run gave comes before the worker's
                 if wire.connection.closed:
-                    self._settle(wire)
+                    self._settle(wire, key)
                     break
             assert waiter.outcome is not None
             return waiter.outcome
@@ -487,14 +504,19 @@ class WorkerClient:
             if self.note is not None:
                 self.note(key, self.name, None)
 
-    def _settle(self, wire: _Wire) -> None:
-        """After `wire` was lost with a launch on it: return once the next connection said hello,
-        its worker having killed what the lost one left, or once the lease and the kill grace have
-        passed since the loss (`Connection.free_after`), whichever comes first. At once when the
-        run ends its connections (`close`): the next process of the run meets the next worker."""
-        if self._closed:
-            return
-        free = wire.connection.free_after(wire.lost_at if wire.lost_at is not None else time.monotonic())
+    def _settle(self, wire: _Wire, key: str) -> None:
+        """After `wire` was lost with a launch of task `key` on it: return once the next connection
+        said hello, its worker having killed what the lost one left, or once the lease and the kill
+        grace have passed since the loss (`Connection.free_after`), whichever comes first. First it
+        tells the run when the loss was and that bound, on the wall clock (`lost`). Once the run
+        ends its connections (`close`), no connection opens and no hello comes: the launch waits
+        for the bound, so its task does not end while a process of it may run on the worker's
+        host, and a process of the run that ends meanwhile leaves the bound to its resume."""
+        lost_at = wire.lost_at if wire.lost_at is not None else time.monotonic()
+        free = wire.connection.free_after(lost_at)
+        if self.lost is not None:
+            wall = time.time() - (time.monotonic() - lost_at)
+            self.lost(key, self.name, wall, wire.connection.free_after(wall))
         hello = threading.Event()
 
         def confirm() -> None:
@@ -502,13 +524,15 @@ class WorkerClient:
                 self._open()
                 hello.set()
 
-        threading.Thread(target=confirm, daemon=True).start()
-        while not hello.is_set() and not self._closed and (left := free - time.monotonic()) > 0:
+        if not self._closed:
+            threading.Thread(target=confirm, daemon=True).start()
+        while not hello.is_set() and (left := free - time.monotonic()) > 0:
             hello.wait(min(TICK_S, left))
 
     def close(self) -> None:
         """End the connection, if one is open: the worker stops what it started and exits. No
-        connection opens after."""
+        connection opens after; a launch that waits after a lost connection waits on for its
+        bound (`_settle`)."""
         self._closed = True
         wire, self._wire = self._wire, None
         if wire is not None:

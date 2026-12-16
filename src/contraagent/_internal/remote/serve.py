@@ -20,7 +20,8 @@ coding agent's contraagent MCP server and notice hooks send their requests to th
 sends each one as a `request` frame with the launch's number and writes the run's `reply` back.
 A request once the connection ended is refused, and reaches no run.
 
-When its stdin ends, the worker stops every group it started, waits for them to end, and exits.
+When its stdin ends, the worker stops every group it started, waits for them to end and for the
+end of each launch to be told to the run, and exits.
 It does the same when it has heard nothing from the run for the lease its hello gave
 (`lease_s`): the run writes a frame at least four times within it, so a run that is gone, or
 out of reach, has its launches stopped by then.
@@ -240,6 +241,8 @@ class Worker:
         #: Why this worker confines no launch any longer: one changed a file it could not write.
         self._broken = ""
         self._copies: set[str] = set()  # the copies this worker made, removed as it ends
+        #: The thread of each launch this worker started, which tells the run of the launch's end.
+        self._runs: list[threading.Thread] = []
         #: What each copy's working directory held when it was made: each file's digest, by its path.
         self._made: dict[str, dict[str, str]] = {}
         #: The requests sent to the run and waiting for their replies, by their number.
@@ -336,6 +339,8 @@ class Worker:
             self._act(state.eof(time.monotonic(), self._incarnation))
         while any(key[0] == self._incarnation for key in self._mine):
             time.sleep(TICK_S)
+        for thread in self._runs:  # each launch's end reaches the run before the worker exits, and its copy is read first
+            thread.join()
         for workspace in self._copies:  # nothing of a launch runs any longer; rmtree goes by descriptors, through no link
             shutil.rmtree(self._directory / "w" / workspace, ignore_errors=True)
             shutil.rmtree(self._directory / "s" / workspace, ignore_errors=True)
@@ -532,6 +537,7 @@ class Worker:
                 daemon=True,
             )
             group.thread.start()
+            self._runs.append(group.thread)
             return group
 
         with self._file.held() as state:
