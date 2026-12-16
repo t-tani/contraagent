@@ -325,19 +325,21 @@ class Backend(abc.ABC):
 
     def zero_cost_problem(self, credential: Credential, model: str) -> str | None:
         """Why a launch of `model` as `credential` reports a cost of 0 for every API call,
-        whatever the call used, or None when its calls report what they cost or the agent
-        cannot tell (the default). Each such call has an unknown cost, and so has each launch,
-        so the routing check refuses such a route for a kind with a `max_spend_usd`, and for
-        every kind under a run spend cap (`max_run_spend_usd`), before anything launches, as it
-        refuses an agent that `reports_cost` no cost; a `max_budget_usd` does not hold there.
-        A route this lets through may still report a cost of 0 for one launch's calls (a model
-        the agent's prices leave out): that launch's cost is unknown, and the caps charge it as
-        `reports_cost` says.
+        whatever the call used, or a cost the agent's price table does not give, or None when
+        its calls report what they cost or the agent cannot tell (the default). Each such call
+        has an unknown cost, and so has each launch, so the routing check refuses such a route
+        for a kind with a `max_spend_usd` or a `max_budget_usd`, and for every kind under a run
+        spend cap (`max_run_spend_usd`), before anything launches: a launch under a cost cap
+        ends the moment its spend's cost is not known (`LimitsWatch`). A route this lets through
+        may still report no cost for one launch's calls (a model the agent's prices leave out):
+        that launch ends there, its cost is unknown, and the caps charge it as `reports_cost`
+        says.
 
-        Asked of each route under a spend cap as a run is routed and by `contraagent check`:
-        an answer comes from local state, or from a read the backend keeps (its catalogue,
+        Asked of each route under a cap as a run is routed and by `contraagent check`: an
+        answer comes from local state, or from a read the backend keeps (its catalogue,
         `models`). opencode's says that its model catalogue prices the model at 0 for the
-        credential's login."""
+        credential's login; Claude Code's, that the model is not one of Claude's, whose prices
+        Claude Code's own table gives."""
         return None
 
     @abc.abstractmethod

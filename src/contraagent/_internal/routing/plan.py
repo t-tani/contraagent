@@ -353,7 +353,8 @@ def check_credentials(
     the launches run in (the run's working directory), whose files an agent may read
     a credential from (omp's `.env`). `run_cap`: the run spend cap (`max_run_spend_usd`),
     under which a route whose coding agent reports no cost, or a cost of 0 for every call
-    (`Backend.zero_cost_problem`), is refused for every kind.
+    (`Backend.zero_cost_problem`), is refused for every kind; the latter is refused for a kind
+    with a `max_spend_usd` or a `max_budget_usd` too.
 
     Checked for the primary and for every failover hop: a 429 must never move a
     task onto an identity it is not allowed to run under. For a kind that
@@ -442,8 +443,9 @@ def _route_problem(
                 f"the task requires {', '.join(rc.requires)}, and {route.agent} cannot guarantee it uses only "
                 f"{member.label}: {binding.isolation}"
             )
-        if cap and (why := backend.zero_cost_problem(member, route.model)):
-            return f"{cap}, and {why}"
+        capped = cap or (f"the task caps a launch's cost (max_budget_usd {rc.max_budget_usd:g})" if rc.max_budget_usd is not None else "")
+        if capped and (why := backend.zero_cost_problem(member, route.model)):
+            return f"{capped}, and {why}"
     return None
 
 
@@ -514,7 +516,8 @@ class RoutingPlan:
         some kinds only (an async flow creates kinds as it runs).
         A route whose coding agent reports no cost, or a cost of 0 for every call
         (`Backend.zero_cost_problem`), is refused for a kind with `max_spend_usd`, and under a run
-        spend cap (`[defaults] max_run_spend_usd`) for every kind; under a run spend cap so is a
+        spend cap (`[defaults] max_run_spend_usd`) for every kind; the latter for a kind with a
+        `max_budget_usd` too; under a run spend cap so is a
         kind with neither `max_spend_usd` nor `max_budget_usd`: each launch round of it would
         reserve all the run may still spend.
         """

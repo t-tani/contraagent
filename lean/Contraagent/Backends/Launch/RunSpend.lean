@@ -8,8 +8,9 @@ Of the description of `RunSpend`: whatever the order in which the launches of a 
 and settle, each launch round truly costing at most its reservation and one overshoot `δ`, and
 reporting either that cost or none, with at most `m` reservations held at once, what the run
 spent stays at most the cap and `δ` for each of the `m` (`Steps.spent_le`). The overshoot is how
-far one launch may go past the cost cap it was given, the cost of one API call, since a coding
-agent reads its cost after each call. A launch runs under a cost cap no greater than its grant
+far one launch may go past the cost cap it was given, the cost of one API call of its own model, or one subagent it waits for, whose cost comes as that subagent ends, since a coding
+agent reads its cost after each call and a launch under a cost cap stops the moment some of its
+spend's cost is not known. A launch runs under a cost cap no greater than its grant
 (`Spend.limitUnder_le_grant`), so it costs at most its reservation and `δ`.
 
 A settle charges what the round reported, its true cost, or, when the round's cost is not known,

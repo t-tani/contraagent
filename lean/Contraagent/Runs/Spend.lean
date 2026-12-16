@@ -13,7 +13,7 @@ only the append under way (`Runs/Files.lean`).
 A launch round reports what it cost (`cost_usd`), or reports no cost: a coding agent that
 reports none, a launch killed before it reported, or a cost of 0 for tokens it used. Its cost is
 then not known, and is not 0. The settle charges such a round its reservation, the most it could
-cost but for one API call, and its `charged` row says that its cost was not known (`unknown`).
+cost but for one API call or one subagent it waited for, and its `charged` row says that its cost was not known (`unknown`).
 
 The log counts what every invocation of the run spent. A resume reads its rows once it ended
 the line with no end (`Log.endLine`). What the rows charge is the sum of the `charged` rows
@@ -24,7 +24,7 @@ earlier invocation cut, or that did not start, and no row holds its cost (`unset
 resume charges each of them at its reservation, as a round whose cost is not known, the latest
 first (`chargeUnsettled`), appends those rows, and begins the invocation's run spend cap with
 what the rows then charge and no reservation held. A launch that the end cut is counted at its
-reservation, and may have cost one API call more.
+reservation, and may have cost one API call or one subagent it waited for more.
 
 A log holds two reservations of one key that no `charged` row settles only after an append that
 failed while the run went on: a `charged` row that a full disk refused. A `charged` row of a

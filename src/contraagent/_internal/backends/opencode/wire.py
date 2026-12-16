@@ -174,6 +174,8 @@ class EventReader(EventFold):
             self._finish_reason = str(part.get("reason") or "")
             self.end_turn()
             self._call(ev)
+            if self.subagents - self.subagents_shown:  # its step ran a subagent whose calls did not show
+                self.add_cost(None)
         elif typ == "error":
             err = ev.get("error")
             self.errors.append(err if isinstance(err, dict) else {"name": str(err)})
@@ -235,7 +237,8 @@ class EventReader(EventFold):
 
     def result(self, launch: Launch, agent: str, *, exit_code: int | None, killed: Stop | None) -> LaunchResult:
         """How the launch ended, and what it read; no cost when a subagent ran whose calls the
-        wire did not show."""
+        wire did not show. The cost is not known from the end of the launch's step that ran it
+        on, so a cost cap ends the launch there (`LimitsWatch`)."""
         if self.subagents - self.subagents_shown:
             self.add_cost(None)
         stop = self.stop(exit_code=exit_code, killed=killed)

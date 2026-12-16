@@ -474,8 +474,8 @@ spend cap first and is settled with what it reported spends at most its cap and 
 (`Launches.spent_le`, `spent_le_cap`). A launch that reported its cost is charged that cost; one
 whose cost is not known is charged its cost cap, so it truly cost at most what it was charged and
 the overshoot (`settle_truth`). The overshoot is how far one launch may go past the
-cost cap it was given, the cost of one API call, since a coding agent reads its cost after
-each call. The overshoots of several launches do not add up: a launch is admitted only while
+cost cap it was given, the cost of one API call of its own model, or one subagent it waits for, whose cost comes as that subagent ends, since a coding agent reads its cost after
+each call and a launch under a cost cap stops the moment some of its spend's cost is not known. The overshoots of several launches do not add up: a launch is admitted only while
 the task spent less than its cap, and its cost cap is what the task may still spend
 (`limit_le_remaining`). With no cap, every launch is admitted under its own cost cap, as
 before (`uncapped`).
@@ -1798,8 +1798,9 @@ one. Nor do the ids `uuid4` makes for the journal rows (`PipelineEnv.attemptId`)
 names a row by its id takes as a hypothesis that no two rows of the journal have one id
 (`apartIds` of `Invocations.arrivals_read_before`).
 
-A coding agent goes past the cost cap of its launch by one API call at most, which costs at
-most `δ`: it reads its cost after each call and stops past its cap. A coding agent that reports a
+A launch goes past its cost cap by at most `δ`, the cost of one API call of its own model, or one subagent it waits for, whose cost comes as that subagent ends: its coding agent
+reads its cost after each call and stops past its cap, and a launch under a cost cap stops the
+moment some of its spend's cost is not known (`LimitsWatch`). A coding agent that reports a
 cost reports what the round cost. The theorems about the spend caps take both as hypotheses on
 what each round truly cost, which is outside the run, not on what it was charged: of each launch
 of a task (`Spend.Launches`), of each settle of the escrow (`RunSpend.Steps`), and of each round

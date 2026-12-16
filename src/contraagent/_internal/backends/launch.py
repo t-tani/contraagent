@@ -152,7 +152,7 @@ class Limits:
             return f"no transcript line for stall_s {self.stall_s:g}"
         if stop is Stop.BUDGET and self.max_budget_usd is not None:
             least = "at least " if result.cost_unknown else ""
-            spent = f"{least}{result.cost_usd:.4g} USD{rounds}, " if result.cost_usd is not None else ""
+            spent = f"{least}{result.cost_usd:.4g} USD{rounds}, " if result.cost_usd is not None else "spend of unknown cost, "
             return f"{spent}max_budget_usd {self.max_budget_usd:g}"
         if stop is Stop.CONTEXT and self.context_budget is not None:
             peak = result.peak_context
@@ -201,14 +201,17 @@ class RunSpend:
     cap no larger, and is settled after it (`settle`): its reservation removed, its cost added
     to `spent`; a round whose cost is not known (its coding agent reported none, raised, or was
     killed before it reported) adds its reservation, the most it could cost but for one API
-    call. A round whose launch started no process (`process.NotStarted`: the run is stopping,
+    call or one subagent it waited for. A round whose launch started no process (`process.NotStarted`: the run is stopping,
     its task was cancelled, or its command could not start) cost nothing, and is settled at 0.
     A round reserves `need` when it fits in `free`; else, while another round holds
     a reservation, it waits until one is settled and asks again; else, with nothing held, all
     of `free` when there is some. With `free` 0 or less and nothing held the run spent its cap
     (`spent_out`), and no round of the invocation launches again. A coding agent reads its cost
-    after each API call and stops past its cost cap, so each round may pass its reservation by
-    what one call costs, and the run its cap by that much for each round that held one at once.
+    after each API call and stops past its cost cap, and a launch under a cost cap stops the
+    moment some of its spend's cost is not known (`wire.LimitsWatch`), so each round may pass
+    its reservation by what one API call of its own model costs, or one subagent it waits for,
+    whose cost comes as that subagent ends, and the run its cap by that much for each round that
+    held one at once.
 
     With no cap nothing is reserved, and each round is still settled: `spent` counts it. `log`:
     the run's spend log (`runs.spend`), which gets each reservation before its launch and each
@@ -348,17 +351,19 @@ class Spend:
     spend together, every round of every hop of every attempt, and what they spent so far.
 
     Every launch of the task asks it first (`admits`), runs under the cost cap it gives
-    (`limits`: the launch's own `max_budget_usd`, lowered to what the task may still
-    spend), and is charged what it cost (`settle`). A coding agent reads its cost after each
-    API call and stops past its cap, so the task may go past its cap by what one call costs,
-    but no further: a launch is admitted only while the task spent less than its cap. With
-    no cap every launch is admitted under its own cost cap. One task's launches run one after
+    (`limits`: the launch's own `max_budget_usd`, lowered to what the task may still spend),
+    and is charged what it cost (`settle`). A coding agent reads its cost after each API
+    call and stops past its cap, and a launch under a cost cap stops the moment some of its
+    spend's cost is not known (`wire.LimitsWatch`), so the task may go past its cap by what
+    one API call of the launch's own model costs, or one subagent it waits for, but no
+    further: a launch is admitted only while the task spent less than its cap. With no cap
+    every launch is admitted under its own cost cap. One task's launches run one after
     another, so a `Spend` is used by one thread at a time. A launch round whose cost is not
     known (its coding agent reported none, raised, or was killed before it reported) is
-    charged the cost cap it ran under, the most it could cost but for one API call, and
-    nothing when it ran under none; a kind with a spend cap runs only on routes whose coding
-    agent reports a cost (`Backend.reports_cost`, `Backend.zero_cost_problem`).
-    `lean/Contraagent/Backends/Launch.lean` describes it, and
+    charged the cost cap it ran under, the most it could cost but for one API call or one
+    subagent, and nothing when it ran under none; a kind with a spend cap runs only on
+    routes whose coding agent reports a cost (`Backend.reports_cost`,
+    `Backend.zero_cost_problem`). `lean/Contraagent/Backends/Launch.lean` describes it, and
     `lean/Contraagent/Backends/Launch/Spend.lean` proves that the cap holds.
 
     `run` is the run's escrow (`RunSpend`) and `key` the task's key in it: each launch round

@@ -16,7 +16,8 @@ import pytest
 
 from contraagent._internal.backends.omp.rpc import RpcReader
 from contraagent._internal.backends.omp.wire import TraceReader, normalize_event
-from contraagent.backends import Launch, Stop
+from contraagent.backends import Launch, LimitsWatch, OmpBackend, Stop
+from contraagent.config import Limits
 
 FIXTURES = Path(__file__).parent / "fixtures" / "omp"
 VERSIONS = sorted(p.parent.name for p in FIXTURES.glob("*/json.jsonl"))
@@ -337,6 +338,25 @@ def test_a_recorded_subagent_s_cost_is_in_its_task_call_s_result():
     assert result.ok and result.tool_uses == {"task": 1} and len(result.usage.calls) == len(call_costs(evs)) == 2
 
 
+def stops_at(evs: list[dict], fold, limits: Limits, watched: frozenset[str]) -> int | None:
+    """The place of the event after which a `LimitsWatch` of `limits` ends the launch, or None."""
+    watch = LimitsWatch(limits, watched, fold)
+    for n, e in enumerate(evs):
+        if fold.feed_line(json.dumps(e)) or watch():
+            return n
+    return None
+
+
+def test_a_cost_cap_ends_a_launch_the_moment_a_subagent_runs_on_in_the_background():
+    # Past that point nothing bounds what the launch spends: a blocking subagent's cost comes with its call's end.
+    evs = events("19.6.0", "background")
+    (at,) = [n for n, e in enumerate(evs) if e["type"] == "tool_execution_end" and e["toolName"] == "task"]
+    assert stops_at(evs, TraceReader(), Limits(max_budget_usd=50.0), OmpBackend.watched_limits) == at
+    assert stops_at(evs, TraceReader(), Limits(), OmpBackend.watched_limits) is None
+    blocking = events("19.6.0", "task")
+    assert stops_at(blocking, TraceReader(), Limits(max_budget_usd=50.0), OmpBackend.watched_limits) is None
+
+
 def test_a_recorded_subagent_in_the_background_makes_the_launch_s_cost_unknown():
     """omp 19.6.0's `-p` ran the `background` recording's subagent in the background: the `task`
     call's result says so (`details.async`) and gives no usage, and the agent then waited for it
@@ -378,18 +398,18 @@ def test_a_subagent_whose_cost_its_task_call_does_not_give_makes_the_launch_s_co
 
 
 @pytest.mark.parametrize("version", VERSIONS)
-def test_max_budget_usd_ends_a_launch_on_the_costs_it_knows(version):
-    """omp has no cost cap: contraagent sums the costs reported so far, and one call whose cost
-    is not known does not hide the others'."""
-    from contraagent._internal.backends.wire import LimitsWatch
-    from contraagent.backends import OmpBackend
-    from contraagent.config import Limits
-
+def test_max_budget_usd_ends_a_launch_on_the_costs_it_knows_and_at_a_call_whose_cost_it_does_not(version):
+    """omp has no cost cap: contraagent sums the costs reported so far, and ends the launch at
+    the first call whose cost is not known, past which nothing bounds what it spends."""
     assert "max_budget_usd" in OmpBackend.watched_limits
-    evs = with_usage(events(version, "json"), 0, tokensMissing=True)
-    budget = call_costs(evs)[1] / 2
-    reader = TraceReader()
-    watch = LimitsWatch(Limits(max_budget_usd=budget), OmpBackend.watched_limits, reader)
-    stops = [reader.feed_line(json.dumps(e)) or watch() for e in evs]
-    calls = [i for i, e in enumerate(evs) if is_call(e)]
-    assert stops[calls[0]] is None and stops[calls[1]] == Stop.BUDGET
+    known = events(version, "json")
+    calls = [i for i, e in enumerate(known) if is_call(e)]
+    budget = sum(call_costs(known)[:2]) - call_costs(known)[1] / 2
+
+    def stops(evs: list[dict]) -> list[Stop | None]:
+        reader = TraceReader()
+        watch = LimitsWatch(Limits(max_budget_usd=budget), OmpBackend.watched_limits, reader)
+        return [reader.feed_line(json.dumps(e)) or watch() for e in evs]
+
+    assert stops(known)[calls[0]] is None and stops(known)[calls[1]] == Stop.BUDGET
+    assert stops(with_usage(known, 0, tokensMissing=True))[calls[0]] == Stop.BUDGET

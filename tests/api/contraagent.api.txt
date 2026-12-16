@@ -1585,6 +1585,7 @@ class ClaudeBackend(ResumeById, Backend)
     def tool_deny_problem(cls, denied: tuple[str, ...]) -> str | None
     watched_limits: frozenset[str] = frozenset({'context_budget'})
     wire: ModuleType | None = claude_wire
+    def zero_cost_problem(self, credential: Credential, model: str) -> str | None
 
 class CodexBackend(ResumeById, Backend)
     def __init__(self, binary: str = 'codex', base_env: dict[str, str] | None = None)

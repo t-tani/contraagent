@@ -316,15 +316,22 @@ class EventFold:
 class LimitsWatch:
     """Ends a launch on the budgets its coding agent cannot enforce itself, from what its
     reader (`fold`) has read so far: `context_budget` (one call's whole input past it),
-    `max_budget_usd` (the costs reported so far past it, the known ones: spend whose cost
-    is not known does not count), `max_turns` (a turn past it begun, or
+    `max_budget_usd` (the costs reported so far past it), `max_turns` (a turn past it begun, or
     given by a wire that marks no turn's start). `watched` names the `Limits` fields this
-    agent leaves to the wrapper."""
+    agent leaves to the wrapper.
+
+    A launch under a cost cap (`max_budget_usd`, watched or not) ends `budget` the moment its
+    wire shows spend whose cost is not known (`EventFold.cost_unknown`: a subagent that runs on
+    in the background, one whose calls the wire does not show, a call that reports no cost):
+    past that point nothing bounds what it spends. So a launch passes its cost cap by at most
+    what one API call of its own model costs, or what one subagent it waits for costs, whose
+    cost the wire reports as that subagent ends."""
 
     def __init__(self, limits: Limits, watched: frozenset[str], fold: EventFold):
         self.fold = fold
         self.context: int | None = limits.context_budget if "context_budget" in watched else None
         self.budget: float | None = limits.max_budget_usd if "max_budget_usd" in watched else None
+        self._capped = limits.max_budget_usd is not None
         self.max_turns: int | None = limits.max_turns if "max_turns" in watched else None
         self._seen = 0  # calls already checked against the context budget
 
@@ -335,6 +342,8 @@ class LimitsWatch:
             new, self._seen = f.calls[self._seen :], len(f.calls)
             if any(c.context > self.context for c in new):
                 return Stop.CONTEXT
+        if self._capped and f.cost_unknown:
+            return Stop.BUDGET
         if self.budget is not None and f.cost is not None and f.cost > self.budget:
             return Stop.BUDGET
         if self.max_turns is not None and f.turns + f.turn_open > self.max_turns:

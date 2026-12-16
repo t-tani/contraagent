@@ -203,6 +203,23 @@ def test_a_model_whose_price_claude_code_does_not_know_has_an_unknown_cost(versi
     assert read(changed(events(version), "result", unpriced)).cost_usd is None
 
 
+def test_a_model_whose_name_is_not_one_of_claude_s_is_refused_under_a_cap():
+    """Claude Code says a model's `costBasis` only as the launch ends, so a route whose model its
+    own price table may not know is refused before it launches: a model that is not Claude's,
+    or one an alias points to here."""
+    from contraagent.backends import ClaudeBackend
+    from contraagent.config import Ambient
+
+    plain = ClaudeBackend(base_env={})
+    for model in ("", "sonnet", "opus[1m]", "opusplan", "claude-haiku-5-5", "us.anthropic.claude-sonnet-4-5-v1:0"):
+        assert plain.zero_cost_problem(Ambient(), model) is None, model
+    why = plain.zero_cost_problem(Ambient(), "glm-4.6")
+    assert why is not None and "glm-4.6" in why and "costBasis unknown" in why
+    pointed = ClaudeBackend(base_env={"ANTHROPIC_DEFAULT_SONNET_MODEL": "glm-4.6", "ANTHROPIC_MODEL": "kimi-k2"})
+    assert pointed.zero_cost_problem(Ambient(), "sonnet") == why and pointed.zero_cost_problem(Ambient(), "opus") is None
+    assert "kimi-k2" in (pointed.zero_cost_problem(Ambient(), "") or "")
+
+
 @pytest.mark.parametrize("version", VERSIONS)
 def test_a_cost_that_is_no_number_is_unknown(version):
     result = read(changed(events(version), "result", lambda e: e.update(total_cost_usd="0.0018")))

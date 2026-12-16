@@ -10,7 +10,8 @@ attempt leaves the task at most one overshoot past its cap (`runWithFailover_spe
 whatever the launches give, whichever credentials rest, whatever other tasks do to the
 breaker and whatever the run spend cap grants. The overshoot `δ` is how far one launch on a hop
 may go past what the task may still spend as it begins. Its rounds each ask the spend cap, so
-by `Spend.Launches.spent_le` that is again the overshoot of one API call.
+by `Spend.Launches.spent_le` that is again the overshoot of one launch: one API call of its
+own model, or one subagent it waits for.
 
 Of the attempts of a task (`RetryingRunner.run`): no fresh attempt follows one after which
 the task spent its cap (`again_afterSpend`), nor one after which the run spent its run spend

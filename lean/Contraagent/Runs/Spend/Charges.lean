@@ -12,7 +12,7 @@ charges of the reservations no `charged` row settles, each at its amount and mar
 (`ChargedAsSettled.chargeUnsettled`).
 
 What each round truly cost is outside the log. A coding agent that reports a cost reports what the
-round cost, and goes past the cost cap it was given by one API call at most, `δ`; a round runs
+round cost, and goes past the cost cap it was given by at most `δ`, the cost of one API call of its own model, or one subagent it waits for, whose cost comes as that subagent ends; a round runs
 under a cost cap no greater than its reservation (`Spends`). Of such rows, what the rounds truly
 cost together is at most what the rows charge, and `δ` for each round whose cost was not known
 (`truthOf_le`): a round whose cost was not known is charged its reservation, and cost at most that
@@ -179,7 +179,8 @@ theorem ChargedAsSettled.chargeUnsettled {capped : Bool} {rows : List SpendRow} 
 from the row numbered `start` on, as a coding agent spends: a round that reported its cost cost
 that (`unknown` false), and a round cost at most the reservation of its key that the rows before
 its row leave unsettled, and `δ`, for it ran under a cost cap no greater than its reservation and
-a coding agent goes past its cost cap by one API call at most. -/
+a launch goes past its cost cap by one API call of its own model or one subagent it waits for at
+most. -/
 def Spends (δ : Cost) (truth : Nat → Cost) (rows : List SpendRow) (start : Nat) : Prop :=
   ∀ before key cost unknown, start ≤ before.length → before ++ [.charged key cost unknown] <+: rows →
     (unknown = false → cost = truth before.length)

@@ -31,7 +31,7 @@ used. Its cost is then not known, and it is not 0. A round whose launch started 
 run is stopping, its task was cancelled, or its command could not start: `process.NotStarted`)
 ran nothing, and reports a cost of 0. A settle takes what the round reported: a cost
 is charged as it is, and a round whose cost is not known is charged the most it could cost but
-for one API call, the cost cap it ran under: the run its reservation (`RunSpend.charge`), 0 when it
+for one API call or one subagent it waited for, the cost cap it ran under: the run its reservation (`RunSpend.charge`), 0 when it
 held none, and the task the same where the task's spend cap gave the cost cap
 (`Spend.settle`). What a launch reports it cost holds what its coding agent's subagents cost: the
 launch's own cost and each subagent's, not known when any of them is not (`withChildren`).
