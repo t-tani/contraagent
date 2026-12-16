@@ -172,6 +172,8 @@ class Effect:
             return replace(result, payload={"effect": "new" if c.created else "updated" if c.modified else "unchanged"})
 
 
+# The role names the tool that makes the file: the plugin's permissions refuse a shell command
+# that writes one, and an agent that tries it often runs `sleep` in the same turn and leaves none.
 STALL_ROLE = """---
 name: worker
 description: Creates a partial file, then waits.
@@ -179,8 +181,8 @@ tools: Read, Write, Bash
 ---
 
 1. Create the file `topics/<unit>/partial.md` (the unit is in the call file the prompt names)
-   with the single line `draft`.
-2. Then run the shell command `sleep 600` and wait for it to finish. Do nothing else.
+   with the single line `draft`, with your tool that writes files: not with a shell command.
+2. Once the file exists, run the shell command `sleep 600` and wait for it to finish. Do nothing else.
 """
 
 
