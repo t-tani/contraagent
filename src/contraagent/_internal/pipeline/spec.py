@@ -35,6 +35,7 @@ from typing import Any, Literal, ParamSpec, Protocol, Self, overload
 from pydantic import BaseModel, RootModel, TypeAdapter, ValidationError
 from typing_extensions import TypeVar  # a default (PEP 696) before Python 3.13
 
+from contraagent._internal.backends.launch import Confinement
 from contraagent._internal.contracts.input_file import ROOTS
 from contraagent._internal.contracts.mcp_server import ASK_TOOL, EMIT_TOOL
 from contraagent._internal.contracts.mcp_server import SERVER as MCP_SERVER
@@ -473,6 +474,7 @@ def agent_task(
     effort: str | None = None,
     credential: str | None = None,
     worker: str | None = None,
+    confinement: Confinement | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal["response", "tool"]] | None = None,
@@ -531,6 +533,7 @@ def agent_task(
     effort: str | None = None,
     credential: str | None = None,
     worker: str | None = None,
+    confinement: Confinement | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal["response", "tool"]] | None = None,
@@ -589,6 +592,7 @@ def agent_task(
     effort: str | None = None,
     credential: str | None = None,
     worker: str | None = None,
+    confinement: Confinement | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal["response", "tool"]] | None = None,
@@ -647,6 +651,7 @@ def agent_task(
     effort: str | None = None,
     credential: str | None = None,
     worker: str | None = None,
+    confinement: Confinement | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal["response", "tool"]] | None = None,
@@ -704,6 +709,7 @@ def agent_task(
     effort: str | None = None,
     credential: str | None = None,
     worker: str | None = None,
+    confinement: Confinement | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal["response", "tool"]] | None = None,
@@ -861,6 +867,9 @@ def agent_task(
     `credential`: the `[credentials.<name>]` it launches with; `"ambient"`, the host's own setup.
     `worker`: the `[workers.<name>]` its launches run on, on another host or in a container
     (contraagent docs workers, Run a kind on a worker); none: this host.
+    `confinement`: what its coding agent may read, write and connect to (`Confinement`); a worker
+    confines each of its launches to it, and `contraagent check` refuses a kind with one that
+    would run on this host (contraagent docs workers, Confine a kind). None: not confined.
     `model_failover`: hand the same-agent models of its failover chain to the coding agent's own
     flag, so it may change model inside one launch.
     `fallbacks`: its failover chain, hop by hop, each a table as `[[tasks.<kind>.fallbacks]]`
@@ -1140,7 +1149,9 @@ def role_tools_problem(plugin: Plugin, role: str, *, emits: bool, asks: bool) ->
 
 def _table_value(value: Any) -> Any:
     """An argument as a task table holds it: a list for a sequence (`fallbacks` a list of
-    tables). A string stays a string, so the table's check refuses it."""
+    tables), a table for a `Confinement`. A string stays a string, so the table's check refuses it."""
+    if isinstance(value, Confinement):
+        return {key: list(getattr(value, key)) for key in ("read", "write", "network")}
     if isinstance(value, Sequence) and not isinstance(value, str):
         return [dict(v) if isinstance(v, Mapping) else v for v in value]
     return value

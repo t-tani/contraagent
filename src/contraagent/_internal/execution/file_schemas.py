@@ -32,6 +32,7 @@ from contraagent._internal.execution.schemas import (
     PlanRow,
     RunInfo,
     SpendLogRow,
+    WorkerRow,
 )
 from contraagent._internal.routing.config_schema import config_schema
 from contraagent._internal.runs import layout
@@ -53,6 +54,7 @@ RECORDS: dict[str, type[BaseModel]] = {
     layout.SERVICES: ServiceEvent,
     layout.SPEND: SpendLogRow,
     layout.ARRIVALS: ArrivalsLogRow,
+    layout.WORKERS: WorkerRow,
     layout.CURSOR: Cursor,
 }
 

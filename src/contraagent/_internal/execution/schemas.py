@@ -49,6 +49,7 @@ from contraagent._internal.dispatch.records import (
     Played,
     QuotaReading,
     RecordModel,
+    RefusedRequest,
     SafetyStop,
     SkippedHop,
     TimeBoxRecord,
@@ -241,6 +242,34 @@ class DeniedCall(RecordModel):
     input: str = Field(description="the call's input as JSON, cut at 160 characters")
 
 
+class LaunchConfinement(RecordModel):
+    """How a worker confined a launch (`LaunchResult.confinement`)."""
+
+    read: list[str]
+    write: list[str]
+    network: list[str]
+    digest: str = Field(
+        description="the SHA-256 of what the worker enforced: its mounts, Landlock rules, refused system calls, names and variables"
+    )
+    held: bool = Field(description="each process started inside, and no file the launch could not write changed")
+    why: str = Field(description="why the confinement did not hold; empty when it held")
+    requests: int = Field(description="the requests its egress answered")
+    refused: int = Field(description="the requests its egress refused")
+    first_refused: list[RefusedRequest] = Field(description="the first 20 requests its egress refused")
+    egress: str = Field(description="the egress's log on the worker's host, one JSON line per request")
+    login: str = Field(
+        "",
+        description=(
+            "what the worker did with the launch's copy of its login: `written` over its own, `unchanged`, or kept its own "
+            "because the copy is `unfit` (not a regular file it reads), `malformed`, names no account (`unnamed`) or "
+            "`other_account`, or is `not_newer`, or because its own is no longer a login (`source`); empty without a copy"
+        ),
+    )
+    login_why: str = Field(
+        "", description="why the worker kept its own login, in words; empty when it wrote the copy back or it was unchanged"
+    )
+
+
 class LaunchRow(RecordModel):
     """One line of `runs/<run>/launches.jsonl`: one launch of a coding agent
     (`LaunchResult.as_dict`)."""
@@ -253,6 +282,7 @@ class LaunchRow(RecordModel):
     exit: int | None = Field(description="the coding agent's exit code; null when it did not exit")
     agent: str
     worker: str = Field("", description="the worker that ran it (`[workers.<name>]`); absent for the run's host")
+    confinement: LaunchConfinement | None = Field(None, description="how its worker confined it; absent for a launch not confined")
     cli_version: str
     argv: list[str] = Field(description="the command line, a prompt after `-p` cut at 200 characters")
     model: str
@@ -290,6 +320,41 @@ class LaunchRow(RecordModel):
     hook_errors: list[list[str]]
     context_budget: int | None
     context_warned: bool
+
+
+# --- workers ---------------------------------------------------------------
+
+
+class CanaryItem(RecordModel):
+    """One item of a worker's canary: what it checks, the mechanism that answers it, the outcomes
+    it passes with, the outcome it gave, and whether it passed."""
+
+    item: int
+    checks: str
+    mechanism: str
+    expected: list[str]
+    seen: str | None = Field(description="the outcome it gave: `ok`, an errno's name or an HTTP status; null when it gave none")
+    passed: bool
+
+
+class WorkerRow(RecordModel):
+    """One line of `runs/<run>/workers.jsonl`: a worker's hello on one connection, what it tells
+    of its host and its canary, and whether it confines."""
+
+    ts: str = Field(description="when the run read the hello")
+    worker: str = Field(description="the worker (`[workers.<name>]`)")
+    connection: int = Field(description="the connection's number: 1 for the first, one more each time the worker is started again")
+    os: str = Field(description="its operating system: `linux`, `darwin`, ...")
+    kernel: str = Field(description="its kernel's release")
+    bwrap: Literal["missing", "setuid", "found"] = Field(description="what it found of bubblewrap on its PATH")
+    bwrap_path: str
+    bwrap_version: str
+    landlock: int | None = Field(description="its Landlock ABI: 0 for none; null when not measured")
+    userns: dict[str, str] = Field(description="its settings of user namespaces, by sysctl name, those it could read")
+    canary: list[CanaryItem] = Field(description="each item of its canary; empty when none ran")
+    note: str = Field(description="why the canary gave no outcome for some items; empty when it gave one for each")
+    confines: bool = Field(description="whether it confines launches")
+    why: str = Field(description="why it does not confine; empty when it does")
 
 
 # --- plan, flow calls, deferrals ------------------------------------------

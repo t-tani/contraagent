@@ -40,15 +40,16 @@ from typing import Any
 
 from contraagent._internal.backends.base import Backend, safe_label
 from contraagent._internal.backends.credentials import Credential, CredentialBinding
-from contraagent._internal.backends.launch import Launch, LaunchResult, Stop
+from contraagent._internal.backends.launch import Launch, LaunchResult, Needs, Stop
 from contraagent._internal.backends.transcript import Transcript
 from contraagent._internal.contracts.calls import CallFile
 from contraagent._internal.contracts.input_file import input_files_of
-from contraagent._internal.execution.changes import excluded
+from contraagent._internal.execution.changes import covered, excluded
 from contraagent._internal.platform import envvars
 from contraagent._internal.remote import frames
 from contraagent._internal.remote.client import Outcome, Reported, WorkerClient
-from contraagent._internal.remote.mirror import Change, Mirror, Refused, Written, declared_by
+from contraagent._internal.remote.confine import sends
+from contraagent._internal.remote.mirror import Change, IntoGit, Mirror, Refused, Written, declared_by
 from contraagent._internal.runs.times import now_iso
 
 #: What the backend takes over from the agent's own, as the routing check and the runner read it.
@@ -159,6 +160,9 @@ class RemoteBackend(Backend):
     def read_models(self) -> dict[str, int | None] | None:
         return self.inner.models()
 
+    def confined(self, launch: Launch) -> Needs | None:
+        return self.inner.confined(launch)
+
     def run(self, launch: Launch) -> LaunchResult:
         started_at, t0 = now_iso(), time.monotonic()
         fresh = launch.resume is None
@@ -181,7 +185,9 @@ class RemoteBackend(Backend):
         transcript = Transcript(launch)
         try:
             try:
-                outcome = self.worker.launch(launch.label, workspace, launch.limits.timeout_s, build, transcript.write)
+                outcome = self.worker.launch(
+                    launch.label, workspace, launch.limits.timeout_s, build, transcript.write, confined=launch.confinement is not None
+                )
             except Exception as exc:  # a worker that cannot be reached fails the launch, which may fail over
                 outcome = Outcome(Stop.LAUNCH_FAILED.value, False, why=f"worker {self.worker.name}: {exc}")
         finally:
@@ -199,7 +205,8 @@ class RemoteBackend(Backend):
         """Write back the changes the worker reported of the hop's copy, under the task's
         `changes` patterns, when the hop is kept and its last launch's end was the worker's
         (`Mirror.finish`). A file the write-back would write that changed here since the copy
-        was made refuses it: the hop fails, and nothing is written."""
+        was made refuses it, as does, for a kind with a confinement, a change that goes into a
+        git directory: the hop fails, and nothing is written."""
         workspace = self._copy_of.pop(launch.label, None)
         if workspace is None:
             return ""
@@ -212,8 +219,14 @@ class RemoteBackend(Backend):
             lambda path: _digest(cwd, path),
             kept and reported is not None,
             False,
+            launch.confinement is not None,
             [Change(r.path, r.digest) for r in reported or []],
         )
+        if isinstance(done, IntoGit):
+            return (
+                f"worker {self.worker.name}: the launch changed {', '.join(done.paths)}, in a git directory, where a confined"
+                " kind's changes never go; nothing was written back"
+            )
         if isinstance(done, Refused):
             return f"worker {self.worker.name}: {done.path} changed here since the copy was made; nothing was written back"
         if isinstance(done, Written):
@@ -239,6 +252,7 @@ class RemoteBackend(Backend):
             credential=launch.credential.label,
             worker=self.worker.name,
             stderr_tail=f"worker {self.worker.name}: {outcome.why}",
+            retryable=outcome.retryable,
         )
 
 
@@ -298,6 +312,7 @@ def _frame(
         "files": files,
         "returns": list(returns),
         "dirs": ["cwd", "out", "calls", *(f"roots/{i}" for i in range(len(launch.input_roots))), "session"],
+        **({"origin": Path(launch.cwd).resolve().as_posix()} if launch.confinement is not None else {}),
     }
 
 
@@ -314,11 +329,14 @@ def _bring_back(local: Path, data: bytes | None) -> None:
 
 def _ship_tree(launch: Launch, copy: _Copy, put: Callable[[bytes], str], files: list[list[Any]], exclude: Sequence[str]) -> dict[str, str]:
     """Put the task's working directory in the copy: each of its files but those `exclude` leaves
-    out, the run's own directory (which holds `out/`, sent apart) and symbolic links. Returns
+    out, the run's own directory (which holds `out/`, sent apart) and symbolic links; for a
+    confined launch, only those its confinement shows (`sends`). Returns
     each file's digest by its path relative to the working directory: what the copy was made of."""
     cwd = Path(launch.cwd)
     leave = [f"!{p}" for p in exclude]
     runs = [Path(d).resolve() for d in (launch.out_dir.parent if launch.out_dir is not None else None,) if d is not None]
+    shown = launch.confinement
+    reads = covered(shown.read if shown is not None else ())
     before: dict[str, str] = {}
     for top, dirs, names in os.walk(cwd):
         here = Path(top)
@@ -334,6 +352,8 @@ def _ship_tree(launch: Launch, copy: _Copy, put: Callable[[bytes], str], files: 
             rel = path.relative_to(cwd).as_posix()
             if path.is_symlink() or not path.is_file() or excluded(leave, rel):
                 continue
+            if shown is not None and not sends(reads, lambda rel: False, shown, (), rel):
+                continue  # a file the confinement hides does not leave this host
             data = path.read_bytes()
             sha = put(data)
             files.append([copy.rel(path), sha, path.stat().st_mode & 0o777])

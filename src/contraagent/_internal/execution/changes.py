@@ -164,6 +164,12 @@ def _paths_meet(a: Sequence[str], b: Sequence[str]) -> bool:
     return meet(0, 0)
 
 
+def meet(a: str, b: str) -> bool:
+    """Whether two covering patterns may cover one path, each read folded (`folded`): `meet` of
+    their `parse` in the Lean description."""
+    return _paths_meet(folded(a), folded(b))
+
+
 def may_overlap(a: Sequence[str], b: Sequence[str]) -> tuple[str, str] | None:
     """A pattern of `a` and one of `b` that may cover one path (two tasks' `changes`
     patterns, filled in, relative to one working directory); None when no two do. A pattern
@@ -216,6 +222,19 @@ def excluded(patterns: Sequence[str], rel: str) -> bool:
     matches = matcher(leaving)
     parts = rel.split("/")
     return any(matches("/".join(parts[:n])) for n in range(1, len(parts) + 1))
+
+
+def covered(patterns: Sequence[str]) -> Callable[[str], bool]:
+    """Whether `patterns` cover a POSIX path relative to the working directory, as `scan` reads
+    them: a covering pattern matches it or a directory it is under, and no `!` pattern leaves it
+    out."""
+    matches = matcher(split(patterns)[0])
+
+    def covers(rel: str) -> bool:
+        parts = rel.split("/")
+        return any(matches("/".join(parts[:n])) for n in range(1, len(parts) + 1)) and not excluded(patterns, rel)
+
+    return covers
 
 
 def scan(cwd: Path, patterns: Sequence[str]) -> tuple[dict[str, Stamp], frozenset[str]]:

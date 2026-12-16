@@ -67,6 +67,7 @@ export const taskViewStyles = css`
   .spend { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 4px; font-size: var(--font-size-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
   .spend.quota { flex-direction: column; gap: 0; }
   .usage-wrap { overflow-x: auto; margin: 4px 0 12px; }
+  .confined { margin: 4px 0 8px; }
   /* sized to its content (a full-width table spreads a few numbers far apart); the wrap scrolls when it is wider */
   .usage { width: auto; border-collapse: collapse; font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
   .usage th { text-align: right; font-weight: 600; color: var(--text-muted); font-size: var(--font-size-xs); white-space: nowrap;

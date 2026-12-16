@@ -47,6 +47,7 @@ cost, and a call's tokens only in the rollout file, once the call has ended.
 from __future__ import annotations
 
 import json
+import os
 import re
 import secrets
 import shutil
@@ -60,12 +61,15 @@ from contraagent._internal.backends.base import (
     Backend,
     ResumeById,
     context_in_prompt,
+    installed,
     safe_label,
     temp_root,
+    url_names,
 )
 from contraagent._internal.backends.codex import wire as codex_wire
 from contraagent._internal.backends.codex.hooks import HOOKS_FILE, hooks_config
-from contraagent._internal.backends.codex.wire import EventReader, RolloutTail, find_rollout, read_rollout
+from contraagent._internal.backends.codex.login import AUTH, read_auth
+from contraagent._internal.backends.codex.wire import EventReader, RolloutTail, find_rollout, rollout_size
 from contraagent._internal.backends.credentials import (
     Ambient,
     ApiKey,
@@ -77,10 +81,11 @@ from contraagent._internal.backends.credentials import (
     child_env,
     secret_value,
 )
-from contraagent._internal.backends.launch import Launch, Stop, denied_mcp_tools, writable_out
-from contraagent._internal.backends.process import LaunchError, via_stdin
+from contraagent._internal.backends.launch import Launch, Login, Needs, Stop, denied_mcp_tools, writable_out
+from contraagent._internal.backends.process import LaunchError, confined_state, via_stdin
 from contraagent._internal.backends.refusal import Signals
 from contraagent._internal.backends.wire import EventFold, LimitsWatch
+from contraagent._internal.platform import beneath
 from contraagent._internal.platform.links import links
 
 #: Config every launch gets: nothing the user or the project would add to the
@@ -99,8 +104,18 @@ ISOLATION_ARGS = (
 TMP_VARS = ("TMPDIR", "TMP", "TEMP")
 #: `Launch.permission_mode` (Claude Code's names) to codex's sandbox.
 SANDBOX = {"bypassPermissions": "danger-full-access", "plan": "read-only"}
+#: The sandbox of a confined launch: none of codex's own. Its sandbox makes a user namespace,
+#: which a confinement does not let a launch make, so each command would fail in it; the
+#: confinement holds every command codex runs instead.
+CONFINED_SANDBOX = "danger-full-access"
+#: Config a confined launch gets: no usage data sent and no check for a newer codex, so it
+#: connects only to its model's API.
+CONFINED_ARGS = ("-c", "analytics.enabled=false", "-c", "check_for_update_on_startup=false")
 #: Provider ids codex defines itself; a gateway may not reuse one.
 _BUILTIN_PROVIDERS = ("openai", "oss", "ollama", "lmstudio")
+# The names a ChatGPT login uses: its model route (`chatgpt.com/backend-api/codex`) and its
+# tokens' refresh (`auth.openai.com/oauth/token`), as the codex program names them.
+CHATGPT_NAMES = ("chatgpt.com", "auth.openai.com")
 
 
 def toml(value: object) -> str:
@@ -293,6 +308,8 @@ class CodexBackend(ResumeById, Backend):
         binding = self.bind_credential(launch.credential, launch.model, env=self._base_env, label=launch.label)
         defaults = {} if launch.persist_session else {"CODEX_SQLITE_HOME": str(self.scratch(launch.label, "state"))}
         env = child_env(self._base_env, launch.credential, binding, launch.env, drop=PARENT_SESSION_ENV, defaults=defaults)
+        if confined_state() is not None:  # the state directory, as `CODEX_HOME` names it inside
+            env["CODEX_HOME"] = str(self.codex_home(launch))
         env.setdefault("CODEX_HOME", str(self.codex_home(launch)))
         env["HOME"] = str(self.skill_home(launch))
         env.update(dict.fromkeys(TMP_VARS, str(self.launch_tmp(launch))))
@@ -306,11 +323,19 @@ class CodexBackend(ResumeById, Backend):
         return temp_root() / f"codex-{safe_label(launch.label)}-{token}"
 
     def real_home(self) -> str:
-        """The user's own `HOME`: what the commands codex runs see."""
+        """The user's own `HOME`: what the commands codex runs see; for a confined launch, its
+        state directory (`confined_in`), its `HOME` inside."""
+        state = confined_state()
+        if state is not None:
+            return str(state)
         return self._base_env.get("HOME") or str(Path.home())
 
     def codex_home(self, launch: Launch) -> Path:
-        """Where the launch's codex keeps its login and sessions."""
+        """Where the launch's codex keeps its login and sessions: for a confined launch, its state
+        directory, which `CODEX_HOME` names inside."""
+        state = confined_state()
+        if state is not None:
+            return state
         try:
             home = self.bind_credential(launch.credential, launch.model, label=launch.label).env.get("CODEX_HOME")
         except CredentialError:
@@ -320,17 +345,67 @@ class CodexBackend(ResumeById, Backend):
     def skill_home(self, launch: Launch) -> Path:
         """The `HOME` codex runs with: its `.agents/skills` holds a link to each skill
         (`skills/<name>/SKILL.md`) of the launch's plugins, the task's own first; a name
-        already linked is not linked again. Made afresh for every launch."""
+        already linked is not linked again. Made afresh for every launch. A confined launch's
+        `HOME` is its state directory, which the launch writes too: its links are removed and
+        made there by descriptors, through no link the launch left (`beneath`)."""
+        found: dict[str, Path] = {}
+        for plug in launch.plugin_dirs:
+            for skill in sorted((Path(plug) / "skills").glob("*/SKILL.md")):
+                found.setdefault(skill.parent.name, skill.parent.resolve())
+        state = confined_state()
+        if state is not None:
+            beneath.remove(state, ".agents/skills")
+            with beneath.directory(state, ".agents/skills", create=True) as fd:
+                for name, target in found.items():
+                    os.symlink(target, name, target_is_directory=True, dir_fd=fd)
+            return state
         home = self.scratch(launch.label, "home")
         skills = home / ".agents" / "skills"
         shutil.rmtree(skills, ignore_errors=True)  # removes the links, never what they point to
         skills.mkdir(parents=True)
-        for plug in launch.plugin_dirs:
-            for found in sorted((Path(plug) / "skills").glob("*/SKILL.md")):
-                link = skills / found.parent.name
-                if not link.exists(follow_symlinks=False):  # a symbolic link, or a junction on Windows
-                    links.link(found.parent.resolve(), link)
+        for name, target in found.items():
+            links.link(target, skills / name)  # a symbolic link, or a junction on Windows
         return home
+
+    # --- confinement -------------------------------------------------------
+
+    def confined(self, launch: Launch) -> Needs | None:
+        """What codex needs to run `launch` confined: its install (the `codex` script, its npm
+        package with the native program, and `node`), the `PATH` of their directories, and the
+        names of its model's API: `api.openai.com` for an `api_key`, `CHATGPT_NAMES` for a
+        ChatGPT login (`subscription`), both for `ambient` (the worker's own `auth.json`, which
+        holds either), the `base_url`'s for a `gateway` (as this host reads an `env:` one; none
+        when it cannot). Its state is the launch's state directory (`CODEX_HOME`), and its
+        sandbox is off inside the confinement (`CONFINED_SANDBOX`). A login's `auth.json` (in its
+        `config_dir`, else in the worker's `CODEX_HOME` or `~/.codex`) is copied there
+        (`Needs.login`). None for any other credential."""
+        c = launch.credential
+        login = ""
+        match c:
+            case ApiKey() if c.provider == "openai":
+                names: tuple[str, ...] = ("api.openai.com",)
+            case Gateway():
+                names = url_names(lambda: c.endpoint(self._base_env))
+            case Subscription() if c.provider == "openai":
+                names, login = CHATGPT_NAMES, str(self._login_home(c) / AUTH)
+            case Ambient():
+                names, login = ("api.openai.com", *CHATGPT_NAMES), str(self._login_home(c) / AUTH)
+            case _:
+                return None
+        found = installed(self.binary, self._base_env.get("PATH"))
+        return Needs(install=found.paths, env=found.env(), names=names, login=login)
+
+    def _login_home(self, c: Subscription | Ambient) -> Path:
+        """The `CODEX_HOME` of a login: a subscription's `config_dir`, else the one this host's
+        `CODEX_HOME` names, else `~/.codex`."""
+        named = c.config_dir if isinstance(c, Subscription) else None
+        home = self._base_env.get("HOME") or str(Path.home())
+        return Path(named or self._base_env.get("CODEX_HOME") or Path(home) / ".codex").expanduser()
+
+    def read_login(self, data: bytes) -> Login | None:
+        """An `auth.json` of a ChatGPT login (`read_auth`): its account id with its email, and its
+        `last_refresh`."""
+        return read_auth(data)
 
     # --- sessions ----------------------------------------------------------
 
@@ -362,13 +437,16 @@ class CodexBackend(ResumeById, Backend):
         a += ["--json", "--skip-git-repo-check", *ISOLATION_ARGS, *self.hook_args(launch)]
         # codex runs with the launch's own HOME (`skill_home`); the commands it runs do not.
         a += ["-c", f"shell_environment_policy.set.HOME={toml(self.real_home())}"]
-        a += self.tmp_args(launch)
+        confined = launch.confinement is not None
+        # A confined launch's commands keep the `/tmp` of its confinement, and codex's own sandbox is off.
+        a += [*CONFINED_ARGS] if confined else self.tmp_args(launch)
         # The project's own skills: codex has no switch for them, only a per-file `enabled = false`.
         keep = {(Path(p) / "skills").resolve() for p in launch.plugin_dirs}
         disabled = [{"path": str(f), "enabled": False} for f in project_skills(Path(launch.cwd), keep)]
         if disabled:
             a += ["-c", f"skills.config={toml(disabled)}"]
-        a += ["-c", f"sandbox_mode={toml(SANDBOX.get(launch.permission_mode or '', 'workspace-write'))}"]
+        sandbox = CONFINED_SANDBOX if confined else SANDBOX.get(launch.permission_mode or "", "workspace-write")
+        a += ["-c", f"sandbox_mode={toml(sandbox)}"]
         if launch.model:
             a += ["-m", launch.model]
         if launch.effort:
@@ -442,8 +520,10 @@ class CodexBackend(ResumeById, Backend):
         assert isinstance(fold, EventReader)
         fold.earlier = self._thread_usage.get(launch.resume) if launch.resume else {}
         home = Path(env.get("CODEX_HOME") or Path.home() / ".codex")
-        earlier = find_rollout(home, launch.resume) if launch.resume else None
-        fold.tail = RolloutTail(home, earlier, earlier.stat().st_size if earlier is not None else 0)
+        written = confined_state() is not None  # the launch writes its state directory, `home`
+        earlier = find_rollout(home, launch.resume, written=written) if launch.resume else None
+        start = rollout_size(home, earlier, written=written) if earlier is not None else 0
+        fold.tail = RolloutTail(home, earlier, start, written=written)
         tmp = self.launch_tmp(launch)
         tmp.mkdir(mode=0o700, exist_ok=True)
         try:
@@ -453,10 +533,13 @@ class CodexBackend(ResumeById, Backend):
         if fold.thread_id and fold.turn_usage:
             self._thread_usage[fold.thread_id] = fold.turn_usage
         fold.rollout = fold.tail.read(fold.thread_id, ended=True)
-        subagents = [found for thread in fold.subagents if (found := find_rollout(home, thread)) is not None]
-        fold.subagent_rollouts = [read_rollout(path) for path in subagents]
+        subagents = [RolloutTail(home, written=written) for _ in fold.subagents]
+        read = [tail.read(thread, ended=True) for tail, thread in zip(subagents, fold.subagents, strict=True)]
+        fold.subagent_rollouts = [rollout for rollout in read if rollout is not None]
+        unfit = next((tail.unfit for tail in [fold.tail, *subagents] if tail.unfit), "")
+        if unfit:
+            raise beneath.Unfit(f"codex's rollout file: {unfit}")
         if not launch.persist_session:
-            for path in [fold.tail.path, *subagents]:
-                if path is not None:
-                    path.unlink(missing_ok=True)
+            for tail in [fold.tail, *subagents]:
+                tail.remove()
         return out

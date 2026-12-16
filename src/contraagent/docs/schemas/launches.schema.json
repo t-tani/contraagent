@@ -22,6 +22,96 @@
       "title": "DeniedCall",
       "type": "object"
     },
+    "LaunchConfinement": {
+      "description": "How a worker confined a launch (`LaunchResult.confinement`).",
+      "properties": {
+        "read": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Read",
+          "type": "array"
+        },
+        "write": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Write",
+          "type": "array"
+        },
+        "network": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Network",
+          "type": "array"
+        },
+        "digest": {
+          "description": "the SHA-256 of what the worker enforced: its mounts, Landlock rules, refused system calls, names and variables",
+          "title": "Digest",
+          "type": "string"
+        },
+        "held": {
+          "description": "each process started inside, and no file the launch could not write changed",
+          "title": "Held",
+          "type": "boolean"
+        },
+        "why": {
+          "description": "why the confinement did not hold; empty when it held",
+          "title": "Why",
+          "type": "string"
+        },
+        "requests": {
+          "description": "the requests its egress answered",
+          "title": "Requests",
+          "type": "integer"
+        },
+        "refused": {
+          "description": "the requests its egress refused",
+          "title": "Refused",
+          "type": "integer"
+        },
+        "first_refused": {
+          "description": "the first 20 requests its egress refused",
+          "items": {
+            "$ref": "#/$defs/RefusedRequest"
+          },
+          "title": "First Refused",
+          "type": "array"
+        },
+        "egress": {
+          "description": "the egress's log on the worker's host, one JSON line per request",
+          "title": "Egress",
+          "type": "string"
+        },
+        "login": {
+          "default": "",
+          "description": "what the worker did with the launch's copy of its login: `written` over its own, `unchanged`, or kept its own because the copy is `unfit` (not a regular file it reads), `malformed`, names no account (`unnamed`) or `other_account`, or is `not_newer`, or because its own is no longer a login (`source`); empty without a copy",
+          "title": "Login",
+          "type": "string"
+        },
+        "login_why": {
+          "default": "",
+          "description": "why the worker kept its own login, in words; empty when it wrote the copy back or it was unchanged",
+          "title": "Login Why",
+          "type": "string"
+        }
+      },
+      "required": [
+        "read",
+        "write",
+        "network",
+        "digest",
+        "held",
+        "why",
+        "requests",
+        "refused",
+        "first_refused",
+        "egress"
+      ],
+      "title": "LaunchConfinement",
+      "type": "object"
+    },
     "LaunchQuota": {
       "additionalProperties": true,
       "description": "The latest quota reading of a launch and its quota refusal, as `launches.jsonl` records\nthem in one (`rate_limit`): `status` `quota` for a refusal with no reading.",
@@ -255,6 +345,37 @@
       "title": "QuotaWindow",
       "type": "object"
     },
+    "RefusedRequest": {
+      "description": "A request a confined launch's egress refused (`403`).",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "port": {
+          "title": "Port",
+          "type": "integer"
+        },
+        "why": {
+          "description": "not a request it takes, a name not listed, a name that resolves to nothing, or one with an address it refuses",
+          "enum": [
+            "method",
+            "name",
+            "unresolved",
+            "address"
+          ],
+          "title": "Why",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "port",
+        "why"
+      ],
+      "title": "RefusedRequest",
+      "type": "object"
+    },
     "SafetyStop": {
       "additionalProperties": true,
       "description": "A safety classifier that stopped part of a launch while the launch went on (Claude\nCode reports them). `response`: it stopped a response of the launch's own model, whose\nunfinished tool calls did not run; the coding agent tells the model and goes on.\n`tool`: it refused a request of a model that a tool calls (Claude Code's `WebFetch`\nsummarizes a page on a smaller model), and the tool call ended in an error. `unread`:\nthe coding agent counted one whose words its reader does not recognize. The launch\nends as it would have (`completed`, often); a refusal that ends the launch is stop\n`refused` instead.",
@@ -374,6 +495,18 @@
       "description": "the worker that ran it (`[workers.<name>]`); absent for the run's host",
       "title": "Worker",
       "type": "string"
+    },
+    "confinement": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LaunchConfinement"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "how its worker confined it; absent for a launch not confined"
     },
     "cli_version": {
       "title": "Cli Version",

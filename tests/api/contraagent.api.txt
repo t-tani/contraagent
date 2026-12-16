@@ -124,9 +124,11 @@ class CheckReport
         built: bool = True,
         routes: dict[str, str] = dict(),
         later_kinds: list[str] = list(),
+        confined_workers: list[str] = list(),
     ) -> None
     def add(self, topic: str, errors: list[str]) -> None
     built: bool = True
+    confined_workers: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     kinds: dict[str, int] = field(default_factory=dict)
     later_kinds: list[str] = field(default_factory=list)
@@ -163,6 +165,18 @@ class CommandValidator
     def to_dict(self) -> dict[str, Any]
 
 class ConfigError(ContraagentError, ValueError)
+
+@dataclass(frozen=True)
+class Confinement
+    def __init__(
+        self,
+        read: tuple[str, ...] = (),
+        write: tuple[str, ...] = (),
+        network: tuple[str, ...] = (),
+    ) -> None
+    network: tuple[str, ...] = ()
+    read: tuple[str, ...] = ()
+    write: tuple[str, ...] = ()
 
 class ContraagentDeprecationWarning(DeprecationWarning)
 
@@ -205,6 +219,7 @@ class Frame(RecordModel)
 
 class Hop(RecordModel)
     agent: str = ''
+    confinement: HopConfinement | None = None
     cost_unknown: int = 0
     cost_usd: float | None = None
     credential: str = ''
@@ -219,6 +234,13 @@ class Hop(RecordModel)
     usage: TokenUsage | None = None
     wall_s: float = 0.0
     worker: str = ''
+
+class HopConfinement(RecordModel)
+    first_refused: list[RefusedRequest] = Field(default_factory=list)
+    held: bool
+    model_config: ConfigDict = ConfigDict(extra='ignore')
+    refused: int
+    requests: int
 
 class Implementations[ParamsT: BaseModel | None, Out](Mapping[str, AgentTask[ParamsT, Out]])
     def __init__(self, kind: str, tasks: Mapping[str, AgentTask[ParamsT, Out]]) -> None
@@ -514,6 +536,12 @@ class RecordingImport
     run_dir: Path
     unfinished: Mapping[str, str] = field(default_factory=dict)
 
+class RefusedRequest(RecordModel)
+    model_config: ConfigDict = ConfigDict(extra='ignore')
+    name: str
+    port: int
+    why: Literal['method', 'name', 'unresolved', 'address'] = Field(description='not a request it takes, a name not listed, a name that resolves to nothing, or one with an address it refuses')
+
 class ResultEnricher(Protocol)
     def enrich(self, task: Task, before: Any, result: TaskResult) -> TaskResult | None
     def snapshot(self, task: Task) -> Any
@@ -770,6 +798,7 @@ def agent_task(
     effort: str | None = None,
     credential: str | None = None,
     worker: str | None = None,
+    confinement: Confinement | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
@@ -826,6 +855,7 @@ def agent_task(
     effort: str | None = None,
     credential: str | None = None,
     worker: str | None = None,
+    confinement: Confinement | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
@@ -882,6 +912,7 @@ def agent_task(
     effort: str | None = None,
     credential: str | None = None,
     worker: str | None = None,
+    confinement: Confinement | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
@@ -938,6 +969,7 @@ def agent_task(
     effort: str | None = None,
     credential: str | None = None,
     worker: str | None = None,
+    confinement: Confinement | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
@@ -993,6 +1025,7 @@ def agent_task(
     effort: str | None = None,
     credential: str | None = None,
     worker: str | None = None,
+    confinement: Confinement | None = None,
     model_failover: bool | None = None,
     fallbacks: Sequence[Mapping[str, Any]] | None = None,
     safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
@@ -1168,10 +1201,12 @@ class KindConfig
         worker: str = '',
         max_emitted: int | None = None,
         max_asks: int | None = None,
+        confinement: Confinement | None = None,
     ) -> None
     agent: str = 'claude'
     @classmethod
     def build(cls, defaults: dict[str, Any], overrides: dict[str, Any] | None) -> KindConfig
+    confinement: Confinement | None = None
     context_budget: int | None = None
     context_warn_pct: int | None = None
     credential: str = 'ambient'
@@ -1302,6 +1337,8 @@ class WorkerSpec
         name: str,
         command: tuple[str, ...],
         exclude: tuple[str, ...] = (),
+        read: tuple[str, ...] = (),
+        network: tuple[str, ...] = (),
         grace_s: float = 30.0,
         kill_grace_s: float = 30.0,
         start_timeout_s: float = 120.0,
@@ -1311,6 +1348,8 @@ class WorkerSpec
     grace_s: float = 30.0
     kill_grace_s: float = 30.0
     name: str
+    network: tuple[str, ...] = ()
+    read: tuple[str, ...] = ()
     start_timeout_s: float = 120.0
 
 class WorkloadIdentity(Credential)
@@ -1382,6 +1421,7 @@ class Backend(abc.ABC)
     ) -> CredentialBinding
     def catalogue(self) -> set[str] | None
     catalogue_timeout_s: float = 30.0
+    def confined(self, launch: Launch) -> Needs | None
     def context_window(self, model: str) -> int | None
     cost_is_session_total: bool = False
     def discard_session(self, launch: Launch, session_id: str) -> None
@@ -1416,6 +1456,7 @@ class Backend(abc.ABC)
     needs_inline_role_file: bool = False
     plaintext_stream: bool = False
     def prepare(self, launch: Launch) -> Launch
+    def read_login(self, data: bytes) -> Login | None
     def read_models(self) -> dict[str, int | None] | None
     def reclassify(self, launch_result: LaunchResult, stderr: str) -> None
     reports_cost: bool = True
@@ -1506,6 +1547,7 @@ class ClaudeBackend(ResumeById, Backend)
         env: dict[str, str] | None = None,
         label: str = '',
     ) -> CredentialBinding
+    def confined(self, launch: Launch) -> Needs | None
     cost_is_session_total = True
     def discard_session(self, launch: Launch, session_id: str) -> None
     drivable_model_chain = True
@@ -1515,6 +1557,7 @@ class ClaudeBackend(ResumeById, Backend)
     light_launch = True
     name = 'claude'
     native_model_chain = True
+    def read_login(self, data: bytes) -> Login | None
     def resumable(self, launch: Launch) -> Launch
     def resumed(self, launch: Launch, prior: LaunchResult, prompt: str) -> Launch | None
     signals: Signals = claude_wire.SIGNALS
@@ -1537,6 +1580,7 @@ class CodexBackend(ResumeById, Backend)
         label: str = '',
     ) -> CredentialBinding
     def codex_home(self, launch: Launch) -> Path
+    def confined(self, launch: Launch) -> Needs | None
     def discard_session(self, launch: Launch, session_id: str) -> None
     effort_levels: tuple[str, ...] | None = ('low', 'medium', 'high', 'xhigh', 'max', 'ultra')
     def env(self, launch: Launch) -> dict[str, str]
@@ -1554,6 +1598,7 @@ class CodexBackend(ResumeById, Backend)
     name = 'codex'
     needs_inline_role_file = True
     def prepare(self, launch: Launch) -> Launch
+    def read_login(self, data: bytes) -> Login | None
     def real_home(self) -> str
     reports_cost = False
     def resumable(self, launch: Launch) -> Launch
@@ -1702,10 +1747,12 @@ class Launch
         out_dir: Path | None = None,
         input_roots: tuple[Path, ...] = (),
         changes: tuple[str, ...] = (),
+        confinement: Confinement | None = None,
     ) -> None
     allowed_tools: tuple[str, ...] = ()
     append_system_prompt: str | None = None
     changes: tuple[str, ...] = ()
+    confinement: Confinement | None = None
     context_files: tuple[str, ...] = ()
     credential: Credential = AMBIENT
     cwd: Path = field(default_factory=Path.cwd)
@@ -1792,6 +1839,7 @@ class LaunchResult
         retryable: bool = True,
         usage_unknown: Literal['', 'calls', 'tokens'] = '',
         worker: str = '',
+        confinement: dict[str, Any] | None = None,
     ) -> None
     agent: str = ''
     answer_rounds: int = 0
@@ -1800,6 +1848,7 @@ class LaunchResult
     argv: list[str] = field(default_factory=list)
     def as_dict(self) -> dict[str, Any]
     cli_version: str = ''
+    confinement: dict[str, Any] | None = None
     context_budget: int | None = None
     @property context_pct: float | None
     context_warned: bool = False
@@ -1856,8 +1905,28 @@ class LimitsWatch
     fold
     max_turns: int | None
 
+@dataclass(frozen=True)
+class Login
+    def __init__(self, account: str | None, fresh: int) -> None
+    account: str | None
+    fresh: int
+
 class ModelChains(Protocol)
     def describe(self, model: str) -> str
+
+@dataclass(frozen=True)
+class Needs
+    def __init__(
+        self,
+        install: tuple[str, ...] = (),
+        env: tuple[tuple[str, str], ...] = (),
+        names: tuple[str, ...] = (),
+        login: str = '',
+    ) -> None
+    env: tuple[tuple[str, str], ...] = ()
+    install: tuple[str, ...] = ()
+    login: str = ''
+    names: tuple[str, ...] = ()
 
 class OmpBackend(Backend)
     def __init__(
@@ -2674,6 +2743,7 @@ class Run
     def install_signal_handlers(self) -> None
     journal: Journal
     def note_remote(self, key: str, worker: str, processes: list[dict[str, Any]] | None) -> None
+    def note_worker(self, row: dict[str, Any]) -> None
     def on_teardown(self, callback: Callable[[], None]) -> None
     def progress(self, line: str, *, warning: bool = False) -> None
     def python_runner(
@@ -4287,6 +4357,7 @@ class StubAgent(Backend)
         env: dict[str, str] | None = None,
         label: str = '',
     ) -> CredentialBinding
+    def confined(self, launch: Launch) -> Needs | None
     default
     delay_s
     def env(self, launch: Launch) -> dict[str, str]

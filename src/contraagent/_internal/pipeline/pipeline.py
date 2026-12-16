@@ -33,6 +33,7 @@ logs as the queue reports each task (`Run._on_event`).
 
 from __future__ import annotations
 
+import copy
 import functools
 import inspect
 import json
@@ -87,6 +88,8 @@ from contraagent._internal.pipeline.adapter import SpecAdapter
 from contraagent._internal.pipeline.check import CheckReport, check_flow
 from contraagent._internal.pipeline.graph import MAX_PASSES, Graph, called_as
 from contraagent._internal.pipeline.reach import reachable
+from contraagent._internal.remote.confine import hello_row
+from contraagent._internal.remote.refusals import start_messages
 from contraagent._internal.remote.workers import Workers
 from contraagent._internal.routing.config import NOTICE_KEYS, ConfigError, PerTask, PipelineConfig
 from contraagent._internal.routing.plan import (
@@ -104,6 +107,7 @@ from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, NoticeM
 from contraagent._internal.runs.emitted import Emitted
 from contraagent._internal.runs.names import check_portable, portable
 from contraagent._internal.runs.spend import CostTotal
+from contraagent._internal.runs.times import now_iso
 
 
 @dataclass
@@ -1261,7 +1265,12 @@ class Pipeline:
                 on_record_failed=run._record_failed,
             )
             run.on_teardown(services.interrupted)  # SIGTERM or Ctrl-C stops them too
-            workers = Workers(self.config.workers() if self.config is not None else {}, run.uid, run.note_remote)
+            workers = Workers(
+                self.config.workers() if self.config is not None else {},
+                run.uid,
+                run.note_remote,
+                lambda name, connection, hello: run.note_worker(hello_row(name, connection, hello, now_iso())),
+            )
             run.on_teardown(workers.close)  # SIGTERM or Ctrl-C ends their connections too
             if self.input_roots:
                 run.update_info(input_roots={name: d.as_posix() for name, d in self.input_roots.items()})
@@ -1404,6 +1413,9 @@ class Pipeline:
                     ]
                     if refused:
                         raise RoutingError(*refused)
+                    # A kind with a confinement runs only on a worker that confines: the workers they name start now.
+                    if confined := start_messages(plan, {kind: spec.changes for kind, spec in specs.items()}, workers.hello):
+                        raise RoutingError(*confined)
                     try:
                         preflight = plan.preflight(self.preflight)
                     except PreflightStopped as exc:
@@ -1440,7 +1452,7 @@ class Pipeline:
                         enrichers=enrichers,
                         on_worker=workers.on,
                     )
-                    graph.new_kind = lambda spec: self._route(spec, runner)
+                    graph.new_kind = lambda spec: self._route(spec, runner, workers)
                     adapter.kind_config = runner.config  # a call file's max_emitted is its kind's, as routed
                     graph.check_credential = lambda kind, credential, cwd: call_credential_problems(
                         runner.configs[kind],
@@ -1539,10 +1551,11 @@ class Pipeline:
             return task.fn is None or self.stub.plays(task.kind)
         return self.replay is not None and self.replay.plays_task(task)
 
-    def _route(self, spec: Any, runner: AgentRunner) -> None:
+    def _route(self, spec: Any, runner: AgentRunner, workers: Workers) -> None:
         """Route a kind while the run runs: one first created then, or one created by another
         declaration than the reachable one routed before the first launch. A config problem
-        raises at its task call."""
+        raises at its task call, and so does a confinement the run's start would refuse, beside
+        the kinds routed before (`workers`: the run's, whose hellos say whether they confine)."""
         plan = RoutingPlan._build(
             self.config,
             [spec.kind],
@@ -1556,6 +1569,11 @@ class Pipeline:
             cwd=self.cwd,
             max_run_spend_usd=self.max_run_spend_usd,
         )
+        routed = copy.copy(plan)  # the new kind, and those routed before: they may share a worker
+        routed.configs = {**{kind: rc for kind, rc in runner.configs.items() if kind not in plan.configs}, **plan.configs}
+        confined = start_messages(routed, {spec.kind: spec.changes}, workers.hello)
+        if confined:
+            raise RoutingError(*confined)
         plan.log()
         runner.configs = {**runner.configs, **plan.configs}
         if self.replay is None or self.replay.record_missing:

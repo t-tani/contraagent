@@ -46,6 +46,8 @@ from contraagent._internal.pipeline.graph import Graph, Node, called_as, kind_cl
 from contraagent._internal.pipeline.reach import reachable
 from contraagent._internal.pipeline.spec import role_tools_problem
 from contraagent._internal.platform import envvars
+from contraagent._internal.remote.confine import confined_workers
+from contraagent._internal.remote.refusals import check_messages, kind_specs
 from contraagent._internal.routing.plan import RoutingError, RoutingPlan, check_task_tables
 
 if TYPE_CHECKING:
@@ -84,6 +86,9 @@ class CheckReport:
     routes: dict[str, str] = field(default_factory=dict)
     #: An async flow's reachable kinds that its first step did not create, in the order found.
     later_kinds: list[str] = field(default_factory=list)
+    #: The workers that a kind with a confinement names, each once: those whose canary
+    #: `contraagent check --workers` reads (`check_workers`).
+    confined_workers: list[str] = field(default_factory=list)
     #: The pointer of each error, once: its own (`POINTER`), else its check's topic.
     _pointers: list[str] = field(default_factory=list, init=False, repr=False, compare=False)
 
@@ -562,6 +567,9 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
     ]
     report.add("routing", refused)
     report.add("contracts", _partial_errors(specs, plan))
+    changes = {kind: spec.changes for kind, spec in specs.items()}
+    report.add("workers", check_messages(plan, changes))
+    report.confined_workers = confined_workers(kind_specs(plan, changes))
     report.add(
         "tasks",
         [

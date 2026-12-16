@@ -1,0 +1,188 @@
+"""How a worker starts a process under a plan (`confine.Plan`): bubblewrap's arguments (`arguments`,
+one group per mount of the plan, in its order), the spec of the inner program that bubblewrap runs
+first (`enter.py`), and what of its host a plan shows besides a launch's own paths (`system`).
+
+bubblewrap gets a new namespace of each kind (`--unshare-all`), with no user namespace to be made
+inside (`--disable-userns`), a new session, the plan's mounts over an empty root and no other
+(the new `/proc` and `/dev` and the links among them), the plan's variables and no other, and
+the plan's working directory. Its options reach it on a descriptor
+(`--args`), which it reads and closes, so the variables (a credential's among them) are not on
+a command line that another user of the host could read. The command it runs is `enter.py`,
+which applies the rest of the plan and then starts the launch's command.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import sys
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from contraagent._internal.remote import enter
+from contraagent._internal.remote.confine import Bind, HostPath, Mode, Namespace, Plan, host_path, paths_apart, render_path
+
+#: The loopback port inside a confinement on which the relay to the egress listens: each launch
+#: has a network namespace of its own, so every launch uses the same.
+RELAY_PORT = 3128
+
+#: The file of the state directory in which `enter.py` writes its mark.
+MARK = ".contraagent-confined"
+
+#: The directories of a host that hold its programs, libraries and their settings.
+SYSTEM = ("usr", "bin", "sbin", "lib", "lib32", "lib64", "libx32", "etc")
+
+
+def _real(path: str | Path) -> HostPath:
+    return host_path(os.path.realpath(path))
+
+
+def _outermost(paths: Sequence[HostPath]) -> tuple[HostPath, ...]:
+    """The paths that are under no other of them, each once, in their order."""
+    out: list[HostPath] = []
+    for p in paths:
+        if p not in out and all(paths_apart(p, q) or len(q) > len(p) for q in paths if q != p):
+            out.append(p)
+    return tuple(out)
+
+
+@dataclass(frozen=True)
+class Host:
+    """What of its host a worker's plans show read-only (`system`: the system directories, its
+    Python and contraagent's installation), and the symbolic links at the root that lead into
+    them (`links`: each link's path and the path it leads to, such as `/bin` and `/usr/bin`),
+    which a plan makes again inside (`ConfineInput.links`)."""
+
+    system: tuple[HostPath, ...]
+    links: tuple[tuple[HostPath, HostPath], ...]
+
+
+def host() -> Host:
+    """This host's system directories, with every symbolic link followed, its Python's (the
+    environment's and the installation's) and the directory contraagent is imported from."""
+    found: list[HostPath] = []
+    links: list[tuple[HostPath, HostPath]] = []
+    for name in SYSTEM:
+        path = Path("/") / name
+        if not path.exists():
+            continue
+        if path.is_symlink():
+            links.append(((name,), _real(path)))
+        found.append(_real(path))
+    package = Path(__file__).resolve().parents[3]  # the directory `contraagent` is imported from
+    found += [_real(sys.prefix), _real(sys.base_prefix), _real(package)]
+    return Host(_outermost(found), tuple(links))
+
+
+def bind_group(bind: Bind) -> list[str]:
+    """bubblewrap's arguments for one mount of a plan."""
+    path = render_path(bind.path)
+    match bind.mode:
+        case Mode.FRESH:
+            return ["--tmpfs", path]
+        case Mode.PROC:
+            return ["--proc", path]
+        case Mode.DEV:
+            return ["--dev", path]
+        case Mode.LINK:
+            return ["--symlink", render_path(bind.target), path]
+        case Mode.WRITABLE:
+            return ["--bind", path, path]
+        case Mode.READ_ONLY | Mode.EGRESS:
+            return ["--ro-bind", path, path]
+
+
+def arguments(plan: Plan) -> list[str]:
+    """bubblewrap's options for a plan: the namespaces and a new session, each mount of the plan
+    by `bind_group` in its order and no other, the plan's variables alone, and its working
+    directory. The launch runs as the worker's own user, which is not root: a worker that runs as
+    root does not confine (`confine.Hello.why`)."""
+    if set(plan.namespaces) != set(Namespace):
+        raise ValueError(f"a plan without each namespace: {sorted(n.value for n in plan.namespaces)}")
+    out = ["--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent", "--new-session"]
+    for bind in plan.binds:
+        out += bind_group(bind)
+    out.append("--clearenv")
+    for name, value in plan.env:
+        out += ["--setenv", name, value]
+    out += ["--chdir", render_path(plan.cwd)]
+    return out
+
+
+def spec(plan: Plan, state: HostPath, socket: HostPath, port: int = RELAY_PORT) -> dict[str, object]:
+    """What `enter.py` applies of a plan: its Landlock rules, the system calls it refuses, the
+    relay's ends, the variables' names and digest, and where it writes its mark."""
+    env = dict(plan.env)
+    return {
+        "rules": [[render_path(r.path), r.writable] for r in plan.rules],
+        "refused": list(plan.seccomp),
+        "socket": render_path(socket),
+        "port": port,
+        "env": {"names": sorted(env), "digest": enter.env_digest(env)},
+        "mark": render_path((*state, MARK)),
+    }
+
+
+def digest(plan: Plan) -> str:
+    """The SHA-256 of a plan, as a launch's record holds it (`digest`)."""
+    text = json.dumps(
+        {
+            "binds": [[render_path(b.path), b.mode.value, render_path(b.target)] for b in plan.binds],
+            "rules": [[render_path(r.path), r.writable] for r in plan.rules],
+            "seccomp": list(plan.seccomp),
+            "names": list(plan.names),
+            "env": sorted(name for name, _ in plan.env),
+            "namespaces": [n.value for n in plan.namespaces],
+            "fds": list(plan.fds),
+            "cwd": list(plan.cwd),
+        }
+    )
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class Started:
+    """A command as bubblewrap starts it: its command line, and the descriptor that holds
+    bubblewrap's options (closed by the caller once the process started)."""
+
+    argv: list[str]
+    fds: tuple[int, ...]
+
+
+def command(bwrap: str, options: Sequence[str], inner: dict[str, object], argv: Sequence[str]) -> Started:
+    """bubblewrap, with `options` on a descriptor, running `enter.py` with `inner` and then `argv`."""
+    fd = os.memfd_create("contraagent-bwrap", 0)
+    os.write(fd, b"".join(o.encode() + b"\0" for o in options))
+    os.lseek(fd, 0, os.SEEK_SET)
+    script = str(Path(enter.__file__).resolve())
+    line = [bwrap, "--args", str(fd), "--", sys.executable, "-I", "-S", script, json.dumps(inner), *argv]
+    return Started(line, (fd,))
+
+
+def resolve(argv: Sequence[str], path: str | None) -> list[str]:
+    """`argv` with its program as an absolute path, found on `path` as the launch's variables
+    give it (inside, a plan's variables hold no `PATH` of the worker's). A program that is a
+    symbolic link to a script (`#!`) runs as the script it leads to: a plan mounts the file a
+    coding agent's install link leads to at the link's path, as a file, and a script finds its
+    own files beside itself (Codex's `codex.js` finds its native program in its package). A link
+    to any other program keeps its path (a virtual environment's `python` finds the environment
+    beside the link)."""
+    if not argv:
+        return []
+    found = argv[0] if os.path.isabs(argv[0]) else shutil.which(argv[0], path=path)
+    if not found:
+        return list(argv)
+    real = os.path.realpath(found)
+    return [real if real != found and _script(real) else found, *argv[1:]]
+
+
+def _script(path: str) -> bool:
+    """Whether the file at `path` is a script: it starts with `#!`."""
+    try:
+        with open(path, "rb") as f:
+            return f.read(2) == b"#!"
+    except OSError:
+        return False

@@ -450,6 +450,51 @@ def spend_in_force() -> Spend | None:
 
 
 @dataclass(frozen=True)
+class Confinement:
+    """What a kind's coding agent may read, write and connect to (`agent_task(confinement=)`,
+    `[tasks.<kind>.confinement]`); nothing else exists for it. A worker confines each launch of
+    the kind, and every process the launch starts, to it (contraagent docs workers).
+
+    `read`: the files of the working directory shown read-only, patterns as `changes` reads them
+    (`"tests/**"`, `"!secrets/**"`, `{unit}`, `{key}` and `{kind}` filled in). `write`: the
+    directories of the working directory shown writable, relative, with no `..`. `network`: the
+    names a launch may connect to, over HTTPS at port 443 and plain HTTP at port 80: a full DNS
+    name, `*.` and a name (every name under it), or `*` (any name), each with `:port` to allow
+    that port instead (`pypi.org:8443`); the names the route's coding agent uses are added. With
+    none of them, a launch sees no file of the working directory, writes only its output and
+    connects only to its route's names."""
+
+    read: tuple[str, ...] = ()
+    write: tuple[str, ...] = ()
+    network: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Needs:
+    """What a coding agent needs to run confined (`Backend.confined`): the paths of its install
+    on the worker's host, shown read-only; the variables it adds; the names its route uses
+    (the model's API, the login's); and, for a launch on a login of the worker's
+    (`subscription`, `ambient`), the path of that login's file on the worker's host (`login`, ''
+    for none). The launch gets a copy of the file under the same name in its state directory,
+    and the worker writes a refreshed copy back as `Backend.read_login` lets it."""
+
+    install: tuple[str, ...] = ()
+    env: tuple[tuple[str, str], ...] = ()
+    names: tuple[str, ...] = ()
+    login: str = ""
+
+
+@dataclass(frozen=True)
+class Login:
+    """What a login file of a coding agent names (`Backend.read_login`): the account it signs in
+    as (None when the file names none) and when it was last refreshed or expires, as a number
+    that a refresh makes larger (milliseconds since the epoch)."""
+
+    account: str | None
+    fresh: int
+
+
+@dataclass(frozen=True)
 class Launch:
     """One backend invocation's launch options. Immutable.
 
@@ -496,6 +541,9 @@ class Launch:
     coding agent that reads only under its working directory by default is allowed to read
     each one outside `cwd` too (`readable_roots`): Claude Code and agy take it as `--add-dir`,
     opencode as an allowed `external_directory`. Codex's sandbox reads every directory.
+
+    `confinement` is its kind's, as declared: a launch with one runs only on a worker that
+    confines it. None: the launch is not confined.
     """
 
     prompt: str
@@ -532,6 +580,7 @@ class Launch:
     out_dir: Path | None = None
     input_roots: tuple[Path, ...] = ()
     changes: tuple[str, ...] = ()
+    confinement: Confinement | None = None
 
 
 def allowed_mcp_tools(launch: Launch, server: str) -> list[str]:
@@ -817,6 +866,13 @@ class LaunchResult:
     usage_unknown: Literal["", "calls", "tokens"] = ""
     #: The worker that ran it (`[workers.<name>]`); "" for this host.
     worker: str = ""
+    #: How its worker confined it (`Launch.confinement`); None for a launch not confined. Its
+    #: keys: the confinement's `read`, `write` and `network`; `digest`, the SHA-256 of what the
+    #: worker enforced (its mounts, Landlock rules, refused system calls, names and variables);
+    #: `held`, whether the confinement held, and `why` not when it did not; `requests` and
+    #: `refused`, how many requests its egress answered and refused; `first_refused`, the first
+    #: 20 refused (`name`, `port`, `why`); `egress`, the egress's log on the worker's host.
+    confinement: dict[str, Any] | None = None
 
     @property
     def peak_context(self) -> int | None:
@@ -844,6 +900,7 @@ class LaunchResult:
             "exit": self.exit_code,
             "agent": self.agent,
             **({"worker": self.worker} if self.worker else {}),
+            **({"confinement": self.confinement} if self.confinement is not None else {}),
             "cli_version": self.cli_version,
             "argv": _short_argv(self.argv),
             "model": self.model,

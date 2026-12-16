@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass, fields, replace
 from typing import Any
 
-from contraagent._internal.backends.launch import Limits, Stop
+from contraagent._internal.backends.launch import Confinement, Limits, Stop
 from contraagent._internal.contracts.contract import DEFAULT_MAX_CORRECTIONS
 from contraagent._internal.dispatch.task import kind_name
 
@@ -88,6 +88,9 @@ class KindConfig:
     #: The most questions a task of the kind may ask in one life (`agent_task(asks=)`,
     #: `runs.emitted.ask`): every hop and attempt of it in one invocation of the run. None: no cap.
     max_asks: int | None = None
+    #: What the kind's coding agent may read, write and connect to (`agent_task(confinement=)`,
+    #: `[tasks.<kind>.confinement]`): a worker confines each of its launches to it. None: not confined.
+    confinement: Confinement | None = None
 
     @property
     def partial_stops(self) -> frozenset[Stop]:
@@ -103,6 +106,7 @@ class KindConfig:
         d["requires"] = tuple(d.get("requires") or ())
         d["partial_on"] = tuple(d.get("partial_on") or ())
         d["safety_stop_failover"] = tuple(d.get("safety_stop_failover") or ())
+        d["confinement"] = confinement_of(d.get("confinement"))
         return cls(**d)
 
     def limits(self) -> Limits:
@@ -119,6 +123,14 @@ class KindConfig:
 
     def with_(self, **changes: Any) -> KindConfig:
         return replace(self, **changes)
+
+
+def confinement_of(table: Any) -> Confinement | None:
+    """A task table's `confinement` (a table of `read`, `write` and `network`, each a list) as
+    the kind's `Confinement`; None for none."""
+    if table is None or isinstance(table, Confinement):
+        return table
+    return Confinement(**{key: tuple(table.get(key, ())) for key in ("read", "write", "network")})
 
 
 #: The stops a kind may keep a partial result after (`partial_on`): those the runner itself

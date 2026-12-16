@@ -1,0 +1,594 @@
+"""Scenarios of a kind's confinement, played on `remote/confine.py` and on the Lean
+specification.
+
+    uv run python tests/lean/confine_scenarios.py   # rewrites tests/lean/confine_scenarios.jsonl
+
+A scenario has a part for each decision (`lean/Conformance/Confine.lean` has its fields): a
+launch's input and the mechanisms a worker measured (`compile`, of the input and of its
+canary's), an egress's names, the worker host's own addresses, what DNS answers and the requests
+it is asked (`egress`), hellos (`Hello.why`, `Hello.features`), kinds with their routes, what
+each route can do and the hello of each worker (`check_problems`, `start_problems`), pairs of a
+pattern and a directory (`within_dir`), patterns (`covers_git`), lists of patterns
+(`keeps_git_out`), the files of a working directory with what a `read` pattern matches, what
+the worker leaves out and what the launch needs (`sends`, `copy_of`), and a launch's copies of its
+login, as logins (`login_write_back`) and as contents with what each names (`settle_login`).
+`play` plays one on the code (`lake exe contraagent-lean confine`). The host paths are over a few names, so that they
+overlap and some inputs are misplaced; the addresses are public, private, loopback, link-local,
+unspecified, the host's own, and IPv4 ones written in IPv6.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import ipaddress
+import random
+from pathlib import Path
+from typing import Any
+
+from contraagent._internal.backends.launch import Confinement, Login, Needs
+from contraagent._internal.remote.confine import (
+    PROBES,
+    Address,
+    Bind,
+    Bwrap,
+    CanaryFailed,
+    ConfineInput,
+    Connect,
+    Git,
+    Hello,
+    Here,
+    Http,
+    KindSpec,
+    LoginCopy,
+    Mechanism,
+    Misplaced,
+    Missing,
+    Mixed,
+    Mode,
+    NoBwrap,
+    NotLinux,
+    Other,
+    Outside,
+    Pass,
+    Plan,
+    Problem,
+    Refused,
+    Root,
+    RouteFacts,
+    Unaccepted,
+    Unconfinable,
+    Unconfining,
+    Unverified,
+    check_problems,
+    compile,
+    copy_of,
+    covers_git,
+    egress,
+    keeps_git_out,
+    login_write_back,
+    render_path,
+    sends,
+    settle_login,
+    start_problems,
+    within_dir,
+)
+from contraagent._internal.routing.router import Route
+
+FILE = Path(__file__).with_name("confine_scenarios.jsonl")
+#: What `lake exe contraagent-lean` is asked to play.
+WHAT = "confine"
+#: The scenarios of the committed file: `scenarios(SEED, COUNT)`.
+SEED, COUNT = 20261216, 70
+
+NAMES = ["h", "w", "s", "e", "tmp", "usr", "x"]
+AGENTS = ["claude", "codex", "opencode", "pi", "omp", "agy", "stub"]
+PATTERNS = [
+    "src/**",
+    "src",
+    "./src/a.py",
+    "out/u/*.json",
+    "out/{unit}/**",
+    "docs/**",
+    "**",
+    "*.md",
+    ".git/**",
+    ".Git/hooks",
+    "s[ab]c/**",
+    "sr?/x",
+    "src\\b.py",
+    "!.git",
+    "!.git/**",
+    "!.GIT",
+    "!.git/*",
+    "!src/x",
+]
+DIRS = ["src", "./src", "src/", "out/u", "out/{unit}", "docs", "s*", "s[ab]c", "tests\\x", "", "**"]
+ASK_NAMES = ["api.example.com", "a.b.example.com", "example.com", "notexample.com", "other.org", "evil.com", "canary.contraagent.invalid"]
+LIST_NAMES = [
+    "*",
+    "*.example.com",
+    "api.example.com",
+    "example.com",
+    "*.",
+    "other.org",
+    "canary.contraagent.invalid",
+    "example.com:8443",
+    "api.example.com:80",
+    "*:8080",
+    "other.org:x",
+    "other.org:",
+    "a:b:22",
+]
+PORTS = [443, 443, 80, 22, 8443, 8080]
+ADDRESSES: list[dict[str, list[int]]] = [
+    {"v4": [93, 184, 216, 34]},
+    {"v4": [8, 8, 8, 8]},
+    {"v4": [10, 0, 0, 5]},
+    {"v4": [127, 0, 0, 1]},
+    {"v4": [127, 1, 2, 3]},
+    {"v4": [169, 254, 169, 254]},
+    {"v4": [0, 0, 0, 0]},
+    {"v4": [0, 1, 2, 3]},
+    {"v6": [0x2606, 0x4700, 0, 0, 0, 0, 0, 0x1111]},
+    {"v6": [0x2001, 0xDB8, 0, 0, 0, 0, 0, 5]},
+    {"v6": [0, 0, 0, 0, 0, 0, 0, 1]},
+    {"v6": [0, 0, 0, 0, 0, 0, 0, 0]},
+    {"v6": [0xFE80, 0, 0, 0, 0, 0, 0, 1]},
+    {"v6": [0xFEBF, 0, 0, 0, 0, 0, 0, 1]},
+    {"v6": [0xFEC0, 0, 0, 0, 0, 0, 0, 1]},
+    {"v6": [0xFD00, 0, 0, 0, 0, 0, 0, 1]},
+    {"v6": [0, 0, 0, 0, 0, 0xFFFF, 0x7F00, 1]},
+    {"v6": [0, 0, 0, 0, 0, 0xFFFF, 0x5DB8, 0xD822]},
+    {"v6": [0, 0, 0, 0, 0, 0xFFFF, 0x0A00, 5]},
+    {"v6": [0, 0, 0, 0, 0, 0xFFFF, 0xA9FE, 0xA9FE]},
+    {"v6": [0xFD00, 0xEC2, 0, 0, 0, 0, 0, 0x254]},
+    {"v4": [100, 100, 100, 200]},
+    {"v4": [100, 63, 255, 255]},
+    {"v4": [100, 128, 0, 0]},
+    {"v4": [172, 17, 0, 1]},
+    {"v4": [172, 32, 0, 1]},
+    {"v4": [192, 168, 1, 1]},
+    {"v4": [192, 0, 0, 9]},
+    {"v4": [198, 18, 0, 1]},
+    {"v4": [224, 0, 0, 1]},
+    {"v4": [255, 255, 255, 255]},
+    {"v4": [8, 8, 4, 4]},
+    {"v6": [0, 0, 0, 0, 0, 0xFFFF, 0x0808, 0x0404]},
+    {"v6": [0x64, 0xFF9B, 0, 0, 0, 0, 0xA9FE, 0xA9FE]},
+    {"v6": [0x64, 0xFF9B, 0, 0, 0, 0, 0x0808, 0x0808]},
+    {"v6": [0x64, 0xFF9B, 0, 0, 0, 0, 0x0808, 0x0404]},
+    {"v6": [0x64, 0xFF9B, 1, 0, 0, 0, 0x0808, 0x0808]},
+    {"v6": [0, 0, 0, 0, 0, 0, 0x7F00, 1]},
+    {"v6": [0, 0, 0, 0, 0, 0, 0x0808, 0x0808]},
+    {"v6": [0x2002, 0x0808, 0x0808, 0, 0, 0, 0, 1]},
+    {"v6": [0x2001, 0, 0x4136, 0xE378, 0x8000, 0x63BF, 0x3FFF, 0xFDD2]},
+    {"v6": [0xFF02, 0, 0, 0, 0, 0, 0, 1]},
+    {"v6": [0x3FFE, 0, 0, 0, 0, 0, 0, 1]},
+    {"v6": [0x3FFF, 0, 0, 0, 0, 0, 0, 1]},
+    {"v6": [0x4000, 0, 0, 0, 0, 0, 0, 1]},
+]
+OWN = [{"v4": [10, 0, 0, 5]}, {"v6": [0x2001, 0xDB8, 0, 0, 0, 0, 0, 5]}, {"v4": [8, 8, 4, 4]}]
+SEND_PATHS = ["src/a.py", "./src/b.py", "src", "srcx/a", "tests/t.py", "secrets/k", "out/u/r.json", "calls/c.json", "a//b", ".git/config"]
+CREDENTIALS = {"key": ["api_key"], "token": ["oauth_token"], "login": ["subscription"], "ambient": ["ambient"], "gw": ["gateway"]}
+
+
+# --- the code's side -------------------------------------------------------------------------
+
+
+def _input(j: dict[str, Any]) -> ConfineInput:
+    def paths(key: str) -> tuple[tuple[str, ...], ...]:
+        return tuple(tuple(p) for p in j[key])
+
+    def pairs(key: str) -> tuple[tuple[str, str], ...]:
+        return tuple((a, b) for a, b in j[key])
+
+    needs = j["needs"]
+    return ConfineInput(
+        agent=j["agent"],
+        copy=tuple(j["copy"]),
+        state=tuple(j["state"]),
+        socket=tuple(j["socket"]),
+        home=tuple(j["home"]),
+        write=paths("write"),
+        outputs=paths("outputs"),
+        read_only=paths("readOnly"),
+        tmp=tuple(j["tmp"]),
+        proc=tuple(j["proc"]),
+        dev=tuple(j["dev"]),
+        links=tuple((tuple(a), tuple(b)) for a, b in j["links"]),
+        workdir=tuple(j["workdir"]),
+        hidden=paths("hidden"),
+        system=paths("system"),
+        worker_read=paths("workerRead"),
+        needs=Needs(
+            install=tuple(render_path(tuple(p)) for p in needs["install"]),
+            env=tuple((a, b) for a, b in needs["env"]),
+            names=tuple(needs["names"]),
+        ),
+        network=tuple(j["network"]),
+        worker_network=tuple(j["workerNetwork"]),
+        credential_env=pairs("credentialEnv"),
+        pipeline_env=pairs("pipelineEnv"),
+        run_env=pairs("runEnv"),
+        port=j["port"],
+    )
+
+
+def _bind(b: Bind) -> list[Any]:
+    """A mount as `[path, mode]`, and a link's target after them."""
+    return [list(b.path), b.mode.value, *([list(b.target)] if b.mode is Mode.LINK else [])]
+
+
+def _plan(pl: Plan) -> dict[str, Any]:
+    return {
+        "binds": [_bind(b) for b in pl.binds],
+        "rules": [[list(r.path), r.writable] for r in pl.rules],
+        "seccomp": list(pl.seccomp),
+        "names": list(pl.names),
+        "env": [[k, v] for k, v in pl.env],
+        "namespaces": [n.value for n in pl.namespaces],
+        "fds": list(pl.fds),
+        "cwd": list(pl.cwd),
+        "kinds": [k.value for k in pl.kinds()],
+    }
+
+
+def _compiled(answer: Plan | Missing | Misplaced) -> dict[str, Any]:
+    match answer:
+        case Missing(mechanisms=ms):
+            return {"missing": [m.value for m in ms]}
+        case Misplaced(a=a, b=b):
+            return {"misplaced": [list(a), list(b)]}
+        case Plan():
+            return {"plan": _plan(answer)}
+
+
+def _canary(answer: Plan | Missing | Misplaced, probe: tuple[str, ...]) -> dict[str, Any]:
+    """The canary's plan by what sets it apart from the launch's: its mounts, its names and the
+    kinds of rule it uses, and those of its probe's."""
+    if not isinstance(answer, Plan):
+        return _compiled(answer)
+    return {
+        "binds": [_bind(b) for b in answer.binds],
+        "names": list(answer.names),
+        "kinds": [k.value for k in answer.kinds()],
+        "probeKinds": [k.value for k in answer.probe(probe).kinds()],
+    }
+
+
+def _address(j: dict[str, list[int]]) -> Address:
+    if "v4" in j:
+        return ipaddress.IPv4Address(bytes(j["v4"]))
+    return ipaddress.IPv6Address(b"".join(g.to_bytes(2, "big") for g in j["v6"]))
+
+
+def _address_json(a: Address) -> dict[str, list[int]]:
+    if isinstance(a, ipaddress.IPv4Address):
+        return {"v4": list(a.packed)}
+    return {"v6": [int.from_bytes(a.packed[i : i + 2], "big") for i in range(0, 16, 2)]}
+
+
+def _ask(j: dict[str, Any]) -> Connect | Http | Other:
+    if j["kind"] == "connect":
+        return Connect(j["name"], j["port"])
+    if j["kind"] == "http":
+        return Http(j["name"], j["port"])
+    return Other()
+
+
+def _hello(j: dict[str, Any]) -> Hello:
+    bwrap = Bwrap(j["bwrap"]) if j["bwrap"] in ("found", "setuid") else Bwrap.MISSING
+    return Hello(j["os"], bwrap, tuple((item, outcome) for item, outcome in j["canary"]), root=j["root"])
+
+
+def _why(why: Unconfining | None) -> Any:
+    match why:
+        case None:
+            return None
+        case NotLinux(os=os):
+            return {"notLinux": os}
+        case NoBwrap(seen=seen):
+            return {"noBwrap": seen.value}
+        case Root():
+            return "root"
+        case CanaryFailed(item=item):
+            return {"canaryFailed": item}
+
+
+def _problem(p: Problem) -> dict[str, Any]:
+    match p:
+        case Here(kind=k):
+            return {"here": k}
+        case Unconfinable(kind=k, route=route):
+            return {"unconfinable": [k, list(route)]}
+        case Unaccepted(kind=k, credential=c, type=t):
+            return {"unaccepted": [k, c, t]}
+        case Outside(kind=k, pattern=pattern):
+            return {"outside": [k, pattern]}
+        case Git(kind=k, pattern=pattern):
+            return {"git": [k, pattern]}
+        case Mixed(worker=w, kind=k):
+            return {"mixed": [w, k]}
+        case Unverified(worker=w, why=why):
+            return {"unverified": [w, _why(why)]}
+
+
+def _confinement(j: dict[str, Any]) -> Confinement:
+    return Confinement(read=tuple(j["read"]), write=tuple(j["write"]), network=tuple(j["network"]))
+
+
+#: The hello of a worker the scenario gives none: one that confines.
+DEFAULT_HELLO = Hello("linux", Bwrap.FOUND, tuple((p.item, p.expected[0]) for p in PROBES))
+
+
+def _login(j: dict[str, Any] | None) -> Login | None:
+    return None if j is None else Login(j["account"], j["fresh"])
+
+
+def _copy(j: dict[str, Any]) -> LoginCopy:
+    login = _login(j["login"])
+    return login if j["kind"] == "login" and login is not None else j["kind"]
+
+
+def _settle(j: dict[str, Any]) -> list[Any]:
+    table: dict[str, Login | None] = {}
+    for content, login in j["parse"]:
+        table.setdefault(content, _login(login))
+    after, outcome = settle_login(lambda c: table.get(c), j["placed"], j["source"], j["copy"])
+    return [after, outcome.value]
+
+
+def play(scenario: dict[str, Any]) -> dict[str, Any]:
+    """Play `scenario` on `remote/confine.py`."""
+    features = [Mechanism(m) for m in scenario["features"] if m in Mechanism._value2member_map_]
+    given = _input(scenario["input"])
+    eg = scenario["egress"]
+    table = {}
+    for name, addresses in eg["resolve"]:
+        table.setdefault(name, [_address(a) for a in addresses])
+    own = [_address(a) for a in eg["own"]]
+    answers: list[Any] = []
+    for ask in eg["asks"]:
+        match egress(eg["names"], own, lambda name: table.get(name, []), _ask(ask)):
+            case Pass(addresses=addresses):
+                answers.append({"pass": [_address_json(a) for a in addresses]})
+            case Refused(why=why):
+                answers.append({"refused": why})
+    hellos = [_hello(h) for h in scenario["hellos"]]
+    facts_by: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for f in scenario["facts"]:
+        facts_by.setdefault((f["agent"], f["model"], f["credential"]), f)
+    facts = RouteFacts(
+        confinable=lambda r: bool(facts_by.get((r.agent, r.model, r.credential), {}).get("confinable", False)),
+        types=lambda r: facts_by.get((r.agent, r.model, r.credential), {}).get("types", []),
+    )
+    kinds = [
+        KindSpec(
+            name=k["name"],
+            confinement=None if k["confinement"] is None else _confinement(k["confinement"]),
+            worker=k["worker"],
+            routes=tuple(Route(r["agent"], r["model"], r["credential"]) for r in k["routes"]),
+            changes=tuple(k["changes"]),
+        )
+        for k in scenario["kinds"]
+    ]
+    workers: dict[str, Hello] = {}
+    for w, h in scenario["workers"]:
+        workers.setdefault(w, _hello(h))
+    s = scenario["sends"]
+    read, excluded, needed = set(s["read"]), set(s["excluded"]), list(s["needed"])
+    c = _confinement(s["confinement"])
+    files: dict[str, str] = {}
+    for path, digest in s["dir"]:
+        files.setdefault(path, digest)
+    copy = copy_of(read.__contains__, excluded.__contains__, c, needed, files)
+    return {
+        "compile": _compiled(compile(features, given)),
+        "canary": _canary(compile(features, given.canary()), (*given.home, "probe")),
+        "egress": answers,
+        "hellos": [{"why": _why(h.why()), "features": [m.value for m in h.features()]} for h in hellos],
+        "check": [_problem(p) for p in check_problems(facts, kinds)],
+        "start": [_problem(p) for p in start_problems(facts, kinds, lambda w: workers.get(w, DEFAULT_HELLO))],
+        "within": [within_dir(p, d) for p, d in scenario["within"]],
+        "coversGit": [covers_git(p) for p in scenario["coversGit"]],
+        "keepsGitOut": [keeps_git_out(ps) for ps in scenario["keepsGitOut"]],
+        "sends": [sends(read.__contains__, excluded.__contains__, c, needed, p) for p in s["paths"]],
+        "copy": [[p, copy.get(p)] for p in s["paths"]],
+        "logins": [login_write_back(_login(c["source"]), _copy(c["copy"])).value for c in scenario["logins"]],
+        "settles": [_settle(j) for j in scenario["settles"]],
+    }
+
+
+# --- scenarios -------------------------------------------------------------------------------
+
+
+def _some[T](rng: random.Random, items: list[T], p: float = 0.5) -> list[T]:
+    return [x for x in items if rng.random() < p]
+
+
+def _path(rng: random.Random) -> list[str]:
+    return [rng.choice(NAMES) for _ in range(rng.randint(1, 3))]
+
+
+def _launch_input(rng: random.Random) -> dict[str, Any]:
+    """A launch's input, its paths placed well but for one in three or so, which is moved over a
+    few names so that it may meet another."""
+    n = rng.choice(["1", "2"])
+    given: dict[str, Any] = {
+        "agent": rng.choice(AGENTS),
+        "copy": ["h", "w", n],
+        "write": [rng.choice([["src"], ["out", "u"], ["src", "a"]]) for _ in range(rng.randint(0, 2))],
+        "outputs": [["out"]] if rng.random() < 0.5 else [],
+        "readOnly": _some(rng, [["src", "r.py"], ["out", "in.json"], ["calls", "c.json"], ["tests"]]),
+        "state": ["h", "s", n],
+        "socket": ["h", "e", n],
+        "tmp": ["tmp"],
+        "proc": ["proc"],
+        "dev": ["dev"],
+        "links": _some(rng, [[["bin"], ["usr", "bin"]], [["lib64"], ["lib", "x"]], [["sbin"], ["nowhere"]]], 0.4),
+        "workdir": rng.choice([[], ["cwd"], ["cwd", "src"]]),
+        "home": ["h"],
+        "hidden": _some(rng, [["h", "records.json"], ["run"]], 0.7),
+        "system": _some(rng, [["usr"], ["lib"], ["etc", "ssl"]], 0.7),
+        "workerRead": _some(rng, [["opt", "tools"], ["data"]], 0.4),
+        "needs": {
+            "install": _some(rng, [["opt", "agent"], ["usr", "bin", "agent"]], 0.5),
+            "env": _some(rng, [["AGENT_FLAG", "1"], ["NO_UPDATE", "1"]]),
+            "names": _some(rng, ["api.example.com", "login.example.com"]),
+        },
+        "network": _some(rng, ["pypi.org", "*.example.org"]),
+        "workerNetwork": _some(rng, ["mirror.internal"]),
+        "credentialEnv": _some(rng, [["API_KEY", "k"]]),
+        "pipelineEnv": _some(rng, [["STAGE", "test"], ["HOME", "/elsewhere"]]),
+        "runEnv": _some(rng, [["CONTRAAGENT_RUN", "r1"], ["CONTRAAGENT_TASK", "t"], ["PATH", "/bin"], ["XCONTRAAGENT_", "x"]], 0.6),
+        "port": rng.randint(0, 65535),
+    }
+    for _ in range(rng.choice([0, 0, 1, 1, 2])):
+        key = rng.choice(["copy", "state", "socket", "tmp", "proc", "dev", "home", "system", "hidden", "workerRead"])
+        if key in ("system", "hidden", "workerRead"):
+            given[key] = [*given[key], _path(rng)]
+        else:
+            given[key] = _path(rng)
+    return given
+
+
+def _hello_json(rng: random.Random) -> dict[str, Any]:
+    canary: list[list[Any]] = []
+    whole = rng.random() < 0.4
+    for p in PROBES:
+        roll = rng.random()
+        if whole or roll < 0.8:
+            canary.append([p.item, rng.choice(p.expected)])
+        elif roll < 0.9:
+            canary.append([p.item, rng.choice(["EACCES", "ok", "EPERM", "ENOENT", "?"])])
+    if rng.random() < 0.2:
+        canary.insert(0, [rng.choice(PROBES).item, "EIO"])  # the first outcome of an item counts
+    if rng.random() < 0.2:
+        canary.append([17, "ok"])
+    if rng.random() < 0.3:
+        rng.shuffle(canary)
+    return {
+        "os": rng.choices(["linux", "darwin", ""], [8, 1, 1])[0],
+        "bwrap": rng.choices(["found", "missing", "setuid"], [8, 1, 1])[0],
+        "root": rng.random() < 0.15,
+        "canary": canary,
+    }
+
+
+def _route(rng: random.Random) -> dict[str, str]:
+    credential = rng.choice([*CREDENTIALS, "pool"])
+    return {"agent": rng.choice(["stub", "claude", "agy"]), "model": rng.choice(["m1", ""]), "credential": credential}
+
+
+def _kinds(rng: random.Random) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    kinds = []
+    for n in range(rng.randint(1, 4)):
+        confined = rng.random() < 0.6
+        kinds.append(
+            {
+                "name": f"k{n + 1}",
+                "confinement": {
+                    "read": _some(rng, ["tests/**", "!secrets/**"]),
+                    "write": _some(rng, DIRS, 0.25),
+                    "network": _some(rng, ["pypi.org"]),
+                }
+                if confined
+                else None,
+                "worker": rng.choice([None, "w1", "w1", "w2"]),
+                "routes": [_route(rng) for _ in range(rng.randint(1, 3))],
+                "changes": _some(rng, PATTERNS, 0.2),
+            }
+        )
+    facts = []
+    for k in kinds:
+        for r in k["routes"]:
+            types = CREDENTIALS.get(r["credential"]) or rng.choice([["api_key", "oauth_token"], ["api_key", "subscription"]])
+            facts.append({**r, "confinable": r["agent"] == "stub" or rng.random() < 0.3, "types": types})
+    return kinds, facts
+
+
+def scenario(rng: random.Random) -> dict[str, Any]:
+    """A random scenario of every part."""
+    mechanisms = [m.value for m in Mechanism]
+    features = mechanisms if rng.random() < 0.6 else _some(rng, mechanisms, 0.8)
+    asks = [
+        {"kind": rng.choices(["connect", "http", "other"], [6, 3, 1])[0], "name": rng.choice(ASK_NAMES), "port": rng.choice(PORTS)}
+        for _ in range(rng.randint(1, 6))
+    ]
+    kinds, facts = _kinds(rng)
+    paths = _some(rng, SEND_PATHS, 0.8)
+    return {
+        "features": features,
+        "input": _launch_input(rng),
+        "egress": {
+            "names": _some(rng, LIST_NAMES, 0.35),
+            "own": _some(rng, OWN, 0.7),
+            "resolve": [[name, [rng.choice(ADDRESSES) for _ in range(rng.choice([0, 1, 1, 2, 3]))]] for name in _some(rng, ASK_NAMES, 0.8)],
+            "asks": asks,
+        },
+        "hellos": [_hello_json(rng) for _ in range(rng.randint(1, 2))],
+        "kinds": kinds,
+        "facts": facts,
+        "workers": [[w, _hello_json(rng)] for w in _some(rng, ["w1", "w2"], 0.8)],
+        "within": [[rng.choice(PATTERNS), rng.choice(DIRS)] for _ in range(rng.randint(1, 5))],
+        "coversGit": _some(rng, PATTERNS, 0.3),
+        "keepsGitOut": [_some(rng, PATTERNS, 0.2) for _ in range(rng.randint(1, 3))],
+        "sends": {
+            "read": _some(rng, SEND_PATHS, 0.3),
+            "excluded": _some(rng, SEND_PATHS, 0.15),
+            "confinement": {"read": [], "write": _some(rng, ["src", "./src/", "out/u", "", "a"], 0.3), "network": []},
+            "needed": _some(rng, SEND_PATHS, 0.15),
+            "paths": paths,
+            "dir": [[p, f"d{i}"] for i, p in enumerate(paths) if rng.random() < 0.8],
+        },
+        **_logins(rng),
+    }
+
+
+ACCOUNTS = ["a", "a", "b", None]
+CONTENTS = ["placed", "own", "refreshed", "theirs", "older", "junk"]
+
+
+def _login_json(rng: random.Random) -> dict[str, Any]:
+    return {"account": rng.choice(ACCOUNTS), "fresh": rng.randint(0, 3)}
+
+
+def _copy_json(rng: random.Random) -> dict[str, Any]:
+    kind = rng.choices(["unfit", "unchanged", "malformed", "login"], [1, 1, 1, 5])[0]
+    return {"kind": kind, "login": _login_json(rng) if kind == "login" else None}
+
+
+def _settle_json(rng: random.Random) -> dict[str, Any]:
+    parse = [[c, None if rng.random() < 0.2 else _login_json(rng)] for c in _some(rng, CONTENTS, 0.8)]
+    return {
+        "parse": parse,
+        "placed": rng.choice(CONTENTS),
+        "source": rng.choice([*CONTENTS, None]),
+        "copy": rng.choice([*CONTENTS, "placed", None]),
+    }
+
+
+def _logins(rng: random.Random) -> dict[str, Any]:
+    return {
+        "logins": [
+            {"source": None if rng.random() < 0.15 else _login_json(rng), "copy": _copy_json(rng)} for _ in range(rng.randint(1, 6))
+        ],
+        "settles": [_settle_json(rng) for _ in range(rng.randint(1, 4))],
+    }
+
+
+def scenarios(seed: int, count: int) -> list[dict[str, Any]]:
+    rng = random.Random(seed)
+    return [scenario(rng) for _ in range(count)]
+
+
+def _exe() -> Any:
+    spec = importlib.util.spec_from_file_location("lean_exe", Path(__file__).with_name("exe.py"))
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+if __name__ == "__main__":
+    _exe().rewrite(FILE, WHAT, scenarios(SEED, COUNT))

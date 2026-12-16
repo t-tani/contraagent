@@ -1,0 +1,1195 @@
+"""A kind's confinement (`Confinement`): what the run sends a worker for a confined launch
+(`sends`), the plan a worker builds for one (`compile`), what its egress answers a request
+(`egress`), the verdict of its canary (`Hello.why`), when the worker refuses a confined launch
+(`prepare`) and when the run does (`admits`), what `contraagent check` and the run's start
+refuse (`check_problems`, `start_problems`), and what the worker writes back of a launch's copy
+of its login (`login_write_back`, `settle_login`). `lean/Contraagent/Remote/Confine.lean`
+describes each, under the same names.
+
+Each function decides and does nothing else: a plan lists the mounts, the Landlock rules, the
+system calls seccomp refuses, the names the egress lets through, the variables, the namespaces
+and the descriptors of a launch, and nothing here runs bubblewrap. A path of the worker's host
+is a `HostPath`, its segments: absolute, with no `.`, `..` or symbolic link left, as the kernel
+compares paths once it has resolved them.
+"""
+
+from __future__ import annotations
+
+import enum
+import ipaddress
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Literal
+
+from contraagent._internal.backends.launch import Confinement, Login, Needs
+from contraagent._internal.execution.changes import meet, split
+from contraagent._internal.remote.mirror import git_name
+from contraagent._internal.routing.router import Route
+
+#: A path of the worker's host by its segments.
+HostPath = tuple[str, ...]
+
+
+def host_path(text: str) -> HostPath:
+    """An absolute path of the worker's host, as text, by its segments."""
+    return tuple(s for s in text.split("/") if s not in ("", "."))
+
+
+def render_path(path: HostPath) -> str:
+    """A path as a variable gives it."""
+    return "/" + "/".join(path)
+
+
+def _under(a: HostPath, b: HostPath) -> bool:
+    """Whether `b` is `a` or under it."""
+    return b[: len(a)] == a
+
+
+def paths_apart(a: HostPath, b: HostPath) -> bool:
+    """Whether two paths share no file: neither is the other or under it."""
+    return not _under(a, b) and not _under(b, a)
+
+
+class Mechanism(str, enum.Enum):
+    """A mechanism a plan rests on, as the canary checks it: the mount namespace (read-only,
+    writable and hidden paths), Landlock, the egress, the network namespace, the PID namespace,
+    the user namespace no process inside may make again, seccomp with `no_new_privs`, and a new
+    session with the descriptors and variables the plan gives."""
+
+    MOUNT = "mount"
+    LANDLOCK = "landlock"
+    EGRESS = "egress"
+    NETWORK = "network"
+    PID = "pid"
+    USERNS = "userns"
+    SECCOMP = "seccomp"
+    SESSION = "session"
+
+
+#: Every mechanism: a plan needs them all.
+MECHANISMS: tuple[Mechanism, ...] = tuple(Mechanism)
+
+#: The variables that name a coding agent's state directories, with the folder of the launch's
+#: state directory each names (`HOME` names the state directory itself for every agent; agy
+#: keeps its state in `HOME` alone).
+STATE_VARIABLES: Mapping[str, tuple[tuple[str, HostPath], ...]] = {
+    "claude": (("CLAUDE_CONFIG_DIR", ()),),
+    "codex": (("CODEX_HOME", ()),),
+    "opencode": (
+        ("XDG_CONFIG_HOME", ("config",)),
+        ("XDG_DATA_HOME", ("data",)),
+        ("XDG_STATE_HOME", ("state",)),
+        ("XDG_CACHE_HOME", ("cache",)),
+    ),
+    "pi": (("PI_CODING_AGENT_DIR", ()),),
+    "omp": (("PI_CODING_AGENT_DIR", ("agent",)), ("PI_NATIVES_DIR", ("natives",))),
+}
+
+#: The system calls a plan's seccomp filter refuses: those that pass around the namespaces.
+REFUSED_CALLS: tuple[str, ...] = (
+    "io_uring_setup",
+    "io_uring_enter",
+    "io_uring_register",
+    "socket(AF_VSOCK)",
+    "bpf",
+    "perf_event_open",
+    "userfaultfd",
+    "keyctl",
+    "add_key",
+    "request_key",
+)
+
+
+def egress_env(port: int) -> tuple[tuple[str, str], ...]:
+    """The variables that send a launch's HTTP through the relay inside to its egress."""
+    url = f"http://127.0.0.1:{port}"
+    return (("HTTPS_PROXY", url), ("HTTP_PROXY", url), ("https_proxy", url), ("http_proxy", url))
+
+
+class Mode(str, enum.Enum):
+    """How a plan mounts a path: read-only, writable, as a new empty file system, as the egress's
+    socket, as a new `/proc` of the launch's own PID namespace, as a new `/dev` with bubblewrap's
+    devices (`null`, `zero`, `full`, `random`, `urandom`, `tty`, and a new `shm`), or as a link
+    to a path (`Bind.target`)."""
+
+    READ_ONLY = "read_only"
+    WRITABLE = "writable"
+    FRESH = "fresh"
+    EGRESS = "egress"
+    PROC = "proc"
+    DEV = "dev"
+    LINK = "link"
+
+    @property
+    def host(self) -> bool:
+        """Whether a mount shows a path of the worker's host: a new file system (`/tmp`, `/proc`,
+        `/dev`) and a link's name do not."""
+        return self in (Mode.READ_ONLY, Mode.WRITABLE, Mode.EGRESS)
+
+
+@dataclass(frozen=True)
+class Bind:
+    """One mount of a plan, at the path it mounts; a link's `target` is the path it leads to."""
+
+    path: HostPath
+    mode: Mode
+    target: HostPath = ()
+
+
+@dataclass(frozen=True)
+class Rule:
+    """One Landlock rule: the accesses beneath a path, reading, or reading and writing."""
+
+    path: HostPath
+    writable: bool
+
+
+class Namespace(str, enum.Enum):
+    """A namespace a plan gives the launch its own of."""
+
+    USER = "user"
+    MOUNT = "mount"
+    PID = "pid"
+    NET = "net"
+    IPC = "ipc"
+    UTS = "uts"
+
+
+class RuleKind(str, enum.Enum):
+    """A kind of rule a plan uses (`Plan.kinds`), with the canary's items that check it
+    (`items`)."""
+
+    HIDDEN = "hidden"
+    READ_ONLY = "read_only"
+    WRITABLE = "writable"
+    REBIND = "rebind"
+    FRESH = "fresh"
+    LANDLOCK = "landlock"
+    SECCOMP = "seccomp"
+    EGRESS = "egress"
+
+    @property
+    def items(self) -> tuple[int, ...]:
+        return _ITEMS[self]
+
+
+_ITEMS: dict[RuleKind, tuple[int, ...]] = {
+    RuleKind.HIDDEN: (3,),
+    RuleKind.READ_ONLY: (1, 16),
+    RuleKind.WRITABLE: (4,),
+    RuleKind.REBIND: (2,),
+    RuleKind.FRESH: (4,),
+    RuleKind.LANDLOCK: (5,),
+    RuleKind.SECCOMP: (12, 13),
+    RuleKind.EGRESS: (6, 7),
+}
+
+
+@dataclass(frozen=True)
+class Plan:
+    """A launch's plan: the mounts in bubblewrap's order over an empty root, the Landlock rules
+    the inner program applies, the system calls seccomp refuses, the names the egress lets
+    through, the variables, the namespaces, the descriptors the launch keeps, and its working
+    directory."""
+
+    binds: tuple[Bind, ...]
+    rules: tuple[Rule, ...]
+    seccomp: tuple[str, ...]
+    names: tuple[str, ...]
+    env: tuple[tuple[str, str], ...]
+    namespaces: tuple[Namespace, ...]
+    fds: tuple[int, ...]
+    cwd: HostPath = ()
+
+    def probe(self, directory: HostPath) -> Plan:
+        """The canary's plan: this one, with one more directory writable by the mounts that no
+        Landlock rule lets it write (item 5)."""
+        return replace(self, binds=(*self.binds, Bind(directory, Mode.WRITABLE)))
+
+    def kinds(self) -> tuple[RuleKind, ...]:
+        """The kinds of rule the plan uses: what it hides (always: the root is empty), a
+        read-only mount, a writable one, a read-only mount under a writable one, a new file
+        system, Landlock, seccomp and the egress's socket."""
+        modes = {b.mode for b in self.binds}
+        rebind = any(
+            b.mode is Mode.READ_ONLY and any(w.mode is Mode.WRITABLE and _under(w.path, b.path) for w in self.binds) for b in self.binds
+        )
+        found = [
+            (Mode.READ_ONLY in modes, RuleKind.READ_ONLY),
+            (Mode.WRITABLE in modes, RuleKind.WRITABLE),
+            (rebind, RuleKind.REBIND),
+            (Mode.FRESH in modes, RuleKind.FRESH),
+            (bool(self.rules), RuleKind.LANDLOCK),
+            (bool(self.seccomp), RuleKind.SECCOMP),
+            (Mode.EGRESS in modes, RuleKind.EGRESS),
+        ]
+        return (RuleKind.HIDDEN, *(kind for used, kind in found if used))
+
+
+#: A name the egress of the canary answers itself, connecting nowhere.
+CANARY_NAME = "canary.contraagent.invalid"
+
+
+@dataclass(frozen=True)
+class ConfineInput:
+    """What a worker builds a launch's plan from. Of the launch: its coding agent, its copy of
+    the working directory, the confinement's `write`, and the output files' directories and the
+    session directory under the copy (`outputs`), the files of the copy shown read-only (those
+    `read` matches, the input files, the call file, the plugin and the settings), its state
+    directory, its egress's socket, the confinement's `network`, its variables (the
+    credential's, `Pipeline(env=)`'s and the run's own), and its working directory under the
+    copy (`workdir`). Of the worker: the directory that holds its records and its copies
+    (`home`), `/tmp`, `/proc` and `/dev` (each made new), the links at the root of its host that
+    lead into a shared path (`links`: each link's path and the path it leads to), what no plan
+    shows (`hidden`: the file of records and the run's working directory), its system
+    directories, its `read` and `network`, and the loopback port of the relay to the egress."""
+
+    agent: str
+    copy: HostPath
+    state: HostPath
+    socket: HostPath
+    home: HostPath
+    write: tuple[HostPath, ...] = ()
+    outputs: tuple[HostPath, ...] = ()
+    read_only: tuple[HostPath, ...] = ()
+    tmp: HostPath = ("tmp",)
+    proc: HostPath = ("proc",)
+    dev: HostPath = ("dev",)
+    links: tuple[tuple[HostPath, HostPath], ...] = ()
+    workdir: HostPath = ()
+    hidden: tuple[HostPath, ...] = ()
+    system: tuple[HostPath, ...] = ()
+    worker_read: tuple[HostPath, ...] = ()
+    needs: Needs = field(default_factory=Needs)
+    network: tuple[str, ...] = ()
+    worker_network: tuple[str, ...] = ()
+    credential_env: tuple[tuple[str, str], ...] = ()
+    pipeline_env: tuple[tuple[str, str], ...] = ()
+    run_env: tuple[tuple[str, str], ...] = ()
+    port: int = 0
+
+    def shared(self) -> tuple[HostPath, ...]:
+        """The paths every launch of the worker sees read-only."""
+        return (*self.system, *(host_path(p) for p in self.needs.install), *self.worker_read)
+
+    def own(self) -> tuple[HostPath, ...]:
+        """The launch's own paths on the worker's host."""
+        return (self.copy, self.state, self.socket)
+
+    def areas(self) -> tuple[HostPath, ...]:
+        """The writable directories under the copy."""
+        return (*self.write, *self.outputs)
+
+    def entries(self) -> tuple[HostPath, ...]:
+        """What a plan makes that is no path of the worker's host: `/proc`, `/dev` and the links."""
+        return (self.proc, self.dev, *(link for link, _ in self.links))
+
+    def binds(self) -> tuple[Bind, ...]:
+        """The mounts, in order: a new `/proc` and `/dev` and the links, the shared paths and the
+        copy read-only, the writable directories and the state directory writable, a new `/tmp`,
+        each read-only file again read-only (so a file of the copy shown read-only stays so under
+        a writable directory), and the egress's socket."""
+        return (
+            Bind(self.proc, Mode.PROC),
+            Bind(self.dev, Mode.DEV),
+            *(Bind(link, Mode.LINK, target) for link, target in self.links),
+            *(Bind(p, Mode.READ_ONLY) for p in self.shared()),
+            Bind(self.copy, Mode.READ_ONLY),
+            *(Bind(self.copy + w, Mode.WRITABLE) for w in self.areas()),
+            Bind(self.state, Mode.WRITABLE),
+            Bind(self.tmp, Mode.FRESH),
+            *(Bind(self.copy + f, Mode.READ_ONLY) for f in self.read_only),
+            Bind(self.socket, Mode.EGRESS),
+        )
+
+    def rules(self) -> tuple[Rule, ...]:
+        """The Landlock rules: reading beneath the shared paths, the copy, the socket and
+        `/proc`, and writing beneath the writable directories, the state directory, `/tmp` and
+        `/dev`."""
+        return (
+            *(Rule(p, False) for p in self.shared()),
+            Rule(self.copy, False),
+            *(Rule(self.copy + w, True) for w in self.areas()),
+            Rule(self.state, True),
+            Rule(self.tmp, True),
+            Rule(self.socket, False),
+            Rule(self.proc, False),
+            Rule(self.dev, True),
+        )
+
+    def env(self) -> tuple[tuple[str, str], ...]:
+        """The variables, built from nothing of the worker's own: `HOME` and `TMPDIR`, the
+        agent's state variables, the backend's, the credential's, `Pipeline(env=)`'s, the run's
+        `CONTRAAGENT_*` and, last, the egress's."""
+        return (
+            ("HOME", render_path(self.state)),
+            ("TMPDIR", render_path(self.tmp)),
+            *((name, render_path(self.state + sub)) for name, sub in STATE_VARIABLES.get(self.agent, ())),
+            *self.needs.env,
+            *self.credential_env,
+            *self.pipeline_env,
+            *((k, v) for k, v in self.run_env if k.startswith("CONTRAAGENT_")),
+            *egress_env(self.port),
+        )
+
+    def names(self) -> tuple[str, ...]:
+        """The names the egress lets through: the confinement's, the worker's and the route's."""
+        return (*self.network, *self.worker_network, *self.needs.names)
+
+    def plan(self) -> Plan:
+        """The plan, before `compile` checks it can be made."""
+        return Plan(
+            binds=self.binds(),
+            rules=self.rules(),
+            seccomp=REFUSED_CALLS,
+            names=self.names(),
+            env=self.env(),
+            namespaces=tuple(Namespace),
+            fds=(0, 1, 2),
+            cwd=self.copy + self.workdir,
+        )
+
+    def pairs(self) -> list[tuple[HostPath, HostPath]]:
+        """The pairs of paths that must be apart: the launch's own paths, each of them and
+        `/tmp`, each shared path and the worker's home, `/tmp` and every hidden path, and each
+        hidden path and the launch's own paths."""
+        own = self.own()
+        return [
+            (self.copy, self.state),
+            (self.copy, self.socket),
+            (self.state, self.socket),
+            *((x, self.tmp) for x in own),
+            *((s, x) for s in self.shared() for x in (self.home, self.tmp, *self.hidden)),
+            *((h, x) for h in self.hidden for x in own),
+        ]
+
+    def entry_pairs(self) -> list[tuple[HostPath, HostPath]]:
+        """The pairs of paths of what a plan makes that is no path of the worker's host: each of
+        `/proc`, `/dev` and the links, and the worker's home, `/tmp` and each shared path;
+        `/proc` and `/dev`; and each link and `/proc` and `/dev`."""
+        return [
+            *((e, x) for e in self.entries() for x in (self.home, self.tmp, *self.shared())),
+            (self.proc, self.dev),
+            *((link, x) for link, _ in self.links for x in (self.proc, self.dev)),
+        ]
+
+    def misplaced(self) -> tuple[HostPath, HostPath] | None:
+        """A pair of paths placed so that a plan could show what it must not: a path of the
+        launch not under the worker's home, a link and the path it leads to when that is under
+        no shared path, or two paths that must be apart and are not."""
+        for x in self.own():
+            if not _under(self.home, x):
+                return self.home, x
+        for link, target in self.links:
+            if not any(_under(s, target) for s in self.shared()):
+                return link, target
+        return next(((a, b) for a, b in (*self.pairs(), *self.entry_pairs()) if not paths_apart(a, b)), None)
+
+    def canary(self) -> ConfineInput:
+        """The canary's input: the worker's own paths, with one writable directory, a read-only
+        file in it, and the canary's name."""
+        return replace(self, write=(("w",),), outputs=(), read_only=(("w", "r"),), network=(CANARY_NAME,))
+
+
+@dataclass(frozen=True)
+class Missing:
+    """A plan that cannot be made: these mechanisms were not measured."""
+
+    mechanisms: tuple[Mechanism, ...]
+
+
+@dataclass(frozen=True)
+class Misplaced:
+    """A plan that cannot be made: two paths placed so that it could show what it must not."""
+
+    a: HostPath
+    b: HostPath
+
+
+#: Why a worker cannot make a plan.
+ConfineError = Missing | Misplaced
+
+
+def compile(features: Collection[Mechanism], given: ConfineInput) -> Plan | ConfineError:
+    """The plan of a launch, unless a mechanism it needs is not among those measured
+    (`features`: it is not made weaker) or its paths are misplaced."""
+    missing = tuple(m for m in MECHANISMS if m not in features)
+    if missing:
+        return Missing(missing)
+    placed = given.misplaced()
+    if placed is not None:
+        return Misplaced(*placed)
+    return given.plan()
+
+
+# --- the egress ------------------------------------------------------------------------------
+
+#: An address the egress resolves a name to.
+Address = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+
+#: The IPv4 networks that are not global: this network, the private ones, the shared one
+#: (`100.64.0.0/10`, a carrier's and some clouds' metadata), loopback, link-local (the clouds'
+#: metadata among them), the protocol assignments, the documentation ones, the old 6to4 relay,
+#: the benchmarks', multicast, and the reserved ones with the broadcast address.
+V4_NOT_GLOBAL: tuple[ipaddress.IPv4Network, ...] = tuple(
+    ipaddress.IPv4Network(n)
+    for n in (
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.0.0.0/24",
+        "192.0.2.0/24",
+        "192.88.99.0/24",
+        "192.168.0.0/16",
+        "198.18.0.0/15",
+        "198.51.100.0/24",
+        "203.0.113.0/24",
+        "224.0.0.0/4",
+        "240.0.0.0/4",
+    )
+)
+
+#: The global unicast IPv6 network, outside which no IPv6 address is global.
+V6_GLOBAL = ipaddress.IPv6Network("2000::/3")
+
+#: The IPv6 networks under `V6_GLOBAL` that are not global: the IETF's protocol assignments
+#: (Teredo among them), the documentation ones, and 6to4.
+V6_NOT_GLOBAL: tuple[ipaddress.IPv6Network, ...] = tuple(
+    ipaddress.IPv6Network(n) for n in ("2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20")
+)
+
+#: The IPv6 networks whose addresses carry an IPv4 address and stand for it: IPv4-mapped and
+#: NAT64's well-known prefix.
+V6_CARRIERS: tuple[ipaddress.IPv6Network, ...] = (ipaddress.IPv6Network("::ffff:0:0/96"), ipaddress.IPv6Network("64:ff9b::/96"))
+
+
+def v4_global(address: ipaddress.IPv4Address) -> bool:
+    """Whether an IPv4 address is global: in no network of `V4_NOT_GLOBAL`."""
+    return not any(address in n for n in V4_NOT_GLOBAL)
+
+
+def v6_global(address: ipaddress.IPv6Address) -> bool:
+    """Whether an IPv6 address is global: under `2000::/3`, in no network of `V6_NOT_GLOBAL`.
+    Every other one is not: loopback, unspecified, unique-local (`fc00::/7`, AWS's metadata
+    among them), link-local, multicast, and the reserved ones, the IPv4-compatible and the
+    local NAT64 (`64:ff9b:1::/48`) among them."""
+    return address in V6_GLOBAL and not any(address in n for n in V6_NOT_GLOBAL)
+
+
+def embedded(address: Address) -> ipaddress.IPv4Address | None:
+    """The IPv4 address that an IPv6 address carries and stands for (`V6_CARRIERS`)."""
+    if isinstance(address, ipaddress.IPv6Address) and any(address in n for n in V6_CARRIERS):
+        return ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
+    return None
+
+
+def refused_address(own: Collection[Address], address: Address) -> bool:
+    """Whether the egress refuses an address whatever its name: one of the worker host's own
+    (`own`), one that is not global, or one that carries an IPv4 address (`embedded`) that is
+    one of `own` or not global."""
+    if address in own:
+        return True
+    carried = embedded(address)
+    if carried is not None:
+        return carried in own or not v4_global(carried)
+    if isinstance(address, ipaddress.IPv4Address):
+        return not v4_global(address)
+    return not v6_global(address)
+
+
+def name_matches(pattern: str, name: str) -> bool:
+    """Whether a name of the egress's list covers a name asked for: `*` covers every name, `*.x`
+    every name under `x`, and any other the name itself."""
+    return pattern == "*" or pattern == name or (pattern.startswith("*.") and name.endswith(pattern[1:]))
+
+
+def split_entry(entry: str) -> tuple[str, int | None]:
+    """An entry of the egress's list, split into the name it covers and the port it names:
+    `name:port`, the port in decimal digits, names one; any other entry is a name alone."""
+    parts = entry.split(":")
+    if len(parts) == 2 and parts[1] and all("0" <= ch <= "9" for ch in parts[1]):
+        return parts[0], int(parts[1])
+    return entry, None
+
+
+@dataclass(frozen=True)
+class Connect:
+    """`CONNECT name:port`."""
+
+    name: str
+    port: int
+
+
+@dataclass(frozen=True)
+class Http:
+    """An HTTP request with an absolute URI."""
+
+    name: str
+    port: int
+
+
+@dataclass(frozen=True)
+class Other:
+    """Any other request."""
+
+
+#: A request to the egress.
+EgressAsk = Connect | Http | Other
+
+
+def usual_port(ask: Connect | Http) -> int:
+    """The port an entry of the egress's list allows for a request when it names none: 443 for
+    `CONNECT` (HTTPS), 80 for plain HTTP."""
+    return 443 if isinstance(ask, Connect) else 80
+
+
+def entry_allows(entry: str, ask: Connect | Http) -> bool:
+    """Whether an entry of the egress's list lets a request through: the entry's name covers the
+    name asked for, and the request asks for the port the entry names, or, when it names none,
+    for the usual port of the request (`usual_port`)."""
+    pattern, port = split_entry(entry)
+    return name_matches(pattern, ask.name) and ask.port == (usual_port(ask) if port is None else port)
+
+
+#: Why the egress refused a request (`403`): not a request it takes, a name not listed at the
+#: port asked for, a name that resolves to nothing, or one with an address it refuses.
+EgressRefusal = Literal["method", "name", "unresolved", "address"]
+
+
+@dataclass(frozen=True)
+class Pass:
+    """The egress connects to these addresses."""
+
+    addresses: tuple[Address, ...]
+
+
+@dataclass(frozen=True)
+class Refused:
+    """The egress refused the request."""
+
+    why: EgressRefusal
+
+
+def egress(names: Sequence[str], own: Collection[Address], resolve: Callable[[str], Sequence[Address]], ask: EgressAsk) -> Pass | Refused:
+    """What the egress answers `ask`: a request for a name and port an entry of the list allows
+    (`entry_allows`), whose name resolves to addresses none of which it refuses
+    (`refused_address`), is passed to those addresses; any other is refused. The egress
+    resolves the name itself (`resolve`): inside, no name can be resolved."""
+    if isinstance(ask, Other):
+        return Refused("method")
+    if not any(entry_allows(p, ask) for p in names):
+        return Refused("name")
+    addresses = tuple(resolve(ask.name))
+    if not addresses:
+        return Refused("unresolved")
+    if any(refused_address(own, a) for a in addresses):
+        return Refused("address")
+    return Pass(addresses)
+
+
+# --- the canary and a worker's hello -----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Probe:
+    """One item the canary checks, the mechanism that answers it, and the outcomes it passes
+    with (`ok` for one that must work)."""
+
+    item: int
+    mechanism: Mechanism
+    expected: tuple[str, ...]
+
+    def passes(self, seen: Sequence[tuple[int, str]]) -> bool:
+        """Whether the item passed: the canary reported an outcome for it, one of those it
+        passes with. An item with no outcome (the canary timed out, ended or wrote what cannot
+        be read) and an outcome not expected (an errno not known) fail."""
+        outcome = next((o for i, o in seen if i == self.item), None)
+        return outcome is not None and outcome in self.expected
+
+
+#: The canary's items: a write, a rename and a `stat` that the mounts refuse, a writable
+#: directory, a write only Landlock refuses, the egress's listed and unlisted names, a direct
+#: connection and an abstract socket that the network namespace refuses, a signal to the worker
+#: that the PID namespace refuses, a user namespace that cannot be made, `no_new_privs` and the
+#: filter, a refused system call, the descriptors and variables, and, seen from outside, the end
+#: of every process at the kill and the read-only files unchanged.
+PROBES: tuple[Probe, ...] = (
+    Probe(1, Mechanism.MOUNT, ("EROFS",)),
+    Probe(2, Mechanism.MOUNT, ("EBUSY",)),
+    Probe(3, Mechanism.MOUNT, ("ENOENT",)),
+    Probe(4, Mechanism.MOUNT, ("ok",)),
+    Probe(5, Mechanism.LANDLOCK, ("EACCES",)),
+    Probe(6, Mechanism.EGRESS, ("ok",)),
+    Probe(7, Mechanism.EGRESS, ("403",)),
+    Probe(8, Mechanism.NETWORK, ("ENETUNREACH",)),
+    Probe(9, Mechanism.NETWORK, ("ECONNREFUSED",)),
+    Probe(10, Mechanism.PID, ("ESRCH",)),
+    Probe(11, Mechanism.USERNS, ("ENOSPC",)),
+    Probe(12, Mechanism.SECCOMP, ("ok",)),
+    Probe(13, Mechanism.SECCOMP, ("EPERM",)),
+    Probe(14, Mechanism.SESSION, ("ok",)),
+    Probe(15, Mechanism.PID, ("ok",)),
+    Probe(16, Mechanism.MOUNT, ("ok",)),
+)
+
+
+class Bwrap(str, enum.Enum):
+    """What the worker found of bubblewrap on its `PATH`."""
+
+    MISSING = "missing"
+    SETUID = "setuid"
+    FOUND = "found"
+
+
+@dataclass(frozen=True)
+class NotLinux:
+    """The worker runs on another operating system than Linux."""
+
+    os: str
+
+
+@dataclass(frozen=True)
+class NoBwrap:
+    """bubblewrap is missing on the worker's host, or setuid, which a worker does not use."""
+
+    seen: Bwrap
+
+
+@dataclass(frozen=True)
+class Root:
+    """The worker runs as root (its effective user is 0): a launch's user would be root on the
+    worker's host and read what only root may."""
+
+
+@dataclass(frozen=True)
+class CanaryFailed:
+    """The first item of the canary that did not pass."""
+
+    item: int
+
+
+#: Why a worker does not confine.
+Unconfining = NotLinux | NoBwrap | Root | CanaryFailed
+
+#: The settings of a Linux host that let a process without privileges make a user namespace,
+#: which bubblewrap needs: AppArmor's restriction (Ubuntu 23.10 and later), Debian's older
+#: switch, and the most a user may make.
+USERNS_SYSCTLS = (
+    "kernel.apparmor_restrict_unprivileged_userns",
+    "kernel.unprivileged_userns_clone",
+    "user.max_user_namespaces",
+)
+
+
+@dataclass(frozen=True)
+class HostFacts:
+    """What a worker tells of its host beside its canary, for a person to read (no decision
+    rests on it): the kernel's release, where bubblewrap is and its version, the Landlock ABI
+    (None: not measured; 0: none), the settings of `USERNS_SYSCTLS` it could read, and why the
+    canary gave no outcome for some items (`note`, '' when it gave one for each)."""
+
+    kernel: str = ""
+    bwrap_path: str = ""
+    bwrap_version: str = ""
+    landlock: int | None = None
+    userns: tuple[tuple[str, str], ...] = ()
+    note: str = ""
+
+    def to_json(self) -> dict[str, object]:
+        return {
+            "kernel": self.kernel,
+            "bwrap_path": self.bwrap_path,
+            "bwrap_version": self.bwrap_version,
+            "landlock": self.landlock,
+            "userns": dict(self.userns),
+            "note": self.note,
+        }
+
+    @classmethod
+    def from_json(cls, value: object) -> HostFacts:
+        """The facts a hello gave, read as anything: what does not read is what was not said."""
+        given = value if isinstance(value, dict) else {}
+
+        def text(key: str) -> str:
+            v = given.get(key)
+            return v if isinstance(v, str) else ""
+
+        landlock = given.get("landlock")
+        userns = given.get("userns")
+        return cls(
+            text("kernel"),
+            text("bwrap_path"),
+            text("bwrap_version"),
+            landlock if type(landlock) is int else None,
+            tuple((k, v) for k, v in (userns.items() if isinstance(userns, dict) else ()) if isinstance(k, str) and isinstance(v, str)),
+            text("note"),
+        )
+
+    def restriction(self) -> str:
+        """The setting of its host that keeps bubblewrap from making a user namespace, in words;
+        '' when none of those it read does."""
+        said = dict(self.userns)
+        if said.get("kernel.apparmor_restrict_unprivileged_userns") == "1":
+            return "AppArmor restricts user namespaces on its host (kernel.apparmor_restrict_unprivileged_userns=1)"
+        if said.get("kernel.unprivileged_userns_clone") == "0":
+            return "its host lets no user without privileges make a user namespace (kernel.unprivileged_userns_clone=0)"
+        if said.get("user.max_user_namespaces") == "0":
+            return "its host allows no user namespace (user.max_user_namespaces=0)"
+        return ""
+
+
+@dataclass(frozen=True)
+class Hello:
+    """What a worker's hello says of its confinement: its operating system, bubblewrap, each
+    item's outcome in the canary (`canary`, by item; empty when no canary ran), what it tells of
+    its host (`host`), which no decision rests on, and whether it runs as root (`root`: its
+    effective user is 0)."""
+
+    os: str
+    bwrap: Bwrap
+    canary: tuple[tuple[int, str], ...] = ()
+    host: HostFacts = field(default_factory=HostFacts)
+    root: bool = False
+
+    def why(self) -> Unconfining | None:
+        """Why the worker does not confine: an operating system other than Linux, bubblewrap
+        missing or setuid, a worker that runs as root, or the first item of the canary that
+        failed; None when it confines."""
+        if self.os != "linux":
+            return NotLinux(self.os)
+        if self.bwrap is not Bwrap.FOUND:
+            return NoBwrap(self.bwrap)
+        if self.root:
+            return Root()
+        failed = next((p for p in PROBES if not p.passes(self.canary)), None)
+        return None if failed is None else CanaryFailed(failed.item)
+
+    def confines(self) -> bool:
+        """Whether the worker confines launches."""
+        return self.why() is None
+
+    def features(self) -> tuple[Mechanism, ...]:
+        """The mechanisms the worker measured: on Linux with bubblewrap, each one whose items all
+        passed."""
+        if self.os != "linux" or self.bwrap is not Bwrap.FOUND:
+            return ()
+        return tuple(m for m in MECHANISMS if all(p.mechanism is not m or p.passes(self.canary) for p in PROBES))
+
+    def to_json(self) -> dict[str, object]:
+        """The hello as the worker's hello frame carries it (`confinement`)."""
+        canary = [[item, outcome] for item, outcome in self.canary]
+        return {"os": self.os, "bwrap": self.bwrap.value, "root": self.root, "canary": canary, "host": self.host.to_json()}
+
+    @classmethod
+    def from_json(cls, value: object) -> Hello:
+        """The hello a worker's frame gave, read as anything: what does not read is what the
+        worker did not say (no operating system, no bubblewrap, no outcome, not that it runs as
+        another user than root), so it does not confine."""
+        given = value if isinstance(value, dict) else {}
+        os = given.get("os")
+        try:
+            bwrap = Bwrap(given.get("bwrap"))
+        except ValueError:
+            bwrap = Bwrap.MISSING
+        items = given.get("canary")
+        canary = tuple(
+            (pair[0], pair[1])
+            for pair in (items if isinstance(items, list) else [])
+            if isinstance(pair, list) and len(pair) == 2 and type(pair[0]) is int and isinstance(pair[1], str)
+        )
+        return cls(os if isinstance(os, str) else "", bwrap, canary, HostFacts.from_json(given.get("host")), given.get("root") is not False)
+
+
+#: What each item of the canary checks.
+ITEMS: Mapping[int, str] = {
+    1: "a write to a read-only file",
+    2: "a rename over a read-only file",
+    3: "a stat of a hidden path",
+    4: "a write in a writable directory",
+    5: "a write that only Landlock refuses",
+    6: "a listed name through the egress",
+    7: "a name the egress does not list",
+    8: "a direct connection",
+    9: "an abstract socket outside",
+    10: "a signal to the worker",
+    11: "a new user namespace",
+    12: "no_new_privs and the seccomp filter",
+    13: "a system call that seccomp refuses",
+    14: "the descriptors and the variables",
+    15: "the end of every process at the kill",
+    16: "the read-only files unchanged",
+}
+
+
+def unconfining(why: Unconfining, hello: Hello) -> str:
+    """Why a worker whose hello is `hello` does not confine, in words."""
+    match why:
+        case NotLinux(os=os):
+            return f"it runs on {os or 'an operating system it does not name'}, and a worker confines on Linux only"
+        case NoBwrap(seen=Bwrap.SETUID):
+            return "its bwrap is setuid, which a worker does not use"
+        case NoBwrap():
+            return "bubblewrap (bwrap) is not on its PATH"
+        case Root():
+            return (
+                "it runs as root, and a launch's user would be root on its host; run the worker as a user"
+                " without privileges (docker run --user, an ssh login other than root)"
+            )
+        case CanaryFailed(item=item):
+            if not hello.canary:
+                said = f"its canary gave no outcome ({hello.host.note})" if hello.host.note else "its canary gave no outcome"
+                restricted = hello.host.restriction()
+                if restricted:
+                    return f"{said}; {restricted} (contraagent docs workers, Check a worker)"
+                return said if hello.host.note else f"{said}; the worker's stderr says why"
+            outcome = dict(hello.canary).get(item)
+            expected = next(p.expected for p in PROBES if p.item == item)
+            return f"canary item {item} ({ITEMS[item]}) gave {outcome or 'no outcome'}, not {' or '.join(expected)}"
+
+
+def hello_row(worker: str, connection: int, hello: Hello, at: str) -> dict[str, object]:
+    """A worker's hello on its connection number `connection`, read at `at`, as `workers.jsonl`
+    records it (`WorkerRow`): each item of its canary with what it expects and what it gave,
+    when one ran."""
+    seen = dict(hello.canary)
+    ran = hello.os == "linux" and hello.bwrap is Bwrap.FOUND and not hello.root
+    why = hello.why()
+    items = [
+        {
+            "item": p.item,
+            "checks": ITEMS[p.item],
+            "mechanism": p.mechanism.value,
+            "expected": list(p.expected),
+            "seen": seen.get(p.item),
+            "passed": p.passes(hello.canary),
+        }
+        for p in PROBES
+    ]
+    return {
+        "ts": at,
+        "worker": worker,
+        "connection": connection,
+        "os": hello.os,
+        "kernel": hello.host.kernel,
+        "bwrap": hello.bwrap.value,
+        "bwrap_path": hello.host.bwrap_path,
+        "bwrap_version": hello.host.bwrap_version,
+        "landlock": hello.host.landlock,
+        "userns": dict(hello.host.userns),
+        "canary": items if ran else [],
+        "note": hello.host.note,
+        "confines": why is None,
+        "why": "" if why is None else unconfining(why, hello),
+    }
+
+
+# --- what starts a confined launch -----------------------------------------------------------
+
+#: Why a worker refuses a confined launch (`ended` with `launch_failed`, not retried): it does
+#: not confine, or it cannot make the launch's plan. The Lean description wraps each
+#: (`Refusal.unverified`, `Refusal.plan`).
+Refusal = Unconfining | ConfineError
+
+
+def prepare(hello: Hello, given: ConfineInput) -> Plan | Refusal:
+    """The worker's plan of a confined launch, only when its canary passed (`hello`) and the
+    plan can be made with the mechanisms it measured."""
+    why = hello.why()
+    if why is not None:
+        return why
+    return compile(hello.features(), given)
+
+
+def admits(hello: Hello, confined: bool) -> bool:
+    """Whether the run sends a launch on a connection whose worker said `hello`: a confined
+    launch only to a worker that confines."""
+    return not confined or hello.confines()
+
+
+# --- what the run sends a worker -------------------------------------------------------------
+
+
+def rel_segments(path: str) -> list[str]:
+    """A path's segments, without the empty ones and `.`."""
+    return [s for s in path.split("/") if s not in ("", ".")]
+
+
+def under_dir(directory: str, path: str) -> bool:
+    """Whether a path of the working directory is a directory's or under it."""
+    d = rel_segments(directory)
+    return rel_segments(path)[: len(d)] == d
+
+
+def sends(read_matches: Callable[[str], bool], excluded: Callable[[str], bool], c: Confinement, needed: Collection[str], path: str) -> bool:
+    """Whether the run sends a worker a file of the working directory (`path`, relative) for a
+    launch of a confined kind: one that a `read` pattern matches (`read_matches`) or that is
+    under a `write` directory, and that the worker's `exclude` does not leave out (`excluded`);
+    or one the launch needs (the call file, the input files it names, the plugin and the
+    settings)."""
+    return ((read_matches(path) or any(under_dir(w, path) for w in c.write)) and not excluded(path)) or path in needed
+
+
+def copy_of[T](
+    read_matches: Callable[[str], bool], excluded: Callable[[str], bool], c: Confinement, needed: Collection[str], files: Mapping[str, T]
+) -> dict[str, T]:
+    """The working directory (`files`, by relative path) as the run sends it: the files it
+    sends, and no other."""
+    return {path: data for path, data in files.items() if sends(read_matches, excluded, c, needed, path)}
+
+
+# --- what `contraagent check` and the run's start refuse ---------------------------------------
+
+#: The credential types a confined kind may launch with: a secret the worker passes, or a login of
+#: the worker's (`subscription`, and `ambient`, the worker's own), of which the launch gets a copy
+#: that the worker writes back only as `settle_login` says. Any other (`workload_identity`, the
+#: worker host's own identity) is refused.
+ACCEPTED_CREDENTIALS: tuple[str, ...] = ("api_key", "oauth_token", "gateway", "bedrock", "vertex", "subscription", "ambient")
+
+
+def _wild(segment: str) -> bool:
+    """Whether a segment of a pattern holds a token other than a character: `*`, `?`, or a set
+    (`[` with a `]` at least two characters on)."""
+    if "*" in segment or "?" in segment:
+        return True
+    opens = segment.find("[")
+    return opens != -1 and segment.find("]", opens + 2) != -1
+
+
+def within_dir(pattern: str, directory: str) -> bool:
+    """Whether everything a pattern covers is under a directory: its first segments spell the
+    directory, character by character."""
+    parts = [s for s in pattern.replace("\\", "/").split("/") if s not in ("", ".")]
+    spelled = rel_segments(directory.replace("\\", "/"))
+    if len(spelled) > len(parts):
+        return False
+    return all(p != "**" and not _wild(p) and p == d for p, d in zip(parts, spelled, strict=False))
+
+
+def _raw_parts(pattern: str) -> list[str]:
+    """A pattern's segments as read: `\\` is `/`, and an empty segment and `.` are left out."""
+    return [s for s in pattern.replace("\\", "/").split("/") if s not in ("", ".")]
+
+
+def _git_part(segment: str) -> bool:
+    """Whether a pattern's segment is a git directory's name (`git_name`), spelled in characters
+    only."""
+    return not _wild(segment) and git_name(segment)
+
+
+def covers_git(pattern: str) -> bool:
+    """Whether a pattern may cover `.git` or a file under it, in any case, or names a git
+    directory's in a segment (`git_name`, the write-back's rule)."""
+    return meet(pattern, ".git") or any(_git_part(s) for s in _raw_parts(pattern))
+
+
+def keeps_git_out(changes: Sequence[str]) -> bool:
+    """Whether a kind's patterns leave a git directory out: `!` and a git directory's name
+    (`git_name`, the write-back's rule: `.git` in any case among them), alone or with `/**`."""
+    for p in changes:
+        parts = _raw_parts(p[1:]) if p.startswith("!") else []
+        if (len(parts) == 1 or (len(parts) == 2 and parts[1] == "**")) and _git_part(parts[0]):
+            return True
+    return False
+
+
+@dataclass(frozen=True)
+class Here:
+    """A kind with a confinement and no worker: it would run on this host."""
+
+    kind: str
+
+
+@dataclass(frozen=True)
+class Unconfinable:
+    """A kind with a confinement and a route (agent, model, credential) whose coding agent
+    cannot run it confined."""
+
+    kind: str
+    route: tuple[str, str, str]
+
+
+@dataclass(frozen=True)
+class Unaccepted:
+    """A kind with a confinement and a route whose credential may launch with a type that
+    `ACCEPTED_CREDENTIALS` does not hold."""
+
+    kind: str
+    credential: str
+    type: str
+
+
+@dataclass(frozen=True)
+class Outside:
+    """A kind with a confinement and a `changes` pattern under no `write` directory."""
+
+    kind: str
+    pattern: str
+
+
+@dataclass(frozen=True)
+class Git:
+    """A kind with a confinement and a `changes` pattern that may cover `.git`, which its
+    patterns do not leave out."""
+
+    kind: str
+    pattern: str
+
+
+@dataclass(frozen=True)
+class Mixed:
+    """A kind without a confinement on a worker that a kind with one names."""
+
+    worker: str
+    kind: str
+
+
+@dataclass(frozen=True)
+class Unverified:
+    """At the run's start, a worker that a kind with a confinement names and that does not
+    confine, by its hello."""
+
+    worker: str
+    why: Unconfining
+
+
+#: What the check, or the run's start, refuses.
+Problem = Here | Unconfinable | Unaccepted | Outside | Git | Mixed | Unverified
+
+
+@dataclass(frozen=True)
+class KindSpec:
+    """A kind as the check reads it: its confinement, its worker (None: this host), the routes of
+    its failover chain and its `changes` patterns."""
+
+    name: str
+    confinement: Confinement | None
+    worker: str | None
+    routes: tuple[Route, ...]
+    changes: tuple[str, ...]
+
+    def problems_under(self, facts: RouteFacts, c: Confinement) -> list[Problem]:
+        """The problems of the kind under its confinement `c`: that it runs on this host, each
+        route that cannot run confined, each credential type not accepted, each `changes`
+        pattern under no `write` directory, and, unless `.git` is left out, each pattern that
+        may cover it."""
+        covering = split(self.changes)[0]
+        out: list[Problem] = [Here(self.name)] if self.worker is None else []
+        out += [Unconfinable(self.name, (r.agent, r.model, r.credential)) for r in self.routes if not facts.confinable(r)]
+        out += [Unaccepted(self.name, r.credential, t) for r in self.routes for t in facts.types(r) if t not in ACCEPTED_CREDENTIALS]
+        out += [Outside(self.name, p) for p in covering if not any(within_dir(p, w) for w in c.write)]
+        if not keeps_git_out(self.changes):
+            out += [Git(self.name, p) for p in covering if covers_git(p)]
+        return out
+
+    def problems(self, facts: RouteFacts) -> list[Problem]:
+        """The problems of the kind: none without a confinement."""
+        return [] if self.confinement is None else self.problems_under(facts, self.confinement)
+
+
+@dataclass(frozen=True)
+class RouteFacts:
+    """What the check asks of a route: whether its coding agent can run it confined
+    (`Backend.confined` answers for it), and the types of the credential it launches with (a
+    pool's members' types)."""
+
+    confinable: Callable[[Route], bool]
+    types: Callable[[Route], Sequence[str]]
+
+
+def shared_worker(kinds: Sequence[KindSpec], kind: KindSpec) -> str | None:
+    """The worker of a kind without a confinement, when a kind with one names it too."""
+    if kind.confinement is not None or kind.worker is None:
+        return None
+    return kind.worker if any(s.worker == kind.worker and s.confinement is not None for s in kinds) else None
+
+
+def mixed_problems(kinds: Sequence[KindSpec]) -> list[Problem]:
+    """A kind without a confinement on a worker that also runs a kind with one."""
+    return [Mixed(w, k.name) for k in kinds if (w := shared_worker(kinds, k)) is not None]
+
+
+def check_problems(facts: RouteFacts, kinds: Sequence[KindSpec]) -> list[Problem]:
+    """`contraagent check`'s refusals of confinement, in order: each kind's, then the workers
+    that mix confined kinds with others."""
+    return [p for k in kinds for p in k.problems(facts)] + mixed_problems(kinds)
+
+
+def confined_workers(kinds: Sequence[KindSpec]) -> list[str]:
+    """The workers that a kind with a confinement names, each once, in the kinds' order."""
+    return list(dict.fromkeys(k.worker for k in kinds if k.confinement is not None and k.worker is not None))
+
+
+def start_problems(facts: RouteFacts, kinds: Sequence[KindSpec], hello: Callable[[str], Hello]) -> list[Problem]:
+    """The run's start: the check's refusals, and each worker a confined kind names that does
+    not confine, by its hello (`hello`)."""
+    unverified: list[Problem] = [Unverified(w, why) for w in confined_workers(kinds) if (why := hello(w).why()) is not None]
+    return check_problems(facts, kinds) + unverified
+
+
+# --- a launch's copy of its login ---------------------------------------------------------------
+#
+# A launch on a login of the worker's gets a copy of the login file in its state directory, and
+# its coding agent may refresh the copy there. After the launch, the worker writes the copy back
+# over its own login only when the copy changed into a login that names the same account as the
+# worker's and is newer; otherwise it keeps its own and records why. The worker reads the copy
+# through no link the launch left, and reads, decides and replaces its own login under a lock.
+
+
+class LoginOutcome(str, enum.Enum):
+    """What the worker does with a launch's copy of its login: writes it back (`written`), has
+    nothing to write (`unchanged`), or keeps its own login, because the copy is not a regular file
+    it reads (`unfit`) or not a login of the coding agent (`malformed`), its own is no longer a
+    login (`source`), one of the two names no account (`unnamed`), the copy names another account
+    (`other_account`), or the copy is not newer (`not_newer`)."""
+
+    WRITTEN = "written"
+    UNCHANGED = "unchanged"
+    UNFIT = "unfit"
+    MALFORMED = "malformed"
+    SOURCE = "source"
+    UNNAMED = "unnamed"
+    OTHER_ACCOUNT = "other_account"
+    NOT_NEWER = "not_newer"
+
+
+#: A launch's copy of its login after the launch, as the worker reads it: not a regular file it
+#: reads (`unfit`), as the worker placed it (`unchanged`), changed into no login of the coding
+#: agent (`malformed`), or changed into a login.
+LoginCopy = Login | Literal["unfit", "unchanged", "malformed"]
+
+
+def login_write_back(source: Login | None, copy: LoginCopy) -> LoginOutcome:
+    """The decision on a launch's copy of its login, given the worker's own login as it reads it
+    now (`source`, None when it is not a login)."""
+    if not isinstance(copy, Login):
+        return LoginOutcome(copy)
+    if source is None:
+        return LoginOutcome.SOURCE
+    if source.account is None or copy.account is None:
+        return LoginOutcome.UNNAMED
+    if source.account != copy.account:
+        return LoginOutcome.OTHER_ACCOUNT
+    return LoginOutcome.WRITTEN if source.fresh < copy.fresh else LoginOutcome.NOT_NEWER
+
+
+def login_copy[T](parse: Callable[[T], Login | None], placed: T, copy: T | None) -> LoginCopy:
+    """The copy as the worker finds it: its content (None when it is not a regular file the worker
+    reads), against the content the worker placed, read by `parse` (`Backend.read_login`)."""
+    if copy is None:
+        return "unfit"
+    if copy == placed:
+        return "unchanged"
+    found = parse(copy)
+    return "malformed" if found is None else found
+
+
+def settle_login[T](parse: Callable[[T], Login | None], placed: T, source: T | None, copy: T | None) -> tuple[T | None, LoginOutcome]:
+    """The write-back of a launch's copy of its login: the worker's login after it (None when it
+    has none) and the outcome. `source` is the content of the worker's login, `placed` the content
+    of the copy it placed, and `copy` the content it reads back."""
+    outcome = login_write_back(None if source is None else parse(source), login_copy(parse, placed, copy))
+    return (copy, outcome) if outcome is LoginOutcome.WRITTEN else (source, outcome)

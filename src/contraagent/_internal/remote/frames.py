@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from contraagent._internal.backends.credentials import Credential, parse_credential
-from contraagent._internal.backends.launch import CallUsage, Launch, LaunchResult, Limits, QuotaRefusal, Stop, Usage
+from contraagent._internal.backends.launch import CallUsage, Confinement, Launch, LaunchResult, Limits, QuotaRefusal, Stop, Usage
 from contraagent._internal.dispatch.records import OtherModel, QuotaReading, SafetyStop
 
 #: The version of the frames: a run and a worker that do not agree on it do not talk.
@@ -83,6 +83,8 @@ def launch_to_json(launch: Launch) -> dict[str, Any]:
             value = {**dataclasses.asdict(value), "disallowed_tools": list(value.disallowed_tools)}
         elif f.name == "credential":
             value = {"name": value.name, "table": value.model_dump(mode="json", exclude={"name"})}
+        elif f.name == "confinement":
+            value = None if value is None else {k: list(v) for k, v in dataclasses.asdict(value).items()}
         out[f.name] = value
     return out
 
@@ -106,6 +108,8 @@ def launch_from_json(data: dict[str, Any]) -> Launch:
             value = Limits(**given)
         elif name == "credential":
             value = _credential(value)
+        elif name == "confinement":
+            value = None if value is None else Confinement(**{k: tuple(v) for k, v in dict(value).items()})
         values[name] = value
     return Launch(**values)
 

@@ -9,6 +9,7 @@ Layers, bottom up (each imports only the ones above it in this list):
 * `platform/`   the host, on Linux, macOS and Windows alike: its processes (`processes`),
                 a child in a group of its own (`groups`), a file lock (`locks`), a file
                 replaced while others read it (`sharing`), a file put on disk (`flushing`),
+                a file beneath a directory another process writes (`beneath`),
                 and the line and variables that name a live agent process's run and task
                 (`telemetry`, `envvars`); leaf modules, importing nothing else of the package
 * `commandline` the parts every command's arguments share; a leaf module
@@ -38,7 +39,8 @@ Layers, bottom up (each imports only the ones above it in this list):
                 `TaskAdapter`, `Run` (journal, lock, plan, resume), `CursorStore`
 * `remote/`     coding agents run by a worker on another host or in a container: the
                 connection to it (`Connection`), what comes back from its copy of a working
-                directory (`Mirror`) and its decisions on its host (`WorkerFile`)
+                directory (`Mirror`), its decisions on its host (`WorkerFile`), and a kind's
+                confinement (`confine`): what a launch may read, write and connect to
 * `plugins/`    an agent task's implementation, as the coding agent loads it;
                 hooks declared once and rendered into each agent's own hook system
 * `pipeline/`   `agent_task`, `@python_task`, `Pipeline`: the API a pipeline is written in

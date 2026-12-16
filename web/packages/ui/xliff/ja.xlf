@@ -3640,6 +3640,49 @@
   <source>Worker</source>
   <target>ワーカー</target>
 </trans-unit>
+<trans-unit id="s9941de673762117f">
+  <source>Confinement</source>
+  <target>閉じ込め</target>
+</trans-unit>
+<trans-unit id="s3e6d3c72546a9ca0">
+  <source><x id="0" equiv-text="${r.name}"/>:<x id="1" equiv-text="${r.port}"/> (<x id="2" equiv-text="${refusedWhy(r.why)}"/>)</source>
+  <target><x id="0" equiv-text="${r.name}"/>:<x id="1" equiv-text="${r.port}"/>（<x id="2" equiv-text="${refusedWhy(r.why)}"/>）</target>
+</trans-unit>
+<trans-unit id="s50dceb89497f2858">
+  <source>Did not hold</source>
+  <target>不成立</target>
+  <note from="lit-localize">A confinement that did not hold</note>
+</trans-unit>
+<trans-unit id="sb37fd354c5fd38fd">
+  <source>name not resolved</source>
+  <target>名前解決不可</target>
+  <note from="lit-localize">A host name that resolves to no address</note>
+</trans-unit>
+<trans-unit id="s4eede08e56807850">
+  <source>name not listed</source>
+  <target>許可外の名前</target>
+  <note from="lit-localize">A host name the confinement does not list</note>
+</trans-unit>
+<trans-unit id="s691f686ad47d9cc4">
+  <source>request not accepted</source>
+  <target>受け付けない要求</target>
+  <note from="lit-localize">A request of a kind the egress does not take</note>
+</trans-unit>
+<trans-unit id="sf6bf2b322fc55667">
+  <source>address refused</source>
+  <target>拒否対象のアドレス</target>
+  <note from="lit-localize">An address of the worker host, loopback or link-local</note>
+</trans-unit>
+<trans-unit id="s6af40bbbf6e1a2a5">
+  <source><x id="0" equiv-text="${Math.max(c.requests - c.refused, 0)}"/> allowed</source>
+  <target>許可 <x id="0" equiv-text="${Math.max(c.requests - c.refused, 0)}"/> 件</target>
+  <note from="lit-localize">Requests the egress let through</note>
+</trans-unit>
+<trans-unit id="s4e6f20a222d13219">
+  <source><x id="0" equiv-text="${c.refused}"/> refused</source>
+  <target>拒否 <x id="0" equiv-text="${c.refused}"/> 件</target>
+  <note from="lit-localize">Requests the egress refused</note>
+</trans-unit>
 </body>
 </file>
 </xliff>

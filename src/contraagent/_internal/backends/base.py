@@ -25,17 +25,19 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Protocol
 
 from contraagent._internal.backends.credentials import Ambient, Credential, CredentialBinding, CredentialError
-from contraagent._internal.backends.launch import Launch, LaunchResult, Stop
-from contraagent._internal.backends.process import LaunchError, Sink, SpawnRefused, run_process, write_launch_marker
+from contraagent._internal.backends.launch import Launch, LaunchResult, Login, Needs, Stop
+from contraagent._internal.backends.process import LaunchError, Sink, SpawnRefused, confined_state, run_process, write_launch_marker
 from contraagent._internal.backends.refusal import Signals, quota_refusal
 from contraagent._internal.backends.wire import EventFold, LimitsWatch
 from contraagent._internal.dispatch.records import QuotaReading
+from contraagent._internal.platform import beneath
 from contraagent._internal.platform.commands import commands
 from contraagent._internal.runs.times import now_iso
 
@@ -57,6 +59,85 @@ PARENT_SESSION_ENV = (
     "AI_AGENT",
     "CLAUDE_PID",
 )
+
+#: The folder of a confined launch's state directory that holds the files its backend makes
+#: for it (`Backend.scratch`).
+CONFINED_SCRATCH = ".contraagent"
+
+#: The directories of programs that a confined launch's `PATH` names after its coding agent's:
+#: each is under a system directory that a worker shows read-only.
+SYSTEM_PATH = ("/usr/local/bin", "/usr/bin", "/bin")
+
+
+@dataclasses.dataclass(frozen=True)
+class Installed:
+    """Where a coding agent's program is on this host, as a confined launch needs it shown
+    (`installed`): the files and directories (`paths`), and the directories its `PATH` names."""
+
+    paths: tuple[str, ...] = ()
+    path: tuple[str, ...] = ()
+
+    def env(self) -> tuple[tuple[str, str], ...]:
+        """The `PATH` of a confined launch: the program's directories, then the system's."""
+        return (("PATH", os.pathsep.join(dict.fromkeys((*self.path, *SYSTEM_PATH)))),)
+
+
+def _interpreter(script: Path, path: str | None) -> Path | None:
+    """The program a script's `#!` line names, found on `path` for `#!/usr/bin/env <name>`;
+    None for a file that is no script, or a program not found."""
+    try:
+        with open(script, "rb") as f:
+            line = f.readline(256)
+    except OSError:
+        return None
+    if not line.startswith(b"#!"):
+        return None
+    words = line[2:].decode(errors="replace").split()
+    if not words:
+        return None
+    if Path(words[0]).name == "env":
+        name = next((w for w in words[1:] if not w.startswith("-")), None)
+        found = shutil.which(name, path=path) if name else None
+        return Path(found) if found else None
+    return Path(words[0])
+
+
+def url_names(url: Callable[[], str]) -> tuple[str, ...]:
+    """The name of the host the URL `url()` gives, as a confined launch's egress lists it: with
+    its port (`name:port`) when the URL names one, so the egress lets that port through; none
+    when the URL cannot be read on this host (an `env:` one it does not set) or names no host."""
+    try:
+        parts = urllib.parse.urlsplit(url())
+        host, port = parts.hostname, parts.port
+    except (CredentialError, ValueError):
+        return ()
+    if not host:
+        return ()
+    return (f"{host}:{port}",) if port is not None else (host,)
+
+
+def installed(binary: str, path: str | None) -> Installed:
+    """Where `binary` is installed on this host, found on `path` as a launch finds it: the file
+    found under its name (`~/.local/bin/claude`) and the file it leads to; for a script, the
+    package it is part of (the nearest directory above it with a `package.json`, as npm
+    installs one) and the program its `#!` line names (`node`). Nothing when it is not found:
+    a host that does not have it shows nothing of it."""
+    found = shutil.which(binary, path=path) if not os.path.isabs(binary) else binary
+    if not found or not os.path.exists(found):
+        return Installed()
+    named = Path(os.path.abspath(found))
+    real = Path(os.path.realpath(named))
+    paths = [str(named), str(real)]
+    dirs = [str(named.parent)]
+    interpreter = _interpreter(real, path)
+    if interpreter is not None:
+        package = next((d for d in real.parents if (d / "package.json").is_file()), None)
+        if package is not None:
+            paths.append(str(package))
+        run = Path(os.path.realpath(interpreter))
+        paths += [str(interpreter), str(run)]
+        dirs.append(str(interpreter.parent))
+    return Installed(tuple(dict.fromkeys(paths)), tuple(dict.fromkeys(dirs)))
 
 
 def temp_root() -> Path:
@@ -417,7 +498,14 @@ class Backend(abc.ABC):
 
     def scratch(self, label: str, which: str, create: bool = True) -> Path:
         """A directory per launch label and purpose (a resumed launch keeps its label, and so
-        its directory), under one root this process removes as it ends (`exit_dir`)."""
+        its directory), under one root this process removes as it ends (`exit_dir`); for a
+        confined launch, under its state directory (`confined_in`), the one directory of the
+        worker's host it sees and writes, removed with its copy; the launch writes it too, so
+        its directories are made through no link the launch left (`beneath`)."""
+        state = confined_state()
+        if state is not None:
+            rel = f"{CONFINED_SCRATCH}/{safe_label(label)}/{which}"
+            return beneath.make_dirs(state, rel) if create else state / rel
         d = self._once("_scratch_root", self._make_scratch_root) / safe_label(label) / which
         if create:
             d.mkdir(parents=True, exist_ok=True)
@@ -428,7 +516,11 @@ class Backend(abc.ABC):
         writable by this user alone (0600), written again for each launch of the label. For a
         text the coding agent reads from a file: its command line and its environment hold
         the path alone, whatever the size of the text (Linux takes at most 131072 bytes for
-        one argument or variable, `MAX_ARG_STRLEN`)."""
+        one argument or variable, `MAX_ARG_STRLEN`). A confined launch's is written through no
+        link the launch left in its state directory (`beneath`)."""
+        state = confined_state()
+        if state is not None:
+            return beneath.write(state, f"{CONFINED_SCRATCH}/{safe_label(launch.label)}/texts/{name}", text.encode("utf-8"))
         f = self.scratch(launch.label, "texts") / name
         fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
         if sys.platform != "win32":
@@ -576,6 +668,19 @@ class Backend(abc.ABC):
         hop here. Returns why the hop fails (a change it could not write back), '' when it does
         not. Default: nothing to settle."""
         return ""
+
+    def confined(self, launch: Launch) -> Needs | None:
+        """What the coding agent needs to run `launch` confined on a worker (`Launch.confinement`,
+        contraagent docs workers): its install, its variables and the names its route uses, for
+        `launch`'s model and credential. None: it cannot run confined, and `contraagent check`
+        refuses a kind with a confinement that has a route on it. Default: None."""
+        return None
+
+    def read_login(self, data: bytes) -> Login | None:
+        """What the login file `data` names (`Needs.login`): the account it signs in as and when it
+        was last refreshed. None when `data` is not a login of this coding agent: the worker then
+        keeps its own login and does not write a launch's copy back. Default: None."""
+        return None
 
     def discard_session(self, launch: Launch, session_id: str) -> None:
         """Delete a session `resumable` kept only so it could be resumed.

@@ -22,6 +22,7 @@ budgets, quota readings), `contraagent.backends` (the coding agents), `contraage
 """
 
 from contraagent._internal.backends.credentials import CredentialError
+from contraagent._internal.backends.launch import Confinement
 from contraagent._internal.backends.process import LaunchError
 from contraagent._internal.contracts.input_file import InputFile
 from contraagent._internal.contracts.rows import Rows
@@ -43,9 +44,11 @@ from contraagent._internal.dispatch.records import (
     DeferralCause,
     Frame,
     Hop,
+    HopConfinement,
     Loop,
     OtherModel,
     Played,
+    RefusedRequest,
     SafetyStop,
     SkippedHop,
     TokenUsage,
@@ -80,6 +83,7 @@ __all__ = [
     "CheckReport",
     "CommandValidator",
     "ConfigError",
+    "Confinement",
     "ContraagentDeprecationWarning",
     "ContraagentError",
     "CredentialError",
@@ -89,6 +93,7 @@ __all__ = [
     "EmittedRows",
     "Frame",
     "Hop",
+    "HopConfinement",
     "Implementations",
     "InputFile",
     "LaunchError",
@@ -111,6 +116,7 @@ __all__ = [
     "QuotaRule",
     "RecordingError",
     "RecordingImport",
+    "RefusedRequest",
     "ResultEnricher",
     "RoutingError",
     "Rows",

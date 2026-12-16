@@ -9,8 +9,8 @@ so the layout is written down once; a record's name relative to the run director
 Logs (one JSON object per line, appended, never rewritten; `files.append_lines`
 writes them, or `files.open_log` for a transcript, and `files.read_lines` reads complete
 lines only): `JOURNAL`, `LAUNCHES`,
-`PLAN`, `FLOW_CALLS`, `DEFERRED`, `RESTS`, `SERVICES`, `SPEND`, `ARRIVALS`, one transcript per task, `stream(key)`,
-the tasks' emitted rows and notices (`TASK_LOGS`: `emitted(key)`, `notices(key)`), and the
+`PLAN`, `FLOW_CALLS`, `DEFERRED`, `RESTS`, `SERVICES`, `SPEND`, `ARRIVALS`, `WORKERS`, one transcript per task,
+`stream(key)`, the tasks' emitted rows and notices (`TASK_LOGS`: `emitted(key)`, `notices(key)`), and the
 pipeline logs, `pipeline_log(name)`.
 
 Documents (a whole JSON file, replaced atomically by `files.write_document`):
@@ -69,6 +69,8 @@ SPEND = "spend.jsonl"
 #: The run's arrivals log (`runs.arrivals`): the order in which each `Arrivals` of the flow code
 #: gave its items.
 ARRIVALS = "arrivals.jsonl"
+#: Each worker's hello, once per connection: what it tells of its host and its canary.
+WORKERS = "workers.jsonl"
 CURSOR = "cursor.json"
 TRENDS = "trends.json"
 STREAMS = "streams"
@@ -96,7 +98,7 @@ FOLDERS = (CONTRACTS, DEFINITIONS, CALLS, INFLIGHT, REMOTE, PIPELINE)
 STREAM_SUFFIX = ".stream.jsonl"
 
 #: The append-only logs every run has, by name (a task's transcript is `stream(key)`).
-LOGS = (JOURNAL, LAUNCHES, PLAN, FLOW_CALLS, DEFERRED, RESTS, SERVICES, SPEND, ARRIVALS)
+LOGS = (JOURNAL, LAUNCHES, PLAN, FLOW_CALLS, DEFERRED, RESTS, SERVICES, SPEND, ARRIVALS, WORKERS)
 
 #: Every entry of a run directory contraagent writes, and the pipeline's own folder: all
 #: of it but `out/`, the tasks' outputs.

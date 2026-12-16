@@ -19,9 +19,9 @@ import shutil
 from pathlib import Path
 from types import ModuleType
 
-from contraagent._internal.backends.base import PARENT_SESSION_ENV, Backend, ResumeById
+from contraagent._internal.backends.base import PARENT_SESSION_ENV, Backend, ResumeById, installed, url_names
 from contraagent._internal.backends.claude import wire as claude_wire
-from contraagent._internal.backends.claude.login import login_account
+from contraagent._internal.backends.claude.login import CREDENTIALS, login_account, read_credentials
 from contraagent._internal.backends.credentials import (
     Ambient,
     ApiKey,
@@ -37,7 +37,16 @@ from contraagent._internal.backends.credentials import (
     child_env,
     secret_value,
 )
-from contraagent._internal.backends.launch import ACCOUNT_SECRET, Launch, LaunchResult, account_digest, readable_roots, writable_out
+from contraagent._internal.backends.launch import (
+    ACCOUNT_SECRET,
+    Launch,
+    LaunchResult,
+    Login,
+    Needs,
+    account_digest,
+    readable_roots,
+    writable_out,
+)
 from contraagent._internal.backends.process import via_stdin
 from contraagent._internal.backends.refusal import Signals
 from contraagent._internal.backends.wire import EventFold
@@ -52,6 +61,16 @@ DEFAULT_ENV = {"CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1", "CLAUDE_CODE_DISABLE_AUTO_
 # permissions of their own; a task agent gets its plugin's (`--plugin-dir`, its
 # settings.json through `--settings`). Built-in tools and skills are unaffected.
 DEFAULT_SETTING_SOURCES = ""
+
+# Env a confined launch adds (contraagent docs workers): no traffic but the model's (no
+# telemetry, error reports or feature flags), no update of its install, and its temporary
+# files in the confinement's own /tmp.
+CONFINED_ENV = {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_TMPDIR": "/tmp"}
+# The name of Anthropic's API: the model's, for an API key and a long-lived OAuth token alike.
+ANTHROPIC_API = "api.anthropic.com"
+# The names a /login uses besides the API: its tokens are refreshed at `platform.claude.com`
+# (`/v1/oauth/token`), and `claude.ai` serves its sign-in (code.claude.com/docs/en/network-config).
+LOGIN_NAMES = ("platform.claude.com", "claude.ai")
 
 # First CLI version supporting `--permission-prompts`. Older CLIs die on
 # unknown flags, so the flag is withheld when the version is unknown.
@@ -182,6 +201,60 @@ class ClaudeBackend(ResumeById, Backend):
                 out, isolated=True, isolation="empty CLAUDE_CONFIG_DIR and ANTHROPIC_CONFIG_DIR: no stored login to fall back to"
             )
         return CredentialBinding(out, isolation="the user's config dirs stay visible")
+
+    # --- confinement -------------------------------------------------------
+
+    def confined(self, launch: Launch) -> Needs | None:
+        """What Claude Code needs to run `launch` confined: its install (`~/.local/bin/claude` and
+        the version it leads to, or an npm package and `node`), the `PATH` of their directories,
+        its own defaults and `CONFINED_ENV`, and the names of its model's API:
+        `api.anthropic.com` for an `api_key` or `oauth_token`, and with `LOGIN_NAMES` for a
+        /login (`subscription`, and `ambient`, the worker's own), the `base_url`'s for a `gateway`
+        (as this host reads an `env:` one), `bedrock-runtime.<region>.amazonaws.com` for
+        `bedrock` with a bearer token, `<region>-aiplatform.googleapis.com` and
+        `oauth2.googleapis.com` for `vertex` with a key file. Its state is the launch's state
+        directory (`CLAUDE_CONFIG_DIR`), and its permission mode is the launch's, as on any
+        host. A /login's `.credentials.json` (in its `config_dir`, else in the worker's
+        `CLAUDE_CONFIG_DIR` or `~/.claude`) is copied there (`Needs.login`). None for any other
+        credential: an AWS profile or Google's own login lives in the worker's home, which no
+        launch sees."""
+        c = launch.credential
+        names = self._confined_names(c)
+        if names is None:
+            return None
+        found = installed(self.binary, self._base_env.get("PATH"))
+        env = {**DEFAULT_ENV, "AGMSG_SKIP": "1", **CONFINED_ENV}
+        login = str(self._config_dir(c) / CREDENTIALS) if isinstance(c, (Subscription, Ambient)) else ""
+        return Needs(install=found.paths, env=(*env.items(), *found.env()), names=names, login=login)
+
+    def _config_dir(self, c: Subscription | Ambient) -> Path:
+        """The config directory of a /login: a subscription's `config_dir`, else the one this
+        host's `CLAUDE_CONFIG_DIR` names, else `~/.claude`."""
+        named = c.config_dir if isinstance(c, Subscription) else None
+        home = self._base_env.get("HOME") or str(Path.home())
+        return Path(named or self._base_env.get("CLAUDE_CONFIG_DIR") or Path(home) / ".claude").expanduser()
+
+    def read_login(self, data: bytes) -> Login | None:
+        """A `.credentials.json` (`read_credentials`): the `accountUuid` and `expiresAt` of its
+        `claudeAiOauth`."""
+        return read_credentials(data)
+
+    def _confined_names(self, c: Credential) -> tuple[str, ...] | None:
+        match c:
+            case ApiKey() | OAuthToken() if c.provider == "anthropic":
+                return (ANTHROPIC_API,)
+            case Subscription() if c.provider == "anthropic":
+                return (ANTHROPIC_API, *LOGIN_NAMES)
+            case Ambient():
+                return (ANTHROPIC_API, *LOGIN_NAMES)
+            case Gateway():
+                return url_names(lambda: c.endpoint(self._base_env))
+            case Bedrock() if c.bearer is not None:
+                return (f"bedrock-runtime.{c.region}.amazonaws.com",)
+            case Vertex() if c.credentials_file:
+                api = "aiplatform.googleapis.com" if c.region == "global" else f"{c.region}-aiplatform.googleapis.com"
+                return (api, "oauth2.googleapis.com")
+        return None
 
     #: The variables Claude Code authenticates with, in the order it prefers them: an
     #: ambient launch bills the first one set, else the /login of its config directory.

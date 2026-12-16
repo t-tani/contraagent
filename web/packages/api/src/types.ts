@@ -35,6 +35,9 @@ export type JournalRow = S['JournalRow'];
 export type Stop = JournalRow['stop'];
 export type Hop = S['Hop'];
 export type SkippedHop = S['SkippedHop'];
+/** How a worker confined a hop's launch (`Hop.confinement`). */
+export type HopConfinement = S['HopConfinement'];
+export type RefusedRequest = S['RefusedRequest'];
 /** Why a credential rests (a cap, the quota rule, or a refused launch): what a `SkippedHop` and a `CredentialRest` share. */
 export type Rest = Pick<S['SkippedHop'], 'credential' | 'window' | 'pct' | 'cap' | 'rule' | 'until' | 'stop' | 'agent' | 'model'>;
 export type TokenUsage = S['TokenUsage'];

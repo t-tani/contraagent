@@ -1,0 +1,914 @@
+import Contraagent.Remote.Mirror
+import Contraagent.Routing.Router
+
+/-!
+# A confined launch
+
+What `src/contraagent/_internal/remote/confine.py` decides of a kind's confinement: which files
+of the working directory the run sends a worker (`sends`); the plan a worker builds for a
+launch (`compile`): what it mounts read-only or writable over an empty root, the Landlock rules,
+the namespaces, the variables and the names its egress lets through; what the egress answers
+a request (`egress`); what the canary checks and the verdict it gives (`Hello.why`); when a
+worker refuses a confined launch (`prepare`) and when the run does (`admits`); what
+`contraagent check` and the run's start refuse (`checkProblems`, `startProblems`); and what the
+worker writes back of a launch's copy of its login (`settleLogin`).
+
+A confinement lists what a kind's coding agent may read, write and connect to; whatever it
+does not list does not exist for the agent. The run keeps the hidden files of the working
+directory: it sends a worker only the files the confinement shows and those the launch needs.
+The worker keeps the rest of its host: a plan mounts nothing but the worker's shared paths
+(system directories, the coding agent's and the worker's installs, the worker's `read`), the
+launch's copy, its state directory, a new `/tmp` and the egress's socket, besides what no
+path of the worker's host is: a new `/proc` of the launch's own PID namespace, a new `/dev`
+with bubblewrap's devices, and the links at the root that lead into a shared path (`/bin` to
+`/usr/bin`). Paths are those of the worker's host, and a plan mounts each at its own path.
+
+A function here is one method of the code. It takes what the method reads from outside: the
+mechanisms the worker measured (`features`), the paths the worker chose, what the coding
+agent's backend needs (`Needs`), whether a pattern of `read` matches a path, the answers of
+DNS, the canary's outcomes, and, of each route of a kind, whether its backend can run it
+confined and the types of its credential (`RouteFacts`). Left out: how the code matches a `read` pattern (`changes.py`'s
+matcher, an argument here, as `declared` is in `Mirror`); the spelling of bubblewrap's
+arguments (one group per mount of a plan, in its order: `BwrapMounts`), the seccomp program, the inner program that applies Landlock and relays to the
+egress, and the uid a launch runs as; the bytes of an egress request and the copy of the
+connection it passes; how the egress folds a name's case and a final dot; a file's content
+and the check after a launch that the read-only files still hold it; what a hello tells of its
+host beside the canary (`HostFacts`: the kernel, bubblewrap's version, the Landlock ABI, the
+settings of user namespaces, why the canary gave no outcome), on which nothing is decided; the
+pid the canary signals from inside, which the worker picks so that no process inside has it;
+which of the coding agent's install paths a worker mounts when one lies in another or in a
+system directory; the records a run keeps (`workers.jsonl`, `launches.jsonl`); the words
+of a refusal; and how a backend reads a login file (`parse`, an argument of `settleLogin`), and
+the lock and the replacing of the file that make a write-back one step.
+-/
+
+namespace Contraagent
+
+/-- A path of the worker's host by its segments, as the kernel compares paths once it resolved
+them: absolute, with no `.`, `..` or symbolic link left. -/
+abbrev HostPath := List String
+
+/-- Whether two paths share no file: neither is the other or under it. -/
+def pathsApart (a b : HostPath) : Bool :=
+  !a.isPrefixOf b && !b.isPrefixOf a
+
+/-- A path as a variable gives it. -/
+def renderPath (p : HostPath) : String :=
+  "/" ++ "/".intercalate p
+
+/-- A kind's confinement (`Confinement`), the config applied: the files of the working
+directory shown read-only (`read`, patterns that `changes` would read alike), its directories
+shown writable (`write`), and the names a launch may connect to (`network`). -/
+structure Confinement where
+  read : List String := []
+  write : List String := []
+  network : List String := []
+  deriving DecidableEq, Repr
+
+/-- A mechanism that a plan rests on, as the canary checks it: the mount namespace (read-only,
+writable and hidden paths), Landlock, the egress, the network namespace, the PID namespace,
+the user namespace that no process inside may make again, seccomp with `no_new_privs`, and a
+new session with the descriptors and variables the plan gives. -/
+inductive Mechanism where
+  | mount
+  | landlock
+  | egress
+  | network
+  | pid
+  | userns
+  | seccomp
+  | session
+  deriving DecidableEq, Repr
+
+/-- Every mechanism: a plan needs them all. -/
+def Mechanism.all : List Mechanism :=
+  [.mount, .landlock, .egress, .network, .pid, .userns, .seccomp, .session]
+
+/-- What a coding agent's backend gives for a confined launch (`Backend.confined(launch)`):
+the paths of its install, shown read-only; the variables it adds; and the names its route
+uses (the model's API and the login's). A backend that gives none cannot run confined. -/
+structure Needs where
+  install : List HostPath := []
+  env : List (String × String) := []
+  names : List String := []
+  deriving DecidableEq, Repr
+
+/-- The variables that name a coding agent's state directories, with the folder of the
+launch's state directory each names (`HOME` names the state directory itself for every agent;
+agy keeps its state in `HOME` alone). -/
+def stateVariables : String → List (String × HostPath)
+  | "claude" => [("CLAUDE_CONFIG_DIR", [])]
+  | "codex" => [("CODEX_HOME", [])]
+  | "opencode" =>
+    [("XDG_CONFIG_HOME", ["config"]), ("XDG_DATA_HOME", ["data"]), ("XDG_STATE_HOME", ["state"]),
+      ("XDG_CACHE_HOME", ["cache"])]
+  | "pi" => [("PI_CODING_AGENT_DIR", [])]
+  | "omp" => [("PI_CODING_AGENT_DIR", ["agent"]), ("PI_NATIVES_DIR", ["natives"])]
+  | _ => []
+
+/-- What a worker builds a launch's plan from. Of the launch: its coding agent, its copy of the
+working directory, the confinement's `write`, and the output files' directories and the
+session directory under the copy (`outputs`), the files of the copy shown read-only (those
+`read` matches, the input files, the call file, the plugin and the settings), its state
+directory, its egress's socket, the confinement's `network`, its variables (the credential's,
+`Pipeline(env=)`'s and the run's own), and its working directory under the copy (`workdir`).
+Of the worker: the directory that holds its records and its copies (`home`), `/tmp`, `/proc`
+and `/dev` (each made new), the links at the root of its host that lead into a shared path
+(`links`: each link's path and the path it leads to), what no plan shows (`hidden`: the file
+of records and the run's working directory), its system directories, its `read` and
+`network`, and the loopback port of the relay to the egress. -/
+structure ConfineInput where
+  agent : String
+  copy : HostPath
+  write : List HostPath := []
+  outputs : List HostPath := []
+  readOnly : List HostPath := []
+  state : HostPath
+  socket : HostPath
+  tmp : HostPath := ["tmp"]
+  proc : HostPath := ["proc"]
+  dev : HostPath := ["dev"]
+  links : List (HostPath × HostPath) := []
+  workdir : HostPath := []
+  home : HostPath
+  hidden : List HostPath := []
+  system : List HostPath := []
+  workerRead : List HostPath := []
+  needs : Needs := {}
+  network : List String := []
+  workerNetwork : List String := []
+  credentialEnv : List (String × String) := []
+  pipelineEnv : List (String × String) := []
+  runEnv : List (String × String) := []
+  port : Nat := 0
+  deriving DecidableEq, Repr
+
+/-- How a plan mounts a path: read-only, writable, as a new empty file system, as the egress's
+socket, as a new `/proc` of the launch's own PID namespace, as a new `/dev` with bubblewrap's
+devices (`null`, `zero`, `full`, `random`, `urandom`, `tty`, and a new `shm`), or as a link
+to a path (`target`). -/
+inductive Mode where
+  | readOnly
+  | writable
+  | fresh
+  | egress
+  | proc
+  | dev
+  | link (target : HostPath)
+  deriving DecidableEq, Repr
+
+/-- Whether a mount shows a path of the worker's host: a new file system (`/tmp`, `/proc`,
+`/dev`) and a link's name do not. -/
+def Mode.host : Mode → Bool
+  | .readOnly | .writable | .egress => true
+  | .fresh | .proc | .dev | .link _ => false
+
+/-- One mount of a plan, at the path it mounts. -/
+structure Bind where
+  path : HostPath
+  mode : Mode
+  deriving DecidableEq, Repr
+
+/-- One Landlock rule: the accesses beneath a path, reading, or reading and writing. -/
+structure Rule where
+  path : HostPath
+  writable : Bool
+  deriving DecidableEq, Repr
+
+/-- A namespace a plan gives the launch its own of. -/
+inductive Namespace where
+  | user
+  | mount
+  | pid
+  | net
+  | ipc
+  | uts
+  deriving DecidableEq, Repr
+
+/-- A launch's plan: the mounts in bubblewrap's order over an empty root, the Landlock rules the
+inner program applies, the system calls seccomp refuses, the names the egress lets through, the
+variables, the namespaces, the descriptors the launch keeps, and its working directory. -/
+structure Plan where
+  binds : List Bind
+  rules : List Rule
+  seccomp : List String
+  names : List String
+  env : List (String × String)
+  namespaces : List Namespace
+  fds : List Nat
+  cwd : HostPath
+  deriving DecidableEq, Repr
+
+/-- The system calls a plan's seccomp filter refuses: those that pass around the namespaces. -/
+def refusedCalls : List String :=
+  ["io_uring_setup", "io_uring_enter", "io_uring_register", "socket(AF_VSOCK)", "bpf",
+    "perf_event_open", "userfaultfd", "keyctl", "add_key", "request_key"]
+
+/-- The variables that send a launch's HTTP through the relay to its egress. -/
+def egressEnv (port : Nat) : List (String × String) :=
+  let url := s!"http://127.0.0.1:{port}"
+  [("HTTPS_PROXY", url), ("HTTP_PROXY", url), ("https_proxy", url), ("http_proxy", url)]
+
+namespace ConfineInput
+
+/-- The paths every launch of the worker sees read-only. -/
+def shared (i : ConfineInput) : List HostPath :=
+  i.system ++ i.needs.install ++ i.workerRead
+
+/-- The launch's own paths on the worker's host. -/
+def own (i : ConfineInput) : List HostPath :=
+  [i.copy, i.state, i.socket]
+
+/-- The writable directories under the copy. -/
+def areas (i : ConfineInput) : List HostPath :=
+  i.write ++ i.outputs
+
+/-- What a plan makes that is no path of the worker's host: `/proc`, `/dev` and the links. -/
+def entries (i : ConfineInput) : List HostPath :=
+  [i.proc, i.dev] ++ i.links.map (·.1)
+
+/-- The mounts, in order: a new `/proc` and `/dev` and the links, the shared paths and the copy
+read-only, the writable directories and the state directory writable, a new `/tmp`, each
+read-only file again read-only (so a file of the copy shown read-only stays so under a
+writable directory), and the egress's socket. -/
+def binds (i : ConfineInput) : List Bind :=
+  [⟨i.proc, .proc⟩, ⟨i.dev, .dev⟩] ++ i.links.map (fun l => ⟨l.1, .link l.2⟩) ++ i.shared.map (fun p => ⟨p, .readOnly⟩) ++ [⟨i.copy, .readOnly⟩] ++
+    i.areas.map (fun w => ⟨i.copy ++ w, .writable⟩) ++ [⟨i.state, .writable⟩, ⟨i.tmp, .fresh⟩] ++
+    i.readOnly.map (fun f => ⟨i.copy ++ f, .readOnly⟩) ++ [⟨i.socket, .egress⟩]
+
+/-- The Landlock rules: reading beneath the shared paths, the copy, the socket and `/proc`, and
+writing beneath the writable directories, the state directory, `/tmp` and `/dev`. -/
+def rules (i : ConfineInput) : List Rule :=
+  i.shared.map (fun p => ⟨p, false⟩) ++ [⟨i.copy, false⟩] ++
+    i.areas.map (fun w => ⟨i.copy ++ w, true⟩) ++
+    [⟨i.state, true⟩, ⟨i.tmp, true⟩, ⟨i.socket, false⟩, ⟨i.proc, false⟩, ⟨i.dev, true⟩]
+
+/-- The variables, built from nothing of the worker's own: `HOME` and `TMPDIR`, the agent's
+state variables, the backend's, the credential's, `Pipeline(env=)`'s, the run's `CONTRAAGENT_*`
+and, last, the egress's. -/
+def env (i : ConfineInput) : List (String × String) :=
+  [("HOME", renderPath i.state), ("TMPDIR", renderPath i.tmp)] ++
+    (stateVariables i.agent).map (fun v => (v.1, renderPath (i.state ++ v.2))) ++
+    i.needs.env ++ i.credentialEnv ++ i.pipelineEnv ++ i.runEnv.filter (·.1.startsWith "CONTRAAGENT_") ++
+    egressEnv i.port
+
+/-- The names the egress lets through: the confinement's, the worker's and the route's. -/
+def names (i : ConfineInput) : List String :=
+  i.network ++ i.workerNetwork ++ i.needs.names
+
+/-- The plan, before `compile` checks it can be made. -/
+def plan (i : ConfineInput) : Plan where
+  binds := i.binds
+  rules := i.rules
+  seccomp := refusedCalls
+  names := i.names
+  env := i.env
+  namespaces := [.user, .mount, .pid, .net, .ipc, .uts]
+  fds := [0, 1, 2]
+  cwd := i.copy ++ i.workdir
+
+/-- The pairs of paths that must be apart: the launch's own paths, each of them and `/tmp`, each
+shared path and the worker's home, `/tmp` and every hidden path, and each hidden path and the
+launch's own paths. -/
+def pairs (i : ConfineInput) : List (HostPath × HostPath) :=
+  [(i.copy, i.state), (i.copy, i.socket), (i.state, i.socket)] ++ i.own.map (fun x => (x, i.tmp)) ++
+    i.shared.flatMap (fun s => ([i.home, i.tmp] ++ i.hidden).map fun x => (s, x)) ++
+    i.hidden.flatMap (fun h => i.own.map fun x => (h, x))
+
+/-- The pairs of paths of what a plan makes that is no path of the worker's host: each of
+`/proc`, `/dev` and the links, and the worker's home, `/tmp` and each shared path; `/proc` and
+`/dev`; and each link and `/proc` and `/dev`. -/
+def entryPairs (i : ConfineInput) : List (HostPath × HostPath) :=
+  i.entries.flatMap (fun e => ([i.home, i.tmp] ++ i.shared).map fun x => (e, x)) ++ [(i.proc, i.dev)] ++
+    i.links.flatMap (fun l => [(l.1, i.proc), (l.1, i.dev)])
+
+/-- A pair of paths placed so that a plan could show what it must not: a path of the launch not
+under the worker's home, a link and the path it leads to when that is under no shared path, or
+two paths that must be apart and are not. -/
+def misplaced (i : ConfineInput) : Option (HostPath × HostPath) :=
+  match i.own.find? (fun x => !i.home.isPrefixOf x) with
+  | some x => some (i.home, x)
+  | none =>
+    match i.links.find? (fun l => !i.shared.any (·.isPrefixOf l.2)) with
+    | some l => some l
+    | none => (i.pairs ++ i.entryPairs).find? (fun ab => !pathsApart ab.1 ab.2)
+
+/-- What a confinement lets the launch read on the worker's host: what is under a shared path,
+the copy (which holds only what the run sent), the state directory or the socket. -/
+def reads (i : ConfineInput) (p : HostPath) : Bool :=
+  (i.shared ++ i.own).any (·.isPrefixOf p)
+
+/-- What a confinement lets the launch write on the worker's host: what is under a writable
+directory of the copy or the state directory, and under no file shown read-only. -/
+def writes (i : ConfineInput) (p : HostPath) : Bool :=
+  (i.areas.any (fun w => (i.copy ++ w).isPrefixOf p) || i.state.isPrefixOf p) &&
+    !i.readOnly.any (fun f => (i.copy ++ f).isPrefixOf p)
+
+end ConfineInput
+
+/-- An access a process asks of a path: to read it, or to write it. -/
+structure Access where
+  path : HostPath
+  write : Bool
+  deriving DecidableEq, Repr
+
+/-- What a plan lets a launch do besides the paths of the worker's host: read under its new
+`/proc`, which shows its own PID namespace; read and write under its new `/dev`, which holds
+bubblewrap's devices alone; and read a link's name, which leads to a path under a shared one. -/
+def ConfineInput.systemPermits (i : ConfineInput) (a : Access) : Bool :=
+  (i.proc.isPrefixOf a.path && !a.write) || i.dev.isPrefixOf a.path ||
+    (!a.write && i.links.any (·.1.isPrefixOf a.path))
+
+/-- Whether a confinement lets a launch make an access: under `/tmp`, which is the launch's own,
+one under `/proc`, `/dev` or a link that `systemPermits`, or one it may read or write on the
+worker's host. -/
+def ConfineInput.permits (i : ConfineInput) (a : Access) : Bool :=
+  i.tmp.isPrefixOf a.path || i.systemPermits a || (if a.write then i.writes a.path else i.reads a.path)
+
+/-- Why a worker cannot make a plan: mechanisms it did not measure, or two paths placed so that
+the plan could show what it must not. -/
+inductive ConfineError where
+  | missing (mechanisms : List Mechanism)
+  | misplaced (a b : HostPath)
+  deriving DecidableEq, Repr
+
+/-- `compile(features, input)`: the plan of a launch, unless a mechanism it needs is not among
+those measured (it is not made weaker) or its paths are misplaced. -/
+def compile (features : List Mechanism) (i : ConfineInput) : Except ConfineError Plan :=
+  let missing := Mechanism.all.filter (fun m => !features.contains m)
+  if !missing.isEmpty then .error (.missing missing)
+  else
+    match i.misplaced with
+    | some ab => .error (.misplaced ab.1 ab.2)
+    | none => .ok i.plan
+
+/-! ## What a plan lets a process do -/
+
+/-- What a path shows under a list of mounts (`bwrap` mounts them in order): the last mount at
+the path or above it. A path no mount covers does not exist, unless a mount is under it: then
+it is a directory that holds the next name down. -/
+def view (binds : List Bind) (p : HostPath) : Option Bind :=
+  (binds.filter (·.path.isPrefixOf p)).getLast?
+
+/-- Whether a path exists under a list of mounts, as a mount's or as a directory above one. -/
+def present (binds : List Bind) (p : HostPath) : Bool :=
+  (view binds p).isSome || binds.any (p.isPrefixOf ·.path)
+
+/-- Whether a write at a path lands on the worker's host (not on a new file system, nor on a
+link's name). -/
+def reachesHost (binds : List Bind) (p : HostPath) : Bool :=
+  match view binds p with
+  | some b => b.mode.host
+  | none => false
+
+/-- Whether the mounts let an access through: a path that a mount shows, written only where the
+mount is writable or new (`/tmp`, `/proc`, `/dev`). -/
+def mountAllows (binds : List Bind) (a : Access) : Bool :=
+  match view binds a.path with
+  | some b => !a.write || b.mode == .writable || b.mode == .fresh || b.mode == .proc || b.mode == .dev
+  | none => false
+
+/-- Whether one Landlock layer lets an access through: one of its rules does. -/
+def layerAllows (rules : List Rule) (a : Access) : Bool :=
+  rules.any fun r => r.path.isPrefixOf a.path && (!a.write || r.writable)
+
+/-- What the kernel holds of a process of a launch: the mounts it sees, its Landlock layers
+(each restricts it further), the names its connections are judged by, and whether its PID
+namespace is its launch's own. -/
+structure Restriction where
+  binds : List Bind
+  layers : List (List Rule)
+  names : List String
+  pid : Bool
+
+/-- Whether a process may make an access: its mounts and each of its layers let it through. -/
+def Restriction.allows (r : Restriction) (a : Access) : Bool :=
+  mountAllows r.binds a && r.layers.all (layerAllows · a)
+
+/-- The restriction of a launch's first process, bubblewrap having made the mounts `made`. -/
+def Plan.root (pl : Plan) (made : List Bind) : Restriction where
+  binds := made
+  layers := [pl.rules]
+  names := pl.names
+  pid := pl.namespaces.contains .pid
+
+/-- Whether a plan lets a process make an access, as made. -/
+def Plan.allows (pl : Plan) (a : Access) : Bool :=
+  (pl.root pl.binds).allows a
+
+/-- The restrictions a process of a launch can have: its first process's, and a child's, which
+is its parent's with any layers added. -/
+inductive Descends (root : Restriction) : Restriction → Prop
+  | refl : Descends root root
+  | child {r : Restriction} (more : List (List Rule)) : Descends root r → Descends root { r with layers := r.layers ++ more }
+
+/-! ## The egress -/
+
+/-- An address the egress resolves a name to: four octets, or eight groups of sixteen bits. -/
+inductive Address where
+  | v4 (octets : List Nat)
+  | v6 (groups : List Nat)
+  deriving DecidableEq, Repr
+
+/-- A number written in parts of `width` values each, the first part the highest: the value of
+an IPv4 address's octets (`width` 256) or an IPv6 address's groups (`width` 0x10000); `none`
+when there are not `count` parts or one is out of range. -/
+def partsValue (width count : Nat) (parts : List Nat) : Option Nat :=
+  if parts.length == count && parts.all (· < width) then some (parts.foldl (fun acc x => acc * width + x) 0)
+  else none
+
+/-- Whether a value of `bits` bits is in a network, given by an address's parts and the length of
+its prefix. -/
+def inNetwork (width count bits : Nat) (value : Nat) (net : List Nat × Nat) : Bool :=
+  match partsValue width count net.1 with
+  | some start => value / 2 ^ (bits - net.2) == start / 2 ^ (bits - net.2)
+  | none => false
+
+/-- The IPv4 networks that are not global: this network, the private ones, the shared one
+(`100.64.0.0/10`, a carrier's and some clouds' metadata), loopback, link-local (the clouds'
+metadata among them), the protocol assignments, the documentation ones, the old 6to4 relay,
+the benchmarks', multicast, and the reserved ones with the broadcast address. -/
+def v4NotGlobal : List (List Nat × Nat) :=
+  [([0, 0, 0, 0], 8), ([10, 0, 0, 0], 8), ([100, 64, 0, 0], 10), ([127, 0, 0, 0], 8), ([169, 254, 0, 0], 16),
+   ([172, 16, 0, 0], 12), ([192, 0, 0, 0], 24), ([192, 0, 2, 0], 24), ([192, 88, 99, 0], 24),
+   ([192, 168, 0, 0], 16), ([198, 18, 0, 0], 15), ([198, 51, 100, 0], 24), ([203, 0, 113, 0], 24),
+   ([224, 0, 0, 0], 4), ([240, 0, 0, 0], 4)]
+
+/-- The IPv6 networks under the global unicast one (`2000::/3`) that are not global: the IETF's
+protocol assignments (Teredo among them), the documentation ones, and 6to4. -/
+def v6NotGlobal : List (List Nat × Nat) :=
+  [([0x2001, 0, 0, 0, 0, 0, 0, 0], 23), ([0x2001, 0xdb8, 0, 0, 0, 0, 0, 0], 32), ([0x2002, 0, 0, 0, 0, 0, 0, 0], 16),
+   ([0x3fff, 0, 0, 0, 0, 0, 0, 0], 20)]
+
+/-- Whether four octets are a global IPv4 address: an address, in no network of `v4NotGlobal`. -/
+def v4Global (octets : List Nat) : Bool :=
+  match partsValue 256 4 octets with
+  | some v => !v4NotGlobal.any (inNetwork 256 4 32 v)
+  | none => false
+
+/-- Whether eight groups are a global IPv6 address: an address under `2000::/3`, in no network of
+`v6NotGlobal`. Every other one is not: loopback, unspecified, unique-local (`fc00::/7`, AWS's
+metadata among them), link-local, multicast, and the reserved ones, the IPv4-compatible and
+the local NAT64 (`64:ff9b:1::/48`) among them. -/
+def v6Global (groups : List Nat) : Bool :=
+  match partsValue 0x10000 8 groups with
+  | some v => inNetwork 0x10000 8 128 v ([0x2000, 0, 0, 0, 0, 0, 0, 0], 3) && !v6NotGlobal.any (inNetwork 0x10000 8 128 v)
+  | none => false
+
+/-- The IPv4 address that an IPv6 address carries and stands for: an IPv4-mapped one
+(`::ffff:0:0/96`) and one of NAT64's well-known prefix (`64:ff9b::/96`). -/
+def Address.embedded : Address → Option (List Nat)
+  | .v6 [0, 0, 0, 0, 0, 0xffff, h, l] => some [h / 256, h % 256, l / 256, l % 256]
+  | .v6 [0x64, 0xff9b, 0, 0, 0, 0, h, l] => some [h / 256, h % 256, l / 256, l % 256]
+  | _ => none
+
+/-- Whether the egress refuses an address whatever its name (`refused_address`): one of the
+worker host's own (`own`), one that is not global, or one that carries an IPv4 address
+(`Address.embedded`) that is one of `own` or not global; and no address. -/
+def refusedAddress (own : List Address) (a : Address) : Bool :=
+  own.contains a ||
+    match a.embedded, a with
+    | some v, _ => own.contains (.v4 v) || !v4Global v
+    | none, .v4 o => !v4Global o
+    | none, .v6 g => !v6Global g
+
+/-- Whether a name of the egress's list covers a name asked for: `*` covers every name, `*.x`
+every name under `x`, and any other the name itself. -/
+def nameMatches (pattern name : String) : Bool :=
+  pattern == "*" || pattern == name ||
+    match pattern.toList with
+    | '*' :: '.' :: rest => ('.' :: rest).isSuffixOf name.toList
+    | _ => false
+
+/-- An entry of the egress's list, split into the name it covers and the port it names:
+`name:port`, the port in decimal digits, names one; any other entry is a name alone. -/
+def splitEntry (entry : String) : String × Option Nat :=
+  match entry.splitOn ":" with
+  | [name, port] =>
+    if !port.isEmpty && port.toList.all Char.isDigit then
+      (name, some (port.toList.foldl (fun acc c => acc * 10 + (c.toNat - '0'.toNat)) 0))
+    else (entry, none)
+  | _ => (entry, none)
+
+/-- A request to the egress: `CONNECT name:port`, an HTTP request with an absolute URI, or
+anything else. -/
+inductive EgressAsk where
+  | connect (name : String) (port : Nat)
+  | http (name : String) (port : Nat)
+  | other
+  deriving DecidableEq, Repr
+
+/-- The name a request asks for. -/
+def EgressAsk.name? : EgressAsk → Option String
+  | .connect name _ => some name
+  | .http name _ => some name
+  | .other => none
+
+/-- The port an entry of the egress's list allows for a request when it names none: 443 for
+`CONNECT` (HTTPS), 80 for plain HTTP. -/
+def EgressAsk.usualPort : EgressAsk → Nat
+  | .connect _ _ => 443
+  | .http _ _ => 80
+  | .other => 0
+
+/-- The port a request asks for. -/
+def EgressAsk.port : EgressAsk → Nat
+  | .connect _ port => port
+  | .http _ port => port
+  | .other => 0
+
+/-- Whether an entry of the egress's list lets a request for `name` through: the entry's name
+covers it, and the request asks for the port the entry names, or, when it names none, for the
+usual port of the request (`EgressAsk.usualPort`). -/
+def entryAllows (entry : String) (ask : EgressAsk) (name : String) : Bool :=
+  let (pattern, port) := splitEntry entry
+  nameMatches pattern name && ask.port == port.getD ask.usualPort
+
+/-- Why the egress refused a request (`403`): not a request it takes, a name not listed at the
+port asked for, a name that resolves to nothing, or one with an address it refuses. -/
+inductive EgressRefusal where
+  | method
+  | name
+  | unresolved
+  | address
+  deriving DecidableEq, Repr
+
+/-- What the egress answers: it connects to the addresses, or refuses. -/
+inductive EgressAnswer where
+  | pass (addresses : List Address)
+  | refused (why : EgressRefusal)
+  deriving DecidableEq, Repr
+
+/-- `Egress.decide(ask)`: a request for a name and port an entry of the list allows
+(`entryAllows`), whose name resolves to addresses none of which it refuses, is passed to those
+addresses; any other is refused. The egress resolves the name itself (`resolve`): inside, no
+name can be resolved. -/
+def egress (names : List String) (own : List Address) (resolve : String → List Address) (ask : EgressAsk) :
+    EgressAnswer :=
+  match ask.name? with
+  | none => .refused .method
+  | some name =>
+    if !names.any (entryAllows · ask name) then .refused .name
+    else if (resolve name).isEmpty then .refused .unresolved
+    else if (resolve name).any (refusedAddress own) then .refused .address
+    else .pass (resolve name)
+
+/-! ## The canary and a worker's hello -/
+
+/-- One item the canary checks, the mechanism that answers it, and the outcomes it passes with
+(`ok` for one that must work). -/
+structure Probe where
+  item : Nat
+  mechanism : Mechanism
+  expected : List String
+  deriving DecidableEq, Repr
+
+/-- The canary's items: a write, a rename and a `stat` that the mounts refuse, a writable
+directory, a write only Landlock refuses, the egress's listed and unlisted names, a direct
+connection and an abstract socket that the network namespace refuses, a signal to the worker
+that the PID namespace refuses, a user namespace that cannot be made, `no_new_privs` and the
+filter, a refused system call, the descriptors and variables, and, seen from outside, the end
+of every process at the kill and the read-only files unchanged. -/
+def probes : List Probe :=
+  [⟨1, .mount, ["EROFS"]⟩, ⟨2, .mount, ["EBUSY"]⟩, ⟨3, .mount, ["ENOENT"]⟩, ⟨4, .mount, ["ok"]⟩,
+    ⟨5, .landlock, ["EACCES"]⟩, ⟨6, .egress, ["ok"]⟩, ⟨7, .egress, ["403"]⟩, ⟨8, .network, ["ENETUNREACH"]⟩,
+    ⟨9, .network, ["ECONNREFUSED"]⟩, ⟨10, .pid, ["ESRCH"]⟩, ⟨11, .userns, ["ENOSPC"]⟩,
+    ⟨12, .seccomp, ["ok"]⟩, ⟨13, .seccomp, ["EPERM"]⟩, ⟨14, .session, ["ok"]⟩, ⟨15, .pid, ["ok"]⟩,
+    ⟨16, .mount, ["ok"]⟩]
+
+/-- Whether an item passed: the canary reported an outcome for it, one of those it passes with.
+An item with no outcome (the canary timed out, ended or wrote what cannot be read) and an
+outcome not expected (an errno not known) fail. -/
+def Probe.passes (seen : List (Nat × String)) (pr : Probe) : Bool :=
+  match seen.lookup pr.item with
+  | some outcome => pr.expected.contains outcome
+  | none => false
+
+/-- What the worker found of bubblewrap on its `PATH`. -/
+inductive Bwrap where
+  | missing
+  | setuid
+  | found
+  deriving DecidableEq, Repr
+
+/-- What a worker's hello says of its confinement: its operating system, bubblewrap, whether it
+runs as root (its effective user is 0, `root`), and each item's outcome in the canary. -/
+structure Hello where
+  os : String
+  bwrap : Bwrap
+  root : Bool
+  canary : List (Nat × String)
+  deriving DecidableEq, Repr
+
+/-- Why a worker does not confine. -/
+inductive Unconfining where
+  | notLinux (os : String)
+  | noBwrap (seen : Bwrap)
+  | root
+  | canaryFailed (item : Nat)
+  deriving DecidableEq, Repr
+
+/-- Why the worker does not confine: an operating system other than Linux, bubblewrap missing
+or setuid, a worker that runs as root (a launch's user would be root on the worker's host, and
+read what only root may), or the first item of the canary that failed; `none` when it
+confines. -/
+def Hello.why (h : Hello) : Option Unconfining :=
+  if h.os != "linux" then some (.notLinux h.os)
+  else if h.bwrap != .found then some (.noBwrap h.bwrap)
+  else if h.root then some .root
+  else (probes.find? (fun pr => !pr.passes h.canary)).map (fun pr => .canaryFailed pr.item)
+
+/-- Whether a worker confines launches. -/
+def Hello.confines (h : Hello) : Bool :=
+  h.why.isNone
+
+/-- The mechanisms the worker measured: on Linux with bubblewrap, each one whose items all
+passed. -/
+def Hello.features (h : Hello) : List Mechanism :=
+  if h.os == "linux" && h.bwrap == .found then
+    Mechanism.all.filter fun m => probes.all fun pr => pr.mechanism != m || pr.passes h.canary
+  else []
+
+/-- A name the egress of the canary answers itself, connecting nowhere. -/
+def canaryName : String := "canary.contraagent.invalid"
+
+/-- The canary's input: the worker's own paths, with one writable directory, a read-only file
+in it, and the canary's name. -/
+def ConfineInput.canary (i : ConfineInput) : ConfineInput :=
+  { i with write := [["w"]], outputs := [], readOnly := [["w", "r"]], network := [canaryName] }
+
+/-- The canary's plan: its input's, with one more directory writable by the mounts that no
+Landlock rule lets it write (item 5). -/
+def Plan.probe (pl : Plan) (dir : HostPath) : Plan :=
+  { pl with binds := pl.binds ++ [⟨dir, .writable⟩] }
+
+/-- A kind of rule a plan uses. -/
+inductive RuleKind where
+  | hidden
+  | readOnly
+  | writable
+  | rebind
+  | fresh
+  | landlock
+  | seccomp
+  | egress
+  deriving DecidableEq, Repr
+
+/-- The kinds of rule a plan uses: what it hides (always: the root is empty), a read-only
+mount, a writable one, a read-only mount under a writable one, a new file system, Landlock,
+seccomp and the egress's socket. -/
+def Plan.kinds (pl : Plan) : List RuleKind :=
+  [RuleKind.hidden] ++
+    (if pl.binds.any (·.mode == .readOnly) then [RuleKind.readOnly] else []) ++
+    (if pl.binds.any (·.mode == .writable) then [RuleKind.writable] else []) ++
+    (if pl.binds.any (fun b => b.mode == .readOnly &&
+        pl.binds.any (fun w => w.mode == .writable && w.path.isPrefixOf b.path)) then [RuleKind.rebind] else []) ++
+    (if pl.binds.any (·.mode == .fresh) then [RuleKind.fresh] else []) ++
+    (if pl.rules.isEmpty then [] else [RuleKind.landlock]) ++
+    (if pl.seccomp.isEmpty then [] else [RuleKind.seccomp]) ++
+    (if pl.binds.any (·.mode == .egress) then [RuleKind.egress] else [])
+
+/-- The items of the canary that check a kind of rule. -/
+def RuleKind.items : RuleKind → List Nat
+  | .hidden => [3]
+  | .readOnly => [1, 16]
+  | .writable => [4]
+  | .rebind => [2]
+  | .fresh => [4]
+  | .landlock => [5]
+  | .seccomp => [12, 13]
+  | .egress => [6, 7]
+
+/-! ## What starts a confined launch -/
+
+/-- Why a worker refuses a confined launch (`ended` with `launch_failed`, not retried): it does
+not confine, or it cannot make the launch's plan. -/
+inductive Refusal where
+  | unverified (why : Unconfining)
+  | plan (error : ConfineError)
+  deriving DecidableEq, Repr
+
+/-- `prepare(hello, input)` of the worker: the plan of a confined launch, only when the
+worker's canary passed and the plan can be made with the mechanisms it measured. -/
+def prepare (hello : Hello) (i : ConfineInput) : Except Refusal Plan :=
+  match hello.why with
+  | some why => .error (.unverified why)
+  | none =>
+    match compile hello.features i with
+    | .ok pl => .ok pl
+    | .error e => .error (.plan e)
+
+/-- Whether the run sends a launch on a connection whose worker said `hello`: a confined launch
+only to a worker that confines. -/
+def admits (hello : Hello) (confined : Bool) : Bool :=
+  !confined || hello.confines
+
+/-! ## What the run sends a worker -/
+
+/-- A path's segments, without the empty ones and `.`. -/
+def relSegments (path : String) : List String :=
+  (path.splitOn "/").filter fun s => s != "" && s != "."
+
+/-- Whether a path of the working directory is a directory's or under it. -/
+def underDir (dir path : String) : Bool :=
+  (relSegments dir).isPrefixOf (relSegments path)
+
+/-- `sends(path)`: whether the run sends a worker a file of the working directory for a launch
+of a confined kind: one that a `read` pattern matches (`readMatches`) or that is under a
+`write` directory, and that the worker's `exclude` does not leave out; or one the launch needs
+(the call file, the input files it names, the plugin and the settings). -/
+def sends (readMatches excluded : String → Bool) (c : Confinement) (needed : List String) (path : String) : Bool :=
+  ((readMatches path || c.write.any (underDir · path)) && !excluded path) || needed.contains path
+
+/-- The working directory as the run sends it: the files it sends, and no other. -/
+def copyOf (readMatches excluded : String → Bool) (c : Confinement) (needed : List String) (dir : Dir) : Dir :=
+  fun path => if sends readMatches excluded c needed path then dir path else none
+
+/-! ## What `contraagent check` and the run's start refuse -/
+
+/-- A kind as the check reads it: its confinement, its worker (`none`: this host), the routes
+of its failover chain and its `changes` patterns. -/
+structure KindSpec where
+  name : String
+  confinement : Option Confinement
+  worker : Option String
+  routes : List Route
+  changes : List String
+  deriving Repr
+
+/-- What the check asks of a route: whether its coding agent can run it confined
+(`Backend.confined` answers for it, with its route's names), and the types of the credential it
+launches with (a pool's members' types). -/
+structure RouteFacts where
+  confinable : Route → Bool
+  types : Route → List String
+
+/-- The credential types a confined kind may launch with: a secret the worker passes, or a login of
+the worker's (`subscription`, and `ambient`, the worker's own), of which the launch gets a copy
+that the worker writes back only as `settleLogin` says. Any other (`workload_identity`, the
+worker host's own identity) is refused. -/
+def acceptedCredentials : List String :=
+  ["api_key", "oauth_token", "gateway", "bedrock", "vertex", "subscription", "ambient"]
+
+/-- A directory of the working directory, as the segments of a pattern that spells it. -/
+def literalParts (dir : String) : List RawPart :=
+  (relSegments (dir.replace "\\" "/")).map fun seg => .name (seg.toList.map .lit)
+
+/-- Whether everything a pattern covers is under a directory: its first segments spell the
+directory. -/
+def withinDir (pattern dir : String) : Bool :=
+  (literalParts dir).isPrefixOf (rawParts pattern)
+
+/-- The characters a pattern's segment spells when it holds characters only. -/
+def literalChars : List RawTok → Option (List Char)
+  | [] => some []
+  | .lit c :: rest => (literalChars rest).map (c :: ·)
+  | _ :: _ => none
+
+/-- Whether a pattern's segment is a git directory's name (`gitName`), spelled in characters
+only. -/
+def gitPart : RawPart → Bool
+  | .name tokens => (literalChars tokens).any fun cs => gitName (String.ofList cs)
+  | .globstar => false
+
+/-- Whether a pattern may cover `.git` or a file under it, in any case, or names a git
+directory's in a segment (`gitName`, the write-back's rule). -/
+def coversGit (pattern : String) : Bool :=
+  meet (parse pattern) (parse ".git") || (rawParts pattern).any gitPart
+
+/-- Whether a kind's patterns leave a git directory out: `!` and a git directory's name
+(`gitName`, the write-back's rule: `.git` in any case among them), alone or with `/**`. -/
+def keepsGitOut (changes : List String) : Bool :=
+  changes.any fun p =>
+    match p.toList with
+    | '!' :: rest =>
+      match rawParts (String.ofList rest) with
+      | [part] => gitPart part
+      | [part, .globstar] => gitPart part
+      | _ => false
+    | _ => false
+
+/-- What the check refuses. -/
+inductive Problem where
+  | here (kind : String)
+  | unconfinable (kind : String) (route : String × String × String)
+  | unaccepted (kind : String) (credential : String) (type : String)
+  | outside (kind : String) (pattern : String)
+  | git (kind : String) (pattern : String)
+  | mixed (worker : String) (kind : String)
+  | unverified (worker : String) (why : Unconfining)
+  deriving DecidableEq, Repr
+
+/-- The problems of a kind under its confinement `c`: that it runs on this host, each route
+that cannot run confined, each credential type not accepted, each `changes` pattern under no
+`write` directory, and, unless `.git` is left out, each pattern that may cover it. -/
+def KindSpec.problemsUnder (facts : RouteFacts) (k : KindSpec) (c : Confinement) : List Problem :=
+  (if k.worker.isNone then [Problem.here k.name] else []) ++
+    (k.routes.filter (!facts.confinable ·)).map (fun r => Problem.unconfinable k.name r.identity) ++
+    k.routes.flatMap (fun r => ((facts.types r).filter (!acceptedCredentials.contains ·)).map
+      (Problem.unaccepted k.name r.credential)) ++
+    ((covering k.changes).filter (fun p => !c.write.any (withinDir p))).map (Problem.outside k.name) ++
+    (if keepsGitOut k.changes then [] else ((covering k.changes).filter coversGit).map (Problem.git k.name))
+
+/-- The problems of one kind: none without a confinement. -/
+def KindSpec.problems (facts : RouteFacts) (k : KindSpec) : List Problem :=
+  match k.confinement with
+  | none => []
+  | some c => k.problemsUnder facts c
+
+/-- The worker of a kind without a confinement, when a kind with one names it too. -/
+def KindSpec.sharedWorker (ks : List KindSpec) (t : KindSpec) : Option String :=
+  match t.confinement, t.worker with
+  | none, some w => if ks.any (fun s => s.worker == some w && s.confinement.isSome) then some w else none
+  | _, _ => none
+
+/-- A kind without a confinement on a worker that also runs a kind with one. -/
+def mixedProblems (ks : List KindSpec) : List Problem :=
+  ks.filterMap fun t => (t.sharedWorker ks).map (Problem.mixed · t.name)
+
+/-- `contraagent check`'s refusals of confinement. -/
+def checkProblems (facts : RouteFacts) (ks : List KindSpec) : List Problem :=
+  ks.flatMap (KindSpec.problems facts) ++ mixedProblems ks
+
+/-- The workers that a kind with a confinement names. -/
+def confinedWorkers (ks : List KindSpec) : List String :=
+  (ks.filterMap fun k => if k.confinement.isSome then k.worker else none).eraseDups
+
+/-- The run's start: the check's refusals, and each worker a confined kind names that does not
+confine, by its hello (`hello`). -/
+def startProblems (facts : RouteFacts) (ks : List KindSpec) (hello : String → Hello) : List Problem :=
+  checkProblems facts ks ++ (confinedWorkers ks).filterMap fun w => (hello w).why.map (Problem.unverified w)
+
+/-! ## A launch's copy of its login
+
+A launch on a login of the worker's (`subscription`, `ambient`) gets a copy of the login file in
+its state directory, and its coding agent may refresh it there. After the launch, the worker
+writes the copy back over its own login only when the copy changed into a login that names the
+same account as the worker's and is newer; otherwise it keeps its own and records why. The
+worker reads the copy through no link the launch left, and reads, decides and replaces its own
+login under a lock, so `settleLogin` is one step. -/
+
+/-- What a login file of a coding agent names, as its backend reads it (`Backend.read_login`): the
+account it signs in as (none when the file names none) and when it was last refreshed or
+expires, which a refresh makes later. -/
+structure Login where
+  account : Option String
+  fresh : Int
+  deriving DecidableEq, Repr
+
+/-- A launch's copy of its login after the launch, as the worker reads it: not a regular file it
+reads (`unfit`: missing, a link, a FIFO or a device, or longer than it takes), as the worker
+placed it, changed into no login of the coding agent (`malformed`), or changed into a login. -/
+inductive LoginCopy where
+  | unfit
+  | unchanged
+  | malformed
+  | login (login : Login)
+  deriving DecidableEq, Repr
+
+/-- What the worker does with a launch's copy of its login: writes it back (`written`), has
+nothing to write (`unchanged`), or keeps its own login, because the copy is `unfit` or
+`malformed`, its own is no longer a login (`source`), one of the two names no account
+(`unnamed`), the copy names another account (`otherAccount`), or the copy is not newer
+(`notNewer`). -/
+inductive LoginOutcome where
+  | written
+  | unchanged
+  | unfit
+  | malformed
+  | source
+  | unnamed
+  | otherAccount
+  | notNewer
+  deriving DecidableEq, Repr
+
+/-- The decision on a launch's copy of its login (`login_write_back`), given the worker's own login
+as it reads it now (`source`, none when it is not a login). -/
+def loginWriteBack (source : Option Login) : LoginCopy → LoginOutcome
+  | .unfit => .unfit
+  | .unchanged => .unchanged
+  | .malformed => .malformed
+  | .login c =>
+    match source with
+    | none => .source
+    | some s =>
+      match s.account, c.account with
+      | some a, some b => if a = b then (if s.fresh < c.fresh then .written else .notNewer) else .otherAccount
+      | _, _ => .unnamed
+
+/-- The copy as the worker finds it: its content (none when it is not a regular file the worker
+reads), against the content the worker placed, read by `parse` (`Backend.read_login`). -/
+def LoginCopy.of {α : Type} [DecidableEq α] (parse : α → Option Login) (placed : α) : Option α → LoginCopy
+  | none => .unfit
+  | some c => if c = placed then .unchanged else ((parse c).map .login).getD .malformed
+
+/-- The write-back of a launch's copy of its login (`settle_login`): the worker's login after it
+(none when it has none) and the outcome. `source` is the content of the worker's login, `placed`
+the content of the copy it placed, and `copy` the content it reads back. -/
+def settleLogin {α : Type} [DecidableEq α] (parse : α → Option Login) (placed : α) (source copy : Option α) :
+    Option α × LoginOutcome :=
+  match loginWriteBack (source.bind parse) (LoginCopy.of parse placed copy) with
+  | .written => (copy, .written)
+  | o => (source, o)
+
+end Contraagent

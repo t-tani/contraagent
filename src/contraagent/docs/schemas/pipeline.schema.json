@@ -154,6 +154,43 @@
       "title": "Bedrock",
       "type": "object"
     },
+    "ConfinementTable": {
+      "additionalProperties": false,
+      "description": "`[tasks.<kind>.confinement]`: what the kind's coding agent may read, write and connect to;\na worker confines each of its launches to it. Each key replaces the declaration's\n(`agent_task(confinement=)`).",
+      "properties": {
+        "_comment": {
+          "description": "a comment; never read",
+          "title": "Comment"
+        },
+        "read": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "the files of the working directory shown read-only, patterns as `changes` reads them",
+          "title": "Read"
+        },
+        "write": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "the directories of the working directory shown writable",
+          "title": "Write"
+        },
+        "network": {
+          "items": {
+            "pattern": "^(\\*|(\\*\\.)?[a-z0-9_-]+(\\.[a-z0-9_-]+)*)(:[0-9]{1,5})?$",
+            "type": "string"
+          },
+          "type": "array",
+          "description": "the names a launch may connect to besides its route's: a DNS name, *. and one, or *; HTTPS at port 443 and HTTP at 80, or at the port that name:port gives",
+          "title": "Network"
+        }
+      },
+      "title": "ConfinementTable",
+      "type": "object"
+    },
     "DefaultsTable": {
       "additionalProperties": false,
       "description": "`[defaults]`: run-wide routing, and what every kind without its own takes.",
@@ -618,6 +655,9 @@
           "description": "the failover chain; block order is hop order",
           "title": "Fallbacks"
         },
+        "confinement": {
+          "$ref": "#/$defs/ConfinementTable"
+        },
         "disallowed_tools": {
           "items": {
             "type": "string"
@@ -878,6 +918,23 @@
           "type": "array",
           "description": "the paths of a task's working directory its copies leave out, patterns as a task's `changes`",
           "title": "Exclude"
+        },
+        "read": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "absolute paths of the worker's host every confined launch sees read-only, besides its confinement's",
+          "title": "Read"
+        },
+        "network": {
+          "items": {
+            "pattern": "^(\\*|(\\*\\.)?[a-z0-9_-]+(\\.[a-z0-9_-]+)*)(:[0-9]{1,5})?$",
+            "type": "string"
+          },
+          "type": "array",
+          "description": "the names every confined launch may connect to, besides its confinement's",
+          "title": "Network"
         },
         "grace_s": {
           "minimum": 0,

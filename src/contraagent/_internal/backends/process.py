@@ -9,6 +9,10 @@ launches it makes (`stopped_by`), and once the mark is set, `run_process` refuse
 start a process and stops the group of the one it runs, within a second, as it stops
 one past its deadline. A backend that runs its process without `run_process` asks
 `stop_requested()` itself.
+
+A launch may also start under a wrapper: a worker that confines a launch starts each process
+the launch makes inside its confinement (`wrapped_by`), and `run_process` starts the command
+the wrapper gives in place of the launch's own.
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ import sys
 import threading
 import time
 from collections.abc import Generator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -108,6 +113,59 @@ def stop_requested() -> bool:
     """Whether the mark of the launches this thread makes is set (`stopped_by`)."""
     mark = _stop_mark.get()
     return mark is not None and mark.is_set()
+
+
+@dataclass(frozen=True)
+class Wrapped:
+    """A command as a wrapper starts it: its command line, its variables, and the descriptors it
+    is given, which `run_process` closes once it started."""
+
+    argv: list[str]
+    env: dict[str, str]
+    fds: tuple[int, ...] = field(default=())
+
+
+class Wrap(Protocol):
+    """How the launches of a block start (`wrapped_by`): the command that runs `argv` with the
+    variables `env` in the directory `cwd`."""
+
+    def __call__(self, argv: list[str], env: dict[str, str], cwd: Path, /) -> Wrapped: ...
+
+
+#: The wrapper of the launches this thread makes (`wrapped_by`).
+_wrap: contextvars.ContextVar[Wrap | None] = contextvars.ContextVar("contraagent_launch_wrap", default=None)
+
+
+@contextlib.contextmanager
+def wrapped_by(wrap: Wrap) -> Generator[None]:
+    """The processes the launches made in the block start as `wrap` gives them."""
+    token = _wrap.set(wrap)
+    try:
+        yield
+    finally:
+        _wrap.reset(token)
+
+
+#: The state directory of the confined launch this thread makes (`confined_in`).
+_confined_state: contextvars.ContextVar[Path | None] = contextvars.ContextVar("contraagent_confined_state", default=None)
+
+
+@contextlib.contextmanager
+def confined_in(state: Path) -> Generator[None]:
+    """The launches made in the block are confined, with `state` as their state directory: the
+    one writable directory of the worker's host they see besides their copy, where a backend
+    puts the files it makes for a launch (`Backend.scratch`) and which is their `HOME`."""
+    token = _confined_state.set(state)
+    try:
+        yield
+    finally:
+        _confined_state.reset(token)
+
+
+def confined_state() -> Path | None:
+    """The state directory of the confined launch this thread makes (`confined_in`); None when it
+    is not confined."""
+    return _confined_state.get()
 
 
 class Sink(Protocol):
@@ -263,19 +321,26 @@ def run_process(
     if stop_requested():
         raise LaunchError(STOPPED)
     since = live_processes.epoch()
+    wrap = _wrap.get()
+    command = commands.resolve(argv, env.get("PATH"))
+    started = Wrapped(command, env) if wrap is None else wrap(command, env, Path(launch.cwd))
     try:
         proc = subprocess.Popen(
-            commands.resolve(argv, env.get("PATH")),
+            started.argv,
             cwd=launch.cwd,
-            env=env,
+            env=started.env,
             stdin=subprocess.PIPE if via_stdin(launch) else subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             bufsize=0,
+            pass_fds=started.fds,
             **groups.popen_options(),
         )
     except OSError as exc:
         raise spawn_error(exc) from exc
+    finally:
+        for fd in started.fds:
+            os.close(fd)
     if not live_processes.register(proc, since=since, task=launch.label):  # stopped already; waited for here
         _terminate(proc)
         for pipe in (proc.stdin, proc.stdout, proc.stderr):

@@ -44,6 +44,192 @@ Every hop of the kind's failover chain runs on its worker: a hop changes the cod
 the model or the credential, never the host. A run checks the kind's worker when it routes
 the kind, and refuses a kind that names a worker with no `[workers.<name>]` table.
 
+## Confine a kind
+
+A kind's confinement lists what its coding agent may read, write and connect to. Whatever
+it does not list does not exist for the agent, and a worker confines each launch of the
+kind to it, with every process the launch starts. It has three keys:
+
+- `read`: the files of the working directory shown read-only, patterns as `changes` reads
+  them (`"tests/**"`, `"!tests/fixtures/secrets/**"`).
+- `write`: the directories of the working directory shown writable, relative, with no `..`.
+- `network`: the names a launch may connect to besides those its route uses: a DNS name,
+  `*.` and a name for every name under it, or `*` for any name. A name allows HTTPS at port
+  443 and plain HTTP at port 80; `name:port` (`"git.example.com:8443"`) allows that port
+  instead.
+
+`agent_task(..., confinement=Confinement(read=[...], write=[...], network=[...]))` declares
+it, and `[tasks.<kind>.confinement]` in the config outranks the declaration key by key.
+`Confinement()` with no key is the narrowest: the agent sees no file of the working
+directory, writes only its output and connects only to its route's names. A worker's
+`read`, paths of its host, and `network` add to the confinement of every launch it runs.
+`examples/reference/pipeline.toml` shows each key.
+
+`contraagent check`, and the run's start, refuse a kind with a confinement:
+
+- that has no worker: only a worker confines a launch;
+- that has a route whose coding agent cannot run confined (`Backend.confined`): Claude Code
+  and Codex run confined; the other coding agents do not yet;
+- that has a route whose credential is of type `workload_identity`: it is the worker host's
+  own identity, which no launch sees;
+- whose `changes` pattern is under no `write` directory, as its agent could not make such
+  a change;
+- whose `changes` patterns may cover `.git` and do not leave it out with `"!.git"` or
+  `"!.git/**"`, as what a launch writes there would run outside the confinement later.
+
+The write-back holds to the same rule for every path. When a launch of a kind with a
+confinement changed a path that goes into a git directory, at any depth, the hop fails and
+nothing of it is written back; the error names the paths. A git directory is `.git` in every
+form that some host reads as `.git`, as git itself checks a path: in any case (`.GIT`), with
+dots or spaces at its end (`.git.`), as the short name `GIT~1`, and with the code points that
+macOS leaves out of a name (U+200C and the like).
+
+They also refuse a worker that runs both kinds with a confinement and kinds without one.
+The run's start then starts each worker that a kind with a confinement names, before any
+launch, and refuses the run when the worker's hello does not say that it confines. A launch
+of such a kind that reaches a worker that does not confine ends `launch_failed`, not
+retried, with the reason.
+
+A worker confines on Linux, as a user other than root, with bubblewrap (`bwrap`, not setuid)
+on its `PATH`, user namespaces that it may make, and Landlock ABI 2 or later (Linux 5.19). A
+worker that runs as root does not confine: inside, a launch's user would be root of the
+worker's host, with each of its files that the plan shows. Before its hello, it
+runs a canary: a child started as a confined launch is, which tries what a confinement
+refuses and what it allows. Its hello says that it confines only when each item gave what
+it should, and the run's refusal names the first item that did not. The worker's directory
+must not be under `/tmp`, as each launch sees a new `/tmp` of its own: set `XDG_CACHE_HOME`
+in its command when the cache of its user is there.
+
+A confined launch runs in bubblewrap, in new namespaces, over an empty root. It sees the
+system directories of the worker's host, the worker's Python and contraagent, the coding
+agent's install, the worker's `read` and its copy read-only; its `write` directories, the
+directory of its output and a state directory of its own (its `HOME`) writable; and a new
+`/tmp`. Before the coding agent starts, contraagent applies Landlock rules to the same paths
+and a seccomp filter, and checks both. The launch reaches the network only through its
+egress, an HTTP proxy that the worker runs for it, which lets through the names of
+`network`, the worker's and the route's, each at its port, and refuses every address that is
+not global: an address of the worker's host, a private, shared (`100.64.0.0/10`), loopback,
+link-local, unique-local (`fc00::/7`), multicast or reserved one, and an IPv6 address that
+carries such an IPv4 address (IPv4-mapped, NAT64). A cloud's metadata address is among
+them. Every process the agent starts stays inside, and ends when the
+launch ends.
+
+The launch's row of `launches.jsonl` holds its `confinement`: a digest of what the worker
+enforced, whether the confinement held, and the requests its egress refused, with the
+egress's log on the worker's host. Its hop in `journal.jsonl` holds the counts and the first
+requests refused (`Hop.confinement`), which the monitor shows under the task's output. A
+confinement that did not hold ends the launch `launch_failed`, not retried, and nothing of it
+comes back. When the content of a file the launch could not write changed at its path, the
+worker confines no other launch. A launch that moved such a file, by renaming a directory
+above it, broke only its own copy: it fails, and the worker goes on. The worker reads and
+writes what a launch wrote (its state directory, its `write` directories, its output) through
+no symbolic link the launch left there, and a launch that left one in the worker's way fails.
+
+### Claude Code and Codex inside a confinement
+
+A confined launch's coding agent sees its own install read-only: for Claude Code,
+`~/.local/bin/claude` and the version it leads to; for Codex, the `codex` script, its npm
+package with the native program, and `node`. Its `PATH` names their directories and the
+system's. Its state directory is its `HOME` and its config directory (`CLAUDE_CONFIG_DIR`,
+`CODEX_HOME`), made for the copy and removed with it, so the rounds that resume a session
+find it. The files the backend writes for a launch (a system prompt, an output schema, the
+links to a plugin's skills) are in the state directory too.
+
+Its variables are built from nothing of the worker's: those above, the coding agent's own
+(Claude Code gets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `DISABLE_AUTOUPDATER=1`),
+the credential's, `Pipeline(env=)`'s, the run's `CONTRAAGENT_*` and the egress's. The worker
+reads the credential's secrets from its own variables, as for any launch on it, and passes
+only those; a `vertex` key file is copied into the state directory.
+
+A launch on a login, `subscription` or `ambient`, gets a copy of the login's file in its state
+directory, owner-only. For Claude Code it is `.credentials.json` from the subscription's
+`config_dir`, else from the worker's `CLAUDE_CONFIG_DIR` or `~/.claude`. For Codex it is
+`auth.json` from the `config_dir`, else from the worker's `CODEX_HOME` or `~/.codex`. On
+`ambient` the launch gets the worker's own login file and none of the worker's variables. A
+worker that has no such file refuses the launch.
+
+The coding agent may refresh its copy during the launch. When the launch ends, the worker writes
+the copy back over its own login only when the copy is a login of that coding agent, names the
+same account as the worker's login, and is newer:
+
+| Coding agent | Account | Newer |
+|---|---|---|
+| Claude Code | `claudeAiOauth.accountUuid` | a later `claudeAiOauth.expiresAt` |
+| Codex | `tokens.account_id` with the `email` of `tokens.id_token` | a later `last_refresh` |
+
+The worker reads the copy through no link the launch left. Then, under a lock on the directory
+of its own login that every worker of the host takes, it reads its own login again, decides,
+and replaces the file whole, so a reader finds the old login or the new one. It keeps its own
+login in any other case: a copy that is not a regular file, not a login, of no account or
+of another, or not newer, and a login of its own that is gone. The launch's row of
+`launches.jsonl` says what became of the copy (`confinement.login`) and why the worker kept its
+own (`confinement.login_why`).
+
+The names its route uses are added to the egress: `api.anthropic.com` for Claude Code with an
+`api_key` or `oauth_token`, and with `platform.claude.com` and `claude.ai` on a login;
+`api.openai.com` for Codex with an `api_key`, `chatgpt.com` and `auth.openai.com` on a ChatGPT
+login, and all three on `ambient`, whose `auth.json` may hold either; the `base_url`'s name
+for a `gateway`, `bedrock-runtime.<region>.amazonaws.com` for `bedrock` with a `bearer` token,
+and `<region>-aiplatform.googleapis.com` and `oauth2.googleapis.com` for `vertex` with a
+`credentials_file`. A `bedrock` credential with an AWS profile and a `vertex` one without a key
+file read files of the worker's home, which no launch sees, so they do not run confined.
+
+A stdio MCP server runs inside the launch's confinement too, so its program and its files must
+be among what the launch sees: the system directories, the worker's `read`, or the files of the
+working directory that the confinement shows. The worker's `/tmp` is not among them.
+
+The coding agent's own sandbox is off inside: the confinement does not let a launch make a user
+namespace, which both sandboxes need. Codex runs with `sandbox_mode = "danger-full-access"`,
+with no usage data sent and no check for a newer version. Claude Code runs with the permission
+mode of the launch, as on any host. A launch runs as the worker's user, which is not root.
+
+### A worker in a container or over SSH
+
+bubblewrap runs in a container only when the container's seccomp profile, its AppArmor
+profile and the masked paths of its `/proc` are lifted: docker's default seccomp profile
+refuses a new user namespace, its AppArmor profile refuses the mounts, and the masked paths
+keep a new `/proc` from being made. With any one of the three left in place, the canary does
+not start. The `[workers.sandbox]` table in [Start a worker](#start-a-worker) gives the
+options: `--security-opt` with `seccomp=unconfined`, `apparmor=unconfined` and
+`systempaths=unconfined`.
+
+The image holds bubblewrap, contraagent, the coding agents and a user other than root, whom
+`--user` names: a worker that runs as root does not confine. `--init` makes a small init the
+container's first process, which reaps what a stopped launch leaves. The launches stay
+confined by the plan: the options lift docker's limits on the container, not the worker's on
+each launch, and the worker is the only process that runs in the container unconfined.
+
+A worker over SSH needs no option of its own: its host runs Linux with bubblewrap, and the
+user that SSH logs in as is not root and may make user namespaces, as `[workers.gpu]` shows.
+
+## Check a worker
+
+`contraagent check --workers` starts each worker that a kind with a confinement names, reads
+its hello and its canary, and ends its connection. For each worker it prints one line:
+
+```
+✓ worker box confines: Linux 6.8.0, bubblewrap 0.9.0, Landlock ABI 4; canary 16 of 16
+✗ worker gpu does not confine: its canary gave no outcome (bwrap: setting up uid map: Permission denied); AppArmor restricts user namespaces on its host (kernel.apparmor_restrict_unprivileged_userns=1)
+✗ worker old does not confine: canary item 11 (a new user namespace) gave ok, not ENOSPC
+```
+
+The check fails when one does not confine. Each run records every worker's hello in
+`workers.jsonl`, once per connection: its kernel, bubblewrap, the Landlock ABI, the settings
+of user namespaces, and each item of its canary with what it should give and what it gave.
+
+When the canary does not start, the host keeps bubblewrap from making a user namespace:
+
+- On Ubuntu 23.10 and later, AppArmor restricts user namespaces
+  (`kernel.apparmor_restrict_unprivileged_userns=1`). Load an AppArmor profile that lets
+  `/usr/bin/bwrap` make them, as Ubuntu's `bwrap-userns-restrict` profile does, or set the
+  setting to 0 on a host that runs only workers.
+- On a host with `kernel.unprivileged_userns_clone=0` or `user.max_user_namespaces=0`, set
+  them to 1 and to a number above 0.
+- In a container, start it with the options of the section above.
+
+A worker that runs as root does not confine, whatever its canary gives. Run it as a user
+other than root: for docker, give `--user` a user of the image; over SSH, log in as one.
+
 ## What goes to the worker and what comes back
 
 Each launch runs in a copy on the worker's host, made as its hop starts. The copy holds the

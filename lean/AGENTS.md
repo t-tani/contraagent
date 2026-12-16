@@ -35,6 +35,7 @@ lake exe contraagent-lean spend        # the same for the run spend cap and the 
 lake exe contraagent-lean connection   # the same for a connection to a worker
 lake exe contraagent-lean mirror       # the same for the write-backs of a worker's copies
 lake exe contraagent-lean worker       # the same for a run's workers on a host
+lake exe contraagent-lean confine      # the same for a kind's confinement
 lake exe contraagent-lean trace        # checks the logs of queues that ran, one JSON line each, against what is proved of the queue
 lake exe contraagent-lean pipeline     # plays the steps of runs that ran, one JSON line each, on the description of a run
 ```
@@ -70,6 +71,7 @@ uv run python tests/lean/spend_scenarios.py                      # rewrites test
 uv run python tests/lean/connection_scenarios.py                 # rewrites tests/lean/connection_scenarios.jsonl
 uv run python tests/lean/mirror_scenarios.py                     # rewrites tests/lean/mirror_scenarios.jsonl
 uv run python tests/lean/worker_scenarios.py                     # rewrites tests/lean/worker_scenarios.jsonl
+uv run python tests/lean/confine_scenarios.py                    # rewrites tests/lean/confine_scenarios.jsonl
 ```
 
 ## Files
@@ -94,7 +96,8 @@ A module is described when it decides which work runs, when, or whether it runs
 again: a run's logs and its journal, the schedulers, the flow driver, the task graph,
 resume, failover, capacity, the test of two tasks' `changes` patterns that keeps
 them apart, the credential pools and rests, the services, the hub's copies of a log and
-what its retention removes, and a worker's connection, its copies' write-backs and its records. A
+what its retention removes, a worker's connection, its copies' write-backs and its records, and
+what a confined launch may read, write and connect to and when one is refused. A
 module that reads an agent's output, checks a file against a schema, counts tokens
 or draws the monitor is not described.
 
@@ -175,6 +178,7 @@ uv run python tests/lean/spend_scenarios.py
 uv run python tests/lean/connection_scenarios.py
 uv run python tests/lean/mirror_scenarios.py
 uv run python tests/lean/worker_scenarios.py
+uv run python tests/lean/confine_scenarios.py
 ```
 
 A run of `Pipeline.run_async` is checked as it ran: `tests/lean/run_trace.py` notes each

@@ -165,6 +165,27 @@ class OtherModel(RecordModel):
         )
 
 
+class RefusedRequest(RecordModel):
+    """A request a confined launch's egress refused (`403`)."""
+
+    name: str
+    port: int
+    why: Literal["method", "name", "unresolved", "address"] = Field(
+        description="not a request it takes, a name not listed, a name that resolves to nothing, or one with an address it refuses"
+    )
+
+
+class HopConfinement(RecordModel):
+    """How its worker confined a hop's launch: whether the confinement held, the requests its
+    egress answered and refused, and the first of those it refused (`launches.jsonl` holds the
+    rest of the record, `LaunchConfinement`)."""
+
+    held: bool
+    requests: int
+    refused: int
+    first_refused: list[RefusedRequest] = Field(default_factory=list)
+
+
 class Hop(RecordModel):
     """One launch of an attempt on one route of its failover chain: where it ran and how
     it ended."""
@@ -180,6 +201,8 @@ class Hop(RecordModel):
     credential: str = ""
     #: The worker it ran on (`[workers.<name>]`); "" for this host.
     worker: str = ""
+    #: How its worker confined it; None for a launch not confined.
+    confinement: HopConfinement | None = None
     stop: str = ""
     wall_s: float = 0.0
     #: The turns the hop's launch made (its rounds' summed); None when its reader could not count them.

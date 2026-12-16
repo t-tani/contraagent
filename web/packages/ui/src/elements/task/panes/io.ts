@@ -34,6 +34,7 @@ import {
   workerLabel,
 } from '../../../words/index.js';
 import { accountReading, readingShort, readingTip } from '../../../words/quota.js';
+import { confinementFacts, refusedRequest } from '../../../words/confinement.js';
 import { outcomeMark, outcomeTone } from '../../../lib/tone.js';
 import { executorIcon } from '../../../words/executor.js';
 import { promptText } from '../../shared/prompt-text.js';
@@ -256,6 +257,19 @@ function usageTable(c: TaskContext, rows: JournalRow[]) {
     </table></div>`;
 }
 
+/** Per launch a worker confined: its egress's counts, and the first requests it refused, one per line. */
+function confinementList(rows: JournalRow[]) {
+  const confined = rows.flatMap((r) => (r.hops ?? []).flatMap((h) => (h.confinement ? [{ r, h, c: h.confinement }] : [])));
+  if (!confined.length) return nothing;
+  return html`<h4 class="sect-h">${msg('Confinement')}</h4>
+    ${confined.map(
+      ({ r, h, c }) => html`<div class="confined">
+        <div>${facts(attemptLabel(r.attempt), workerLabel(h.worker), confinementFacts(c))}</div>
+        ${(c.first_refused ?? []).map((q) => html`<div class="meta">${refusedRequest(q)}</div>`)}
+      </div>`,
+    )}`;
+}
+
 /** What the task wrote: its output files, tokens and cost, and the later tasks. */
 export function outputPane(c: TaskContext): TemplateResult {
   const d = c.detail;
@@ -267,6 +281,7 @@ export function outputPane(c: TaskContext): TemplateResult {
       : html`<div class="meta">${msg('No output files')}</div>`
   }
     ${usageTable(c, d.rows)}
+    ${confinementList(d.rows)}
     <h4 class="sect-h">${msg('Later tasks')}</h4>
     ${io.downstream.length ? laterTasks(c, io.downstream) : html`<div class="meta">${msg('No later tasks')}</div>`}`;
 }

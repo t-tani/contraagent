@@ -392,7 +392,7 @@ task that did not finish is listed, not imported
 
 $ contraagent check --help
 usage: contraagent check [-h] [--config CONFIG] [--kwargs KWARGS] [--agent AGENT] [--model MODEL]
-                         [--input-root NAME=DIR] [--stub]
+                         [--input-root NAME=DIR] [--stub] [--workers]
                          flow
 
 positional arguments:
@@ -411,6 +411,9 @@ options:
                         its resume or replay; repeatable
   --stub                the stub agent stands in for every coding agent (a config naming a custom
                         one)
+  --workers             also start each worker that a kind with a confinement names, read its
+                        canary, and say whether it confines (contraagent docs workers); the check
+                        fails when one does not
 
 exit status: 0 when every check passes (warnings included), 1 when one fails or the flow's module
 cannot be loaded, 2 on a usage error (the flow's name, --kwargs, options)

@@ -76,6 +76,26 @@ class _Routing(_Table):
     fallbacks: list[FallbackTable] | None = Field(None, description="the failover chain; block order is hop order")
 
 
+#: A name a launch may connect to (`NETWORK_NAME`).
+NetworkName = Annotated[str, Field(pattern=r"^(\*|(\*\.)?[a-z0-9_-]+(\.[a-z0-9_-]+)*)(:[0-9]{1,5})?$")]
+
+
+class ConfinementTable(_Table):
+    """`[tasks.<kind>.confinement]`: what the kind's coding agent may read, write and connect to;
+    a worker confines each of its launches to it. Each key replaces the declaration's
+    (`agent_task(confinement=)`)."""
+
+    read: list[str] | None = Field(None, description="the files of the working directory shown read-only, patterns as `changes` reads them")
+    write: list[str] | None = Field(None, description="the directories of the working directory shown writable")
+    network: list[NetworkName] | None = Field(
+        None,
+        description=(
+            "the names a launch may connect to besides its route's: a DNS name, *. and one, or *;"
+            " HTTPS at port 443 and HTTP at 80, or at the port that name:port gives"
+        ),
+    )
+
+
 class WorkerTable(_Table):
     """`[workers.<name>]`: a worker, on another host or in a container, that the kinds naming it
     run their launches on."""
@@ -87,6 +107,10 @@ class WorkerTable(_Table):
     exclude: list[str] | None = Field(
         None, description="the paths of a task's working directory its copies leave out, patterns as a task's `changes`"
     )
+    read: list[str] | None = Field(
+        None, description="absolute paths of the worker's host every confined launch sees read-only, besides its confinement's"
+    )
+    network: list[NetworkName] | None = Field(None, description="the names every confined launch may connect to, besides its confinement's")
     grace_s: float | None = Field(None, ge=0, description="seconds past a launch's timeout_s the run waits for the worker's end (30)")
     kill_grace_s: float | None = Field(
         None, ge=0, description="seconds the run waits for the worker to stop a launch it ended, before it cuts the connection (30)"
@@ -111,6 +135,7 @@ class DefaultsTable(_Routing):
 
 
 class _TaskRouting(_Routing):
+    confinement: ConfinementTable | None = None
     disallowed_tools: list[str] | None = Field(None, description='tools its launches may not use: "WebFetch", "Bash(git push:*)"')
     partial_on: list[Literal["timeout", "stalled"]] | None = Field(
         None,

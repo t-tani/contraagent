@@ -338,6 +338,12 @@ def _docs_arguments(docs: argparse.ArgumentParser) -> None:
 def _check_arguments(chk: argparse.ArgumentParser) -> None:
     _flow_arguments(chk)
     chk.add_argument("--stub", action="store_true", help="the stub agent stands in for every coding agent (a config naming a custom one)")
+    chk.add_argument(
+        "--workers",
+        action="store_true",
+        help="also start each worker that a kind with a confinement names, read its canary, and say whether it confines "
+        "(contraagent docs workers); the check fails when one does not",
+    )
 
 
 def _run_arguments(run: argparse.ArgumentParser) -> None:
@@ -488,6 +494,7 @@ def _flow_command(args) -> int:
     from contraagent._internal.pipeline import Pipeline
     from contraagent._internal.pipeline.check import where
     from contraagent._internal.pipeline.graph import pending_guidance
+    from contraagent._internal.remote.refusals import check_workers
     from contraagent._internal.routing import Overrides
 
     try:
@@ -557,7 +564,13 @@ def _flow_command(args) -> int:
     if args.cmd == "check":
         report = pipeline.check(flow, **kwargs)
         print(report)
-        return 0 if report.ok else 1
+        confines = True
+        if args.workers:
+            specs = pipeline.config.workers() if pipeline.config is not None else {}
+            said = check_workers(specs, [w for w in report.confined_workers if w in specs])
+            print("\n".join(f"{'✓' if ok else '✗'} {line}" for ok, line in said) or "no kind with a confinement names a worker")
+            confines = all(ok for ok, _ in said)
+        return 0 if report.ok and confines else 1
     if missing := missing_roots(pipeline.input_roots):
         print(f"✗ {args.flow}\n  error: --input-root: {'; '.join(missing)}")
         return 1
