@@ -207,9 +207,11 @@ def test_an_edit_with_the_agent_s_own_tool_reaches_its_hooks_with_its_file_path(
         print(f"  {when}: {[(c['tool_name'], c['tool_input']) for c in calls]}")
     assert report.ok, report.failed
     assert "black" in note.read_text()
+    # The agent may also edit other files with its tool, its output file among them: the hooks
+    # see those edits too, as they should.
     for when, calls in seen.items():
-        assert calls, f"no {when}_tool hook ran: the agent's edit did not reach it"
-        assert all(c["tool_name"] == "Edit" and c["tool_input"].get("file_path") == str(note) for c in calls), calls
+        assert any(c["tool_input"].get("file_path") == str(note) for c in calls), f"the note's edit did not reach {when}_tool: {calls}"
+        assert all(c["tool_name"] == "Edit" and c["tool_input"].get("file_path") for c in calls), calls
 
 
 # Fails only when the stop hook runs it (`contraagent call validate` is its parent), asking for
