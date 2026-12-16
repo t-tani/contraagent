@@ -570,7 +570,8 @@ def test_a_second_cancel_records_nothing_and_answers_as_the_first_in_every_invoc
 
 def test_the_cancel_wins_over_an_attempt_that_ends_ok_as_it_comes(tmp_path):
     """A running Python task cannot be stopped: it ends ok after the cancel. Its attempt is
-    journaled as it ended, and flow code gets the cancel, never its value."""
+    journaled as it ended, and flow code gets the cancel, never its value: not by an await, and
+    not by `Pending.output`, which raises as for any task that failed."""
     started, release = threading.Event(), threading.Event()
 
     @python_task
@@ -591,6 +592,8 @@ def test_the_cancel_wins_over_an_attempt_that_ends_ok_as_it_comes(tmp_path):
         try:
             return said, await pending
         except TaskFailed as failed:
+            with pytest.raises(ValueError, match="ended cancelled"):
+                _ = pending.output
             return said, failed.stop, failed.result.reason
 
     report = pipeline(tmp_path, StubAgent()).run(flow, run_id="r")
