@@ -3391,11 +3391,11 @@
 </trans-unit>
 <trans-unit id="sce84e8bce1066e54">
   <source>Emitted rows</source>
-  <target>途中結果</target>
+  <target>逐次出力</target>
 </trans-unit>
 <trans-unit id="s29e71ac73037ef97">
   <source>No emitted rows</source>
-  <target>途中結果なし</target>
+  <target>逐次出力なし</target>
 </trans-unit>
 <trans-unit id="s4b8f83a1c31fb3ec">
   <source>Emitted at</source>
@@ -3439,7 +3439,7 @@
 </trans-unit>
 <trans-unit id="s64838124bd347e15">
   <source>handed as the task asked</source>
-  <target>タスクが読み取り</target>
+  <target>タスクの読み取りで配信</target>
   <note from="lit-localize">A notice a Python task read (contraagent.notices())</note>
 </trans-unit>
 <trans-unit id="s0a50f73d01d0e696">
@@ -3490,11 +3490,11 @@
 </trans-unit>
 <trans-unit id="sd9cd8ba800a44719">
   <source>emitted row <x id="0" equiv-text="${row + 1}"/></source>
-  <target>途中結果 #<x id="0" equiv-text="${row + 1}"/></target>
+  <target>逐次出力 #<x id="0" equiv-text="${row + 1}"/></target>
 </trans-unit>
 <trans-unit id="s9b51cd7cd76778c4">
   <source>result</source>
-  <target>最終結果</target>
+  <target>終了</target>
   <note from="lit-localize">An item of an arrival order: the result of a task</note>
 </trans-unit>
 <trans-unit id="s3fef9d6b09c6f64e">
@@ -3504,7 +3504,7 @@
 </trans-unit>
 <trans-unit id="sf8d12def54bfe61f">
   <source>Rows emitted one by one before the task ended (emits)</source>
-  <target>タスクの終了前に 1 件ずつ出した結果（emits）</target>
+  <target>タスクが終了前に 1 件ずつ出力したデータ（emits）</target>
 </trans-unit>
 <trans-unit id="s928e547a8cbad558">
   <source>From flow code</source>
@@ -3565,7 +3565,7 @@
 <trans-unit id="s81b5ce1e7e4697f1">
   <source>no reader</source>
   <note from="lit-localize">An answer with no value: no part of the flow code read the questions of the task</note>
-  <target>受け手なし</target>
+  <target>読むフローなし</target>
 </trans-unit>
 <trans-unit id="s366d0aec3ed672b8">
   <source>no answer</source>
@@ -3611,7 +3611,7 @@
 </trans-unit>
 <trans-unit id="sc1b83eaeff7ea52f">
   <source>Not reported: agent sessions that ended with no cost reported; the cost is the sum of the others</source>
-  <target>未報告: 料金の報告がないまま終わったセッション。料金は報告があったセッションの合計</target>
+  <target>未報告: 料金の報告がないまま終わったセッション、料金は報告があったセッションの合計</target>
 </trans-unit>
 <trans-unit id="s46ba2940b0dfde39">
   <source>Not reported: agent sessions that ended with no cost reported</source>
@@ -3642,7 +3642,7 @@
 </trans-unit>
 <trans-unit id="s9941de673762117f">
   <source>Confinement</source>
-  <target>閉じ込め</target>
+  <target>隔離</target>
 </trans-unit>
 <trans-unit id="s3e6d3c72546a9ca0">
   <source><x id="0" equiv-text="${r.name}"/>:<x id="1" equiv-text="${r.port}"/> (<x id="2" equiv-text="${refusedWhy(r.why)}"/>)</source>
@@ -3650,7 +3650,7 @@
 </trans-unit>
 <trans-unit id="s50dceb89497f2858">
   <source>Did not hold</source>
-  <target>不成立</target>
+  <target>隔離失敗</target>
   <note from="lit-localize">A confinement that did not hold</note>
 </trans-unit>
 <trans-unit id="sb37fd354c5fd38fd">
@@ -3686,7 +3686,7 @@
 <trans-unit id="cancel-unawaited">
   <source>No flow call waited for it</source>
   <note from="lit-localize">Why the run cancelled a task: it was called with cancellable=True, and no flow call waited for its result any longer</note>
-  <target>待つフロー呼び出しがなくなった</target>
+  <target>待つフロー呼び出しなし</target>
 </trans-unit>
 <trans-unit id="s19c827256eba2f9e">
   <source>question #<x id="0" equiv-text="${ask + 1}"/></source>
@@ -3704,7 +3704,7 @@
 </trans-unit>
 <trans-unit id="sfa69083a04731b5a">
   <source>Emitted in <x id="0" equiv-text="${lifeHeading(life)}"/> (carried_from)</source>
-  <target><x id="0" equiv-text="${lifeHeading(life)}"/>に出した途中結果（carried_from）</target>
+  <target><x id="0" equiv-text="${lifeHeading(life)}"/>の逐次出力（carried_from）</target>
   <note from="lit-localize">The tooltip of a carried row: the run of the task in which a session emitted it</note>
 </trans-unit>
 </body>
