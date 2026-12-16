@@ -40,13 +40,20 @@ def test_a_spend_gives_each_launch_what_the_task_may_still_spend():
     own = Limits(timeout_s=60, max_budget_usd=2.0)
     spend = Spend(cap=3.0)
     assert spend.admits() and spend.limits(own).max_budget_usd == 2.0
-    spend.charge(2.5)
+    spend.settle(2.5, 2.0)  # a round may pass its cost cap by what one API call costs
     assert spend.admits() and spend.limits(own).max_budget_usd == pytest.approx(0.5)
     assert spend.reached() == ""
-    spend.charge(None)  # a launch that reports no cost
-    spend.charge(1.0)
+    spend.settle(1.0, 0.5)
     assert not spend.admits() and spend.reached() == "3.5 USD of the task, max_spend_usd 3"
     assert Spend().admits() and Spend().limits(own) is own  # no cap: each launch under its own
+
+
+def test_a_round_whose_cost_is_not_known_is_charged_the_cost_cap_it_ran_under():
+    spend = Spend(cap=3.0)
+    spend.settle(None, 2.0)  # a launch killed before its coding agent reported
+    assert spend.spent == pytest.approx(2.0)
+    spend.settle(None, None)  # one that ran under no cost cap is charged nothing
+    assert spend.spent == pytest.approx(2.0)
 
 
 def test_a_correction_round_launches_only_while_the_task_may_spend(tmp_path):

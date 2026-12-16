@@ -3016,6 +3016,11 @@
             ],
             "title": "Cost Usd"
           },
+          "cost_unknown": {
+            "type": "integer",
+            "title": "Cost Unknown",
+            "default": 0
+          },
           "usage": {
             "anyOf": [
               {
@@ -3459,6 +3464,11 @@
               }
             ],
             "title": "Cost Usd"
+          },
+          "cost_unknown": {
+            "type": "integer",
+            "title": "Cost Unknown",
+            "default": 0
           },
           "quota": {
             "items": {
@@ -3943,6 +3953,12 @@
             ],
             "title": "Cost Usd",
             "description": "what the coding agent reported; null when no session on it reported a cost"
+          },
+          "cost_unknown": {
+            "type": "integer",
+            "title": "Cost Unknown",
+            "description": "the launch rounds that reported no cost (an unknown cost): with any, `cost_usd` is a lower bound",
+            "default": 0
           },
           "wall_s": {
             "type": "number",
@@ -5439,6 +5455,12 @@
             ],
             "title": "Cost Usd",
             "description": "what the coding agents reported the run cost, in USD; null when none reported"
+          },
+          "cost_unknown": {
+            "type": "integer",
+            "title": "Cost Unknown",
+            "description": "the launch rounds that reported no cost (an unknown cost): with any, `cost_usd` is a lower bound",
+            "default": 0
           },
           "tokens": {
             "$ref": "#/components/schemas/TokenUsage",
@@ -7920,6 +7942,12 @@
             ],
             "title": "Cost Usd"
           },
+          "cost_unknown": {
+            "type": "integer",
+            "title": "Cost Unknown",
+            "description": "the launch rounds that reported no cost (an unknown cost): with any, `cost_usd` is a lower bound",
+            "default": 0
+          },
           "tokens": {
             "$ref": "#/components/schemas/TokenUsage"
           }
@@ -8202,6 +8230,12 @@
             ],
             "title": "Cost Usd"
           },
+          "cost_unknown": {
+            "type": "integer",
+            "title": "Cost Unknown",
+            "description": "the launch rounds that reported no cost (an unknown cost): with any, `cost_usd` is a lower bound",
+            "default": 0
+          },
           "wall_s": {
             "type": "number",
             "title": "Wall S"
@@ -8366,6 +8400,12 @@
             ],
             "title": "Cost Usd",
             "description": "what the coding agents reported; null when no attempt reported a cost"
+          },
+          "cost_unknown": {
+            "type": "integer",
+            "title": "Cost Unknown",
+            "description": "the launch rounds that reported no cost (an unknown cost): with any, `cost_usd` is a lower bound",
+            "default": 0
           },
           "wall_s": {
             "type": "number",

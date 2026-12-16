@@ -20,6 +20,12 @@ text XML-escaped). `read_rollout` takes those. The rollout is codex's own file, 
 documented form: the launch's calls from it are checked against the totals of
 `turn.completed`, which stand in for them when the rollout cannot be read
 (`LaunchResult.usage_unknown`). `tests/fixtures/codex/<version>/` holds a recording of both.
+
+Codex reports no cost: a launch's `cost_usd` is None. A subagent runs in a thread of its
+own, which `--json` shows only as a `collab_tool_call` item (`tool` `spawn_agent`, the new
+threads in `receiver_thread_ids`; codex-cli 0.162.1, `codex-rs/exec/src/exec_events.rs`):
+its calls are in its own rollout file (`subagent_rollouts`), and count among the launch's
+calls, not its turns. A subagent's own subagents are not read.
 """
 
 from __future__ import annotations
@@ -78,6 +84,8 @@ _FIVE_HOUR_MIN, _SEVEN_DAY_MIN = 300, 10080
 
 #: Item types that are a tool call; the rest are the agent's own text.
 TOOL_ITEMS = ("command_execution", "file_change", "mcp_tool_call", "web_search")
+#: The `collab_tool_call` tool that starts subagents, each in a thread of its own (`receiver_thread_ids`).
+SPAWN_TOOL = "spawn_agent"
 #: The token counts of a `usage` (`turn.completed`, a rollout's `last_token_usage`) that are read.
 TOKEN_KEYS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens")
 #: The fields `EventReader` reads on every event of its type (`EventFold.read_fields`),
@@ -114,7 +122,11 @@ class EventReader(EventFold):
     `earlier` is the thread's `turn.completed` usage before this launch: {} for a new
     thread, the last launch's for a resumed one, None when that is not known (a thread
     an earlier process resumed). The launch's own totals are its `turn.completed` usage
-    minus `earlier` (`own_usage`)."""
+    minus `earlier` (`own_usage`).
+
+    `subagents` are the threads the launch's subagents ran in, and `subagent_rollouts` their
+    rollout files, read once the launch ended (`CodexBackend.exchange`): their calls follow
+    the launch's own in the result."""
 
     agent = "codex"
     known_events = KNOWN_EVENTS
@@ -138,6 +150,8 @@ class EventReader(EventFold):
         #: once more after it (`CodexBackend.exchange`).
         self.tail: RolloutTail | None = None
         self.rollout: Rollout | None = None
+        self.subagents: list[str] = []
+        self.subagent_rollouts: list[Rollout] = []
 
     @property
     def thread_id(self) -> str:
@@ -198,6 +212,11 @@ class EventReader(EventFold):
             web = web_target(item) if kind == "web_search" else {}
             if "web_query" in web:
                 self.note_web_query(web["web_query"])
+        elif kind == "collab_tool_call" and item.get("tool") == SPAWN_TOOL:
+            threads = item.get("receiver_thread_ids")
+            for thread in threads if isinstance(threads, list) else []:
+                if isinstance(thread, str) and thread and thread not in self.subagents:
+                    self.subagents.append(thread)
 
     def ending(self, *, exit_code: int | None, killed: Stop | None) -> Ending:
         """A completed turn is done whatever else was said; else a failed turn by its
@@ -211,6 +230,8 @@ class EventReader(EventFold):
         model = (rollout.model if rollout is not None else "") or launch.model
         calls, unknown = self.read_calls(model)
         self.calls = [CallUsage(c.model or model, c.input, c.cache_read, c.cache_creation, c.output) for c in calls]
+        for sub in self.subagent_rollouts:
+            self.calls += [CallUsage(c.model or sub.model, c.input, c.cache_read, c.cache_creation, c.output) for c in sub.calls]
         text = self.result_text
         structured = None
         if launch.json_schema is not None and stop is Stop.COMPLETED:

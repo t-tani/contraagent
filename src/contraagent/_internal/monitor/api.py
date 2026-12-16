@@ -158,6 +158,10 @@ class AccountQuota(Closed):
     )
 
 
+#: What `cost_unknown` is, wherever a total of costs holds one.
+_COST_UNKNOWN = "the launch rounds that reported no cost (an unknown cost): with any, `cost_usd` is a lower bound"
+
+
 class RunSummary(Closed):
     """One run directory, as the run picker lists it."""
 
@@ -169,6 +173,7 @@ class RunSummary(Closed):
     not_run: int = Field(0, description="journal rows of tasks that never ran: refused for an input (`invalid_input`) or skipped")
     tasks: TaskCounts
     cost_usd: float | None = Field(None, description="what the coding agents reported the run cost, in USD; null when none reported")
+    cost_unknown: int = Field(0, description=_COST_UNKNOWN)
     tokens: TokenUsage = Field(description="tokens of every attempt, summed")
     quota: list[AccountQuota] = Field(
         default_factory=list, description="per credential (account): the run's first and last utilization reading; highest weekly use first"
@@ -240,6 +245,7 @@ class TrendTotals(Closed):
     ok: int = Field(description="attempts that passed, not counting `partial` ones")
     partial: int = Field(0, description="attempts with stop `partial`: ok, counted apart from `ok`")
     cost_usd: float | None = Field(description="what the coding agents reported; null when no attempt reported a cost")
+    cost_unknown: int = Field(0, description=_COST_UNKNOWN)
     wall_s: float
     tokens: TokenUsage
 
@@ -269,6 +275,7 @@ class TrendKind(Closed):
     wall_s: float = Field(description="every attempt's wall time, summed")
     wall_s_median: float = Field(description="the median attempt's wall time")
     cost_usd: float | None
+    cost_unknown: int = Field(0, description=_COST_UNKNOWN)
     tokens: TokenUsage
 
 
@@ -341,6 +348,7 @@ class TrendRun(Closed):
     ok: int = Field(description="attempts that passed, not counting `partial` ones")
     partial: int = Field(0, description="attempts with stop `partial`: ok, counted apart from `ok`")
     cost_usd: float | None
+    cost_unknown: int = Field(0, description=_COST_UNKNOWN)
     wall_s: float
     stub: bool
 
@@ -540,6 +548,7 @@ class ModelUsage(Closed):
     cache_read: int = 0
     cache_creation: int = 0
     cost_usd: float | None = Field(None, description="what the coding agent reported; null when no session on it reported a cost")
+    cost_unknown: int = Field(0, description=_COST_UNKNOWN)
     wall_s: float = 0.0
     peak_context: int | None = Field(
         None, description="peak context: the largest input of one API call of a session on it (tokens); null when none reported one"

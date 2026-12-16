@@ -201,10 +201,14 @@ class Backend(abc.ABC):
     #: The `Limits` fields this agent leaves to the wrapper (`LimitsWatch`): `context_budget`,
     #: `max_budget_usd`, `max_turns`. The others it is given on its command line or has none of.
     watched_limits: frozenset[str] = frozenset()
-    #: Whether the coding agent reports what a launch cost (`LaunchResult.cost_usd`). A kind
-    #: with a spend cap (`max_spend_usd`) is refused on a route of one that does not, before
-    #: anything launches: its launches' cost could not be counted. A route on which it reports
-    #: a cost of 0 for every call says so by `zero_cost_problem`.
+    #: Whether the coding agent reports what a launch cost (`LaunchResult.cost_usd`). Under a
+    #: spend cap (`max_spend_usd`) or a run spend cap (`max_run_spend_usd`), a route of one that
+    #: does not (codex, agy) is refused before anything launches, and so is a route on which it
+    #: reports a cost of 0 for every call (`zero_cost_problem`): none of their launches' costs
+    #: could be counted. One that reports a cost may still report none for one launch (an
+    #: unknown cost): a launch that was killed or crashed, that ran a model with no price, or
+    #: whose subagents' spend the wire does not show. A spend cap charges such a launch the
+    #: cost cap it ran under, and a run spend cap its reservation.
     reports_cost: bool = True
     #: A plugin's rendered hooks file (`contraagent plugin render`) whose Stop hooks this agent
     #: runs as Claude Code does: one that exits 2 sends its words back and the agent continues
@@ -233,10 +237,13 @@ class Backend(abc.ABC):
     def zero_cost_problem(self, credential: Credential, model: str) -> str | None:
         """Why a launch of `model` as `credential` reports a cost of 0 for every API call,
         whatever the call used, or None when its calls report what they cost or the agent
-        cannot tell (the default). A spend cap counts the cost the agent reports, so the
-        routing check refuses such a route for a kind with a `max_spend_usd`, and for every kind
-        under a run spend cap (`max_run_spend_usd`), before anything launches, as it refuses an
-        agent that `reports_cost` no cost; a `max_budget_usd` does not hold there.
+        cannot tell (the default). Each such call has an unknown cost, and so has each launch,
+        so the routing check refuses such a route for a kind with a `max_spend_usd`, and for
+        every kind under a run spend cap (`max_run_spend_usd`), before anything launches, as it
+        refuses an agent that `reports_cost` no cost; a `max_budget_usd` does not hold there.
+        A route this lets through may still report a cost of 0 for one launch's calls (a model
+        the agent's prices leave out): that launch's cost is unknown, and the caps charge it as
+        `reports_cost` says.
 
         Asked of each route under a spend cap as a run is routed and by `contraagent check`:
         an answer comes from local state, or from a read the backend keeps (its catalogue,

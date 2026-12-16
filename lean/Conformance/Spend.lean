@@ -7,8 +7,9 @@ import Contraagent.Backends.Launch
 A scenario is a run spend cap, or none, and what the run spent before it, as a resume begins it;
 the reservations and settles of the launches of some tasks, in an order the threads of a run may
 give them: a reservation of a launch of one task that may cost a need, or none
-(`RunSpend.reserve`), and the settle of a launch of one task with what it cost
-(`RunSpend.settle`); and some spend logs, each given by its rows. Amounts are integers, in a unit
+(`RunSpend.reserve`), and the settle of a launch round of one task with what it reported it
+cost, or with no cost when its cost is not known (`RunSpend.settle`); and some spend logs, each
+given by its rows, a `charged` row marked `unknown` or not. Amounts are integers, in a unit
 left open. `runScenario` plays the steps on the specification and returns, after each, what it
 answers (a reservation's grant) and what the run spend cap then holds: what was spent, the
 reservations held, what is free and whether the run spent its cap. Of each log it returns what
@@ -24,7 +25,7 @@ open Lean (FromJson Json toJson)
 open Contraagent
 
 /-- One step. `op`: `reserve` (of the task of `key`, with `need`, absent for none) or `settle`
-(of the task of `key`, with `cost`). -/
+(of the task of `key`, with the `cost` its round reported, absent when its cost is not known). -/
 structure Step where
   op : String
   key : String
@@ -32,11 +33,13 @@ structure Step where
   cost : Option Int := none
   deriving FromJson
 
-/-- A row of a spend log, as the log holds it: the task's `key`, with `reserved` or `charged`. -/
+/-- A row of a spend log, as the log holds it: the task's `key`, with `reserved` or `charged`, and
+`unknown` true on a `charged` row of a round whose cost was not known. -/
 structure Row where
   key : String
   reserved : Option Int := none
   charged : Option Int := none
+  unknown : Option Bool := none
   deriving FromJson
 
 /-- `cap`: the run spend cap, absent for none. `spent`: what the run spent before the steps.
@@ -67,18 +70,19 @@ def play (r : RunSpend) (step : Step) : Except String (RunSpend × Json) :=
   | "reserve" =>
     let (r, grant) := r.reserve step.key step.need
     .ok (r, grantJson grant)
-  | "settle" => .ok (r.settle step.key (step.cost.getD 0), Json.null)
+  | "settle" => .ok (r.settle step.key step.cost, Json.null)
   | op => .error s!"no step {op}"
 
 def rowOf (row : Row) : Except String SpendRow :=
   match row.reserved, row.charged with
   | some amount, none => .ok (.reserved row.key amount)
-  | none, some cost => .ok (.charged row.key cost)
+  | none, some cost => .ok (.charged row.key cost (row.unknown.getD false))
   | _, _ => .error s!"a row of {row.key} with neither or both of reserved and charged"
 
 def rowJson : SpendRow → Json
   | .reserved key amount => Json.mkObj [("key", Json.str key), ("reserved", toJson amount)]
-  | .charged key cost => Json.mkObj [("key", Json.str key), ("charged", toJson cost)]
+  | .charged key cost unknown =>
+    Json.mkObj ([("key", Json.str key), ("charged", toJson cost)] ++ if unknown then [("unknown", Json.bool true)] else [])
 
 def heldJson (held : List (String × Cost)) : Json :=
   Json.arr (held.map fun h => Json.arr #[Json.str h.1, toJson h.2]).toArray

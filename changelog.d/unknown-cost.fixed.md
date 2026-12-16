@@ -1,0 +1,15 @@
+A launch round whose coding agent reported no cost has an unknown cost, not a cost of 0: a Claude
+Code launch killed before its `result`, a crash that reports 0, a model that Claude Code cannot
+price (`costBasis: unknown`), an opencode, pi or omp call that reports a cost of 0 for tokens it used
+or `tokensMissing`, a subagent whose spend the coding agent's output does not show, and every Codex
+and agy launch. A spend cap charges such a round the cost cap it ran under and the run spend cap
+its reservation; a killed Claude Code launch was charged 0. Its `charged` row in `spend.jsonl` says
+`"unknown": true`, as do the rows a resume writes for the launches an earlier invocation's end cut.
+A total over rounds, hops, attempts, tasks or a run holds the costs reported in `cost_usd` and
+counts the rounds that reported none in a new `cost_unknown` (`LaunchResult`, `Hop`, journal and
+launch rows, `RunReport.summary`, the monitor's `RunSummary`, `ModelUsage`, `TrendTotals`,
+`TrendKind` and `TrendRun`); with any, `cost_usd` is a lower bound. The monitor shows such a cost as
+"not reported", or the known part with the number of rounds not reported. A launch's cost holds its
+subagents': omp's `task` results and opencode's child sessions where its output shows them (else
+the cost is not known); agy's other conversations and Codex's child threads add their tokens. A
+backend's reader says that a launch's cost is not known with `EventFold.add_cost(None)`.

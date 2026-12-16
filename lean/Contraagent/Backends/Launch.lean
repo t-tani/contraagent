@@ -22,14 +22,23 @@ reserves what its launch may cost (`reserve`): the launch's cost cap under the t
 is free. A launch that finds no room while others hold reservations waits for one of them to
 settle, and a launch that finds nothing free and no reservation held finds the run spent out.
 The launch runs under the smallest of its own cost cap, what the task may still spend and the
-grant (`Spend.limitUnder`). After the launch, its reservation is settled with what it cost
-(`settle`).
+grant (`Spend.limitUnder`). After the launch, its reservation is settled with what the launch
+reported it cost (`settle`).
+
+A launch round reports what it cost, or reports no cost (`none`): a launch killed before its
+coding agent reported, a coding agent that raised, or one that reported a cost of 0 for tokens it
+used. Its cost is then not known, and it is not 0. A settle takes what the round reported: a cost
+is charged as it is, and a round whose cost is not known is charged the most it could cost but
+for one API call, the cost cap it ran under: the run its reservation (`RunSpend.charge`), 0 when it
+held none, and the task the same where the task's spend cap gave the cost cap
+(`Spend.settle`). What a launch reports it cost holds what its coding agent's subagents cost: the
+launch's own cost and each subagent's, not known when any of them is not (`withChildren`).
 
 Left out: everything else of a launch (its command, its other limits and its transcript),
-how a launch's cost is read (a route whose coding agent reports no cost is refused for a kind
-with a spend cap, and for every kind of a run with a run spend cap, before anything launches,
-so every launch reports one), the threads that share a `RunSpend` (each call is one step), and
-how long a waiting launch waits.
+how a launch's cost is read from its coding agent's output and which costs are not known (a
+route whose coding agent never reports a cost is refused for a kind with a spend cap, and for
+every kind of a run with a run spend cap, before anything launches), the threads that share a
+`RunSpend` (each call is one step), and how long a waiting launch waits.
 -/
 
 namespace Contraagent
@@ -68,9 +77,15 @@ def limit (s : Spend) (own : Option Cost) : Option Cost :=
   | some cap, none => some cap
   | some cap, some left => some (min cap left)
 
-/-- The spend after a launch that cost `cost` (`Spend.charge`). -/
+/-- The spend after a launch that was charged `cost` (`Spend.charge`). -/
 def charge (s : Spend) (cost : Cost) : Spend :=
   { s with spent := s.spent + cost }
+
+/-- The spend after a launch round that reported `reported` and ran under the cost cap `cap`
+(`Spend.settle`): charged what the round reported, or, when its cost is not known, its cost cap,
+0 when it had none. -/
+def settle (s : Spend) (reported : Option Cost) (cap : Option Cost) : Spend :=
+  s.charge (reported.getD (cap.getD 0))
 
 /-- The cost cap of the next launch under a grant of the run spend cap (`Spend.limits`, given
 the grant): the smallest of the launch's own, what the task may still spend (`limit`) and the
@@ -149,11 +164,25 @@ def reserve (r : RunSpend) (key : Key) (need : Option Cost) : RunSpend × RunGra
       | some n => if n ≤ left then r.hold key n else r.rest key left
       | none => r.rest key left
 
-/-- The settle of a launch of the task of `key` that cost `cost` (`RunSpend.settle`): the key's
-reservation is no longer held, and the run spent `cost` more. -/
-def settle (r : RunSpend) (key : Key) (cost : Cost) : RunSpend :=
-  { r with spent := r.spent + cost, held := r.held.filter (·.1 != key) }
+/-- What the settle of a launch round of the task of `key` that reported `reported` charges the
+run: what the round reported, or, when its cost is not known, the reservation of the key
+(`reservationOf`), 0 when it holds none, as for a run with no cap. -/
+def charge (r : RunSpend) (key : Key) (reported : Option Cost) : Cost :=
+  reported.getD (reservationOf key r.held)
+
+/-- The settle of a launch round of the task of `key` that reported `reported`, a cost or `none`
+when its cost is not known (`RunSpend.settle`): the key's reservation is no longer held, and the
+run spent what the settle charges (`charge`). -/
+def settle (r : RunSpend) (key : Key) (reported : Option Cost) : RunSpend :=
+  { r with spent := r.spent + r.charge key reported, held := r.held.filter (·.1 != key) }
 
 end RunSpend
+
+/-- What a launch reports it cost with the subagents of its coding agent
+(`LaunchResult.cost_usd`): what its own session reported, `parent`, and what each subagent
+reported, `children`, together; `none`, not known, when any of them is. A coding agent whose
+own report holds its subagents' costs has no child to add. -/
+def withChildren (parent : Option Cost) (children : List (Option Cost)) : Option Cost :=
+  (CostTotal.sum ((parent :: children).map CostTotal.of)).reported
 
 end Contraagent

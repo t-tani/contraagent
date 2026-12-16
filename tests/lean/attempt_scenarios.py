@@ -107,7 +107,7 @@ def play(scenario: dict[str, Any]) -> list[dict[str, Any]]:
                     self.cap = self.spent + (granted if granted is not None else 0)
             return super().try_reserve(key, need)
 
-        def settle(self, key: str, cost: float) -> None:
+        def settle(self, key: str, cost: float | None) -> None:
             super().settle(key, cost)
             self.begins(script())  # the next round of the attempt in play
 
@@ -136,7 +136,7 @@ def play(scenario: dict[str, Any]) -> list[dict[str, Any]]:
             round_ = script()
             walk["launched"] += 1
             if round_ is None:
-                return LaunchResult(label=launch.label, agent=self.name, stop=Stop.ERROR, ok=False, model=launch.model)
+                return LaunchResult(label=launch.label, agent=self.name, stop=Stop.ERROR, ok=False, model=launch.model, cost_usd=0.0)
             given = round_["launch"][place[launch.model]]
             walk["asked"] = given["asked"]  # what `_unanswered` finds as the agent ends its turn
             clock[0] += round_["took"]

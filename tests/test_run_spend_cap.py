@@ -20,6 +20,7 @@ from contraagent._internal.execution.run import Run
 from contraagent._internal.execution.schemas import SpendLogRow
 from contraagent._internal.runs import notices
 from contraagent._internal.runs import spend as spend_log
+from contraagent._internal.runs.spend import CostTotal
 from contraagent.backends import Backend, ClaudeBackend, CodexBackend, LaunchResult, OmpBackend, Stop
 from contraagent.config import KindConfig, Limits, Route
 from contraagent.engine import AgentRunner, RetryingRunner, Router, RoutingPlan, TaskAdapter
@@ -214,6 +215,29 @@ def test_the_log_reads_a_null_amount_as_absent_as_its_schema_does(tmp_path):
     ]
 
 
+def test_the_log_counts_apart_what_it_charged_rounds_whose_cost_is_not_known(tmp_path):
+    log = tmp_path / "spend.jsonl"
+    spend_log.charged(log, "a", 1.0)
+    spend_log.charged(log, "b", 2.0, unknown=True)
+    spend_log.reserved(log, "c", 0.5)
+    with log.open("a") as f:  # only true marks a charge so
+        f.write(json.dumps({"key": "d", "charged": 0.25, "unknown": "yes", "at": ""}) + "\n")
+    found = spend_log.read(log)
+    assert (found.spent, found.unknown) == (pytest.approx(3.25), pytest.approx(2.0))
+    opened = spend_log.charge_open(log, found)  # the cut round of c: a charge of unknown cost
+    assert (opened.spent, opened.unknown) == (pytest.approx(3.75), pytest.approx(2.5)) and spend_log.read(log) == opened
+
+
+def test_a_total_of_costs_is_known_only_when_every_round_reported_one():
+    known, unknown = CostTotal.of(0.5), CostTotal.of(None)
+    assert (known.reported, unknown.reported) == (0.5, None) and (known.unknown, unknown.unknown) == (0, 1)
+    assert CostTotal.sum([known, unknown, known]) == CostTotal(1.0, 1)
+    assert CostTotal.sum([unknown, unknown]) == CostTotal(None, 2) and CostTotal.sum([]).reported is None
+    assert CostTotal.sum([known, known]).reported == 1.0
+    assert CostTotal.read({"cost_usd": 0.1234567, "cost_unknown": 2}).fields() == {"cost_usd": 0.123457, "cost_unknown": 2}
+    assert CostTotal.read({"cost_usd": -1, "cost_unknown": True}) == CostTotal()  # no amount, no count
+
+
 def test_a_charge_closes_the_last_open_reservation_of_its_task(tmp_path):
     # An earlier invocation was cut and its reservation never charged; this one reserved and was charged.
     log = tmp_path / "spend.jsonl"
@@ -228,7 +252,7 @@ def test_a_run_opens_with_what_its_earlier_invocations_spent_a_cut_launch_at_its
     lines: list[str] = []
     with Run("r", tmp_path / "runs", log=lines.append) as run:
         assert run._spend.spent == pytest.approx(3.5) and run._spend.cap is None
-    assert [{k: v for k, v in r.items() if k != "at"} for r in rows_of(log)][-1] == {"key": "b", "charged": 2.5}
+    assert [{k: v for k, v in r.items() if k != "at"} for r in rows_of(log)][-1] == {"key": "b", "charged": 2.5, "unknown": True}
     log.write_text(log.read_text() + "{broken\n")
     with Run("r", tmp_path / "runs", log=lines.append) as run:
         assert run._spend.spent == pytest.approx(3.5)
@@ -427,7 +451,7 @@ def test_a_resume_counts_a_launch_the_earlier_invocation_s_end_cut_at_its_reserv
         f.write(json.dumps({"key": "count-x", "reserved": 2.5, "at": ""}) + "\n")
     again = pipeline(tmp_path, stub, max_run_spend_usd=10).run(lambda: task("a"), run_id="r", resume=True)
     assert again.summary["run_spent_usd"] == pytest.approx(3.5)
-    assert {k: v for k, v in rows_of(log)[-1].items() if k != "at"} == {"key": "count-x", "charged": 2.5}
+    assert {k: v for k, v in rows_of(log)[-1].items() if k != "at"} == {"key": "count-x", "charged": 2.5, "unknown": True}
 
 
 def test_a_resume_whose_charges_a_full_disk_cut_leaves_the_rest_for_the_next_one(tmp_path, monkeypatch):
@@ -494,7 +518,7 @@ class Priced(Backend):
 
     drivable_model_chain = False
 
-    def __init__(self, cost: float = 1.0):
+    def __init__(self, cost: float | None = 1.0):
         super().__init__()
         self.name = self.binary = "claude"
         self.cost = cost
@@ -664,15 +688,36 @@ def test_a_round_whose_coding_agent_raised_is_charged_its_reservation(tmp_path):
     with spending(spend), pytest.raises(RuntimeError):
         made.run(Task("k", key="t"))
     assert run_spend.held == {} and run_spend.spent == pytest.approx(2.0)  # its cost is not known: at most its reservation
-    assert spend.spent == 0  # the task's own spend counts reported costs only
+    assert spend.spent == pytest.approx(2.0)  # and the task the cost cap it ran under, its reservation
     assert [{k: v for k, v in r.items() if k != "at"} for r in rows_of(run_spend.log)] == [
         {"key": "t", "reserved": 2.0},
-        {"key": "t", "charged": 2.0},
+        {"key": "t", "charged": 2.0, "unknown": True},
     ]
     uncapped = RunSpend()  # with no cap the round held nothing: it is charged nothing
     with pytest.raises(RuntimeError):
         runner(tmp_path, Raising(), uncapped).run(Task("k", key="u"))
     assert uncapped.spent == 0
+
+
+def test_a_round_whose_coding_agent_reported_no_cost_is_charged_its_reservation(tmp_path):
+    # As a Claude Code launch killed before its `result`: the round's cost is not known, not 0.
+    run_spend = RunSpend(cap=10.0, log=tmp_path / "spend.jsonl")
+    spend = Spend()
+    with spending(spend):
+        result = runner(tmp_path, Priced(cost=None), run_spend).run(Task("k", key="t"))
+    assert run_spend.spent == pytest.approx(2.0) and spend.spent == pytest.approx(2.0)
+    assert [{k: v for k, v in r.items() if k != "at"} for r in rows_of(run_spend.log)] == [
+        {"key": "t", "reserved": 2.0},
+        {"key": "t", "charged": 2.0, "unknown": True},
+    ]
+    assert spend_log.read(run_spend.log).unknown == pytest.approx(2.0)
+    o = result.launch_result
+    assert o is not None and o.cost_usd is None and o.cost_unknown == 1
+    assert [(h.cost_usd, h.cost_unknown) for h in result.hops] == [(None, 1)]
+    uncapped = RunSpend(log=tmp_path / "uncapped.jsonl")  # with no cap the round held nothing: it is charged 0
+    runner(tmp_path, Priced(cost=None), uncapped).run(Task("k", key="u"))
+    assert uncapped.spent == 0
+    assert [{k: v for k, v in r.items() if k != "at"} for r in rows_of(uncapped.log)] == [{"key": "u", "charged": 0.0, "unknown": True}]
 
 
 # --- the config and the refusals --------------------------------------------

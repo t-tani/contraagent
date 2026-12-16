@@ -58,6 +58,7 @@ from contraagent._internal.runs.liveness import Liveness, StaticLiveness
 from contraagent._internal.runs.names import BadName, check_name
 from contraagent._internal.runs.procs import ProcLiveness
 from contraagent._internal.runs.source import PAGE_BYTES, DirectorySource, LogPosition, RunFile, RunSource
+from contraagent._internal.runs.spend import CostTotal
 from contraagent._internal.runs.times import now, parse_iso
 
 
@@ -471,7 +472,7 @@ class Monitor:
         with nothing to show yet. `watched`: as `_task_counts` takes it."""
         info = self.source.info(run) or {}
         n = ok = partial = not_run = 0
-        cost: float | None = None
+        cost = CostTotal()
         tokens = dict.fromkeys(TOKENS, 0)
         readings: list[dict[str, Any]] = []
         wall = 0.0
@@ -485,8 +486,7 @@ class Monitor:
             partial += e.get("stop") == "partial"
             ok += bool(e.get("ok")) and e.get("stop") != "partial"
             not_run += e.get("stop") in ("invalid_input", "skipped")
-            if e.get("cost_usd") is not None:
-                cost = (cost or 0.0) + float(e["cost_usd"])
+            cost += CostTotal.read(e)
             readings += [q for q in e.get("quota") or [] if isinstance(q, dict)]
             add_tokens(tokens, e.get("usage"))
             wall += float(e.get("wall_s") or 0)
@@ -509,7 +509,7 @@ class Monitor:
             "partial": partial,
             "not_run": not_run,
             "tasks": self._task_counts(run, live=live, watched=watched),
-            "cost_usd": round(cost, 6) if cost is not None else None,
+            **cost.fields(),
             "tokens": tokens,
             **_first_last(readings),
             "wall_s": round(wall),
@@ -866,7 +866,7 @@ class Monitor:
             out["remaining"] += left
             out["wall_s"] += part["wall_s"] * share
             if cost is not None:
-                out["cost_usd"] = (out["cost_usd"] or 0.0) + cost
+                out["cost_usd"] = cost if out["cost_usd"] is None else out["cost_usd"] + cost
         out["wall_s"] = round(out["wall_s"], 3)
         if out["cost_usd"] is not None:
             out["cost_usd"] = round(out["cost_usd"], 6)

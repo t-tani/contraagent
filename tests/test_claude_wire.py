@@ -105,3 +105,59 @@ def test_a_boolean_is_not_an_integer():
     usage = {"input_tokens": True, "output_tokens": 1}
     result = read([{"type": "assistant", "message": {"id": "m", "content": [], "usage": usage}}])
     assert result.unread_events == {"assistant.message.usage.input_tokens": 1}
+
+
+def result_event(evs: list[dict]) -> dict:
+    return next(e for e in evs if e["type"] == "result")
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_launch_costs_what_its_result_reports_its_subagents_included(version):
+    """Claude Code's `total_cost_usd` holds a subagent's cost too
+    (https://code.claude.com/docs/en/agent-sdk/cost-tracking): a subagent's response adds its
+    tokens and nothing to the cost."""
+    evs = events(version)
+    assert read(evs).cost_usd == result_event(evs)["total_cost_usd"] > 0
+    usage = {"input_tokens": 100, "output_tokens": 10}
+    sub = {"type": "assistant", "parent_tool_use_id": "toolu_1", "message": {"id": "sub", "content": [], "usage": usage}}
+    result = read([*evs[:-1], sub, evs[-1]])
+    assert result.cost_usd == result_event(evs)["total_cost_usd"] and len(result.usage.calls) == 3
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_launch_that_sent_no_result_has_an_unknown_cost(version):
+    result = read([e for e in events(version) if e["type"] != "result"])
+    assert result.cost_usd is None and len(result.usage.calls) == 2
+
+
+def crashed(e: dict) -> None:
+    """A crash's result: `error_during_execution`, every cost field 0
+    (https://code.claude.com/docs/en/agent-sdk/cost-tracking, "Recover totals after a session crash")."""
+    e.update(subtype="error_during_execution", is_error=True, total_cost_usd=0)
+    for u in e["modelUsage"].values():
+        u["costUSD"] = 0
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_result_that_reports_0_for_responses_that_used_tokens_has_an_unknown_cost(version):
+    assert read(changed(events(version), "result", crashed)).cost_usd is None
+    # A launch that used no tokens costs 0.
+    idle = [e for e in changed(events(version), "result", crashed) if e["type"] != "assistant"]
+    assert read(idle).cost_usd == 0
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_model_whose_price_claude_code_does_not_know_has_an_unknown_cost(version):
+    """`modelUsage[<model>].costBasis` `unknown`: the price table does not know the model (Claude Code 2.1.246+)."""
+
+    def unpriced(e):
+        for u in e["modelUsage"].values():
+            u["costBasis"] = "unknown"
+
+    assert read(changed(events(version), "result", unpriced)).cost_usd is None
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_cost_that_is_no_number_is_unknown(version):
+    result = read(changed(events(version), "result", lambda e: e.update(total_cost_usd="0.0018")))
+    assert result.cost_usd is None and result.unread_events == {"result.total_cost_usd": 1}

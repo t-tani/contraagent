@@ -6,6 +6,11 @@ One JSON event per line: `system` (`init`, `api_retry`, `permission_denied`, ...
 a Stop hook's feedback), `rate_limit_event` (the subscription's utilization) and the final
 `result`, which says how the session ended.
 
+The launch's cost is the result's `total_cost_usd` (`result_cost`): Claude Code prices each
+response from a table of its own, subagents' included, under a subscription login too. A
+launch that sent no result (killed, crashed) reports no cost, nor does one whose result gives
+no number, 0 for responses that used tokens, or a model the table does not price.
+
 A safety stop (`SafetyStop`) is worded, not structured: a `system` event (`informational`)
 says that a model's safeguards stopped the response (`response`), with the tool calls the
 response left running ending `Interrupted: ...` and a synthetic `user` message naming the
@@ -20,7 +25,15 @@ import re
 
 from contraagent._internal.backends.launch import CallUsage, Launch, LaunchResult, Limits, Stop
 from contraagent._internal.backends.refusal import Ending, Signals
-from contraagent._internal.backends.wire import EventFold, JsonType, feedback_errors, first_text, tokens, tool_preview
+from contraagent._internal.backends.wire import (
+    EventFold,
+    JsonType,
+    feedback_errors,
+    first_text,
+    reported_cost,
+    tokens,
+    tool_preview,
+)
 from contraagent._internal.dispatch.records import OtherModel, QuotaReading, QuotaWindow, SafetyStop
 from contraagent._internal.runs.times import iso_of, now_iso
 
@@ -183,6 +196,18 @@ def other_models(model_usage: object, own: str) -> dict[str, OtherModel]:
         for m, u in used.items()
         if m != own
     }
+
+
+def result_cost(result: dict, calls: list[CallUsage]) -> float | None:
+    """What the launch cost (USD): the `result` event's `total_cost_usd`, its subagents
+    included, the launch's API calls (`calls`) having used what the stream showed. None when
+    it is not known: no result (`result` empty: the launch was killed or crashed), no number,
+    0 although the calls used tokens (a crash's `error_during_execution` gives 0 for every
+    cost), or a model whose price Claude Code does not know (`modelUsage[<model>].costBasis`
+    `unknown`, from Claude Code 2.1.246)."""
+    if any(u.get("costBasis") == "unknown" for u in _model_usage(result.get("modelUsage")).values()):
+        return None
+    return reported_cost(result.get("total_cost_usd"), sum(c.context + c.output for c in calls))
 
 
 def context_window(model_usage: object, own: str) -> int | None:
@@ -404,7 +429,7 @@ class StreamReader(EventFold):
             duration_api_ms=res.get("duration_api_ms"),
             result_text=text,
             structured_output=res.get("structured_output"),
-            cost_usd=res.get("total_cost_usd"),
+            cost_usd=result_cost(res, self.calls),
             usage=usage,
             other_models=other_models(res.get("modelUsage"), own),
             context_window=context_window(res.get("modelUsage"), own),

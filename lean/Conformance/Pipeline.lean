@@ -376,8 +376,8 @@ instance : Numbers EmittedRow :=
 
 instance : Numbers SpendRow :=
   Numbers.via
-    (fun | .reserved key amount => (true, key, amount) | .charged key cost => (false, key, cost))
-    (fun (reserved, key, amount) => if reserved then .reserved key amount else .charged key amount)
+    (fun | .reserved key amount => (true, false, key, amount) | .charged key cost unknown => (false, unknown, key, cost))
+    (fun (reserved, unknown, key, amount) => if reserved then .reserved key amount else .charged key amount unknown)
     fun row => by cases row <;> rfl
 
 def markCode : Option ArrivalMark → Option (Nat × String × Nat)
@@ -717,7 +717,7 @@ def spendOfJson (j : Json) : Option SpendRow :=
   match (j.getObjValAs? String "key").toOption, (j.getObjValAs? Int "reserved").toOption,
       (j.getObjValAs? Int "charged").toOption with
   | some key, some amount, _ => some (.reserved key amount)
-  | some key, none, some cost => some (.charged key cost)
+  | some key, none, some cost => some (.charged key cost (((j.getObjValAs? Bool "unknown").toOption).getD false))
   | _, _, _ => none
 
 def arrivalOfJson (j : Json) : Option ArrivalRow :=
@@ -781,7 +781,7 @@ def withFound (cfg : PipelineConfig) (s : PipelineState) (f : FoundSpec) : Pipel
 the fields `Conformance.Flow.Op` names), a call of the queue (`pass`, `done` with `id`, `outcome` and
 `waitS`, `giveUp`), a step of a running task (`take` with `key`, `session` and `point`; `ask`;
 `emit` with `key`, `attempt` and `session`; `poll` with `key`; `reserve` with `key` and `need`;
-`settle` with `key` and `cost`; `question` with `key`, `attempt`, `session` and `same`, the
+`settle` with `key` and `cost`, what the round reported, null when its cost is not known; `question` with `key`, `attempt`, `session` and `same`, the
 numbers of the questions of the life that have the value of the one asked; `pollAsk` with `key`
 and `written`, whether the answer with no value it sends was written, true when it is missing;
 `handAnswer` with `key`, `session`, `life`, the life of the emitted rows the question was asked in,
@@ -819,7 +819,7 @@ structure StepSpec where
   attempt : Nat
   text : String
   need : Option Int
-  cost : Int
+  cost : Option Int := none
   appending : Option ResultSpec
   config : Option ConfigSpec
   found : Option FoundSpec
@@ -1010,7 +1010,7 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
     { state := s.reserve cfg step.key step.need, premises := premises }
   | "settle" =>
     let premises := runningPremises p step.key
-      ++ (if step.cost < 0 then ["a cost below 0"] else [])
+      ++ (if step.cost.any (· < 0) then ["a cost below 0"] else [])
       ++ (if s.runSpend.cap.isSome && !s.runSpend.held.any (·.1 == step.key) then ["a settle of no reservation"] else [])
     { state := s.settle cfg step.key step.cost, premises := premises }
   | "person" =>

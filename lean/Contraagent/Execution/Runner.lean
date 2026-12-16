@@ -66,7 +66,8 @@ structure Hop where
 /-- What one launch on a route gave (`_run_once`), as the walk reads it. `signalled`: a
 signal from outside ended it (`_signalled`). `safetyStop`: it ended well with a safety stop
 its kind fails over on (`_safety_failover`). `retryAfterS`: the time a 429 stated. `cost`:
-what its rounds cost together, as its coding agent reports it. `asked`: the number of a question
+what its rounds were charged together (`Spend.settle`): what each reported it cost, or, for a
+round whose cost was not known, its cost cap. `asked`: the number of a question
 of the task's life whose answer no session was handed as its agent ended its turn, but for those
 whose answer round the attempt gave (`_unanswered`), `none` when there is none. -/
 structure Launched where

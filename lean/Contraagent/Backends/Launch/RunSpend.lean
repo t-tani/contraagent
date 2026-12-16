@@ -1,15 +1,22 @@
 import Contraagent.Backends.Launch.Spend
+import Contraagent.Runs.Spend.Charges
 
 /-!
 # The run spend cap holds
 
 Of the description of `RunSpend`: whatever the order in which the launches of a run reserve
-and settle, each settle costing at most its reservation and one overshoot `δ`, and at most `m`
-reservations held at once, what the run spent stays at most the cap and `δ` for each of the `m`
-(`Steps.spent_le`). The overshoot is how far one launch may go past the cost cap it was given,
-the cost of one API call, since a coding agent reads its cost after each call. A launch runs
-under a cost cap no greater than its grant (`Spend.limitUnder_le_grant`), so it costs at most its
-reservation and `δ`.
+and settle, each launch round truly costing at most its reservation and one overshoot `δ`, and
+reporting either that cost or none, with at most `m` reservations held at once, what the run
+spent stays at most the cap and `δ` for each of the `m` (`Steps.spent_le`). The overshoot is how
+far one launch may go past the cost cap it was given, the cost of one API call, since a coding
+agent reads its cost after each call. A launch runs under a cost cap no greater than its grant
+(`Spend.limitUnder_le_grant`), so it costs at most its reservation and `δ`.
+
+A settle charges what the round reported, its true cost, or, when the round's cost is not known,
+its reservation (`charge_known`, `charge_unknown`). So a round charged is charged at most its
+reservation and `δ` whatever it reported, and its true cost is at most what it was charged and
+`δ`, or exactly what it was charged when it reported its cost (`truth_le_charge`): a settle never
+charges a round less than it cost but for the `δ` of a round whose cost is not known.
 
 The proof follows what the run has committed: what it spent, and for each reservation held, the
 reservation and `δ` (`committed`). A settle does not raise it. A reservation that is granted is at
@@ -152,12 +159,40 @@ theorem spent_le_committed (r : RunSpend) (δ : Cost) (overshoot : 0 ≤ δ) (no
 
 @[simp] theorem hold_spent (r : RunSpend) (key : Key) (amount : Cost) : (r.hold key amount).1.spent = r.spent := rfl
 
-@[simp] theorem settle_cap (r : RunSpend) (key : Key) (cost : Cost) : (r.settle key cost).cap = r.cap := rfl
+@[simp] theorem settle_cap (r : RunSpend) (key : Key) (reported : Option Cost) :
+    (r.settle key reported).cap = r.cap := rfl
 
-@[simp] theorem settle_spent (r : RunSpend) (key : Key) (cost : Cost) : (r.settle key cost).spent = r.spent + cost := rfl
+@[simp] theorem settle_spent (r : RunSpend) (key : Key) (reported : Option Cost) :
+    (r.settle key reported).spent = r.spent + r.charge key reported := rfl
 
-@[simp] theorem settle_held (r : RunSpend) (key : Key) (cost : Cost) :
-    (r.settle key cost).held = r.held.filter (·.1 != key) := rfl
+@[simp] theorem settle_held (r : RunSpend) (key : Key) (reported : Option Cost) :
+    (r.settle key reported).held = r.held.filter (·.1 != key) := rfl
+
+/-- A settle charges a round that reported its cost that cost. -/
+@[simp] theorem charge_known (r : RunSpend) (key : Key) (cost : Cost) : r.charge key (some cost) = cost := rfl
+
+/-- A settle charges a round whose cost is not known the reservation of its key, 0 when it holds
+none. -/
+@[simp] theorem charge_unknown (r : RunSpend) (key : Key) : r.charge key none = reservationOf key r.held := rfl
+
+/-- A round whose key holds the reservation `amount`, that truly cost `truth`, at most the
+reservation and `δ`, and that reported that cost or none, is charged at most the reservation and
+`δ`; its true cost is at most what it is charged and `δ`, and is what it is charged when it
+reported its cost. -/
+theorem truth_le_charge (r : RunSpend) (key : Key) (amount δ truth : Cost) (reported : Option Cost)
+    (overshoot : 0 ≤ δ) (held : r.held.lookup key = some amount) (told : ∀ cost, reported = some cost → cost = truth)
+    (within : truth ≤ amount + δ) :
+    r.charge key reported ≤ amount + δ ∧ truth ≤ r.charge key reported + δ
+      ∧ (reported.isSome → r.charge key reported = truth) := by
+  cases reported with
+  | some cost =>
+    have := told cost rfl
+    subst this
+    exact ⟨within, by simp; cost_omega, fun _ => rfl⟩
+  | none =>
+    have charged : r.charge key none = amount := by simp [reservationOf, held]
+    rw [charged]
+    exact ⟨by cost_omega, within, fun no => by cases no⟩
 
 /-- A reservation leaves the run as it was, with no amount granted, or holds one more
 reservation, granted: an amount at most what is free, which is above 0, and the launch's need,
@@ -294,15 +329,17 @@ theorem spentOut_iff (r : RunSpend) (cap : Cost) (capped : r.cap = some cap) :
 
 /-- The reservations and settles of the launches of a run, in any order, from `r` to `t`: a
 reservation of a need not below 0 (`Spend.limit` of a task that may still spend), after which
-at most `m` reservations are held; or a settle of a reservation held, of a launch that cost at
-most the reservation and `δ`. -/
+at most `m` reservations are held; or a settle of the reservation `amount` that the round's key
+holds, of a launch round that truly cost `truth`, at most the reservation and `δ`, and that
+reported that cost or none (`reported`). -/
 inductive Steps (δ : Cost) (m : Nat) : RunSpend → RunSpend → Prop where
   | done (r : RunSpend) : Steps δ m r r
   | reserve (r t : RunSpend) (key : Key) (need : Option Cost) (nonneg : ∀ n, need = some n → 0 ≤ n)
       (room : (r.reserve key need).1.held.length ≤ m) (rest : Steps δ m (r.reserve key need).1 t) :
       Steps δ m r t
-  | settle (r t : RunSpend) (key : Key) (amount cost : Cost) (held : (key, amount) ∈ r.held)
-      (within : cost ≤ amount + δ) (rest : Steps δ m (r.settle key cost) t) : Steps δ m r t
+  | settle (r t : RunSpend) (key : Key) (amount truth : Cost) (reported : Option Cost)
+      (held : r.held.lookup key = some amount) (told : ∀ cost, reported = some cost → cost = truth)
+      (within : truth ≤ amount + δ) (rest : Steps δ m (r.settle key reported) t) : Steps δ m r t
 
 /-- Reservations and settles followed by one more reservation. -/
 theorem Steps.reserve_last {δ : Cost} {m : Nat} {r t : RunSpend} (h : Steps δ m r t) (key : Key) (need : Option Cost)
@@ -311,15 +348,17 @@ theorem Steps.reserve_last {δ : Cost} {m : Nat} {r t : RunSpend} (h : Steps δ 
   induction h with
   | done r => exact .reserve r _ key need nonneg room (.done _)
   | reserve r t k n nonneg' room' _ ih => exact .reserve r _ k n nonneg' room' (ih room)
-  | settle r t k amount cost held within _ ih => exact .settle r _ k amount cost held within (ih room)
+  | settle r t k amount truth reported held told within _ ih =>
+    exact .settle r _ k amount truth reported held told within (ih room)
 
 /-- Reservations and settles followed by one more settle. -/
-theorem Steps.settle_last {δ : Cost} {m : Nat} {r t : RunSpend} (h : Steps δ m r t) (key : Key) (amount cost : Cost)
-    (held : (key, amount) ∈ t.held) (within : cost ≤ amount + δ) : Steps δ m r (t.settle key cost) := by
+theorem Steps.settle_last {δ : Cost} {m : Nat} {r t : RunSpend} (h : Steps δ m r t) (key : Key) (amount truth : Cost)
+    (reported : Option Cost) (held : t.held.lookup key = some amount) (told : ∀ cost, reported = some cost → cost = truth)
+    (within : truth ≤ amount + δ) : Steps δ m r (t.settle key reported) := by
   induction h with
-  | done r => exact .settle r _ key amount cost held within (.done _)
+  | done r => exact .settle r _ key amount truth reported held told within (.done _)
   | reserve r t k n nonneg room _ ih => exact .reserve r _ k n nonneg room (ih held)
-  | settle r t k a c held' within' _ ih => exact .settle r _ k a c held' within' (ih held)
+  | settle r t k a x c held' told' within' _ ih => exact .settle r _ k a x c held' told' within' (ih held)
 
 /-- A reservation keeps every reservation not below 0, and raises what is committed to at most
 the cap and `δ` for each reservation then held, or leaves it as it was. -/
@@ -354,18 +393,21 @@ theorem reserve_committed (r : RunSpend) (key : Key) (need : Option Cost) (cap �
       rw [Int.mul_add, Int.mul_one]
       cost_omega
 
-/-- A settle of a reservation held, of a launch that cost at most the reservation and `δ`, keeps
-every reservation not below 0 and does not raise what is committed. -/
-theorem settle_committed (r : RunSpend) (key : Key) (amount cost δ : Cost) (overshoot : 0 ≤ δ)
-    (nonneg : r.Nonneg) (held : (key, amount) ∈ r.held) (within : cost ≤ amount + δ) :
-    (r.settle key cost).Nonneg ∧ (r.settle key cost).committed δ ≤ r.committed δ := by
+/-- A settle of the reservation a key holds, of a launch round that truly cost at most the
+reservation and `δ` and reported that cost or none, keeps every reservation not below 0 and does
+not raise what is committed. -/
+theorem settle_committed (r : RunSpend) (key : Key) (amount truth δ : Cost) (reported : Option Cost)
+    (overshoot : 0 ≤ δ) (nonneg : r.Nonneg) (held : r.held.lookup key = some amount)
+    (told : ∀ cost, reported = some cost → cost = truth) (within : truth ≤ amount + δ) :
+    (r.settle key reported).Nonneg ∧ (r.settle key reported).committed δ ≤ r.committed δ := by
   refine ⟨fun h mem => nonneg h (List.mem_filter.mp mem).1, ?_⟩
+  have charged := (truth_le_charge r key amount δ truth reported overshoot held told within).1
   unfold committed
   simp only [settle_spent, settle_held]
   have split := sum_map_filter r.held (·.1 != key) fun held => held.2 + δ
   have own : amount + δ ≤ ((r.held.filter fun h => !(h.1 != key)).map fun held => held.2 + δ).sum := by
     apply le_sum_of_mem
-    · exact List.mem_map.mpr ⟨(key, amount), List.mem_filter.mpr ⟨held, by simp⟩, rfl⟩
+    · exact List.mem_map.mpr ⟨(key, amount), List.mem_filter.mpr ⟨mem_held_of_lookup _ _ _ held, by simp⟩, rfl⟩
     · intro y mem
       obtain ⟨h, inFilter, rfl⟩ := List.mem_map.mp mem
       have := nonneg h (List.mem_filter.mp inFilter).1
@@ -391,8 +433,8 @@ theorem Steps.committed_le {δ : Cost} {m : Nat} {r t : RunSpend} (h : Steps δ 
       have := Int.le_max_right (r.committed δ) (cap + δ * m)
       have := Int.le_max_left ((r.reserve key need).1.committed δ) (cap + δ * m)
       cost_omega
-  | settle r t key amount cost held within rest ih =>
-    obtain ⟨kept, lower⟩ := settle_committed r key amount cost δ overshoot nonneg held within
+  | settle r t key amount truth reported held told within rest ih =>
+    obtain ⟨kept, lower⟩ := settle_committed r key amount truth δ reported overshoot nonneg held told within
     obtain ⟨le, tNonneg, tCap⟩ := ih (by simpa using capped) kept
     refine ⟨?_, tNonneg, tCap⟩
     have := Int.le_max_left (r.committed δ) (cap + δ * m)
@@ -400,9 +442,10 @@ theorem Steps.committed_le {δ : Cost} {m : Nat} {r t : RunSpend} (h : Steps δ 
     cost_omega
 
 /-- The run spend cap holds, but for one overshoot of each launch that runs at once: from a run
-that spent `spent` and held no reservation, reservations and settles in any order, each settle
-costing at most its reservation and `δ` and at most `m` reservations held at once, leave the run
-having spent at most the larger of `spent` and the cap with `m` overshoots. -/
+that spent `spent` and held no reservation, reservations and settles in any order, each settled
+round truly costing at most its reservation and `δ` and reporting that cost or none, and at most
+`m` reservations held at once, leave the run having spent at most the larger of `spent` and the
+cap with `m` overshoots. -/
 theorem Steps.spent_le {δ : Cost} {m : Nat} {r t : RunSpend} (h : Steps δ m r t) (cap : Cost)
     (capped : r.cap = some cap) (overshoot : 0 ≤ δ) (empty : r.held = []) :
     t.spent ≤ max r.spent (cap + δ * m) := by
@@ -421,11 +464,11 @@ theorem Steps.none_after {δ : Cost} {m : Nat} {r t : RunSpend} (h : Steps δ m 
   | reserve r t key need _ _ _ ih =>
     rw [reserve_spentOut r key need spent] at ih
     exact ih spent
-  | settle r t key amount cost held _ _ _ =>
+  | settle r t key amount truth reported held _ _ _ =>
     unfold spentOut at spent
     simp only [Bool.and_eq_true, List.isEmpty_iff] at spent
     rw [spent.1] at held
-    cases held
+    simp [List.lookup] at held
 
 /-- A run with no reservation that spent nothing spends at most its cap and `δ` for each of the
 `m` launches that may run at once; when each coding agent stops at the cost cap it is given (`δ`

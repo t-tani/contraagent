@@ -207,7 +207,7 @@ STEP_FIELDS: dict[str, Any] = {
     "attempt": 0,
     "text": "",
     "need": None,
-    "cost": 0,
+    "cost": None,
     "appending": None,
     "config": None,
     "found": None,
@@ -415,7 +415,10 @@ def _tail(path: Path, row_of: Callable[[dict[str, Any]], Any]) -> dict[str, Any]
 
 def _spend_row(row: dict[str, Any]) -> dict[str, Any] | None:
     parsed = spend_log._parse(json.dumps(row))
-    return {"key": parsed[0], parsed[1]: usd(parsed[2])} if parsed is not None else None
+    if parsed is None:
+        return None
+    key, what, amount, unknown = parsed
+    return {"key": key, what: usd(amount), **({"unknown": True} if unknown else {})}
 
 
 def _arrival_row(row: dict[str, Any]) -> list[Any] | None:
@@ -899,18 +902,20 @@ def install(rec: Recorder) -> None:
 
     real_settle = RunSpend.settle
 
-    def settle(self: Any, key: str, cost: float) -> None:
-        with rec.step("settle", "task", key=key, cost=usd(cost) or 0):
+    def settle(self: Any, key: str, cost: float | None) -> None:
+        with rec.step("settle", "task", key=key, cost=usd(cost)):
             real_settle(self, key, cost)
 
     rec._patch(RunSpend, "settle", settle)
 
     for name in ("reserved", "charged"):
 
-        def spend_row(log: Any, key: str, amount: float, real: Any = getattr(spend_log, name), name: str = name) -> None:
+        def spend_row(
+            log: Any, key: str, amount: float, *more: Any, real: Any = getattr(spend_log, name), name: str = name, **marks: Any
+        ) -> None:
             with rec.write("spend", key=key, what=name):
                 touched("spend")
-                real(log, key, amount)
+                real(log, key, amount, *more, **marks)
 
         rec._patch(spend_log, name, spend_row)
 

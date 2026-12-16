@@ -4,7 +4,8 @@ import { LitElement, css, html, nothing } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 import { repeat } from 'lit/directives/repeat.js';
 import { emit } from '../../core/events.js';
-import { facts, kindUnit, tokenCount, usd } from '../../words/format.js';
+import { facts, kindUnit, tokenCount } from '../../words/format.js';
+import { costText, costTip } from '../../words/cost.js';
 import { base } from '@contraagent/elements/styles';
 import { legend, legendStyles } from '@contraagent/elements/primitives';
 
@@ -39,7 +40,7 @@ export class CaSpendBreakdown extends LitElement {
       .seg-output { background: var(--tok-output); }
       .legend { margin-top: 10px; }
       h4 { margin: 16px 0 6px; font-size: var(--font-size-xs); color: var(--text-2); font-weight: 600; }
-      .top { display: grid; grid-template-columns: minmax(0, max-content) 64px 64px max-content; column-gap: 20px; row-gap: 4px; align-items: baseline; }
+      .top { display: grid; grid-template-columns: minmax(0, max-content) 64px minmax(64px, max-content) max-content; column-gap: 20px; row-gap: 4px; align-items: baseline; }
       .top a { font-family: var(--mono); font-size: var(--font-size-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       /* a phone: a task's name takes the row, its figures go under it */
       @container (max-width: 420px) {
@@ -85,7 +86,9 @@ export class CaSpendBreakdown extends LitElement {
           kinds,
           (k) => k.id,
           (k) => html`<span class="kind" title=${k.id}>${k.id}</span>${this.bar(k.spend, max)}
-            <span class="num">${facts(tokenCount(totalTokens(k.spend)), usd(k.spend.cost))}</span>
+            <span class="num" title=${costTip(k.spend.cost, k.spend.unknown) || nothing}
+              >${facts(tokenCount(totalTokens(k.spend)), costText(k.spend.cost, k.spend.unknown))}</span
+            >
             <span class="num share">${k.share !== null ? `${Math.round(k.share * 100)}%` : ''}</span>`,
         )}
       </div>
@@ -98,7 +101,7 @@ export class CaSpendBreakdown extends LitElement {
             emit(this, 'ca-open-task', { key: t.id });
           }}>${kindUnit(t)}</a>
             <span class="num">${tokenCount(totalTokens(t.spend))}</span>
-            <span class="num">${usd(t.spend.cost)}</span>
+            <span class="num" title=${costTip(t.spend.cost, t.spend.unknown) || nothing}>${costText(t.spend.cost, t.spend.unknown)}</span>
             <span class="num share">${t.share !== null ? msg(str`${Math.round(t.share * 100)}%`) : ''}</span>`,
         )}
       </div>`;

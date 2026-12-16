@@ -56,7 +56,7 @@ def test_a_recorded_launch_reads_whole(version):
     assert result.stop == Stop.COMPLETED and result.ok
     assert result.result_text.strip(".").lower() == "done"  # the last message only, not what came before a tool call
     assert result.tool_uses == {"read": 1, "bash": 1}
-    assert len(result.usage.calls) == 3 and sum(c.output for c in result.usage.calls) > 0 and result.cost_usd is not None
+    assert len(result.usage.calls) == 3 and sum(c.output for c in result.usage.calls) > 0
     assert result.session_id.startswith("ses_") and result.num_turns == 3
     assert result.unread_events == {}, "opencode sends events this reader does not know"
     assert json.loads(result.raw_result["tool_args"]["bash"][0])["command"] == "echo hi"
@@ -126,14 +126,82 @@ def test_a_recorded_launch_reports_its_peak_context(version):
     assert result.peak_context == want >= result.usage.resident > 0
 
 
-def test_a_launch_on_a_model_the_catalogue_prices_at_0_reports_0_for_each_call():
+def test_a_launch_on_a_model_the_catalogue_prices_at_0_has_an_unknown_cost():
     """The recording of 1.19.0 ran GPT-5.6 Luna through opencode's own OpenAI login (a ChatGPT
     plan), and opencode's catalogue there prices that model at 0 (`models-verbose.txt`): each
-    call reports a cost of 0, whatever it used, so no cost cap could count it
-    (`OpencodeBackend.zero_cost_problem`)."""
-    result = read(events("1.19.0"))
-    assert result.cost_usd == 0 and all(c.input + c.output > 0 for c in result.usage.calls) and len(result.usage.calls) == 3
+    call reports a cost of 0, whatever it used. That is no cost of 0 but an unknown one, and no
+    cost cap could count it (`OpencodeBackend.zero_cost_problem`)."""
+    evs = events("1.19.0")
+    assert all(e["part"]["cost"] == 0 for e in evs if e["type"] == "step_finish")
+    result = read(evs)
+    assert result.cost_usd is None and all(c.input + c.output > 0 for c in result.usage.calls) and len(result.usage.calls) == 3
     assert "openai/gpt-5.6-luna" in catalogue.parse((FIXTURES / "1.19.0" / "models-verbose.txt").read_text()).unpriced
+
+
+def priced(evs: list[dict], *costs: object) -> list[dict]:
+    """`evs` with each `step_finish` reporting the next of `costs`."""
+    left = iter(costs)
+    return [{**e, "part": {**e["part"], "cost": next(left)}} if e["type"] == "step_finish" else e for e in evs]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_launch_whose_calls_report_their_costs_costs_their_sum(version):
+    result = read(priced(events(version), 0.001, 0.002, 0.0005))
+    assert result.cost_usd == 0.0035 and result.num_turns == 3
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_call_that_used_no_tokens_and_reports_0_costs_0(version):
+    evs = priced(events(version), 0.001, 0, 0.002)
+    idle = {"total": 0, "input": 0, "output": 0, "reasoning": 0, "cache": {"write": 0, "read": 0}}
+    second = [i for i, e in enumerate(evs) if e["type"] == "step_finish"][1]
+    evs[second] = {**evs[second], "part": {**evs[second]["part"], "tokens": idle}}
+    assert read(evs).cost_usd == 0.003
+
+
+@pytest.mark.parametrize(("cost", "unread"), [(0, {}), ("0.002", {"step_finish.part.cost": 1}), (None, {"step_finish.part.cost": 1})])
+def test_a_call_that_used_tokens_and_reports_no_cost_or_0_makes_the_launch_s_cost_unknown(cost, unread):
+    result = read(priced(events("1.19.0"), 0.001, cost, 0.002))
+    assert result.cost_usd is None and result.unread_events == unread and result.ok
+
+
+def subagent(child: str, *, background: bool = False) -> dict:
+    """A `task` tool call that ran a subagent in session `child` (opencode 1.19.0,
+    `src/tool/task.ts`: the state's `metadata`)."""
+    metadata = {"parentSessionId": "ses_1", "sessionId": child, "model": {"modelID": "m", "providerID": "p"}}
+    metadata |= {"background": True, "jobId": child} if background else {}
+    state = {"status": "completed", "input": {"description": "look", "prompt": "Look."}, "output": "done", "metadata": metadata}
+    return {"type": "tool_use", "sessionID": "ses_1", "part": {"type": "tool", "tool": "task", "callID": "c", "state": state}}
+
+
+def step_finish(session: str, cost: float, reason: str = "stop") -> dict:
+    tokens = {"total": 110, "input": 100, "output": 10, "reasoning": 0, "cache": {"write": 0, "read": 0}}
+    return {"type": "step_finish", "sessionID": session, "part": {"reason": reason, "tokens": tokens, "cost": cost}}
+
+
+@pytest.mark.parametrize("background", [False, True])
+def test_a_subagent_whose_calls_the_wire_does_not_show_makes_the_launch_s_cost_unknown(background):
+    """`opencode run` prints no event of a subagent's session (synthetic: opencode 1.19.0,
+    `src/cli/cmd/run.ts` skips a part of another session; no recording runs a subagent yet)."""
+    evs = [{"type": "step_start", "sessionID": "ses_1", "part": {}}, subagent("ses_child", background=background)]
+    result = read([*evs, step_finish("ses_1", 0.001, "tool-calls"), step_finish("ses_1", 0.002)])
+    assert result.cost_usd is None and result.tool_uses == {"task": 1} and result.ok
+
+
+def test_a_subagent_whose_calls_the_wire_shows_adds_them_and_no_turn():
+    evs = [
+        {"type": "step_start", "sessionID": "ses_1", "part": {}},
+        subagent("ses_child"),
+        {"type": "step_start", "sessionID": "ses_child", "part": {}},
+        {"type": "text", "sessionID": "ses_child", "part": {"messageID": "mc", "text": "the child's answer"}},
+        step_finish("ses_child", 0.004),
+        step_finish("ses_1", 0.001, "tool-calls"),
+        {"type": "text", "sessionID": "ses_1", "part": {"messageID": "m", "text": "done"}},
+        step_finish("ses_1", 0.002),
+    ]
+    result = read(evs)
+    assert result.cost_usd == 0.007 and len(result.usage.calls) == 3 and result.num_turns == 2
+    assert result.result_text == "done" and result.session_id == "ses_1"
 
 
 def test_a_launch_that_reports_no_call_has_no_peak_context():

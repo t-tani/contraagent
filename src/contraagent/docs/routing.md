@@ -60,8 +60,11 @@ launches, and the task ends on the result of its last launch, its reason naming 
 call, so a task can go past its cap by what one call costs, but no further. Codex and agy
 report no cost, so a kind with a `max_spend_usd` is refused before anything launches
 when a hop of its chain runs on one of them, or on a hop that reports a cost of 0 for every
-call. The spend counts the attempts of one run: a
-resume that runs the task again starts its spend from nothing.
+call. A coding agent that reports a cost may still report none for one round: a round killed
+or crashed before its agent reported, a model with no price, or a subagent whose spend the
+agent's output does not show. That round's cost is [unknown](concepts.md), not 0, and the
+task's spend cap is charged the cost cap the round ran under. The spend counts the attempts of
+one run: a resume that runs the task again starts its spend from nothing.
 
 `max_run_spend_usd` (in `[defaults]`, or `Pipeline(max_run_spend_usd=)`, which outranks it)
 caps what every launch of the run costs together, of every task and across every
@@ -75,14 +78,15 @@ fits in what the run has left, the round reserves it and launches with it as its
 When it does not fit and other rounds hold reservations, the round waits until one of them
 ends, and asks again. When it does not fit and no other round holds a reservation, the
 round reserves all that is left and launches under it. After the round, its reservation is
-released and the run is charged what the round cost. A round whose launch raised an
-exception after its coding agent may have run has no cost reported: the run is charged what
-the round reserved, and the task's spend cap nothing. A round that waits has not launched,
+released and the run is charged what the round cost. A round of unknown cost, such as one
+whose launch raised an exception after its coding agent may have run, is charged what it
+reserved, the most it could cost but for one API call, and its `charged` row in `spend.jsonl`
+says `"unknown": true`. A round that waits has not launched,
 so `stall_s` does not count the wait, and a cancel of its task ends the wait. Each launch
 can go past its cost cap by what one API call costs, so the run can go past its cap by that
 much for each launch that runs at once. Across the invocations of the run, a launch that the
-end of an invocation cut, and a round whose launch raised an exception, are counted at what
-they reserved (below), though each may have cost one API call more: the run can go past its
+end of an invocation cut, and a round of unknown cost, are counted at what they reserved
+(below), though each may have cost one API call more: the run can go past its
 cap by that much more for each of them, and no further. The run spend cap counts the
 launches of the run's tasks. The [preflight](#preflight) launches before them, one turn on
 each route it probes, and its probes are not counted.

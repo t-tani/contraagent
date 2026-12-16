@@ -124,6 +124,25 @@ describe('kpiTiles', () => {
     expect(line(kpiTiles(journal, deriveRun(journal), { highestCost: false }).find((t) => t.id === 'cost'))).toBe('');
   });
 
+  it('shows the cost reported, and how many sessions reported none under it; not reported when none reported one', () => {
+    const cost = (journal: JournalRow[], runSpend?: { max_run_spend_usd: number; spent_usd: number }) =>
+      kpiTiles(journal, deriveRun(journal), { highestCost: false, runSpend }).find((t) => t.id === 'cost');
+    const part = cost([r('review-a', 'completed', { cost_usd: 1.2 }), r('review-b', 'completed', { cost_usd: null, cost_unknown: 3 })]);
+    expect(part?.value).toBe('$1.20');
+    expect(part?.sub).toEqual([['3 not reported']]);
+    expect(part?.tip).toContain('the cost is the sum of the others');
+    const none = cost([r('review-a', 'completed', { cost_usd: null, cost_unknown: 2 })]);
+    expect(none?.value).toBe('not reported');
+    expect(line(none)).toBe('');
+    expect(none?.tip).toContain('Not reported: agent sessions that ended with no cost reported');
+    // Under a run cost limit, its line stays first.
+    const limited = cost([r('review-a', 'completed', { cost_usd: 1.2, cost_unknown: 1 })], { max_run_spend_usd: 20, spent_usd: 1.2 });
+    expect(line(limited)).toBe('$1.20 of the $20.00 run cost limit | 1 not reported');
+    expect(limited?.sub?.[1]).toEqual(['1 not reported']);
+    // Every session reported a cost: no mark.
+    expect(cost([r('review-a', 'completed', { cost_usd: 1.2 })])?.tip).toBe('Reported by the coding agent');
+  });
+
   it('says first what the run counted against its run cost limit, in the attention tone once it reached it, and what of it no session reported', () => {
     const journal = [r('review-a', 'completed', { cost_usd: 1.5 })];
     const cost = (spent: number) =>

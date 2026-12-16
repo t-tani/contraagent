@@ -132,9 +132,11 @@ life first, so the task's sessions are handed it.
 
 The launches of a run's tasks share one run spend cap (`max_run_spend_usd`, `RunSpend`). While
 a task runs, each round of its launches reserves what the launch may cost before the launch
-starts (`reserve`), and settles the reservation with what the launch cost after it (`settle`).
-A reservation granted under the cap appends a `reserved` row to the spend log, and a settle a
-`charged` row; with no cap, a settle appends its `charged` row only. A task holds one
+starts (`reserve`), and settles the reservation with what the launch reported it cost after it
+(`settle`): a cost, or none when its cost is not known, which the settle charges at the round's
+reservation. A reservation granted under the cap appends a `reserved` row to the spend log, and a
+settle a `charged` row with what it charged, marked when the cost was not known; with no cap, a
+settle appends its `charged` row only. A task holds one
 reservation at most, for it launches one round at a time, and a runner settles every round's
 reservation before it returns its task's outcome. Once the run spent its cap, the queue defers
 every task as it would start it, with the cause `run_spend` (`queueEnv`), before it asks the
@@ -170,7 +172,8 @@ running period (a resume reads each key's last row); the monitor's records (`pla
 `deferred.jsonl`, the flow calls) and `launches.jsonl`, the routing plan, the services, threads
 and real time; the values of rows and notices, and the JSON of their lines; an append to a
 notices log, an emitted rows log, the spend log or the arrivals log that fails while the run
-goes on, which leaves a line cut short that no reader reads as a row, so a begin of a life that
+goes on, which leaves a line cut short that no reader reads as a row (of a `charged` row that a
+full disk refused, `Runs/Spend/Lost.lean` shows what a resume counts), so a begin of a life that
 fails is described as one that writes its `began` row whole or nothing
 (`PipelineEnv.beginFails`, `PipelineEnv.beganWritten`), an answer of flow code whose append
 fails as a step that changes nothing (`answerFailed`), and an answer with no value whose append
@@ -754,12 +757,19 @@ def reserve (s : PipelineState) (cfg : PipelineConfig) (key : Key) (need : Optio
     spend := s.spend.changeRows cfg.spendFormat fun rows =>
       rows ++ reservedRows key (s.runSpend.reserve key need).2 }
 
-/-- A launch of the task of `key` that cost `cost` settles its reservation (`RunSpend.settle`):
-its `charged` row is appended to the spend log, every byte of it. -/
-def settle (s : PipelineState) (cfg : PipelineConfig) (key : Key) (cost : Cost) : PipelineState :=
+/-- The `charged` row of the settle of a launch round of the task of `key` that reported
+`reported`: what the settle charges (`RunSpend.charge`), marked `unknown` when the round's cost is
+not known. -/
+def chargedRow (s : PipelineState) (key : Key) (reported : Option Cost) : SpendRow :=
+  .charged key (s.runSpend.charge key reported) reported.isNone
+
+/-- A launch round of the task of `key` that reported `reported`, a cost or `none` when its cost is
+not known, settles its reservation (`RunSpend.settle`): its `charged` row is appended to the spend
+log, every byte of it (`chargedRow`). -/
+def settle (s : PipelineState) (cfg : PipelineConfig) (key : Key) (reported : Option Cost) : PipelineState :=
   { s with
-    runSpend := s.runSpend.settle key cost
-    spend := s.spend.changeRows cfg.spendFormat fun rows => rows ++ [.charged key cost] }
+    runSpend := s.runSpend.settle key reported
+    spend := s.spend.changeRows cfg.spendFormat fun rows => rows ++ [s.chargedRow key reported] }
 
 /-- The spend log as a resume reads it: the row the run was appending as the earlier invocation
 ended, of which the bytes `env.spendCut` names reached the disk, then the end of the line with no
@@ -853,11 +863,12 @@ def Reserves (s : PipelineState) (cfg : PipelineConfig) (key : Key) (need : Opti
   s.runs key = true ∧ s.unbegun cfg key = false ∧ key ∉ s.runSpend.held.map (·.1)
     ∧ ∀ n, need = some n → 0 ≤ n
 
-/-- Whether a launch of the task of `key` that cost `cost` may settle in `s`: the task runs and
-has what it needs to start, a launch costs at least nothing, and under a cap the launch was
-granted a reservation, which the key holds. -/
-def Settles (s : PipelineState) (cfg : PipelineConfig) (key : Key) (cost : Cost) : Prop :=
-  s.runs key = true ∧ s.unbegun cfg key = false ∧ 0 ≤ cost
+/-- Whether a launch round of the task of `key` that reported `reported` may settle in `s`: the
+task runs and has what it needs to start, a cost reported is at least nothing, and under a cap
+the round was granted a reservation, which the key holds. A round whose cost is not known settles
+as any other. -/
+def Settles (s : PipelineState) (cfg : PipelineConfig) (key : Key) (reported : Option Cost) : Prop :=
+  s.runs key = true ∧ s.unbegun cfg key = false ∧ (∀ cost, reported = some cost → 0 ≤ cost)
     ∧ (s.runSpend.cap = none ∨ key ∈ s.runSpend.held.map (·.1))
 
 /-- Whether `row` is what a change of the spend log that the run makes in `s` appends: the
@@ -865,7 +876,7 @@ def Settles (s : PipelineState) (cfg : PipelineConfig) (key : Key) (cost : Cost)
 settle that may settle. -/
 def SpendNext (cfg : PipelineConfig) (s : PipelineState) (row : SpendRow) : Prop :=
   (∃ key need, s.Reserves cfg key need ∧ reservedRows key (s.runSpend.reserve key need).2 = [row])
-    ∨ ∃ key cost, s.Settles cfg key cost ∧ row = .charged key cost
+    ∨ ∃ key reported, s.Settles cfg key reported ∧ row = s.chargedRow key reported
 
 /-- How many events of `log` tell of a task of `key` as queued. -/
 def queuedOf (key : Key) (log : List QueueEvent) : Nat :=

@@ -2,7 +2,8 @@
 import type { ModelMeasure, ModelUsage } from '@contraagent/api';
 import { modelTokens } from '@contraagent/api';
 import { msg } from '@lit/localize';
-import { fmtDur, tokenCount, usd } from './format.js';
+import { fmtDur, tokenCount } from './format.js';
+import { costText, costTip } from './cost.js';
 
 /** A measure's name: the name of the column it is in, too. */
 export function measureLabel(m: ModelMeasure): string {
@@ -32,11 +33,11 @@ export function measureTip(m: ModelMeasure): string {
   }
 }
 
-/** A model's amount of `measure` in words: `$0.12`, `12.3k`, `2m 05s`, `4`; '—' for no cost reported. */
+/** A model's amount of `measure` in words: `$0.12`, `12.3k`, `2m 05s`, `4`; a cost as `costText` writes it. */
 export function measureText(u: ModelUsage, m: ModelMeasure): string {
   switch (m) {
     case 'cost':
-      return u.cost_usd === null || u.cost_usd === undefined ? '—' : usd(u.cost_usd);
+      return costText(u.cost_usd, u.cost_unknown);
     case 'tokens':
       return tokenCount(modelTokens(u));
     case 'time':
@@ -45,6 +46,9 @@ export function measureText(u: ModelUsage, m: ModelMeasure): string {
       return String(u.sessions);
   }
 }
+
+/** What a model's amount of `measure` holds past its words, for its tooltip: a cost's `not reported`; '' else. */
+export const measureTextTip = (u: ModelUsage, m: ModelMeasure): string => (m === 'cost' ? costTip(u.cost_usd, u.cost_unknown) : '');
 
 /** The name the parts of a share past the colours fold into. */
 export const otherModels = (): string => msg('Other models');

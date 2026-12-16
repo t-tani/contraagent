@@ -17,6 +17,14 @@ Code's `--max-turns`, opencode's `steps`) stops before the turn past it, and `Li
 ends the launch of another one as that turn begins (as it ends, on a wire that marks no
 turn's start).
 
+A launch's cost is what its coding agent reports it spent (USD), else an unknown cost: the
+result's `cost_usd` is then None, never 0. A reader adds each cost the wire reports
+(`add_cost`, a call's or a subagent's), and None for spend whose cost the wire does not
+give: no number, 0 for spend that used tokens (`reported_cost`: the coding agent's price
+table has no price for the model, or its login prices every model at 0), or a subagent
+whose spend the wire does not show. A coding agent that reports no cost (codex, agy) adds
+none, and the cost of each of its launches is unknown.
+
 An unread event is counted under a key that says what was not read: `<type>`, a type the
 reader does not know; `<event>.<field>`, a field the reader reads (`read_fields`) that the
 event lacked or held as another JSON type (`result.total_cost_usd`); `<event>: <error>`, an
@@ -90,6 +98,16 @@ def tokens(d: object, *keys: str) -> int:
     return sum(int(d.get(k) or 0) for k in keys)
 
 
+def reported_cost(cost: object, used: int) -> float | None:
+    """A cost (USD) as a wire reports it for spend that used `used` tokens, or None when it
+    is not known: not a number, or 0 although tokens were used (a coding agent prices tokens
+    from a table of its own, and one with no price for the model gives 0). Spend that used no
+    tokens and reports 0 cost 0."""
+    if isinstance(cost, bool) or not isinstance(cost, int | float):
+        return None
+    return None if cost == 0 and used > 0 else float(cost)
+
+
 def positive_int(v: object) -> int | None:
     """`v` when it is a whole number above 0 (a context window, as a wire or a catalogue lists
     it), else None."""
@@ -144,7 +162,11 @@ class EventFold:
         #: The turns the launch's model has given so far, and whether one has begun and not ended.
         self.turns: int = 0
         self.turn_open: bool = False
+        #: The sum of the costs (USD) the wire reported so far (`add_cost`); None before the first.
         self.cost: float | None = None
+        #: True once the wire showed spend whose cost is not known (`add_cost(None)`): the
+        #: launch's result then reports no cost, whatever `cost` holds.
+        self.cost_unknown: bool = False
         self.unread: Counter[str] = Counter()
         #: The model's context window, when the wire reports one.
         self.context_window: int | None = None
@@ -223,10 +245,22 @@ class EventFold:
         before it checks). Default: nothing; codex counts its turns in its rollout file."""
 
     def add_call(self, call: CallUsage, cost: float | None = None) -> None:
-        """One API call's tokens, and its cost (USD) when the wire reports one."""
+        """One API call's tokens, the launch's own or a subagent's (no turn of the launch), and
+        its cost (USD) when the wire reports one. A wire that shows a call whose cost is not
+        known says so by `add_cost(None)`."""
         self.calls.append(call)
         if cost is not None:
-            self.cost = (self.cost or 0.0) + cost
+            self.add_cost(cost)
+
+    def add_cost(self, cost: float | None) -> None:
+        """The cost (USD) of some of the launch's spend, one call's or a subagent's, as the wire
+        reports it; None when the wire shows that spend but its cost is not known. A subagent's
+        cost may come apart from any call (omp's `task` result sums its spawns'): it is added
+        here, not as a call."""
+        if cost is None:
+            self.cost_unknown = True
+        else:
+            self.cost = cost if self.cost is None else self.cost + cost
 
     # --- the end ------------------------------------------------------------
 
@@ -266,7 +300,7 @@ class EventFold:
             tool_uses=dict(self.tool_uses),
             web_queries=list(self.web_queries),
             usage=self.usage(),
-            cost_usd=round(self.cost, 6) if self.cost is not None else None,
+            cost_usd=round(self.cost, 6) if self.cost is not None and not self.cost_unknown else None,
             raw_result={"tool_args": dict(self.tool_args)},
             unread_events=dict(self.unread),
             context_window=self.context_window,
@@ -282,7 +316,8 @@ class EventFold:
 class LimitsWatch:
     """Ends a launch on the budgets its coding agent cannot enforce itself, from what its
     reader (`fold`) has read so far: `context_budget` (one call's whole input past it),
-    `max_budget_usd` (the cost so far past it), `max_turns` (a turn past it begun, or
+    `max_budget_usd` (the costs reported so far past it, the known ones: spend whose cost
+    is not known does not count), `max_turns` (a turn past it begun, or
     given by a wire that marks no turn's start). `watched` names the `Limits` fields this
     agent leaves to the wrapper."""
 
@@ -300,7 +335,7 @@ class LimitsWatch:
             new, self._seen = f.calls[self._seen :], len(f.calls)
             if any(c.context > self.context for c in new):
                 return Stop.CONTEXT
-        if self.budget is not None and (f.cost or 0.0) > self.budget:
+        if self.budget is not None and f.cost is not None and f.cost > self.budget:
             return Stop.BUDGET
         if self.max_turns is not None and f.turns + f.turn_open > self.max_turns:
             return Stop.MAX_TURNS

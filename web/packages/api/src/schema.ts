@@ -1499,6 +1499,11 @@ export type components = {
             timeout_s?: number | null;
             /** Cost Usd */
             cost_usd?: number | null;
+            /**
+             * Cost Unknown
+             * @default 0
+             */
+            cost_unknown?: number;
             usage?: components["schemas"]["TokenUsage"] | null;
             /** Other Models */
             other_models?: {
@@ -1725,6 +1730,11 @@ export type components = {
             usage?: components["schemas"]["TokenUsage"] | null;
             /** Cost Usd */
             cost_usd?: number | null;
+            /**
+             * Cost Unknown
+             * @default 0
+             */
+            cost_unknown?: number;
             /** Quota */
             quota?: components["schemas"]["QuotaReading"][];
             /** Web Queries */
@@ -1985,6 +1995,12 @@ export type components = {
              * @description what the coding agent reported; null when no session on it reported a cost
              */
             cost_usd?: number | null;
+            /**
+             * Cost Unknown
+             * @description the launch rounds that reported no cost (an unknown cost): with any, `cost_usd` is a lower bound
+             * @default 0
+             */
+            cost_unknown?: number;
             /**
              * Wall S
              * @default 0
@@ -2753,6 +2769,12 @@ export type components = {
              * @description what the coding agents reported the run cost, in USD; null when none reported
              */
             cost_usd?: number | null;
+            /**
+             * Cost Unknown
+             * @description the launch rounds that reported no cost (an unknown cost): with any, `cost_usd` is a lower bound
+             * @default 0
+             */
+            cost_unknown?: number;
             /** @description tokens of every attempt, summed */
             tokens: components["schemas"]["TokenUsage"];
             /**
@@ -4015,6 +4037,12 @@ export type components = {
             wall_s_median: number;
             /** Cost Usd */
             cost_usd: number | null;
+            /**
+             * Cost Unknown
+             * @description the launch rounds that reported no cost (an unknown cost): with any, `cost_usd` is a lower bound
+             * @default 0
+             */
+            cost_unknown?: number;
             tokens: components["schemas"]["TokenUsage"];
         };
         /**
@@ -4169,6 +4197,12 @@ export type components = {
             partial?: number;
             /** Cost Usd */
             cost_usd: number | null;
+            /**
+             * Cost Unknown
+             * @description the launch rounds that reported no cost (an unknown cost): with any, `cost_usd` is a lower bound
+             * @default 0
+             */
+            cost_unknown?: number;
             /** Wall S */
             wall_s: number;
             /** Stub */
@@ -4251,6 +4285,12 @@ export type components = {
              * @description what the coding agents reported; null when no attempt reported a cost
              */
             cost_usd: number | null;
+            /**
+             * Cost Unknown
+             * @description the launch rounds that reported no cost (an unknown cost): with any, `cost_usd` is a lower bound
+             * @default 0
+             */
+            cost_unknown?: number;
             /** Wall S */
             wall_s: number;
             tokens: components["schemas"]["TokenUsage"];

@@ -154,10 +154,10 @@ class OtherModel(RecordModel):
     cache_creation: int = 0
 
     def plus(self, other: OtherModel) -> OtherModel:
-        """This spend and `other`'s, summed: the cost None only when neither reported one."""
-        both = self.cost_usd is None and other.cost_usd is None
+        """This spend and `other`'s, summed: the costs reported, None when neither reported one."""
+        known = [c for c in (self.cost_usd, other.cost_usd) if c is not None]
         return OtherModel(
-            cost_usd=None if both else (self.cost_usd or 0.0) + (other.cost_usd or 0.0),
+            cost_usd=sum(known) if known else None,
             input=self.input + other.input,
             output=self.output + other.output,
             cache_read=self.cache_read + other.cache_read,
@@ -185,8 +185,12 @@ class Hop(RecordModel):
     #: The budget the hop's launch ran under, each round of it: its turn cap and its deadline.
     max_turns: int | None = None
     timeout_s: float | None = None
-    #: What the coding agent reported this hop cost, in USD; None when it reports none.
+    #: What the coding agent reported this hop cost, in USD (its rounds summed); None when no
+    #: round reported a cost. With `cost_unknown`, the hop cost at least this.
     cost_usd: float | None = None
+    #: How many of the hop's launch rounds reported no cost (an unknown cost); 0 when `cost_usd`
+    #: is what the hop cost.
+    cost_unknown: int = 0
     #: This hop's tokens (its rounds, and pool members tried on it, summed); None when it
     #: reported no API call. The attempt's `usage` is every hop's.
     usage: TokenUsage | None = None

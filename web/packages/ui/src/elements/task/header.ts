@@ -26,8 +26,8 @@ import {
   unreadEvents,
   usageUnknown,
   usageUnknownWords,
-  usd,
 } from '../../words/format.js';
+import { costFact, costText, costTip } from '../../words/cost.js';
 import {
   attemptNames,
   deferredText,
@@ -223,8 +223,12 @@ export function taskHeader(
   const named = rows[0] ?? node;
   const spend = spendOf(rows);
   const wall = tries.reduce((t, r) => t + (r.wall_s || 0), 0);
-  const rest = facts(spend ? usd(spend.cost) : '', tries.length ? fmtDur(wall) : '');
-  const line = html`<span class="tm-state" data-tone=${toneAttr(tone)}>${head}</span>${rest ? ` | ${rest}` : ''}`;
+  const cost = spend ? costText(spend.cost, spend.unknown) : '';
+  const costTitle = spend ? costTip(spend.cost, spend.unknown) : '';
+  const time = tries.length ? fmtDur(wall) : '';
+  const line = html`<span class="tm-state" data-tone=${toneAttr(tone)}>${head}</span>${
+    cost ? html` | <span title=${costTitle || nothing}>${cost}</span>` : ''
+  }${time ? ` | ${time}` : ''}`;
   return html`<div class="taskmeta">
       <div class="tm-top ${open ? 'open' : ''}">
         <div class="tm-line" title=${key}>
@@ -458,11 +462,12 @@ function runChip(c: TaskContext, r: JournalRow, name: string, session: boolean, 
     r.route || '',
     played ? replayedTip() : '',
     rerun ? rerunLine(rerun) : '',
+    costTip(r.cost_usd, r.cost_unknown),
     ...customValues(r, extras).map(([k, v]) => `${k}: ${v}`),
   ]
     .filter(Boolean)
     .join('\n');
-  const cost = r.cost_usd !== null && r.cost_usd !== undefined ? usd(r.cost_usd) : '';
+  const cost = costFact(r.cost_usd, r.cost_unknown);
   return html`<span class="runchip ${look}" title=${tip}>
     ${mark(r)} ${facts(name, stopLabel(r.stop, r.reason), fmtDur(r.wall_s), cost, safety, played ? replayedLabel() : '', rerun?.divergence ? divergenceWord() : '')}
   </span>`;

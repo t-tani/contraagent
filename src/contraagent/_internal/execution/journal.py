@@ -164,6 +164,7 @@ class Journal:
             hook_errors=[list(errors[:5]) for errors in o.hook_errors] if o is not None else [],
             usage=o.usage.totals(o.context_window) if o is not None else None,
             cost_usd=(round(o.cost_usd, 6) if o is not None and o.cost_usd is not None else None),
+            cost_unknown=o.cost_unknown if o is not None else 0,
             quota=[r for r in (o.quota if o is not None else []) if r.five_hour_pct is not None or r.seven_day_pct is not None],
             web_queries=list(o.web_queries) if o is not None else [],
             safety_stops=list(o.safety_stops) if o is not None else [],

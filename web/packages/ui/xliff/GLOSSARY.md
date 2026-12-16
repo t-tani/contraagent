@@ -135,6 +135,7 @@ wherever the UI shows a state or a count to the reader.
 | Services (the long-lived helper a lock name stands for: `Plan.services`); its start / its stop | サービス; 開始 / 停止 (not 起動: that is a launch) |
 | reasoning (the model's thinking in a transcript) | 思考 |
 | cost (USD, as the coding agent reports it) | 料金 |
+| not reported (a cost no agent session reported); $1.20 \| 3 not reported (three sessions reported none) | 未報告（「不明」「未取得」と書かない）; $1.20 \| 未報告 3 |
 | tokens / input / output / cache read / cache write / API calls | トークン / 入力 / 出力 / キャッシュ読み込み / キャッシュ書き込み / API 呼び出し |
 | input of the first API call (`usage.resident`, a tooltip on an attempt's tokens) | 最初の API 呼び出しの入力 |
 | tools (a task definition's coding-agent tools; "none" for a light launch) | ツール（なし） |

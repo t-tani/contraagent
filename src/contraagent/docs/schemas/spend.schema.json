@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$comment": "One line of `spend.jsonl` in a run directory of run format 1.",
-  "description": "One line of `runs/<run>/spend.jsonl`, the run's spend log (`runs.spend`): a launch round of\nthe task `key` reserved what it may spend of the run spend cap before it launched\n(`reserved`), or a round ended and cost what it cost (`charged`); a line holds one of the\ntwo, and the other is absent or null. A charge closes the last reservation of its task that\nis still open; as a resume opens the run, each reservation with no charge after it, of a\nlaunch the end of an earlier invocation cut, is charged at its amount. What the run spent is\nthe `charged` lines together. A reader passes over a line of another shape.",
+  "description": "One line of `runs/<run>/spend.jsonl`, the run's spend log (`runs.spend`): a launch round of\nthe task `key` reserved what it may spend of the run spend cap before it launched\n(`reserved`), or a round ended and was charged what it cost (`charged`); a line holds one of the\ntwo, and the other is absent or null. A charge closes the last reservation of its task that\nis still open; as a resume opens the run, each reservation with no charge after it, of a\nlaunch the end of an earlier invocation cut, is charged at its amount. What the run spent is\nthe `charged` lines together. A reader passes over a line of another shape.",
   "oneOf": [
     {
       "properties": {
@@ -56,8 +56,14 @@
         }
       ],
       "default": null,
-      "description": "the round's own cost in USD, as the coding agent reports it; 0 when it reports none, and its reservation when the coding agent raised, so that what the round cost is not known",
+      "description": "what the round was charged, in USD: its own cost as the coding agent reports it, or, when its cost is not known (`unknown`), its reservation, 0 when it held none",
       "title": "Charged"
+    },
+    "unknown": {
+      "default": false,
+      "description": "on a `charged` line, true when the round's cost is not known: its coding agent reported none, raised, or was killed before it reported, or the end of an invocation cut the round; absent otherwise",
+      "title": "Unknown",
+      "type": "boolean"
     },
     "at": {
       "description": "when the line was written, in ISO 8601",

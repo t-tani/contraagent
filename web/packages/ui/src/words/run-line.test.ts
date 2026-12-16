@@ -61,6 +61,13 @@ describe('runLine', () => {
     expect(runLine(state(false), summary)).toBe('took 1m 05s | $9.00');
   });
 
+  it('counts the sessions that reported no cost beside the cost, and writes a cost none reported as not reported', () => {
+    expect(runLine(state(false), { ...summary, cost_unknown: 2 })).toBe('took 1m 05s | $9.00 | 2 not reported');
+    expect(runLine(state(false), { ...summary, cost_usd: null, cost_unknown: 2 })).toBe('took 1m 05s | not reported');
+    const live = { ...state(true), journal: [...journal, { ...row('c-1', 'completed', 1), cost_unknown: 1 }] };
+    expect(runLine(live, summary)).toMatch(/ \| \$1\.00 \| 1 not reported$/);
+  });
+
   it('names the tasks that will not run, as the run list counts them', () => {
     const c = deriveRun(journal, plan).counts;
     expect(runLine(state(true), { ...summary, tasks: { ...summary.tasks, not_run: 2 } })).toBe(

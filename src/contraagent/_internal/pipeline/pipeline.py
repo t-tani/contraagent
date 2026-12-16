@@ -101,6 +101,7 @@ from contraagent._internal.runs import arrivals, emitted, layout, notices
 from contraagent._internal.runs.arrivals import ArrivalRow
 from contraagent._internal.runs.emitted import Emitted
 from contraagent._internal.runs.names import check_portable, portable
+from contraagent._internal.runs.spend import CostTotal
 
 
 @dataclass
@@ -647,13 +648,13 @@ class _Wiring:
 
 
 def attempt_totals(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Over journal rows: `attempts`, `cost_usd` (None when no row reports a cost) and
-    `corrections` (the resumes, rounds after the first, plus each objection of a stop hook:
-    what `max_corrections` bounds)."""
-    costs = [r["cost_usd"] for r in rows if r.get("cost_usd") is not None]
+    """Over journal rows: `attempts`, `cost_usd` (the costs reported, summed; None when no row
+    reports a cost), `cost_unknown` (the launch rounds that reported no cost: with any,
+    `cost_usd` is a lower bound) and `corrections` (the resumes, rounds after the first, plus
+    each objection of a stop hook: what `max_corrections` bounds)."""
     return {
         "attempts": len(rows),
-        "cost_usd": round(sum(costs), 6) if costs else None,
+        **CostTotal.sum(CostTotal.read(r) for r in rows).fields(),
         "corrections": sum(max((r.get("rounds") or 1) - 1, 0) + len(r.get("hook_errors") or []) for r in rows),
     }
 

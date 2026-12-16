@@ -5,7 +5,8 @@
 
 A scenario is a run spend cap, or none, and what the run spent before it, as a resume begins it;
 the reservations and settles of the launch rounds of a few tasks, in an order the threads of a
-run may give them; and some spend logs, each as its rows. `lean/Conformance/Spend.lean` has its
+run may give them, a settle with the cost its round reported or with none when its cost is not
+known; and some spend logs, each as its rows, a `charged` row marked `unknown` or not. `lean/Conformance/Spend.lean` has its
 fields. `play` returns, after each step, what it answers (a reservation's grant: an amount, or
 none with no cap; a wait; the run spent out) and what the escrow then holds: what was spent, the
 reservations held, what is free and whether the run spent its cap. Of each log it returns what
@@ -107,7 +108,7 @@ def _steps(scenario: dict[str, Any]) -> list[dict[str, Any]]:
             _waiting(before, run, step["key"], need, grant)
             states.append(_state(run, _grant(grant)))
         else:
-            run.settle(step["key"], _usd(step["cost"]) or 0.0)
+            run.settle(step["key"], _usd(step.get("cost")))
             states.append(_state(run, None))
     return states
 
@@ -124,9 +125,9 @@ def _log(run_dir: Path, number: int, rows: list[dict[str, Any]]) -> dict[str, An
     log = run_dir / f"{number}.jsonl"
     for row in rows:
         if "reserved" in row:
-            spend_log.reserved(log, row["key"], _usd(row["reserved"]) or 0.0)
+            spend_log.reserved(log, row["key"], row["reserved"] / QUARTERS)
         else:
-            spend_log.charged(log, row["key"], _usd(row["charged"]) or 0.0)
+            spend_log.charged(log, row["key"], row["charged"] / QUARTERS, unknown=row.get("unknown", False))
     found = spend_log.read(log)
     assert not found.unread, f"lines {found.unread} of the log its writers wrote do not read"
     opened = spend_log.charge_open(log, found)
@@ -136,7 +137,10 @@ def _log(run_dir: Path, number: int, rows: list[dict[str, Any]]) -> dict[str, An
     return {
         "spent": _quarters(found.spent),
         "unsettled": _held(found),
-        "charges": [{"key": row["key"], "charged": _quarters(row["charged"])} for row in appended],
+        "charges": [
+            {"key": row["key"], "charged": _quarters(row["charged"]), **({"unknown": True} if row.get("unknown") is True else {})}
+            for row in appended
+        ],
         "resumed": _quarters(after.spent),
         "left": _held(after),
     }
@@ -157,8 +161,9 @@ def scenario(rng: random.Random) -> dict[str, Any]:
     settle of that round, then the next reservation. A round whose reservation was not granted
     is settled too, with a cost that no reservation holds, as every round of a run with no cap
     is. A need is none now and then, else up to 3 USD; a round costs up to its need and one
-    overshoot of half a USD, or up to 3 USD with no need. Up to three logs of up to twelve rows,
-    each a reservation or a charge of any of the tasks, in any order: a log holds more than one
+    overshoot of half a USD, or up to 3 USD with no need, and now and then reports no cost. Up
+    to three logs of up to twelve rows, each a reservation or a charge of any of the tasks, in
+    any order, a charge marked `unknown` now and then: a log holds more than one
     reservation of a task with no charge after them when a charge could not be appended while
     the run went on, or when a run opened and could not append its charges (`charge_open`)."""
     cap = None if rng.random() < 0.2 else rng.randint(1, 40)
@@ -169,7 +174,10 @@ def scenario(rng: random.Random) -> dict[str, Any]:
         key = rng.choice(KEYS)
         if key in asked:
             need = asked.pop(key)
-            steps.append({"op": "settle", "key": key, "cost": rng.randint(0, (10 if need is None else need) + OVERSHOOT)})
+            settle: dict[str, Any] = {"op": "settle", "key": key}
+            if rng.random() >= 0.2:
+                settle["cost"] = rng.randint(0, (10 if need is None else need) + OVERSHOOT)
+            steps.append(settle)
         else:
             step: dict[str, Any] = {"op": "reserve", "key": key}
             need = None if rng.random() < 0.2 else rng.randint(0, 12)
@@ -177,14 +185,21 @@ def scenario(rng: random.Random) -> dict[str, Any]:
                 step["need"] = need
             asked[key] = need
             steps.append(step)
-    logs = [
-        [{"key": rng.choice(KEYS), rng.choice(("reserved", "charged")): rng.randint(0, 12)} for _ in range(rng.randint(0, 12))]
-        for _ in range(rng.randint(0, 3))
-    ]
+    logs = [[_row(rng) for _ in range(rng.randint(0, 12))] for _ in range(rng.randint(0, 3))]
     made: dict[str, Any] = {"spent": spent, "steps": steps, "logs": logs}
     if cap is not None:
         made["cap"] = cap
     return made
+
+
+def _row(rng: random.Random) -> dict[str, Any]:
+    """A row of a log: a reservation or a charge of any of the tasks, a charge marked `unknown`
+    now and then."""
+    what = rng.choice(("reserved", "charged"))
+    row: dict[str, Any] = {"key": rng.choice(KEYS), what: rng.randint(0, 12)}
+    if what == "charged" and rng.random() < 0.25:
+        row["unknown"] = True
+    return row
 
 
 def scenarios(seed: int, count: int) -> list[dict[str, Any]]:

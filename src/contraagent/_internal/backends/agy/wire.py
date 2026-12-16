@@ -43,6 +43,12 @@ What was measured on agy 1.5.9, on its Gemini, Claude and GPT models alike:
   "command", "display_name": "Bash"}]`), the exit status is 0, and stderr says that the
   permission was denied. In `auto` mode this is a command that asks to leave the sandbox
   and that agy's own review does not let through; its step ends `DONE` with no output.
+
+agy reports no cost: a launch's `cost_usd` is None. A subagent runs in a conversation of its
+own (the step that starts it lists it in `subagent_info.subagents[]`, with its
+`conversation_id`; https://antigravity.google/docs/cli/headless/), and its steps come on the
+same wire with that conversation's id: the tokens of each of its responses count among the
+launch's calls, and none is a turn of the launch.
 """
 
 from __future__ import annotations
@@ -164,9 +170,13 @@ class StreamReader(EventFold):
         return None
 
     def _step(self, step: dict) -> Stop | None:
-        """One update of one step. A step of another conversation is a subagent's: no turn
-        and no tool call of the launch."""
+        """One update of one step. A step of another conversation is a subagent's: the tokens
+        of its responses count among the launch's calls, and it is no turn and no tool call
+        of the launch."""
         if self.session_id and str(step.get("conversation_id") or self.session_id) != self.session_id:
+            usage = step.get("usage")
+            if step.get("step_type") == "agent_response" and step.get("state") != "ACTIVE" and isinstance(usage, dict):
+                self.add_call(call_usage(self.init_model, usage))
             return None
         kind, state, index = step.get("step_type"), step.get("state"), step.get("step_index")
         if kind == "agent_response":

@@ -3,6 +3,7 @@
 // contracts, tokens and cost, later tasks).
 import {
   isLaunched,
+  rowSpend,
   isPython,
   runReadings,
   runRelative,
@@ -20,7 +21,8 @@ import { msg, str } from '@lit/localize';
 import { html, nothing, type TemplateResult } from 'lit';
 import { pill, type PillSpec } from '@contraagent/elements/primitives';
 import '@contraagent/elements/json-tree/define';
-import { facts, kindUnit, tokenCount, usd } from '../../../words/format.js';
+import { facts, kindUnit, tokenCount } from '../../../words/format.js';
+import { costText, costTip } from '../../../words/cost.js';
 import { attemptLabel, attemptNames, credentialLabel, credentialTip, outcomeLabel, stopLabel } from '../../../words/index.js';
 import { accountReading, readingShort, readingTip } from '../../../words/quota.js';
 import { outcomeMark, outcomeTone } from '../../../lib/tone.js';
@@ -188,7 +190,8 @@ function noPrompt(c: TaskContext): string {
 
 /** Per attempt that reported any: tokens, API calls, cost and identity; per hop under a model switch. */
 function usageTable(c: TaskContext, rows: JournalRow[]) {
-  const spent = rows.filter((r) => isLaunched(r) && (r.usage || (r.cost_usd !== null && r.cost_usd !== undefined)));
+  // An attempt that reported tokens, a cost, or sessions of no cost (`rowSpend`).
+  const spent = rows.filter((r) => isLaunched(r) && rowSpend(r));
   if (!spent.length) return nothing;
   const dash = html`<td class="jdim">—</td>`;
   const readings: SourcedReading[] = runReadings(c.journal.length ? c.journal : rows);
@@ -221,7 +224,7 @@ function usageTable(c: TaskContext, rows: JournalRow[]) {
                 ? html`<td>${tokenCount(u.input)}</td><td>${tokenCount(u.output)}</td><td>${tokenCount(u.cache_read)}</td><td>${tokenCount(u.cache_creation)}</td><td>${u.calls}</td>`
                 : html`${dash}${dash}${dash}${dash}${dash}`
             }
-            <td>${usd(r.cost_usd)}</td><td class="l" title=${credentialTip(r.credential) || nothing}>${credentialLabel(r.credential) || '—'}</td>
+            <td title=${costTip(r.cost_usd, r.cost_unknown) || nothing}>${costText(r.cost_usd, r.cost_unknown)}</td><td class="l" title=${credentialTip(r.credential) || nothing}>${credentialLabel(r.credential) || '—'}</td>
             ${quota ? html`${reading(tryQuota(r, readings).start, r.credential)}${reading(tryQuota(r, readings).next, r.credential)}` : nothing}
           </tr>
           ${
@@ -230,7 +233,7 @@ function usageTable(c: TaskContext, rows: JournalRow[]) {
                   (h) => html`<tr class="hop">
                   <td class="l">${facts(h.model || h.route || '—', stopLabel(h.stop))}</td>
                   <td></td><td></td><td></td><td></td><td></td>
-                  <td>${usd(h.cost_usd)}</td><td class="l" title=${credentialTip(h.credential) || nothing}>${credentialLabel(h.credential) || '—'}</td>
+                  <td title=${costTip(h.cost_usd, h.cost_unknown) || nothing}>${costText(h.cost_usd, h.cost_unknown)}</td><td class="l" title=${credentialTip(h.credential) || nothing}>${credentialLabel(h.credential) || '—'}</td>
                   ${quota ? html`<td></td><td></td>` : nothing}
                 </tr>`,
                 )

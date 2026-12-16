@@ -271,7 +271,15 @@ launches hold it. Once the run has spent its cap, every task not yet run is defe
 the cause `run_spend`, and the flow receives `TaskDeferred` at its `await`, as for a
 deadline. A resume counts what the earlier invocations spent, and runs the deferred tasks
 when it is given a larger cap or none. Under a run spend cap, every kind needs a
-`max_spend_usd` or a `max_budget_usd`.
+`max_spend_usd` or a `max_budget_usd`. A launch round whose coding agent reported no cost
+has an [unknown cost](concepts.md), not a cost of 0: both caps charge it the most it could
+cost, its cost cap and its reservation.
+
+The cost a run's records hold is what the coding agents reported. A launch's cost holds its
+subagents', and is unknown when any part is. A total over rounds, hops, attempts, tasks or the
+run (`LaunchResult.cost_usd`, `Hop.cost_usd`, a journal row's `cost_usd`, `RunReport.summary`)
+holds the costs reported, and `cost_unknown` counts the launch rounds that reported none: with
+any, the total is a lower bound of what the run cost.
 
 A run id is a file name on every operating system, so that a pipeline written on
 Linux also runs on Windows. It holds no `/`, `\`, `<`, `>`, `:`, `"`, `|`, `?`, `*`

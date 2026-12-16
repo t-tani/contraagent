@@ -185,17 +185,23 @@ def test_the_answer_is_the_last_response_that_has_text():
     assert r.result_text == '{"title": "x"}\n' and r.num_turns == 3 and r.tool_uses == {"read_file": 1}
 
 
-def test_a_step_of_another_conversation_is_no_turn_and_no_tool_call_of_the_launch():
+def test_a_step_of_another_conversation_is_a_subagent_s_call_but_no_turn_and_no_tool_call_of_the_launch():
+    """A subagent runs in a conversation of its own, whose steps come on the same wire (synthetic:
+    agy's documented `stream-json` form, https://antigravity.google/docs/cli/headless/; no
+    recording runs a subagent yet). Its responses' tokens are the launch's calls; agy reports no
+    cost, with a subagent or without."""
     evs = [
         init(),
         step(1, "agent_response", usage=usage(10, 5)),
+        step(0, "agent_response", "ACTIVE", conversation="sub", text_delta="partial"),
         step(0, "agent_response", conversation="sub", usage=usage(900, 50)),
         step(1, "tool", "ACTIVE", conversation="sub", tool_name="run_command", tool_info={"name": "run_command", "parameters": {}}),
         step(2, "agent_response", text_delta="ok", usage=usage(11, 5)),
         result(),
     ]
     r = read(evs)
-    assert r.num_turns == 2 and r.tool_uses == {} and [c.input for c in r.usage.calls] == [10, 11]
+    assert r.num_turns == 2 and r.tool_uses == {} and [c.input for c in r.usage.calls] == [10, 900, 11]
+    assert r.result_text == "ok" and r.cost_usd is None
 
 
 def test_a_web_search_s_query_is_kept():

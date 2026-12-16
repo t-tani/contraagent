@@ -5,7 +5,8 @@ import { customElement, property, query, state } from 'lit/decorators.js';
 import { emit } from '../../core/events.js';
 import type { Page } from '../../core/view-route.js';
 import { trendsTitle, trendsTip } from '../../words/trends.js';
-import { facts, fmtDur, localTime, relAgo, usd } from '../../words/format.js';
+import { facts, fmtDur, localTime, relAgo } from '../../words/format.js';
+import { costFact } from '../../words/cost.js';
 import { runMark, stateCount } from '../../words/index.js';
 import { accountsLine, accountsTip } from '../../words/quota.js';
 import { hostFact, noReportLabel, hostStateSince, hostsLine, lastReport, runCount } from '../../words/hosts.js';
@@ -266,7 +267,7 @@ export class CaRunPicker extends LitElement {
     }
     const s = took(r);
     if (s != null) parts.push(msg(str`took ${fmtDur(s)}`));
-    if (r.cost_usd !== null && r.cost_usd !== undefined) parts.push(usd(r.cost_usd));
+    parts.push(costFact(r.cost_usd, r.cost_unknown));
     const usage = accountsLine(r.quota ?? []);
     if (usage) parts.push(usage);
     return facts(...parts);

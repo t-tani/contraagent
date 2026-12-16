@@ -205,6 +205,7 @@ class Frame(RecordModel)
 
 class Hop(RecordModel)
     agent: str = ''
+    cost_unknown: int = 0
     cost_usd: float | None = None
     credential: str = ''
     max_turns: int | None = None
@@ -1579,12 +1580,14 @@ class Ending
 class EventFold
     def __init__(self) -> None
     def add_call(self, call: CallUsage, cost: float | None = None) -> None
+    def add_cost(self, cost: float | None) -> None
     agent: str = ''
     def begin_turn(self) -> None
     calls: list[CallUsage]
     def check_fields(self, event: str, ev: dict[str, Any]) -> None
     context_window: int | None
     cost: float | None
+    cost_unknown: bool
     def end_turn(self) -> None
     def ending(self, *, exit_code: int | None, killed: Stop | None) -> Ending
     def feed(self, ev: dict[str, Any]) -> Stop | None
@@ -1743,6 +1746,7 @@ class LaunchResult
         continuations: int = 0,
         answer_rounds: int = 0,
         round_costs: list[float | None] = list(),
+        cost_unknown: int = 0,
         unwrapped: bool = False,
         hook_errors: list[list[str]] = list(),
         context_budget: int | None = None,
@@ -1763,6 +1767,7 @@ class LaunchResult
     context_warned: bool = False
     context_window: int | None = None
     continuations: int = 0
+    cost_unknown: int = 0
     cost_usd: float | None = None
     credential: str = 'ambient'
     duration_api_ms: int | None = None
@@ -3517,6 +3522,7 @@ class JournalRow(RecordModel)
     context_budget: int | None = None
     context_warned: bool = False
     continuations: int = 0
+    cost_unknown: int = 0
     cost_usd: float | None = None
     credential: str = ''
     emitted_life: int | None = None
@@ -3595,6 +3601,7 @@ class ModelUsage(Closed)
     cache_read: int = 0
     calls: int = Field(0, description='API calls')
     context_window: int | None = Field(None, description="its context window (tokens of one API call's input) as the coding agent reported it; null when none did")
+    cost_unknown: int = Field(0, description=_COST_UNKNOWN)
     cost_usd: float | None = Field(None, description='what the coding agent reported; null when no session on it reported a cost')
     input: int = 0
     model: str
@@ -3781,6 +3788,7 @@ class RunSpendCap(Closed)
 
 class RunSummary(Closed)
     attempts: int = Field(description='journal rows: finished task attempts')
+    cost_unknown: int = Field(0, description=_COST_UNKNOWN)
     cost_usd: float | None = Field(None, description='what the coding agents reported the run cost, in USD; null when none reported')
     host_id: str = Field('', description='the host that drives it; empty when its run.json does not say')
     kinds: dict[str, int] = Field(description='journal rows per task kind')
@@ -4045,6 +4053,7 @@ class TrendDenial(Closed)
 
 class TrendKind(Closed)
     attempts: int
+    cost_unknown: int = Field(0, description=_COST_UNKNOWN)
     cost_usd: float | None
     executor: Executor
     group: str
@@ -4081,6 +4090,7 @@ class TrendRest(RestEvent)
 
 class TrendRun(Closed)
     attempts: int
+    cost_unknown: int = Field(0, description=_COST_UNKNOWN)
     cost_usd: float | None
     finished_at: str
     host_id: str
@@ -4115,6 +4125,7 @@ class TrendStop(Closed)
 
 class TrendTotals(Closed)
     attempts: int
+    cost_unknown: int = Field(0, description=_COST_UNKNOWN)
     cost_usd: float | None = Field(description='what the coding agents reported; null when no attempt reported a cost')
     model_config: ConfigDict = ConfigDict(extra='forbid')
     ok: int = Field(description='attempts that passed, not counting `partial` ones')

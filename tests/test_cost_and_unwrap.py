@@ -77,6 +77,42 @@ def test_failover_hops_are_separate_sessions_and_add_up(tmp_path):
     assert row["cost_usd"] == pytest.approx(0.03)
 
 
+@pytest.mark.parametrize("name", ["claude", "omp"])
+def test_a_round_that_reports_no_cost_leaves_the_known_part_as_a_lower_bound(tmp_path, name):
+    """The first round reports no cost (killed before its coding agent reported, say), the
+    fix-up round $0.01: the attempt cost at least $0.01, and one round's cost is not known."""
+    review = agent_task("review", instructions="Review.", output=Verdict, validators=[once_short()], agent=name, max_turns=3, timeout_s=60)
+    rounds: list[int] = []
+
+    def reply(launch):
+        rounds.append(1)
+        return writes({"approved": True, "note": "ok"}, cost_usd=None if len(rounds) == 1 else 0.01)
+
+    report = run(tmp_path, StubAgent({"review": reply}), lambda: review("a"))
+    assert report.ok, report.failed
+    [row] = journal(report)
+    assert row["rounds"] == 2 and row["cost_usd"] == pytest.approx(0.01) and row["cost_unknown"] == 1
+    assert row["hops"][0]["cost_usd"] == pytest.approx(0.01) and row["hops"][0]["cost_unknown"] == 1
+    [launch] = launches(report)
+    assert launch["round_costs"] == [None, pytest.approx(0.01)] and launch["cost_unknown"] == 1
+    assert report.summary["cost_usd"] == pytest.approx(0.01) and report.summary["cost_unknown"] == 1
+
+
+def test_a_hop_that_reports_no_cost_is_counted_apart_from_the_costs_reported(tmp_path):
+    review = agent_task("review", instructions="Review.", output=Verdict, agent="claude", max_turns=3, timeout_s=60)
+    config = {"tasks": {"review": {"fallbacks": [{"agent": "omp", "model": "m2"}]}}}
+
+    def reply(launch):
+        if launch.model == "m2":
+            return writes({"approved": True, "note": "ok"}, cost_usd=0.02)
+        return Reply(stop=Stop.ERROR, reason="broke")  # no cost reported
+
+    report = run(tmp_path, StubAgent({"review": reply}), lambda: review("a"), config)
+    [row] = journal(report)
+    assert [(h["cost_usd"], h["cost_unknown"]) for h in row["hops"]] == [(None, 1), (pytest.approx(0.02), 0)]
+    assert row["cost_usd"] == pytest.approx(0.02) and row["cost_unknown"] == 1
+
+
 # --- a JSON output taken out of a final message ----------------------------------------
 
 WRAPPED = 'Here is the final output.\n\n```json\n{"approved": true, "note": "fine"}\n```\n\nLet me know if anything else is needed.'

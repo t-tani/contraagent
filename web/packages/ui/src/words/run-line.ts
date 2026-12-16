@@ -11,7 +11,8 @@ import {
   type TryCounts,
 } from '@contraagent/api';
 import { msg, str } from '@lit/localize';
-import { facts, fmtDur, usd } from './format.js';
+import { facts, fmtDur } from './format.js';
+import { costFact } from './cost.js';
 import { stateCount } from './outcome.js';
 import { accountsLine } from './quota.js';
 
@@ -26,8 +27,8 @@ export const runLineAccounts = (state: RunState, summary: RunSummary) => (state.
 export function runLine(state: RunState, summary: RunSummary, derived: RunDerived = deriveRun(state.journal, state.plan)): string {
   const took = elapsedS(summary);
   // The live journal is fresher than the run list (polled); before the replay is in, the run list's figure.
-  const spent = state.ready ? spendOf(state.journal)?.cost : summary.cost_usd;
-  const cost = spent !== null && spent !== undefined ? usd(spent) : '';
+  const spend = state.ready ? spendOf(state.journal) : null;
+  const cost = state.ready ? costFact(spend?.cost, spend?.unknown) : costFact(summary.cost_usd, summary.cost_unknown);
   const usage = accountsLine(runLineAccounts(state, summary));
   const tail = facts(took == null ? '' : msg(str`took ${fmtDur(took)}`), cost, usage, summary.running ? msg('running') : '');
   if (!state.ready) return tail; // the feed is still replaying: no count yet rather than a wrong one

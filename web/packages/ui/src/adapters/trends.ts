@@ -2,7 +2,9 @@
 // built from the raw numbers, never from the English `Trends.bodies`.
 import type { Trends, TypedPanelBody } from '@contraagent/api';
 import { credentialLabel } from '../words/credential.js';
-import { fmtDur, tokenCount, usd } from '../words/format.js';
+import { factList, fmtDur, tokenCount, usd } from '../words/format.js';
+import { costText, costWords, notReportedTip } from '../words/cost.js';
+import { CELL_TEXT } from './panel-body.js';
 import { accountLabel, windowName } from '../words/quota.js';
 import { deferredText } from '../words/rests.js';
 import { peakContextLabel, peakContextTip } from '../words/context.js';
@@ -29,6 +31,25 @@ export interface TrendSection {
   /** The section spans the page's width (a chart over the days, a wide table). */
   wide?: boolean;
 }
+
+/**
+ * A cost cell of a table: its value the cost reported, which orders the rows and sizes the bar, and its text
+ * with how many agent sessions reported none (`costText`).
+ */
+const costCell = (cost: number | null | undefined, unknown: number | undefined) => ({
+  cost: cost ?? null,
+  [CELL_TEXT]: { cost: costText(cost, unknown) },
+});
+
+/** A cost column, its tooltip saying what `not reported` means when a row has any. */
+const costColumn = (w: Words, rows: readonly { cost_unknown?: number }[]) => ({
+  id: 'cost',
+  label: w.cost,
+  align: 'end' as const,
+  format: 'usd' as const,
+  bar: true,
+  ...(rows.some((r) => r.cost_unknown) ? { tip: notReportedTip(true) } : {}),
+});
 
 const tokensOf = (t: { input?: number; output?: number; cache_read?: number; cache_creation?: number }): number =>
   (t.input ?? 0) + (t.output ?? 0) + (t.cache_read ?? 0) + (t.cache_creation ?? 0);
@@ -67,6 +88,8 @@ const largestFirst = (counts: Record<string, number>): [string, number][] => Obj
 function totalTiles(t: Trends, w: Words): TrendSection {
   const tot = t.totals;
   const spent = t.daily.filter((d) => Object.keys(d.cost_usd).length).length;
+  const cost = costWords(tot.cost_usd, tot.cost_unknown);
+  const costFacts = factList(spent && tot.cost_usd != null ? perDay(usd(tot.cost_usd / spent)) : '', cost.rest);
   return {
     id: 'totals',
     wide: true,
@@ -89,8 +112,9 @@ function totalTiles(t: Trends, w: Words): TrendSection {
         {
           id: 'cost',
           label: w.cost,
-          value: tot.cost_usd == null ? '—' : usd(tot.cost_usd),
-          sub: spent && tot.cost_usd != null ? [[perDay(usd(tot.cost_usd / spent))]] : [],
+          value: cost.value,
+          sub: costFacts.length ? [costFacts] : [],
+          ...(cost.tip ? { tip: cost.tip } : {}),
         },
         {
           id: 'tokens',
@@ -147,7 +171,7 @@ function kindTables(t: Trends, w: Words): TrendSection[] {
         { id: 'median', label: w.medianTime, align: 'end' as const, format: 'duration' as const },
         { id: 'wall', label: w.totalTime, align: 'end' as const, format: 'duration' as const },
         { id: 'tokens', label: w.tokens, align: 'end' as const, format: 'tokens' as const },
-        { id: 'cost', label: w.cost, align: 'end' as const, format: 'usd' as const, bar: true },
+        costColumn(w, kinds),
       ],
       rows: [...kinds]
         .sort((a, b) => (b.cost_usd ?? 0) - (a.cost_usd ?? 0) || b.attempts - a.attempts)
@@ -161,7 +185,7 @@ function kindTables(t: Trends, w: Words): TrendSection[] {
           median: k.wall_s_median,
           wall: k.wall_s,
           tokens: tokensOf(k.tokens),
-          cost: k.cost_usd,
+          ...costCell(k.cost_usd, k.cost_unknown),
           ...(k.tasks_ok < k.tasks ? { _tone: 'attention' as const } : {}),
         })),
     },
@@ -192,7 +216,7 @@ function modelTable(t: Trends, w: Words): TrendSection | null {
         { id: 'output', label: w.output, align: 'end', format: 'tokens' },
         { id: 'cache_read', label: w.cacheRead, align: 'end', format: 'tokens' },
         { id: 'cache_write', label: w.cacheWrite, align: 'end', format: 'tokens' },
-        { id: 'cost', label: w.cost, align: 'end', format: 'usd', bar: true },
+        costColumn(w, t.models),
         { id: 'wall', label: w.time, align: 'end', format: 'duration' },
         ...(t.models.some((m) => m.peak_context != null)
           ? [{ id: 'peak', label: peakContextLabel(), align: 'end' as const, format: 'tokens' as const, tip: peakContextTip() }]
@@ -206,7 +230,7 @@ function modelTable(t: Trends, w: Words): TrendSection | null {
         output: m.output,
         cache_read: m.cache_read,
         cache_write: m.cache_creation,
-        cost: m.cost_usd,
+        ...costCell(m.cost_usd, m.cost_unknown),
         wall: m.wall_s,
         peak: m.peak_context ?? null,
       })),
@@ -386,7 +410,7 @@ function runTable(t: Trends, w: Words): TrendSection {
         { id: 'attempts', label: w.attempts, align: 'end', format: 'number' },
         { id: 'passed', label: w.done, align: 'end', format: 'pct' },
         ...(t.runs.some((r) => r.partial) ? [{ id: 'partial', label: w.partial, align: 'end' as const, format: 'number' as const }] : []),
-        { id: 'cost', label: w.cost, align: 'end', format: 'usd', bar: true },
+        costColumn(w, t.runs),
         { id: 'wall', label: w.time, align: 'end', format: 'duration' },
       ],
       rows: t.runs.map((r) => ({
@@ -395,7 +419,7 @@ function runTable(t: Trends, w: Words): TrendSection {
         attempts: r.attempts,
         passed: r.attempts ? r.ok / r.attempts : null,
         partial: r.partial ?? 0,
-        cost: r.cost_usd,
+        ...costCell(r.cost_usd, r.cost_unknown),
         wall: r.wall_s,
         ...(r.ok < r.attempts ? { _tone: 'attention' as const } : {}),
       })),

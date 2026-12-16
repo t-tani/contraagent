@@ -61,6 +61,7 @@ written are in `web/AGENTS.md`.
 | upstream / downstream tasks | earlier tasks / later tasks | 依存先タスク / 後続タスク |
 | the agent's own resend of an API request (`auto_retry_start`) | API request sent again | 再送 |
 | `cost_usd` (reported by the coding agent) | cost | 料金 |
+| an unknown cost (`cost_unknown`: how many agent sessions reported no cost; with any, `cost_usd` is the sum of the others, a lower bound), wherever a cost is shown | not reported (none reported a cost); $1.20 \| 3 not reported (some did not; in a narrow cell, the count on a line under the cost); a tile: the value $1.20, the fact 3 not reported; tooltip: Not reported: agent sessions that ended with no cost reported, and, beside a cost, the cost is the sum of the others | 未報告; $1.20 \| 未報告 3; 未報告: 料金の報告がないまま終わったセッション。料金は報告があったセッションの合計 |
 | `usage` (input, output, cache_read, cache_creation, calls) | tokens: input, output, cache read, cache write, API calls | トークン: 入力, 出力, キャッシュ読み込み, キャッシュ書き込み, API 呼び出し |
 | `usage.resident` | input of the first API call (a tooltip on an attempt's tokens) | 最初の API 呼び出しの入力 |
 | a light launch (`TaskDefinition.tools` `[]`) | Tools: none (a task definition's fact) | ツール: なし |

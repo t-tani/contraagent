@@ -360,7 +360,7 @@ def run_shape(plan: list[dict[str, Any]], journal: list[dict[str, Any]], loop_ca
         part["tasks"] += 1
         part["wall_s"] += walls.get(key, 0.0)
         if key in costs:
-            part["cost_usd"] = (part["cost_usd"] or 0.0) + costs[key]
+            part["cost_usd"] = costs[key] if part["cost_usd"] is None else part["cost_usd"] + costs[key]
     return shape
 
 

@@ -26,6 +26,8 @@ const CELLS = [
     .grow .jdim { margin-left: 8px; }
     .pass { margin-left: 8px; font-size: var(--font-size-xs); color: var(--text-muted); font-family: var(--sans); }
     .cause { display: block; font-size: var(--font-size-xs); color: var(--text-muted); margin-top: 2px; white-space: normal; overflow-wrap: anywhere; }
+    /* a second fact of a figure, on a line under it: how many sessions reported no cost */
+    .sub { display: block; font-size: var(--font-size-xs); color: var(--text-muted); white-space: normal; }
     /* a narrow table (its container is <cae-data-table>): the task, its status and its time */
     @container (max-width: 760px) {
       tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 90px; }

@@ -151,7 +151,8 @@ class Limits:
         if stop is Stop.STALLED and self.stall_s is not None:
             return f"no transcript line for stall_s {self.stall_s:g}"
         if stop is Stop.BUDGET and self.max_budget_usd is not None:
-            spent = f"{result.cost_usd:.4g} USD{rounds}, " if result.cost_usd is not None else ""
+            least = "at least " if result.cost_unknown else ""
+            spent = f"{least}{result.cost_usd:.4g} USD{rounds}, " if result.cost_usd is not None else ""
             return f"{spent}max_budget_usd {self.max_budget_usd:g}"
         if stop is Stop.CONTEXT and self.context_budget is not None:
             peak = result.peak_context
@@ -198,8 +199,9 @@ class RunSpend:
 
     Each launch round of a task first reserves what it may spend (`reserve`), runs under a cost
     cap no larger, and is settled after it (`settle`): its reservation removed, its cost added
-    to `spent`; a round whose cost is not known, as one whose coding agent raised, adds its
-    reservation (`settle_unknown`). A round reserves `need` when it fits in `free`; else, while another round holds
+    to `spent`; a round whose cost is not known (its coding agent reported none, raised, or was
+    killed before it reported) adds its reservation, the most it could cost but for one API
+    call. A round reserves `need` when it fits in `free`; else, while another round holds
     a reservation, it waits until one is settled and asks again; else, with nothing held, all
     of `free` when there is some. With `free` 0 or less and nothing held the run spent its cap
     (`spent_out`), and no round of the invocation launches again. A coding agent reads its cost
@@ -295,23 +297,24 @@ class RunSpend:
                 raise SpendNotRecorded(str(exc)) from exc
         return amount
 
-    def settle(self, key: str, cost: float) -> None:
-        """After a launch round of task `key`: remove its reservation, if it held one, add its
-        cost to `spent`, record the charge, and wake the rounds that wait (`reserve`)."""
+    def settle(self, key: str, cost: float | None) -> None:
+        """After a launch round of task `key` that reported `cost`, None when its cost is not
+        known: remove its reservation, if it held one, add what the round is charged to `spent`,
+        record the charge, and wake the rounds that wait (`reserve`). The round is charged
+        `cost`, or, when its cost is not known, its reservation, 0 when it held none (a run with
+        no cap): its launch ran under a cost cap no larger, as a launch the end of an invocation
+        cut did, which a resume counts at its reservation (`runs.spend`)."""
         with self._changed:
+            charge = cost if cost is not None else self.held.get(key, 0.0)
             self.held.pop(key, None)
-            self.spent += cost
+            self.spent += charge
             self._changed.notify_all()
-        self._record(spend_log.charged, key, cost)
-
-    def settle_unknown(self, key: str) -> None:
-        """After a launch round of task `key` whose cost is not known, as one whose coding agent
-        raised: `settle` it at its reservation, 0 when it held none (a run with no cap). Its
-        launch ran under a cost cap no larger, as a launch the end of an invocation cut did,
-        which a resume counts at its reservation (`runs.spend`)."""
-        with self._changed:
-            amount = self.held.get(key, 0.0)
-        self.settle(key, amount)
+        if self.log is None:
+            return
+        try:
+            spend_log.charged(self.log, key, charge, unknown=cost is None)
+        except OSError as exc:  # the round goes on; a resume reads what was written
+            failures.reporter()(layout.SPEND, exc, key, self.log)
 
     def wake(self) -> None:
         """Wake every round that waits to reserve, to ask again: one whose task was stopped
@@ -325,14 +328,6 @@ class RunSpend:
         if self.cap is None or not self.spent_out():
             return ""
         return f"{self.spent:.4g} USD of the run, max_run_spend_usd {self.cap:g}"
-
-    def _record(self, write: Callable[[Path, str, float], None], key: str, amount: float) -> None:
-        if self.log is None:
-            return
-        try:
-            write(self.log, key, amount)
-        except OSError as exc:  # the round goes on; a resume reads what was written
-            failures.reporter()(layout.SPEND, exc, key, self.log)
 
 
 class NotReserved(Exception):
@@ -352,13 +347,16 @@ class Spend:
 
     Every launch of the task asks it first (`admits`), runs under the cost cap it gives
     (`limits`: the launch's own `max_budget_usd`, lowered to what the task may still
-    spend), and is charged what it cost (`charge`). A coding agent reads its cost after each
+    spend), and is charged what it cost (`settle`). A coding agent reads its cost after each
     API call and stops past its cap, so the task may go past its cap by what one call costs,
     but no further: a launch is admitted only while the task spent less than its cap. With
     no cap every launch is admitted under its own cost cap. One task's launches run one after
-    another, so a `Spend` is used by one thread at a time. A launch that reports no cost is
-    charged nothing: a kind with a spend cap runs only on coding agents that report one
-    (`Backend.reports_cost`). `lean/Contraagent/Backends/Launch.lean` describes it, and
+    another, so a `Spend` is used by one thread at a time. A launch round whose cost is not
+    known (its coding agent reported none, raised, or was killed before it reported) is
+    charged the cost cap it ran under, the most it could cost but for one API call, and
+    nothing when it ran under none; a kind with a spend cap runs only on routes whose coding
+    agent reports a cost (`Backend.reports_cost`, `Backend.zero_cost_problem`).
+    `lean/Contraagent/Backends/Launch.lean` describes it, and
     `lean/Contraagent/Backends/Launch/Spend.lean` proves that the cap holds.
 
     `run` is the run's escrow (`RunSpend`) and `key` the task's key in it: each launch round
@@ -410,24 +408,14 @@ class Spend:
         cap = amount if limits.max_budget_usd is None else min(limits.max_budget_usd, amount)
         return replace(limits, max_budget_usd=cap)
 
-    def charge(self, cost: float | None) -> None:
-        """Add what a launch cost; a launch that reports no cost adds nothing."""
-        self.spent += cost or 0.0
-
-    def settle(self, cost: float | None) -> None:
-        """After a launch round: charge the task what it cost (`charge`), and settle the round
-        with the run (`RunSpend.settle`); a round that reports no cost costs 0."""
-        self.charge(cost)
+    def settle(self, cost: float | None, cap: float | None) -> None:
+        """After a launch round that reported `cost`, None when its cost is not known, and ran
+        under the cost cap `cap` (its `max_budget_usd`, None for none): charge the task `cost`,
+        or, when it is not known, `cap`, 0 with none; and settle the round with the run
+        (`RunSpend.settle`), which charges an unknown cost the round's reservation."""
+        self.spent += cost if cost is not None else (cap if cap is not None else 0.0)
         if self.run is not None:
-            self.run.settle(self.key, cost or 0.0)
-
-    def settle_unknown(self) -> None:
-        """After a launch round whose cost is not known, as one whose coding agent raised: the
-        task is charged nothing, as for a launch that reports no cost, and the run its
-        reservation (`RunSpend.settle_unknown`), so that the run spend cap still bounds what
-        its launches may have cost."""
-        if self.run is not None:
-            self.run.settle_unknown(self.key)
+            self.run.settle(self.key, cost)
 
     def run_spent_out(self) -> bool:
         """Whether the run spent its run spend cap (`RunSpend.spent_out`)."""
@@ -788,6 +776,12 @@ class LaunchResult:
     #: What each round cost on its own, in order (None for a round that reported no cost):
     #: `cost_usd` is their sum. Empty without a contract.
     round_costs: list[float | None] = field(default_factory=list)
+    #: How many launch rounds folded into this result reported no cost (an unknown cost; over
+    #: folded rounds and hops, theirs summed): 0 when `cost_usd` is what they cost, else they
+    #: cost at least `cost_usd`, and how much more is not known (`runs.spend.CostTotal`). A
+    #: backend's `run` leaves it 0, and says that its round's cost is not known by `cost_usd`
+    #: None; `run_checked` counts each round it launched.
+    cost_unknown: int = 0
     #: True when the output was taken out of a final message that wrapped it
     #: (`OutputContract.unwrap`); the whole message is kept beside the output file.
     unwrapped: bool = False
@@ -848,6 +842,7 @@ class LaunchResult:
             "num_turns": self.num_turns,
             "duration_api_ms": self.duration_api_ms,
             "cost_usd": self.cost_usd,
+            "cost_unknown": self.cost_unknown,
             "usage": self.usage.as_dict(),
             "context_window": self.context_window,
             "context_pct": self.context_pct,

@@ -1,6 +1,6 @@
 // The selection's card: what is selected, its facts and where it leads. The
 // generic graph places it beside the item (its `inspector` slot).
-import { isLaunched, type TaskState } from '@contraagent/api';
+import { isLaunched, spendOf, type TaskState } from '@contraagent/api';
 import { cycleIcon, innerIcon } from '@contraagent/elements/graph';
 import { toneAttr } from '@contraagent/elements';
 import { msg, str } from '@lit/localize';
@@ -11,7 +11,8 @@ import type { Selected } from '../../../adapters/graph/selection.js';
 import type { GraphNode, LayerMark } from '../../../adapters/graph/types.js';
 import { doneOf, exceptions, executorWord, neighbours, notDone, stateWord, taskStateStyles, where } from '../../../adapters/graph/words.js';
 import { executorIcon } from '../../../words/executor.js';
-import { fmtDur, kindUnit, listText, usd } from '../../../words/format.js';
+import { fmtDur, kindUnit, listText } from '../../../words/format.js';
+import { costText, costTip } from '../../../words/cost.js';
 import { deadlineAtText, passCount, passLabel, passSpread, passesRan, timeBoxFacts, timeBoxTip } from '../../../words/index.js';
 import { arrivalOrderLabel, stoppedAt, stoppedHere } from '../../../words/flow-calls.js';
 import { arrivedList, ordersOf } from './arrivals.js';
@@ -104,7 +105,7 @@ function taskCard(h: PipelineHost, s: Of<'mark'>) {
   const cause = m.state === 'blocked' ? causeOf(h)(m.key) : '';
   const keys = new Set(m.keys);
   const ran = h.journal.filter((r) => keys.has(r.key)).filter(isLaunched);
-  const costs = ran.map((r) => r.cost_usd).filter((x): x is number => typeof x === 'number');
+  const spend = spendOf(ran);
   const wall = ran.reduce((a, r) => a + (r.wall_s ?? 0), 0);
   return html`${markHead(h, s)}
     <dl>
@@ -113,7 +114,10 @@ function taskCard(h: PipelineHost, s: Of<'mark'>) {
       ${m.count > 1 ? row(msg('Tasks', { id: 'tasks', desc: 'A count of tasks' }), msg(str`${m.count} tasks`)) : nothing}
       ${row(msg('Attempts'), ran.length || msg('none', { id: 'none', desc: 'An empty value' }))}
       ${row(msg('Time'), ran.length ? fmtDur(wall) : msg('none', { id: 'none', desc: 'An empty value' }))}
-      ${row(msg('Cost'), costs.length ? usd(costs.reduce((a, x) => a + x, 0)) : '—')}
+      ${row(
+        msg('Cost'),
+        spend ? html`<span title=${costTip(spend.cost, spend.unknown) || nothing}>${costText(spend.cost, spend.unknown)}</span>` : '—',
+      )}
       ${task ? stoppedRow(h, task.key) : nothing}
     </dl>
     ${actions(h, s, msg('Task detail'), node.kinds.length === 1 ? link(msg(str`Tasks of ${node.label}`), () => tasksOf(h, node)) : nothing)}`;

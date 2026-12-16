@@ -57,6 +57,7 @@ from contraagent._internal.dispatch.task import kind_name
 from contraagent._internal.platform import envvars
 from contraagent._internal.runs import failures, layout
 from contraagent._internal.runs.files import write_document
+from contraagent._internal.runs.spend import CostTotal
 
 _logger = logging.getLogger(__name__)
 
@@ -596,14 +597,19 @@ def fold_spend(total: LaunchResult | None, nxt: LaunchResult, *, resumed: bool =
     `resumed`: `nxt` resumed `total`'s session (a correction round), else it is a session of its
     own (a failover hop, a pool member). The costs (and `other_models`) add up, but a resumed launch whose
     coding agent reports the session's cost so far (`session_total`,
-    `Backend.cost_is_session_total`) already holds the earlier rounds', so it stands. The
-    turns of a resumed session's rounds add up (`num_turns`); tokens and API calls are
-    each launch's own and always add up."""
+    `Backend.cost_is_session_total`) already holds the earlier rounds', so it stands. The rounds
+    whose cost is not known add up (`cost_unknown`): a total with one is a lower bound
+    (`runs.spend.CostTotal`), and a session's cost so far stands for no earlier round whose cost
+    was not known. The turns of a resumed session's rounds add up (`num_turns`); tokens and API
+    calls are each launch's own and always add up."""
     if total is None:
         return nxt
     nxt.wall_s += total.wall_s
-    if total.cost_usd is not None and not (resumed and session_total and nxt.cost_usd is not None):
-        nxt.cost_usd = (nxt.cost_usd or 0.0) + total.cost_usd
+    so_far = CostTotal(total.cost_usd, total.cost_unknown)
+    if resumed and session_total and nxt.cost_usd is not None:
+        so_far = CostTotal(None, total.cost_unknown)  # the session's cost so far holds the known part
+    both = so_far + CostTotal(nxt.cost_usd, nxt.cost_unknown)
+    nxt.cost_usd, nxt.cost_unknown = both.cost, both.unknown
     if resumed and total.num_turns is not None:
         nxt.num_turns = total.num_turns + (nxt.num_turns or 0)
     if not (resumed and session_total and nxt.other_models):
@@ -742,8 +748,9 @@ def run_checked(
     `spend`: the task's spend cap (`Spend`), which admits the launch as it is called. Each
     round reserves its share of the run spend cap first (`Spend.reserve`, which may wait while
     other launches hold what it needs), runs under the cost cap that gives, and is settled with
-    its own cost (`Spend.settle`), or at its reservation when the backend raised, since what it
-    cost is not known (`Spend.settle_unknown`). A round after the first launches only while the
+    its own cost (`Spend.settle`); a round whose cost is not known (its coding agent reported
+    none, raised, or was killed before it reported) is settled at that cost cap, and the run
+    charges it its reservation. A round after the first launches only while the
     task's cap admits one and the round reserved: a correction that does not ends the launch
     `invalid_output`, a continuation that does not leaves it on `max_turns`, and
     `CheckedLaunch.unlaunched` says why. A later round whose reservation could not be written
@@ -896,7 +903,7 @@ def _loop(
         try:
             words = told() if told is not None else ""
         except BaseException:
-            spend.settle(0.0)
+            spend.settle(0.0, None)  # nothing launched
             raise
         return dataclasses.replace(nxt, prompt=f"{words}\n\n{nxt.prompt}" if words else nxt.prompt, limits=limits)
 
@@ -1012,19 +1019,24 @@ def _round(
 ) -> tuple[LaunchResult, float | None]:
     """Launch one round, settle it with `spend` at its own cost (`Spend.settle`), and return
     its result and that cost: what the coding agent reports, or for one that reports a resumed
-    session's cost so far (`session_total`), that less `so_far`, the earlier rounds'. A round
-    whose backend raises may have run its coding agent, and what that cost is not known: it is
-    settled at its reservation before the exception goes on (`Spend.settle_unknown`), so it
-    holds none and the run spend cap counts the most it may have cost."""
+    session's cost so far (`session_total`), that less `so_far`, what the earlier rounds
+    reported; None when the round's cost is not known (its coding agent reported none, or was
+    killed before it reported). The result counts the round as one whose cost is not known
+    then (`LaunchResult.cost_unknown`), and `spend` charges it the cost cap it ran under. A
+    round whose backend raises may have run its coding agent, and what that cost is not known:
+    it is settled so before the exception goes on, so it holds no reservation and the run
+    spend cap counts the most it may have cost."""
+    cap = launch.limits.max_budget_usd
     try:
         ran = backend.run(launch)
     except BaseException:
-        spend.settle_unknown()
+        spend.settle(None, cap)
         raise
     own = ran.cost_usd
     if own is not None and so_far is not None and session_total:
         own = max(0.0, own - so_far)  # the session's cost so far, the earlier rounds' included
-    spend.settle(own)
+    ran.cost_unknown = 0 if own is not None else 1
+    spend.settle(own, cap)
     return ran, own
 
 

@@ -7,7 +7,8 @@ import { msg, str } from '@lit/localize';
 import { html, nothing } from 'lit';
 import { outcomeMark, outcomeTone } from '../lib/tone.js';
 import { executorIcon } from '../words/executor.js';
-import { facts, fmtDur, localTime, tokenCount, usd } from '../words/format.js';
+import { facts, fmtDur, localTime, tokenCount } from '../words/format.js';
+import { costWords } from '../words/cost.js';
 import {
   deferredText,
   deferredTip,
@@ -130,7 +131,12 @@ export function taskColumns(ctx: TaskColumnsContext): DataColumn<TaskRow>[] {
       tip: msg('Reported by the coding agent'),
       align: 'end',
       width: '72px',
-      cell: (t) => spent(t, (s) => usd(s.cost)),
+      // The cell is narrow: how many sessions reported no cost goes on a line under the cost.
+      cell: (t) =>
+        spent(t, (s) => {
+          const cost = costWords(s.cost, s.unknown);
+          return html`<span title=${cost.tip || nothing}>${cost.value}${cost.rest ? html`<span class="sub">${cost.rest}</span>` : nothing}</span>`;
+        }),
     },
     {
       id: 'ended',

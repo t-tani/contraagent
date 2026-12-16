@@ -48,6 +48,35 @@ describe('journalColumns', () => {
     expect(cell(rows[1]!).textContent).not.toContain('safety');
   });
 
+  it('writes the cost reported, with how many sessions reported none on a line under it, and each hop in the tooltip', () => {
+    const rows = [
+      row('write-a', {
+        cost_usd: 0.5,
+        cost_unknown: 1,
+        hops: [
+          { model: 'opus', credential: 'ambient', cost_usd: 0.5, stop: 'error' },
+          { model: 'gpt', credential: 'ambient', cost_usd: null, cost_unknown: 1, stop: 'completed' },
+        ],
+      }),
+      row('write-b', { cost_unknown: 2 }),
+      row('write-c', { cost_usd: 0.25 }),
+    ];
+    const cost = journalColumns({ run: 'r', outcomes: new Map(), journal: rows, rows }).find((c) => c.id === 'cost')!;
+    const cell = (r: JournalRow) => {
+      const box = document.createElement('div');
+      render(cost.cell(r, 0), box);
+      return box.querySelector('.cost')!;
+    };
+    const part = cell(rows[0]!);
+    expect([...part.querySelectorAll('span')].map((s) => s.textContent)).toEqual(['$0.500', '1 not reported']);
+    expect(part.getAttribute('title')).toBe(
+      'opus | default | $0.500 | error\ngpt | default | not reported | done\nNot reported: agent sessions that ended with no cost reported; the cost is the sum of the others',
+    );
+    expect(cell(rows[1]!).textContent).toBe('not reported');
+    expect(cell(rows[2]!).textContent).toBe('$0.250');
+    expect(cell(rows[2]!).getAttribute('title')).toBe('Reported by the coding agent');
+  });
+
   it('names an identity every attempt shares once, in the header; the rows name it only when they differ', () => {
     const draw = (rows: JournalRow[]) => {
       const agent = journalColumns({ run: 'r', outcomes: new Map(), journal: rows, rows }).find((c) => c.id === 'agent')!;

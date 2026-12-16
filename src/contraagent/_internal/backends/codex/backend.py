@@ -65,7 +65,7 @@ from contraagent._internal.backends.base import (
 )
 from contraagent._internal.backends.codex import wire as codex_wire
 from contraagent._internal.backends.codex.hooks import HOOKS_FILE, hooks_config
-from contraagent._internal.backends.codex.wire import EventReader, RolloutTail, find_rollout
+from contraagent._internal.backends.codex.wire import EventReader, RolloutTail, find_rollout, read_rollout
 from contraagent._internal.backends.credentials import (
     Ambient,
     ApiKey,
@@ -435,7 +435,8 @@ class CodexBackend(ResumeById, Backend):
     ) -> tuple[bytes, str, int | None, Stop | None]:
         """The events and the session's rollout file read live (a refused credential and
         `max_turns` end the launch), then the rest of the rollout file, for what the events do
-        not carry; a launch that keeps no session leaves no rollout behind. A resumed thread's
+        not carry, and the rollout files of the threads its subagents ran in, for their calls;
+        a launch that keeps no session leaves no rollout behind. A resumed thread's
         rollout is read from where it ended. The launch's temporary directory (`launch_tmp`)
         lives only as long as its process."""
         assert isinstance(fold, EventReader)
@@ -452,6 +453,10 @@ class CodexBackend(ResumeById, Backend):
         if fold.thread_id and fold.turn_usage:
             self._thread_usage[fold.thread_id] = fold.turn_usage
         fold.rollout = fold.tail.read(fold.thread_id, ended=True)
-        if fold.tail.path is not None and not launch.persist_session:
-            fold.tail.path.unlink(missing_ok=True)
+        subagents = [found for thread in fold.subagents if (found := find_rollout(home, thread)) is not None]
+        fold.subagent_rollouts = [read_rollout(path) for path in subagents]
+        if not launch.persist_session:
+            for path in [fold.tail.path, *subagents]:
+                if path is not None:
+                    path.unlink(missing_ok=True)
         return out

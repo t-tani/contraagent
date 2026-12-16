@@ -119,8 +119,12 @@ class JournalRow(RecordModel):
     hook_errors: list[list[str]] = Field(default_factory=list)
     #: Tokens of every API call of the attempt (its rounds and hops); None for a Python task or a launch that reported none.
     usage: TokenUsage | None = None
-    #: What the coding agent reported the attempt cost, in USD (rounds and hops summed); None when it reports none.
+    #: What the coding agents reported the attempt cost, in USD (rounds and hops summed); None when no
+    #: round reported a cost. With `cost_unknown`, the attempt cost at least this, and how much more is not known.
     cost_usd: float | None = None
+    #: How many launch rounds of the attempt reported no cost (an unknown cost): 0 when `cost_usd` is
+    #: what the attempt cost.
+    cost_unknown: int = 0
     #: Utilization readings received during the attempt, oldest first; empty when the agent reports none.
     quota: list[QuotaReading] = Field(default_factory=list)
     #: The queries of the web searches the attempt made, in call order (rounds and hops included).
@@ -247,7 +251,8 @@ class LaunchRow(RecordModel):
     session_id: str
     num_turns: int | None
     duration_api_ms: int | None
-    cost_usd: float | None
+    cost_usd: float | None = Field(description="what the launch's rounds reported they cost, summed; null when none reported one")
+    cost_unknown: int = Field(0, description="how many of the launch's rounds reported no cost")
     usage: LaunchUsage
     context_window: int | None
     context_pct: float | None
@@ -553,7 +558,7 @@ _Usd = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 class SpendLogRow(RecordModel):
     """One line of `runs/<run>/spend.jsonl`, the run's spend log (`runs.spend`): a launch round of
     the task `key` reserved what it may spend of the run spend cap before it launched
-    (`reserved`), or a round ended and cost what it cost (`charged`); a line holds one of the
+    (`reserved`), or a round ended and was charged what it cost (`charged`); a line holds one of the
     two, and the other is absent or null. A charge closes the last reservation of its task that
     is still open; as a resume opens the run, each reservation with no charge after it, of a
     launch the end of an earlier invocation cut, is charged at its amount. What the run spent is
@@ -573,8 +578,13 @@ class SpendLogRow(RecordModel):
     reserved: _Usd | None = Field(None, description="the amount reserved, in USD: the round's cost cap is no larger")
     charged: _Usd | None = Field(
         None,
-        description="the round's own cost in USD, as the coding agent reports it; 0 when it reports none, and its "
-        "reservation when the coding agent raised, so that what the round cost is not known",
+        description="what the round was charged, in USD: its own cost as the coding agent reports it, or, when its "
+        "cost is not known (`unknown`), its reservation, 0 when it held none",
+    )
+    unknown: bool = Field(
+        False,
+        description="on a `charged` line, true when the round's cost is not known: its coding agent reported none, "
+        "raised, or was killed before it reported, or the end of an invocation cut the round; absent otherwise",
     )
     at: str = _at()
 

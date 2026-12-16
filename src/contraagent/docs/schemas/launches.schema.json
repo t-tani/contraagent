@@ -420,7 +420,14 @@
           "type": "null"
         }
       ],
+      "description": "what the launch's rounds reported they cost, summed; null when none reported one",
       "title": "Cost Usd"
+    },
+    "cost_unknown": {
+      "default": 0,
+      "description": "how many of the launch's rounds reported no cost",
+      "title": "Cost Unknown",
+      "type": "integer"
     },
     "usage": {
       "$ref": "#/$defs/LaunchUsage"

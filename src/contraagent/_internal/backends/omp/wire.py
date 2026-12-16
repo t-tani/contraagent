@@ -2,6 +2,12 @@
 `--mode json` and over RPC, `TextReader` for its plain-text mode, and the monitor's view
 of those events (`normalize_event`, `normalize_text_line`).
 
+A call's cost is omp's own price of its tokens (`message.usage.cost.total` of an
+assistant `message_end`, `usage_cost`), from its model catalogue. It is not known when the
+provider gave no token counts (`usage.tokensMissing`), or when it is 0 for a call that used
+tokens (`wire.reported_cost`: the catalogue has no price for the model). The wire shows a
+subagent's spend only in the result of the `task` call that ran it (`subagent_cost`).
+
 Tested on recordings of a real omp (`tests/fixtures/omp/<version>/`).
 """
 
@@ -13,7 +19,7 @@ from typing import Self
 
 from contraagent._internal.backends.launch import CallUsage, Launch, LaunchResult, Stop
 from contraagent._internal.backends.refusal import QUOTA_RE, Ending, Signals, quota_refusal
-from contraagent._internal.backends.wire import EventFold, JsonType, feedback_errors, tokens, tool_preview
+from contraagent._internal.backends.wire import EventFold, JsonType, feedback_errors, reported_cost, tokens, tool_preview
 
 #: How omp words a refusal: a provider's quota in its own words (providers disagree on the
 #: wording), read only when the wire gives no status; a status decides alone. omp reports
@@ -22,6 +28,8 @@ SIGNALS = Signals(quota=QUOTA_RE, status_decides=True)
 
 #: omp's built-in web search tool; its arguments carry `query`.
 WEB_SEARCH_TOOL = "web_search"
+#: omp's tool that runs subagents (`docs/tools/task.md`, omp 19.6.0); `subagent_cost` reads its result.
+SUBAGENT_TOOL = "task"
 #: The `customType` of the message omp continues a session with when a `session_stop`
 #: handler blocks the stop (a plugin's stop hook, `omp/index.ts`): its `content` is what the
 #: hook said.
@@ -309,9 +317,48 @@ def web_query(update: dict) -> str | None:
     return str(args.get("query") or "")
 
 
+def usage_cost(usage: dict) -> float | None:
+    """The cost (USD) of an omp `Usage` (`cost.total`), or None when it is not known: the
+    provider gave no token counts (`tokensMissing`; omp 19.6.0, `packages/catalog/src/types.ts`),
+    or the total is no number, or 0 for tokens used (`wire.reported_cost`)."""
+    if usage.get("tokensMissing"):
+        return None
+    cost = usage.get("cost")
+    try:
+        used = tokens(usage, "input", "output", "cacheRead", "cacheWrite")
+    except (TypeError, ValueError):
+        return None
+    return reported_cost(cost.get("total") if isinstance(cost, dict) else None, used)
+
+
+def subagent_cost(result: object) -> float | None:
+    """What the subagents of one `task` call cost (USD), from the `result` of its
+    `tool_execution_end`: `details.usage`, the sum over the call's spawns, else the sum of each
+    spawn's `details.results[].usage` (`usage_cost` of each; omp 19.6.0,
+    `src/task/task-details.ts`). None when it is not known: a spawn that runs on in the
+    background (`details.async`: its result comes after the call's, and the wire shows no
+    usage of it), or a result that carries no usage."""
+    details = result.get("details") if isinstance(result, dict) else None
+    if not isinstance(details, dict) or details.get("async") is not None:
+        return None
+    usage = details.get("usage")
+    if isinstance(usage, dict):
+        return usage_cost(usage)
+    results = details.get("results")
+    spawns = [r.get("usage") if isinstance(r, dict) else None for r in results] if isinstance(results, list) else []
+    total = 0.0
+    for spawn in spawns:
+        cost = usage_cost(spawn) if isinstance(spawn, dict) else None
+        if cost is None:
+            return None
+        total += cost
+    return total if spawns else None
+
+
 def event_usage(ev: dict) -> tuple[CallUsage, float | None] | None:
-    """One event's API call: the tokens and cost (USD) of an assistant `message_end`,
-    or None for any other event."""
+    """One event's API call: the tokens and cost (USD, `usage_cost`: None when it is not
+    known) of an assistant `message_end`, or None for any other event and for one whose
+    tokens cannot be read."""
     message = ev.get("message") if ev.get("type") == "message_end" else None
     if not isinstance(message, dict) or message.get("role") != "assistant" or not isinstance(message.get("usage"), dict):
         return None
@@ -326,8 +373,7 @@ def event_usage(ev: dict) -> tuple[CallUsage, float | None] | None:
         )
     except (TypeError, ValueError):
         return None
-    total = usage["cost"].get("total") if isinstance(usage.get("cost"), dict) else None
-    return call, (float(total) if isinstance(total, (int, float)) else None)
+    return call, usage_cost(usage)
 
 
 class TraceReader(EventFold):
@@ -338,6 +384,12 @@ class TraceReader(EventFold):
     here). Each call ends twice on the wire, as `toolcall_end` and then as
     `tool_execution_end`; it is counted once, from the calls, or from the
     executions when no call was seen.
+
+    The launch's cost is the sum of its calls' and of its subagents' (`subagent_tool`, from
+    the result of each call of it). omp sends only the events of the launch's own session in
+    `--mode json`, and over RPC as well, where a client that asks for a subagent's gets them in
+    frames of their own (`set_subagent_subscription`, off by default; `docs/rpc.md`): a
+    subagent's spend is in no other event.
     """
 
     agent = "omp"
@@ -346,6 +398,9 @@ class TraceReader(EventFold):
     known_updates = frozenset(KNOWN_UPDATES)
     read_fields = READ_FIELDS
     signals = SIGNALS
+    #: The tool that runs subagents, whose result says what they spent (`subagent_cost`);
+    #: None: the agent has none.
+    subagent_tool: str | None = SUBAGENT_TOOL
 
     def __init__(self) -> None:
         super().__init__()
@@ -375,6 +430,8 @@ class TraceReader(EventFold):
             name = str(ev.get("toolName") or "")
             if name:
                 self.executed[name] = self.executed.get(name, 0) + 1
+            if name and name == self.subagent_tool:
+                self.add_cost(subagent_cost(ev.get("result")))
         elif typ == "message_end":
             self._message_end(ev)
         elif typ == "error":
@@ -402,13 +459,15 @@ class TraceReader(EventFold):
             self._text = ""
 
     def _message_end(self, ev: dict) -> None:
-        found = event_usage(ev)
-        if found is not None:
-            self.add_call(*found)
         message = ev.get("message")
         if (said := stop_hook_feedback(message)) is not None:
             self.hook_errors.append(feedback_errors(said))
         if isinstance(message, dict) and message.get("role") == "assistant":
+            # An assistant message is one call: one whose tokens cannot be read has a cost not known.
+            found = event_usage(ev)
+            if found is not None:
+                self.add_call(found[0])
+            self.add_cost(found[1] if found is not None else None)
             self.check_fields("message_end/assistant", ev)
             # The latest assistant message decides: an error omp retried past is not the outcome.
             self.api_status, self.api_error = None, ""

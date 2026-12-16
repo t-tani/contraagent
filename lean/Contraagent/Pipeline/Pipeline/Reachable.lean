@@ -48,8 +48,9 @@ no reservation under the run spend cap.
 
 A round reserves under the run spend cap only while its task runs and has what it needs to start,
 as an emit does, and only while the task holds no reservation, for a task launches one round at a
-time; its need is not below 0 (`Reserves`). A settle is of a launch of a running task, costs at
-least nothing, and under a cap settles a reservation the task holds (`Settles`).
+time; its need is not below 0 (`Reserves`). A settle is of a launch round of a running task, which
+reported a cost of at least nothing or no cost, and under a cap settles a reservation the task
+holds (`Settles`).
 
 A question is asked and its answer handed only while its task runs and has what it needs to
 start, as a row is emitted (`question`, `handAnswer`); the tool asks for the answer to a question
@@ -182,8 +183,8 @@ inductive Reachable (cfg : PipelineConfig) : PipelineState → List Task → Pip
       Reachable cfg began ids (s.poll cfg key)
   | reserve {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key) (need : Option Cost) :
       Reachable cfg began ids s → s.Reserves cfg key need → Reachable cfg began ids (s.reserve cfg key need)
-  | settle {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key) (cost : Cost) :
-      Reachable cfg began ids s → s.Settles cfg key cost → Reachable cfg began ids (s.settle cfg key cost)
+  | settle {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key) (reported : Option Cost) :
+      Reachable cfg began ids s → s.Settles cfg key reported → Reachable cfg began ids (s.settle cfg key reported)
   | personNotice {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key)
       (text : String) : Reachable cfg began ids s →
       Reachable cfg began ids (s.withNotices cfg key fun log => (Notices.send .person text none none log).1)

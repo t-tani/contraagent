@@ -132,6 +132,11 @@
           "default": null,
           "title": "Cost Usd"
         },
+        "cost_unknown": {
+          "default": 0,
+          "title": "Cost Unknown",
+          "type": "integer"
+        },
         "usage": {
           "anyOf": [
             {
@@ -825,6 +830,11 @@
       ],
       "default": null,
       "title": "Cost Usd"
+    },
+    "cost_unknown": {
+      "default": 0,
+      "title": "Cost Unknown",
+      "type": "integer"
     },
     "quota": {
       "items": {

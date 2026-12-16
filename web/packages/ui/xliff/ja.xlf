@@ -3515,8 +3515,8 @@
   <target>手動</target>
 </trans-unit>
 <trans-unit id="s4e91e09798bf123f">
-  <source><x id="0" equiv-text="${usd(unreported)}"/> not reported</source>
-  <target>未報告 <x id="0" equiv-text="${usd(unreported)}"/></target>
+  <source><x id="0" equiv-text="${what}"/> not reported</source>
+  <target>未報告 <x id="0" equiv-text="${what}"/></target>
 </trans-unit>
 <trans-unit id="sda0907b5adc41240">
   <source>Not reported: agent sessions that ended with no cost reported, each counted at the limit it was given</source>
@@ -3608,6 +3608,19 @@
 <trans-unit id="sb769651cca05c863">
   <source>same agent session, after an answer</source>
   <target>回答後の、同じエージェントのセッション</target>
+</trans-unit>
+<trans-unit id="sc1b83eaeff7ea52f">
+  <source>Not reported: agent sessions that ended with no cost reported; the cost is the sum of the others</source>
+  <target>未報告: 料金の報告がないまま終わったセッション。料金は報告があったセッションの合計</target>
+</trans-unit>
+<trans-unit id="s46ba2940b0dfde39">
+  <source>Not reported: agent sessions that ended with no cost reported</source>
+  <target>未報告: 料金の報告がないまま終わったセッション</target>
+</trans-unit>
+<trans-unit id="s43ac4bc6c64ff9fd">
+  <source>not reported</source>
+  <note from="lit-localize">A cost: no agent session reported one</note>
+  <target>未報告</target>
 </trans-unit>
 </body>
 </file>

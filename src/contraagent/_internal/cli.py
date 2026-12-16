@@ -464,7 +464,12 @@ def _spent(s: dict) -> str:
     """A run's time, cost and correction rounds, from its `RunReport.summary`; under a run spend
     cap, what the run spent of it, every invocation's together."""
     spent = [f"{s.get('wall_s', 0):.1f}s"]
-    spent += [f"${s['cost_usd']:.4f}"] if s.get("cost_usd") is not None else []
+    unknown = s.get("cost_unknown") or 0
+    rounds = f"{unknown} launch round{'s' if unknown != 1 else ''} with no cost reported"
+    if s.get("cost_usd") is not None:
+        spent += [f"${s['cost_usd']:.4f}" + (f" and {rounds}" if unknown else "")]
+    elif unknown:
+        spent += [rounds]
     if s.get("max_run_spend_usd") is not None:
         spent += [f"${s.get('run_spent_usd') or 0:.4f} of the run's max_run_spend_usd {s['max_run_spend_usd']:g}"]
     spent += [f"{s['corrections']} correction round{'s' if s['corrections'] != 1 else ''}"] if s.get("corrections") else []

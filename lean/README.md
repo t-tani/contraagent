@@ -16,14 +16,14 @@ The modules are those of `src/contraagent/_internal/`.
 |---|---|---|
 | `Contraagent/Runs/Files.lean` | `runs/files.py` | a run's log: the bytes an append writes, what a write that was cut leaves, how a run ends the line it left as the run opens, the lines a reader reads, the rows a reader parses of them in the format of its rows, and what a reader that rests on it reads of no file or of one it cannot read |
 | `Contraagent/Runs/Notices.lean` | `runs/notices.py` | the notices of a task: which a person or flow code sends while it is queued or runs, which a cap refuses, which of them each session of its coding agent or its Python function is handed, at which point and in which of the task's lives, and whether flow code sent the current life a notice; the answers of flow code to the task's questions, one of each question in a life, which only the tool `ask` hands, to a session of the life that asked |
-| `Contraagent/Runs/Spend.lean` | `runs/spend.py` | the rows of a run's spend log, a reservation under the run spend cap and the charge of a launch; what the rows charge, which reservations no charge settles, and what a resume appends of them |
+| `Contraagent/Runs/Spend.lean` | `runs/spend.py` | the rows of a run's spend log, a reservation under the run spend cap and the charge of a launch round, marked when the round's cost was not known; what the rows charge, which reservations no charge settles, and what a resume appends of them; what launches cost together when some reported no cost (`CostTotal`) |
 | `Contraagent/Runs/Emitted.lean` | `runs/emitted.py` | the rows a task emits while it runs: how the lives of the task are numbered, the life each row names and its number in that life, when an emit is refused, how a life ends, what a new session of the task is told of them, and what a resume reads of a life; the questions its coding agent asks through the tool `ask`, numbered in each life apart from the rows, when one is refused or waits for the answer to one the life holds, what a new session is told of them, and what a resume reads of them |
 | `Contraagent/Runs/Arrivals.lean` | `runs/arrivals.py` | the rows of a run's arrivals log, each an item an `Arrivals` gave at its place, and the record a reader reads of them for the `Arrivals` of a flow call and a number |
 | `Contraagent/Dispatch/Records.lean` | `dispatch/records.py` | the cause of a deferral, a line of `services.jsonl`, a quota reading and why a credential rests |
 | `Contraagent/Dispatch/Task.lean` | `dispatch/task.py` | a task, its result, a time box, a deferral and the stop values |
 | `Contraagent/Dispatch/Queue.lean` | `dispatch/queue.py` | the work queue: what it accepts, what a pass starts and in which order, what it defers, retries and cancels, how it holds a task that stopped to wait for an answer until the run wakes it, and how each task finishes |
 | `Contraagent/Dispatch/Flow.lean` | `dispatch/flow.py` | the flow driver's record: the numbers of each flow call, which task it gives the queue and when, the order in which it gives results and emitted rows to the flow code, which rows each `EmittedRows` gets, which item each `Arrivals` gives, from its record or in the order the items arrived, and which it records, which questions each `Asks` gives and which flow code may answer, how a flow call ends, which task it cancels, which question it answers at once because nothing reads it, and when it closes the questions and then the flow calls that nothing will answer |
-| `Contraagent/Backends/Launch.lean` | `backends/launch.py` | the stops a launch of a coding agent ends with; whether a task may launch again under its spend cap, and the cost cap of that launch; the run spend cap: what a launch reserves before it starts, whether it is granted, waits or finds the run spent out, what a settle charges, and the cost cap of a launch under its grant |
+| `Contraagent/Backends/Launch.lean` | `backends/launch.py` | the stops a launch of a coding agent ends with; whether a task may launch again under its spend cap, and the cost cap of that launch; the run spend cap: what a launch reserves before it starts, whether it is granted, waits or finds the run spent out, what a settle charges of a round that reported its cost or whose cost is not known, and the cost cap of a launch under its grant; what a launch reports it cost with its subagents |
 | `Contraagent/Routing/Router.lean` | `routing/router.py` | the failover breaker: the route the next task runs on, what a 429 moves, the probe of the primary and what closes the breaker |
 | `Contraagent/Routing/Capacity.lean` | `routing/capacity.py` | a claim capacity sized by the host: how many tasks may hold a name, given the memory and cores one needs, what the running tasks hold and what the host reads |
 | `Contraagent/Routing/Pool.lean` | `routing/pool.py` | a credential pool: the member the next launch uses, in order or in a round robin, and how long a member rests after a 429 |
@@ -403,8 +403,10 @@ or as a partial result, and `Contraagent/Backends/Launch/Own.lean` proves that n
 of those stops is one of a task that was not launched: `deferred`, `skipped`,
 `cancelled` or `duplicate_key` (`launchStops_not_own`).
 `Contraagent/Backends/Launch/Spend.lean` proves that a task whose every launch asks its
-spend cap first and is charged what it cost spends at most its cap and one overshoot
-(`Launches.spent_le`, `spent_le_cap`). The overshoot is how far one launch may go past the
+spend cap first and is settled with what it reported spends at most its cap and one overshoot
+(`Launches.spent_le`, `spent_le_cap`). A launch that reported its cost is charged that cost; one
+whose cost is not known is charged its cost cap, so it truly cost at most what it was charged and
+the overshoot (`settle_truth`). The overshoot is how far one launch may go past the
 cost cap it was given, the cost of one API call, since a coding agent reads its cost after
 each call. The overshoots of several launches do not add up: a launch is admitted only while
 the task spent less than its cap, and its cost cap is what the task may still spend
@@ -419,10 +421,13 @@ and one overshoot (`attempts_spent`), whatever their launches give, whatever oth
 the breaker and whatever the run spend cap answers.
 `Contraagent/Backends/Launch/RunSpend.lean` proves that the run spend cap holds, but for one
 overshoot of each launch that may hold a reservation at once. Whatever the order in which the
-launches of a run reserve and settle (`RunSpend.Steps`), each settle costing at most its
-reservation and the overshoot `δ`, and at most `m` reservations held at once, what the run spent
-stays at most the larger of what it spent as it began with no reservation held and the cap with
-`m` overshoots (`Steps.spent_le`, `spent_le_cap`). The proof follows what the run has committed:
+launches of a run reserve and settle (`RunSpend.Steps`), each settled round truly costing at
+most its reservation and the overshoot `δ` and reporting that cost or none, and at most `m`
+reservations held at once, what the run spent stays at most the larger of what it spent as it began
+with no reservation held and the cap with `m` overshoots (`Steps.spent_le`, `spent_le_cap`). A
+settle charges what the round reported, or, when its cost is not known, the round's reservation
+(`charge_known`, `charge_unknown`), so a round's true cost is at most its charge and `δ`, and is its
+charge when it reported one (`truth_le_charge`). The proof follows what the run has committed:
 what it spent, and each reservation held with `δ` (`Steps.committed_le`). A settle does not raise
 it; a grant is at most what is free, and reserves all that is free only while no other launch
 holds a reservation (`reserve_le_free`), so a grant raises it to at most the cap and `δ` for each
@@ -443,6 +448,13 @@ exactly when the run spent its cap (`reserve_spentOut_iff`). A round that reserv
 a reservation, and then holds all that is free, so every other reservation waits until it is
 settled: the launches of a kind with neither `max_spend_usd` nor `max_budget_usd` would run one
 at a time (`reserve_none_alone`).
+`Contraagent/Backends/Launch/Reported.lean` proves that a round whose cost is not known is charged
+what it was granted by the run (`RunSpend.unknown_charges_grant`), and the same by its task, for its
+cost cap is that grant (`Spend.unknown_charges_task`); with no run spend cap the run charges it 0
+(`RunSpend.unknown_uncapped`). What a launch reports it cost with its coding agent's subagents is a
+cost exactly when its own session and every subagent reported one, and then their sum
+(`withChildren_eq_some`), what they truly cost together (`withChildren_truth`); it is not known when
+any of them is not (`withChildren_eq_none`).
 `Contraagent/Execution/Runner/RunSpend.lean` proves the same of an attempt: every hop it
 launched was launched in a round that did not find the run spent out as it began and whose
 reservation was granted (`runWithFailover_granted`); an attempt whose first round finds the run
@@ -537,14 +549,29 @@ key, which is every reservation of its key when no key holds two (`unsettled_res
 reservations of one key unsettled (`UnsettledOnce`), a reservation is unsettled exactly when a
 `reserved` row holds it and no `charged` row of its key follows that row (`mem_unsettled`); and
 that, whatever the rows, what a resume appends, the latest reservation first, charges each
-unsettled reservation at its amount and leaves none unsettled (`spentOf_chargeUnsettled`,
-`unsettled_chargeUnsettled`). In every state a
-run reaches, its rows are such rows (`SpendKept`). An append that fails while the run goes on is
-left out of the description, and may leave a task two reservations with no charge after them: a
-`charged` row that a full disk refused. A `charged` row of the task's later round then settles
-the later reservation, so the next resume counts the earlier one too. A resume that cannot
+unsettled reservation at its amount, as a round whose cost was not known, and leaves none
+unsettled (`spentOf_chargeUnsettled`, `unsettled_chargeUnsettled`). In every state a
+run reaches, its rows are such rows (`SpendKept`). A resume that cannot
 append its charges does not begin (`Run._open_spend`), so no round settles a reservation it
 left unsettled.
+`Contraagent/Runs/Spend/Charges.lean` proves that rows whose `charged` rows charge as settles do,
+a round whose cost was not known at the reservation of its key, and under a cap each settling a
+reservation (`ChargedAsSettled`), stay so as a `reserved` row, such a `charged` row or the charges
+of a resume are appended; and that, when each round cost what it reported, if it reported a cost,
+and at most its reservation and `δ` (`Spends`), what the rounds of such rows truly cost together
+is at most what the rows charge and `δ` for each round whose cost was not known (`truthOf_le`).
+`Contraagent/Runs/Spend/Lost.lean` proves what a resume counts after a `charged` row that a full
+disk refused while the run went on, which the description of a run leaves out. Of rows that a run
+under a cap would have written, the rows without that row leave the round's reservation unsettled,
+whatever rows follow, a later round of the same task among them (`lost_unsettled`), so a resume
+counts the round at its reservation in place of its charge (`lost_counted`); with no cap it counts
+nothing of the round (`lost_uncapped`).
+`Contraagent/Runs/Spend/Total.lean` proves, of what launches cost together (`CostTotal`), that a
+total is known exactly when every part is (`sum_known_iff`), that its cost is the sum of the costs
+reported (`sum_cost`), that totals add up in any grouping and order, over hops, rounds, attempts or
+tasks (`add_assoc`, `add_comm`, `sum_flatten`, `sum_perm`), and that the total of rounds that each
+reported their cost or none is what they cost when it is known, and else a lower bound of it
+(`total_of_reports`).
 
 `Contraagent/Runs/Notices/Once.lean` proves, of a task's notices, in every log they reach
 by any sends, takes, closes and reopens, in any order, from any senders and sessions and
@@ -1053,11 +1080,15 @@ invocations of a run. In every state an invocation reaches, what the run spent i
 log's rows charge, and the reservations held are the `reserved` rows that no `charged` row of
 their key follows (`Reachable.spend_rows`). A task holds one reservation at most, only while it
 runs, and none once its runner returned; so the reservations held are at most the tasks that run,
-and so at most the queue's size, or one (`Reachable.held_le`, from `Reachable.running_le`). Within
-an invocation the run spend cap moves by the escrow's steps (`Reachable.spendSince`), so when every
-`charged` row the invocation wrote costs at most the reservation of its key and `δ`
-(`ChargedWithin`), what the run spent stays at most the larger of what it spent as the invocation
-began and the cap with `δ` for each task the queue may run at once (`Reachable.runSpent_le`). A
+and so at most the queue's size, or one (`Reachable.held_le`, from `Reachable.running_le`). A
+settle takes what its round reported, a cost or none, and its `charged` row charges that cost, or
+the round's reservation marked `unknown` (`PipelineState.chargedRow`); in every state, every
+`charged` row charges so, and under a cap settles a reservation (`SpendKept.settled`): no step
+turns a round whose cost was not known into a charge of 0. Within an invocation the run spend cap
+moves by the escrow's steps (`Reachable.spendSince`), so when every round the invocation settled
+truly cost what it reported, if it reported a cost, and at most the reservation of its key and `δ`
+(`Spends`), what the run spent stays at most the larger of what it spent as the invocation began
+and the cap with `δ` for each task the queue may run at once (`Reachable.runSpent_le`). A
 resume reads the spend log once it ended its line with no end, so a row a power loss cut short is
 read only when every byte of it reached the disk (`spendRead_rows`), and that row is one a change
 the run makes appends (`CutWrites`). It counts every launch whose settle the end cut at its
@@ -1065,9 +1096,10 @@ reservation (`resume_runSpend`), so every invocation begins having spent at leas
 log charged as any earlier invocation ended (`resume_spent_ge`, `Invocations.began_spent_ge`).
 Across every invocation, what the spend log charges, with each reservation held and `δ`, is at
 most the cap with `δ` for each task that may run at once (`Invocations.committed_le`,
-`Invocations.spent_le`): the settled launches of every invocation, with each launch a resume
-counted at its reservation `r`, cost at most the cap and `m` overshoots, and with each such launch
-at `r + δ`, the most it may have cost, at most that and `δ` for each. Once the run spent its cap,
+`Invocations.spent_le`): the settled launches of every invocation, each round whose cost was not
+known, one a resume counted among them, at its reservation `r`, cost at most the cap and `m`
+overshoots; and what every round truly cost together, each such round at most `r + δ`, is at most
+that and `δ` for each (`Invocations.truthSpent_le`). Once the run spent its cap,
 the queue defers every task as it would begin an attempt, with cause `run_spend`, and begins none
 (`queueEnv_spentOut`, `pass_spentOut_running`); a task whose attempt goes on runs again, and its
 round reserves nothing (`reserve_spentOut`). No pass writes a journal row, and no end of a task
@@ -1269,14 +1301,18 @@ names a row by its id takes as a hypothesis that no two rows of the journal have
 (`apartIds` of `Invocations.arrivals_read_before`).
 
 A coding agent goes past the cost cap of its launch by one API call at most, which costs at
-most `δ`: it reads its cost after each call and stops past its cap. The theorems about the spend
-caps take this as a hypothesis on what each launch cost: of each launch of a task
-(`Spend.Launches`, the runner's `costs`), of each settle of the escrow (`RunSpend.Steps`), and of
-each `charged` row of the spend log (`ChargedWithin`). A launch that the end of an invocation cut
-has no row of its cost; the next resume counts it at its reservation, and the theorems across
-invocations count `δ` for each such launch. A round whose coding agent raised after it may have
-run reports no cost either; the runner settles it at its reservation (`Spend.settle_unknown`),
-a settle within the hypothesis.
+most `δ`: it reads its cost after each call and stops past its cap. A coding agent that reports a
+cost reports what the round cost. The theorems about the spend caps take both as hypotheses on
+what each round truly cost, which is outside the run, not on what it was charged: of each launch
+of a task (`Spend.Launches`), of each settle of the escrow (`RunSpend.Steps`), and of each round
+whose `charged` row the spend log holds (`Spends`). The runner's theorems still take the first as a
+hypothesis on what each launch was charged (the runner's `costs`). A round whose cost is not known
+(no cost reported, a launch killed before it reported, a coding agent that raised) is charged its
+reservation, so its true cost is at most its charge and `δ`; a launch that the end of an
+invocation cut has no row of its cost, and the next resume counts it at its reservation in the
+same way. The theorems across invocations count `δ` for each such round
+(`Invocations.truthSpent_le`). No theorem discharges these hypotheses: what a coding agent spends
+and reports is its own.
 
 Beyond these, a theorem of one description states what it assumes of that description's
 surroundings, such as the digest of a fingerprint, a row's line or the hub's stores, as the
@@ -1358,6 +1394,14 @@ in a few places on purpose. None of them changes a theorem:
   that reservation back and does not launch the round (`SpendNotRecorded`): the first round of
   a launch ends the attempt `launch_failed`, and a later round ends the launch on the rounds
   that ran, so every round that ran has its reservation on disk.
+- An append of a settle's `charged` row that a full disk refuses while the run goes on is left
+  out of the description of a run: a settle of the description appends its row whole
+  (`PipelineState.settle`). The code settles the round and goes on (`RunSpend._record`), so the
+  run's spend log lacks the round's charge. `Runs/Spend/Lost.lean` proves of the rows what the
+  next resume counts of that round: its reservation (`lost_counted`), nothing with no cap
+  (`lost_uncapped`).
+- Which rounds report no cost is the reader's of each coding agent's output, which the
+  description does not hold: a settle takes what the round reported, a cost or none.
 - An append of the resume's `charged` rows that a full disk refuses is left out: the
   description's resume appends the charges of the reservations it finds unsettled whole
   (`resume`, `chargeUnsettled`). The code does not begin an invocation whose resume could not

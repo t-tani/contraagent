@@ -18,8 +18,8 @@ import {
   unreadEvents,
   usageUnknown,
   usageUnknownWords,
-  usd,
 } from '../words/format.js';
+import { costText, costWords } from '../words/cost.js';
 import {
   attemptLabel,
   correctionsText,
@@ -230,10 +230,22 @@ export function journalColumns(ctx: JournalColumnsContext): DataColumn<JournalRo
         const perHop =
           hops.length > 1
             ? hops
-                .map((h) => facts(h.model || h.route || '—', credentialLabel(h.credential) || '—', usd(h.cost_usd), stopLabel(h.stop)))
+                .map((h) =>
+                  facts(
+                    h.model || h.route || '—',
+                    credentialLabel(h.credential) || '—',
+                    costText(h.cost_usd, h.cost_unknown),
+                    stopLabel(h.stop),
+                  ),
+                )
                 .join('\n')
             : '';
-        return html`<span class="cost" title=${perHop || msg('Reported by the coding agent')}>${usd(e.cost_usd)}</span>`;
+        const cost = costWords(e.cost_usd, e.cost_unknown);
+        const tip = [perHop || msg('Reported by the coding agent'), cost.tip].filter(Boolean).join('\n');
+        // The cell is narrow: how many sessions reported no cost goes on a line under the cost.
+        return cost.rest
+          ? html`<span class="cost two" title=${tip}><span>${cost.value}</span><span class="sub">${cost.rest}</span></span>`
+          : html`<span class="cost" title=${tip}>${cost.value}</span>`;
       },
     },
     {

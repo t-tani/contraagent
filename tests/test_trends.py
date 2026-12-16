@@ -397,6 +397,10 @@ def many_runs(root: Path, seed: int = 7) -> None:
                 }
                 for a, m in rnd.sample([("claude", "sonnet"), ("omp", "glm"), ("claude", "haiku")], rnd.choice([1, 1, 2]))
             ]
+            for hop in hops:  # rounds that reported no cost: some of a hop, or all of them
+                hop["cost_unknown"] = rnd.choice([0, 0, 0, 1, 2])
+                if hop["cost_unknown"] and rnd.random() < 0.5:
+                    hop["cost_usd"] = None
             quota = (
                 [
                     {
@@ -427,6 +431,7 @@ def many_runs(root: Path, seed: int = 7) -> None:
                         executor=executor,
                         tokens=rnd.randrange(5000),
                     ),
+                    "cost_unknown": sum(h["cost_unknown"] for h in hops) if executor == "agent" else 0,
                     "safety_stops": [
                         {"part": rnd.choice(["response", "tool", "unread"]), "model": rnd.choice(["", "Sonnet 5.5", "Haiku 5.5"])}
                         for _ in range(rnd.choice([0, 0, 0, 1, 2]))

@@ -24,6 +24,7 @@ import { stateCount } from '../words/index.js';
 import { retryTip } from '../words/attempts.js';
 import { correctionTip } from '../words/contract.js';
 import { modelSwitchTip } from '../words/hops.js';
+import { costText, costWords, notReportedPart } from '../words/cost.js';
 
 /**
  * The run's figures, from the journal. Only tries that ran count: a task
@@ -248,9 +249,10 @@ export function unreportedCost(r: RunSpendCap, reported: number, settled: boolea
 }
 
 /**
- * Cost and tokens, when any attempt reported them; the cost tile names the kind with the highest cost when `highest`,
- * and, under the run cost limit (`limit`), what the run counted against it first, with what of it no session
- * reported when the run is `settled` (no task runs).
+ * Cost and tokens, when any attempt reported them; the cost tile's value is the cost reported, `not reported` when no
+ * session reported one, and how many sessions reported none is a fact under it. It names the kind with the highest cost
+ * when `highest`, and, under the run cost limit (`limit`), what the run counted against it first, with what of it no
+ * session reported when the run is `settled` (no task runs).
  */
 function spendTiles(journal: readonly JournalRow[], highest: boolean, limit: RunSpendCap | null | undefined, settled: boolean): StatTile[] {
   const s = spendOf(journal);
@@ -258,29 +260,32 @@ function spendTiles(journal: readonly JournalRow[], highest: boolean, limit: Run
   const top = spendByKind(journal)[0];
   const topLines =
     highest && top && top.share !== null
-      ? [[msg(str`Highest cost: ${top.kind}`)], factList(usd(top.spend.cost), msg(str`${Math.round(top.share * 100)}% of the total`))]
+      ? [
+          [msg(str`Highest cost: ${top.kind}`)],
+          factList(costText(top.spend.cost, top.spend.unknown), msg(str`${Math.round(top.share * 100)}% of the total`)),
+        ]
       : [];
+  const cost = costWords(s.cost, s.unknown);
   const unreported = limit ? unreportedCost(limit, s.cost ?? 0, settled) : 0;
   const limitLine: Fact[] = limit
     ? [
         { text: runLimitLine(limit), tone: limitTone(limit) },
-        ...(unreported ? [{ text: msg(str`${usd(unreported)} not reported`), tone: limitTone(limit) }] : []),
+        ...(unreported ? [{ text: notReportedPart(usd(unreported)), tone: limitTone(limit) }] : []),
       ]
     : [];
-  const lines = [...(limit ? [limitLine] : []), ...topLines];
+  const lines = [...(limit ? [limitLine] : []), ...(cost.rest ? [[cost.rest]] : []), ...topLines];
   return [
     {
       id: 'cost',
       label: msg('Cost'),
-      value: usd(s.cost),
+      value: cost.value,
       sub: lines.length ? lines : [[]],
-      tip: limit
-        ? facts(
-            msg('Reported by the coding agent'),
-            msg('Run cost limit: the most every agent session of the run may cost together, resumes included (max_run_spend_usd)'),
-            unreported ? msg('Not reported: agent sessions that ended with no cost reported, each counted at the limit it was given') : '',
-          )
-        : msg('Reported by the coding agent'),
+      tip: facts(
+        msg('Reported by the coding agent'),
+        cost.tip,
+        limit ? msg('Run cost limit: the most every agent session of the run may cost together, resumes included (max_run_spend_usd)') : '',
+        unreported ? msg('Not reported: agent sessions that ended with no cost reported, each counted at the limit it was given') : '',
+      ),
     },
     {
       id: 'tokens',

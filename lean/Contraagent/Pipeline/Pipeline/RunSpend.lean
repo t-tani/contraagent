@@ -1,6 +1,7 @@
 import Contraagent.Pipeline.Pipeline.Reuse
 import Contraagent.Backends.Launch.RunSpend
 import Contraagent.Runs.Spend.Read
+import Contraagent.Runs.Spend.Charges
 import Contraagent.Dispatch.Queue.Slots
 
 /-!
@@ -19,14 +20,21 @@ and only while it runs, for a runner settles every round's reservation before it
 reservations held at once are at most the tasks that run (`SpendKept.held_le_running`), which the
 queue keeps within its size, or one when its size is 0 (`Reachable.running_le`, `Reachable.held_le`).
 
+A settle takes what its round reported: a cost, or none when the round's cost was not known.
+Its `charged` row charges the cost, or the round's reservation marked `unknown`, and under a cap
+every `charged` row settles a reservation (`SpendKept.settled`, `ChargedAsSettled`): no settle
+charges a round whose cost was not known less than its reservation.
+
 So within an invocation the run spend cap changes by the reservations and settles the escrow's
-theorem speaks of (`RunSpend.Steps`, `Reachable.spendSince`). When every `charged` row the
-invocation wrote costs at most the reservation of its key and one overshoot `δ` (`ChargedWithin`),
-what the run spent stays at most the larger of what it spent as the invocation began and the cap
-with an overshoot for each task the queue may run at once (`Reachable.runSpent_le`). The overshoot
-`δ` is the cost of one API call, by which a coding agent may go past the cost cap of its launch.
-The theorem takes it as a hypothesis on the rows: what a coding agent costs is not the run's to
-decide.
+theorem speaks of (`RunSpend.Steps`, `Reachable.spendSince`). When every round the invocation
+settled truly cost what it reported, if it reported a cost, and at most the reservation of its key
+and one overshoot `δ` (`Spends`), what the run spent stays at most the larger of what it spent as
+the invocation began and the cap with an overshoot for each task the queue may run at once
+(`Reachable.runSpent_le`). The overshoot `δ` is the cost of one API call, by which a coding agent
+may go past the cost cap of its launch. The theorem takes it as a hypothesis on what each round
+truly cost: what a coding agent costs is not the run's to decide. Each round is charged at most
+its reservation and `δ` (`ChargedWithin.of_spends`): a round that reported its cost at that cost,
+and a round whose cost was not known at its reservation.
 
 Across the invocations of a run (`Invocations`), a resume reads as spent what the spend log
 charges, with the reservation of each launch whose settle the end of the earlier invocation cut,
@@ -34,11 +42,12 @@ counted at its amount (`resume_runSpend`). So every invocation begins having spe
 the log charged as any earlier invocation ended: the cost of every launch it shows settled, and
 the reservation of every launch a resume counted (`resume_spent_ge`, `Invocations.began_spent_ge`).
 A launch that an end cut cost at most its reservation and `δ`, and the resume counts its
-reservation alone, which loses that `δ`. So, of any state of any invocation, what the log charges,
-with each reservation held and `δ`, is at most the cap with an overshoot for each task that may run
-at once (`Invocations.committed_le`, `Invocations.spent_le`): the settled launches of every
-invocation, with each launch a resume counted at its reservation `r`, cost at most the cap and `m`
-overshoots; with each such launch at `r + δ`, what it may have cost, at most that and `δ` for each.
+reservation alone, as a round whose cost was not known, which loses that `δ`. So, of any state of
+any invocation, what the log charges, with each reservation held and `δ`, is at most the cap with
+an overshoot for each task that may run at once (`Invocations.committed_le`,
+`Invocations.spent_le`). What the rounds of every invocation truly cost together is at most that
+and `δ` for each round whose cost was not known (`Invocations.truthSpent_le`): each such round,
+one a resume counted among them, was charged its reservation `r` and cost at most `r + δ`.
 
 Once the run spent its cap, the queue defers every task as it would begin an attempt, with the
 cause `run_spend` (`queueEnv_spentOut`), and begins none (`pass_spentOut_running`): a task whose
@@ -175,14 +184,16 @@ theorem poll_frame (cfg : PipelineConfig) (s : PipelineState) (key : Key) : Spen
 
 /-- No spend row is written as an empty line. -/
 theorem spendRow_nonempty (format : RowFormat SpendRow) (row : SpendRow) : format.render row ≠ [] :=
-  format.render_ne_nil (a := .reserved "" 0) (b := .charged "" 0) (by decide) row
+  format.render_ne_nil (a := .reserved "" 0) (b := .charged "" 0 false) (by decide) row
 
 /-- What the run keeps of its run spend cap in every state of an invocation: the spend log is one
 that appends reached from an empty file, and its last line is ended; the cap is the run's; what
 the run spent is what the log's rows charge, and no row charges less than nothing; the
 reservations held are the reservations the rows leave unsettled, one for each key at most, each of
-a task that runs, and none below 0; and no prefix of the rows leaves two reservations of one key
-unsettled, so each `charged` row settles the one reservation of its key. -/
+a task that runs, and none below 0; no prefix of the rows leaves two reservations of one key
+unsettled, so each `charged` row settles the one reservation of its key; and each `charged` row
+charges as a settle does: a round whose cost was not known at its reservation, and under a cap
+every round settles a reservation (`ChargedAsSettled`). -/
 structure SpendKept (cfg : PipelineConfig) (s : PipelineState) : Prop where
   ended : s.spend.tail = []
   reached : ∃ appended : List SpendRow, Log.Reachable s.spend (appended.map cfg.spendFormat.render)
@@ -194,6 +205,7 @@ structure SpendKept (cfg : PipelineConfig) (s : PipelineState) : Prop where
   nonneg : s.runSpend.Nonneg
   charges : ∀ row ∈ s.spendOf cfg, 0 ≤ row.charge
   unsettledOnce : UnsettledOnce (s.spendOf cfg)
+  settled : ChargedAsSettled cfg.maxRunSpend.isSome (s.spendOf cfg)
 
 /-- A state with the run spend cap and the spend log of `s`, which runs the task of every key that
 holds a reservation. -/
@@ -201,7 +213,7 @@ theorem SpendKept.kept {cfg : PipelineConfig} {s t : PipelineState} (h : SpendKe
     (runSpend : t.runSpend = s.runSpend) (spend : t.spend = s.spend)
     (running : ∀ key ∈ s.runSpend.held.map (·.1), t.runs key = true) : SpendKept cfg t := by
   have rows : t.spendOf cfg = s.spendOf cfg := by unfold spendOf; rw [spend]
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [spend]; exact h.ended
   · rw [spend]; exact h.reached
   · rw [runSpend]; exact h.cap
@@ -214,6 +226,7 @@ theorem SpendKept.kept {cfg : PipelineConfig} {s t : PipelineState} (h : SpendKe
   · rw [runSpend]; exact h.nonneg
   · rw [rows]; exact h.charges
   · rw [rows]; exact h.unsettledOnce
+  · rw [rows]; exact h.settled
 
 theorem SpendKept.frame {cfg : PipelineConfig} {s t : PipelineState} (h : SpendKept cfg s) (frame : SpendFrame s t) :
     SpendKept cfg t :=
@@ -255,7 +268,7 @@ theorem SpendKept.reserve {cfg : PipelineConfig} {s : PipelineState} (h : SpendK
       rw [rows, is]
       simp only at quiet ⊢
       rw [quiet, List.append_nil]
-    refine ⟨ended, reached, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨ended, reached, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · rw [same]; exact h.cap
     · rw [same, sameRows]; exact h.spent
     · rw [same, sameRows]; exact h.held
@@ -264,6 +277,7 @@ theorem SpendKept.reserve {cfg : PipelineConfig} {s : PipelineState} (h : SpendK
     · rw [same]; exact h.nonneg
     · rw [sameRows]; exact h.charges
     · rw [sameRows]; exact h.unsettledOnce
+    · rw [sameRows]; exact h.settled
   · have runSpendIs : (s.reserve cfg key need).runSpend = { s.runSpend with held := s.runSpend.held ++ [(key, amount)] } := by
       show (s.runSpend.reserve key need).1 = _
       rw [is]; rfl
@@ -276,7 +290,7 @@ theorem SpendKept.reserve {cfg : PipelineConfig} {s : PipelineState} (h : SpendK
       simp only [List.map_append, List.map_cons, List.map_nil]
       exact List.nodup_append.mpr ⟨h.once, List.nodup_cons.mpr ⟨by simp, List.nodup_nil⟩, fun a mem b same => by
         rw [List.mem_singleton.mp same]; intro eq; subst eq; exact fresh mem⟩
-    refine ⟨ended, reached, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨ended, reached, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · rw [runSpendIs]; exact h.cap
     · rw [runSpendIs, rowsIs, spentOf_append, spentOf_reserved, Int.add_zero]; exact h.spent
     · rw [runSpendIs, rowsIs, unsettled_reserved, ← h.held]
@@ -304,21 +318,46 @@ theorem SpendKept.reserve {cfg : PipelineConfig} {s : PipelineState} (h : SpendK
       · rw [List.mem_singleton.mp new]; exact Int.le_refl _
     · rw [rowsIs]
       exact h.unsettledOnce.snoc (by rw [unsettled_reserved, ← h.held]; exact once)
+    · rw [rowsIs]; exact h.settled.reserved key amount
+
+/-- What a settle that may settle charges is at least nothing, and its `charged` row charges as a
+settle does. -/
+theorem SpendKept.settleRow {cfg : PipelineConfig} {s : PipelineState} (h : SpendKept cfg s) {key : Key}
+    {reported : Option Cost} (allowed : s.Settles cfg key reported) :
+    0 ≤ s.runSpend.charge key reported
+      ∧ ChargedAsSettled cfg.maxRunSpend.isSome (s.spendOf cfg ++ [s.chargedRow key reported]) := by
+  refine ⟨?_, h.settled.charged key _ _ (fun unknown => ?_) (fun capped => ?_)⟩
+  · cases reported with
+    | some cost => exact allowed.2.2.1 cost rfl
+    | none =>
+      show 0 ≤ reservationOf key s.runSpend.held
+      unfold reservationOf
+      cases found : s.runSpend.held.lookup key with
+      | none => exact Int.le_refl _
+      | some amount => exact h.nonneg _ (Contraagent.mem_held_of_lookup _ _ _ found)
+  · cases reported with
+    | some _ => cases unknown
+    | none => show reservationOf key s.runSpend.held = _; rw [h.held]
+  · rcases allowed.2.2.2 with none_ | held
+    · rw [h.cap] at none_; rw [none_] at capped; cases capped
+    · rw [← h.held]; exact held
 
 theorem SpendKept.settle {cfg : PipelineConfig} {s : PipelineState} (h : SpendKept cfg s) (key : Key)
-    (cost : Cost) (nonnegCost : 0 ≤ cost) : SpendKept cfg (s.settle cfg key cost) := by
-  have rows : (s.settle cfg key cost).spendOf cfg = s.spendOf cfg ++ [.charged key cost] :=
-    spendOf_change (cfg := cfg) h.ended [.charged key cost]
+    (reported : Option Cost) (allowed : s.Settles cfg key reported) : SpendKept cfg (s.settle cfg key reported) := by
+  have rows : (s.settle cfg key reported).spendOf cfg = s.spendOf cfg ++ [s.chargedRow key reported] :=
+    spendOf_change (cfg := cfg) h.ended [s.chargedRow key reported]
+  obtain ⟨nonnegCharge, settled⟩ := h.settleRow allowed
   have sub : ((s.runSpend.held.filter (·.1 != key)).map (·.1)).Sublist (s.runSpend.held.map (·.1)) :=
     List.filter_sublist.map _
-  refine ⟨Log.changeRows_ended _ _ h.ended _, ?_, h.cap, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨Log.changeRows_ended _ _ h.ended _, ?_, h.cap, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by rw [rows]; exact settled⟩
   · obtain ⟨given, reached⟩ := h.reached
-    obtain ⟨more, reached⟩ := Log.Reachable.changeRows cfg.spendFormat reached (fun rows => rows ++ [.charged key cost])
+    obtain ⟨more, reached⟩ := Log.Reachable.changeRows cfg.spendFormat reached
+      (fun rows => rows ++ [s.chargedRow key reported])
     exact ⟨given ++ more, reached⟩
-  · show s.runSpend.spent + cost = _
-    rw [rows, spentOf_append, spentOf_charged, h.spent]
+  · show s.runSpend.spent + s.runSpend.charge key reported = _
+    rw [rows, spentOf_append, chargedRow, spentOf_charged, h.spent]
   · show s.runSpend.held.filter (·.1 != key) = _
-    rw [rows, unsettled_charged_of_nodup _ _ _ (by rw [← h.held]; exact h.once), ← h.held]
+    rw [rows, chargedRow, unsettled_charged_of_nodup _ _ _ _ (by rw [← h.held]; exact h.once), ← h.held]
   · exact h.once.sublist sub
   · intro other mem
     exact h.running other (sub.subset mem)
@@ -328,8 +367,8 @@ theorem SpendKept.settle {cfg : PipelineConfig} {s : PipelineState} (h : SpendKe
     intro row mem
     rcases List.mem_append.mp mem with old | new
     · exact h.charges row old
-    · rw [List.mem_singleton.mp new]; exact nonnegCost
-  · rw [rows]; exact h.unsettledOnce.charged key cost
+    · rw [List.mem_singleton.mp new]; exact nonnegCharge
+  · rw [rows]; exact h.unsettledOnce.charged key _ _
 
 /-- The spend log as a resume reads it, of a log whose last line is ended: the rows it read, and
 the row the run was appending as the invocation ended when every byte of it reached the disk, its
@@ -405,7 +444,7 @@ theorem unsettled_cut_nonneg {cfg : PipelineConfig} {s : PipelineState} (h : Spe
   · rw [none_, List.append_nil, ← h.held]
     exact h.nonneg
   · rw [one]
-    rcases next with ⟨key, need, allowed, is⟩ | ⟨key, cost, _, rfl⟩
+    rcases next with ⟨key, need, allowed, is⟩ | ⟨key, reported, _, rfl⟩
     · cases grant : (s.runSpend.reserve key need).2 with
       | granted amount =>
         cases amount with
@@ -426,7 +465,7 @@ theorem unsettled_cut_nonneg {cfg : PipelineConfig} {s : PipelineState} (h : Spe
               rw [all]; unfold Cost at *; omega
       | waits => rw [grant] at is; cases is
       | spentOut => rw [grant] at is; cases is
-    · rw [unsettled_charged, ← h.held]
+    · rw [PipelineState.chargedRow, unsettled_charged, ← h.held]
       intro held mem
       exact h.nonneg held ((settleLast_sublist key _).subset mem)
 
@@ -439,7 +478,7 @@ theorem unsettledOnce_cut {cfg : PipelineConfig} {s : PipelineState} (h : SpendK
   rcases cutSpendRow_cases cut with none_ | ⟨row, one, next⟩
   · rw [none_, List.append_nil]; exact h.unsettledOnce
   · rw [one]
-    rcases next with ⟨key, need, allowed, is⟩ | ⟨key, cost, _, rfl⟩
+    rcases next with ⟨key, need, allowed, is⟩ | ⟨key, reported, _, rfl⟩
     · cases grant : (s.runSpend.reserve key need).2 with
       | granted amount =>
         cases amount with
@@ -455,12 +494,35 @@ theorem unsettledOnce_cut {cfg : PipelineConfig} {s : PipelineState} (h : SpendK
             rw [List.mem_singleton.mp same]; intro eq; subst eq; exact allowed.2.2.1 mem⟩
       | waits => rw [grant] at is; cases is
       | spentOut => rw [grant] at is; cases is
-    · exact h.unsettledOnce.charged key cost
+    · exact h.unsettledOnce.charged key _ _
+
+/-- The `charged` rows of the rows a resume reads of the spend log charge as settles do: the row the
+run was appending as the invocation ended is the reservation of a task, or a settle that may
+settle. -/
+theorem settled_cut {cfg : PipelineConfig} {s : PipelineState} (h : SpendKept cfg s) {env : PipelineEnv}
+    {appending : Option TaskResult} (cut : s.CutWrites cfg env appending) :
+    ChargedAsSettled cfg.maxRunSpend.isSome (s.spendOf cfg ++ cutSpendRow cfg env) := by
+  rcases cutSpendRow_cases cut with none_ | ⟨row, one, next⟩
+  · rw [none_, List.append_nil]; exact h.settled
+  · rw [one]
+    rcases next with ⟨key, need, _, is⟩ | ⟨key, reported, allowed, rfl⟩
+    · cases grant : (s.runSpend.reserve key need).2 with
+      | granted amount =>
+        cases amount with
+        | none => rw [grant] at is; cases is
+        | some a =>
+          rw [grant] at is
+          simp only [reservedRows, List.cons.injEq, and_true] at is
+          subst is
+          exact h.settled.reserved key a
+      | waits => rw [grant] at is; cases is
+      | spentOut => rw [grant] at is; cases is
+    · exact (h.settleRow allowed).2
 
 theorem resume_spendKept (cfg : PipelineConfig) (env : PipelineEnv) (appending : Option TaskResult) (s : PipelineState)
     (h : SpendKept cfg s) (cut : s.CutWrites cfg env appending) : SpendKept cfg (s.resume cfg env appending) := by
   have runSpend := resume_runSpend cfg env appending s
-  refine ⟨Log.changeRows_ended _ _ (spendRead_ended cfg s env) _, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨Log.changeRows_ended _ _ (spendRead_ended cfg s env) _, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · obtain ⟨given, reached⟩ := h.reached
     have cutReached : ∃ more : List SpendRow, Log.Reachable (s.spendRead cfg env) (more.map cfg.spendFormat.render) := by
       unfold spendRead
@@ -491,7 +553,7 @@ theorem resume_spendKept (cfg : PipelineConfig) (env : PipelineEnv) (appending :
         · rw [none_] at new; cases new
         · rw [one, List.mem_singleton] at new
           subst new
-          rcases next with ⟨key, need, _, is⟩ | ⟨key, cost, allowed, rfl⟩
+          rcases next with ⟨key, need, _, is⟩ | ⟨key, reported, allowed, rfl⟩
           · cases grant : (s.runSpend.reserve key need).2 with
             | granted amount =>
               cases amount with
@@ -502,11 +564,13 @@ theorem resume_spendKept (cfg : PipelineConfig) (env : PipelineEnv) (appending :
                 rw [← is]; exact Int.le_refl _
             | waits => rw [grant] at is; cases is
             | spentOut => rw [grant] at is; cases is
-          · exact allowed.2.2.1
+          · exact (h.settleRow allowed).1
     · obtain ⟨held, inHeld, rfl⟩ := List.mem_map.mp charged
       exact unsettled_cut_nonneg h cut held (List.mem_reverse.mp inHeld)
   · rw [resume_spendOf, spendRead_rows env h.ended]
     exact (unsettledOnce_cut h cut).chargeUnsettled
+  · rw [resume_spendOf, spendRead_rows env h.ended]
+    exact (settled_cut h cut).chargeUnsettled (unsettledOnce_cut h cut)
 
 /-- A task's end, when its runner settled every round's reservation before it returned: the task
 that ended held no reservation, so every reservation held is still of a task that runs. -/
@@ -575,38 +639,54 @@ theorem SpendKept.held_le {cfg : PipelineConfig} {s : PipelineState} (h : SpendK
 
 /-! ## The charges of an invocation -/
 
-/-- Every `charged` row of `rows`, from the row numbered `start` on, costs at most the reservation
-of its key that the rows before it leave unsettled, and `δ`. A launch runs under a cost cap no
-greater than its grant (`Spend.limitUnder_le_grant`), and a coding agent goes past the cost cap of
-its launch by one API call at most, which costs at most `δ`. -/
+/-- Every `charged` row of `rows`, from the row numbered `start` on, charges at most the reservation
+of its key that the rows before it leave unsettled, and `δ`. Rows whose rounds spend as a coding
+agent does (`Spends`) and whose charges are those of settles are such rows (`ChargedWithin.of_spends`). -/
 def ChargedWithin (δ : Cost) (rows : List SpendRow) (start : Nat) : Prop :=
-  ∀ i key cost amount, start ≤ i → rows[i]? = some (.charged key cost) →
+  ∀ i key cost unknown amount, start ≤ i → rows[i]? = some (.charged key cost unknown) →
     (unsettled (rows.take i)).lookup key = some amount → cost ≤ amount + δ
+
+/-- Rows whose `charged` rows charge as settles do, and whose rounds each cost what they reported or
+at most their reservation and `δ`, charge each round at most its reservation and `δ`: a round that
+reported its cost is charged that cost, and one whose cost was not known its reservation. -/
+theorem ChargedWithin.of_spends {δ : Cost} {truth : Nat → Cost} {rows : List SpendRow} {start : Nat} {capped : Bool}
+    (overshoot : 0 ≤ δ) (settled : ChargedAsSettled capped rows) (spends : Spends δ truth rows start) :
+    ChargedWithin δ rows start := by
+  intro i key cost unknown amount from_ at_ found
+  obtain ⟨pre, length⟩ := take_concat_prefix at_
+  obtain ⟨told, within⟩ := spends (rows.take i) key cost unknown (by rw [length]; exact from_) pre
+  cases unknown with
+  | false => rw [told rfl, length]; rw [length] at within; exact within amount found
+  | true =>
+    have := (settled (rows.take i) key cost true pre).1 rfl
+    rw [reservationOf, found] at this
+    simp only [Option.getD_some] at this
+    rw [this]; unfold Cost at *; omega
 
 theorem ChargedWithin.prefix {δ : Cost} {rows more : List SpendRow} {start : Nat} (h : ChargedWithin δ more start)
     (pre : rows <+: more) : ChargedWithin δ rows start := by
-  intro i key cost amount from_ at_ held
+  intro i key cost unknown amount from_ at_ held
   have lt : i < rows.length := by
     rcases Nat.lt_or_ge i rows.length with lt | ge
     · exact lt
     · rw [List.getElem?_eq_none ge] at at_
       cases at_
   obtain ⟨tail, rfl⟩ := pre
-  apply h i key cost amount from_
+  apply h i key cost unknown amount from_
   · rw [List.getElem?_append_left lt]; exact at_
   · rw [List.take_append_of_le_length (Nat.le_of_lt lt)]; exact held
 
 theorem ChargedWithin.mono {δ : Cost} {rows : List SpendRow} {start later : Nat} (h : ChargedWithin δ rows start)
     (le : start ≤ later) : ChargedWithin δ rows later :=
-  fun i key cost amount from_ => h i key cost amount (Nat.le_trans le from_)
+  fun i key cost unknown amount from_ => h i key cost unknown amount (Nat.le_trans le from_)
 
 /-- A `charged` row after the rows `rows` costs at most the reservation they leave unsettled of its
 key, and `δ`. -/
 theorem ChargedWithin.last {δ : Cost} {more rows : List SpendRow} {start : Nat} {key : Key} {cost amount : Cost}
-    (h : ChargedWithin δ more start) (pre : rows ++ [.charged key cost] <+: more) (from_ : start ≤ rows.length)
-    (held : (unsettled rows).lookup key = some amount) : cost ≤ amount + δ := by
+    {unknown : Bool} (h : ChargedWithin δ more start) (pre : rows ++ [.charged key cost unknown] <+: more)
+    (from_ : start ≤ rows.length) (held : (unsettled rows).lookup key = some amount) : cost ≤ amount + δ := by
   obtain ⟨tail, rfl⟩ := pre
-  apply h rows.length key cost amount from_
+  apply h rows.length key cost unknown amount from_
   · simp
   · rw [List.append_assoc, List.take_left' rfl]
     exact held
@@ -668,10 +748,11 @@ theorem SpendSince.reserve {cfg : PipelineConfig} {δ : Cost} {began s : Pipelin
   exact earlier.reserve_last key need allowed.2.2.2 (kept.held_le queue)
 
 theorem SpendSince.settle {cfg : PipelineConfig} {δ : Cost} {began s : PipelineState} (h : SpendSince cfg δ began s)
-    (key : Key) (cost : Cost) (allowed : s.Settles cfg key cost) : SpendSince cfg δ began (s.settle cfg key cost) := by
-  have rows : (s.settle cfg key cost).spendOf cfg = s.spendOf cfg ++ [.charged key cost] :=
+    (key : Key) (reported : Option Cost) (allowed : s.Settles cfg key reported) :
+    SpendSince cfg δ began (s.settle cfg key reported) := by
+  have rows : (s.settle cfg key reported).spendOf cfg = s.spendOf cfg ++ [s.chargedRow key reported] :=
     spendOf_change (cfg := cfg) h.kept.ended _
-  refine ⟨h.kept.settle key cost allowed.2.2.1, by rw [rows]; exact h.grows.trans (List.prefix_append _ _), h.unheld,
+  refine ⟨h.kept.settle key reported allowed, by rw [rows]; exact h.grows.trans (List.prefix_append _ _), h.unheld,
     h.beganCap,
     fun c capped more pre within => ?_⟩
   rw [rows] at pre
@@ -681,9 +762,9 @@ theorem SpendSince.settle {cfg : PipelineConfig} {δ : Cost} {began s : Pipeline
     · rw [h.kept.cap, capped] at none_; cases none_
     · exact held
   obtain ⟨amount, found⟩ := lookup_of_key s.runSpend.held key heldKey
-  have within' : cost ≤ amount + δ :=
+  have within' : s.runSpend.charge key reported ≤ amount + δ :=
     within.last pre h.grows.length_le (by rw [← h.kept.held]; exact found)
-  exact earlier.settle_last key amount cost (held_of_lookup _ _ _ found) within'
+  exact earlier.settle_last key amount _ reported found (fun cost is => by rw [is]; rfl) within'
 
 /-- In every state a run reaches, what an invocation keeps of the run spend cap from the state it
 began with, as `SpendSince` says. -/
@@ -693,7 +774,7 @@ theorem Reachable.spendSince {cfg : PipelineConfig} {began : PipelineState} {ids
   | start =>
     exact SpendSince.fresh cfg δ _
       ⟨rfl, ⟨[], .start⟩, rfl, rfl, rfl, List.nodup_nil, fun _ mem => (nomatch mem), fun _ mem => (nomatch mem),
-        fun _ mem => (nomatch mem), UnsettledOnce.nil⟩ rfl
+        fun _ mem => (nomatch mem), UnsettledOnce.nil, ChargedAsSettled.nil _⟩ rfl
   | called env call decl unit asked after _ _ _ _ ih => exact ih.frame (taskCall_frame cfg env _ call decl unit asked after)
   | refused env call decl unit asked after _ _ _ ih => exact ih.frame (taskCall_frame cfg env _ call decl unit asked after)
   | createTop env _ ih => exact ih.frame (drive_frame cfg env _ _ _)
@@ -724,7 +805,7 @@ theorem Reachable.spendSince {cfg : PipelineConfig} {began : PipelineState} {ids
   | emit _ _ _ _ _ _ ih => exact ih.frame (SpendFrame.same rfl rfl rfl)
   | poll key _ _ _ ih => exact ih.frame (poll_frame cfg _ key)
   | reserve key need reached allowed ih => exact ih.reserve key need allowed reached.components.queue
-  | settle key cost _ allowed ih => exact ih.settle key cost allowed
+  | settle key reported _ allowed ih => exact ih.settle key reported allowed
   | personNotice _ _ _ ih => exact ih.frame (SpendFrame.same rfl rfl rfl)
   | notify _ _ _ ih => exact ih.frame (SpendFrame.same rfl rfl rfl)
   | question _ _ _ _ _ _ _ ih => exact ih.frame (SpendFrame.same rfl rfl rfl)
@@ -750,7 +831,7 @@ theorem Reachable.spend_rows {cfg : PipelineConfig} {began : PipelineState} {ids
     s.runSpend.spent = spentOf (s.spendOf cfg) ∧ s.runSpend.held = unsettled (s.spendOf cfg)
       ∧ ∀ key amount, (key, amount) ∈ s.runSpend.held ↔
         ∃ before after, s.spendOf cfg = before ++ .reserved key amount :: after
-          ∧ ∀ cost, SpendRow.charged key cost ∉ after := by
+          ∧ ∀ cost unknown, SpendRow.charged key cost unknown ∉ after := by
   have kept := (h.spendSince 0).kept
   refine ⟨kept.spent, kept.held, fun key amount => ?_⟩
   rw [kept.held]
@@ -762,14 +843,12 @@ theorem Reachable.held_le {cfg : PipelineConfig} {began : PipelineState} {ids : 
     (h : Reachable cfg began ids s) : s.runSpend.held.length ≤ cfg.queue.most :=
   (h.spendSince 0).kept.held_le h.components.queue
 
-/-- Within an invocation, the run spend cap holds, but for one overshoot of each task the queue
-may run at once: when every `charged` row the invocation wrote costs at most the reservation of
-its key and `δ`, what is committed, and so what the run spent, stays at most the larger of what
-the run spent as the invocation began and the cap with `δ` for each task the queue may run at
-once (`QueueConfig.most`). -/
-theorem Reachable.committed_le {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
-    (h : Reachable cfg began ids s) (c δ : Cost) (capped : cfg.maxRunSpend = some c) (overshoot : 0 ≤ δ)
-    (within : ChargedWithin δ (s.spendOf cfg) (began.spendOf cfg).length) :
+/-- Within an invocation, when every `charged` row the invocation wrote charges at most the
+reservation of its key and `δ`, what is committed stays at most the larger of what the run spent
+as the invocation began and the cap with `δ` for each task the queue may run at once. -/
+theorem Reachable.committed_le_charged {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
+    {s : PipelineState} (h : Reachable cfg began ids s) (c δ : Cost) (capped : cfg.maxRunSpend = some c)
+    (overshoot : 0 ≤ δ) (within : ChargedWithin δ (s.spendOf cfg) (began.spendOf cfg).length) :
     s.runSpend.committed δ ≤ max began.runSpend.spent (c + δ * cfg.queue.most) := by
   have since := h.spendSince δ
   have steps := since.steps c capped (s.spendOf cfg) (List.prefix_refl _) within
@@ -780,16 +859,31 @@ theorem Reachable.committed_le {cfg : PipelineConfig} {began : PipelineState} {i
   rw [start] at le
   exact le
 
+
 /-- Within an invocation, the run spend cap holds, but for one overshoot of each task the queue
-may run at once: when every `charged` row the invocation wrote costs at most the reservation of
-its key and `δ`, what the run spent stays at most the larger of what it spent as the invocation
-began and the cap with `δ` for each task the queue may run at once. -/
+may run at once: when every round the invocation settled truly cost what it reported, or reported
+no cost, and cost at most the reservation of its key and `δ` (`Spends`), what is committed, and so
+what the run spent, stays at most the larger of what the run spent as the invocation began and
+the cap with `δ` for each task the queue may run at once (`QueueConfig.most`). -/
+theorem Reachable.committed_le {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
+    (h : Reachable cfg began ids s) (c δ : Cost) (capped : cfg.maxRunSpend = some c) (overshoot : 0 ≤ δ)
+    (truth : Nat → Cost) (spends : Spends δ truth (s.spendOf cfg) (began.spendOf cfg).length) :
+    s.runSpend.committed δ ≤ max began.runSpend.spent (c + δ * cfg.queue.most) :=
+  h.committed_le_charged c δ capped overshoot
+    (ChargedWithin.of_spends overshoot (h.spendSince δ).kept.settled spends)
+
+/-- Within an invocation, the run spend cap holds, but for one overshoot of each task the queue
+may run at once: when every round the invocation settled truly cost what it reported, or reported
+no cost, and cost at most the reservation of its key and `δ` (`Spends`), what the run spent stays
+at most the larger of what it spent as the invocation began and the cap with `δ` for each task the
+queue may run at once. What the run spent counts each round that reported its cost at that cost,
+and each round whose cost was not known at its reservation. -/
 theorem Reachable.runSpent_le {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) (c δ : Cost) (capped : cfg.maxRunSpend = some c) (overshoot : 0 ≤ δ)
-    (within : ChargedWithin δ (s.spendOf cfg) (began.spendOf cfg).length) :
+    (truth : Nat → Cost) (spends : Spends δ truth (s.spendOf cfg) (began.spendOf cfg).length) :
     s.runSpend.spent ≤ max began.runSpend.spent (c + δ * cfg.queue.most) :=
   Int.le_trans (RunSpend.spent_le_committed _ δ overshoot (h.spendSince δ).kept.nonneg)
-    (h.committed_le c δ capped overshoot within)
+    (h.committed_le c δ capped overshoot truth spends)
 
 
 /-! ## Across the invocations of a run -/
@@ -817,7 +911,7 @@ theorem resume_spent_ge {cfg : PipelineConfig} {s : PipelineState} (h : SpendKep
             exact Int.le_refl _
         | waits => rw [grant] at is; cases is
         | spentOut => rw [grant] at is; cases is
-      · rw [spentOf_charged]; exact allowed.2.2.1
+      · rw [PipelineState.chargedRow, spentOf_charged]; exact (h.settleRow allowed).1
   have heldNonneg := costs_nonneg ((unsettled (s.spendOf cfg ++ cutSpendRow cfg env)).map (·.2)) fun x mem => by
     obtain ⟨held, inHeld, rfl⟩ := List.mem_map.mp mem
     exact unsettled_cut_nonneg h cut held inHeld
@@ -882,7 +976,7 @@ theorem resume_spent_le {cfg : PipelineConfig} {s : PipelineState} (h : SpendKep
     unfold RunSpend.reserved at committed
     spend_omega
   · rw [one]
-    rcases next with ⟨key, need, allowed, is⟩ | ⟨key, cost, allowed, rfl⟩
+    rcases next with ⟨key, need, allowed, is⟩ | ⟨key, reported, allowed, rfl⟩
     · cases grant : (s.runSpend.reserve key need).2 with
       | granted amount =>
         cases amount with
@@ -908,19 +1002,20 @@ theorem resume_spent_le {cfg : PipelineConfig} {s : PipelineState} (h : SpendKep
         · rw [cap] at none_; cases none_
         · exact held
       obtain ⟨amount, found⟩ := lookup_of_key s.runSpend.held key heldKey
-      have cutPre : s.spendOf cfg ++ [.charged key cost] <+: more := by
+      have cutPre : s.spendOf cfg ++ [s.chargedRow key reported] <+: more := by
         refine List.IsPrefix.trans ?_ pre
         rw [resume_spendOf, spendRead_rows env h.ended, one]
         exact List.prefix_append _ _
-      have costLe : cost ≤ amount + δ := within.last cutPre from_ (by rw [← h.held]; exact found)
-      obtain ⟨_, lower⟩ := RunSpend.settle_committed s.runSpend key amount cost δ overshoot h.nonneg
-        (held_of_lookup _ _ _ found) costLe
-      have settled := RunSpend.committed_eq (s.runSpend.settle key cost) δ
-      have settledLength : 0 ≤ δ * ((s.runSpend.settle key cost).held.length : Int) :=
+      have costLe : s.runSpend.charge key reported ≤ amount + δ :=
+        within.last cutPre from_ (by rw [← h.held]; exact found)
+      obtain ⟨_, lower⟩ := RunSpend.settle_committed s.runSpend key amount _ δ reported overshoot h.nonneg
+        found (fun cost is => by rw [is]; rfl) costLe
+      have settled := RunSpend.committed_eq (s.runSpend.settle key reported) δ
+      have settledLength : 0 ≤ δ * ((s.runSpend.settle key reported).held.length : Int) :=
         Int.mul_nonneg overshoot (Int.natCast_nonneg _)
-      rw [spentOf_append, spentOf_charged, unsettled_charged_of_nodup _ _ _ (by rw [← h.held]; exact h.once), ← h.held,
-        ← h.spent]
-      have : (s.runSpend.settle key cost).reserved = ((s.runSpend.held.filter (·.1 != key)).map (·.2)).sum := rfl
+      rw [PipelineState.chargedRow, spentOf_append, spentOf_charged,
+        unsettled_charged_of_nodup _ _ _ _ (by rw [← h.held]; exact h.once), ← h.held, ← h.spent]
+      have : (s.runSpend.settle key reported).reserved = ((s.runSpend.held.filter (·.1 != key)).map (·.2)).sum := rfl
       have := Int.le_max_left (s.runSpend.committed δ) (c + δ * cfg.queue.most)
       simp only [RunSpend.settle_spent] at settled
       spend_omega
@@ -938,7 +1033,7 @@ theorem Invocations.began_spent_le {cfg : PipelineConfig} {done : List (Pipeline
     have since := reached.spendSince δ
     have sPre : s.spendOf cfg <+: more := (resume_spend_prefix since.kept env appending).trans pre
     have beganLe := ih (since.grows.trans sPre)
-    have committedLe := reached.committed_le c δ capped overshoot ((within.prefix sPre).mono (Nat.zero_le _))
+    have committedLe := reached.committed_le_charged c δ capped overshoot ((within.prefix sPre).mono (Nat.zero_le _))
     have resumed := resume_spent_le since.kept env appending cut c δ capped overshoot pre (Nat.zero_le _) within
     have := Int.le_max_left 0 (c + δ * cfg.queue.most)
     have := Int.le_max_right 0 (c + δ * cfg.queue.most)
@@ -963,11 +1058,12 @@ for each cut launch. -/
 theorem Invocations.committed_le {cfg : PipelineConfig} {done : List (PipelineState × List Task × PipelineState)}
     {began : PipelineState} (chain : Invocations cfg done began) {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) (c δ : Cost) (capped : cfg.maxRunSpend = some c) (overshoot : 0 ≤ δ)
-    (within : ChargedWithin δ (s.spendOf cfg) 0) :
+    (truth : Nat → Cost) (spends : Spends δ truth (s.spendOf cfg) 0) :
     s.runSpend.committed δ ≤ max 0 (c + δ * cfg.queue.most) := by
   have since := h.spendSince δ
+  have within := ChargedWithin.of_spends overshoot since.kept.settled spends
   have beganLe := chain.began_spent_le c δ capped overshoot since.grows within
-  have committedLe := h.committed_le c δ capped overshoot (within.mono (Nat.zero_le _))
+  have committedLe := h.committed_le c δ capped overshoot truth (spends.mono (Nat.zero_le _))
   have := Int.le_max_left 0 (c + δ * cfg.queue.most)
   have := Int.le_max_right 0 (c + δ * cfg.queue.most)
   rcases Int.le_total began.runSpend.spent (c + δ * cfg.queue.most) with a | a <;>
@@ -979,12 +1075,29 @@ the cap with `δ` for each task the queue may run at once, or nothing. -/
 theorem Invocations.spent_le {cfg : PipelineConfig} {done : List (PipelineState × List Task × PipelineState)}
     {began : PipelineState} (chain : Invocations cfg done began) {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) (c δ : Cost) (capped : cfg.maxRunSpend = some c) (overshoot : 0 ≤ δ)
-    (within : ChargedWithin δ (s.spendOf cfg) 0) :
+    (truth : Nat → Cost) (spends : Spends δ truth (s.spendOf cfg) 0) :
     spentOf (s.spendOf cfg) ≤ max 0 (c + δ * cfg.queue.most) := by
   have kept := (h.spendSince δ).kept
   rw [← kept.spent]
   exact Int.le_trans (RunSpend.spent_le_committed _ δ overshoot kept.nonneg)
-    (chain.committed_le h c δ capped overshoot within)
+    (chain.committed_le h c δ capped overshoot truth spends)
+
+/-- Of a state of any invocation of a run under a cap: what every round settled in any invocation
+truly cost together, when each cost what it reported, or reported no cost, and cost at most the
+reservation of its key and `δ` (`Spends`), is at most the cap with `δ` for each task the queue may
+run at once, and `δ` for each round whose cost was not known (`unknownOf`): a round that reported
+its cost is counted at it, and a round whose cost was not known, as one the end of an invocation
+cut, at its reservation, which it passed by `δ` at most. -/
+theorem Invocations.truthSpent_le {cfg : PipelineConfig} {done : List (PipelineState × List Task × PipelineState)}
+    {began : PipelineState} (chain : Invocations cfg done began) {ids : List Task} {s : PipelineState}
+    (h : Reachable cfg began ids s) (c δ : Cost) (capped : cfg.maxRunSpend = some c) (overshoot : 0 ≤ δ)
+    (truth : Nat → Cost) (spends : Spends δ truth (s.spendOf cfg) 0) :
+    truthOf truth (s.spendOf cfg) ≤ max 0 (c + δ * cfg.queue.most) + δ * unknownOf (s.spendOf cfg) := by
+  have settled := (h.spendSince δ).kept.settled
+  rw [capped] at settled
+  have := truthOf_le δ truth _ settled spends
+  have := chain.spent_le h c δ capped overshoot truth spends
+  unfold Cost at *; omega
 
 /-! ## A run that spent its cap -/
 
@@ -1060,6 +1173,10 @@ end PipelineState
 /-- info: 'Contraagent.PipelineState.Invocations.committed_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms PipelineState.Invocations.committed_le
+
+/-- info: 'Contraagent.PipelineState.Invocations.truthSpent_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms PipelineState.Invocations.truthSpent_le
 
 /-- info: 'Contraagent.PipelineState.Invocations.began_spent_ge' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

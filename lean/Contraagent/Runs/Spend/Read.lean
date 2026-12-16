@@ -16,7 +16,7 @@ of a run whose every append was written whole, leave a reservation unsettled exa
 (`UnsettledOnce.charged`, `UnsettledOnce.chargeUnsettled`).
 
 Whatever the rows, what a resume appends charges every reservation that was unsettled at its
-amount, and leaves none unsettled (`unsettled_chargeUnsettled`, `spentOf_chargeUnsettled`): the
+amount, as a round whose cost was not known, and leaves none unsettled (`unsettled_chargeUnsettled`, `spentOf_chargeUnsettled`): the
 resume counts a launch whose settle the end of the earlier invocation cut at its reservation, and
 begins with no reservation held. When no reservation is below 0, the rows then charge at least
 what they charged before (`spentOf_le_chargeUnsettled`).
@@ -36,8 +36,8 @@ theorem unsettled_reserved (rows : List SpendRow) (key : String) (amount : Cost)
   rfl
 
 /-- A `charged` row appended settles the last reservation of its key. -/
-theorem unsettled_charged (rows : List SpendRow) (key : String) (cost : Cost) :
-    unsettled (rows ++ [.charged key cost]) = settleLast key (unsettled rows) := by
+theorem unsettled_charged (rows : List SpendRow) (key : String) (cost : Cost) (unknown : Bool) :
+    unsettled (rows ++ [.charged key cost unknown]) = settleLast key (unsettled rows) := by
   rw [unsettled_append]
   rfl
 
@@ -117,9 +117,9 @@ theorem countP_settleLast (key other : String) (held : List (String × Cost)) :
 
 /-- A `charged` row appended, when no key holds two reservations, settles every reservation of its
 key. -/
-theorem unsettled_charged_of_nodup (rows : List SpendRow) (key : String) (cost : Cost)
+theorem unsettled_charged_of_nodup (rows : List SpendRow) (key : String) (cost : Cost) (unknown : Bool)
     (once : ((unsettled rows).map (·.1)).Nodup) :
-    unsettled (rows ++ [.charged key cost]) = (unsettled rows).filter (·.1 != key) := by
+    unsettled (rows ++ [.charged key cost unknown]) = (unsettled rows).filter (·.1 != key) := by
   rw [unsettled_charged, settleLast_of_nodup key once]
 
 theorem spentOf_append (rows more : List SpendRow) : spentOf (rows ++ more) = spentOf rows + spentOf more := by
@@ -128,7 +128,8 @@ theorem spentOf_append (rows more : List SpendRow) : spentOf (rows ++ more) = sp
 @[simp] theorem spentOf_reserved (key : String) (amount : Cost) : spentOf [.reserved key amount] = 0 := by
   simp [spentOf, SpendRow.charge]
 
-@[simp] theorem spentOf_charged (key : String) (cost : Cost) : spentOf [.charged key cost] = cost := by
+@[simp] theorem spentOf_charged (key : String) (cost : Cost) (unknown : Bool) :
+    spentOf [.charged key cost unknown] = cost := by
   simp [spentOf, SpendRow.charge]
 
 @[simp] theorem spentOf_nil : spentOf [] = 0 := rfl
@@ -161,18 +162,18 @@ theorem UnsettledOnce.snoc {rows : List SpendRow} {row : SpendRow} (once : Unset
   · exact once before earlier
 
 /-- A `charged` row appended keeps it. -/
-theorem UnsettledOnce.charged {rows : List SpendRow} (once : UnsettledOnce rows) (key : String) (cost : Cost) :
-    UnsettledOnce (rows ++ [.charged key cost]) :=
+theorem UnsettledOnce.charged {rows : List SpendRow} (once : UnsettledOnce rows) (key : String) (cost : Cost)
+    (unknown : Bool) : UnsettledOnce (rows ++ [.charged key cost unknown]) :=
   once.snoc (by rw [unsettled_charged]; exact once.whole.sublist ((settleLast_sublist key _).map _))
 
 /-- `charged` rows appended keep it. -/
 theorem UnsettledOnce.charges :
     ∀ (charges : List (String × Cost)) {rows : List SpendRow}, UnsettledOnce rows →
-      UnsettledOnce (rows ++ charges.map fun held => SpendRow.charged held.1 held.2)
+      UnsettledOnce (rows ++ charges.map fun held => SpendRow.charged held.1 held.2 true)
   | [], rows, once => by rw [List.map_nil, List.append_nil]; exact once
   | first :: rest, rows, once => by
     rw [List.map_cons, List.append_cons]
-    exact UnsettledOnce.charges rest (once.charged first.1 first.2)
+    exact UnsettledOnce.charges rest (once.charged first.1 first.2 true)
 
 /-- What a resume appends keeps it. -/
 theorem UnsettledOnce.chargeUnsettled {rows : List SpendRow} (once : UnsettledOnce rows) :
@@ -204,11 +205,12 @@ unsettled exactly when a `reserved` row holds it and no `charged` row of its key
 row. -/
 theorem mem_unsettled (rows : List SpendRow) (once : UnsettledOnce rows) (key : String) (amount : Cost) :
     (key, amount) ∈ unsettled rows ↔
-      ∃ before after, rows = before ++ .reserved key amount :: after ∧ ∀ cost, SpendRow.charged key cost ∉ after := by
+      ∃ before after, rows = before ++ .reserved key amount :: after
+        ∧ ∀ cost unknown, SpendRow.charged key cost unknown ∉ after := by
   suffices all : ∀ l : List SpendRow, UnsettledOnce l.reverse →
       ((key, amount) ∈ unsettled l.reverse ↔
         ∃ before after, l.reverse = before ++ .reserved key amount :: after
-          ∧ ∀ cost, SpendRow.charged key cost ∉ after) by
+          ∧ ∀ cost unknown, SpendRow.charged key cost unknown ∉ after) by
     have := all rows.reverse
     rw [List.reverse_reverse] at this
     exact this once
@@ -237,15 +239,16 @@ theorem mem_unsettled (rows : List SpendRow) (once : UnsettledOnce rows) (key : 
       · rintro (⟨rfl, rfl⟩ | found)
         · exact Or.inr ⟨rfl, rfl⟩
         · exact Or.inl found
-    | charged k c =>
+    | charged k c u =>
       rw [unsettled_charged, settleLast_of_nodup k earlier.whole, List.mem_filter, ih earlier]
       simp only [reduceCtorEq, false_and, false_or, List.mem_append, List.mem_singleton, SpendRow.charged.injEq,
         not_or, bne_iff_ne, ne_eq]
       constructor
       · rintro ⟨⟨before, after, is, none_⟩, differ⟩
-        exact ⟨before, after, is, fun cost => ⟨none_ cost, fun ⟨same, _⟩ => differ same⟩⟩
+        exact ⟨before, after, is, fun cost unknown => ⟨none_ cost unknown, fun ⟨same, _⟩ => differ same⟩⟩
       · rintro ⟨before, after, is, none_⟩
-        exact ⟨⟨before, after, is, fun cost => (none_ cost).1⟩, fun same => (none_ c).2 ⟨same, rfl⟩⟩
+        exact ⟨⟨before, after, is, fun cost unknown => (none_ cost unknown).1⟩,
+          fun same => (none_ c u).2 ⟨same, rfl, rfl⟩⟩
 
 /-! ## What a resume appends -/
 
@@ -254,7 +257,7 @@ more reservations held than charges. -/
 theorem foldl_charges :
     ∀ (charges held : List (String × Cost)),
       (∀ key, held.countP (·.1 == key) ≤ charges.countP (·.1 == key)) →
-        (charges.map fun held => SpendRow.charged held.1 held.2).foldl unsettledStep held = []
+        (charges.map fun held => SpendRow.charged held.1 held.2 true).foldl unsettledStep held = []
   | [], held, fewer => by
     cases held with
     | nil => rfl
