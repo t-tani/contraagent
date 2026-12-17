@@ -644,6 +644,13 @@ class Run:
             self._clear_inflight()
         uid = previous.get("run_uid")
         earlier = resumed_from or previous.get("resumed_from")
+        clock = time.time()
+        started = iso_of(clock)
+        # The run's first start, kept as its `run_uid` is (`Pipeline(deadline_from="first_start")`).
+        kept = parse_iso(previous.get("first_started_at"))
+        first = str(previous["first_started_at"]) if kept is not None else started
+        # When the run's first invocation began, as `time.time()` reads it (`run.json` `first_started_at`).
+        self._first_started: float = kept.timestamp() if kept is not None else clock
         write_document(
             self.dir / layout.RUN_INFO,
             json.dumps(
@@ -658,7 +665,8 @@ class Run:
                     "start_ticks": processes.start_ticks(os.getpid()),
                     "argv": list(sys.argv),
                     "cwd": str(Path(cwd or os.getcwd()).resolve()),
-                    "started_at": now_iso(),
+                    "started_at": started,
+                    "first_started_at": first,
                     **({"resumed_from": dict(earlier)} if earlier else {}),
                 }
             ),
@@ -1366,6 +1374,7 @@ class Run:
         overdue_s: float = OVERDUE_S,
         slack_s: float | None = None,
         finish_chance: FinishChance | None = None,
+        started_at: float | None = None,
     ) -> WorkQueue:
         """A `WorkQueue` over `runner` that records the plan, puts each task's in-flight
         marker on disk before the task runs and journals Python tasks; every other argument is
@@ -1412,6 +1421,7 @@ class Run:
             overdue_s=overdue_s,
             slack_s=slack_s,
             finish_chance=finish_chance if finish_chance is not None or estimate is not None else self.estimator().finish_chance,
+            started_at=started_at,
         )
         self.update_info(max_workers=q.max_concurrent)
         return q

@@ -370,6 +370,7 @@ class Pipeline
         record_max_file_mb: float | None = None,
         record_exclude: Sequence[str] = (),
         deadline_s: float | None = None,
+        deadline_from: Literal['start', 'first_start'] = 'start',
         grace_s: float = GRACE_S,
         slack_s: float | None = None,
         finishing_kinds: Sequence[str] = (),
@@ -2753,6 +2754,7 @@ class Run
         overdue_s: float = OVERDUE_S,
         slack_s: float | None = None,
         finish_chance: FinishChance | None = None,
+        started_at: float | None = None,
     ) -> WorkQueue
     def record_attempt(self, result: TaskResult) -> None
     def record_flow_call(
@@ -2841,6 +2843,7 @@ class WorkQueue
         overdue_s: float = OVERDUE_S,
         slack_s: float | None = None,
         finish_chance: FinishChance | None = None,
+        started_at: float | None = None,
     )
     def add(self, task: Task) -> bool
     def answered(self, key: str, question: int) -> None

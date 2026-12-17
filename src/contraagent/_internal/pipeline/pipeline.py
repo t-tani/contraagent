@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from types import GeneratorType
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import ValidationError
 
@@ -1033,6 +1033,7 @@ class Pipeline:
         record_max_file_mb: float | None = None,
         record_exclude: Sequence[str] = (),
         deadline_s: float | None = None,
+        deadline_from: Literal["start", "first_start"] = "start",
         grace_s: float = GRACE_S,
         slack_s: float | None = None,
         finishing_kinds: Sequence[str] = (),
@@ -1144,6 +1145,10 @@ class Pipeline:
         The rest schedule the run's tasks, as `WorkQueue` takes them:
         `deadline_s`: the run's deadline, in seconds from its start (None: none). Past it only
         `finishing_kinds` still launch, for `grace_s` seconds; every other task is deferred.
+        `deadline_from`: the start it counts from: `"start"`, the start of each invocation, so a
+        resume has the whole `deadline_s` again (`run.json` `started_at`); `"first_start"`, the
+        run's first start, so the deadline holds across resumes, and a resume that begins past it
+        launches only `finishing_kinds`, for what is left of `grace_s` (`run.json` `first_started_at`).
         From `deadline_s - slack_s` on (default a quarter of `deadline_s`) the tasks are
         ordered for the deadline: `finishing_kinds` first, then the shortest remaining work.
         `overdue_s`: how long a task that can start may wait before it comes first.
@@ -1258,6 +1263,10 @@ class Pipeline:
         #: The seconds after a failed start of a service before a task tries it again (None: never in the run).
         self.service_cooloff_s: float | None = service_cooloff_s
         #: What the run's `WorkQueue` is given beside its runner (`Run.queue`).
+        if deadline_from not in ("start", "first_start"):
+            raise ValueError(f'Pipeline: deadline_from={deadline_from!r} is not "start" or "first_start"')
+        # Where the run's deadline counts from (`deadline_from`).
+        self._deadline_from: Literal["start", "first_start"] = deadline_from
         self.queue_options: dict[str, Any] = dict(
             deadline_s=deadline_s,
             grace_s=grace_s,
@@ -1686,6 +1695,7 @@ class Pipeline:
                         if resume or earlier is not None
                         else None,
                         max_concurrent=self.max_concurrent,
+                        started_at=run._first_started if self._deadline_from == "first_start" else None,
                         **self.queue_options,
                     )
                     driver.past_grace = queue.past_hard_stop

@@ -51,7 +51,8 @@ other work takes the slot it would have had (below). The order:
   once what holds it back ends.
 
 A deadline is a **time box** (`TimeBox`): the run's own (`deadline_s`, with
-`grace_s`, `slack_s` and `finishing_kinds`), over every task, and a flow call's
+`grace_s`, `slack_s` and `finishing_kinds`; counted from `started_at`, a reading of
+`time.time()`, or from when the queue is made without one), over every task, and a flow call's
 (`Task.time_boxes`), over the tasks it and its child flow calls created. A task
 is held to every box it is in. From a box's `deadline - slack_s` on, the
 objective for its tasks is the work finished by the deadline, not the makespan:
@@ -391,12 +392,15 @@ class WorkQueue:
         overdue_s: float = OVERDUE_S,
         slack_s: float | None = None,
         finish_chance: FinishChance | None = None,
+        started_at: float | None = None,
     ):
         self.runner = runner
         self.follow_up: FollowUp = follow_up or (lambda result: [])
         self.between_passes: BetweenPasses | None = between_passes
         self.max_concurrent: int = max(1, int(max_concurrent))
-        self.deadline_at: float | None = time.monotonic() + deadline_s if deadline_s else None
+        # The deadline on the monotonic clock, counted from `started_at` (the module docstring).
+        since = max(0.0, time.time() - started_at) if started_at is not None else 0.0
+        self.deadline_at: float | None = time.monotonic() - since + deadline_s if deadline_s else None
         # From `deadline - slack_s` on, the queue orders for the deadline (the module docstring).
         self.slack_s: float = slack_s if slack_s is not None else (SLACK_SHARE * deadline_s if deadline_s else 0.0)
         # Post-deadline grace: opener kinds stop launching, but the caller's

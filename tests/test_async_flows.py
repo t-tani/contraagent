@@ -8,6 +8,7 @@ import json
 import sys
 import threading
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -370,6 +371,38 @@ def test_a_deferred_task_raises_task_deferred_and_a_finishing_task_still_runs(tm
     rep = pipeline(tmp_path, agent, deadline_s=1e-6, finishing_kinds=("write_doc",)).run(flow)
     assert rep.value == "# deferred\n"
     assert rep.results["summarize-u"].stop == "deferred" and rep.results["write_doc-u"].ok
+
+
+def test_the_run_deadline_counts_from_each_start_or_from_the_first(tmp_path):
+    async def flow(unit):
+        try:
+            return (await summarize(unit, PathParams(path="x"))).unit
+        except TaskDeferred as exc:
+            return exc.stop
+
+    agent = stub()
+    first = pipeline(tmp_path, agent, deadline_s=600).run(flow, "a", run_id="r")
+    path = first.run_dir / "run.json"
+    info = json.loads(path.read_text())
+    assert first.value == "a" and info["first_started_at"] == info["started_at"]
+    hour_ago = datetime.fromtimestamp(time.time() - 3600, tz=UTC).isoformat(timespec="seconds")
+    path.write_text(json.dumps({**info, "first_started_at": hour_ago}))  # the run first started an hour ago
+
+    # Counted from each start (the default), a resume has the whole deadline again.
+    assert pipeline(tmp_path, agent, deadline_s=600).run(flow, "b", run_id="r", resume=True).value == "b"
+    # Counted from the run's first start, the deadline passed before the resume began: within
+    # the grace window only the finishing kinds launch, and past it the flow calls are closed.
+    late = pipeline(tmp_path, agent, deadline_s=600, grace_s=7200, deadline_from="first_start")
+    assert late.run(flow, "c", run_id="r", resume=True).value == "deferred"
+    finishing = pipeline(tmp_path, agent, deadline_s=600, grace_s=7200, deadline_from="first_start", finishing_kinds=["summarize"])
+    assert finishing.run(flow, "f", run_id="r", resume=True).value == "f"
+    over = pipeline(tmp_path, agent, deadline_s=600, deadline_from="first_start").run(flow, "e", run_id="r", resume=True)
+    assert over.results["summarize-e"].stop == "deferred" and over.results["summarize-e"].cause.cause == "grace_window"
+    assert pipeline(tmp_path, agent, deadline_s=7200, deadline_from="first_start").run(flow, "d", run_id="r", resume=True).value == "d"
+    info = json.loads(path.read_text())
+    assert info["first_started_at"] == hour_ago and info["started_at"] > hour_ago  # each start kept the first one
+    with pytest.raises(ValueError, match="deadline_from"):
+        pipeline(tmp_path, agent, deadline_from="first")  # type: ignore[arg-type]
 
 
 def test_an_uncaught_exception_after_work_started_is_a_flow_error(tmp_path):

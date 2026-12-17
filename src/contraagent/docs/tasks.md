@@ -1031,13 +1031,19 @@ the item appears.
 
 ## A deadline over part of a flow: time boxes
 
-`Pipeline(deadline_s=)` is a deadline over the whole run. When only one part of a
-flow must end in time, and the steps after it must run however it went, put that
-part in a **time box**: give its coroutine to `time_box(...)` and await what it
-returns. The part runs as a flow call of its own; `time_box(...)` can also be an
-item of `asyncio.gather`. Its deadline counts from the moment that flow call
-starts, and holds over the tasks it and the flow calls it starts create; nothing
-outside it is held to it.
+`Pipeline(deadline_s=)` is a deadline over the whole run. It counts from the start of
+each invocation, so a resume has the whole `deadline_s` again. With
+`deadline_from="first_start"` it counts from the run's first start, which `run.json`
+keeps as `first_started_at`: the deadline then holds across resumes, and a resume
+that begins past it launches only the `finishing_kinds`, for what is left of
+`grace_s`.
+
+When only one part of a flow must end in time, and the steps after it must run
+however it went, put that part in a **time box**: give its coroutine to
+`time_box(...)` and await what it returns. The part runs as a flow call of its own;
+`time_box(...)` can also be an item of `asyncio.gather`. Its deadline counts from
+the moment that flow call starts, and holds over the tasks it and the flow calls it
+starts create; nothing outside it is held to it.
 
 ::code{file="examples/time_box/flow.py" from="def topic_work("}
 
