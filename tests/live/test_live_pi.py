@@ -180,14 +180,17 @@ def _gateway() -> Gateway:
 
 
 def test_limits_reach_pi(tmp_path):
-    """A cost cap pi has no flag for ends the launch as soon as the spend passes it."""
+    """A cost cap pi has no flag for ends the launch as soon as the spend passes it, on a
+    metered credential: on the ChatGPT login a launch costs 0, and no cost cap holds."""
+    if not GATEWAY:
+        pytest.skip("pi has no metered route here (LITELLM_BASE_URL and LITELLM_API_TOKEN are not set): its ChatGPT login costs 0")
     launch = Launch(
         prompt="Run `echo one`, then `echo two`, then `echo three`, one tool call each, then reply done.",
         label="budget",
-        model=LUNA,
+        model=HAIKU,
         effort="low",
         cwd=tmp_path,
-        credential=Subscription(name="chatgpt", provider="openai"),
+        credential=_gateway(),
         limits=Limits(timeout_s=120, max_budget_usd=0.0001),
     )
     assert PiBackend().run(launch).stop.value == "budget"

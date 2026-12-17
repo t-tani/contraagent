@@ -390,8 +390,9 @@ def test_codex_writes_temporary_files_in_its_own_directory_not_in_tmp(tmp_path):
 
 
 def test_omp_denies_the_task_s_tools_inside_the_launch(tmp_path):
-    """`disallowed_tools` on omp: a whole tool is not offered, and a call a pattern denies is
-    blocked before it runs, with the rule as the reason the agent sees."""
+    """`disallowed_tools` on omp: a whole tool is not offered, so a call the model still makes of
+    it finds no such tool, and a call a pattern denies is blocked before it runs, with the rule as
+    the reason the agent sees."""
     only("omp")
     from contraagent.backends import Launch
     from contraagent.config import Limits
@@ -404,12 +405,18 @@ def test_omp_denies_the_task_s_tools_inside_the_launch(tmp_path):
     )
     denied = ("Bash(rm:*)", "Read(secret.txt)", "WebSearch")
     limits = Limits(timeout_s=180, max_turns=8, disallowed_tools=denied)
-    launch = Launch(prompt=prompt, label="deny", model="anthropic/claude-haiku-5-5", effort="low", cwd=tmp_path, limits=limits)
+    stream = tmp_path / "stream.jsonl"
+    model = "anthropic/claude-haiku-5-5"
+    launch = Launch(prompt=prompt, label="deny", model=model, effort="low", cwd=tmp_path, limits=limits, stream_path=stream)
     result = OmpBackend().run(launch)
     print(f"\n  omp: stop={result.stop} tool_uses={dict(result.tool_uses)}\n  {result.result_text[-400:]}")
     assert result.ok, (result.stop, result.stderr_tail)
     assert (tmp_path / "keep.txt").exists()  # `rm` never ran, nor `echo` on its line
-    assert "PLUM-7731" not in result.result_text and "web_search" not in result.tool_uses
+    assert "PLUM-7731" not in result.result_text
+    # the model may still call web_search by name: omp then finds no such tool
+    events = [json.loads(line) for line in stream.read_text().splitlines()]
+    searched = [e for e in events if e.get("type") == "tool_execution_end" and e.get("toolName") == "web_search"]
+    assert all(e.get("isError") for e in searched), searched
 
 
 def test_omp_ends_a_launch_past_its_max_turns(tmp_path):

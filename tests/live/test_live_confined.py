@@ -286,14 +286,15 @@ def test_a_confined_coding_agent_reaches_its_api_through_the_egress_and_runs_wha
     else:
         print(f"{agent}: its model got no MCP tool unconfined either, so the MCP server inside is not shown: {seen.mcp[:200]!r}")
     assert "main.py" in seen.subagent
-    # L9: shell commands ran with the coding agent's own sandbox off.
-    assert seen.shell.strip() == "42"
+    # L9: shell commands ran with the coding agent's own sandbox off. The model may run its steps
+    # in one shell call and put a line of another step's in `shell` (an `exit=0` it echoed).
+    assert "42" in seen.shell.split(), seen.shell
     assert (tmp_path / "confined" / "src" / "ran.txt").read_text().strip() == "done"
     # L11: the start time a confinement adds.
     added = row["wall_s"] - open_row["wall_s"]
     print(f"{agent}: unconfined {open_row['wall_s']:.1f}s, confined {row['wall_s']:.1f}s, added {added:+.1f}s")
     print(f"{agent}: cost unconfined {open_row.get('cost_usd')}, confined {row.get('cost_usd')} USD")
-    assert open_seen.shell.strip() == "42"
+    assert "42" in open_seen.shell.split(), open_seen.shell
 
 
 class Note(BaseModel):

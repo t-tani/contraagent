@@ -453,17 +453,24 @@ def test_a_fix_up_round_is_charged_once(ws, agent):
     show(report)
     [row] = rows(report)
     [launch] = [json.loads(line) for line in (report.run_dir / "launches.jsonl").read_text().splitlines()]
-    print(f"  cost {row['cost_usd']} rounds {row['rounds']} round costs {launch['round_costs']}")
+    hop = row["hops"][0]
+    print(f"  {hop['billing']}: cost {row['cost_usd']} list-price estimate {row['list_price_usd']} rounds {row['rounds']}")
+    print(f"  round costs {launch['round_costs']}")
     assert report.ok, report.failed
     assert row["rounds"] == 2 and len(launch["round_costs"]) == 2
     # each round's cost and the row's are rounded to 6 places apiece: their sum may differ by 1e-6
     assert row["cost_usd"] == pytest.approx(sum(launch["round_costs"]), abs=2e-6)
-    assert row["hops"][0]["cost_usd"] == pytest.approx(row["cost_usd"], abs=1e-6)
+    assert hop["cost_usd"] == pytest.approx(row["cost_usd"], abs=1e-6)
+    # on a flat-rate login each round costs 0, and what the agent reported is the list-price estimate
+    flat_rate = hop["billing"] == "flat-rate"
+    if flat_rate:
+        assert launch["round_costs"] == [0, 0] and row["cost_usd"] == 0
+    amount = "list_price_usd" if flat_rate else "cost_usd"
     if agent == "claude":
         reported = result_costs(report, f"note_{agent}-tea")
         print(f"  result events: {reported}")
-        # the second round reports the session's cost so far: that is the attempt's cost
-        assert reported[-1] > reported[0] and row["cost_usd"] == pytest.approx(reported[-1], abs=1e-6)
+        # the second round reports the session's cost so far: that is the attempt's cost, or estimate
+        assert reported[-1] > reported[0] and row[amount] == pytest.approx(reported[-1], abs=1e-6)
 
 
 WRAP = (

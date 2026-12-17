@@ -113,7 +113,11 @@ def test_the_task_ran_on_agy_and_met_its_contract(run_all, unit):
     print(f"\n  stop={row['stop']} ok={row['ok']} wall={row['wall_s']}s model={row['model']} calls={row['usage']['calls']}")
     assert row["agent"] == "agy" and row["model"] == MODEL
     assert row["ok"] and row["stop"] == "completed", row["reason"]
-    assert row["cost_usd"] is None and row["usage"]["calls"] > 0 and row["usage"]["peak_context"] > 0  # tokens of each response, no cost
+    assert row["usage"]["calls"] > 0 and row["usage"]["peak_context"] > 0  # tokens of each response
+    # agy reports no cost: on its Google login (flat-rate) a launch costs 0 and has no list-price
+    # estimate; on a Gemini API key (metered) its cost is not known
+    flat_rate = row["hops"][0]["billing"] == "flat-rate"
+    assert row["cost_usd"] == (0 if flat_rate else None) and row["list_price_usd"] is None, row["hops"][0]
     summary = run_all["handles"][unit].output
     assert summary.unit == unit and summary.points and summary.summary  # its own unit's: the two ran at once
 
