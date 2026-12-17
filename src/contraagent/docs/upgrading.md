@@ -19,7 +19,8 @@ Do these steps in this order for a pipeline that runs in production.
 1. Finish on 0.14 the runs that you mean to resume: 0.15 resumes only the runs of
    [run format 2](#run-format-2).
 2. Read again the costs of the runs on a login, since [a cost is money](#a-cost-is-money),
-   and decide each cap of money again for the
+   declare the billing of each credential that a coding agent can take for the wrong
+   kind, and decide each cap of money again for the
    [routes under a cap of money](#routes-under-a-cap-of-money).
 3. Give each [worker](#workers) a `kill_grace_s` of 10.5 seconds or more, and install
    0.15 on each worker's host.
@@ -54,6 +55,13 @@ and `ambient` when the coding agent finds a login rather than a key (Claude Code
 login), and an OpenCode key on a model of `opencode-go`. A metered credential (an API
 key, a gateway, Bedrock, Vertex, `ambient` that finds a key) costs what its coding
 agent reports, as before.
+
+The coding agent tells which kind a credential is from what it finds on the host. A
+credential's table can say it instead, and what it says wins: `billing = "metered"` or
+`billing = "flat-rate"` in `[credentials.<name>]`. Declare a key that a coding agent can take
+for a login as metered, or it costs 0 and no cap of money bounds it. For the host's own
+setup, give a table of `type = "ambient"` and name it as the kind's credential. A pool
+takes no `billing`, for each member says its own.
 
 | 0.14 | 0.15 |
 |---|---|
@@ -167,7 +175,9 @@ These need nothing from a pipeline of 0.14.
   launch of a run costs together, across its resumes: the
   [run spend cap](routing.md#budgets).
 - A kind can declare a [confinement](workers.md#confine-a-kind): what its coding agent
-  may read, write and connect to on a worker.
+  may read, write and connect to on a worker, and the paths of the worker's host that it
+  sees read-only under its working directory (`mount`). A worker's `offer` lists the
+  paths of its host that a kind may name. Claude Code, Codex and omp run confined.
 - `Pipeline(deadline_from="first_start")` counts the run's deadline from its first
   start, which `run.json` keeps as `first_started_at`, so the deadline holds across
   resumes.
@@ -179,7 +189,8 @@ These steps launch no coding agent and spend nothing.
 1. Run [`contraagent check`](testing.md#check-nothing-launches)
    `<file.py>:<flow> --config pipeline.toml --kwargs '{...}'` until it prints ✓. It
    reports a route that a cap of money refuses, a `kill_grace_s` below 10.5 and a
-   plugin whose rendered files are out of date.
+   plugin whose rendered files are out of date. On the line of each kind under a cap of
+   money, it shows each credential as metered or flat-rate, and whether a table declared it.
 2. Run the tests of the flow on `contraagent.testing.StubAgent`, and correct a test
    that reads `.output` of a failed or cancelled task, or a cost on a login.
 3. Type check a client of the monitor's API, which finds `NoticeEvent`.
