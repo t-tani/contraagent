@@ -5,7 +5,9 @@
 # directory, which holds no plugins, is also the agent's CLAUDE_CONFIG_DIR, so the
 # user's installed Claude Code plugins are not loaded either. omp loads the
 # extensions of the plugins installed for the user (`omp plugin install`, `omp
-# plugin link`) whatever this file says, a provider's among them.
+# plugin link`) whatever this file says, a provider's among them. A confined launch
+# whose kind asks for its add-ons adds an overlay of its own, which names the
+# `extensions` and `skills` of omp's agent directory (`OmpBackend._add_on_args`).
 # Nor does a task's session reach omp's memory of the user's sessions: what omp
 # remembers or learned from them is not read, and the session teaches it nothing.
 # Checked against omp 19.2 (its providers: the files of `discovery/` in

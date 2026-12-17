@@ -270,7 +270,7 @@ in the state directory where the coding agent looks for them to each:
 |---|---|---|
 | Claude Code | `skills`, `agents` and `commands` of its config directory; each plugin installed for the user and enabled in its settings (`installed_plugins.json`, `enabledPlugins`) | `skills`, `agents` and `commands` of the state directory; each plugin by `--plugin-dir`, and the launch reads the user's sources (`--setting-sources user`) |
 | Codex | the user's skills (`~/.agents/skills`) and `prompts` of its `CODEX_HOME` | each skill in `.agents/skills` of the state directory, after the task's plugins' skills, which win on a name; `prompts` of the state directory |
-| omp | the plugins installed for the profile (`~/.omp/plugins`, `profiles/<profile>/plugins`, or `omp/plugins` of `XDG_DATA_HOME`), whose extensions omp loads, a provider's among them | `.omp/plugins` of the state directory |
+| omp | the plugins installed for the profile (`~/.omp/plugins`, `profiles/<profile>/plugins`, or `omp/plugins` of `XDG_DATA_HOME`), whose extensions omp loads, a provider's among them; `extensions` and `skills` of its agent directory (`~/.omp/agent`, or the profile's) | `.omp/plugins` of the state directory; the extensions and skills at their own path, named by a config overlay of the launch's own (`extensions`, `skills.customDirectories`) |
 
 A link in an add-on that leads elsewhere, such as a plugin that `omp plugin link` linked from a
 directory of its own, is followed only to a path under the worker's `read` or `offer`: offer
@@ -284,11 +284,12 @@ Codex's `auth.json` and `config.toml`; omp's `agent.db`, `config.yml` and `model
 worker refuses a launch whose worker `read`, kind's `read` or mount would show one, naming it.
 So the settings, hooks, permissions and MCP servers of the coding agent's own config do not
 reach a launch: give an MCP server to a task through `Pipeline(mcp_servers=)`, and its secret
-through a variable of the worker. omp loads no extension of its agent directory (`extensions`
-of `~/.omp/agent`), confined or not: contraagent turns off what omp finds in the user's home
-([what a task agent sees](plugins.md#what-a-task-agent-sees)). So an extension that a confined
-launch needs, a provider's among them, goes into an installed plugin, which `add_ons` shows.
-pi does not run confined yet.
+through a variable of the worker. omp loads the extensions and skills of its agent directory
+only as add-ons, and nothing of the project's `.omp/`: contraagent turns off what omp finds in
+the user's home and the project ([what a task agent sees](plugins.md#what-a-task-agent-sees)),
+and the launch's own overlay names the two directories alone. So an extension that a confined
+launch needs, a provider's among them, can stay in `~/.omp/agent/extensions` or go into an
+installed plugin, and `add_ons` shows either. pi does not run confined yet.
 
 ### A worker in a container or over SSH
 

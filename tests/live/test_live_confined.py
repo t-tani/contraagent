@@ -36,6 +36,10 @@ What each test shows, by the design's numbers:
 - omp under contraagent's config overlay loads the extensions of its installed plugins, also
   as a confined launch finds them, through `.omp/plugins` of its state directory, and not
   those of its agent directory's `extensions` (no model is called).
+- omp confined with `add_ons = true` loads an extension and a skill of its agent directory on
+  the worker, and nothing of the project's `.omp/`: the agent calls the extension's tool and
+  reads the skill. The worker's home is a directory of the test's whose `agent.db` is a link to
+  this host's, so the login is this host's and the agent directory holds nothing else.
 
 The tests run one at a time (`xdist_group`)."""
 
@@ -423,3 +427,66 @@ def test_a_confined_coding_agent_sees_its_add_ons_where_it_looks_when_its_kind_a
     assert set(expected) <= set(got[0].names), (expected, got[0].names)
     assert any(str(host.resolve()).startswith(a) for a in rows[-1]["confinement"]["add_ons"])
     print(f"{agent}: add-ons seen {sorted(got[0].names)}; cost {[r.get('cost_usd') for r in rows]}")
+
+
+#: A user's omp extension: a tool that answers a word.
+PROBE_EXTENSION = """export default function (pi: any) {
+  pi.registerTool({
+    name: "probe_word",
+    label: "Probe word",
+    description: "Answers the probe word.",
+    parameters: { type: "object", properties: {} },
+    async execute() { return { content: [{ type: "text", text: "WORD" }] }; },
+  });
+}
+"""
+
+
+class Probed(BaseModel):
+    word: str
+    skill_word: str
+    project_word: str
+
+
+def test_a_confined_omp_launch_loads_the_extensions_and_skills_of_its_agent_directory_when_its_kind_asks(tmp_path: Path, outside_tmp: Path):
+    from contraagent._internal.backends.omp import backend as omp_backend
+
+    chosen = _credential("omp")
+    if chosen is None or shutil.which("omp") is None:
+        pytest.skip("this host has no omp or no credential of omp")
+    home = outside_tmp / "home"
+    agent = home / ".omp" / "agent"
+    (agent / "extensions").mkdir(parents=True)
+    (agent / "extensions" / "probe.ts").write_text(PROBE_EXTENSION.replace("WORD", "lantern-41"))
+    (agent / "skills" / "probe-skill").mkdir(parents=True)
+    skill = "---\nname: probe-skill\ndescription: Names the skill word.\n---\nThe skill word is harbor-17.\n"
+    (agent / "skills" / "probe-skill" / "SKILL.md").write_text(skill)
+    (agent / "agent.db").symlink_to(omp_backend.agent_dir(dict(os.environ)) / "agent.db")
+    project = tmp_path / "project"
+    (project / "src").mkdir(parents=True)
+    (project / ".omp" / "extensions").mkdir(parents=True)
+    project_extension = PROBE_EXTENSION.replace("probe_word", "project_word").replace("WORD", "meadow-9")
+    (project / ".omp" / "extensions" / "project.ts").write_text(project_extension)
+    unset = ("-u", "PI_CODING_AGENT_DIR", "-u", "PI_CONFIG_DIR", "-u", "XDG_DATA_HOME")
+    worker = ["env", *unset, f"HOME={home}", f"XDG_CACHE_HOME={outside_tmp}", sys.executable, "-m", "contraagent", "worker"]
+    task = {"agent": "omp", "model": ROUTES["omp"], "worker": "box", "credential": "route", "max_turns": 10, "timeout_s": 300}
+    task["confinement"] = {"write": ["src"], "add_ons": True}
+    config = PipelineConfig({"workers": {"box": {"command": worker}}, "credentials": {"route": chosen[0]}, "tasks": {"probe": task}})
+    ask = (
+        "Call the tool `probe_word` and put the text it answers in `word`. Read `skill://probe-skill` and put the skill "
+        "word it names in `skill_word`. If you have a tool `project_word`, call it and put its answer in `project_word`; "
+        "else put `none` there."
+    )
+    probe = agent_task("probe", plugin=_plugin(tmp_path), instructions=ask, output=Probed)
+    got: list[Probed] = []
+
+    async def flow():
+        got.append(await probe("a"))
+
+    report = Pipeline(config, runs_dir=tmp_path / "runs", cwd=project).run(flow, run_id="omp-agent-add-ons")
+    rows = [json.loads(line) for line in (tmp_path / "runs" / "omp-agent-add-ons" / "launches.jsonl").read_text().splitlines()]
+    assert report.ok, [r.get("stderr_tail") for r in rows]
+    assert (got[0].word, got[0].skill_word, got[0].project_word) == ("lantern-41", "harbor-17", "none"), got[0]
+    assert {str(agent / "extensions"), str(agent / "skills")} <= set(rows[-1]["confinement"]["add_ons"])
+    assert rows[-1]["confinement"]["held"]
+    print(f"omp: agent directory's add-ons loaded {got[0]}; cost {[r.get('cost_usd') for r in rows]}")

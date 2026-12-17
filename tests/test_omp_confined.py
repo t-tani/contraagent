@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 import sys
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -29,6 +31,8 @@ from contraagent._internal.backends.omp import backend as omp_backend
 from contraagent._internal.backends.omp import login as omp_login
 from contraagent._internal.backends.omp.backend import ISOLATION, OmpBackend
 from contraagent._internal.backends.omp.login import CONFINED_STORE, OmpLogin
+from contraagent._internal.backends.omp.rpc import OmpRpcBackend
+from contraagent._internal.backends.process import confined_in
 from contraagent._internal.remote import confined
 from contraagent._internal.remote.confine import STATE_VARIABLES, LoginOutcome
 from fake_cli import write_fake_cli
@@ -179,14 +183,18 @@ def test_omp_on_a_login_of_a_provider_an_extension_adds_needs_its_row_and_shows_
     own = backend.confined(_asking(login, "fake-ext/m1"))
     assert own is not None and own.names == ()  # its hosts are the kind's confinement.network's to list
     assert own.login == OmpLogin(tmp_path / ".omp" / "agent" / "agent.db", "fake-ext")
-    assert own.add_ons == (str(plugins),) and own.links == ((".omp/plugins", str(plugins)),)
+    agent = tmp_path / ".omp" / "agent"
+    assert own.add_ons == (str(plugins), str(agent / "extensions"), str(agent / "skills"))
+    assert own.links == ((".omp/plugins", str(plugins)),)
     assert str(tmp_path / ".omp" / "agent" / "agent.db") in own.secrets and str(tmp_path / ".omp" / "agent" / "config.yml") in own.secrets
     unasked = backend.confined(_asking(login, "fake-ext/m1", add_ons=False))
     assert unasked is not None and unasked.add_ons == () and unasked.links == () and unasked.secrets == own.secrets
     ambient = backend.confined(_asking({"type": "ambient"}, "fake-ext/m1"))
     assert ambient is not None and ambient.login == own.login and ambient.links == own.links
     work = backend.confined(_asking({**login, "profile": "work"}, "fake-ext/m1"))
-    assert work is not None and work.add_ons == (str(tmp_path / ".omp" / "profiles" / "work" / "plugins"),)
+    profile = tmp_path / ".omp" / "profiles" / "work"
+    assert work is not None
+    assert work.add_ons == (str(profile / "plugins"), str(profile / "agent" / "extensions"), str(profile / "agent" / "skills"))
     assert work.login == OmpLogin(tmp_path / ".omp" / "profiles" / "work" / "agent" / "agent.db", "fake-ext")
     assert backend.confined(_asking({"type": "api_key", "provider": "fake-ext", "key": "env:K"}, "fake-ext/m1")) is None
     xdg = tmp_path / "xdg"
@@ -194,6 +202,42 @@ def test_omp_on_a_login_of_a_provider_an_extension_adds_needs_its_row_and_shows_
     assert omp_backend.plugins_dir({"HOME": str(tmp_path), "XDG_DATA_HOME": str(xdg)}) == xdg / "omp" / "plugins"
     agent = {"HOME": str(tmp_path), "XDG_DATA_HOME": str(xdg), "PI_CODING_AGENT_DIR": str(tmp_path / "pi")}
     assert omp_backend.plugins_dir(agent) == plugins  # omp reads no XDG_DATA_HOME once its agent directory is moved
+
+
+def _overlays(argv: list[str]) -> list[str]:
+    return [argv[i + 1] for i, a in enumerate(argv) if a == "--config"]
+
+
+@pytest.mark.parametrize("rpc", [False, True])
+def test_a_confined_omp_launch_that_asks_for_add_ons_names_its_agent_directory_s_extensions_and_skills(tmp_path: Path, rpc: bool):
+    """omp finds the extensions and skills of its agent directory by its `native` discovery, which
+    the overlay of every launch turns off, since it also reads the project's `.omp/`. A confined
+    launch that asks for its add-ons names those two folders in an overlay of its own, a file of
+    its state directory; any other launch has the one overlay."""
+    agent = tmp_path / "home" / ".omp" / "agent"
+    (agent / "extensions" / "tool").mkdir(parents=True)
+    (agent / "extensions" / "own.ts").write_text("export default function () {}\n")
+    (agent / "extensions" / "tool" / "index.ts").write_text("export default function () {}\n")
+    (agent / "skills" / "own-skill").mkdir(parents=True)
+    (agent / "skills" / "own-skill" / "SKILL.md").write_text("---\nname: own-skill\ndescription: d\n---\n")
+    cls = OmpRpcBackend if rpc else OmpBackend
+    backend = cls(base_env={"PATH": "", "HOME": str(tmp_path / "home")})
+    state = tmp_path / "state"
+    state.mkdir()
+    credential = parse_credential("c", {"type": "subscription"})
+    launch = Launch(prompt="p", label="t", model="anthropic/m", cwd=tmp_path, credential=credential, confinement=Confinement(add_ons=True))
+    assert _overlays(backend.argv(launch)) == [str(ISOLATION / "config.yml")]  # not confined
+    with confined_in(state):
+        unasked = replace(launch, confinement=Confinement())
+        assert _overlays(backend.argv(unasked)) == [str(ISOLATION / "config.yml")]
+        given = _overlays(backend.argv(launch))
+        assert given[0] == str(ISOLATION / "config.yml") and Path(given[1]).is_relative_to(state)
+        named = {"extensions": [str(agent / "extensions")], "skills": {"customDirectories": [str(agent / "skills")]}}
+        assert json.loads(Path(given[1]).read_text()) == named
+        shutil.rmtree(agent / "skills")
+        assert json.loads(Path(_overlays(backend.argv(launch))[1]).read_text()) == {"extensions": [str(agent / "extensions")]}
+        shutil.rmtree(agent / "extensions")
+        assert _overlays(backend.argv(launch)) == [str(ISOLATION / "config.yml")]  # nothing to name
 
 
 def test_a_login_of_a_provider_an_extension_adds_is_billed_as_its_credential_says(tmp_path: Path):
@@ -451,8 +495,19 @@ db.execute("PRAGMA journal_mode = WAL")
 (data,) = db.execute("SELECT data FROM auth_credentials WHERE provider = ?", (PROVIDER,)).fetchone()
 ext = os.path.join(os.environ["HOME"], ".omp", "plugins", "node_modules", "fake-ext", "index.ts")
 seen = {"argv": sys.argv[1:], "env": dict(os.environ), "missing": [p for p in paths if not os.path.exists(p)], "login": data}
+# what the launch's own overlay names, read as omp reads it, and whether the launch can write there
+named = [json.load(open(c)) for i, c in enumerate(sys.argv[1:]) if sys.argv[i] == "--config" and c.endswith("add-ons.yml")]
+dirs = [d for o in named for d in (*o.get("extensions", []), *o.get("skills", {}).get("customDirectories", []))]
+loaded = {os.path.join(r, n): open(os.path.join(r, n)).read() for d in dirs for r, _, ns in os.walk(d) for n in ns}
+written = []
+for d in dirs:
+    try:
+        open(os.path.join(d, "written.ts"), "w").close()
+        written.append(d)
+    except OSError:
+        pass
 with open(call["output"]["path"], "w") as f:
-    json.dump({**seen, "extension": open(ext).read() if os.path.exists(ext) else ""}, f)
+    json.dump({**seen, "extension": open(ext).read() if os.path.exists(ext) else "", "loaded": loaded, "written": written}, f)
 login = json.loads(data)
 db.execute("UPDATE auth_credentials SET data = ?", (json.dumps({**login, "access": "refreshed", "expires": login["expires"] + 1}),))
 db.commit()
@@ -466,6 +521,8 @@ class Seen(BaseModel):
     missing: list[str]
     login: str
     extension: str
+    loaded: dict[str, str]
+    written: list[str]
 
 
 @needs_bwrap
@@ -524,8 +581,15 @@ def test_omp_runs_confined_on_a_login_of_a_provider_an_extension_adds_and_loads_
     rows = [("anthropic", omp_data(OTHER, 1, "other"), None, None), ("fake-ext", omp_data(ACCOUNT, 1, "own"), None, None)]
     own = make_store(home / ".omp" / "agent" / "agent.db", rows)
     _plugins(home, outside_tmp / "dev" / "fake-ext")
+    agent = home / ".omp" / "agent"
+    (agent / "extensions").mkdir()
+    (agent / "extensions" / "own.ts").write_text("export default function () {}\n")
+    (agent / "skills" / "own-skill").mkdir(parents=True)
+    (agent / "skills" / "own-skill" / "SKILL.md").write_text("---\nname: own-skill\ndescription: d\n---\n")
     project = tmp_path / "project"
     (project / "src").mkdir(parents=True)
+    (project / ".omp" / "extensions").mkdir(parents=True)
+    (project / ".omp" / "extensions" / "project.ts").write_text("export default function () {}\n")
     given = {
         "PATH": f"{bindir}:{os.environ['PATH']}",
         "XDG_CACHE_HOME": str(outside_tmp),
@@ -563,12 +627,18 @@ def test_omp_runs_confined_on_a_login_of_a_provider_an_extension_adds_and_loads_
         "(api.fake.example, id.fake.example)" in warned
     )
     shown = pipeline.check(lambda: [fix("a")]).routes["fix"]
-    assert shown.endswith("; add-ons shown: omp " + str(omp_backend.plugins_dir(dict(os.environ))))  # as this host's omp keeps them
+    here, kept = dict(os.environ), omp_backend.agent_dir(dict(os.environ))
+    listed = (omp_backend.plugins_dir(here), kept / "extensions", kept / "skills")
+    assert shown.endswith("; add-ons shown: " + ", ".join(f"omp {p}" for p in listed))  # as this host's omp keeps them
     report = pipeline.run(flow)
     launches = [json.loads(line) for log in (tmp_path / "runs").glob("*/launches.jsonl") for line in log.read_text().splitlines()]
     assert report.ok, [r.get("stderr_tail") for r in launches]
     seen = got[0]
     assert seen.extension == (outside_tmp / "dev" / "fake-ext" / "index.ts").read_text()  # through the link omp follows
+    extension, skill = agent / "extensions" / "own.ts", agent / "skills" / "own-skill" / "SKILL.md"
+    assert seen.loaded == {str(extension): extension.read_text(), str(skill): skill.read_text()}  # not the project's .omp/
+    assert seen.written == []  # read-only
+    assert {str(agent / "extensions"), str(agent / "skills")} <= set(launches[-1]["confinement"]["add_ons"])
     assert seen.login == omp_data(ACCOUNT, 1, "own")
     assert launches[-1]["confinement"]["held"] and launches[-1]["confinement"]["login"] == "written"
     refreshed = {**json.loads(omp_data(ACCOUNT, 1, "own")), "access": "refreshed", "expires": EXPIRES + 3_600_001}

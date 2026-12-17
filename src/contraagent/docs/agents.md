@@ -134,11 +134,13 @@ pattern does not stop `bash` from printing the file.
 
 omp loads the extensions of the plugins installed for the user (`omp plugin install`,
 `omp plugin link`), a provider's among them; a confined launch loads them when its kind
-asks for [add-ons](workers.md#a-coding-agents-add-ons). It loads no extension of its
-agent directory or of the project (`extensions` of `~/.omp/agent` and of `.omp/`): the
-config overlay of each launch turns off what omp finds in the user's home and the project
-([what a task agent sees](plugins.md#what-a-task-agent-sees)). So an extension that a
-launch needs goes into an installed plugin.
+asks for [add-ons](workers.md#a-coding-agents-add-ons). The config overlay of each launch
+turns off what omp finds in the user's home and the project
+([what a task agent sees](plugins.md#what-a-task-agent-sees)), so no launch loads the
+extensions or skills of the project (`.omp/`). Those of its agent directory
+(`extensions` and `skills` of `~/.omp/agent`) load only in a confined launch whose kind
+asks for add-ons, through an overlay of the launch's own that names those two directories.
+So an extension that a launch outside a confinement needs goes into an installed plugin.
 
 omp reads two files of the directory it runs in when it starts. `.omp/config.yml` holds
 the project's settings, its model chains (`retry.fallbackChains`) among them, and `.env`

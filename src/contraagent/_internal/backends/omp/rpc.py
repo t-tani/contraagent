@@ -175,7 +175,7 @@ class OmpRpcBackend(OmpBackend):
         a += deny_args(launch)
         # Same neutral effort as the omp backend: the launch value wins
         # over the constructor default so a per-task effort reaches the CLI.
-        a += ["--thinking", launch.effort or self.thinking, "--approval-mode", "yolo", *isolation_args()]
+        a += ["--thinking", launch.effort or self.thinking, "--approval-mode", "yolo", *isolation_args(), *self._add_on_args(launch)]
         a += prompt_args(self, launch)
         # CLI-side backstop behind the loop's own abort: the process
         # dies even if our abort frame is lost.
