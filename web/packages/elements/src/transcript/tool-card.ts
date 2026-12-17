@@ -98,12 +98,12 @@ function summaryLine(summary: string, full = summary): TemplateResult {
 
 /**
  * A call's status in words, after its mark, for a call that did not simply finish: one that failed,
- * one running while the transcript is live, else one interrupted. A call that finished says so to a
- * screen reader only: most calls finish, and the marks are for those that did not.
+ * one running while the transcript is live, else one interrupted. A call that finished says nothing:
+ * most calls finish, and the marks are for those that did not.
  */
-function statusOf(h: CardHost, c: ToolCard): TemplateResult {
+function statusOf(h: CardHost, c: ToolCard): TemplateResult | typeof nothing {
   const { s } = h;
-  if (c.status === 'ok') return html`<span class="sr">${s.done}</span>`;
+  if (c.status === 'ok') return nothing;
   if (c.status === 'error') return html`<span class="st-err"><span aria-hidden="true">✕</span> ${s.failed}</span>`;
   if (h.live) return html`<span class="st-run"><i class="pdot"></i>${s.running}</span>`;
   return html`<span class="st-int" title=${s.interruptedTip}><span aria-hidden="true">◌</span> ${s.interrupted}</span>`;
