@@ -265,6 +265,7 @@ class Worker:
         self.confinement = Hello("linux" if sys.platform.startswith("linux") else sys.platform, _bwrap()[0])
         #: The `read` and `network` of the worker's table in the run's config.
         self._read: tuple[str, ...] = ()
+        self._offer: tuple[str, ...] = ()
         self._network: tuple[str, ...] = ()
         #: Why this worker confines no launch any longer: one changed a file it could not write.
         self._broken = ""
@@ -372,6 +373,7 @@ class Worker:
         self._out.bound_s = lease_s or frames.WRITE_S
         self._read = tuple(str(r) for r in hello.get("read", []))
         self._network = tuple(str(n) for n in hello.get("network", []))
+        self._offer = tuple(str(o) for o in hello.get("offer", []))
         self.confinement = measured(self._directory, self._file.path)
         self._sockets = _sockets_home(self._directory)
         workspaces = self._directory / "w"
@@ -638,7 +640,9 @@ class Worker:
         found, executable = _bwrap()
         if found is not Bwrap.FOUND or executable is None:
             return "bubblewrap (bwrap) is not on its PATH"
-        worker = confined.Worker(self._directory, self._file.path, self.confinement, bwrap.host(), executable, self._read, self._network)
+        worker = confined.Worker(
+            self._directory, self._file.path, self.confinement, bwrap.host(), executable, self._read, self._network, self._offer
+        )
         backend = self._backend(agent)
         state = self._directory / "s" / workspace
         try:
@@ -650,7 +654,7 @@ class Worker:
         state.mkdir(parents=True, exist_ok=True)
         try:
             credential = confined.credential_env(backend, agent, launch, state, os.environ)
-            login = confined.place_login(needs.login, state, backend.read_login) if needs.login else None
+            login = confined.place_login(needs.login, state, backend.read_login) if needs.login is not None else None
         except (CredentialError, OSError) as exc:
             return f"its credential {launch.credential.label} cannot be read on this worker: {exc}"
         name = f"{self._incarnation}-{id}"

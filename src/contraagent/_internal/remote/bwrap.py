@@ -93,6 +93,8 @@ def bind_group(bind: Bind) -> list[str]:
             return ["--bind", path, path]
         case Mode.READ_ONLY | Mode.EGRESS:
             return ["--ro-bind", path, path]
+        case Mode.MOUNTED:
+            return ["--ro-bind", render_path(bind.target), path]
 
 
 def arguments(plan: Plan) -> list[str]:

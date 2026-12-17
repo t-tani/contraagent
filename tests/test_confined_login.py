@@ -23,6 +23,7 @@ from contraagent import Pipeline, PipelineConfig, agent_task
 from contraagent._internal.backends.claude.backend import ClaudeBackend
 from contraagent._internal.backends.codex.backend import CodexBackend
 from contraagent._internal.backends.launch import Login
+from contraagent._internal.backends.logins import LOGIN_LIMIT, LoginFile
 from contraagent._internal.remote import confined
 from contraagent._internal.remote.confine import LoginOutcome
 from contraagent._internal.testing import StubAgent
@@ -113,7 +114,7 @@ def _placed(tmp_path: Path, cli: str) -> tuple[confined.Placed, Path, Path, Call
     (own / name).chmod(0o600)
     state = tmp_path / "state"
     state.mkdir()
-    placed = confined.place_login(str(own / name), state, parse)
+    placed = confined.place_login(LoginFile(own / name), state, parse)
     assert (state / name).read_bytes() == (own / name).read_bytes() and (state / name).stat().st_mode & 0o777 == 0o600
     return placed, own / name, state / name, login
 
@@ -157,7 +158,7 @@ def _change(case: str, copy: Path, login: Callable[[str | None, int, str], bytes
             os.mkfifo(copy)
             return "unfit"
         case "too large":
-            copy.write_bytes(login(ACCOUNT, 2, "x" * confined.LOGIN_LIMIT))
+            copy.write_bytes(login(ACCOUNT, 2, "x" * LOGIN_LIMIT))
             return "unfit"
         case "removed":
             copy.unlink()
@@ -216,13 +217,13 @@ def test_a_copy_placed_again_replaces_a_link_a_launch_before_left(tmp_path: Path
     elsewhere.write_text("kept")
     copy.unlink()
     copy.symlink_to(elsewhere)
-    confined.place_login(str(source), copy.parent, placed.parse)
+    confined.place_login(LoginFile(source), copy.parent, placed.parse)
     assert not copy.is_symlink() and copy.read_bytes() == source.read_bytes() and elsewhere.read_text() == "kept"
 
 
 def test_a_launch_on_a_login_the_worker_lacks_is_refused(tmp_path: Path):
     with pytest.raises(FileNotFoundError, match="no login file at"):
-        confined.place_login(str(tmp_path / "none" / ".credentials.json"), tmp_path, CLIS["claude"][2])
+        confined.place_login(LoginFile(tmp_path / "none" / ".credentials.json"), tmp_path, CLIS["claude"][2])
 
 
 # --- a confined launch that refreshes its copy ------------------------------------------------

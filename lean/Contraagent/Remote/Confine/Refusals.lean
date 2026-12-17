@@ -13,6 +13,10 @@ Of `checkProblems` and `startProblems`, each refusal exactly when its condition 
 * `outside_iff`: a kind with a confinement and a `changes` pattern under no `write` directory.
 * `git_iff`: a kind with a confinement whose `changes` patterns may cover `.git` and do not
   leave it out.
+* `unoffered_iff`: a kind with a confinement that shows a path of the worker's host, by its
+  `read` or a mount, that its worker does not offer.
+* `mountOver_iff`, `mountGit_iff`: a kind with a confinement and a mount over a path it writes or
+  changes, or whose path names a git directory.
 * `mixed_iff`: a kind without a confinement on a worker that a kind with one names.
 * `unverified_iff`, `not_linux_refused`, `root_refused`: at the run's start, a worker that a
   kind with a confinement names and that does not confine (macOS among the operating systems,
@@ -147,6 +151,54 @@ theorem git_iff {facts : RouteFacts} {ks : List KindSpec} {name pattern : String
   · rintro ⟨k, mem, rfl, conf, keeps, pm, pg⟩
     obtain ⟨c, e⟩ := Option.isSome_iff_exists.mp conf
     exact ⟨k, mem, c, e, by simp [keeps], pattern, ⟨pm, pg⟩, rfl, rfl⟩
+
+/-- A kind with a confinement that shows a path of the worker's host (by its `read` or a mount)
+that its worker does not offer (its `read` and `offer`, the path or one above it): refused. -/
+theorem unoffered_iff {facts : RouteFacts} {ks : List KindSpec} {name path : String} :
+    Problem.unoffered name path ∈ checkProblems facts ks ↔
+      ∃ k ∈ ks, k.name = name ∧ ∃ c, k.confinement = some c ∧ path ∈ c.hostPaths ∧ offers k.offered path = false := by
+  rw [mem_checkProblems, mem_mixedProblems]
+  simp only [KindSpec.problemsUnder, List.mem_append, List.mem_ite_nil_right, List.mem_singleton, List.mem_map,
+    List.mem_filter, List.mem_flatMap, List.mem_ite_nil_left, reduceCtorEq, and_false, exists_false, or_false,
+    false_or, Problem.unoffered.injEq, Bool.not_eq_true']
+  constructor
+  · rintro ⟨k, mem, c, conf, p, ⟨pm, po⟩, rfl, rfl⟩
+    exact ⟨k, mem, rfl, c, conf, pm, po⟩
+  · rintro ⟨k, mem, rfl, c, conf, pm, po⟩
+    exact ⟨k, mem, c, conf, path, ⟨pm, po⟩, rfl, rfl⟩
+
+/-- A kind with a confinement and a mount over a path it writes or changes: a `write` directory
+that is the mount's path, under it or above it, or a `changes` pattern that may cover the mount's
+path or a path under it. Refused. -/
+theorem mountOver_iff {facts : RouteFacts} {ks : List KindSpec} {name mount over : String} :
+    Problem.mountOver name mount over ∈ checkProblems facts ks ↔
+      ∃ k ∈ ks, k.name = name ∧ ∃ c, k.confinement = some c ∧ (∃ target, (mount, target) ∈ c.mount) ∧
+        over ∈ mountOver c.write k.changes mount := by
+  rw [mem_checkProblems, mem_mixedProblems]
+  simp only [KindSpec.problemsUnder, List.mem_append, List.mem_ite_nil_right, List.mem_singleton, List.mem_map,
+    List.mem_filter, List.mem_flatMap, List.mem_ite_nil_left, reduceCtorEq, and_false, exists_false, or_false,
+    false_or, Problem.mountOver.injEq]
+  constructor
+  · rintro ⟨k, mem, c, conf, m, mm, o, om, rfl, rfl, rfl⟩
+    exact ⟨k, mem, rfl, c, conf, ⟨m.2, mm⟩, om⟩
+  · rintro ⟨k, mem, rfl, c, conf, ⟨target, mm⟩, om⟩
+    exact ⟨k, mem, c, conf, (mount, target), mm, over, om, rfl, rfl, rfl⟩
+
+/-- A kind with a confinement and a mount whose path names a git directory (`gitName`, the
+write-back's rule) in one of its segments: refused. -/
+theorem mountGit_iff {facts : RouteFacts} {ks : List KindSpec} {name mount : String} :
+    Problem.mountGit name mount ∈ checkProblems facts ks ↔
+      ∃ k ∈ ks, k.name = name ∧ ∃ c, k.confinement = some c ∧ (∃ target, (mount, target) ∈ c.mount) ∧
+        (relSegments mount).any gitName = true := by
+  rw [mem_checkProblems, mem_mixedProblems]
+  simp only [KindSpec.problemsUnder, List.mem_append, List.mem_ite_nil_right, List.mem_singleton, List.mem_map,
+    List.mem_filter, List.mem_flatMap, List.mem_ite_nil_left, reduceCtorEq, and_false, exists_false, or_false,
+    false_or, Problem.mountGit.injEq]
+  constructor
+  · rintro ⟨k, mem, c, conf, m, ⟨⟨pair, pm, rfl⟩, mg⟩, rfl, rfl⟩
+    exact ⟨k, mem, rfl, c, conf, ⟨pair.2, pm⟩, mg⟩
+  · rintro ⟨k, mem, rfl, c, conf, ⟨target, mm⟩, mg⟩
+    exact ⟨k, mem, c, conf, mount, ⟨⟨(mount, target), mm, rfl⟩, mg⟩, rfl, rfl⟩
 
 /-- A kind without a confinement on a worker that a kind with one names: refused. -/
 theorem mixed_iff {facts : RouteFacts} {ks : List KindSpec} {worker name : String} :

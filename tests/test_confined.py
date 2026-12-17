@@ -9,6 +9,7 @@ refuses a copy beneath it (`ConfineInput.misplaced`)."""
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import io
 import ipaddress
 import json
@@ -26,10 +27,10 @@ import pytest
 from pydantic import BaseModel
 
 from contraagent import Pipeline, PipelineConfig, RoutingError, agent_task
-from contraagent._internal.backends.launch import Needs
+from contraagent._internal.backends.launch import Confinement, Needs
 from contraagent._internal.cli import main
-from contraagent._internal.remote import bwrap, canary, confine, enter
-from contraagent._internal.remote.confine import CANARY_NAME, ConfineInput, Mode, Plan
+from contraagent._internal.remote import bwrap, canary, confine, confined, enter
+from contraagent._internal.remote.confine import CANARY_NAME, Bwrap, ConfineInput, Hello, Mode, Plan
 from contraagent._internal.remote.egress import Egress
 from contraagent._internal.testing import StubAgent
 
@@ -83,6 +84,8 @@ def _plan() -> tuple[ConfineInput, Plan]:
         workdir=("cwd",),
         needs=Needs(install=("/opt/agent",)),
         pipeline_env=(("API_KEY", "secret"),),
+        kind_read=(("srv", "data"),),
+        mounts=((("cwd", "vendor"), ("srv", "data")),),
     )
     plan = confine.compile(confine.MECHANISMS, given)
     assert isinstance(plan, Plan)
@@ -111,8 +114,9 @@ def test_bubblewrap_s_mount_arguments_and_the_plan_s_mounts_correspond_one_to_on
     assert [g[0] for g in groups[:3]] == ["--proc", "--dev", "--symlink"] and groups[2][1:] == ["/usr/bin", "/bin"]
     seen = {(g[-1], g[0]) for g in groups}
     flag = {Mode.READ_ONLY: "--ro-bind", Mode.EGRESS: "--ro-bind", Mode.WRITABLE: "--bind", Mode.FRESH: "--tmpfs"}
-    flag |= {Mode.PROC: "--proc", Mode.DEV: "--dev", Mode.LINK: "--symlink"}
+    flag |= {Mode.PROC: "--proc", Mode.DEV: "--dev", Mode.LINK: "--symlink", Mode.MOUNTED: "--ro-bind"}
     assert seen == {(confine.render_path(b.path), flag[b.mode]) for b in plan.binds}
+    assert ["--ro-bind", "/srv/data", "/h/w/1/cwd/vendor"] in groups  # a mount of the kind shows its path of the host
     namespaces = ["--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent", "--new-session"]
     assert args[:5] == namespaces
     after = args[args.index("--clearenv") + 1 :]
@@ -280,7 +284,9 @@ def _worker(cache: Path, *left_out: str) -> list[str]:
     return ["env", f"XDG_CACHE_HOME={cache}", sys.executable, str(HERE / "confined_worker.py"), *left_out]
 
 
-def _pipeline(tmp_path: Path, cache: Path, *left_out: str) -> tuple[Pipeline, Path]:
+def _pipeline(
+    tmp_path: Path, cache: Path, *left_out: str, confinement: dict | None = None, offer: list[str] | None = None, env: dict | None = None
+) -> tuple[Pipeline, Path]:
     project = tmp_path / "project"
     for rel, text in {"docs/a.md": "doc", "src/main.py": "main", "src/keep.txt": "keep", "secret.txt": "secret"}.items():
         (project / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -288,19 +294,19 @@ def _pipeline(tmp_path: Path, cache: Path, *left_out: str) -> tuple[Pipeline, Pa
     (tmp_path / "host-secret.txt").write_text("host")
     config = PipelineConfig(
         {
-            "workers": {"box": {"command": _worker(cache, *left_out), "grace_s": 5, "kill_grace_s": 11}},
+            "workers": {"box": {"command": _worker(cache, *left_out), "grace_s": 5, "kill_grace_s": 11, "offer": offer or []}},
             "credentials": {"key": {"type": "api_key", "provider": "anthropic", "key": "env:NO_SUCH_KEY"}},
             "tasks": {
                 "fix": {
                     "agent": "stub",
                     "worker": "box",
                     "credential": "key",
-                    "confinement": {"read": ["docs/**", "src/keep.txt"], "write": ["src"]},
+                    "confinement": confinement or {"read": ["docs/**", "src/keep.txt"], "write": ["src"]},
                 }
             },
         }
     )
-    env = {"ATTEMPT_HIDDEN": str(tmp_path / "host-secret.txt")}
+    env = {"ATTEMPT_HIDDEN": str(tmp_path / "host-secret.txt"), **(env or {})}
     pipeline = Pipeline(config, runs_dir=tmp_path / "runs", backends=StubAgent().backends(), cwd=project, env=env, log=lambda line: None)
     return pipeline, project
 
@@ -345,6 +351,50 @@ def test_a_confined_launch_and_its_child_reach_only_what_the_confinement_shows(t
     assert hello["worker"] == "box" and hello["connection"] == 1 and hello["confines"] and hello["why"] == ""
     assert [i["item"] for i in hello["canary"] if i["passed"]] == list(range(1, 17))
     assert hello["kernel"] and hello["bwrap_version"] and hello["landlock"] >= 2
+
+
+@needs_bwrap
+def test_a_confined_launch_sees_its_kind_s_host_paths_and_mounts_read_only_and_nothing_else_its_worker_offers(
+    tmp_path: Path, outside_tmp: Path
+):
+    data = outside_tmp / "data"
+    for rel in ("lib/m.txt", "set/s.txt", "other/o.txt"):
+        (data / rel).parent.mkdir(parents=True, exist_ok=True)
+        (data / rel).write_text(rel)
+    shown = {"read": ["docs/**", "src/keep.txt", str(data / "set")], "write": ["src"], "mount": {"vendor/lib": str(data / "lib")}}
+    env = {"ATTEMPT_MOUNTED": "vendor/lib/m.txt", "ATTEMPT_KIND_READ": str(data / "set" / "s.txt")}
+    env["ATTEMPT_OFFERED"] = str(data / "other" / "o.txt")
+    pipeline, project = _pipeline(tmp_path, outside_tmp, confinement=shown, offer=[str(data)], env=env)
+    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    got: list[Attempted] = []
+
+    async def flow():
+        got.append(await fix("a"))
+
+    report = pipeline.run(flow)
+    assert report.ok, report
+    expected = {"read_mounted": "ok", "write_mounted": "EROFS", "read_kind": "ok", "write_kind": "EROFS", "read_offered": "ENOENT"}
+    assert {k: got[0].own[k] for k in expected} == expected and {k: got[0].child[k] for k in expected} == expected
+    assert (data / "lib" / "m.txt").read_text() == "lib/m.txt" and not (project / "vendor").exists()
+    row = json.loads(next((tmp_path / "runs").glob("*/launches.jsonl")).read_text().splitlines()[-1])
+    assert row["confinement"]["held"] and row["confinement"]["mount"] == {"vendor/lib": str(data / "lib")}
+
+
+def test_a_worker_refuses_a_host_path_it_does_not_have_or_offer_its_links_resolved(tmp_path: Path):
+    offered, elsewhere = tmp_path / "offered", tmp_path / "elsewhere"
+    (offered / "set").mkdir(parents=True)
+    elsewhere.mkdir()
+    (offered / "link").symlink_to(elsewhere)
+    worker = confined.Worker(tmp_path / "w", tmp_path / "w" / "records", Hello("linux", Bwrap.FOUND), bwrap.Host((), ()), "bwrap")
+    worker = dataclasses.replace(worker, offer=(str(offered),))
+    found = confined.kind_paths(Confinement(read=(str(offered / "set"),), mount={"vendor/x": str(offered / "set")}), worker)
+    set_path = confine.host_path(os.path.realpath(offered / "set"))
+    assert found == ((set_path,), ((("cwd", "vendor", "x"), set_path),))  # each path once
+    gone = confined.kind_paths(Confinement(read=(str(offered / "gone"),)), worker)
+    assert gone == f"{offered / 'gone'}, which its confinement shows, is not on this worker's host"
+    linked = confined.kind_paths(Confinement(mount={"v": str(offered / "link")}), worker)
+    assert linked == f"{offered / 'link'}, which its confinement shows, is under no path of this worker's read or offer"
+    assert isinstance(confined.kind_paths(Confinement(read=(str(elsewhere),)), worker), str)
 
 
 @needs_bwrap

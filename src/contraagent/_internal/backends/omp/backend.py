@@ -19,7 +19,9 @@ from pathlib import Path
 from types import ModuleType
 
 from contraagent._internal.backends import opencode_key, plugin_files
-from contraagent._internal.backends.base import PARENT_SESSION_ENV, Backend, ModelChains, preamble_in_prompt
+from contraagent._internal.backends.base import PARENT_SESSION_ENV, Backend, ModelChains, installed, preamble_in_prompt, url_names
+from contraagent._internal.backends.claude.backend import ANTHROPIC_API, LOGIN_NAMES
+from contraagent._internal.backends.codex.backend import CHATGPT_NAMES
 from contraagent._internal.backends.credentials import (
     SECRET_NAME_RE,
     SENSITIVE,
@@ -38,11 +40,12 @@ from contraagent._internal.backends.credentials import (
     scrubbed,
     secret_value,
 )
-from contraagent._internal.backends.launch import ACCOUNT_UUID, Launch, account_digest
+from contraagent._internal.backends.launch import ACCOUNT_UUID, Launch, Login, Needs, account_digest
 from contraagent._internal.backends.omp import catalogue, deny
 from contraagent._internal.backends.omp import wire as omp_wire
 from contraagent._internal.backends.omp.config import OmpModelChains, load_model_chains
-from contraagent._internal.backends.process import via_stdin
+from contraagent._internal.backends.omp.login import OmpLogin, read_omp_login
+from contraagent._internal.backends.process import confined_state, via_stdin
 from contraagent._internal.backends.refusal import Signals
 from contraagent._internal.backends.wire import EventFold
 from contraagent._internal.dispatch.records import QuotaReading, QuotaWindow
@@ -141,6 +144,35 @@ _KEY_ENV = {
 }
 
 
+#: The names a confined launch on an omp provider connects to, by provider: its model's API
+#: (`api_key`, `oauth_token`) and, for a login of the provider (`subscription`, `ambient`), the
+#: names of its login too (`CONFINED_LOGIN_NAMES`). A provider not here does not run confined.
+CONFINED_NAMES: dict[str, tuple[str, ...]] = {
+    "anthropic": (ANTHROPIC_API,),
+    "openai": ("api.openai.com",),
+    # A ChatGPT login: its model route (`chatgpt.com/backend-api/codex`) and its refresh
+    # (`auth.openai.com/oauth/token`), as for Codex.
+    "openai-codex": CHATGPT_NAMES,
+    # OpenCode's Zen and Go, at `opencode.ai/zen` and `opencode.ai/zen/go`.
+    "opencode-zen": ("opencode.ai",),
+    "opencode-go": ("opencode.ai",),
+}
+#: The names a login of a provider adds to its model's API: an Anthropic login is Claude Code's,
+#: refreshed and signed in at the names Claude Code's is.
+CONFINED_LOGIN_NAMES: dict[str, tuple[str, ...]] = {"anthropic": LOGIN_NAMES}
+
+
+def agent_dir(env: dict[str, str], profile: str = "") -> Path:
+    """omp's agent directory, which holds its `agent.db`: the profile's, `profiles/<profile>/agent`
+    of its config root (`PI_CONFIG_DIR`, else `~/.omp`), for a profile; else
+    `PI_CODING_AGENT_DIR`, else `agent` of its config root."""
+    home = Path(env.get("HOME") or Path.home())
+    root = home / (env.get("PI_CONFIG_DIR") or ".omp")
+    if profile:
+        return root / "profiles" / profile / "agent"
+    return Path(env["PI_CODING_AGENT_DIR"]).expanduser() if env.get("PI_CODING_AGENT_DIR") else root / "agent"
+
+
 def provider_base_url_env(provider: str) -> str:
     """The variable omp reads a provider's endpoint from (`LITELLM_BASE_URL`, `OPENAI_BASE_URL`, ...)."""
     return provider.upper().replace("-", "_").replace(".", "_") + "_BASE_URL"
@@ -191,10 +223,7 @@ def stored_login_type(env: dict[str, str], provider: str) -> str | None:
     of `agent.db` in its agent directory), the first one not disabled: `oauth` for a
     subscription's login, else the type omp names; None when it keeps none or the store cannot
     be read."""
-    home = Path(env.get("HOME") or Path.home())
-    root = home / (env.get("PI_CONFIG_DIR") or ".omp")
-    agent = Path(env["PI_CODING_AGENT_DIR"]).expanduser() if env.get("PI_CODING_AGENT_DIR") else root / "agent"
-    store = agent / "agent.db"
+    store = agent_dir(env) / "agent.db"
     if not store.is_file():
         return None
     try:
@@ -493,6 +522,50 @@ class OmpBackend(Backend):
         rules = deny.env(launch.limits.disallowed_tools, Path(launch.cwd)) if deny_args(launch) else {}
         return {**env, "CLAUDE_CONFIG_DIR": str(ISOLATION), **rules}
 
+    # --- confinement -------------------------------------------------------
+
+    def confined(self, launch: Launch) -> Needs | None:
+        """What omp needs to run `launch` confined: its install (`~/.local/bin/omp` and the one
+        program it leads to), the `PATH` of their directories, its config overlay
+        (`CLAUDE_CONFIG_DIR`, `isolation_args`) and its tool rules (`CONTRAAGENT_OMP_DENY`), and
+        the names of its model's provider (`CONFINED_NAMES`): for an `api_key` or an
+        `oauth_token`, its API; for a login (`subscription`, and `ambient`, the worker's own
+        login of the model's provider), with the login's names (`CONFINED_LOGIN_NAMES`); the
+        `base_url`'s for a `gateway` (as this host reads an `env:` one). Its state is the
+        launch's state directory: its agent directory (`PI_CODING_AGENT_DIR`), where it
+        reads its logins, takes the place of any profile (`--profile` is left out), and its
+        native addon is unpacked there (`PI_NATIVES_DIR`). A login's row of `agent.db` (of the
+        profile's agent directory, else of `PI_CODING_AGENT_DIR` or `~/.omp/agent`) is copied
+        into a new `agent.db` there (`OmpLogin`). None for a provider not in `CONFINED_NAMES`
+        and for any other credential."""
+        c = launch.credential
+        login: OmpLogin | None = None
+        match c:
+            case Gateway():
+                names = url_names(lambda: c.endpoint(self._base_env))
+            case ApiKey() if c.provider in CONFINED_NAMES:
+                names = CONFINED_NAMES[c.provider]
+            case OAuthToken() if c.provider == "anthropic":
+                names = (ANTHROPIC_API,)
+            case Subscription() | Ambient():
+                provider = LOGIN_PROVIDERS.get(c.provider, c.provider) if isinstance(c, Subscription) else model_provider(launch.model)
+                if provider not in CONFINED_NAMES:
+                    return None
+                names = (*CONFINED_NAMES[provider], *CONFINED_LOGIN_NAMES.get(provider, ()))
+                profile = (c.profile or "") if isinstance(c, Subscription) else ""
+                login = OmpLogin(agent_dir(self._base_env, profile) / "agent.db", provider)
+            case _:
+                return None
+        found = installed(self.binary, self._base_env.get("PATH"))
+        rules = deny.env(launch.limits.disallowed_tools, Path(launch.cwd)) if deny_args(launch) else {}
+        env = {"CLAUDE_CONFIG_DIR": str(ISOLATION), **rules}
+        return Needs(install=found.paths, env=(*env.items(), *found.env()), names=names, login=login)
+
+    def read_login(self, data: bytes) -> Login | None:
+        """The `data` of a login's row (`read_omp_login`): its `accountId` with its `email`, and its
+        `expires`."""
+        return read_omp_login(data)
+
     # --- credentials -------------------------------------------------------
     #
     # omp picks the provider from the model (`provider/model`) and that provider's
@@ -629,6 +702,13 @@ class OmpBackend(Backend):
         line it would be a message of its own, which omp sends before the prompt's."""
         return preamble_in_prompt(super()._as_launched(launch))
 
+    def _profile_args(self, launch: Launch) -> tuple[str, ...]:
+        """The credential's arguments (`--profile`); none for a confined launch, whose agent
+        directory is its state directory, which holds no login but the launch's copy."""
+        if confined_state() is not None:
+            return ()
+        return self._bind_credential_in(Path(launch.cwd), launch.credential, launch.model, label=launch.label).args
+
     def argv(self, launch: Launch) -> list[str]:
         launch = self._as_launched(launch)
         a = [self.binary]
@@ -648,7 +728,7 @@ class OmpBackend(Backend):
             a += ["--mode", "json"]
         if launch.model:
             a += ["--model", launch.model]
-        a += self._bind_credential_in(Path(launch.cwd), launch.credential, launch.model, label=launch.label).args
+        a += self._profile_args(launch)
         a += session_args(launch)
         a += [f"@{f}" for f in launch.context_files]
         # A prompt over the per-argument limit cannot go on argv at all:

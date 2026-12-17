@@ -83,6 +83,7 @@ from contraagent._internal.backends.credentials import (
     secret_value,
 )
 from contraagent._internal.backends.launch import Launch, Login, Needs, Stop, denied_mcp_tools, writable_out
+from contraagent._internal.backends.logins import LoginFile
 from contraagent._internal.backends.process import LaunchError, confined_state, via_stdin
 from contraagent._internal.backends.refusal import Signals
 from contraagent._internal.backends.wire import EventFold, LimitsWatch
@@ -381,16 +382,16 @@ class CodexBackend(ResumeById, Backend):
         `config_dir`, else in the worker's `CODEX_HOME` or `~/.codex`) is copied there
         (`Needs.login`). None for any other credential."""
         c = launch.credential
-        login = ""
+        login: LoginFile | None = None
         match c:
             case ApiKey() if c.provider == "openai":
                 names: tuple[str, ...] = ("api.openai.com",)
             case Gateway():
                 names = url_names(lambda: c.endpoint(self._base_env))
             case Subscription() if c.provider == "openai":
-                names, login = CHATGPT_NAMES, str(self._login_home(c) / AUTH)
+                names, login = CHATGPT_NAMES, LoginFile(self._login_home(c) / AUTH)
             case Ambient():
-                names, login = ("api.openai.com", *CHATGPT_NAMES), str(self._login_home(c) / AUTH)
+                names, login = ("api.openai.com", *CHATGPT_NAMES), LoginFile(self._login_home(c) / AUTH)
             case _:
                 return None
         found = installed(self.binary, self._base_env.get("PATH"))

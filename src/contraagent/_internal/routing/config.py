@@ -90,7 +90,7 @@ TASK_KEYS = (*TASK_ROUTING_KEYS, *TASK_TABLE_KEYS, *TASK_ATTEMPT_KEYS, *NOTICE_K
 
 
 #: The keys of a worker's table (`[workers.<name>]`).
-WORKER_KEYS = ("command", "exclude", "read", "network", "grace_s", "kill_grace_s", "start_timeout_s")
+WORKER_KEYS = ("command", "exclude", "read", "offer", "network", "grace_s", "kill_grace_s", "start_timeout_s")
 #: How long a worker waits after it asks a launch's process group to stop before it kills the
 #: group, and how often it looks at its clock, in seconds (`remote/serve.py`).
 WORKER_KILL_AFTER_S = 10.0
@@ -102,7 +102,7 @@ WORKER_TICK_S = 0.25
 MIN_KILL_GRACE_S = WORKER_KILL_AFTER_S + 2 * WORKER_TICK_S
 
 #: The keys of a kind's confinement (`[tasks.<kind>.confinement]`).
-CONFINEMENT_KEYS = ("read", "write", "network")
+CONFINEMENT_KEYS = ("read", "write", "network", "mount")
 
 #: A name a confinement or a worker lets a launch connect to: a DNS name in lower case, `*.`
 #: and such a name (every name under it), or `*` (any name).
@@ -118,8 +118,9 @@ class WorkerSpec:
     worker to say the launch's processes ended before it cuts the connection (`kill_grace_s`);
     and how long the worker may take to answer once its command starts (`start_timeout_s`).
     For the kinds with a confinement it runs: the paths of its host every launch sees read-only
-    besides the confinement's (`read`, absolute), and the names every launch may connect to
-    (`network`)."""
+    besides the confinement's (`read`, absolute), the paths of its host a kind's confinement may
+    show, by its `read` or its `mount` (`offer`, absolute; a path under one of `read` or
+    `offer`), and the names every launch may connect to (`network`)."""
 
     name: str
     command: tuple[str, ...]
@@ -128,6 +129,7 @@ class WorkerSpec:
     kill_grace_s: float = 30.0
     start_timeout_s: float = 120.0
     read: tuple[str, ...] = ()
+    offer: tuple[str, ...] = ()
     network: tuple[str, ...] = ()
 
 
@@ -158,9 +160,21 @@ def _bad_names(names: object) -> str:
     return ""
 
 
+def _host_paths(paths: object) -> bool:
+    """Whether `paths` is a list of absolute paths of a worker's host, with no `..`."""
+    return isinstance(paths, list) and all(isinstance(p, str) and _host_path(p) for p in paths)
+
+
+def _host_path(path: str) -> bool:
+    """Whether `path` is an absolute path of a worker's host, with no `..`."""
+    return path.startswith("/") and ".." not in path.split("/")
+
+
 def _confinement_problems(value: object) -> list[str]:
     """What is wrong with a `[tasks.<kind>.confinement]` table: its keys, `read` patterns as
-    `changes` takes them, `write` directories inside the working directory, `network` names."""
+    `changes` takes them or absolute paths of the worker's host, `write` directories inside the
+    working directory, `network` names, and `mount` paths of the working directory, none under
+    another, each with an absolute path of the worker's host."""
     if not isinstance(value, dict):
         return [f"= {value!r} is not a table of {', '.join(CONFINEMENT_KEYS)}"]
     out = []
@@ -172,11 +186,39 @@ def _confinement_problems(value: object) -> list[str]:
             out.append(f"{key} = {given!r} is not a list of paths, such as [{example}]")
             continue
         for path in given:
-            if problem := _path_problem(path, pattern=key == "read"):
+            if key == "read" and path.startswith("/"):
+                whole = _host_path(path) and not any(c in path for c in "*?[{")
+                problem = "" if whole else "a path of the worker's host is a whole path, with no pattern and no .."
+            else:
+                problem = _path_problem(path, pattern=key == "read")
+            if problem:
                 out.append(f"{key} holds {path!r}: {problem}")
     if bad := _bad_names(value.get("network", [])):
         out.append(f"network {bad}")
+    return out + _mount_problems(value.get("mount", {}))
+
+
+def _mount_problems(mount: object) -> list[str]:
+    """What is wrong with a confinement's `mount`: each key a directory of the working directory
+    (as `write` takes one), none the working directory itself nor under another key, and each
+    value an absolute path of the worker's host."""
+    example = '{ "vendor/lib" = "/opt/libs/lib" }'
+    if not isinstance(mount, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in mount.items()):
+        return [f"mount = {mount!r} is not a table of paths of the working directory and paths of the worker's host, such as {example}"]
+    out = []
+    for at, source in mount.items():
+        if problem := _path_problem(at, pattern=False) or ("it is the working directory" if not _segments(at) else ""):
+            out.append(f"mount holds {at!r}: {problem}")
+        elif other := next((o for o in mount if o != at and _segments(o) and _segments(o) == _segments(at)[: len(_segments(o))]), None):
+            out.append(f"mount holds {at!r}: it is under {other!r}, which another mount shows")
+        if not _host_path(source):
+            out.append(f"mount holds {at!r} = {source!r}: it is not an absolute path of the worker's host, with no ..")
     return out
+
+
+def _segments(path: str) -> list[str]:
+    """A relative path's segments, without the empty ones and `.`."""
+    return [s for s in re.split(r"[/\\]", path) if s not in ("", ".")]
 
 
 def _path_problem(path: str, *, pattern: bool) -> str:
@@ -538,7 +580,11 @@ class PipelineConfig:
             for problem in found:
                 _problem(errors, f"{self.source}: [tasks.{kind}.confinement] {problem}")
             if not found:
-                table["confinement"] = {key: list(confinement[key]) for key in CONFINEMENT_KEYS if key in confinement}
+                table["confinement"] = {
+                    key: dict(confinement[key]) if key == "mount" else list(confinement[key])
+                    for key in CONFINEMENT_KEYS
+                    if key in confinement
+                }
         fb = entry.get("fallbacks")
         if fb is not None:
             if not isinstance(fb, list):
@@ -588,13 +634,16 @@ class PipelineConfig:
             if not isinstance(exclude, list) or not all(isinstance(e, str) and e for e in exclude):
                 raise ConfigError(f'{where}.exclude must be a list of patterns, such as [".git", "node_modules"]')
             read = entry.get("read", [])
-            if not isinstance(read, list) or not all(isinstance(r, str) and r.startswith("/") and ".." not in r.split("/") for r in read):
+            if not _host_paths(read):
                 raise ConfigError(f'{where}.read must be a list of absolute paths of the worker\'s host, such as ["/opt/toolchains"]')
+            offer = entry.get("offer", [])
+            if not _host_paths(offer):
+                raise ConfigError(f'{where}.offer must be a list of absolute paths of the worker\'s host, such as ["/srv/datasets"]')
             network = entry.get("network", [])
             if bad := _bad_names(network):
                 raise ConfigError(f"{where}.network {bad}")
             times: dict[str, float] = {}
-            for key in WORKER_KEYS[4:]:
+            for key in WORKER_KEYS[5:]:
                 value = entry.get(key)
                 if value is None:
                     continue
@@ -607,7 +656,9 @@ class PipelineConfig:
                         f" {WORKER_TICK_S:g} seconds, so kill_grace_s is at least {MIN_KILL_GRACE_S:g}"
                     )
                 times[key] = float(value)
-            out[name] = WorkerSpec(name, tuple(command), tuple(exclude), read=tuple(read), network=tuple(network), **times)
+            out[name] = WorkerSpec(
+                name, tuple(command), tuple(exclude), read=tuple(read), offer=tuple(offer), network=tuple(network), **times
+            )
         return out
 
     def table(self, name: str) -> dict[str, Any]:

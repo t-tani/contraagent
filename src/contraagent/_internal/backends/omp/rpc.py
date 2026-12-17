@@ -182,7 +182,7 @@ class OmpRpcBackend(OmpBackend):
         a += ["--max-time", str(math.ceil(launch.limits.timeout_s))]
         if launch.model:
             a += ["--model", launch.model]
-        a += self._bind_credential_in(Path(launch.cwd), launch.credential, launch.model, label=launch.label).args
+        a += self._profile_args(launch)
         return a
 
     def _as_launched(self, launch: Launch) -> Launch:

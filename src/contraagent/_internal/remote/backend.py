@@ -56,7 +56,7 @@ from contraagent._internal.execution.changes import covered, excluded
 from contraagent._internal.platform import envvars
 from contraagent._internal.remote import frames
 from contraagent._internal.remote.client import Outcome, Reported, WorkerClient
-from contraagent._internal.remote.confine import sends
+from contraagent._internal.remote.confine import read_patterns, sends
 from contraagent._internal.remote.mirror import Change, IntoGit, Mirror, Refused, Written, declared_by
 from contraagent._internal.remote.requests import Replies
 from contraagent._internal.runs.times import now_iso
@@ -386,7 +386,7 @@ def _ship_tree(launch: Launch, copy: _Copy, put: Callable[[bytes], str], files: 
     leave = [f"!{p}" for p in exclude]
     runs = [Path(d).resolve() for d in (launch.out_dir.parent if launch.out_dir is not None else None,) if d is not None]
     shown = launch.confinement
-    reads = covered(shown.read if shown is not None else ())
+    reads = covered(read_patterns(shown) if shown is not None else ())
     sent = {str(f[0]) for f in files}
     before: dict[str, str] = {}
     for top, dirs, names in os.walk(cwd):

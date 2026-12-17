@@ -210,7 +210,11 @@ def launch_to_json(launch: Launch) -> dict[str, Any]:
         elif f.name == "credential":
             value = {"name": value.name, "table": value.model_dump(mode="json", exclude={"name"})}
         elif f.name == "confinement":
-            value = None if value is None else {k: list(v) for k, v in dataclasses.asdict(value).items()}
+            value = (
+                None
+                if value is None
+                else {**{k: list(getattr(value, k)) for k in ("read", "write", "network")}, "mount": dict(value.mount)}
+            )
         out[f.name] = value
     return out
 
@@ -235,9 +239,14 @@ def launch_from_json(data: dict[str, Any]) -> Launch:
         elif name == "credential":
             value = _credential(value)
         elif name == "confinement":
-            value = None if value is None else Confinement(**{k: tuple(v) for k, v in dict(value).items()})
+            value = None if value is None else _confinement(dict(value))
         values[name] = value
     return Launch(**values)
+
+
+def _confinement(value: dict[str, Any]) -> Confinement:
+    lists = {k: tuple(value.get(k, ())) for k in ("read", "write", "network")}
+    return Confinement(**lists, mount=dict(value.get("mount", {})))
 
 
 def _credential(value: dict[str, Any]) -> Credential:

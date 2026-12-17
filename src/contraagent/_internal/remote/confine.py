@@ -109,8 +109,9 @@ def egress_env(port: int) -> tuple[tuple[str, str], ...]:
 class Mode(str, enum.Enum):
     """How a plan mounts a path: read-only, writable, as a new empty file system, as the egress's
     socket, as a new `/proc` of the launch's own PID namespace, as a new `/dev` with bubblewrap's
-    devices (`null`, `zero`, `full`, `random`, `urandom`, `tty`, and a new `shm`), or as a link
-    to a path (`Bind.target`)."""
+    devices (`null`, `zero`, `full`, `random`, `urandom`, `tty`, and a new `shm`), as a link
+    to a path (`Bind.target`), or read-only, showing another path of the worker's host
+    (`Bind.target`: a mount of the kind)."""
 
     READ_ONLY = "read_only"
     WRITABLE = "writable"
@@ -119,17 +120,19 @@ class Mode(str, enum.Enum):
     PROC = "proc"
     DEV = "dev"
     LINK = "link"
+    MOUNTED = "mounted"
 
     @property
     def host(self) -> bool:
         """Whether a mount shows a path of the worker's host: a new file system (`/tmp`, `/proc`,
         `/dev`) and a link's name do not."""
-        return self in (Mode.READ_ONLY, Mode.WRITABLE, Mode.EGRESS)
+        return self in (Mode.READ_ONLY, Mode.WRITABLE, Mode.EGRESS, Mode.MOUNTED)
 
 
 @dataclass(frozen=True)
 class Bind:
-    """One mount of a plan, at the path it mounts; a link's `target` is the path it leads to."""
+    """One mount of a plan, at the path it mounts; a link's `target` is the path it leads to, a
+    mount of the kind's the path of the worker's host it shows."""
 
     path: HostPath
     mode: Mode
@@ -211,11 +214,12 @@ class Plan:
         read-only mount, a writable one, a read-only mount under a writable one, a new file
         system, Landlock, seccomp and the directory of the launch's sockets."""
         modes = {b.mode for b in self.binds}
+        read_only = Mode.READ_ONLY in modes or Mode.MOUNTED in modes
         rebind = any(
             b.mode is Mode.READ_ONLY and any(w.mode is Mode.WRITABLE and _under(w.path, b.path) for w in self.binds) for b in self.binds
         )
         found = [
-            (Mode.READ_ONLY in modes, RuleKind.READ_ONLY),
+            (read_only, RuleKind.READ_ONLY),
             (Mode.WRITABLE in modes, RuleKind.WRITABLE),
             (rebind, RuleKind.REBIND),
             (Mode.FRESH in modes, RuleKind.FRESH),
@@ -243,9 +247,12 @@ class ConfineInput:
     `read` matches, the input files, the call file, the plugin and the settings), its state
     directory, the directory of its sockets (`socket`: its egress's, `EGRESS_SOCKET`, and the
     one its requests go to the run through, `REQUESTS_SOCKET`), the confinement's `network`, its
-    variables (the credential's, `Pipeline(env=)`'s and the run's own), and its working directory
-    under the copy (`workdir`). Of the worker: the directory that holds its records and its copies
-    (`home`), `/tmp`, `/proc` and `/dev` (each made new), the links at the root of its host that
+    variables (the credential's, `Pipeline(env=)`'s and the run's own), its working directory
+    under the copy (`workdir`), the paths of the worker's host its kind shows read-only
+    (`kind_read`: those of its `read` and its mounts' paths), and its mounts (`mounts`: each a
+    path under the copy and the path of the worker's host it shows there). Of the worker: the
+    directory that holds its records and its copies (`home`), `/tmp`, `/proc` and `/dev` (each
+    made new), the links at the root of its host that
     lead into a shared path (`links`: each link's path and the path it leads to), what no plan
     shows (`hidden`: the file of records and the run's working directory), its system
     directories, its `read` and `network`, and the loopback port of the relay to the egress."""
@@ -266,6 +273,8 @@ class ConfineInput:
     hidden: tuple[HostPath, ...] = ()
     system: tuple[HostPath, ...] = ()
     worker_read: tuple[HostPath, ...] = ()
+    kind_read: tuple[HostPath, ...] = ()
+    mounts: tuple[tuple[HostPath, HostPath], ...] = ()
     needs: Needs = field(default_factory=Needs)
     network: tuple[str, ...] = ()
     worker_network: tuple[str, ...] = ()
@@ -279,8 +288,9 @@ class ConfineInput:
         return (*self.socket, EGRESS_SOCKET)
 
     def shared(self) -> tuple[HostPath, ...]:
-        """The paths every launch of the worker sees read-only."""
-        return (*self.system, *(host_path(p) for p in self.needs.install), *self.worker_read)
+        """The paths of the worker's host a launch sees read-only at their own path: the system's,
+        the coding agent's install, the worker's `read` and its kind's."""
+        return (*self.system, *(host_path(p) for p in self.needs.install), *self.worker_read, *self.kind_read)
 
     def own(self) -> tuple[HostPath, ...]:
         """The launch's own paths on the worker's host."""
@@ -298,7 +308,8 @@ class ConfineInput:
         """The mounts, in order: a new `/proc` and `/dev` and the links, the shared paths and the
         copy read-only, the writable directories and the state directory writable, a new `/tmp`,
         each read-only file again read-only (so a file of the copy shown read-only stays so under
-        a writable directory), and the directory of the launch's sockets, read-only."""
+        a writable directory), each mount's path of the worker's host read-only at its path under
+        the copy, and the directory of the launch's sockets, read-only."""
         return (
             Bind(self.proc, Mode.PROC),
             Bind(self.dev, Mode.DEV),
@@ -309,6 +320,7 @@ class ConfineInput:
             Bind(self.state, Mode.WRITABLE),
             Bind(self.tmp, Mode.FRESH),
             *(Bind(self.copy + f, Mode.READ_ONLY) for f in self.read_only),
+            *(Bind(self.copy + at, Mode.MOUNTED, source) for at, source in self.mounts),
             Bind(self.socket, Mode.EGRESS),
         )
 
@@ -361,8 +373,9 @@ class ConfineInput:
 
     def pairs(self) -> list[tuple[HostPath, HostPath]]:
         """The pairs of paths that must be apart: the launch's own paths, each of them and
-        `/tmp`, each shared path and the worker's home, `/tmp` and every hidden path, and each
-        hidden path and the launch's own paths."""
+        `/tmp`, each shared path and the worker's home, `/tmp` and every hidden path, each
+        hidden path and the launch's own paths, and each mount's path under the copy and each
+        writable directory."""
         own = self.own()
         return [
             (self.copy, self.state),
@@ -371,6 +384,7 @@ class ConfineInput:
             *((x, self.tmp) for x in own),
             *((s, x) for s in self.shared() for x in (self.home, self.tmp, *self.hidden)),
             *((h, x) for h in self.hidden for x in own),
+            *((self.copy + at, self.copy + w) for at, _ in self.mounts for w in self.areas()),
         ]
 
     def entry_pairs(self) -> list[tuple[HostPath, HostPath]]:
@@ -386,6 +400,7 @@ class ConfineInput:
     def misplaced(self) -> tuple[HostPath, HostPath] | None:
         """A pair of paths placed so that a plan could show what it must not: a path of the
         launch not under the worker's home, a link and the path it leads to when that is under
+        no shared path, a mount's path under the copy and the path it shows when that is under
         no shared path, or two paths that must be apart and are not."""
         for x in self.own():
             if not _under(self.home, x):
@@ -393,6 +408,9 @@ class ConfineInput:
         for link, target in self.links:
             if not any(_under(s, target) for s in self.shared()):
                 return link, target
+        for at, source in self.mounts:
+            if not any(_under(s, source) for s in self.shared()):
+                return self.copy + at, source
         return next(((a, b) for a, b in (*self.pairs(), *self.entry_pairs()) if not paths_apart(a, b)), None)
 
     def canary(self) -> ConfineInput:
@@ -1006,6 +1024,35 @@ def keeps_git_out(changes: Sequence[str]) -> bool:
     return False
 
 
+def host_entry(entry: str) -> bool:
+    """Whether an entry of a confinement's `read` is a path of the worker's host: it is absolute."""
+    return entry.startswith("/")
+
+
+def read_patterns(c: Confinement) -> tuple[str, ...]:
+    """The entries of a confinement's `read` that are patterns of the working directory."""
+    return tuple(r for r in c.read if not host_entry(r))
+
+
+def host_paths(c: Confinement) -> tuple[str, ...]:
+    """The paths of the worker's host a confinement shows: those of its `read`, and those its
+    mounts show."""
+    return (*(r for r in c.read if host_entry(r)), *c.mount.values())
+
+
+def offers(offered: Sequence[str], path: str) -> bool:
+    """Whether a path of the worker's host is one of `offered` or under one."""
+    return any(_under(host_path(o), host_path(path)) for o in offered)
+
+
+def mount_over(write: Sequence[str], changes: Sequence[str], path: str) -> list[str]:
+    """The `write` directories and the `changes` patterns of a kind that a mount's path covers or
+    lies under: a directory that is the mount's path, under it or above it, and a pattern that
+    may cover the mount's path or a path under it."""
+    covering = split(changes)[0]
+    return [w for w in write if under_dir(w, path) or under_dir(path, w)] + [p for p in covering if meet(p, path) or meet(p, f"{path}/**")]
+
+
 @dataclass(frozen=True)
 class Here:
     """A kind with a confinement and no worker: it would run on this host."""
@@ -1050,6 +1097,33 @@ class Git:
 
 
 @dataclass(frozen=True)
+class Unoffered:
+    """A kind with a confinement that shows a path of the worker's host (by its `read` or a mount)
+    that its worker does not offer: no path of the worker's `read` or `offer` is it or above it."""
+
+    kind: str
+    path: str
+
+
+@dataclass(frozen=True)
+class MountOver:
+    """A kind with a confinement and a mount over a path it writes or changes (`over`: the `write`
+    directory or the `changes` pattern)."""
+
+    kind: str
+    mount: str
+    over: str
+
+
+@dataclass(frozen=True)
+class MountGit:
+    """A kind with a confinement and a mount whose path names a git directory (`git_name`)."""
+
+    kind: str
+    mount: str
+
+
+@dataclass(frozen=True)
 class Mixed:
     """A kind without a confinement on a worker that a kind with one names."""
 
@@ -1067,25 +1141,29 @@ class Unverified:
 
 
 #: What the check, or the run's start, refuses.
-Problem = Here | Unconfinable | Unaccepted | Outside | Git | Mixed | Unverified
+Problem = Here | Unconfinable | Unaccepted | Outside | Git | Unoffered | MountOver | MountGit | Mixed | Unverified
 
 
 @dataclass(frozen=True)
 class KindSpec:
     """A kind as the check reads it: its confinement, its worker (None: this host), the routes of
-    its failover chain and its `changes` patterns."""
+    its failover chain, its `changes` patterns, and the paths of the worker's host its worker
+    lets a kind show (`offered`: the worker's `read` and `offer`)."""
 
     name: str
     confinement: Confinement | None
     worker: str | None
     routes: tuple[Route, ...]
     changes: tuple[str, ...]
+    offered: tuple[str, ...] = ()
 
     def problems_under(self, facts: RouteFacts, c: Confinement) -> list[Problem]:
         """The problems of the kind under its confinement `c`: that it runs on this host, each
         route that cannot run confined, each credential type not accepted, each `changes`
-        pattern under no `write` directory, and, unless `.git` is left out, each pattern that
-        may cover it."""
+        pattern under no `write` directory, unless `.git` is left out each pattern that may
+        cover it, each path of the worker's host it shows that its worker does not offer, each
+        mount over a path it writes or changes, and each mount whose path names a git
+        directory."""
         covering = split(self.changes)[0]
         out: list[Problem] = [Here(self.name)] if self.worker is None else []
         out += [Unconfinable(self.name, (r.agent, r.model, r.credential)) for r in self.routes if not facts.confinable(r)]
@@ -1093,6 +1171,9 @@ class KindSpec:
         out += [Outside(self.name, p) for p in covering if not any(within_dir(p, w) for w in c.write)]
         if not keeps_git_out(self.changes):
             out += [Git(self.name, p) for p in covering if covers_git(p)]
+        out += [Unoffered(self.name, p) for p in host_paths(c) if not offers(self.offered, p)]
+        out += [MountOver(self.name, m, o) for m in c.mount for o in mount_over(c.write, self.changes, m)]
+        out += [MountGit(self.name, m) for m in c.mount if any(git_name(s) for s in rel_segments(m))]
         return out
 
     def problems(self, facts: RouteFacts) -> list[Problem]:

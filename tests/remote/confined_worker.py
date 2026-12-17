@@ -14,6 +14,7 @@ from contraagent._internal.backends import register_backend
 from contraagent._internal.backends.base import Backend
 from contraagent._internal.backends.credentials import Credential, CredentialBinding
 from contraagent._internal.backends.launch import Launch, LaunchResult, Login, Needs, Stop
+from contraagent._internal.backends.logins import LoginFile
 from contraagent._internal.backends.process import run_process
 from contraagent._internal.remote import bwrap, serve
 
@@ -40,7 +41,7 @@ class Attempts(Backend):
 
     def confined(self, launch: Launch) -> Needs | None:
         login = os.environ.get("ATTEMPT_LOGIN_SOURCE", "") if launch.credential.type in ("subscription", "ambient") else ""
-        return Needs(install=(str(HERE),), login=login)
+        return Needs(install=(str(HERE),), login=LoginFile(Path(login)) if login else None)
 
     def read_login(self, data: bytes) -> Login | None:
         try:

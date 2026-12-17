@@ -131,7 +131,7 @@ theorem canary_covers {f : List Mechanism} {i : ConfineInput} {cpl : Plan} (ok :
     (k : RuleKind) : k ∈ (cpl.probe (i.copy ++ ["l"])).kinds ∧ ∀ n ∈ k.items, ∃ pr ∈ probes, pr.item = n := by
   obtain ⟨_, _, rfl⟩ := compile_ok ok
   refine ⟨?_, ?_⟩
-  · have ro : ((i.canary.plan.probe (i.copy ++ ["l"])).binds.any (·.mode == .readOnly)) = true :=
+  · have ro : ((i.canary.plan.probe (i.copy ++ ["l"])).binds.any (·.mode.readOnlyMount)) = true :=
       List.any_eq_true.mpr ⟨⟨i.copy, .readOnly⟩, by
         simp [Plan.probe, ConfineInput.plan, ConfineInput.binds, ConfineInput.canary], rfl⟩
     have rw' : ((i.canary.plan.probe (i.copy ++ ["l"])).binds.any (·.mode == .writable)) = true :=

@@ -45,6 +45,8 @@ from contraagent._internal.remote.confine import (
     Missing,
     Mixed,
     Mode,
+    MountGit,
+    MountOver,
     NoBwrap,
     NotLinux,
     Other,
@@ -58,6 +60,7 @@ from contraagent._internal.remote.confine import (
     Unaccepted,
     Unconfinable,
     Unconfining,
+    Unoffered,
     Unverified,
     check_problems,
     compile,
@@ -103,6 +106,14 @@ PATTERNS = [
     "!src/x",
 ]
 DIRS = ["src", "./src", "src/", "out/u", "out/{unit}", "docs", "s*", "s[ab]c", "tests\\x", "", "**"]
+#: The paths of the working directory a kind's confinement mounts at, some over a `write`
+#: directory or a `changes` pattern, some naming a git directory.
+MOUNTS = ["vendor/x", "src", "src/lib", "out", "docs/a", ".git", "a/.GIT/b", "lib"]
+#: A launch's mounts: each a path under its copy and the path of the worker's host it shows,
+#: one of them over a writable directory, one showing a path under no shared path.
+MOUNTED = [[["cwd", "vendor", "x"], ["opt", "libs", "x"]], [["src", "v"], ["srv", "data"]], [["cwd", "d"], ["etc"]]]
+#: The paths of the worker's host a mount shows.
+HOST_PATHS = ["/srv/data", "/opt/libs/x", "/data/set", "/srvx"]
 ASK_NAMES = ["api.example.com", "a.b.example.com", "example.com", "notexample.com", "other.org", "evil.com", "canary.contraagent.invalid"]
 LIST_NAMES = [
     "*",
@@ -200,6 +211,8 @@ def _input(j: dict[str, Any]) -> ConfineInput:
         hidden=paths("hidden"),
         system=paths("system"),
         worker_read=paths("workerRead"),
+        kind_read=paths("kindRead"),
+        mounts=tuple((tuple(a), tuple(b)) for a, b in j["mounts"]),
         needs=Needs(
             install=tuple(render_path(tuple(p)) for p in needs["install"]),
             env=tuple((a, b) for a, b in needs["env"]),
@@ -215,8 +228,8 @@ def _input(j: dict[str, Any]) -> ConfineInput:
 
 
 def _bind(b: Bind) -> list[Any]:
-    """A mount as `[path, mode]`, and a link's target after them."""
-    return [list(b.path), b.mode.value, *([list(b.target)] if b.mode is Mode.LINK else [])]
+    """A mount as `[path, mode]`, and a link's target or a mount's source after them."""
+    return [list(b.path), b.mode.value, *([list(b.target)] if b.mode in (Mode.LINK, Mode.MOUNTED) else [])]
 
 
 def _plan(pl: Plan) -> dict[str, Any]:
@@ -307,6 +320,12 @@ def _problem(p: Problem) -> dict[str, Any]:
             return {"outside": [k, pattern]}
         case Git(kind=k, pattern=pattern):
             return {"git": [k, pattern]}
+        case Unoffered(kind=k, path=path):
+            return {"unoffered": [k, path]}
+        case MountOver(kind=k, mount=m, over=over):
+            return {"mount_over": [k, m, over]}
+        case MountGit(kind=k, mount=m):
+            return {"mount_git": [k, m]}
         case Mixed(worker=w, kind=k):
             return {"mixed": [w, k]}
         case Unverified(worker=w, why=why):
@@ -314,7 +333,7 @@ def _problem(p: Problem) -> dict[str, Any]:
 
 
 def _confinement(j: dict[str, Any]) -> Confinement:
-    return Confinement(read=tuple(j["read"]), write=tuple(j["write"]), network=tuple(j["network"]))
+    return Confinement(read=tuple(j["read"]), write=tuple(j["write"]), network=tuple(j["network"]), mount=dict(j["mount"]))
 
 
 #: The hello of a worker the scenario gives none: one that confines.
@@ -369,6 +388,7 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
             worker=k["worker"],
             routes=tuple(Route(r["agent"], r["model"], r["credential"]) for r in k["routes"]),
             changes=tuple(k["changes"]),
+            offered=tuple(k["offered"]),
         )
         for k in scenario["kinds"]
     ]
@@ -431,6 +451,8 @@ def _launch_input(rng: random.Random) -> dict[str, Any]:
         "hidden": _some(rng, [["h", "records.json"], ["run"]], 0.7),
         "system": _some(rng, [["usr"], ["lib"], ["etc", "ssl"]], 0.7),
         "workerRead": _some(rng, [["opt", "tools"], ["data"]], 0.4),
+        "kindRead": _some(rng, [["srv", "data"], ["opt", "libs", "x"]], 0.4),
+        "mounts": _some(rng, MOUNTED, 0.4),
         "needs": {
             "install": _some(rng, [["opt", "agent"], ["usr", "bin", "agent"]], 0.5),
             "env": _some(rng, [["AGENT_FLAG", "1"], ["NO_UPDATE", "1"]]),
@@ -443,9 +465,12 @@ def _launch_input(rng: random.Random) -> dict[str, Any]:
         "runEnv": _some(rng, [["CONTRAAGENT_RUN", "r1"], ["CONTRAAGENT_TASK", "t"], ["PATH", "/bin"], ["XCONTRAAGENT_", "x"]], 0.6),
         "port": rng.randint(0, 65535),
     }
+    for _, source in given["mounts"]:  # the worker shows a mount's path at its own path too, but for one in five
+        if rng.random() < 0.8 and source not in given["kindRead"]:
+            given["kindRead"].append(source)
     for _ in range(rng.choice([0, 0, 1, 1, 2])):
-        key = rng.choice(["copy", "state", "socket", "tmp", "proc", "dev", "home", "system", "hidden", "workerRead"])
-        if key in ("system", "hidden", "workerRead"):
+        key = rng.choice(["copy", "state", "socket", "tmp", "proc", "dev", "home", "system", "hidden", "workerRead", "kindRead"])
+        if key in ("system", "hidden", "workerRead", "kindRead"):
             given[key] = [*given[key], _path(rng)]
         else:
             given[key] = _path(rng)
@@ -488,15 +513,17 @@ def _kinds(rng: random.Random) -> tuple[list[dict[str, Any]], list[dict[str, Any
             {
                 "name": f"k{n + 1}",
                 "confinement": {
-                    "read": _some(rng, ["tests/**", "!secrets/**"]),
+                    "read": _some(rng, ["tests/**", "!secrets/**", "/srv/data", "/opt/libsx", "/data/set/a"]),
                     "write": _some(rng, DIRS, 0.25),
                     "network": _some(rng, ["pypi.org"]),
+                    "mount": [[m, rng.choice(HOST_PATHS)] for m in _some(rng, MOUNTS, 0.15)],
                 }
                 if confined
                 else None,
                 "worker": rng.choice([None, "w1", "w1", "w2"]),
                 "routes": [_route(rng) for _ in range(rng.randint(1, 3))],
                 "changes": _some(rng, PATTERNS, 0.2),
+                "offered": _some(rng, ["/srv", "/opt/libs/", "/data/set", "/"], 0.3),
             }
         )
     facts = []
@@ -536,7 +563,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
         "sends": {
             "read": _some(rng, SEND_PATHS, 0.3),
             "excluded": _some(rng, SEND_PATHS, 0.15),
-            "confinement": {"read": [], "write": _some(rng, ["src", "./src/", "out/u", "", "a"], 0.3), "network": []},
+            "confinement": {"read": [], "write": _some(rng, ["src", "./src/", "out/u", "", "a"], 0.3), "network": [], "mount": []},
             "needed": _some(rng, SEND_PATHS, 0.15),
             "paths": paths,
             "dir": [[p, f"d{i}"] for i, p in enumerate(paths) if rng.random() < 0.8],

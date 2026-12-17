@@ -173,7 +173,9 @@ class Confinement
         read: tuple[str, ...] = (),
         write: tuple[str, ...] = (),
         network: tuple[str, ...] = (),
+        mount: Mapping[str, str] = dict(),
     ) -> None
+    mount: Mapping[str, str] = field(default_factory=dict)
     network: tuple[str, ...] = ()
     read: tuple[str, ...] = ()
     write: tuple[str, ...] = ()
@@ -1362,6 +1364,7 @@ class WorkerSpec
         kill_grace_s: float = 30.0,
         start_timeout_s: float = 120.0,
         read: tuple[str, ...] = (),
+        offer: tuple[str, ...] = (),
         network: tuple[str, ...] = (),
     ) -> None
     command: tuple[str, ...]
@@ -1370,6 +1373,7 @@ class WorkerSpec
     kill_grace_s: float = 30.0
     name: str
     network: tuple[str, ...] = ()
+    offer: tuple[str, ...] = ()
     read: tuple[str, ...] = ()
     start_timeout_s: float = 120.0
 
@@ -1941,6 +1945,12 @@ class Login
     account: str | None
     fresh: int
 
+class LoginStore(Protocol)
+    def place(self, state: Path, login: bytes) -> None
+    def read(self) -> bytes
+    def read_copy(self, state: Path) -> bytes
+    def write_back(self, login: bytes, over: bytes) -> None
+
 class ModelChains(Protocol)
     def describe(self, model: str) -> str
 
@@ -1951,11 +1961,11 @@ class Needs
         install: tuple[str, ...] = (),
         env: tuple[tuple[str, str], ...] = (),
         names: tuple[str, ...] = (),
-        login: str = '',
+        login: LoginStore | None = None,
     ) -> None
     env: tuple[tuple[str, str], ...] = ()
     install: tuple[str, ...] = ()
-    login: str = ''
+    login: LoginStore | None = None
     names: tuple[str, ...] = ()
 
 class OmpBackend(Backend)
@@ -1977,6 +1987,7 @@ class OmpBackend(Backend)
         env: dict[str, str] | None = None,
         label: str = '',
     ) -> CredentialBinding
+    def confined(self, launch: Launch) -> Needs | None
     drivable_model_chain = False
     effort_levels: tuple[str, ...] | None = ('off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'auto')
     def env(self, launch: Launch) -> dict[str, str]
@@ -1988,6 +1999,7 @@ class OmpBackend(Backend)
     native_model_chain = True
     needs_inline_role_file = True
     plaintext_stream = True
+    def read_login(self, data: bytes) -> Login | None
     def read_models(self) -> dict[str, int | None] | None
     signals: Signals = omp_wire.SIGNALS
     stop_hooks_file: str | None = HOOKS_FILE

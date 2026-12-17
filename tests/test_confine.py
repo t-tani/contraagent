@@ -19,7 +19,7 @@ from contraagent import Confinement, Pipeline, PipelineConfig, RoutingError, age
 from contraagent._internal.backends.base import url_names
 from contraagent._internal.backends.claude import ClaudeBackend
 from contraagent._internal.backends.launch import Launch, Limits, Needs, Stop
-from contraagent._internal.remote import confine, frames, mirror
+from contraagent._internal.remote import bwrap, confine, frames, mirror
 from contraagent._internal.remote.backend import RemoteBackend, _Copy, _ship_tree
 from contraagent._internal.remote.client import WorkerClient
 from contraagent._internal.routing.config import ConfigError
@@ -67,7 +67,7 @@ def test_a_confinement_table_is_checked():
     assert config.task_tables(errors) == {}
     said = "\n".join(errors)
     assert "[tasks.fix.confinement] has unknown keys 'hosts'; expected read, write, network" in said
-    assert "read holds '/etc/**': it is not inside the working directory" in said
+    assert "read holds '/etc/**': a path of the worker's host is a whole path, with no pattern and no .." in said
     assert "write holds 'src/*': a write entry is a directory, not a pattern" in said
     assert "write holds '../up': it is not inside the working directory" in said
     assert "network holds 'PyPI.org': each is a DNS name in lower case" in said
@@ -88,8 +88,34 @@ def test_a_worker_table_takes_read_and_network():
 
 
 def test_a_launch_frame_carries_its_confinement():
-    launch = Launch(prompt="p", confinement=Confinement(read=("a/**",), write=("src",), network=("*",)))
+    shown = Confinement(read=("a/**", "/srv/data"), write=("src",), network=("*",), mount={"vendor/x": "/opt/x"})
+    launch = Launch(prompt="p", confinement=shown)
     assert frames.launch_from_json(json.loads(json.dumps(frames.launch_to_json(launch)))) == launch
+
+
+def test_a_worker_table_takes_offer_and_a_confinement_takes_host_paths_and_mounts(tmp_path: Path):
+    workers = PipelineConfig({"workers": {"box": {"command": ["w"], "offer": ["/srv", "/opt/libs"]}}}).workers()
+    assert workers["box"].offer == ("/srv", "/opt/libs")
+    with pytest.raises(ConfigError, match=r"\[workers.box\].offer must be a list of absolute paths"):
+        PipelineConfig({"workers": {"box": {"command": ["w"], "offer": ["srv"]}}}).workers()
+    mount = {"vendor/x": "/opt/x", "vendor/x/y": "/opt/y", ".": "/opt/z", "../up": "/opt/u", "lib": "opt/l", "s*": "/opt/s"}
+    config = PipelineConfig({"tasks": {"fix": {"confinement": {"read": ["/srv/data", "/srv/../etc", "/srv/*"], "mount": mount}}}})
+    errors: list[str] = []
+    config.task_tables(errors)
+    said = "\n".join(errors)
+    assert "read holds '/srv/data'" not in said
+    assert "read holds '/srv/../etc': a path of the worker's host is a whole path, with no pattern and no .." in said
+    assert "read holds '/srv/*': a path of the worker's host is a whole path" in said
+    assert "mount holds 'vendor/x/y': it is under 'vendor/x', which another mount shows" in said
+    assert "mount holds '.': it is the working directory" in said
+    assert "mount holds '../up': it is not inside the working directory" in said
+    assert "mount holds 'lib' = 'opt/l': it is not an absolute path of the worker's host" in said
+    assert "mount holds 's*': a write entry is a directory, not a pattern" in said
+    assert "'vendor/x'" not in said.replace("under 'vendor/x'", "")
+    fix = _fix(confinement=Confinement(write=["src"], mount={"vendor/x": "/opt/x"}), worker="box", agent="stub")
+    config = PipelineConfig({"workers": {"box": {"command": ["true"]}}, "tasks": {"fix": {"confinement": {"mount": {"lib": "/opt/l"}}}}})
+    plan = RoutingPlan._build(config, ["fix"], StubAgent().backends(), declared={"fix": fix.config}, cwd=tmp_path)
+    assert plan.configs["fix"].confinement == Confinement(write=("src",), mount={"lib": "/opt/l"})
 
 
 # --- what the check and the run's start refuse -----------------------------------------------
@@ -139,6 +165,22 @@ def test_check_refuses_changes_a_confined_agent_could_not_make_or_that_reach_git
     assert "kind fix's changes pattern '**' may cover .git" in said
     said = _check(tmp_path, {"fix": {**tasks["fix"], "confinement": {"write": ["."]}}}, workers, changes=["**", "!.git/**"])
     assert ".git" not in said
+
+
+def test_check_refuses_a_host_path_the_worker_does_not_offer_and_a_mount_over_what_the_kind_writes(tmp_path: Path):
+    workers = {"box": {"command": ["true"], "read": ["/opt/tools"], "offer": ["/srv/data", "/opt/libs/"]}}
+    shown = {"read": ["/srv/data/images", "/opt/tools/bin", "/srv/datax"], "write": ["src"], "mount": {"vendor/x": "/opt/libs/x"}}
+    said = _check(tmp_path, {"fix": {"agent": "stub", "worker": "box", "confinement": shown}}, workers, changes=["src/**"])
+    assert "kind fix's confinement shows /srv/datax, a path of its worker's host that the worker does not offer" in said
+    assert "/srv/data/images" not in said and "/opt/tools/bin" not in said and "/opt/libs/x" not in said
+    mounts = {"src/vendor": "/srv/data", "docs": "/srv/data", ".git/hooks": "/srv/data", "out": "/srv/data"}
+    tasks = {"fix": {"agent": "stub", "worker": "box", "confinement": {"write": ["src"], "mount": mounts}}}
+    said = _check(tmp_path, tasks, workers, changes=["src/**", "out/*.json"])
+    assert "kind fix's confinement mounts at 'src/vendor', over 'src', which the kind writes or changes" in said
+    assert "kind fix's confinement mounts at 'src/vendor', over 'src/**', which the kind writes or changes" in said
+    assert "kind fix's confinement mounts at 'out', over 'out/*.json'" in said
+    assert "mounts at 'docs'" not in said
+    assert "kind fix's confinement mounts at '.git/hooks', which names a git directory" in said
 
 
 def test_check_refuses_a_worker_that_runs_confined_and_unconfined_kinds(tmp_path: Path):
@@ -249,6 +291,35 @@ def test_a_plan_is_made_from_every_mechanism_and_well_placed_paths():
     assert confine.compile(confine.MECHANISMS, confine.ConfineInput(**{**given.__dict__, "system": (("h",),)})) == confine.Misplaced(
         ("h",), ("h",)
     )
+
+
+def test_a_mount_shows_a_shared_path_read_only_under_the_copy_apart_from_what_the_launch_writes():
+    given = confine.ConfineInput(
+        agent="claude",
+        copy=("h", "w", "1"),
+        state=("h", "s", "1"),
+        socket=("h", "e", "1"),
+        home=("h",),
+        write=(("cwd", "src"),),
+        kind_read=(("srv", "data"), ("opt", "libs", "x")),
+        mounts=((("cwd", "vendor", "x"), ("opt", "libs", "x")),),
+    )
+    plan = confine.compile(confine.MECHANISMS, given)
+    assert isinstance(plan, confine.Plan)
+    shown = [b for b in plan.binds if b.mode is confine.Mode.MOUNTED]
+    assert shown == [confine.Bind(("h", "w", "1", "cwd", "vendor", "x"), confine.Mode.MOUNTED, ("opt", "libs", "x"))]
+    assert plan.binds.index(shown[0]) > max(i for i, b in enumerate(plan.binds) if b.mode is confine.Mode.WRITABLE)
+    assert confine.Bind(("srv", "data"), confine.Mode.READ_ONLY) in plan.binds  # a path of the kind's read, at its own path
+    assert confine.Bind(("opt", "libs", "x"), confine.Mode.READ_ONLY) in plan.binds  # a mount's path, at its own path too
+    assert bwrap.bind_group(shown[0]) == ["--ro-bind", "/opt/libs/x", "/h/w/1/cwd/vendor/x"]
+    assert confine.RuleKind.READ_ONLY in plan.kinds()
+    unshared = confine.ConfineInput(**{**given.__dict__, "kind_read": (("srv", "data"),)})
+    assert confine.compile(confine.MECHANISMS, unshared) == confine.Misplaced(("h", "w", "1", "cwd", "vendor", "x"), ("opt", "libs", "x"))
+    over = confine.ConfineInput(**{**given.__dict__, "mounts": ((("cwd", "src", "lib"), ("srv", "data")),)})
+    copy = ("h", "w", "1", "cwd")
+    assert confine.compile(confine.MECHANISMS, over) == confine.Misplaced((*copy, "src", "lib"), (*copy, "src"))
+    hidden = confine.ConfineInput(**{**given.__dict__, "kind_read": (("h",),), "mounts": ((("cwd", "v"), ("h", "x")),)})
+    assert isinstance(confine.compile(confine.MECHANISMS, hidden), confine.Misplaced)
 
 
 def test_the_egress_refuses_local_addresses_whatever_the_name():
