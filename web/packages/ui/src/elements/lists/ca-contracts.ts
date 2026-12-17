@@ -55,6 +55,8 @@ export class CaContracts extends LitElement {
       .ct-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
       /* the passed outputs: one chip heads them, their rows carry none */
       .passed { margin: 6px 0 0; padding: 10px 0 8px; font: inherit; border-top: 1px solid var(--line); }
+      /* the first group heads the panel: no line above it */
+      h3 + h4.passed { margin-top: 0; padding-top: 2px; border-top: 0; }
       details.passed-d { margin-top: 6px; border-top: 1px solid var(--line); }
       details.passed-d > summary { cursor: pointer; padding: 10px 0 8px; color: var(--text-muted); }
       details.passed-d > summary:hover { color: var(--accent); }

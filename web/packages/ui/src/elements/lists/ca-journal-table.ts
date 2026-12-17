@@ -59,7 +59,7 @@ const CELLS = [
       tr { grid-template-columns: 64px minmax(0, 1.2fr) minmax(0, 1fr) 60px 76px; }
       [data-col='agent'], [data-col='tokens'], [data-col^='x:'], thead [data-col='reason'] { display: none; }
       tbody [data-col='reason'] { grid-column: 2 / -1; }
-      tbody [data-col='reason']:has(> .jwhy > .jdim:only-child) { display: none; }
+      tbody [data-col='reason']:has(> .jwhy:empty) { display: none; }
     }
     /* a phone: when it ended, the task in two lines at most and how it ended; the reason under them, across the row; the row says what each is without the column names */
     @container (max-width: 560px) {
@@ -68,7 +68,7 @@ const CELLS = [
       thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
       tbody [data-col='task'] { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
       tbody [data-col='reason'] { grid-column: 1 / -1; }
-      tbody [data-col='reason']:has(> .jwhy > .jdim:only-child) { display: none; }
+      tbody [data-col='reason']:has(> .jwhy:empty) { display: none; }
     }
   `,
 ];
