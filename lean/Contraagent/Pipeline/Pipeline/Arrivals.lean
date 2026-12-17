@@ -61,22 +61,31 @@ are restated for a result or a row (`item.notice = none`); an outcome has its ow
 
 The outcome of a notice flow code sent a task is a source of an `Arrivals` too. Its item names the
 notice by its task's key and its place among the notices flow code sent the task in the invocation
-(`outcomeItem`, `noticePlace`), which flow code that runs again gives again; its mark names the notice
-by its number in the task's notices log (`ArrivalMark.notice`, `noticeMark`). `Reachable.outcomes_given`:
+(`outcomeItem`, `noticePlace`), which flow code that runs again gives again; its mark is the notice's
+ticket (`ArrivalMark.notice`, `noticeMark`): its number in the task's notices log, or the refusal it got
+as it was sent, which is its outcome. A notice the run holds has no ticket yet, and the run knows no
+outcome of it (`knownOutcome`), so it gives none. `Reachable.outcomes_given`:
 the run gives the flow code the outcome of each notice whose outcome it knows, in the step that lets it
 know it, the read of the notices log (`readNotices`, `FlowDriver._decided`); so the outcome arrives in
 the order of the items given as the run knows it, and its row reaches the arrivals log before flow code
 reads it, as any other item's (`Reachable.arrivalsKept`). `Reachable.arrivals_take_outcome`: an
 `Arrivals` that follows its record at an outcome gives it from its record once the run gave it and
-marks the notice the record marks; waits while the run did not give it; and else chooses anew in the
-order its items arrive. `Reachable.outcome_read_before`: an outcome given from the record is of a
-notice with the number in the task's notices log that the notice of the earlier invocation had as its
-row was written. A log keeps its rows across invocations and numbers its notices by their place, so it
-is the same notice: of a task the resume skipped, a notice with an id that flow code sends again takes
-effect in the life of the task's record and gets that notice's number (`Notices.notify`); a notice
-with no id is a new notice each time, with a new number or a refusal, which has no number, and a
-notice to a task that runs again is sent in a new life. The outcome the log decides of one notice is
-final (`Notices.Reachable.outcome_final`), so the flow code reads what it read before.
+the notice has the ticket the record marks; waits while the run did not give it; and else chooses anew
+in the order its items arrive. `Reachable.outcome_read_before`: an outcome given from the record is of
+a notice with the ticket that the notice of the earlier invocation had as its row was written. A log
+keeps its rows across invocations and numbers its notices by their place, so a number names the same
+notice: of a task the resume skipped, a notice with an id that flow code sends again takes effect in
+the life of the task's record and gets that notice's ticket (`Notices.notify`), its number or its
+refusal; a notice with no id is a new notice each time, with a new number or a refusal, and a notice
+to a task that runs again is sent in a new life. The outcome the log decides of one notice is final
+(`Notices.Reachable.outcome_final`), and a refusal is the outcome, so the flow code reads what it read
+before. `Reachable.arrivals_take_refused`: the run knows the outcome of a refused notice once the
+notice got its refusal, so it gave it, and an `Arrivals` that follows its record takes it from the
+record at once when the notice got the refusal the record marks. `Reachable.refusal_read_before`: the
+flow code then reads that refusal, as it did in the invocation that recorded it. At the outcome of a
+notice refused otherwise than the record marks, the `Arrivals` chooses anew: a notice with no id that
+the record marks refused `full` or `long`, for one, is refused `ended` when flow code sends it again to
+a task the resume skipped.
 
 `Reachable.closeStuck_arrivals`: when the driver closes the flow calls that nothing will answer, no
 `Arrivals` waits, those that wait for an outcome too: each outcome source names a notice flow code
@@ -1100,13 +1109,14 @@ of the `place`-th notice flow code sent the task of `key` at its place, when the
 that outcome as a source by then (`offers`, flow code's determinism): the `Arrivals` was given the
 record the resume read for its flow call and number; and when its flow code asks it for its next
 item, one of three. It gives the outcome, still following the record, once the run gave it to the
-flow code, which it does as it knows the outcome (`Reachable.outcomes_given`), and marks the notice of
-the record's number in the task's notices log: the same notice, whose outcome is final once decided.
-Or, while the run did not give the outcome, it waits, still following the record. Or the run gave the
-outcome and marks another notice than the record does, or none: a notice with no id that flow code
-sent again, which is a new notice or a refusal, or a notice to a task that a later invocation ran
-again, in a life of its own. It stops following its record there and gives its next item in the order
-its items arrived (`liveNext`). -/
+flow code, which it does as it knows the outcome (`Reachable.outcomes_given`), and the notice has the
+ticket the record marks: the number of the same notice in the task's notices log, whose outcome is
+final once decided, or the same refusal, which is the outcome. Or, while the run did not give the
+outcome, it waits, still following the record. Or the run gave the outcome and the notice has another
+ticket than the record marks, or the record marks none: a notice with no id that flow code sent
+again, which is a new notice or a refusal, or a notice to a task that a later invocation ran again,
+in a life of its own. It stops following its record there and gives its next item in the order its
+items arrived (`liveNext`). -/
 theorem Reachable.arrivals_take_outcome {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s)
     {a : Arrivals} (mem : a ∈ s.driver.arrivalsMade) (opened : a.state = .«open») (follows : a.follows = true)
@@ -1117,7 +1127,7 @@ theorem Reachable.arrivals_take_outcome {cfg : PipelineConfig} {began : Pipeline
           ∧ (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).1.arrivalsOf a.id
             = some { a with taken := a.taken ++ [outcomeItem key place], follows := true, waiting := false }
           ∧ outcomeItem key place ∈ s.driver.gave
-          ∧ ∃ n, a.markAt = some (.notice n) ∧ s.noticeMark key place = some (.notice n))
+          ∧ ∃ t, a.markAt = some (.notice t) ∧ s.noticeMark key place = some (.notice t))
         ∨ ((s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).2 = .waits
           ∧ (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).1.arrivalsOf a.id
             = some { a with waiting := true }
@@ -1174,13 +1184,13 @@ theorem Reachable.arrivals_take_outcome {cfg : PipelineConfig} {began : Pipeline
       simpa using this
     obtain ⟨has, marked, same⟩ := shape
     obtain ⟨m, isM⟩ := Option.isSome_iff_exists.mp marked
-    have notice : ∃ n, s.noticeMark key place = some (.notice n) := by
+    have notice : ∃ t, s.noticeMark key place = some (.notice t) := by
       unfold noticeMark at same ⊢
-      split at same
-      · exact ⟨_, rfl⟩
-      · rw [isM] at same; cases same
-    obtain ⟨n, isN⟩ := notice
-    refine Or.inl ⟨rfl, ?_, by simpa using has, n, by rw [← same, isN], isN⟩
+      cases ticketed : ((s.notesTo key)[place]?).bind (·.ticket) with
+      | none => simp [ticketed, isM] at same
+      | some t => exact ⟨t, rfl⟩
+    obtain ⟨t, isT⟩ := notice
+    refine Or.inl ⟨rfl, ?_, by simpa using has, t, by rw [← same, isT], isT⟩
     have keeps : ∀ b : Arrivals,
         (if b.id == a.id then { b with taken := b.taken ++ [outcomeItem key place], follows := true, waiting := false }
           else b).id = b.id :=
@@ -1319,16 +1329,16 @@ theorem Invocations.arrivals_read_before {cfg : PipelineConfig}
   simp only [Option.some.injEq, ArrivalMark.attempt.injEq] at same
   exact apartIds R' held row rowRead same.symm
 
-/-- Across invocations, an outcome follows its record only to the same notice. Take a read of an
+/-- Across invocations, an outcome follows its record only to the same ticket. Take a read of an
 `Arrivals` in an earlier invocation (`s₀`) that had the run write the row `R` of the outcome of the
 `place`-th notice flow code sent the task of `key`, and the record of the current invocation, whose
 mark at the place of an `Arrivals` of the same flow call and number is that of `R`. When that
 `Arrivals` gives the outcome from its record and still follows it, the notice flow code sent in the
-current invocation has, in the task's notices log, the number that the notice of the earlier
-invocation had as the row was written (`noticeMark`). A log keeps its rows across invocations, and a
-number is a notice's place among the notices the log holds: it is the same notice, sent again with
-its id to a task the resume skipped, whose outcome the log decided once and for good
-(`Notices.Reachable.outcome_final`). -/
+current invocation has the ticket that the notice of the earlier invocation had as the row was
+written (`noticeMark`). A log keeps its rows across invocations, and a number is a notice's place
+among the notices the log holds: it is the same notice, sent again with its id to a task the resume
+skipped, whose outcome the log decided once and for good (`Notices.Reachable.outcome_final`). A
+refusal is the outcome itself (`Reachable.refusal_read_before`). -/
 theorem Reachable.outcome_read_before {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s)
     {a : Arrivals} (mem : a ∈ s.driver.arrivalsMade) (opened : a.state = .«open») (follows : a.follows = true)
@@ -1342,7 +1352,7 @@ theorem Reachable.outcome_read_before {cfg : PipelineConfig} {began : PipelineSt
         cfg.arrivalsFormat).drop (s₀.arrivals.rows cfg.arrivalsFormat).length)
     (sameItem : R.item = outcomeItem key place)
     (placed : (marksOf (began.arrivals.rows cfg.arrivalsFormat) a.call.id a.number)[a.taken.length]? = some R.mark) :
-    ∃ n, s₀.noticeMark key place = some (.notice n) ∧ s.noticeMark key place = some (.notice n) := by
+    ∃ t, s₀.noticeMark key place = some (.notice t) ∧ s.noticeMark key place = some (.notice t) := by
   obtain ⟨_, cases⟩ := h.arrivals_take_outcome mem opened follows at_ sourced
   have marks := h.arrivalsKept.marks a mem
   rw [h.records_began.1, h.records_began.2] at marks
@@ -2146,6 +2156,111 @@ theorem Reachable.closeStuck_arrivals {cfg : PipelineConfig} {began : PipelineSt
   rw [keyIs] at opened
   exact opened
 
+/-! ## The outcome of a refused notice follows the record -/
+
+/-- The `place`-th notice flow code sent the task of `key` in the invocation is marked with its
+ticket, once it has one: its number in the task's notices log, or its refusal. -/
+theorem noticeMark_ticket {s : PipelineState} {key : Key} {place : Nat} {note : FlowNotice}
+    (at_ : (s.notesTo key)[place]? = some note) : s.noticeMark key place = note.ticket.map .notice := by
+  unfold noticeMark
+  rw [at_]
+  rfl
+
+/-- The notice the mark of an outcome names by a refusal is one flow code sent the task of `key` in the
+invocation, as the `place`-th, which got that refusal as it was sent: the run knows its outcome as that
+refusal (`knownOutcome`), which flow code reads (`SentNotice.outcome`). -/
+theorem noticeMark_refused {cfg : PipelineConfig} {s : PipelineState} {key : Key} {place : Nat}
+    {r : NoticeRefusal} (marked : s.noticeMark key place = some (.notice (.error r))) :
+    ∃ i note, s.notes[i]? = some note ∧ note.key = key ∧ s.noticePlace i = place
+      ∧ note.ticket = some (.error r) ∧ s.knownOutcome cfg i = some (.refused r) := by
+  cases at_ : (s.notesTo key)[place]? with
+  | none =>
+    unfold noticeMark at marked
+    rw [at_] at marked
+    cases marked
+  | some note =>
+    rw [noticeMark_ticket at_] at marked
+    have refused : note.ticket = some (.error r) := by
+      cases ticketed : note.ticket with
+      | none => rw [ticketed] at marked; cases marked
+      | some t =>
+        rw [ticketed] at marked
+        simp only [Option.map_some, Option.some.injEq, ArrivalMark.notice.injEq] at marked
+        rw [marked]
+    obtain ⟨i, held, keyIs, count⟩ := notesTo_handle at_
+    refine ⟨i, note, held, keyIs, by unfold noticePlace; rw [held]; exact count, refused, ?_⟩
+    unfold knownOutcome
+    rw [held]
+    simp [refused, Notices.outcome]
+
+/-- An `Arrivals` that follows its record takes the outcome of a refused notice from it, at once. Of an
+`Arrivals` that follows its record, where the record names the outcome of the `place`-th notice flow
+code sent the task of `key` at its place and marks it with the refusal `r`, when the flow code had
+added that outcome as a source by then (`offers`, flow code's determinism) and the notice it sent as
+the `place`-th got the refusal `r` as it was sent: the run knows that outcome once the notice got
+its refusal, so it gave it (`Reachable.outcomes_given`), and when the flow code asks the `Arrivals` for its next
+item, it gives that outcome and still follows its record. A refused notice so keeps the record's
+order as a result of a task the resume skipped does. -/
+theorem Reachable.arrivals_take_refused {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
+    {s : PipelineState} (h : Reachable cfg began ids s)
+    {a : Arrivals} (mem : a ∈ s.driver.arrivalsMade) (opened : a.state = .«open») (follows : a.follows = true)
+    {key : Key} {place : Nat} (at_ : a.oracle[a.taken.length]? = some (outcomeItem key place))
+    (sourced : s.driver.offers a (outcomeItem key place) = true)
+    {r : NoticeRefusal} (marked : a.markAt = some (.notice (.error r)))
+    {note : FlowNotice} (sent : (s.notesTo key)[place]? = some note) (refused : note.ticket = some (.error r)) :
+    (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).2 = .item (outcomeItem key place)
+      ∧ (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).1.arrivalsOf a.id
+        = some { a with taken := a.taken ++ [outcomeItem key place], follows := true, waiting := false } := by
+  have now : s.noticeMark key place = some (.notice (.error r)) := by
+    rw [noticeMark_ticket sent, refused]
+    rfl
+  obtain ⟨i, held, inNotes, keyIs, placeIs, _, known⟩ := noticeMark_refused (cfg := cfg) now
+  have given : outcomeItem key place ∈ s.driver.gave := by
+    have := h.outcomes_given i held inNotes (by rw [known]; rfl)
+    rwa [keyIs, placeIs] at this
+  rcases (h.arrivals_take_outcome mem opened follows at_ sourced).2 with ⟨gives, after, _⟩ | ⟨_, _, ungiven⟩ | ⟨_, _, other⟩
+  · exact ⟨gives, after⟩
+  · exact absurd given ungiven
+  · exact absurd ⟨by rw [marked]; rfl, by rw [now, marked]⟩ other
+
+/-- Across invocations, a refused notice gives the flow code the refusal it gave before. Take a read of
+an `Arrivals` in an earlier invocation (`s₀`) that had the run write the row `R` of the outcome of the
+`place`-th notice flow code sent the task of `key`, marked with the refusal `r`, and the record of the
+current invocation, whose mark at the place of an `Arrivals` of the same flow call and number is that
+of `R`. When that `Arrivals` gives the outcome from its record and still follows it, the notice flow
+code sent as the `place`-th in each invocation got the refusal `r` as it was sent, and the run knows its
+outcome as that refusal in both (`knownOutcome`): the flow code reads what it read before. -/
+theorem Reachable.refusal_read_before {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
+    {s : PipelineState} (h : Reachable cfg began ids s)
+    {a : Arrivals} (mem : a ∈ s.driver.arrivalsMade) (opened : a.state = .«open») (follows : a.follows = true)
+    {key : Key} {place : Nat} (at_ : a.oracle[a.taken.length]? = some (outcomeItem key place))
+    (sourced : s.driver.offers a (outcomeItem key place) = true)
+    (gives : (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).2 = .item (outcomeItem key place))
+    (still : ∀ b, (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).1.arrivalsOf a.id = some b → b.follows = true)
+    {began₀ : PipelineState} {ids₀ : List Task} {s₀ : PipelineState} (h₀ : Reachable cfg began₀ ids₀ s₀)
+    (env₀ : PipelineEnv) (call₀ : FlowCallPath) (id₀ : Nat) {R : ArrivalRow}
+    (written : R ∈ ((s₀.drive cfg env₀ (s₀.driver.nextArrival (s₀.arrivalsEnv cfg) call₀ id₀).1).arrivals.rows
+        cfg.arrivalsFormat).drop (s₀.arrivals.rows cfg.arrivalsFormat).length)
+    (sameItem : R.item = outcomeItem key place)
+    (placed : (marksOf (began.arrivals.rows cfg.arrivalsFormat) a.call.id a.number)[a.taken.length]? = some R.mark)
+    {r : NoticeRefusal} (refusal : R.mark = some (.notice (.error r))) :
+    (∃ i note, s₀.notes[i]? = some note ∧ note.key = key ∧ s₀.noticePlace i = place
+      ∧ note.ticket = some (.error r) ∧ s₀.knownOutcome cfg i = some (.refused r))
+    ∧ (∃ i note, s.notes[i]? = some note ∧ note.key = key ∧ s.noticePlace i = place
+      ∧ note.ticket = some (.error r) ∧ s.knownOutcome cfg i = some (.refused r)) := by
+  obtain ⟨t, before, now⟩ := h.outcome_read_before mem opened follows at_ sourced gives still h₀ env₀ call₀ id₀
+    written sameItem placed
+  have named : s₀.noticeMark key place = R.mark := by
+    have := h₀.arrivals_marked env₀ call₀ id₀ R written
+    rw [sameItem] at this
+    exact this.symm
+  have isT : t = .error r := by
+    rw [named, refusal] at before
+    simp only [Option.some.injEq, ArrivalMark.notice.injEq] at before
+    exact before.symm
+  rw [isT] at now
+  exact ⟨noticeMark_refused (by rw [named, refusal]), noticeMark_refused now⟩
+
 end PipelineState
 
 /-- info: 'Contraagent.PipelineState.Reachable.record_taken' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -2191,5 +2306,13 @@ end PipelineState
 /-- info: 'Contraagent.PipelineState.Reachable.closeStuck_arrivals' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms PipelineState.Reachable.closeStuck_arrivals
+
+/-- info: 'Contraagent.PipelineState.Reachable.arrivals_take_refused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms PipelineState.Reachable.arrivals_take_refused
+
+/-- info: 'Contraagent.PipelineState.Reachable.refusal_read_before' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms PipelineState.Reachable.refusal_read_before
 
 end Contraagent

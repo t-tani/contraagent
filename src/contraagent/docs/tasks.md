@@ -1681,7 +1681,7 @@ flow call and its number among the `Arrivals` that flow call created. Each line 
 at its place: the task's key, the row's number, the result, the outcome of a notice, a question or
 a deadline, and the attempt the result is of (the `attempt_id` of the attempt's journal row), the
 life of the task's emitted rows the row or the question is in, the number of the notice in the
-task's notices log, or the deadline's number. It is on disk
+task's notices log or the refusal it got as it was sent, or the deadline's number. It is on disk
 before the item reaches the flow code. A resume reads the log once as
 it starts, and gives each `Arrivals` of the same flow call and number its record.
 
@@ -1693,9 +1693,11 @@ task gives the rows and the result of the attempt the run recorded of it, so eac
 code is given while the `Arrivals` follows the record is the item of the same attempt, or of the
 same life, as the one it was given before: the flow code reads what it read before and takes the same path, and the tasks it
 creates from the items have the same params and are skipped in turn. An outcome comes from the
-record once the run gave it and the notice is the one the record names: a notice with an id that
-flow code sends again to a task the resume skips is the recorded notice of that id, whose outcome
-does not change.
+record once the run gave it and the notice has the number or the refusal the record names: a
+notice with an id that flow code sends again to a task the resume skips is the recorded notice of
+that id, whose outcome does not change, and a refusal is the outcome itself. The run knows a
+refusal as soon as the notice gets it, so the outcome of a notice refused as the record names
+comes at its recorded place then, whatever order the other items arrive in on the resume.
 
 A deadline is named by the id of the flow call that made it and its number among the deadlines
 that flow call made, from 0. A resume reads `deadlines.jsonl` as it starts, and a deadline made
@@ -1711,8 +1713,12 @@ record when its task runs again, since what the task emits is then new, but for 
 carried from the life the record names, a copy of the recorded row; when it is a row past
 those the skipped attempt emitted; when the task the resume skips gives another attempt, or
 another life, than the one the record names, as when a later invocation ran it again; or when
-the flow code did not add its source by then. An `Arrivals` that waits for a recorded item of a
-task that runs again goes on as soon as the task starts. In the
+the flow code did not add its source by then. An outcome cannot come from the record once the
+run gave it with another number or another refusal than the record names. A notice with no id is
+a new notice each time: sent again to a task the resume skips, it is refused `ended`, so its
+outcome comes from the record only when the record names that refusal. A notice to a task that runs again that is not refused gets a new number, in
+the task's new life. An `Arrivals` that waits for a recorded item of a task that runs again goes
+on as soon as the task starts. In the
 race, the attempt that won is skipped, and the resume takes it again; the attempt that lost was
 cancelled, and the resume does not start it. In the quorum, a survey cancelled before its end
 is not started again: the resume gives the rows it emitted, then its cancel, and follows the record.
@@ -1841,7 +1847,8 @@ notice gives the notice an id, and takes on a resume the path it took. The journ
 attempt names the life of the task's notices it belongs to (`notices_life`), in which these
 ids take effect, and says whether flow code sent that life a notice (`notified`), which the
 monitor shows. An `Arrivals` that follows its record on a resume gives an outcome from the
-record while the notice is the one the record names, by its number in the notices log. A task
+record while the notice has the number in the notices log, or the refusal, that the record
+names. A task
 that a resume runs again for another reason begins a new life, which is handed every notice a
 person sent the task before, in the order sent, and no notice of flow code from an earlier
 life: the flow code that runs again sends its own, and each is a new notice of the new life.

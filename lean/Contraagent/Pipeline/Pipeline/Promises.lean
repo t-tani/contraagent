@@ -40,7 +40,8 @@ The promises:
   outcomes of notices, is recorded in one order, and a resume that follows the record gives it in
   that order (`arrivals_recorded`): it can always take the record's next item, or waits for the
   item's task (`resume_takes_record`), and the item is of the attempt the resume skipped on
-  (`resume_same_attempt`).
+  (`resume_same_attempt`); the outcome of a notice refused as the record marks it is taken from the
+  record at once, and flow code reads that refusal again (`resume_takes_refused`).
 - Emitted rows are on disk before flow code gets them (`rows_on_disk`), numbered 0, 1, … in each
   life of each key (`rows_numbered`), and the rows of a life that an end cut are carried into the
   next life at the same numbers (`rows_carried`), which reach flow code again on a resume that
@@ -574,6 +575,33 @@ theorem resume_same_attempt {cfg : PipelineConfig}
 /-- info: 'Contraagent.PipelineState.Promises.resume_same_attempt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms resume_same_attempt
+
+/-- A resume that follows its record takes the outcome of a refused notice from it, at once, and flow
+code reads the same refusal. Of an `Arrivals` that follows its record, whose next recorded item is the
+outcome of the `place`-th notice flow code sent the task of `key`, which the record marks with the
+refusal `r`, when flow code added that outcome as a source (`offers`, flow code's determinism) and the
+notice it sent as the `place`-th got the refusal `r` as it was sent: the `Arrivals` gives that outcome
+and still follows its record (`Reachable.arrivals_take_refused`), and the run knows the outcome of that
+notice as the refusal `r`, which flow code reads (`noticeMark_refused`). -/
+theorem resume_takes_refused {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
+    {s : PipelineState} (h : Reachable cfg began ids s)
+    {a : Arrivals} (mem : a ∈ s.driver.arrivalsMade) (opened : a.state = .«open») (follows : a.follows = true)
+    {key : Key} {place : Nat} (at_ : a.oracle[a.taken.length]? = some (outcomeItem key place))
+    (sourced : s.driver.offers a (outcomeItem key place) = true)
+    {r : NoticeRefusal} (marked : a.markAt = some (.notice (.error r)))
+    {note : FlowNotice} (sent : (s.notesTo key)[place]? = some note) (refused : note.ticket = some (.error r)) :
+    (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).2 = .item (outcomeItem key place)
+      ∧ (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).1.arrivalsOf a.id
+        = some { a with taken := a.taken ++ [outcomeItem key place], follows := true, waiting := false }
+      ∧ ∃ i note, s.notes[i]? = some note ∧ note.key = key ∧ s.noticePlace i = place
+        ∧ s.knownOutcome cfg i = some (.refused r) := by
+  obtain ⟨gives, after⟩ := h.arrivals_take_refused mem opened follows at_ sourced marked sent refused
+  obtain ⟨i, note', held, keyIs, placeIs, _, known⟩ :=
+    noticeMark_refused (cfg := cfg) (s := s) (by rw [noticeMark_ticket sent, refused]; rfl)
+  exact ⟨gives, after, i, note', held, keyIs, placeIs, known⟩
+/-- info: 'Contraagent.PipelineState.Promises.resume_takes_refused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms resume_takes_refused
 
 /-! ## Emitted rows -/
 

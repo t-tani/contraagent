@@ -319,6 +319,7 @@ def test_the_arrivals_log_holds_questions_and_deadlines_and_a_reader_skips_other
         ArrivalRow("0", 0, 0, ArrivalItem("a", ask=1), 2),
         ArrivalRow("0", 0, 1, ArrivalItem("", deadline=("0.1", 3)), DeadlineMark(3)),
         ArrivalRow("0", 0, 2, ArrivalItem("a", notice=0), NoticeMark(4)),
+        ArrivalRow("0", 0, 3, ArrivalItem("a", notice=1), NoticeMark("ended")),  # a refused notice
     ]
     for row in rows:
         arrivals_log.append(log, row)
@@ -329,10 +330,11 @@ def test_the_arrivals_log_holds_questions_and_deadlines_and_a_reader_skips_other
         {"call": "0", "arrivals": 0, "place": 3, "key": "", "row": None, "mark": None},  # a result of no task
         {"call": "0", "arrivals": 0, "place": 3, "key": "a", "row": None, "mark": {"deadline": 0, "notice": 1}},
         {"call": "0", "arrivals": 0, "place": 3, "key": "a", "row": None, "mark": {"later": 1}},
+        {"call": "0", "arrivals": 0, "place": 3, "key": "a", "row": None, "notice": 1, "mark": {"notice": "late"}},  # no refusal
     ]
     files.append_lines(log, [json.dumps(row) for row in other])
     read = arrivals_log.read(log)
-    assert read.rows == rows and read.unread == [4, 5, 6, 7, 8, 9]
+    assert read.rows == rows and read.unread == [5, 6, 7, 8, 9, 10, 11]
     assert arrivals_log.record_of(read.rows, "0", 0)[1] == RecordedArrival(ArrivalItem("", deadline=("0.1", 3)), DeadlineMark(3))
 
 

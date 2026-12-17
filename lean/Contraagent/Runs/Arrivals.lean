@@ -1,3 +1,5 @@
+import Contraagent.Runs.Notices
+
 /-!
 # The record of the order in which an `Arrivals` gave its items
 
@@ -12,8 +14,8 @@ An `Arrivals` is named by the id of the flow call that created it and by its num
 and its code creates its `Arrivals` in the same order. An `Arrivals` that follows its record writes
 nothing; once it stops following it, it writes a row for each item it gives, with the item's place
 and its mark, before the item reaches the flow code: the attempt of a result, the life of a row or of
-a question, the notice an outcome is of, by its number in the task's notices log, and the number of a
-deadline. A reader applies
+a question, the ticket of the notice an outcome is of (its number in the task's notices log, or the
+refusal it got as it was sent), and the number of a deadline. A reader applies
 the rows of one `Arrivals` in order, each cutting the record to its place and then appending its
 item (`recordOf`) and its mark (`marksOf`): an invocation that followed the record for a while and
 then diverged keeps the record's items before the divergence. A row whose place is past the
@@ -51,15 +53,18 @@ structure ArrivalItem where
   deadline : Option (String × Nat) := none
   deriving DecidableEq, Repr
 
+deriving instance DecidableEq for Except
+
 /-- What an item of an `Arrivals` is of (`ArrivalRow.mark`): of a result, the attempt, by the id of
 the journal row of its attempt (`JournalRow.attemptId`, a string); of a row or a question, the life of
 the task's emitted rows it is in (a number), which names the question with its number; of an outcome,
-the notice, by its number in the task's notices log (`notice`); of a deadline, its number among the
-deadlines its flow call made (`deadline`). -/
+the ticket of the notice (`notice`, `NoticeTicket`): its number in the task's notices log, or the
+refusal it got as it was sent, which is its outcome; of a deadline, its number among the deadlines its
+flow call made (`deadline`). -/
 inductive ArrivalMark where
   | attempt (id : String)
   | life (number : Nat)
-  | notice (number : Nat)
+  | notice (ticket : NoticeTicket)
   | deadline (number : Nat)
   deriving DecidableEq, Repr
 

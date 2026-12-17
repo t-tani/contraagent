@@ -727,9 +727,12 @@ class CancelsLogRow(RecordModel):
 
 
 class NoticeMarked(RecordModel):
-    """The mark of the outcome of a notice in the arrivals log: the notice it is of."""
+    """The mark of the outcome of a notice in the arrivals log: the ticket of the notice it is of."""
 
-    notice: int = Field(ge=0, description="the number of the notice in its task's notices log, from 0")
+    notice: Annotated[int, Field(ge=0)] | NoticeRefusal = Field(
+        description="the number of the notice in its task's notices log, from 0, or the refusal it got as it was sent, "
+        f"which is its outcome ({_NOTICE_REFUSALS})"
+    )
 
 
 class DeadlineMarked(RecordModel):
@@ -781,10 +784,11 @@ class ArrivalsLogRow(RecordModel):
     mark: str | Annotated[int, Field(ge=0)] | NoticeMarked | DeadlineMarked | None = Field(
         description="what the item is of: of a result, the `attempt_id` of the journal row the run made of its attempt (of "
         "a task a resume skipped, of its last journal row), a string; of a row or a question, the life of the task's "
-        'emitted rows it is in, a number; of an outcome, the number of its notice in the task\'s notices log, as `{"notice": '
-        'n}`; of a deadline, its number, as `{"deadline": n}`; null when the run knew none. A resume takes the item from '
-        "the record only when the task it skips gives that attempt, or that life, an outcome once the run gave it and "
-        "marks that notice, and a deadline once the run gave it or as the record names it",
+        "emitted rows it is in, a number; of an outcome, the ticket of its notice: its number in the task's notices log, "
+        'as `{"notice": n}`, or the refusal it got as it was sent, as `{"notice": "ended"}`; of a deadline, its number, '
+        'as `{"deadline": n}`; null when the run knew none. A resume takes the item from the record only when the task it '
+        "skips gives that attempt, or that life, an outcome once the run gave it and its notice has that ticket, and a "
+        "deadline once the run gave it or as the record names it",
     )
     at: str = Field(description="when the line was written, in ISO 8601")
 

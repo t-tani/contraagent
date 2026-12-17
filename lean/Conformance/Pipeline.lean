@@ -388,14 +388,16 @@ def markCode : Option ArrivalMark → Option (Nat × String × Nat)
   | none => none
   | some (.attempt id) => some (0, id, 0)
   | some (.life n) => some (1, "", n)
-  | some (.notice n) => some (2, "", n)
+  | some (.notice (.ok n)) => some (2, "", n)
+  | some (.notice (.error r)) => some (4, "", refusalCode r)
   | some (.deadline n) => some (3, "", n)
 
 def markOfCode : Option (Nat × String × Nat) → Option ArrivalMark
   | none => none
   | some (0, id, _) => some (.attempt id)
   | some (1, _, n) => some (.life n)
-  | some (2, _, n) => some (.notice n)
+  | some (2, _, n) => some (.notice (.ok n))
+  | some (4, _, r) => some (.notice (.error (refusalOfCode r)))
   | some (_, _, n) => some (.deadline n)
 
 instance : Numbers ArrivalRow :=
@@ -406,7 +408,8 @@ instance : Numbers ArrivalRow :=
       { call, arrivals, place, item := { key, row, notice, ask, deadline }, mark := markOfCode mark })
     fun r => by
       rcases r with ⟨_, _, _, ⟨_, _, _, _, _⟩, mark⟩
-      rcases mark with _ | (_ | _ | _ | _) <;> rfl
+      rcases mark with _ | (_ | _ | (r | _) | _) <;> try rfl
+      cases r <;> rfl
 
 instance : Numbers DeadlineRow :=
   Numbers.via (fun r => (r.call, r.number, r.time)) (fun (call, number, time) => { call, number, time }) fun _ => rfl

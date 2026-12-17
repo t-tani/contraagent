@@ -465,7 +465,7 @@ def item_json(item: Any) -> dict[str, Any]:
 def mark_json(mark: Any) -> Any:
     """A mark as the player writes it (`Conformance.Flow.markJson`)."""
     if isinstance(mark, arrivals_log.NoticeMark):
-        return {"notice": mark.number}
+        return {"notice": mark.ticket}
     if isinstance(mark, arrivals_log.DeadlineMark):
         return {"deadline": mark.number}
     return mark
