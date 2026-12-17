@@ -18,9 +18,24 @@ import {
   passLabel,
   priorityText,
   priorityTip,
+  modelSwitch,
   taskStatusLabel,
   waitCause,
 } from '../words/index.js';
+import { correctionCount } from './filters.js';
+
+/**
+ * A task done after more than one try, in the words of its detail: corrections, a model switch
+ * ("Done after 1 correction", "Done after a model switch"); '' for a task done at once. A task
+ * done after failed attempts has its own outcome, `recovered`.
+ */
+function doneAfter(t: TaskRow): string {
+  const last = t.tries[t.tries.length - 1];
+  if (!last) return '';
+  const n = correctionCount(last);
+  if (n) return n === 1 ? msg('Done after 1 correction') : msg(str`Done after ${n} corrections`);
+  return modelSwitch(last.hops, null, last.skipped_hops) ? msg('Done after a model switch') : '';
+}
 
 export interface TaskColumnsContext {
   /** The run id: paths in a cause are shown relative to it. */
@@ -95,11 +110,14 @@ export function taskColumns(ctx: TaskColumnsContext): DataColumn<TaskRow>[] {
         const why = cause(t, ctx);
         const tip = t.outcome === 'waiting' && t.deferred ? deferredTip(t.deferredCause) || t.deferred : '';
         // A task done is most of a run: its word recedes, and the marks and colours are for the others.
-        const word = taskStatusLabel(t.outcome, ctx.live && !t.deferred);
+        // A task done after corrections or a model switch reads as one done after retrying does, which the overview counts with them.
+        const after = t.outcome === 'done' ? doneAfter(t) : '';
+        const word = after || taskStatusLabel(t.outcome, ctx.live && !t.deferred);
+        const shown = after ? 'recovered' : t.outcome;
         const status =
-          t.outcome === 'done'
+          shown === 'done'
             ? html`<span class="quiet">${word}</span>`
-            : pill({ text: word, tone: outcomeTone(t.outcome), mark: outcomeMark(t.outcome), title: t.last_stop });
+            : pill({ text: word, tone: outcomeTone(shown), mark: outcomeMark(shown), title: t.last_stop });
         return html`${status}${why ? html`<span class="cause" title=${tip || nothing}>${why}</span>` : nothing}`;
       },
     },

@@ -1,28 +1,27 @@
 import { runRelative } from '@contraagent/api';
 // How a round is named and explained to the reader (render time: msg()).
 import { msg, str } from '@lit/localize';
-import { facts } from './format.js';
 import { attemptLabel } from './attempts.js';
 import { stopLabel } from './stop.js';
 import type { RoundInfo } from '../core/events.js';
 
 /**
- * "Attempt 1", "Correction round 1", "Model switch", "Answer round 1"; with more than one
- * attempt, "Attempt 2 | correction round 1", "Attempt 2 | model switch" and "Attempt 2 |
- * answer round 1". `name` is the name of the round's attempt (`attemptNames`: "Attempt 1 |
- * resumed run" in a resumed run).
+ * A round's name, as a round, never as its attempt: "First round", "Correction round 1", "Model
+ * switch", "Answer round 1"; with more than one attempt, after its attempt's name: "Attempt 2,
+ * first round", "Attempt 2, correction round 1". `name` is the name of the round's attempt
+ * (`attemptNames`: "Attempt 1, resumed run" in a resumed run).
  */
 export function roundLabel(r: RoundInfo, tries: number, name = attemptLabel(r.tryNo - 1)): string {
   if (tries > 1) {
-    if (r.answerNo) return facts(name, msg(str`answer round ${r.answerNo}`));
-    if (r.fixupNo) return facts(name, msg(str`correction round ${r.fixupNo}`));
-    if (r.hopNo) return facts(name, msg('model switch'));
-    return name;
+    if (r.answerNo) return msg(str`${name}, answer round ${r.answerNo}`);
+    if (r.fixupNo) return msg(str`${name}, correction round ${r.fixupNo}`);
+    if (r.hopNo) return msg(str`${name}, model switch`);
+    return msg(str`${name}, first round`);
   }
   if (r.answerNo) return msg(str`Answer round ${r.answerNo}`);
   if (r.fixupNo) return msg(str`Correction round ${r.fixupNo}`);
   if (r.hopNo) return msg('Model switch');
-  return attemptLabel(0);
+  return msg('First round');
 }
 
 /** One phrase on what this round was, for its prompt's heading; `resumed`: its attempt is the first of a resumed run. */
