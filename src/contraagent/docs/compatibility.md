@@ -35,6 +35,9 @@ change. The version is `MAJOR.MINOR.PATCH` ([SemVer](https://semver.org)).
 - **The hub's protocol**: what relays send a hub, the OpenAPI document
   `contraagent hub --openapi PATH` writes. A hub is upgraded before its relays
   ([Operating a hub](hub-operations.md)).
+- **The Lean specification**: the names of the Lake package in the repository's `lean/`
+  folder that [the Lean specification](#the-lean-specification) lists, with the statement of
+  each theorem and the definition of each assumption.
 
 `contraagent docs --path` prints where these documents are; `schemas/` holds the
 JSON Schemas, and the documentation site serves them under `/schemas/`.
@@ -153,7 +156,10 @@ last run.
 | the spend (`spend.jsonl`) | not taken over: the new run's spend log, and the run spend cap over it, start from nothing |
 | `launches.jsonl`, `streams/`, `plan.jsonl`, `flow_calls.jsonl`, `deferred.jsonl`, `rests.jsonl`, `services.jsonl`, `workers.jsonl`, `remote/`, `cursor.json` | not taken over: they stay in the earlier run directory |
 
-The working directory is not copied: the new run works in it as it is, as a resume does.
+The working directory is not copied: the new run works in it as it is, as a resume does. The
+promise `taken_over` of [the Lean specification](#the-lean-specification) states the same, and
+proves that each promise that speaks of a resume holds on every chain of resumes and runs that
+resume from another.
 
 ## Run formats and schemas
 
@@ -194,3 +200,122 @@ This release writes run format 2 and reads run formats 1 and 2. A `run.json` wit
   every run format the release reads. From 1.0, a release reads every run format
   that the releases of its major version wrote. A release that writes a new run
   format, or stops reading one, says so in `CHANGELOG.md`.
+
+## The Lean specification
+
+The repository's `lean/` folder is a Lake package, `contraagent`. It states in Lean 4 what a
+run of `Pipeline.run_async` promises flow code, and proves it. Another Lake project can
+require it and prove its own theorems from those promises. Such a theorem then rests on
+contraagent's proofs, and a release that changes a promise it uses fails its build.
+
+Require the package at the tag of the release that the pipeline runs on. The tag is the
+version that `contraagent --version` prints, and the package is in the `lean` folder of the
+repository:
+
+::code{file="examples/lean/lakefile.toml"}
+
+In a `lakefile.lean`, the same line is
+`require contraagent from git "https://github.com/t-tani/contraagent" @ "0.15.0" / "lean"`.
+The project's `lean-toolchain` names the Lean that `lean/lean-toolchain` names at that tag:
+Lake builds a dependency with the project's own Lean, and the proofs are checked with that
+Lean only. A theorem of the project imports one module, `Contraagent`, and takes a state that
+an invocation of a run reaches (`PipelineState.Reachable`), and the assumptions that the
+promises it uses name:
+
+::code{file="examples/lean/Downstream.lean"}
+
+The repository's `lean/Contraagent/Pipeline/Pipeline/Promises.lean` states each promise and
+each assumption, and its `lean/README.md` says each one in words ("What flow code may rely
+on"). A resume begins an invocation of the same run, or the first invocation of a run that
+resumes from it (`PipelineState.resume` with `taken`), so each promise holds on a chain of
+runs of any length, each of which resumes from the one before (`taken_over`,
+`taken_result_final`). The first build clones the repository, about 60 MB, and compiles the
+126 modules of the package's library that `Contraagent` imports, of its 174: about a minute
+and a half on 12 cores, and about 150 MB of build files, which later builds reuse.
+
+These are the package's public names. The first is the module to import, and each other is
+a declaration by its full name:
+
+```text
+Contraagent
+Contraagent.PipelineConfig
+Contraagent.PipelineEnv
+Contraagent.PipelineState
+Contraagent.PipelineState.initial
+Contraagent.PipelineState.Reachable
+Contraagent.PipelineState.Invocations
+Contraagent.PipelineState.resume
+Contraagent.PipelineState.driver
+Contraagent.PipelineState.noticesOf
+Contraagent.PipelineState.emittedOf
+Contraagent.PipelineState.cancelOf
+Contraagent.PipelineState.spendOf
+Contraagent.PipelineState.arrivals
+Contraagent.PipelineState.lastRows
+Contraagent.PipelineState.outcomeOf
+Contraagent.PipelineState.knownOutcome
+Contraagent.recordOf
+Contraagent.FlowDriverState.resultsOf
+Contraagent.FlowDriverState.rowsGiven
+Contraagent.IdsApart
+Contraagent.LocalGroupStops
+Contraagent.MeteredTrue
+Contraagent.ReportsTrue
+Contraagent.Spends
+Contraagent.FlowDecides
+Contraagent.InLaunchGroups
+Contraagent.PipelineState.WaitsOver
+Contraagent.HostPlay.LeaseFacts
+Contraagent.KernelEnforces
+Contraagent.KernelEnforcesActs
+Contraagent.MeasuredAsSeen
+Contraagent.NoOutsideActs
+Contraagent.EgressResolves
+Contraagent.BwrapMounts
+Contraagent.WorkerAsInstalled
+Contraagent.PipelineState.Promises.result_final
+Contraagent.PipelineState.Promises.taken_over
+Contraagent.PipelineState.Promises.taken_result_final
+Contraagent.PipelineState.Promises.resent_unhanded
+Contraagent.PipelineState.Promises.notice_once
+Contraagent.PipelineState.Promises.notice_outcome_true
+Contraagent.PipelineState.Promises.notice_outcome_final
+Contraagent.PipelineState.Promises.notice_decided_at_end
+Contraagent.PipelineState.Promises.python_reading_ends
+Contraagent.PipelineState.Promises.notice_failed_decided
+Contraagent.PipelineState.Promises.notice_outcomes_resumed
+Contraagent.PipelineState.Promises.notice_resent
+Contraagent.PipelineState.Promises.cancel_recorded_first
+Contraagent.PipelineState.Promises.cancel_wins
+Contraagent.PipelineState.Promises.cancel_stopped
+Contraagent.PipelineState.Promises.cancel_final
+Contraagent.PipelineState.Promises.stopped_no_cancel
+Contraagent.PipelineState.Promises.arrivals_recorded
+Contraagent.PipelineState.Promises.resume_takes_record
+Contraagent.PipelineState.Promises.resume_same_attempt
+Contraagent.PipelineState.Promises.resume_takes_refused
+Contraagent.PipelineState.Promises.rows_on_disk
+Contraagent.PipelineState.Promises.rows_numbered
+Contraagent.PipelineState.Promises.rows_carried
+Contraagent.PipelineState.Promises.carried_reread
+Contraagent.PipelineState.Promises.spend_recorded
+Contraagent.PipelineState.Promises.launch_cost
+Contraagent.PipelineState.Promises.run_spend_bounded
+Contraagent.PipelineState.Promises.reportsTrue_charged
+Contraagent.PipelineState.Promises.flat_rate_charged
+Contraagent.PipelineState.Promises.money_caps_refuse
+Contraagent.PipelineState.Promises.runner_stops
+Contraagent.PipelineState.Promises.one_live_attempt
+Contraagent.PipelineState.Promises.resume_waits_lost
+Contraagent.PipelineState.Promises.confined_within
+Contraagent.PipelineState.Promises.confined_apart_worker
+Contraagent.PipelineState.Promises.unconfined_refused
+Contraagent.PipelineState.Promises.answer_one_question
+Contraagent.PipelineState.Promises.no_wait_left
+```
+
+A theorem's statement and an assumption's definition name other definitions of the package,
+and those are public with them: a change of one is a change of the statement. Only a release that
+[may break the public API](#versions) removes or renames a public name or changes a statement,
+and `CHANGELOG.md` says so. A patch release changes none of them, and any release may add a
+name or a promise.

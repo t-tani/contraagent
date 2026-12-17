@@ -137,7 +137,7 @@ and the [documentation site](https://t-tani.github.io/contraagent/) print the qu
 - [Workers: coding agents on another host](workers.md): a kind's launches on another host or in a container, the queue and the checks staying here: starting a worker, what goes and what comes back, what it does not do yet, and what keeps this host apart.
 - [Many hosts: the hub](hub.md): every host's runs in one monitor: `contraagent hub` and `contraagent relay`.
 - [Operating a hub](hub-operations.md): set up with compose, connect hosts, tokens, retention, backups, upgrades, troubleshooting.
-- [Compatibility](compatibility.md): what is public, what a release may change, deprecation, every file of a run directory and which are public, what a run that resumes from another takes over, and the formats and JSON Schemas of the files a run writes and of the config file.
+- [Compatibility](compatibility.md): what is public, what a release may change, deprecation, every file of a run directory and which are public, what a run that resumes from another takes over, the formats and JSON Schemas of the files a run writes and of the config file, and the Lean specification as a package that a Lean project requires to prove its own theorems from a run's promises.
 - [Upgrading from 0.14 to 0.15](upgrading.md): each change a pipeline written for 0.14 makes or must know, as the 0.14 form and the 0.15 form, the steps for a pipeline in production, and how to check the upgrade.
 
 `examples/tutorial/` is the tutorial's pipeline, finished. `examples/demo/` is a whole pipeline (its tasks, plugin, config, a test, and a
