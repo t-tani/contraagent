@@ -157,8 +157,9 @@ theorem canary_covers {f : List Mechanism} {i : ConfineInput} {tree : HostPath} 
       simp [Plan.probe, ConfineInput.plan, ConfineInput.rules]
     have sc : ((i.canary tree).plan.probe (i.copy ++ ["l"]) (tree ++ ["p"])).seccomp.isEmpty = false := by
       simp [Plan.probe, ConfineInput.plan, refusedCalls]
-    have ls : ((i.canary tree).plan.probe (i.copy ++ ["l"]) (tree ++ ["p"])).lists.isEmpty = false := by
-      simp [Plan.probe, ConfineInput.plan, ConfineInput.canary]
+    have ls : ((i.canary tree).plan.probe (i.copy ++ ["l"]) (tree ++ ["p"])).rules.any (·.right == .list) = true :=
+      List.any_eq_true.mpr ⟨⟨tree, .list⟩, by
+        simp [Plan.probe, ConfineInput.plan, ConfineInput.rules, ConfineInput.canary], rfl⟩
     cases k <;> simp only [Plan.kinds, ro, rw', fr, eg, rb, ll, sc, ls] <;> decide
   · cases k <;> decide
 

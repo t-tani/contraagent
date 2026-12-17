@@ -48,13 +48,11 @@ the kind, and refuses a kind that names a worker with no `[workers.<name>]` tabl
 
 A kind's confinement lists what its coding agent may read, write and connect to. Whatever
 it does not list does not exist for the agent, and a worker confines each launch of the
-kind to it, with every process the launch starts. It has five keys:
+kind to it, with every process the launch starts. It has six keys:
 
 - `read`: what the agent sees read-only: files of the working directory, patterns as
   `changes` reads them (`"tests/**"`, `"!tests/fixtures/secrets/**"`), and paths of the
-  worker's host, absolute, each at its own path (`"/srv/datasets/news"`). A path of the host
-  after `!` leaves that path out of one shown (`"!/srv/datasets/news/private"`); see
-  [Leave paths of the host out](#leave-paths-of-the-host-out).
+  worker's host, absolute, each at its own path (`"/srv/datasets/news"`).
 - `write`: the directories of the working directory shown writable, relative, with no `..`.
 - `network`: the names a launch may connect to besides those its route uses: a DNS name,
   `*.` and a name for every name under it, or `*` for any name. A name allows HTTPS at port
@@ -64,12 +62,14 @@ kind to it, with every process the launch starts. It has five keys:
   relative path its key names (`{ "vendor/style" = "/opt/libs/style" }`), for a library or a
   dataset that a tool looks for there. No mount is under another, and the agent sees the
   path of the host at its own path too.
+- `hide`: paths of the worker's host left out of those `read` shows
+  (`"/srv/datasets/news/private"`); see [Hide paths of the host](#hide-paths-of-the-host).
 - `add_ons`: `true` to show the coding agent's add-ons on the worker, read-only, where it
   looks for them: the plugins, skills, agent definitions, commands and extensions a user
   installed into the coding agent's own home (see below). It is off by default, as what a
   launch's agent does then depends on the worker's home beside the task's plugin.
 
-`agent_task(..., confinement=Confinement(read=[...], write=[...], network=[...], mount={...}, add_ons=True))`
+`agent_task(..., confinement=Confinement(read=[...], write=[...], network=[...], mount={...}, hide=[...], add_ons=True))`
 declares it, and `[tasks.<kind>.confinement]` in the config outranks the declaration key by key.
 `Confinement()` with no key is the narrowest: the agent sees no file of the working
 directory, writes only its output and connects only to its route's names. A worker's
@@ -79,7 +79,11 @@ a path of the worker's `read` or `offer`, or a path under one, and no other. The
 each path again with its links resolved. A launch fails with the reason when a path it is shown
 is not on the worker's host, is under no path of its `read` and `offer`, or passes through a
 symbolic link below the path of `read` or `offer` that holds it: name the path the link leads
-to, or offer it.
+to, or offer it. No path a launch is shown may hold or lie in the directory that holds every
+worker's files under the worker's cache directory (`~/.cache/contraagent/workers`), so a launch
+sees no copy of another launch of any run there. A worker started with another cache directory,
+by another user or with another `XDG_CACHE_HOME`, keeps its files where this worker does not
+look: offer no path that holds them.
 
 A socket under a path a launch is shown lets the launch connect to the process outside that
 listens there, which could then act for it. Before each launch, the worker looks for a socket
@@ -178,51 +182,76 @@ declaration gives each task a directory of its own:
 read = ["/srv/sessions/{unit}"]
 ```
 
-Only a mount's path in the working directory names none, so that the check can compare it
-with `write` and `changes`. A value fills a field only when it is a name of one segment: not
-empty, not dots alone (`.`, `..`), and with no `/`, `\` or control character. A task call whose
-unit or key does not fit a path of its kind's confinement is refused before it launches: by
-`contraagent check` and by `Pipeline.run`, before anything launches, for the tasks the flow
-creates before its first wait, and at the task call for a task an async flow creates later (a
-`ValueError` in that flow call).
+A field is exactly `{unit}`, `{key}` or `{kind}`, with no format spec and no conversion: the
+config refuses `{unit:.2}` and `{unit!r}`. A mount's path in the working directory and a hidden
+path name none, so the check can compare them. A value fills a field only when it is a name of
+one segment: not empty, not dots alone (`.`, `..`), and with no `/`, `\`, control character or
+lone surrogate. No path a value fills in may name a git directory (`.git` in any form some host
+reads as `.git`): its hooks and config would run outside the confinement, and its config may
+hold a token. The run never sends a file in a git directory to a worker, whatever the patterns
+match. A task call whose values do not fit is refused before it launches: by `contraagent
+check` and by `Pipeline.run`, before anything launches, for the tasks the flow creates before
+its first wait, and at the task call for a task an async flow creates later (a `ValueError` in
+that flow call). So is the n-th task under one key (`<key>~n`) when its confinement names its
+key: give it a key of its own with `.options(key=)`.
 
 The part of a path before its first field is its declared parent, and every path a value
 fills in lies under it: `contraagent check` asks that the worker offer the declared parent,
-and refuses one under the run's working directory. The worker shows a filled path only when it
-passes through no symbolic link below the path of its `read` or `offer` that holds it, so a
-link in one task's directory cannot lead to another's. The launch's row of `launches.jsonl`
-holds its confinement with the values filled in. The values are those of the task call, so a
-resume gives a task the same paths again.
+and refuses a path that may be the run's working directory or lie under it once filled in. The
+worker shows a filled path only when it passes through no symbolic link below the path of its
+`read` or `offer` that holds it, so a link in one task's directory cannot lead to another's.
+The launch's row of `launches.jsonl` holds its confinement with the values filled in. The
+values are those of the task call, so a resume gives a task the same paths again.
 
-### Leave paths of the host out
+A value of the task call keeps a path in its place, but it does not say who may see it: the
+flow chooses each unit. When a template keeps the work of different owners apart, take the
+units from your own records, never from what an agent wrote: an agent that names another
+owner's unit in its output would get that owner's directory in the next task.
 
-A path of the host after `!` in `read` leaves that path, and what is under it, out of a path
-of the host that `read` shows. For each path of the host, the nearest path of `read` above it,
-or the path itself, decides, so a path of `read` under one left out is shown again:
+### Hide paths of the host
+
+`hide` leaves paths of the worker's host out of those `read` shows, and a hidden path always
+wins: nothing under it is shown, whatever `read` names. The one way into a hidden path is a
+hole, a path of `read` that is a hidden path and one segment that is exactly a field. It shows
+that one entry of the hidden path, the one the task call's value names:
 
 ```toml
 [tasks.audit.confinement]
-read = ["/srv/project", "!/srv/project/sessions", "/srv/project/sessions/{unit}"]
+read = ["/srv/project", "/srv/project/sessions/{unit}"]
+hide = ["/srv/project/sessions", "/srv/project/.git"]
 ```
 
-This shows the project, but none of its sessions other than the task's own. A path left out
-must be under a path of the host that the same `read` shows. The worker shows such a path one
-entry at a time: each entry of the directory but the one left out, and on the way down to a
-path left out, each entry of each directory on the way. A path left out does not exist for
-the launch, the same as any path the confinement does not list, and Landlock lets the launch
-read nothing in it.
-An entry that is a symbolic link is not shown in a directory the worker shows one entry at a
-time. An entry that appears after the launch starts is not shown either. Unlike a pattern of
-the working directory, which `!` leaves out whatever else matches it, a path of the host
-under one left out is shown again.
+This shows the project but its git directory, and none of its sessions but the task's own. A
+hidden path is a whole path of the host, with no field, under a path that the same `read`
+shows with no field. The config refuses any other path of `read` that a value could fill in to
+show part of a hidden path: a path with a field whose declared parent lies above a hidden path
+or in one, but for a hole, and a hole in a hidden path that holds another hidden path. So a
+value of the task call never decides whether a hidden path is shown. A mount may not show a
+hidden path or a path that holds one.
+
+The worker shows a path that holds a hidden one entry by entry: each entry of the directory but
+the hidden one, and on the way down to a hidden path, each entry of each directory on the way.
+A hidden path does not exist for the launch, the same as any path the confinement does not
+list. The worker finds each hidden path, and each directory on the way to it, by its device
+and inode in the listing of the directory that holds it, so a listing that spells a name
+otherwise (another case, on a file system that folds case) leaves it out all the same. A hidden
+path must be on the worker's host as written; one that is not refuses the launch. An entry that
+is a symbolic link is not shown in a directory the worker shows entry by entry, and an entry
+that appears after the launch starts is not shown either.
+
+Hiding works by path. A hard link to a hidden file, or a bind mount of a hidden directory, at a
+path the launch is shown shows its content again: keep such names out of what a kind shows.
 
 ### Directories above a path of the host
 
 A launch can list each directory above a path of the host its kind shows, up to the path of the
-worker's `read` or `offer` that holds it, and each directory the worker shows one entry at a
-time. Such a directory names only the entries on the way to what the launch is shown, and
-Landlock lets the launch read no file in it. A directory above the path of `read` or `offer` is
-not listed: the launch reaches what is under it by its path alone.
+worker's `read` or `offer` that holds it, and each directory the worker shows entry by entry. A
+Landlock rule lets the launch list beneath each such directory and read no file there. The
+names a listing gives are kept apart by the mounts: a directory that bubblewrap makes names only
+what lies on the way to what the launch is shown, so a hidden path's name appears only on the
+way to a hole, and the names in it never. The mounts and the Landlock rules each keep a hidden
+file from being read. A directory above the path of `read` or `offer` is not listed: the launch
+reaches what is under it by its path alone.
 
 Python needs this for a package installed in editable mode. The installer writes a `.pth`
 file into the environment's `site-packages` that names the directory holding the package (the

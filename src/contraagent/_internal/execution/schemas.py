@@ -260,6 +260,7 @@ class LaunchConfinement(RecordModel):
         default_factory=dict,
         description="the paths of the worker's host the kind mounts, by the path of the working directory each is shown at",
     )
+    hide: list[str] = Field(default_factory=list, description="the paths of the worker's host the kind leaves out of those its read shows")
     add_ons: list[str] = Field(
         default_factory=list,
         description="the add-ons of its coding agent the worker showed, read-only, when its kind asked: each a path of the worker's host",

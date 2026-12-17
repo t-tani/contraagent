@@ -27,14 +27,16 @@ with bubblewrap's devices, and the links at the root that lead into a shared pat
 `/usr/bin`). Paths are those of the worker's host, and a plan mounts each at its own path,
 but a mount of the kind, which shows its path of the host at a path under the copy.
 
-A kind's `read` may also leave a path of the worker's host out (`!` and the path): for each path
-of the host, the nearest path of `read` above it, or the path itself, decides (`excludedAt`), so
-a path of `read` under one it leaves out shows that path again. The worker then shows, in place
-of a path of `read` that holds one it leaves out, each entry of each directory on the way to it
-but the one left out (`kindRead`), and nothing the kind leaves out. The directories bubblewrap
-makes above a path the kind shows, up to the path of the worker's `read` or `offer` that holds
-it, can be listed (`listable`, and `Plan.lists`: Landlock lets a process list them, and read no
-file in them): such a directory names only what lies on the way to a mount (`listing`).
+A kind's `hide` leaves paths of the worker's host out of those its `read` shows, and always wins:
+nothing under a hidden path is shown but in a hole, a path one entry below a hidden path that the
+kind's `read` names with a field of the task call (`/srv/p/sessions/{unit}`), filled in
+(`holes`, `hiddenAt`). The worker shows, in place of a path of `read` that holds a hidden path,
+each entry of each directory on the way to it but the hidden one (`kindRead`). The directories
+bubblewrap makes above a path the kind shows, up to the path of the worker's `read` or `offer`
+that holds it, can be listed: a Landlock rule lets a process list beneath each and read no file
+there (`Right.list`), and bubblewrap's directory names only what lies on the way to a mount
+(`listing`). So the mounts keep a hidden path's names out of a listing, and the mounts and the
+Landlock rules alone each keep its files from being read.
 
 A function here is one method of the code. It takes what the method reads from outside: the
 mechanisms the worker measured (`features`), the paths the worker chose, what the coding
@@ -58,8 +60,9 @@ follows to a path it offers (`confined.add_on_paths`); the records a run keeps
 (`workers.jsonl`, `launches.jsonl`); the words
 of a refusal; and how a backend reads a login file (`parse`, an argument of `settleLogin`), and
 the lock and the replacing of the file that make a write-back one step; and how the worker lists a
-directory of its host to show each entry of it but one the kind leaves out, and resolves a path
-of its host (`through_no_link` takes both answers).
+directory of its host to show each entry of it but one the kind hides, which it finds by its
+device and inode, and resolves a path of its host (`through_no_link` takes both answers), which
+`OnePathPerFile` (H7) names.
 -/
 
 namespace Contraagent
@@ -78,16 +81,18 @@ def renderPath (p : HostPath) : String :=
 
 /-- A kind's confinement (`Confinement`), the config applied: what it shows read-only (`read`:
 files of the working directory, patterns that `changes` would read alike, and paths of the
-worker's host, absolute, or after `!` to leave a path out), its directories shown writable
-(`write`), the names a launch may connect to (`network`), and the paths of the worker's host it
-shows read-only under the working directory (`mount`: each a path of the working directory and
-the host's path it shows there). A path may name `{unit}`, `{key}` and `{kind}`, which a launch
-sees filled in (`fillPath`); the check reads such a path by its declared parent. -/
+worker's host, absolute), its directories shown writable (`write`), the names a launch may
+connect to (`network`), the paths of the worker's host it shows read-only under the working
+directory (`mount`: each a path of the working directory and the host's path it shows there),
+and the paths of the worker's host it leaves out of what `read` shows (`hide`). A path but a
+mount's path in the working directory and a hidden one may name `{unit}`, `{key}` and `{kind}`,
+which a launch sees filled in (`fillPath`); the check reads such a path by its declared parent. -/
 structure Confinement where
   read : List String := []
   write : List String := []
   network : List String := []
   mount : List (String × String) := []
+  hide : List String := []
   deriving DecidableEq, Repr
 
 /-- A mechanism that a plan rests on, as the canary checks it: the mount namespace (read-only,
@@ -145,9 +150,9 @@ of its `read` and its mounts' paths), its mounts (`mounts`: each a path under th
 the path of the worker's host it shows there), and the add-ons of its coding agent that its
 kind asks for (`addOns`: the directories of the worker's host where the coding agent keeps
 them, and the paths their links lead to that the worker offers), shown read-only at their
-own path, where links of the state directory lead; the paths of the worker's host the kind's
-`read` names (`readHost`: each shown, `true`, or left out, `false`), and the directories a
-launch may list (`listable`).
+own path, where links of the state directory lead; the paths of the worker's host the kind hides
+(`hide`), the holes in them its `read` fills in for the task call (`holes`), and the directories
+a launch may list (`listable`).
 Of the worker: the directory that holds its records and its copies (`home`), `/tmp`, `/proc`
 and `/dev` (each made new), the links at the root of its host that lead into a shared path
 (`links`: each link's path and the path it leads to), what no plan shows (`hidden`: the file
@@ -174,7 +179,8 @@ structure ConfineInput where
   kindRead : List HostPath := []
   mounts : List (HostPath × HostPath) := []
   addOns : List HostPath := []
-  readHost : List (Bool × HostPath) := []
+  hide : List HostPath := []
+  holes : List HostPath := []
   listable : List HostPath := []
   needs : Needs := {}
   network : List String := []
@@ -217,10 +223,18 @@ structure Bind where
   mode : Mode
   deriving DecidableEq, Repr
 
-/-- One Landlock rule: the accesses beneath a path, reading, or reading and writing. -/
+/-- What a Landlock rule lets a process do beneath its path: read (and run) files and list
+directories, read and write, or list directories alone and read no file (`list`). -/
+inductive Right where
+  | read
+  | write
+  | list
+  deriving DecidableEq, Repr
+
+/-- One Landlock rule: the accesses beneath a path. -/
 structure Rule where
   path : HostPath
-  writable : Bool
+  right : Right
   deriving DecidableEq, Repr
 
 /-- A namespace a plan gives the launch its own of. -/
@@ -235,8 +249,7 @@ inductive Namespace where
 
 /-- A launch's plan: the mounts in bubblewrap's order over an empty root, the Landlock rules the
 inner program applies, the system calls seccomp refuses, the names the egress lets through, the
-variables, the namespaces, the descriptors the launch keeps, its working directory, and the
-directories Landlock lets a process list and read no file in (`lists`). -/
+variables, the namespaces, the descriptors the launch keeps, and its working directory. -/
 structure Plan where
   binds : List Bind
   rules : List Rule
@@ -246,7 +259,6 @@ structure Plan where
   namespaces : List Namespace
   fds : List Nat
   cwd : HostPath
-  lists : List HostPath := []
   deriving DecidableEq, Repr
 
 /-- The system calls a plan's seccomp filter refuses: those that pass around the namespaces. -/
@@ -259,11 +271,10 @@ def egressEnv (port : Nat) : List (String × String) :=
   let url := s!"http://127.0.0.1:{port}"
   [("HTTPS_PROXY", url), ("HTTP_PROXY", url), ("https_proxy", url), ("http_proxy", url)]
 
-/-- Whether the kind's `read` leaves a path of the worker's host out (`excluded_at`): of its paths of
-the host (`es`: each shown, `true`, or left out, `false`), the nearest above the path, or the path
-itself, is one it leaves out; at one depth, leaving out wins. -/
-def excludedAt (es : List (Bool × HostPath)) (p : HostPath) : Bool :=
-  es.any fun e => !e.1 && e.2.isPrefixOf p && !es.any fun r => r.1 && r.2.isPrefixOf p && e.2.length < r.2.length
+/-- Whether the kind hides a path of the worker's host (`hidden_at`): a hidden path (`hide`) is the
+path or above it, and no hole is (`holes`). -/
+def hiddenAt (hide holes : List HostPath) (p : HostPath) : Bool :=
+  hide.any (·.isPrefixOf p) && !holes.any (·.isPrefixOf p)
 
 /-- What a listing of a directory names under a list of mounts when no mount shows the directory
 itself (bubblewrap made it, above a mount): the next name down of each mount's path below it. -/
@@ -282,9 +293,6 @@ def shared (i : ConfineInput) : List HostPath :=
 def others (i : ConfineInput) : List HostPath :=
   i.system ++ i.needs.install ++ i.workerRead ++ i.addOns
 
-/-- The paths of the worker's host the kind's `read` leaves out. -/
-def leftOut (i : ConfineInput) : List HostPath :=
-  i.readHost.filterMap fun e => if e.1 then none else some e.2
 
 /-- The paths of the worker's host no plan shows: the hidden ones and the backend's secrets. -/
 def unshown (i : ConfineInput) : List HostPath :=
@@ -313,12 +321,14 @@ def binds (i : ConfineInput) : List Bind :=
     i.readOnly.map (fun f => ⟨i.copy ++ f, .readOnly⟩) ++ i.mounts.map (fun m => ⟨i.copy ++ m.1, .mounted m.2⟩) ++
     [⟨i.socket, .egress⟩]
 
-/-- The Landlock rules: reading beneath the shared paths, the copy, the sockets and `/proc`, and
-writing beneath the writable directories, the state directory, `/tmp` and `/dev`. -/
+/-- The Landlock rules: reading beneath the shared paths, the copy, the sockets and `/proc`,
+writing beneath the writable directories, the state directory, `/tmp` and `/dev`, and listing
+beneath each directory a launch may list. -/
 def rules (i : ConfineInput) : List Rule :=
-  i.shared.map (fun p => ⟨p, false⟩) ++ [⟨i.copy, false⟩] ++
-    i.areas.map (fun w => ⟨i.copy ++ w, true⟩) ++
-    [⟨i.state, true⟩, ⟨i.tmp, true⟩, ⟨i.socket, false⟩, ⟨i.proc, false⟩, ⟨i.dev, true⟩]
+  i.shared.map (fun p => ⟨p, .read⟩) ++ [⟨i.copy, .read⟩] ++
+    i.areas.map (fun w => ⟨i.copy ++ w, .write⟩) ++
+    [⟨i.state, .write⟩, ⟨i.tmp, .write⟩, ⟨i.socket, .read⟩, ⟨i.proc, .read⟩, ⟨i.dev, .write⟩] ++
+    i.listable.map (fun d => ⟨d, .list⟩)
 
 /-- The variables, built from nothing of the worker's own: `HOME` and `TMPDIR`, the agent's
 state variables, the backend's, the credential's, `Pipeline(env=)`'s, the run's `CONTRAAGENT_*`
@@ -343,7 +353,6 @@ def plan (i : ConfineInput) : Plan where
   namespaces := [.user, .mount, .pid, .net, .ipc, .uts]
   fds := [0, 1, 2]
   cwd := i.copy ++ i.workdir
-  lists := i.listable
 
 /-- The pairs of paths that must be apart: the launch's own paths, each of them and `/tmp`, each
 shared path and the worker's home, `/tmp` and every path no plan shows (`unshown`), each of
@@ -362,22 +371,22 @@ def entryPairs (i : ConfineInput) : List (HostPath × HostPath) :=
   i.entries.flatMap (fun e => ([i.home, i.tmp] ++ i.shared).map fun x => (e, x)) ++ [(i.proc, i.dev)] ++
     i.links.flatMap (fun l => [(l.1, i.proc), (l.1, i.dev)])
 
-/-- The pairs of a path the kind's `read` leaves out and a path that must be apart from it: each
-shared path but the kind's own, and `/tmp`, the launch's own paths, `/proc`, `/dev` and the
-links. -/
-def leftPairs (i : ConfineInput) : List (HostPath × HostPath) :=
-  i.others.flatMap (fun s => i.leftOut.map fun e => (s, e)) ++
-    i.leftOut.flatMap fun e => ([i.tmp] ++ i.own ++ i.entries).map fun x => (e, x)
+/-- The pairs of a hidden path and a path that must be apart from it: each shared path but the
+kind's own, and `/tmp`, the launch's own paths, `/proc`, `/dev` and the links. -/
+def hidePairs (i : ConfineInput) : List (HostPath × HostPath) :=
+  i.others.flatMap (fun s => i.hide.map fun h => (s, h)) ++
+    i.hide.flatMap fun h => ([i.tmp] ++ i.own ++ i.entries).map fun x => (h, x)
 
-/-- Each path of the worker's host the kind shows with each path its `read` leaves out. -/
-def kindLeft (i : ConfineInput) : List (HostPath × HostPath) :=
-  i.kindRead.flatMap fun k => i.leftOut.map fun e => (k, e)
+/-- Each path of the worker's host the kind shows with each path it hides. -/
+def kindHide (i : ConfineInput) : List (HostPath × HostPath) :=
+  i.kindRead.flatMap fun k => i.hide.map fun h => (k, h)
 
 /-- A pair of paths placed so that a plan could show what it must not: a path of the launch not
 under the worker's home, a link and the path it leads to when that is under no shared path, a
-mount's path under the copy and the path it shows when that is under no shared path, a path the
-kind shows and a path its `read` leaves out that the shown one holds, or that holds the shown
-one when that is left out (`excludedAt`), or two paths that must be apart and are not. -/
+mount's path under the copy and the path it shows when that is under no shared path, a hole that
+is not one entry below a hidden path (the hole twice), a path the kind shows and a hidden path
+that the shown one holds, or that holds the shown one when that is hidden (`hiddenAt`), or two
+paths that must be apart and are not. -/
 def misplaced (i : ConfineInput) : Option (HostPath × HostPath) :=
   match i.own.find? (fun x => !i.home.isPrefixOf x) with
   | some x => some (i.home, x)
@@ -388,9 +397,12 @@ def misplaced (i : ConfineInput) : Option (HostPath × HostPath) :=
       match i.mounts.find? (fun m => !i.shared.any (·.isPrefixOf m.2)) with
       | some m => some (i.copy ++ m.1, m.2)
       | none =>
-        match i.kindLeft.find? (fun ke => ke.1.isPrefixOf ke.2 || (ke.2.isPrefixOf ke.1 && excludedAt i.readHost ke.1)) with
-        | some ke => some ke
-        | none => (i.pairs ++ i.entryPairs ++ i.leftPairs).find? (fun ab => !pathsApart ab.1 ab.2)
+        match i.holes.find? (fun o => !i.hide.any fun h => h.isPrefixOf o && o.length == h.length + 1) with
+        | some o => some (o, o)
+        | none =>
+          match i.kindHide.find? (fun kh => kh.1.isPrefixOf kh.2 || (kh.2.isPrefixOf kh.1 && hiddenAt i.hide i.holes kh.1)) with
+          | some kh => some kh
+          | none => (i.pairs ++ i.entryPairs ++ i.hidePairs).find? (fun ab => !pathsApart ab.1 ab.2)
 
 /-- What a confinement lets the launch read on the worker's host: what is under a shared path,
 the copy (which holds only what the run sent), the state directory or the sockets. -/
@@ -467,9 +479,22 @@ def mountAllows (binds : List Bind) (a : Access) : Bool :=
   | some b => !a.write || b.mode == .writable || b.mode == .fresh || b.mode == .proc || b.mode == .dev
   | none => false
 
-/-- Whether one Landlock layer lets an access through: one of its rules does. -/
+/-- Whether a right lets a process read a file (`write` false) or write one (`write` true): a
+right to list lets it do neither. -/
+def Right.allows : Right → Bool → Bool
+  | .write, _ => true
+  | .read, w => !w
+  | .list, _ => false
+
+/-- Whether one Landlock layer lets an access of a file through: one of its rules does, beneath
+its path. -/
 def layerAllows (rules : List Rule) (a : Access) : Bool :=
-  rules.any fun r => r.path.isPrefixOf a.path && (!a.write || r.writable)
+  rules.any fun r => r.path.isPrefixOf a.path && r.right.allows a.write
+
+/-- Whether one Landlock layer lets a process list a directory: a rule beneath whose path it is,
+of any right. -/
+def layerLists (rules : List Rule) (p : HostPath) : Bool :=
+  rules.any (·.path.isPrefixOf p)
 
 /-- What the kernel holds of a process of a launch: the mounts it sees, its Landlock layers
 (each restricts it further), the names its connections are judged by, and whether its PID
@@ -734,11 +759,11 @@ def canaryName : String := "canary.contraagent.invalid"
 
 /-- The canary's input: the worker's own paths, with one writable directory, a read-only file
 in it, and the canary's name; and, besides its kind's paths, in a directory of its own (`tree`)
-a path its `read` shows (`shown`) but for one it leaves out (`left`), which the worker shows as
-the two other entries of `shown` (`a`, `b`), and can list (`shown` and `tree`). -/
+a path its `read` shows (`shown`) but for one it hides (`left`), which the worker shows as the
+two other entries of `shown` (`a`, `b`), and can list (`shown` and `tree`). -/
 def ConfineInput.canary (i : ConfineInput) (tree : HostPath) : ConfineInput :=
   { i with write := [["w"]], outputs := [], readOnly := [["w", "r"]], network := [canaryName],
-           readHost := i.readHost ++ [(true, tree ++ ["shown"]), (false, tree ++ ["shown", "left"])],
+           hide := i.hide ++ [tree ++ ["shown", "left"]],
            kindRead := i.kindRead ++ [tree ++ ["shown", "a"], tree ++ ["shown", "b"]],
            listable := i.listable ++ [tree ++ ["shown"], tree] }
 
@@ -774,7 +799,7 @@ def Plan.kinds (pl : Plan) : List RuleKind :=
     (if pl.rules.isEmpty then [] else [RuleKind.landlock]) ++
     (if pl.seccomp.isEmpty then [] else [RuleKind.seccomp]) ++
     (if pl.binds.any (·.mode == .egress) then [RuleKind.egress] else []) ++
-    (if pl.lists.isEmpty then [] else [RuleKind.listable])
+    (if pl.rules.any (·.right == .list) then [RuleKind.listable] else [])
 
 /-- The items of the canary that check a kind of rule. -/
 def RuleKind.items : RuleKind → List Nat
@@ -835,11 +860,13 @@ def underDir (dir path : String) : Bool :=
   (relSegments dir).isPrefixOf (relSegments path)
 
 /-- `sends(path)`: whether the run sends a worker a file of the working directory for a launch
-of a confined kind: one that a `read` pattern matches (`readMatches`) or that is under a
-`write` directory, and that the worker's `exclude` does not leave out; or one the launch needs
-(the call file, the input files it names, the plugin and the settings). -/
+of a confined kind: never one in a git directory (`gitPath`), whose hooks and config would run
+outside the confinement and whose config may hold a token; else one that a `read` pattern
+matches (`readMatches`) or that is under a `write` directory, and that the worker's `exclude`
+does not leave out; or one the launch needs (the call file, the input files it names, the plugin
+and the settings). -/
 def sends (readMatches excluded : String → Bool) (c : Confinement) (needed : List String) (path : String) : Bool :=
-  ((readMatches path || c.write.any (underDir · path)) && !excluded path) || needed.contains path
+  !gitPath path && (((readMatches path || c.write.any (underDir · path)) && !excluded path) || needed.contains path)
 
 /-- The working directory as the run sends it: the files it sends, and no other. -/
 def copyOf (readMatches excluded : String → Bool) (c : Confinement) (needed : List String) (dir : Dir) : Dir :=
@@ -919,11 +946,6 @@ absolute. -/
 def hostEntry (entry : String) : Bool :=
   entry.startsWith "/"
 
-/-- Whether an entry of a confinement's `read` leaves a path of the worker's host out: `!` and an
-absolute path. -/
-def leftOutEntry (entry : String) : Bool :=
-  entry.startsWith "!/"
-
 /-- A path of a confinement's declared parent, as its text gives it (`declared_parent`): its
 segments before the first that names a field, a segment with `{` (`Template.parent` of the
 template the text is, `{{` read as a field too). The check reads a path of the worker's host by
@@ -953,10 +975,10 @@ path's declared parent. -/
 def offers (offered : List String) (path : String) : Bool :=
   offered.any fun o => (relSegments o).isPrefixOf (relSegments path)
 
-/-- Whether a path of the worker's host is the run's working directory `workdir` or under it;
-false when there is none. -/
+/-- Whether a path of the worker's host, once the call's values fill it in, may be the run's
+working directory `workdir` or lie under it (`mayUnder`); false when there is none. -/
 def inWorkdir (workdir : Option String) (path : String) : Bool :=
-  workdir.any fun w => (relSegments w).isPrefixOf (relSegments path)
+  workdir.any fun w => mayUnder w path
 
 /-- The `write` directory or the `changes` pattern of a kind that a mount's path covers or lies
 under, once the call's values are filled in: a directory that may be the mount's path, under it
@@ -984,9 +1006,9 @@ inductive Problem where
 /-- The problems of a kind under its confinement `c`: that it runs on this host, each route
 that cannot run confined, each credential type not accepted, each `changes` pattern under no
 `write` directory, unless `.git` is left out each pattern that may cover it, each path of the
-worker's host it shows whose declared parent its worker does not offer, each one whose declared
-parent is under the run's working directory, each mount over a path it writes or changes, and
-each mount whose path names a git directory. -/
+worker's host it shows whose declared parent its worker does not offer, each one that may be the
+run's working directory or lie under it once filled in, each mount over a path it writes or
+changes, and each mount whose path names a git directory. -/
 def KindSpec.problemsUnder (facts : RouteFacts) (k : KindSpec) (c : Confinement) : List Problem :=
   (if k.worker.isNone then [Problem.here k.name] else []) ++
     (k.routes.filter (!facts.confinable ·)).map (fun r => Problem.unconfinable k.name r.identity) ++
@@ -995,7 +1017,7 @@ def KindSpec.problemsUnder (facts : RouteFacts) (k : KindSpec) (c : Confinement)
     ((covering k.changes).filter (fun p => !c.write.any (withinDir p))).map (Problem.outside k.name) ++
     (if keepsGitOut k.changes then [] else ((covering k.changes).filter coversGit).map (Problem.git k.name)) ++
     (c.hostPaths.filter (fun p => !offers k.offered (declaredParent p))).map (Problem.unoffered k.name) ++
-    (c.hostPaths.filter (fun p => inWorkdir k.workdir (declaredParent p))).map (Problem.underWorkdir k.name) ++
+    (c.hostPaths.filter (inWorkdir k.workdir ·)).map (Problem.underWorkdir k.name) ++
     c.mount.flatMap (fun m => (mountOver c.write k.changes m.1).map (Problem.mountOver k.name m.1)) ++
     ((c.mount.map (·.1)).filter (fun m => (relSegments m).any gitName)).map (Problem.mountGit k.name)
 

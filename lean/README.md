@@ -45,7 +45,7 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Remote/Client.lean` | `remote/client.py` | the requests of a launch on a worker, which the worker relays: which ones the run records, in which task's logs, as which session, with which function, and what it replies |
 | `Contraagent/Remote/Mirror.lean` | `remote/mirror.py` | which changes of a worker's copy of a working directory are written back, and when |
 | `Contraagent/Remote/Worker.lean` | `remote/worker.py` | a worker's file of records on its host: which launch it starts or refuses, when it stops a group, and when it tells its connection that a launch ended |
-| `Contraagent/Remote/Confine.lean` | `remote/confine.py` | a kind's confinement: the files the run sends a worker, the plan a worker builds for a launch (what it mounts read-only or writable, the Landlock rules, the directories it may list, the namespaces, the variables, the names its egress lets through), which paths of the host its `read` leaves out, what the egress answers, the canary's verdict, what the check, the run's start and the worker refuse, which path of the host passes through no link below what the worker offers, and what the worker writes back of a launch's copy of its login |
+| `Contraagent/Remote/Confine.lean` | `remote/confine.py` | a kind's confinement: the files the run sends a worker, the plan a worker builds for a launch (what it mounts read-only or writable, the Landlock rules, the directories it may list, the namespaces, the variables, the names its egress lets through), which paths of the host it hides and where a hole shows one entry of them, what the egress answers, the canary's verdict, what the check, the run's start and the worker refuse, which path of the host passes through no link below what the worker offers, and what the worker writes back of a launch's copy of its login |
 
 A description holds the fields that its module decides by. What only travels with
 a task or a result is left out, and the first comment of each file says what.
@@ -1780,7 +1780,7 @@ its credential was truly charged (`reportsTrue_charged`); over the spend log thi
 also bounds each round whose cost was not known by its reservation and `δ`. Flow code decides by what it read: a flow call that read the same items asks
 the same of the run in the same order, so when it asks an `Arrivals` that follows its record for
 its next item, it has added the source of that item (`FlowDecides`). contraagent cannot enforce
-this. A confined launch rests on H1 to H6, listed below. The runner's other promises are premises of
+this. A confined launch rests on H1 to H7, listed below. The runner's other promises are premises of
 the steps of `PipelineState.Reachable`, which the file lists.
 
 Some promises are not stated as theorems there. A `charged` row whose append fails is counted only
@@ -2124,16 +2124,23 @@ one or more for each promise of the documentation:
   what a plan shows is under one of them, and any other path does not exist in it, but as a
   directory above a mount (`Plan.sees_listed`, `Plan.unlisted_absent`). Their working
   directory is under the copy (`Plan.cwd_shown`).
-- A path of the worker's host that the kind's `read` leaves out (the nearest of its paths above
-  it leaves it out) is never readable: no mount shows it, a process may neither read nor write
-  it, and the Landlock rules alone refuse both (`Plan.leftOut_unread`). A directory bubblewrap
-  makes above a mount names only what lies on the way to a mount (`listing_leads`), and one the
-  kind leaves out only a path of its `read` shown again below it (`Plan.leftOut_listing`);
-  that Landlock lets a process list such a directory and read no file in it is the canary's
-  item 18, not proved. How the worker shows a path one entry at a time but what is left out
-  (`confined.assemble`) and which directories it lets a launch list (`confined.listable`) is the
-  worker's code, tested and not proved: the plan is refused as misplaced when a path it shows
-  lies in or above a path left out.
+- A path of the worker's host that the kind hides is never shown, whatever the values of the
+  task call: no mount shows it, a process may neither read nor write it, and the Landlock rules
+  alone refuse both (`Plan.hide_never_shown`); so is any path in it that no hole holds
+  (`Plan.hide_unread`), and under a hidden path a launch reads only in its holes, each one entry
+  of the hidden directory (`Plan.hide_shows_only_holes`). The Landlock layer holds the rules that
+  let a process list a directory, beneath it, and they let it read no file there
+  (`Plan.lists_beneath`): a hidden path's names are kept out of a listing by the mounts, as a
+  directory bubblewrap makes names only what lies on the way to a mount (`listing_leads`), and
+  in a hidden one only a hole (`Plan.hide_listing`). That Landlock's listing rule reads no file
+  is also the canary's item 18. With a path of the host naming its file alone (H7), no path that
+  names a hidden file is readable (`Plan.hidden_file_unread`). How the worker shows a path entry
+  by entry but what is hidden, finding each hidden path by its device and inode
+  (`confined.assemble`), and which directories it lets a launch list (`confined.listable`), is
+  the worker's code, tested and not proved: the plan is refused as misplaced when a path it
+  shows lies in or above a hidden path but in a hole, or a hole is not one entry below one.
+- The run sends no file in a git directory, whatever the patterns and the values filled in
+  (`copy_no_git`).
 - A placeholder's value never names a path outside its declared parent: a value fills a field
   only when it is a name of one segment, so the filled path is the declared parent followed by
   names alone (`fillPath_parent`, `fillPath_named`, `fillPath_within`), and the worker shows it
@@ -2198,15 +2205,15 @@ one or more for each promise of the documentation:
   (`unaccepted_iff`), a `changes`
   pattern under no `write` directory (`outside_iff`) or one that may cover `.git` when the
   patterns do not leave it out (`git_iff`), a path of the worker's host whose declared parent its
-  worker does not offer (`unoffered_iff`) or is the run's working directory or under it, which a
-  launch sees only through its copy (`underWorkdir_iff`), a mount over what the kind writes or changes or on a
+  worker does not offer (`unoffered_iff`), or that may be the run's working directory or lie
+  under it once filled in, which a launch sees only through its copy (`underWorkdir_iff`), a mount over what the kind writes or changes or on a
   git directory (`mountOver_iff`, `mountGit_iff`), a kind without a confinement on a worker of a
   confined kind (`mixed_iff`), and a worker that does not confine, macOS and a worker that runs
   as root among them (`unverified_iff`, `not_linux_refused`, `Hello.root_iff`, `root_refused`).
 
 ## What stays outside the proofs
 
-The theorems about a confined launch rest on six assumptions of its surroundings, each a
+The theorems about a confined launch rest on seven assumptions of its surroundings, each a
 hypothesis of the theorems that need it (`Contraagent/Remote/Confine/Assumptions.lean`).
 
 1. The kernel enforces a launch's plan and passes it on to every process of the launch: the
@@ -2235,6 +2242,12 @@ hypothesis of the theorems that need it (`Contraagent/Remote/Confine/Assumptions
    worker needs a user that never ran an unconfined agent, or an install that user cannot write.
    A worker whose launches are all confined keeps it, since no plan lets a launch write the
    install (`Plan.shared_unwritten`).
+7. A path of the worker's host names its file and only it (`OnePathPerFile`). The plan takes the
+   paths the kind shows, hides and fills holes in, and the directories a launch may list, as the
+   worker built them, and keeps a hidden path unread by its path. The worker finds each hidden
+   path by its device and inode as it lists the directories above it (tested, not proved); a hard
+   link or a bind mount on the host that names a hidden file at a path the plan shows would show
+   it again.
 
 Outside the promises too, as the documentation says: what a launch can read, it can send to the
 model's provider and to a listed name; the credential a launch uses is readable inside it, and

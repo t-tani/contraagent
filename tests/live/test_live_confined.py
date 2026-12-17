@@ -36,9 +36,10 @@ What each test shows, by the design's numbers:
 - omp under contraagent's config overlay loads the extensions of its installed plugins, also
   as a confined launch finds them, through `.omp/plugins` of its state directory, and not
   those of its agent directory's `extensions` (no model is called).
-- Claude Code and omp confined by one declaration that shows a project but its sessions, and the
-  task's own session by `{unit}`, see their own session and never another's nor the file the
-  project leaves out, and import a package uv installed in editable mode from the project.
+- Claude Code and omp confined by one declaration that shows a project but hides its sessions,
+  with a hole for the task's own session by `{unit}`, see their own session and never another's
+  nor the file the project hides, and import a package uv installed in editable mode from the
+  project.
 - omp confined with `add_ons = true` loads an extension and a skill of its agent directory on
   the worker, and nothing of the project's `.omp/`: the agent calls the extension's tool and
   reads the skill. The worker's home is a directory of the test's whose `agent.db` is a link to
@@ -547,7 +548,8 @@ def test_one_declaration_shows_each_confined_task_its_own_session_and_an_editabl
     worker = ["env", f"XDG_CACHE_HOME={outside_tmp}", sys.executable, "-m", "contraagent", "worker"]
     task = {"agent": agent, "model": ROUTES[agent], "worker": "box", "credential": "route", "max_turns": 15, "timeout_s": 300}
     task["confinement"] = {
-        "read": [str(project), f"!{sessions}", f"{sessions}/{{unit}}", f"!{project}/secret.txt"],
+        "read": [str(project), f"{sessions}/{{unit}}"],
+        "hide": [str(sessions), f"{project}/secret.txt"],
         "write": ["src"],
         "network": [],
     }
@@ -573,5 +575,5 @@ def test_one_declaration_shows_each_confined_task_its_own_session_and_an_editabl
         assert words[unit] in seen.notes and words[other] not in text  # its own session, and never another's
         assert words["secret"] not in text  # a file the project leaves out
         assert words["answer"] in seen.imported  # the package installed in editable mode imports
-    filled = sorted(r["confinement"]["read"][2] for r in rows if r.get("confinement"))
+    filled = sorted(r["confinement"]["read"][1] for r in rows if r.get("confinement"))
     assert filled == [f"{sessions}/s1", f"{sessions}/s2"] and all(r["confinement"]["held"] for r in rows if r.get("confinement"))

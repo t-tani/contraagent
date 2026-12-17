@@ -90,8 +90,8 @@ class ConfinementTable(_Table):
         None,
         description=(
             "the files of the working directory shown read-only, patterns as `changes` reads them,"
-            " absolute paths of the worker's host shown read-only at the same path, and, after !, such paths left out"
-            " of one shown (the nearest path above a path decides); a path may name {unit}, {key} and {kind}"
+            " and absolute paths of the worker's host shown read-only at the same path; a path may name {unit},"
+            " {key} and {kind}"
         ),
     )
     write: list[str] | None = Field(
@@ -110,6 +110,14 @@ class ConfinementTable(_Table):
             "paths of the worker's host shown read-only under the working directory: each key the directory of the"
             " working directory it is shown at, each value an absolute path of the worker's host, which may name"
             " {unit}, {key} and {kind}"
+        ),
+    )
+    hide: list[str] | None = Field(
+        None,
+        description=(
+            "absolute paths of the worker's host left out of those read shows, each under a whole path of read; a"
+            " hidden path always wins, but for a hole: a path of read that is a hidden path and one field, such as"
+            " /srv/project/sessions/{unit}"
         ),
     )
     add_ons: bool | None = Field(

@@ -4,7 +4,7 @@ import Contraagent.Remote.Confine
 # What the proofs of a confined launch assume
 
 The theorems about a confined launch take these as hypotheses, under their names in the
-design (H1 to H6). None is an axiom: a theorem that needs one says so in its type.
+design (H1 to H7). None is an axiom: a theorem that needs one says so in its type.
 
 * `KernelEnforces` (H1): the kernel enforces the plan and passes it on to every process of
   the launch.
@@ -19,6 +19,12 @@ design (H1 to H6). None is an axiom: a theorem that needs one says so in its typ
   (`listing`), as `tests/test_confined.py` and the canary's item 17 check.
 * `WorkerAsInstalled` (H6): the worker that said hello runs the code as it was installed, so
   its hello says what its canary saw.
+* `OnePathPerFile` (H7): a path of the worker's host names its file and only it. The plan takes
+  the paths the kind shows (`kindRead`), hides (`hide`) and fills holes in (`holes`), and the
+  directories a launch may list (`listable`), as the worker built them: it found each hidden path
+  by its device and inode in the listing of the directory that holds it (`confined.assemble`,
+  tested and not proved). The plan keeps a hidden path unread by its path; a hard link or a bind
+  mount on the host that names a hidden file at a path the plan shows would show it again.
 -/
 
 namespace Contraagent
@@ -60,5 +66,12 @@ def BwrapMounts (pl : Plan) (made : List Bind) : Prop :=
 saw (`seen`). -/
 def WorkerAsInstalled (hello seen : Hello) : Prop :=
   hello = seen
+
+/-- H7: a path of the worker's host names its file and only it: two paths that name one file
+(`file`, its device and inode) are hidden alike, so no hard link or bind mount names a hidden file
+at another path. The worker finds the paths the kind hides by their device and inode, and builds
+`kindRead`, `holes` and `listable`, which the description takes as given. -/
+def OnePathPerFile (file : HostPath → Nat) (i : ConfineInput) : Prop :=
+  ∀ p q, file p = file q → hiddenAt i.hide i.holes p = true → hiddenAt i.hide i.holes q = true
 
 end Contraagent

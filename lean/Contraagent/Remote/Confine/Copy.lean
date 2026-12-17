@@ -6,9 +6,11 @@ import Contraagent.Remote.Confine.Plan
 C10, of what the run sends a worker for a confined launch (`sends`, `copyOf`) and of the copy
 that `Mirror` keeps of it:
 
-* `copy_within`: the run sends a file of the working directory only when a `read` pattern
-  matches it or it is under a `write` directory, and the worker's `exclude` leaves it in, or
-  when the launch needs it; and it sends it as it is.
+* `copy_within`: the run sends a file of the working directory only when it is in no git
+  directory, and a `read` pattern matches it or it is under a `write` directory and the worker's
+  `exclude` leaves it in, or the launch needs it; and it sends it as it is.
+* `copy_no_git`: the run sends no file in a git directory, in any form some host reads as `.git`,
+  whatever the patterns, the values filled in for the task call and the files the launch needs.
 * `copy_hidden`, `begin_hidden`: a file it does not send is in no copy, and the copy `Mirror`
   makes for the launch holds no file at its path.
 * `Plan.hidden_unmounted`: no plan shows the run's working directory itself, when it is on the
@@ -19,12 +21,12 @@ These hold whatever the worker does: the run decides what it sends.
 
 namespace Contraagent
 
-/-- C10: the run sends a file of the working directory only when a `read` pattern matches it or
-it is under a `write` directory and `exclude` leaves it in, or when the launch needs it; and
-it sends it as it is. -/
+/-- C10: the run sends a file of the working directory only when it is in no git directory, and
+a `read` pattern matches it or it is under a `write` directory and `exclude` leaves it in, or the
+launch needs it; and it sends it as it is. -/
 theorem copy_within {readMatches excluded : String → Bool} {c : Confinement} {needed : List String} {dir : Dir}
     {path digest : String} (h : copyOf readMatches excluded c needed dir path = some digest) :
-    dir path = some digest ∧
+    dir path = some digest ∧ gitPath path = false ∧
       (((readMatches path = true ∨ ∃ w ∈ c.write, underDir w path = true) ∧ excluded path = false) ∨ path ∈ needed) := by
   unfold copyOf at h
   split at h
@@ -33,6 +35,13 @@ theorem copy_within {readMatches excluded : String → Bool} {c : Confinement} {
     simp only [sends, Bool.or_eq_true, Bool.and_eq_true, List.any_eq_true, Bool.not_eq_true', List.contains_iff_mem] at s
     exact s
   · cases h
+
+/-- C10: the run sends no file in a git directory (`gitPath`: a segment some host reads as `.git`),
+whatever the confinement's patterns and directories, the values filled in for the task call,
+and the files the launch needs. -/
+theorem copy_no_git {readMatches excluded : String → Bool} {c : Confinement} {needed : List String} {dir : Dir}
+    {path : String} (git : gitPath path = true) : copyOf readMatches excluded c needed dir path = none := by
+  simp [copyOf, sends, git]
 
 /-- C10: a file the run does not send is in no copy. -/
 theorem copy_hidden {readMatches excluded : String → Bool} {c : Confinement} {needed : List String} {dir : Dir}

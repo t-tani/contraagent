@@ -641,7 +641,15 @@ class Worker:
         if found is not Bwrap.FOUND or executable is None:
             return "bubblewrap (bwrap) is not on its PATH"
         worker = confined.Worker(
-            self._directory, self._file.path, self.confinement, bwrap.host(), executable, self._read, self._network, self._offer
+            self._directory,
+            self._file.path,
+            self.confinement,
+            bwrap.host(),
+            executable,
+            self._read,
+            self._network,
+            self._offer,
+            workers=self.root,
         )
         backend = self._backend(agent)
         state = self._directory / "s" / workspace

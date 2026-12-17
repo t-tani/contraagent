@@ -174,9 +174,11 @@ class Confinement
         write: tuple[str, ...] = (),
         network: tuple[str, ...] = (),
         mount: Mapping[str, str] = dict(),
+        hide: tuple[str, ...] = (),
         add_ons: bool = False,
     ) -> None
     add_ons: bool = False
+    hide: tuple[str, ...] = ()
     mount: Mapping[str, str] = field(default_factory=dict)
     network: tuple[str, ...] = ()
     read: tuple[str, ...] = ()

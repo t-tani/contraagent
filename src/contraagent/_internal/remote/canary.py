@@ -109,7 +109,7 @@ def _digest(path: Path) -> str:
 def run(home: Path, records: Path, executable: str, host: bwrap.Host) -> Canary:
     """Run the canary in `home/canary` (made afresh and removed after) with bubblewrap at
     `executable`: a launch's own paths under `launch/`, a path of the host it is shown but for one
-    left out under `host/`, and `records` and a file beside them hidden."""
+    its kind hides under `host/`, and `records` and a file beside them hidden."""
     base = home / "canary"
     shutil.rmtree(base, ignore_errors=True)
     launch, tree, decoy = base / "launch", base / "host", base / "decoy"
@@ -191,7 +191,7 @@ def _probe(
     outside = [str(a) for a in own_addresses() if not a.is_loopback and not a.is_link_local][:1]
     spec = {
         "read_only": str(read_only),
-        "hidden": [render_path(h) for h in (*given.hidden, *given.left_out())],
+        "hidden": [render_path(h) for h in (*given.hidden, *given.hide)],
         "listable": render_path((*tree, "shown")),
         "names": ["a", "b"],
         "list_only": render_path((*tree, "p")),

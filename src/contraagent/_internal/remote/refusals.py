@@ -90,11 +90,10 @@ def problem(found: Problem, hellos: Mapping[str, Hello] | None = None) -> str:
                 f"add {add}, or a path above it, to the read or offer of its [workers.<name>] table"
             )
         case UnderWorkdir(kind=kind, path=path):
-            parent = declared_parent(path)
-            what = f"{path}, which" if parent == path else f"{path}, whose part before its first field, {parent},"
+            may = "is" if declared_parent(path) == path else "may be, once the task call's values fill it in,"
             return (
-                f"kind {kind}'s confinement shows {what} is under the run's working directory: a launch sees "
-                "the working directory only through its copy; show those files by a relative read pattern instead "
+                f"kind {kind}'s confinement shows {path}, which {may} the run's working directory or under it: a launch "
+                "sees the working directory only through its copy; show those files by a relative read pattern instead "
                 '(their path in the working directory, such as "data/**")'
             )
         case MountOver(kind=kind, mount=mount, over=over):

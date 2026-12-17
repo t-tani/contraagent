@@ -90,9 +90,11 @@ class TaskAdapter:
 
     def confinement(self, task: Task, confinement: Confinement) -> Confinement:
         """The confinement of this task's launch: its kind's (`confinement`), each path with
-        `{unit}`, `{key}` and `{kind}` filled in for the task; raises `ValueError` for a value
-        that cannot fill a path (`Confinement`). Default: the task's unit (its key when it has
-        none), its key and its kind."""
+        `{unit}`, `{key}` and `{kind}` filled in for the task: its unit (its key when it has none),
+        its key and its kind; raises `ValueError` for a value that cannot fill a path
+        (`Confinement`). A pipeline refuses, at its call, a task whose values would fill in a
+        path otherwise than its `changes` are (the n-th task under one key), so this is what
+        every launch sees."""
         return fill_confinement(confinement, unit=task.unit or task.key, key=task.key, kind=kind_name(task.kind))
 
     def definition(self, task: Task) -> dict[str, Any] | None:

@@ -35,7 +35,7 @@ from typing import Any, Literal, ParamSpec, Protocol, Self, overload
 from pydantic import BaseModel, RootModel, TypeAdapter, ValidationError
 from typing_extensions import TypeVar  # a default (PEP 696) before Python 3.13
 
-from contraagent._internal.backends.launch import Confinement
+from contraagent._internal.backends.launch import Confinement, field_problem
 from contraagent._internal.contracts.input_file import ROOTS
 from contraagent._internal.contracts.mcp_server import ASK_TOOL, EMIT_TOOL
 from contraagent._internal.contracts.mcp_server import SERVER as MCP_SERVER
@@ -1181,7 +1181,7 @@ def _table_value(value: Any) -> Any:
     """An argument as a task table holds it: a list for a sequence (`fallbacks` a list of
     tables), a table for a `Confinement`. A string stays a string, so the table's check refuses it."""
     if isinstance(value, Confinement):
-        lists = {key: list(getattr(value, key)) for key in ("read", "write", "network")}
+        lists = {key: list(getattr(value, key)) for key in ("read", "write", "network", "hide")}
         return {**lists, "mount": dict(value.mount), "add_ons": value.add_ons}
     if isinstance(value, Sequence) and not isinstance(value, str):
         return [dict(v) if isinstance(v, Mapping) else v for v in value]
@@ -1990,13 +1990,8 @@ def _check_changes_pattern(kind: str, pattern: str) -> None:
     if not isinstance(pattern, str) or not pattern.removeprefix("!"):
         raise TypeError(f"agent_task({kind!r}): changes holds {pattern!r}, not a pattern")
     pattern = pattern.removeprefix("!")  # one that leaves paths out follows the same rules
-    try:
-        fields = {f for _, f, _, _ in string.Formatter().parse(pattern) if f is not None}
-    except ValueError as exc:
-        raise ValueError(f"agent_task({kind!r}): changes pattern {pattern!r}: {exc}") from None
-    unknown = sorted(fields - {"unit", "key", "kind"})
-    if unknown:
-        raise ValueError(f"agent_task({kind!r}): changes pattern {pattern!r} names {', '.join(unknown)}; it may name unit, key and kind")
+    if problem := field_problem(pattern):
+        raise ValueError(f"agent_task({kind!r}): changes pattern {pattern!r}: {problem}")
     if _rooted(pattern) or ".." in PureWindowsPath(pattern).parts:
         raise ValueError(f"agent_task({kind!r}): changes pattern {pattern!r} is not inside the working directory")
 

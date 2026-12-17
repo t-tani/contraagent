@@ -24,14 +24,13 @@ from __future__ import annotations
 import difflib
 import math
 import re
-import string
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from contraagent._internal.backends.credentials import AMBIENT, CredentialError, parse_credentials
-from contraagent._internal.backends.launch import SPEND_RANGE, TIMEOUT_RANGE, is_spend_cap, is_timeout
+from contraagent._internal.backends.launch import SPEND_RANGE, TIMEOUT_RANGE, field_problem, is_spend_cap, is_timeout
 from contraagent._internal.errors import ContraagentError, did_you_mean
 from contraagent._internal.routing.kind_config import (
     MAX_CONTINUATIONS_LIMIT,
@@ -106,7 +105,7 @@ WORKER_TICK_S = 0.25
 MIN_KILL_GRACE_S = WORKER_KILL_AFTER_S + 2 * WORKER_TICK_S
 
 #: The keys of a kind's confinement (`[tasks.<kind>.confinement]`).
-CONFINEMENT_KEYS = ("read", "write", "network", "mount", "add_ons")
+CONFINEMENT_KEYS = ("read", "write", "network", "mount", "hide", "add_ons")
 
 #: A name a confinement or a worker lets a launch connect to: a DNS name in lower case, `*.`
 #: and such a name (every name under it), or `*` (any name).
@@ -176,42 +175,72 @@ def _host_path(path: str) -> bool:
 
 def _host_template_problem(path: str) -> str:
     """Why `path` is not a path of a worker's host a confinement may name: absolute, with no `..`
-    and no pattern, naming no field but `{unit}`, `{key}` and `{kind}`; '' when it is one."""
+    and no pattern, naming no field but exactly `{unit}`, `{key}` and `{kind}`; '' when it is one."""
     if not path.startswith("/"):
         return "it is not an absolute path of the worker's host"
     if not _host_path(path) or any(c in path for c in "*?["):
         return "a path of the worker's host is a whole path, with no pattern and no .."
-    try:
-        fields = {f for _, f, _, _ in string.Formatter().parse(path) if f is not None}
-    except ValueError as exc:
-        return str(exc)
-    if unknown := sorted(fields - {"unit", "key", "kind"}):
-        return f"it names {', '.join(unknown)}; it may name unit, key and kind"
+    return field_problem(path)
+
+
+def _hidden_problem(path: str) -> str:
+    """Why `path` is not a path of a worker's host a confinement may hide: absolute and whole, with
+    no `..`, no pattern and no field; '' when it is one."""
+    if not path.startswith("/"):
+        return "it is not an absolute path of the worker's host"
+    if not _host_path(path) or any(c in path for c in "*?[{}"):
+        return "a hidden path is a whole path of the worker's host, with no pattern, no field and no .."
     return ""
 
 
-def _left_out_problems(read: list[str]) -> list[str]:
-    """What is wrong with the paths of the worker's host a `read` leaves out (`!/...`): each must
-    lie under a path of the host the same `read` shows, and none may be one it shows."""
-    shown = [_segments(r) for r in read if r.startswith("/")]
+def _hide_problems(read: list[str], hide: list[str], sources: list[str]) -> list[str]:
+    """What is wrong with what `hide` hides against what `read` and the mounts show: each hidden
+    path lies under a whole path of the host `read` shows and is none of them; no whole path shown
+    (by `read` or a mount) is a hidden path or under one, and none a mount shows holds one; and a
+    path shown with a field lies apart from every hidden path, but for a hole: a hidden path and
+    one segment that is exactly a field (`"/srv/project/sessions/{unit}"`), in a hidden path that
+    holds no other. A value of the task call never decides whether a hidden path is shown."""
+    whole = [_segments(r) for r in read if r.startswith("/") and "{" not in r]
+    hidden = [_segments(h) for h in hide]
     out = []
-    for r in read:
-        if not r.startswith("!/"):
-            continue
-        left = _segments(r[1:])
-        if left in shown:
-            out.append(f"read holds {r!r}: it leaves out a path read also shows")
-        elif not any(left[: len(s)] == s for s in shown):
-            out.append(f"read holds {r!r}: it leaves out a path that no path of the worker's host in read holds")
+    for h, text in zip(hidden, hide, strict=True):
+        if h in whole:
+            out.append(f"hide holds {text!r}: read shows that path too, and a hidden path always wins")
+        elif not any(h[: len(w)] == w for w in whole):
+            out.append(f"hide holds {text!r}: no whole path of the worker's host in read holds it")
+    for key, path in (*(("read", r) for r in read if r.startswith("/")), *(("mount", m) for m in sources)):
+        parts = _segments(path)
+        parent = parts[: next((n for n, seg in enumerate(parts) if "{" in seg), len(parts))]
+        templated = len(parent) < len(parts)
+        for h, text in zip(hidden, hide, strict=True):
+            if not templated:
+                if parts[: len(h)] == h:
+                    out.append(f"{key} holds {path!r}: it lies in {text!r}, which hide hides, and a hidden path always wins")
+                elif key == "mount" and h[: len(parts)] == parts:
+                    out.append(f"mount holds {path!r}: it holds {text!r}, which hide hides, and a mount shows its path whole")
+                continue
+            apart = parent[: len(h)] != h and h[: len(parent)] != parent
+            hole = parent == h and len(parts) == len(h) + 1 and parts[-1] in ("{unit}", "{key}", "{kind}")
+            if apart:
+                continue
+            if not hole:
+                out.append(
+                    f"{key} holds {path!r}: a value of the task call could fill it in to show part of {text!r}, which hide "
+                    "hides; a path with a field may lie in a hidden path only as that path and one field, such as "
+                    f"'{text}/{{unit}}'"
+                )
+            elif other := next((o for o, t in zip(hidden, hide, strict=True) if o != h and o[: len(h)] == h), None):
+                out.append(f"{key} holds {path!r}: a hole in {text!r}, which holds {'/' + '/'.join(other)!r}, also hidden")
     return out
 
 
 def _confinement_problems(value: object) -> list[str]:
     """What is wrong with a `[tasks.<kind>.confinement]` table: its keys, `read` patterns as
-    `changes` takes them, absolute paths of the worker's host, and such paths after `!` under one
-    it shows, `write` directories inside the working directory, `network` names, and `mount`
-    paths of the working directory, none under another and naming no field, each with an absolute
-    path of the worker's host. A path of the host may name `{unit}`, `{key}` and `{kind}`."""
+    `changes` takes them and absolute paths of the worker's host, `write` directories inside the
+    working directory, `network` names, `mount` paths of the working directory, none under another
+    and naming no field, each with an absolute path of the worker's host, and `hide` paths of the
+    worker's host (`_hide_problems`). A path but a mount's key and a hidden path may name exactly
+    `{unit}`, `{key}` and `{kind}`."""
     if not isinstance(value, dict):
         return [f"= {value!r} is not a table of {', '.join(CONFINEMENT_KEYS)}"]
     out = []
@@ -223,19 +252,30 @@ def _confinement_problems(value: object) -> list[str]:
             out.append(f"{key} = {given!r} is not a list of paths, such as [{example}]")
             continue
         for path in given:
-            if key == "read" and path.removeprefix("!").startswith("/"):
-                problem = _host_template_problem(path.removeprefix("!"))
+            if key == "read" and path.startswith("!/"):
+                problem = "a path of the worker's host is left out by hide, not by ! in read"
+            elif key == "read" and path.startswith("/"):
+                problem = _host_template_problem(path)
             else:
                 problem = _path_problem(path, pattern=key == "read")
             if problem:
                 out.append(f"{key} holds {path!r}: {problem}")
-        if key == "read":
-            out += _left_out_problems(given)
     if bad := _bad_names(value.get("network", [])):
         out.append(f"network {bad}")
     if not isinstance(value.get("add_ons", False), bool):
         out.append(f"add_ons = {value['add_ons']!r} is not true or false")
-    return out + _mount_problems(value.get("mount", {}))
+    hide = value.get("hide", [])
+    if not isinstance(hide, list) or not all(isinstance(h, str) and h for h in hide):
+        out.append(f'hide = {hide!r} is not a list of paths of the worker\'s host, such as ["/srv/project/sessions"]')
+        hide = []
+    for h in hide:
+        if problem := _hidden_problem(h):
+            out.append(f"hide holds {h!r}: {problem}")
+    out += _mount_problems(value.get("mount", {}))
+    read, mount = value.get("read", []), value.get("mount", {})
+    if not out and isinstance(read, list) and isinstance(mount, dict):
+        out += _hide_problems(read, hide, list(mount.values()))
+    return out
 
 
 def _mount_problems(mount: object) -> list[str]:
@@ -266,12 +306,8 @@ def _segments(path: str) -> list[str]:
 def _path_problem(path: str, *, pattern: bool) -> str:
     """Why a `read` pattern (`pattern`) or a `write` directory is not one; '' when it is."""
     text = path.removeprefix("!") if pattern else path
-    try:
-        fields = {f for _, f, _, _ in string.Formatter().parse(text) if f is not None}
-    except ValueError as exc:
-        return str(exc)
-    if unknown := sorted(fields - {"unit", "key", "kind"}):
-        return f"it names {', '.join(unknown)}; it may name unit, key and kind"
+    if problem := field_problem(text):
+        return problem
     if text.startswith(("/", "\\")) or re.match(r"[A-Za-z]:", text) or ".." in re.split(r"[/\\]", text):
         return "it is not inside the working directory"
     if not pattern and (text.startswith("!") or any(c in text for c in "*?[")):

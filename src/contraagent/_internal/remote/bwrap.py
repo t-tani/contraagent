@@ -115,13 +115,11 @@ def arguments(plan: Plan) -> list[str]:
 
 
 def spec(plan: Plan, state: HostPath, socket: HostPath, port: int = RELAY_PORT) -> dict[str, object]:
-    """What `enter.py` applies of a plan: its Landlock rules, the directories they let a process
-    list, the system calls it refuses, the relay's ends, the variables' names and digest, and
-    where it writes its mark."""
+    """What `enter.py` applies of a plan: its Landlock rules, the system calls it refuses, the
+    relay's ends, the variables' names and digest, and where it writes its mark."""
     env = dict(plan.env)
     return {
-        "rules": [[render_path(r.path), r.writable] for r in plan.rules],
-        "lists": [render_path(p) for p in plan.lists],
+        "rules": [[render_path(r.path), r.right.value] for r in plan.rules],
         "refused": list(plan.seccomp),
         "socket": render_path(socket),
         "port": port,
@@ -135,14 +133,13 @@ def digest(plan: Plan) -> str:
     text = json.dumps(
         {
             "binds": [[render_path(b.path), b.mode.value, render_path(b.target)] for b in plan.binds],
-            "rules": [[render_path(r.path), r.writable] for r in plan.rules],
+            "rules": [[render_path(r.path), r.right.value] for r in plan.rules],
             "seccomp": list(plan.seccomp),
             "names": list(plan.names),
             "env": sorted(name for name, _ in plan.env),
             "namespaces": [n.value for n in plan.namespaces],
             "fds": list(plan.fds),
             "cwd": list(plan.cwd),
-            "lists": [render_path(p) for p in plan.lists],
         }
     )
     return hashlib.sha256(text.encode()).hexdigest()
@@ -158,9 +155,11 @@ class Started:
 
 
 def command(bwrap: str, options: Sequence[str], inner: dict[str, object], argv: Sequence[str]) -> Started:
-    """bubblewrap, with `options` on a descriptor, running `enter.py` with `inner` and then `argv`."""
+    """bubblewrap, with `options` on a descriptor, running `enter.py` with `inner` and then `argv`.
+    Each option goes as the bytes of the file system's names (`os.fsencode`), so a name of the
+    worker's host that is not UTF-8 reaches bubblewrap as it is."""
     fd = os.memfd_create("contraagent-bwrap", 0)
-    os.write(fd, b"".join(o.encode() + b"\0" for o in options))
+    os.write(fd, b"".join(os.fsencode(o) + b"\0" for o in options))
     os.lseek(fd, 0, os.SEEK_SET)
     script = str(Path(enter.__file__).resolve())
     line = [bwrap, "--args", str(fd), "--", sys.executable, "-I", "-S", script, json.dumps(inner), *argv]

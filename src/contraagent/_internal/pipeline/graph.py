@@ -117,6 +117,7 @@ from contraagent._internal.errors import ContraagentError
 from contraagent._internal.execution.changes import overlap
 from contraagent._internal.pipeline import origin as origins
 from contraagent._internal.pipeline.loops import LoopCounter, bound, counting, is_while
+from contraagent._internal.remote.confine import names_git
 
 if TYPE_CHECKING:
     from contraagent._internal.dispatch.flow import FlowCall, FlowDriver
@@ -634,7 +635,7 @@ class Graph:
             claims = _expand_claims(spec, unit, key, params)  # before the key is taken: a raise leaves no gap in ~n
             fields = {"unit": unit or base, "key": base, "kind": spec.kind}
             if self.confinement_of is not None and spec.executor == "agent":
-                if why := fill_refusal(self.confinement_of(spec.kind), fields):
+                if why := fill_refusal(self.confinement_of(spec.kind), fields, key, unit):
                     raise ValueError(f"{key}: {why}")
             out, writer = None, None
             if _writes_output(spec):
@@ -1125,24 +1126,39 @@ class Graph:
         )
 
 
-def fill_refusal(confinement: Confinement | None, fields: Mapping[str, str]) -> str:
-    """Why a task call's values (`fields`) cannot fill in its kind's confinement
-    (`fill_confinement`); '' when they can, or the kind has none."""
+def fill_refusal(confinement: Confinement | None, fields: Mapping[str, str], key: str, unit: str) -> str:
+    """Why a task call's values (`fields`: its unit, else its key's base, its key's base and its
+    kind) cannot fill in its kind's confinement (`fill_confinement`): a value that does not fit, a
+    filled path that names a git directory (`names_git`), or, for the n-th task under one key
+    (`key`, `~n` included), paths that its task's own unit and key (`TaskAdapter.confinement`)
+    would fill in otherwise than its key's base; '' when they can, or the kind has none."""
+    if confinement is None:
+        return ""
     try:
-        if confinement is not None:
-            fill_confinement(confinement, unit=fields["unit"], key=fields["key"], kind=fields["kind"])
+        filled = fill_confinement(confinement, unit=fields["unit"], key=fields["key"], kind=fields["kind"])
+        own = fill_confinement(confinement, unit=unit or key, key=key, kind=fields["kind"])
     except ValueError as exc:
         return str(exc)
+    if (git := names_git(filled)) is not None:
+        return (
+            f"its kind's confinement, filled in, names a git directory in {git!r}: a launch never sees or writes one, as its"
+            " hooks and config would run outside the confinement"
+        )
+    if own != filled:
+        return (
+            f"its kind's confinement names its key, which for the task {key} is not the key {fields['key']} that its "
+            "changes name: give it a key of its own with .options(key=)"
+        )
     return ""
 
 
 def unfilled(nodes: Iterable[Node], confinement_of: Callable[[str], Confinement | None]) -> list[str]:
     """Each agent task call of `nodes` whose values cannot fill in its kind's confinement
-    (`confinement_of`), as the call would raise it."""
+    (`confinement_of`, `fill_refusal`), as the call would raise it."""
     return [
         f"{node.key}: {why}"
         for node in nodes
-        if node.spec.executor == "agent" and (why := fill_refusal(confinement_of(node.spec.kind), node.fields))
+        if node.spec.executor == "agent" and (why := fill_refusal(confinement_of(node.spec.kind), node.fields, node.key, node.unit))
     ]
 
 

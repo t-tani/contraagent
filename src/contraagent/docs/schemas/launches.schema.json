@@ -54,6 +54,14 @@
           "title": "Mount",
           "type": "object"
         },
+        "hide": {
+          "description": "the paths of the worker's host the kind leaves out of those its read shows",
+          "items": {
+            "type": "string"
+          },
+          "title": "Hide",
+          "type": "array"
+        },
         "add_ons": {
           "description": "the add-ons of its coding agent the worker showed, read-only, when its kind asked: each a path of the worker's host",
           "items": {

@@ -47,12 +47,14 @@ cost and which this description does not hold. Such a round reserves 0 of the ru
 runs under no cost cap (`Spend.reserve`, `Spend.costCap`).
 
 What `fill_path` of the same module decides: a path of a kind's confinement (`Confinement`) is a
-template that may name a value of the task call, `{unit}`, `{key}` or `{kind}`, and a launch of
-the task sees it with the call's values filled in. A value fills a field only when it is `fillable`: a
-name of one segment, not empty, not dots alone (`.`, `..`), with no `/`, `\` or control
-character. A template's declared parent is its segments before the first that names a field
-(`Template.parent`): every path a value fills in lies under it, one name of the value's own below
-it (`Backends/Launch/Fill.lean`).
+template, text with fields, and a launch of the task sees it with the call's values filled in. A
+field is exactly `{unit}`, `{key}` or `{kind}`, with no format spec and no conversion (the config
+and `fill_path` refuse `{unit:.2}` and `{unit!r}`), so a field stands for its value alone; a
+template is then its segments, each its text and its fields in order (`Template`). A value fills a
+field only when it is `fillable`: a name of one segment, not empty, not dots alone (`.`, `..`),
+with no `/`, `\` or control character (C0, DEL or C1). A template's declared parent is its
+segments before the first that names a field (`Template.parent`): every path a value fills in
+lies under it, one name of the value's own below it (`Backends/Launch/Fill.lean`).
 
 Left out: everything else of a launch (its command, its other limits and its transcript),
 how the code reads a template's text into its pieces (`string.Formatter`: `{{` and `}}` are a
@@ -278,16 +280,19 @@ def Piece.fill (v : Field → String) : Piece → String
   | .lit text => text
   | .field f => v f
 
-/-- A path of a confinement as a template: its segments, each its pieces in order. -/
+/-- A path of a confinement as a template: its segments, each its pieces in order. A field is
+exactly `{unit}`, `{key}` or `{kind}`: a format spec or a conversion, which would change what the
+value fills in, is refused before a template is read into pieces. -/
 abbrev Template := List (List Piece)
 
 /-- A segment of a template with the call's values filled in. -/
 def fillSegment (v : Field → String) (seg : List Piece) : String :=
   String.join (seg.map (Piece.fill v))
 
-/-- Whether a character is a control character: below U+0020, or U+007F. -/
+/-- Whether a character is a control character: below U+0020 (C0), U+007F (DEL), or from U+0080
+to U+009F (C1). A lone surrogate, which the code refuses too, is no `Char`. -/
 def controlChar (c : Char) : Bool :=
-  c.toNat < 0x20 || c.toNat == 0x7f
+  c.toNat < 0x20 || (0x7f ≤ c.toNat && c.toNat ≤ 0x9f)
 
 /-- `fillable(value)`: whether a value of the task call may fill a field of a confinement's path: a name
 of one segment, not empty, not dots alone (`.`, `..`), with no `/`, `\` or control character. -/

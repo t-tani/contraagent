@@ -12,7 +12,7 @@ pattern and a directory (`within_dir`), patterns (`covers_git`), lists of patter
 (`keeps_git_out`), the files of a working directory with what a `read` pattern matches, what
 the worker leaves out and what the launch needs (`sends`, `copy_of`), a launch's copies of its
 login, as logins (`login_write_back`) and as contents with what each names (`settle_login`), the
-paths of the host a kind's `read` names with a path (`excluded_at`), mounts with a directory
+paths a kind hides and the holes in them with a path (`hidden_at`), mounts with a directory
 (`listing`), the paths a worker offers with a path as written and as resolved (`through_no_link`),
 values (`fillable`), templates with the call's values (`fill_path`), paths (`declared_parent`,
 `as_glob`) and pairs of them (`may_under`).
@@ -74,7 +74,7 @@ from contraagent._internal.remote.confine import (
     covers_git,
     declared_parent,
     egress,
-    excluded_at,
+    hidden_at,
     host_path,
     keeps_git_out,
     listing,
@@ -226,7 +226,8 @@ def _input(j: dict[str, Any]) -> ConfineInput:
         kind_read=paths("kindRead"),
         mounts=tuple((tuple(a), tuple(b)) for a, b in j["mounts"]),
         add_ons=paths("addOns"),
-        read_host=tuple((shown, tuple(p)) for shown, p in j["readHost"]),
+        hide=paths("hide"),
+        holes=paths("holes"),
         listable=paths("listable"),
         needs=Needs(
             install=tuple(render_path(tuple(p)) for p in needs["install"]),
@@ -251,14 +252,13 @@ def _bind(b: Bind) -> list[Any]:
 def _plan(pl: Plan) -> dict[str, Any]:
     return {
         "binds": [_bind(b) for b in pl.binds],
-        "rules": [[list(r.path), r.writable] for r in pl.rules],
+        "rules": [[list(r.path), r.right.value] for r in pl.rules],
         "seccomp": list(pl.seccomp),
         "names": list(pl.names),
         "env": [[k, v] for k, v in pl.env],
         "namespaces": [n.value for n in pl.namespaces],
         "fds": list(pl.fds),
         "cwd": list(pl.cwd),
-        "lists": [list(p) for p in pl.lists],
         "kinds": [k.value for k in pl.kinds()],
     }
 
@@ -275,13 +275,14 @@ def _compiled(answer: Plan | Missing | Misplaced) -> dict[str, Any]:
 
 def _canary(answer: Plan | Missing | Misplaced, probe: tuple[str, ...], file: tuple[str, ...]) -> dict[str, Any]:
     """The canary's plan by what sets it apart from the launch's: its mounts, its names, the
-    directories it lists and the kinds of rule it uses, and those of its probe's."""
+    directories its Landlock rules let a process list, and the kinds of rule it uses, and those of
+    its probe's."""
     if not isinstance(answer, Plan):
         return _compiled(answer)
     return {
         "binds": [_bind(b) for b in answer.binds],
         "names": list(answer.names),
-        "lists": [list(p) for p in answer.lists],
+        "lists": [list(r.path) for r in answer.rules if r.right.value == "list"],
         "kinds": [k.value for k in answer.kinds()],
         "probeKinds": [k.value for k in answer.probe(probe, file).kinds()],
     }
@@ -368,7 +369,9 @@ def _problem(p: Problem) -> dict[str, Any]:
 
 
 def _confinement(j: dict[str, Any]) -> Confinement:
-    return Confinement(read=tuple(j["read"]), write=tuple(j["write"]), network=tuple(j["network"]), mount=dict(j["mount"]))
+    return Confinement(
+        read=tuple(j["read"]), write=tuple(j["write"]), network=tuple(j["network"]), mount=dict(j["mount"]), hide=tuple(j["hide"])
+    )
 
 
 #: The hello of a worker the scenario gives none: one that confines.
@@ -457,7 +460,7 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
         "logins": [login_write_back(_login(c["source"]), _copy(c["copy"])).value for c in scenario["logins"]],
         "settles": [_settle(j) for j in scenario["settles"]],
         "assembled": [_compiled(compile(features, _input(j))) for j in scenario["assembled"]],
-        "excluded": [excluded_at([(shown, tuple(e)) for shown, e in es], tuple(p)) for es, p in scenario["excluded"]],
+        "hidden": [hidden_at([tuple(h) for h in j["hide"]], [tuple(o) for o in j["holes"]], tuple(j["path"])) for j in scenario["hidden"]],
         "listings": [listing([Bind(tuple(q), Mode.READ_ONLY) for q in ps], tuple(p)) for ps, p in scenario["listings"]],
         "through": [None if t is None else list(t) for t in through],
         "fillable": [fillable(v) for v in scenario["fillable"]],
@@ -503,7 +506,8 @@ def _launch_input(rng: random.Random) -> dict[str, Any]:
         "kindRead": _some(rng, [["srv", "data"], ["opt", "libs", "x"]], 0.4),
         "mounts": _some(rng, MOUNTED, 0.4),
         "addOns": _some(rng, [["u", ".agent", "skills"], ["u", ".agent", "plugins"], ["dev", "plugin"]], 0.4),
-        "readHost": _some(rng, READ_HOST, 0.35),
+        "hide": _some(rng, HIDE, 0.35),
+        "holes": _some(rng, HOLES, 0.3),
         "listable": _some(rng, [["srv"], ["opt"], ["h"], ["srv", "data"]], 0.3),
         "needs": {
             "install": _some(rng, [["opt", "agent"], ["usr", "bin", "agent"]], 0.5),
@@ -573,6 +577,7 @@ def _kinds(rng: random.Random) -> tuple[list[dict[str, Any]], list[dict[str, Any
                     "write": _some(rng, DIRS, 0.25),
                     "network": _some(rng, ["pypi.org"]),
                     "mount": [[m, rng.choice(HOST_PATHS)] for m in _some(rng, MOUNTS, 0.15)],
+                    "hide": _some(rng, ["/srv/data/k", "/opt/libsx/p"], 0.3),
                 }
                 if confined
                 else None,
@@ -621,14 +626,23 @@ def scenario(rng: random.Random) -> dict[str, Any]:
         "sends": {
             "read": _some(rng, SEND_PATHS, 0.3),
             "excluded": _some(rng, SEND_PATHS, 0.15),
-            "confinement": {"read": [], "write": _some(rng, ["src", "./src/", "out/u", "", "a"], 0.3), "network": [], "mount": []},
+            "confinement": {
+                "read": [],
+                "write": _some(rng, ["src", "./src/", "out/u", "", "a"], 0.3),
+                "network": [],
+                "mount": [],
+                "hide": [],
+            },
             "needed": _some(rng, SEND_PATHS, 0.15),
             "paths": paths,
             "dir": [[p, f"d{i}"] for i, p in enumerate(paths) if rng.random() < 0.8],
         },
         **_logins(rng),
         "assembled": [_assembled_input(rng) for _ in range(rng.randint(1, 3))],
-        "excluded": [[_some(rng, READ_HOST, 0.5), rng.choice(HOST_SEGMENTS)] for _ in range(rng.randint(1, 4))],
+        "hidden": [
+            {"hide": _some(rng, HIDE, 0.5), "holes": _some(rng, HOLES, 0.5), "path": rng.choice(HOST_SEGMENTS)}
+            for _ in range(rng.randint(1, 4))
+        ],
         "listings": [[_some(rng, HOST_SEGMENTS, 0.4), rng.choice(HOST_SEGMENTS)] for _ in range(rng.randint(1, 3))],
         "through": [_through(rng) for _ in range(rng.randint(1, 4))],
         "fillable": _some(rng, VALUES, 0.4),
@@ -639,31 +653,23 @@ def scenario(rng: random.Random) -> dict[str, Any]:
     }
 
 
-#: The paths of the host a kind's `read` names, each shown or left out, over a few names so that
-#: they lie under one another.
-READ_HOST: list[list[Any]] = [
-    [True, ["srv"]],
-    [False, ["srv", "data"]],
-    [True, ["srv", "data", "x"]],
-    [False, ["srv", "data", "x", "y"]],
-    [True, ["opt"]],
-    [False, ["opt", "libs"]],
-    [False, ["h", "w"]],
-    [False, ["usr", "x"]],
-    [True, ["srv", "data"]],
-]
+#: The paths of the host a kind hides, over a few names so that they lie under one another, and
+#: holes, one entry below some of them or not.
+HIDE: list[list[str]] = [["srv", "data"], ["srv", "data", "x", "y"], ["opt", "libs"], ["h", "w"], ["usr", "x"]]
+HOLES: list[list[str]] = [["srv", "data", "x"], ["opt", "libs", "x"], ["srv", "data", "x", "y", "z"], ["srv", "q"]]
 #: Paths of the host, some under others.
 HOST_SEGMENTS = [["srv"], ["srv", "data"], ["srv", "data", "x"], ["srv", "data", "x", "y"], ["opt", "libs", "x"], ["h", "w", "1"], []]
 #: Values of the task call, some that fit and some that do not.
 VALUES = ["s1", "a b", "", ".", "..", "...", "a/b", "a\\b", "x\x00y", "tab\there", ".hidden", "a..", "ü", "{unit}", "*", "-x", "\x7f"]
+VALUES += ["\x85", "a\x9fb", "\xa0"]
 #: Templates as text, some naming fields.
 TEMPLATE_TEXTS = ["/srv/{unit}/x", "/srv/data", "/{key}", "/a/b{kind}/c", "/srv/s-{unit}", "/a/{{b}}/c", "srv/{unit}", ""]
 
 
 def _assembled_input(rng: random.Random) -> dict[str, Any]:
-    """A launch's input whose own paths are placed well, with a kind that shows a project but its
-    sessions (`p/s`) and one session again, some of what the worker shows of it, and now and then
-    a shared path of the system or the worker's `read` in or above a path left out."""
+    """A launch's input whose own paths are placed well, with a kind that shows a project but hides
+    its sessions (`p/s`) with a hole for one session, some of what the worker shows of it, and now
+    and then a shared path of the system or the worker's `read` in or above a hidden path."""
     empty: dict[str, Any] = {"install": [], "env": [], "names": [], "secrets": []}
     return {
         "agent": "claude",
@@ -682,10 +688,14 @@ def _assembled_input(rng: random.Random) -> dict[str, Any]:
         "hidden": [["h", "records.json"]],
         "system": [["usr"], *([["p", "s", "s3"]] if rng.random() < 0.15 else [])],
         "workerRead": [["p", "s"]] if rng.random() < 0.1 else [],
-        "kindRead": _some(rng, [["p", "src"], ["p", ".venv"], ["p", "s", "s1"], ["p", "s", "s2"], ["p"], ["p", "s", "s1", "k"]], 0.4),
+        "kindRead": [
+            *_some(rng, [["p", "src"], ["p", ".venv"], ["p", "s", "s1"]], 0.6),
+            *_some(rng, [["p", "s", "s2"], ["p"], ["p", "s", "s1", "k"]], 0.1),
+        ],
         "mounts": [],
         "addOns": [],
-        "readHost": _some(rng, [[True, ["p"]], [False, ["p", "s"]], [True, ["p", "s", "s1"]], [False, ["p", "s", "s1", "k"]]], 0.7),
+        "hide": [*_some(rng, [["p", "s"]], 0.8), *_some(rng, [["p", "s", "s1", "k"]], 0.15)],
+        "holes": [*_some(rng, [["p", "s", "s1"]], 0.8), *_some(rng, [["p", "s", "s1", "k", "m"], ["p", "q"]], 0.1)],
         "listable": _some(rng, [["p"], ["p", "s"]], 0.6),
         "needs": empty,
         "network": [],

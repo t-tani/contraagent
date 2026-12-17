@@ -214,7 +214,7 @@ def launch_to_json(launch: Launch) -> dict[str, Any]:
                 None
                 if value is None
                 else {
-                    **{k: list(getattr(value, k)) for k in ("read", "write", "network")},
+                    **{k: list(getattr(value, k)) for k in ("read", "write", "network", "hide")},
                     "mount": dict(value.mount),
                     "add_ons": value.add_ons,
                 }
@@ -249,7 +249,7 @@ def launch_from_json(data: dict[str, Any]) -> Launch:
 
 
 def _confinement(value: dict[str, Any]) -> Confinement:
-    lists = {k: tuple(value.get(k, ())) for k in ("read", "write", "network")}
+    lists = {k: tuple(value.get(k, ())) for k in ("read", "write", "network", "hide")}
     return Confinement(**lists, mount=dict(value.get("mount", {})), add_ons=bool(value.get("add_ons", False)))
 
 

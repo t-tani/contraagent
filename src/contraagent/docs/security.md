@@ -228,11 +228,15 @@ shell command, a stdio MCP server, a hook and contraagent's own stop hook.
   config), and no variable of the worker's but its route's credential. It sees no
   other launch's copy and nothing of the worker: its records, its processes and its
   connection.
-- A path of the host that its kind's `read` leaves out does not exist for a launch, and
-  Landlock alone lets it read nothing there. A path that names `{unit}`, `{key}` or `{kind}`
-  lies under the part before its first field for every task call, and passes through no
-  symbolic link below what the worker offers, so a link in one task's directory cannot lead to
-  another's.
+- A path of the host that its kind hides (`hide`) does not exist for a launch: the mounts show
+  nothing of it, and the Landlock rules alone let the launch read no file in it. Its names are
+  kept from a listing by the mounts: a Landlock rule that lets the launch list a directory above
+  it lets the launch list beneath it, and only bubblewrap's directories keep a hidden name out.
+  A value of the task call never decides whether a hidden path is shown. A path that names
+  `{unit}`, `{key}` or `{kind}` lies under the part before its first field for every task call,
+  and passes through no symbolic link below what the worker offers, so a link in one task's
+  directory cannot lead to another's. No path a value fills in names a git directory, and the
+  run sends no file of one to a worker.
 - A file shown read-only stays as the run sent it. The worker compares each one at its path
   after the launch. A launch that changed the content of one fails, and the worker confines
   no other. A launch that moved or removed one, by renaming a directory above it, broke
@@ -292,7 +296,14 @@ A confinement does not promise the rest:
 - A run's own host gets nothing from a confinement: a confined kind never runs there.
 - A launch sees the names of the directories above each path it is shown, and can list such a
   directory up to the path of the worker's `read` or `offer` that holds the path: the listing
-  names only what lies on the way to what it is shown. In `/proc/self/mountinfo`, it sees the
+  names only what lies on the way to what it is shown.
+- Hiding works by path: a hard link to a hidden file, or a bind mount of a hidden directory, at
+  a path the launch is shown shows its content again.
+- A value of the task call keeps a path in its place, not its owner: when a template keeps the
+  work of different owners apart, the units come from the pipeline's own records, never from
+  what an agent wrote.
+- A worker checks the paths it shows against the files every worker keeps under its own cache
+  directory, and does not know where a worker with another cache directory keeps its files. In `/proc/self/mountinfo`, it sees the
   device and the directory of the worker's file system that each of its mounts comes from.
 - A socket under a path a launch is shown lets the launch connect to the process outside
   that listens there. The worker refuses a launch when it finds a socket under a path of the
