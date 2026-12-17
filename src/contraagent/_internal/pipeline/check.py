@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import TypeAdapter, ValidationError
 
 from contraagent._internal.backends.base import is_metered, temp_root
-from contraagent._internal.backends.credentials import OAuthToken, Pool, Subscription
+from contraagent._internal.backends.credentials import Credential, OAuthToken, Pool, Subscription
 from contraagent._internal.contracts.calls import schema_ref_of
 from contraagent._internal.contracts.contract import example
 from contraagent._internal.contracts.input_file import missing_roots
@@ -621,22 +621,21 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
 
 
 def _billing(plan: RoutingPlan, run_cap: float | None) -> tuple[dict[str, str], list[str]]:
-    """How the chain of each kind under a cap of money is billed, by kind name: of each route
-    and each credential it launches with (a pool's members), metered or flat-rate, and why: as
-    the credential's table declares (`billing`), else as the route's coding agent tells from the
-    host (`Backend.metered`). And a warning for each that a coding agent tells flat-rate from what
-    it found, where no table declares it: a `subscription` and an `oauth_token` are logins by
-    their type, but an `ambient` credential or a key that the agent takes for a login would cost
-    0, and no cap would bound what it is charged. A kind under no cap of money is left out: what
-    its credentials are billed changes no check of its routes."""
+    """How the chain of each kind is billed, by kind name: of each route and each credential it
+    launches with (a pool's members), metered or flat-rate, and why: as the credential's table
+    declares (`billing`), else as the route's coding agent tells from the host
+    (`Backend.metered`); one word for the chain when every hop is billed alike for one reason.
+    And a warning for each that a coding agent tells flat-rate from what it found, where no
+    table declares it: a `subscription` and an `oauth_token` are logins by their type, but an
+    `ambient` credential or a key that the agent takes for a login records a cost of 0 for every
+    launch, and under a cap of money no cap bounds what it is charged."""
     said: dict[str, str] = {}
-    warned: dict[str, str] = {}
+    warned: dict[str, tuple[Route, Credential, bool]] = {}  # by hop: the route, the credential, whether a cap of money is over it
     for kind, rc in plan.configs.items():
-        if rc.max_spend_usd is None and rc.max_budget_usd is None and run_cap is None:
-            continue
+        capped = rc.max_spend_usd is not None or rc.max_budget_usd is not None or run_cap is not None
         router = plan.routers.get(kind)
         routes = router.routes if router is not None else [Route(rc.agent, rc.model, rc.credential)]
-        parts: dict[str, str] = {}
+        parts: dict[str, tuple[str, str]] = {}
         for route in routes:
             backend = plan.backends.get(route.agent)
             credential = plan.credentials.get(route.credential or rc.credential)
@@ -647,16 +646,32 @@ def _billing(plan: RoutingPlan, run_cap: float | None) -> tuple[dict[str, str], 
                 hop = str(Route(route.agent, route.model, member.label))
                 metered = is_metered(backend, member, route.model)
                 why = "declared" if member.billing is not None else f"as {route.agent} tells"
-                parts[hop] = f"{hop} {'metered' if metered else 'flat-rate'} ({why})"
+                parts[hop] = ("metered" if metered else "flat-rate", why)
                 if not metered and member.billing is None and not isinstance(member, (Subscription, OAuthToken)):
-                    warned[hop] = (
-                        f"routing: {hop}: {route.agent} takes {member.label} for a flat-rate login from what it found on this host, "
-                        "and no table declares its billing: its launches cost 0, and no cap of money bounds them; declare "
-                        'billing = "metered" or "flat-rate" in its [credentials.<name>] table (contraagent docs routing, Budgets)'
-                    )
-        if parts:
-            said[kind_name(kind)] = ", ".join(parts.values())
-    return said, list(warned.values())
+                    warned[hop] = (route, member, capped or (hop in warned and warned[hop][2]))
+        if len(set(parts.values())) == 1:
+            billing, why = next(iter(parts.values()))
+            said[kind_name(kind)] = f"{billing} ({why})"
+        elif parts:
+            said[kind_name(kind)] = ", ".join(f"{hop} {billing} ({why})" for hop, (billing, why) in parts.items())
+    return said, [_guessed_flat_rate(hop, route, member, capped) for hop, (route, member, capped) in warned.items()]
+
+
+def _guessed_flat_rate(hop: str, route: Route, member: Credential, capped: bool) -> str:
+    """The warning of a hop whose coding agent takes its credential for a flat-rate login from
+    what it found on this host, where no table declares its billing (`_billing`)."""
+    bounds = ", and no cap of money bounds what it is charged" if capped else ""
+    if member.type == "ambient" and member.label == "ambient":
+        declare = (
+            'declare it in a [credentials.<name>] table of type = "ambient" with billing = "flat-rate" or "metered", '
+            "and name that table as the kind's credential"
+        )
+    else:
+        declare = f'declare billing = "flat-rate" or "metered" in its [credentials.{member.label}] table'
+    return (
+        f"routing: {hop}: {route.agent} takes {member.label} for a flat-rate login from what it found on this host, and no "
+        f"table declares its billing: each launch records a cost of 0{bounds}; {declare} (contraagent docs routing, Budgets)"
+    )
 
 
 def _changes_warnings(pipeline: Pipeline, nodes: list[Node], configs: Mapping[str, Any]) -> list[str]:

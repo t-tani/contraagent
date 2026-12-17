@@ -449,7 +449,7 @@ def test_a_resume_counts_a_launch_the_earlier_invocation_s_end_cut_at_its_reserv
     log = first.run_dir / "spend.jsonl"
     assert [{k: v for k, v in r.items() if k != "at"} for r in rows_of(log)] == [
         {"key": "count-a", "reserved": 2},
-        {"key": "count-a", "charged": 1.0},
+        {"key": "count-a", "charged": 1.0, "billing": "metered", "billing_from": "agent"},
     ]
     with log.open("a") as f:  # a launch of task x reserved, and the invocation ended before it was charged
         f.write(json.dumps({"key": "count-x", "reserved": 2.5, "at": ""}) + "\n")
@@ -884,11 +884,11 @@ def test_a_kind_whose_hops_are_metered_and_flat_rate_counts_only_the_metered_cos
     assert (row["cost_usd"], row["list_price_usd"]) == (0.25, 0.75) and report.summary["run_spent_usd"] == 0.25
 
 
-def test_each_hop_its_launch_row_and_the_monitor_record_its_billing_and_where_it_came_from(tmp_path):
+def test_each_hop_its_launch_row_its_charge_and_the_monitor_record_its_billing_and_where_it_came_from(tmp_path):
     """A host declared metered fails over to a subscription that the coding agent takes for a
     flat-rate login: each hop says which it was and whether a table declared it, and so do the
-    monitor's hops, so a cost of 0 shows why it is 0. The attempt's launch row, both hops
-    folded, says neither."""
+    monitor's hops and each round's `charged` row of the spend log, with no cap of money, so a
+    cost of 0 shows why it is 0. The attempt's launch row, both hops folded, says neither."""
     stub = StubAgent({"count": [writes(None, stop=Stop.RATE_LIMITED, cost_usd=0.25), writes({"n": 1}, cost_usd=0.75)]})
     config = {
         "credentials": {"host": {"type": "ambient", "billing": "metered"}, **FLAT["credentials"]},
@@ -904,6 +904,9 @@ def test_each_hop_its_launch_row_and_the_monitor_record_its_billing_and_where_it
     assert (launched["billing"], launched["billing_from"], launched["cost_usd"]) == (None, None, 0.25)  # the attempt's, billed apart
     (shown,) = Monitor(tmp_path / "runs").task_detail("r", row["key"])["rows"]
     assert [(h["billing"], h["billing_from"], h["cost_usd"]) for h in shown["hops"]] == billed
+    charges = [json.loads(line) for line in (report.run_dir / "spend.jsonl").read_text().splitlines()]
+    assert [(c["billing"], c["billing_from"], c["charged"]) for c in charges] == billed
+    assert all(SpendLogRow.model_validate(c) for c in charges)
 
 
 def test_a_kind_with_no_cost_cap_is_refused_under_a_run_spend_cap_on_a_metered_route(tmp_path):

@@ -235,11 +235,15 @@ uv run contraagent check tasks.py:triage_all --kwargs '{"reports": ["login-timeo
 
 ```
 ✓ 3 tasks, 1 kind: triage 3; later kinds: write_table
-  triage: claude/(the agent default model) effort=medium max_turns=10 timeout_s=300
+  triage: claude/(the agent default model) effort=medium max_turns=10 timeout_s=300; billing: metered (as claude tells)
 ```
 
 `write_table` is a later kind: the flow creates it only once the triages are done,
 and a check gives no task an output. Its declaration is checked all the same.
+
+The line of each kind ends with how its launches are billed. On an API key it says
+`metered`. On a subscription's login it says `flat-rate`, each launch records a cost of
+0, and a warning asks you to [declare how the login is billed](routing.md#budgets).
 
 A **stub run** goes further: it runs the whole flow with a stub agent in place
 of every task. Each output is its model's example, or for a model with none (as

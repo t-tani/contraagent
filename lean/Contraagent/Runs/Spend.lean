@@ -39,8 +39,9 @@ the costs that were reported, and whether some cost was not known. A total is kn
 every part is, and then it is their sum; else what was reported is a lower bound of what they
 cost (`Runs/Spend/Total.lean`).
 
-Left out: when a row was written, the JSON of its line, and an append that a full disk cuts
-while the run goes on.
+Left out: when a row was written, the JSON of its line, how the round of a `charged` row is billed
+(`billing`, `billing_from`), which a reader passes over, and an append that a full disk cuts while
+the run goes on.
 -/
 
 namespace Contraagent

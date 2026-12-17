@@ -65,6 +65,40 @@
       "title": "Unknown",
       "type": "boolean"
     },
+    "billing": {
+      "anyOf": [
+        {
+          "enum": [
+            "metered",
+            "flat-rate"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "on a `charged` line, how the round's credential is billed, as its launch recorded it: `metered`, charged money for each call, or `flat-rate`, a login charged no money for a call (`charged` is then 0); absent when its launch returned no result (it raised, or the end of an invocation cut it)",
+      "title": "Billing"
+    },
+    "billing_from": {
+      "anyOf": [
+        {
+          "enum": [
+            "declared",
+            "agent"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "where `billing` came from: `declared`, the credential's table, or `agent`, what the coding agent tells from its host; absent with `billing`",
+      "title": "Billing From"
+    },
     "at": {
       "description": "when the line was written, in ISO 8601",
       "title": "At",

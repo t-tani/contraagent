@@ -717,6 +717,17 @@ class SpendLogRow(RecordModel):
         description="on a `charged` line, true when the round's cost is not known: its coding agent reported none, "
         "raised, or was killed before it reported, or the end of an invocation cut the round; absent otherwise",
     )
+    billing: Literal["metered", "flat-rate"] | None = Field(
+        None,
+        description="on a `charged` line, how the round's credential is billed, as its launch recorded it: `metered`, "
+        "charged money for each call, or `flat-rate`, a login charged no money for a call (`charged` is then 0); absent "
+        "when its launch returned no result (it raised, or the end of an invocation cut it)",
+    )
+    billing_from: Literal["declared", "agent"] | None = Field(
+        None,
+        description="where `billing` came from: `declared`, the credential's table, or `agent`, what the coding agent "
+        "tells from its host; absent with `billing`",
+    )
     at: str = _at()
 
     @model_validator(mode="after")

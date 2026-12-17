@@ -302,10 +302,11 @@ class RunSpend:
                 raise SpendNotRecorded(str(exc)) from exc
         return amount
 
-    def settle(self, key: str, cost: float | None) -> None:
+    def settle(self, key: str, cost: float | None, billing: spend_log.Billing | None = None) -> None:
         """After a launch round of task `key` that reported `cost`, None when its cost is not
         known: remove its reservation, if it held one, add what the round is charged to `spent`,
-        record the charge, and wake the rounds that wait (`reserve`). The round is charged
+        record the charge, with how the round's credential is billed (`billing`, when its launch
+        said), and wake the rounds that wait (`reserve`). The round is charged
         `cost`, or, when its cost is not known, its reservation, 0 when it held none (a run with
         no cap): its launch ran under a cost cap no larger, as a launch the end of an invocation
         cut did, which a resume counts at its reservation (`runs.spend`)."""
@@ -317,7 +318,7 @@ class RunSpend:
         if self.log is None:
             return
         try:
-            spend_log.charged(self.log, key, charge, unknown=cost is None)
+            spend_log.charged(self.log, key, charge, unknown=cost is None, billing=billing)
         except OSError as exc:  # the round goes on; a resume reads what was written
             failures.reporter()(layout.SPEND, exc, key, self.log)
 
@@ -424,14 +425,15 @@ class Spend:
         cap = amount if limits.max_budget_usd is None else min(limits.max_budget_usd, amount)
         return replace(limits, max_budget_usd=cap)
 
-    def settle(self, cost: float | None, cap: float | None) -> None:
+    def settle(self, cost: float | None, cap: float | None, billing: spend_log.Billing | None = None) -> None:
         """After a launch round that reported `cost`, None when its cost is not known, and ran
         under the cost cap `cap` (its `max_budget_usd`, None for none): charge the task `cost`,
         or, when it is not known, `cap`, 0 with none; and settle the round with the run
-        (`RunSpend.settle`), which charges an unknown cost the round's reservation."""
+        (`RunSpend.settle`), which charges an unknown cost the round's reservation and records
+        how the round's credential is billed (`billing`, when its launch said)."""
         self.spent += cost if cost is not None else (cap if cap is not None else 0.0)
         if self.run is not None:
-            self.run.settle(self.key, cost)
+            self.run.settle(self.key, cost, billing)
 
     def run_spent_out(self) -> bool:
         """Whether the run spent its run spend cap (`RunSpend.spent_out`)."""

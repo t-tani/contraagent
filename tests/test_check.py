@@ -291,7 +291,9 @@ def test_the_report_shows_each_kinds_route_and_a_flow_error_at_the_flows_line(pl
     report = pipeline({"tasks": {"summarize": {"model": "m1", "fallbacks": [{"agent": "omp", "model": "m2"}]}}}).check(
         lambda: summarize("a")
     )
-    assert report.routes == {"summarize": "claude/m1 effort=medium max_turns=5 timeout_s=60; on a 429: omp/m2"}
+    # The home is the tests' own, with no login: claude and omp take `ambient` for a key.
+    billing = "billing: claude/m1 metered (as claude tells), omp/m2 metered (as omp tells)"
+    assert report.routes == {"summarize": f"claude/m1 effort=medium max_turns=5 timeout_s=60; on a 429: omp/m2; {billing}"}
 
     def flow():
         (tmp_path / "missing.txt").read_text(encoding="utf-8")  # raises inside pathlib

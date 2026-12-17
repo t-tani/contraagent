@@ -73,14 +73,25 @@ agent tells, and without it the coding agent decides, as above. Declare it when 
 agent can guess wrong: a key that it takes for a login would cost 0, and no cap of money would
 bound what the key is charged. To declare it for the host's own setup, give a table of
 `type = "ambient"` and name it as the kind's credential. A pool takes no `billing`, for each
-member is billed as its own table says. On the line of each kind under a cap of money,
-`contraagent check` shows each credential of the kind's chain as metered or flat-rate, declared
-or as the coding agent tells. It warns there when a coding agent takes a credential for a
-flat-rate login from what it found on the host (`ambient`, or a key), and no table declares it.
-Each hop of the journal and each row of `launches.jsonl` records which its launch was, as
-`billing` (`metered` or `flat-rate`), and where that came from, as `billing_from` (`declared`,
-or `agent` when the coding agent told). The monitor shows the cost of a hop on a flat-rate
-login as flat rate, not as $0, so a wrong judgement does not read as a launch that spent nothing.
+member is billed as its own table says.
+
+`contraagent check` shows on the line of each kind how its chain is billed: `billing: metered
+(declared)` when every hop is billed alike, else each route and credential with its own,
+such as `claude/opus@key metered (declared), claude/opus flat-rate (as claude tells)`. It warns
+when a coding agent takes a credential for a flat-rate login from what it found on the host
+(`ambient`, or a key), and no table declares it. Such a launch records a cost of 0, so the
+run's costs read 0 whether or not a cap of money is set:
+
+```
+  summarize: claude/sonnet effort=medium max_turns=10 timeout_s=300; billing: flat-rate (as claude tells)
+  warning: routing: claude/sonnet: claude takes ambient for a flat-rate login from what it found on this host, ...
+```
+
+Each hop of the journal, each row of `launches.jsonl` and each `charged` row of `spend.jsonl`
+records which its launch was, as `billing` (`metered` or `flat-rate`), and where that came
+from, as `billing_from` (`declared`, or `agent` when the coding agent told). The monitor shows
+the cost of a hop on a flat-rate login as flat rate, not as $0, so a wrong judgement does not
+read as a launch that spent nothing.
 
 `max_budget_usd` caps a launch's cost as the coding agent reports it: Claude Code enforces it
 itself; on omp, opencode and pi contraagent sums the cost the agent reports for each API

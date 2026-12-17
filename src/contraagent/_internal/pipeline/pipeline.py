@@ -1337,7 +1337,12 @@ class Pipeline:
           names in its call options, `.options(credential=)`; under a run spend cap, each kind's
           cost cap and coding agents that report a cost), the coding agents' programs on
           PATH, and each model against the list its coding agent keeps locally
-          (`Backend.catalogue`, e.g. `omp models --json`).
+          (`Backend.catalogue`, e.g. `omp models --json`);
+        * billing: how each kind's routes are billed, metered or flat-rate, as a credential's
+          table declares or as the coding agent tells from this host (shown on the kind's
+          line), and a warning for a credential that a coding agent takes for a flat-rate login
+          from what it found, `ambient` or a key, with no table that declares it: each of its
+          launches records a cost of 0.
 
         While the flow builds, `contraagent.pipeline_table` reads this pipeline's config
         as a run does; `contraagent.log` and `save` write into a temporary directory the
