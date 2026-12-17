@@ -417,14 +417,18 @@ class LogRows(NamedTuple):
     cut_short: bool
 
 
-def read_log(path: str | os.PathLike[str]) -> LogRows:
+def read_log(path: str | os.PathLike[str], *, ended: bool = False) -> LogRows:
     """The whole log `path`; empty when it is absent, and only then. `OSError` when it
-    cannot be read: what cannot be read is not known to be empty."""
+    cannot be read: what cannot be read is not known to be empty. `ended`: its last line with
+    no newline is read as a line, as it reads once `end_line` ended it, and the file stays as
+    it is."""
     try:
         with sharing.open_shared(path) as f:
             *lines, tail = f.read().split(b"\n")
     except FileNotFoundError:
         return LogRows([], [], False)
+    if ended and tail:
+        lines, tail = [*lines, tail], b""
     rows: list[dict[str, Any]] = []
     unread: list[int] = []
     for n, line in enumerate(_decode(lines), 1):

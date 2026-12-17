@@ -89,6 +89,7 @@ through the monitor's API, which is public.
 |---|---|---|
 | `run.json` | the run: who drives it, its arguments, its format, its preflight, quota caps and run spend cap | yes: `run.schema.json` |
 | `journal.jsonl` | one row per finished attempt | yes: `journal.schema.json` |
+| `resumed_from.jsonl` | of a run that resumes from another (`resume_from`), the rows of that run's journal as it read them, which a resume of this run and a run that resumes from it read before `journal.jsonl` | yes: `journal.schema.json` |
 | `launches.jsonl` | one row per launch of a coding agent | yes: `launches.schema.json` |
 | `plan.jsonl` | every task the flow created | yes: `plan.schema.json` |
 | `flow_calls.jsonl` | each flow call's start and end | yes: `flow_calls.schema.json` |
@@ -129,6 +130,31 @@ recording directory (`--record DIR`) is laid out as [testing](testing.md) shows.
 What contraagent writes outside these is listed in
 [Coding agents](agents.md#directories-outside-the-run).
 
+### A run that resumes from another
+
+A run that resumes from another (`Pipeline.run(resume_from=)`, `contraagent run
+--resume-from`) is a new run id. It takes over these records of the earlier run, so that a
+resume of it, and a run that resumes from it in turn, find each one as a resume of the earlier
+run would. A chain of runs, each resumed from the one before, so carries each record to its
+last run.
+
+| Record | What the new run takes over |
+|---|---|
+| the journal (`journal.jsonl`) | copied: the rows a resume of the earlier run reads, that run's own `resumed_from.jsonl` first, into `resumed_from.jsonl`, which every later run reads before the new run's `journal.jsonl`. A task the new run skips also gets a row in `journal.jsonl` (`resumed_from`) as flow code is given its result, the monitor's record, which a resume passes over for the copied row |
+| the in-flight markers (`inflight/`) | copied, without the process: the marker of each task an attempt of which the earlier run's end cut, so a later run runs it again until one finishes it |
+| the emitted rows (`emitted/`) | copied, the cut last line of each log ended |
+| the notices (`notices/`) | copied, the cut last line of each log ended and its current life closed |
+| the arrivals (`arrivals.jsonl`) | copied, the cut last line ended |
+| the cancels (`cancels.jsonl`) | copied, the cut last line ended |
+| the deadlines (`deadlines.jsonl`) | copied, the cut last line ended |
+| the first start (`run.json` `first_started_at`) | copied: a deadline counted from the first start (`deadline_from="first_start"`) holds across the chain |
+| the outputs (`out/`), `pipeline/`, `definitions/` | copied |
+| `contracts/<key>.json`, `calls/<key>.json` | copied for each task the new run skips, as flow code is given its result |
+| the spend (`spend.jsonl`) | not taken over: the new run's spend log, and the run spend cap over it, start from nothing |
+| `launches.jsonl`, `streams/`, `plan.jsonl`, `flow_calls.jsonl`, `deferred.jsonl`, `rests.jsonl`, `services.jsonl`, `workers.jsonl`, `remote/`, `cursor.json` | not taken over: they stay in the earlier run directory |
+
+The working directory is not copied: the new run works in it as it is, as a resume does.
+
 ## Run formats and schemas
 
 `run.json` names the run format of its run directory: `format`, a whole number.
@@ -139,6 +165,7 @@ This release writes run format 2 and reads run formats 1 and 2. A `run.json` wit
 |---|---|
 | `run.json` | `run.schema.json` |
 | `journal.jsonl` | `journal.schema.json` (one line) |
+| `resumed_from.jsonl` | `journal.schema.json` (one line) |
 | `launches.jsonl` | `launches.schema.json` (one line) |
 | `plan.jsonl` | `plan.schema.json` (one line) |
 | `flow_calls.jsonl` | `flow_calls.schema.json` (one line) |

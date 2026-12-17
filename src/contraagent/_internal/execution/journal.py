@@ -22,6 +22,11 @@ A write cut by a power loss may leave the journal's last line with no newline. T
 that line as it opens, before it reads the journal (`end_line`): a row that is whole but for
 its newline is read from then on, and the places markers hold count it.
 
+A run that resumes from another (`resume_from`) keeps that run's journal as it read it, its rows
+in `resumed_from.jsonl`, and the journal a resume of it reads is those rows, then its own
+(`resume_rows`). A row it writes of a task it took over from that run (`resumed_from`) stands for
+the row of the copy it was taken from: the monitor shows it, and a resume reads the copy's.
+
 A row records what it reads of the task's other logs: whether flow code sent the current
 life of the task a notice (`notified`, `runs.notices.notified`), as the log is when the row is
 written, which the monitor shows and no resume reads; the current life of its notices
@@ -48,7 +53,7 @@ from contraagent._internal.errors import ContraagentError
 from contraagent._internal.execution.schemas import JournalRow
 from contraagent._internal.platform.flushing import flush_folder, flush_path
 from contraagent._internal.runs import layout, notices
-from contraagent._internal.runs.files import LogRows, append_lines, end_line, read_document, read_log
+from contraagent._internal.runs.files import LogRows, append_lines, end_line, read_document, read_log, write_document
 from contraagent._internal.runs.times import now_iso
 
 
@@ -89,6 +94,36 @@ def unfinished_keys(run_dir: Path, rows: Sequence[Mapping[str, Any]]) -> frozens
         row["key"]: place for place, row in enumerate(rows) if row.get("key") and row.get("attempt_id") not in passed.get(row["key"], ())
     }
     return frozenset(key for key, place in began.items() if last.get(key, -1) < place)
+
+
+def resume_rows(run_dir: Path, *, ended: bool = False) -> list[dict[str, Any]]:
+    """The journal rows a resume of the run in `run_dir` reads, in their order
+    (`lean/Contraagent/Pipeline/Pipeline.lean`'s `journalRows`): the rows of the journal of the
+    run it resumes from, as it copied them (`resumed_from.jsonl`), then the rows of its own
+    journal, but those it took over from that run (`resumed_from`), each of which stands for a
+    row of the copy. `ended`: the journal's last line with no newline read as a resume reads it
+    once it ended the line (`end_line`), the file left as it is. `OSError` when a file cannot be
+    read."""
+    return read_log(run_dir / layout.RESUMED_FROM).rows + own_rows(read_log(run_dir / layout.JOURNAL, ended=ended))
+
+
+def own_rows(log: LogRows) -> list[dict[str, Any]]:
+    """The rows of a run's own journal `log` that a resume reads: all but those the run took over
+    from the run it resumes from (`resumed_from`)."""
+    return [row for row in log.rows if not row.get("resumed_from")]
+
+
+def without_process(path: Path) -> None:
+    """Write the in-flight marker at `path` again without the process that ran its attempt
+    (`pid`, `start_ticks`, `Run._write_marker`), on disk when this returns. One that does not
+    read, or names no process, stays as it is."""
+    try:
+        marker = json.loads(read_document(path))
+    except ValueError:
+        return
+    if isinstance(marker, dict) and ("pid" in marker or "start_ticks" in marker):
+        kept = {name: value for name, value in marker.items() if name not in ("pid", "start_ticks")}
+        write_document(path, json.dumps(kept), fsync=True)
 
 
 class Journal:
@@ -240,12 +275,12 @@ class Journal:
                 # append ends: the rows are counted again after it.
                 self._cut = True
                 raise
-            self._count = len(self.rows()) if self._cut else held + 1
+            self._count = len(self.resume_rows()) if self._cut else held + (0 if row.resumed_from else 1)
             self._cut = False
 
     def _held(self) -> int:
         if self._count is None or self._cut:
-            self._count = len(self.rows())
+            self._count = len(self.resume_rows())
         return self._count
 
     def attempt_of(self, key: str) -> str | None:
@@ -258,13 +293,21 @@ class Journal:
             return self._attempts_here.get(key)
 
     def count(self) -> int:
-        """How many rows the journal holds: the place the next row gets (`places`). The rows
-        are counted once, and then one more for each row appended; after an append that
-        raised, again after the next one, which ends the line the failed write may have left.
-        The run counts them after it ends the journal's cut line (`end_line`), so the count
-        is the rows that every later read reads before the rows appended since."""
+        """How many rows a resume reads of the journal (`resume_rows`): the place the next row
+        gets (`places`). The rows are counted once, and then one more for each row appended but
+        a row taken over from the run this run resumes from; after an append that raised, again
+        after the next one, which ends the line the failed write may have left. The run counts
+        them after it ends the journal's cut line (`end_line`), and again after it copied the
+        journal of the run it resumes from (`recount`), so the count is the rows that every later
+        read reads before the rows appended since."""
         with self._count_lock:
             return self._held()
+
+    def recount(self) -> None:
+        """Count the rows again at the next `count`: the run copied the journal of the run it
+        resumes from (`resumed_from.jsonl`)."""
+        with self._count_lock:
+            self._count = None
 
     def end_line(self) -> None:
         """End the journal's last line when its write was cut (`files.end_line`), flushed, before
@@ -303,14 +346,36 @@ class Journal:
         """Every row on disk, as dicts (a domain's extra columns included); as `read` reads them."""
         return self.read().rows
 
+    def resume_rows(self) -> list[dict[str, Any]]:
+        """The rows a resume reads (`resume_rows`): those of the journal of the run this run
+        resumes from, then this run's own. ContraagentError when they cannot be read, as `read`."""
+        try:
+            return resume_rows(self.path.parent)
+        except OSError as exc:
+            raise ContraagentError(
+                f"cannot read the journal of {self.path.parent.as_posix()} ({type(exc).__name__}: {exc}): it says which "
+                "tasks finished, so it is not taken for empty; resume the run when it can be read"
+            ) from exc
+
     def last_rows(self) -> dict[str, dict[str, Any]]:
-        """Each key's last row: what a resume compares a task with."""
-        return {r["key"]: r for r in self.rows() if r.get("key")}
+        """Each key's last row a resume reads (`resume_rows`): what a resume compares a task with."""
+        return last_rows(self.resume_rows())
 
     def places(self) -> dict[str, int]:
-        """Each key's place in the order the journal recorded its tasks: the index of its
-        last row. A resume gives the flow the results of the tasks it skips in this order."""
-        return {r["key"]: i for i, r in enumerate(self.rows()) if r.get("key")}
+        """Each key's place in the order the journal recorded its tasks, as a resume reads it
+        (`resume_rows`): the index of its last row. A resume gives the flow the results of the
+        tasks it skips in this order."""
+        return places(self.resume_rows())
+
+
+def last_rows(rows: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Each key's last row of `rows`."""
+    return {r["key"]: r for r in rows if r.get("key")}
+
+
+def places(rows: Sequence[dict[str, Any]]) -> dict[str, int]:
+    """Each key's place in `rows`: the index of its last row."""
+    return {r["key"]: i for i, r in enumerate(rows) if r.get("key")}
 
 
 def unread_warnings(path: Path, log: LogRows) -> list[str]:

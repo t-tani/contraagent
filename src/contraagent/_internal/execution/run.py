@@ -64,7 +64,7 @@ from contraagent._internal.execution import teardown as _teardown
 from contraagent._internal.execution.adapter import TaskAdapter
 from contraagent._internal.execution.cursor import CursorStore
 from contraagent._internal.execution.estimates import JournalEstimates, recent_runs
-from contraagent._internal.execution.journal import Journal, unfinished_keys, unread_warnings
+from contraagent._internal.execution.journal import Journal, unfinished_keys, unread_warnings, without_process
 from contraagent._internal.execution.pipeline_files import writing_into
 from contraagent._internal.execution.python_tasks import PythonTaskRunner
 from contraagent._internal.execution.runner import AgentRunner
@@ -635,6 +635,8 @@ class Run:
         cut (`_close_cut_cancels`) before it clears the in-flight markers (`_clear_inflight`)."""
         if fresh:  # rows another process wrote before this one held the lock
             self._refuse_existing(self.journal.read())
+            if lock:  # a copy a run that resumed from another left before it journaled a row
+                (self.dir / layout.RESUMED_FROM).unlink(missing_ok=True)
         found = self._info()
         if found is not None:  # a run directory with no `run.json` has no format yet
             self._check_format(found)
@@ -648,11 +650,11 @@ class Run:
             self._log(logging.WARNING, line)
         # The tasks an attempt of which began in an earlier attempt of this run and did not
         # finish (`unfinished_keys`): a resume runs them again.
-        self._unfinished: frozenset[str] = unfinished_keys(self.dir, journal.rows)
+        self._unfinished: frozenset[str] = unfinished_keys(self.dir, self.journal.resume_rows())
         if lock:
             self._stop_left(resumed_from)
         if lock and not fresh and self._close_cut_cancels():
-            self._unfinished = unfinished_keys(self.dir, self.journal.read().rows)
+            self._unfinished = unfinished_keys(self.dir, self.journal.resume_rows())
         if lock:
             self._clear_inflight()
         uid = previous.get("run_uid")
@@ -748,7 +750,7 @@ class Run:
         did not finish (`_unfinished`) stays until the task starts again, which writes it
         anew, and a deferral of the task leaves it (`_record_deferral`): a resume that does
         not run the task to its end leaves the next one to run it again. A marker that stays
-        is written again without the process that ran its attempt (`_without_process`), for
+        is written again without the process that ran its attempt (`journal.without_process`), for
         none runs it now: a marker that names a process is of an attempt that ran as the
         latest invocation ended (`_close_cut_cancels`). A marker that cannot be removed or
         written again is said and counted (`_never_fails`)."""
@@ -756,7 +758,7 @@ class Run:
         for path in (self.dir / layout.INFLIGHT).glob("*.json"):
             if path.relative_to(self.dir).as_posix() in keep:
                 with self._never_fails(layout.INFLIGHT, path=path):
-                    _without_process(path)
+                    without_process(path)
                 continue
             with self._never_fails(layout.INFLIGHT, path=path):
                 path.unlink(missing_ok=True)
@@ -1973,19 +1975,6 @@ class Run:
 class NotStarted(Exception):
     """Why a task does not start (`Run._mark_started`): a record that a resume rests on could
     not be written as it would start."""
-
-
-def _without_process(path: Path) -> None:
-    """Write the in-flight marker at `path` again without the process that ran its attempt
-    (`pid`, `start_ticks`, `Run._write_marker`), on disk when this returns. One that does not
-    read, or names no process, stays as it is."""
-    try:
-        marker = json.loads(read_document(path))
-    except ValueError:
-        return
-    if isinstance(marker, dict) and ("pid" in marker or "start_ticks" in marker):
-        kept = {name: value for name, value in marker.items() if name not in ("pid", "start_ticks")}
-        write_document(path, json.dumps(kept), fsync=True)
 
 
 class _Marking:
