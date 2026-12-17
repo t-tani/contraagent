@@ -126,7 +126,8 @@ def _ps_start(pid: int) -> str | None:
     """Of a system with no `/proc`: the start of `pid` as `ps` says it, None when it is gone or
     a zombie."""
     try:
-        out = subprocess.run(["ps", "-o", "stat=,lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=10).stdout.strip()
+        ps = ["ps", "-o", "stat=,lstart=", "-p", str(pid)]
+        out = subprocess.run(ps, capture_output=True, encoding="utf-8", errors="replace", timeout=10).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return None
     if not out or out.startswith("Z"):
@@ -323,8 +324,7 @@ class _Played:
                     command = hook.get("command") if isinstance(hook, dict) else None
                     if not isinstance(command, str):
                         continue
-                    done = subprocess.run(["bash", "-c", command], input=payload, capture_output=True, text=True, env=env, timeout=120)
-                    handed += _context(done.stdout)
+                    handed += _context(_hook(command, payload, env))
         self.launch.note("notices", handed=handed)
 
     def write(self, output: Any) -> None:
@@ -340,6 +340,13 @@ class _Played:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8", newline="\n")
         self.tool("Write", {"file_path": str(path)}, "ok", False)
+
+
+def _hook(command: str, payload: str, env: dict[str, str]) -> str:
+    """What a hook's command printed, given `payload` on its stdin, as Claude Code runs it."""
+    argv = ["bash", "-c", command]
+    done = subprocess.run(argv, input=payload, capture_output=True, encoding="utf-8", errors="replace", env=env, timeout=120)
+    return done.stdout
 
 
 def _context(stdout: str) -> list[str]:
@@ -380,7 +387,7 @@ def _acts(home: Path, call: dict[str, Any], n: int) -> list[dict[str, Any]] | st
 def _numbered(launch: _Launch, call: dict[str, Any], **noted: Any) -> int:
     """This launch's number among its task's launches in its run; its start noted, with the
     processes the earlier ones started that are alive and `noted`, all under the home's lock."""
-    with open(launch.home / "lock", "a") as lock:
+    with open(launch.home / "lock", "ab") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
             ours: set[str] = set()

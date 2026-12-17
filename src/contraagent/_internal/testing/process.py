@@ -254,7 +254,7 @@ class ProcessAgent:
             "tasks": {key: [e._json() for e in entries] for key, entries in tasks.items()},
             "default": [default._json()] if default is not None else None,
         }
-        (self.home / "script.json").write_text(json.dumps(written, indent=2), encoding="utf-8")
+        (self.home / "script.json").write_text(json.dumps(written, indent=2), encoding="utf-8", newline="\n")
         bindir = self.home / "bin"
         bindir.mkdir(exist_ok=True)
         source = Path(program.__file__).read_text(encoding="utf-8")
