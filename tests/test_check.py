@@ -6,6 +6,7 @@ import json
 import re
 import sys
 import types
+from pathlib import Path
 
 import pytest
 from pydantic import BaseModel, Field, field_validator
@@ -141,6 +142,28 @@ def test_a_broken_plugin_is_linted(plugin_dir):
     summarize = agent_task("summarize", plugin=plugin_dir, output=Summary, max_turns=5, timeout_s=60)
     report = pipeline().check(lambda: summarize("a"))
     assert any(e.startswith(f"plugin {plugin_dir.resolve()}: hooks.toml: no stop hook") for e in report.errors)
+
+
+def test_a_run_does_not_refuse_a_plugin_whose_rendered_files_an_earlier_release_wrote(tmp_path, plugin_dir):
+    """A check reports a rendered file that is out of date; a run launches the task all the
+    same, with the plugin's files as they are."""
+    rendered = plugin_dir / "omp" / "index.ts"
+    earlier = rendered.read_text(encoding="utf-8") + "// as an earlier release rendered it\n"
+    rendered.write_text(earlier, encoding="utf-8", newline="\n")
+    summarize = agent_task("summarize", plugin=plugin_dir, output=Summary, max_turns=5, timeout_s=60)
+
+    async def flow():
+        return (await summarize("a")).points
+
+    report = pipeline().check(flow)
+    assert any(e.startswith(f"plugin {plugin_dir.resolve()}: omp/index.ts: out of date") for e in report.errors), report.errors
+    agent = StubAgent({"summarize": {"points": ["p"]}})
+    ran = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    result = ran.run(flow)
+    assert result.ok and result.value == ["p"]
+    [launch] = agent.launches
+    assert plugin_dir.resolve() in [Path(p).resolve() for p in launch.launch.plugin_dirs]
+    assert rendered.read_text(encoding="utf-8") == earlier  # the run rendered nothing again
 
 
 def test_the_command_line_imports_a_flow_file_as_the_hook_would(tmp_path, plugin_dir, capsys, monkeypatch, flow_module):
