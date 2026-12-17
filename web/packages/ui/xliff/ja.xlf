@@ -222,10 +222,6 @@
   <source>no</source>
   <target>いいえ</target>
 </trans-unit>
-<trans-unit id="s85e6ce57abc3c81c">
-  <source><x id="0" equiv-text="${name}"/>: model switch</source>
-  <target><x id="0" equiv-text="${name}"/>: モデル切り替え</target>
-</trans-unit>
 <trans-unit id="s45de7528c20a0792">
   <source><x id="0" equiv-text="${p.description}"/> (custom view)</source>
   <target><x id="0" equiv-text="${p.description}"/>（カスタムビュー）</target>
@@ -271,7 +267,7 @@
   <target><x id="0" equiv-text="${Math.floor(h / 24)}"/>d <x id="1" equiv-text="${Math.floor(h % 24)}"/>h</target>
 </trans-unit>
 <trans-unit id="s0382d73823585617">
-  <source><x id="0" equiv-text="${name}"/>: <x id="1" equiv-text="${stopLabel(row.stop)}"/></source>
+  <source><x id="0" equiv-text="${kindUnit(row)}"/>: <x id="1" equiv-text="${outcomeLabel('failed')}"/></source>
   <target><x id="0" equiv-text="${name}"/>: <x id="1" equiv-text="${stopLabel(row.stop)}"/></target>
 </trans-unit>
 <trans-unit id="s55fa598b754cc3cc">
@@ -917,14 +913,6 @@
 <trans-unit id="sa9ba2bef6a85be35">
   <source>Task detail</source>
   <target>タスク詳細</target>
-</trans-unit>
-<trans-unit id="s53c57cf5a0992de1">
-  <source><x id="0" equiv-text="${name}"/>: not started</source>
-  <target><x id="0" equiv-text="${name}"/>: 実行不可</target>
-</trans-unit>
-<trans-unit id="sb9855c13b2b8461f">
-  <source><x id="0" equiv-text="${name}"/>: done</source>
-  <target><x id="0" equiv-text="${name}"/>: 完了</target>
 </trans-unit>
 <trans-unit id="sbd4aeb401e751129">
   <source>Switch run (r)</source>

@@ -4,6 +4,7 @@ import { LitElement, css, html, nothing } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 import { starts } from '@contraagent/elements';
 import { facts, localTime, sentence } from '../../words/format.js';
+import { endedWords } from '../../words/run-line.js';
 import { hostFact, lastReport, noReportLabel } from '../../words/hosts.js';
 import { preflightLabel, preflightStoppedCause, preflightStoppedTitle, preflightTip } from '../../words/preflight.js';
 import { preflightRows } from '../../adapters/preflight.js';
@@ -177,15 +178,6 @@ export class CaRunDriver extends LitElement {
       </dl>
     </div>`;
   }
-}
-
-/** How a run that ended went, in a few words and no count: every task done, or which tasks were not. */
-function endedWords(plan: Plan): string {
-  const r = result(plan);
-  if (r.failed) return msg('Tasks failed');
-  if (r.left) return msg('Tasks not done');
-  if (r.notStarted) return msg('Tasks not started');
-  return msg('All tasks done');
 }
 
 /** When a run was last active: when it ended, or, while its host is silent (`quiet`), its last activity. */

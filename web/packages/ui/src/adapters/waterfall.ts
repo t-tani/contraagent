@@ -101,9 +101,15 @@ export function waterfall(
     const proc = running.get(t.key);
     let wall = t.wall_s;
     if (t.outcome === 'running' && proc !== undefined) {
-      const start = Number.isNaN(proc.at) ? startOf(t.key, proc.age) : Math.min(proc.at, now);
-      bars.push({ start, end: null, tone: 'running', before: 0, row: null });
-      wall += (now - start) / 1000;
+      // Its try runs from its attempt's start, after its tries that ended. An attempt that started before
+      // the last of them ended is that one: its row came in before the plan and the processes said so.
+      // With no start of its own (a run of an earlier release), its age says it, from the last end at the earliest.
+      const ended = Math.max(-Infinity, ...bars.map((b) => b.end ?? -Infinity));
+      const start = Number.isNaN(proc.at) ? Math.max(startOf(t.key, proc.age), ended) : Math.min(proc.at, now);
+      if (Number.isNaN(proc.at) || start > ended) {
+        bars.push({ start, end: null, tone: 'running', before: 0, row: null });
+        wall += (now - start) / 1000;
+      }
     }
     const node = nodes.get(t.key);
     // A task waiting with every earlier task finished, in a live run: it could start since the last of them ended.

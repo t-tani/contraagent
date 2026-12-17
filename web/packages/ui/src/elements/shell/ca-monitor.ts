@@ -46,7 +46,7 @@ import { RovingFocusController, toneAttr } from '@contraagent/elements';
 import '@contraagent/elements/segmented/define';
 import { base } from '@contraagent/elements/styles';
 import { adoptThemes, hostThemeStyles, rememberTheme, type ThemeChoice, type ThemeName } from '@contraagent/elements/themes';
-import { rowToast, type CaToasts } from './ca-toasts.js';
+import { endToast, rowToast, type CaToasts } from './ca-toasts.js';
 import { monitorStyles } from './styles.js';
 import { monitorTabs, revealTab, tabBar, tabId, tabStyles } from './tabs.js';
 import { brand, connection, nowLine } from './header.js';
@@ -234,7 +234,10 @@ export class CaMonitor extends LitElement {
         this.show(s);
         this.pickDefaultRun();
       }),
-      this.store.onNewRow((row) => this.toasts?.show(...rowToast(row, this.snap.run))),
+      this.store.onNewRow((row) => {
+        const toast = this.onOverview() ? null : rowToast(row, this.snap.run);
+        if (toast) this.toasts?.show(...toast);
+      }),
     );
   }
 
@@ -290,8 +293,17 @@ export class CaMonitor extends LitElement {
   private show(snap: MonitorSnapshot): void {
     // A new failure of the API goes to the console too, as the view says it.
     if (snap.error && snap.error !== this.snap?.error) console.error(apiErrorLine(snap.error));
+    const was = this.snap ? { run: this.snap.run, live: this.live } : null;
     this.snap = snap;
     this.live = isRunLive(snap.state, runRow(snap.runs, snap.run));
+    // The run shown ended: a toast for a reader away from the overview, whose state says it there.
+    if (was?.live && !this.live && was.run === snap.run && snap.state.ready && !this.onOverview())
+      this.toasts?.show(...endToast(snap.run, snap.state.plan));
+  }
+
+  /** The overview is on screen: it shows every row as it comes and how the run ended, so no toast says them again. */
+  private onOverview(): boolean {
+    return this.viewRoute?.page === '' && this.viewRoute.tab === 'overview';
   }
 
   /** Where the single-key shortcuts work now: the `shortcuts` property, else by `history`. */

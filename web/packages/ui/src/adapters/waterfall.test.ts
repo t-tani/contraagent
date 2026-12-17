@@ -92,4 +92,22 @@ describe('waterfall', () => {
     expect(wf.kinds[0]!.span).toEqual({ start: T0, end: null });
     expect(wf.end).toBe(now);
   });
+
+  it('draws no running try for an attempt whose row came in before the plan and the processes said it ended', () => {
+    const now = T0 + 10e3;
+    const plan = { nodes: [node('a', 'k', 'running')], groups: [] } as unknown as Plan;
+    // The attempt started at 2s and its row says it ended at 6s; the processes still list it.
+    const procs = {
+      alive: true,
+      launches: [{ key: 'a', age_s: 8, started_at: iso(2) }],
+      python_tasks: [],
+      max_workers: 1,
+    } as unknown as Procs;
+    const stale = run([row('a', 'k', 6, 4)], plan, procs, true, now);
+    expect(stale.kinds[0]!.tasks[0]!.bars.map((b) => [b.start - T0, b.end === null ? null : b.end - T0])).toEqual([[2000, 6000]]);
+    // A next attempt, started after that row: its try runs.
+    const next = { ...procs, launches: [{ key: 'a', age_s: 3, started_at: iso(7) }] } as unknown as Procs;
+    const running = run([row('a', 'k', 6, 4, { ok: false, stop: 'error' })], plan, next, true, now);
+    expect(running.kinds[0]!.tasks[0]!.bars.map((b) => b.end)).toEqual([T0 + 6000, null]);
+  });
 });
