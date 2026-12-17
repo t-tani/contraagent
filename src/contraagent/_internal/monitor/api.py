@@ -598,8 +598,13 @@ class RunSpendCap(Closed):
         "the most every launch of the run may cost together, in USD"
     )
     spent_usd: float = Field(
-        description="what every launch of the run cost, every invocation's, "
+        description="what every launch of the run cost, every invocation's and every run's it resumes from (`resume_from`), "
         "as its spend log counts it (`spend.jsonl`, its `charged` rows), in USD"
+    )
+    unknown_usd: float = Field(
+        0.0,
+        description="of `spent_usd`, what the launch rounds whose cost was not known were counted at, each its reservation "
+        "(`spend.jsonl`, its `charged` rows marked `unknown`), in USD",
     )
 
 

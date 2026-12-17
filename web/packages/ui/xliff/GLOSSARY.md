@@ -166,7 +166,8 @@ wherever the UI shows a state or a count to the reader.
 | API request sent again (the agent's own resend after an API error) | 再送（「リトライ」は新しいセッションでの再試行だけ） |
 | aborted (stop `aborted`: stopped during a tool call) | ツール実行中に中止（「中断」はトランスクリプトで途中で切れた呼び出しだけ） |
 | cost limit reached (stop `budget`) | 料金の上限（「コスト」「予算」は使わない） |
-| run cost limit (the run spend cap: what every agent session of the run may cost together); $12.30 of the $20.00 run cost limit (the cost tile); $0.70 not reported (what the run counted of sessions that reported no cost); Run cost limit reached (a deferral) | 実行全体の料金上限（一つのセッションの「料金の上限」とは別の語。「上限額」「予算」と書かない）; $12.30/上限 $20.00; 未報告 $0.70; 実行全体の料金上限に達した |
+| run cost limit (the run spend cap: what every agent session of the run, its resumes and the runs it resumes from may cost together); $12.30 of the $20.00 run cost limit (the cost tile); $0.70 not reported (what the run counted of sessions that reported no cost); Run cost limit reached (a deferral) | 実行全体の料金上限（一つのセッションの「料金の上限」とは別の語。「上限額」「予算」と書かない）; $12.30/上限 $20.00; 未報告 $0.70; 実行全体の料金上限に達した |
+| the runs it resumes from (`resume_from`: the earlier runs a run started from a copy of) | 再開元の実行 |
 | Pipeline (the breadcrumb's first level: the layer the graph opens on) | パイプライン |
 | function (a node holding the tasks created in a function the flow called) | 関数 |
 | flow call (one run of a generator of the flow) | フロー呼び出し |

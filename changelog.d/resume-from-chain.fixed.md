@@ -5,5 +5,4 @@ journal. They skip what the earlier run finished also when the new run did not r
 or ended before it did, and run again a task whose attempt an end cut. Before, a run that
 resumed from a run that resumed from another ran such a task again, and so did a resume of a
 run that ended before it reached a task it would have taken over. `contraagent docs
-compatibility` lists, in a table, each record a run that resumes from another takes over: all
-but the spend, which starts from nothing in each run.
+compatibility` lists, in a table, each record a run that resumes from another takes over.

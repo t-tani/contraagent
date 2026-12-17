@@ -114,7 +114,7 @@ one run: a resume that runs the task again starts its spend from nothing.
 
 `max_run_spend_usd` (in `[defaults]`, or `Pipeline(max_run_spend_usd=)`, which outranks it)
 caps what every launch of the run costs together, of every task and across every
-invocation of the run: the run spend cap. A spend cap bounds one task, so the cost of a run
+invocation of the run and every run it resumes from: the run spend cap. A spend cap bounds one task, so the cost of a run
 grows with the number of tasks its flow creates; the run spend cap bounds the run, and the
 two hold together. It is a number of USD above 0.
 
@@ -159,9 +159,12 @@ it reserved; a resume that cannot write these charges to the spend log raises
 so a launch that the end of such an invocation cut is not counted: a later resume with a cap
 counts only the rounds that ended. In the same way, a run directory whose earlier invocations
 wrote no spend log, of a release with no run spend cap, counts from 0. A run resumed from
-another (`--resume-from`) is a new run, and its spend starts from nothing. `RunReport.summary`
-holds what the run spent (`run_spent_usd`) and its cap (`max_run_spend_usd`), and the monitor
-shows both on the run's page.
+another (`--resume-from`) is a new run that starts from a copy of that run's spend log: its cap
+counts what every run of the chain spent, and so does a run resumed from it in turn. Its cap is
+its own, `max_run_spend_usd` of the new run: a larger one lets the deferred tasks run, and
+what was spent stays spent. `RunReport.summary` holds what the run spent (`run_spent_usd`), the
+runs it resumes from included, and its cap (`max_run_spend_usd`), and the monitor shows both on
+the run's page, with what of it the rounds whose cost was not known were counted at.
 
 A run spend cap needs a cost cap on every kind that runs on a metered credential, and a cost
 on every metered launch. A metered hop of a kind with neither `max_spend_usd` nor

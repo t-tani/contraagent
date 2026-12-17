@@ -99,7 +99,7 @@ through the monitor's API, which is public.
 | `deferred.jsonl` | each deferred task and its cause | yes: `deferred.schema.json` |
 | `rests.jsonl` | each start and end of a credential's quota rest | yes: `rests.schema.json` |
 | `services.jsonl` | each start and stop of a service | yes: `services.schema.json` |
-| `spend.jsonl` | what each launch round reserved of the run spend cap before it launched, and what it cost, over every invocation of the run | yes: `spend.schema.json` |
+| `spend.jsonl` | what each launch round reserved of the run spend cap before it launched, and what it cost, over every invocation of the run and every run it resumes from | yes: `spend.schema.json` |
 | `arrivals.jsonl` | the order in which each `Arrivals` of the flow code gave its items, which a resume follows | yes: `arrivals.schema.json` |
 | `workers.jsonl` | each worker's hello, once per connection: its host and its [canary](workers.md#check-a-worker) | yes: `workers.schema.json` |
 | `cancels.jsonl` | each task the run cancelled, with the reason, which every later invocation keeps cancelled | yes: `cancels.schema.json` |
@@ -153,7 +153,7 @@ last run.
 | the first start (`run.json` `first_started_at`) | copied: a deadline counted from the first start (`deadline_from="first_start"`) holds across the chain |
 | the outputs (`out/`), `pipeline/`, `definitions/` | copied |
 | `contracts/<key>.json`, `calls/<key>.json` | copied for each task the new run skips, as flow code is given its result |
-| the spend (`spend.jsonl`) | not taken over: the new run's spend log, and the run spend cap over it, start from nothing |
+| the spend (`spend.jsonl`) | copied, the cut last line ended, and each reservation that the earlier run's end left with no charge charged at its amount, as a resume charges it: the new run's run spend cap counts what every run of the chain spent, under the new run's own `max_run_spend_usd` |
 | `launches.jsonl`, `streams/`, `plan.jsonl`, `flow_calls.jsonl`, `deferred.jsonl`, `rests.jsonl`, `services.jsonl`, `workers.jsonl`, `remote/`, `cursor.json` | not taken over: they stay in the earlier run directory |
 
 The working directory is not copied: the new run works in it as it is, as a resume does. The

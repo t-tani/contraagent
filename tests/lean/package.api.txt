@@ -136,9 +136,10 @@ Contraagent.WorkerAsInstalled : Contraagent.Hello → Contraagent.Hello → Prop
                                   (Contraagent.PipelineState.resume cfg env ended appending).deadlines ∧
                                 (Contraagent.PipelineState.resume cfg env ended appending true).deadlineRecords =
                                     (Contraagent.PipelineState.resume cfg env ended appending).deadlineRecords ∧
-                                  (Contraagent.PipelineState.resume cfg env ended appending true).spendOf cfg = [] ∧
+                                  (Contraagent.PipelineState.resume cfg env ended appending true).spendOf cfg =
+                                      (Contraagent.PipelineState.resume cfg env ended appending).spendOf cfg ∧
                                     (Contraagent.PipelineState.resume cfg env ended appending true).runSpend =
-                                      { cap := cfg.maxRunSpend }
+                                      (Contraagent.PipelineState.resume cfg env ended appending).runSpend
 @Contraagent.PipelineState.Promises.taken_result_final : ∀ {cfg : Contraagent.PipelineConfig}
   {done : List (Contraagent.PipelineState × List Contraagent.Task × Contraagent.PipelineState)}
   {began : Contraagent.PipelineState},

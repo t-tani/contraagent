@@ -24,7 +24,10 @@ each file a task fills in as the earlier run left it), `emitted/` (the rows each
 emitted, so a task the new run skips gives the flow the rows its recorded life emitted,
 in their order, before its result), `notices/` (the notices sent to each task, so that a
 person's notices stay in force for a task the new run runs again, as on a resume),
-`pipeline/` (the pipeline logs and documents), `definitions/`, `arrivals.jsonl` (the order
+`pipeline/` (the pipeline logs and documents), `definitions/`, `spend.jsonl` (what every launch
+of the earlier run reserved and cost, the runs it resumed from included, which the new run's run
+spend cap counts with what its own launches spend, as a resume counts what the earlier invocations
+spent), `arrivals.jsonl` (the order
 in which each `Arrivals` of the flow code gave its items, which the new run follows while the
 items come from tasks it skips), `cancels.jsonl` (the tasks the earlier run cancelled, which
 the new run cancels as they are queued) and `deadlines.jsonl` (the time of each deadline the
@@ -43,8 +46,7 @@ for it, in the invocation that gives the result, the first or a resume of the ne
 `resumed_from`, the earlier run's id: the monitor's record of the work the new run took over,
 which a resume of the new run passes over for the row it copied. So a resume of the new run, or
 a run that resumes from it, skips what the earlier run finished, and follows the order an
-`Arrivals` of the earlier run recorded while its items are of the attempts it took over. The new
-run takes over no spend: its spend log, and the run spend cap over it, start from nothing.
+`Arrivals` of the earlier run recorded while its items are of the attempts it took over.
 
 What the tasks left in the working directory is not copied: a run that resumes from
 another works in the working directory as it is, as a resume does. As it starts, it stops the
@@ -77,7 +79,7 @@ from contraagent._internal.runs.times import parse_iso
 #: The folders copied into the new run directory as it starts.
 COPIED = (layout.OUT, layout.EMITTED, layout.NOTICES, layout.PIPELINE, layout.DEFINITIONS)
 #: The logs copied into the new run directory as it starts.
-COPIED_LOGS = (layout.ARRIVALS, layout.CANCELS, layout.DEADLINES)
+COPIED_LOGS = (layout.SPEND, layout.ARRIVALS, layout.CANCELS, layout.DEADLINES)
 #: The folders of a task's own documents, copied as the flow is given its result.
 TAKEN_OVER = (layout.CONTRACTS, layout.CALLS)
 

@@ -156,8 +156,8 @@ class RunReport:
     task, so a task whose cancel came as its attempt ended ok counts as cancelled, never as ok,
     plus the attempts this call journaled (`attempt_totals`: their cost, and apart
     from it the list-price estimate of their launches on flat-rate logins), what every launch of
-    the run spent, the earlier invocations' included, as its spend log counts it
-    (`run_spent_usd`, a launch an earlier invocation's end cut counted at what it reserved),
+    the run spent, the earlier invocations' and the runs it resumes from included, as its spend
+    log counts it (`run_spent_usd`, a launch an earlier invocation's end cut counted at what it reserved),
     and the run spend cap (`max_run_spend_usd`, None for none), and
     `record_failures` when a record of the run could not be written, or an emitted rows log
     could not be read as the run looked for new rows: the count by file name, or by folder
@@ -1092,13 +1092,14 @@ class Pipeline:
         `[defaults] max_passes`, else 10. An `async def` function's `@max_passes(n)` bounds
         its own `while` loops in place of it.
         `max_run_spend_usd`: the run spend cap, a number of USD above 0 (ValueError otherwise):
-        the most every launch of the run may cost together, across every invocation of the run,
-        as the coding agents report it; default `[defaults] max_run_spend_usd`, else none. Each
+        the most every launch of the run may cost together, across every invocation of the run
+        and every run it resumes from, as the coding agents report it; default `[defaults] max_run_spend_usd`, else none. Each
         launch round reserves what it may spend first, and waits while other launches hold
         what it needs; once the run spent its cap no launch begins, and the tasks not yet run
         are deferred (`run_spend`), to run on a resume with a larger cap or none. A resume counts
-        what the earlier invocations spent (`spend.jsonl`); a run resumed from another
-        (`resume_from`) starts from nothing. A launch on a flat-rate login (a subscription)
+        what the earlier invocations spent (`spend.jsonl`), and a run resumed from another
+        (`resume_from`) what that run spent, which it copies; the cap is this invocation's, and
+        what was spent stays spent. A launch on a flat-rate login (a subscription)
         costs 0 and reserves 0. On a metered credential (a key, a gateway), a kind needs a
         `max_spend_usd` or a `max_budget_usd`, and runs only on routes that report what each call
         cost: not on a coding agent that reports no cost, nor on one that reports 0 for every
@@ -1469,6 +1470,7 @@ class Pipeline:
                 earlier.copy_into(run.dir)  # what a resume finds in its own run directory
                 run.journal.recount()  # the copied journal's rows come before the run's own
                 run._unfinished = earlier.unfinished  # their copied markers stay as a resume's would
+                run._open_spend()  # the copied spend log: what the runs it resumes from spent
                 for line in earlier.warnings:
                     run.progress(line, warning=True)
             run.stop_on_signals()  # SIGTERM or Ctrl-C stops the agents too (on the main thread)

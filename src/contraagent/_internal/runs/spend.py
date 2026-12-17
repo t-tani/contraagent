@@ -25,7 +25,8 @@ task that is still open. An invocation whose `charge_open` cannot append its row
 begin (`execution.run`), so no round of it charges a reservation that an earlier invocation
 left open, and the next invocation charges that reservation. What the run spent is the
 `charged` rows together, of every invocation of the run.
-A run resumed from another (`resume_from`) is a new run, with a log of its own. A row of
+A run resumed from another (`resume_from`) begins with a copy of that run's log, so what it spent
+counts what every run of the chain spent. A row of
 another shape is passed over, and its line named (`Spent.unread`).
 
 What launch rounds cost together, over the rounds of a hop, the hops of an attempt, the attempts

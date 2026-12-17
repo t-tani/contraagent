@@ -179,7 +179,7 @@ export function kpiTiles(
       ],
       tip: msg('Attempts that ran, retries included (journal.jsonl)'),
     },
-    ...spendTiles(journal, opts.highestCost ?? true, opts.runSpend, c.running === 0),
+    ...spendTiles(journal, opts.highestCost ?? true, opts.runSpend),
     {
       id: 'bad',
       tone: problemTone(k.bad, 'failed'),
@@ -238,24 +238,23 @@ export function runLimitLine(r: RunSpendCap): string {
 }
 
 /**
- * What the run counted against its cost limit past the cost its agent sessions reported: the
- * sessions that ended with no cost reported, as a cut run's, each counted at the limit it was
- * given. Known only while no task runs (a running task's settled rounds are counted before its
- * attempt reports them); 0 for none.
+ * What the run counted against its cost limit for the agent sessions that ended with no cost
+ * reported, as a cut run's, each at the limit it was given (`unknown_usd`), the runs it resumes
+ * from included; 0 for less than half a cent.
  */
-export function unreportedCost(r: RunSpendCap, reported: number, settled: boolean): number {
-  const rest = r.spent_usd - reported;
-  return settled && rest >= 0.005 ? rest : 0;
+export function unreportedCost(r: RunSpendCap): number {
+  const counted = r.unknown_usd ?? 0;
+  return counted >= 0.005 ? counted : 0;
 }
 
 /**
  * Cost and tokens, when any attempt reported them; the cost tile's value is the cost reported, `not reported` when no
  * session reported one, and how many sessions reported none is a fact under it, then the list-price estimate of the
  * sessions on a subscription, never in the value. It names the kind with the highest cost when `highest`, and, under
- * the run cost limit (`limit`), what the run counted against it first, with what of it no session reported when the
- * run is `settled` (no task runs).
+ * the run cost limit (`limit`), what the run counted against it first, the runs it resumes from included, with what of
+ * it no session reported.
  */
-function spendTiles(journal: readonly JournalRow[], highest: boolean, limit: RunSpendCap | null | undefined, settled: boolean): StatTile[] {
+function spendTiles(journal: readonly JournalRow[], highest: boolean, limit: RunSpendCap | null | undefined): StatTile[] {
   const s = spendOf(journal);
   if (!s) return [];
   const top = spendByKind(journal)[0];
@@ -267,7 +266,7 @@ function spendTiles(journal: readonly JournalRow[], highest: boolean, limit: Run
         ]
       : [];
   const cost = costWords(s.cost, s.unknown);
-  const unreported = limit ? unreportedCost(limit, s.cost ?? 0, settled) : 0;
+  const unreported = limit ? unreportedCost(limit) : 0;
   const limitLine: Fact[] = limit
     ? [
         { text: runLimitLine(limit), tone: limitTone(limit) },
@@ -285,7 +284,11 @@ function spendTiles(journal: readonly JournalRow[], highest: boolean, limit: Run
       tip: facts(
         costMeaning(),
         cost.tip,
-        limit ? msg('Run cost limit: the most every agent session of the run may cost together, resumes included (max_run_spend_usd)') : '',
+        limit
+          ? msg(
+              'Run cost limit: the most every agent session of the run may cost together, its resumes and the runs it resumes from included (max_run_spend_usd)',
+            )
+          : '',
         unreported ? msg('Not reported: agent sessions that ended with no cost reported, each counted at the limit it was given') : '',
         listPriceTip(s.listPrice),
       ),

@@ -211,10 +211,10 @@ A resume may begin a new run that resumes from this one instead (`resume_from`, 
 same resume, `taken`. The new run takes over the records of this one, each as a resume of it would
 read it (`Promises.taken_over`): it copies the journal's rows (`resumed_from.jsonl`), the markers of
 the keys whose attempts the end cut, without the process, the notices logs, the emitted rows logs,
-the arrivals log, the cancels log and the deadlines log, and begins with them as the resume begins.
-It differs in two things. It records no row of the cut attempts of cancelled tasks
-(`cutCancels`): such a task is one whose attempt the end cut, so it runs again, and the cancels log
-cancels it as it is queued. Its spend log, and the run spend cap over it, begin with nothing.
+the spend log, the arrivals log, the cancels log and the deadlines log, and begins with them as the
+resume begins: the run spend cap counts what every run of the chain spent. It differs in one thing:
+it records no row of the cut attempts of cancelled tasks (`cutCancels`). Such a task is one whose
+attempt the end cut, so it runs again, and the cancels log cancels it as it is queued.
 The description holds the copy of the journal's rows as the new run's journal, before the rows the
 new run appends, as every reader of it reads them (`journal.resume_rows`); the row the new run
 writes of a task it takes over, as the driver gives flow code its result (`resumed_from`), is the
@@ -286,8 +286,8 @@ send (`notify` makes them one change); the poll of a pass as one call (it is sev
 answer came (`Execution/Runner.lean`'s `RetryConfig.continued`); which round of which
 launch a reservation and a settle belong to, and the wait of a reservation that does not fit
 (`Execution/Runner.lean` describes the rounds; here a reservation and a settle are steps of a
-task that runs, and a wait changes nothing); a resume given another run spend cap (the
-description holds one cap for the run); what the run's teardown does beyond its steps, which
+task that runs, and a wait changes nothing); a resume, or a run that resumes from another, given
+another run spend cap (the description holds one cap for a chain of runs); what the run's teardown does beyond its steps, which
 closes every notices log; and the journal row of a task a run that resumes from another takes over,
 which no resume reads. `lean/README.md` ("What stays outside the proofs") says why none of these
 changes a theorem.
@@ -1287,8 +1287,7 @@ def resumedLog (cfg : PipelineConfig) (closes : Bool) (log : Log) : Log :=
 
 /-- A new invocation of the run (`resume=True`), after the earlier one ended; with `taken`, the first
 invocation of a new run that resumes from this one (`resume_from`), which begins as the resume
-does but for the cut attempts of cancelled tasks, of which it records no row, and its spend log, which
-is its own and begins empty, nothing spent. `appending`: the
+does but for the cut attempts of cancelled tasks, of which it records no row. `appending`: the
 result of an attempt of a running task whose journal row the run was appending as the earlier
 invocation ended, of which `env.written` bytes reached the disk; `none` when it ended between two
 appends. The run may have been appending a row to notices logs and to emitted rows logs too, of
@@ -1315,8 +1314,7 @@ def resume (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appen
     rows ++ cut.map (s.cutRowOf cfg env)
   let rows := journalRows cfg.format journal
   let unfinished := unfinishedKeys rows (markersRead env rows s.inflight)
-  let spend := if taken then {} else
-    (s.spendRead cfg env).changeRows cfg.spendFormat fun rows => rows ++ chargeUnsettled rows
+  let spend := (s.spendRead cfg env).changeRows cfg.spendFormat fun rows => rows ++ chargeUnsettled rows
   { s with
     queue := {}
     driver := {}

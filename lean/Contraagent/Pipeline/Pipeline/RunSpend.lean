@@ -38,10 +38,12 @@ and a round whose cost was not known at its reservation.
 
 Across the invocations of a run (`Invocations`), a resume reads as spent what the spend log
 charges, with the reservation of each launch whose settle the end of the earlier invocation cut,
-counted at its amount (`resume_runSpend`). So each resume begins having spent at least what the log
-charged as the invocation before it ended: the cost of every launch it shows settled, and the
-reservation of every launch a resume counted (`resume_spent_ge`). A run that resumes from another
-begins a spend log of its own, empty, with nothing spent (`taken_runSpend`): the cap is of one run.
+counted at its amount (`resume_runSpend`). So every invocation begins having spent at least what
+the log charged as any earlier invocation ended: the cost of every launch it shows settled, and
+the reservation of every launch a resume counted (`resume_spent_ge`, `Invocations.began_spent_ge`).
+A run that resumes from another (`taken`) begins with the spend log that run's resume would read,
+so this holds across a chain of runs, each of which resumes from the one before: the cap counts
+what every run of the chain spent.
 A launch that an end cut cost at most its reservation and `δ`, and the resume counts its
 reservation alone, as a round whose cost was not known, which loses that `δ`. So, of any state of
 any invocation, what the log charges, with each reservation held and `δ`, is at most the cap with
@@ -407,21 +409,20 @@ theorem spendRead_ended (cfg : PipelineConfig) (s : PipelineState) (env : Pipeli
 
 /-- The rows the spend log reads after a resume: those it read, then the charges of the
 reservations they left unsettled. -/
-theorem resume_spendOf (cfg : PipelineConfig) (env : PipelineEnv) (appending : Option TaskResult) (s : PipelineState) :
-    (s.resume cfg env appending).spendOf cfg
-      = (s.spendRead cfg env).rows cfg.spendFormat ++ chargeUnsettled ((s.spendRead cfg env).rows cfg.spendFormat) := by
-  show ((s.spendRead cfg env).changeRows cfg.spendFormat fun rows => rows ++ chargeUnsettled rows).rows cfg.spendFormat = _
-  exact Log.changeRows_rows _ _ (spendRead_ended cfg s env) _ (List.prefix_append _ _)
+theorem resume_spendOf (cfg : PipelineConfig) (env : PipelineEnv) (appending : Option TaskResult) {taken : Bool} (s : PipelineState) :
+    (s.resume cfg env appending taken).spendOf cfg
+      = (s.spendRead cfg env).rows cfg.spendFormat ++ chargeUnsettled ((s.spendRead cfg env).rows cfg.spendFormat) :=
+  Log.changeRows_rows _ _ (spendRead_ended cfg s env) _ (List.prefix_append _ _)
 
 /-- A resume begins the run spend cap with the cap of the run, what the rows it read charge and
 the reservation of each launch those rows leave unsettled, counted at its amount, and no
 reservation held. -/
-theorem resume_runSpend (cfg : PipelineConfig) (env : PipelineEnv) (appending : Option TaskResult) (s : PipelineState) :
-    (s.resume cfg env appending).runSpend
+theorem resume_runSpend (cfg : PipelineConfig) (env : PipelineEnv) (appending : Option TaskResult) {taken : Bool} (s : PipelineState) :
+    (s.resume cfg env appending taken).runSpend
       = { cap := cfg.maxRunSpend,
           spent := spentOf ((s.spendRead cfg env).rows cfg.spendFormat)
             + ((unsettled ((s.spendRead cfg env).rows cfg.spendFormat)).map (·.2)).sum } := by
-  rw [← spentOf_chargeUnsettled, ← resume_spendOf cfg env appending s]
+  rw [← spentOf_chargeUnsettled, ← resume_spendOf cfg env appending (taken := taken) s]
   rfl
 
 /-- The spend log as a resume reads it: what it read, and the row the run was appending as the
@@ -443,7 +444,7 @@ theorem cutSpendRow_cases {cfg : PipelineConfig} {s : PipelineState} {env : Pipe
 
 /-- What a resume reads of the spend log reads first what the log read as the invocation ended. -/
 theorem resume_spend_prefix {cfg : PipelineConfig} {s : PipelineState} (h : SpendKept cfg s) (env : PipelineEnv)
-    (appending : Option TaskResult) : s.spendOf cfg <+: (s.resume cfg env appending).spendOf cfg := by
+    (appending : Option TaskResult) {taken : Bool} : s.spendOf cfg <+: (s.resume cfg env appending taken).spendOf cfg := by
   rw [resume_spendOf, spendRead_rows env h.ended, List.append_assoc]
   exact List.prefix_append _ _
 
@@ -530,37 +531,11 @@ theorem settled_cut {cfg : PipelineConfig} {s : PipelineState} (h : SpendKept cf
       | spentOut => rw [grant] at is; cases is
     · exact (h.settleRow allowed).2
 
-/-- A run that resumes from another begins its own spend log, empty, and the run spend cap over it with
-nothing spent and no reservation held (`taken`). -/
-theorem taken_spendOf (cfg : PipelineConfig) (env : PipelineEnv) (appending : Option TaskResult) (s : PipelineState) :
-    (s.resume cfg env appending true).spendOf cfg = [] := rfl
-
-theorem taken_runSpend (cfg : PipelineConfig) (env : PipelineEnv) (appending : Option TaskResult) (s : PipelineState) :
-    (s.resume cfg env appending true).runSpend = { cap := cfg.maxRunSpend } := rfl
-
-theorem taken_spendKept (cfg : PipelineConfig) (env : PipelineEnv) (appending : Option TaskResult) (s : PipelineState) :
-    SpendKept cfg (s.resume cfg env appending true) := by
-  have rows := taken_spendOf cfg env appending s
-  have runSpend := taken_runSpend cfg env appending s
-  refine ⟨rfl, ⟨[], .start⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · rw [runSpend]
-  · rw [runSpend, rows]; rfl
-  · rw [runSpend, rows]; rfl
-  · rw [runSpend]; exact List.nodup_nil
-  · intro _ mem; rw [runSpend] at mem; cases mem
-  · intro _ mem; rw [runSpend] at mem; cases mem
-  · intro _ mem; rw [rows] at mem; cases mem
-  · rw [rows]; exact UnsettledOnce.nil
-  · rw [rows]; exact ChargedAsSettled.nil _
-
-theorem resume_spendKept (cfg : PipelineConfig) (env : PipelineEnv) (appending : Option TaskResult) (s : PipelineState)
-    (h : SpendKept cfg s) (cut : s.CutWrites cfg env appending) : SpendKept cfg (s.resume cfg env appending) := by
-  have runSpend := resume_runSpend cfg env appending s
-  have spend : (s.resume cfg env appending).spend
-      = (s.spendRead cfg env).changeRows cfg.spendFormat fun rows => rows ++ chargeUnsettled rows := rfl
-  refine ⟨by rw [spend]; exact Log.changeRows_ended _ _ (spendRead_ended cfg s env) _, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · rw [spend]
-    obtain ⟨given, reached⟩ := h.reached
+theorem resume_spendKept (cfg : PipelineConfig) (env : PipelineEnv) (appending : Option TaskResult) {taken : Bool} (s : PipelineState)
+    (h : SpendKept cfg s) (cut : s.CutWrites cfg env appending) : SpendKept cfg (s.resume cfg env appending taken) := by
+  have runSpend := resume_runSpend cfg env appending (taken := taken) s
+  refine ⟨Log.changeRows_ended _ _ (spendRead_ended cfg s env) _, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · obtain ⟨given, reached⟩ := h.reached
     have cutReached : ∃ more : List SpendRow, Log.Reachable (s.spendRead cfg env) (more.map cfg.spendFormat.render) := by
       unfold spendRead
       cases env.spendCut with
@@ -868,10 +843,8 @@ theorem Reachable.spendSince {cfg : PipelineConfig} {began : PipelineState} {ids
   | readNotices _ _ ih => exact ih.frame ⟨rfl, rfl, fun _ runs => runs⟩
   | cancelTask env key reason _ _ ih => exact ih.frame (cancelTask_frame cfg env _ key reason)
   | @resume _ _ s taken env appending _ _ cut ih =>
-    cases taken with
-    | false =>
-      exact SpendSince.fresh cfg δ _ (resume_spendKept cfg env appending s ih.kept cut) (by rw [resume_runSpend])
-    | true => exact SpendSince.fresh cfg δ _ (taken_spendKept cfg env appending s) (by rw [taken_runSpend])
+    exact SpendSince.fresh cfg δ _ (resume_spendKept cfg env appending s ih.kept cut)
+      (by rw [resume_runSpend])
 
 /-- In every state a run reaches, what the run spent is what the spend log's rows charge, and the
 reservations held are the reservations the rows leave unsettled: the `reserved` rows that no
@@ -942,8 +915,8 @@ theorem Reachable.runSpent_le {cfg : PipelineConfig} {began : PipelineState} {id
 ended: the cost of every launch the log shows settled, in that invocation and every earlier one,
 and the reservation of every launch that an earlier resume counted at its reservation. -/
 theorem resume_spent_ge {cfg : PipelineConfig} {s : PipelineState} (h : SpendKept cfg s) (env : PipelineEnv)
-    (appending : Option TaskResult) (cut : s.CutWrites cfg env appending) :
-    spentOf (s.spendOf cfg) ≤ (s.resume cfg env appending).runSpend.spent := by
+    (appending : Option TaskResult) {taken : Bool} (cut : s.CutWrites cfg env appending) :
+    spentOf (s.spendOf cfg) ≤ (s.resume cfg env appending taken).runSpend.spent := by
   rw [resume_runSpend, spendRead_rows env h.ended]
   have cutNonneg : 0 ≤ spentOf (cutSpendRow cfg env) := by
     rcases cutSpendRow_cases cut with none_ | ⟨row, one, next⟩
@@ -983,18 +956,37 @@ theorem Reachable.spentOf_grows {cfg : PipelineConfig} {began : PipelineState} {
     (h : Reachable cfg began ids s) : spentOf (began.spendOf cfg) ≤ spentOf (s.spendOf cfg) :=
   spentOf_le_of_prefix (h.spendSince 0).grows (h.spendSince 0).kept.charges
 
+/-- Every invocation of a run began having spent at least what the spend log charged as any
+earlier invocation ended: the cost of every launch the log shows settled, in that invocation and
+every one before it, and the reservation of every launch a resume counted at its reservation. -/
+theorem Invocations.began_spent_ge {cfg : PipelineConfig} {done : List (PipelineState × List Task × PipelineState)}
+    {began : PipelineState} (chain : Invocations cfg done began) :
+    ∀ entry ∈ done, spentOf (entry.2.2.spendOf cfg) ≤ began.runSpend.spent := by
+  induction chain with
+  | first => intro _ mem; cases mem
+  | @resumed _ began ids s taken env appending earlier reached _ cut ih =>
+    have kept := (reached.spendSince 0).kept
+    have now := resume_spent_ge kept env appending (taken := taken) cut
+    intro entry mem
+    rcases List.mem_cons.mp mem with here | before
+    · rw [here]; exact now
+    · have beganKept := (earlier.reachable.spendSince 0).kept
+      have := ih entry before
+      rw [beganKept.spent] at this
+      exact Int.le_trans this (Int.le_trans reached.spentOf_grows now)
+
 /-- A resume reads as spent at most the larger of what the run had committed as the earlier
 invocation ended and the cap with `δ` for each task the queue may run at once: a launch that the
 end cut is counted at its reservation, a settle whose row reached the disk at its cost, which is
 at most its reservation and `δ` when its row says so, and a reservation whose row reached the
 disk at an amount that fit what was free. -/
 theorem resume_spent_le {cfg : PipelineConfig} {s : PipelineState} (h : SpendKept cfg s) (env : PipelineEnv)
-    (appending : Option TaskResult) (cut : s.CutWrites cfg env appending) (c δ : Cost) (capped : cfg.maxRunSpend = some c)
-    (overshoot : 0 ≤ δ) {more : List SpendRow} {start : Nat} (pre : (s.resume cfg env appending).spendOf cfg <+: more)
+    (appending : Option TaskResult) {taken : Bool} (cut : s.CutWrites cfg env appending) (c δ : Cost) (capped : cfg.maxRunSpend = some c)
+    (overshoot : 0 ≤ δ) {more : List SpendRow} {start : Nat} (pre : (s.resume cfg env appending taken).spendOf cfg <+: more)
     (from_ : start ≤ (s.spendOf cfg).length) (within : ChargedWithin δ more start) :
-    (s.resume cfg env appending).runSpend.spent ≤ max (s.runSpend.committed δ) (c + δ * cfg.queue.most) := by
+    (s.resume cfg env appending taken).runSpend.spent ≤ max (s.runSpend.committed δ) (c + δ * cfg.queue.most) := by
   have extra : 0 ≤ δ * (cfg.queue.most : Int) := Int.mul_nonneg overshoot (Int.natCast_nonneg _)
-  have read : (s.resume cfg env appending).runSpend.spent
+  have read : (s.resume cfg env appending taken).runSpend.spent
       = spentOf (s.spendOf cfg ++ cutSpendRow cfg env) + ((unsettled (s.spendOf cfg ++ cutSpendRow cfg env)).map (·.2)).sum := by
     rw [resume_runSpend, spendRead_rows env h.ended]
   have cap : s.runSpend.cap = some c := by rw [h.cap, capped]
@@ -1061,24 +1053,21 @@ theorem Invocations.began_spent_le {cfg : PipelineConfig} {done : List (Pipeline
   induction chain with
   | first => exact Int.le_max_left _ _
   | @resumed _ began ids s taken env appending _ reached _ cut ih =>
-    cases taken with
-    | true => rw [taken_runSpend]; exact Int.le_max_left _ _
-    | false =>
-      have since := reached.spendSince δ
-      have sPre : s.spendOf cfg <+: more := (resume_spend_prefix since.kept env appending).trans pre
-      have beganLe := ih (since.grows.trans sPre)
-      have committedLe := reached.committed_le_charged c δ capped overshoot ((within.prefix sPre).mono (Nat.zero_le _))
-      have resumed := resume_spent_le since.kept env appending cut c δ capped overshoot pre (Nat.zero_le _) within
-      have := Int.le_max_left 0 (c + δ * cfg.queue.most)
-      have := Int.le_max_right 0 (c + δ * cfg.queue.most)
-      have := Int.le_max_left began.runSpend.spent (c + δ * cfg.queue.most)
-      have := Int.le_max_right began.runSpend.spent (c + δ * cfg.queue.most)
-      have := Int.le_max_left (s.runSpend.committed δ) (c + δ * cfg.queue.most)
-      have := Int.le_max_right (s.runSpend.committed δ) (c + δ * cfg.queue.most)
-      rcases Int.le_total began.runSpend.spent (c + δ * cfg.queue.most) with a | a <;>
-      rcases Int.le_total (s.runSpend.committed δ) (c + δ * cfg.queue.most) with b | b <;>
-      rcases Int.le_total 0 (c + δ * cfg.queue.most) with d | d <;>
-      simp only [Int.max_def] at * <;> split at * <;> unfold Cost at * <;> omega
+    have since := reached.spendSince δ
+    have sPre : s.spendOf cfg <+: more := (resume_spend_prefix since.kept env appending).trans pre
+    have beganLe := ih (since.grows.trans sPre)
+    have committedLe := reached.committed_le_charged c δ capped overshoot ((within.prefix sPre).mono (Nat.zero_le _))
+    have resumed := resume_spent_le since.kept env appending cut c δ capped overshoot pre (Nat.zero_le _) within
+    have := Int.le_max_left 0 (c + δ * cfg.queue.most)
+    have := Int.le_max_right 0 (c + δ * cfg.queue.most)
+    have := Int.le_max_left began.runSpend.spent (c + δ * cfg.queue.most)
+    have := Int.le_max_right began.runSpend.spent (c + δ * cfg.queue.most)
+    have := Int.le_max_left (s.runSpend.committed δ) (c + δ * cfg.queue.most)
+    have := Int.le_max_right (s.runSpend.committed δ) (c + δ * cfg.queue.most)
+    rcases Int.le_total began.runSpend.spent (c + δ * cfg.queue.most) with a | a <;>
+    rcases Int.le_total (s.runSpend.committed δ) (c + δ * cfg.queue.most) with b | b <;>
+    rcases Int.le_total 0 (c + δ * cfg.queue.most) with d | d <;>
+    simp only [Int.max_def] at * <;> split at * <;> unfold Cost at * <;> omega
 
 /-- The run spend cap holds across every invocation of a run, but for one overshoot of each task
 the queue may run at once. Under a cap `c`, when every `charged` row of the spend log costs at most
@@ -1212,6 +1201,9 @@ end PipelineState
 #guard_msgs in
 #print axioms PipelineState.Invocations.truthSpent_le
 
+/-- info: 'Contraagent.PipelineState.Invocations.began_spent_ge' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms PipelineState.Invocations.began_spent_ge
 
 /-- info: 'Contraagent.PipelineState.pass_journal' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

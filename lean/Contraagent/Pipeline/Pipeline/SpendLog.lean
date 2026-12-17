@@ -366,17 +366,14 @@ theorem Reachable.uncapped_charged {cfg : PipelineConfig} {began : PipelineState
   refine Reachable.spend_induction Q ?_ ?_ ?_ ?_ ?_ h
   · intro row mem
     cases mem
-  · intro began ids s env appending taken reached held cut row mem
+  · intro began ids s env appending _ reached held cut row mem
     have kept := (reached.spendSince 0).kept
-    cases taken with
-    | true => rw [taken_spendOf] at mem; cases mem
-    | false =>
-      rw [resume_spendOf] at mem
-      have read := read_uncapped kept uncapped held cut
-      rcases List.mem_append.mp mem with earlier | charge
-      · exact read row earlier
-      · obtain ⟨entry, _, rfl⟩ := List.mem_map.mp charge
-        exact ⟨entry.1, entry.2, true, rfl⟩
+    rw [resume_spendOf] at mem
+    have read := read_uncapped kept uncapped held cut
+    rcases List.mem_append.mp mem with earlier | charge
+    · exact read row earlier
+    · obtain ⟨entry, _, rfl⟩ := List.mem_map.mp charge
+      exact ⟨entry.1, entry.2, true, rfl⟩
   · intro began ids s t _ held _ spend
     show ∀ row ∈ t.spendOf cfg, _
     rw [spendOf_same spend]

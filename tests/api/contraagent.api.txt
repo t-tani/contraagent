@@ -3934,7 +3934,8 @@ RunEvent = JournalMessage | ProcsMessage | PlanMessage | OutputsMessage | Foreca
 class RunSpendCap(Closed)
     max_run_spend_usd: float = Field(description="the run spend cap of the run's latest invocation (`run.json`): the most every launch of the run may cost together, in USD")
     model_config: ConfigDict = ConfigDict(extra='forbid')
-    spent_usd: float = Field(description="what every launch of the run cost, every invocation's, as its spend log counts it (`spend.jsonl`, its `charged` rows), in USD")
+    spent_usd: float = Field(description="what every launch of the run cost, every invocation's and every run's it resumes from (`resume_from`), as its spend log counts it (`spend.jsonl`, its `charged` rows), in USD")
+    unknown_usd: float = Field(0.0, description='of `spent_usd`, what the launch rounds whose cost was not known were counted at, each its reservation (`spend.jsonl`, its `charged` rows marked `unknown`), in USD')
 
 class RunSummary(Closed)
     attempts: int = Field(description='journal rows: finished task attempts')

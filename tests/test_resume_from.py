@@ -300,15 +300,15 @@ def test_a_chain_of_three_runs_carries_each_record_the_compatibility_table_lists
     taken = ("write-dropped", "survey-s", "write-x", "write-y", "write-u", "check-u")
     assert {r["key"]: r["resumed_from"] for r in rows(c)} == dict.fromkeys(taken, "b")
     # Copied, the cut last line of each ended: the emitted rows, the notices, the arrivals, the
-    # cancels and the deadlines; and the first start.
-    for name in ("emitted/survey-s.jsonl", "notices/write-u.jsonl", layout.ARRIVALS, layout.CANCELS, layout.DEADLINES):
+    # cancels, the deadlines and the spend; and the first start.
+    for name in ("emitted/survey-s.jsonl", "notices/write-u.jsonl", layout.ARRIVALS, layout.CANCELS, layout.DEADLINES, layout.SPEND):
         assert lines(a.run_dir, name) and lines(c.run_dir, name)[: len(lines(a.run_dir, name))] == lines(a.run_dir, name), name
     assert [json.loads(line)["key"] for line in lines(c.run_dir, layout.CANCELS)] == ["write-dropped"]
     assert c.results["write-dropped"].stop == "cancelled"
     info = {run.run_dir.name: json.loads((run.run_dir / layout.RUN_INFO).read_text()) for run in (a, b, c)}
     assert info["a"]["first_started_at"] == info["b"]["first_started_at"] == info["c"]["first_started_at"]
-    # Not taken over: the spend, which starts from nothing in each run.
-    assert lines(a.run_dir, layout.SPEND) and not lines(b.run_dir, layout.SPEND) and not lines(c.run_dir, layout.SPEND)
+    # The spend: `c`, which launched nothing, holds each charge of `a` once.
+    assert lines(c.run_dir, layout.SPEND) == lines(b.run_dir, layout.SPEND) == lines(a.run_dir, layout.SPEND)
 
 
 def test_a_task_whose_attempt_the_first_run_s_end_cut_runs_again_in_a_later_run_of_the_chain(tmp_path):

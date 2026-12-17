@@ -3459,10 +3459,6 @@
   <source><x id="0" equiv-text="${usd(r.spent_usd)}"/> of the <x id="1" equiv-text="${usd(r.max_run_spend_usd)}"/> run cost limit</source>
   <target><x id="0" equiv-text="${usd(r.spent_usd)}"/> / 上限 <x id="1" equiv-text="${usd(r.max_run_spend_usd)}"/></target>
 </trans-unit>
-<trans-unit id="sfeffde25814e0406">
-  <source>Run cost limit: the most every agent session of the run may cost together, resumes included (max_run_spend_usd)</source>
-  <target>上限: 再開分を含む実行全体の料金（max_run_spend_usd）</target>
-</trans-unit>
 <trans-unit id="s39141a84b040038e">
   <source>Run cost limit reached</source>
   <target>実行全体の料金上限に達した</target>
@@ -3728,6 +3724,10 @@
   <source>flat rate</source>
   <note from="lit-localize">A cost: the agent sessions ran on a subscription, charged no money for each call</note>
   <target>定額</target>
+</trans-unit>
+<trans-unit id="sf9f99bf0fcdf28df">
+  <source>Run cost limit: the most every agent session of the run may cost together, its resumes and the runs it resumes from included (max_run_spend_usd)</source>
+  <target>上限: 再開分と再開元の実行を含む実行全体の料金（max_run_spend_usd）</target>
 </trans-unit>
 </body>
 </file>

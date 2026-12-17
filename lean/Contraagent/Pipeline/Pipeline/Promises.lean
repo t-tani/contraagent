@@ -24,9 +24,9 @@ The promises:
 
 - A finished attempt's result is final (`result_final`), and what flow code sends again to a task
   a resume skipped is handed to no session (`resent_unhanded`).
-- A run that resumes from another takes over its records, each as a resume of it reads it, but for
-  the spend, which begins anew (`taken_over`), so a result the earlier run recorded is final in the
-  new run too (`taken_result_final`). A resume begins an invocation of the same run or of a new run
+- A run that resumes from another takes over its records, each as a resume of it reads it, the spend
+  log among them, so the run spend cap counts what every run of the chain spent (`taken_over`), and
+  a result the earlier run recorded is final in the new run too (`taken_result_final`). A resume begins an invocation of the same run or of a new run
   that resumes from it (`Reachable`, `Invocations`, `taken`): every promise holds on a chain of any
   length of runs, each of which resumes from the one before, or is a resume of it.
 - A notice of flow code with an id takes effect once in each life of the task's notices
@@ -288,12 +288,13 @@ would: the rows its journal reads (copied to `resumed_from.jsonl`), the rows the
 journal reads once its line with no end is ended, and the row the run was appending when every byte
 of it reached the disk, and of them each key's last row, its place and the keys whose attempts the
 end cut, of which it keeps the markers; each key's notices log, closed; each key's emitted rows log,
-its line ended; the arrivals log and the records it gives each `Arrivals`; the cancels log and the
-keys whose cancel it gives from the record; and the deadlines log and the times it gives the
-deadlines made again. It records no row of the cut attempt of a cancelled task, which the earlier
-run's resume would (`cutCancels`): that task is one whose attempt the end cut, which it runs again,
-and the cancels log cancels it as it is queued. Its spend log is empty, and the run spend cap over it
-has spent nothing and holds no reservation: the cap is of one run. The run's deadline counted from
+its line ended; the spend log, with a charge of each reservation that the earlier run's end left
+unsettled, and the run spend cap over it, which counts what the log charges, every run of the chain
+included; the arrivals log and the records it gives each `Arrivals`; the cancels log and the keys
+whose cancel it gives from the record; and the deadlines log and the times it gives the deadlines
+made again. It records no row of the cut attempt of a cancelled task, which the earlier run's resume
+would (`cutCancels`): that task is one whose attempt the end cut, which it runs again, and the
+cancels log cancels it as it is queued. The run's deadline counted from
 its first start is the configuration's time box (`cfg.queue.timeBox`), which holds for every run of
 the chain, as the new run takes the earlier run's first start as its own (`first_started_at`). -/
 theorem taken_over {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {ended : PipelineState}
@@ -318,10 +319,9 @@ theorem taken_over {cfg : PipelineConfig} {began : PipelineState} {ids : List Ta
       ∧ (ended.resume cfg env appending true).replays = (ended.resume cfg env appending).replays
       ∧ (ended.resume cfg env appending true).deadlines = (ended.resume cfg env appending).deadlines
       ∧ (ended.resume cfg env appending true).deadlineRecords = (ended.resume cfg env appending).deadlineRecords
-      ∧ (ended.resume cfg env appending true).spendOf cfg = []
-      ∧ (ended.resume cfg env appending true).runSpend = { cap := cfg.maxRunSpend } := by
-  refine ⟨?_, rfl, rfl, rfl, rfl, fun _ => rfl, fun key => ?_, rfl, rfl, rfl, rfl, rfl, rfl,
-    taken_spendOf cfg env appending ended, taken_runSpend cfg env appending ended⟩
+      ∧ (ended.resume cfg env appending true).spendOf cfg = (ended.resume cfg env appending).spendOf cfg
+      ∧ (ended.resume cfg env appending true).runSpend = (ended.resume cfg env appending).runSpend := by
+  refine ⟨?_, rfl, rfl, rfl, rfl, fun _ => rfl, fun key => ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · rw [resume_rows cfg env ended appending (taken := true)]
     simp [cutsOf]
   · rw [resume_emittedOf cfg env appending ended key (h.logsEnded.2 key) cut.2.1]
@@ -813,9 +813,9 @@ theorem launch_cost (parent : Option Cost) (children : List (Option Cost)) (own 
 /-- The run spend cap bounds what the launches truly cost. Under a cap `c`, of a state of any
 invocation of a run, when the coding agents report as `Spends` says (each round that reported a cost
 cost that, and each round whose cost was not known cost at most its reservation and `δ`): what every
-round settled in any invocation truly cost together is at most the cap, with `δ` for each task the
-queue may run at once and `δ` for each round whose cost was not known
-(`Invocations.truthSpent_le`). -/
+round settled in any invocation, of the run or of a run of the chain it resumes from, truly cost
+together is at most the cap, with `δ` for each task the queue may run at once and `δ` for each round
+whose cost was not known (`Invocations.truthSpent_le`). -/
 theorem run_spend_bounded {cfg : PipelineConfig} {done : List (PipelineState × List Task × PipelineState)}
     {began : PipelineState} (chain : Invocations cfg done began) {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) (c δ : Cost) (capped : cfg.maxRunSpend = some c) (overshoot : 0 ≤ δ)

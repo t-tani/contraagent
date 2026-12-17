@@ -454,6 +454,10 @@ from** run `docs`:
   run's end cut, without its process, so each later run runs that task again until one finishes
   it. [The run directory](compatibility.md#a-run-that-resumes-from-another) lists every record
   a new run takes over.
+- It starts from a copy of the earlier run's spend log, `spend.jsonl`, so its
+  [run spend cap](routing.md#budgets) counts what the earlier run spent, and what the runs
+  that one resumed from spent, with its own launches: one cap covers the chain of runs. The
+  cap's value is the new run's own, larger or smaller, and what was spent stays spent.
 - It starts from a copy of the earlier run's `out/`, `emitted/`, `notices/`, `pipeline/`,
   `definitions/`, `arrivals.jsonl`, `cancels.jsonl` and `deadlines.jsonl`, so the outputs,
   the files tasks fill in (`output_of`), the rows tasks emitted, the notices sent to them,
@@ -472,8 +476,8 @@ from** run `docs`:
   journal recorded them, and a resume of the new run, or a run resumed from it, reads the
   copied rows in that order, so it takes the same path.
 - The working directory is not copied: the files tasks changed there (`changes=`)
-  are as they are now, as on a resume. Transcripts, launches and the spend log stay in the
-  earlier run directory, so the new run's run spend cap counts its own launches only. The earlier run is only read, with its lock held while the new run copies
+  are as they are now, as on a resume. Transcripts and launches stay in the earlier run
+  directory. The earlier run is only read, with its lock held while the new run copies
   it; nothing in it changes.
 - A run that does not exist, one whose journal or `run.json` cannot be read, one of a
   run format this release does not read, or one that another process drives is refused
