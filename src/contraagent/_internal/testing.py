@@ -19,6 +19,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from contraagent._internal.backends import Backend, backend_class, known_agents, notice_hooks, plugin_files
+from contraagent._internal.backends.base import is_metered
 from contraagent._internal.backends.credentials import Credential, CredentialBinding
 from contraagent._internal.backends.launch import CallUsage, Launch, LaunchResult, Needs, QuotaRefusal, Stop, Usage
 from contraagent._internal.backends.streams import resolve_format
@@ -82,10 +83,10 @@ def writes(
     launch the runner stopped after it wrote what it had (`agent_task(partial_on=)`).
     `cost_usd` is what this launch cost; under the name of a coding agent that reports a resumed
     session's cost so far (Claude Code, `Backend.cost_is_session_total`), the stub reports that
-    running total, as the agent does. On a flat-rate login (a `subscription` credential,
-    `Backend.metered`) it is the launch's list-price estimate, and the launch costs 0. `quota`: the quota reading the launch reports
-    (`five_hour_pct`, `seven_day_pct`, ...; received now when it names no `observed_at`),
-    which quota caps and `quota_rule` judge.
+    running total, as the agent does. On a flat-rate login (a `subscription` credential, or one
+    whose `billing` is `"flat-rate"`) it is the launch's list-price estimate, and the launch
+    costs 0. `quota`: the quota reading the launch reports (`five_hour_pct`, `seven_day_pct`,
+    ...; received now when it names no `observed_at`), which quota caps and `quota_rule` judge.
     `peak_context`: the launch reports one API call of this many input tokens, its peak
     context (`LaunchResult.peak_context`), which `context_warn_pct` judges; without it the
     launch reports no API call. `context_window`: the context window the launch reports for
@@ -631,7 +632,7 @@ class StubAgent(Backend):
             context_window=reply.context_window,
             safety_stops=list(reply.safety_stops),
         )
-        if not self.metered(launch.credential, launch.model):
+        if not is_metered(self, launch.credential, launch.model):
             result.as_flat_rate()  # as the coding agent's own run does: no money spent
         return result
 

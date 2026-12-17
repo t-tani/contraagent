@@ -3,8 +3,10 @@ import Contraagent.Backends.Launch.Grant
 /-!
 # The money a round is charged, on a flat-rate login and on a metered credential
 
-Of the descriptions of `charged`, `Spend.reserve`, `Spend.costCap` and the settles. A round on a
-flat-rate login reports a cost of 0, whatever its coding agent reported (`charged_flatRate`), so
+Of the descriptions of `isMetered`, `charged`, `Spend.reserve`, `Spend.costCap` and the settles.
+Whether a credential is metered is what its table declares, whatever its backend says
+(`isMetered_declared`, `isMetered_metered`, `isMetered_flatRate`), and what its backend says when
+the table declares nothing (`isMetered_undeclared`). A round on a flat-rate login reports a cost of 0, whatever its coding agent reported (`charged_flatRate`), so
 its settle charges the run nothing (`RunSpend.settle_flatRate`) and its task nothing
 (`Spend.settle_flatRate`). It reserves 0 of the run spend cap: what the run holds in reservations
 stays as it was, an amount it is granted is 0, and it is granted exactly while the run has
@@ -17,6 +19,21 @@ its own and its task's spend cap (`Spend.reserve_metered`, `Spend.costCap_metere
 -/
 
 namespace Contraagent
+
+/-- What a credential's table declares of its billing wins: whatever its backend says, a credential
+is metered or not the same. -/
+theorem isMetered_declared (billing : Billing) (judged judged' : Bool) :
+    isMetered (some billing) judged = isMetered (some billing) judged' := by
+  cases billing <;> rfl
+
+/-- A credential its table declares metered is metered, whatever its backend says. -/
+@[simp] theorem isMetered_metered (judged : Bool) : isMetered (some .metered) judged = true := rfl
+
+/-- A credential its table declares flat-rate is a flat-rate login, whatever its backend says. -/
+@[simp] theorem isMetered_flatRate (judged : Bool) : isMetered (some .flatRate) judged = false := rfl
+
+/-- A credential whose table declares no billing is metered exactly when its backend says so. -/
+@[simp] theorem isMetered_undeclared (judged : Bool) : isMetered none judged = judged := rfl
 
 /-- A round on a flat-rate login reports a cost of 0, whatever its coding agent reported. -/
 @[simp] theorem charged_flatRate (agent : Option Cost) : charged false agent = some 0 := rfl

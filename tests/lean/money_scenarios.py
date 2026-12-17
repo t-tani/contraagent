@@ -6,8 +6,10 @@ launch round reserves, runs under and is charged, played on `routing/plan.py`, o
 
 A scenario is a kind's `max_spend_usd` and `max_budget_usd` and the run spend cap, each or none;
 whether the route's coding agent reports a cost; the credentials the route launches with, its own
-or a pool's members, each with what its backend says of it: whether it is metered
-(`Backend.metered`) and whether each call on it reports a cost of 0 (`Backend.zero_cost_problem`);
+or a pool's members, each with the billing its table declares (`billing`), or none, and what its
+backend says of it: whether it is metered (`Backend.metered`, `judged`), which the declaration
+outranks (`is_metered`), and whether each call on it reports a cost of 0
+(`Backend.zero_cost_problem`);
 and a few launch rounds, each on one of those credentials, with what its task and the run spent
 before it and what its coding agent reported, or none. `lean/Conformance/Plan.lean` has its fields.
 `play` returns why the caps refuse the route on each credential (`_money_problem`) and the route
@@ -32,7 +34,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from contraagent._internal.backends.base import Backend
+from contraagent._internal.backends.base import Backend, is_metered
 from contraagent._internal.backends.credentials import Ambient, Credential, CredentialBinding, Pool
 from contraagent._internal.backends.launch import Launch, LaunchResult, Limits, RunSpend, Spend
 from contraagent._internal.contracts.contract import _round
@@ -92,13 +94,26 @@ class _Said(Backend):
         return CredentialBinding(isolated=True, isolation="the scenario's credentials are apart")
 
     def metered(self, credential: Credential, model: str = "") -> bool:
-        return self.members[credential.label]["metered"]
+        return self.members[credential.label]["judged"]
 
     def zero_cost_problem(self, credential: Credential, model: str) -> str | None:
         return ZERO if self.members[credential.label]["zeroCost"] else None
 
     def _run(self, launch: Launch, started_at: str, t0: float) -> LaunchResult:
         return LaunchResult(label=launch.label, agent=self.name, cost_usd=self.agent)
+
+
+def _credential(member: dict[str, Any]) -> Credential:
+    """The credential of `member`, with the billing its table declares."""
+    return Ambient(name=member["label"], billing=member.get("billing"))
+
+
+def _member(rng: random.Random, i: int) -> dict[str, Any]:
+    """A random credential: what its backend says of it, and now and then a billing its table declares."""
+    member: dict[str, Any] = {"label": f"m{i}", "judged": rng.random() < 0.5, "zeroCost": rng.random() < 0.3}
+    if rng.random() < 0.4:
+        member["billing"] = rng.choice(["metered", "flat-rate"])
+    return member
 
 
 def _problem(reason: str | None) -> str | None:
@@ -128,10 +143,10 @@ def _rounds(scenario: dict[str, Any], rc: KindConfig, run_cap: float | None, bac
     cost cap, the cost it reports and what its task and the run spent once it is settled."""
     played: list[dict[str, Any]] = []
     for round_ in scenario["rounds"]:
-        credential = Ambient(name=scenario["members"][round_["member"]]["label"])
+        credential = _credential(scenario["members"][round_["member"]])
         run = RunSpend(run_cap, _usd(round_["runSpent"]) or 0.0)
         spend = Spend(cap=rc.max_spend_usd, spent=_usd(round_["taskSpent"]) or 0.0, run=run, key=KEY)
-        limits = spend.reserve(Limits(max_budget_usd=rc.max_budget_usd), metered=backend.metered(credential, route.model))
+        limits = spend.reserve(Limits(max_budget_usd=rc.max_budget_usd), metered=is_metered(backend, credential, route.model))
         held = _quarters(run.held.get(KEY))
         if limits is None:
             played.append({"launches": False, "held": held})
@@ -156,7 +171,7 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
     reserves, runs under and is charged."""
     members = scenario["members"]
     backend = _Said(scenario["reportsCost"], members)
-    credentials: dict[str, Credential] = {member["label"]: Ambient(name=member["label"]) for member in members}
+    credentials: dict[str, Credential] = {member["label"]: _credential(member) for member in members}
     if scenario["pool"]:
         credentials["pool"] = Pool(name="pool", members=tuple(member["label"] for member in members))
     rc = KindConfig(
@@ -176,7 +191,8 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
 def scenario(rng: random.Random) -> dict[str, Any]:
     """A random scenario. Each cap is none now and then; the coding agent reports a cost most
     often; one to three credentials, a pool when there are more than one and now and then of one,
-    each metered or not and reporting 0 or not; and up to three rounds. A round's task has spent
+    each declaring its billing now and then, said metered or not by its backend and reporting 0 or
+    not; and up to three rounds. A round's task has spent
     less than its spend cap, for a task launches only then (`Spend.admits`); the run has spent
     anything up to past its cap; and the coding agent reported no cost now and then."""
     made: dict[str, Any] = {"reportsCost": rng.random() < 0.7}
@@ -184,7 +200,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
         if rng.random() < 0.6:
             made[name] = rng.randint(1, most)
     count = rng.randint(1, 3)
-    made["members"] = [{"label": f"m{i}", "metered": rng.random() < 0.5, "zeroCost": rng.random() < 0.3} for i in range(count)]
+    made["members"] = [_member(rng, i) for i in range(count)]
     made["pool"] = count > 1 or rng.random() < 0.3
     rounds = []
     for _ in range(rng.randint(0, 3)):

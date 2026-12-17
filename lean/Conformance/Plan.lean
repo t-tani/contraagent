@@ -6,8 +6,9 @@ import Contraagent.Routing.Plan
 
 A scenario is a kind's caps of money (`max_spend_usd`, `max_budget_usd`) and the run spend cap,
 each or none; whether the route's coding agent reports a cost; the credentials the route may
-launch with, the route's own or a pool's members, each with what its backend says of it (metered
-or not, and whether each call reports a cost of 0); and some launch rounds, each on one of those
+launch with, the route's own or a pool's members, each with the billing its table declares, or
+none, and what its backend says of it (metered or not, and whether each call reports a cost of 0);
+and some launch rounds, each on one of those
 credentials, with what its task and the run spent before it and what its coding agent reported,
 or none. Amounts are integers, in a unit left open. `runScenario` returns why the caps refuse the
 route on each credential (`moneyProblem`) and the route itself (`routeMoneyProblem`); and of each
@@ -23,13 +24,27 @@ namespace Conformance.Plan
 open Lean (FromJson Json toJson)
 open Contraagent
 
-/-- A credential the route may launch with: its label, whether its backend says it is metered,
-and whether each call on it reports a cost of 0. -/
+/-- A credential the route may launch with: its label, the billing its table declares
+(`"metered"`, `"flat-rate"`, absent for none), whether its backend says it is metered, and whether
+each call on it reports a cost of 0. -/
 structure Member where
   label : String
-  metered : Bool
+  billing : Option String := none
+  judged : Bool
   zeroCost : Bool
   deriving FromJson
+
+/-- What the member's table declares of its billing. -/
+def Member.declared (m : Member) : Except String (Option Billing) :=
+  match m.billing with
+  | none => pure none
+  | some "metered" => pure (some .metered)
+  | some "flat-rate" => pure (some .flatRate)
+  | some other => .error s!"no billing {other}"
+
+/-- What is known of the member, as `moneyProblem` takes it. -/
+def Member.facts (m : Member) : Except String MoneyFacts := do
+  pure { label := m.label, declared := ← m.declared, judged := m.judged, zeroCost := m.zeroCost }
 
 /-- A launch round on the credential numbered `member`, of a task that spent `taskSpent` and a run
 that spent `runSpent` before it, whose coding agent reported `agent`, absent when it reported no
@@ -69,14 +84,15 @@ def roundKey : Key := "t"
 def roundJson (k : KindConfig) (runCap : Option Cost) (members : List Member) (round : Round) :
     Except String Json := do
   let some member := members[round.member]? | .error s!"no credential {round.member}"
+  let metered := (← member.facts).metered
   let spend : Spend := { cap := k.maxSpendUsd, spent := round.taskSpent }
   let run : RunSpend := { cap := runCap, spent := round.runSpent }
-  let (reserved, grant) := spend.reserve run roundKey k.maxBudgetUsd member.metered
+  let (reserved, grant) := spend.reserve run roundKey k.maxBudgetUsd metered
   let held := optionJson (reserved.held.lookup roundKey)
   match grant with
   | .granted amount =>
-    let cap := spend.costCap k.maxBudgetUsd amount member.metered
-    let reported := charged member.metered round.agent
+    let cap := spend.costCap k.maxBudgetUsd amount metered
+    let reported := charged metered round.agent
     pure <| Json.mkObj
       [("launches", Json.bool true), ("held", held), ("costCap", optionJson cap), ("charged", optionJson reported),
        ("taskSpent", toJson (spend.settle reported cap).spent),
@@ -89,7 +105,7 @@ def runScenario (text : String) : Json :=
   let played : Except String Json := do
     let sc : Scenario ← Json.parse text >>= FromJson.fromJson?
     let k : KindConfig := { maxSpendUsd := sc.maxSpendUsd, maxBudgetUsd := sc.maxBudgetUsd }
-    let facts := sc.members.map fun m => ({ label := m.label, metered := m.metered, zeroCost := m.zeroCost } : MoneyFacts)
+    let facts ← sc.members.mapM Member.facts
     let route := match routeMoneyProblem k sc.runCap sc.reportsCost facts with
       | some (label, problem) => Json.mkObj [("member", Json.str label), ("problem", problemJson (some problem))]
       | none => Json.null

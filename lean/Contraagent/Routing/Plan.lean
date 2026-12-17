@@ -13,8 +13,8 @@ kind's chain, the primary and every failover hop.
 The caps of money are a kind's spend cap (`max_spend_usd`) and the cost cap of each of its launches
 (`max_budget_usd`), which its `KindConfig` holds, and the run spend cap (`max_run_spend_usd`). They
 count a launch's cost, the money its credential is charged (`charged`), so they refuse a route only
-on a metered credential (`Backend.metered`): a launch on a flat-rate login costs 0, whatever its
-coding agent reports. On a metered credential a route is refused when a cap of money could not
+on a metered credential (`isMetered`: as the credential's table declares, else as `Backend.metered`
+says): a launch on a flat-rate login costs 0, whatever its coding agent reports. On a metered credential a route is refused when a cap of money could not
 count what its launches cost, or the run spend cap could not reserve it: under a spend cap, the
 task's or the run's, when its coding agent reports no cost (`Backend.reports_cost`); under any cap
 of money, when each of its calls reports a cost of 0 whatever it used, or a cost the coding agent's
@@ -22,7 +22,8 @@ price table does not give (`Backend.zero_cost_problem`: a model opencode's catal
 a model of Claude Code that is not one of Claude's), for what such a call cost is not known; and
 under the run spend cap, when the kind has neither `max_spend_usd` nor `max_budget_usd`, for each
 round on it would reserve all that the run may still spend. What the backend says of the route and
-of each credential, for the route's model, is an argument (`MoneyFacts`).
+of each credential, for the route's model, and what each credential's table declares of its billing,
+is an argument (`MoneyFacts`).
 
 Left out: the other refusals of `_route_problem`, which come before the money's on a route and on
 each member (a credential that is not defined or lacks a trait the task requires, a light launch
@@ -39,15 +40,22 @@ structure KindConfig where
   maxBudgetUsd : Option Cost := none
   deriving DecidableEq, Repr
 
-/-- What the backend of a route says of one credential the route may launch with, for the route's
-model: the credential's label; whether a launch on it is charged money for each call
-(`Backend.metered`); and whether each of its calls reports a cost of 0 whatever it used, or a cost
-the coding agent's price table does not give (`Backend.zero_cost_problem` gives a reason). -/
+/-- What is known of one credential a route may launch with, for the route's model: the
+credential's label; the billing its table declares (`billing`), `none` for none; whether the
+route's backend says a launch on it is charged money for each call (`Backend.metered`); and whether
+each of its calls reports a cost of 0 whatever it used, or a cost the coding agent's price table
+does not give (`Backend.zero_cost_problem` gives a reason). -/
 structure MoneyFacts where
   label : String
-  metered : Bool
+  declared : Option Billing := none
+  judged : Bool
   zeroCost : Bool
   deriving DecidableEq, Repr
+
+/-- Whether a launch on the credential is charged money for each call: as its table declares, else
+as its backend says (`isMetered`). -/
+def MoneyFacts.metered (facts : MoneyFacts) : Bool :=
+  isMetered facts.declared facts.judged
 
 /-- Why the caps of money refuse a route on a credential. `noCost`: a spend cap holds, and the
 route's coding agent reports no cost to count it by. `zeroCost`: a cap of money holds, and each

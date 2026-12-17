@@ -139,11 +139,14 @@ timeout_s = 900
 # `isolate`: true (the default but for ambient) keeps the coding agent from using
 # anything it would load by itself (stored logins, keys in its own config) instead
 # of this credential; and the quota caps max_five_hour_pct and max_seven_day_pct.
+# Every type but pool takes `billing`: "metered" (charged for each call) or "flat-rate"
+# (a login, a launch costs 0), which wins over what the coding agent tells from the host.
 
 [credentials.host]                  # the host's own setup, as the built-in "ambient" is, with caps of its own
 type = "ambient"
 isolate = false                     # the default for ambient: the agent loads what it would load by itself
 max_five_hour_pct = 95
+billing = "flat-rate"               # without it, the coding agent tells from what it finds (contraagent docs routing, Budgets)
 
 [credentials.personal]              # a /login (Claude Code), a profile login (omp) or a stored login (opencode): flat-rate, a launch costs 0
 type = "subscription"

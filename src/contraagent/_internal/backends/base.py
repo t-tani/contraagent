@@ -338,7 +338,8 @@ class Backend(abc.ABC):
         a route is checked and a launch runs. The default: a `subscription` and an
         `oauth_token` are flat-rate, any other credential is metered, `ambient` included, for
         its coding agent's login cannot be told here. Each built-in coding agent finds what
-        `ambient` uses as it does at a launch."""
+        `ambient` uses as it does at a launch. A credential whose table declares its `billing`
+        is what it declares, whatever this answers: this decides only when it declares none."""
         return not isinstance(credential, (Subscription, OAuthToken))
 
     def zero_cost_problem(self, credential: Credential, model: str) -> str | None:
@@ -418,11 +419,12 @@ class Backend(abc.ABC):
 
     def run(self, launch: Launch) -> LaunchResult:
         """Run one launch to completion and return its LaunchResult (the template above). On a
-        flat-rate login (`metered` False) the launch runs under no cost cap, and costs 0: what
-        its coding agent reported is its list-price estimate (`LaunchResult.as_flat_rate`)."""
+        flat-rate login (as the credential's `billing` declares, else as `metered` tells) the
+        launch runs under no cost cap, and costs 0: what its coding agent reported is its
+        list-price estimate (`LaunchResult.as_flat_rate`)."""
         started_at = now_iso()
         t0 = time.monotonic()
-        metered = self.metered(launch.credential, launch.model)
+        metered = is_metered(self, launch.credential, launch.model)
         if not metered and launch.limits.max_budget_usd is not None:
             launch = dataclasses.replace(launch, limits=dataclasses.replace(launch.limits, max_budget_usd=None))
         reading = self.usage_reading(launch)
@@ -767,6 +769,16 @@ class Backend(abc.ABC):
         launch_result.ok = False
         if launch_result.quota_refusal is None:
             launch_result.quota_refusal = quota_refusal(stderr)
+
+
+def is_metered(backend: Backend, credential: Credential, model: str = "") -> bool:
+    """Whether a launch of `model` as `credential` on `backend` is charged money for each call:
+    what the credential's table declares (`billing`), else what the backend tells from the host
+    (`Backend.metered`). A declaration wins, so a wrong guess of the backend can be corrected in
+    the config. `isMetered` in `lean/Contraagent/Backends/Launch.lean` describes it."""
+    if credential.billing is not None:
+        return credential.billing == "metered"
+    return backend.metered(credential, model)
 
 
 def preamble_in_prompt(launch: Launch) -> Launch:

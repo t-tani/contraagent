@@ -46,7 +46,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from contraagent._internal.backends.base import Backend
+from contraagent._internal.backends.base import Backend, is_metered
 from contraagent._internal.backends.launch import Launch, LaunchResult, Limits, NotReserved, Spend, SpendNotRecorded, Stop
 from contraagent._internal.backends.process import NotStarted, stop_requested
 from contraagent._internal.contracts import pointers
@@ -779,7 +779,7 @@ def run_checked(
     if going_on is not None:
         return _going_on(backend, going_on, prompt, contracts, max_corrections, partial_on, max_continuations, spend, told, asked)
     if not contracts and not max_continuations and asked is None:
-        limits = spend.reserve(launch.limits, stop_requested, metered=backend.metered(launch.credential, launch.model))
+        limits = spend.reserve(launch.limits, stop_requested, metered=is_metered(backend, launch.credential, launch.model))
         if limits is None:
             raise NotReserved(launch.label)
         once = dataclasses.replace(launch, limits=limits, prompt=_with_cost(launch.prompt, limits, cost_words))
@@ -880,7 +880,7 @@ def _loop(
     prompt: str = "",
 ) -> CheckedLaunch:
     unlaunched = ""  # why the next round did not launch (`CheckedLaunch.unlaunched`)
-    metered = backend.metered(launch.credential, launch.model)  # a flat-rate login reserves 0 and runs under no cost cap
+    metered = is_metered(backend, launch.credential, launch.model)  # a flat-rate login reserves 0 and runs under no cost cap
 
     def resumed(prompt: str, first: bool = False) -> Launch | None:
         """The next round of the session, its prompt after what it is told, under the budget

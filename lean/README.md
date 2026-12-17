@@ -24,7 +24,7 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Dispatch/Task.lean` | `dispatch/task.py` | a task, its result, a time box, a deferral and the stop values |
 | `Contraagent/Dispatch/Queue.lean` | `dispatch/queue.py` | the work queue: what it accepts, what a pass starts and in which order, what it defers, retries and cancels, how it holds a task that stopped to wait for an answer until the run wakes it, and how each task finishes |
 | `Contraagent/Dispatch/Flow.lean` | `dispatch/flow.py` | the flow driver's record: the numbers of each flow call, which task it gives the queue and when, the order in which it gives results, emitted rows, questions, the outcomes of notices and deadlines to the flow code, which rows each `EmittedRows` gets, which item each `Arrivals` gives, from its record or in the order the items arrived, and which it records, which questions each `Asks` gives and which flow code may answer, how a flow call ends, which task it cancels, which question it answers at once because nothing reads it, and when it closes the questions and then the flow calls that nothing will answer |
-| `Contraagent/Backends/Launch.lean` | `backends/launch.py` | the stops a launch of a coding agent ends with; whether a task may launch again under its spend cap, and the cost cap of that launch; the run spend cap: what a launch reserves before it starts, whether it is granted, waits or finds the run spent out, what a settle charges of a round that reported its cost or whose cost is not known, and the cost cap of a launch under its grant; what a launch round reports it cost, the money its credential is charged, on a metered credential and on a flat-rate login, what it reserves and the cost cap it runs under; what a launch reports it cost with its subagents |
+| `Contraagent/Backends/Launch.lean` | `backends/launch.py` | the stops a launch of a coding agent ends with; whether a task may launch again under its spend cap, and the cost cap of that launch; the run spend cap: what a launch reserves before it starts, whether it is granted, waits or finds the run spent out, what a settle charges of a round that reported its cost or whose cost is not known, and the cost cap of a launch under its grant; whether a credential is metered, as its table declares or else as its backend says (`is_metered` of `backends/base.py`); what a launch round reports it cost, the money its credential is charged, on a metered credential and on a flat-rate login, what it reserves and the cost cap it runs under; what a launch reports it cost with its subagents |
 | `Contraagent/Routing/Router.lean` | `routing/router.py` | the failover breaker: the route the next task runs on, what a 429 moves, the probe of the primary and what closes the breaker |
 | `Contraagent/Routing/Capacity.lean` | `routing/capacity.py` | a claim capacity sized by the host: how many tasks may hold a name, given the memory and cores one needs, what the running tasks hold and what the host reads |
 | `Contraagent/Routing/Pool.lean` | `routing/pool.py` | a credential pool: the member the next launch uses, in order or in a round robin, and how long a member rests after a 429 |
@@ -457,7 +457,9 @@ and no refused launch does not rest (`memberRest_unread`).
 
 `Contraagent/Routing/Plan/Money.lean` proves each refusal of the caps of money exactly when its
 condition holds. No cap of money refuses a route on a flat-rate login (`moneyProblem_flatRate`),
-and with no cap of money none is refused (`moneyProblem_uncapped`). On a metered credential a route
+and with no cap of money none is refused (`moneyProblem_uncapped`). On a credential whose table
+declares its billing, the caps refuse a route or not whatever its backend says of the credential
+(`moneyProblem_declared`). On a metered credential a route
 is refused because its coding agent reports no cost exactly under a spend cap, the task's or the
 run's (`noCost_iff`); because each call reports a cost of 0, or one the agent's prices do not give,
 exactly under any cap of money when the first refusal does not take it (`zeroCost_iff`); and because
@@ -540,8 +542,10 @@ cost cap is that grant (`Spend.unknown_charges_task`); with no run spend cap the
 cost exactly when its own session and every subagent reported one, and then their sum
 (`withChildren_eq_some`), what they truly cost together (`withChildren_truth`); it is not known when
 any of them is not (`withChildren_eq_none`).
-`Contraagent/Backends/Launch/Charged.lean` proves what a round is charged. A round on a flat-rate
-login reports a cost of 0, whatever its coding agent reported (`charged_flatRate`), so its settle
+`Contraagent/Backends/Launch/Charged.lean` proves what a round is charged. A credential is
+metered or a flat-rate login as its table declares, whatever its backend says
+(`isMetered_declared`, `isMetered_metered`, `isMetered_flatRate`), and as its backend says when the
+table declares nothing (`isMetered_undeclared`). A round on a flat-rate login reports a cost of 0, whatever its coding agent reported (`charged_flatRate`), so its settle
 charges the run nothing (`RunSpend.settle_flatRate`) and its task nothing (`Spend.settle_flatRate`);
 it reserves 0 of the run spend cap, leaving what the run holds in reservations as it was, and is
 granted while the run has something free, as a round whose need fits is (`Spend.reserve_flatRate`);

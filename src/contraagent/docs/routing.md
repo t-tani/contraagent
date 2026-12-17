@@ -66,6 +66,17 @@ unless its settings name the Gemini API. A credential it cannot tell is metered.
 key bills a model of `opencode-go` to the Go subscription, flat-rate, whose usage windows
 contraagent reads as a quota, and a model of OpenCode Zen (`opencode`) as it goes, metered.
 
+A credential's table can say which kind it is: `billing = "metered"` or
+`billing = "flat-rate"` in `[credentials.<name>]`. What it says wins over what the coding
+agent tells, and without it the coding agent decides, as above. Declare it when the coding
+agent can guess wrong: a key that it takes for a login would cost 0, and no cap of money would
+bound what the key is charged. To declare it for the host's own setup, give a table of
+`type = "ambient"` and name it as the kind's credential. A pool takes no `billing`, for each
+member is billed as its own table says. On the line of each kind under a cap of money,
+`contraagent check` shows each credential of the kind's chain as metered or flat-rate, declared
+or as the coding agent tells. It warns there when a coding agent takes a credential for a
+flat-rate login from what it found on the host (`ambient`, or a key), and no table declares it.
+
 `max_budget_usd` caps a launch's cost as the coding agent reports it: Claude Code enforces it
 itself; on omp, opencode and pi contraagent sums the cost the agent reports for each API
 call and ends the launch (`budget`) once it passes the cap. Under the cap, contraagent also

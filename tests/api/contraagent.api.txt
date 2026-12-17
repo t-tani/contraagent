@@ -1162,6 +1162,7 @@ class Bedrock(Credential)
     type: Literal['bedrock'] = 'bedrock'
 
 class Credential(BaseModel)
+    billing: Literal['metered', 'flat-rate'] | None = None
     def describe(self) -> dict[str, Any]
     isolate: bool = True
     @property label: str

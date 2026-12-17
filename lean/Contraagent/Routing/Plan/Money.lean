@@ -6,6 +6,8 @@ import Contraagent.Routing.Plan
 Of `moneyProblem` and `routeMoneyProblem`, each refusal exactly when its condition holds:
 
 * `moneyProblem_flatRate`: no cap of money refuses a route on a flat-rate login.
+* `moneyProblem_declared`: on a credential whose table declares its billing, the caps refuse a route
+  or not whatever its backend says of the credential.
 * `noCost_iff`: a route on a metered credential under a spend cap, the task's or the run's, whose
   coding agent reports no cost.
 * `zeroCost_iff`: a route on a metered credential under any cap of money, whose calls report a cost
@@ -38,16 +40,23 @@ def Unreserved (k : KindConfig) (runCap : Option Cost) : Prop :=
 local macro "money_cases" k:ident runCap:ident reportsCost:ident facts:ident : tactic =>
   `(tactic| (
     obtain ⟨maxSpend, maxBudget⟩ := $k
-    obtain ⟨label, metered, zeroCost⟩ := $facts
-    cases maxSpend <;> cases maxBudget <;> cases $runCap:ident <;> cases metered <;> cases zeroCost
-      <;> cases $reportsCost:ident
-      <;> simp [moneyProblem, KindConfig.capped, KindConfig.spendCapped, Uncounted, Unreserved]))
+    cases metered : MoneyFacts.metered $facts <;> cases zeroCost : MoneyFacts.zeroCost $facts
+      <;> cases maxSpend <;> cases maxBudget <;> cases $runCap:ident <;> cases $reportsCost:ident
+      <;> simp [moneyProblem, KindConfig.capped, KindConfig.spendCapped, Uncounted, Unreserved, metered, zeroCost]))
 
 /-- No cap of money refuses a route on a flat-rate login: a launch there costs 0. -/
 theorem moneyProblem_flatRate (k : KindConfig) (runCap : Option Cost) (reportsCost : Bool) (facts : MoneyFacts)
     (flat : facts.metered = false) : moneyProblem k runCap reportsCost facts = none := by
   unfold moneyProblem
   simp [flat]
+
+/-- On a credential whose table declares its billing, what the caps of money decide of a route does
+not depend on what its backend says of the credential: the declaration wins. -/
+theorem moneyProblem_declared (k : KindConfig) (runCap : Option Cost) (reportsCost : Bool) (facts : MoneyFacts)
+    (billing : Billing) (judged : Bool) :
+    moneyProblem k runCap reportsCost { facts with declared := some billing, judged := judged }
+      = moneyProblem k runCap reportsCost { facts with declared := some billing } := by
+  cases billing <;> rfl
 
 /-- With no cap of money, no route is refused. -/
 theorem moneyProblem_uncapped (k : KindConfig) (reportsCost : Bool) (facts : MoneyFacts)

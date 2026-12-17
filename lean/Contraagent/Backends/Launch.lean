@@ -37,8 +37,9 @@ held none, and the task the same where the task's spend cap gave the cost cap
 launch's own cost and each subagent's, not known when any of them is not (`withChildren`).
 
 A cost here is money: what the launch's credential is charged (`charged`). Whether a credential
-is charged for each call is what its coding agent's backend says of it for the launch's model
-(`Backend.metered`, an argument here). On a metered credential (an API key, a gateway, a cloud
+is charged for each call is what its table declares (`billing`), or, when it declares nothing, what
+its coding agent's backend says of it for the launch's model (`Backend.metered`, an argument here):
+`isMetered`. On a metered credential (an API key, a gateway, a cloud
 account) a round reports what its coding agent reports, or no cost. A round on a flat-rate login
 (a subscription) is charged nothing for a call, so it reports a cost of 0 whatever its coding agent
 reports (`LaunchResult.as_flat_rate`); the agent's amount is its list-price estimate, which is no
@@ -48,7 +49,7 @@ runs under no cost cap (`Spend.reserve`, `Spend.costCap`).
 Left out: everything else of a launch (its command, its other limits and its transcript),
 how a launch's cost is read from its coding agent's output and which costs are not known (which
 metered routes are refused before anything launches is `Routing/Plan.lean`), how a backend tells
-a metered credential from a flat-rate login, the threads that share a `RunSpend` (each call is one
+a metered credential from a flat-rate login (only that a declaration wins over it is here), the threads that share a `RunSpend` (each call is one
 step), and how long a waiting launch waits.
 -/
 
@@ -190,11 +191,28 @@ def settle (r : RunSpend) (key : Key) (reported : Option Cost) : RunSpend :=
 
 end RunSpend
 
+/-- How a credential's table declares it is charged (`billing` of `[credentials.<name>]`):
+`metered`, money for each call (`"metered"`), or `flatRate`, no money for a call (`"flat-rate"`). -/
+inductive Billing where
+  | metered
+  | flatRate
+  deriving DecidableEq, Repr
+
+/-- Whether a launch on a credential is charged money for each call (`is_metered`): as its table
+declares (`declared`, its `billing`), or, when it declares nothing (`none`), as its coding agent's
+backend says of it for the launch's model (`judged`, `Backend.metered`). What the table declares
+wins. -/
+def isMetered (declared : Option Billing) (judged : Bool) : Bool :=
+  match declared with
+  | some .metered => true
+  | some .flatRate => false
+  | none => judged
+
 /-- What a launch round reports it cost (`LaunchResult.cost_usd` as `Backend.run` returns it), which
 its settles take (`Spend.settle`, `RunSpend.settle`): the money its credential was charged. On a
-metered credential (`metered`, what `Backend.metered` says of it) that is what its coding agent
-reported, `agent`, `none` when it is not known. On a flat-rate login it is a known 0, whatever the
-agent reported (`LaunchResult.as_flat_rate`). -/
+metered credential (`metered`, `isMetered`) that is what its coding agent reported, `agent`, `none`
+when it is not known. On a flat-rate login it is a known 0, whatever the agent reported
+(`LaunchResult.as_flat_rate`). -/
 def charged (metered : Bool) (agent : Option Cost) : Option Cost :=
   if metered then agent else some 0
 
@@ -202,7 +220,7 @@ namespace Spend
 
 /-- The reservation of the next launch round of the task of `key`, a task with this spend, under
 the run spend cap `r` (`Spend.reserve`, one ask of `RunSpend.reserve`, which it asks again while
-the answer is `waits`). On a metered credential (`metered`, `Backend.metered`) the round reserves
+the answer is `waits`). On a metered credential (`metered`, `isMetered`) the round reserves
 the cost cap `limit` gives of its own cost cap `own`. On a flat-rate login it reserves 0, for it
 costs 0: it is granted while the run has something free, as any round is. -/
 def reserve (s : Spend) (r : RunSpend) (key : Key) (own : Option Cost) (metered : Bool) : RunSpend × RunGrant :=

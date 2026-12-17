@@ -28,7 +28,8 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import TypeAdapter, ValidationError
 
-from contraagent._internal.backends.base import temp_root
+from contraagent._internal.backends.base import is_metered, temp_root
+from contraagent._internal.backends.credentials import OAuthToken, Pool, Subscription
 from contraagent._internal.contracts.calls import schema_ref_of
 from contraagent._internal.contracts.contract import example
 from contraagent._internal.contracts.input_file import missing_roots
@@ -49,6 +50,7 @@ from contraagent._internal.platform import envvars
 from contraagent._internal.remote.confine import confined_workers
 from contraagent._internal.remote.refusals import check_messages, kind_specs
 from contraagent._internal.routing.plan import RoutingError, RoutingPlan, check_task_tables
+from contraagent._internal.routing.router import Route
 
 if TYPE_CHECKING:
     from contraagent._internal.pipeline.pipeline import Pipeline
@@ -565,6 +567,10 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
     if plan is None:
         return
     report.routes = plan.routes()
+    billing, guessed = _billing(plan, pipeline.max_run_spend_usd)
+    for kind, said in billing.items():
+        report.routes[kind] += f"; billing: {said}"
+    report.warnings += guessed
     if not pipeline.overrides.credential:  # an override outranks every call's credential
         for kind, keys in _call_credentials(calls).items():
             report.routes[kind] += "".join(f"; credential={c} for {', '.join(ks)}, by their task calls" for c, ks in keys.items())
@@ -609,6 +615,45 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
         if backend is not None and backend.binary and shutil.which(backend.binary, path=backend.base_path()) is None:
             report.warnings.append(f"routing: {agent}: {backend.binary} is not on PATH; its launches would fail")
     _check_models(pipeline, plan, report)
+
+
+def _billing(plan: RoutingPlan, run_cap: float | None) -> tuple[dict[str, str], list[str]]:
+    """How the chain of each kind under a cap of money is billed, by kind name: of each route
+    and each credential it launches with (a pool's members), metered or flat-rate, and why: as
+    the credential's table declares (`billing`), else as the route's coding agent tells from the
+    host (`Backend.metered`). And a warning for each that a coding agent tells flat-rate from what
+    it found, where no table declares it: a `subscription` and an `oauth_token` are logins by
+    their type, but an `ambient` credential or a key that the agent takes for a login would cost
+    0, and no cap would bound what it is charged. A kind under no cap of money is left out: what
+    its credentials are billed changes no check of its routes."""
+    said: dict[str, str] = {}
+    warned: dict[str, str] = {}
+    for kind, rc in plan.configs.items():
+        if rc.max_spend_usd is None and rc.max_budget_usd is None and run_cap is None:
+            continue
+        router = plan.routers.get(kind)
+        routes = router.routes if router is not None else [Route(rc.agent, rc.model, rc.credential)]
+        parts: dict[str, str] = {}
+        for route in routes:
+            backend = plan.backends.get(route.agent)
+            credential = plan.credentials.get(route.credential or rc.credential)
+            if backend is None or credential is None:
+                continue  # refused, or a backend of no route: the routing check says so
+            members = [plan.credentials[m] for m in credential.members] if isinstance(credential, Pool) else [credential]
+            for member in members:
+                hop = str(Route(route.agent, route.model, member.label))
+                metered = is_metered(backend, member, route.model)
+                why = "declared" if member.billing is not None else f"as {route.agent} tells"
+                parts[hop] = f"{hop} {'metered' if metered else 'flat-rate'} ({why})"
+                if not metered and member.billing is None and not isinstance(member, (Subscription, OAuthToken)):
+                    warned[hop] = (
+                        f"routing: {hop}: {route.agent} takes {member.label} for a flat-rate login from what it found on this host, "
+                        "and no table declares its billing: its launches cost 0, and no cap of money bounds them; declare "
+                        'billing = "metered" or "flat-rate" in its [credentials.<name>] table (contraagent docs routing, Budgets)'
+                    )
+        if parts:
+            said[kind_name(kind)] = ", ".join(parts.values())
+    return said, list(warned.values())
 
 
 def _changes_warnings(pipeline: Pipeline, nodes: list[Node], configs: Mapping[str, Any]) -> list[str]:

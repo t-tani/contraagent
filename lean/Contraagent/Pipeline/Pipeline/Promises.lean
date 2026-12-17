@@ -94,9 +94,11 @@ Each assumption is named once, and a theorem takes, besides the state of a run, 
   gives it from these, and `cancel_stopped` takes it. `resume_waits_lost` takes the same play of
   the worker's host and `LeaseFacts`; across the two processes of a run, the run's clock is the
   wall clock, which the times of an in-flight marker are of.
-- `MeteredTrue`: what a backend says of a credential is true (`Backend.metered`). A launch on a
-  credential it calls flat-rate is charged no money for a call. Each built-in coding agent tells it
-  from what it finds on the host, as at a launch: code, which the tests of each backend check.
+- `MeteredTrue`: what a credential's table declares of its billing (`billing`), or else what its
+  backend says of it (`Backend.metered`), is true (`isMetered`). A launch on a credential so called
+  flat-rate is charged no money for a call. A declaration is the config's word; each built-in coding
+  agent tells it from what it finds on the host, as at a launch: code, which the tests of each
+  backend check.
 - `ReportsTrue`: a cost that a coding agent reports on a metered credential is the true money the
   credential was charged. The cost a round reports (`charged`) is then the money its credential was
   truly charged, 0 on a flat-rate login (`reportsTrue_charged`, from `MeteredTrue`). Over the spend
@@ -128,8 +130,9 @@ last append of each log (`CutWrites`).
   the rows of the spend log (`lost_counted`), not in a run.
 - How a backend tells a metered credential from a flat-rate login (`Backend.metered`), and a call
   that reports a cost of 0 or one its agent cannot price (`Backend.zero_cost_problem`), is code that
-  the tests of each backend check: `money_caps_refuse` speaks of what the backend answers, and
-  `MeteredTrue` takes it to be true. What a coding agent reports at list prices on a flat-rate
+  the tests of each backend check: `money_caps_refuse` speaks of what the credential's table
+  declares and the backend answers, and `MeteredTrue` takes the declaration, or else the answer, to
+  be true. What a coding agent reports at list prices on a flat-rate
   login, the round's list-price estimate, is no cost: no description holds it, and that the records
   and the monitor show it apart from the cost is code.
 - How a launch stops at its cost cap is code: the coding agent, or contraagent for it, stops it past
@@ -185,11 +188,11 @@ is a cost, is `truth`. A coding agent's report on a metered credential is so; wh
 def ReportsTrue (reported : Option Cost) (truth : Cost) : Prop :=
   ∀ cost, reported = some cost → cost = truth
 
-/-- What a backend says of a credential is true (`Backend.metered`): a launch on a credential it
-calls flat-rate (`metered` false) is charged no money for its calls, so what it truly cost, `truth`,
-is 0. -/
-def MeteredTrue (metered : Bool) (truth : Cost) : Prop :=
-  metered = false → truth = 0
+/-- What a credential's table declares of its billing (`declared`), or else what its backend says of
+it (`judged`, `Backend.metered`), is true: a launch on a credential so called flat-rate
+(`isMetered` false) is charged no money for its calls, so what it truly cost, `truth`, is 0. -/
+def MeteredTrue (declared : Option Billing) (judged : Bool) (truth : Cost) : Prop :=
+  isMetered declared judged = false → truth = 0
 
 /-- A launch on the run's own host stops before the runner returns: of the processes of the launches
 on this host (`here key` of the task of `key`, as the outside answers), the runner's promise
@@ -716,32 +719,36 @@ theorem run_spend_bounded {cfg : PipelineConfig} {done : List (PipelineState × 
 /-! ## A cost is money -/
 
 /-- What a round reports it cost (`charged`) is the money its credential was truly charged, when
-what its backend says of the credential is true (`MeteredTrue`) and, on a metered credential, its
-coding agent reports what the session cost. -/
-theorem reportsTrue_charged (metered : Bool) (agent : Option Cost) (truth : Cost) (said : MeteredTrue metered truth)
-    (told : metered = true → ReportsTrue agent truth) : ReportsTrue (charged metered agent) truth := by
-  cases metered with
+what its table declares of its billing, or else what its backend says of it, is true
+(`MeteredTrue`) and, on a metered credential, its coding agent reports what the session cost. -/
+theorem reportsTrue_charged (declared : Option Billing) (judged : Bool) (agent : Option Cost) (truth : Cost)
+    (said : MeteredTrue declared judged truth) (told : isMetered declared judged = true → ReportsTrue agent truth) :
+    ReportsTrue (charged (isMetered declared judged) agent) truth := by
+  cases metered : isMetered declared judged with
   | false =>
     intro cost is
     simp only [charged_flatRate, Option.some.injEq] at is
-    rw [← is, said rfl]
-  | true => exact told rfl
+    rw [← is, said metered]
+  | true => exact told metered
 /-- info: 'Contraagent.PipelineState.Promises.reportsTrue_charged' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms reportsTrue_charged
 
 /-- A flat-rate round is charged 0. A launch round of the task of `key`, in a state of any
-invocation, on a credential its backend calls flat-rate (`Backend.metered` false), reports a cost of
-0 whatever its coding agent reported (`charged_flatRate`). Its settle appends a `charged` row of 0,
+invocation, on a credential its table declares flat-rate, or that its backend calls flat-rate
+(`Backend.metered` false) when its table declares nothing (`isMetered` false), reports a cost of 0
+whatever its coding agent reported (`charged_flatRate`). Its settle appends a `charged` row of 0,
 not marked unknown, charges the run nothing (`spend_recorded`, `RunSpend.settle_flatRate`) and
 leaves its task's spend as it was (`Spend.settle_flatRate`). Its reservation under the run spend
 cap leaves what the run holds in reservations as it was, and an amount it is granted is 0, granted
 exactly while the run has something free, as any round whose need fits is
 (`Spend.reserve_flatRate`); it runs under no cost cap (`Spend.costCap_flatRate`). When what the
-backend says is true (`MeteredTrue`), 0 is what the round truly cost. -/
+table declares, or else what the backend says, is true (`MeteredTrue`), 0 is what the round truly
+cost. -/
 theorem flat_rate_charged {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) (key : Key) (agent : Option Cost) (spend : Spend) (own grant cap : Option Cost)
-    (truth : Cost) (said : MeteredTrue false truth) :
+    (declared : Option Billing) (judged : Bool) (flat : isMetered declared judged = false)
+    (truth : Cost) (said : MeteredTrue declared judged truth) :
     charged false agent = some 0
       ∧ (s.settle cfg key (charged false agent)).spendOf cfg = s.spendOf cfg ++ [.charged key 0 false]
       ∧ (s.settle cfg key (charged false agent)).runSpend.spent = s.runSpend.spent
@@ -753,8 +760,9 @@ theorem flat_rate_charged {cfg : PipelineConfig} {began : PipelineState} {ids : 
       ∧ spend.costCap own grant false = none
       ∧ ReportsTrue (charged false agent) truth := by
   obtain ⟨reserved, zero, free⟩ := Spend.reserve_flatRate spend s.runSpend key own
-  refine ⟨rfl, ?_, ?_, Spend.settle_flatRate spend agent cap, reserved, zero, free, rfl,
-    reportsTrue_charged false agent truth said fun no => by cases no⟩
+  have reports := reportsTrue_charged declared judged agent truth said fun no => by rw [flat] at no; cases no
+  rw [flat] at reports
+  refine ⟨rfl, ?_, ?_, Spend.settle_flatRate spend agent cap, reserved, zero, free, rfl, reports⟩
   · rw [spend_recorded h key (charged false agent)]
     simp
   · show (s.runSpend.settle key (charged false agent)).spent = s.runSpend.spent
@@ -766,8 +774,10 @@ theorem flat_rate_charged {cfg : PipelineConfig} {began : PipelineState} {ids : 
 /-- A cap of money never refuses a route on flat-rate logins, and refuses a metered one exactly when
 it could not count what the route's launches cost, or the run spend cap could not reserve it. Of a
 route of a kind `k`, in a run of `cfg` (whose run spend cap is `cfg.maxRunSpend`), whose coding agent
-reports a cost or not (`reportsCost`), launching with the credentials of which its backend says
-`members` (its own, or a pool's members): when every credential is a flat-rate login, no cap of
+reports a cost or not (`reportsCost`), launching with the credentials of which `members` holds what
+their tables declare of their billing and what the backend says (its own, or a pool's members), each
+metered or a flat-rate login as its table declares, else as the backend says (`MoneyFacts.metered`,
+`isMetered`): when every credential is a flat-rate login, no cap of
 money refuses it (`route_flatRate`); and one refuses it exactly when one of them is metered and,
 under a spend cap, the agent reports no cost, or, under any cap of money, each call reports a cost
 of 0 or one the agent's prices do not give (`Uncounted`), or, under the run spend cap, the kind has

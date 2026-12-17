@@ -13,9 +13,12 @@ from pathlib import Path
 
 import pytest
 
+from contraagent import ConfigError, PipelineConfig, RoutingError
+from contraagent._internal.backends.base import is_metered
 from contraagent._internal.backends.launch import Launch, LaunchResult
 from contraagent.backends import AgyBackend, Backend, ClaudeBackend, CodexBackend, OmpBackend, OpencodeBackend, PiBackend
-from contraagent.config import AMBIENT, ApiKey, Bedrock, Gateway, Limits, OAuthToken, Subscription, Vertex
+from contraagent.config import AMBIENT, Ambient, ApiKey, Bedrock, Gateway, Limits, OAuthToken, Subscription, Vertex
+from contraagent.engine import RoutingPlan
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -222,3 +225,67 @@ def test_claude_code_reports_a_list_price_on_a_subscription_which_is_the_estimat
     (`costBasis` `list`) all the same."""
     result = [json.loads(line) for line in (FIXTURES / "claude" / "2.1.346" / "json.jsonl").read_text().splitlines()][-1]
     assert result["type"] == "result" and {u["costBasis"] for u in result["modelUsage"].values()} == {"list"}
+
+
+# --- a credential's table declares its billing ---------------------------------------------
+
+
+def test_a_declared_billing_wins_over_what_the_coding_agent_tells_and_none_leaves_it_to_the_agent(tmp_path):
+    home = tmp_path / "home"
+    write(home / ".claude" / ".credentials.json", {"claudeAiOauth": {"accessToken": "a", "subscriptionType": "max"}})
+    login = ClaudeBackend(base_env={"HOME": str(home)})  # ambient finds a subscription's login: flat-rate
+    keyed = ClaudeBackend(base_env={"HOME": str(home), "ANTHROPIC_API_KEY": "sk"})  # ambient finds a key: metered
+    for backend in (login, keyed):
+        assert is_metered(backend, Ambient(name="host", billing="metered"))
+        assert not is_metered(backend, Ambient(name="host", billing="flat-rate"))
+        assert is_metered(backend, Ambient(name="host")) == backend.metered(AMBIENT)
+    assert not is_metered(login, ApiKey(name="k", key="env:K", billing="flat-rate"))
+    assert is_metered(login, Subscription(name="s", billing="metered"))
+
+
+def test_a_credential_table_takes_billing_but_a_pool_takes_none(tmp_path):
+    credentials = PipelineConfig(
+        {
+            "credentials": {
+                "host": {"type": "ambient", "billing": "flat-rate"},
+                "key": {"type": "api_key", "key": "env:K", "billing": "metered"},
+            }
+        }
+    ).credentials()
+    assert (credentials["host"].billing, credentials["key"].billing, credentials["ambient"].billing) == ("flat-rate", "metered", None)
+    with pytest.raises(ConfigError, match="each member of a pool is billed as it is; put billing on the members"):
+        PipelineConfig(
+            {"credentials": {"a": {"type": "subscription"}, "both": {"type": "pool", "members": ["a"], "billing": "flat-rate"}}}
+        ).credentials()
+    with pytest.raises(ConfigError, match=r"\[credentials.host\]"):
+        PipelineConfig({"credentials": {"host": {"type": "ambient", "billing": "monthly"}}}).credentials()
+
+
+def test_a_launch_costs_as_its_credential_s_declared_billing_says_whatever_the_agent_tells(tmp_path, monkeypatch):
+    """Claude Code's recording reports a cost. A key declared flat-rate costs 0, runs under no cost
+    cap and keeps the report as its estimate; a login declared metered costs the report."""
+    backend = ClaudeBackend(base_env={"HOME": str(tmp_path), "K": "sk"})
+    capped = Limits(timeout_s=30, max_budget_usd=1.0)
+    fixture, model = "claude/2.1.346/json.jsonl", "claude-haiku-5-5"
+    key = ApiKey(name="key", key="env:K", billing="flat-rate")
+    on_key, limits = played(backend, fixture, Launch(prompt="p", label="t", model=model, credential=key, limits=capped), monkeypatch)
+    assert on_key.cost_usd == 0.0 and on_key.list_price_usd and limits.max_budget_usd is None
+    login = Subscription(name="plan", billing="metered")
+    on_login, limits = played(backend, fixture, Launch(prompt="p", label="t", model=model, credential=login, limits=capped), monkeypatch)
+    assert on_login.cost_usd == on_key.list_price_usd and on_login.list_price_usd is None and limits.max_budget_usd == 1.0
+
+
+def test_the_caps_of_money_judge_a_route_by_its_credential_s_declared_billing(tmp_path):
+    """Codex reports no cost: under a spend cap its route is refused on a metered credential and
+    accepted on a flat-rate one, as the credential's table declares, whatever Codex tells."""
+    declared = {"w": {"max_turns": 5, "timeout_s": 60, "max_spend_usd": 2}}
+    backends = {"codex": CodexBackend(base_env={"HOME": str(tmp_path)})}
+
+    def plan(table: dict) -> RoutingPlan:
+        config = {"credentials": {"c": table}, "defaults": {"agent": "codex", "model": "gpt-5.6-luna", "credential": "c"}}
+        return RoutingPlan.build(PipelineConfig(config), ["w"], backends, declared=declared)
+
+    plan({"type": "api_key", "provider": "openai", "key": "env:K", "billing": "flat-rate"})
+    with pytest.raises(RoutingError, match="codex reports no cost to count it by; c is charged for each call"):
+        plan({"type": "subscription", "provider": "openai", "billing": "metered"})
+    plan({"type": "subscription", "provider": "openai"})  # Codex's ChatGPT login: flat-rate

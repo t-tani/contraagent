@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from contraagent._internal.backends import Backend, backend_class, known_agents
+from contraagent._internal.backends.base import is_metered
 from contraagent._internal.backends.credentials import Credential, CredentialError, Pool
 from contraagent._internal.dispatch.task import kind_name
 from contraagent._internal.errors import ContraagentError, did_you_mean
@@ -434,8 +435,8 @@ def _route_problem(
 def _money_problem(rc: KindConfig, run_cap: float | None, backend: Backend, route: Route, member: Credential) -> str | None:
     """Why the money caps that hold on a task of config `rc`, in a run whose run spend cap is
     `run_cap`, refuse `route` on credential `member`, or None. Only a metered credential
-    (`Backend.metered`) is refused: a launch on a flat-rate login costs 0, whatever its coding
-    agent reports. On a metered one, a spend cap or a run spend cap needs a coding agent that
+    (`is_metered`: its `billing`, else `Backend.metered`) is refused: a launch on a flat-rate
+    login costs 0, whatever its coding agent reports. On a metered one, a spend cap or a run spend cap needs a coding agent that
     reports a cost (`Backend.reports_cost`); any money cap, one whose calls do not report a cost
     of 0 (`Backend.zero_cost_problem`), for such a cost is not known to be what the call was
     charged; and a run spend cap, a cost cap of the kind's to reserve. `moneyProblem` in
@@ -445,7 +446,7 @@ def _money_problem(rc: KindConfig, run_cap: float | None, backend: Backend, rout
     capped = cap or (f"the task caps a launch's cost (max_budget_usd {rc.max_budget_usd:g})" if rc.max_budget_usd is not None else "")
     if not capped and run_cap is None:
         return None
-    if not backend.metered(member, route.model):
+    if not is_metered(backend, member, route.model):
         return None
     charged = f"{member.label} is charged for each call"
     if cap and not backend.reports_cost:

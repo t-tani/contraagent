@@ -1085,7 +1085,8 @@ class Pipeline:
         costs 0 and reserves 0. On a metered credential (a key, a gateway), a kind needs a
         `max_spend_usd` or a `max_budget_usd`, and runs only on routes that report what each call
         cost: not on a coding agent that reports no cost, nor on one that reports 0 for every
-        call of the route's model (`Backend.metered`; `contraagent docs routing`, Budgets).
+        call of the route's model (a credential's `billing`, else `Backend.metered`; `contraagent
+        docs routing`, Budgets).
         `quota_rule(credential, reading)`: a reason the credential rests now, or None, given its
         latest quota reading (`QuotaReading`), or the reason and when the rest ends
         (`(reason, datetime)`); beside the config's own caps

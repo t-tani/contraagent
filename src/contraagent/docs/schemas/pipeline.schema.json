@@ -30,6 +30,14 @@
           "type": "number",
           "title": "Max Seven Day Pct"
         },
+        "billing": {
+          "enum": [
+            "metered",
+            "flat-rate"
+          ],
+          "type": "string",
+          "title": "Billing"
+        },
         "type": {
           "const": "ambient",
           "default": "ambient",
@@ -72,6 +80,14 @@
           "maximum": 100,
           "type": "number",
           "title": "Max Seven Day Pct"
+        },
+        "billing": {
+          "enum": [
+            "metered",
+            "flat-rate"
+          ],
+          "type": "string",
+          "title": "Billing"
         },
         "type": {
           "const": "api_key",
@@ -126,6 +142,14 @@
           "maximum": 100,
           "type": "number",
           "title": "Max Seven Day Pct"
+        },
+        "billing": {
+          "enum": [
+            "metered",
+            "flat-rate"
+          ],
+          "type": "string",
+          "title": "Billing"
         },
         "type": {
           "const": "bedrock",
@@ -370,6 +394,14 @@
           "type": "number",
           "title": "Max Seven Day Pct"
         },
+        "billing": {
+          "enum": [
+            "metered",
+            "flat-rate"
+          ],
+          "type": "string",
+          "title": "Billing"
+        },
         "type": {
           "const": "gateway",
           "default": "gateway",
@@ -444,6 +476,14 @@
           "type": "number",
           "title": "Max Seven Day Pct"
         },
+        "billing": {
+          "enum": [
+            "metered",
+            "flat-rate"
+          ],
+          "type": "string",
+          "title": "Billing"
+        },
         "type": {
           "const": "oauth_token",
           "default": "oauth_token",
@@ -492,7 +532,7 @@
     },
     "Pool": {
       "additionalProperties": false,
-      "description": "Several credentials used as one, e.g. two subscriptions or a set of OAuth tokens.\n\n`strategy`: `in_order` uses the first member that is not cooling down\n(the next one only after a 429); `round_robin` turns to the next member on\nevery launch. A member that answers 429 cools down for the provider's stated\nretry-after, or `cooldown_s`; when every member is cooling, the launch is\nrate limited and the route's own failover takes over. A pool's traits are\nthose every member carries, never declared on the pool itself.",
+      "description": "Several credentials used as one, e.g. two subscriptions or a set of OAuth tokens.\n\n`strategy`: `in_order` uses the first member that is not cooling down\n(the next one only after a 429); `round_robin` turns to the next member on\nevery launch. A member that answers 429 cools down for the provider's stated\nretry-after, or `cooldown_s`; when every member is cooling, the launch is\nrate limited and the route's own failover takes over. A pool's traits are\nthose every member carries, never declared on the pool itself; its `billing`\nis each member's own.",
       "properties": {
         "traits": {
           "default": [],
@@ -519,6 +559,14 @@
           "maximum": 100,
           "type": "number",
           "title": "Max Seven Day Pct"
+        },
+        "billing": {
+          "enum": [
+            "metered",
+            "flat-rate"
+          ],
+          "type": "string",
+          "title": "Billing"
         },
         "type": {
           "const": "pool",
@@ -584,6 +632,14 @@
           "maximum": 100,
           "type": "number",
           "title": "Max Seven Day Pct"
+        },
+        "billing": {
+          "enum": [
+            "metered",
+            "flat-rate"
+          ],
+          "type": "string",
+          "title": "Billing"
         },
         "type": {
           "const": "subscription",
@@ -872,6 +928,14 @@
           "type": "number",
           "title": "Max Seven Day Pct"
         },
+        "billing": {
+          "enum": [
+            "metered",
+            "flat-rate"
+          ],
+          "type": "string",
+          "title": "Billing"
+        },
         "type": {
           "const": "vertex",
           "default": "vertex",
@@ -995,6 +1059,14 @@
           "maximum": 100,
           "type": "number",
           "title": "Max Seven Day Pct"
+        },
+        "billing": {
+          "enum": [
+            "metered",
+            "flat-rate"
+          ],
+          "type": "string",
+          "title": "Billing"
         },
         "type": {
           "const": "workload_identity",
