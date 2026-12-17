@@ -319,9 +319,11 @@ def test_a_flow_call_that_awaits_a_clock_or_a_thread_is_reported_at_its_line(plu
 
     line = per_unit.__code__.co_firstlineno + 1
     report = pipeline().check(flow)
-    [error] = report.errors
+    [error, read] = report.errors
     assert error.startswith("flow call 0.1 ") and f"{__file__}:{line}: TypeError: " in error and words in error
     assert report.kinds == {"summarize": 1}  # the other item of the gather went on to its task
+    # The call is found in the code too, also where no run of the check reaches it (`pipeline/reads.py`).
+    assert read.startswith(f"flow: {__file__}:{refused.__code__.co_firstlineno}: ") and "(asyncio." in read
 
 
 def test_run_takes_what_check_takes_and_exits_by_the_outcome(tmp_path, capsys, monkeypatch, flow_module):

@@ -179,6 +179,51 @@ reference to the task's future output:
   before the run.
 - After the run, `pending.output` is the checked value.
 
+### What flow code keeps to
+
+A resume runs the flow again from its start, and each task it skips gives the flow the
+output the run recorded. The flow takes the path the run took only when it decides by what
+the run gives it: the outputs of its task calls and flow calls, the rows and questions of
+its tasks, the order of an `Arrivals`, a deadline, and the flow's own arguments. A value
+that flow code reads from anywhere else may differ on a resume. The flow may then create
+other tasks, which run again, or wait for what never comes.
+
+`contraagent check` reports each call in flow code that reads such a value, as an error with
+its file and line. It recognises these calls of the standard library:
+
+| What the call reads | The calls | What flow code does instead |
+|---|---|---|
+| `clock` | `time.time`, `time.monotonic`, `time.perf_counter` and the other clocks of `time`, `time.localtime`, `time.gmtime`, `time.ctime`, `datetime.datetime.now`, `utcnow` and `today`, `datetime.date.today` | waits for a time through a deadline (`contraagent.deadline`) or a time box, and takes a time to record from a Python task |
+| `file` | `open`, `io.open`, `os.open`, `os.listdir`, `os.scandir`, `os.walk`, `os.stat`, `os.lstat`, `os.access`, `os.readlink`, the tests and sizes and times of `os.path`, `glob.glob`, `glob.iglob`, and the methods of `pathlib.Path` that read: `read_text`, `read_bytes`, `open`, `exists`, `is_file`, `is_dir`, `iterdir`, `glob`, `rglob`, `stat` | reads the file in a Python task and awaits its output, or gives the file to a task as an `InputFile` |
+| `environment` | `os.environ`, `os.environb`, `os.getenv`, `os.getenvb` | reads it in a Python task, or takes it as an argument of the flow |
+| `randomness` | the functions of `random`, `random.SystemRandom`, `secrets`, `os.urandom`, `os.getrandom`, `uuid.uuid1`, `uuid.uuid4` | chooses in a Python task, or with `random.Random(seed)` of a seed the flow is given |
+| `sleep` | `asyncio.sleep`, but `asyncio.sleep(0)`; `time.sleep` | waits for a deadline, or gives the work a time box |
+| `thread` | `threading.Thread`, `threading.Timer`, `concurrent.futures.ThreadPoolExecutor` and `ProcessPoolExecutor`, `asyncio.to_thread` | runs the work in a Python task |
+
+The check looks at the flow and at each function of flow code that the flow reaches, as it
+finds the [reachable kinds](concepts.md) of an async flow: the functions that its code
+names, those of its closure and of its default arguments, the methods of its classes, and
+the code nested in each, such as lambdas, comprehensions and inner functions. It resolves each name as the code sees it, so `from time import monotonic
+as now` is found as `time.monotonic`. A value that the code computes has a type the check
+cannot tell, so a call of one of the methods of `pathlib.Path` above on any such value is a
+read of a file: `report.read_text()` is one, whatever `report` is. It does not look at:
+
+- a Python task's own function, and a task's `outside_state`, which run as part of a task:
+  an inner function decorated with `@python_task`, and a lambda given as `outside_state=`,
+  are left out too;
+- code of contraagent, of the standard library and of an installed package (under
+  `site-packages`);
+- a function that the flow takes from a value it computes, such as a callback in a list it
+  builds as it runs;
+- what another library reads for the flow, such as a file that `pandas.read_csv` opens.
+
+A read that decides nothing of the path, such as a time that goes only into a log line, is
+allowed by a comment on its line, or on the comment lines right above it: `# contraagent:
+allow clock: the time goes only into a log line`. The comment names what it allows, one or
+more of `clock`, `file`, `environment`, `randomness`, `sleep` and `thread`, separated by
+commas, and gives the reason after the colon. A comment of that form with another name, or
+with no reason, allows nothing, and the check says why.
+
 ### Call options
 
 A task call takes the task's params, and nothing else. The words that say how the
@@ -677,7 +722,7 @@ contraagent does for a task call. Flow code does not start another run or event
 loop: `Pipeline.run` and `asyncio.run` raise inside a flow. A resumed run runs the flow again from the
 start and answers each skipped task with its output, so the flow must create the
 same tasks for the same outputs: a random choice or the clock belongs in a Python
-task too.
+task too, as [What flow code keeps to](#what-flow-code-keeps-to) says.
 
 The queue starts first the ready tasks with the longest work after them. In an
 async flow that work is not queued yet, so it is estimated (a task's tail,
@@ -1746,7 +1791,7 @@ said and counted the same way, and the run goes on with no record, so each `Arri
 the order the items arrive. A run that resumes from another copies its `arrivals.jsonl` and its
 `deadlines.jsonl`, and follows them.
 
-### What flow code keeps to
+### Flow code over an arrival order
 
 Flow code that reads through an `Arrivals` must be correct for any arrival order. The record
 only lets a resume take the path the run took; a resume that chooses anew takes another path,
@@ -1754,7 +1799,7 @@ which is one the run could have taken too. Two rules make the record useful:
 
 - Given the same items, the flow code adds the same sources in the same order, at the same
   items. It decides from the items, never from a clock, a file or the state of another flow
-  call: a time it waits for is a deadline, whose arrival is an item too. An `Arrivals` that its own flow call reads, and whose sources are added as its items
+  call, as all [flow code keeps to](#what-flow-code-keeps-to): a time it waits for is a deadline, whose arrival is an item too. An `Arrivals` that its own flow call reads, and whose sources are added as its items
   come, keeps to this.
 - What the flow code decides from the order goes into the params of the tasks it creates, as
   `fastest` gives the winning patch to `review`. A task whose params changed runs again on a

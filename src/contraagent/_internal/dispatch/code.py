@@ -45,5 +45,9 @@ def contraagent_file(filename: str) -> bool:
 
 @functools.cache
 def stdlib_file(filename: str) -> bool:
+    """Code of the standard library: a file of its directories, or a module frozen into the
+    interpreter (`<frozen genericpath>`)."""
+    if filename.startswith("<frozen "):
+        return True
     path = path_of(filename)
     return path is not None and any(path.is_relative_to(p) for p in _STDLIB) and "site-packages" not in path.parts

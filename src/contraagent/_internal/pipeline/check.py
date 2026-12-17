@@ -44,7 +44,8 @@ from contraagent._internal.execution.pipeline_files import writing_into
 from contraagent._internal.execution.services import env_clashes
 from contraagent._internal.pipeline.adapter import SpecAdapter
 from contraagent._internal.pipeline.graph import Graph, Node, called_as, kind_clash, pending_guidance
-from contraagent._internal.pipeline.reach import reachable
+from contraagent._internal.pipeline.reach import walk
+from contraagent._internal.pipeline.reads import WHAT, Read, flow_reads
 from contraagent._internal.pipeline.spec import role_tools_problem
 from contraagent._internal.platform import envvars
 from contraagent._internal.remote.confine import confined_workers
@@ -171,7 +172,9 @@ def check_flow(pipeline: Pipeline, flow: Callable[..., Any], args: tuple, kwargs
     for node in graph.nodes:
         report.kinds[node.spec.kind] = report.kinds.get(node.spec.kind, 0) + 1
     specs = {node.spec.kind: node.spec for node in graph.nodes}
-    found = reachable(flow, *args, *kwargs.values()) if driven else []
+    reached, functions = walk(flow, *args, *kwargs.values())
+    found = reached if driven else []
+    report.add("tasks", _read_errors(flow_reads(functions)))
     report.add("tasks", _kind_clashes([*dict.fromkeys(node.spec for node in graph.nodes), *found]))
     if driven:
         _add_reachable(specs, found, report)
@@ -283,6 +286,33 @@ def _check_task_tables(pipeline: Pipeline, specs: dict[str, Any], report: CheckR
         for name in dict.fromkeys((kind, spec.base_kind))
         if name and "max_asks" in tables.get(name, {})
     ]
+
+
+#: What a read of flow code does, by what it reads (`reads.WHAT`).
+_READS = {
+    "clock": "reads the clock",
+    "file": "reads a file",
+    "environment": "reads the environment",
+    "randomness": "draws a random value",
+    "sleep": "sleeps",
+    "thread": "starts a thread",
+}
+
+
+def _read_errors(reads: list[Read]) -> list[str]:
+    """An error for each read of flow code that no comment allows (`reads.flow_reads`): a resume
+    reads it anew, so it may take another path than the run took."""
+    errors: list[str] = []
+    for read in reads:
+        if read.allowed:
+            continue
+        comment = f"; the comment there does not allow it: {read.malformed}" if read.malformed else ""
+        errors.append(
+            f"flow: {read.file}:{read.line}: {read.function} {_READS[read.what]} ({read.name}), which a resume may find "
+            f"otherwise and so take another path: {WHAT[read.what]}; when the path does not depend on it, allow it with "
+            f"'# contraagent: allow {read.what}: <reason>' on its line{comment} (contraagent docs tasks, What flow code keeps to)"
+        )
+    return errors
 
 
 def _kind_clashes(declarations: list[Any]) -> list[str]:

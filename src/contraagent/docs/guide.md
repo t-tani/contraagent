@@ -96,7 +96,10 @@ for another port).
   `contraagent check` reports a coroutine never awaited as an error, the run logs
   a warning, and mypy, pyright and ty report it too.
 - Flow code must take the same path for the same outputs, or a resumed run
-  creates different tasks: a random choice or the clock belongs in a Python task.
+  creates different tasks: a random choice, the clock, a file or a variable of the
+  environment belongs in a Python task. `contraagent check` reports such a read in flow
+  code as an error, and a comment `# contraagent: allow clock: <reason>` on its line allows
+  one that decides nothing, as [What flow code keeps to](tasks.md#what-flow-code-keeps-to) says.
 - Flow code between two `await`s runs on the thread of the event loop that
   schedules every task: heavy work there stalls the run, and belongs in a Python
   task. So do waiting and I/O: flow code runs on an event loop with no clock, no

@@ -1317,6 +1317,11 @@ class Pipeline:
           since it creates the rest as it runs. Two reachable declarations of one kind
           that differ (a default argument the caller replaces) are a warning, and the
           kind is checked as the first one found;
+        * flow code: no call in the flow, or in a function of flow code it reaches, reads the
+          clock, a file, the environment or randomness, sleeps or starts a thread, unless a
+          comment `# contraagent: allow <what>: <reason>` on its line allows it
+          (`contraagent docs tasks`, "What flow code keeps to"): a resume may read it
+          otherwise and so take another path;
         * each task created: its parameters fit its `params` model;
         * the output files: no two kinds, reachable ones included, whose `output_name`
           templates name one file;

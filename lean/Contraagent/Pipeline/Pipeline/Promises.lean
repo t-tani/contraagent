@@ -108,7 +108,10 @@ Each assumption is named once, and a theorem takes, besides the state of a run, 
 - `FlowDecides`: flow code decides by what it read. A flow call that read the same items asks the
   same of the run in the same order, so when it asks an `Arrivals` that follows its record for its
   next item, it has added the source of the record's next item, as the invocation that recorded it
-  had. It is an assumption on flow code, which contraagent cannot enforce.
+  had. It is an assumption on flow code. `contraagent check` reports each call of flow code that
+  reads what the run does not give it, the clock, a file, the environment or randomness, or that
+  sleeps or starts a thread, unless a comment allows it (`pipeline/reads.py`); that check finds
+  the calls it recognises, in the code it follows, and proves nothing, so the assumption stays.
 - Of a confined launch, H1 to H6 (`Remote/Confine/Assumptions.lean`): the kernel enforces the plan
   and passes it on (`KernelEnforces`, and `KernelEnforcesActs` of the acts on the worker's host);
   what the canary measured is in force for the launch (`MeasuredAsSeen`); no process outside acts
@@ -207,7 +210,9 @@ def LocalGroupStops (s : PipelineState) (here : Key → Nat) : Prop :=
 /-- Flow code decides by what it read: a flow call that read the same items asks the same of the run,
 in the same order. So when flow code asks the `Arrivals` `a` for its next item in the state `s`, and
 `a` follows its record, the record's next item is the next of one of the sources flow code added to
-`a` (`FlowDriverState.offers`), as it was in the invocation that recorded it. -/
+`a` (`FlowDriverState.offers`), as it was in the invocation that recorded it. Flow code that reads the
+clock, a file, the environment or randomness may break it; `contraagent check` reports each such
+call that it recognises (`pipeline/reads.py`), unless a comment allows it. -/
 def FlowDecides (s : PipelineState) (a : Arrivals) : Prop :=
   a.follows = true → ∀ item, a.oracle[a.taken.length]? = some item → s.driver.offers a item = true
 
