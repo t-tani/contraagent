@@ -146,7 +146,7 @@ are async flows (a review loop per unit; a three-layer nested flow);
 `examples/changes/flow.py` is a task that changes files beside its output;
 `examples/mcp/flow.py` builds an MCP server for each task from its params;
 `examples/services/flow.py` is a local server that the tasks which claim its name share;
-`examples/restart/flow.py` is a local server, in a process of its own, that outlives each launch and that a task asks flow code to restart;
+`examples/restart/flow.py` is a local server, in a process of its own, that outlives each launch, that a task asks flow code to restart, and whose stop keeps its log through a restart;
 `examples/implementations/flow.py` declares a step with two implementations and chooses one per unit;
 `examples/runner/run.py` runs a flow from a program, with what `contraagent run` cannot pass;
 `examples/emitted/flow.py` verifies a survey's findings as the survey emits them, and tells

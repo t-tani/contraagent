@@ -7,8 +7,9 @@ cool-off, and a list of steps: a task that runs holding the services it claims, 
 that restarts the service of a name (`Services.restart`), or the run's end. Each step gives
 what the code reads from outside then: the clock, whether a signal is stopping the run, and
 the starts and the stops that raise; `lean/Conformance/Services.lean` has the fields.
-`play` plays one on `Services` and returns what each step answered and the lines of
-`services.jsonl` (`lake exe contraagent-lean services`).
+`play` plays one on `Services` and returns what each step answered, the lines of
+`services.jsonl`, and the cause each service's stop read (`service_stop_cause`), as
+`lake exe contraagent-lean services` does.
 `tests/lean/services_scenarios.jsonl` holds scenarios (`scenarios`) with what the
 specification answers for each; `tests/test_lean_scenarios.py` plays them on the code.
 """
@@ -56,10 +57,11 @@ def _failure(reason: str) -> dict[str, str]:
 
 
 def play(scenario: dict[str, Any]) -> dict[str, Any]:
-    """Play `scenario` on a `Services`: what each step answered, and the lines of
-    `services.jsonl` without their times."""
+    """Play `scenario` on a `Services`: what each step answered, the lines of
+    `services.jsonl` without their times, and each stop's name with the cause it read."""
     clock = [0]
     step: dict[str, Any] = {}
+    told: list[list[str | None]] = []  # each stop's name and the cause it read, the first first
     addresses = dict(scenario["addresses"])
 
     class Scripted:
@@ -76,6 +78,7 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
             return addresses.get(self.name)
 
         def __exit__(self, *exc: object) -> None:
+            told.append([self.name, services_module.service_stop_cause()])
             error = next((s["error"] for s in step["stops"] if s["name"] == self.name), None)
             if error is not None:
                 raise RuntimeError(error.removeprefix(_RAISED))
@@ -135,7 +138,7 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
         else {"event": "stop", "name": e["name"], "cause": e["cause"], "error": e.get("error")}
         for e in lines
     ]
-    return {"answers": answers, "events": events}
+    return {"answers": answers, "events": events, "told": told}
 
 
 def scenario(rng: random.Random) -> dict[str, Any]:

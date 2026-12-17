@@ -1384,8 +1384,10 @@ is recorded with its exception, and the service counts as stopped.
 
 `services.jsonl` records each start (the task that started it, its address, how long
 it took, or the exception) and each stop (why: `run_end`, `interrupted` or `restart`),
-and the monitor shows each start of a service with its stop (`Plan.services`).
-`Pipeline.check` warns about a service that no task of the run claims, and fails
+and the monitor shows each start of a service with its stop (`Plan.services`). The
+service's stop reads the same cause through `contraagent.service_stop_cause()`, as
+[A helper that outlives each launch](#a-helper-that-outlives-each-launch-restarted-on-request)
+shows. `Pipeline.check` warns about a service that no task of the run claims, and fails
 a task that claims two services whose names give one variable.
 
 A service is a function, so it is not an argument of the command line: a pipeline
@@ -1436,6 +1438,17 @@ new one, and so is the answer round of the task that asked, in its
 the cause `restart`, then a start for the Python task that restarted it, and the monitor
 shows each start with its stop. The run's end stops the restarted service as it stops
 every other.
+
+A service's stop can read why it stops. `contraagent.service_stop_cause()`, called in the
+stop, which is the code after the `yield` of a `contextlib.contextmanager` service or the
+`__exit__` of a class, returns `restart` for a restart, `run_end` for the run's end, and
+`interrupted` for a run that a signal stops: the cause that `services.jsonl` records with
+that stop. A service can so keep its state for the start that follows a restart, and clean up
+at the run's end. The example's cache server keeps its log through a restart, so the
+restarted server writes after the lines of the one that failed, and removes the log at the
+run's end. `service_stop_cause()` returns None anywhere else, also in the exit that undoes a
+start whose address is not a string. Whatever the cause, the stop is the same call of
+`__exit__` with no exception, so a service that does not read the cause stops as before.
 
 When the start raises, `restart_service` raises `ServiceFailed`, and the Python task
 fails. The service is then down, and rests as after any start that raises: a task that

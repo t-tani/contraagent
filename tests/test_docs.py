@@ -1012,7 +1012,8 @@ def test_the_ask_example_runs_the_tests_a_review_asks_for_and_a_resume_skips_the
 def test_the_restart_example_restarts_the_service_a_task_asks_for_and_the_run_s_end_stops_it(tmp_path, monkeypatch):
     """The tasks topic's restart: the build, which claims the cache server, asks flow code to
     restart it; a Python task restarts it in the run's own process, not in a launch; the build
-    goes on in an answer round that reaches the new server; and the run's end stops it. A
+    goes on in an answer round that reaches the new server; and the run's end stops it. The
+    server's stop reads its cause: the restart keeps its log, the run's end removes it. A
     resume skips the build and the restart, and starts no server."""
     import urllib.request
 
@@ -1044,6 +1045,8 @@ def test_the_restart_example_restarts_the_service_a_task_asks_for_and_the_run_s_
 
         def write(answer):
             assert launch.resumed and answer["address"] == address  # the answer round's variable holds the new address
+            served = (tmp_path / flow.LOG).read_text(encoding="utf-8")
+            assert served.count("GET /lib.txt") == 2  # the restart kept the log: the first server's request, then this one's
             return flow.Build(ok=True, notes=[])
 
         return asks(flow.RestartCache(reason="no answer"), write)
@@ -1058,6 +1061,7 @@ def test_the_restart_example_restarts_the_service_a_task_asks_for_and_the_run_s_
     assert not first and resumed and before != after  # the build went on in an answer round, at the new address
     servers = [p for p in started if "http.server" in p.args]
     assert len(servers) == 2 and all(p.returncode is not None for p in servers)  # restarted once, and stopped with the run
+    assert not (tmp_path / flow.LOG).exists()  # the stop at the run's end removed the log
     events = [json.loads(line) for line in (report.run_dir / "services.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [(e["event"], e.get("key"), e.get("address"), e.get("cause")) for e in events] == [
         ("start", "build-alpha", before, None),

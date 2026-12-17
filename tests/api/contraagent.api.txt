@@ -1159,6 +1159,8 @@ def save(name: str, value: Any) -> None
 
 def service_address(name: str) -> str | None
 
+def service_stop_cause() -> ServiceStopCause | None
+
 def time_box(
     flow: Coroutine[Any, Any, T],
     *,

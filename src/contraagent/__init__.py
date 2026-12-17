@@ -64,7 +64,7 @@ from contraagent._internal.execution.recording import RecordingError
 from contraagent._internal.execution.recording_import import RecordingImport, import_recording
 from contraagent._internal.execution.resume_from import EarlierRunError
 from contraagent._internal.execution.run import RunExists, RunFormatError, RunLocked
-from contraagent._internal.execution.services import Service, ServiceFailed, restart_service, service_address
+from contraagent._internal.execution.services import Service, ServiceFailed, restart_service, service_address, service_stop_cause
 from contraagent._internal.pipeline.check import CheckReport
 from contraagent._internal.pipeline.graph import Pending, TooManyPasses
 from contraagent._internal.pipeline.loops import max_passes
@@ -157,6 +157,7 @@ __all__ = [
     "restart_service",
     "save",
     "service_address",
+    "service_stop_cause",
     "time_box",
 ]
 

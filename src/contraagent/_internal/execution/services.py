@@ -26,6 +26,10 @@ service while it runs:
   tries the start again;
 * a stop that raises is recorded with its exception, and the service counts as
   stopped;
+* a service's stop reads why it stops (`service_stop_cause`): the cause that
+  `services.jsonl` records with that stop, `restart`, `run_end` or `interrupted`. The stop
+  is the same call of `__exit__` either way, so a service that does not read the cause
+  stops as it did;
 * the run's end stops every service still up, in the reverse order of their starts:
   a run that returns, raises or is interrupted (`close`; `Run.teardown` on SIGTERM
   and Ctrl-C).
@@ -76,7 +80,9 @@ class Service(Protocol):
     (`db:*`) starts one service for each name it matches (`db:alpha`, `db:beta`). It is
     entered on the worker thread of the task that starts it, and exited when the run
     ends, on the thread that ends it (`Services.close`): the run's own, or the one that
-    handles the signal that stops the run."""
+    handles the signal that stops the run; for a restart, on the thread of the Python task
+    that restarts it. Its exit is called with no exception, whatever the cause of the stop;
+    it reads the cause by `service_stop_cause()`."""
 
     def __call__(self, name: str, /) -> AbstractContextManager[str | None]: ...
 
@@ -93,6 +99,8 @@ _addresses: ContextVar[Mapping[str, str | None] | None] = ContextVar("contraagen
 _claims: ContextVar[tuple[str, ...]] = ContextVar("contraagent_service_claims", default=())
 #: The services of the run of the task running here, and the task's key, for `restart_service`.
 _owner: ContextVar[tuple[Services, str] | None] = ContextVar("contraagent_service_owner", default=None)
+#: The cause of the stop of the service whose exit runs here (`service_stop_cause`).
+_stopping: ContextVar[ServiceStopCause | None] = ContextVar("contraagent_service_stopping", default=None)
 _POINTER = "(contraagent docs tasks, Services)"
 
 
@@ -140,6 +148,17 @@ def restart_service(name: str) -> str | None:
         raise KeyError(f"restart_service({name!r}): no task is running here; call it in a Python task of the run {_POINTER}")
     services, key = owner
     return services.restart(name, key)
+
+
+def service_stop_cause() -> ServiceStopCause | None:
+    """Why the service whose stop runs here stops, called in its stop: in the code after the
+    `yield` of a `contextlib.contextmanager` service, or in `__exit__`. `restart` when a Python
+    task restarts it (`restart_service`), `run_end` when the run ends, and `interrupted` when a
+    signal stops the run (Ctrl-C, SIGTERM): the cause that `services.jsonl` records with this
+    stop. A service may keep its state for the start that follows a restart, and clean up at the
+    run's end. None anywhere else, and in the exit that undoes a start whose address was not a
+    string or None, which records no stop."""
+    return _stopping.get()
 
 
 def service_environment() -> dict[str, str]:
@@ -336,10 +355,13 @@ class Services:
             return
         t0 = time.monotonic()
         error = None
+        told = _stopping.set(cause)
         try:
             context.__exit__(None, None, None)
         except Exception as exc:  # a stop that raises still counts as stopped
             error = f"{type(exc).__name__}: {exc}"
+        finally:
+            _stopping.reset(told)
         self._record(ServiceEvent(ts=now_iso(), event="stop", name=name, cause=cause, error=error, wall_s=_since(t0)))
         if error is not None:
             self._log(f"[service] {name}: its stop raised {error}"[:300], True)
