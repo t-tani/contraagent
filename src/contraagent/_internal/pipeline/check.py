@@ -582,8 +582,8 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
     report.add("routing", refused)
     report.add("contracts", _partial_errors(specs, plan))
     changes = {kind: spec.changes for kind, spec in specs.items()}
-    report.add("workers", check_messages(plan, changes))
-    report.confined_workers = confined_workers(kind_specs(plan, changes))
+    report.add("workers", check_messages(plan, changes, pipeline.cwd))
+    report.confined_workers = confined_workers(kind_specs(plan, changes, pipeline.cwd))
     tables = pipeline.config.task_tables([])
     report.add(
         "tasks",

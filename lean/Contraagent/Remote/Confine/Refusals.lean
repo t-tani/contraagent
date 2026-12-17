@@ -15,6 +15,9 @@ Of `checkProblems` and `startProblems`, each refusal exactly when its condition 
   leave it out.
 * `unoffered_iff`: a kind with a confinement that shows a path of the worker's host, by its
   `read` or a mount, that its worker does not offer.
+* `underWorkdir_iff`: a kind with a confinement that shows a path of the worker's host, by its
+  `read` or a mount, that is the run's working directory or under it, which a launch sees only
+  through its copy.
 * `mountOver_iff`, `mountGit_iff`: a kind with a confinement and a mount over a path it writes or
   changes, or whose path names a git directory.
 * `mixed_iff`: a kind without a confinement on a worker that a kind with one names.
@@ -166,6 +169,22 @@ theorem unoffered_iff {facts : RouteFacts} {ks : List KindSpec} {name path : Str
     exact ⟨k, mem, rfl, c, conf, pm, po⟩
   · rintro ⟨k, mem, rfl, c, conf, pm, po⟩
     exact ⟨k, mem, c, conf, path, ⟨pm, po⟩, rfl, rfl⟩
+
+/-- A kind with a confinement that shows a path of the worker's host (by its `read` or a mount)
+that is the run's working directory or under it: refused, as the worker would refuse the plan
+that shows it. -/
+theorem underWorkdir_iff {facts : RouteFacts} {ks : List KindSpec} {name path : String} :
+    Problem.underWorkdir name path ∈ checkProblems facts ks ↔
+      ∃ k ∈ ks, k.name = name ∧ ∃ c, k.confinement = some c ∧ path ∈ c.hostPaths ∧ inWorkdir k.workdir path = true := by
+  rw [mem_checkProblems, mem_mixedProblems]
+  simp only [KindSpec.problemsUnder, List.mem_append, List.mem_ite_nil_right, List.mem_singleton, List.mem_map,
+    List.mem_filter, List.mem_flatMap, List.mem_ite_nil_left, reduceCtorEq, and_false, exists_false, or_false,
+    false_or, Problem.underWorkdir.injEq]
+  constructor
+  · rintro ⟨k, mem, c, conf, p, ⟨pm, pw⟩, rfl, rfl⟩
+    exact ⟨k, mem, rfl, c, conf, pm, pw⟩
+  · rintro ⟨k, mem, rfl, c, conf, pm, pw⟩
+    exact ⟨k, mem, c, conf, path, ⟨pm, pw⟩, rfl, rfl⟩
 
 /-- A kind with a confinement and a mount over a path it writes or changes: a `write` directory
 that is the mount's path, under it or above it, or a `changes` pattern that may cover the mount's

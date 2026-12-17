@@ -755,8 +755,10 @@ def copyOf (readMatches excluded : String → Bool) (c : Confinement) (needed : 
 /-! ## What `contraagent check` and the run's start refuse -/
 
 /-- A kind as the check reads it: its confinement, its worker (`none`: this host), the routes
-of its failover chain, its `changes` patterns, and the paths of the worker's host its worker
-lets a kind show (`offered`: the worker's `read` and `offer`). -/
+of its failover chain, its `changes` patterns, the paths of the worker's host its worker
+lets a kind show (`offered`: the worker's `read` and `offer`), and the run's working directory
+(`workdir`, `none` when the check is not told it), which a launch sees only through its copy:
+the worker refuses a plan that shows a path of the host under it (`ConfineInput.hidden`). -/
 structure KindSpec where
   name : String
   confinement : Option Confinement
@@ -764,6 +766,7 @@ structure KindSpec where
   routes : List Route
   changes : List String
   offered : List String := []
+  workdir : Option String := none
   deriving Repr
 
 /-- What the check asks of a route: whether its coding agent can run it confined
@@ -831,6 +834,11 @@ def Confinement.hostPaths (c : Confinement) : List String :=
 def offers (offered : List String) (path : String) : Bool :=
   offered.any fun o => (relSegments o).isPrefixOf (relSegments path)
 
+/-- Whether a path of the worker's host is the run's working directory `workdir` or under it;
+false when there is none. -/
+def inWorkdir (workdir : Option String) (path : String) : Bool :=
+  workdir.any fun w => (relSegments w).isPrefixOf (relSegments path)
+
 /-- The `write` directory or the `changes` pattern of a kind that a mount's path covers or lies
 under: a directory that is the mount's path, under it or above it, and a pattern that may
 cover the mount's path or a path under it. -/
@@ -846,6 +854,7 @@ inductive Problem where
   | outside (kind : String) (pattern : String)
   | git (kind : String) (pattern : String)
   | unoffered (kind : String) (path : String)
+  | underWorkdir (kind : String) (path : String)
   | mountOver (kind : String) (mount : String) (over : String)
   | mountGit (kind : String) (mount : String)
   | mixed (worker : String) (kind : String)
@@ -855,8 +864,9 @@ inductive Problem where
 /-- The problems of a kind under its confinement `c`: that it runs on this host, each route
 that cannot run confined, each credential type not accepted, each `changes` pattern under no
 `write` directory, unless `.git` is left out each pattern that may cover it, each path of the
-worker's host it shows that its worker does not offer, each mount over a path it writes or
-changes, and each mount whose path names a git directory. -/
+worker's host it shows that its worker does not offer, each one under the run's working
+directory, each mount over a path it writes or changes, and each mount whose path names a git
+directory. -/
 def KindSpec.problemsUnder (facts : RouteFacts) (k : KindSpec) (c : Confinement) : List Problem :=
   (if k.worker.isNone then [Problem.here k.name] else []) ++
     (k.routes.filter (!facts.confinable ·)).map (fun r => Problem.unconfinable k.name r.identity) ++
@@ -865,6 +875,7 @@ def KindSpec.problemsUnder (facts : RouteFacts) (k : KindSpec) (c : Confinement)
     ((covering k.changes).filter (fun p => !c.write.any (withinDir p))).map (Problem.outside k.name) ++
     (if keepsGitOut k.changes then [] else ((covering k.changes).filter coversGit).map (Problem.git k.name)) ++
     (c.hostPaths.filter (!offers k.offered ·)).map (Problem.unoffered k.name) ++
+    (c.hostPaths.filter (inWorkdir k.workdir ·)).map (Problem.underWorkdir k.name) ++
     c.mount.flatMap (fun m => (mountOver c.write k.changes m.1).map (Problem.mountOver k.name m.1)) ++
     ((c.mount.map (·.1)).filter (fun m => (relSegments m).any gitName)).map (Problem.mountGit k.name)
 

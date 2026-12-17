@@ -87,6 +87,9 @@ or leads outside its `read` and `offer`, fails with the reason.
   `"!.git/**"`, as what a launch writes there would run outside the confinement later;
 - that shows a path of the worker's host, by `read` or `mount`, that its worker does not
   offer: one under no path of the worker's `read` or `offer`;
+- that shows a path of the worker's host, by `read` or `mount`, that is the run's working
+  directory or under it: a launch sees the working directory only through its copy, so a
+  relative `read` pattern shows those files;
 - with a mount over a path the kind writes or changes: a `write` directory that is the mount's
   path, under it or above it, or a `changes` pattern that may cover a path under it, as a
   mount is read-only;

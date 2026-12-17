@@ -2172,7 +2172,10 @@ one or more for each promise of the documentation:
   `api_key`, `oauth_token`, `gateway`, `bedrock`, `vertex`, `subscription` and `ambient`
   (`unaccepted_iff`), a `changes`
   pattern under no `write` directory (`outside_iff`) or one that may cover `.git` when the
-  patterns do not leave it out (`git_iff`), a kind without a confinement on a worker of a
+  patterns do not leave it out (`git_iff`), a path of the worker's host that its worker does not
+  offer (`unoffered_iff`) or that is the run's working directory or under it, which a launch sees
+  only through its copy (`underWorkdir_iff`), a mount over what the kind writes or changes or on a
+  git directory (`mountOver_iff`, `mountGit_iff`), a kind without a confinement on a worker of a
   confined kind (`mixed_iff`), and a worker that does not confine, macOS and a worker that runs
   as root among them (`unverified_iff`, `not_linux_refused`, `Hello.root_iff`, `root_refused`).
 

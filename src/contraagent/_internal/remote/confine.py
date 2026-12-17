@@ -1045,6 +1045,12 @@ def offers(offered: Sequence[str], path: str) -> bool:
     return any(_under(host_path(o), host_path(path)) for o in offered)
 
 
+def in_workdir(workdir: str | None, path: str) -> bool:
+    """Whether a path of the worker's host is the run's working directory `workdir` or under it;
+    False when there is none."""
+    return workdir is not None and _under(host_path(workdir), host_path(path))
+
+
 def mount_over(write: Sequence[str], changes: Sequence[str], path: str) -> list[str]:
     """The `write` directories and the `changes` patterns of a kind that a mount's path covers or
     lies under: a directory that is the mount's path, under it or above it, and a pattern that
@@ -1106,6 +1112,16 @@ class Unoffered:
 
 
 @dataclass(frozen=True)
+class UnderWorkdir:
+    """A kind with a confinement that shows a path of the worker's host (by its `read` or a mount)
+    that is the run's working directory or under it, which a launch sees only through its copy:
+    the worker would refuse the plan that shows it (`ConfineInput.hidden`)."""
+
+    kind: str
+    path: str
+
+
+@dataclass(frozen=True)
 class MountOver:
     """A kind with a confinement and a mount over a path it writes or changes (`over`: the `write`
     directory or the `changes` pattern)."""
@@ -1141,14 +1157,16 @@ class Unverified:
 
 
 #: What the check, or the run's start, refuses.
-Problem = Here | Unconfinable | Unaccepted | Outside | Git | Unoffered | MountOver | MountGit | Mixed | Unverified
+Problem = Here | Unconfinable | Unaccepted | Outside | Git | Unoffered | UnderWorkdir | MountOver | MountGit | Mixed | Unverified
 
 
 @dataclass(frozen=True)
 class KindSpec:
     """A kind as the check reads it: its confinement, its worker (None: this host), the routes of
-    its failover chain, its `changes` patterns, and the paths of the worker's host its worker
-    lets a kind show (`offered`: the worker's `read` and `offer`)."""
+    its failover chain, its `changes` patterns, the paths of the worker's host its worker lets a
+    kind show (`offered`: the worker's `read` and `offer`), and the run's working directory
+    (`workdir`, None when the check is not told it), which a launch sees only through its
+    copy."""
 
     name: str
     confinement: Confinement | None
@@ -1156,14 +1174,15 @@ class KindSpec:
     routes: tuple[Route, ...]
     changes: tuple[str, ...]
     offered: tuple[str, ...] = ()
+    workdir: str | None = None
 
     def problems_under(self, facts: RouteFacts, c: Confinement) -> list[Problem]:
         """The problems of the kind under its confinement `c`: that it runs on this host, each
         route that cannot run confined, each credential type not accepted, each `changes`
         pattern under no `write` directory, unless `.git` is left out each pattern that may
         cover it, each path of the worker's host it shows that its worker does not offer, each
-        mount over a path it writes or changes, and each mount whose path names a git
-        directory."""
+        one under the run's working directory, each mount over a path it writes or changes, and
+        each mount whose path names a git directory."""
         covering = split(self.changes)[0]
         out: list[Problem] = [Here(self.name)] if self.worker is None else []
         out += [Unconfinable(self.name, (r.agent, r.model, r.credential)) for r in self.routes if not facts.confinable(r)]
@@ -1172,6 +1191,7 @@ class KindSpec:
         if not keeps_git_out(self.changes):
             out += [Git(self.name, p) for p in covering if covers_git(p)]
         out += [Unoffered(self.name, p) for p in host_paths(c) if not offers(self.offered, p)]
+        out += [UnderWorkdir(self.name, p) for p in host_paths(c) if in_workdir(self.workdir, p)]
         out += [MountOver(self.name, m, o) for m in c.mount for o in mount_over(c.write, self.changes, m)]
         out += [MountGit(self.name, m) for m in c.mount if any(git_name(s) for s in rel_segments(m))]
         return out

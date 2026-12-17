@@ -269,6 +269,7 @@ structure KindJ where
   routes : List RouteJ
   changes : List String
   offered : List String
+  workdir : Option String
   deriving FromJson
 
 def KindJ.spec (k : KindJ) : KindSpec where
@@ -278,6 +279,7 @@ def KindJ.spec (k : KindJ) : KindSpec where
   routes := k.routes.map fun r => { agent := r.agent, model := r.model, credential := r.credential }
   changes := k.changes
   offered := k.offered
+  workdir := k.workdir
 
 def factsOf (fs : List FactJ) : RouteFacts :=
   let find := fun (r : Route) => fs.find? fun f => (f.agent, f.model, f.credential) == r.identity
@@ -290,6 +292,7 @@ def problemJson : Problem → Json
   | .outside k p => Json.mkObj [("outside", Json.arr #[Json.str k, Json.str p])]
   | .git k p => Json.mkObj [("git", Json.arr #[Json.str k, Json.str p])]
   | .unoffered k p => Json.mkObj [("unoffered", Json.arr #[Json.str k, Json.str p])]
+  | .underWorkdir k p => Json.mkObj [("under_workdir", Json.arr #[Json.str k, Json.str p])]
   | .mountOver k m o => Json.mkObj [("mount_over", Json.arr #[Json.str k, Json.str m, Json.str o])]
   | .mountGit k m => Json.mkObj [("mount_git", Json.arr #[Json.str k, Json.str m])]
   | .mixed w k => Json.mkObj [("mixed", Json.arr #[Json.str w, Json.str k])]

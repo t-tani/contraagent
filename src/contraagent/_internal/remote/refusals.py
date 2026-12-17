@@ -8,6 +8,7 @@ from __future__ import annotations
 import secrets
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
+from pathlib import Path
 
 from contraagent._internal.backends.credentials import AMBIENT, Credential, Pool
 from contraagent._internal.backends.launch import Launch
@@ -29,6 +30,7 @@ from contraagent._internal.remote.confine import (
     RouteFacts,
     Unaccepted,
     Unconfinable,
+    UnderWorkdir,
     Unoffered,
     Unverified,
     check_problems,
@@ -81,6 +83,12 @@ def problem(found: Problem, hellos: Mapping[str, Hello] | None = None) -> str:
                 f"kind {kind}'s confinement shows {path}, a path of its worker's host that the worker does not offer: "
                 "add it, or a path above it, to the read or offer of its [workers.<name>] table"
             )
+        case UnderWorkdir(kind=kind, path=path):
+            return (
+                f"kind {kind}'s confinement shows {path}, which is under the run's working directory: a launch sees "
+                "the working directory only through its copy; show those files by a relative read pattern instead "
+                '(their path in the working directory, such as "data/**")'
+            )
         case MountOver(kind=kind, mount=mount, over=over):
             return (
                 f"kind {kind}'s confinement mounts at {mount!r}, over {over!r}, which the kind writes or changes: "
@@ -97,11 +105,12 @@ def problem(found: Problem, hellos: Mapping[str, Hello] | None = None) -> str:
             return f"worker {worker} does not confine: {unconfining(why, (hellos or {}).get(worker, Hello('', Bwrap.MISSING)))}"
 
 
-def kind_specs(plan: RoutingPlan, changes: Mapping[str, Sequence[str]]) -> list[KindSpec]:
-    """The plan's kinds as the check reads them: each route with its credential named, and the
-    paths its worker offers, its `read` and `offer` (`changes`: each kind's patterns, by its
-    name)."""
+def kind_specs(plan: RoutingPlan, changes: Mapping[str, Sequence[str]], cwd: Path) -> list[KindSpec]:
+    """The plan's kinds as the check reads them: each route with its credential named, the paths
+    its worker offers, its `read` and `offer`, and the run's working directory `cwd`, resolved
+    (`changes`: each kind's patterns, by its name)."""
     specs = plan.config.workers()
+    workdir = cwd.resolve().as_posix()
     out = []
     for kind, rc in plan.configs.items():
         router = plan.routers.get(kind)
@@ -109,7 +118,9 @@ def kind_specs(plan: RoutingPlan, changes: Mapping[str, Sequence[str]]) -> list[
         named = tuple(replace(r, credential=r.credential or rc.credential) for r in routes)
         worker = specs.get(rc.worker) if rc.worker else None
         offered = (*worker.read, *worker.offer) if worker is not None else ()
-        found = KindSpec(kind_name(kind), rc.confinement, rc.worker or None, named, tuple(changes.get(kind_name(kind), ())), offered)
+        found = KindSpec(
+            kind_name(kind), rc.confinement, rc.worker or None, named, tuple(changes.get(kind_name(kind), ())), offered, workdir
+        )
         out.append(found)
     return out
 
@@ -176,14 +187,16 @@ def check_workers(specs: Mapping[str, WorkerSpec], names: Sequence[str]) -> list
     return out
 
 
-def check_messages(plan: RoutingPlan, changes: Mapping[str, Sequence[str]]) -> list[str]:
-    """`contraagent check`'s refusals of the plan's confinements, in words."""
-    return [problem(p) for p in check_problems(route_facts(plan), kind_specs(plan, changes))]
+def check_messages(plan: RoutingPlan, changes: Mapping[str, Sequence[str]], cwd: Path) -> list[str]:
+    """`contraagent check`'s refusals of the plan's confinements, in words (`cwd`: the run's
+    working directory)."""
+    return [problem(p) for p in check_problems(route_facts(plan), kind_specs(plan, changes, cwd))]
 
 
-def start_messages(plan: RoutingPlan, changes: Mapping[str, Sequence[str]], hello: Callable[[str], Hello]) -> list[str]:
+def start_messages(plan: RoutingPlan, changes: Mapping[str, Sequence[str]], cwd: Path, hello: Callable[[str], Hello]) -> list[str]:
     """The run's start's refusals: the check's, and each worker a confined kind names whose
-    hello (`hello`, which starts it) says it does not confine."""
+    hello (`hello`, which starts it) says it does not confine (`cwd`: the run's working
+    directory)."""
     hellos: dict[str, Hello] = {}
     silent: dict[str, str] = {}
 
@@ -195,5 +208,5 @@ def start_messages(plan: RoutingPlan, changes: Mapping[str, Sequence[str]], hell
             hellos[worker] = Hello("", Bwrap.MISSING)
         return hellos[worker]
 
-    found = start_problems(route_facts(plan), kind_specs(plan, changes), read)
+    found = start_problems(route_facts(plan), kind_specs(plan, changes, cwd), read)
     return [silent[p.worker] if isinstance(p, Unverified) and p.worker in silent else problem(p, hellos) for p in found]
