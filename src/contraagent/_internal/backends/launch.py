@@ -407,7 +407,9 @@ class Spend:
         round launches nothing: the run spent its run spend cap, or `stopped()` held as the
         round waited. With no run spend cap nothing is reserved: `limits(own)`. A round on a
         flat-rate login (`metered` False, `Backend.metered`) costs 0: it runs under no cost cap
-        and reserves 0, so it launches while the run has something left, as any round does."""
+        and reserves 0, so it launches while the run has something left, as any round does.
+        `Spend.reserve` and `Spend.costCap` in `lean/Contraagent/Backends/Launch.lean` describe
+        it."""
         if not metered:
             own = replace(own, max_budget_usd=None)
             if self.run is None or self.run.cap is None:
@@ -897,7 +899,7 @@ class LaunchResult:
         """Make this the result of a launch on a flat-rate login, which charges no money per
         call (`Backend.metered` False): what the coding agent reported it cost becomes its
         list-price estimate (`list_price_usd`), and its cost, its other models' included, a
-        known 0."""
+        known 0. `charged` in `lean/Contraagent/Backends/Launch.lean` describes the cost."""
         self.list_price_usd = self.cost_usd
         self.cost_usd = 0.0
         self.other_models = {m: o.model_copy(update={"cost_usd": 0.0}) for m, o in self.other_models.items()}

@@ -24,11 +24,12 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Dispatch/Task.lean` | `dispatch/task.py` | a task, its result, a time box, a deferral and the stop values |
 | `Contraagent/Dispatch/Queue.lean` | `dispatch/queue.py` | the work queue: what it accepts, what a pass starts and in which order, what it defers, retries and cancels, how it holds a task that stopped to wait for an answer until the run wakes it, and how each task finishes |
 | `Contraagent/Dispatch/Flow.lean` | `dispatch/flow.py` | the flow driver's record: the numbers of each flow call, which task it gives the queue and when, the order in which it gives results, emitted rows, questions, the outcomes of notices and deadlines to the flow code, which rows each `EmittedRows` gets, which item each `Arrivals` gives, from its record or in the order the items arrived, and which it records, which questions each `Asks` gives and which flow code may answer, how a flow call ends, which task it cancels, which question it answers at once because nothing reads it, and when it closes the questions and then the flow calls that nothing will answer |
-| `Contraagent/Backends/Launch.lean` | `backends/launch.py` | the stops a launch of a coding agent ends with; whether a task may launch again under its spend cap, and the cost cap of that launch; the run spend cap: what a launch reserves before it starts, whether it is granted, waits or finds the run spent out, what a settle charges of a round that reported its cost or whose cost is not known, and the cost cap of a launch under its grant; what a launch reports it cost with its subagents |
+| `Contraagent/Backends/Launch.lean` | `backends/launch.py` | the stops a launch of a coding agent ends with; whether a task may launch again under its spend cap, and the cost cap of that launch; the run spend cap: what a launch reserves before it starts, whether it is granted, waits or finds the run spent out, what a settle charges of a round that reported its cost or whose cost is not known, and the cost cap of a launch under its grant; what a launch round reports it cost, the money its credential is charged, on a metered credential and on a flat-rate login, what it reserves and the cost cap it runs under; what a launch reports it cost with its subagents |
 | `Contraagent/Routing/Router.lean` | `routing/router.py` | the failover breaker: the route the next task runs on, what a 429 moves, the probe of the primary and what closes the breaker |
 | `Contraagent/Routing/Capacity.lean` | `routing/capacity.py` | a claim capacity sized by the host: how many tasks may hold a name, given the memory and cores one needs, what the running tasks hold and what the host reads |
 | `Contraagent/Routing/Pool.lean` | `routing/pool.py` | a credential pool: the member the next launch uses, in order or in a round robin, and how long a member rests after a 429 |
 | `Contraagent/Routing/Quota.lean` | `routing/quota.py` | the credential rests: which reading of a credential counts, when a cap or the quota rule rests it and until when, the grace window of the finishing kinds, when a pool rests, and a credential refused for the rest of the run |
+| `Contraagent/Routing/Plan.lean` | `routing/plan.py` | the caps of money that refuse a route before anything launches: on which credential of the route, its own or a pool's member, and why, given the kind's `max_spend_usd` and `max_budget_usd`, the run spend cap, and what the route's backend says of each credential |
 | `Contraagent/Execution/Runner.lean` | `execution/runner.py` | one attempt of an agent task on its kind's failover chain: the hops it launches on, the hops it passes over because their credential rests, when it is deferred, which launch's result is its own, when the task's spend cap ends it, and when the run spend cap ends it or defers it before its first launch, as a round begins or at its reservation; when it ends with the stop `asked`; when a cancel of the task or the stop of the run ends it; and whether a fresh attempt follows, or the attempt goes on once its answer came |
 | `Contraagent/Execution/Changes.lean` | `execution/changes.py` | whether two tasks' `changes` patterns may cover one file: how the code reads a pattern and folds it, the test of two folded segments and of two folded patterns, and of two working directories one under the other |
 | `Contraagent/Execution/Services.lean` | `execution/services.py` | the services of a run: when the service a claim name stands for starts, which tasks a start that raised fails and for how long, and what the run's end stops, in which order |
@@ -454,6 +455,20 @@ rule gave an end holds to that end, whatever the readings and the rule say meanw
 (`judge_ruled`); and that a credential with no reading, no rest of the rule in force
 and no refused launch does not rest (`memberRest_unread`).
 
+`Contraagent/Routing/Plan/Money.lean` proves each refusal of the caps of money exactly when its
+condition holds. No cap of money refuses a route on a flat-rate login (`moneyProblem_flatRate`),
+and with no cap of money none is refused (`moneyProblem_uncapped`). On a metered credential a route
+is refused because its coding agent reports no cost exactly under a spend cap, the task's or the
+run's (`noCost_iff`); because each call reports a cost of 0, or one the agent's prices do not give,
+exactly under any cap of money when the first refusal does not take it (`zeroCost_iff`); and because
+its kind has no cost cap to reserve exactly under the run spend cap, with neither `max_spend_usd`
+nor `max_budget_usd`, when neither other refusal takes it (`uncapped_iff`). So a route is refused on
+a credential exactly when the credential is metered and a cap could not count what a launch costs
+(`Uncounted`) or the run spend cap could not reserve it (`Unreserved`) (`refused_iff`). A route is
+refused for the first of its credentials, its own or a pool's members in order, that is refused
+(`routeMoneyProblem_iff`), so exactly when one of them is (`route_refused_iff`), and a route all of
+whose credentials are flat-rate logins never is (`route_flatRate`).
+
 `Contraagent/Execution/Runner/Ends.lean` proves that an attempt ends: on a chain
 with no two hops of one identity, its walk gives a result within twice the chain's
 hops and one more round, whatever its launches give, whichever credentials rest and
@@ -525,6 +540,15 @@ cost cap is that grant (`Spend.unknown_charges_task`); with no run spend cap the
 cost exactly when its own session and every subagent reported one, and then their sum
 (`withChildren_eq_some`), what they truly cost together (`withChildren_truth`); it is not known when
 any of them is not (`withChildren_eq_none`).
+`Contraagent/Backends/Launch/Charged.lean` proves what a round is charged. A round on a flat-rate
+login reports a cost of 0, whatever its coding agent reported (`charged_flatRate`), so its settle
+charges the run nothing (`RunSpend.settle_flatRate`) and its task nothing (`Spend.settle_flatRate`);
+it reserves 0 of the run spend cap, leaving what the run holds in reservations as it was, and is
+granted while the run has something free, as a round whose need fits is (`Spend.reserve_flatRate`);
+and it runs under no cost cap (`Spend.costCap_flatRate`). A round on a metered credential reports
+what its coding agent reported (`charged_metered`), so its cost is not known exactly when the agent
+reported none there (`charged_eq_none_iff`), and it reserves and runs under the cost cap of its own
+and its task's spend cap (`Spend.reserve_metered`, `Spend.costCap_metered`).
 `Contraagent/Execution/Runner/RunSpend.lean` proves the same of an attempt: every hop it
 launched was launched in a round that did not find the run spent out as it began and whose
 reservation was granted (`runWithFailover_granted`); an attempt whose first round finds the run
@@ -1696,6 +1720,13 @@ reaches (`PipelineState.Reachable`), after the earlier invocations of the run
   what they truly cost together (`launch_cost`).
 - Under a run spend cap, the launches of every invocation truly cost at most the cap, `δ` for each
   task that may run at once and `δ` for each round whose cost was not known (`run_spend_bounded`).
+- A round on a flat-rate login reports a cost of 0 whatever its coding agent reported; its settle
+  appends a `charged` row of 0, not marked unknown, and charges the run and its task nothing; it
+  reserves 0 and runs under no cost cap; and when what its backend says of the credential is true,
+  0 is what it truly cost (`flat_rate_charged`).
+- No cap of money refuses a route on flat-rate logins, and one refuses a route exactly when one of
+  its credentials is metered and a cap could not count what a launch there costs, or the run spend
+  cap could not reserve it (`money_caps_refuse`).
 - Every answer of flow code answers a question of the life that asked, and each question gets one
   answer at most (`answer_one_question`).
 - Once the flow is quiescent and the run closes the questions, every waiting task has its answer and
@@ -1727,16 +1758,22 @@ outside assumptions of `Remote/Worker/Alone.lean` and three more: a process stay
 its launch (`InLaunchGroups`); the run's side of a worker returns a launch's outcome only once the
 launch is over (`WaitsOver`), which is code that `tests/test_remote.py` checks; and, after a lost
 connection that no hello follows, the bounds of `LeaseFacts`. `RunnerStops` is so no assumption of
-its own. A coding agent that reports a cost reports what its session truly cost (`ReportsTrue`);
-over the spend log this is `Spends`, which also bounds each round whose cost was not known by its
-reservation and `δ`. Flow code decides by what it read: a flow call that read the same items asks
+its own. What a backend says of a credential is true: a credential it calls flat-rate is charged no
+money for a call (`MeteredTrue`). A coding agent that reports a cost on a metered credential reports
+the money its session truly cost (`ReportsTrue`). From both, the cost a round reports is the money
+its credential was truly charged (`reportsTrue_charged`); over the spend log this is `Spends`, which
+also bounds each round whose cost was not known by its reservation and `δ`. Flow code decides by what it read: a flow call that read the same items asks
 the same of the run in the same order, so when it asks an `Arrivals` that follows its record for
 its next item, it has added the source of that item (`FlowDecides`). contraagent cannot enforce
 this. A confined launch rests on H1 to H6, listed below. The runner's other promises are premises of
 the steps of `PipelineState.Reachable`, which the file lists.
 
 Some promises are not stated as theorems there. A `charged` row whose append fails is counted only
-on the rows of the spend log (`lost_counted`), not in a run. `LocalGroupStops` does not hold of a
+on the rows of the spend log (`lost_counted`), not in a run. How a backend tells a metered
+credential from a flat-rate login, or a call that reports a cost of 0, is code that the tests of
+each backend check, and so is the list-price estimate, which no description holds. A model of
+Claude's that is newer than the price table of Claude Code may go past its cost cap by more than
+`δ`, so `Spends` does not hold of its round. `LocalGroupStops` does not hold of a
 process that leaves its launch's group on macOS, where no reaper runs. A launch on a worker waits
 as `WaitsOver` says also after the run ends its connections, and the bound that a resume waits for
 is in the task's in-flight marker; both are code that `tests/test_remote.py` checks. A process of
@@ -2177,8 +2214,9 @@ the Python package:
   task graph,
   the host's room, a credential pool, the credential rests, a run's services, the
   attempts of agent tasks, the hub's logs, the relay, the hub's retention, the
-  test of two tasks' `changes` patterns, the run spend cap with its spend log, a connection to a
-  worker, the write-backs of its copies and a run's workers on a host answer what their specifications do. A scenario of the breaker is a chain of routes and a list of
+  test of two tasks' `changes` patterns, the run spend cap with its spend log, the caps of money,
+  a connection to a worker, the write-backs of its copies and a run's workers on a host answer what
+  their specifications do. A scenario of the breaker is a chain of routes and a list of
   calls of a `Router`, each at a time the scenario gives (`Conformance/Router.lean`,
   `tests/lean/router_scenarios.py`, 100 scenarios in
   `tests/lean/router_scenarios.jsonl`). A scenario of a resume is the rows of a
@@ -2314,7 +2352,16 @@ the Python package:
   (`Conformance/Spend.lean`, `tests/lean/spend_scenarios.py`, 300 scenarios in
   `tests/lean/spend_scenarios.jsonl`). Each amount is a whole number of quarters of a
   USD, which a float holds exactly, as it holds every sum of them that a scenario
-  reaches, so the two sides are compared with no rounding. A scenario of
+  reaches, so the two sides are compared with no rounding. A scenario of the caps of money
+  is a kind's `max_spend_usd` and `max_budget_usd` and the run spend cap, each or none, whether
+  the route's coding agent reports a cost, one to three credentials, the route's own or a pool's
+  members, each metered or not and reporting a cost of 0 or not, as a backend of the player's
+  says, and up to three launch rounds on them. The refusal on each credential
+  (`_money_problem`) and of the route (`_route_problem`), and, of each round, what it holds once it
+  reserved (`Spend.reserve`), its cost cap, the cost `Backend.run` reports and what its task and
+  the run spent once a round of `contracts/contract.py` settled it (`_round`), are compared
+  (`Conformance/Plan.lean`, `tests/lean/money_scenarios.py`, 300 scenarios in
+  `tests/lean/money_scenarios.jsonl`), in quarters of a USD as above. A scenario of
   the queue scripts everything a queue does not decide: how each attempt ends and
   how long it takes, what a resume skips, what the runner defers, the task the
   runner gives as a task starts (for some tasks another task, of which the queue

@@ -438,7 +438,9 @@ def _money_problem(rc: KindConfig, run_cap: float | None, backend: Backend, rout
     agent reports. On a metered one, a spend cap or a run spend cap needs a coding agent that
     reports a cost (`Backend.reports_cost`); any money cap, one whose calls do not report a cost
     of 0 (`Backend.zero_cost_problem`), for such a cost is not known to be what the call was
-    charged; and a run spend cap, a cost cap of the kind's to reserve."""
+    charged; and a run spend cap, a cost cap of the kind's to reserve. `moneyProblem` in
+    `lean/Contraagent/Routing/Plan.lean` describes it, and `routeMoneyProblem` the members of a
+    pool that `_route_problem` asks it of."""
     cap = _spend_cap(rc, run_cap)
     capped = cap or (f"the task caps a launch's cost (max_budget_usd {rc.max_budget_usd:g})" if rc.max_budget_usd is not None else "")
     if not capped and run_cap is None:

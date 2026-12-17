@@ -25,6 +25,7 @@ import Conformance.Connection
 import Conformance.Mirror
 import Conformance.Worker
 import Conformance.Confine
+import Conformance.Plan
 
 /-!
 # `lake exe contraagent-lean`
@@ -79,6 +80,9 @@ def main (args : List String) : IO UInt32 := do
   | ["confine"] =>
     playScenarios Conformance.Confine.runScenario (← IO.getStdin)
     return 0
+  | ["money"] =>
+    playScenarios Conformance.Plan.runScenario (← IO.getStdin)
+    return 0
   | ["capacity"] =>
     playScenarios Conformance.Capacity.runScenario (← IO.getStdin)
     return 0
@@ -131,5 +135,5 @@ def main (args : List String) : IO UInt32 := do
     playScenarios Conformance.Pipeline.runTrace (← IO.getStdin)
     return 0
   | _ =>
-    IO.eprintln "usage: lake exe contraagent-lean vocabulary | (queue | router | resume | graph | capacity | pool | services | attempt | rests | hub | relay | flow | prune | blobs | logs | changes | notices | emitted | spend | connection | mirror | worker | confine | trace | pipeline) < scenarios.jsonl"
+    IO.eprintln "usage: lake exe contraagent-lean vocabulary | (queue | router | resume | graph | capacity | pool | services | attempt | rests | hub | relay | flow | prune | blobs | logs | changes | notices | emitted | spend | connection | mirror | worker | confine | money | trace | pipeline) < scenarios.jsonl"
     return 2

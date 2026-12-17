@@ -8,6 +8,8 @@ import Contraagent.Pipeline.Pipeline.Workers
 import Contraagent.Remote.Worker.Confined
 import Contraagent.Remote.Confine.Refusals
 import Contraagent.Remote.Confine.Wire
+import Contraagent.Backends.Launch.Charged
+import Contraagent.Routing.Plan.Money
 
 /-!
 # What flow code may rely on
@@ -46,6 +48,10 @@ The promises:
 - Every settle of a launch round records its cost, or that its cost is not known
   (`spend_recorded`); a launch's cost counts its subagents (`launch_cost`); and the run spend cap
   bounds what the launches truly cost (`run_spend_bounded`).
+- A cost is money. A round on a flat-rate login is charged 0, reserves 0 and runs under no cost cap
+  (`flat_rate_charged`); a cap of money never refuses a route on flat-rate logins, and refuses a
+  metered one exactly when it could not count what the route's launches cost, or the run spend cap
+  could not reserve it (`money_caps_refuse`).
 - An answer answers one question of the life that asked (`answer_one_question`), and no task stays
   waiting for an answer once the flow is quiescent (`no_wait_left`).
 - One attempt of a key is alive at a time, on the run's own host and on workers: no two tasks of one
@@ -88,12 +94,14 @@ Each assumption is named once, and a theorem takes, besides the state of a run, 
   gives it from these, and `cancel_stopped` takes it. `resume_waits_lost` takes the same play of
   the worker's host and `LeaseFacts`; across the two processes of a run, the run's clock is the
   wall clock, which the times of an in-flight marker are of.
-- `ReportsTrue`: a cost that a launch reports is the true money its credential was charged. On a
-  metered credential that is what its coding agent reports; on a flat-rate login the code reports
-  0, which is what a subscription is charged for a call, and keeps what the agent reported at list
-  prices apart as an estimate, no cost (`Backends/Launch.lean`). Over the spend log it is `Spends`
-  (`Runs/Spend/Charges.lean`): each round that reported a cost was charged that, and each round
-  whose cost was not known was charged at most its reservation and `δ`.
+- `MeteredTrue`: what a backend says of a credential is true (`Backend.metered`). A launch on a
+  credential it calls flat-rate is charged no money for a call. Each built-in coding agent tells it
+  from what it finds on the host, as at a launch: code, which the tests of each backend check.
+- `ReportsTrue`: a cost that a coding agent reports on a metered credential is the true money the
+  credential was charged. The cost a round reports (`charged`) is then the money its credential was
+  truly charged, 0 on a flat-rate login (`reportsTrue_charged`, from `MeteredTrue`). Over the spend
+  log it is `Spends` (`Runs/Spend/Charges.lean`): each round that reported a cost was charged that,
+  and each round whose cost was not known was charged at most its reservation and `δ`.
 - `FlowDecides`: flow code decides by what it read. A flow call that read the same items asks the
   same of the run in the same order, so when it asks an `Arrivals` that follows its record for its
   next item, it has added the source of the record's next item, as the invocation that recorded it
@@ -118,6 +126,23 @@ last append of each log (`CutWrites`).
 
 - A settle writes its `charged` row whole (`settle`); a row whose append fails is counted only on
   the rows of the spend log (`lost_counted`), not in a run.
+- How a backend tells a metered credential from a flat-rate login (`Backend.metered`), and a call
+  that reports a cost of 0 or one its agent cannot price (`Backend.zero_cost_problem`), is code that
+  the tests of each backend check: `money_caps_refuse` speaks of what the backend answers, and
+  `MeteredTrue` takes it to be true. What a coding agent reports at list prices on a flat-rate
+  login, the round's list-price estimate, is no cost: no description holds it, and that the records
+  and the monitor show it apart from the cost is code.
+- How a launch stops at its cost cap is code: the coding agent, or contraagent for it, stops it past
+  the cap, and at spend whose cost is not known, which `Spends` takes as the bound `δ`. A model of
+  Claude's that is newer than the price table of the Claude Code CLI that runs it is not refused,
+  and Claude Code holds its launch to the cost cap at a price it estimates, so such a launch may go
+  past its cost cap by more than `δ`: `Spends` does not hold of its round, and `run_spend_bounded`
+  says nothing of a run that has one.
+- The other caps of `contraagent docs routing` (Budgets) are not promises of this file. The caps of
+  a task's rows, questions and notices are described with them (`Runs/Emitted.lean`,
+  `Runs/Notices.lean`), and how many tasks of a kind run at once with the queue
+  (`Dispatch/Queue.lean`); the caps of a launch's turns, time and context, its continuations and
+  corrections, and the tools it may not use are code that no description holds.
 - `LocalGroupStops` is not proved: no description holds a launch on the run's own host. It does not
   hold of a process that leaves its launch's group on macOS, where no reaper runs, nor on Linux of
   one whose reaper was killed before it stopped it, nor of a process the kernel keeps past the
@@ -154,11 +179,17 @@ namespace Contraagent
 def IdsApart (ids : List Task) : Prop :=
   (ids.map (·.id)).Nodup
 
-/-- A launch that reports a cost reports the true money its credential was charged for its session:
-`reported`, when it is a cost, is `truth`. On a flat-rate login that is 0, whatever the coding agent
-reports at list prices (`Backend.metered`). -/
+/-- A cost reported is the true money a credential was charged for a session: `reported`, when it
+is a cost, is `truth`. A coding agent's report on a metered credential is so; what a round reports
+(`charged`) is so when `MeteredTrue` holds too (`reportsTrue_charged`). -/
 def ReportsTrue (reported : Option Cost) (truth : Cost) : Prop :=
   ∀ cost, reported = some cost → cost = truth
+
+/-- What a backend says of a credential is true (`Backend.metered`): a launch on a credential it
+calls flat-rate (`metered` false) is charged no money for its calls, so what it truly cost, `truth`,
+is 0. -/
+def MeteredTrue (metered : Bool) (truth : Cost) : Prop :=
+  metered = false → truth = 0
 
 /-- A launch on the run's own host stops before the runner returns: of the processes of the launches
 on this host (`here key` of the task of `key`, as the outside answers), the runner's promise
@@ -681,6 +712,76 @@ theorem run_spend_bounded {cfg : PipelineConfig} {done : List (PipelineState × 
 /-- info: 'Contraagent.PipelineState.Promises.run_spend_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms run_spend_bounded
+
+/-! ## A cost is money -/
+
+/-- What a round reports it cost (`charged`) is the money its credential was truly charged, when
+what its backend says of the credential is true (`MeteredTrue`) and, on a metered credential, its
+coding agent reports what the session cost. -/
+theorem reportsTrue_charged (metered : Bool) (agent : Option Cost) (truth : Cost) (said : MeteredTrue metered truth)
+    (told : metered = true → ReportsTrue agent truth) : ReportsTrue (charged metered agent) truth := by
+  cases metered with
+  | false =>
+    intro cost is
+    simp only [charged_flatRate, Option.some.injEq] at is
+    rw [← is, said rfl]
+  | true => exact told rfl
+/-- info: 'Contraagent.PipelineState.Promises.reportsTrue_charged' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms reportsTrue_charged
+
+/-- A flat-rate round is charged 0. A launch round of the task of `key`, in a state of any
+invocation, on a credential its backend calls flat-rate (`Backend.metered` false), reports a cost of
+0 whatever its coding agent reported (`charged_flatRate`). Its settle appends a `charged` row of 0,
+not marked unknown, charges the run nothing (`spend_recorded`, `RunSpend.settle_flatRate`) and
+leaves its task's spend as it was (`Spend.settle_flatRate`). Its reservation under the run spend
+cap leaves what the run holds in reservations as it was, and an amount it is granted is 0, granted
+exactly while the run has something free, as any round whose need fits is
+(`Spend.reserve_flatRate`); it runs under no cost cap (`Spend.costCap_flatRate`). When what the
+backend says is true (`MeteredTrue`), 0 is what the round truly cost. -/
+theorem flat_rate_charged {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
+    (h : Reachable cfg began ids s) (key : Key) (agent : Option Cost) (spend : Spend) (own grant cap : Option Cost)
+    (truth : Cost) (said : MeteredTrue false truth) :
+    charged false agent = some 0
+      ∧ (s.settle cfg key (charged false agent)).spendOf cfg = s.spendOf cfg ++ [.charged key 0 false]
+      ∧ (s.settle cfg key (charged false agent)).runSpend.spent = s.runSpend.spent
+      ∧ spend.settle (charged false agent) cap = spend
+      ∧ (spend.reserve s.runSpend key own false).1.reserved = s.runSpend.reserved
+      ∧ (∀ amount, (spend.reserve s.runSpend key own false).2 = .granted (some amount) → amount = 0)
+      ∧ ((spend.reserve s.runSpend key own false).2 = .granted (some 0)
+        ↔ ∃ left, s.runSpend.free = some left ∧ 0 < left)
+      ∧ spend.costCap own grant false = none
+      ∧ ReportsTrue (charged false agent) truth := by
+  obtain ⟨reserved, zero, free⟩ := Spend.reserve_flatRate spend s.runSpend key own
+  refine ⟨rfl, ?_, ?_, Spend.settle_flatRate spend agent cap, reserved, zero, free, rfl,
+    reportsTrue_charged false agent truth said fun no => by cases no⟩
+  · rw [spend_recorded h key (charged false agent)]
+    simp
+  · show (s.runSpend.settle key (charged false agent)).spent = s.runSpend.spent
+    rw [RunSpend.settle_flatRate]
+/-- info: 'Contraagent.PipelineState.Promises.flat_rate_charged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms flat_rate_charged
+
+/-- A cap of money never refuses a route on flat-rate logins, and refuses a metered one exactly when
+it could not count what the route's launches cost, or the run spend cap could not reserve it. Of a
+route of a kind `k`, in a run of `cfg` (whose run spend cap is `cfg.maxRunSpend`), whose coding agent
+reports a cost or not (`reportsCost`), launching with the credentials of which its backend says
+`members` (its own, or a pool's members): when every credential is a flat-rate login, no cap of
+money refuses it (`route_flatRate`); and one refuses it exactly when one of them is metered and,
+under a spend cap, the agent reports no cost, or, under any cap of money, each call reports a cost
+of 0 or one the agent's prices do not give (`Uncounted`), or, under the run spend cap, the kind has
+neither `max_spend_usd` nor `max_budget_usd` (`Unreserved`) (`route_refused_iff`). The refusal
+names the first such credential (`routeMoneyProblem_iff`). -/
+theorem money_caps_refuse (cfg : PipelineConfig) (k : KindConfig) (reportsCost : Bool) (members : List MoneyFacts) :
+    ((∀ facts ∈ members, facts.metered = false) → routeMoneyProblem k cfg.maxRunSpend reportsCost members = none)
+      ∧ ((routeMoneyProblem k cfg.maxRunSpend reportsCost members).isSome = true
+        ↔ ∃ facts ∈ members, facts.metered = true
+          ∧ (Uncounted k cfg.maxRunSpend reportsCost facts ∨ Unreserved k cfg.maxRunSpend)) :=
+  ⟨route_flatRate k cfg.maxRunSpend reportsCost members, route_refused_iff k cfg.maxRunSpend reportsCost members⟩
+/-- info: 'Contraagent.PipelineState.Promises.money_caps_refuse' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms money_caps_refuse
 
 /-! ## One live attempt of a key -/
 
