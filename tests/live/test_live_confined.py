@@ -575,5 +575,5 @@ def test_one_declaration_shows_each_confined_task_its_own_session_and_an_editabl
         assert words[unit] in seen.notes and words[other] not in text  # its own session, and never another's
         assert words["secret"] not in text  # a file the project leaves out
         assert words["answer"] in seen.imported  # the package installed in editable mode imports
-    filled = sorted(r["confinement"]["read"][1] for r in rows if r.get("confinement"))
+    filled = sorted(r["confinement"]["holes"][0] for r in rows if r.get("confinement"))
     assert filled == [f"{sessions}/s1", f"{sessions}/s2"] and all(r["confinement"]["held"] for r in rows if r.get("confinement"))

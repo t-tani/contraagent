@@ -188,8 +188,10 @@ path name none, so the check can compare them. A value fills a field only when i
 one segment: not empty, not dots alone (`.`, `..`), and with no `/`, `\`, control character or
 lone surrogate. No path a value fills in may name a git directory (`.git` in any form some host
 reads as `.git`): its hooks and config would run outside the confinement, and its config may
-hold a token. The run never sends a file in a git directory to a worker, whatever the patterns
-match. A task call whose values do not fit is refused before it launches: by `contraagent
+hold a token. The run never puts a file in a git directory into a confined launch's copy, by
+its place in the copy or by its path on its own host with every link followed: not a file of
+the working directory, an input file, the output file, a file of a plugin directory (a plugin
+that is a git checkout goes without its `.git`), the settings or a context file. A task call whose values do not fit is refused before it launches: by `contraagent
 check` and by `Pipeline.run`, before anything launches, for the tasks the flow creates before
 its first wait, and at the task call for a task an async flow creates later (a `ValueError` in
 that flow call). So is the n-th task under one key (`<key>~n`) when its confinement names its
@@ -222,12 +224,19 @@ hide = ["/srv/project/sessions", "/srv/project/.git"]
 ```
 
 This shows the project but its git directory, and none of its sessions but the task's own. A
-hidden path is a whole path of the host, with no field, under a path that the same `read`
-shows with no field. The config refuses any other path of `read` that a value could fill in to
-show part of a hidden path: a path with a field whose declared parent lies above a hidden path
-or in one, but for a hole, and a hole in a hidden path that holds another hidden path. So a
-value of the task call never decides whether a hidden path is shown. A mount may not show a
-hidden path or a path that holds one.
+hidden path is a whole path of the host, with no field, written as the host spells it (no `/`
+at its end, no `//`), under a path that the same `read` shows with no field. Any other path of
+`read` that a value could fill in to show part of a hidden path is refused: a path with no
+field in a hidden path, a path with a field whose declared parent lies above a hidden path or
+in one, but for a hole, and a hole in a hidden path that holds another hidden path. A mount is
+never a hole: its path of the host lies in no hidden path and holds none. So a value of the
+task call never decides whether a hidden path is shown.
+
+The rule is the confinement's own. Building a `Confinement` checks it, through
+`agent_task(confinement=)`, `KindConfig` or the config file, and raises `ValueError` for one
+that breaks it. A task call fills each hole in and gives it to the worker apart from `read`
+(`Confinement.holes`), and the worker shows a path in a hidden one only as such a hole, one
+entry below the hidden path.
 
 The worker shows a path that holds a hidden one entry by entry: each entry of the directory but
 the hidden one, and on the way down to a hidden path, each entry of each directory on the way.
@@ -239,8 +248,19 @@ path must be on the worker's host as written; one that is not refuses the launch
 is a symbolic link is not shown in a directory the worker shows entry by entry, and an entry
 that appears after the launch starts is not shown either.
 
-Hiding works by path. A hard link to a hidden file, or a bind mount of a hidden directory, at a
-path the launch is shown shows its content again: keep such names out of what a kind shows.
+The worker compares every path a launch is shown, and each directory above it, with the hidden
+paths by device and inode, and refuses the launch when one is a hidden path under another name:
+a hard link or a bind mount at a path the kind shows, or another spelling on a file system that
+folds case. It opens each path the kind shows as it finds it, and bubblewrap mounts what it
+opened (`--ro-bind-fd`, which needs bubblewrap 0.9; the canary checks it), so a rename on the
+host after that changes nothing the launch sees. What lies inside a directory shown whole is
+not compared: a hard link or a bind mount there that names a hidden file shows its content
+again, so keep such names out of what a kind shows.
+
+Each path the kind shows is a mount, and bubblewrap takes a limited number of arguments: a kind
+that shows more than 2500 paths of the host (entries beside a hidden path included) is refused
+before its launch. Hide a path in a directory with fewer entries, or name a directory nearer the
+hidden path.
 
 ### Directories above a path of the host
 
@@ -448,11 +468,18 @@ other than root: for docker, give `--user` a user of the image; over SSH, log in
 
 Each launch runs in a copy on the worker's host, made as its hop starts. The copy holds the
 task's working directory as it is then: each of its files but those the worker's `exclude`
-patterns leave out (`[".git", "node_modules"]`, read as a task's `changes` patterns), the
-run's own directory and symbolic links. The run also sends, by content, the plugin
-directories, the call file, the input files that the call file names, the files that the
-launch's settings, MCP servers and attachments name, and the task's output file as it is. A
-content goes once on a connection, however many copies hold it. Each path of the launch, and
+patterns leave out (`[".git", "node_modules"]`, read as a task's `changes` patterns), and
+symbolic links. The run also sends, by content, the plugin directories, the call file, the
+input files that the call file names, the files that the launch's settings, MCP servers and
+attachments name, and the task's output file as it is. A content goes once on a connection,
+however many copies hold it.
+
+No copy holds the runs directory or the config file the run was started with, by any of these
+ways, when they lie in the working directory: not another run's transcripts, journals and
+outputs, and not the config, which names credentials. The run finds both by device and inode,
+not by name, so another name or a link to them leaves them out all the same. Of its own run's
+directory, a copy holds only what the launch is sent apart: its call file, its output file and
+the input files the call file names. Each path of the launch, and
 each such path in the prompt, the call file and the environment, is written as its place in
 the copy, so the coding agent finds every file where its call file says.
 

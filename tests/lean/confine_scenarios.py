@@ -29,7 +29,16 @@ import random
 from pathlib import Path
 from typing import Any
 
-from contraagent._internal.backends.launch import Confinement, Login, Needs, fill_path, fillable
+from contraagent._internal.backends.launch import (
+    Confinement,
+    Login,
+    Needs,
+    clear_of_hide,
+    fill_path,
+    fillable,
+    hide_problems,
+    is_hole,
+)
 from contraagent._internal.remote.confine import (
     PROBES,
     Address,
@@ -61,6 +70,7 @@ from contraagent._internal.remote.confine import (
     Refused,
     Root,
     RouteFacts,
+    Shipped,
     Unaccepted,
     Unconfinable,
     Unconfining,
@@ -74,6 +84,7 @@ from contraagent._internal.remote.confine import (
     covers_git,
     declared_parent,
     egress,
+    frame,
     hidden_at,
     host_path,
     keeps_git_out,
@@ -191,6 +202,9 @@ ADDRESSES: list[dict[str, list[int]]] = [
     {"v6": [0x4000, 0, 0, 0, 0, 0, 0, 1]},
 ]
 OWN = [{"v4": [10, 0, 0, 5]}, {"v6": [0x2001, 0xDB8, 0, 0, 0, 0, 0, 5]}, {"v4": [8, 8, 4, 4]}]
+#: Places in a launch's copy of the files it needs, and directories of the run's host files are read from.
+COPY_PLACES = ["calls/c.json", "plugins/0/agents/a.md", "plugins/0/.git/config", "files/0/config", "files/1/.git", "cwd/.Git/x"]
+RUN_ROOTS = ["/w/", "/w/.git/", "/w/.GIT./", "/w/git~1/", "/w/plug/"]
 SEND_PATHS = ["src/a.py", "./src/b.py", "src", "srcx/a", "tests/t.py", "secrets/k", "out/u/r.json", "calls/c.json", "a//b", ".git/config"]
 CREDENTIALS = {"key": ["api_key"], "token": ["oauth_token"], "login": ["subscription"], "ambient": ["ambient"], "gw": ["gateway"]}
 
@@ -301,6 +315,25 @@ def _template_text(template: list[list[dict[str, str]]]) -> str:
 def _fill(j: dict[str, Any]) -> list[str] | None:
     filled = fill_path(_template_text(j["template"]), {"unit": j["unit"], "key": j["key"], "kind": j["kind"]})
     return None if filled is None else list(host_path(filled))
+
+
+def _holes(j: dict[str, Any]) -> dict[str, Any]:
+    """Of each template, whether it is a hole and whether it keeps clear of what is hidden, and
+    what `fill_confinement` makes of them: the paths it shows as they are and its holes."""
+    texts = [_template_text(t) for t in j["read"]]
+    hide = ["/" + "/".join(h) for h in j["hide"]]
+    values = {"unit": j["unit"], "key": j["key"], "kind": j["kind"]}
+    holes = [any(is_hole(t, h) for h in hide) for t in texts]
+    filled = [fill_path(t, values) for t in texts]
+    split = None
+    if all(f is not None for f in filled):
+        split = [[list(host_path(f)) for f, hole in zip(filled, holes, strict=True) if not hole and f is not None]]
+        split.append([list(host_path(f)) for f, hole in zip(filled, holes, strict=True) if hole and f is not None])
+    return {
+        "holes": holes,
+        "clear": [[not clear_of_hide(t, hide, mount=False), not clear_of_hide(t, hide, mount=True)] for t in texts],
+        "split": split,
+    }
 
 
 def _address(j: dict[str, list[int]]) -> Address:
@@ -435,12 +468,15 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
     for w, h in scenario["workers"]:
         workers.setdefault(w, _hello(h))
     s = scenario["sends"]
-    read, excluded, needed = set(s["read"]), set(s["excluded"]), list(s["needed"])
+    read, excluded = set(s["read"]), set(s["excluded"])
+    needed = [Shipped(n["copy"], n["source"]) for n in s["needed"]]
+    walked = [(p, Shipped(f"cwd/{p}", s["root"] + p)) for p in s["paths"]]
+    left = set(s["left"])
     c = _confinement(s["confinement"])
     files: dict[str, str] = {}
     for path, digest in s["dir"]:
         files.setdefault(path, digest)
-    copy = copy_of(read.__contains__, excluded.__contains__, c, needed, files)
+    copy = copy_of(read.__contains__, excluded.__contains__, c, files)
     tree = tuple(scenario["tree"])
     through = [
         through_no_link([(tuple(a), tuple(b)) for a, b in t["offered"]], tuple(t["written"]), tuple(t["real"])) for t in scenario["through"]
@@ -455,7 +491,8 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
         "within": [within_dir(p, d) for p, d in scenario["within"]],
         "coversGit": [covers_git(p) for p in scenario["coversGit"]],
         "keepsGitOut": [keeps_git_out(ps) for ps in scenario["keepsGitOut"]],
-        "sends": [sends(read.__contains__, excluded.__contains__, c, needed, p) for p in s["paths"]],
+        "sends": [sends(read.__contains__, excluded.__contains__, c, p) for p in s["paths"]],
+        "frame": [[f.copy, f.source] for f in frame(read.__contains__, excluded.__contains__, left.__contains__, c, walked, needed)],
         "copy": [[p, copy.get(p)] for p in s["paths"]],
         "logins": [login_write_back(_login(c["source"]), _copy(c["copy"])).value for c in scenario["logins"]],
         "settles": [_settle(j) for j in scenario["settles"]],
@@ -465,6 +502,7 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
         "through": [None if t is None else list(t) for t in through],
         "fillable": [fillable(v) for v in scenario["fillable"]],
         "fills": [_fill(j) for j in scenario["fills"]],
+        "holes": [_holes(j) for j in scenario["holes"]],
         "parents": [declared_parent(p) for p in scenario["parents"]],
         "mayUnder": [may_under(a, b) for a, b in scenario["mayUnder"]],
         "globs": [as_glob(p) for p in scenario["globs"]],
@@ -480,6 +518,10 @@ def _some[T](rng: random.Random, items: list[T], p: float = 0.5) -> list[T]:
 
 def _path(rng: random.Random) -> list[str]:
     return [rng.choice(NAMES) for _ in range(rng.randint(1, 3))]
+
+
+def _shipped(rng: random.Random) -> dict[str, str]:
+    return {"copy": rng.choice(COPY_PLACES), "source": rng.choice(RUN_ROOTS) + rng.choice(SEND_PATHS)}
 
 
 def _launch_input(rng: random.Random) -> dict[str, Any]:
@@ -562,6 +604,18 @@ def _route(rng: random.Random) -> dict[str, str]:
     return {"agent": rng.choice(["stub", "claude", "agy"]), "model": rng.choice(["m1", ""]), "credential": credential}
 
 
+#: What a kind's `read` may name.
+KIND_READ = ["tests/**", "!secrets/**", "/srv/data", "/opt/libsx", "/data/set/a", "/srv/{unit}/x", "!/srv/data/k", "/{key}"]
+
+
+def _kept_clear(c: dict[str, Any]) -> dict[str, Any]:
+    """A confinement's JSON with only the hidden paths a confinement may hide beside what it shows
+    (`hide_problems`), so a `Confinement` can be built of it."""
+    sources = [source for _, source in c["mount"]]
+    hide = [h for h in c["hide"] if not hide_problems(c["read"], [h], sources)]
+    return {**c, "hide": hide if not hide_problems(c["read"], hide, sources) else []}
+
+
 def _kinds(rng: random.Random) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     kinds = []
     for n in range(rng.randint(1, 4)):
@@ -569,16 +623,27 @@ def _kinds(rng: random.Random) -> tuple[list[dict[str, Any]], list[dict[str, Any
         kinds.append(
             {
                 "name": f"k{n + 1}",
-                "confinement": {
-                    "read": _some(
-                        rng,
-                        ["tests/**", "!secrets/**", "/srv/data", "/opt/libsx", "/data/set/a", "/srv/{unit}/x", "!/srv/data/k", "/{key}"],
-                    ),
-                    "write": _some(rng, DIRS, 0.25),
-                    "network": _some(rng, ["pypi.org"]),
-                    "mount": [[m, rng.choice(HOST_PATHS)] for m in _some(rng, MOUNTS, 0.15)],
-                    "hide": _some(rng, ["/srv/data/k", "/opt/libsx/p"], 0.3),
-                }
+                "confinement": _kept_clear(
+                    {
+                        "read": _some(
+                            rng,
+                            [
+                                "tests/**",
+                                "!secrets/**",
+                                "/srv/data",
+                                "/opt/libsx",
+                                "/data/set/a",
+                                "/srv/{unit}/x",
+                                "!/srv/data/k",
+                                "/{key}",
+                            ],
+                        ),
+                        "write": _some(rng, DIRS, 0.25),
+                        "network": _some(rng, ["pypi.org"]),
+                        "mount": [[m, rng.choice(HOST_PATHS)] for m in _some(rng, MOUNTS, 0.15)],
+                        "hide": _some(rng, ["/srv/data/k", "/opt/libsx/p"], 0.3),
+                    }
+                )
                 if confined
                 else None,
                 "worker": rng.choice([None, "w1", "w1", "w2"]),
@@ -633,7 +698,9 @@ def scenario(rng: random.Random) -> dict[str, Any]:
                 "mount": [],
                 "hide": [],
             },
-            "needed": _some(rng, SEND_PATHS, 0.15),
+            "needed": [_shipped(rng) for _ in range(rng.randint(0, 4))],
+            "root": rng.choice(RUN_ROOTS),
+            "left": _some(rng, [r + p for r in RUN_ROOTS for p in SEND_PATHS], 0.05),
             "paths": paths,
             "dir": [[p, f"d{i}"] for i, p in enumerate(paths) if rng.random() < 0.8],
         },
@@ -647,6 +714,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
         "through": [_through(rng) for _ in range(rng.randint(1, 4))],
         "fillable": _some(rng, VALUES, 0.4),
         "fills": [_fill_json(rng) for _ in range(rng.randint(1, 4))],
+        "holes": [_holes_json(rng) for _ in range(rng.randint(1, 3))],
         "parents": _some(rng, TEMPLATE_TEXTS, 0.4),
         "mayUnder": [[rng.choice(DIRS), rng.choice(MOUNTS)] for _ in range(rng.randint(1, 4))],
         "globs": _some(rng, [*PATTERNS, "{kind}/{key}", "a{unit}b/{unit}"], 0.3),
@@ -712,6 +780,21 @@ def _through(rng: random.Random) -> dict[str, Any]:
     written = rng.choice([["srv", "data", "x"], ["data", "x"], ["srv", "..", "etc"], ["opt", "a"], ["etc"]])
     real = rng.choice([written, ["mnt", "data", "x"], ["srv", "other", "x"], ["etc"], [*written]])
     return {"offered": offered, "written": written, "real": real}
+
+
+def _holes_json(rng: random.Random) -> dict[str, Any]:
+    """Templates of paths of the host and hidden paths among them, of names with no brace."""
+    segments = [
+        [{"lit": "srv"}],
+        [{"lit": "s"}],
+        [{"lit": "x"}],
+        [{"field": "unit"}],
+        [{"field": "key"}],
+        [{"lit": "s-"}, {"field": "kind"}],
+    ]
+    read = [[[{"lit": "srv"}], *(rng.choice(segments) for _ in range(rng.randint(0, 3)))] for _ in range(rng.randint(1, 4))]
+    hide = _some(rng, [["srv"], ["srv", "s"], ["srv", "x"], ["srv", "s", "x"], ["srv", "srv"]], 0.4)
+    return {"read": read, "hide": hide, "unit": rng.choice(["s", "x", "a"]), "key": rng.choice(["k", ".."]), "kind": "fix"}
 
 
 def _fill_json(rng: random.Random) -> dict[str, Any]:

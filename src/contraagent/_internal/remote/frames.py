@@ -54,8 +54,23 @@ def decode(text: object) -> bytes:
 
 
 def line_of(frame: dict[str, Any]) -> bytes:
-    """`frame` as one line, its newline included."""
-    return json.dumps(frame, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
+    """`frame` as one line, its newline included. A text that UTF-8 cannot carry (a name of the
+    host that is not UTF-8, as `os.fsdecode` gives it) goes as JSON's escapes, so no frame fails to
+    encode."""
+    try:
+        return json.dumps(frame, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
+    except UnicodeEncodeError:
+        return json.dumps(frame, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n"
+
+
+def printable(text: str) -> str:
+    """`text` as words for a person: each byte of a name of the host that is not UTF-8 (a lone
+    surrogate, as `os.fsdecode` gives it) written as `\\xNN`, so the text is UTF-8 and the name
+    can still be told."""
+    try:
+        return text.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
+    except UnicodeEncodeError:
+        return text.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
 def write_frame(out: IO[bytes], frame: dict[str, Any]) -> None:
@@ -214,7 +229,7 @@ def launch_to_json(launch: Launch) -> dict[str, Any]:
                 None
                 if value is None
                 else {
-                    **{k: list(getattr(value, k)) for k in ("read", "write", "network", "hide")},
+                    **{k: list(getattr(value, k)) for k in ("read", "write", "network", "hide", "holes")},
                     "mount": dict(value.mount),
                     "add_ons": value.add_ons,
                 }
@@ -249,7 +264,7 @@ def launch_from_json(data: dict[str, Any]) -> Launch:
 
 
 def _confinement(value: dict[str, Any]) -> Confinement:
-    lists = {k: tuple(value.get(k, ())) for k in ("read", "write", "network", "hide")}
+    lists = {k: tuple(value.get(k, ())) for k in ("read", "write", "network", "hide", "holes")}
     return Confinement(**lists, mount=dict(value.get("mount", {})), add_ons=bool(value.get("add_ons", False)))
 
 

@@ -684,7 +684,8 @@ class Worker:
         """End a launch that this worker does not run (it does not confine it, cannot make its
         copy, its socket or its plan, or the copy it resumes in is not here: `gone`): it ends
         `launch_failed`, not retried, with the reason."""
-        result = LaunchResult(label=launch.label, agent=agent, stop=Stop.LAUNCH_FAILED, retryable=False, stderr_tail=f"worker: {reason}")
+        said = frames.printable(reason)  # a name of the host in it may not be UTF-8
+        result = LaunchResult(label=launch.label, agent=agent, stop=Stop.LAUNCH_FAILED, retryable=False, stderr_tail=f"worker: {said}")
         ended = {"t": "ended", "id": id, "stop": result.stop.value, "result": frames.result_to_json(result), "files": {}}
         self._finished(id, {**ended, "gone": True} if gone else ended)
         self._group_ended(id)
@@ -731,7 +732,7 @@ class Worker:
             why = f"worker: its end cannot be read: {exc!r}"
         if isinstance(why, str):
             result.stop, result.ok, result.retryable = Stop.LAUNCH_FAILED, False, False
-            result.stderr_tail = why
+            result.stderr_tail = frames.printable(why)
             files: dict[str, str | None] = {}
             changes: list[list[Any]] = []
         else:

@@ -23,7 +23,7 @@ from contraagent._internal.backends.launch import Launch, Limits, Needs, Stop, f
 from contraagent._internal.dispatch.task import Task
 from contraagent._internal.execution.adapter import TaskAdapter
 from contraagent._internal.remote import bwrap, confine, confined, frames, mirror
-from contraagent._internal.remote.backend import RemoteBackend, _Copy, _ship_tree
+from contraagent._internal.remote.backend import RemoteBackend, _Copy, _frame, _tree
 from contraagent._internal.remote.client import WorkerClient
 from contraagent._internal.routing.config import ConfigError
 from contraagent._internal.routing.plan import RoutingPlan
@@ -286,11 +286,12 @@ def test_a_confined_launch_s_copy_holds_only_what_its_confinement_shows(tmp_path
         (cwd / rel).parent.mkdir(parents=True, exist_ok=True)
         (cwd / rel).write_text(rel)
     launch = Launch(prompt="p", cwd=cwd, confinement=Confinement(read=("tests/**", "!tests/secret.txt"), write=("src",)))
-    files: list[list] = []
-    before = _ship_tree(launch, _Copy(launch, None, "/w"), lambda data: data.decode(), files, ())
+    _, before = _frame(launch, None, _Copy(launch, None, "/w"), lambda data: data.decode(), {}, "stub", _tree(launch, ()))
     assert sorted(before) == ["src/a.py", "tests/t.py"]
     unconfined = Launch(prompt="p", cwd=cwd)
-    assert len(_ship_tree(unconfined, _Copy(unconfined, None, "/w"), lambda data: data.decode(), [], ())) == 5
+    assert (
+        len(_frame(unconfined, None, _Copy(unconfined, None, "/w"), lambda data: data.decode(), {}, "stub", _tree(unconfined, ()))[1]) == 5
+    )
 
 
 # --- the decisions -----------------------------------------------------------------------------
@@ -521,16 +522,17 @@ def test_a_value_that_could_leave_its_segment_does_not_fit(value: str):
 
 def test_a_confinement_is_filled_in_for_a_task_call():
     c = Confinement(
-        read=("notes/{unit}/**", "!notes/{unit}/private", "/srv/sessions/{unit}", "/srv/{kind}"),
+        read=("notes/{unit}/**", "!notes/{unit}/private", "/srv/data", "/srv/data/sessions/{unit}", "/opt/{kind}"),
         write=("out/{key}",),
         network=("pypi.org",),
         mount={"lib": "/srv/libs/{unit}"},
-        hide=("/srv/sessions/x",),
+        hide=("/srv/data/sessions",),
     )
     filled = fill_confinement(c, unit="s[1]", key="fix-s[1]", kind="fix")
-    assert filled.read == ("notes/s[[]1]/**", "!notes/s[[]1]/private", "/srv/sessions/s[1]", "/srv/fix")
+    assert filled.read == ("notes/s[[]1]/**", "!notes/s[[]1]/private", "/srv/data", "/opt/fix")
+    assert filled.holes == ("/srv/data/sessions/s[1]",)  # a hole of the declaration, apart from read
     assert filled.write == ("out/fix-s[1]",) and filled.mount == {"lib": "/srv/libs/s[1]"} and filled.network == ("pypi.org",)
-    assert filled.hide == ("/srv/sessions/x",)
+    assert filled.hide == ("/srv/data/sessions",)
     with pytest.raises(ValueError, match=r"\{unit\} is '\.\.', which cannot fill in the confinement's path 'notes/\{unit\}/\*\*'"):
         fill_confinement(c, unit="..", key="fix", kind="fix")
     with pytest.raises(ValueError, match=r"\{key\} is 'a/b'"):
@@ -581,8 +583,11 @@ def test_a_value_that_names_a_git_directory_is_refused_and_the_run_never_ships_o
     filled = fill_confinement(Confinement(read=("docs/**", "**"), write=(unit,)), unit=unit, key=f"fix-{unit}", kind="fix")
     assert confine.names_git(filled) is not None
     for path in (f"{unit}/config", ".git/config", "a/.git/HEAD", ".GIT/hooks/pre-commit"):
-        assert not confine.sends(lambda p: True, lambda p: False, filled, (path,), path)
-    assert confine.sends(lambda p: True, lambda p: False, filled, (), "docs/a.md")
+        assert not confine.sends(lambda p: True, lambda p: False, filled, path)
+        assert not confine.frame(
+            lambda p: True, lambda p: False, lambda p: False, filled, [], [confine.Shipped(f"cwd/{path}", f"/w/{path}")]
+        )
+    assert confine.sends(lambda p: True, lambda p: False, filled, "docs/a.md")
 
 
 def test_a_second_task_under_one_key_whose_confinement_names_the_key_is_refused(tmp_path: Path):
@@ -652,7 +657,7 @@ def test_a_confinement_table_hides_only_under_what_it_shows_and_names_no_field_i
     )
     assert "read holds '!/srv/p/old': a path of the worker's host is left out by hide, not by ! in read" in said
     assert "read holds '/srv/{nope}': it names nope; it may name unit, key and kind" in said
-    assert "hide holds '/srv/p/{unit}': a hidden path is a whole path of the worker's host, with no pattern, no field and no .." in said
+    assert "hide holds '/srv/p/{unit}': a hidden path is a whole path of the worker's host as the host spells it" in said
     assert "mount holds 'lib/{unit}': a mount's path of the working directory names no field" in said
     fine = {"read": ["/srv/p", "/srv/p/sessions/{unit}"], "hide": ["/srv/p/sessions"]}
     assert _confinement_problems(fine) == []
@@ -660,7 +665,6 @@ def test_a_confinement_table_hides_only_under_what_it_shows_and_names_no_field_i
         "hide holds '/opt/x': no whole path of the worker's host in read holds it"
     ]
     assert _confinement_problems({**fine, "read": ["/srv/p", "/srv/p/sessions"]}) == [
-        "hide holds '/srv/p/sessions': read shows that path too, and a hidden path always wins",
         "read holds '/srv/p/sessions': it lies in '/srv/p/sessions', which hide hides, and a hidden path always wins",
     ]
     inside = _confinement_problems({**fine, "read": ["/srv/p", "/srv/p/sessions/s1"]})
@@ -754,3 +758,4 @@ def test_the_directories_a_launch_may_list_take_time_in_proportion_to_what_it_is
     took = time.perf_counter() - started
     assert found == (("srv",), ("srv", "data"), base) and isinstance(plan, confine.Plan)
     assert took < 5, took
+

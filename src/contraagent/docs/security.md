@@ -297,8 +297,9 @@ A confinement does not promise the rest:
 - A launch sees the names of the directories above each path it is shown, and can list such a
   directory up to the path of the worker's `read` or `offer` that holds the path: the listing
   names only what lies on the way to what it is shown.
-- Hiding works by path: a hard link to a hidden file, or a bind mount of a hidden directory, at
-  a path the launch is shown shows its content again.
+- The worker compares each path a launch is shown, and each directory above it, with the hidden
+  paths by device and inode, but not what lies inside a directory shown whole: a hard link to a
+  hidden file, or a bind mount of a hidden directory, inside one shows its content again.
 - A value of the task call keeps a path in its place, not its owner: when a template keeps the
   work of different owners apart, the units come from the pipeline's own records, never from
   what an agent wrote.

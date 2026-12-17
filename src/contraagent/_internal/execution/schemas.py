@@ -261,6 +261,9 @@ class LaunchConfinement(RecordModel):
         description="the paths of the worker's host the kind mounts, by the path of the working directory each is shown at",
     )
     hide: list[str] = Field(default_factory=list, description="the paths of the worker's host the kind leaves out of those its read shows")
+    holes: list[str] = Field(
+        default_factory=list, description="the holes of the task call, filled in: each a hidden path and one name, shown all the same"
+    )
     add_ons: list[str] = Field(
         default_factory=list,
         description="the add-ons of its coding agent the worker showed, read-only, when its kind asked: each a path of the worker's host",

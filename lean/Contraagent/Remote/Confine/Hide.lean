@@ -9,7 +9,10 @@ Of a plan that `compile` made, and of the paths of the worker's host a kind name
 
 * `Plan.hide_never_shown`: a path the kind hides is never shown, whatever the values of the task
   call: no mount shows it, a process may neither read nor write it, and the Landlock rules alone
-  refuse both. A value of the task call never decides whether a hidden path is shown.
+  refuse both. The rule is stated over the declaration's templates (`clearOfHide`): for any
+  values, a path the kind shows as it is lies in no hidden path, and each hole is one the
+  declaration made, a hidden path and the value of one field (`fillHoles_clear`). A value of the
+  task call never decides whether a hidden path is shown.
 * `Plan.hide_unread`: a path under a hidden one and in no hole is never readable either, by the
   mounts and by the Landlock rules alone (a rule that lets a process list a directory above it
   lets it read no file); `Plan.hide_shows_only_holes`: under a hidden path a launch reads only in
@@ -17,8 +20,10 @@ Of a plan that `compile` made, and of the paths of the worker's host a kind name
 * `listing_leads`, `Plan.hide_listing`: a directory bubblewrap makes names only what lies on the
   way to a mount; in a hidden one, only a hole. Names are kept apart by the mounts: Landlock lets
   a process list beneath a directory it may list, hidden paths among them (`Plan.lists_beneath`).
-* `Plan.hidden_file_unread`: with a path of the host naming its file alone (H7), no path that
-  names a hidden file is readable.
+* `Plan.hide_unread` also: no path of the host that names a hidden file is readable, by its
+  device and inode as the worker's walk found it, with the kind's mounts made from the files the
+  walk identified (H5), each path below a shown one naming its file alone (H7) and no shown path
+  or directory above one being a hidden file (H8).
 * `throughNoLink_resolved`, `fill_resolved_within`: a placeholder's value never names a path
   outside its declared parent: the worker shows a path filled in from a template only when it
   passes through no symbolic link below the path of its `read` or `offer` that holds it, and then
@@ -127,18 +132,38 @@ theorem Plan.unread_of {f : List Mechanism} {i : ConfineInput} {pl : Plan} (ok :
 /-- A path the kind hides, and any path under it in no hole, is never readable: the confinement
 lets the launch read nothing there, no mount shows it, a process may neither read nor write it,
 and the Landlock rules alone refuse both. A rule that lets a process list a directory above it
-lets it read no file there. -/
+lets it read no file there. Nor is any other path of the host that names a hidden file readable,
+with the mounts of the kind made from the files the worker identified (H5), each path below a
+shown one naming its file alone (H7) and no shown path or directory above one being a hidden
+file (H8): `file` is a path's device and inode as the worker's walk found it. -/
 theorem Plan.hide_unread {f : List Mechanism} {i : ConfineInput} {pl : Plan} (ok : compile f i = .ok pl)
+    {file : HostPath → Nat} (h7 : OnePathPerFile file i) (h8 : ShownApartByFile file i)
     {p : HostPath} (hid : hiddenAt i.hide i.holes p = true) :
-    i.reads p = false ∧ view pl.binds p = none ∧ (∀ w, pl.allows ⟨p, w⟩ = false) ∧
-      ∀ w, layerAllows pl.rules ⟨p, w⟩ = false := by
+    (i.reads p = false ∧ view pl.binds p = none ∧ (∀ w, pl.allows ⟨p, w⟩ = false) ∧
+        ∀ w, layerAllows pl.rules ⟨p, w⟩ = false) ∧
+      ∀ q, file q = file p → i.reads q = false := by
   obtain ⟨⟨e, em, ep⟩, unholed⟩ := hiddenAt_witness hid
-  exact Plan.unread_of ok em ep unholed
+  refine ⟨Plan.unread_of ok em ep unholed, fun q same => ?_⟩
+  rw [Bool.eq_false_iff]
+  intro r
+  obtain ⟨s, sm, sq⟩ := List.any_eq_true.mp r
+  have sq := prefix_iff.mp sq
+  have shownQ : hiddenAt i.hide i.holes q = false := by
+    rw [Bool.eq_false_iff]
+    intro hq
+    obtain ⟨⟨e', em', eq'⟩, unholed'⟩ := hiddenAt_witness hq
+    rw [(Plan.unread_of ok em' eq' unholed').1] at r
+    cases r
+  by_cases at_s : q = s
+  · subst at_s
+    exact h8 q sm q (List.prefix_refl q) shownQ p hid same
+  · rw [h7 s sm q sq at_s p same.symm hid] at shownQ
+    cases shownQ
 
-/-- A path the kind hides is never shown, whatever the values of the task call: no hole lies at
-it or above it in a plan that is made (each hole is one entry below a hidden path and no path the
-kind shows holds a hidden one), and it is unread, by the mounts and by the Landlock rules alone. -/
-theorem Plan.hide_never_shown {f : List Mechanism} {i : ConfineInput} {pl : Plan} (ok : compile f i = .ok pl)
+/-- A path the kind hides is unread under a plan that is made: no hole lies at it or above it (each
+hole is one entry below a hidden path and no path the kind shows holds a hidden one), and the
+mounts and the Landlock rules alone refuse it. -/
+theorem Plan.hidden_unshown {f : List Mechanism} {i : ConfineInput} {pl : Plan} (ok : compile f i = .ok pl)
     {h : HostPath} (hm : h ∈ i.hide) :
     i.reads h = false ∧ view pl.binds h = none ∧ (∀ w, pl.allows ⟨h, w⟩ = false) ∧
       ∀ w, layerAllows pl.rules ⟨h, w⟩ = false := by
@@ -178,6 +203,23 @@ theorem Plan.hide_never_shown {f : List Mechanism} {i : ConfineInput} {pl : Plan
     · exact entriesNot _ (proc_entry i) cov
     · exact entriesNot _ (dev_entry i) cov
     · cases right
+
+/-- A path the kind hides is never shown, whatever the values of the task call. The rule is over
+the declaration's templates (`clearOfHide`, which building a `Confinement` checks): for any
+values, each path of the host its `read` shows as it is lies in no hidden path, and the worker
+takes as holes only the holes `fill_confinement` made of the declaration (`fillHoles`), each a
+hidden path and the value of one field of a template that is that hidden path and that field. A
+plan made of them leaves the hidden path unread: no mount shows it, a process may neither read
+nor write it, and the Landlock rules alone refuse both. -/
+theorem Plan.hide_never_shown {read : List Template} {hide : List HostPath}
+    (rule : read.all (clearOfHide hide false) = true) {v : Field → String} {shown holes : List HostPath}
+    (filled : fillHoles v hide read = some (shown, holes)) {f : List Mechanism} {i : ConfineInput} {pl : Plan}
+    (hi : i.hide = hide) (ho : i.holes = holes) (ok : compile f i = .ok pl) {h : HostPath} (hm : h ∈ hide) :
+    (i.reads h = false ∧ view pl.binds h = none ∧ (∀ w, pl.allows ⟨h, w⟩ = false) ∧
+        ∀ w, layerAllows pl.rules ⟨h, w⟩ = false) ∧
+      (∀ p ∈ shown, ∀ e ∈ hide, ¬ e <+: p) ∧
+      ∀ o ∈ i.holes, ∃ e ∈ hide, ∃ t ∈ read, t.holeOf e = true ∧ ∃ fld, o = e ++ [v fld] :=
+  ⟨Plan.hidden_unshown ok (hi ▸ hm), (fillHoles_clear rule filled).1, ho ▸ (fillHoles_clear rule filled).2⟩
 
 /-- Under a hidden path a launch reads only in its holes: a path under a hidden one that the
 confinement lets the launch read lies under a hole, and a hole is one entry below a hidden path. -/
@@ -251,14 +293,6 @@ theorem Plan.lists_beneath {f : List Mechanism} {i : ConfineInput} {pl : Plan} (
   obtain ⟨_, _, rfl⟩ := compile_ok ok
   refine ⟨List.any_eq_true.mpr ⟨⟨d, .list⟩, ?_, prefix_iff.mpr dp⟩, fun w => rfl⟩
   simp [ConfineInput.plan, ConfineInput.rules, dm]
-
-/-- With a path of the host naming its file alone (H7), no path that names a hidden file is
-readable: the mounts and the Landlock rules alone refuse it. -/
-theorem Plan.hidden_file_unread {f : List Mechanism} {i : ConfineInput} {pl : Plan} (ok : compile f i = .ok pl)
-    {file : HostPath → Nat} (h7 : OnePathPerFile file i) {p q : HostPath} (hid : hiddenAt i.hide i.holes p = true)
-    (same : file p = file q) (w : Bool) : pl.allows ⟨q, w⟩ = false ∧ layerAllows pl.rules ⟨q, w⟩ = false :=
-  have := Plan.hide_unread ok (h7 p q same hid)
-  ⟨this.2.2.1 w, this.2.2.2 w⟩
 
 /-- What a path that passes through no link gives: its resolved path, which is, for each path of
 the worker's `read` or `offer` that holds it as written, that path resolved followed by the rest

@@ -41,7 +41,7 @@ from contraagent._internal.remote.confine import (
     host_path,
     render_path,
 )
-from contraagent._internal.remote.confined import refusal
+from contraagent._internal.remote.confined import hold, refusal
 from contraagent._internal.remote.egress import Egress, own_addresses
 
 #: How long the whole canary may take, in seconds.
@@ -180,6 +180,9 @@ def _run(plan: Plan, given: ConfineInput, executable: str, host: bwrap.Host, rea
 def _probe(
     plan: Plan, given: ConfineInput, executable: str, host: bwrap.Host, read_only: Path, before: str, worker: int, tree: HostPath
 ) -> Canary:
+    held = hold(given.kind_read)  # the kind's paths, from descriptors as a launch's: bubblewrap must take --ro-bind-fd
+    if isinstance(held, str):
+        return Canary((), f"its paths cannot be held: {held}")
     copy = Path(render_path(given.copy))
     gate = Egress(Path(render_path(given.egress())), plan.names, own_addresses(), itself=CANARY_NAME)
     gate.start()
@@ -208,9 +211,10 @@ def _probe(
     }
     started = bwrap.command(
         executable,
-        bwrap.arguments(plan),
+        bwrap.arguments(plan, held.fds),
         bwrap.spec(plan, given.state, given.egress(), given.port),
         [sys.executable, "-I", "-S", str(PROGRAM), json.dumps(spec)],
+        tuple(held.fds.values()),
     )
     try:
         proc = subprocess.Popen(

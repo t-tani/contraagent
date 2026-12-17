@@ -56,7 +56,7 @@ from contraagent._internal.execution.changes import covered, excluded
 from contraagent._internal.platform import envvars
 from contraagent._internal.remote import frames
 from contraagent._internal.remote.client import Outcome, Reported, WorkerClient
-from contraagent._internal.remote.confine import read_patterns, sends
+from contraagent._internal.remote.confine import Shipped, frame, read_patterns, ships
 from contraagent._internal.remote.mirror import Change, IntoGit, Mirror, Refused, Written, declared_by
 from contraagent._internal.remote.requests import Replies
 from contraagent._internal.runs.times import now_iso
@@ -130,11 +130,12 @@ class RemoteBackend(Backend):
     ask as `inner` does, but for what only a launch on the worker's host can tell: the account a
     credential bills (unknown here) and the utilization read before a launch (none)."""
 
-    def __init__(self, inner: Backend, worker: WorkerClient, exclude: Sequence[str] = ()) -> None:
+    def __init__(self, inner: Backend, worker: WorkerClient, exclude: Sequence[str] = (), leave: Sequence[Path] = ()) -> None:
         super().__init__(inner.binary, inner._base_env)
         self.inner = inner
         self.worker = worker
         self.exclude = tuple(exclude)
+        self.leave = tuple(leave)
         self.name = inner.name
         for attr in _CAPABILITIES:
             setattr(self, attr, getattr(inner, attr))
@@ -217,9 +218,10 @@ class RemoteBackend(Backend):
 
         def build(root: str, put: Callable[[bytes], str]) -> dict[str, Any]:
             copy = _Copy(launch, call, root)
-            fields = _frame(launch, call, copy, put, returns, self.inner.name)
-            if fresh:  # the copy is made now: of the working directory as it is
-                before = _ship_tree(launch, copy, put, fields["files"], self.exclude)
+            left = _Left(launch, self.leave)
+            tree = _tree(launch, self.exclude, left) if fresh else []  # the copy is made now: of the working directory as it is
+            fields, before = _frame(launch, call, copy, put, returns, self.inner.name, tree, left)
+            if fresh:
                 self._mirror.begin(workspace, before.get)
             return fields
 
@@ -307,39 +309,70 @@ class RemoteBackend(Backend):
 
 
 def _frame(
-    launch: Launch, call: Path | None, copy: _Copy, put: Callable[[bytes], str], returns: dict[str, Path], agent: str
-) -> dict[str, Any]:
-    """The launch frame's fields for the copy `copy`: the files the launch needs, by content
-    (`put`), the launch as the worker runs it, and the files to bring back (`returns`)."""
-    files: list[list[Any]] = []
+    launch: Launch,
+    call: Path | None,
+    copy: _Copy,
+    put: Callable[[bytes], str],
+    returns: dict[str, Path],
+    agent: str,
+    tree: Sequence[tuple[str, Path]],
+    left: Callable[[str], bool] = lambda source: False,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """The launch frame's fields for the copy `copy`: the files the launch needs and those of the
+    working directory (`tree`, by their path relative to it), by content (`put`), the launch as
+    the worker runs it, and the files to bring back (`returns`); and each file of the working
+    directory the copy holds, by its digest (what the copy was made of). No copy holds a file
+    `left` leaves out (`_Left`); for a confined launch, every file passes `confine.frame`, and an
+    output file it would not ship is not brought back."""
+    confined = launch.confinement
+    needed: dict[str, tuple[Path, str | None]] = {}  # by its place in the copy: the file and the text it is sent as
 
-    def ship(local: Path, text: str | None = None) -> None:
-        data = text.encode("utf-8") if text is not None else local.read_bytes()
-        mode = local.stat().st_mode & 0o777 if local.exists() else 0o600
-        files.append([copy.rel(local), put(data), mode])
+    def need(local: Path, text: str | None = None) -> None:
+        needed.setdefault(copy.rel(local), (local, text))
 
     for d in launch.plugin_dirs:
         for f in sorted(Path(d).rglob("*")):
             if f.is_file():
-                ship(f)
+                need(f)
     named = [Path(p) for p in (launch.settings, launch.mcp_config) if p and Path(p).is_file()]
     for f in [*named, *(Path(p) for p in launch.context_files)]:
         if not any(copy.rel(f).startswith(f"plugins/{i}/") for i in range(len(launch.plugin_dirs))):
-            ship(f)
+            need(f)
     if call is not None:
-        ship(call, copy.text(call.read_text(encoding="utf-8")))
+        need(call, copy.text(call.read_text(encoding="utf-8")))
         record = CallFile.read(call)
         for given in input_files_of(record.params):
             path = Path(given["path"])
             local = path if path.is_absolute() else Path(launch.cwd) / path
             if local.is_file():
-                ship(local)
+                need(local)
         if record.output is not None:
             output = Path(record.output.path)
             if output.is_file():
-                ship(output)
-            if record.output.from_ == "file":
+                need(output)
+            if record.output.from_ == "file" and (confined is None or ships(left, Shipped(copy.rel(output), _real(output)))):
                 returns[copy.rel(output)] = output
+    walked = [(rel, Shipped(copy.rel(local), _real(local))) for rel, local in tree]
+    candidates = [Shipped(at, _real(local)) for at, (local, _) in needed.items()]
+    if confined is None:
+        chosen = [f for f in (*candidates, *(s for _, s in walked)) if not left(f.source)]
+        of_tree = [(rel, s) for rel, s in walked if not left(s.source)]
+    else:
+        reads = covered(read_patterns(confined))
+        chosen = frame(reads, lambda rel: False, left, confined, walked, candidates)
+        kept = set(frame(reads, lambda rel: False, left, confined, walked, ()))
+        of_tree = [(rel, s) for rel, s in walked if s in kept]
+    local = {**{copy.rel(path): path for _, path in tree}, **{at: path for at, (path, _) in needed.items()}}
+    digests: dict[str, str] = {}
+    files: list[list[Any]] = []
+    for f in chosen:
+        if f.copy in digests:
+            continue  # an input file under the working directory: in the frame already
+        text = needed[f.copy][1] if f.copy in needed else None
+        path = local[f.copy]
+        digests[f.copy] = put(text.encode("utf-8") if text is not None else path.read_bytes())
+        files.append([f.copy, digests[f.copy], path.stat().st_mode & 0o777 if path.exists() else 0o600])
+    before = {rel: digests[s.copy] for rel, s in of_tree}
     env = {k: copy.text(v) for k, v in launch.env.items() if k not in (envvars.PYTHON, envvars.BASH)}
     remote = dataclasses.replace(
         launch,
@@ -355,7 +388,7 @@ def _frame(
         stream_path=None,
         env=env,
     )
-    return {
+    fields = {
         "agent": agent,
         "fresh": launch.resume is None,
         "launch": frames.launch_to_json(remote),
@@ -364,6 +397,7 @@ def _frame(
         "dirs": ["cwd", "out", "calls", *(f"roots/{i}" for i in range(len(launch.input_roots))), "session"],
         **({"origin": Path(launch.cwd).resolve().as_posix()} if launch.confinement is not None else {}),
     }
+    return fields, before
 
 
 def _bring_back(local: Path, data: bytes | None) -> None:
@@ -377,40 +411,78 @@ def _bring_back(local: Path, data: bytes | None) -> None:
     os.replace(tmp, local)
 
 
-def _ship_tree(launch: Launch, copy: _Copy, put: Callable[[bytes], str], files: list[list[Any]], exclude: Sequence[str]) -> dict[str, str]:
-    """Put the task's working directory in the copy: each of its files but those `exclude` leaves
-    out, the run's own directory (which holds `out/`, sent apart) and symbolic links; for a
-    confined launch, only those its confinement shows (`sends`). Returns
-    each file's digest by its path relative to the working directory: what the copy was made of."""
+class _Left:
+    """What no copy of a launch holds, found by device and inode on the run's host, not by name:
+    the config file the run was started with, and the runs directory (`leave`: either, as the
+    pipeline gives them), every run's directory in it, its transcripts, journals and outputs, but
+    a file the launch needs from its own run's directory (`out/`, `calls/`: its call file, its
+    output and the outputs it is given), which the run sends apart. Called with a path of the
+    run's host, it says whether the file there is left out."""
+
+    def __init__(self, launch: Launch, leave: Sequence[Path]) -> None:
+        self.ids = {i for i in map(_file_id, leave) if i is not None}
+        own = launch.out_dir.parent if launch.out_dir is not None else None
+        self.own = _file_id(own) if own is not None else None
+        self.seen: dict[str, str] = {}  # a directory's path: "left", "own" (its own run's) or ""
+
+    def __call__(self, source: str) -> bool:
+        if not self.ids:
+            return False
+        path = Path(source)
+        if _file_id(path) in self.ids:
+            return True
+        for above in path.parents:
+            text = above.as_posix()
+            if text not in self.seen:
+                ident = _file_id(above)
+                self.seen[text] = "left" if ident in self.ids else "own" if ident is not None and ident == self.own else ""
+            if self.seen[text]:
+                return self.seen[text] == "left"
+        return False
+
+    def directory(self, path: Path) -> bool:
+        """Whether the walk of the working directory leaves a directory out whole: the runs
+        directory, or its own run's directory, which holds `out/`, sent apart."""
+        ident = _file_id(path)
+        return ident is not None and (ident in self.ids or ident == self.own)
+
+
+def _file_id(path: Path) -> tuple[int, int] | None:
+    """A file's device and inode, every link followed; None when there is none."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino
+
+
+def _tree(launch: Launch, exclude: Sequence[str], left: _Left | None = None) -> list[tuple[str, Path]]:
+    """The files of the task's working directory a copy may be made of, each by its path relative
+    to it: each of its files but those `exclude` leaves out, the runs directory and the run's own
+    directory (`_Left.directory`: `out/` is sent apart) and symbolic links. `_frame` picks among
+    them."""
     cwd = Path(launch.cwd)
     leave = [f"!{p}" for p in exclude]
-    runs = [Path(d).resolve() for d in (launch.out_dir.parent if launch.out_dir is not None else None,) if d is not None]
-    shown = launch.confinement
-    reads = covered(read_patterns(shown) if shown is not None else ())
-    sent = {str(f[0]) for f in files}
-    before: dict[str, str] = {}
+    left = left if left is not None else _Left(launch, ())
+    out: list[tuple[str, Path]] = []
     for top, dirs, names in os.walk(cwd):
         here = Path(top)
         dirs[:] = [
             d
             for d in sorted(dirs)
-            if not (here / d).is_symlink()
-            and (here / d).resolve() not in runs
-            and not excluded(leave, (here / d).relative_to(cwd).as_posix())
+            if not (here / d).is_symlink() and not left.directory(here / d) and not excluded(leave, (here / d).relative_to(cwd).as_posix())
         ]
         for name in sorted(names):
             path = here / name
             rel = path.relative_to(cwd).as_posix()
-            if path.is_symlink() or not path.is_file() or excluded(leave, rel):
-                continue
-            if shown is not None and not sends(reads, lambda rel: False, shown, (), rel):
-                continue  # a file the confinement hides does not leave this host
-            data = path.read_bytes()
-            sha = put(data)
-            if copy.rel(path) not in sent:  # an input file under it is in the frame already
-                files.append([copy.rel(path), sha, path.stat().st_mode & 0o777])
-            before[rel] = sha
-    return before
+            if not path.is_symlink() and path.is_file() and not excluded(leave, rel):
+                out.append((rel, path))
+    return out
+
+
+def _real(path: Path) -> str:
+    """A path of the run's host with every symbolic link followed: where the run reads it from."""
+    return Path(os.path.realpath(path)).as_posix()
 
 
 def _digest(cwd: Path, path: str) -> str | None:

@@ -317,4 +317,40 @@ def fillPath (v : Field → String) (t : Template) : Option (List String) :=
 def Template.parent (t : Template) : List String :=
   (t.takeWhile (·.all Piece.literal)).map (fillSegment fun _ => "")
 
+/-- Whether a template names no field: a whole path. -/
+def Template.whole (t : Template) : Bool :=
+  t.all (·.all Piece.literal)
+
+/-- `is_hole(template, hidden)`: whether a path of a confinement's `read` is a hole of a hidden
+path `h`: the hidden path, then one segment that is exactly a field
+(`/srv/project/sessions/{unit}`). -/
+def Template.holeOf (h : List String) (t : Template) : Bool :=
+  t.parent == h && t.length == h.length + 1 &&
+    match t.getLast? with
+    | some [.field _] => true
+    | _ => false
+
+/-- `clear_of_hide(path, hide, mount)`: whether a path of the worker's host that a confinement
+shows (of its `read`, or a mount's when `mount`) keeps clear of every hidden path (`hide`),
+whatever the values of a task call: a whole path lies in no hidden path, and a mount's holds none
+either (a mount shows its path whole; a path of `read` that holds one is shown entry by entry); a
+path with a field has its declared parent apart from every hidden path, but for a path of `read`
+that is a hole of a hidden path that holds no other. -/
+def clearOfHide (hide : List (List String)) (mount : Bool) (t : Template) : Bool :=
+  hide.all fun h =>
+    if t.whole then !h.isPrefixOf t.parent && (!mount || !t.parent.isPrefixOf h)
+    else (!h.isPrefixOf t.parent && !t.parent.isPrefixOf h) ||
+      (!mount && t.holeOf h && hide.all fun o => o == h || !h.isPrefixOf o)
+
+/-- What `fill_confinement` makes of the paths of the worker's host a confinement's `read` shows
+(`read`), for a task call's values (`v`): each filled in (`fillPath`), those shown as they are
+apart from its holes (`Template.holeOf` a hidden path), which it moves to `holes`; `none` when a
+value does not fit. -/
+def fillHoles (v : Field → String) (hide : List (List String)) : List Template → Option (List (List String) × List (List String))
+  | [] => some ([], [])
+  | t :: rest =>
+    match fillPath v t, fillHoles v hide rest with
+    | some p, some (shown, holes) => if hide.any (t.holeOf ·) then some (shown, p :: holes) else some (p :: shown, holes)
+    | _, _ => none
+
 end Contraagent

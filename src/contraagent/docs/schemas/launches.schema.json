@@ -62,6 +62,14 @@
           "title": "Hide",
           "type": "array"
         },
+        "holes": {
+          "description": "the holes of the task call, filled in: each a hidden path and one name, shown all the same",
+          "items": {
+            "type": "string"
+          },
+          "title": "Holes",
+          "type": "array"
+        },
         "add_ons": {
           "description": "the add-ons of its coding agent the worker showed, read-only, when its kind asked: each a path of the worker's host",
           "items": {

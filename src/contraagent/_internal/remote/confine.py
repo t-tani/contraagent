@@ -1054,24 +1054,59 @@ def under_dir(directory: str, path: str) -> bool:
     return rel_segments(path)[: len(d)] == d
 
 
-def sends(read_matches: Callable[[str], bool], excluded: Callable[[str], bool], c: Confinement, needed: Collection[str], path: str) -> bool:
+def sends(read_matches: Callable[[str], bool], excluded: Callable[[str], bool], c: Confinement, path: str) -> bool:
     """Whether the run sends a worker a file of the working directory (`path`, relative) for a
     launch of a confined kind: never one in a git directory (`git_path`), whose hooks and config
     would run outside the confinement and whose config may hold a token; else one that a `read`
     pattern matches (`read_matches`) or that is under a `write` directory, and that the worker's
-    `exclude` does not leave out (`excluded`); or one the launch needs (the call file, the input
-    files it names, the plugin and the settings)."""
+    `exclude` does not leave out (`excluded`)."""
     if git_path(path):
         return False
-    return ((read_matches(path) or any(under_dir(w, path) for w in c.write)) and not excluded(path)) or path in needed
+    return (read_matches(path) or any(under_dir(w, path) for w in c.write)) and not excluded(path)
 
 
 def copy_of[T](
-    read_matches: Callable[[str], bool], excluded: Callable[[str], bool], c: Confinement, needed: Collection[str], files: Mapping[str, T]
+    read_matches: Callable[[str], bool], excluded: Callable[[str], bool], c: Confinement, files: Mapping[str, T]
 ) -> dict[str, T]:
     """The working directory (`files`, by relative path) as the run sends it: the files it
     sends, and no other."""
-    return {path: data for path, data in files.items() if sends(read_matches, excluded, c, needed, path)}
+    return {path: data for path, data in files.items() if sends(read_matches, excluded, c, path)}
+
+
+@dataclass(frozen=True)
+class Shipped:
+    """A file the run would put in a confined launch's copy: its place in the copy, relative to
+    the copy's root (`cwd/src/a.py`, `plugins/0/agents/a.md`), and its path on the run's host with
+    every link followed, from which the run reads it."""
+
+    copy: str
+    source: str
+
+
+def ships(left: Callable[[str], bool], f: Shipped) -> bool:
+    """Whether the run puts a file in a confined launch's copy: never one whose place in the copy
+    or whose path on the run's host goes into a git directory (`git_path`), whose hooks and config
+    would run outside the confinement and whose config may hold a token; nor one the run leaves
+    out of every copy (`left`: the config file the run was started with, and a file under the
+    runs directory but the run's own directory, each found by its device and inode)."""
+    return not git_path(f.copy) and not git_path(f.source) and not left(f.source)
+
+
+def frame(
+    read_matches: Callable[[str], bool],
+    excluded: Callable[[str], bool],
+    left: Callable[[str], bool],
+    c: Confinement,
+    tree: Sequence[tuple[str, Shipped]],
+    needed: Sequence[Shipped],
+) -> list[Shipped]:
+    """The files of a confined launch's copy, as the run puts them in it, in order: the files the
+    launch needs (`needed`: the call file, its input and output files, the files of its plugin
+    directories, its settings and its context files), then the files of the working directory that
+    `sends` lets through (`tree`, each by its path relative to the working directory), each only
+    when `ships` lets it through (`left`: what the run leaves out of every copy). Every file of the
+    copy passes `ships` here, and no file reaches the copy another way."""
+    return [f for f in (*needed, *(s for rel, s in tree if sends(read_matches, excluded, c, rel))) if ships(left, f)]
 
 
 # --- what `contraagent check` and the run's start refuse ---------------------------------------
@@ -1143,12 +1178,12 @@ def read_patterns(c: Confinement) -> tuple[str, ...]:
 def names_git(c: Confinement) -> str | None:
     """The first path of a confinement that names a git directory in a segment (`git_name`, in any
     form some host reads as `.git`): a pattern of `read` that covers paths, a path of the host
-    `read` or a mount shows, or a `write` directory, as the task call fills them in; a hidden one
+    `read`, a hole or a mount shows, or a `write` directory, as the task call fills them in; a hidden one
     may. None when none does. No launch sees or writes a git directory by a path its confinement
     names: its hooks and config would run outside the confinement, and its config may hold a
     token."""
     covering = [r for r in c.read if not r.startswith("!")]
-    paths = (*covering, *c.mount.values(), *c.write)
+    paths = (*covering, *c.holes, *c.mount.values(), *c.write)
     return next((p for p in paths if any(git_name(seg) for seg in rel_segments(p.replace("\\", "/")))), None)
 
 

@@ -1,5 +1,7 @@
 """The inner program of a confined launch: bubblewrap runs it first, inside, and it starts the
-coding agent once the confinement holds (`python -I enter.py SPEC COMMAND...`).
+coding agent once the confinement holds (`python -I enter.py FD COMMAND...`, its spec on the
+descriptor FD, which it reads whole and closes: a spec of many rules passes the 128 KiB Linux
+allows one argument).
 
 It sets `no_new_privs`, applies the plan's Landlock rules (ABI 2 at least: below it, a rename
 across directories is refused and git breaks), installs the seccomp filter that refuses the plan's
@@ -14,7 +16,7 @@ tell a launch that ran confined from one whose confinement did not start.
 It is a script, run by its path with `-I`: it imports the standard library alone, so it runs
 with the worker's Python inside the confinement whatever contraagent's dependencies need.
 
-SPEC is JSON: `rules` (`[path, right]` of each Landlock rule, the right `read`, `write` or `list`:
+The spec is JSON: `rules` (`[path, right]` of each Landlock rule, the right `read`, `write` or `list`:
 list directories and read no file), `refused` (system call names),
 `socket` and `port` (the relay's ends), `env` (`names`, and `digest`: the SHA-256 of the
 variables as `env_digest` writes them) and `mark` (the file of the mark).
@@ -348,10 +350,21 @@ def _mark(spec: dict, text: str) -> None:
         pass
 
 
+def _spec(fd: int) -> bytes:
+    """The spec `bwrap.command` put on a descriptor, read whole; the descriptor is closed."""
+    parts = []
+    try:
+        while chunk := os.read(fd, 1 << 16):
+            parts.append(chunk)
+    finally:
+        os.close(fd)
+    return b"".join(parts)
+
+
 def main(argv: list[str]) -> int:
     spec: dict = {}
     try:
-        spec = json.loads(argv[0])
+        spec = json.loads(_spec(int(argv[0])))
         enter(spec, argv[1:])
     except (Refused, ValueError, KeyError, TypeError, IndexError, OSError) as exc:
         reason = f"failed: {exc}"

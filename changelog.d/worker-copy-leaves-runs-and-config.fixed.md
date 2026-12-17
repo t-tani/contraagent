@@ -1,0 +1,1 @@
+A worker's copy of the working directory no longer holds the runs directory or the config file the run was started with, when they lie in the working directory: another run's transcripts, journals and outputs, and the config, stayed out only for the run's own directory before. The run finds both by device and inode, so another name or a link leaves them out too.

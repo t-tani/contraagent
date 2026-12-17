@@ -27,8 +27,8 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, RoutingError, agent_task
-from contraagent._internal.backends.launch import Confinement, Needs
+from contraagent import InputFile, Pipeline, PipelineConfig, RoutingError, agent_task
+from contraagent._internal.backends.launch import Confinement, Launch, Needs, fill_confinement
 from contraagent._internal.cli import main
 from contraagent._internal.remote import bwrap, canary, confine, confined, enter
 from contraagent._internal.remote.confine import CANARY_NAME, Bwrap, ConfineInput, Hello, Mode, Plan
@@ -133,9 +133,10 @@ def test_the_options_and_their_secrets_reach_bubblewrap_on_a_descriptor_not_its_
         assert started.argv[1:3] == ["--args", str(started.fds[0])]
         options = os.read(started.fds[0], 1 << 20).split(b"\0")
         assert b"secret" in options
+        assert started.argv[started.argv.index("-S") + 2] == str(started.fds[1])  # enter.py's spec is on a descriptor too
+        inner = json.loads(enter._spec(started.fds[1]))
     finally:
         os.close(started.fds[0])
-    inner = json.loads(started.argv[started.argv.index("-S") + 2])
     assert inner["env"]["digest"] == enter.env_digest(dict(plan.env)) and "secret" not in json.dumps(inner)
     assert inner["refused"] == list(confine.REFUSED_CALLS)
 
@@ -257,7 +258,7 @@ def test_the_canary_passes_on_this_host(outside_tmp: Path):
 )
 def test_the_canary_fails_when_a_mechanism_is_left_out(outside_tmp: Path, monkeypatch: pytest.MonkeyPatch, left_out: str, item: int):
     arguments = bwrap.arguments
-    monkeypatch.setattr(bwrap, "arguments", lambda plan: [a for a in arguments(plan) if a != left_out])
+    monkeypatch.setattr(bwrap, "arguments", lambda plan, held=None: [a for a in arguments(plan, held) if a != left_out])
     records = outside_tmp / "records.json"
     records.write_text("{}")
     ran = canary.run(outside_tmp, records, str(shutil.which("bwrap")), bwrap.host())
@@ -543,7 +544,7 @@ def test_one_declaration_confines_each_task_to_its_own_session_and_an_editable_p
         for process in ("own", "child"):
             assert {k: getattr(got[unit], process)[k] for k in expected} == expected, (unit, process)
         assert other not in got[unit].own["sessions"]
-    filled = {row["confinement"]["read"][1] for row in rows if row.get("confinement")}
+    filled = {row["confinement"]["holes"][0] for row in rows if row.get("confinement")}
     assert filled == {f"{project}/sessions/s1", f"{project}/sessions/s2"}
     assert all(row["confinement"]["hide"] == shown["hide"] for row in rows if row.get("confinement"))
 
@@ -573,6 +574,142 @@ def test_a_unit_named_dot_git_never_reaches_a_launch_and_the_run_s_git_directory
     assert [r["label"] for r in rows] == ["fix-notes"]
     copies = list((outside_tmp / "contraagent" / "workers").rglob("config"))
     assert not [c for c in copies if "c2VjcmV0LXRva2Vu" in c.read_text(errors="replace")]
+
+
+class _Noted(BaseModel):
+    note: InputFile
+
+
+@needs_bwrap
+def test_no_file_in_a_git_directory_reaches_a_confined_launch_s_copy_by_any_way_the_run_ships(tmp_path: Path, outside_tmp: Path):
+    """Every file a confined launch's copy holds passes one refusal (`confine.frame`): an input
+    file in the run's git directory (`InputFile(".git/config")`, a path an earlier task's output
+    could give the flow) and a plugin directory that is a git checkout, its remote's token in its
+    config, reach no copy, and the launch runs without them."""
+    from contraagent.plugins import new_plugin
+
+    pipeline, project = _pipeline(tmp_path, outside_tmp, confinement={"read": ["docs/**"], "write": ["src"]})
+    subprocess.run(["git", "init", "-q", str(project)], check=True)
+    subprocess.run(["git", "-C", str(project), "config", "http.extraheader", "AUTHORIZATION: basic c2VjcmV0LXRva2Vu"], check=True)
+    plug = tmp_path / "plug"
+    new_plugin(plug)
+    subprocess.run(["git", "init", "-q", str(plug)], check=True)
+    remote = "https://x-access-token:dG9rZW4tb2YtcGx1Zw@example.invalid/p.git"
+    subprocess.run(["git", "-C", str(plug), "remote", "add", "origin", remote], check=True)
+    fix = agent_task("fix", params=_Noted, plugin=plug, output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
+
+    async def flow():
+        await fix("a", _Noted(note=InputFile(".git/config")))
+
+    report = pipeline.run(flow)
+    assert report.ok, report.summary
+    copies = [f for f in (outside_tmp / "contraagent" / "workers").rglob("*") if f.is_file()]
+    assert copies and not [f for f in copies if any(t in f.read_bytes() for t in (b"c2VjcmV0LXRva2Vu", b"dG9rZW4tb2YtcGx1Zw"))]
+    assert not [f for f in copies if any(confine.git_name(seg) for seg in f.relative_to(outside_tmp).parts)]
+
+
+def _toml(table: dict, at: str = "") -> str:
+    """A config's tables as TOML: its values (strings, numbers and lists of them) as JSON writes
+    them, and each table under its own header."""
+    lines = [f"{k} = {json.dumps(v)}" for k, v in table.items() if not isinstance(v, dict)]
+    head = [f"[{at}]"] if at and lines else []
+    return "\n".join([*head, *lines, ""]) + "".join(_toml(v, f"{at}.{k}" if at else k) for k, v in table.items() if isinstance(v, dict))
+
+
+@needs_bwrap
+def test_no_worker_s_copy_holds_the_runs_directory_or_the_config_file_found_by_identity(tmp_path: Path, outside_tmp: Path):
+    """A runs directory and a config file inside the working directory, the config also through a
+    link, reach no worker's copy, though the kind's `read` shows every file: not another run's
+    transcripts, journal and outputs, nor the config. The launch still gets its own call file and
+    runs.
+    (`_frame` leaves both out of an unconfined launch's copy too: the test below.)"""
+    pipeline, project = _pipeline(tmp_path, outside_tmp, confinement={"read": ["**"], "write": ["src"]})
+    raw = json.loads(json.dumps(pipeline.config.raw))
+    config = project / "settings" / "pipeline-config.toml"
+    config.parent.mkdir()
+    config.write_text("# marker-of-the-config\n" + _toml(raw))
+    (project / "linked.toml").symlink_to(config)
+    runs = project / "records"
+    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    for n in range(2):
+        loaded = PipelineConfig.load(config)
+        again = Pipeline(loaded, runs_dir=runs, backends=StubAgent().backends(), cwd=project, env=pipeline.env, log=lambda line: None)
+
+        async def flow(unit: str = f"u{n}"):
+            await fix(unit)
+
+        report = again.run(flow, run_id=f"r{n}")
+        assert report.ok, report.summary
+    copies = [f for f in (outside_tmp / "contraagent" / "workers").rglob("*") if f.is_file() and not f.is_symlink()]
+    texts = [f.read_bytes() for f in copies]
+    assert copies and not [f for f, t in zip(copies, texts, strict=True) if b"marker-of-the-config" in t]
+    assert not [f for f in copies if f.name in ("journal.jsonl", "launches.jsonl", "run.json") or "transcript" in f.name]
+
+
+def test_a_copy_leaves_out_the_runs_directory_and_the_config_by_device_and_inode(tmp_path: Path):
+    """`_Left` finds the config file under another name (a hard link) and every file of another
+    run of the runs directory, and keeps the launch's own run's files it is sent apart, however
+    often it is asked; the walk of the working directory leaves the runs directory out whole."""
+    from contraagent._internal.remote import backend
+
+    cwd = tmp_path / "w"
+    runs, config = cwd / "records", cwd / "c.toml"
+    own, other = runs / "r1", runs / "r0"
+    for f in (own / "out" / "o.json", own / "calls" / "c.json", other / "out" / "s.json", other / "journal.jsonl", cwd / "a.txt"):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(f.name)
+    config.write_text("[tasks]")
+    os.link(config, cwd / "hard.toml")
+    launch = Launch(prompt="p", cwd=cwd, out_dir=own / "out")
+    left = backend._Left(launch, (runs, config))
+    for _ in range(2):
+        assert left(str(other / "out" / "s.json")) and left(str(cwd / "hard.toml")) and left(str(config))
+        assert not left(str(own / "out" / "o.json")) and not left(str(own / "calls" / "c.json")) and not left(str(cwd / "a.txt"))
+    tree = backend._tree(launch, (), left)
+    assert [rel for rel, _ in tree] == ["a.txt", "c.toml", "hard.toml"]
+    for shown in (Confinement(read=("**",)), None):
+        confined_launch = dataclasses.replace(launch, confinement=shown)
+        fields, _ = backend._frame(
+            confined_launch, None, backend._Copy(confined_launch, None, "/c"), lambda d: d.hex(), {}, "stub", tree, left
+        )
+        assert [f[0] for f in fields["files"]] == ["cwd/a.txt"]
+
+
+def test_the_run_ships_a_confined_launch_no_file_whose_place_or_source_is_in_a_git_directory(tmp_path: Path):
+    """`confine.frame` refuses a file by its place in the copy and by its path on the run's host,
+    every link followed: an input file that is a link into a git directory, a plugin's git
+    directory, a context file in one; the same files reach an unconfined launch's copy."""
+    from contraagent._internal.contracts.calls import CallFile
+    from contraagent._internal.remote import backend
+
+    cwd = tmp_path / "w"
+    (cwd / ".git").mkdir(parents=True)
+    (cwd / ".git" / "config").write_text("token")
+    (cwd / "docs").mkdir()
+    (cwd / "docs" / "a.md").write_text("a")
+    (cwd / "docs" / "linked").symlink_to(cwd / ".git" / "config")
+    plug = tmp_path / "plug"
+    (plug / ".git").mkdir(parents=True)
+    (plug / ".git" / "config").write_text("token")
+    (plug / "agents").mkdir()
+    (plug / "agents" / "a.md").write_text("agent")
+    calls = tmp_path / "run" / "calls"
+    calls.mkdir(parents=True)
+    call = calls / "fix-a.json"
+    params = {"note": {"path": ".git/config", "sha256": "0" * 64}, "linked": {"path": "docs/linked", "sha256": "0" * 64}}
+    CallFile(run="r", key="fix-a", kind="fix", params=params).write(call)
+    base = dict(prompt="p", label="fix-a", cwd=cwd, plugin_dirs=(str(plug),), context_files=(str(plug / ".git" / "config"),))
+    for shown, expect_git in ((Confinement(read=("docs/**",)), False), (None, True)):
+        launch = Launch(**base, confinement=shown)  # type: ignore[arg-type]
+        put: list[bytes] = []
+        copy = backend._Copy(launch, call, "/c")
+        tree = backend._tree(launch, ())
+        fields, before = backend._frame(launch, call, copy, lambda data, put=put: str(put.append(data) or len(put)), {}, "stub", tree)
+        places = [f[0] for f in fields["files"]]
+        assert any(confine.git_path(p) for p in places) is expect_git, places
+        assert (b"token" in put) is expect_git
+        assert "cwd/docs/a.md" in places and "plugins/0/agents/a.md" in places and "calls/fix-a.json" in places
+        assert ("docs/a.md" in before) and (".git/config" in before) is expect_git
 
 
 @needs_bwrap
@@ -636,14 +773,22 @@ def _confined_input(root: Path, **more: object) -> ConfineInput:
     return dataclasses.replace(given, **more)  # ty: ignore[invalid-argument-type]
 
 
-def _inside(given: ConfineInput, argv: list[str], plan: Plan | None = None) -> subprocess.CompletedProcess[str]:
-    """`argv` run under the plan of `given` (or under `plan`), as a confined launch's process is."""
+def _inside(
+    given: ConfineInput, argv: list[str], plan: Plan | None = None, held: confined.Held | None = None
+) -> subprocess.CompletedProcess[str]:
+    """`argv` run under the plan of `given` (or under `plan`), as a confined launch's process is:
+    the kind's paths mounted from the descriptors `held` holds of them, when given."""
     if plan is None:
         made = confine.compile(confine.MECHANISMS, given)
         assert isinstance(made, Plan), made
         plan = made
+    fds = {p: os.dup(fd) for p, fd in (held.fds.items() if held is not None else ())}
     started = bwrap.command(
-        str(shutil.which("bwrap")), bwrap.arguments(plan), bwrap.spec(plan, given.state, given.egress(), given.port), argv
+        str(shutil.which("bwrap")),
+        bwrap.arguments(plan, fds),
+        bwrap.spec(plan, given.state, given.egress(), given.port),
+        argv,
+        tuple(fds.values()),
     )
     try:
         return subprocess.run(started.argv, capture_output=True, text=True, pass_fds=started.fds, timeout=60)
@@ -683,7 +828,7 @@ def test_landlock_alone_lists_beneath_a_listed_directory_and_reads_no_file_there
         (project / rel).parent.mkdir(parents=True, exist_ok=True)
         (project / rel).write_text(rel)
     worker = _hiding_worker(outside_tmp, project)
-    kind = confined.kind_paths(Confinement(read=(str(project), f"{project}/sessions/s1"), hide=(f"{project}/sessions",)), worker)
+    kind = confined.kind_paths(Confinement(read=(str(project),), hide=(f"{project}/sessions",), holes=(f"{project}/sessions/s1",)), worker)
     assert not isinstance(kind, str)
     real = confine.host_path(str(project))
     given = _confined_input(outside_tmp, kind_read=kind.shown, hide=kind.hide, holes=kind.holes)
@@ -718,14 +863,16 @@ def test_a_worker_shows_a_path_but_what_its_kind_hides_and_follows_no_link_on_th
     (project / "sessions" / "s3").symlink_to(project / "sessions" / "s2")
     worker = _hiding_worker(tmp_path, project)
     real = confine.host_path(os.path.realpath(project))
-    c = Confinement(read=(str(project), f"{project}/sessions/s1"), hide=(f"{project}/sessions", f"{project}/secret.txt"))
+    c = Confinement(read=(str(project),), hide=(f"{project}/sessions", f"{project}/secret.txt"), holes=(f"{project}/sessions/s1",))
     found = confined.kind_paths(c, worker)
     assert not isinstance(found, str)
     assert sorted(found.shown) == [(*real, "sessions", "s1"), (*real, "src")]  # no link, nothing hidden
     assert found.hide == ((*real, "sessions"), (*real, "secret.txt")) and found.holes == ((*real, "sessions", "s1"),)
     held = (*found.shown, ("h",))
     assert confined.listable(found.shown, [real], held) == (real, (*real, "sessions"))
-    linked = confined.kind_paths(Confinement(read=(str(project), f"{project}/sessions/s3"), hide=(f"{project}/sessions",)), worker)
+    linked = confined.kind_paths(
+        Confinement(read=(str(project),), hide=(f"{project}/sessions",), holes=(f"{project}/sessions/s3",)), worker
+    )
     assert isinstance(linked, str) and "passes through a symbolic link below the path of this worker's read or offer" in linked
     up = confined.kind_paths(Confinement(read=(f"{project}/sessions/../secret.txt",)), worker)
     assert isinstance(up, str) and "names .." in up
@@ -763,26 +910,53 @@ def test_a_worker_leaves_out_a_hidden_path_by_its_device_and_inode_whatever_the_
     listdir, file_id = os.listdir, confined._file_id
     folded = {"PRIVATE": "private"}
     monkeypatch.setattr(confined.os, "listdir", lambda d: ["PRIVATE" if n == "private" else n for n in listdir(d)])
-    monkeypatch.setattr(confined, "_file_id", lambda p: file_id((*p[:-1], folded.get(p[-1], p[-1]))))
+    monkeypatch.setattr(confined, "_file_id", lambda p: file_id((*p[:-1], folded.get(p[-1], p[-1])) if p else p))
     real = confine.host_path(str(project))
-    shown = confined.assemble([real], [(*real, "private")])
+    hidden = confined.hidden_files([(*real, "private")])
+    assert not isinstance(hidden, str)
+    shown = confined.assemble([real], [(*real, "private")], hidden)
     assert shown == ((*real, "public"),)
     monkeypatch.setattr(confined.os, "listdir", lambda d: [n for n in listdir(d) if n != "private"])
-    missing = confined.assemble([real], [(*real, "private")])
+    missing = confined.assemble([real], [(*real, "private")], hidden)
     assert isinstance(missing, str) and "is not in the listing of the directory that holds it" in missing
 
 
-def test_a_worker_refuses_a_path_shown_in_a_hidden_one_but_a_hole_one_entry_below_it(tmp_path: Path):
-    """The config refuses `P/{unit}/public` beside a hidden `P/private`, as the unit `private`
-    would show `P/private/public`; the worker shows nothing in a hidden path but a hole, one entry
-    below it, and refuses a path deeper in it."""
+def test_a_path_in_a_hidden_one_is_shown_only_as_a_hole_its_declaration_made_whatever_builds_it(tmp_path: Path):
+    """The hole rule is the confinement's own: building one refuses `P/{unit}/public` beside a
+    hidden `P/private` (the unit `private` would show `P/private/public`), a literal path in a
+    hidden one, and a mount in one, through the engine's `KindConfig` and the config alike; and
+    the worker shows nothing in a hidden path but a hole the fill made, one entry below it, even
+    from a run that skipped the check."""
+    from contraagent.config import KindConfig
+
     project = (tmp_path / "project").resolve()
-    for rel in ("a/public/x", "private/public/keys", "private/other"):
+    for rel in ("a/public/x", "private/public/keys", "private/other", "s/A/n", "s/B/n"):
         (project / rel).parent.mkdir(parents=True, exist_ok=True)
         (project / rel).write_text(rel)
-    c = Confinement(read=(str(project), f"{project}/private/public/keys"), hide=(f"{project}/private",))
-    said = confined.kind_paths(c, _hiding_worker(tmp_path, project))
-    assert isinstance(said, str) and "lies in a path it hides, and is not one entry below it" in said
+    for read, hide, mount in (
+        ((str(project), f"{project}/{{unit}}/public"), f"{project}/private", {}),
+        ((str(project), f"{project}/s/B"), f"{project}/s", {}),
+        ((str(project),), f"{project}/s", {"mine": f"{project}/s/{{unit}}"}),
+    ):
+        with pytest.raises(ValueError, match="hide hides"):
+            Confinement(read=read, hide=(hide,), mount=mount)
+        with pytest.raises(ValueError, match="hide hides"):
+            KindConfig.build({}, {"confinement": {"read": list(read), "hide": [hide], "mount": mount}})
+    filled = fill_confinement(
+        Confinement(read=(str(project), f"{project}/s/{{unit}}"), hide=(f"{project}/s",)), unit="A", key="k", kind="f"
+    )
+    assert filled.read == (str(project),) and filled.holes == (f"{project}/s/A",)
+    worker = _hiding_worker(tmp_path, project)
+    kind = confined.kind_paths(filled, worker)
+    assert not isinstance(kind, str) and kind.holes == ((*confine.host_path(str(project)), "s", "A"),)
+    unchecked = Confinement(read=(str(project),), hide=(f"{project}/private",))
+    object.__setattr__(unchecked, "read", (str(project), f"{project}/private/public"))  # as a run that skipped the check sends it
+    said = confined.kind_paths(unchecked, worker)
+    assert isinstance(said, str) and "lies in a path it hides: only a hole of its declaration may" in said
+    object.__setattr__(unchecked, "read", (str(project),))
+    object.__setattr__(unchecked, "holes", (f"{project}/private/public/keys",))
+    said = confined.kind_paths(unchecked, worker)
+    assert isinstance(said, str) and "is not one entry below a path it hides" in said
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a worker runs on Linux and macOS")
@@ -914,3 +1088,106 @@ def test_a_canary_that_did_not_start_names_its_reason_and_the_host_s_restriction
         "on its host (kernel.apparmor_restrict_unprivileged_userns=1) (contraagent docs workers, Check a worker)"
     )
     assert confine.Hello.from_json(json.loads(json.dumps(hello.to_json()))) == hello
+
+
+def _kind_input(root: Path, kind: confined.KindPaths, offer: Path) -> ConfineInput:
+    """A launch's input that shows what `kind` shows, offered `offer`."""
+    held = (*bwrap.host().system, *kind.shown)
+    real = confine.host_path(str(offer.resolve()))
+    return _confined_input(
+        root, kind_read=kind.shown, hide=kind.hide, holes=kind.holes, listable=confined.listable(kind.shown, [real], held)
+    )
+
+
+def test_a_worker_refuses_a_shown_path_that_names_a_hidden_file_by_device_and_inode(tmp_path: Path):
+    """A path the kind shows that is a hidden file under another name (a hard link) refuses the
+    launch, and so does one below a directory whose device and inode are a hidden path's (a bind
+    mount of it, or another case on a file system that folds case: here the worker's record of
+    the hidden path names that directory)."""
+    project = (tmp_path / "project").resolve()
+    for rel in ("real/secret.txt", "real/pub/x", "other/y"):
+        (project / rel).parent.mkdir(parents=True, exist_ok=True)
+        (project / rel).write_text(rel)
+    os.link(project / "real" / "secret.txt", project / "other" / "mirror.txt")
+    worker = _hiding_worker(tmp_path, project)
+    c = Confinement(read=(f"{project}/real", f"{project}/other/mirror.txt"), hide=(f"{project}/real/secret.txt",))
+    said = confined.kind_paths(c, worker)
+    assert isinstance(said, str) and "mirror.txt, which the launch is shown, is or lies in" in said and "secret.txt" in said
+    other = confine.host_path(str(project / "other"))
+    st = os.stat(project / "other")
+    aliased = confined.Hidden({(st.st_dev, st.st_ino): (*other,)}, {})
+    said = confined.apart_by_file([(*other, "y")], confined.Held({}), (), aliased)
+    assert said is not None and "other/y, which the launch is shown, is or lies in" in said
+    st = os.stat(project / "real")
+    above = confined.Hidden({}, {(st.st_dev, st.st_ino): confine.host_path(str(project / "real"))})
+    said = confined.apart_by_file([confine.host_path(str(project / "real"))], confined.Held({}), (), above)
+    assert said is not None and "which holds a path its confinement hides" in said
+
+
+@needs_bwrap
+def test_a_rename_after_the_walk_changes_nothing_a_launch_sees(tmp_path: Path, outside_tmp: Path):
+    """The worker mounts each path its kind shows from the descriptor it opened as it identified
+    it: swapping a shown hole with a hidden sibling after the walk shows the launch the hole it
+    identified, not the hidden one."""
+    project = (outside_tmp / "project").resolve()
+    for rel in ("sessions/A/notes", "sessions/B/notes"):
+        (project / rel).parent.mkdir(parents=True, exist_ok=True)
+        (project / rel).write_text(rel)
+    declared = Confinement(read=(str(project), f"{project}/sessions/{{unit}}"), hide=(f"{project}/sessions",))
+    kind = confined.kind_paths(fill_confinement(declared, unit="A", key="k", kind="fix"), _hiding_worker(outside_tmp, project))
+    assert not isinstance(kind, str), kind
+    try:
+        given = _kind_input(outside_tmp, kind, project)
+        os.rename(project / "sessions" / "A", project / "sessions" / "A.old")
+        os.rename(project / "sessions" / "B", project / "sessions" / "A")
+        ran = _inside(given, [sys.executable, "-I", "-c", f"print(open('{project}/sessions/A/notes').read())"], held=kind.held)
+    finally:
+        kind.held.close()
+    assert ran.stdout.strip() == "sessions/A/notes", ran.stderr
+
+
+@needs_bwrap
+def test_a_launch_beside_thousands_of_entries_starts_and_a_plan_past_the_limit_is_refused(outside_tmp: Path):
+    """Each entry beside a hidden path is a mount, a Landlock rule and a descriptor: enter.py's
+    spec goes on a descriptor, not the command line (whose arguments Linux caps at 128 KiB), so
+    2000 of them start; a kind that shows more than `MOST_SHOWN` paths, past what bubblewrap's
+    arguments hold, is refused before the launch, with the reason."""
+    data = (outside_tmp / "data").resolve()
+    (data / "private").mkdir(parents=True)
+    for i in range(5000):
+        (data / ("many" if i >= 2000 else "few") / f"f{i:06d}").parent.mkdir(exist_ok=True)
+        (data / ("many" if i >= 2000 else "few") / f"f{i:06d}").write_text("x")
+    (data / "few" / "private").mkdir()
+    (data / "many" / "private").mkdir()
+    c = Confinement(read=(f"{data}/few",), hide=(f"{data}/few/private",))
+    kind = confined.kind_paths(c, _hiding_worker(outside_tmp, data))
+    assert not isinstance(kind, str), kind
+    try:
+        ran = _inside(_kind_input(outside_tmp, kind, data), [sys.executable, "-I", "-c", "print('started')"], held=kind.held)
+    finally:
+        kind.held.close()
+    assert ran.stdout.strip() == "started", ran.stderr[-500:]
+    said = confined.kind_paths(Confinement(read=(f"{data}/many",), hide=(f"{data}/many/private",)), _hiding_worker(outside_tmp, data))
+    assert isinstance(said, str) and f"more than the {confined.MOST_SHOWN} a launch may be shown" in said
+
+
+@needs_bwrap
+def test_a_refusal_that_names_a_path_that_is_not_utf8_reaches_the_run(tmp_path: Path, outside_tmp: Path):
+    """A worker refuses a launch shown a socket, by its path; a name that is not UTF-8 is written
+    with `\\xNN` in the refusal, and the run gets it, not a cut connection."""
+    data = (outside_tmp / "data").resolve()
+    data.mkdir()
+    s = socket.socket(socket.AF_UNIX)
+    s.bind(os.fsencode(str(data)) + b"/\xff.sock")
+    try:
+        pipeline, _ = _pipeline(tmp_path, outside_tmp, confinement={"read": [str(data)]}, offer=[str(data)])
+        fix = agent_task("fix", instructions="Fix.", output=Attempted, max_turns=3, timeout_s=60, max_corrections=0)
+
+        async def flow():
+            await fix("a")
+
+        pipeline.run(flow)
+    finally:
+        s.close()
+    rows = [json.loads(line) for line in next((tmp_path / "runs").glob("*/launches.jsonl")).read_text().splitlines()]
+    assert rows and all("\\xff.sock is a socket under" in r["stderr_tail"] for r in rows), [r.get("stderr_tail") for r in rows]

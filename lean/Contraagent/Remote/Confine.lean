@@ -5,7 +5,8 @@ import Contraagent.Routing.Router
 # A confined launch
 
 What `src/contraagent/_internal/remote/confine.py` decides of a kind's confinement: which files
-of the working directory the run sends a worker (`sends`); the plan a worker builds for a
+of the working directory the run sends a worker (`sends`), and the one refusal every file of a
+launch's copy passes (`ships`, `frame`); the plan a worker builds for a
 launch (`compile`): what it mounts read-only or writable over an empty root, the Landlock rules,
 the namespaces, the variables and the names its egress lets through; what the egress answers
 a request (`egress`); what the canary checks and the verdict it gives (`Hello.why`); when a
@@ -62,7 +63,8 @@ of a refusal; and how a backend reads a login file (`parse`, an argument of `set
 the lock and the replacing of the file that make a write-back one step; and how the worker lists a
 directory of its host to show each entry of it but one the kind hides, which it finds by its
 device and inode, and resolves a path of its host (`through_no_link` takes both answers), which
-`OnePathPerFile` (H7) names.
+`OnePathPerFile` (H7) and `ShownApartByFile` (H8) name; and how the run finds the files it
+leaves out of every copy by their device and inode (`left`, an argument of `ships`).
 -/
 
 namespace Contraagent
@@ -863,14 +865,40 @@ def underDir (dir path : String) : Bool :=
 of a confined kind: never one in a git directory (`gitPath`), whose hooks and config would run
 outside the confinement and whose config may hold a token; else one that a `read` pattern
 matches (`readMatches`) or that is under a `write` directory, and that the worker's `exclude`
-does not leave out; or one the launch needs (the call file, the input files it names, the plugin
-and the settings). -/
-def sends (readMatches excluded : String → Bool) (c : Confinement) (needed : List String) (path : String) : Bool :=
-  !gitPath path && (((readMatches path || c.write.any (underDir · path)) && !excluded path) || needed.contains path)
+does not leave out. -/
+def sends (readMatches excluded : String → Bool) (c : Confinement) (path : String) : Bool :=
+  !gitPath path && (readMatches path || c.write.any (underDir · path)) && !excluded path
 
 /-- The working directory as the run sends it: the files it sends, and no other. -/
-def copyOf (readMatches excluded : String → Bool) (c : Confinement) (needed : List String) (dir : Dir) : Dir :=
-  fun path => if sends readMatches excluded c needed path then dir path else none
+def copyOf (readMatches excluded : String → Bool) (c : Confinement) (dir : Dir) : Dir :=
+  fun path => if sends readMatches excluded c path then dir path else none
+
+/-- A file the run would put in a confined launch's copy (`Shipped`): its place in the copy,
+relative to the copy's root (`cwd/src/a.py`, `plugins/0/agents/a.md`), and its path on the run's
+host with every link followed, from which the run reads it. -/
+structure Shipped where
+  copy : String
+  source : String
+  deriving DecidableEq, Repr
+
+/-- `ships(file)`: whether the run puts a file in a confined launch's copy: never one whose place
+in the copy or whose path on the run's host goes into a git directory (`gitPath`), whose hooks
+and config would run outside the confinement and whose config may hold a token; nor one the run
+leaves out of every copy (`left`: the config file the run was started with, and a file under the
+runs directory but the run's own directory, each found by its device and inode on the run's
+host). -/
+def ships (left : String → Bool) (f : Shipped) : Bool :=
+  !gitPath f.copy && !gitPath f.source && !left f.source
+
+/-- `frame(...)`: the files of a confined launch's copy, as the run puts them in it, in order:
+the files the launch needs (`needed`: the call file, its input and output files, the files of
+its plugin directories, its settings and its context files), then the files of the working
+directory that `sends` lets through (`tree`, each by its path relative to the working directory),
+each only when `ships` lets it through. Every file of the copy passes `ships` here, and no file
+reaches the copy another way. -/
+def frame (readMatches excluded left : String → Bool) (c : Confinement) (tree : List (String × Shipped))
+    (needed : List Shipped) : List Shipped :=
+  (needed ++ (tree.filter fun t => sends readMatches excluded c t.1).map (·.2)).filter (ships left)
 
 /-! ## What `contraagent check` and the run's start refuse -/
 

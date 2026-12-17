@@ -23,7 +23,7 @@ import math
 import string
 import sys
 import threading
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -485,9 +485,16 @@ class Confinement:
     directory, each by the relative path it is shown at (`{"vendor/lib": "/opt/libs/lib"}`); a
     launch sees the host's path at its own path too. A path of the worker's host, in `read` or
     `mount`, must be one its worker offers (its `read` or `offer`, or a path under one).
-    `hide`: paths of the worker's host left out of those `read` shows, each under a path of the
-    host `read` names; a hidden path always wins, but for a hole: a path of `read` that is a
-    hidden path and one field (`"/srv/project/sessions/{unit}"`) shows that one entry of it.
+    `hide`: paths of the worker's host left out of those `read` shows, each under a whole path of
+    the host `read` names and written as the host spells it; a hidden path always wins, but for a
+    hole: a path of `read` that is a hidden path and one field (`"/srv/project/sessions/{unit}"`)
+    shows that one entry of it, in a hidden path that holds no other. No other path of the host
+    `read` or `mount` shows lies in a hidden path, and no path with a field has its declared
+    parent in or above one, so a value of a task call never decides whether a hidden path is
+    shown; a mount's path holds no hidden path and is never a hole. Building a confinement that
+    breaks this raises `ValueError`. `holes`: the holes of a task call, filled in
+    (`TaskAdapter.confinement` moves them here out of `read`), each a hidden path and one name; a
+    declaration leaves it empty.
     `add_ons`: whether a launch sees the add-ons of its coding agent on the worker's host (the
     plugins, skills, agent definitions, commands and extensions a user installed into the coding
     agent's own home), read-only, where the coding agent looks for them; never a file that holds
@@ -508,6 +515,11 @@ class Confinement:
     mount: Mapping[str, str] = field(default_factory=dict)
     hide: tuple[str, ...] = ()
     add_ons: bool = False
+    holes: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if problems := hide_problems(self.read, self.hide, tuple(self.mount.values()), self.holes):
+            raise ValueError(f"the confinement's {problems[0]}")
 
 
 #: The fields a path of a confinement may name, each exactly so: no format spec, no conversion.
@@ -549,6 +561,91 @@ def fields_of(template: str) -> list[str]:
     return [f for _, f, _, _ in string.Formatter().parse(template) if f is not None]
 
 
+def _parts(path: str) -> list[str]:
+    """A path's segments, without the empty ones and `.`."""
+    return [s for s in path.split("/") if s not in ("", ".")]
+
+
+def hidden_problem(path: str) -> str:
+    """Why `path` is not a path of the worker's host a confinement may hide: absolute and whole,
+    written as the host spells it (no empty, `.` or `..` segment, no `/` at its end), with no
+    pattern and no field; '' when it is one."""
+    if not path.startswith("/") or path == "/":
+        return "it is not an absolute path of the worker's host below its root"
+    if any(seg in ("", ".", "..") for seg in path.split("/")[1:]) or any(c in path for c in "*?[{}"):
+        return (
+            "a hidden path is a whole path of the worker's host as the host spells it: no pattern, no field, no .., no // and"
+            " no / at its end"
+        )
+    return ""
+
+
+def is_hole(template: str, hidden: str) -> bool:
+    """Whether a path of a confinement's `read` is a hole of a hidden path: the hidden path, then
+    one segment that is exactly a field (`"/srv/project/sessions/{unit}"`)."""
+    parts = _parts(template)
+    return parts[:-1] == _parts(hidden) and len(parts) > 0 and parts[-1] in ("{unit}", "{key}", "{kind}")
+
+
+def clear_of_hide(path: str, hide: Sequence[str], *, mount: bool) -> str:
+    """Why a path of the worker's host that a confinement shows (of `read`, or a mount's when
+    `mount`) could show what `hide` hides, whatever the values of a task call; '' when it cannot.
+    A whole path lies in no hidden path, and a mount's holds none either (a mount shows its path
+    whole; a path of `read` that holds one is shown entry by entry). A path with a field has its
+    declared parent apart from every hidden path, but for a path of `read` that is a hole of a
+    hidden path that holds no other (`is_hole`)."""
+    parts = _parts(path)
+    parent = parts[: next((n for n, seg in enumerate(parts) if "{" in seg), len(parts))]
+    whole = len(parent) == len(parts)
+    for text in hide:
+        h = _parts(text)
+        if whole:
+            if parent[: len(h)] == h:
+                return f"it lies in {text!r}, which hide hides, and a hidden path always wins"
+            if mount and h[: len(parent)] == parent:
+                return f"it holds {text!r}, which hide hides, and a mount shows its path whole"
+            continue
+        if parent[: len(h)] != h and h[: len(parent)] != parent:
+            continue
+        if mount:
+            return f"a value of the task call could fill it in to show part of {text!r}, which hide hides; a mount is never a hole"
+        if not is_hole(path, text):
+            return (
+                f"a value of the task call could fill it in to show part of {text!r}, which hide hides; a path with a field may lie "
+                f"in a hidden path only as that path and one field, such as '{text}/{{unit}}'"
+            )
+        if other := next((o for o in hide if _parts(o) != h and _parts(o)[: len(h)] == h), None):
+            return f"it is a hole in {text!r}, which holds {other!r}, also hidden"
+    return ""
+
+
+def hide_problems(read: Sequence[str], hide: Sequence[str], sources: Sequence[str], holes: Sequence[str] = ()) -> list[str]:
+    """What is wrong with what a confinement hides (`hide`) against what it shows (`read`, the
+    mounts' paths of the host `sources`, and `holes`): each hidden path is one
+    (`hidden_problem`) and lies under a whole path of the host `read` shows; each path of the
+    host `read` and the mounts show keeps clear of every hidden path (`clear_of_hide`); and each
+    of `holes` is a hidden path and one name, in a hidden path that holds no other."""
+    if not hide and not holes:
+        return []
+    out = [f"hide holds {h!r}: {problem}" for h in hide if (problem := hidden_problem(h))]
+    if out:
+        return out
+    whole = [_parts(r) for r in read if r.startswith("/") and "{" not in r]
+    for h in hide:
+        if not any(_parts(h)[: len(w)] == w and _parts(h) != w for w in whole):
+            out.append(f"hide holds {h!r}: no whole path of the worker's host in read holds it")
+    out += [f"read holds {r!r}: {problem}" for r in read if r.startswith("/") and (problem := clear_of_hide(r, hide, mount=False))]
+    out += [f"mount holds {m!r}: {problem}" for m in sources if (problem := clear_of_hide(m, hide, mount=True))]
+    for o in holes:
+        parts = _parts(o)
+        owner = next((h for h in hide if parts[:-1] == _parts(h)), None)
+        if not o.startswith("/") or not parts or parts[-1] == ".." or owner is None:
+            out.append(f"holes holds {o!r}: a hole is a hidden path and one name")
+        elif other := next((x for x in hide if _parts(x) != parts[:-1] and _parts(x)[: len(parts) - 1] == parts[:-1]), None):
+            out.append(f"holes holds {o!r}: it is a hole in {owner!r}, which holds {other!r}, also hidden")
+    return out
+
+
 def fill_path(template: str, values: Mapping[str, str], escape: Callable[[str], str] = str) -> str | None:
     """A path of a confinement with the task call's values (`values`, by field) filled in, each
     escaped by `escape` (a pattern's are, as `changes` escapes them); None when it is no template
@@ -561,8 +658,10 @@ def fill_path(template: str, values: Mapping[str, str], escape: Callable[[str], 
 def fill_confinement(confinement: Confinement, *, unit: str, key: str, kind: str) -> Confinement:
     """The confinement of one task call: each path but a mount's path in the working directory
     and a hidden one with `{unit}` (the call's unit, else its key), `{key}` and `{kind}` filled in
-    (`fill_path`), a value in a pattern of the working directory escaped as `changes` escapes it.
-    Raises `ValueError` for a path that is no template or a value that does not fit."""
+    (`fill_path`), a value in a pattern of the working directory escaped as `changes` escapes it,
+    and each hole of `read` (`is_hole`), filled in, moved to `holes`: the worker shows a path in a
+    hidden one only as a hole the declaration made so. Raises `ValueError` for a path that is no
+    template or a value that does not fit."""
     values = {"unit": unit, "key": key, "kind": kind}
 
     def one(path: str, pattern: bool) -> str:
@@ -577,10 +676,14 @@ def fill_confinement(confinement: Confinement, *, unit: str, key: str, kind: str
             )
         return filled
 
-    read = tuple(one(r, pattern=not r.startswith("/")) for r in confinement.read)
+    read: list[str] = []
+    holes = list(confinement.holes)
+    for r in confinement.read:
+        hole = r.startswith("/") and any(is_hole(r, h) for h in confinement.hide)
+        (holes if hole else read).append(one(r, pattern=not r.startswith("/")))
     write = tuple(one(w, pattern=False) for w in confinement.write)
     mount = {at: one(source, pattern=False) for at, source in confinement.mount.items()}
-    return replace(confinement, read=read, write=write, mount=mount)
+    return replace(confinement, read=tuple(read), write=write, mount=mount, holes=tuple(holes))
 
 
 class LoginStore(Protocol):

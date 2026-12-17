@@ -322,11 +322,19 @@ def problemJson : Problem → Json
   | .mixed w k => Json.mkObj [("mixed", Json.arr #[Json.str w, Json.str k])]
   | .unverified w why => Json.mkObj [("unverified", Json.arr #[Json.str w, whyJson why])]
 
+/-- A file the run would put in a launch's copy: its place in the copy and its path on the run's host. -/
+structure ShippedJ where
+  copy : String
+  source : String
+  deriving FromJson
+
 structure SendsJ where
   read : List String
   excluded : List String
   confinement : ConfinementJ
-  needed : List String
+  needed : List ShippedJ
+  left : List String
+  root : String
   paths : List String
   dir : List (String × String)
   deriving FromJson
@@ -411,6 +419,30 @@ def FillJ.play (j : FillJ) : Json :=
     | .kind => j.kind
   optionJson toJson (fillPath v j.template)
 
+/-- The paths of the host a confinement's `read` shows, as templates, the paths it hides, and the
+call's values. -/
+structure HolesJ where
+  read : List (List (List Piece))
+  hide : List (List String)
+  unit : String
+  key : String
+  kind : String
+  deriving FromJson
+
+/-- Of each template, whether it is a hole and whether it keeps clear of what is hidden, as a path
+of `read` and as a mount's; and what `fillHoles` makes of them. -/
+def HolesJ.play (j : HolesJ) : Json :=
+  let v := fun (f : Field) => match f with
+    | .unit => j.unit
+    | .key => j.key
+    | .kind => j.kind
+  let paths := fun (ps : List (List String)) => Json.arr (ps.map toJson).toArray
+  Json.mkObj
+    [("holes", toJson (j.read.map fun t => j.hide.any (Template.holeOf · t))),
+     ("clear", toJson (j.read.map fun t => [clearOfHide j.hide false t, clearOfHide j.hide true t])),
+     ("split", optionJson (fun (r : List (List String) × List (List String)) => Json.arr #[paths r.1, paths r.2])
+        (fillHoles v j.hide j.read))]
+
 /-- The paths a worker offers, each as written and as resolved, and a path as written and as
 resolved. -/
 structure ThroughJ where
@@ -447,6 +479,7 @@ structure Scenario where
   through : List ThroughJ
   fillable : List String
   fills : List FillJ
+  holes : List HolesJ
   parents : List String
   mayUnder : List (String × String)
   globs : List String
@@ -474,7 +507,9 @@ def runScenario (text : String) : Json :=
     let excluded := fun (p : String) => s.excluded.contains p
     let c := s.confinement.confinement
     let dir : Dir := fun p => (s.dir.find? (·.1 == p)).map (·.2)
-    let copy := copyOf readMatches excluded c s.needed dir
+    let copy := copyOf readMatches excluded c dir
+    let tree := s.paths.map fun p => (p, ({ copy := "cwd/" ++ p, source := s.root ++ p } : Shipped))
+    let needed := s.needed.map fun n => ({ copy := n.copy, source := n.source } : Shipped)
     Json.mkObj
       [("compile", compiledJson (compile features i)),
        ("canary", canaryJson (i.home ++ ["probe"]) (sc.tree ++ ["p"]) (compile features (i.canary sc.tree))),
@@ -485,7 +520,9 @@ def runScenario (text : String) : Json :=
        ("within", toJson (sc.within.map fun (p, d) => withinDir p d)),
        ("coversGit", toJson (sc.coversGit.map coversGit)),
        ("keepsGitOut", toJson (sc.keepsGitOut.map keepsGitOut)),
-       ("sends", toJson (s.paths.map (sends readMatches excluded c s.needed))),
+       ("sends", toJson (s.paths.map (sends readMatches excluded c))),
+       ("frame", Json.arr ((frame readMatches excluded (s.left.contains ·) c tree needed).map fun f =>
+          Json.arr #[Json.str f.copy, Json.str f.source]).toArray),
        ("copy", Json.arr (s.paths.map fun p => Json.arr #[Json.str p, optionJson Json.str (copy p)]).toArray),
        ("logins", Json.arr (sc.logins.map fun l =>
           Json.str (outcomeName (loginWriteBack (l.source.map LoginJ.login) l.copy.copy))).toArray),
@@ -496,6 +533,7 @@ def runScenario (text : String) : Json :=
        ("through", Json.arr (sc.through.map fun t => optionJson toJson (throughNoLink t.offered t.written t.real)).toArray),
        ("fillable", toJson (sc.fillable.map fillable)),
        ("fills", Json.arr (sc.fills.map FillJ.play).toArray),
+       ("holes", Json.arr (sc.holes.map HolesJ.play).toArray),
        ("parents", toJson (sc.parents.map declaredParent)),
        ("mayUnder", toJson (sc.mayUnder.map fun (a, b) => mayUnder a b)),
        ("globs", toJson (sc.globs.map asGlob))]
