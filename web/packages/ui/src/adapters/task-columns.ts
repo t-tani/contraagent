@@ -98,7 +98,7 @@ export function taskColumns(ctx: TaskColumnsContext): DataColumn<TaskRow>[] {
         const word = taskStatusLabel(t.outcome, ctx.live && !t.deferred);
         const status =
           t.outcome === 'done'
-            ? html`<span class="jdim">${word}</span>`
+            ? html`<span class="quiet">${word}</span>`
             : pill({ text: word, tone: outcomeTone(t.outcome), mark: outcomeMark(t.outcome), title: t.last_stop });
         return html`${status}${why ? html`<span class="cause" title=${tip || nothing}>${why}</span>` : nothing}`;
       },

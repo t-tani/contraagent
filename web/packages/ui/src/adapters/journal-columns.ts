@@ -192,7 +192,7 @@ export function journalColumns(ctx: JournalColumnsContext): DataColumn<JournalRo
             : nothing
         }`;
         // An attempt that completed is most of a run: its word recedes, and the marks and colours are for the others.
-        if (e.stop === 'completed') return html`<span class="two jdim" title=${e.stop}>${text}</span>`;
+        if (e.stop === 'completed') return html`<span class="two quiet" title=${e.stop}>${text}</span>`;
         return statusWord({ text, tone: stopTone(e.stop), cls: 'two', title: e.stop });
       },
     },
