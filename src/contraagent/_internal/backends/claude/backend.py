@@ -48,7 +48,7 @@ from contraagent._internal.backends.launch import (
     writable_out,
 )
 from contraagent._internal.backends.logins import LoginFile
-from contraagent._internal.backends.process import via_stdin
+from contraagent._internal.backends.process import confined_state, via_stdin
 from contraagent._internal.backends.refusal import Signals
 from contraagent._internal.backends.wire import EventFold
 
@@ -62,6 +62,33 @@ DEFAULT_ENV = {"CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1", "CLAUDE_CODE_DISABLE_AUTO_
 # permissions of their own; a task agent gets its plugin's (`--plugin-dir`, its
 # settings.json through `--settings`). Built-in tools and skills are unaffected.
 DEFAULT_SETTING_SOURCES = ""
+
+#: The directories of Claude Code's config directory that hold the user's add-ons, which a
+#: confined launch whose kind asks for them reads through links of its state directory.
+ADD_ON_DIRS = ("skills", "agents", "commands")
+#: The files of Claude Code's config directory that hold its secrets: its /login, its settings
+#: (hooks, permissions, MCP servers, variables) and its state (`.claude.json`).
+SECRETS = (CREDENTIALS, "settings.json", "settings.local.json", ".claude.json")
+
+
+def installed_plugins(config: Path) -> tuple[str, ...]:
+    """The plugins installed for the user in the config directory `config` (`claude plugin
+    install`, `plugins/installed_plugins.json`) that its settings enable (`enabledPlugins`):
+    the directory of each."""
+    try:
+        found = json.loads((config / "plugins" / "installed_plugins.json").read_text(encoding="utf-8")).get("plugins", {})
+        enabled = json.loads((config / "settings.json").read_text(encoding="utf-8")).get("enabledPlugins", {})
+    except (OSError, ValueError, AttributeError):
+        return ()
+    out = [
+        entry["installPath"]
+        for name, entries in (found.items() if isinstance(found, dict) else ())
+        if isinstance(enabled, dict) and enabled.get(name) is True
+        for entry in (entries if isinstance(entries, list) else ())
+        if isinstance(entry, dict) and entry.get("scope") == "user" and isinstance(entry.get("installPath"), str)
+    ]
+    return tuple(dict.fromkeys(out))
+
 
 # Env a confined launch adds (contraagent docs workers): no traffic but the model's (no
 # telemetry, error reports or feature flags), no update of its install, and its temporary
@@ -277,19 +304,39 @@ class ClaudeBackend(ResumeById, Backend):
         `oauth2.googleapis.com` for `vertex` with a key file. Its state is the launch's state
         directory (`CLAUDE_CONFIG_DIR`), and its permission mode is the launch's, as on any
         host. A /login's `.credentials.json` (in its `config_dir`, else in the worker's
-        `CLAUDE_CONFIG_DIR` or `~/.claude`) is copied there (`Needs.login`). None for any other
-        credential: an AWS profile or Google's own login lives in the worker's home, which no
-        launch sees."""
+        `CLAUDE_CONFIG_DIR` or `~/.claude`) is copied there (`Needs.login`). Its secrets are that
+        config directory's `.credentials.json`, its settings files and `.claude.json`, and
+        `~/.claude.json`. Its add-ons, when the kind asks for them, are the config directory's
+        `skills`, `agents` and `commands`, which `skills`, `agents` and `commands` of the state
+        directory lead to, and the plugins installed for the user and enabled in its settings
+        (`installed_plugins`), which the launch loads by `--plugin-dir`; its settings files stay
+        unshown, so their hooks, permissions and MCP servers do not reach the launch. None for
+        any other credential: an AWS profile or Google's own login lives in the worker's home,
+        which no launch sees."""
         c = launch.credential
         names = self._confined_names(c)
         if names is None:
             return None
         found = installed(self.binary, self._base_env.get("PATH"))
         env = {**DEFAULT_ENV, "AGMSG_SKIP": "1", **CONFINED_ENV}
-        login = LoginFile(self._config_dir(c) / CREDENTIALS) if isinstance(c, (Subscription, Ambient)) else None
-        return Needs(install=found.paths, env=(*env.items(), *found.env()), names=names, login=login)
+        config = self._config_dir(c)
+        login = LoginFile(config / CREDENTIALS) if isinstance(c, (Subscription, Ambient)) else None
+        home = Path(self._base_env.get("HOME") or str(Path.home()))
+        secrets = (*(str(config / name) for name in SECRETS), str(home / ".claude.json"))
+        if launch.confinement is None or not launch.confinement.add_ons:
+            return Needs(install=found.paths, env=(*env.items(), *found.env()), names=names, login=login, secrets=secrets)
+        kept = [d for d in ADD_ON_DIRS if (config / d).is_dir()]
+        return Needs(
+            install=found.paths,
+            env=(*env.items(), *found.env()),
+            names=names,
+            login=login,
+            secrets=secrets,
+            add_ons=(*(str(config / d) for d in kept), *installed_plugins(config)),
+            links=tuple((d, str(config / d)) for d in kept),
+        )
 
-    def _config_dir(self, c: Subscription | Ambient) -> Path:
+    def _config_dir(self, c: Credential) -> Path:
         """The config directory of a /login: a subscription's `config_dir`, else the one this
         host's `CLAUDE_CONFIG_DIR` names, else `~/.claude`."""
         named = c.config_dir if isinstance(c, Subscription) else None
@@ -387,10 +434,14 @@ class ClaudeBackend(ResumeById, Backend):
 
     def argv(self, launch: Launch) -> list[str]:
         """Assemble argv. Variable-length options stay last so they cannot
-        swallow the next argument."""
+        swallow the next argument. A confined launch whose kind asks for its add-ons loads the
+        plugins installed for the user (`installed_plugins`) and reads the user's skills, agents
+        and commands (`--setting-sources user`, unless the launch names its own sources); the
+        user's settings files are not in its state directory."""
         g = launch.limits
         a = [self.binary, "-p"]
-        for plug in launch.plugin_dirs:
+        add_ons = confined_state() is not None and launch.confinement is not None and launch.confinement.add_ons
+        for plug in (*launch.plugin_dirs, *(installed_plugins(self._config_dir(launch.credential)) if add_ons else ())):
             a += ["--plugin-dir", plug]
         if not via_stdin(launch):
             a.append(launch.prompt)
@@ -426,7 +477,8 @@ class ClaudeBackend(ResumeById, Backend):
             a += ["--json-schema", json.dumps(launch.json_schema, ensure_ascii=False)]
         if launch.settings is not None:
             a += ["--settings", launch.settings]
-        a += ["--setting-sources", launch.setting_sources if launch.setting_sources is not None else DEFAULT_SETTING_SOURCES]
+        sources = launch.setting_sources if launch.setting_sources is not None else "user" if add_ons else DEFAULT_SETTING_SOURCES
+        a += ["--setting-sources", sources]
         if launch.mcp_config is not None:
             a += ["--mcp-config", launch.mcp_config]
         if launch.strict_mcp:

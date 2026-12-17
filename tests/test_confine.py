@@ -183,6 +183,27 @@ def test_check_refuses_a_host_path_the_worker_does_not_offer_and_a_mount_over_wh
     assert "kind fix's confinement mounts at '.git/hooks', which names a git directory" in said
 
 
+def test_check_and_the_run_s_start_refuse_a_host_path_under_the_working_directory(tmp_path: Path):
+    project = (tmp_path / "project").resolve()
+    project.mkdir()
+    beside = tmp_path.resolve() / "projectx"
+    workers = {"box": {"command": ["true"], "offer": [str(tmp_path.resolve())]}}
+    shown = {"read": [str(project / "data"), str(beside), "data/**"], "mount": {"vendor/lib": str(project / "lib"), "own": str(project)}}
+    tasks = {"fix": {"agent": "stub", "worker": "box", "confinement": shown}}
+    fix = _fix()
+    config = PipelineConfig({"workers": workers, "tasks": tasks})
+    pipeline = Pipeline(config, runs_dir=tmp_path / "runs", backends=StubAgent().backends(), cwd=project, log=lambda line: None)
+    said = "\n".join(pipeline.check(lambda: [fix("a")]).errors)
+    for path in (project / "data", project / "lib", project):
+        assert (
+            f"kind fix's confinement shows {path}, which is under the run's working directory: a launch sees the working "
+            "directory only through its copy; show those files by a relative read pattern instead" in said
+        )
+    assert str(beside) not in said and "shows data/**" not in said
+    with pytest.raises(RoutingError, match=r"kind fix's confinement shows \S+/project/data, which is under the run's working directory"):
+        pipeline.run(lambda: [fix("a")])
+
+
 def test_check_refuses_a_worker_that_runs_confined_and_unconfined_kinds(tmp_path: Path):
     fix = _fix()
     lint = agent_task("lint", instructions="Lint.", output=Summary, max_turns=3, timeout_s=60)

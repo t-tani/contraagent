@@ -48,7 +48,7 @@ the kind, and refuses a kind that names a worker with no `[workers.<name>]` tabl
 
 A kind's confinement lists what its coding agent may read, write and connect to. Whatever
 it does not list does not exist for the agent, and a worker confines each launch of the
-kind to it, with every process the launch starts. It has four keys:
+kind to it, with every process the launch starts. It has five keys:
 
 - `read`: what the agent sees read-only: files of the working directory, patterns as
   `changes` reads them (`"tests/**"`, `"!tests/fixtures/secrets/**"`), and paths of the
@@ -62,8 +62,12 @@ kind to it, with every process the launch starts. It has four keys:
   relative path its key names (`{ "vendor/style" = "/opt/libs/style" }`), for a library or a
   dataset that a tool looks for there. No mount is under another, and the agent sees the
   path of the host at its own path too.
+- `add_ons`: `true` to show the coding agent's add-ons on the worker, read-only, where it
+  looks for them: the plugins, skills, agent definitions, commands and extensions a user
+  installed into the coding agent's own home (see below). It is off by default, as what a
+  launch's agent does then depends on the worker's home beside the task's plugin.
 
-`agent_task(..., confinement=Confinement(read=[...], write=[...], network=[...], mount={...}))`
+`agent_task(..., confinement=Confinement(read=[...], write=[...], network=[...], mount={...}, add_ons=True))`
 declares it, and `[tasks.<kind>.confinement]` in the config outranks the declaration key by key.
 `Confinement()` with no key is the narrowest: the agent sees no file of the working
 directory, writes only its output and connects only to its route's names. A worker's
@@ -72,6 +76,14 @@ directory, writes only its output and connects only to its route's names. A work
 a path of the worker's `read` or `offer`, or a path under one, and no other. The worker checks
 each path again with its links resolved, and a launch whose path is not on the worker's host,
 or leads outside its `read` and `offer`, fails with the reason.
+
+A socket under a path a launch is shown lets the launch connect to the process outside that
+listens there, which could then act for it. Before each launch, the worker looks for a socket
+under each path of the host the kind shows, by `read` or `mount`, and under each path of its
+own `read`, and the launch fails with the socket's path when it finds one. A socket made
+there later, while the launch runs, is not looked for, and the launch can reach it: show
+only paths whose content does not change while launches run, such as an installed library
+or a dataset, never a directory where programs keep their sockets.
 `examples/reference/pipeline.toml` shows each key.
 
 `contraagent check`, and the run's start, refuse a kind with a confinement:
@@ -87,6 +99,9 @@ or leads outside its `read` and `offer`, fails with the reason.
   `"!.git/**"`, as what a launch writes there would run outside the confinement later;
 - that shows a path of the worker's host, by `read` or `mount`, that its worker does not
   offer: one under no path of the worker's `read` or `offer`;
+- that shows a path of the worker's host, by `read` or `mount`, that is the run's working
+  directory or under it: a launch sees the working directory only through its copy, so a
+  relative `read` pattern shows those files;
 - with a mount over a path the kind writes or changes: a `write` directory that is the mount's
   path, under it or above it, or a `changes` pattern that may cover a path under it, as a
   mount is read-only;
@@ -113,7 +128,12 @@ runs a canary: a child started as a confined launch is, which tries what a confi
 refuses and what it allows. Its hello says that it confines only when each item gave what
 it should, and the run's refusal names the first item that did not. The worker's directory
 must not be under `/tmp`, as each launch sees a new `/tmp` of its own: set `XDG_CACHE_HOME`
-in its command when the cache of its user is there.
+in its command when the cache of its user is there. For the same reason, the worker's Python
+and the contraagent it runs must not be under `/tmp`: a launch sees them at their own path,
+where its new `/tmp` would hide them. The canary's plan then cannot be made, so the worker
+does not confine, and `contraagent check --workers` and the run's start say why, naming the
+two paths as placed so that a plan could show what it must not. Install them elsewhere, as
+`uv tool install` and a virtual environment in a project do.
 
 A confined launch runs in bubblewrap, in new namespaces, over an empty root. It sees the
 system directories of the worker's host, the worker's Python and contraagent, the coding
@@ -213,10 +233,22 @@ omp's names are those of the model's provider:
 | `openai-codex` (a ChatGPT login) | `chatgpt.com`, `auth.openai.com` |
 | `opencode-zen`, `opencode-go` | `opencode.ai` |
 | a `gateway`'s provider | the `base_url`'s name |
+| another provider, on a login | none: the kind's or the worker's `network` lists its hosts |
 
-A route of omp on another provider does not run confined. As it starts, omp asks for the model
-lists of other providers, local servers among them; the egress refuses those requests, and the
-launch goes on.
+A route of omp with a key of another provider does not run confined. A route on a login of
+another provider does, with no name of its own: an omp login of any provider is a row of
+`agent.db`, which the launch gets a copy of and the worker writes back as above. Such a provider
+may be one that an omp extension adds, in a plugin installed with `omp plugin install` or
+`omp plugin link`, which the launch loads as an add-on (below). Its API and the refresh of its
+login go to hosts that only the extension knows, such as an identity provider and its token
+endpoint, so contraagent cannot know them: list them in the kind's `network`, or in the
+worker's. `contraagent check` names each such provider, with what the kind's and the worker's
+`network` list now, as a reminder. A login of such a provider is billed as any login,
+flat-rate, unless its credential declares its [billing](routing.md#budgets) `metered`: declare
+it for a login that the extension exchanges for a token charged for each call.
+
+As it starts, omp asks for the model lists of other providers, local servers among them; the
+egress refuses those requests, and the launch goes on.
 
 A stdio MCP server runs inside the launch's confinement too, so its program and its files must
 be among what the launch sees: the system directories, the worker's `read`, or the files of the
@@ -226,6 +258,35 @@ The coding agent's own sandbox is off inside: the confinement does not let a lau
 namespace, which both sandboxes need. Codex runs with `sandbox_mode = "danger-full-access"`,
 with no usage data sent and no check for a newer version. Claude Code runs with the permission
 mode of the launch, as on any host. omp has no sandbox of its own and runs as on any host. A launch runs as the worker's user, which is not root.
+
+### A coding agent's add-ons
+
+A launch's state directory is its coding agent's home and config directory, so what a user
+installed into the coding agent's own home on the worker is not there. With `add_ons = true`,
+the worker shows the coding agent's add-ons read-only, at their own path, and links the place
+in the state directory where the coding agent looks for them to each:
+
+| Coding agent | Add-ons | Where the launch finds them |
+|---|---|---|
+| Claude Code | `skills`, `agents` and `commands` of its config directory; each plugin installed for the user and enabled in its settings (`installed_plugins.json`, `enabledPlugins`) | `skills`, `agents` and `commands` of the state directory; each plugin by `--plugin-dir`, and the launch reads the user's sources (`--setting-sources user`) |
+| Codex | the user's skills (`~/.agents/skills`) and `prompts` of its `CODEX_HOME` | each skill in `.agents/skills` of the state directory, after the task's plugins' skills, which win on a name; `prompts` of the state directory |
+| omp | the plugins installed for the profile (`~/.omp/plugins`, `profiles/<profile>/plugins`, or `omp/plugins` of `XDG_DATA_HOME`), whose extensions omp loads, a provider's among them | `.omp/plugins` of the state directory |
+
+A link in an add-on that leads elsewhere, such as a plugin that `omp plugin link` linked from a
+directory of its own, is followed only to a path under the worker's `read` or `offer`: offer
+that directory. A link to any other path leads nowhere inside. The launch's row of
+`launches.jsonl` lists what the worker showed (`confinement.add_ons`), and `contraagent check`
+names each add-on directory on its route line, as this host's coding agent keeps them.
+
+No file that holds a coding agent's secrets is shown, whether a kind asks for add-ons or not:
+Claude Code's `.credentials.json`, `settings.json`, `settings.local.json` and `.claude.json`;
+Codex's `auth.json` and `config.toml`; omp's `agent.db`, `config.yml` and `models.yml`. The
+worker refuses a launch whose worker `read`, kind's `read` or mount would show one, naming it.
+So the settings, hooks, permissions and MCP servers of the coding agent's own config do not
+reach a launch: give an MCP server to a task through `Pipeline(mcp_servers=)`, and its secret
+through a variable of the worker. omp loads no extension of its agent directory (`extensions`
+of `~/.omp/agent`) under contraagent's config overlay, confined or not, so a provider's
+extension must be an installed plugin. pi does not run confined yet.
 
 ### A worker in a container or over SSH
 

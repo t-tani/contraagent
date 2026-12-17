@@ -48,7 +48,7 @@ from contraagent._internal.pipeline.reach import reachable
 from contraagent._internal.pipeline.spec import role_tools_problem
 from contraagent._internal.platform import envvars
 from contraagent._internal.remote.confine import confined_workers
-from contraagent._internal.remote.refusals import check_messages, kind_specs
+from contraagent._internal.remote.refusals import add_on_notes, check_messages, kind_specs, unnamed_messages
 from contraagent._internal.routing.plan import RoutingError, RoutingPlan, check_task_tables
 from contraagent._internal.routing.router import Route
 
@@ -582,8 +582,11 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
     report.add("routing", refused)
     report.add("contracts", _partial_errors(specs, plan))
     changes = {kind: spec.changes for kind, spec in specs.items()}
-    report.add("workers", check_messages(plan, changes))
-    report.confined_workers = confined_workers(kind_specs(plan, changes))
+    report.add("workers", check_messages(plan, changes, pipeline.cwd))
+    report.warnings += unnamed_messages(plan)
+    for kind, shown in add_on_notes(plan).items():
+        report.routes[kind] = report.routes.get(kind, "") + f"; add-ons shown: {', '.join(shown)}"
+    report.confined_workers = confined_workers(kind_specs(plan, changes, pipeline.cwd))
     tables = pipeline.config.task_tables([])
     report.add(
         "tasks",

@@ -108,6 +108,13 @@ class ConfinementTable(_Table):
             " working directory it is shown at, each value an absolute path of the worker's host"
         ),
     )
+    add_ons: bool | None = Field(
+        None,
+        description=(
+            "whether a launch sees the add-ons of its coding agent on the worker's host (the plugins, skills, agent"
+            " definitions, commands and extensions installed into the coding agent's own home), read-only"
+        ),
+    )
 
 
 class WorkerTable(_Table):

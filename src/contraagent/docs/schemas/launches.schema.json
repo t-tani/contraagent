@@ -54,6 +54,14 @@
           "title": "Mount",
           "type": "object"
         },
+        "add_ons": {
+          "description": "the add-ons of its coding agent the worker showed, read-only, when its kind asked: each a path of the worker's host",
+          "items": {
+            "type": "string"
+          },
+          "title": "Add Ons",
+          "type": "array"
+        },
         "digest": {
           "description": "the SHA-256 of what the worker enforced: its mounts, Landlock rules, refused system calls, names and variables",
           "title": "Digest",

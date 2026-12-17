@@ -60,6 +60,7 @@ from contraagent._internal.remote.confine import (
     Unaccepted,
     Unconfinable,
     Unconfining,
+    UnderWorkdir,
     Unoffered,
     Unverified,
     check_problems,
@@ -213,10 +214,12 @@ def _input(j: dict[str, Any]) -> ConfineInput:
         worker_read=paths("workerRead"),
         kind_read=paths("kindRead"),
         mounts=tuple((tuple(a), tuple(b)) for a, b in j["mounts"]),
+        add_ons=paths("addOns"),
         needs=Needs(
             install=tuple(render_path(tuple(p)) for p in needs["install"]),
             env=tuple((a, b) for a, b in needs["env"]),
             names=tuple(needs["names"]),
+            secrets=tuple(render_path(tuple(p)) for p in needs["secrets"]),
         ),
         network=tuple(j["network"]),
         worker_network=tuple(j["workerNetwork"]),
@@ -322,6 +325,8 @@ def _problem(p: Problem) -> dict[str, Any]:
             return {"git": [k, pattern]}
         case Unoffered(kind=k, path=path):
             return {"unoffered": [k, path]}
+        case UnderWorkdir(kind=k, path=path):
+            return {"under_workdir": [k, path]}
         case MountOver(kind=k, mount=m, over=over):
             return {"mount_over": [k, m, over]}
         case MountGit(kind=k, mount=m):
@@ -389,6 +394,7 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
             routes=tuple(Route(r["agent"], r["model"], r["credential"]) for r in k["routes"]),
             changes=tuple(k["changes"]),
             offered=tuple(k["offered"]),
+            workdir=k["workdir"],
         )
         for k in scenario["kinds"]
     ]
@@ -453,10 +459,12 @@ def _launch_input(rng: random.Random) -> dict[str, Any]:
         "workerRead": _some(rng, [["opt", "tools"], ["data"]], 0.4),
         "kindRead": _some(rng, [["srv", "data"], ["opt", "libs", "x"]], 0.4),
         "mounts": _some(rng, MOUNTED, 0.4),
+        "addOns": _some(rng, [["u", ".agent", "skills"], ["u", ".agent", "plugins"], ["dev", "plugin"]], 0.4),
         "needs": {
             "install": _some(rng, [["opt", "agent"], ["usr", "bin", "agent"]], 0.5),
             "env": _some(rng, [["AGENT_FLAG", "1"], ["NO_UPDATE", "1"]]),
             "names": _some(rng, ["api.example.com", "login.example.com"]),
+            "secrets": _some(rng, [["u", ".agent", "auth.json"], ["u", ".agent", "skills", "token"], ["u", ".agent"]], 0.4),
         },
         "network": _some(rng, ["pypi.org", "*.example.org"]),
         "workerNetwork": _some(rng, ["mirror.internal"]),
@@ -524,6 +532,7 @@ def _kinds(rng: random.Random) -> tuple[list[dict[str, Any]], list[dict[str, Any
                 "routes": [_route(rng) for _ in range(rng.randint(1, 3))],
                 "changes": _some(rng, PATTERNS, 0.2),
                 "offered": _some(rng, ["/srv", "/opt/libs/", "/data/set", "/"], 0.3),
+                "workdir": rng.choice([None, "/home/dev/project", "/srv/data", "/data/", "/opt/libs"]),
             }
         )
     facts = []

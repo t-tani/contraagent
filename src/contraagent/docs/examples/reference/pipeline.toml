@@ -88,6 +88,7 @@ read = ["docs/**", "!docs/private/**", "/srv/datasets/news"]  # shown read-only:
 write = ["out/{unit}"]                  # the directories of the working directory shown writable
 network = ["pypi.org", "*.github.com"]  # the names a launch may connect to besides its route's: a DNS name, *. and one, or *; HTTPS at 443 and HTTP at 80, or name:port
 mount = { "vendor/style" = "/opt/libs/style" }  # paths of the worker's host shown read-only under the working directory, at the path each key names
+add_ons = true                          # the coding agent's add-ons on the worker (installed plugins, skills, agents, commands), shown read-only where it looks for them; never its logins, settings or config
 
 [tasks.analyze]                     # agent_task("analyze", ..., requires=["zdr"])
 credential = "zdr"                  # must carry every trait the task requires
@@ -242,7 +243,7 @@ command = [
   "my-agents", "contraagent", "worker",
 ]
 read = ["/opt/toolchains"]          # for a kind with a confinement: paths of its host every launch sees read-only
-offer = ["/srv/datasets", "/opt/libs"]  # for a kind with a confinement: paths of its host a kind's read and mount may name, or a path under one
+offer = ["/srv/datasets", "/opt/libs"]  # for a kind with a confinement: paths of its host a kind's read and mount may name, or a path under one, and an add-on's link may lead to
 network = ["pypi.internal.example"]  # for a kind with a confinement: names every launch may connect to
 
 # --- the pipeline's own tables ------------------------------------------------

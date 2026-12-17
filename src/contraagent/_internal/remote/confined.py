@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -230,6 +231,7 @@ class Confined:
             "write": list(self.confinement.write),
             "network": list(self.confinement.network),
             "mount": dict(self.confinement.mount),
+            "add_ons": [render_path(p) for p in self.given.add_ons],
             "digest": bwrap.digest(self.plan),
             "held": not why,
             "why": why,
@@ -322,6 +324,78 @@ def kind_paths(confinement: Confinement, worker: Worker) -> tuple[tuple[HostPath
     return tuple(dict.fromkeys((*shown, *(source for _, source in placed)))), placed
 
 
+def add_on_paths(add_ons: Sequence[str], offered: Sequence[str]) -> tuple[HostPath, ...]:
+    """What a worker shows of its coding agent's add-ons (`Needs.add_ons`): each directory that
+    is on its host, its links resolved, and each path a link in one leads to outside it that is
+    under a path of `offered` (the worker's `read` and `offer`, their links resolved), so a
+    plugin linked from elsewhere loads as it does outside. The search follows no link, and a
+    link to a path the worker does not offer leads nowhere inside."""
+    held = [host_path(os.path.realpath(o)) for o in offered]
+    shown: list[HostPath] = []
+    for given in add_ons:
+        real = os.path.realpath(given)
+        if not os.path.isdir(real):
+            continue
+        top = host_path(real)
+        shown.append(top)
+        pending = [real]
+        while pending:
+            try:
+                with os.scandir(pending.pop()) as entries:
+                    listed = list(entries)
+            except OSError:
+                continue
+            for entry in listed:
+                try:
+                    if entry.is_symlink():
+                        target = host_path(os.path.realpath(entry.path))
+                        if target[: len(top)] != top and any(target[: len(o)] == o for o in held) and os.path.exists(entry.path):
+                            shown.append(target)
+                    elif entry.is_dir(follow_symlinks=False):
+                        pending.append(entry.path)
+                except OSError:
+                    continue
+    return tuple(dict.fromkeys(shown))
+
+
+def socket_under(paths: Sequence[str]) -> tuple[str, str] | None:
+    """The first socket under one of `paths` (paths of the worker's host a launch is shown, each a
+    file or a directory), with the path it is under; None when there is none. A shown socket
+    lets a launch connect to the process outside that listens there, which could then act for
+    it. The search follows no symbolic link: the link's target is shown only when a path of
+    `paths` holds it, and is searched there. A directory the worker cannot read is passed over,
+    as the launch, of the same user, cannot read it either."""
+
+    def walk(top: str) -> str | None:
+        pending = [top]
+        while pending:
+            try:
+                with os.scandir(pending.pop()) as entries:
+                    listed = list(entries)
+            except OSError:
+                continue
+            for entry in listed:
+                try:
+                    if stat.S_ISSOCK(entry.stat(follow_symlinks=False).st_mode):
+                        return entry.path
+                    if entry.is_dir(follow_symlinks=False):
+                        pending.append(entry.path)
+                except OSError:
+                    continue
+        return None
+
+    for path in paths:
+        try:
+            mode = os.lstat(path).st_mode
+        except OSError:
+            continue
+        if stat.S_ISSOCK(mode):
+            return path, path
+        if stat.S_ISDIR(mode) and (found := walk(path)) is not None:
+            return found, path
+    return None
+
+
 #: The variables of a credential that name a file of the worker's host (a key file): a confined
 #: launch gets a copy of the file in its state directory.
 CREDENTIAL_FILES = ("GOOGLE_APPLICATION_CREDENTIALS",)
@@ -384,12 +458,25 @@ def confine(
     if isinstance(kind, str):
         return kind
     kind_read, mounts = kind
+    add_ons = add_on_paths(needs.add_ons, (*worker.read, *worker.offer)) if confinement.add_ons else ()
+    shown = (*kind_read, *add_ons)
+    socket = socket_under([*(render_path(p) for p in shown), *(os.path.realpath(r) for r in worker.read)])
+    if socket is not None:
+        return (
+            f"{socket[0]} is a socket under {socket[1]}, which the launch is shown: the launch could connect to the "
+            "process outside its confinement that listens there; show a path that holds no socket"
+        )
     try:  # a plan mounts at these: each is a directory of the copy, made through no link
         for at, _ in mounts:
             beneath.make_dirs(place, "/".join(at))
     except (beneath.Unfit, ValueError) as exc:
         return f"a path its confinement mounts at is not a directory of its copy: {exc}"
     state.mkdir(parents=True, exist_ok=True)
+    try:  # the launch of an earlier round wrote the state directory: through no link it left
+        for at, target in needs.links if confinement.add_ons else ():
+            beneath.link(state, at, os.path.realpath(target))
+    except (beneath.Unfit, ValueError) as exc:
+        return f"its state directory is not as the worker made it: {exc}"
     real = host_path(os.path.realpath(place))
     origin = frame.get("origin")
     env = list(launch.env.items())
@@ -409,7 +496,8 @@ def confine(
         worker_read=tuple(host_path(os.path.realpath(r)) for r in worker.read),
         kind_read=kind_read,
         mounts=mounts,
-        needs=needs,
+        add_ons=add_ons,
+        needs=replace(needs, secrets=tuple(os.path.realpath(s) for s in needs.secrets)),
         network=confinement.network,
         credential_env=tuple(credential),
         worker_network=worker.network,

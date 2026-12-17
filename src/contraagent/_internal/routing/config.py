@@ -106,7 +106,7 @@ WORKER_TICK_S = 0.25
 MIN_KILL_GRACE_S = WORKER_KILL_AFTER_S + 2 * WORKER_TICK_S
 
 #: The keys of a kind's confinement (`[tasks.<kind>.confinement]`).
-CONFINEMENT_KEYS = ("read", "write", "network", "mount")
+CONFINEMENT_KEYS = ("read", "write", "network", "mount", "add_ons")
 
 #: A name a confinement or a worker lets a launch connect to: a DNS name in lower case, `*.`
 #: and such a name (every name under it), or `*` (any name).
@@ -199,6 +199,8 @@ def _confinement_problems(value: object) -> list[str]:
                 out.append(f"{key} holds {path!r}: {problem}")
     if bad := _bad_names(value.get("network", [])):
         out.append(f"network {bad}")
+    if not isinstance(value.get("add_ons", False), bool):
+        out.append(f"add_ons = {value['add_ons']!r} is not true or false")
     return out + _mount_problems(value.get("mount", {}))
 
 
@@ -611,7 +613,7 @@ class PipelineConfig:
                 _problem(errors, f"{self.source}: [tasks.{kind}.confinement] {problem}")
             if not found:
                 table["confinement"] = {
-                    key: dict(confinement[key]) if key == "mount" else list(confinement[key])
+                    key: dict(confinement[key]) if key == "mount" else confinement[key] if key == "add_ons" else list(confinement[key])
                     for key in CONFINEMENT_KEYS
                     if key in confinement
                 }

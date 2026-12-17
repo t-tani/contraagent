@@ -218,6 +218,11 @@
           "type": "object",
           "description": "paths of the worker's host shown read-only under the working directory: each key the directory of the working directory it is shown at, each value an absolute path of the worker's host",
           "title": "Mount"
+        },
+        "add_ons": {
+          "type": "boolean",
+          "description": "whether a launch sees the add-ons of its coding agent on the worker's host (the plugins, skills, agent definitions, commands and extensions installed into the coding agent's own home), read-only",
+          "title": "Add Ons"
         }
       },
       "title": "ConfinementTable",

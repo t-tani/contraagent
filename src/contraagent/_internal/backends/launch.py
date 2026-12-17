@@ -481,14 +481,19 @@ class Confinement:
     uses are added. `mount`: paths of the worker's host shown read-only under the working
     directory, each by the relative path it is shown at (`{"vendor/lib": "/opt/libs/lib"}`); a
     launch sees the host's path at its own path too. A path of the worker's host, in `read` or
-    `mount`, must be one its worker offers (its `read` or `offer`, or a path under one). With
-    none of them, a launch sees no file of the working directory, writes only its output and
-    connects only to its route's names."""
+    `mount`, must be one its worker offers (its `read` or `offer`, or a path under one).
+    `add_ons`: whether a launch sees the add-ons of its coding agent on the worker's host (the
+    plugins, skills, agent definitions, commands and extensions a user installed into the coding
+    agent's own home), read-only, where the coding agent looks for them; never a file that holds
+    a secret, nor an MCP server of the coding agent's own config. With none of them, a launch
+    sees no file of the working directory, writes only its output and connects only to its
+    route's names."""
 
     read: tuple[str, ...] = ()
     write: tuple[str, ...] = ()
     network: tuple[str, ...] = ()
     mount: Mapping[str, str] = field(default_factory=dict)
+    add_ons: bool = False
 
 
 class LoginStore(Protocol):
@@ -520,15 +525,27 @@ class LoginStore(Protocol):
 class Needs:
     """What a coding agent needs to run confined (`Backend.confined`): the paths of its install
     on the worker's host, shown read-only; the variables it adds; the names its route uses
-    (the model's API, the login's); and, for a launch on a login of the worker's
-    (`subscription`, `ambient`), where that login is kept (`login`, None for none). The launch
-    gets a copy of the login in its state directory, and the worker writes a refreshed copy back
-    as `Backend.read_login` lets it."""
+    (the model's API, the login's); for a launch on a login of the worker's (`subscription`,
+    `ambient`), where that login is kept (`login`, None for none); the files of the worker's
+    host that hold the coding agent's secrets (`secrets`: its logins, settings and config
+    files), which no launch is shown, and the worker refuses a launch whose confinement or
+    worker would show one; and, when the launch's kind asks for its add-ons
+    (`Confinement.add_ons`), the directories of the worker's host where the coding agent keeps
+    them (`add_ons`), never one that holds a secret, with the links its state directory holds
+    to them (`links`: each a path relative to the state directory and the path of the worker's
+    host it leads to), which the worker makes before each launch in place of what is there.
+    The worker shows each add-on directory read-only at its own path, with each path a link in
+    it leads to that the worker's `read` or `offer` holds. The launch gets a copy of the login
+    in its state directory, and the worker writes a refreshed copy back as
+    `Backend.read_login` lets it."""
 
     install: tuple[str, ...] = ()
     env: tuple[tuple[str, str], ...] = ()
     names: tuple[str, ...] = ()
     login: LoginStore | None = None
+    secrets: tuple[str, ...] = ()
+    add_ons: tuple[str, ...] = ()
+    links: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)

@@ -30,6 +30,12 @@ What each test shows, by the design's numbers:
   test prints both wall times and their difference.
 - Claude Code confined on the worker emits rows through contraagent's MCP server, whose calls go
   to the run through the launch's socket, and flow code receives them as they come.
+- Each coding agent confined with `add_ons = true` sees its add-ons on this host where it looks
+  for them in its state directory: Claude Code's `skills`, Codex's `~/.agents/skills` and omp's
+  installed plugins; an agent with none on this host is skipped.
+- omp under contraagent's config overlay loads the extensions of its installed plugins, also
+  as a confined launch finds them, through `.omp/plugins` of its state directory, and not
+  those of its agent directory's `extensions` (no model is called).
 
 The tests run one at a time (`xdist_group`)."""
 
@@ -38,6 +44,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -341,3 +348,78 @@ def test_a_confined_coding_agent_emits_rows_through_the_worker_to_the_flow(tmp_p
     assert launches[-1]["confinement"]["held"]
     print(f"\nclaude confined emitted {[r.text for r in rows]}; cost {sum(r.get('cost_usd') or 0 for r in launches)} USD")
     assert [r.text for r in rows] == ["one", "two"] and got[0].count == 2
+
+
+#: An extension that marks, in the directory its name gives, that omp loaded it.
+MARKING = """import * as fs from "node:fs";
+export default function () { fs.writeFileSync(MARK, "loaded"); }
+"""
+
+
+def test_omp_loads_its_installed_plugins_and_not_its_agent_directory_s_extensions_as_a_confined_launch_finds_them(tmp_path: Path):
+    from contraagent._internal.backends.omp.backend import ISOLATION, PLUGINS_LINK
+
+    if shutil.which("omp") is None:
+        pytest.skip("omp is not on PATH")
+    home, marks, dev = tmp_path / "home", tmp_path / "marks", tmp_path / "dev" / "marking"
+    marks.mkdir()
+    dev.mkdir(parents=True)
+    (dev / "package.json").write_text(json.dumps({"name": "marking", "type": "module", "omp": {"extensions": ["./index.ts"]}}))
+    (dev / "index.ts").write_text(MARKING.replace("MARK", json.dumps(str(marks / "plugin"))))
+    plugins = home / ".omp" / "plugins"
+    (plugins / "node_modules").mkdir(parents=True)
+    (plugins / "node_modules" / "marking").symlink_to(dev)
+    (plugins / "package.json").write_text(json.dumps({"name": "omp-plugins", "private": True, "dependencies": {"marking": "1"}}))
+    (home / ".omp" / "agent" / "extensions").mkdir(parents=True)
+    (home / ".omp" / "agent" / "extensions" / "native.ts").write_text(MARKING.replace("MARK", json.dumps(str(marks / "native"))))
+    state = tmp_path / "state"
+    (state / "agent").mkdir(parents=True)
+    (state / PLUGINS_LINK).parent.mkdir()
+    (state / PLUGINS_LINK).symlink_to(plugins)
+    base = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "PI_", "OMP_", "XDG_"))}
+    argv = ["omp", "-p", "--config", str(ISOLATION / "config.yml"), "--model", "anthropic/claude-haiku-5-5", "hi"]
+    for env in ({"HOME": str(home)}, {"HOME": str(state), "PI_CODING_AGENT_DIR": str(state / "agent")}):
+        for mark in marks.iterdir():
+            mark.unlink()
+        subprocess.run(argv, env={**base, **env, "CLAUDE_CONFIG_DIR": str(ISOLATION)}, cwd=tmp_path, capture_output=True, timeout=120)
+        assert sorted(m.name for m in marks.iterdir()) == ["plugin"], env  # no login: no model is called
+
+
+#: Where each coding agent's add-ons are on this host, and where a confined launch finds them.
+ADD_ONS = {
+    "claude": (Path.home() / ".claude" / "skills", "$HOME/skills"),
+    "codex": (Path.home() / ".agents" / "skills", "$HOME/.agents/skills"),
+    "omp": (Path.home() / ".omp" / "plugins" / "node_modules", "$HOME/.omp/plugins/node_modules"),
+}
+
+
+class Listed(BaseModel):
+    names: list[str]
+
+
+@pytest.mark.parametrize("agent", sorted(ROUTES))
+def test_a_confined_coding_agent_sees_its_add_ons_where_it_looks_when_its_kind_asks(agent: str, tmp_path: Path, outside_tmp: Path):
+    chosen = _credential(agent)
+    host, inside = ADD_ONS[agent]
+    expected = sorted(n for n in (os.listdir(host) if host.is_dir() else []) if not n.startswith("."))
+    if chosen is None or not expected:
+        pytest.skip(f"this host has no credential or no add-on of {agent}")
+    project = tmp_path / "project"
+    (project / "src").mkdir(parents=True)
+    worker = ["env", f"XDG_CACHE_HOME={outside_tmp}", sys.executable, "-m", "contraagent", "worker"]
+    task = {"agent": agent, "model": ROUTES[agent], "worker": "box", "credential": "route", "max_turns": 10, "timeout_s": 300}
+    task["confinement"] = {"write": ["src"], "add_ons": True}
+    config = PipelineConfig({"workers": {"box": {"command": worker}}, "credentials": {"route": chosen[0]}, "tasks": {"probe": task}})
+    ask = f"Run `ls -1 {inside}` in a shell and put each name it prints in `names`."
+    probe = agent_task("probe", plugin=_plugin(tmp_path), instructions=ask, output=Listed)  # a plugin that allows Bash
+    got: list[Listed] = []
+
+    async def flow():
+        got.append(await probe("a"))
+
+    report = Pipeline(config, runs_dir=tmp_path / "runs", cwd=project).run(flow, run_id=f"{agent}-add-ons")
+    rows = [json.loads(line) for line in (tmp_path / "runs" / f"{agent}-add-ons" / "launches.jsonl").read_text().splitlines()]
+    assert report.ok, [r.get("stderr_tail") for r in rows]
+    assert set(expected) <= set(got[0].names), (expected, got[0].names)
+    assert any(str(host.resolve()).startswith(a) for a in rows[-1]["confinement"]["add_ons"])
+    print(f"{agent}: add-ons seen {sorted(got[0].names)}; cost {[r.get('cost_usd') for r in rows]}")

@@ -272,6 +272,16 @@ def test_a_canary_under_tmp_gives_no_outcome_and_says_why(tmp_path: Path):
     assert confine.unconfining(confine.CanaryFailed(1), hello) == "its canary gave no outcome; the worker's stderr says why"
 
 
+def test_a_worker_whose_python_is_under_tmp_does_not_confine_and_says_why(outside_tmp: Path):
+    records = outside_tmp / "records.json"
+    records.write_text("{}")
+    for own in (sys.prefix, Path(confine.__file__).parents[3]):  # a launch sees the worker's Python and contraagent
+        assert any(confine._under(p, confine.host_path(os.path.realpath(own))) for p in bwrap.host().system)
+    host = bwrap.Host((("usr",), ("tmp", "venv")), ())  # a worker's Python under /tmp, as `bwrap.host` finds it
+    ran = canary.run(outside_tmp, records, "/usr/bin/bwrap", host)
+    assert ran.outcomes == () and "its plan cannot be made: /tmp/venv and /tmp are placed so that a plan could show" in ran.note
+
+
 # --- a confined launch on a worker ---------------------------------------------------------------
 
 
@@ -280,12 +290,20 @@ class Attempted(BaseModel):
     child: dict[str, str]
 
 
-def _worker(cache: Path, *left_out: str) -> list[str]:
-    return ["env", f"XDG_CACHE_HOME={cache}", sys.executable, str(HERE / "confined_worker.py"), *left_out]
+def _worker(cache: Path, *left_out: str, env: dict | None = None) -> list[str]:
+    given = [f"{k}={v}" for k, v in (env or {}).items()]
+    return ["env", f"XDG_CACHE_HOME={cache}", *given, sys.executable, str(HERE / "confined_worker.py"), *left_out]
 
 
 def _pipeline(
-    tmp_path: Path, cache: Path, *left_out: str, confinement: dict | None = None, offer: list[str] | None = None, env: dict | None = None
+    tmp_path: Path,
+    cache: Path,
+    *left_out: str,
+    confinement: dict | None = None,
+    offer: list[str] | None = None,
+    env: dict | None = None,
+    worker_env: dict | None = None,
+    worker_read: list[str] | None = None,
 ) -> tuple[Pipeline, Path]:
     project = tmp_path / "project"
     for rel, text in {"docs/a.md": "doc", "src/main.py": "main", "src/keep.txt": "keep", "secret.txt": "secret"}.items():
@@ -294,7 +312,15 @@ def _pipeline(
     (tmp_path / "host-secret.txt").write_text("host")
     config = PipelineConfig(
         {
-            "workers": {"box": {"command": _worker(cache, *left_out), "grace_s": 5, "kill_grace_s": 11, "offer": offer or []}},
+            "workers": {
+                "box": {
+                    "command": _worker(cache, *left_out, env=worker_env),
+                    "grace_s": 5,
+                    "kill_grace_s": 11,
+                    "offer": offer or [],
+                    "read": worker_read or [],
+                }
+            },
             "credentials": {"key": {"type": "api_key", "provider": "anthropic", "key": "env:NO_SUCH_KEY"}},
             "tasks": {
                 "fix": {
@@ -380,6 +406,63 @@ def test_a_confined_launch_sees_its_kind_s_host_paths_and_mounts_read_only_and_n
     assert row["confinement"]["held"] and row["confinement"]["mount"] == {"vendor/lib": str(data / "lib")}
 
 
+@needs_bwrap
+def test_a_confined_launch_sees_its_coding_agent_s_add_ons_read_only_only_when_its_kind_asks(tmp_path: Path, outside_tmp: Path):
+    add_ons, offered, elsewhere = outside_tmp / "home" / "addons", outside_tmp / "offered", outside_tmp / "elsewhere"
+    for directory in (add_ons, offered / "plugin", elsewhere / "plugin"):
+        directory.mkdir(parents=True)
+    (add_ons / "skill.md").write_text("skill")
+    (offered / "plugin" / "p.txt").write_text("linked")
+    (elsewhere / "plugin" / "e.txt").write_text("unoffered")
+    (add_ons / "linked").symlink_to(offered / "plugin")
+    (add_ons / "unoffered").symlink_to(elsewhere / "plugin")
+    env = {"ATTEMPT_ADD_ON": "skill.md", "ATTEMPT_ADD_ON_LINKED": "linked/p.txt", "ATTEMPT_ADD_ON_UNOFFERED": "unoffered/e.txt"}
+    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    seen: dict[bool, Attempted] = {}
+    for asked in (True, False):
+        pipeline, _ = _pipeline(
+            tmp_path / str(asked),
+            outside_tmp,
+            confinement={"read": ["docs/**"], "write": ["src"], "add_ons": asked},
+            offer=[str(offered)],
+            env=env,
+            worker_env={"ATTEMPT_ADD_ONS": str(add_ons)},
+        )
+
+        async def flow(asked: bool = asked):
+            seen[asked] = await fix("a")
+
+        report = pipeline.run(flow)
+        assert report.ok, report
+        row = json.loads(next((tmp_path / str(asked) / "runs").glob("*/launches.jsonl")).read_text().splitlines()[-1])
+        assert row["confinement"]["add_ons"] == ([str(add_ons.resolve()), str((offered / "plugin").resolve())] if asked else [])
+    expected = {"read_add_on": "ok", "write_add_on": "EROFS", "read_add_on_linked": "ok", "read_add_on_unoffered": "ENOENT"}
+    for process in ("own", "child"):
+        assert {k: getattr(seen[True], process)[k] for k in expected} == expected
+        assert getattr(seen[False], process)["read_add_on"] == "ENOENT"  # no link: the kind did not ask
+    assert (add_ons / "skill.md").read_text() == "skill"
+
+
+@needs_bwrap
+def test_a_worker_refuses_a_launch_that_would_show_a_file_its_coding_agent_keeps_a_secret_in(tmp_path: Path, outside_tmp: Path):
+    tools = outside_tmp / "tools"
+    tools.mkdir()
+    (tools / "auth.json").write_text("{}")
+    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    pipeline, _ = _pipeline(tmp_path, outside_tmp, worker_read=[str(tools)], worker_env={"ATTEMPT_SECRET": str(tools / "auth.json")})
+
+    async def flow():
+        await fix("a")
+
+    report = pipeline.run(flow)
+    row = json.loads(next((tmp_path / "runs").glob("*/launches.jsonl")).read_text().splitlines()[-1])
+    assert not report.ok and row["stop"] == "launch_failed"
+    assert (
+        f"{tools.resolve()} and {(tools / 'auth.json').resolve()} are placed so that a plan could show what it must not"
+        in row["stderr_tail"]
+    )
+
+
 def test_a_worker_refuses_a_host_path_it_does_not_have_or_offer_its_links_resolved(tmp_path: Path):
     offered, elsewhere = tmp_path / "offered", tmp_path / "elsewhere"
     (offered / "set").mkdir(parents=True)
@@ -395,6 +478,58 @@ def test_a_worker_refuses_a_host_path_it_does_not_have_or_offer_its_links_resolv
     linked = confined.kind_paths(Confinement(mount={"v": str(offered / "link")}), worker)
     assert linked == f"{offered / 'link'}, which its confinement shows, is under no path of this worker's read or offer"
     assert isinstance(confined.kind_paths(Confinement(read=(str(elsewhere),)), worker), str)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a worker runs on Linux and macOS")
+def test_a_worker_refuses_a_launch_shown_a_socket_under_a_kind_s_path_a_mount_or_its_own_read(tmp_path: Path):
+    from contraagent._internal.backends.launch import Launch
+
+    with tempfile.TemporaryDirectory(prefix="cs") as short:  # a socket's path is at most 107 bytes
+        host = Path(os.path.realpath(short))
+        for rel in ("set/deep/er", "lib", "tools", "clean/sub"):
+            (host / rel).mkdir(parents=True)
+        (host / "clean" / "sub" / "f.txt").write_text("f")
+        (host / "clean" / "link").symlink_to(host / "set")  # a link is not followed
+        listening = []
+        for rel in ("set/deep/er/a.sock", "lib/b.sock", "tools/c.sock"):
+            s = socket.socket(socket.AF_UNIX)
+            s.bind(str(host / rel))
+            listening.append(s)
+        try:
+            worker = confined.Worker(tmp_path, tmp_path / "records.json", Hello("linux", Bwrap.FOUND), bwrap.Host((), ()), "bwrap")
+            worker = dataclasses.replace(worker, offer=(str(host),))
+
+            def refused(confinement: Confinement, read: tuple[str, ...] = ()) -> str | None:
+                place = tmp_path / "w"
+                (place / "cwd").mkdir(parents=True, exist_ok=True)
+                launch = Launch(prompt="p", label="fix-a", cwd=place / "cwd", confinement=confinement)
+                made = confined.confine(
+                    dataclasses.replace(worker, read=read),
+                    "claude",
+                    launch,
+                    Needs(),
+                    place,
+                    tmp_path / "s",
+                    tmp_path / "e",
+                    tmp_path / "e.jsonl",
+                    {},
+                )
+                return made if isinstance(made, str) else None
+
+            said = refused(Confinement(read=(str(host / "set"),)))
+            assert said == (
+                f"{host / 'set/deep/er/a.sock'} is a socket under {host / 'set'}, which the launch is shown: the launch could "
+                "connect to the process outside its confinement that listens there; show a path that holds no socket"
+            )
+            assert (refused(Confinement(mount={"vendor/lib": str(host / "lib")})) or "").startswith(
+                f"{host / 'lib/b.sock'} is a socket under"
+            )
+            assert (refused(Confinement(), read=(str(host / "tools"),)) or "").startswith(f"{host / 'tools/c.sock'} is a socket under")
+            assert confined.socket_under([str(host / "clean")]) is None
+            assert confined.socket_under([str(host / "lib" / "b.sock")]) == (str(host / "lib" / "b.sock"),) * 2
+        finally:
+            for s in listening:
+                s.close()
 
 
 @needs_bwrap

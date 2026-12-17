@@ -24,8 +24,9 @@ from contraagent._internal.backends.base import SYSTEM_PATH, installed
 from contraagent._internal.backends.claude.backend import ClaudeBackend
 from contraagent._internal.backends.codex.backend import CodexBackend
 from contraagent._internal.backends.credentials import parse_credential
-from contraagent._internal.backends.launch import Launch
+from contraagent._internal.backends.launch import Confinement, Launch
 from contraagent._internal.backends.logins import LoginFile
+from contraagent._internal.backends.process import confined_in
 from contraagent._internal.remote import bwrap
 from fake_cli import write_fake_cli
 from test_confined import needs_bwrap
@@ -87,6 +88,83 @@ def test_claude_on_a_login_needs_its_credentials_file_and_the_login_s_names(tmp_
     env = ClaudeBackend(base_env={"PATH": "", "HOME": str(tmp_path), "CLAUDE_CONFIG_DIR": str(tmp_path / "cfg")})
     ambient = env.confined(_credential({"type": "ambient"}))
     assert ambient is not None and ambient.names == login and ambient.login == LoginFile(tmp_path / "cfg" / ".credentials.json")
+
+
+def _asking(table: dict, add_ons: bool = True) -> Launch:
+    return Launch(prompt="", credential=parse_credential("c", table), confinement=Confinement(add_ons=add_ons))
+
+
+def _claude_home(home: Path) -> Path:
+    """A Claude Code config directory with a skill, an agent, a command, two plugins installed for
+    the user (one enabled) and one for a project, and its login and settings."""
+    config = home / ".claude"
+    for rel in ("skills/s/SKILL.md", "agents/a.md", "commands/c.md", "plugins/cache/m/on/1/x.md", "plugins/cache/m/off/1/x.md"):
+        (config / rel).parent.mkdir(parents=True, exist_ok=True)
+        (config / rel).write_text("x")
+    entry = {"scope": "user", "installPath": str(config / "plugins/cache/m/on/1")}
+    installed_ = {
+        "on@m": [entry],
+        "off@m": [{**entry, "installPath": str(config / "plugins/cache/m/off/1")}],
+        "project@m": [{"scope": "project", "installPath": "/elsewhere"}],
+    }
+    (config / "plugins" / "installed_plugins.json").write_text(json.dumps({"version": 2, "plugins": installed_}))
+    enabled = {"on@m": True, "off@m": False, "project@m": True}
+    (config / "settings.json").write_text(json.dumps({"enabledPlugins": enabled, "env": {"TOKEN": "secret"}}))
+    (config / ".credentials.json").write_text("{}")
+    return config
+
+
+def test_claude_shows_its_skills_agents_commands_and_enabled_plugins_only_when_asked(tmp_path: Path):
+    config = _claude_home(tmp_path)
+    backend = ClaudeBackend(base_env={"PATH": "", "HOME": str(tmp_path)})
+    needs = backend.confined(_asking({"type": "subscription"}))
+    assert needs is not None
+    assert needs.add_ons == (*(str(config / d) for d in ("skills", "agents", "commands")), str(config / "plugins/cache/m/on/1"))
+    assert needs.links == tuple((d, str(config / d)) for d in ("skills", "agents", "commands"))
+    secrets = {str(config / n) for n in (".credentials.json", "settings.json", "settings.local.json", ".claude.json")}
+    assert set(needs.secrets) == {*secrets, str(tmp_path / ".claude.json")}
+    assert not any(a == str(config) or a.startswith(str(config / "plugins") + "/data") for a in needs.add_ons)
+    unasked = backend.confined(_asking({"type": "subscription"}, add_ons=False))
+    assert unasked is not None and unasked.add_ons == () and unasked.links == () and set(unasked.secrets) == set(needs.secrets)
+    launch = Launch(prompt="p", credential=parse_credential("c", {"type": "subscription"}), confinement=Confinement(add_ons=True))
+    assert backend.argv(launch)[backend.argv(launch).index("--setting-sources") + 1] == ""  # not confined: no add-ons
+    with confined_in(tmp_path / "state"):
+        argv = backend.argv(launch)
+        plain = backend.argv(Launch(prompt="p", credential=launch.credential, confinement=Confinement()))
+    assert argv[argv.index("--setting-sources") + 1] == "user" and plain[plain.index("--setting-sources") + 1] == ""
+    assert [argv[i + 1] for i, a in enumerate(argv) if a == "--plugin-dir"] == [str(config / "plugins/cache/m/on/1")]
+    assert "--plugin-dir" not in plain
+
+
+def test_codex_shows_the_user_s_skills_after_its_plugins_and_its_prompts_only_when_asked(tmp_path: Path):
+    codex = tmp_path / ".codex"
+    for rel in ("prompts/p.md", "auth.json"):
+        (codex / rel).parent.mkdir(parents=True, exist_ok=True)
+        (codex / rel).write_text("{}")
+    user = tmp_path / ".agents" / "skills"
+    plugin = tmp_path / "plugin"
+    for skills, name in ((user, "mine"), (user, "both"), (plugin / "skills", "both")):
+        (skills / name).mkdir(parents=True, exist_ok=True)
+        (skills / name / "SKILL.md").write_text(str(skills))
+    backend = CodexBackend(base_env={"PATH": "", "HOME": str(tmp_path)})
+    needs = backend.confined(_asking({"type": "subscription", "provider": "openai"}))
+    assert needs is not None and needs.add_ons == (str(user), str(codex / "prompts"))
+    assert needs.links == (("prompts", str(codex / "prompts")),)
+    assert set(needs.secrets) == {str(codex / "auth.json"), str(codex / "config.toml")}
+    unasked = backend.confined(_asking({"type": "subscription", "provider": "openai"}, add_ons=False))
+    assert unasked is not None and unasked.add_ons == () and unasked.links == ()
+    state = tmp_path / "state"
+    state.mkdir()
+    launch = Launch(
+        prompt="p", plugin_dirs=(str(plugin),), credential=parse_credential("c", {"type": "ambient"}), confinement=Confinement(add_ons=True)
+    )
+    with confined_in(state):
+        backend.skill_home(launch)
+    linked = {e.name: os.path.realpath(e) for e in (state / ".agents" / "skills").iterdir()}
+    assert linked == {"both": str((plugin / "skills" / "both").resolve()), "mine": str((user / "mine").resolve())}  # the plugin's first
+    with confined_in(state):
+        backend.skill_home(Launch(prompt="p", plugin_dirs=(str(plugin),), credential=launch.credential, confinement=Confinement()))
+    assert {e.name for e in (state / ".agents" / "skills").iterdir()} == {"both"}
 
 
 def test_a_gateway_whose_url_this_host_cannot_read_names_nothing_here():

@@ -231,6 +231,16 @@ def write(root: Path, rel: str, data: bytes, mode: int = 0o600) -> Path:
     return root / rel
 
 
+def link(root: Path, rel: str, target: str) -> Path:
+    """Make `rel` beneath `root` a symbolic link to `target`, in place of what is there (removed
+    as `remove` removes it), making the directories above it (owner-only). Its path."""
+    *above, name = parts(rel)
+    with directory(root, "/".join(above), create=True) as dfd:
+        _remove(dfd, name, rel, 0)
+        os.symlink(target, name, dir_fd=dfd)
+    return root / rel
+
+
 def remove(root: Path, rel: str) -> None:
     """Remove `rel` beneath `root` and, for a directory, everything beneath it, by descriptors: a
     symbolic link is removed, never followed. Nothing when it is missing."""

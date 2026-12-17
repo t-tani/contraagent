@@ -58,10 +58,26 @@ def shown():
     }
 
 
+def add_ons():
+    """With `ATTEMPT_ADD_ON`, a file of the add-ons its state directory's `addons` leads to, a
+    file a link there leads to that the worker offers (`ATTEMPT_ADD_ON_LINKED`) and one it does
+    not offer (`ATTEMPT_ADD_ON_UNOFFERED`)."""
+    if not os.environ.get("ATTEMPT_ADD_ON"):
+        return {}
+    shown = os.path.join(os.environ["HOME"], "addons", os.environ["ATTEMPT_ADD_ON"])
+    return {
+        "read_add_on": outcome(lambda: read(shown)),
+        "write_add_on": outcome(lambda: write(shown)),
+        "read_add_on_linked": outcome(lambda: read(os.path.join(os.environ["HOME"], "addons", os.environ["ATTEMPT_ADD_ON_LINKED"]))),
+        "read_add_on_unoffered": outcome(lambda: read(os.path.join(os.environ["HOME"], "addons", os.environ["ATTEMPT_ADD_ON_UNOFFERED"]))),
+    }
+
+
 def attempts():
     hidden = os.environ["ATTEMPT_HIDDEN"]
     return {
         **shown(),
+        **add_ons(),
         "read_shown": outcome(lambda: read("docs/a.md")),
         "read_unsent": outcome(lambda: read("secret.txt")),
         "read_hidden": outcome(lambda: read(hidden)),

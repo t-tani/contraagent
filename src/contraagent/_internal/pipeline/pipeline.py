@@ -1640,7 +1640,7 @@ class Pipeline:
                     if refused:
                         raise RoutingError(*refused)
                     # A kind with a confinement runs only on a worker that confines: the workers they name start now.
-                    if confined := start_messages(plan, {kind: spec.changes for kind, spec in specs.items()}, workers.hello):
+                    if confined := start_messages(plan, {kind: spec.changes for kind, spec in specs.items()}, self.cwd, workers.hello):
                         raise RoutingError(*confined)
                     try:
                         preflight = plan.preflight(self.preflight)
@@ -1804,7 +1804,7 @@ class Pipeline:
         )
         routed = copy.copy(plan)  # the new kind, and those routed before: they may share a worker
         routed.configs = {**{kind: rc for kind, rc in runner.configs.items() if kind not in plan.configs}, **plan.configs}
-        confined = start_messages(routed, {spec.kind: spec.changes}, workers.hello)
+        confined = start_messages(routed, {spec.kind: spec.changes}, self.cwd, workers.hello)
         if confined:
             raise RoutingError(*confined)
         plan.log()

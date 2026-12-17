@@ -221,9 +221,11 @@ shell command, a stdio MCP server, a hook and contraagent's own stop hook.
   worker, and never leaves this host.
 - Of the worker's host, a launch sees the system directories, the coding agent's install,
   the worker's `read`, the paths its kind's `read` and `mount` name, which the worker offers,
+  the coding agent's [add-ons](workers.md#a-coding-agents-add-ons) when its kind asks for them,
   and its own copy and state directory. It writes none of them but its copy's `write`
   directories, its output and its state directory. It sees no home directory, no
-  credential file and no variable of the worker's but its route's credential. It sees no
+  credential file, no file its coding agent keeps a secret in (its login, settings or
+  config), and no variable of the worker's but its route's credential. It sees no
   other launch's copy and nothing of the worker: its records, its processes and its
   connection.
 - A file shown read-only stays as the run sent it. The worker compares each one at its path
@@ -286,6 +288,10 @@ A confinement does not promise the rest:
 - A launch sees the names of the directories above each path it is shown and, in
   `/proc/self/mountinfo`, the device and the directory of the worker's file system that each
   of its mounts comes from.
+- A socket under a path a launch is shown lets the launch connect to the process outside
+  that listens there. The worker refuses a launch when it finds a socket under a path of the
+  host the kind shows or under the worker's `read`, but a socket made there while the launch
+  runs is reachable. Show only paths whose content does not change while launches run.
 
 ## What a run records
 

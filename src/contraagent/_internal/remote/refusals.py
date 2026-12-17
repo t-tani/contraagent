@@ -6,11 +6,12 @@ agent that writes the pipeline (contraagent docs workers)."""
 from __future__ import annotations
 
 import secrets
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
+from pathlib import Path
 
-from contraagent._internal.backends.credentials import AMBIENT, Credential, Pool
-from contraagent._internal.backends.launch import Launch
+from contraagent._internal.backends.credentials import AMBIENT, Credential, Pool, model_provider
+from contraagent._internal.backends.launch import Launch, Needs
 from contraagent._internal.dispatch.task import kind_name
 from contraagent._internal.remote.client import WorkerClient, WorkerError
 from contraagent._internal.remote.confine import (
@@ -29,6 +30,7 @@ from contraagent._internal.remote.confine import (
     RouteFacts,
     Unaccepted,
     Unconfinable,
+    UnderWorkdir,
     Unoffered,
     Unverified,
     check_problems,
@@ -81,6 +83,12 @@ def problem(found: Problem, hellos: Mapping[str, Hello] | None = None) -> str:
                 f"kind {kind}'s confinement shows {path}, a path of its worker's host that the worker does not offer: "
                 "add it, or a path above it, to the read or offer of its [workers.<name>] table"
             )
+        case UnderWorkdir(kind=kind, path=path):
+            return (
+                f"kind {kind}'s confinement shows {path}, which is under the run's working directory: a launch sees "
+                "the working directory only through its copy; show those files by a relative read pattern instead "
+                '(their path in the working directory, such as "data/**")'
+            )
         case MountOver(kind=kind, mount=mount, over=over):
             return (
                 f"kind {kind}'s confinement mounts at {mount!r}, over {over!r}, which the kind writes or changes: "
@@ -97,11 +105,12 @@ def problem(found: Problem, hellos: Mapping[str, Hello] | None = None) -> str:
             return f"worker {worker} does not confine: {unconfining(why, (hellos or {}).get(worker, Hello('', Bwrap.MISSING)))}"
 
 
-def kind_specs(plan: RoutingPlan, changes: Mapping[str, Sequence[str]]) -> list[KindSpec]:
-    """The plan's kinds as the check reads them: each route with its credential named, and the
-    paths its worker offers, its `read` and `offer` (`changes`: each kind's patterns, by its
-    name)."""
+def kind_specs(plan: RoutingPlan, changes: Mapping[str, Sequence[str]], cwd: Path) -> list[KindSpec]:
+    """The plan's kinds as the check reads them: each route with its credential named, the paths
+    its worker offers, its `read` and `offer`, and the run's working directory `cwd`, resolved
+    (`changes`: each kind's patterns, by its name)."""
     specs = plan.config.workers()
+    workdir = cwd.resolve().as_posix()
     out = []
     for kind, rc in plan.configs.items():
         router = plan.routers.get(kind)
@@ -109,30 +118,92 @@ def kind_specs(plan: RoutingPlan, changes: Mapping[str, Sequence[str]]) -> list[
         named = tuple(replace(r, credential=r.credential or rc.credential) for r in routes)
         worker = specs.get(rc.worker) if rc.worker else None
         offered = (*worker.read, *worker.offer) if worker is not None else ()
-        found = KindSpec(kind_name(kind), rc.confinement, rc.worker or None, named, tuple(changes.get(kind_name(kind), ())), offered)
+        found = KindSpec(
+            kind_name(kind), rc.confinement, rc.worker or None, named, tuple(changes.get(kind_name(kind), ())), offered, workdir
+        )
         out.append(found)
     return out
+
+
+def _members(plan: RoutingPlan, route: Route) -> list[Credential]:
+    """The credentials a route launches with: its credential, or a pool's members."""
+    credential = plan.credentials.get(route.credential)
+    if credential is None:
+        return []
+    return [plan.credentials[m] for m in credential.members] if isinstance(credential, Pool) else [credential]
+
+
+def _accepted(plan: RoutingPlan, route: Route) -> list[Credential]:
+    """The credentials a route launches with that the check accepts (`ambient` for none named)."""
+    return [m for m in _members(plan, route) or [AMBIENT] if m.type in ACCEPTED_CREDENTIALS]
 
 
 def route_facts(plan: RoutingPlan) -> RouteFacts:
     """What the check asks of a route, answered by the plan's backends and credentials."""
 
-    def members(route: Route) -> list[Credential]:
-        credential = plan.credentials.get(route.credential)
-        if credential is None:
-            return []
-        return [plan.credentials[m] for m in credential.members] if isinstance(credential, Pool) else [credential]
-
     def confinable(route: Route) -> bool:
         """Whether the route's coding agent can run it confined with each credential the check
         accepts (one it does not accept is refused as such, not twice)."""
         backend = plan.backends.get(route.agent)
-        accepted = [m for m in members(route) or [AMBIENT] if m.type in ACCEPTED_CREDENTIALS]
         return backend is not None and all(
-            backend.confined(Launch(prompt="", model=route.model, credential=m)) is not None for m in accepted
+            backend.confined(Launch(prompt="", model=route.model, credential=m)) is not None for m in _accepted(plan, route)
         )
 
-    return RouteFacts(confinable, lambda route: [m.type for m in members(route)])
+    return RouteFacts(confinable, lambda route: [m.type for m in _members(plan, route)])
+
+
+def _confined_needs(plan: RoutingPlan) -> Iterator[tuple[str, Route, Credential, Needs]]:
+    """What each route of each confined kind needs to run confined, by credential it accepts, as
+    its backend tells on this host: the kind's name, the route, the credential and its `Needs`."""
+    for kind, rc in plan.configs.items():
+        if rc.confinement is None:
+            continue
+        router = plan.routers.get(kind)
+        for route in router.routes if router is not None else (Route(rc.agent, rc.model, rc.credential),):
+            named = replace(route, credential=route.credential or rc.credential)
+            backend = plan.backends.get(named.agent)
+            if backend is None:
+                continue
+            for member in _accepted(plan, named):
+                needs = backend.confined(Launch(prompt="", model=named.model, credential=member, confinement=rc.confinement))
+                if needs is not None:
+                    yield kind_name(kind), named, member, needs
+
+
+def add_on_notes(plan: RoutingPlan) -> dict[str, list[str]]:
+    """`contraagent check`'s note, by kind, of the add-ons a confined kind that asks for them shows
+    (`Confinement.add_ons`): the directories each route's coding agent names on this host, which
+    a worker of this host shows when they are there."""
+    out: dict[str, list[str]] = {}
+    for kind, route, _, needs in _confined_needs(plan):
+        notes = out.setdefault(kind, []) if needs.add_ons else []
+        for a in needs.add_ons:
+            if f"{route.agent} {a}" not in notes:
+                notes.append(f"{route.agent} {a}")
+    return out
+
+
+def unnamed_messages(plan: RoutingPlan) -> list[str]:
+    """`contraagent check`'s reminders of the confined kinds' routes whose coding agent knows no
+    name of their model's provider (`Needs.names` empty): a login of a provider that the coding
+    agent does not ship, such as one an extension adds, which calls hosts only the extension
+    knows. Each names the provider, and what the kind's `confinement.network` and its worker's
+    `network` list now, which must hold those hosts."""
+    workers = plan.config.workers()
+    out: list[str] = []
+    for kind, route, member, needs in _confined_needs(plan):
+        if needs.names:
+            continue
+        rc = plan.configs[next(k for k in plan.configs if kind_name(k) == kind)]
+        worker = workers.get(rc.worker) if rc.worker else None
+        listed = [*(rc.confinement.network if rc.confinement else ()), *(worker.network if worker is not None else ())]
+        provider = model_provider(route.model) or getattr(member, "provider", "")
+        out.append(
+            f"workers: kind {kind} runs {_route(route.identity)} confined, and {route.agent} knows no host of "
+            f"its provider {provider or '(not named)'}: the hosts of its API and of its login's refresh must be in the "
+            f"kind's confinement network or its worker's ({', '.join(listed) or 'none listed'})"
+        )
+    return list(dict.fromkeys(out))
 
 
 def worker_line(name: str, hello: Hello) -> str:
@@ -176,14 +247,16 @@ def check_workers(specs: Mapping[str, WorkerSpec], names: Sequence[str]) -> list
     return out
 
 
-def check_messages(plan: RoutingPlan, changes: Mapping[str, Sequence[str]]) -> list[str]:
-    """`contraagent check`'s refusals of the plan's confinements, in words."""
-    return [problem(p) for p in check_problems(route_facts(plan), kind_specs(plan, changes))]
+def check_messages(plan: RoutingPlan, changes: Mapping[str, Sequence[str]], cwd: Path) -> list[str]:
+    """`contraagent check`'s refusals of the plan's confinements, in words (`cwd`: the run's
+    working directory)."""
+    return [problem(p) for p in check_problems(route_facts(plan), kind_specs(plan, changes, cwd))]
 
 
-def start_messages(plan: RoutingPlan, changes: Mapping[str, Sequence[str]], hello: Callable[[str], Hello]) -> list[str]:
+def start_messages(plan: RoutingPlan, changes: Mapping[str, Sequence[str]], cwd: Path, hello: Callable[[str], Hello]) -> list[str]:
     """The run's start's refusals: the check's, and each worker a confined kind names whose
-    hello (`hello`, which starts it) says it does not confine."""
+    hello (`hello`, which starts it) says it does not confine (`cwd`: the run's working
+    directory)."""
     hellos: dict[str, Hello] = {}
     silent: dict[str, str] = {}
 
@@ -195,5 +268,5 @@ def start_messages(plan: RoutingPlan, changes: Mapping[str, Sequence[str]], hell
             hellos[worker] = Hello("", Bwrap.MISSING)
         return hellos[worker]
 
-    found = start_problems(route_facts(plan), kind_specs(plan, changes), read)
+    found = start_problems(route_facts(plan), kind_specs(plan, changes, cwd), read)
     return [silent[p.worker] if isinstance(p, Unverified) and p.worker in silent else problem(p, hellos) for p in found]

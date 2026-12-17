@@ -2124,6 +2124,13 @@ one or more for each promise of the documentation:
   what a plan shows is under one of them, and any other path does not exist in it, but as a
   directory above a mount (`Plan.sees_listed`, `Plan.unlisted_absent`). Their working
   directory is under the copy (`Plan.cwd_shown`).
+- The coding agent's add-ons that a kind asks for are shown read-only at their own path, and
+  no process writes under one (`Plan.addOn_read_only`). No file that the coding agent's backend
+  names as holding a secret (its login, settings or config, `Needs.secrets`) is shown: nothing a
+  plan shows of the worker's host is that file, above it or under it, and a plan that would
+  show one is refused as misplaced (`Plan.secret_unshown`). Which paths are add-ons, and that a
+  link in one is followed only to a path the worker offers, is the worker's code
+  (`confined.add_on_paths`), tested and not proved.
 - They write only in the `write` directories, the output files' and session directories, the
   state directory, `/tmp` and `/dev` (`Plan.writes_listed`), and never a file shown read-only
   (`Plan.readOnly_unwritten`).
@@ -2174,7 +2181,10 @@ one or more for each promise of the documentation:
   `api_key`, `oauth_token`, `gateway`, `bedrock`, `vertex`, `subscription` and `ambient`
   (`unaccepted_iff`), a `changes`
   pattern under no `write` directory (`outside_iff`) or one that may cover `.git` when the
-  patterns do not leave it out (`git_iff`), a kind without a confinement on a worker of a
+  patterns do not leave it out (`git_iff`), a path of the worker's host that its worker does not
+  offer (`unoffered_iff`) or that is the run's working directory or under it, which a launch sees
+  only through its copy (`underWorkdir_iff`), a mount over what the kind writes or changes or on a
+  git directory (`mountOver_iff`, `mountGit_iff`), a kind without a confinement on a worker of a
   confined kind (`mixed_iff`), and a worker that does not confine, macOS and a worker that runs
   as root among them (`unverified_iff`, `not_linux_refused`, `Hello.root_iff`, `root_refused`).
 
@@ -2189,9 +2199,14 @@ hypothesis of the theorems that need it (`Contraagent/Remote/Confine/Assumptions
    live tests support it.
 2. What the canary measured is what the launch's child sees, since the canary starts the way a
    launch starts (`MeasuredAsSeen`).
-3. No process outside the confinement acts for the launch (`NoOutsideActs`). A plan mounts no
-   socket but the egress's and passes no descriptor but 0, 1 and 2 (`Plan.only_egress`), which is
-   proved; what remains is the egress itself and what runs behind a name the confinement lists.
+3. No process outside the confinement acts for the launch (`NoOutsideActs`). A plan makes no
+   socket mount but the directory of the launch's sockets and passes no descriptor but 0, 1 and
+   2 (`Plan.only_egress`), which is proved; what remains is the egress itself, what runs behind
+   a name the confinement lists, and a socket under a path of the host a launch is shown (its
+   kind's `read` and mounts, the worker's `read`), whose process outside could act for the
+   launch. The worker refuses a launch when it finds such a socket before the launch
+   (`confined.socket_under`, tested, not proved), but a socket made there while the launch runs
+   is reachable, so a kind shows only paths whose content does not change.
 4. The egress resolves names and tells the host's own addresses right (`EgressResolves`). Its
    decision is proved; domain fronting, data sent through DNS or through a listed API, and what a
    listed service does are not described.

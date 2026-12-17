@@ -260,6 +260,10 @@ class LaunchConfinement(RecordModel):
         default_factory=dict,
         description="the paths of the worker's host the kind mounts, by the path of the working directory each is shown at",
     )
+    add_ons: list[str] = Field(
+        default_factory=list,
+        description="the add-ons of its coding agent the worker showed, read-only, when its kind asked: each a path of the worker's host",
+    )
     digest: str = Field(
         description="the SHA-256 of what the worker enforced: its mounts, Landlock rules, refused system calls, names and variables"
     )
