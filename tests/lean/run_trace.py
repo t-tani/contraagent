@@ -1352,8 +1352,10 @@ def install(rec: Recorder) -> None:
     real_mark = run_module.Run._mark_started
 
     def mark_started(self: Any, task: Task) -> None:
-        with rec.write("marker", key=task.key, id=task.id):
+        with rec.write("marker", key=task.key, id=task.id) as step:
             real_mark(self, task)
+            if step is not None and step.kind == "write":  # the place written, which the marker may hold already
+                step.of["place"] = marker_of(Path(self.dir), task.key)
 
     rec._patch(run_module.Run, "_mark_started", mark_started)
 
@@ -2038,7 +2040,9 @@ class Settled:
     began to run, which the description writes in that pass: the marker the key held then is
     compared less those rows (`lean/README.md`, "What stays outside the proofs"). It is of the
     last marker written up to that end, so a later invocation's start of the task does not change
-    what an earlier one's end is compared with.
+    what an earlier one's end is compared with. A marker written again at the place it held is
+    noted as written: less the rows of each start, the two places may differ, and then the
+    description writes a new place (`_marker_changes` leaves out the ones that do not differ).
     """
 
     def __init__(self, trace: RunTrace) -> None:
@@ -2101,9 +2105,13 @@ class Settled:
             )
             target = self.steps[started] if started is not None else None
             if started is not None:  # the rows the journal gained since the pass that started the task
+                key = step.of.get("key", "")
                 gained = sum(len(s.delta["journal"]) for s in self.steps[started + 1 :])
-                self._less[step.of.get("key", "")] = gained
-                target.less[step.of.get("key", "")] = gained
+                self._less[key] = gained
+                target.less[key] = gained
+                place = step.of.get("place")
+                if isinstance(place, int) and key not in step.delta["marked"]:  # written again at the place it held
+                    step.delta = {**step.delta, "marked": {**step.delta["marked"], key: place}}
         elif of == "spend":
             key = step.of.get("key")
             target = next(
