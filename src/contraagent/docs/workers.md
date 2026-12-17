@@ -128,8 +128,9 @@ launch, and refuses the run when the worker's hello does not say that it confine
 of such a kind that reaches a worker that does not confine ends `launch_failed`, not
 retried, with the reason.
 
-A worker confines on Linux, as a user other than root, with bubblewrap (`bwrap`, not setuid)
-on its `PATH`, user namespaces that it may make, and Landlock ABI 2 or later (Linux 5.19). A
+A worker confines on Linux, as a user other than root, with bubblewrap 0.9 or later (`bwrap`,
+not setuid; Debian 13 and Ubuntu 24.04 ship one) on its `PATH`, user namespaces that it may
+make, and Landlock ABI 2 or later (Linux 5.19). A
 worker that runs as root does not confine: inside, a launch's user would be root of the
 worker's host, with each of its files that the plan shows. Before its hello, it
 runs a canary: a child started as a confined launch is, which tries what a confinement
@@ -234,9 +235,9 @@ task call never decides whether a hidden path is shown.
 
 The rule is the confinement's own. Building a `Confinement` checks it, through
 `agent_task(confinement=)`, `KindConfig` or the config file, and raises `ValueError` for one
-that breaks it. A task call fills each hole in and gives it to the worker apart from `read`
-(`Confinement.holes`), and the worker shows a path in a hidden one only as such a hole, one
-entry below the hidden path.
+that breaks it. The run fills each hole in for a task call and hands it to the worker apart
+from `read`, and the worker shows a path in a hidden one only as a hole the run's filling of
+the declaration made, one entry below the hidden path. No caller names a hole another way.
 
 The worker shows a path that holds a hidden one entry by entry: each entry of the directory but
 the hidden one, and on the way down to a hidden path, each entry of each directory on the way.
@@ -445,6 +446,7 @@ its hello and its canary, and ends its connection. For each worker it prints one
 ✓ worker box confines: Linux 6.8.0, bubblewrap 0.9.0, Landlock ABI 4; canary 18 of 18; it keeps launches out of the workers' files under its own cache directory alone: offer no path that holds those of a worker with another
 ✗ worker gpu does not confine: its canary gave no outcome (bwrap: setting up uid map: Permission denied); AppArmor restricts user namespaces on its host (kernel.apparmor_restrict_unprivileged_userns=1)
 ✗ worker old does not confine: canary item 11 (a new user namespace) gave ok, not ENOSPC
+✗ worker legacy does not confine: its canary gave no outcome (bubblewrap 0.9 or later is needed, which mounts a path from a descriptor (--ro-bind-fd); this host has bubblewrap 0.8.0)
 ```
 
 The check fails when one does not confine. Each run records every worker's hello in

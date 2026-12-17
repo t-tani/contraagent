@@ -492,9 +492,9 @@ class Confinement:
     `read` or `mount` shows lies in a hidden path, and no path with a field has its declared
     parent in or above one, so a value of a task call never decides whether a hidden path is
     shown; a mount's path holds no hidden path and is never a hole. Building a confinement that
-    breaks this raises `ValueError`. `holes`: the holes of a task call, filled in
-    (`TaskAdapter.confinement` moves them here out of `read`), each a hidden path and one name; a
-    declaration leaves it empty.
+    breaks this raises `ValueError`. A task call fills each hole in (`TaskAdapter.confinement`),
+    and the run hands the worker the filled holes apart from `read`: the worker shows a path in a
+    hidden one only as a hole the run's filling of the declaration made.
     `add_ons`: whether a launch sees the add-ons of its coding agent on the worker's host (the
     plugins, skills, agent definitions, commands and extensions a user installed into the coding
     agent's own home), read-only, where the coding agent looks for them; never a file that holds
@@ -515,10 +515,13 @@ class Confinement:
     mount: Mapping[str, str] = field(default_factory=dict)
     hide: tuple[str, ...] = ()
     add_ons: bool = False
-    holes: tuple[str, ...] = ()
+    #: The holes a task call filled in (`fill_confinement`), each a hidden path and one name, which
+    #: the run hands its worker apart from `read` (`holes_of`); none in a declaration, and none a
+    #: caller can give.
+    _holes: tuple[str, ...] = field(default=(), init=False, repr=False)
 
     def __post_init__(self) -> None:
-        if problems := hide_problems(self.read, self.hide, tuple(self.mount.values()), self.holes):
+        if problems := hide_problems(self.read, self.hide, tuple(self.mount.values())):
             raise ValueError(f"the confinement's {problems[0]}")
 
 
@@ -619,13 +622,12 @@ def clear_of_hide(path: str, hide: Sequence[str], *, mount: bool) -> str:
     return ""
 
 
-def hide_problems(read: Sequence[str], hide: Sequence[str], sources: Sequence[str], holes: Sequence[str] = ()) -> list[str]:
-    """What is wrong with what a confinement hides (`hide`) against what it shows (`read`, the
-    mounts' paths of the host `sources`, and `holes`): each hidden path is one
-    (`hidden_problem`) and lies under a whole path of the host `read` shows; each path of the
-    host `read` and the mounts show keeps clear of every hidden path (`clear_of_hide`); and each
-    of `holes` is a hidden path and one name, in a hidden path that holds no other."""
-    if not hide and not holes:
+def hide_problems(read: Sequence[str], hide: Sequence[str], sources: Sequence[str]) -> list[str]:
+    """What is wrong with what a confinement hides (`hide`) against what it shows (`read` and the
+    mounts' paths of the host `sources`): each hidden path is one (`hidden_problem`) and lies under
+    a whole path of the host `read` shows, and each path of the host `read` and the mounts show
+    keeps clear of every hidden path (`clear_of_hide`)."""
+    if not hide:
         return []
     out = [f"hide holds {h!r}: {problem}" for h in hide if (problem := hidden_problem(h))]
     if out:
@@ -636,13 +638,20 @@ def hide_problems(read: Sequence[str], hide: Sequence[str], sources: Sequence[st
             out.append(f"hide holds {h!r}: no whole path of the worker's host in read holds it")
     out += [f"read holds {r!r}: {problem}" for r in read if r.startswith("/") and (problem := clear_of_hide(r, hide, mount=False))]
     out += [f"mount holds {m!r}: {problem}" for m in sources if (problem := clear_of_hide(m, hide, mount=True))]
-    for o in holes:
-        parts = _parts(o)
-        owner = next((h for h in hide if parts[:-1] == _parts(h)), None)
-        if not o.startswith("/") or not parts or parts[-1] == ".." or owner is None:
-            out.append(f"holes holds {o!r}: a hole is a hidden path and one name")
-        elif other := next((x for x in hide if _parts(x) != parts[:-1] and _parts(x)[: len(parts) - 1] == parts[:-1]), None):
-            out.append(f"holes holds {o!r}: it is a hole in {owner!r}, which holds {other!r}, also hidden")
+    return out
+
+
+def holes_of(c: Confinement) -> tuple[str, ...]:
+    """The holes a task call filled in of a confinement (`fill_confinement`), or that its worker
+    was handed with it (`holding`); none for a declaration."""
+    return c._holes
+
+
+def holding(c: Confinement, holes: Sequence[str]) -> Confinement:
+    """A copy of `c` with the holes a task call filled in (`holes_of`): what `fill_confinement`
+    makes, and what a worker reads of the launch frame the run filled it in for."""
+    out = replace(c)
+    object.__setattr__(out, "_holes", tuple(holes))
     return out
 
 
@@ -659,8 +668,9 @@ def fill_confinement(confinement: Confinement, *, unit: str, key: str, kind: str
     """The confinement of one task call: each path but a mount's path in the working directory
     and a hidden one with `{unit}` (the call's unit, else its key), `{key}` and `{kind}` filled in
     (`fill_path`), a value in a pattern of the working directory escaped as `changes` escapes it,
-    and each hole of `read` (`is_hole`), filled in, moved to `holes`: the worker shows a path in a
-    hidden one only as a hole the declaration made so. Raises `ValueError` for a path that is no
+    and each hole of `read` (`is_hole`), filled in, taken out of `read` and kept apart
+    (`holes_of`), which the run hands the worker: the worker shows a path in a hidden one only as a
+    hole the declaration made so. Raises `ValueError` for a path that is no
     template or a value that does not fit."""
     values = {"unit": unit, "key": key, "kind": kind}
 
@@ -677,13 +687,13 @@ def fill_confinement(confinement: Confinement, *, unit: str, key: str, kind: str
         return filled
 
     read: list[str] = []
-    holes = list(confinement.holes)
+    holes: list[str] = []
     for r in confinement.read:
         hole = r.startswith("/") and any(is_hole(r, h) for h in confinement.hide)
         (holes if hole else read).append(one(r, pattern=not r.startswith("/")))
     write = tuple(one(w, pattern=False) for w in confinement.write)
     mount = {at: one(source, pattern=False) for at, source in confinement.mount.items()}
-    return replace(confinement, read=tuple(read), write=write, mount=mount, holes=tuple(holes))
+    return holding(replace(confinement, read=tuple(read), write=write, mount=mount), holes)
 
 
 class LoginStore(Protocol):

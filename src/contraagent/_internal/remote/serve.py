@@ -864,12 +864,17 @@ def measured(directory: Path, records: Path) -> Hello:
     bubblewrap (not setuid) the outcome of each item of the canary, run in `directory` with the
     file of records `records` hidden, with what it tells of itself (`host_facts`). Why an item
     has no outcome goes to stderr too. A worker that runs as root does not confine, so it runs
-    no canary."""
+    no canary, and nor does one whose bubblewrap is older than `bwrap.NEEDED`: its canary gives
+    no outcome, and says which version is needed."""
     os_name = "linux" if sys.platform.startswith("linux") else sys.platform
     found, executable = _bwrap()
     root = os_name == "linux" and os.geteuid() == 0
     if os_name != "linux" or found is not Bwrap.FOUND or executable is None or root:
         return Hello(os_name, found, host=host_facts(executable), root=root)
+    facts = host_facts(executable)
+    if old := bwrap.too_old(facts.bwrap_version):  # its canary could not start: say why
+        sys.stderr.write(f"contraagent worker: the canary: {old}\n")
+        return Hello(os_name, found, (), host_facts(executable, old))
     ran = canary.run(directory, records, executable, bwrap.host())
     if ran.note:
         sys.stderr.write(f"contraagent worker: the canary: {ran.note}\n")

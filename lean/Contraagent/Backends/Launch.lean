@@ -344,7 +344,8 @@ def clearOfHide (hide : List (List String)) (mount : Bool) (t : Template) : Bool
 
 /-- What `fill_confinement` makes of the paths of the worker's host a confinement's `read` shows
 (`read`), for a task call's values (`v`): each filled in (`fillPath`), those shown as they are
-apart from its holes (`Template.holeOf` a hidden path), which it moves to `holes`; `none` when a
+apart from its holes (`Template.holeOf` a hidden path), which it keeps apart and the run hands
+the worker on the launch frame, the only holes the worker shows; `none` when a
 value does not fit. -/
 def fillHoles (v : Field → String) (hide : List (List String)) : List Template → Option (List (List String) × List (List String))
   | [] => some ([], [])

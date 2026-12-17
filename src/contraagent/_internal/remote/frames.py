@@ -33,7 +33,18 @@ from pathlib import Path
 from typing import IO, Any
 
 from contraagent._internal.backends.credentials import Credential, parse_credential
-from contraagent._internal.backends.launch import CallUsage, Confinement, Launch, LaunchResult, Limits, QuotaRefusal, Stop, Usage
+from contraagent._internal.backends.launch import (
+    CallUsage,
+    Confinement,
+    Launch,
+    LaunchResult,
+    Limits,
+    QuotaRefusal,
+    Stop,
+    Usage,
+    holding,
+    holes_of,
+)
 from contraagent._internal.dispatch.records import OtherModel, QuotaReading, SafetyStop
 
 #: The version of the frames: a run and a worker that do not agree on it do not talk.
@@ -229,7 +240,8 @@ def launch_to_json(launch: Launch) -> dict[str, Any]:
                 None
                 if value is None
                 else {
-                    **{k: list(getattr(value, k)) for k in ("read", "write", "network", "hide", "holes")},
+                    **{k: list(getattr(value, k)) for k in ("read", "write", "network", "hide")},
+                    "holes": list(holes_of(value)),
                     "mount": dict(value.mount),
                     "add_ons": value.add_ons,
                 }
@@ -264,8 +276,9 @@ def launch_from_json(data: dict[str, Any]) -> Launch:
 
 
 def _confinement(value: dict[str, Any]) -> Confinement:
-    lists = {k: tuple(value.get(k, ())) for k in ("read", "write", "network", "hide", "holes")}
-    return Confinement(**lists, mount=dict(value.get("mount", {})), add_ons=bool(value.get("add_ons", False)))
+    lists = {k: tuple(value.get(k, ())) for k in ("read", "write", "network", "hide")}
+    made = Confinement(**lists, mount=dict(value.get("mount", {})), add_ons=bool(value.get("add_ons", False)))
+    return holding(made, value.get("holes", ()))  # the holes the run filled in, on the frame
 
 
 def _credential(value: dict[str, Any]) -> Credential:

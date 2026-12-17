@@ -28,7 +28,7 @@ import pytest
 from pydantic import BaseModel
 
 from contraagent import InputFile, Pipeline, PipelineConfig, RoutingError, agent_task
-from contraagent._internal.backends.launch import Confinement, Launch, Needs, fill_confinement
+from contraagent._internal.backends.launch import Confinement, Launch, Needs, fill_confinement, holding, holes_of
 from contraagent._internal.cli import main
 from contraagent._internal.remote import bwrap, canary, confine, confined, enter
 from contraagent._internal.remote.confine import CANARY_NAME, Bwrap, ConfineInput, Hello, Mode, Plan
@@ -828,7 +828,9 @@ def test_landlock_alone_lists_beneath_a_listed_directory_and_reads_no_file_there
         (project / rel).parent.mkdir(parents=True, exist_ok=True)
         (project / rel).write_text(rel)
     worker = _hiding_worker(outside_tmp, project)
-    kind = confined.kind_paths(Confinement(read=(str(project),), hide=(f"{project}/sessions",), holes=(f"{project}/sessions/s1",)), worker)
+    kind = confined.kind_paths(
+        holding(Confinement(read=(str(project),), hide=(f"{project}/sessions",)), [f"{project}/sessions/s1"]), worker
+    )
     assert not isinstance(kind, str)
     real = confine.host_path(str(project))
     given = _confined_input(outside_tmp, kind_read=kind.shown, hide=kind.hide, holes=kind.holes)
@@ -863,7 +865,7 @@ def test_a_worker_shows_a_path_but_what_its_kind_hides_and_follows_no_link_on_th
     (project / "sessions" / "s3").symlink_to(project / "sessions" / "s2")
     worker = _hiding_worker(tmp_path, project)
     real = confine.host_path(os.path.realpath(project))
-    c = Confinement(read=(str(project),), hide=(f"{project}/sessions", f"{project}/secret.txt"), holes=(f"{project}/sessions/s1",))
+    c = holding(Confinement(read=(str(project),), hide=(f"{project}/sessions", f"{project}/secret.txt")), [f"{project}/sessions/s1"])
     found = confined.kind_paths(c, worker)
     assert not isinstance(found, str)
     assert sorted(found.shown) == [(*real, "sessions", "s1"), (*real, "src")]  # no link, nothing hidden
@@ -871,7 +873,7 @@ def test_a_worker_shows_a_path_but_what_its_kind_hides_and_follows_no_link_on_th
     held = (*found.shown, ("h",))
     assert confined.listable(found.shown, [real], held) == (real, (*real, "sessions"))
     linked = confined.kind_paths(
-        Confinement(read=(str(project),), hide=(f"{project}/sessions",), holes=(f"{project}/sessions/s3",)), worker
+        holding(Confinement(read=(str(project),), hide=(f"{project}/sessions",)), [f"{project}/sessions/s3"]), worker
     )
     assert isinstance(linked, str) and "passes through a symbolic link below the path of this worker's read or offer" in linked
     up = confined.kind_paths(Confinement(read=(f"{project}/sessions/../secret.txt",)), worker)
@@ -945,7 +947,8 @@ def test_a_path_in_a_hidden_one_is_shown_only_as_a_hole_its_declaration_made_wha
     filled = fill_confinement(
         Confinement(read=(str(project), f"{project}/s/{{unit}}"), hide=(f"{project}/s",)), unit="A", key="k", kind="f"
     )
-    assert filled.read == (str(project),) and filled.holes == (f"{project}/s/A",)
+    assert filled.read == (str(project),) and holes_of(filled) == (f"{project}/s/A",)
+    assert "holes" not in {f.name for f in dataclasses.fields(Confinement) if f.init}  # no caller gives a hole
     worker = _hiding_worker(tmp_path, project)
     kind = confined.kind_paths(filled, worker)
     assert not isinstance(kind, str) and kind.holes == ((*confine.host_path(str(project)), "s", "A"),)
@@ -953,9 +956,8 @@ def test_a_path_in_a_hidden_one_is_shown_only_as_a_hole_its_declaration_made_wha
     object.__setattr__(unchecked, "read", (str(project), f"{project}/private/public"))  # as a run that skipped the check sends it
     said = confined.kind_paths(unchecked, worker)
     assert isinstance(said, str) and "lies in a path it hides: only a hole of its declaration may" in said
-    object.__setattr__(unchecked, "read", (str(project),))
-    object.__setattr__(unchecked, "holes", (f"{project}/private/public/keys",))
-    said = confined.kind_paths(unchecked, worker)
+    deep = holding(Confinement(read=(str(project),), hide=(f"{project}/private",)), [f"{project}/private/public/keys"])
+    said = confined.kind_paths(deep, worker)  # as a frame that names a hole deeper than one entry
     assert isinstance(said, str) and "is not one entry below a path it hides" in said
 
 
@@ -1195,3 +1197,23 @@ def test_a_refusal_that_names_a_path_that_is_not_utf8_reaches_the_run(tmp_path: 
         s.close()
     rows = [json.loads(line) for line in next((tmp_path / "runs").glob("*/launches.jsonl")).read_text().splitlines()]
     assert rows and all("\\xff.sock is a socket under" in r["stderr_tail"] for r in rows), [r.get("stderr_tail") for r in rows]
+
+
+@needs_bwrap
+def test_check_workers_names_the_bubblewrap_a_worker_needs_when_its_own_is_too_old(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A worker whose bubblewrap cannot mount from a descriptor (older than 0.9) runs no canary,
+    does not confine, and `check --workers` says which version is needed and which it has."""
+    from contraagent._internal.remote import refusals, serve
+
+    assert bwrap.too_old("0.9.0") == bwrap.too_old("0.12.0") == bwrap.too_old("") == bwrap.too_old("git") == ""
+    facts = serve.host_facts
+
+    def old(executable: str | None, note: str = "") -> confine.HostFacts:
+        return dataclasses.replace(facts(executable, note), bwrap_version="0.8.0")
+
+    monkeypatch.setattr(serve, "host_facts", old)
+    hello = serve.measured(tmp_path, tmp_path / "records")
+    assert not hello.confines() and hello.canary == ()
+    line = refusals.worker_line("box", hello)
+    assert line.startswith("worker box does not confine: its canary gave no outcome (bubblewrap 0.9 or later is needed"), line
+    assert "this host has bubblewrap 0.8.0" in line

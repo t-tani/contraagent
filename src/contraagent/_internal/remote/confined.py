@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from contraagent._internal.backends.base import Backend
-from contraagent._internal.backends.launch import Confinement, Launch, Login, LoginStore, Needs
+from contraagent._internal.backends.launch import Confinement, Launch, Login, LoginStore, Needs, holes_of
 from contraagent._internal.backends.process import Wrapped
 from contraagent._internal.execution.changes import covered
 from contraagent._internal.platform import beneath
@@ -240,7 +240,7 @@ class Confined:
             "network": list(self.confinement.network),
             "mount": dict(self.confinement.mount),
             "hide": list(self.confinement.hide),
-            "holes": list(self.confinement.holes),
+            "holes": list(holes_of(self.confinement)),
             "add_ons": [render_path(p) for p in self.given.add_ons],
             "digest": bwrap.digest(self.plan),
             "held": not why,
@@ -363,8 +363,8 @@ def kind_paths(confinement: Confinement, worker: Worker) -> KindPaths | str:
     entry below a hidden path, or a mount's path lies in a hidden one or holds one; when a hidden
     path lies under no path its `read` shows, or when what its `read` shows cannot be assembled
     (`assemble`), or when a path it shows names a hidden one by device and inode
-    (`apart_by_file`). A hole is only one of the confinement's `holes`, which the declaration made
-    from a hidden path and a field (`fill_confinement`). It opens a descriptor of each path it
+    (`apart_by_file`). A hole is only one the run handed with the confinement (`holes_of`), which
+    its filling of the declaration made from a hidden path and a field (`fill_confinement`). It opens a descriptor of each path it
     shows as it identifies it (`hold`), which the caller closes."""
     offered = offered_paths(worker)
 
@@ -385,7 +385,7 @@ def kind_paths(confinement: Confinement, worker: Worker) -> KindPaths | str:
         return path
 
     named = [resolved(r, "shows") for r in confinement.read if host_entry(r)]
-    holed = [resolved(o, "shows") for o in confinement.holes]
+    holed = [resolved(o, "shows") for o in holes_of(confinement)]
     hidden = [resolved(h, "hides") for h in confinement.hide]
     mounts = [(("cwd", *rel_segments(at)), resolved(source, "shows")) for at, source in confinement.mount.items()]
     why = next((p for p in (*named, *holed, *hidden, *(source for _, source in mounts)) if isinstance(p, str)), None)

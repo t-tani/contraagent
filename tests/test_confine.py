@@ -19,7 +19,7 @@ from pydantic import BaseModel
 from contraagent import Confinement, Pipeline, PipelineConfig, RoutingError, agent_task
 from contraagent._internal.backends.base import url_names
 from contraagent._internal.backends.claude import ClaudeBackend
-from contraagent._internal.backends.launch import Launch, Limits, Needs, Stop, fill_confinement, fill_path, fillable
+from contraagent._internal.backends.launch import Launch, Limits, Needs, Stop, fill_confinement, fill_path, fillable, holes_of
 from contraagent._internal.dispatch.task import Task
 from contraagent._internal.execution.adapter import TaskAdapter
 from contraagent._internal.remote import bwrap, confine, confined, frames, mirror
@@ -530,7 +530,7 @@ def test_a_confinement_is_filled_in_for_a_task_call():
     )
     filled = fill_confinement(c, unit="s[1]", key="fix-s[1]", kind="fix")
     assert filled.read == ("notes/s[[]1]/**", "!notes/s[[]1]/private", "/srv/data", "/opt/fix")
-    assert filled.holes == ("/srv/data/sessions/s[1]",)  # a hole of the declaration, apart from read
+    assert holes_of(filled) == ("/srv/data/sessions/s[1]",)  # a hole of the declaration, apart from read
     assert filled.write == ("out/fix-s[1]",) and filled.mount == {"lib": "/srv/libs/s[1]"} and filled.network == ("pypi.org",)
     assert filled.hide == ("/srv/data/sessions",)
     with pytest.raises(ValueError, match=r"\{unit\} is '\.\.', which cannot fill in the confinement's path 'notes/\{unit\}/\*\*'"):

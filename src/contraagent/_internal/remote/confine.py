@@ -29,7 +29,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
-from contraagent._internal.backends.launch import Confinement, Login, Needs
+from contraagent._internal.backends.launch import Confinement, Login, Needs, holes_of
 from contraagent._internal.execution.changes import meet, split
 from contraagent._internal.remote.mirror import git_name, git_path
 from contraagent._internal.routing.router import Route
@@ -1183,7 +1183,7 @@ def names_git(c: Confinement) -> str | None:
     names: its hooks and config would run outside the confinement, and its config may hold a
     token."""
     covering = [r for r in c.read if not r.startswith("!")]
-    paths = (*covering, *c.holes, *c.mount.values(), *c.write)
+    paths = (*covering, *holes_of(c), *c.mount.values(), *c.write)
     return next((p for p in paths if any(git_name(seg) for seg in rel_segments(p.replace("\\", "/")))), None)
 
 

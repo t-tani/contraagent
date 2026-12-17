@@ -106,6 +106,26 @@ def bind_group(bind: Bind, held: Mapping[HostPath, int] | None = None) -> list[s
 #: The most arguments bubblewrap takes from `--args` (its `MAX_ARGS`).
 MOST_ARGS = 9000
 
+#: The oldest bubblewrap a worker confines with: the first to mount a path from a descriptor
+#: (`--ro-bind-fd`), which every path a kind shows is mounted from.
+NEEDED = (0, 9)
+
+
+def too_old(version: str) -> str:
+    """Why bubblewrap of `version` (as `bwrap --version` gives it, `0.8.0`) is too old to confine
+    with; '' when it is not, or the version does not read."""
+    parts = version.strip().split(".")
+    try:
+        found = tuple(int(p) for p in parts[:2])
+    except ValueError:
+        return ""
+    if len(found) < 2 or found >= NEEDED:
+        return ""
+    return (
+        f"bubblewrap {NEEDED[0]}.{NEEDED[1]} or later is needed, which mounts a path from a descriptor (--ro-bind-fd); this host"
+        f" has bubblewrap {version.strip()}"
+    )
+
 
 def arguments(plan: Plan, held: Mapping[HostPath, int] | None = None) -> list[str]:
     """bubblewrap's options for a plan: the namespaces and a new session, each mount of the plan

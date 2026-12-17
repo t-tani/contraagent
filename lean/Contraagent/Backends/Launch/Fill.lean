@@ -226,7 +226,8 @@ theorem fill_clear {hide : List (List String)} {mount : Bool} {t : Template} (cl
 
 /-- What `fill_confinement` makes of the paths of the host a confinement's `read` shows, when each
 keeps clear of what it hides (as building a `Confinement` checks): whatever the task call's
-values, each path it shows as it is lies in no hidden path, and each hole it moves to `holes` is
+values, each path it shows as it is lies in no hidden path, and each hole it keeps apart, which the
+run hands the worker on the launch frame, is
 a hidden path and the value of one field, made from a template of the declaration that is that
 hidden path and one field. -/
 theorem fillHoles_clear {v : Field → String} {hide : List (List String)} {read : List Template}

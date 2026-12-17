@@ -50,7 +50,8 @@ egress, and the uid a launch runs as; the bytes of an egress request and the cop
 connection it passes; how the egress folds a name's case and a final dot; a file's content
 and the check after a launch that the read-only files still hold it; what a hello tells of its
 host beside the canary (`HostFacts`: the kernel, bubblewrap's version, the Landlock ABI, the
-settings of user namespaces, why the canary gave no outcome), on which nothing is decided; the
+settings of user namespaces, why the canary gave no outcome), on which nothing is decided but that
+a worker whose bubblewrap is older than 0.9 runs no canary, so its hello holds no outcome; the
 pid the canary signals from inside, which the worker picks so that no process inside has it;
 which of the coding agent's install paths a worker mounts when one lies in another or in a
 system directory; how the worker resolves the paths of its host a kind shows and checks them
