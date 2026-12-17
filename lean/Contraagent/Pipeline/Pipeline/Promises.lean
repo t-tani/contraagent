@@ -24,6 +24,11 @@ The promises:
 
 - A finished attempt's result is final (`result_final`), and what flow code sends again to a task
   a resume skipped is handed to no session (`resent_unhanded`).
+- A run that resumes from another takes over its records, each as a resume of it reads it, but for
+  the spend, which begins anew (`taken_over`), so a result the earlier run recorded is final in the
+  new run too (`taken_result_final`). A resume begins an invocation of the same run or of a new run
+  that resumes from it (`Reachable`, `Invocations`, `taken`): every promise holds on a chain of any
+  length of runs, each of which resumes from the one before, or is a resume of it.
 - A notice of flow code with an id takes effect once in each life of the task's notices
   (`notice_once`); flow code reads whether it was handed or not taken (`notice_outcome_true`); the
   outcome stays once it is read (`notice_outcome_final`), every notice has one once its task ended
@@ -273,6 +278,83 @@ theorem resent_unhanded {cfg : PipelineConfig} {began : PipelineState} {ids : Li
 /-- info: 'Contraagent.PipelineState.Promises.resent_unhanded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms resent_unhanded
+
+/-! ## A run that resumes from another -/
+
+/-- A run that resumes from another takes over its records (`resume_from`, `EarlierRun`). Of the
+state `ended` that the last invocation of the earlier run reached, the first state of the new run
+(`ended.resume cfg env appending true`) holds, as the first state of a resume of the earlier run
+would: the rows its journal reads (copied to `resumed_from.jsonl`), the rows the earlier run's
+journal reads once its line with no end is ended, and the row the run was appending when every byte
+of it reached the disk, and of them each key's last row, its place and the keys whose attempts the
+end cut, of which it keeps the markers; each key's notices log, closed; each key's emitted rows log,
+its line ended; the arrivals log and the records it gives each `Arrivals`; the cancels log and the
+keys whose cancel it gives from the record; and the deadlines log and the times it gives the
+deadlines made again. It records no row of the cut attempt of a cancelled task, which the earlier
+run's resume would (`cutCancels`): that task is one whose attempt the end cut, which it runs again,
+and the cancels log cancels it as it is queued. Its spend log is empty, and the run spend cap over it
+has spent nothing and holds no reservation: the cap is of one run. The run's deadline counted from
+its first start is the configuration's time box (`cfg.queue.timeBox`), which holds for every run of
+the chain, as the new run takes the earlier run's first start as its own (`first_started_at`). -/
+theorem taken_over {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {ended : PipelineState}
+    (h : Reachable cfg began ids ended) (env : PipelineEnv) (appending : Option TaskResult)
+    (cut : ended.CutWrites cfg env appending) :
+    journalRows cfg.format (ended.resume cfg env appending true).journal
+        = journalRows cfg.format ended.journal.endLine ++ appendedRows cfg env ended appending
+      ∧ (ended.resume cfg env appending true).lastRows
+        = Contraagent.lastRows (journalRows cfg.format (ended.resume cfg env appending true).journal)
+      ∧ (ended.resume cfg env appending true).replay = places (journalRows cfg.format (ended.resume cfg env appending true).journal)
+      ∧ (ended.resume cfg env appending true).unfinished
+        = unfinishedKeys (journalRows cfg.format (ended.resume cfg env appending true).journal)
+            (markersRead env (journalRows cfg.format (ended.resume cfg env appending true).journal) ended.inflight)
+      ∧ (ended.resume cfg env appending true).inflight
+        = ended.inflight.filter (fun m => (ended.resume cfg env appending true).unfinished.contains m.1)
+      ∧ (∀ key, (ended.resume cfg env appending true).noticesOf cfg key = (ended.resume cfg env appending).noticesOf cfg key)
+      ∧ (∀ key, (ended.resume cfg env appending true).emittedOf cfg key
+          = ended.emittedOf cfg key ++ cutRow cfg.emittedFormat env.emittedCut key)
+      ∧ (ended.resume cfg env appending true).arrivals = (ended.resume cfg env appending).arrivals
+      ∧ (ended.resume cfg env appending true).records = (ended.resume cfg env appending).records
+      ∧ (ended.resume cfg env appending true).cancelsOf cfg = ended.cancelsOf cfg
+      ∧ (ended.resume cfg env appending true).replays = (ended.resume cfg env appending).replays
+      ∧ (ended.resume cfg env appending true).deadlines = (ended.resume cfg env appending).deadlines
+      ∧ (ended.resume cfg env appending true).deadlineRecords = (ended.resume cfg env appending).deadlineRecords
+      ∧ (ended.resume cfg env appending true).spendOf cfg = []
+      ∧ (ended.resume cfg env appending true).runSpend = { cap := cfg.maxRunSpend } := by
+  refine ⟨?_, rfl, rfl, rfl, rfl, fun _ => rfl, fun key => ?_, rfl, rfl, rfl, rfl, rfl, rfl,
+    taken_spendOf cfg env appending ended, taken_runSpend cfg env appending ended⟩
+  · rw [resume_rows cfg env ended appending (taken := true)]
+    simp [cutsOf]
+  · rw [resume_emittedOf cfg env appending ended key (h.logsEnded.2 key) cut.2.1]
+    simp [cutsOf]
+/-- info: 'Contraagent.PipelineState.Promises.taken_over' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms taken_over
+
+/-- A finished attempt's result is final across a run that resumes from another. Of the first
+invocation of a run that resumes from the run whose last invocation reached `ended`, of a task the
+run skipped (a `finished` event of a `skipped` result of key `k`): the key's last journal row, as
+the run began, is a row the earlier run's journal reads, of an attempt that ended ok, or, when the
+run gives the key's recorded cancel (`cancelReplays`), of the attempt the cancel ended, and a row the
+run recorded of an attempt (`result_final`, on the invocations of both runs). -/
+theorem taken_result_final {cfg : PipelineConfig} {done : List (PipelineState × List Task × PipelineState)}
+    {began : PipelineState} (chain : Invocations cfg done began) {ids : List Task} {ended : PipelineState}
+    (h : Reachable cfg began ids ended) (before : ∀ inv ∈ (began, ids, ended) :: done, IdsApart inv.2.1)
+    (env : PipelineEnv) (appending : Option TaskResult)
+    (running : ∀ r, appending = some r → ∃ e ∈ ended.queue.running, r.task = e.task)
+    (cut : ended.CutWrites cfg env appending) {ids' : List Task} {s : PipelineState}
+    (h' : Reachable cfg (ended.resume cfg env appending true) ids' s) (here : IdsApart ids')
+    {result : TaskResult} (finished : QueueEvent.finished result ∈ s.queue.log) (skipped : result.stop = Stop.skipped) :
+    ∃ row, s.lastRows.find? (·.key == result.task.key) = some row
+      ∧ row ∈ journalRows cfg.format ended.journal.endLine ++ appendedRows cfg env ended appending
+      ∧ (row.ok = true ∨ (s.cancelReplays cfg result.task.key = true ∧ row.stop = Stop.cancelled))
+      ∧ ∃ r attempt filledAfter filledFile life N, row = recordAttempt r attempt filledAfter filledFile life N := by
+  obtain ⟨row, found, read, judged, recorded, _⟩ :=
+    result_final (Invocations.resumed (taken := true) env appending chain h running cut) before h' here finished skipped
+  rw [(taken_over h env appending cut).1] at read
+  exact ⟨row, found, read, judged, recorded⟩
+/-- info: 'Contraagent.PipelineState.Promises.taken_result_final' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms taken_result_final
 
 /-! ## A notice of flow code with an id -/
 

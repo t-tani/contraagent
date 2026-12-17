@@ -100,8 +100,8 @@ log, holds in every state a run reaches. -/
 theorem Reachable.spend_induction {cfg : PipelineConfig} (Q : PipelineState → PipelineState → Prop)
     (begins : Q (initial cfg) (initial cfg))
     (resumes : ∀ {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
-      (appending : Option TaskResult), Reachable cfg began ids s → Q began s → s.CutWrites cfg env appending →
-        Q (s.resume cfg env appending) (s.resume cfg env appending))
+      (appending : Option TaskResult) (taken : Bool), Reachable cfg began ids s → Q began s → s.CutWrites cfg env appending →
+        Q (s.resume cfg env appending taken) (s.resume cfg env appending taken))
     (keeps : ∀ {began : PipelineState} {ids : List Task} {s t : PipelineState}, Reachable cfg began ids s →
       Q began s → t.runSpend = s.runSpend → t.spend = s.spend → Q began t)
     (reserves : ∀ {began : PipelineState} {ids : List Task} {s : PipelineState} (key : Key) (need : Option Cost),
@@ -174,7 +174,7 @@ theorem Reachable.spend_induction {cfg : PipelineConfig} (Q : PipelineState → 
   | dueRecorded env reached ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | readNotices _ reached ih => exact framed reached ih ⟨rfl, rfl, fun _ runs => runs⟩
   | cancelTask env key reason reached _ ih => exact framed reached ih (cancelTask_frame cfg env _ key reason)
-  | resume env appending reached _ cut ih => exact resumes env appending reached ih cut
+  | resume env appending reached _ cut ih => exact resumes env appending _ reached ih cut
 
 theorem spendOf_same {cfg : PipelineConfig} {s t : PipelineState} (spend : t.spend = s.spend) :
     t.spendOf cfg = s.spendOf cfg := by
@@ -222,7 +222,7 @@ theorem Reachable.spentOut_final {cfg : PipelineConfig} {began : PipelineState} 
     refine Reachable.spend_induction Q ?_ ?_ ?_ ?_ ?_ h
     · intro rows _ pre _
       exact List.prefix_nil.mp pre
-    · intro began ids s env appending _ _ _ rows since pre _
+    · intro began ids s env appending _ _ _ _ rows since pre _
       exact pre.eq_of_length (Nat.le_antisymm pre.length_le since.length_le)
     · intro began ids s t _ held _ spend rows since pre spent
       rw [spendOf_same spend] at pre ⊢
@@ -283,7 +283,7 @@ theorem Reachable.steps_held {cfg : PipelineConfig} {began : PipelineState} {ids
   refine Reachable.spend_induction Q ?_ ?_ ?_ ?_ ?_ h atOnce within
   · intro _ _
     exact .done _
-  · intro began ids s env appending _ _ _ _ _
+  · intro began ids s env appending _ _ _ _ _ _
     exact .done _
   · intro began ids s t _ held runSpend spend atOnce within
     rw [spendOf_same spend] at atOnce within
@@ -366,14 +366,17 @@ theorem Reachable.uncapped_charged {cfg : PipelineConfig} {began : PipelineState
   refine Reachable.spend_induction Q ?_ ?_ ?_ ?_ ?_ h
   · intro row mem
     cases mem
-  · intro began ids s env appending reached held cut row mem
+  · intro began ids s env appending taken reached held cut row mem
     have kept := (reached.spendSince 0).kept
-    rw [resume_spendOf] at mem
-    have read := read_uncapped kept uncapped held cut
-    rcases List.mem_append.mp mem with earlier | charge
-    · exact read row earlier
-    · obtain ⟨entry, _, rfl⟩ := List.mem_map.mp charge
-      exact ⟨entry.1, entry.2, true, rfl⟩
+    cases taken with
+    | true => rw [taken_spendOf] at mem; cases mem
+    | false =>
+      rw [resume_spendOf] at mem
+      have read := read_uncapped kept uncapped held cut
+      rcases List.mem_append.mp mem with earlier | charge
+      · exact read row earlier
+      · obtain ⟨entry, _, rfl⟩ := List.mem_map.mp charge
+        exact ⟨entry.1, entry.2, true, rfl⟩
   · intro began ids s t _ held _ spend
     show ∀ row ∈ t.spendOf cfg, _
     rw [spendOf_same spend]

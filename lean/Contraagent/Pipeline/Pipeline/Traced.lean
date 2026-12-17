@@ -246,7 +246,7 @@ theorem Reachable.tracedKept {cfg : PipelineConfig} {began : PipelineState} {ids
   | dueRecorded env _ ih => exact ih.drive env _ _
   | readNotices key _ ih => exact ih.readNotices key
   | cancelTask env key reason _ _ ih => exact ih.cancelTask env key reason
-  | @resume _ _ s env appending prior written cuts ih =>
+  | @resume _ _ s taken env appending prior written cuts ih =>
     refine ⟨fun key => ?_, (Reachable.resume env appending prior written cuts).carriedKept⟩
     obtain ⟨_, emittedOnce, _, emittedValid, _⟩ := cuts
     have cutTraced : Emitted.Traced (s.emittedOf cfg key ++ cutRow cfg.emittedFormat env.emittedCut key) := by

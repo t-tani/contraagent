@@ -786,10 +786,10 @@ theorem Reachable.carriedKept {cfg : PipelineConfig} {began : PipelineState} {id
   | dueRecorded env _ ih => exact ih.drive env _ _
   | readNotices key _ ih => exact ih.readNotices key
   | cancelTask env key reason _ _ ih => exact ih.cancelTask env key reason
-  | resume env appending prior written cuts ih =>
-    refine ⟨fun _ _ _ found => ?_, (Reachable.resume env appending prior written cuts).emittedReach,
-      (Reachable.resume env appending prior written cuts).logsEnded⟩
-    rw [show (PipelineState.resume cfg env _ appending).carried = [] from rfl] at found
+  | @resume _ _ s taken env appending prior written cuts ih =>
+    refine ⟨fun _ _ _ found => ?_, (Reachable.resume (taken := taken) env appending prior written cuts).emittedReach,
+      (Reachable.resume (taken := taken) env appending prior written cuts).logsEnded⟩
+    rw [show (s.resume cfg env appending taken).carried = [] from rfl] at found
     cases found
 
 /-- Each carried row is the row of that number of the life it came from. In every state a run reaches,

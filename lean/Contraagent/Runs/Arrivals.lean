@@ -32,8 +32,8 @@ deadline (`deadlineOf`) and gives the deadline that time, so that a deadline mad
 passes when it passed before. The deadlines log is a log of its own, beside the arrivals log, so that
 a reader of either reads rows of one shape.
 
-Left out: when a row was written, the JSON of its line, the monitor's view of the record, and a
-resume from another run (`resume_from`), which copies the logs.
+Left out: when a row was written, the JSON of its line, and the monitor's view of the record. A run
+that resumes from another (`resume_from`) copies both logs (`Pipeline/Pipeline.lean`'s `resume`).
 -/
 
 namespace Contraagent

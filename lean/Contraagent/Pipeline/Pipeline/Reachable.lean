@@ -26,7 +26,8 @@ which the run records no cancel; a deadline flow code makes in a flow call, whos
 or not as the outside answers (`deadline`, `PipelineEnv.deadlineFails`); a reading of the clock, at
 any time the outside answers (`clock`, `PipelineEnv.now`), which gives every deadline whose time
 passed; the give of the deadlines the records of the `Arrivals` name at their places, which reads
-no clock (`dueRecorded`); or a resume, which begins an invocation that does not stop. The journal row of a result the queue reports reaches the disk whole,
+no clock (`dueRecorded`); or a resume, which begins an invocation that does not stop, of the same run
+or, `taken`, of a new run that resumes from it (`resume_from`). The journal row of a result the queue reports reaches the disk whole,
 or, when a full disk cuts the write, in part, and the run goes on (`PipelineEnv.written`). A
 resume may follow a power loss that cut the appends under way: of the journal, the row of an
 attempt of a task that ran; of the notices logs, the emitted rows logs, the spend log and the
@@ -271,10 +272,10 @@ inductive Reachable (cfg : PipelineConfig) : PipelineState → List Task → Pip
       Reachable cfg began ids s → Reachable cfg began ids (s.drive cfg env (s.driver.tick env.now))
   | dueRecorded {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) :
       Reachable cfg began ids s → Reachable cfg began ids (s.drive cfg env s.driver.dueRecorded)
-  | resume {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
+  | resume {began : PipelineState} {ids : List Task} {s : PipelineState} {taken : Bool} (env : PipelineEnv)
       (appending : Option TaskResult) : Reachable cfg began ids s →
       (∀ r, appending = some r → ∃ e ∈ s.queue.running, r.task = e.task) → s.CutWrites cfg env appending →
-      Reachable cfg (s.resume cfg env appending) [] (s.resume cfg env appending)
+      Reachable cfg (s.resume cfg env appending taken) [] (s.resume cfg env appending taken)
 
 end PipelineState
 

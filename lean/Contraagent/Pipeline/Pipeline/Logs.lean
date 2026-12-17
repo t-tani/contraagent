@@ -103,14 +103,14 @@ notices log of `key` than the row reached the disk, as the invocation that reach
 the resume reads the rows the log held before and closes the life; and every state of the
 invocation the resume begins reads those rows first, with the rows appended since after them. -/
 theorem Reachable.cut_notices_unread {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
-    {ended : PipelineState} (h : Reachable cfg began ids ended) (env : PipelineEnv) (appending : Option TaskResult)
+    {ended : PipelineState} (h : Reachable cfg began ids ended) (env : PipelineEnv) (appending : Option TaskResult) {taken : Bool}
     (cut : ended.CutWrites cfg env appending) {key : Key} {row : NoticeRow} {written : Nat}
     (held : (key, row, written) ∈ env.noticesCut) (short : written < (cfg.noticeFormat.render row).length) :
-    (ended.resume cfg env appending).noticesOf cfg key = Notices.close (ended.noticesOf cfg key)
-      ∧ ∀ {ids' : List Task} {t : PipelineState}, Reachable cfg (ended.resume cfg env appending) ids' t →
+    (ended.resume cfg env appending taken).noticesOf cfg key = Notices.close (ended.noticesOf cfg key)
+      ∧ ∀ {ids' : List Task} {t : PipelineState}, Reachable cfg (ended.resume cfg env appending taken) ids' t →
         ∃ added, t.noticesOf cfg key = Notices.close (ended.noticesOf cfg key) ++ added := by
   have none := cutRow_short (format := cfg.noticeFormat) cut.1 held short
-  have entry : ((ended.resume cfg env appending).notices.lookup key).isSome = true := by
+  have entry : ((ended.resume cfg env appending taken).notices.lookup key).isSome = true := by
     show (((cutLogs cfg.noticeFormat ended.notices env.noticesCut).map fun entry =>
       (entry.1, entry.2.endLine.changeRows cfg.noticeFormat Notices.close)).lookup key).isSome = true
     rw [lookup_map_snd _ (fun log : Log => log.endLine.changeRows cfg.noticeFormat Notices.close)]
@@ -167,14 +167,14 @@ row, so its count is not known, and the resume's skip does not skip a task of th
 journal row names the life (`emittedCut_reruns`). Of a key whose cut attempt of a cancelled task the
 resume records, closing its life (`cutCancels`), this theorem says nothing. -/
 theorem Reachable.cut_ended_reruns {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
-    {ended : PipelineState} (h : Reachable cfg began ids ended) (env : PipelineEnv) (appending : Option TaskResult)
+    {ended : PipelineState} (h : Reachable cfg began ids ended) (env : PipelineEnv) (appending : Option TaskResult) {taken : Bool}
     (cut : ended.CutWrites cfg env appending) {key : Key} {row : EmittedRow} {written : Nat}
     (uncancelled : (ended.resumeCut cfg env appending).any (·.task.key == key) = false)
     (held : (key, row, written) ∈ env.emittedCut)
     (ending : ended.emittedOf cfg key ++ [row] = Emitted.finish (ended.emittedOf cfg key))
     (short : written < (cfg.emittedFormat.render row).length) :
     ∃ life, Emitted.currentLife (ended.emittedOf cfg key) = some life ∧ row.life = life
-      ∧ ∀ {ids' : List Task} {t : PipelineState}, Reachable cfg (ended.resume cfg env appending) ids' t →
+      ∧ ∀ {ids' : List Task} {t : PipelineState}, Reachable cfg (ended.resume cfg env appending taken) ids' t →
         Emitted.complete life (t.emittedOf cfg key) = false
           ∧ ∀ (asked : PipelineEnv) (decided : ResumeState) (task : Task) (last : JournalRow), task.key = key →
             t.lastRows.find? (·.key == task.key) = some last → last.emittedLife = some life →
@@ -188,14 +188,19 @@ theorem Reachable.cut_ended_reruns {cfg : PipelineConfig} {began : PipelineState
       (List.cons.inj (List.append_cancel_left ending)).1
     refine ⟨life, current, by rw [rowIs]; rfl, fun {ids' t} next => ?_⟩
     -- The resume reads the rows the log held: the cut row is no row.
-    have resumed : (ended.resume cfg env appending).emittedOf cfg key = ended.emittedOf cfg key := by
+    have resumed : (ended.resume cfg env appending taken).emittedOf cfg key = ended.emittedOf cfg key := by
       rw [resume_emittedOf cfg env appending ended key (h.logsEnded.2 key) cut.2.1]
-      simp only [uncancelled, Bool.false_eq_true, ↓reduceIte]
+      have none : (ended.cutsOf cfg env appending taken).any (·.task.key == key) = false := by
+        unfold cutsOf
+        split
+        · rfl
+        · exact uncancelled
+      simp only [none, Bool.false_eq_true, ↓reduceIte]
       rw [cutRow_short (format := cfg.emittedFormat) cut.2.1 held short, List.append_nil]
     -- The invocation the resume begins ends only lives it began, and the life began before.
     obtain ⟨added, grown, own⟩ := next.ends_own_lives key
     obtain ⟨fingerprint, beganBefore⟩ :
-        ∃ fingerprint, EmittedRow.began life fingerprint ∈ (ended.resume cfg env appending).emittedOf cfg key := by
+        ∃ fingerprint, EmittedRow.began life fingerprint ∈ (ended.resume cfg env appending taken).emittedOf cfg key := by
       rw [resumed]
       rcases Emitted.lifeAfter_some _ none life current with nothing | mem
       · cases nothing

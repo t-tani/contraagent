@@ -388,26 +388,26 @@ theorem Reachable.markersBelow {cfg : PipelineConfig} {began : PipelineState} {i
 /-- A marker as the invocation ended left it, as the resume that followed read it: the resume
 names its key as cut and keeps it, or the journal the resume read holds a row of its key from its
 place on, or no row of its key at all. -/
-theorem resume_marker (cfg : PipelineConfig) (env : PipelineEnv) (appending : Option TaskResult) (s : PipelineState)
+theorem resume_marker (cfg : PipelineConfig) (env : PipelineEnv) (appending : Option TaskResult) {taken : Bool} (s : PipelineState)
     {m : Key × Nat} (held : m ∈ s.inflight) :
-    ((s.resume cfg env appending).unfinished.contains m.1 = true ∧ m ∈ (s.resume cfg env appending).inflight)
-      ∨ Followed cfg.format (s.resume cfg env appending).journal m.1 m.2
-      ∨ ∀ row ∈ journalRows cfg.format (s.resume cfg env appending).journal, row.key ≠ m.1 := by
-  by_cases cut : (s.resume cfg env appending).unfinished.contains m.1 = true
+    ((s.resume cfg env appending taken).unfinished.contains m.1 = true ∧ m ∈ (s.resume cfg env appending taken).inflight)
+      ∨ Followed cfg.format (s.resume cfg env appending taken).journal m.1 m.2
+      ∨ ∀ row ∈ journalRows cfg.format (s.resume cfg env appending taken).journal, row.key ≠ m.1 := by
+  by_cases cut : (s.resume cfg env appending taken).unfinished.contains m.1 = true
   · exact .inl ⟨cut, List.mem_filter.mpr ⟨held, cut⟩⟩
   · right
-    have notListed : m.1 ∉ unfinishedKeys (journalRows cfg.format (s.resume cfg env appending).journal)
-        (markersRead env (journalRows cfg.format (s.resume cfg env appending).journal) s.inflight) :=
+    have notListed : m.1 ∉ unfinishedKeys (journalRows cfg.format (s.resume cfg env appending taken).journal)
+        (markersRead env (journalRows cfg.format (s.resume cfg env appending taken).journal) s.inflight) :=
       fun listed => cut (List.contains_iff_mem.mpr listed)
     by_cases unread : env.markerUnread m.1 = true
-    · by_cases has : (journalRows cfg.format (s.resume cfg env appending).journal).any (·.key == m.1) = true
+    · by_cases has : (journalRows cfg.format (s.resume cfg env appending taken).journal).any (·.key == m.1) = true
       · refine absurd (unfinishedKeys_after_every_row _ _ _ ?_) notListed
         exact mem_markersRead.mpr ⟨m, held, by simp [readMarker, unread, has]⟩
       · exact .inr fun row held' same => has (List.any_eq_true.mpr ⟨row, held', by simp [same]⟩)
     · left
-      have read : m ∈ markersRead env (journalRows cfg.format (s.resume cfg env appending).journal) s.inflight :=
+      have read : m ∈ markersRead env (journalRows cfg.format (s.resume cfg env appending taken).journal) s.inflight :=
         mem_markersRead.mpr ⟨m, held, by simp [readMarker, unread]⟩
-      cases followed : ((journalRows cfg.format (s.resume cfg env appending).journal).drop m.2).any (·.key == m.1) with
+      cases followed : ((journalRows cfg.format (s.resume cfg env appending taken).journal).drop m.2).any (·.key == m.1) with
       | false => exact absurd (List.mem_map.mpr ⟨m, List.mem_filter.mpr ⟨read, by simp [followed]⟩, rfl⟩) notListed
       | true =>
         obtain ⟨row, at_, its⟩ := List.any_eq_true.mp followed
@@ -426,25 +426,25 @@ theorem Invocations.pending {cfg : PipelineConfig} {done : List (PipelineState �
       ∧ ∀ m ∈ began.inflight, m.2 ≤ (journalRows cfg.format began.journal).length := by
   induction chain with
   | first => exact ⟨(fun _ mem => nomatch mem), (fun _ mem => nomatch mem)⟩
-  | @resumed earlier began₀ ids₀ ended env appending _ reached _ _ ih =>
+  | @resumed earlier began₀ ids₀ ended taken env appending _ reached _ _ ih =>
     obtain ⟨pending₀, below₀⟩ := ih
     have pending := reached.pending pending₀
     have below := reached.markersBelow below₀
-    have rows := resume_rows cfg env ended appending
+    have rows := resume_rows cfg env ended appending (taken := taken)
     have endedLe := (journalRows_endLine_prefix cfg.format ended.journal).length_le
     have grown : (journalRows cfg.format ended.journal).length
-        ≤ (journalRows cfg.format (ended.resume cfg env appending).journal).length := by
+        ≤ (journalRows cfg.format (ended.resume cfg env appending taken).journal).length := by
       rw [rows, List.length_append, List.length_append]; omega
-    have endedJ : (ended.resume cfg env appending).journal.endLine = (ended.resume cfg env appending).journal :=
+    have endedJ : (ended.resume cfg env appending taken).journal.endLine = (ended.resume cfg env appending taken).journal :=
       Log.endLine_ended (Log.changeRows_ended _ _ (Log.endLine_tail _) _)
     -- What the resume reads of a marker the invocation left, at its place or before it.
     have stored : ∀ {key : Key} {place p : Nat}, (key, p) ∈ ended.inflight → place ≤ p →
-        Followed cfg.format (ended.resume cfg env appending).journal key place
-          ∨ ((ended.resume cfg env appending).unfinished.contains key = true
-              ∧ ∃ q, (key, q) ∈ (ended.resume cfg env appending).inflight ∧ place ≤ q)
-          ∨ ∀ row ∈ journalRows cfg.format (ended.resume cfg env appending).journal, row.key ≠ key := by
+        Followed cfg.format (ended.resume cfg env appending taken).journal key place
+          ∨ ((ended.resume cfg env appending taken).unfinished.contains key = true
+              ∧ ∃ q, (key, q) ∈ (ended.resume cfg env appending taken).inflight ∧ place ≤ q)
+          ∨ ∀ row ∈ journalRows cfg.format (ended.resume cfg env appending taken).journal, row.key ≠ key := by
       intro key place p held le
-      rcases resume_marker cfg env appending ended held with ⟨cut, kept⟩ | followed | none
+      rcases resume_marker cfg env appending (taken := taken) ended held with ⟨cut, kept⟩ | followed | none
       · exact .inr (.inl ⟨cut, p, kept, le⟩)
       · exact .inl (followed_mono le followed)
       · exact .inr (.inr none)
@@ -467,7 +467,7 @@ theorem Invocations.pending {cfg : PipelineConfig} {done : List (PipelineState �
           by_cases added : ∃ row ∈ appendedRows cfg env ended appending, row.key = m.1
           · obtain ⟨row, new, its⟩ := added
             exact .inl (its ▸ followed_append _ (followed_new (Nat.le_trans le endedLe) new))
-          · by_cases recorded : ∃ row ∈ (ended.resumeCut cfg env appending).map (ended.cutRowOf cfg env), row.key = m.1
+          · by_cases recorded : ∃ row ∈ (ended.cutsOf cfg env appending taken).map (ended.cutRowOf cfg env), row.key = m.1
             · obtain ⟨row, new, its⟩ := recorded
               have within : m.2 ≤ (journalRows cfg.format ended.journal.endLine ++ appendedRows cfg env ended appending).length := by
                 rw [List.length_append]; have := Nat.le_trans le endedLe; omega
@@ -511,7 +511,7 @@ it read then. -/
 theorem Reachable.lastRows_read {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) : ∀ row ∈ s.lastRows, row ∈ journalRows cfg.format began.journal := by
   rw [h.lastRows_began]
-  rcases h.began_resumed with rfl | ⟨_, _, _, _, _, _, _, _, rfl⟩
+  rcases h.began_resumed with rfl | ⟨_, _, _, _, _, _, _, _, _, rfl⟩
   · intro _ mem; cases mem
   · exact lastRows_subset _
 
