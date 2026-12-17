@@ -1083,12 +1083,35 @@ class Shipped:
     source: str
 
 
+@dataclass(frozen=True)
+class Leaves:
+    """What the run leaves out of every copy (`left_out`): each file and directory of `left` (the
+    runs directory and the config file the run was started with) and whatever lies under one, but
+    the launch's own call file (`call`) and what lies under its run's `out/` (`out`), the
+    outputs of the run it may be given as input files; '' names none."""
+
+    left: tuple[str, ...]
+    call: str = ""
+    out: str = ""
+
+
+def left_out(under: Callable[[str, str], bool], same: Callable[[str, str], bool], leaves: Leaves, source: str) -> bool:
+    """Whether the run leaves a file of its host (`source`) out of every copy: it is a path of
+    `leaves.left` or lies under one, and it is neither the launch's own call file nor under its
+    run's `out/`. `same(a, b)` says whether two paths name one file and `under(d, p)` whether
+    `p` lies under the directory `d`, as the run's host answers by device and inode; each is
+    False for ''. So of the runs directory a copy holds only the call file and the outputs."""
+    if same(source, leaves.call) or under(leaves.out, source):
+        return False
+    return any(same(source, d) or under(d, source) for d in leaves.left)
+
+
 def ships(left: Callable[[str], bool], f: Shipped) -> bool:
     """Whether the run puts a file in a confined launch's copy: never one whose place in the copy
     or whose path on the run's host goes into a git directory (`git_path`), whose hooks and config
     would run outside the confinement and whose config may hold a token; nor one the run leaves
-    out of every copy (`left`: the config file the run was started with, and a file under the
-    runs directory but the run's own directory, each found by its device and inode)."""
+    out of every copy (`left`, `left_out`: the config file the run was started with, and the runs
+    directory but the launch's own call file and its run's outputs)."""
     return not git_path(f.copy) and not git_path(f.source) and not left(f.source)
 
 
@@ -1107,6 +1130,31 @@ def frame(
     when `ships` lets it through (`left`: what the run leaves out of every copy). Every file of the
     copy passes `ships` here, and no file reaches the copy another way."""
     return [f for f in (*needed, *(s for rel, s in tree if sends(read_matches, excluded, c, rel))) if ships(left, f)]
+
+
+# --- the paths a worker shows, against the hidden ones by device and inode -----------------------
+
+
+def refused_by_file[I](
+    ident: Callable[[HostPath], I | None],
+    shown: Sequence[HostPath],
+    holes: Collection[HostPath],
+    marks: Mapping[I, HostPath],
+    above: Mapping[I, HostPath],
+) -> HostPath | None:
+    """The first path a worker would show whole (`shown`) that names a hidden path's file, by the
+    device and inode the worker observed (`ident`, None for none): one that is a hidden path
+    (`marks`, by their identities) or lies in one, by itself or a directory above it, but a
+    hole's own hidden path, the directory just above the hole; or one that is a directory above a
+    hidden path (`above`). None when none does: the worker then shows them."""
+    for p in shown:
+        hole = p in holes
+        for n in range(len(p) + 1):
+            if not (hole and n + 1 == len(p)) and (i := ident(p[:n])) is not None and i in marks:
+                return p
+        if (i := ident(p)) is not None and i in above:
+            return p
+    return None
 
 
 # --- what `contraagent check` and the run's start refuse ---------------------------------------

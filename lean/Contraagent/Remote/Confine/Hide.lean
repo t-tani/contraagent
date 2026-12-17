@@ -21,9 +21,10 @@ Of a plan that `compile` made, and of the paths of the worker's host a kind name
   way to a mount; in a hidden one, only a hole. Names are kept apart by the mounts: Landlock lets
   a process list beneath a directory it may list, hidden paths among them (`Plan.lists_beneath`).
 * `Plan.hide_unread` also: no path of the host that names a hidden file is readable, by its
-  device and inode as the worker's walk found it, with the kind's mounts made from the files the
-  walk identified (H5), each path below a shown one naming its file alone (H7) and no shown path
-  or directory above one being a hidden file (H8).
+  device and inode as the worker observed it, with the kind's mounts made from the files the walk
+  identified (H5), the worker's check clean (`apartByFile`, which gives H8: `apartByFile_apart`),
+  each path below a shown one naming its file alone (H7), and no shown path being an alias the
+  host made of something in a hidden path (H9).
 * `throughNoLink_resolved`, `fill_resolved_within`: a placeholder's value never names a path
   outside its declared parent: the worker shows a path filled in from a template only when it
   passes through no symbolic link below the path of its `read` or `offer` that holds it, and then
@@ -129,15 +130,36 @@ theorem Plan.unread_of {f : List Mechanism} {i : ConfineInput} {pl : Plan} (ok :
     · exact entriesNot _ (dev_entry i) cov
     · cases right
 
+/-- H8 of the worker's check: when `apartByFile` finds no path the plan shows whole that names a
+hidden path's file, by the identities the worker observed (`file`), no path the plan shows whole,
+and no directory above one but a hole's own hidden path, is a hidden path itself. -/
+theorem apartByFile_apart {file : HostPath → Nat} {i : ConfineInput}
+    (clean : apartByFile file i.hide i.holes (i.shared ++ i.own) = none) : ShownApartByFile file i := by
+  intro s sm a as notHole h hm same
+  have each := List.find?_eq_none.mp clean s sm
+  simp only [Bool.or_eq_true, not_or, List.any_eq_true, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq,
+    List.mem_range, not_exists, not_and] at each
+  obtain ⟨rest, rfl⟩ := as
+  have n_le : a.length < (a ++ rest).length + 1 := by simp; omega
+  have takeA : (a ++ rest).take a.length = a := by simp
+  have notH : (i.holes.contains (a ++ rest) && a.length + 1 == (a ++ rest).length) = false := by
+    rw [Bool.eq_false_iff]
+    intro both
+    simp only [Bool.and_eq_true, List.contains_iff_mem, beq_iff_eq] at both
+    exact notHole both
+  exact each.1 a.length n_le notH h hm (by rw [takeA]; exact same)
+
 /-- A path the kind hides, and any path under it in no hole, is never readable: the confinement
 lets the launch read nothing there, no mount shows it, a process may neither read nor write it,
 and the Landlock rules alone refuse both. A rule that lets a process list a directory above it
 lets it read no file there. Nor is any other path of the host that names a hidden file readable,
-with the mounts of the kind made from the files the worker identified (H5), each path below a
-shown one naming its file alone (H7) and no shown path or directory above one being a hidden
-file (H8): `file` is a path's device and inode as the worker's walk found it. -/
+`file` being the device and inode the worker observed, which the kind's mounts show (H5): the
+worker's check found no shown path that is a hidden path (`apartByFile`, so H8), each path below
+a shown one names its file alone (H7), and no shown path is an alias the host made of something
+in a hidden path (H9). -/
 theorem Plan.hide_unread {f : List Mechanism} {i : ConfineInput} {pl : Plan} (ok : compile f i = .ok pl)
-    {file : HostPath → Nat} (h7 : OnePathPerFile file i) (h8 : ShownApartByFile file i)
+    {file : HostPath → Nat} (h7 : OnePathPerFile file i) (h9 : NoHiddenAlias file i)
+    (clean : apartByFile file i.hide i.holes (i.shared ++ i.own) = none)
     {p : HostPath} (hid : hiddenAt i.hide i.holes p = true) :
     (i.reads p = false ∧ view pl.binds p = none ∧ (∀ w, pl.allows ⟨p, w⟩ = false) ∧
         ∀ w, layerAllows pl.rules ⟨p, w⟩ = false) ∧
@@ -156,7 +178,11 @@ theorem Plan.hide_unread {f : List Mechanism} {i : ConfineInput} {pl : Plan} (ok
     cases r
   by_cases at_s : q = s
   · subst at_s
-    exact h8 q sm q (List.prefix_refl q) shownQ p hid same
+    have notHole : ¬ (q ∈ i.holes ∧ q.length + 1 = q.length) := fun ⟨_, l⟩ => by omega
+    by_cases pe : p = e
+    · subst pe
+      exact apartByFile_apart clean q sm q (List.prefix_refl q) notHole p em same
+    · exact h9 q sm q (List.prefix_refl q) notHole e em p ep (Ne.symm (Ne.symm pe)) same
   · rw [h7 s sm q sq at_s p same.symm hid] at shownQ
     cases shownQ
 
@@ -336,6 +362,10 @@ theorem fill_resolved_within {v : Field → String} {t : Template} {p : HostPath
 /-- info: 'Contraagent.Plan.hide_never_shown' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Plan.hide_never_shown
+
+/-- info: 'Contraagent.apartByFile_apart' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms apartByFile_apart
 
 /-- info: 'Contraagent.Plan.hide_unread' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

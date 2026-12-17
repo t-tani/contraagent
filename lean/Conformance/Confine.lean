@@ -328,12 +328,19 @@ structure ShippedJ where
   source : String
   deriving FromJson
 
+/-- What the run leaves out of every copy: paths, the launch's own call file and its run's `out/`. -/
+structure LeavesJ where
+  left : List String
+  call : String
+  out : String
+  deriving FromJson
+
 structure SendsJ where
   read : List String
   excluded : List String
   confinement : ConfinementJ
   needed : List ShippedJ
-  left : List String
+  leaves : LeavesJ
   root : String
   paths : List String
   dir : List (String × String)
@@ -443,6 +450,19 @@ def HolesJ.play (j : HolesJ) : Json :=
      ("split", optionJson (fun (r : List (List String) × List (List String)) => Json.arr #[paths r.1, paths r.2])
         (fillHoles v j.hide j.read))]
 
+/-- The identities a worker observed of paths (any other is 0), the paths a kind hides, its holes,
+and the paths it would show whole. -/
+structure ApartJ where
+  files : List (HostPath × Nat)
+  hide : List HostPath
+  holes : List HostPath
+  shown : List HostPath
+  deriving FromJson
+
+def ApartJ.play (j : ApartJ) : Json :=
+  let file := fun (p : HostPath) => ((j.files.find? (·.1 == p)).map (·.2)).getD 0
+  optionJson toJson (apartByFile file j.hide j.holes j.shown)
+
 /-- The paths a worker offers, each as written and as resolved, and a path as written and as
 resolved. -/
 structure ThroughJ where
@@ -480,6 +500,7 @@ structure Scenario where
   fillable : List String
   fills : List FillJ
   holes : List HolesJ
+  apart : List ApartJ
   parents : List String
   mayUnder : List (String × String)
   globs : List String
@@ -510,6 +531,9 @@ def runScenario (text : String) : Json :=
     let copy := copyOf readMatches excluded c dir
     let tree := s.paths.map fun p => (p, ({ copy := "cwd/" ++ p, source := s.root ++ p } : Shipped))
     let needed := s.needed.map fun n => ({ copy := n.copy, source := n.source } : Shipped)
+    let leaves : Leaves := { left := s.leaves.left, call := s.leaves.call, out := s.leaves.out }
+    let under := fun (d p : String) => d != "" && p.startsWith (d ++ "/")
+    let same := fun (a b : String) => a != "" && a == b
     Json.mkObj
       [("compile", compiledJson (compile features i)),
        ("canary", canaryJson (i.home ++ ["probe"]) (sc.tree ++ ["p"]) (compile features (i.canary sc.tree))),
@@ -521,7 +545,7 @@ def runScenario (text : String) : Json :=
        ("coversGit", toJson (sc.coversGit.map coversGit)),
        ("keepsGitOut", toJson (sc.keepsGitOut.map keepsGitOut)),
        ("sends", toJson (s.paths.map (sends readMatches excluded c))),
-       ("frame", Json.arr ((frame readMatches excluded (s.left.contains ·) c tree needed).map fun f =>
+       ("frame", Json.arr ((frame readMatches excluded (leftOut under same leaves) c tree needed).map fun f =>
           Json.arr #[Json.str f.copy, Json.str f.source]).toArray),
        ("copy", Json.arr (s.paths.map fun p => Json.arr #[Json.str p, optionJson Json.str (copy p)]).toArray),
        ("logins", Json.arr (sc.logins.map fun l =>
@@ -534,6 +558,7 @@ def runScenario (text : String) : Json :=
        ("fillable", toJson (sc.fillable.map fillable)),
        ("fills", Json.arr (sc.fills.map FillJ.play).toArray),
        ("holes", Json.arr (sc.holes.map HolesJ.play).toArray),
+       ("apart", Json.arr (sc.apart.map ApartJ.play).toArray),
        ("parents", toJson (sc.parents.map declaredParent)),
        ("mayUnder", toJson (sc.mayUnder.map fun (a, b) => mayUnder a b)),
        ("globs", toJson (sc.globs.map asGlob))]

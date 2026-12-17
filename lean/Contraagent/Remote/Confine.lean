@@ -882,12 +882,29 @@ structure Shipped where
   source : String
   deriving DecidableEq, Repr
 
+/-- What the run leaves out of every copy (`Leaves`): each path of `left` (the runs directory and
+the config file the run was started with) and whatever lies under one, but the launch's own call
+file (`call`) and what lies under its run's `out/` (`out`), the outputs of the run it may be
+given as input files; `""` names none. -/
+structure Leaves where
+  left : List String
+  call : String := ""
+  out : String := ""
+  deriving DecidableEq, Repr
+
+/-- `left_out(under, same, leaves, source)`: whether the run leaves a file of its host out of
+every copy: it is a path of `leaves.left` or lies under one, and it is neither the launch's own
+call file nor under its run's `out/`. `same a b` says whether two paths name one file and
+`under d p` whether `p` lies under the directory `d`, as the run's host answers by device and
+inode. -/
+def leftOut (under same : String → String → Bool) (l : Leaves) (source : String) : Bool :=
+  !same source l.call && !under l.out source && l.left.any fun d => same source d || under d source
+
 /-- `ships(file)`: whether the run puts a file in a confined launch's copy: never one whose place
 in the copy or whose path on the run's host goes into a git directory (`gitPath`), whose hooks
 and config would run outside the confinement and whose config may hold a token; nor one the run
-leaves out of every copy (`left`: the config file the run was started with, and a file under the
-runs directory but the run's own directory, each found by its device and inode on the run's
-host). -/
+leaves out of every copy (`left`, which the run decides by `leftOut`: of the runs directory and
+the config file, only the launch's own call file and its run's outputs reach a copy). -/
 def ships (left : String → Bool) (f : Shipped) : Bool :=
   !gitPath f.copy && !gitPath f.source && !left f.source
 
@@ -900,6 +917,19 @@ reaches the copy another way. -/
 def frame (readMatches excluded left : String → Bool) (c : Confinement) (tree : List (String × Shipped))
     (needed : List Shipped) : List Shipped :=
   (needed ++ (tree.filter fun t => sends readMatches excluded c t.1).map (·.2)).filter (ships left)
+
+/-! ## The paths a worker shows, against the hidden ones by device and inode -/
+
+/-- `refused_by_file(...)`: the first path a worker would show whole (`shown`) that names a hidden
+path's file by the device and inode the worker observed (`file`): one that is a hidden path or
+lies in one, by itself or a directory above it, but a hole's own hidden path, the directory just
+above the hole; or one that is a directory above a hidden path. `none` when none does: the
+worker then shows them. -/
+def apartByFile (file : HostPath → Nat) (hide holes shown : List HostPath) : Option HostPath :=
+  shown.find? fun s =>
+    ((List.range (s.length + 1)).any fun n =>
+        !(holes.contains s && n + 1 == s.length) && hide.any fun h => file (s.take n) == file h) ||
+      hide.any fun h => (List.range h.length).any fun n => file s == file (h.take n)
 
 /-! ## What `contraagent check` and the run's start refuse -/
 

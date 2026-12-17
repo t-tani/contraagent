@@ -15,7 +15,8 @@ the copy that `Mirror` keeps of it:
   patterns, the values filled in for the task call, the files the launch needs (its call file,
   input and output files, plugin directories, settings and context files) and the files of the
   working directory; `frame_within`: the copy holds what the launch needs and what `sends` lets
-  through, and nothing else.
+  through, and nothing else; `copy_leaves_out`: of the runs directory and the config file, a
+  copy holds only the launch's own call file and its run's outputs (`leftOut`).
 * `copy_hidden`, `begin_hidden`: a file it does not send is in no copy, and the copy `Mirror`
   makes for the launch holds no file at its path.
 * `Plan.hidden_unmounted`: no plan shows the run's working directory itself, when it is on the
@@ -64,6 +65,23 @@ theorem copy_no_git {readMatches excluded left : String → Bool} {c : Confineme
   have := (List.mem_filter.mp mem).2
   simp only [ships, Bool.and_eq_true, Bool.not_eq_true'] at this
   exact ⟨this.1.1, this.1.2, this.2⟩
+
+/-- C10: of the runs directory and the config file, a copy holds only the launch's own call file and
+its run's outputs: a file of the copy is neither a path of `leaves.left` (the runs directory, the
+config file) nor under one, unless it is the launch's own call file or lies under its run's
+`out/`, whatever else the run's own directory holds (its journal, records, transcripts, emitted
+rows, notices and other tasks' call files) and whatever the input files name. -/
+theorem copy_leaves_out {readMatches excluded : String → Bool} {under same : String → String → Bool} {l : Leaves}
+    {c : Confinement} {tree : List (String × Shipped)} {needed : List Shipped} {f : Shipped}
+    (mem : f ∈ frame readMatches excluded (leftOut under same l) c tree needed) {d : String} (dm : d ∈ l.left)
+    (at_d : same f.source d = true ∨ under d f.source = true) :
+    same f.source l.call = true ∨ under l.out f.source = true := by
+  have kept := (copy_no_git mem).2.2
+  simp only [leftOut, Bool.and_eq_false_iff, Bool.not_eq_false', List.any_eq_false, Bool.or_eq_true] at kept
+  rcases kept with (call | out) | none
+  · exact .inl call
+  · exact .inr out
+  · exact absurd at_d (by simpa using none d dm)
 
 /-- C10: a file the run does not send is in no copy. -/
 theorem copy_hidden {readMatches excluded : String → Bool} {c : Confinement} {dir : Dir}

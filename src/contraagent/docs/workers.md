@@ -254,9 +254,15 @@ paths by device and inode, and refuses the launch when one is a hidden path unde
 a hard link or a bind mount at a path the kind shows, or another spelling on a file system that
 folds case. It opens each path the kind shows as it finds it, and bubblewrap mounts what it
 opened (`--ro-bind-fd`, which needs bubblewrap 0.9; the canary checks it), so a rename on the
-host after that changes nothing the launch sees. What lies inside a directory shown whole is
-not compared: a hard link or a bind mount there that names a hidden file shows its content
-again, so keep such names out of what a kind shows.
+host after that changes nothing the launch sees. In a directory it shows entry by entry, the
+worker shows no regular file that has another name, as it shows no symbolic link: a hard link
+there could name a hidden file.
+
+The worker compares with the hidden paths themselves, not with what lies in them, and it does
+not look inside a directory it shows whole. So an alias that the host itself made of something
+in a hidden path shows its content again: a bind mount of a directory in a hidden one, or a
+hard link to a file in one, placed in a directory shown whole or outside any directory the
+worker walks. Keep such names out of what a kind shows.
 
 Each path the kind shows is a mount, and bubblewrap takes a limited number of arguments: a kind
 that shows more than 2500 paths of the host (entries beside a hidden path included) is refused
@@ -479,9 +485,10 @@ however many copies hold it.
 No copy holds the runs directory or the config file the run was started with, by any of these
 ways, when they lie in the working directory: not another run's transcripts, journals and
 outputs, and not the config, which names credentials. The run finds both by device and inode,
-not by name, so another name or a link to them leaves them out all the same. Of its own run's
-directory, a copy holds only what the launch is sent apart: its call file, its output file and
-the input files the call file names. Each path of the launch, and
+not by name, so another name or a link to them leaves them out all the same. Of the runs
+directory, a copy holds only the launch's own call file and the outputs of its run (`out/`),
+which it may be given as input files: an input file that names the run's journal, records,
+transcripts, emitted rows or notices, or another task's call file, does not reach it. Each path of the launch, and
 each such path in the prompt, the call file and the environment, is written as its place in
 the copy, so the coding agent finds every file where its call file says.
 

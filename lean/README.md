@@ -1780,7 +1780,7 @@ its credential was truly charged (`reportsTrue_charged`); over the spend log thi
 also bounds each round whose cost was not known by its reservation and `δ`. Flow code decides by what it read: a flow call that read the same items asks
 the same of the run in the same order, so when it asks an `Arrivals` that follows its record for
 its next item, it has added the source of that item (`FlowDecides`). contraagent cannot enforce
-this. A confined launch rests on H1 to H8, listed below. The runner's other promises are premises of
+this. A confined launch rests on H1 to H7 and H9, listed below; H8 is proved of the worker's check. The runner's other promises are premises of
 the steps of `PipelineState.Reachable`, which the file lists.
 
 Some promises are not stated as theorems there. A `charged` row whose append fails is counted only
@@ -2131,7 +2131,8 @@ one or more for each promise of the documentation:
   declaration made, a hidden path and the value of one field (`fill_clear`, `fillHoles_clear`),
   which building a `Confinement` checks (`clearOfHide`). So is any path in a hidden one that no
   hole holds, and any path of the host that names a hidden file by device and inode, with the
-  kind's mounts made from the files the worker identified (H5, H7, H8) (`Plan.hide_unread`), and under a hidden path a launch reads only in its holes, each one entry
+  kind's mounts made from the files the worker identified and the worker's check clean (H5, H7,
+  H9, `apartByFile_apart`) (`Plan.hide_unread`), and under a hidden path a launch reads only in its holes, each one entry
   of the hidden directory (`Plan.hide_shows_only_holes`). The Landlock layer holds the rules that
   let a process list a directory, beneath it, and they let it read no file there
   (`Plan.lists_beneath`): a hidden path's names are kept out of a listing by the mounts, as a
@@ -2146,7 +2147,8 @@ one or more for each promise of the documentation:
   path on the run's host: every file the run puts there (the working directory's, the call
   file, its input and output files, the files of the plugin directories, the settings and the
   context files) passes one refusal (`frame`), whatever the patterns, the values filled in and
-  the files the launch names (`copy_no_git`).
+  the files the launch names (`copy_no_git`). Of the runs directory and the config file, a copy
+  holds only the launch's own call file and its run's outputs (`leftOut`, `copy_leaves_out`).
 - A placeholder's value never names a path outside its declared parent: a value fills a field
   only when it is a name of one segment, so the filled path is the declared parent followed by
   names alone (`fillPath_parent`, `fillPath_named`, `fillPath_within`), and the worker shows it
@@ -2253,11 +2255,18 @@ hypothesis of the theorems that need it (`Contraagent/Remote/Confine/Assumptions
 7. Inside a path the plan shows whole, a path names its file and only it (`OnePathPerFile`): a
    hard link or a bind mount below a shown directory that names a hidden file would show it
    again. Nothing checks this; a kind shows only directories that hold no such name.
-8. No path the plan shows whole, and no directory above one, is a hidden path by its device and
-   inode, but a hole's own hidden path (`ShownApartByFile`). The worker compares them before
-   each launch, for the kind's paths through the descriptors it mounts from
-   (`confined.apart_by_file`, tested, not proved), so a bind mount, a file system that folds
-   case or a rename after the walk that would show a hidden path refuses the launch.
+8. No path the plan shows whole, and no directory above one, is a hidden path itself by its
+   device and inode, but a hole's own hidden path (`ShownApartByFile`). This is proved, not
+   assumed: the worker compares them before each launch, for the kind's paths through the
+   descriptors it mounts from (`apartByFile`, which `confined.apart_by_file` runs on the
+   identities it observed), and its clean answer gives H8 (`apartByFile_apart`). A bind mount, a
+   file system that folds case or a rename after the walk that would show a hidden path refuses
+   the launch.
+9. No path the plan shows whole, and no directory above one, is the file of a path in a hidden
+   one, below it (`NoHiddenAlias`): an alias the host itself made of something in a hidden path,
+   a bind mount or a hard link, outside the directories the worker walks. In a directory it
+   walks, the worker shows no regular file with another name (`confined.assemble`, tested);
+   nothing checks the rest, a limit beside H7.
 
 Outside the promises too, as the documentation says: what a launch can read, it can send to the
 model's provider and to a listed name; the credential a launch uses is readable inside it, and

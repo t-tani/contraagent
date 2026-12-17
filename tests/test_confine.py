@@ -336,7 +336,13 @@ def test_a_mount_shows_a_shared_path_read_only_under_the_copy_apart_from_what_th
     assert plan.binds.index(shown[0]) > max(i for i, b in enumerate(plan.binds) if b.mode is confine.Mode.WRITABLE)
     assert confine.Bind(("srv", "data"), confine.Mode.READ_ONLY) in plan.binds  # a path of the kind's read, at its own path
     assert confine.Bind(("opt", "libs", "x"), confine.Mode.READ_ONLY) in plan.binds  # a mount's path, at its own path too
-    assert bwrap.bind_group(shown[0]) == ["--ro-bind", "/opt/libs/x", "/h/w/1/cwd/vendor/x"]
+    assert bwrap.bind_group(shown[0], {("opt", "libs", "x"): 9}, ()) == ["--ro-bind-fd", "9", "/h/w/1/cwd/vendor/x"]
+    with pytest.raises(ValueError, match="has no descriptor the worker holds"):
+        bwrap.bind_group(shown[0], {}, ())  # a mount of the kind is never mounted by its name
+    kind_read = confine.Bind(("srv", "data"), confine.Mode.READ_ONLY)
+    with pytest.raises(ValueError, match="has no descriptor the worker holds"):
+        bwrap.arguments(plan, {}, [("srv", "data"), ("opt", "libs", "x")])  # nor is a path of its read
+    assert bwrap.bind_group(kind_read, {("srv", "data"): 7}, [("srv", "data")]) == ["--ro-bind-fd", "7", "/srv/data"]
     assert confine.RuleKind.READ_ONLY in plan.kinds()
     unshared = confine.ConfineInput(**{**given.__dict__, "kind_read": (("srv", "data"),)})
     assert confine.compile(confine.MECHANISMS, unshared) == confine.Misplaced(("h", "w", "1", "cwd", "vendor", "x"), ("opt", "libs", "x"))

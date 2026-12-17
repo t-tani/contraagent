@@ -54,6 +54,7 @@ from contraagent._internal.remote.confine import (
     names_git,
     prepare,
     read_patterns,
+    refused_by_file,
     rel_segments,
     render_path,
     settle_login,
@@ -184,6 +185,12 @@ class Confined:
     def start(self) -> None:
         self.egress.start()
 
+    def close(self) -> None:
+        """Stop the egress and close the descriptors held for the launch, once whatever ends it:
+        `finish` does, and so does a worker that does not run the launch after all."""
+        self.egress.close()
+        self.held.close()
+
     def wrap(self, argv: list[str], env: dict[str, str], cwd: Path, /) -> Wrapped:
         """The command that starts `argv` under the plan: bubblewrap, then `enter.py`, in the
         plan's working directory (the launch's, `cwd`)."""
@@ -192,7 +199,7 @@ class Confined:
         given = {path: os.dup(fd) for path, fd in self.held.fds.items()}  # the caller closes these once it started
         started = bwrap.command(
             self.executable,
-            bwrap.arguments(self.plan, given),
+            bwrap.arguments(self.plan, given, self.given.kind_read),
             bwrap.spec(self.plan, self.given.state, self.given.egress(), self.given.port),
             bwrap.resolve(argv, env.get("PATH")),
             tuple(given.values()),
@@ -227,8 +234,7 @@ class Confined:
     def finish(self) -> tuple[dict[str, Any], str]:
         """Stop the egress and write its log, and settle the launch's copy of its login
         (`Placed.settle`); the launch's record, and why the confinement did not hold (`why`)."""
-        self.egress.close()
-        self.held.close()
+        self.close()
         login, login_why = self.login.settle(self.state) if self.login is not None else ("", "")
         self.log.parent.mkdir(parents=True, exist_ok=True)
         self.log.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in self.egress.log), encoding="utf-8", newline="\n")
@@ -481,7 +487,10 @@ def apart_by_file(shown: Sequence[HostPath], held: Held, holes: Sequence[HostPat
     by device and inode (a bind mount, a file system that folds case, a rename after the walk):
     each path the launch is shown whole (`shown`; of one the worker holds, the file its descriptor
     holds) and each directory above it is no hidden path, but a hole's own hidden path, and no
-    path it is shown whole is a directory above a hidden path. None when none is."""
+    path it is shown whole is a directory above a hidden path (`confine.refused_by_file`). None
+    when none is. It compares with the hidden paths themselves, not with what lies in them: a
+    file in a walked directory with another name is left out by `assemble`, and an alias the host
+    made elsewhere of something in a hidden path is a limit of the confinement (H9)."""
     ids: dict[HostPath, FileId | None] = {}
 
     def ident(p: HostPath) -> FileId | None:
@@ -493,20 +502,27 @@ def apart_by_file(shown: Sequence[HostPath], held: Held, holes: Sequence[HostPat
                 ids[p] = None
         return ids[p]
 
-    for p in dict.fromkeys(shown):
-        parent = p[:-1] if p in holes else None
-        for n in range(len(p) + 1):
-            if p[:n] != parent and (found := hidden.marks.get(ident(p[:n]) or (-1, -1))) is not None:
-                return f"{render_path(p)}, which the launch is shown, is or lies in {render_path(found)}, which its confinement hides"
-        if (above := hidden.above.get(ident(p) or (-1, -1))) is not None:
-            return f"{render_path(p)}, which the launch is shown whole, is {render_path(above)}, which holds a path its confinement hides"
-    return None
+    p = refused_by_file(ident, list(dict.fromkeys(shown)), set(holes), hidden.marks, hidden.above)
+    if p is None:
+        return None
+    return (
+        f"{render_path(p)}, which the launch is shown whole, is or lies in a path its confinement hides, or holds one, by its"
+        " device and inode"
+    )
 
 
 def _file_id(path: HostPath) -> tuple[FileId, int]:
     """A path's device and inode and its mode, its link not followed; raises `OSError`."""
     st = os.lstat(render_path(path))
     return (st.st_dev, st.st_ino), st.st_mode
+
+
+def _links(path: HostPath) -> int:
+    """How many names a file has (`st_nlink`), its link not followed; 0 when it is gone."""
+    try:
+        return os.lstat(render_path(path)).st_nlink
+    except OSError:
+        return 0
 
 
 def hidden_files(hide: Sequence[HostPath]) -> Hidden | str:
@@ -537,7 +553,8 @@ def assemble(roots: Sequence[HostPath], hide: Sequence[HostPath], hidden: Hidden
     directory on the way to it are known by their device and inode, not by how a path spells
     them, so a hidden path that the host's listing spells otherwise (another Unicode form, another
     case on a file system that folds case) is left out all the same; one the listing does not hold
-    refuses the launch. An entry that is a symbolic link, in a directory shown so, is not shown.
+    refuses the launch. An entry that is a symbolic link, or a regular file with more than one
+    name (a hard link, which could name a hidden file), in a directory shown so, is not shown.
     Why not, when a directory on the way to a hidden path cannot be listed, or the listing does
     not hold a hidden path."""
     outermost = [r for r in dict.fromkeys(roots) if not any(a != r and _under(a, r) for a in roots)]
@@ -559,8 +576,8 @@ def assemble(roots: Sequence[HostPath], hide: Sequence[HostPath], hidden: Hidden
                 continue  # gone since the listing: not shown
             if ident in marks:
                 found.add(ident)
-            elif stat.S_ISLNK(mode):
-                continue
+            elif stat.S_ISLNK(mode) or (stat.S_ISREG(mode) and _links(entry) != 1):
+                continue  # a link, or a file another name may hold (a hard link of a hidden one): not shown
             elif stat.S_ISDIR(mode) and ident in way:
                 if (why := walk(entry)) is not None:
                     return why
@@ -740,7 +757,13 @@ def confine(
     kind = kind_paths(confinement, worker)
     if isinstance(kind, str):
         return kind
-    made = _confine_kind(worker, agent, launch, needs, place, state, sockets, log, frame, credential, login, kind, split, write, outputs)
+    try:
+        made = _confine_kind(
+            worker, agent, launch, needs, place, state, sockets, log, frame, credential, login, kind, split, write, outputs
+        )
+    except BaseException:
+        kind.held.close()
+        raise
     if isinstance(made, str):
         kind.held.close()
     return made
@@ -827,7 +850,11 @@ def _confine_kind(
     inodes = inodes_of(place, split.fixed)
     if isinstance(inodes, str):
         return inodes
-    if (count := len(bwrap.arguments(made, kind.held.fds))) > bwrap.MOST_ARGS:
+    try:
+        count = len(bwrap.arguments(made, kind.held.fds, kind_read))
+    except ValueError as exc:
+        return str(exc)
+    if count > bwrap.MOST_ARGS:
         return f"its plan is {count} arguments of bubblewrap, more than the {bwrap.MOST_ARGS} it takes: show fewer paths of the host"
     whole = (*add_ons, *worker_read, *worker.host.system, *(host_path(p) for p in needs.install), *own)
     if (why := apart_by_file(whole, Held({}), (), kind.hidden)) is not None:

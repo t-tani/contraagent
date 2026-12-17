@@ -626,11 +626,15 @@ class Worker:
             self._runs.append(group.thread)
             return group
 
-        with self._file.held() as state:
-            self._act(state.launch(self._incarnation, id, workspace, spawn))
-        if group.thread is None:  # the file refused it: nothing of it runs
-            asks.close()
-            self._forget(id)
+        try:
+            with self._file.held() as state:
+                self._act(state.launch(self._incarnation, id, workspace, spawn))
+        finally:
+            if group.thread is None:  # the file refused it (an id it knows, a busy copy, an ended connection): nothing of it runs
+                asks.close()
+                if jail is not None:
+                    jail.close()  # its egress and the descriptors it holds
+                self._forget(id)
 
     def _confine(
         self, id: int, agent: str, launch: Launch, place: Path, workspace: str, frame: dict[str, Any], sockets: Path

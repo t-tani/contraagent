@@ -56,7 +56,7 @@ from contraagent._internal.execution.changes import covered, excluded
 from contraagent._internal.platform import envvars
 from contraagent._internal.remote import frames
 from contraagent._internal.remote.client import Outcome, Reported, WorkerClient
-from contraagent._internal.remote.confine import Shipped, frame, read_patterns, ships
+from contraagent._internal.remote.confine import Leaves, Shipped, frame, left_out, read_patterns, ships
 from contraagent._internal.remote.mirror import Change, IntoGit, Mirror, Refused, Written, declared_by
 from contraagent._internal.remote.requests import Replies
 from contraagent._internal.runs.times import now_iso
@@ -218,7 +218,7 @@ class RemoteBackend(Backend):
 
         def build(root: str, put: Callable[[bytes], str]) -> dict[str, Any]:
             copy = _Copy(launch, call, root)
-            left = _Left(launch, self.leave)
+            left = _Left(launch, self.leave, call)
             tree = _tree(launch, self.exclude, left) if fresh else []  # the copy is made now: of the working directory as it is
             fields, before = _frame(launch, call, copy, put, returns, self.inner.name, tree, left)
             if fresh:
@@ -412,39 +412,39 @@ def _bring_back(local: Path, data: bytes | None) -> None:
 
 
 class _Left:
-    """What no copy of a launch holds, found by device and inode on the run's host, not by name:
-    the config file the run was started with, and the runs directory (`leave`: either, as the
-    pipeline gives them), every run's directory in it, its transcripts, journals and outputs, but
-    a file the launch needs from its own run's directory (`out/`, `calls/`: its call file, its
-    output and the outputs it is given), which the run sends apart. Called with a path of the
-    run's host, it says whether the file there is left out."""
+    """What no copy of a launch holds, found by device and inode on the run's host, not by name
+    (`confine.left_out`): the config file the run was started with and the runs directory
+    (`leave`, as the pipeline gives them), every run's directory in it, its journal, records,
+    transcripts, emitted rows and notices, but the launch's own call file (`call`) and the outputs
+    of its run (`out/`), which it may be given as input files. Called with a path of the run's
+    host, it says whether the file there is left out."""
 
-    def __init__(self, launch: Launch, leave: Sequence[Path]) -> None:
-        self.ids = {i for i in map(_file_id, leave) if i is not None}
-        own = launch.out_dir.parent if launch.out_dir is not None else None
-        self.own = _file_id(own) if own is not None else None
-        self.seen: dict[str, str] = {}  # a directory's path: "left", "own" (its own run's) or ""
+    def __init__(self, launch: Launch, leave: Sequence[Path], call: Path | None = None) -> None:
+        out = launch.out_dir.as_posix() if launch.out_dir is not None else ""
+        self.leaves = Leaves(tuple(p.as_posix() for p in leave), call.as_posix() if call is not None else "", out)
+        self.own = launch.out_dir.parent.as_posix() if launch.out_dir is not None else ""
+        self.ids: dict[str, tuple[int, int] | None] = {}
+
+    def _id(self, path: str) -> tuple[int, int] | None:
+        if path not in self.ids:
+            self.ids[path] = _file_id(Path(path)) if path else None
+        return self.ids[path]
+
+    def same(self, a: str, b: str) -> bool:
+        return (i := self._id(a)) is not None and i == self._id(b)
+
+    def under(self, directory: str, path: str) -> bool:
+        target = self._id(directory)
+        return target is not None and any(self._id(above.as_posix()) == target for above in Path(path).parents)
 
     def __call__(self, source: str) -> bool:
-        if not self.ids:
-            return False
-        path = Path(source)
-        if _file_id(path) in self.ids:
-            return True
-        for above in path.parents:
-            text = above.as_posix()
-            if text not in self.seen:
-                ident = _file_id(above)
-                self.seen[text] = "left" if ident in self.ids else "own" if ident is not None and ident == self.own else ""
-            if self.seen[text]:
-                return self.seen[text] == "left"
-        return False
+        return bool(self.leaves.left) and left_out(self.under, self.same, self.leaves, source)
 
     def directory(self, path: Path) -> bool:
         """Whether the walk of the working directory leaves a directory out whole: the runs
-        directory, or its own run's directory, which holds `out/`, sent apart."""
-        ident = _file_id(path)
-        return ident is not None and (ident in self.ids or ident == self.own)
+        directory, or its own run's directory (`out/` is sent apart)."""
+        ident = self._id(path.as_posix())
+        return ident is not None and any(ident == self._id(d) for d in (*self.leaves.left, self.own))
 
 
 def _file_id(path: Path) -> tuple[int, int] | None:

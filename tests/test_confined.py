@@ -94,14 +94,16 @@ def _plan() -> tuple[ConfineInput, Plan]:
 
 
 #: Each option of bubblewrap that makes a mount, and how many arguments follow it.
-MOUNTS = {"--ro-bind": 2, "--bind": 2, "--tmpfs": 1, "--proc": 1, "--dev": 1, "--symlink": 2}
+MOUNTS = {"--ro-bind": 2, "--ro-bind-fd": 2, "--bind": 2, "--tmpfs": 1, "--proc": 1, "--dev": 1, "--symlink": 2}
 
 
 def test_bubblewrap_s_mount_arguments_and_the_plan_s_mounts_correspond_one_to_one():
     """H5: each group of mount arguments is one mount of the plan, in its order, and there is no
-    other: the new `/proc` and `/dev` and the links are mounts of the plan too."""
-    _, plan = _plan()
-    args = bwrap.arguments(plan)
+    other: the new `/proc` and `/dev` and the links are mounts of the plan too. What the kind
+    shows is mounted from the descriptor the worker holds of it, here 9 and 10."""
+    given, plan = _plan()
+    held = {p: 9 + n for n, p in enumerate(given.kind_read)}
+    args = bwrap.arguments(plan, held, given.kind_read)
     head = args[: args.index("--clearenv")]  # then the variables and the working directory
     groups: list[list[str]] = []
     i = 0
@@ -111,13 +113,18 @@ def test_bubblewrap_s_mount_arguments_and_the_plan_s_mounts_correspond_one_to_on
             i += 1 + MOUNTS[head[i]]
         else:
             i += 1
-    assert groups == [bwrap.bind_group(b) for b in plan.binds]
+    assert groups == [bwrap.bind_group(b, held, given.kind_read) for b in plan.binds]
     assert [g[0] for g in groups[:3]] == ["--proc", "--dev", "--symlink"] and groups[2][1:] == ["/usr/bin", "/bin"]
     seen = {(g[-1], g[0]) for g in groups}
     flag = {Mode.READ_ONLY: "--ro-bind", Mode.EGRESS: "--ro-bind", Mode.WRITABLE: "--bind", Mode.FRESH: "--tmpfs"}
-    flag |= {Mode.PROC: "--proc", Mode.DEV: "--dev", Mode.LINK: "--symlink", Mode.MOUNTED: "--ro-bind"}
-    assert seen == {(confine.render_path(b.path), flag[b.mode]) for b in plan.binds}
-    assert ["--ro-bind", "/srv/data", "/h/w/1/cwd/vendor"] in groups  # a mount of the kind shows its path of the host
+    flag |= {Mode.PROC: "--proc", Mode.DEV: "--dev", Mode.LINK: "--symlink", Mode.MOUNTED: "--ro-bind-fd"}
+
+    def flag_of(b: confine.Bind) -> str:
+        return "--ro-bind-fd" if b.mode is Mode.READ_ONLY and b.path in held else flag[b.mode]
+
+    assert seen == {(confine.render_path(b.path), flag_of(b)) for b in plan.binds}
+    fd = str(held[("srv", "data")])
+    assert ["--ro-bind-fd", fd, "/h/w/1/cwd/vendor"] in groups  # a mount of the kind shows its path of the host, held
     namespaces = ["--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent", "--new-session"]
     assert args[:5] == namespaces
     after = args[args.index("--clearenv") + 1 :]
@@ -126,8 +133,9 @@ def test_bubblewrap_s_mount_arguments_and_the_plan_s_mounts_correspond_one_to_on
 
 
 def test_the_options_and_their_secrets_reach_bubblewrap_on_a_descriptor_not_its_command_line():
-    _, plan = _plan()
-    started = bwrap.command("/usr/bin/bwrap", bwrap.arguments(plan), bwrap.spec(plan, ("h", "s", "1"), ("h", "e", "1.sock")), ["agent"])
+    given, plan = _plan()
+    options = bwrap.arguments(plan, {p: 9 for p in given.kind_read}, given.kind_read)
+    started = bwrap.command("/usr/bin/bwrap", options, bwrap.spec(plan, ("h", "s", "1"), ("h", "e", "1.sock")), ["agent"])
     try:
         assert "secret" not in " ".join(started.argv)
         assert started.argv[1:3] == ["--args", str(started.fds[0])]
@@ -258,7 +266,7 @@ def test_the_canary_passes_on_this_host(outside_tmp: Path):
 )
 def test_the_canary_fails_when_a_mechanism_is_left_out(outside_tmp: Path, monkeypatch: pytest.MonkeyPatch, left_out: str, item: int):
     arguments = bwrap.arguments
-    monkeypatch.setattr(bwrap, "arguments", lambda plan, held=None: [a for a in arguments(plan, held) if a != left_out])
+    monkeypatch.setattr(bwrap, "arguments", lambda plan, held, kind: [a for a in arguments(plan, held, kind) if a != left_out])
     records = outside_tmp / "records.json"
     records.write_text("{}")
     ran = canary.run(outside_tmp, records, str(shutil.which("bwrap")), bwrap.host())
@@ -620,9 +628,10 @@ def _toml(table: dict, at: str = "") -> str:
 def test_no_worker_s_copy_holds_the_runs_directory_or_the_config_file_found_by_identity(tmp_path: Path, outside_tmp: Path):
     """A runs directory and a config file inside the working directory, the config also through a
     link, reach no worker's copy, though the kind's `read` shows every file: not another run's
-    transcripts, journal and outputs, nor the config. The launch still gets its own call file and
-    runs.
-    (`_frame` leaves both out of an unconfined launch's copy too: the test below.)"""
+    transcripts, journal and outputs, nor the config, nor the run's own journal and records named
+    as an input file (a path an agent's output could give the flow). The launch still gets its own
+    call file and runs. (`_frame` leaves both out of an unconfined launch's copy too: the test
+    below.)"""
     pipeline, project = _pipeline(tmp_path, outside_tmp, confinement={"read": ["**"], "write": ["src"]})
     raw = json.loads(json.dumps(pipeline.config.raw))
     config = project / "settings" / "pipeline-config.toml"
@@ -630,16 +639,20 @@ def test_no_worker_s_copy_holds_the_runs_directory_or_the_config_file_found_by_i
     config.write_text("# marker-of-the-config\n" + _toml(raw))
     (project / "linked.toml").symlink_to(config)
     runs = project / "records"
-    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    given = agent_task(
+        "fix", instructions="Fix.", params=_Noted, output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0
+    )
     for n in range(2):
         loaded = PipelineConfig.load(config)
         again = Pipeline(loaded, runs_dir=runs, backends=StubAgent().backends(), cwd=project, env=pipeline.env, log=lambda line: None)
 
-        async def flow(unit: str = f"u{n}"):
-            await fix(unit)
+        async def flow(unit: str = f"u{n}", own: str = f"records/r{n}"):
+            await given(unit, _Noted(note=InputFile("src/main.py")))
+            for i, name in enumerate(("journal.jsonl", "launches.jsonl")):
+                await given.options(key=f"g{i}")(unit, _Noted(note=InputFile(f"{own}/{name}")))
 
         report = again.run(flow, run_id=f"r{n}")
-        assert report.ok, report.summary
+        assert report.ok, [str(getattr(c, "error", c))[:400] for c in report.flow_errors]
     copies = [f for f in (outside_tmp / "contraagent" / "workers").rglob("*") if f.is_file() and not f.is_symlink()]
     texts = [f.read_bytes() for f in copies]
     assert copies and not [f for f, t in zip(copies, texts, strict=True) if b"marker-of-the-config" in t]
@@ -647,24 +660,36 @@ def test_no_worker_s_copy_holds_the_runs_directory_or_the_config_file_found_by_i
 
 
 def test_a_copy_leaves_out_the_runs_directory_and_the_config_by_device_and_inode(tmp_path: Path):
-    """`_Left` finds the config file under another name (a hard link) and every file of another
-    run of the runs directory, and keeps the launch's own run's files it is sent apart, however
-    often it is asked; the walk of the working directory leaves the runs directory out whole."""
+    """`_Left` finds the config file under another name (a hard link) and every file of the runs
+    directory, of the run's own directory too (its journal, records, transcripts, emitted rows,
+    notices and other tasks' call files), but the launch's own call file and its run's outputs,
+    however often it is asked; the walk of the working directory leaves the runs directory out
+    whole."""
     from contraagent._internal.remote import backend
 
     cwd = tmp_path / "w"
     runs, config = cwd / "records", cwd / "c.toml"
     own, other = runs / "r1", runs / "r0"
-    for f in (own / "out" / "o.json", own / "calls" / "c.json", other / "out" / "s.json", other / "journal.jsonl", cwd / "a.txt"):
+    mine, theirs = own / "calls" / "c.json", own / "calls" / "d.json"
+    kept = (own / "out" / "o.json", mine)
+    own_records = (
+        own / "journal.jsonl",
+        own / "launches.jsonl",
+        own / "streams" / "d.jsonl",
+        own / "emitted" / "d.jsonl",
+        own / "notices" / "d.jsonl",
+    )
+    for f in (*kept, *own_records, theirs, other / "out" / "s.json", other / "journal.jsonl", cwd / "a.txt"):
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(f.name)
     config.write_text("[tasks]")
     os.link(config, cwd / "hard.toml")
     launch = Launch(prompt="p", cwd=cwd, out_dir=own / "out")
-    left = backend._Left(launch, (runs, config))
+    left = backend._Left(launch, (runs, config), mine)
     for _ in range(2):
-        assert left(str(other / "out" / "s.json")) and left(str(cwd / "hard.toml")) and left(str(config))
-        assert not left(str(own / "out" / "o.json")) and not left(str(own / "calls" / "c.json")) and not left(str(cwd / "a.txt"))
+        assert left(str(other / "out" / "s.json")) and left(str(cwd / "hard.toml")) and left(str(config)) and left(str(theirs))
+        assert all(left(str(f)) for f in own_records)
+        assert not any(left(str(f)) for f in kept) and not left(str(cwd / "a.txt"))
     tree = backend._tree(launch, (), left)
     assert [rel for rel, _ in tree] == ["a.txt", "c.toml", "hard.toml"]
     for shown in (Confinement(read=("**",)), None):
@@ -785,7 +810,7 @@ def _inside(
     fds = {p: os.dup(fd) for p, fd in (held.fds.items() if held is not None else ())}
     started = bwrap.command(
         str(shutil.which("bwrap")),
-        bwrap.arguments(plan, fds),
+        bwrap.arguments(plan, fds, given.kind_read if held is not None else ()),
         bwrap.spec(plan, given.state, given.egress(), given.port),
         argv,
         tuple(fds.values()),
@@ -1118,16 +1143,16 @@ def test_a_worker_refuses_a_shown_path_that_names_a_hidden_file_by_device_and_in
     worker = _hiding_worker(tmp_path, project)
     c = Confinement(read=(f"{project}/real", f"{project}/other/mirror.txt"), hide=(f"{project}/real/secret.txt",))
     said = confined.kind_paths(c, worker)
-    assert isinstance(said, str) and "mirror.txt, which the launch is shown, is or lies in" in said and "secret.txt" in said
+    assert isinstance(said, str) and "mirror.txt, which the launch is shown whole, is or lies in a path its confinement hides" in said
     other = confine.host_path(str(project / "other"))
     st = os.stat(project / "other")
     aliased = confined.Hidden({(st.st_dev, st.st_ino): (*other,)}, {})
     said = confined.apart_by_file([(*other, "y")], confined.Held({}), (), aliased)
-    assert said is not None and "other/y, which the launch is shown, is or lies in" in said
+    assert said is not None and "other/y, which the launch is shown whole, is or lies in" in said
     st = os.stat(project / "real")
     above = confined.Hidden({}, {(st.st_dev, st.st_ino): confine.host_path(str(project / "real"))})
     said = confined.apart_by_file([confine.host_path(str(project / "real"))], confined.Held({}), (), above)
-    assert said is not None and "which holds a path its confinement hides" in said
+    assert said is not None and "real, which the launch is shown whole, is or lies in a path its confinement hides, or holds one" in said
 
 
 @needs_bwrap
@@ -1217,3 +1242,73 @@ def test_check_workers_names_the_bubblewrap_a_worker_needs_when_its_own_is_too_o
     line = refusals.worker_line("box", hello)
     assert line.startswith("worker box does not confine: its canary gave no outcome (bubblewrap 0.9 or later is needed"), line
     assert "this host has bubblewrap 0.8.0" in line
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="a worker confines on Linux alone")
+def test_a_worker_closes_the_descriptors_it_holds_whatever_ends_a_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The descriptors a worker holds of what a kind shows are closed when it refuses the launch
+    after holding them, when making its plan raises, and when the launch it made does not run
+    (`Confined.close`, which a refused launch's end calls): after many such launches the worker
+    holds no more descriptors than before."""
+    project = (tmp_path / "project").resolve()
+    (project / "private").mkdir(parents=True)
+    for i in range(40):
+        (project / f"e{i}").write_text("x")
+    worker = _hiding_worker(tmp_path, project)
+    place = tmp_path / "w" / "copy"
+    (place / "cwd").mkdir(parents=True)
+    launch = Launch(prompt="p", cwd=place / "cwd", confinement=Confinement(read=(str(project),), hide=(f"{project}/private",)))
+
+    def attempt() -> confined.Confined | str:
+        return confined.confine(worker, "stub", launch, Needs(), place, tmp_path / "w" / "s", tmp_path / "w" / "e", tmp_path / "log", {})
+
+    def count() -> int:
+        return len(os.listdir("/proc/self/fd"))
+
+    before = count()
+    for _ in range(5):
+        made = attempt()  # this test's hello measured no mechanism: refused once its kind's paths are held
+        assert isinstance(made, str), made
+    assert count() == before
+
+    def raises(*args: object) -> confined.Confined:
+        raise OSError("a disk that failed")
+
+    with monkeypatch.context() as m:
+        m.setattr(confined, "_confine_kind", raises)
+        for _ in range(5):
+            with pytest.raises(OSError):
+                attempt()
+    assert count() == before
+    kind = confined.kind_paths(launch.confinement, worker)  # ty: ignore[invalid-argument-type]
+    assert not isinstance(kind, str) and len(kind.held.fds) == 40 and count() == before + 40
+    jail = confined.Confined(
+        confine.Plan((), (), (), (), (), (), (), ()),
+        _confined_input(tmp_path),
+        confined.Egress(tmp_path / "e.sock", (), ()),  # ty: ignore[unresolved-attribute]
+        "bwrap",
+        bwrap.Host((), ()),
+        place,
+        {},
+        tmp_path / "log",
+        launch.confinement,
+        held=kind.held,  # ty: ignore[invalid-argument-type]
+    )
+    jail.close()
+    jail.close()
+    assert count() == before
+
+
+def test_a_walked_directory_shows_no_file_with_another_name(tmp_path: Path):
+    """In a directory the worker shows entry by entry, a regular file with another name (a hard
+    link beside a hidden directory to a file in it) is not shown, as a symbolic link is not; a file
+    with one name is."""
+    project = (tmp_path / "project").resolve()
+    (project / "secret").mkdir(parents=True)
+    (project / "secret" / "keys").write_text("keys")
+    (project / "plain.txt").write_text("plain")
+    os.link(project / "secret" / "keys", project / "pub.txt")
+    kind = confined.kind_paths(Confinement(read=(str(project),), hide=(f"{project}/secret",)), _hiding_worker(tmp_path, project))
+    assert not isinstance(kind, str), kind
+    kind.held.close()
+    assert sorted(p[-1] for p in kind.shown) == ["plain.txt"]

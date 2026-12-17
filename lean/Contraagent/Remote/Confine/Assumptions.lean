@@ -4,7 +4,7 @@ import Contraagent.Remote.Confine
 # What the proofs of a confined launch assume
 
 The theorems about a confined launch take these as hypotheses, under their names in the
-design (H1 to H8). None is an axiom: a theorem that needs one says so in its type.
+design (H1 to H7 and H9; H8 is proved of the worker's check). None is an axiom: a theorem that needs one says so in its type.
 
 * `KernelEnforces` (H1): the kernel enforces the plan and passes it on to every process of
   the launch.
@@ -24,11 +24,16 @@ design (H1 to H8). None is an axiom: a theorem that needs one says so in its typ
 * `OnePathPerFile` (H7): inside a path the plan shows whole, a path names its file and only it: no
   hard link or bind mount below a shown path names a hidden file. `file` is a path's device and
   inode as the worker's walk found it, which H5 makes the file the launch sees there.
-* `ShownApartByFile` (H8): no path the plan shows whole, and no directory above one, is a hidden
-  path by its device and inode, but a hole's own hidden path. The worker compares them before
-  each launch (`confined.apart_by_file`, of the descriptors it holds for the kind's paths), which
-  is tested and not proved: so a bind mount, a file system that folds case, or a rename after the
-  walk that names a hidden path at a path the plan shows refuses the launch.
+* `ShownApartByFile` (H8): no path the plan shows whole, and no directory above one but a hole's
+  own hidden path, is a hidden path itself by its device and inode. This is no assumption: the
+  worker's check (`apartByFile`, `confined.apart_by_file`) proves it of the identities it observed
+  (`apartByFile_apart`), and `file` is those identities.
+* `NoHiddenAlias` (H9): no path the plan shows whole, and no directory above one, is the file of a
+  path in a hidden one, below it: an alias the host itself made, a bind mount or a hard link of
+  something in a hidden path placed outside any directory the worker walks. The worker compares
+  with the hidden paths themselves, not with what lies in them, and in a directory it walks it
+  shows no regular file with another name (`confined.assemble`, tested); the rest is a limit of
+  the confinement, beside H7.
 -/
 
 namespace Contraagent
@@ -74,17 +79,24 @@ def WorkerAsInstalled (hello seen : Hello) : Prop :=
 /-- H7: inside a path the plan shows whole (a shared path or one of the launch's own), a path names
 its file and only it: a path below one that names the file of a hidden path (`file`, its device
 and inode as the worker's walk found it) is hidden too, so no hard link or bind mount below a
-shown path names a hidden file. What lies at a shown path itself, and above it, is H8's. -/
+shown path names a hidden file. What lies at a shown path itself, and above it, is H8's and H9's. -/
 def OnePathPerFile (file : HostPath → Nat) (i : ConfineInput) : Prop :=
   ∀ s ∈ i.shared ++ i.own, ∀ q, s <+: q → q ≠ s → ∀ p, file p = file q → hiddenAt i.hide i.holes p = true →
     hiddenAt i.hide i.holes q = true
 
 /-- H8: no path the plan shows whole (a shared path or one of the launch's own), and no directory
-above one, that is not hidden by its path names the file of a hidden path (`file`, its device and
-inode as the worker's walk found it): the worker compares them before each launch
-(`confined.apart_by_file`). -/
+above one but a hole's own hidden path (the directory just above a hole), is a hidden path itself
+by its device and inode (`file`, as the worker observed them). `apartByFile_apart` proves it of the
+worker's check. -/
 def ShownApartByFile (file : HostPath → Nat) (i : ConfineInput) : Prop :=
-  ∀ s ∈ i.shared ++ i.own, ∀ a, a <+: s → hiddenAt i.hide i.holes a = false → ∀ p, hiddenAt i.hide i.holes p = true →
+  ∀ s ∈ i.shared ++ i.own, ∀ a, a <+: s → ¬ (s ∈ i.holes ∧ a.length + 1 = s.length) → ∀ h ∈ i.hide, file a ≠ file h
+
+/-- H9: no path the plan shows whole (a shared path or one of the launch's own), and no directory
+above one but a hole's own hidden path, is the file of a path in a hidden one, below it (`file`, its
+device and inode): no alias the host made of something in a hidden path, a bind mount or a hard
+link, lies outside the directories the worker walks. -/
+def NoHiddenAlias (file : HostPath → Nat) (i : ConfineInput) : Prop :=
+  ∀ s ∈ i.shared ++ i.own, ∀ a, a <+: s → ¬ (s ∈ i.holes ∧ a.length + 1 = s.length) → ∀ h ∈ i.hide, ∀ p, h <+: p → p ≠ h →
     file a ≠ file p
 
 end Contraagent

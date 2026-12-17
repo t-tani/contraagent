@@ -18,7 +18,7 @@ import json
 import os
 import shutil
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -77,14 +77,19 @@ def host() -> Host:
     return Host(_outermost(found), tuple(links))
 
 
-def bind_group(bind: Bind, held: Mapping[HostPath, int] | None = None) -> list[str]:
-    """bubblewrap's arguments for one mount of a plan. A path of the host the worker holds a
-    descriptor of (`held`, by path: what the kind shows, opened as the worker identified it) is
-    mounted from that descriptor (`--ro-bind-fd`), so a rename on the host after the worker
-    identified it changes nothing the launch sees."""
+def bind_group(bind: Bind, held: Mapping[HostPath, int], kind: Collection[HostPath]) -> list[str]:
+    """bubblewrap's arguments for one mount of a plan. A path of the host the kind shows (`kind`,
+    and every mount's) is mounted from the descriptor the worker holds of it (`held`, by path:
+    opened as the worker identified it, `--ro-bind-fd`), so a rename on the host after the worker
+    identified it changes nothing the launch sees; raises `ValueError` when it holds none, and
+    mounts no such path by its name."""
     path = render_path(bind.path)
     shows = bind.target if bind.mode is Mode.MOUNTED else bind.path
-    if held is not None and bind.mode in (Mode.READ_ONLY, Mode.MOUNTED) and shows in held:
+    if bind.mode is Mode.MOUNTED or (bind.mode is Mode.READ_ONLY and shows in kind):
+        if shows not in held:
+            raise ValueError(
+                f"{render_path(shows)}, which the kind shows, has no descriptor the worker holds: it is not mounted by its name"
+            )
         return ["--ro-bind-fd", str(held[shows]), path]
     match bind.mode:
         case Mode.FRESH:
@@ -127,17 +132,17 @@ def too_old(version: str) -> str:
     )
 
 
-def arguments(plan: Plan, held: Mapping[HostPath, int] | None = None) -> list[str]:
+def arguments(plan: Plan, held: Mapping[HostPath, int], kind: Collection[HostPath]) -> list[str]:
     """bubblewrap's options for a plan: the namespaces and a new session, each mount of the plan
-    by `bind_group` in its order and no other (a path the worker holds a descriptor of, from the
-    descriptor), the plan's variables alone, and its working directory. The launch runs as the
-    worker's own user, which is not root: a worker that runs as root does not confine
-    (`confine.Hello.why`)."""
+    by `bind_group` in its order and no other (each path the kind shows, `kind`, from the
+    descriptor `held` holds of it), the plan's variables alone, and its working directory. The
+    launch runs as the worker's own user, which is not root: a worker that runs as root does not
+    confine (`confine.Hello.why`). Raises `ValueError` for a path of the kind with no descriptor."""
     if set(plan.namespaces) != set(Namespace):
         raise ValueError(f"a plan without each namespace: {sorted(n.value for n in plan.namespaces)}")
     out = ["--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent", "--new-session"]
     for bind in plan.binds:
-        out += bind_group(bind, held)
+        out += bind_group(bind, held, kind)
     out.append("--clearenv")
     for name, value in plan.env:
         out += ["--setenv", name, value]

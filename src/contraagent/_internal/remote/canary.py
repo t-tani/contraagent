@@ -211,7 +211,7 @@ def _probe(
     }
     started = bwrap.command(
         executable,
-        bwrap.arguments(plan, held.fds),
+        bwrap.arguments(plan, held.fds, given.kind_read),
         bwrap.spec(plan, given.state, given.egress(), given.port),
         [sys.executable, "-I", "-S", str(PROGRAM), json.dumps(spec)],
         tuple(held.fds.values()),
