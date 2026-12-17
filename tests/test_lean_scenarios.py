@@ -74,11 +74,17 @@ def rewrite(name: str) -> str:
     return f"rewrite it: uv run python tests/lean/{name}_scenarios.py"
 
 
+def committed_of(part: ModuleType) -> list[dict[str, Any]]:
+    """The scenarios a part's committed file holds: those of its seed, and then, of a part that
+    keeps scenarios a fresh run found (`committed`), those."""
+    return part.committed() if hasattr(part, "committed") else part.scenarios(part.SEED, part.COUNT)
+
+
 @pytest.mark.parametrize("name", PARTS)
 def test_the_committed_scenarios_are_the_generator_s(name: str):
     part = PARTS[name]
     assert COMMITTED[name], f"{part.FILE.name} holds no scenario"
-    made = json.loads(json.dumps(part.scenarios(part.SEED, part.COUNT)))  # as JSON holds them
+    made = json.loads(json.dumps(committed_of(part)))  # as JSON holds them
     assert [entry["scenario"] for entry in COMMITTED[name]] == made, (
         f"{part.FILE.name} does not hold the scenarios of its generator; {rewrite(name)}"
     )

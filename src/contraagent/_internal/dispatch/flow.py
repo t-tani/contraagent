@@ -757,9 +757,7 @@ class FlowDriver:
         # Each item given to the flow code, a row or a result, by its place in the order the
         # driver gave them (`gave`): the order in which the items of an `Arrivals` arrive.
         self._gave: dict[ArrivalItem, int] = {}
-        # The keys whose result is that of a task a resume skipped, and those the queue started
-        # in this invocation (`_started`).
-        self._skipped: set[str] = set()
+        # The keys the queue started in this invocation (`_started`).
         self._started_keys: set[str] = set()
         # Every `Arrivals` flow code created, in that order (the `id` of each is its place here),
         # and the same by the key of each task it has a source of.
@@ -894,8 +892,6 @@ class FlowDriver:
         `emitted` is; those not given yet are given now (`_raise_asks`)."""
         key = result.task.key
         place = self._replay.get(key) if result.stop == STOP_SKIPPED else None
-        if result.stop == STOP_SKIPPED:
-            self._skipped.add(key)
         kept = _Kept(result, emitted)
         if place is not None:
             heapq.heappush(self._replayed, (place, next(self._arrived), kept))
@@ -1797,8 +1793,20 @@ class FlowDriver:
         one the record marks: the number of the same notice, whose outcome is final once decided,
         or the same refusal, which is the outcome. Of a deadline: the run marks it as the record
         does."""
-        special = item.notice is not None or item.deadline is not None or item.key in self._skipped or self._carried_row(item)
+        special = item.notice is not None or item.deadline is not None or self._skipped_of(item.key) or self._carried_row(item)
         return self._given_item(item) and special and mark is not None and same_mark(self._run.mark_of(item), mark)
+
+    def _skipped_of(self, key: str) -> bool:
+        """Whether the result of `key` that the driver keeps or gave is that of a task a resume
+        skipped (`skippedOf`): a result it keeps, or the last it gave. Once a later task of the
+        key gave its own result, as one flow code created again and cancelled, the key's result is
+        no longer the skipped one, and what the flow code reads of it is not what the record's
+        invocation gave."""
+        kept = itertools.chain((entry[2] for entry in self._replayed), self._results)
+        if any(k.result.task.key == key and k.result.stop == STOP_SKIPPED for k in kept):
+            return True
+        given = self.done.get(key)
+        return given is not None and given.stop == STOP_SKIPPED
 
     def _lost(self, item: ArrivalItem, mark: str | int | NoticeMark | DeadlineMark | None) -> bool:
         """Whether `item`, which the record marks with `mark`, can no longer be available from the

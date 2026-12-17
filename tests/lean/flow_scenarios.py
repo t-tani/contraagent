@@ -47,8 +47,12 @@ from contraagent.engine import FlowDriver
 FILE = Path(__file__).with_name("flow_scenarios.jsonl")
 #: What `lake exe contraagent-lean` is asked to play.
 WHAT = "flow"
-#: The scenarios of the committed file: `scenarios(SEED, COUNT)`.
+#: The scenarios of the committed file: `scenarios(SEED, COUNT)`, then those of `FOUND` (`committed`).
 SEED, COUNT = 20261214, 60
+#: Scenarios on which a fresh run found the code and the specification to answer apart, each by
+#: its seed and its number among the scenarios of that seed: a key whose skipped result a later
+#: task of the key, cancelled, took the place of.
+FOUND = ((43423286, 109),)
 
 
 class Board:
@@ -1084,6 +1088,11 @@ def scenarios(seed: int, count: int) -> list[dict[str, Any]]:
     return [scenario(rng) for _ in range(count)]
 
 
+def committed() -> list[dict[str, Any]]:
+    """The scenarios of the committed file: those of `SEED`, then those of `FOUND`."""
+    return scenarios(SEED, COUNT) + [scenarios(seed, number + 1)[number] for seed, number in FOUND]
+
+
 def _exe() -> Any:
     spec = importlib.util.spec_from_file_location("lean_exe", Path(__file__).with_name("exe.py"))
     assert spec is not None and spec.loader is not None
@@ -1093,4 +1102,4 @@ def _exe() -> Any:
 
 
 if __name__ == "__main__":
-    _exe().rewrite(FILE, WHAT, scenarios(SEED, COUNT))
+    _exe().rewrite(FILE, WHAT, committed())
