@@ -383,8 +383,9 @@ declaration and its routing are checked now. A stub run never creates a plan:
 its triages are the smallest values, `low`, so the flow never takes that
 branch. The test in the next step does.
 
-In the monitor, the overview draws the flow as a graph: a node for
-`triage_one` holds its own tasks, and each report is one mark in it.
+In the monitor, the overview's graph (the switch beside its time axis) draws
+the flow: a node for `triage_one` holds its own tasks, and each report is one
+mark in it.
 
 ## 10. Test it
 

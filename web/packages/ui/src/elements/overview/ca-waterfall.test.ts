@@ -1,0 +1,108 @@
+// @vitest-environment happy-dom
+// The timeline of the overview: the kinds' rows, the tasks with something to report
+// under them and the quiet ones folded in, a phrase beside a task's bars, a task's
+// name that opens it, and a problem's row shown on demand.
+import type { JournalRow, Plan, Procs } from '@contraagent/api';
+import { afterEach, describe, expect, it } from 'vitest';
+import './ca-waterfall.js';
+import type { CaWaterfall } from './ca-waterfall.js';
+
+const T0 = Date.parse('2026-10-14T00:00:00Z');
+const iso = (s: number) => new Date(T0 + s * 1000).toISOString();
+const row = (key: string, kind: string, end: number, extra: Partial<JournalRow> = {}): JournalRow => ({
+  ts: iso(end),
+  key,
+  kind,
+  unit: key,
+  stop: 'completed',
+  ok: true,
+  reason: '',
+  wall_s: 2,
+  cost_usd: 0.01,
+  hops: [],
+  ...extra,
+});
+const node = (key: string, kind: string, state: string, after: string[] = []) => ({ key, kind, unit: key, state, after, ts: iso(0) });
+
+async function waterfall(props: Partial<CaWaterfall>): Promise<CaWaterfall> {
+  const el = document.createElement('ca-waterfall');
+  Object.assign(el, props);
+  document.body.append(el);
+  await el.updateComplete;
+  return el;
+}
+
+const text = (e: Element | null | undefined): string => (e?.textContent ?? '').replace(/\s+/g, ' ').trim();
+const rows = (el: CaWaterfall) => [...el.shadowRoot!.querySelectorAll('.row.t')].map((r) => (r as HTMLElement).dataset['key']);
+
+afterEach(() => document.body.replaceChildren());
+
+describe('ca-waterfall', () => {
+  const plan = {
+    nodes: [node('a', 'prep', 'done'), node('b', 'prep', 'failed'), node('c', 'sum', 'done'), node('d', 'sum', 'done')],
+    groups: [],
+  } as unknown as Plan;
+  const journal = [
+    row('a', 'prep', 2),
+    row('b', 'prep', 3, { ok: false, stop: 'error', reason: "ValueError: b's input is malformed" }),
+    row('c', 'sum', 6, { ok: false, stop: 'error', reason: 'tool crashed' }),
+    row('c', 'sum', 9, { attempt: 1 }),
+    row('d', 'sum', 8),
+  ];
+
+  it('shows the tasks with something to report under their kind, the quiet ones folded into it, and a phrase beside each', async () => {
+    const el = await waterfall({ journal, plan, marks: new Map([['b', { n: 1, tone: 'failed' as const }]]) });
+    const root = el.shadowRoot!;
+    // A kind's row: its mark (hidden from screen readers), its name and its tasks finished of all.
+    const kinds = [...root.querySelectorAll('.row.k .nm')].map((n) =>
+      [...n.querySelectorAll('span:not([aria-hidden])')].map(text).join(' '),
+    );
+    expect(kinds).toEqual(['prep 1/2', 'sum 2/2']);
+    expect(rows(el)).toEqual(['b', 'c']);
+    const notes = [...root.querySelectorAll('.row.t .note')].map(text);
+    expect(notes).toEqual(["ValueError: b's input is malformed", '1 failed attempt: tool crashed → done']);
+    expect(text(root.querySelector('.row.t[data-key="b"] .no [aria-hidden]'))).toBe('1');
+    // The folded tasks' bars are drawn on their kind's row.
+    expect(root.querySelectorAll('.row.k')[0]!.querySelectorAll('.tr .bar:not(.span)')).toHaveLength(1);
+  });
+
+  it('unfolds a kind on a click of its row, a button that says whether it is open', async () => {
+    const el = await waterfall({ journal, plan });
+    const toggle = el.shadowRoot!.querySelectorAll<HTMLButtonElement>('.row.k button.fold')[1]!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    toggle.click();
+    await el.updateComplete;
+    expect(rows(el)).toEqual(['b', 'c', 'd']);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('opens a task from its name, a button', async () => {
+    const el = await waterfall({ journal, plan });
+    const sent: unknown[] = [];
+    el.addEventListener('ca-open-task', (e) => sent.push((e as CustomEvent).detail));
+    el.shadowRoot!.querySelector<HTMLButtonElement>('.row.t[data-key="c"] button.task')!.click();
+    expect(sent).toEqual([{ key: 'c' }]);
+  });
+
+  it('shows a quiet task’s row when asked to, and gives its name the focus', async () => {
+    const el = await waterfall({ journal, plan });
+    await el.reveal('d');
+    expect(rows(el)).toContain('d');
+    expect(el.shadowRoot!.activeElement?.closest('.row')?.getAttribute('data-key')).toBe('d');
+    expect(el.shadowRoot!.querySelector('.row.hit')?.getAttribute('data-key')).toBe('d');
+  });
+
+  it('while live: a line at now, and a task ready to start says the run runs as many at once as it may', async () => {
+    const live = {
+      nodes: [node('a', 'k', 'done'), node('b', 'k', 'running', ['a']), node('w', 'k', 'pending', ['a'])],
+      groups: [],
+    } as unknown as Plan;
+    const procs = { alive: true, launches: [{ key: 'b', age_s: 1 }], python_tasks: [], max_workers: 1 } as unknown as Procs;
+    const el = await waterfall({ journal: [row('a', 'k', 1)], plan: live, procs, live: true });
+    const root = el.shadowRoot!;
+    expect(root.querySelector('.nowl')).not.toBeNull();
+    expect(text(root.querySelector('.row.t[data-key="w"] .note'))).toBe('1 of 1 running at once');
+    expect(root.querySelector('.row.t[data-key="w"] .bar.wait')).not.toBeNull();
+    expect(text(root.querySelector('.row.t[data-key="b"] .jstop'))).toBe('running');
+  });
+});

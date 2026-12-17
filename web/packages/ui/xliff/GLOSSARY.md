@@ -22,6 +22,8 @@ unit names, stop values such as `completed`, model and role names).
 | round | ラウンド |
 | attempt | 試行 |
 | retry | リトライ |
+| timeline (the overview's tasks on one time axis) / graph | 時間軸/グラフ (never タイムライン) |
+| progress (tasks finished of all) | 進捗 |
 | hop / failover | ホップ/フェイルオーバー |
 | journal | ジャーナル |
 | plan | プラン |

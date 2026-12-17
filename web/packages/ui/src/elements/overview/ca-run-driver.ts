@@ -21,8 +21,9 @@ const MARK: Record<Tone, string> = { failed: '✕', attention: '◌', done: '✓
  * (`summary.unresponsive`) is neither: no report from its host, since `host.last_seen`.
  * Under it, the models the run's preflight found available, replaced or not
  * available (`plan.preflight`); a run its preflight ended names the kinds that did it.
- * `compact` sets it in a line that wraps: the mark, the state, its facts, the
- * preflight and the command line one after another.
+ * `compact` sets it in a line that wraps: the mark, the state, its facts and
+ * the preflight one after another, for a page that shows the limit of tasks at
+ * once and the command line beside it.
  */
 @customElement('ca-run-driver')
 @localized()
@@ -54,14 +55,13 @@ export class CaRunDriver extends LitElement {
       .pf-rows dt[data-tone] { color: var(--tone); }
       .pf-rows dd { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
       .drv-cmd code { display: block; margin-top: 4px; white-space: pre-wrap; word-break: break-all; color: var(--text-2); max-height: 120px; overflow: auto; }
-      /* compact: one line that wraps between its parts, the mark beside its first line; the command line opens under it */
+      /* compact: one line that wraps between its parts, the mark beside its first line; the state the largest words */
       :host([compact]) .drv { gap: 10px; }
-      :host([compact]) .drv-ic { width: 22px; height: 22px; font-size: 12px; border-radius: var(--radius-md); }
+      :host([compact]) .drv-ic { width: 24px; height: 24px; font-size: 13px; border-radius: var(--radius-md); align-self: center; }
       :host([compact]) .drv.on .drv-ic .spin { width: 12px; height: 12px; }
       :host([compact]) .drv-body { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; min-width: 0; }
-      :host([compact]) .drv-t { font-size: var(--font-size-md); line-height: 22px; letter-spacing: 0; }
-      :host([compact]) :is(.drv-facts, .drv-cmd, .pf) { margin: 0; }
-      :host([compact]) .drv-cmd[open] { flex-basis: 100%; }
+      :host([compact]) .drv-t { font-size: var(--font-size-lg); line-height: 24px; letter-spacing: 0; }
+      :host([compact]) :is(.drv-facts, .pf) { margin: 0; }
       :host([compact]) .pf { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
       :host([compact]) .pf-h { margin: 0; }
       :host([compact]) .pf-rows { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
@@ -129,10 +129,11 @@ export class CaRunDriver extends LitElement {
     const r = this.summary;
     const started = Date.parse(p.started_at);
     const since = starts.at(`drv:${p.pid ?? ''}`, Number.isNaN(started) ? 1 : (Date.now() - started) / 1000);
+    // Compact, beside the run's figures: the limit of tasks at once is a figure of its own, and the command line a button.
     const rows: [string, string | number][] = [
       [msg('PID'), p.pid ?? '—'],
       ...(r && p.run_group === runIdOf(r) ? [] : [[msg('Run group'), p.run_group] as [string, string]]),
-      [msg('Running at once (limit)'), p.max_workers || '—'],
+      ...(this.compact ? [] : [[msg('Running at once (limit)'), p.max_workers || '—'] as [string, string | number]]),
       [msg('Started'), localTime(p.started_at, true)],
     ];
     return html`<div class="drv on">
@@ -141,7 +142,7 @@ export class CaRunDriver extends LitElement {
         <div class="drv-t">${msg('Running')} <cae-elapsed class="drv-up" .since=${since}></cae-elapsed></div>
         <div class="drv-facts">${rows.map(([k, v]) => html`<span><i>${k}</i>${v}</span>`)}</div>
         ${this.preflight()}
-        <details class="drv-cmd"><summary>${msg('Command line')}</summary><code>${p.argv.join(' ')}</code></details>
+        ${this.compact ? nothing : html`<details class="drv-cmd"><summary>${msg('Command line')}</summary><code>${p.argv.join(' ')}</code></details>`}
       </div>
     </div>`;
   }

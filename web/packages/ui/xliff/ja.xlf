@@ -586,25 +586,9 @@
   <source>Limit: max_concurrent</source>
   <target>上限: max_concurrent</target>
 </trans-unit>
-<trans-unit id="s94f08f46277af7d6">
-  <source>Running tasks</source>
-  <target>実行中のタスク</target>
-</trans-unit>
 <trans-unit id="s6b8a04c7fc4c0cfd">
   <source><x id="0" equiv-text="${busy}"/> of <x id="1" equiv-text="${max}"/> running at once</source>
   <target>同時実行 <x id="0" equiv-text="${busy}"/>/<x id="1" equiv-text="${max}"/></target>
-</trans-unit>
-<trans-unit id="s1dd7ab260efc97bf">
-  <source>No tasks running</source>
-  <target>実行中のタスクなし</target>
-</trans-unit>
-<trans-unit id="s8bbe7f1c618318b1">
-  <source>Counted from every finished attempt (journal.jsonl)</source>
-  <target>終了したすべての試行から集計（journal.jsonl）</target>
-</trans-unit>
-<trans-unit id="sf93c7009f950942a">
-  <source>Totals</source>
-  <target>合計</target>
 </trans-unit>
 <trans-unit id="s5b91c14a6a040e1e">
   <source>Tokens and cost by kind</source>
@@ -644,7 +628,7 @@
 </trans-unit>
 <trans-unit id="s680fc90489553ed6">
   <source>Timeline</source>
-  <target>タイムライン</target>
+  <target>時間軸</target>
 </trans-unit>
 <trans-unit id="s3aa67b8233b5ecd0">
   <source>No output files</source>
@@ -653,14 +637,6 @@
 <trans-unit id="s1633e83dc53b5d08">
   <source>No checked files</source>
   <target>検証対象のファイルなし</target>
-</trans-unit>
-<trans-unit id="sba781480d2e52d6a">
-  <source>1 more output</source>
-  <target>ほかの出力 1 件</target>
-</trans-unit>
-<trans-unit id="s2e3f7c747d87ba60">
-  <source><x id="0" equiv-text="${bad.length - shown.length}"/> more outputs</source>
-  <target>ほかの出力 <x id="0" equiv-text="${bad.length - shown.length}"/> 件</target>
 </trans-unit>
 <trans-unit id="s9340e2a9e1808cbd">
   <source>1 attempt</source>
@@ -682,16 +658,12 @@
   <source>No stage</source>
   <target>ステージなし</target>
 </trans-unit>
-<trans-unit id="s2f3c9db4daa3e192">
-  <source>No problems</source>
-  <target>問題なし</target>
-</trans-unit>
 <trans-unit id="s73d2ca96ea1a1a1f">
   <source>1 later task not started</source>
   <target>実行不可の後続タスク 1 件</target>
 </trans-unit>
 <trans-unit id="s605757aea05668c5">
-  <source><x id="0" equiv-text="${stopped.length}"/> later tasks not started</source>
+  <source><x id="0" equiv-text="${p.stopped.length}"/> later tasks not started</source>
   <target>実行不可の後続タスク <x id="0" equiv-text="${stopped.length}"/> 件</target>
 </trans-unit>
 <trans-unit id="sff660af26c203189">
@@ -771,7 +743,7 @@
   <target>モデル切り替え: <x id="0" equiv-text="${sw}"/></target>
 </trans-unit>
 <trans-unit id="s9246c889a0392130">
-  <source>Model <x id="0" equiv-text="${e.model}"/></source>
+  <source>Model <x id="0" equiv-text="${c.model || '—'}"/></source>
   <target>モデル <x id="0" equiv-text="${e.model}"/></target>
 </trans-unit>
 <trans-unit id="s5ff154de087b8fbf">
@@ -1409,10 +1381,6 @@
 <trans-unit id="sd47e3a005069edb9">
   <source>local credentials (ambient)</source>
   <target>ローカルの認証情報（ambient）</target>
-</trans-unit>
-<trans-unit id="s1c76dcdfd0d3326d">
-  <source>Every task the run scheduled, by kind (plan.jsonl)</source>
-  <target>実行に登録されたすべてのタスク（種別ごと、plan.jsonl）</target>
 </trans-unit>
 <trans-unit id="s4efee5b48a4593cb">
   <source>Loop</source>
@@ -2329,10 +2297,6 @@
   <target><x id="0" equiv-text="${localTime(e.exported_at, true)}"/> 時点の書き出し</target>
   <note from="lit-localize">The monitor shows files written at this time, not a live server</note>
 </trans-unit>
-<trans-unit id="sd26f6fb3acfd5ca0">
-  <source><x id="0" equiv-text="${busy}"/> running at once</source>
-  <target><x id="0" equiv-text="${busy}"/> 件を同時実行</target>
-</trans-unit>
 <trans-unit id="sdd178845f5450ded">
   <source>No answer from the monitor</source>
   <target>モニターから応答がありません</target>
@@ -2746,14 +2710,6 @@
   <source>Show view</source>
   <target>ビューを表示</target>
 </trans-unit>
-<trans-unit id="s165ee7508f443a3e">
-  <source>Done on attempt <x id="0" equiv-text="${n}"/> | 1 failed attempt</source>
-  <target><x id="0" equiv-text="${n}"/> 回目で完了 | 失敗 1 回</target>
-</trans-unit>
-<trans-unit id="s5d4b0dd369b6083e">
-  <source>Done on attempt <x id="0" equiv-text="${n}"/> | <x id="1" equiv-text="${fails}"/> failed attempts</source>
-  <target><x id="0" equiv-text="${n}"/> 回目で完了 | 失敗 <x id="1" equiv-text="${fails}"/> 回</target>
-</trans-unit>
 <trans-unit id="sd58f7e67529b30b0">
   <source>Finished with 1 task failed</source>
   <target>終了（失敗したタスク 1 件）</target>
@@ -3009,7 +2965,7 @@
   <target>内容不明</target>
 </trans-unit>
 <trans-unit id="s041489fa7f9e6fe6">
-  <source><x id="0" equiv-text="${stopped.length - STOPPED_SHOWN}"/> more</source>
+  <source><x id="0" equiv-text="${p.stopped.length - STOPPED_SHOWN}"/> more</source>
   <target>ほか <x id="0" equiv-text="${stopped.length - STOPPED_SHOWN}"/> 件</target>
 </trans-unit>
 <trans-unit id="sde7cbc4291a82cc4">
@@ -3017,7 +2973,7 @@
   <target>履歴にほか 1 件</target>
 </trans-unit>
 <trans-unit id="sbdc36a52f3bf5b79">
-  <source><x id="0" equiv-text="${all - shown}"/> more in history</source>
+  <source><x id="0" equiv-text="${n}"/> more in history</source>
   <target>履歴にほか <x id="0" equiv-text="${all - shown}"/> 件</target>
 </trans-unit>
 <trans-unit id="s05fd532bd52adeae">
@@ -3728,6 +3684,74 @@
   <source>flat rate</source>
   <note from="lit-localize">A cost: the agent sessions ran on a subscription, charged no money for each call</note>
   <target>定額</target>
+</trans-unit>
+<trans-unit id="s2942c141f93cc59f">
+  <source>Tasks drawn as</source>
+  <target>タスクの表示</target>
+</trans-unit>
+<trans-unit id="sef467f8fe7307be7">
+  <source>Graph</source>
+  <target>グラフ</target>
+</trans-unit>
+<trans-unit id="sa557ae6bee9148a6">
+  <source>Progress</source>
+  <target>進捗</target>
+</trans-unit>
+<trans-unit id="sceb3a1f250dd2186">
+  <source>Running at once</source>
+  <target>同時実行</target>
+</trans-unit>
+<trans-unit id="sca97f4dd4eef6853">
+  <source><x id="0" equiv-text="${fmtDur(k.launchWall)}"/> in all</source>
+  <target>合計 <x id="0" equiv-text="${fmtDur(k.launchWall)}"/></target>
+</trans-unit>
+<trans-unit id="s328900b326ff73f9">
+  <source><x id="0" equiv-text="${tokenCount(totalTokens(sp))}"/> tokens</source>
+  <target>トークン <x id="0" equiv-text="${tokenCount(totalTokens(sp))}"/></target>
+</trans-unit>
+<trans-unit id="scf4c472d57de6b3d">
+  <source>Copy command line</source>
+  <target>コマンドラインをコピー</target>
+</trans-unit>
+<trans-unit id="s591755ec262612b2">
+  <source>Show in timeline</source>
+  <target>時間軸で表示</target>
+</trans-unit>
+<trans-unit id="s706d1abeed0638a7">
+  <source>Problem <x id="0" equiv-text="${p.n}"/>: show in timeline</source>
+  <target>問題 <x id="0" equiv-text="${p.n}"/>: 時間軸で表示</target>
+</trans-unit>
+<trans-unit id="s9109e65d9b3ce75e">
+  <source>Last message of the transcript</source>
+  <target>トランスクリプトの最後のメッセージ</target>
+</trans-unit>
+<trans-unit id="sf6bc3fd825c1c771">
+  <source>Now <x id="0" equiv-text="${time(now)}"/></source>
+  <target>現在 <x id="0" equiv-text="${time(now)}"/></target>
+</trans-unit>
+<trans-unit id="s908597ab6dd29bfe">
+  <source>Problem <x id="0" equiv-text="${mark.n}"/></source>
+  <target>問題 <x id="0" equiv-text="${mark.n}"/></target>
+</trans-unit>
+<trans-unit id="s4e6ca706ca857a94">
+  <source>Model switch <x id="0" equiv-text="${modelSwitch(r.hops, null, r.skipped_hops)}"/></source>
+  <target>モデル切り替え <x id="0" equiv-text="${modelSwitch(r.hops, null, r.skipped_hops)}"/></target>
+</trans-unit>
+<trans-unit id="s3360b6ebd1cfed64">
+  <source>1 failed attempt: <x id="0" equiv-text="${why}"/></source>
+  <target>失敗 1 回: <x id="0" equiv-text="${why}"/></target>
+</trans-unit>
+<trans-unit id="s1e12aac5ec3b2ad8">
+  <source><x id="0" equiv-text="${n}"/> failed attempts: <x id="1" equiv-text="${why}"/></source>
+  <target>失敗 <x id="0" equiv-text="${n}"/> 回: <x id="1" equiv-text="${why}"/></target>
+</trans-unit>
+<trans-unit id="se151a6edb359e64c">
+  <source>Hide tasks done with no retry, correction or model switch</source>
+  <target>リトライ、修正依頼、モデル切り替えなしで完了したタスクを非表示</target>
+</trans-unit>
+<trans-unit id="s5344c7b7070c2f11">
+  <source>Show <x id="0" equiv-text="${quiet.length}"/> tasks done with no retry, correction or model switch</source>
+  <target>リトライ、修正依頼、モデル切り替えなしで完了したタスク <x id="0" equiv-text="${quiet.length}"/> 件を表示</target>
 </trans-unit>
 </body>
 </file>

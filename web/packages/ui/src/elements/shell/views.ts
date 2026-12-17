@@ -51,7 +51,7 @@ export function tabView({ snap, viewRoute, derived, q, client, baseUrl }: TabVie
   const live = isRunLive(state, summary);
   switch (viewRoute.tab) {
     case 'overview':
-      return html`<ca-overview .state=${state} .summary=${summary} .host=${hostOf(snap.hosts?.hosts, summary)} .info=${snap.info} .run=${viewRoute.run} .layer=${viewRoute.layer} .unit=${viewRoute.unit} .sel=${viewRoute.sel}></ca-overview>`;
+      return html`<ca-overview .state=${state} .summary=${summary} .host=${hostOf(snap.hosts?.hosts, summary)} .info=${snap.info} .client=${client} .run=${viewRoute.run} .chart=${viewRoute.chart} .layer=${viewRoute.layer} .unit=${viewRoute.unit} .sel=${viewRoute.sel}></ca-overview>`;
     case 'tasks':
       return html`<ca-task-table .run=${viewRoute.run} .journal=${state.journal} .plan=${state.plan} .kind=${viewRoute.kind} .q=${q} ?live=${live}></ca-task-table>`;
     case 'journal':

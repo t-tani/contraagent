@@ -1,6 +1,7 @@
-// The overview's pipeline graph over the demo's two generator flows: `docs` (a
-// review loop per unit) and `analyse` (three layers of flow calls, a loop inside a
-// loop).
+// The overview over the demo's two generator flows, `docs` (a review loop per
+// unit) and `analyse` (three layers of flow calls, a loop inside a loop): its
+// pipeline graph, which the switch beside the timeline shows, and the order of
+// the page.
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 const graph = (page: Page) => page.locator('ca-pipeline-graph');
@@ -19,7 +20,7 @@ const enter = async (page: Page, text: string) => nodeName(page, text).dblclick(
 const params = (page: Page) => Object.fromEntries(new URL(page.url()).searchParams);
 
 const open = async (page: Page, run: string) => {
-  await page.goto(`/?run=${run}&tab=overview`);
+  await page.goto(`/?run=${run}&tab=overview&chart=graph`);
   await expect(graph(page).locator('.dag').first()).toBeVisible();
 };
 
@@ -398,7 +399,7 @@ test.describe('the selection’s card', () => {
 
 test.describe('a layer the run does not have', () => {
   test('opens the first layer, names the layer, and sets the URL right', async ({ page }) => {
-    await page.goto('/?run=docs&tab=overview&layer=flows.gone');
+    await page.goto('/?run=docs&tab=overview&chart=graph&layer=flows.gone');
     await expect(graph(page).locator('.missing')).toHaveText('No layer flows.gone in this run');
     await expect.poll(() => crumbTexts(page)).toEqual(['Pipeline', 'docs']);
     await expect.poll(() => params(page).layer).toBeUndefined();
@@ -408,7 +409,7 @@ test.describe('a layer the run does not have', () => {
   });
 
   test('opens a function named by its qualified name alone, when the run reaches it one way', async ({ page }) => {
-    await page.goto('/?run=analyse&tab=overview&layer=contraagent.docs.examples.analysis.flow.analyse_file');
+    await page.goto('/?run=analyse&tab=overview&chart=graph&layer=contraagent.docs.examples.analysis.flow.analyse_file');
     await expect.poll(() => crumbTexts(page)).toEqual(['Pipeline', 'analyse', 'analyse_bundle', 'analyse_file']);
     await expect(graph(page).locator('.missing')).toHaveCount(0);
     await expect.poll(() => params(page).layer).toContain('analyse_bundle');
@@ -416,18 +417,23 @@ test.describe('a layer the run does not have', () => {
 });
 
 test.describe('colour means status', () => {
-  test('the Tasks total stays neutral though a task failed; the failed count is red', async ({ page }) => {
-    await open(page, 'docs');
-    const kpis = page.locator('ca-kpis');
-    const colour = (id: string) =>
-      kpis.locator(`[part~="tile"][data-id="${id}"] [part="value"]`).evaluate((e) => getComputedStyle(e).color);
-    const text = await kpis.evaluate((e) => getComputedStyle(e).color);
-    await expect(kpis.locator('[part~="tile"][data-id="tasks"]')).not.toHaveAttribute('data-tone');
-    await expect(kpis.locator('[part~="tile"][data-id="tasks"] [data-tone="failed"]')).toHaveText('1 failed');
-    expect(await colour('tasks')).toBe(text);
-    expect(await colour('cost')).toBe(text);
-    await expect(kpis.locator('[part~="tile"][data-id="bad"]')).toHaveAttribute('data-tone', 'failed');
-    expect(await colour('bad')).not.toBe(text);
+  test('the figures stay in the text’s colour though a task failed; what went wrong is red', async ({ page }) => {
+    await page.goto('/?run=docs');
+    const figs = page.locator('ca-overview .figs');
+    await expect(figs).toBeVisible();
+    const colour = (l: Locator) => l.evaluate((e) => getComputedStyle(e).color);
+    const text = await colour(page.locator('ca-overview .head'));
+    expect(await colour(figs.locator('.fig dd b').first())).toBe(text);
+    const notWritten = figs.locator('span[data-tone="failed"]');
+    await expect(notWritten).toHaveText('not written (task failed) 1');
+    expect(await colour(notWritten)).not.toBe(text);
+    // A failed try is a red bar; a done one is not.
+    const bar = (sel: string) =>
+      page
+        .locator(`ca-waterfall ${sel}`)
+        .first()
+        .evaluate((e) => getComputedStyle(e).backgroundColor);
+    expect(await bar('.bar[data-tone="failed"]')).not.toBe(await bar('.row.t .bar:not([data-tone])'));
     // A tab's count is a total too.
     const badge = page.getByRole('tab', { name: /History/ }).locator('.badge');
     await expect(badge).not.toHaveAttribute('data-tone');
@@ -524,65 +530,92 @@ test.describe('functions drawn open: the whole flow in one drawing', () => {
   });
 });
 
-test.describe('the overview’s panels', () => {
+test.describe('the overview’s order', () => {
   const box = async (l: Locator) => (await l.boundingBox())!;
   const bottom = (b: { y: number; height: number }) => b.y + b.height;
+  const waterfall = (page: Page) => page.locator('ca-overview ca-waterfall');
 
-  test('the run’s state is the line that heads the page; its problems and its outputs share one panel, side by side and of one height', async ({
+  test('the run’s state and its figures head the page, the problems follow, and the timeline starts in the first screen', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await open(page, 'docs');
-    const strip = await box(page.locator('ca-overview .strip'));
-    const band = page.locator('ca-overview .band.status');
-    expect(strip.height).toBeLessThanOrEqual(40);
-    expect(bottom(strip)).toBeLessThanOrEqual((await box(band)).y);
-    // Measured once the panel has entered: it slides in.
-    const row = async () => {
-      const boxes = await Promise.all(['problems', 'outputs'].map((c) => band.locator(`.${c}`).boundingBox()));
-      const tops = boxes.map((b) => Math.round(b!.y));
-      const heights = boxes.map((b) => Math.round(b!.height));
-      return { tops: new Set(tops).size, spread: Math.max(...heights) - Math.min(...heights) };
-    };
-    await expect.poll(row).toEqual({ tops: 1, spread: expect.any(Number) });
-    expect((await row()).spread).toBeLessThanOrEqual(1);
+    await page.goto('/?run=docs');
+    const head = await box(page.locator('ca-overview .head'));
+    const probs = await box(page.locator('ca-overview .probs'));
+    const flow = await box(page.locator('ca-overview .flow'));
+    // The state on one line, the figures in one line under it.
+    expect(head.height).toBeLessThanOrEqual(120);
+    expect(bottom(head)).toBeLessThanOrEqual(probs.y + 1);
+    expect(bottom(probs)).toBeLessThanOrEqual(flow.y + 1);
+    await expect(waterfall(page).locator('.row.k').first()).toBeVisible();
+    expect((await box(waterfall(page).locator('.row.k').first())).y).toBeLessThan(900);
   });
 
-  test('with nothing wrong, no problems and the outputs are a line beside the run’s state, and take no panel', async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await open(page, 'analyse');
-    await expect(page.locator('ca-overview .band.status')).toHaveCount(0);
-    const end = page.locator('ca-overview .strip .strip-end');
-    await expect(end).toContainText('No problems');
-    const [state, line] = await Promise.all([box(page.locator('ca-overview .strip ca-run-driver')), box(end)]);
-    expect(Math.abs(state.y - line.y)).toBeLessThanOrEqual(2);
-    expect(line.x).toBeGreaterThan(state.x + state.width / 2);
+  test('a problem’s number is its row’s; it shows the row, and the first failure’s case is open', async ({ page }) => {
+    await page.goto('/?run=docs');
+    const probs = page.locator('ca-overview .prob');
+    await expect(probs).toHaveCount(2);
+    await expect(probs.nth(0).locator('button.line')).toHaveAttribute('aria-expanded', 'true');
+    await expect(probs.nth(0).locator('.case .cause')).toHaveText("ValueError: zeta's input is malformed");
+    await expect(probs.nth(0).locator('.case li').first()).toContainText('This failure stopped review_loop at');
+    await expect(probs.nth(1).locator('.case')).toHaveCount(0);
+    for (const [i, key] of [
+      [0, 'python:prepare-zeta'],
+      [1, 'python:score-epsilon'],
+    ] as const) {
+      const n = (await probs.nth(i).locator('button.no').textContent())?.trim();
+      await expect(waterfall(page).locator(`.row.t[data-key="${key}"] .no [aria-hidden]`)).toHaveText(n!);
+    }
+    await probs.nth(1).locator('button.no').click();
+    await expect(waterfall(page).locator('.row.t[data-key="python:score-epsilon"] button.task')).toBeFocused();
+    await expect(waterfall(page).locator('.row.hit')).toHaveAttribute('data-key', 'python:score-epsilon');
   });
 
-  test('the figures are lines of text under the problems; the pipeline graph starts in the first screen, the timeline right under it', async ({
-    page,
-  }) => {
+  test('a kind’s quiet tasks fold into its row, and the keyboard unfolds them', async ({ page }) => {
+    await page.goto('/?run=analyse');
+    const fold = waterfall(page).locator('.row.k button.fold').first();
+    await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    const rows = waterfall(page).locator('.row.t');
+    const before = await rows.count();
+    await fold.focus();
+    await page.keyboard.press('Enter');
+    await expect(fold).toHaveAttribute('aria-expanded', 'true');
+    await expect.poll(() => rows.count()).toBeGreaterThan(before);
+    // A task's name opens it.
+    await rows.first().locator('button.task').focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => params(page).tab).toBe('stream');
+  });
+
+  test('with nothing wrong, no line of problems, and the figures one line under the state', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await open(page, 'docs');
-    const figures = await box(page.locator('ca-overview .figures'));
-    expect(figures.y).toBeGreaterThanOrEqual(bottom(await box(page.locator('ca-overview .band.status'))));
-    // Ten figures with their facts in two lines of text at this width, not two rows of tiles.
-    expect(figures.height).toBeLessThanOrEqual(60);
-    const parts = page.locator('ca-overview .stage > section');
-    const [pipeline, timeline] = [await box(parts.nth(0)), await box(parts.nth(1))];
-    expect(pipeline.y).toBeGreaterThanOrEqual(bottom(figures));
-    expect(pipeline.y).toBeLessThan(900 / 2);
-    // One panel, the timeline its part under the graph: one line between them.
-    expect(Math.abs(timeline.y - bottom(pipeline))).toBeLessThanOrEqual(1);
-    await expect(parts.nth(1).locator('ca-timeline')).toBeVisible();
+    await page.goto('/?run=analyse');
+    await expect(page.locator('ca-overview .figs')).toBeVisible();
+    await expect(page.locator('ca-overview .probs')).toHaveCount(0);
+    // One line of figures, each its label over its value: not two rows of them.
+    expect((await box(page.locator('ca-overview .figs'))).height).toBeLessThanOrEqual(64);
+  });
+
+  test('the switch beside the time axis draws the pipeline graph in its place, kept in the URL, and back', async ({ page }) => {
+    await page.goto('/?run=docs');
+    const sw = page.locator('ca-overview cae-segmented');
+    await sw.getByRole('radio', { name: 'Graph' }).click();
+    await expect(graph(page).locator('.dag').first()).toBeVisible();
+    await expect(waterfall(page)).toHaveCount(0);
+    expect(params(page).chart).toBe('graph');
+    await page.reload();
+    await expect(graph(page).locator('.dag').first()).toBeVisible();
+    await page.locator('ca-overview cae-segmented').getByRole('radio', { name: 'Timeline' }).click();
+    await expect(waterfall(page)).toBeVisible();
+    expect(params(page).chart).toBeUndefined();
   });
 
   test('a breakdown alone on its row takes the whole row', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await open(page, 'docs');
+    await page.goto('/?run=docs');
     const parts = page.locator('ca-overview .band.parts > section');
+    await expect(parts.first()).toBeVisible();
     const n = await parts.count();
-    expect(n).toBeGreaterThan(0);
     const band = (await page.locator('ca-overview .band.parts').boundingBox())!;
     const last = (await parts.nth(n - 1).boundingBox())!;
     // The band's line is outside its parts: a part as wide as the row is the band less its two lines.

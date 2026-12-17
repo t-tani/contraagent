@@ -4,6 +4,7 @@ export * from './ca-workers.js';
 export * from './ca-pipeline-graph.js';
 export * from './ca-kpis.js';
 export * from './ca-timeline.js';
+export * from './ca-waterfall.js';
 export * from './ca-spend-breakdown.js';
 export * from './ca-model-usage.js';
 export * from './ca-quota.js';

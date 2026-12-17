@@ -182,8 +182,8 @@ test('the page makes no request the monitor does not answer', async ({ page }) =
 });
 
 test('the language switch: Japanese in place, kept across a reload, back to English', async ({ page }) => {
-  // The graph legend's "done", a word xliff/ja.xlf translates.
-  const legend = page.locator('ca-pipeline-graph .legend');
+  // The overview's progress, "29/30 done": a word xliff/ja.xlf translates.
+  const legend = page.locator('ca-overview .figs .fig dd').first();
   await expect(legend).toContainText('done');
   // The language is one of the settings behind the header's button.
   const settings = page.locator('ca-settings');

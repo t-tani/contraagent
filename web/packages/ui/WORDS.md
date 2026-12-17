@@ -89,6 +89,10 @@ written are in `web/AGENTS.md`.
 | a function node (tasks created in a function the flow called) | the function's name; function (tooltip) | 関数 |
 | flow call | flow call (tooltip only) | フロー呼び出し |
 | loop (a loop box) | loop | ループ |
+| the overview's timeline (`<ca-waterfall>`: every task under its kind, each attempt a bar on one time axis) and the switch to the pipeline graph (view route `chart`) | Timeline / Graph (the switch); Now `time` (the line at now); a task's phrase beside its bars: N failed attempts: `reason` → done, Model switch `a (stop) → b`, N corrections, N of M running at once (a task that waits) | 時間軸/グラフ; 現在 `time`; 失敗 N 回: `reason` → 完了、モデル切り替え `a`（`stop`） → `b`、修正依頼 N 回、同時実行 N/M |
+| a task with nothing to report (done, with no retry, correction or model switch), folded into its kind's row | Show N tasks done with no retry, correction or model switch / Hide ... (the kind row's tooltip) | リトライ、修正依頼、モデル切り替えなしで完了したタスク N 件を表示/... を非表示 |
+| a problem's number (the overview's list of problems and the task's row in the timeline) | Problem N; Show in timeline (its button) | 問題 N; 時間軸で表示 |
+| the overview's figures | Progress; Cost; Outputs; Running at once; Agent sessions \| `time` in all \| N tokens; Copy command line | 進捗; 料金; 出力; 同時実行; エージェントのセッション \| 合計 `time` \| トークン N; コマンドラインをコピー |
 | a loop's `pass` (`flow[].loops[].pass`) | pass N; up to N passes | N 周目; 最大 N 周 |
 | the passes a unit ran of a loop (`LayerMark.passes`, `MatrixRow.passes`) | N passes (the number in a mark); number of passes (legend); Passes (column) | N 周; 周回数 |
 | `LoopBox.spread` (units by the passes they ran) | 1 pass: 4 \| 2 passes: 1; tooltip: units by number of passes | 1 周: 4 \| 2 周: 1; ユニットごとの周回数 |

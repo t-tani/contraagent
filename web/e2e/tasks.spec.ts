@@ -87,7 +87,7 @@ test('a partly done task: its reason in its header, its own status in the tasks 
   await expect(view.locator('div.verdict')).toHaveAttribute('data-tone', 'attention');
   await expect(view.locator('.runchip.part')).toContainText('partly done');
   await page.goto('/?run=docs&tab=overview');
-  await expect(page.locator('ca-overview .fl', { hasText: 'score · epsilon' })).toContainText('partly done');
+  await expect(page.locator('ca-overview .prob', { hasText: 'score · epsilon' })).toContainText('partly done');
 });
 
 test("a failed task names the flow call it stopped and where, and an earlier task's lineage", async ({ page }) => {

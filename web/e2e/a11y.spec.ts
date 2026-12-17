@@ -106,14 +106,14 @@ test('the run picker is a dialog: it takes the focus, keeps it, and gives it bac
   expect((await focused(page))?.cls).toContain('runbtn');
 });
 
-test('a problem row opens its task from the keyboard', async ({ page }) => {
+test('a task’s row in the timeline is reached and opened from the keyboard', async ({ page }) => {
   await page.goto('/?run=docs&tab=overview');
-  // The problems are all in once the feed has replayed: the first one stays the first.
+  // The rows are all in once the feed has replayed: the first one stays the first.
   await feedReady(page);
-  const name = page.locator('ca-overview .fl .fl-name').first();
+  const name = page.locator('ca-overview ca-waterfall .row.t button.task').first();
   await expect(name).toBeVisible();
   await page.locator('ca-monitor .runbtn').focus();
-  await tabUntil(page, (f) => (f?.cls ?? '').includes('fl-name'), 80);
+  await tabUntil(page, (f) => /\btask\b/.test(f?.cls ?? ''), 120);
   await expect(name).toBeFocused();
   await page.keyboard.press('Enter');
   await expect.poll(() => params(page).tab).toBe('stream');
@@ -187,7 +187,7 @@ test.describe('forced colours', () => {
   test.use({ forcedColors: 'active' });
 
   test('a status mark, the selected tab and a chosen option keep their shape', async ({ page }) => {
-    await page.goto('/?run=docs&tab=overview');
+    await page.goto('/?run=docs&tab=overview&chart=graph');
     await feedReady(page);
     const style = (sel: string, prop: string) =>
       page
@@ -204,5 +204,24 @@ test.describe('forced colours', () => {
     expect(await style('ca-monitor header .dot', 'background-color')).not.toBe('rgba(0, 0, 0, 0)');
     // A chosen option of a segmented control has a line around it.
     expect(await style("cae-segmented button[aria-checked='true']", 'outline-style')).toBe('solid');
+  });
+
+  test('the timeline keeps its bars, a failed try apart from a done one, and the row a problem leads to', async ({ page }) => {
+    await page.goto('/?run=docs&tab=overview');
+    await feedReady(page);
+    const wf = page.locator('ca-overview ca-waterfall');
+    const fill = (sel: string) =>
+      wf
+        .locator(sel)
+        .first()
+        .evaluate((e) => getComputedStyle(e).backgroundColor);
+    await expect(wf.locator('.row.t .bar').first()).toBeVisible();
+    const done = await fill('.row.t .bar:not([data-tone])');
+    const failed = await fill('.bar[data-tone="failed"]');
+    expect(done).not.toBe('rgba(0, 0, 0, 0)');
+    expect(failed).not.toBe('rgba(0, 0, 0, 0)');
+    expect(failed).not.toBe(done);
+    await page.locator('ca-overview .prob button.no').first().click();
+    expect(await wf.locator('.row.hit').evaluate((e) => getComputedStyle(e).outlineStyle)).toBe('solid');
   });
 });
