@@ -759,3 +759,21 @@ def test_the_directories_a_launch_may_list_take_time_in_proportion_to_what_it_is
     assert found == (("srv",), ("srv", "data"), base) and isinstance(plan, confine.Plan)
     assert took < 5, took
 
+
+def test_check_warns_of_a_git_directory_a_kind_shows_whole_and_names_the_hide_entry_to_add(tmp_path: Path):
+    """A path of the host a confined kind shows whole that holds a git directory no `hide` entry
+    covers gets a warning that names the entry to add; a hidden one gets none, and a hidden path
+    written with a `/` at its end is refused."""
+    project = (tmp_path / "srv" / "project").resolve()
+    for d in (".git", "vendor/lib/.git", "src"):
+        (project / d).mkdir(parents=True)
+    workers = {"box": {"command": ["true"], "offer": [str(project)]}}
+    confinement = {"read": [str(project)], "hide": [f"{project}/.git"]}
+    tasks = {"fix": {"agent": "stub", "worker": "box", "confinement": confinement}}
+    pipeline = Pipeline(PipelineConfig({"workers": workers, "tasks": tasks}), runs_dir=tmp_path / "runs", backends=StubAgent().backends())
+    warnings = "\n".join(pipeline.check(lambda: [_fix()("a")]).warnings)
+    assert f"holds the git directory {project}/vendor/lib/.git on this host" in warnings
+    assert f"hide = ['{project}/vendor/lib/.git']" in warnings and f"directory {project}/.git " not in warnings
+    from contraagent._internal.routing.config import _confinement_problems
+
+    assert any("no / at its end" in p for p in _confinement_problems({"read": [str(project)], "hide": [f"{project}/.git/"]}))

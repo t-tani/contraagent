@@ -1066,7 +1066,11 @@ def test_check_workers_says_a_worker_confines_with_its_kernel_bubblewrap_and_can
     code, said = _check_workers(tmp_path, outside_tmp)
     assert code == 0, said
     line = next(x for x in said.splitlines() if "worker box" in x)
-    assert line.startswith("✓ worker box confines: Linux ") and ", bubblewrap " in line and line.endswith("; canary 18 of 18"), line
+    assert (
+        line.startswith("✓ worker box confines: Linux ")
+        and ", bubblewrap " in line
+        and "; canary 18 of 18; it keeps launches out of the workers' files under its own cache directory alone" in line
+    ), line
 
 
 @needs_bwrap

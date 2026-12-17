@@ -442,7 +442,7 @@ user that SSH logs in as is not root and may make user namespaces, as `[workers.
 its hello and its canary, and ends its connection. For each worker it prints one line:
 
 ```
-✓ worker box confines: Linux 6.8.0, bubblewrap 0.9.0, Landlock ABI 4; canary 18 of 18
+✓ worker box confines: Linux 6.8.0, bubblewrap 0.9.0, Landlock ABI 4; canary 18 of 18; it keeps launches out of the workers' files under its own cache directory alone: offer no path that holds those of a worker with another
 ✗ worker gpu does not confine: its canary gave no outcome (bwrap: setting up uid map: Permission denied); AppArmor restricts user namespaces on its host (kernel.apparmor_restrict_unprivileged_userns=1)
 ✗ worker old does not confine: canary item 11 (a new user namespace) gave ok, not ENOSPC
 ```

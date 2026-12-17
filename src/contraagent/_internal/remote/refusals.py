@@ -38,6 +38,7 @@ from contraagent._internal.remote.confine import (
     start_problems,
     unconfining,
 )
+from contraagent._internal.remote.mirror import git_name
 from contraagent._internal.routing.config import WorkerSpec
 from contraagent._internal.routing.plan import RoutingPlan
 from contraagent._internal.routing.router import Route
@@ -190,6 +191,53 @@ def add_on_notes(plan: RoutingPlan) -> dict[str, list[str]]:
     return out
 
 
+#: How many directories `git_messages` looks at under one path a kind shows whole.
+GIT_SEARCH = 5000
+
+
+def git_messages(plan: RoutingPlan) -> list[str]:
+    """`contraagent check`'s warnings of the git directories a confined kind shows: each path of
+    the host its `read` or a mount shows whole (no field) that, on this host, holds a git
+    directory (`git_name`) that no path of its `hide` covers, with the `hide` entry to add. A
+    git directory's config may hold a token, and its hooks run outside the confinement. The
+    search follows no link and looks at the first `GIT_SEARCH` directories of each path."""
+    out: list[str] = []
+    for kind, rc in plan.configs.items():
+        c = rc.confinement
+        if c is None:
+            continue
+        hidden = [Path(h) for h in c.hide]
+        shown = [p for p in (*c.read, *c.mount.values()) if p.startswith("/") and "{" not in p]
+        for top in shown:
+            for found in _git_dirs(Path(top)):
+                if not any(found == h or found.is_relative_to(h) for h in hidden):
+                    out.append(
+                        f"workers: kind {kind_name(kind)} shows {top} whole, which holds the git directory {found} on this host: "
+                        f"its config may hold a token; hide it (hide = [{str(found)!r}])"
+                    )
+    return list(dict.fromkeys(out))
+
+
+def _git_dirs(top: Path) -> list[Path]:
+    """The git directories under `top` (`git_name`), its links not followed, among its first
+    `GIT_SEARCH` directories."""
+    found: list[Path] = []
+    pending, seen = [top], 0
+    while pending and seen < GIT_SEARCH:
+        here = pending.pop()
+        seen += 1
+        try:
+            entries = sorted(here.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if git_name(entry.name):
+                found.append(entry)
+            elif entry.is_dir() and not entry.is_symlink():
+                pending.append(entry)
+    return found
+
+
 def unnamed_messages(plan: RoutingPlan) -> list[str]:
     """`contraagent check`'s reminders of the confined kinds' routes whose coding agent knows no
     name of their model's provider (`Needs.names` empty): a login of a provider that the coding
@@ -214,8 +262,9 @@ def unnamed_messages(plan: RoutingPlan) -> list[str]:
 
 
 def worker_line(name: str, hello: Hello) -> str:
-    """What `contraagent check --workers` says of a worker by its hello: what confines and how
-    much of its canary passed, or why it does not confine."""
+    """What `contraagent check --workers` says of a worker by its hello: what confines, how much of
+    its canary passed and the limit of its check of the workers' files, or why it does not
+    confine."""
     why = hello.why()
     if why is not None:
         return f"worker {name} does not confine: {unconfining(why, hello)}"
@@ -223,7 +272,11 @@ def worker_line(name: str, hello: Hello) -> str:
     passed = sum(p.passes(hello.canary) for p in PROBES)
     landlock = f", Landlock ABI {host.landlock}" if host.landlock is not None else ""
     kernel, bwrap = host.kernel or "(release not given)", host.bwrap_version or "(version not given)"
-    return f"worker {name} confines: Linux {kernel}, bubblewrap {bwrap}{landlock}; canary {passed} of {len(PROBES)}"
+    return (
+        f"worker {name} confines: Linux {kernel}, bubblewrap {bwrap}{landlock}; canary {passed} of {len(PROBES)}; it keeps"
+        " launches out of the workers' files under its own cache directory alone: offer no path that holds those of a worker"
+        " with another"
+    )
 
 
 def check_workers(specs: Mapping[str, WorkerSpec], names: Sequence[str]) -> list[tuple[bool, str]]:
