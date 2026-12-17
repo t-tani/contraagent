@@ -422,7 +422,7 @@ test.describe('colour means status', () => {
     const figs = page.locator('ca-overview .figs');
     await expect(figs).toBeVisible();
     const colour = (l: Locator) => l.evaluate((e) => getComputedStyle(e).color);
-    const text = await colour(page.locator('ca-overview .head'));
+    const text = await colour(page.locator('ca-overview section.head'));
     for (const b of await figs.locator('.fig dd b').all()) expect(await colour(b)).toBe(text);
     // The failure's status word is red; its cause and its links are text until the pointer is on a link.
     const card = page.locator('ca-overview .case');
@@ -545,7 +545,7 @@ test.describe('the overview’s order', () => {
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/?run=docs');
-    const head = await box(page.locator('ca-overview .head'));
+    const head = await box(page.locator('ca-overview section.head'));
     const probs = await box(page.locator('ca-overview .probs'));
     const flow = await box(page.locator('ca-overview .flow'));
     // The state on one line, the figures in one line under it.
