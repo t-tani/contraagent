@@ -23,6 +23,7 @@ that did not change meanwhile; the record says what became of the copy (`Placed.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -456,7 +457,8 @@ class Held:
 
 def hold(paths: Sequence[HostPath]) -> Held | str:
     """The descriptors of `paths` (`Held`), each opened entry by entry from the root through no
-    link, with the identity of each step; why not, when there are more than `MOST_SHOWN`, when
+    link, with the identity of each step, and each of a regular file or a directory, never of a
+    link, which bubblewrap's `--ro-bind-fd` would follow; why not, when there are more than `MOST_SHOWN`, when
     they would not fit beside the descriptors the worker holds already, or one cannot be opened
     so."""
     wanted = list(dict.fromkeys(paths))
@@ -486,6 +488,8 @@ def hold(paths: Sequence[HostPath]) -> Held | str:
             flags = os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC | (os.O_DIRECTORY if directory else 0)
             opened[q] = os.open("/", flags) if not q else os.open(q[-1], flags, dir_fd=step(q[:-1], True))
             st = os.fstat(opened[q])
+            if not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):  # a link (bubblewrap would follow it), a socket, a device
+                raise OSError(errno.ELOOP if stat.S_ISLNK(st.st_mode) else errno.EINVAL, "it is not a regular file or a directory")
             ids[q] = (st.st_dev, st.st_ino)
         return opened[q]
 

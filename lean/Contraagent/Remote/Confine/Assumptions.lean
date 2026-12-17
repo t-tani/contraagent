@@ -16,7 +16,9 @@ design (H1 to H7 and H9; H8 is proved of the worker's check). None is an axiom: 
   mount arguments is one mount of the plan, in the plan's order (`/proc`, `/dev` and the links
   among them), and a mount of the kind shows the file the worker identified at its path of the
   host: the worker opened a descriptor of it entry by entry from the root, through no link
-  (`confined.hold`), and gives bubblewrap that descriptor (`--ro-bind-fd`), so a rename on the
+  (`confined.hold`), and gives bubblewrap that descriptor (`--ro-bind-fd`); a held descriptor is
+  of a regular file or a directory, never of a link, which bubblewrap would follow (the worker
+  refuses the launch otherwise), so a rename on the
   host after that changes nothing the launch sees; and the identities the worker judges
   (`file`) are those of the descriptors it opened at each step. A directory it makes above a mount names the next name of each mount below it and
   no other (`listing`), as `tests/test_confined.py` and the canary's item 17 check.

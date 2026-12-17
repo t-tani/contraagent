@@ -2244,7 +2244,8 @@ hypothesis of the theorems that need it (`Contraagent/Remote/Confine/Assumptions
 5. bubblewrap makes the mounts it is given and no other (`BwrapMounts`): `/proc`, `/dev` and
    the links are mounts of the plan, and the worker gives bubblewrap one group of mount
    arguments for each, in the plan's order. A path of the host the kind shows is mounted from
-   the descriptor the worker opened as it identified it (`--ro-bind-fd`), so a rename on the
+   the descriptor the worker opened as it identified it (`--ro-bind-fd`), never one of a link,
+   which bubblewrap would follow, so a rename on the
    host after the walk changes nothing the launch sees; the canary needs bubblewrap to take
    these. The arguments a plan becomes are tested (`tests/test_confined.py`), not proved.
 6. The worker that said hello runs the code as it was installed (`WorkerAsInstalled`, and `h6`

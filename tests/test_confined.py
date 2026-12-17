@@ -1396,3 +1396,26 @@ def test_a_kind_s_paths_that_would_not_fit_beside_the_descriptors_open_are_refus
     monkeypatch.setattr(confined, "_open_descriptors", lambda: hard)
     said = confined.kind_paths(Confinement(read=(str(project),), hide=(f"{project}/private",)), _hiding_worker(tmp_path, project))
     assert isinstance(said, str) and "descriptors this worker holds now" in said
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="a worker confines on Linux alone")
+def test_a_shown_entry_replaced_by_a_link_before_the_hold_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A writer of the host that swaps a shown entry for a symbolic link to a hidden directory
+    between the walk and `hold`: the descriptor of the last step would be the link's, which
+    bubblewrap's `--ro-bind-fd` follows. Every held descriptor is of a regular file or a directory,
+    so the worker refuses the launch."""
+    project = (tmp_path / "project").resolve()
+    for rel in ("sessions/A/notes", "sessions/B/notes"):
+        (project / rel).parent.mkdir(parents=True, exist_ok=True)
+        (project / rel).write_text(rel)
+    hold = confined.hold
+
+    def racing(paths: list[confine.HostPath]) -> confined.Held | str:
+        os.rename(project / "sessions" / "A", project / "sessions" / "A.old")
+        (project / "sessions" / "A").symlink_to(project / "sessions" / "B")
+        return hold(paths)
+
+    monkeypatch.setattr(confined, "hold", racing)
+    said = confined.kind_paths(Confinement(read=(str(project),), hide=(f"{project}/sessions/B",)), _hiding_worker(tmp_path, project))
+    assert isinstance(said, str) and "sessions/A, which its confinement shows, cannot be opened" in said
+    assert "not a regular file or a directory" in said
