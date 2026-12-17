@@ -2437,7 +2437,6 @@ class FlowDriver
         answer: Answer | None = None,
         on_flow_call: OnFlowCall | None = None,
         holds: Holds | None = None,
-        past_grace: Callable[[], bool] | None = None,
         slow_step_s: float = 1.0,
         replay: Mapping[str, int] | None = None,
         on_give: Callable[[TaskResult], None] | None = None,
@@ -2459,7 +2458,6 @@ class FlowDriver
     def iterate(self, item: Any) -> EmittedRows[Any]
     def iterate_asks(self, item: Any) -> Asks[Any]
     def notify(self, task: Task, text: str, id: str | None = None) -> SentNotice
-    past_grace: Callable[[], bool] | None
     def received(self, call: FlowCall | None) -> frozenset[str]
     def run(self, queue: WorkQueue, *flows: Coroutine[Any, Any, Any]) -> dict[str, Any]
     async def run_async(self, queue: WorkQueue, *flows: Coroutine[Any, Any, Any]) -> dict[str, Any]

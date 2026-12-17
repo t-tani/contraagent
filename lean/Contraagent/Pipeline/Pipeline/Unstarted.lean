@@ -736,8 +736,6 @@ theorem Reachable.unstarted {cfg : PipelineConfig} {began : PipelineState} {ids 
       obtain ⟨node, mem, its⟩ := List.mem_map.mp holds
       rw [← its]; exact (reached.wired apart).held node mem
     exact (ih apart).quiet (startsNone_drive cfg _ _ _ _) (driven (FlowDriverState.wait_sent _ _ queued))
-  | waited env call stop past _ ih =>
-    intro apart; exact (ih apart).quiet (startsNone_drive cfg _ _ _ _) (driven (FlowDriverState.waited_sent _ _ _ _))
   | give env _ ih =>
     intro apart; exact (ih apart).quiet (startsNone_drive cfg _ _ _ _) (driven (FlowDriverState.give_sent _))
   | cancelled env call _ ih => intro apart; exact (ih apart).quiet (startsNone_drive cfg _ _ _ _) (driven rfl)

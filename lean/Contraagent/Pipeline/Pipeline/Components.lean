@@ -1359,7 +1359,6 @@ theorem Reachable.components {cfg : PipelineConfig} {began : PipelineState} {ids
   | createTop env _ ih => exact ih.drive env ih.driver.createTop _
   | create env up _ held ih => exact ih.drive env (ih.driver.create up held) _
   | wait env call key _ _ ih => exact ih.drive env (ih.driver.wait call key) _
-  | waited env call stop past _ ih => exact ih.drive env (ih.driver.waited call stop past) _
   | give env _ ih => exact ih.drive env ih.driver.give _
   | cancelled env call _ ih => exact ih.drive env (ih.driver.cancelled call) _
   | ended env call how _ ih => exact ih.drive env (ih.driver.ended call how) _

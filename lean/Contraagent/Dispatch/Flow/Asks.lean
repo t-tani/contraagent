@@ -91,13 +91,6 @@ theorem wait_sameAsks (s : FlowDriverState) (call : Option FlowCallPath) (key : 
       cases call <;> exact ⟨rfl, rfl, rfl, rfl⟩
     exact owned.trans (waits.trans (enqueue_sameAsks _ key))
 
-theorem waited_sameAsks (s : FlowDriverState) (call : Option FlowCallPath) (stop : Stop) (past : Bool) :
-    SameAsks s (s.waited call stop past).1 := by
-  unfold FlowDriverState.waited
-  cases call with
-  | none => exact SameAsks.refl s
-  | some path => dsimp only; split <;> exact ⟨rfl, rfl, rfl, rfl⟩
-
 theorem emitted_sameAsks (s : FlowDriverState) (key : Key) : SameAsks s (s.emitted key) := by
   unfold FlowDriverState.emitted
   split <;> exact ⟨rfl, rfl, rfl, rfl⟩
@@ -712,7 +705,6 @@ theorem Reachable.asksAgree {replay : List (Key × Nat)} {s : FlowDriverState} (
   | create up _ _ ih => exact same ih (create_frame _ _).toSameRows (create_sameAsks _ _)
   | add call key cancellable _ ih => exact same ih (add_frame _ call key cancellable).toSameRows (add_sameAsks _ _ _ _)
   | wait call key _ ih => exact same ih (wait_frame _ call key).toSameRows (wait_sameAsks _ _ _)
-  | waited call stop past _ ih => exact same ih (waited_frame _ call stop past).toSameRows (waited_sameAsks _ _ _ _)
   | @followUp s result reached ih =>
     intro once
     have both := (followUp_resultKeys replay s result).nodup_iff.mp once

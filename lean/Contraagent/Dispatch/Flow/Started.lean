@@ -66,13 +66,6 @@ theorem wait_startedKeys (s : FlowDriverState) (call : Option FlowCallPath) (key
     unfold FlowDriverState.waiting
     cases call <;> exact ownWaited_startedKeys s _ key
 
-theorem waited_startedKeys (s : FlowDriverState) (call : Option FlowCallPath) (stop : Stop) (past : Bool) :
-    (s.waited call stop past).1.startedKeys = s.startedKeys := by
-  unfold FlowDriverState.waited
-  cases call with
-  | none => rfl
-  | some path => dsimp only; split <;> rfl
-
 theorem followUp_startedKeys (replay : List (Key × Nat)) (s : FlowDriverState) (result : FlowResult) :
     (followUp replay s result).startedKeys = s.startedKeys := by
   unfold FlowDriverState.followUp
@@ -1164,13 +1157,6 @@ theorem wait_rows (s : FlowDriverState) (call : Option FlowCallPath) (key : Key)
     unfold FlowDriverState.waiting
     cases call <;> exact (ownWaited_rows s _ key).1
 
-theorem waited_rows (s : FlowDriverState) (call : Option FlowCallPath) (stop : Stop) (past : Bool) :
-    (s.waited call stop past).1.emittedRows = s.emittedRows := by
-  unfold FlowDriverState.waited
-  cases call with
-  | none => rfl
-  | some path => dsimp only; split <;> rfl
-
 theorem followUp_rows (replay : List (Key × Nat)) (s : FlowDriverState) (result : FlowResult) :
     (followUp replay s result).emittedRows = s.emittedRows := by
   unfold FlowDriverState.followUp
@@ -1193,8 +1179,6 @@ theorem Reachable.waits_decided {replay : List (Key × Nat)} {s : FlowDriverStat
   | add call key cancellable _ ih =>
     exact ih.calm (Calm.still (add_quiet _ _ _ _) (add_rows _ _ _ _) (add_startedKeys _ _ _ _))
   | wait call key _ ih => exact ih.calm (Calm.still (wait_quiet _ _ _) (wait_rows _ _ _) (wait_startedKeys _ _ _))
-  | waited call stop past _ ih =>
-    exact ih.calm (Calm.still (waited_quiet _ _ _ _) (waited_rows _ _ _ _) (waited_startedKeys _ _ _ _))
   | @followUp s result _ ih =>
     obtain ⟨t, quiet, eq⟩ := followUp_kept replay s result
     have rows : t.emittedRows = s.emittedRows := by

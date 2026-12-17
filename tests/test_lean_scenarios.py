@@ -114,7 +114,7 @@ def test_flow_code_that_outlives_its_run_leaves_its_record_alone():
     not change what the run recorded, which a scenario keeps to compare a second run with."""
     flow = PARTS["flow"]
     twice = [["keep", [["keep", [["never"]]], ["never"]]], ["never"]]  # past both of the driver's cancels
-    scenario = {"flow": [["task", [["group", [twice, twice]]], False]], "order": 3, "pastGrace": False, "lateAttach": False}
+    scenario = {"flow": [["task", [["group", [twice, twice]]], False]], "order": 3, "lateAttach": False}
     ops, shown = flow._run({**scenario, "replay": [], "own": [], "emits": [], "ops": []})
     kept = json.loads(json.dumps([ops, shown]))
     flow._run({**scenario, "flow": [], "replay": [], "own": [], "emits": [], "ops": []})  # the next run lets the first driver go

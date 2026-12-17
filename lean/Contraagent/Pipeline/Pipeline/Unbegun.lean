@@ -334,7 +334,6 @@ theorem Reachable.unrunAll {cfg : PipelineConfig} {began : PipelineState} {ids :
   | createTop env reached ih => exact ih.drive reached.logsEnded env _ _
   | create env _ reached _ ih => exact ih.drive reached.logsEnded env _ _
   | wait env _ _ reached _ ih => exact ih.drive reached.logsEnded env _ _
-  | waited env _ _ _ reached ih => exact ih.drive reached.logsEnded env _ _
   | give env reached ih => exact ih.drive reached.logsEnded env _ _
   | cancelled env _ reached ih => exact ih.drive reached.logsEnded env _ _
   | ended env _ _ reached ih => exact ih.drive reached.logsEnded env _ _

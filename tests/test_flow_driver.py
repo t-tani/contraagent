@@ -272,28 +272,29 @@ def test_a_deferred_task_raises_task_deferred_and_the_flow_may_await_a_finishing
     assert driver.calls["0"].value == ("deferred", "completed")
 
 
-def test_past_the_grace_window_a_waiting_flow_call_and_its_parent_are_closed():
-    closed: list[str] = []
+def test_past_the_grace_window_a_waiting_flow_call_gets_the_deferral_and_goes_on():
     driver = FlowDriver(answer=result_or_raise)
 
     async def child():
-        try:
-            await driver.wait(t("scan-1"))
-        finally:
-            closed.append("child")
+        return await driver.wait(t("scan-1"))
 
     async def flow():
         try:
             await asyncio.gather(child())
-        finally:
-            closed.append("parent")
+        except TaskDeferred as exc:  # its clean-up, before the flow call ends
+            assert exc.result.cause is not None
+            try:
+                await driver.wait(t("scan-2"))
+            except TaskDeferred as again:
+                return exc.key, exc.result.cause.cause, again.stop
 
     q = WorkQueue(Runner(), deadline_s=0.001, grace_s=0.0)
     while not q.past_hard_stop():
         pass
     driver.run(q, flow())
-    assert closed == ["child", "parent"]
-    assert {c.id: c.state for c in driver.calls.values()} == {"0": "closed", "0.1": "closed"}
+    assert driver.calls["0"].value == ("scan-1", "grace_window", "deferred")
+    assert {c.id: c.state for c in driver.calls.values()} == {"0": "returned", "0.1": "raised"}
+    assert driver.flow_errors() == []
 
 
 def test_ids_are_the_same_in_every_run_whatever_order_the_tasks_finish_in():

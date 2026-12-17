@@ -218,16 +218,6 @@ theorem KeysOnce.wait {s : FlowDriverState} (h : KeysOnce s) (call : Option Flow
       · simp only [List.mem_singleton] at new
         exact Or.inr ⟨by rw [new], undone⟩
 
-theorem KeysOnce.waited {s : FlowDriverState} (h : KeysOnce s) (call : Option FlowCallPath) (stop : Stop)
-    (past : Bool) : KeysOnce (s.waited call stop past).1 := by
-  unfold FlowDriverState.waited
-  cases call with
-  | none => exact h
-  | some path =>
-    by_cases closes : (stop == Stop.deferred && past) = true
-    · simp only [closes, ↓reduceIte]; exact h.setCall _ _
-    · simp only [closes, Bool.false_eq_true, ↓reduceIte]; exact h
-
 theorem KeysOnce.followUp (replay : List (Key × Nat)) {s : FlowDriverState} (h : KeysOnce s) (result : FlowResult) :
     KeysOnce (FlowDriverState.followUp replay s result) := by
   unfold FlowDriverState.followUp
@@ -766,7 +756,6 @@ theorem Reachable.keys {replay : List (Key × Nat)} {s : FlowDriverState} (h : R
   | create up _ _ ih => exact ih.create (some up)
   | add call key cancellable _ ih => exact ih.add call key cancellable
   | wait call key _ ih => exact ih.wait call key
-  | waited call stop past _ ih => exact ih.waited call stop past
   | followUp result _ ih => exact ih.followUp replay result
   | give _ ih => exact ih.give
   | cancelled call _ ih => exact ih.cancelled call
@@ -926,17 +915,6 @@ theorem wait_grows (s : FlowDriverState) (call : Option FlowCallPath) (key : Key
       cases call <;> exact Grows.same rfl rfl rfl
     exact owned.trans (waits.trans (enqueue_grows _ key))
 
-theorem waited_grows (s : FlowDriverState) (call : Option FlowCallPath) (stop : Stop) (past : Bool) :
-    Grows s (s.waited call stop past).1 := by
-  unfold FlowDriverState.waited
-  cases call with
-  | none => exact Grows.refl s
-  | some path =>
-    dsimp only
-    split
-    · exact Grows.same rfl rfl rfl
-    · exact Grows.refl s
-
 theorem followUp_grows (replay : List (Key × Nat)) (s : FlowDriverState) (result : FlowResult) :
     Grows s (followUp replay s result) := by
   unfold FlowDriverState.followUp
@@ -1082,13 +1060,6 @@ theorem closeEach_sent (paths : List FlowCallPath) :
 
 theorem create_sent (s : FlowDriverState) (parent : Option FlowCallPath) : (s.create parent).1.sent = s.sent := by
   cases parent <;> rfl
-
-theorem waited_sent (s : FlowDriverState) (call : Option FlowCallPath) (stop : Stop) (past : Bool) :
-    (s.waited call stop past).1.sent = s.sent := by
-  unfold FlowDriverState.waited
-  cases call with
-  | none => rfl
-  | some path => dsimp only; split <;> rfl
 
 theorem give_sent (s : FlowDriverState) : s.give.1.sent = s.sent := by
   have taken : s.takeNext.sent = s.sent := by
@@ -1237,13 +1208,6 @@ theorem closeEach_queuedKeys (paths : List FlowCallPath) :
 theorem create_queuedKeys (s : FlowDriverState) (parent : Option FlowCallPath) :
     (s.create parent).1.queuedKeys = s.queuedKeys := by
   cases parent <;> rfl
-
-theorem waited_queuedKeys (s : FlowDriverState) (call : Option FlowCallPath) (stop : Stop) (past : Bool) :
-    (s.waited call stop past).1.queuedKeys = s.queuedKeys := by
-  unfold FlowDriverState.waited
-  cases call with
-  | none => rfl
-  | some path => dsimp only; split <;> rfl
 
 theorem give_queuedKeys (s : FlowDriverState) : s.give.1.queuedKeys = s.queuedKeys := by
   have taken : s.takeNext.queuedKeys = s.queuedKeys := by

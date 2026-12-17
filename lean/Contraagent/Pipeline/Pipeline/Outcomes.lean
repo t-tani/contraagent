@@ -665,7 +665,6 @@ theorem Reachable.ticketsSent {cfg : PipelineConfig} {began : PipelineState} {id
   | createTop env reached ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
   | create env _ reached _ ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
   | wait env _ _ reached _ ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
-  | waited env _ _ _ reached ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
   | give env reached ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
   | cancelled env _ reached ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
   | ended env _ _ reached ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
@@ -1151,7 +1150,6 @@ theorem Reachable.unplaced {cfg : PipelineConfig} {began : PipelineState} {ids :
   | createTop env _ ih => exact ih.drive ‹Reachable cfg _ _ _›.logsEnded cfg env _ _
   | create env _ _ _ ih => exact ih.drive ‹Reachable cfg _ _ _›.logsEnded cfg env _ _
   | wait env _ _ _ _ ih => exact ih.drive ‹Reachable cfg _ _ _›.logsEnded cfg env _ _
-  | waited env _ _ _ _ ih => exact ih.drive ‹Reachable cfg _ _ _›.logsEnded cfg env _ _
   | give env _ ih => exact ih.drive ‹Reachable cfg _ _ _›.logsEnded cfg env _ _
   | cancelled env _ _ ih => exact ih.drive ‹Reachable cfg _ _ _›.logsEnded cfg env _ _
   | ended env _ _ _ ih => exact ih.drive ‹Reachable cfg _ _ _›.logsEnded cfg env _ _
@@ -1361,7 +1359,6 @@ theorem Reachable.inOrder {cfg : PipelineConfig} {began : PipelineState} {ids : 
   | createTop env _ ih => exact ih.drive cfg env _ _
   | create env _ _ _ ih => exact ih.drive cfg env _ _
   | wait env _ _ _ _ ih => exact ih.drive cfg env _ _
-  | waited env _ _ _ _ ih => exact ih.drive cfg env _ _
   | give env _ ih => exact ih.drive cfg env _ _
   | cancelled env _ _ ih => exact ih.drive cfg env _ _
   | ended env _ _ _ ih => exact ih.drive cfg env _ _

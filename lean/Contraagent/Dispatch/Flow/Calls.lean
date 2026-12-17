@@ -10,7 +10,8 @@ dot (`FlowCallPath.id_inj`). `running` is the number of flow calls that run
 (`Reachable.running_counts`), so the driver says that a flow call still runs exactly when
 one does (`Reachable.alive_iff`); a flow call that ended does not count twice, for it ends
 once. When the run is over and the driver has closed the rest, no flow call runs
-(`Reachable.none_runs_after_close`).
+(`Reachable.none_runs_after_close`). Giving the flow code a result, a deferred one too, closes no
+flow call (`FlowDriverState.give_calls`).
 -/
 
 namespace Contraagent
@@ -334,16 +335,6 @@ theorem Numbered.wait {s : FlowDriverState} (h : Numbered s) (call : Option Flow
     refine Numbered.same ?_ same.2.2.2.1 same.2.2.2.2.2 same.2.2.2.2.1
     cases call <;> exact base.same rfl rfl rfl
 
-theorem Numbered.waited {s : FlowDriverState} (h : Numbered s) (call : Option FlowCallPath) (stop : Stop)
-    (past : Bool) : Numbered (s.waited call stop past).1 := by
-  unfold FlowDriverState.waited
-  cases call with
-  | none => exact h
-  | some path =>
-    by_cases closes : (stop == Stop.deferred && past) = true
-    · simp only [closes, ↓reduceIte]; exact h.setCall path _ fun _ => ⟨rfl, rfl, rfl⟩
-    · simp only [closes, Bool.false_eq_true, ↓reduceIte]; exact h
-
 theorem Numbered.enqueue {s : FlowDriverState} (h : Numbered s) (key : Key) : Numbered (s.enqueue key) :=
   h.same (enqueue_same s key).2.2.2.1 (enqueue_same s key).2.2.2.2.2 (enqueue_same s key).2.2.2.2.1
 
@@ -586,7 +577,6 @@ theorem Reachable.numbered {replay : List (Key × Nat)} {s : FlowDriverState} (h
   | create up _ held ih => exact ih.createUnder up held
   | add call key cancellable _ ih => exact ih.add call key cancellable
   | wait call key _ ih => exact ih.wait call key
-  | waited call stop past _ ih => exact ih.waited call stop past
   | followUp result _ ih => exact ih.followUp replay result
   | give _ ih => exact ih.give
   | cancelled call _ ih => exact ih.same rfl rfl rfl
@@ -673,5 +663,23 @@ end FlowDriverState
 /-- info: 'Contraagent.FlowDriverState.Reachable.none_runs_after_close' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms FlowDriverState.Reachable.none_runs_after_close
+
+/-! ## A result closes no flow call -/
+
+/-- The driver gives the flow code every result, a deferred one too, before the run's grace window
+ends or after it: giving a row or a result leaves every flow call as it was, none of them closing,
+so the flow call that waits for a deferred task gets the deferral and goes on with its own code. -/
+theorem FlowDriverState.give_calls (s : FlowDriverState) : s.give.1.calls = s.calls := by
+  have taken : s.takeNext.calls = s.calls := by
+    unfold FlowDriverState.takeNext
+    split <;> rfl
+  have got : ∀ result, (s.takeNext.got result).calls = s.takeNext.calls := fun result => by
+    unfold FlowDriverState.got
+    split <;> rfl
+  rcases FlowDriverState.give_cases s with ⟨key, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, _, _, _, _, eq⟩ | ⟨result, _, _, _, eq⟩
+    <;> rw [eq] <;> first | rfl | exact (got _).trans taken
+/-- info: 'Contraagent.FlowDriverState.give_calls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms FlowDriverState.give_calls
 
 end Contraagent

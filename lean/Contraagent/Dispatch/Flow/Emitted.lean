@@ -237,16 +237,6 @@ theorem wait_tame (s : FlowDriverState) (call : Option FlowCallPath) (key : Key)
       cases call <;> exact Tame.same rfl rfl rfl rfl rfl
     exact owned.trans (waits.trans (enqueue_tame _ key).1)
 
-theorem waited_tame (s : FlowDriverState) (call : Option FlowCallPath) (stop : Stop) (past : Bool) :
-    Tame s (s.waited call stop past).1 := by
-  unfold FlowDriverState.waited
-  cases call with
-  | none => exact Tame.refl s
-  | some path =>
-    by_cases closes : (stop == Stop.deferred && past) = true
-    · simp only [closes, ↓reduceIte]; exact Tame.same rfl rfl rfl rfl rfl
-    · simp only [closes, Bool.false_eq_true, ↓reduceIte]; exact Tame.refl s
-
 theorem followUp_tame (replay : List (Key × Nat)) (s : FlowDriverState) (result : FlowResult) :
     Tame s (followUp replay s result) := by
   unfold FlowDriverState.followUp
@@ -621,7 +611,6 @@ theorem Reachable.emittedAgree {replay : List (Key × Nat)} {s : FlowDriverState
   | create up _ _ ih => exact ih.tame (create_tame _ _)
   | add call key cancellable _ ih => exact ih.tame (add_tame _ call key cancellable)
   | wait call key _ ih => exact ih.tame (wait_tame _ call key)
-  | waited call stop past _ ih => exact ih.tame (waited_tame _ call stop past)
   | followUp result _ ih => exact ih.tame (followUp_tame replay _ result)
   | give _ ih => exact ih.give
   | cancelled call _ ih => exact ih.tame (cancelled_tame _ call)
@@ -904,7 +893,6 @@ theorem Reachable.ids_numbered {replay : List (Key × Nat)} {s : FlowDriverState
   | create up _ _ ih => exact framed (create_frame _ _) ih
   | add call key cancellable _ ih => exact framed (add_frame _ call key cancellable) ih
   | wait call key _ ih => exact framed (wait_frame _ call key) ih
-  | waited call stop past _ ih => exact framed (waited_frame _ call stop past) ih
   | @followUp s result _ ih =>
     obtain ⟨_, _, _, _, rows, ids, _⟩ := followUp_frame replay s result
     rw [rows, ids]

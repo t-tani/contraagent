@@ -333,13 +333,6 @@ theorem wait_made (s : FlowDriverState) (call : Option FlowCallPath) (key : Key)
     unfold FlowDriverState.waiting
     cases call <;> exact ownWaited_made s _ key
 
-theorem waited_made (s : FlowDriverState) (call : Option FlowCallPath) (stop : Stop) (past : Bool) :
-    (s.waited call stop past).1.arrivalsMade = s.arrivalsMade := by
-  unfold FlowDriverState.waited
-  cases call with
-  | none => rfl
-  | some path => dsimp only; split <;> rfl
-
 theorem cancelTask_made (s : FlowDriverState) (key : Key) :
     (s.cancelTask key).arrivalsMade = s.arrivalsMade ∧ (s.cancelTask key).emittedRows = s.emittedRows := by
   rcases cancelTask_cases s key with ⟨_, eq⟩ | ⟨_, eq⟩ <;> rw [eq] <;> exact ⟨rfl, rfl⟩
@@ -621,7 +614,6 @@ theorem Reachable.rowsShut {replay : List (Key × Nat)} {s : FlowDriverState} (h
   | create _ _ _ ih => exact ih.same (create_made _ _) (create_rows _ _)
   | add _ _ _ _ ih => exact ih.same (add_made _ _ _ _) (add_rows _ _ _ _)
   | wait _ _ _ ih => exact ih.same (wait_made _ _ _) (wait_rows _ _ _)
-  | waited _ _ _ _ ih => exact ih.same (waited_made _ _ _ _) (waited_rows _ _ _ _)
   | followUp _ _ ih =>
     unfold FlowDriverState.followUp
     split <;> exact (ih.same rfl rfl).raiseAsks _ _

@@ -490,7 +490,6 @@ theorem Reachable.arrivalsKept {cfg : PipelineConfig} {began : PipelineState} {i
   | createTop env _ ih => exact ih.driveKeeps env (FlowDriverState.create_quiet _ _).toKeeps _
   | create env _ _ _ ih => exact ih.driveKeeps env (FlowDriverState.create_quiet _ _).toKeeps _
   | wait env _ _ _ _ ih => exact ih.driveKeeps env (FlowDriverState.wait_quiet _ _ _).toKeeps _
-  | waited env _ _ _ _ ih => exact ih.driveKeeps env (FlowDriverState.waited_quiet _ _ _ _).toKeeps _
   | give env _ ih => exact ih.driveKeeps env (FlowDriverState.give_keeps _) _
   | cancelled env _ _ ih => exact ih.driveKeeps env (FlowDriverState.cancelled_quiet _ _).toKeeps _
   | ended env _ _ _ ih => exact ih.driveKeeps env (FlowDriverState.ended_quiet _ _ _).toKeeps _
@@ -663,7 +662,6 @@ theorem Reachable.started_logged {cfg : PipelineConfig} {began : PipelineState} 
   | createTop env _ ih => exact started_drive env _ (same ih (FlowDriverState.create_startedKeys _ _))
   | create env _ _ _ ih => exact started_drive env _ (same ih (FlowDriverState.create_startedKeys _ _))
   | wait env _ _ _ _ ih => exact started_drive env _ (same ih (FlowDriverState.wait_startedKeys _ _ _))
-  | waited env _ _ _ _ ih => exact started_drive env _ (same ih (FlowDriverState.waited_startedKeys _ _ _ _))
   | give env _ ih => exact started_drive env _ (same ih (FlowDriverState.give_startedKeys _))
   | cancelled env _ _ ih => exact started_drive env _ (same ih rfl)
   | ended env _ _ _ ih => exact started_drive env _ (same ih (FlowDriverState.ended_startedKeys _ _ _))
@@ -1624,9 +1622,6 @@ theorem Reachable.outcomes_given {cfg : PipelineConfig} {began : PipelineState} 
   | wait env call key reached _ ih =>
     exact (Gives.driveKeeps env reached.outcomeWaits.within reached.logsEnded (FlowDriverState.wait_quiet _ _ _).toKeeps
       _).given (ih reached.outcomeWaits.within)
-  | waited env call stop past reached ih =>
-    exact (Gives.driveKeeps env reached.outcomeWaits.within reached.logsEnded
-      (FlowDriverState.waited_quiet _ _ _ _).toKeeps _).given (ih reached.outcomeWaits.within)
   | give env reached ih =>
     exact (Gives.driveKeeps env reached.outcomeWaits.within reached.logsEnded (FlowDriverState.give_keeps _)
       _).given (ih reached.outcomeWaits.within)
@@ -1937,8 +1932,6 @@ theorem Reachable.outcomesSourced {cfg : PipelineConfig} {began : PipelineState}
     exact ih.driveKeeps env reached.outcomeWaits.within reached.logsEnded (FlowDriverState.create_quiet _ _).toKeeps _
   | wait env call key reached _ ih =>
     exact ih.driveKeeps env reached.outcomeWaits.within reached.logsEnded (FlowDriverState.wait_quiet _ _ _).toKeeps _
-  | waited env call stop past reached ih =>
-    exact ih.driveKeeps env reached.outcomeWaits.within reached.logsEnded (FlowDriverState.waited_quiet _ _ _ _).toKeeps _
   | give env reached ih =>
     exact ih.driveKeeps env reached.outcomeWaits.within reached.logsEnded (FlowDriverState.give_keeps _) _
   | cancelled env call reached ih =>

@@ -429,7 +429,6 @@ theorem Reachable.starts {cfg : PipelineConfig} {began : PipelineState} {ids : L
   | createTop env _ ih => exact ih.drive env _ _
   | create env _ _ _ ih => exact ih.drive env _ _
   | wait env _ _ _ _ ih => exact ih.drive env _ _
-  | waited env _ _ _ _ ih => exact ih.drive env _ _
   | give env _ ih => exact ih.drive env _ _
   | cancelled env _ _ ih => exact ih.drive env _ _
   | ended env _ _ _ ih => exact ih.drive env _ _
@@ -1443,10 +1442,6 @@ theorem Reachable.rows {cfg : PipelineConfig} {began : PipelineState} {ids : Lis
   | @wait _ _ s env call key reached _ ih =>
     intro apart
     exact RowsOk.drive cfg env _ ((ih reached apart).sameRows (FlowDriverState.wait_frame _ _ _).toSameRows)
-      (reachedRows.logOk apart) (List.suffix_refl _)
-  | @waited _ _ s env call stop past reached ih =>
-    intro apart
-    exact RowsOk.drive cfg env _ ((ih reached apart).sameRows (FlowDriverState.waited_frame _ _ _ _).toSameRows)
       (reachedRows.logOk apart) (List.suffix_refl _)
   | @give _ _ s env reached ih =>
     intro apart

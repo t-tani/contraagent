@@ -789,7 +789,6 @@ theorem Reachable.spendSince {cfg : PipelineConfig} {began : PipelineState} {ids
   | createTop env _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | create env _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | wait env _ _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
-  | waited env _ _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | give env _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | cancelled env _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | ended env _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)

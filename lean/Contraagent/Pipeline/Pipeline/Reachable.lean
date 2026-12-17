@@ -149,9 +149,6 @@ inductive Reachable (cfg : PipelineConfig) : PipelineState → List Task → Pip
   | wait {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
       (call : Option FlowCallPath) (key : Key) : Reachable cfg began ids s → key ∈ s.graph.nodes.map (·.key) →
       Reachable cfg began ids (s.drive cfg env (s.driver.wait call key).1)
-  | waited {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
-      (call : Option FlowCallPath) (stop : Stop) (past : Bool) : Reachable cfg began ids s →
-      Reachable cfg began ids (s.drive cfg env (s.driver.waited call stop past).1)
   | give {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) :
       Reachable cfg began ids s → Reachable cfg began ids (s.drive cfg env s.driver.give.1)
   | cancelled {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)

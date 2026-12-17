@@ -91,7 +91,6 @@ theorem Reachable.rowKeys_once {replay : List (Key × Nat)} {s : FlowDriverState
   | create up _ _ ih => exact same ih (create_frame _ _).toSameRows
   | add call key cancellable _ ih => exact same ih (add_frame _ call key cancellable).toSameRows
   | wait call key _ ih => exact same ih (wait_frame _ call key).toSameRows
-  | waited call stop past _ ih => exact same ih (waited_frame _ call stop past).toSameRows
   | @followUp s result _ ih => rw [(followUp_frame replay s result).2.2.1]; exact ih
   | @give s _ ih =>
     rcases give_cases s with ⟨key, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, _, _, _, _, eq⟩ | ⟨result, _, _, _, eq⟩ <;> rw [eq]

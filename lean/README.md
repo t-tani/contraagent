@@ -257,8 +257,10 @@ function leaves as it was of the results and the rows.
 `Contraagent/Dispatch/Flow/Calls.lean` proves that each flow call has numbers of its
 own (`Reachable.calls_distinct`), and its id is those numbers joined by dots; that
 the driver says a flow call still runs exactly when one does (`Reachable.alive_iff`);
-and that once the run is over and the driver has closed the flow calls that still
-ran, none runs (`Reachable.none_runs_after_close`).
+that once the run is over and the driver has closed the flow calls that still
+ran, none runs (`Reachable.none_runs_after_close`); and that giving the flow code a
+result, a deferred one too, past the run's grace window as before it, closes no flow
+call (`FlowDriverState.give_calls`), so the flow code that waits gets the deferral.
 `Contraagent/Dispatch/Flow/Order.lean` proves that the result the flow code gets
 next is, of the kept results of skipped tasks, the one whose key has the least place
 in the first run (`next_least`). So a resume gives the flow code those results in

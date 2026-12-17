@@ -248,7 +248,6 @@ theorem Reachable.rowsLaid {replay : List (Key × Nat)} {s : FlowDriverState} (h
   | create up _ _ ih => exact ih.keeps (create_quiet _ _).toKeeps
   | add call key cancellable _ ih => exact ih.keeps (add_quiet _ call key cancellable).toKeeps
   | wait call key _ ih => exact ih.keeps (wait_quiet _ call key).toKeeps
-  | waited call stop past _ ih => exact ih.keeps (waited_quiet _ call stop past).toKeeps
   | followUp result _ ih => exact ih.keeps (followUp_keeps replay _ result)
   | give _ ih => exact ih.keeps (give_keeps _)
   | cancelled call _ ih => exact ih.keeps (cancelled_quiet _ call).toKeeps

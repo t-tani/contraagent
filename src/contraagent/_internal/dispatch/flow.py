@@ -97,9 +97,9 @@ Rules:
   answered at once, without queueing it again; tasks with the same key wait for one
   result. Each `await` waits on a future of its own, so cancelling one flow call that
   waits for a key leaves the others waiting for it.
-* A deferred task (`TaskResult.stop == "deferred"`) is answered like any other result
-  before `past_grace()`; after it, the waiting flow call is cancelled (closed), and so
-  is a parent that awaits it.
+* A deferred task (`TaskResult.stop == "deferred"`) is answered like any other result,
+  past the run's grace window too: the result closes no flow call, and the flow code that
+  waits for it decides what follows (`answer` makes the exception it receives).
 * The tasks a closed flow call created run to their end, as a task nothing awaits does,
   but a `Task.cancellable` one: once the flow call that created it and every flow call
   that waited for it are closed, and no flow call waits for it (each `await` waits on a
@@ -461,6 +461,15 @@ class OnFlowCall(Protocol):
     def __call__(self, event: str, call: FlowCall, /) -> None: ...
 
 
+#: The error of a top flow call that still runs as its queue ends past its grace window
+#: (`FlowDriver.finish`). The queue waits for flow code that waits for something other than a
+#: task, such as a deadline, only until the grace window ends.
+PAST_GRACE = (
+    "the run's grace window (Pipeline(deadline_s=, grace_s=)) ended before this flow call returned: it waited "
+    "for something other than a task, such as a deadline, and the run waits for that only until its grace window ends"
+)
+
+
 class TaskFailed(Exception):
     """A task a flow waited for did not succeed: it failed, or was refused as a
     duplicate key. `item` is what the flow awaited, `result` the task's
@@ -696,7 +705,6 @@ class FlowDriver:
         answer: Answer | None = None,
         on_flow_call: OnFlowCall | None = None,
         holds: Holds | None = None,
-        past_grace: Callable[[], bool] | None = None,
         slow_step_s: float = 1.0,
         replay: Mapping[str, int] | None = None,
         on_give: Callable[[TaskResult], None] | None = None,
@@ -708,9 +716,6 @@ class FlowDriver:
         self._holds: Holds = holds or (lambda value: ())
         # The run the flow code runs in (`_in_run`); `NoRun` until one is given.
         self._run: FlowRun = NoRun()
-        #: Whether the queue is past its grace window; `attach()` sets the queue's
-        #: `past_hard_stop` when none is given.
-        self.past_grace: Callable[[], bool] | None = past_grace
         self.slow_step_s = slow_step_s
         # Each key's place in the journal of the run's earlier attempts: the order in which the
         # results of skipped tasks are given (see the module docstring).
@@ -802,7 +807,7 @@ class FlowDriver:
     async def run_async(self, queue: WorkQueue, *flows: Coroutine[Any, Any, Any]) -> dict[str, Any]:
         """Start every flow, run `queue` on the running event loop until no task is queued or
         running and no flow call runs, cancel what is left; the queue's summary. Sets the
-        queue's `follow_up`, and `past_grace` to its `past_hard_stop` unless one was given."""
+        queue's `follow_up`."""
         with self.driving():
             queue.follow_up = self.follow_up
             try:
@@ -864,12 +869,9 @@ class FlowDriver:
 
     def attach(self, queue: WorkQueue) -> None:
         """Queue on `queue` from now on: the tasks created so far go to it, and it does not
-        end while a flow call runs (its `between_passes` is `settle`). Sets `past_grace` to
-        its `past_hard_stop` unless one was given."""
+        end while a flow call runs (its `between_passes` is `settle`)."""
         self._queue = queue
         queue.between_passes = self.settle
-        if self.past_grace is None:
-            self.past_grace = queue.past_hard_stop
         out, self._outbox = self._outbox, []
         queue.extend(out)
         for task in out:
@@ -1113,10 +1115,17 @@ class FlowDriver:
 
     async def finish(self) -> None:
         """Cancel every flow call still running and let it end (recorded `closed`), and every
-        other Task of the flow loop. The tasks they created are not cancelled."""
+        other Task of the flow loop. The tasks they created are not cancelled. A queue ends while
+        a flow call runs only once it is past its grace window (`WorkQueue.past_hard_stop`): each
+        top flow call still running then did not return, and ends `closed` with a RuntimeError
+        that says so (`PAST_GRACE`), a flow error (`flow_errors`)."""
         if self._timer is not None:
             self._timer.cancel()
             self._timer = None
+        if self._queue is not None and self._queue.past_hard_stop():
+            for call in self.calls.values():
+                if call.parent is None and call.state == "running":
+                    call._stopped = RuntimeError(PAST_GRACE)
         self._cancel_rest()
         await self._drained()
         self._close_rest()
@@ -1265,7 +1274,7 @@ class FlowDriver:
     def _close_rest(self) -> None:
         for call in self.calls.values():
             if call.state == "running":  # it would not end
-                self._end(call, "closed")
+                self._end(call, "closed", error=call._stopped)
 
     # --- tasks -----------------------------------------------------------------
 
@@ -1286,15 +1295,12 @@ class FlowDriver:
     def wait(self, item: Any) -> Coroutine[Any, Any, Any]:
         """A coroutine that waits for the task `waits_for(item)` gives (queued when it is not
         yet) and returns `answer(item, result)` once it finished; awaited once, as any
-        coroutine. Past `past_grace()` a deferred task cancels the flow call that waits
-        (CancelledError)."""
+        coroutine."""
         return _Wait(self._waiting(item))
 
     def _waiting(self, item: Any) -> Generator[Any, None, Any]:
         task = self._waits_for(item)
         call = _call.get()
-        here = asyncio.current_task()
-        own = call is not None and here is call.task
         key = task.key
         self._used.add(key)
         result = self.done.get(key)
@@ -1311,8 +1317,6 @@ class FlowDriver:
             result = yield from fut.__await__()
         if (reason := self._run.cancel_of(key)) is not None and result.stop != STOP_DUPLICATE_KEY:
             result = as_cancelled(result, reason)  # the cancel, in place of what the queue gave
-        if result.stop == STOP_DEFERRED and self.past_grace is not None and self.past_grace() and call is not None:
-            self._cancel(call, own)
         try:
             return self._answer(item, result)
         except BaseException as exc:
@@ -1962,12 +1966,6 @@ class FlowDriver:
         else:
             self._outbox.append(task)
 
-    def _cancel(self, call: FlowCall, own: bool) -> NoReturn:
-        call._closing = True
-        if not own and call.task is not None:
-            call.task.cancel()
-        raise asyncio.CancelledError
-
     def _on_run(self, context: contextvars.Context, cause: Cause) -> Cause:
         """`FlowLoop`'s `on_run`: what led to the callback (a `_Led`) reaches the flow call the
         callback runs in: its keys reach its frontier, its past what the flow call received. A
@@ -2131,9 +2129,10 @@ class FlowDriver:
         through), the first to end with it, whether or not a parent caught it
         (`asyncio.gather(..., return_exceptions=True)`); and each top flow call that raised
         any other exception, or was closed with an error (it waited for what nothing would
-        answer). An exception of flow code's own is a bug or a broken rule
-        (`TooManyPasses`), never an outcome to tolerate. One that reached a top flow call is
-        listed once, for the flow call it started in, whose `raised_at` is where."""
+        answer, or the run ended past its grace window before it returned, `finish`). An
+        exception of flow code's own is a bug or a broken rule (`TooManyPasses`), never an
+        outcome to tolerate. One that reached a top flow call is listed once, for the flow
+        call it started in, whose `raised_at` is where."""
         return [
             c
             for c in self.calls.values()

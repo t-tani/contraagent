@@ -138,7 +138,8 @@ class RunReport:
     flow's return value, or, for a flow that does not wait, its return value, a task
     call's `Pending` included (its output is `value.output`); None when the flow raised.
     `flow_errors`: the top flow calls that raised after their first task was queued, or
-    that were closed because they waited for what nothing would answer, and every flow
+    that were closed because they waited for what nothing would answer or because the run's
+    grace window ended before they returned, and every flow
     call that raised an exception of flow code's own (a bug, `TooManyPasses`; not a task's
     `TaskFailed` or `TaskDeferred` passing through), the first to raise it, even when a
     parent caught it (`asyncio.gather(..., return_exceptions=True)`); `.raised_at` says
@@ -185,7 +186,8 @@ class RunReport:
     #: output (`.output`).
     value: Any = None
     #: The flow errors: the top flow calls that raised after their first task was queued, or
-    #: that were closed because they waited for what nothing would answer, and each flow call
+    #: that were closed because they waited for what nothing would answer or because the
+    #: run's grace window ended before they returned, and each flow call
     #: that raised an exception of flow code's own, caught by a parent or not; `.error` is
     #: the exception, `.raised_at` and `.raised_by` where and why it stopped (recorded in
     #: `flow_calls.jsonl` too).
@@ -1160,7 +1162,8 @@ class Pipeline:
         The rest schedule the run's tasks, as `WorkQueue` takes them:
         `deadline_s`: the run's deadline, in seconds from its start, above 0 (ValueError
         otherwise); default `[defaults] deadline_s`, else none. Past it only `finishing_kinds`
-        still launch, for `grace_s` seconds; every other task is deferred.
+        still launch, for `grace_s` seconds; every other task is deferred, and flow code that
+        awaits one receives `TaskDeferred`, past the grace window too, so it can do its clean-up.
         `deadline_from`: the start it counts from, default `[defaults] deadline_from`, else
         `"start"`: the start of each invocation, so a resume has the whole `deadline_s` again
         (`run.json` `started_at`); `"first_start"`, the run's first start, so the deadline holds
@@ -1722,7 +1725,6 @@ class Pipeline:
                         started_at=run._first_started if self._deadline_from == "first_start" else None,
                         **self.queue_options,
                     )
-                    driver.past_grace = queue.past_hard_stop
                     journaled = len(run.rows())
                     wiring.attach(driver, queue)  # the tasks created so far are queued
                     summary = await queue.run_async()
