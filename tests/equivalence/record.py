@@ -132,6 +132,7 @@ FLOWS = [
     Flow("skills", "tasks", "notes", {"units": UNITS}),
     Flow("time_box", "flow", "cycle", {"topics": UNITS}),
     Flow("worktrees", "flow", "changes", {"goals": {"alpha": "greet in French", "beta": "greet in German"}}, scenario="git"),
+    Flow("workers", "flow", "check_all", {"units": ["alpha", "beta", "gamma"]}),
     Flow("tutorial", "tasks", "triage_all", {"reports": REPORTS}, config=True),
     Flow("tutorial", "tasks", "triage_and_plan", {"reports": REPORTS}, config=True),
     Flow("tutorial", "tasks", "triage_all", {"reports": REPORTS}, config=True, scenario="tutorial"),

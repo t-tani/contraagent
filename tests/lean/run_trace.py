@@ -1011,9 +1011,9 @@ def install(rec: Recorder) -> None:
 
     real_settle = RunSpend.settle
 
-    def settle(self: Any, key: str, cost: float | None) -> None:
+    def settle(self: Any, key: str, cost: float | None, billing: Any = None) -> None:
         with rec.step("settle", "task", key=key, cost=usd(cost)):
-            real_settle(self, key, cost)
+            real_settle(self, key, cost, billing)
 
     rec._patch(RunSpend, "settle", settle)
 

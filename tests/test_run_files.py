@@ -8,6 +8,7 @@ import asyncio
 import errno
 import json
 import os
+import random
 import threading
 from pathlib import Path
 
@@ -422,3 +423,42 @@ def test_every_folder_and_log_a_run_writes_is_one_of_its_own_files():
     log the run writes that is missing there would be recorded as a change of the workspace when
     the run directory is under it."""
     assert set(layout.FOLDERS) | set(layout.TASK_LOGS) | set(layout.LOGS) | {layout.STREAMS} <= set(layout.OWN)
+
+
+class _Noted(BaseModel):
+    text: str
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a umask and a file's mode bits are POSIX's")
+def test_a_run_under_umask_077_leaves_each_of_its_files_to_its_own_user(tmp_path: Path):
+    """The two workers of `contraagent docs workers` (Kinds that cannot be confined): a run
+    started with `umask 077` writes no file or directory that another user of the host may
+    read, a Python task's output and its logs among them, since contraagent widens no mode."""
+    from contraagent import agent_task
+    from contraagent.testing import StubAgent, writes
+
+    seed = tmp_path / "seed"
+    seed.write_text("7")
+    seed.chmod(0o600)
+
+    @python_task
+    def chosen(unit: str, units: list[str]) -> list[str]:
+        return random.Random(int(seed.read_text())).sample(units, 1)
+
+    note = agent_task("note", instructions="Note.", output=_Noted, max_turns=3, timeout_s=60)
+
+    async def flow():
+        for unit in await chosen("sample", ["a", "b"]):
+            await note(unit)
+
+    before = os.umask(0o077)
+    try:
+        stub = StubAgent({"note": writes({"text": "ok"})}, execute=["chosen"])
+        report = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", stub=stub, cwd=tmp_path).run(flow, run_id="r")
+    finally:
+        os.umask(before)
+    assert report.ok, report
+    found = [p for p in (tmp_path / "runs").rglob("*")]
+    assert any(p.name == "journal.jsonl" for p in found) and any(p.parent.name == "out" or "out" in p.parts for p in found)
+    wide = {p.relative_to(tmp_path).as_posix(): oct(p.stat().st_mode & 0o777) for p in found if p.stat().st_mode & 0o077}
+    assert wide == {}

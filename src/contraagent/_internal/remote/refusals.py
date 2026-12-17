@@ -5,10 +5,13 @@ agent that writes the pipeline (contraagent docs workers)."""
 
 from __future__ import annotations
 
+import os
+import platform
 import secrets
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
+from typing import NamedTuple
 
 from contraagent._internal.backends.credentials import AMBIENT, Credential, Pool, model_provider
 from contraagent._internal.backends.launch import Launch, Needs
@@ -21,6 +24,7 @@ from contraagent._internal.remote.confine import (
     Git,
     Hello,
     Here,
+    HostFacts,
     KindSpec,
     Mixed,
     MountGit,
@@ -206,23 +210,50 @@ def unnamed_messages(plan: RoutingPlan) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-def worker_line(name: str, hello: Hello) -> str:
-    """What `contraagent check --workers` says of a worker by its hello: what confines and how
-    much of its canary passed, or why it does not confine."""
+def worker_line(name: str, hello: Hello, confined: bool = True) -> str:
+    """What `contraagent check --workers` says of a worker by its hello: for a worker that a kind
+    with a confinement names (`confined`), what confines and how much of its canary passed, or why
+    it does not confine; for any other, that its launches are not confined. Then the user it runs
+    as, whose rights its launches have, and its host."""
+    user = f"runs as {hello.host.runs_as()}"
+    if not confined:
+        return f"worker {name} {user}; no kind it runs has a confinement, so each launch reaches what that user reaches"
     why = hello.why()
     if why is not None:
-        return f"worker {name} does not confine: {unconfining(why, hello)}"
+        return f"worker {name} does not confine: {unconfining(why, hello)}; {user}"
     host = hello.host
     passed = sum(p.passes(hello.canary) for p in PROBES)
     landlock = f", Landlock ABI {host.landlock}" if host.landlock is not None else ""
     kernel, bwrap = host.kernel or "(release not given)", host.bwrap_version or "(version not given)"
-    return f"worker {name} confines: Linux {kernel}, bubblewrap {bwrap}{landlock}; canary {passed} of {len(PROBES)}"
+    return f"worker {name} confines: Linux {kernel}, bubblewrap {bwrap}{landlock}; canary {passed} of {len(PROBES)}; {user}"
 
 
-def check_workers(specs: Mapping[str, WorkerSpec], names: Sequence[str]) -> list[tuple[bool, str]]:
-    """Start each worker of `names` as a run would, read its hello and its canary, end its
-    connection: whether it confines, and what `worker_line` says (or why it did not answer)."""
-    out: list[tuple[bool, str]] = []
+def as_this_run(host: HostFacts) -> bool:
+    """Whether a worker runs on the run's own host as the run's own user, by what its hello
+    tells: the same host name and the same effective user. False off POSIX, and when the hello
+    does not say."""
+    geteuid = getattr(os, "geteuid", None)
+    if geteuid is None or host.uid is None or not host.hostname:
+        return False
+    return host.hostname == platform.node() and host.uid == geteuid()
+
+
+class WorkerSaid(NamedTuple):
+    """What `contraagent check --workers` says of one worker: whether it passes, its line
+    (`worker_line`), and a warning, '' for none."""
+
+    ok: bool
+    line: str
+    warning: str = ""
+
+
+def check_workers(specs: Mapping[str, WorkerSpec], names: Sequence[str], confined: Sequence[str]) -> list[WorkerSaid]:
+    """Start each worker of `names` as a run would, read its hello, end its connection: whether it
+    answered and, when a kind with a confinement names it (`confined`), whether it confines by
+    its canary; what `worker_line` says (or why it did not answer); and a warning for a worker of
+    kinds with no confinement that runs on this host as this run's user, whose launches can then
+    read whatever the flow can."""
+    out: list[WorkerSaid] = []
     run = f"check-{secrets.token_hex(6)}"
     for name in names:
         spec = specs[name]
@@ -239,11 +270,20 @@ def check_workers(specs: Mapping[str, WorkerSpec], names: Sequence[str]) -> list
         try:
             hello = client.hello()
         except WorkerError as exc:
-            out.append((False, f"worker {name} does not confine: it did not answer ({exc})"))
+            said = "does not confine: it did not answer" if name in confined else "did not answer"
+            out.append(WorkerSaid(False, f"worker {name} {said} ({exc})"))
             continue
         finally:
             client.close()
-        out.append((hello.confines(), worker_line(name, hello)))
+        needs = name in confined
+        warning = (
+            f"workers: worker {name} runs on this host as this run's own user, {hello.host.runs_as()}, and no kind it "
+            "runs has a confinement: each launch can read every file and variable the flow can; run the worker as a user "
+            "of its own (contraagent docs workers, Kinds that cannot be confined, beside kinds that can)"
+            if not needs and as_this_run(hello.host)
+            else ""
+        )
+        out.append(WorkerSaid(hello.confines() or not needs, worker_line(name, hello, needs), warning))
     return out
 
 

@@ -57,7 +57,7 @@ from contraagent._internal.dispatch.task import kind_name
 from contraagent._internal.platform import envvars
 from contraagent._internal.runs import failures, layout
 from contraagent._internal.runs.files import write_document
-from contraagent._internal.runs.spend import CostTotal, add_estimates
+from contraagent._internal.runs.spend import Billing, CostTotal, add_estimates
 
 _logger = logging.getLogger(__name__)
 
@@ -1046,7 +1046,8 @@ def _round(
     if own is not None and so_far is not None and session_total:
         own = max(0.0, own - so_far)  # the session's cost so far, the earlier rounds' included
     ran.cost_unknown = 0 if own is not None else 1
-    spend.settle(own, cap)
+    billed = Billing(ran.billing, ran.billing_from) if ran.billing is not None and ran.billing_from is not None else None
+    spend.settle(own, cap, billed)
     return ran, own
 
 

@@ -384,6 +384,9 @@ class WorkerRow(RecordModel):
     bwrap_version: str
     landlock: int | None = Field(description="its Landlock ABI: 0 for none; null when not measured")
     userns: dict[str, str] = Field(description="its settings of user namespaces, by sysctl name, those it could read")
+    user: str = Field("", description="the name of the user it runs as, whose rights its launches have; empty when its host names none")
+    uid: int | None = Field(None, description="the number of the user it runs as (its effective one); null off POSIX")
+    hostname: str = Field("", description="the name of its host, as the worker's Python gives it (`platform.node()`)")
     canary: list[CanaryItem] = Field(description="each item of its canary; empty when none ran")
     note: str = Field(description="why the canary gave no outcome for some items; empty when it gave one for each")
     confines: bool = Field(description="whether it confines launches")
@@ -717,6 +720,17 @@ class SpendLogRow(RecordModel):
         False,
         description="on a `charged` line, true when the round's cost is not known: its coding agent reported none, "
         "raised, or was killed before it reported, or the end of an invocation cut the round; absent otherwise",
+    )
+    billing: Literal["metered", "flat-rate"] | None = Field(
+        None,
+        description="on a `charged` line, how the round's credential is billed, as its launch recorded it: `metered`, "
+        "charged money for each call, or `flat-rate`, a login charged no money for a call (`charged` is then 0); absent "
+        "when its launch returned no result (it raised, or the end of an invocation cut it)",
+    )
+    billing_from: Literal["declared", "agent"] | None = Field(
+        None,
+        description="where `billing` came from: `declared`, the credential's table, or `agent`, what the coding agent "
+        "tells from its host; absent with `billing`",
     )
     at: str = _at()
 

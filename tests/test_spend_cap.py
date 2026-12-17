@@ -170,9 +170,10 @@ def test_check_reports_a_metered_route_that_reports_a_cost_of_0_under_a_spend_ca
     assert Pipeline(config, backends={"opencode": flat}, cwd=tmp_path).check(lambda: task("a")).ok
 
 
-def test_check_shows_how_each_credential_is_billed_and_warns_of_a_flat_rate_guess_under_a_cap(tmp_path):
-    """opencode takes `ambient` for its ChatGPT login: flat-rate, from what it found. Under a cap
-    of money that is a warning until a table declares it; the kind's line says which it is, and why."""
+def test_check_shows_how_each_credential_is_billed_and_warns_of_a_flat_rate_guess_with_a_cap_or_without(tmp_path):
+    """opencode takes `ambient` for its ChatGPT login: flat-rate, from what it found. Each launch
+    then records a cost of 0, so that is a warning until a table declares it, under a cap of money
+    or under none; the kind's line says which it is, and why."""
     backend, _ = priced_by_login(tmp_path)
     defaults = {"agent": "opencode", "model": "openai/gpt-5.6-luna"}
 
@@ -180,16 +181,42 @@ def test_check_shows_how_each_credential_is_billed_and_warns_of_a_flat_rate_gues
         return Pipeline(PipelineConfig(config), backends={"opencode": backend}, cwd=tmp_path).check(lambda: count(**cap)("a"))
 
     guessed = check({"defaults": defaults}, max_spend_usd=1)
-    assert guessed.ok and guessed.routes["count"].endswith("; billing: opencode/openai/gpt-5.6-luna flat-rate (as opencode tells)")
-    (warning,) = [w for w in guessed.warnings if "billing" in w]
-    assert warning.startswith("routing: opencode/openai/gpt-5.6-luna: opencode takes ambient for a flat-rate login from what it found")
-    assert "(contraagent docs routing, Budgets)" in warning
-    uncapped = check({"defaults": defaults})  # no cap of money: nothing to bound, nothing shown
-    assert "billing" not in uncapped.routes["count"] and not [w for w in uncapped.warnings if "billing" in w]
+    assert guessed.ok and guessed.routes["count"].endswith("; billing: flat-rate (as opencode tells)")
+    (warning,) = [w for w in guessed.warnings if "flat-rate" in w]
+    assert warning == (
+        "routing: credential ambient: opencode takes it for a flat-rate login on this host, so each launch records a cost of 0, "
+        'and no cap of money bounds it; to declare it, add [credentials.host] with type = "ambient" and billing = "flat-rate", '
+        'and set [defaults] credential = "host" (contraagent docs routing, Budgets)'
+    )
+    uncapped = check({"defaults": defaults})  # no cap of money: the costs still read 0
+    assert uncapped.ok and uncapped.routes["count"].endswith("; billing: flat-rate (as opencode tells)")
+    (warning,) = [w for w in uncapped.warnings if "flat-rate" in w]
+    assert "each launch records a cost of 0;" in warning and "no cap of money" not in warning
+    printed = str(uncapped).splitlines()  # as `contraagent check` prints it
+    assert "  count: opencode/openai/gpt-5.6-luna " in printed[1] and printed[1].endswith("; billing: flat-rate (as opencode tells)")
+    assert f"  warning: {warning}" in printed
     host = {"credentials": {"host": {"type": "ambient", "billing": "flat-rate"}}, "defaults": {**defaults, "credential": "host"}}
     declared = check(host, max_spend_usd=1)
     assert declared.ok and not [w for w in declared.warnings if "billing" in w]
-    assert declared.routes["count"].endswith("; billing: opencode/openai/gpt-5.6-luna@host flat-rate (declared)")
+    assert declared.routes["count"].endswith("; billing: flat-rate (declared)")
+    named = check({**host, "credentials": {"host": {"type": "ambient"}}})  # a table that declares no billing: the fix names it
+    (warning,) = [w for w in named.warnings if "flat-rate" in w]
+    assert warning.startswith("routing: credential host: opencode takes it for a flat-rate login on this host, ")
+    assert warning.endswith('to declare it, add billing = "flat-rate" to [credentials.host] (contraagent docs routing, Budgets)')
+    mixed = {
+        "credentials": {"key": {"type": "api_key", "provider": "openai", "key": "env:NO_SUCH_KEY", "billing": "metered"}},
+        "defaults": defaults,
+        "tasks": {"count": {"fallbacks": [{"agent": "opencode", "model": "openai/gpt-5.6-luna", "credential": "key"}]}},
+    }
+    many = {**mixed, "tasks": {"count": mixed["tasks"]["count"], "other": {"fallbacks": [{"agent": "opencode", "model": "m2"}]}}}
+    other = agent_task("other", instructions="Count.", output=Count, **BUDGET)
+    several = Pipeline(PipelineConfig(many), backends={"opencode": backend}, cwd=tmp_path).check(lambda: [count()("a"), other("b")])
+    # One credential that two kinds and three routes take for a login: one warning.
+    assert len([w for w in several.warnings if "for a flat-rate login" in w]) == 1, several.warnings
+    each = check(mixed).routes["count"]  # hops billed apart: each with its own
+    assert each.endswith(
+        "; billing: opencode/openai/gpt-5.6-luna flat-rate (as opencode tells), opencode/openai/gpt-5.6-luna@key metered (declared)"
+    ), each
     metered = {"credentials": {"host": {"type": "ambient", "billing": "metered"}}, "defaults": {**defaults, "credential": "host"}}
     refused = check(metered, max_spend_usd=1)  # each call reports 0 on a credential declared metered: its cost is not known
     assert not refused.ok and any("host is charged for each call" in e for e in refused.errors), refused.errors

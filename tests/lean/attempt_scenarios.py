@@ -109,8 +109,8 @@ def play(scenario: dict[str, Any]) -> list[dict[str, Any]]:
                     self.cap = self.spent + (granted if granted is not None else 0)
             return super().try_reserve(key, need)
 
-        def settle(self, key: str, cost: float | None) -> None:
-            super().settle(key, cost)
+        def settle(self, key: str, cost: float | None, billing: Any = None) -> None:
+            super().settle(key, cost, billing)
             self.begins(script())  # the next round of the attempt in play
 
     def attempt_script(number: int) -> dict[str, Any]:

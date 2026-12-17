@@ -296,7 +296,11 @@ def rounds(spend: list[dict], cap: float, spent: float, need) -> dict[str, list[
     task_spent: dict[str, float] = defaultdict(float)
     reserved: dict[str, list[float]] = defaultdict(list)
     for before, after in zip(spend[::2], spend[1::2], strict=True):
-        assert set(before) == {"key", "reserved", "at"} and set(after) == {"key", "charged", "at"}, (before, after)
+        # A charge also says how its round was billed (`billing`, `billing_from`).
+        assert set(before) == {"key", "reserved", "at"} and set(after) == {"key", "charged", "billing", "billing_from", "at"}, (
+            before,
+            after,
+        )
         assert before["key"] == after["key"]
         key = before["key"]
         assert before["reserved"] == pytest.approx(min(need(key, task_spent[key]), cap - spent)), (before, spent)
@@ -336,6 +340,8 @@ def test_each_round_reserves_before_it_launches_runs_under_its_reservation_and_i
         assert journal[key]["cost_usd"] == pytest.approx(cost, abs=1e-6), key
     by_round = [c for launch in run["launches"] for c in launch["round_costs"]]
     assert by_round == pytest.approx([row["charged"] for row in spend[1::2]], abs=1e-6)
+    # Each charge says how its round was billed, as the launch's row does: metered here.
+    assert {(row.get("billing"), row.get("billing_from")) for row in spend[1::2]} <= {("metered", "declared"), ("metered", "agent")}
     total = sum(charged.values())
     assert report.summary["run_spent_usd"] == pytest.approx(total, abs=1e-6)
     assert report.summary["max_run_spend_usd"] == CAP
@@ -545,6 +551,8 @@ def test_a_route_on_a_flat_rate_login_runs_under_every_money_cap_and_costs_0(ws,
     estimates = [launch["list_price_usd"] for launch in run["launches"] if launch.get("list_price_usd") is not None]
     assert sum(estimates) == pytest.approx(estimate, abs=1e-6) if estimate is not None else not estimates
     assert [(r.get("reserved"), r.get("charged")) for r in run["spend"]] == [(0.0, None), (None, 0.0)] * len(run["spend"][::2])
+    # Each charge of 0 says that its round ran on a flat-rate login, and where that came from.
+    assert all(r["billing"] == "flat-rate" and r["billing_from"] in ("declared", "agent") for r in run["spend"][1::2]), run["spend"]
     assert report.summary["run_spent_usd"] == 0.0 and report.summary["list_price_usd"] == estimate
     for marker in run["markers"][key]:
         assert "may spend at most" not in marker["prompt"] and "--max-budget-usd" not in marker["argv"]
