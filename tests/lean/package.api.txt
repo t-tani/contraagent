@@ -799,3 +799,82 @@ Contraagent.PipelineState.Promises.money_caps_refuse : ∀ (cfg : Contraagent.Pi
                             e.waits = false ∧
                               Contraagent.startable now (s.closeAsked cfg env ready now lost).queue e = true) ∧
             s.driver.closeStuck ready = (s.driver, false)
+Contraagent.RunStep : Type
+Contraagent.RunSteps : Contraagent.PipelineConfig → Type
+@Contraagent.RunSteps.reached : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.RunSteps cfg),
+  Contraagent.PipelineState.Reachable cfg run.began run.ids run.now
+@Contraagent.RunSteps.invocations : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.RunSteps cfg),
+  Contraagent.PipelineState.Invocations cfg run.done run.began
+@Contraagent.RunSteps.of_reachable : ∀ {cfg : Contraagent.PipelineConfig} {began : Contraagent.PipelineState}
+  {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
+  Contraagent.PipelineState.Reachable cfg began ids s → ∃ run, run.began = began ∧ run.ids = ids ∧ run.now = s
+@Contraagent.RunSteps.Apart : {cfg : Contraagent.PipelineConfig} → Contraagent.RunSteps cfg → Prop
+@Contraagent.RunSteps.delivered : {cfg : Contraagent.PipelineConfig} →
+  Contraagent.RunSteps cfg → Contraagent.Key → Contraagent.FlowResult → Prop
+@Contraagent.RunSteps.gets : {cfg : Contraagent.PipelineConfig} →
+  Contraagent.RunSteps cfg → Contraagent.Key → Contraagent.FlowResult → Prop
+@Contraagent.RunSteps.ended : {cfg : Contraagent.PipelineConfig} →
+  Contraagent.RunSteps cfg → Contraagent.Key → Contraagent.TaskResult → Prop
+@Contraagent.RunSteps.started : {cfg : Contraagent.PipelineConfig} → Contraagent.RunSteps cfg → Contraagent.Key → Prop
+@Contraagent.RunSteps.runningKeys : {cfg : Contraagent.PipelineConfig} → Contraagent.RunSteps cfg → List Contraagent.Key
+@Contraagent.RunSteps.running : {cfg : Contraagent.PipelineConfig} → Contraagent.RunSteps cfg → Contraagent.Key → Prop
+@Contraagent.RunSteps.cancelReason : {cfg : Contraagent.PipelineConfig} →
+  Contraagent.RunSteps cfg → Contraagent.Key → Option String
+@Contraagent.RunSteps.cancelled : {cfg : Contraagent.PipelineConfig} →
+  Contraagent.RunSteps cfg → Contraagent.Key → String → Contraagent.CancelCause → Prop
+@Contraagent.RunSteps.cancelledAtStart : {cfg : Contraagent.PipelineConfig} →
+  Contraagent.RunSteps cfg → Contraagent.Key → String → Prop
+@Contraagent.RunSteps.crashed : {cfg : Contraagent.PipelineConfig} → Contraagent.RunSteps cfg → Prop
+@Contraagent.RunSteps.resumed : {cfg : Contraagent.PipelineConfig} → Contraagent.RunSteps cfg → Prop
+@Contraagent.RunSteps.follows : {cfg : Contraagent.PipelineConfig} →
+  Contraagent.RunSteps cfg → Contraagent.RunSteps cfg → Prop
+@Contraagent.RunSteps.delivered_gets : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.RunSteps cfg)
+  {key : Contraagent.Key} {result : Contraagent.FlowResult},
+  run.delivered key result → ∃ at_, at_.steps <+: run.steps ∧ (run.Apart → at_.Apart) ∧ at_.gets key result
+@Contraagent.RunSteps.result_final : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.RunSteps cfg),
+  run.Apart →
+    ∀ {key : Contraagent.Key} {result : Contraagent.TaskResult},
+      run.ended key result →
+        result.stop = Contraagent.Stop.skipped →
+          ∃ emitted asked,
+            ∀ (r : Contraagent.FlowResult),
+              run.gets key r →
+                r =
+                  { key := key, stop := Contraagent.Stop.skipped, emitted := emitted, asked := asked,
+                    reason := run.cancelReason key }
+@Contraagent.RunSteps.one_live_attempt : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.RunSteps cfg)
+  {here there : Contraagent.Key → Nat},
+  Contraagent.LocalGroupStops run.now here →
+    ∀ {W : Type} {hosts : W → Contraagent.HostPlay} {wc : W → Contraagent.WorkerConfig}
+      {cc : W → Contraagent.ConnectionConfig} {launches : Contraagent.Key → List (W × Nat × Contraagent.LaunchId)},
+      (∀ (w : W), Contraagent.HostPlay.Reachable (wc w) (hosts w)) →
+        Contraagent.InLaunchGroups hosts launches there →
+          run.now.WaitsOver hosts wc cc launches →
+            run.runningKeys.Nodup ∧ ∀ (key : Contraagent.Key), ¬run.running key → here key = 0 ∧ there key = 0
+@Contraagent.RunSteps.cancel_wins : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.RunSteps cfg),
+  run.Apart →
+    ∀ {key : Contraagent.Key} {reason : String},
+      run.cancelReason key = some reason → ∀ {r : Contraagent.FlowResult}, run.gets key r → r.reason = some reason
+@Contraagent.RunSteps.cancel_stopped : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.RunSteps cfg),
+  run.Apart →
+    ∀ {here : Contraagent.Key → Nat},
+      Contraagent.LocalGroupStops run.now here →
+        ∀ {key : Contraagent.Key} {r : Contraagent.FlowResult},
+          run.gets key r → (∃ result, run.ended key result) ∧ here key = 0
+@Contraagent.RunSteps.cancel_final : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.RunSteps cfg),
+  run.Apart →
+    ∀ {key : Contraagent.Key} {reason : String},
+      run.cancelledAtStart key reason →
+        run.cancelReason key = some reason ∧
+          ¬run.started key ∧ ∀ (r : Contraagent.FlowResult), run.gets key r → r.reason = some reason
+@Contraagent.RunSteps.cancel_flow_kept : ∀ {cfg : Contraagent.PipelineConfig} {run earlier : Contraagent.RunSteps cfg},
+  run.follows earlier →
+    ∀ {key : Contraagent.Key} {reason : String},
+      earlier.cancelled key reason Contraagent.CancelCause.flow → run.cancelledAtStart key reason
+Contraagent.PipelineState.Observed : Contraagent.PipelineConfig →
+  List (Contraagent.PipelineState × List Contraagent.Task × Contraagent.PipelineState) →
+    Contraagent.PipelineState → List Contraagent.Task → Contraagent.PipelineState → List Contraagent.RunStep → Prop
+@Contraagent.PipelineState.Reachable.observed : ∀ {cfg : Contraagent.PipelineConfig} {began : Contraagent.PipelineState}
+  {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
+  Contraagent.PipelineState.Reachable cfg began ids s →
+    ∃ done steps, Contraagent.PipelineState.Observed cfg done began ids s steps
