@@ -49,6 +49,7 @@ Layers, bottom up (each imports only the ones above it in this list):
 * `hub/`        the runs of many hosts in one monitor: `contraagent relay` ships a host's runs,
                 `contraagent hub` stores them and serves their monitor; only `hub/server.py`,
                 which serves the monitor's app, imports `monitor/`
-* `testing`     `StubAgent`: a coding agent that plays scripted replies, for tests
+* `testing/`    coding agents for tests: `StubAgent`, which plays scripted replies, and
+                `ProcessAgent`, which runs as a process group of its own on a real launch path
 * `cli`         `contraagent ...`: one argument tree over every command
 """

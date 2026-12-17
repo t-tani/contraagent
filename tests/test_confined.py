@@ -32,7 +32,7 @@ from contraagent._internal.cli import main
 from contraagent._internal.remote import bwrap, canary, confine, confined, enter
 from contraagent._internal.remote.confine import CANARY_NAME, Bwrap, ConfineInput, Hello, Mode, Plan
 from contraagent._internal.remote.egress import Egress
-from contraagent._internal.testing import StubAgent
+from contraagent._internal.testing.stub import StubAgent
 
 HERE = Path(__file__).parent / "remote"
 

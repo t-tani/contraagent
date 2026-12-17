@@ -1,4 +1,5 @@
-"""A stub coding agent for tests: a `Backend` that plays scripted replies instead of an LLM.
+"""Coding agents for tests: a stub agent, a `Backend` that plays scripted replies instead of an
+LLM, and a process agent, which runs as a coding agent's process does.
 
 Only the coding agent is replaced. The runner, the output checks and the
 correction rounds, failover, retries, the journal and the monitor all run as
@@ -76,11 +77,62 @@ hooks run within the launch's `timeout_s`: a hook still running at its end is st
 with the processes it started, and the launch ends with `Stop.TIMEOUT`. Under the other
 names (opencode, pi) it stops, as those agents do.
 
-`contraagent docs testing` shows a flow tested on it.
+A **process agent** (`ProcessAgent`) is a coding agent for what only a real process shows: a
+cancel that stops a running launch, a launch that leaves processes behind, a run killed outright
+and its resume. It runs as Claude Code runs: `agent.backends()` is `{"claude": ClaudeBackend}`
+with the agent's own program in place of `claude`, so each launch starts in a process group of
+its own, under the subreaper on Linux, is stopped and killed as a real one is, and speaks Claude
+Code's wire. Routes name the agent `claude`. Its script maps a task key or a kind (the key wins)
+to the `Acts` of each launch of the task, or to a list of them, one per launch, the last one
+repeating; `default=` is the acts of a task with none, and with none a launch fails and says so:
+
+    agent = ProcessAgent({
+        "survey": [Acts().emits(Finding(id="a")).sleeps(600),       # stopped, or killed with the run
+                   Acts().emits(Finding(id="b")).exits(Coverage(files=["a.py"]))],
+        "probe": Acts().starts_child(session=True).ignores_term().sleeps(600),
+    })
+    report = Pipeline("pipeline.toml", backends=agent.backends()).run(flow)
+    assert agent.alive() == []
+
+The acts, in the order a launch does them:
+
+* `sleeps(seconds)`;
+* `starts_child(session=False, ignores_term=False)`: a child process that sleeps until it is
+  ended, in the launch's process group, or with `session` in a session of its own, outside the
+  group; with `ignores_term`, only SIGKILL ends it;
+* `ignores_term()`: the launch ignores SIGTERM from then on, so a stop ends it only with SIGKILL;
+* `emits(row)`: through the `emit` tool of contraagent's MCP server, which the launch starts
+  from its MCP servers as Claude Code does, for a kind that emits rows;
+* `asks(question)`: through the `ask` tool of the same server, for a kind that asks questions:
+  with the answer there, the launch goes on; with none, it ends its turn, and the task stops
+  `asked` and waits for it; the answer round is the task's next launch, whose acts ask the same
+  question to read the answer;
+* `takes_notices()`: the launch runs the `PostToolBatch` hooks of its plugins, as Claude Code
+  does after a turn's tool calls, and contraagent's notice hooks hand it the notices sent to its
+  task;
+* `exits(output)`: it ends ok, first writing `output` where the call file says (a pydantic model
+  or a JSON value as JSON, a `str` as it is, rows a list); `exits()` writes nothing;
+* `fails(code=1)`: it ends with that exit status and no result line, so the launch stops `error`.
+
+Once its acts ran out, a launch ends ok and writes nothing. Each launch notes what it did in the
+agent's home (`home=`, a new temporary directory by default), which a run killed outright does
+not take with it: `agent.launches` (`ProcessLaunch`) holds each launch's task, its number among
+the task's launches in its run (`n`), its prompt, its process, process group and session, the
+processes of the task's earlier launches still alive as it started (`alive_at_start`), the child
+processes it started, what the `emit` tool answered, the answers to its questions, the notices it
+was handed, each stop signal (`ProcessSignal`, with the reason the run's cancels log held for its
+task as the signal came) and its exit status, None when a signal ended it. `agent.alive()` lists
+the processes of every launch, children and MCP servers included, that still run. Two agents with
+the same home number their launches together, so a test can kill a run started in another
+process and resume it in its own. Linux and macOS only; only Linux has the subreaper, so on macOS
+a child in a session of its own outlives its launch.
+
+`contraagent docs testing` shows a flow tested on each.
 """
 
 from contraagent._internal.public import publish
-from contraagent._internal.testing import (
+from contraagent._internal.testing.process import Acts, ProcessAgent, ProcessLaunch, ProcessSignal
+from contraagent._internal.testing.stub import (
     Reply,
     StubAgent,
     StubLaunch,
@@ -94,6 +146,10 @@ from contraagent._internal.testing import (
 )
 
 __all__ = [
+    "Acts",
+    "ProcessAgent",
+    "ProcessLaunch",
+    "ProcessSignal",
     "Reply",
     "StubAgent",
     "StubLaunch",

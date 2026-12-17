@@ -296,6 +296,10 @@ def test_the_demo_tests_pass_on_the_stub_agent(tmp_path):
     _example_tests(EXAMPLES / "demo" / "test_demo.py", tmp_path / "basetemp")
 
 
+def test_the_survey_example_tests_pass_on_the_process_agent(tmp_path):
+    _example_tests(EXAMPLES / "emitted" / "test_flow.py", tmp_path / "basetemp")
+
+
 def test_the_tutorial_plugin_is_clean():
     assert Plugin.load(EXAMPLES / "tutorial" / "plugins" / "triage").lint() == []
 

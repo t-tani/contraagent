@@ -24,7 +24,7 @@ from contraagent._internal.remote.backend import RemoteBackend, _Copy, _ship_tre
 from contraagent._internal.remote.client import WorkerClient
 from contraagent._internal.routing.config import ConfigError
 from contraagent._internal.routing.plan import RoutingPlan
-from contraagent._internal.testing import StubAgent
+from contraagent._internal.testing.stub import StubAgent
 
 HERE = Path(__file__).parent / "remote"
 

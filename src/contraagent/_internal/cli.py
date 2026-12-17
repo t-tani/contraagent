@@ -547,11 +547,11 @@ def _flow_command(args) -> int:
         backends = None
         stub = None
         if args.cmd == "check" and args.stub:
-            from contraagent._internal.testing import StubAgent
+            from contraagent._internal.testing.stub import StubAgent
 
             backends = StubAgent().backends()
         elif args.cmd == "run" and args.stub:
-            from contraagent._internal.testing import StubAgent, writes_example
+            from contraagent._internal.testing.stub import StubAgent, writes_example
 
             stub = StubAgent(default=writes_example(), execute=args.execute)
         record = getattr(args, "record", None)

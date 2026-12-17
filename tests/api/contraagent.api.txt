@@ -4326,6 +4326,83 @@ class UpstreamTask(Closed)
 
 ## contraagent.testing
 
+class Acts
+    def __init__(self) -> None
+    def asks(self, question: Any) -> Acts
+    def emits(self, row: Any) -> Acts
+    def exits(self, output: Any = _UNSET) -> Acts
+    def fails(self, code: int = 1) -> Acts
+    def ignores_term(self) -> Acts
+    def sleeps(self, seconds: float) -> Acts
+    def starts_child(self, *, session: bool = False, ignores_term: bool = False) -> Acts
+    def takes_notices(self) -> Acts
+
+class ProcessAgent
+    def __init__(
+        self,
+        script: Mapping[str, Acts | Sequence[Acts]],
+        *,
+        default: Acts | None = None,
+        home: str | os.PathLike[str] | None = None,
+    ) -> None
+    def alive(self) -> list[int]
+    def backends(self) -> dict[str, Backend]
+    home: Path
+    @property launches: list[ProcessLaunch]
+    def launches_of(self, key: str, run: str | None = None) -> list[ProcessLaunch]
+
+@dataclass(frozen=True)
+class ProcessLaunch
+    def __init__(
+        self,
+        run: str,
+        key: str,
+        kind: str,
+        unit: str,
+        n: int,
+        resumed: bool,
+        prompt: str,
+        pid: int,
+        group: int,
+        session: int,
+        started_at: float,
+        alive_at_start: tuple[int, ...],
+        children: tuple[int, ...],
+        emitted: tuple[str, ...],
+        answers: tuple[Any, ...],
+        notices: tuple[str, ...],
+        signals: tuple[ProcessSignal, ...],
+        exit_code: int | None,
+        processes: tuple[tuple[int, int | str | None], ...],
+    ) -> None
+    alive_at_start: tuple[int, ...]
+    answers: tuple[Any, ...]
+    children: tuple[int, ...]
+    emitted: tuple[str, ...]
+    exit_code: int | None
+    group: int
+    key: str
+    kind: str
+    n: int
+    notices: tuple[str, ...]
+    pid: int
+    processes: tuple[tuple[int, int | str | None], ...]
+    prompt: str
+    resumed: bool
+    run: str
+    session: int
+    signals: tuple[ProcessSignal, ...]
+    started_at: float
+    unit: str
+
+@dataclass(frozen=True)
+class ProcessSignal
+    def __init__(self, name: str, at: float, cancel: str | None, ignored: bool) -> None
+    at: float
+    cancel: str | None
+    ignored: bool
+    name: str
+
 @dataclass(frozen=True)
 class Reply
     def __init__(
