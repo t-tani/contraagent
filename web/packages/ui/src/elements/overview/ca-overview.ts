@@ -87,11 +87,11 @@ function peek(v: unknown): string {
 }
 
 /**
- * The run on one page, in the order a reader checks it: whether it runs, what runs
- * now, the tasks with a problem (causes first) and the outputs; the pipeline graph
- * (every task, by layer of the flow) and the figures; where the tokens, the cost and
- * the subscription went, the process tree (while running), the resume cursor and the
- * pipeline's own panels; then a timeline. A card takes the width its content needs.
+ * The run on one page, in the order a reader checks it: whether it runs, the tasks
+ * with a problem (causes first) and the outputs, what runs now, the figures in
+ * lines of text; the pipeline graph (every task, by layer of the flow) with the
+ * timeline under it; where the tokens, the cost and the subscription went, the
+ * process tree (while running), the resume cursor and the pipeline's own panels.
  * Sends `ca-open-task` and `ca-navigate`.
  *
  * @fires ca-navigate - `{tab, stop?}`: a link to another tab or a panel; `{layer, unit, sel}`: a layer of the pipeline graph, or what is selected in it
@@ -103,33 +103,26 @@ export class CaOverview extends LitElement {
   static override styles = [
     base,
     css`
-      /* The overview is a column of bands. A band's cards take the width their content
-         needs: the state of the run (with the running tasks while none runs), the
-         problems and the outputs share a row; the breakdowns share two columns; only
-         what is wide by nature (the running tasks' cards, the pipeline graph, the
-         totals' tiles, the timeline) runs the whole width. */
+      /* The overview is a column, in the order a reader checks a run. The run's strip heads it, no card
+         around it: the state of the run, and beside it a line each for its problems and its outputs while
+         nothing went wrong (and while the run lives, that no task runs). The problems and the outputs share
+         a panel, side by side; the running tasks take one; the figures are lines of text, no card around
+         them; the pipeline graph and the timeline under it share a panel; the breakdowns share one, two to
+         a row. The parts of a panel share their lines (.hairline-grid). */
       :host { display: block; container-type: inline-size; }
-      .ov { display: flex; flex-direction: column; gap: 16px; }
-      /* the cards of a row share its height: no card ends above its neighbours */
-      .band.status { display: grid; gap: 16px; align-items: stretch; }
-      .stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-      /* the state of the run heads the page: no card around it */
-      .stack > .panel:first-child { flex: 1; background: none; border: 0; padding: 4px 0; }
+      .ov { display: flex; flex-direction: column; gap: 12px; }
+      .strip-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px 32px; align-items: start; }
+      .strip-end { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 24px; line-height: 22px; }
+      .band.status, .stage { grid-template-columns: minmax(0, 1fr); }
+      @container (min-width: 760px) {
+        .strip-top { grid-template-columns: minmax(0, 1fr) auto; }
+        .band.status { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+      }
       /* the breakdowns pair up, two to a row of one height; one alone (the last of an odd
          count, or the only one) takes the whole row */
-      .band.parts { display: grid; gap: 16px; align-items: stretch;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, max(440px, calc((100% - 16px) / 2))), 1fr)); }
+      .band.parts { grid-template-columns: repeat(auto-fit, minmax(min(100%, max(440px, calc((100% - 1px) / 2))), 1fr)); }
       @container (min-width: 896px) {
-        .band.parts > .panel:last-child:nth-child(odd) { grid-column: 1 / -1; }
-      }
-      .stack { grid-area: stack; }
-      .problems { grid-area: problems; }
-      .outputs { grid-area: outputs; }
-      .row { grid-area: running; }
-      .band.status { grid-template-areas: 'stack' 'problems' 'outputs' 'running'; }
-      /* the state of the run over its problems and its outputs, which share a row */
-      @container (min-width: 760px) {
-        .band.status { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); grid-template-areas: 'stack stack' 'problems outputs' 'running running'; }
+        .band.parts > :last-child:nth-child(odd) { grid-column: 1 / -1; }
       }
       .ok { display: flex; align-items: baseline; gap: 6px; color: var(--text-2); }
       .ok span[aria-hidden] { color: var(--status-done); }
@@ -166,16 +159,14 @@ export class CaOverview extends LitElement {
       /* the tasks done after retrying: a group of their own under a rule, after the problems */
       .recovered { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
       .more { font-size: var(--font-size-xs); margin: 6px 10px 0; }
-      /* nothing went wrong: one card, the run's, with a line for the problems and one for the outputs */
-      .band.status.clean { grid-template-areas: 'stack' 'running'; grid-template-columns: minmax(0, 1fr); }
-      .clean-lines { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 24px; }
+      /* nothing went wrong: the outputs' link and their chips, in the strip */
       .clean-out { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
       .clean-out .ct-row { margin: 0; }
-      /* a phone: the cards closer together and tighter inside, so the state of the run, its problems and its outputs share the first screen */
+      /* a phone: the panels closer together and tighter inside, so the run, its problems and its outputs share the first screen */
       @container (max-width: 480px) {
-        .ov, .band.status, .stack { gap: 10px; }
-        .panel { padding: 12px; }
-        .panel > h3 { margin-bottom: 6px; }
+        .ov { gap: 10px; }
+        .panel, .hairline-grid > * { padding: 10px 12px; }
+        :is(.panel, .hairline-grid > *) > h3 { margin-bottom: 6px; }
       }
     `,
   ];
@@ -205,69 +196,32 @@ export class CaOverview extends LitElement {
   override render() {
     const s = this.state;
     const live = isRunLive(s, this.summary);
+    const busy = live ? liveActivities(s.procs).length : 0;
     // A run's own views: a trends panel is computed over a period, not for this run (the Trends page).
     const panels = this.info.panels.filter(isRunPanel);
+    // Nothing went wrong: the strip says so in a line each, and the problems and the outputs take no panel of their own.
+    const clean = !this.hasProblems() && !this.badOutputs().length;
+    const parts = this.parts(live);
     return html`<div class="ov">
-      ${this.statusBand(live)}
-      <section class="panel enter">
-        <h3 title=${msg('Every task the run scheduled, by kind (plan.jsonl)')}>${msg('Pipeline')}
-          ${live ? html`<span class="r">${this.progressLine()}</span>` : nothing}</h3>
-        <ca-pipeline-graph .plan=${s.plan} .forecast=${s.forecast} .journal=${s.journal} .run=${this.run} .layer=${this.layer} .unit=${this.unit} .sel=${this.sel} ?live=${live}></ca-pipeline-graph>
+      ${this.strip(clean, live && !busy)}
+      ${clean ? nothing : this.problemsBand()}
+      ${busy ? this.runningPanel(busy) : nothing}
+      <section class="figures enter">
+        <h3 class="sr">${msg('Totals')}</h3>
+        <ca-kpis compact no-highest-cost .journal=${s.journal} .plan=${s.plan} title=${msg('Counted from every finished attempt (journal.jsonl)')}></ca-kpis>
       </section>
-      <section class="panel enter">
-        <h3 title=${msg('Counted from every finished attempt (journal.jsonl)')}>${msg('Totals')}</h3>
-        <ca-kpis .journal=${s.journal} .plan=${s.plan} no-highest-cost></ca-kpis>
-      </section>
-      <div class="band parts">
-        ${
-          live
-            ? html`<section class="panel enter">
-              <h3><a class="hl" href="#" @click=${(e: Event) => this.nav(e, () => this.go('procs'))}>${msg('Process tree')}</a></h3>
-              <ca-proc-tree .procs=${s.procs}></ca-proc-tree>
-            </section>`
-            : nothing
-        }
-        ${
-          spendOf(s.journal)
-            ? html`<section class="panel enter">
-              <h3 title=${msg('As the coding agents report them; a session on a subscription costs 0')}>${msg('Tokens and cost by kind')}</h3>
-              <ca-spend-breakdown .journal=${s.journal}></ca-spend-breakdown>
-            </section>`
-            : nothing
-        }
-        ${
-          s.plan.models?.length
-            ? html`<section class="panel enter">
-              <h3 title=${msg('What the agent sessions spent on each model, each model of a model switch counted separately (Plan.models)')}>${msg('Models')}</h3>
-              <ca-model-usage .models=${s.plan.models}></ca-model-usage>
-            </section>`
-            : nothing
-        }
-        ${
-          runAccounts(s.journal).length || s.plan.rests?.length
-            ? html`<section class="panel enter">
-              <h3 title=${msg('Account-wide | first and last reading per account | read at each agent session start')}>${msg('Subscription usage')}</h3>
-              <ca-quota .journal=${s.journal} .caps=${s.plan.quota_caps ?? []} .rests=${s.plan.rests ?? []} .rule=${s.plan.quota_rule ?? ''} ?live=${live}></ca-quota>
-            </section>`
-            : nothing
-        }
-        ${
-          s.plan.services?.length
-            ? html`<section class="panel enter">
-              <h3 title=${msg('A long-lived helper that the tasks holding one lock share (services.jsonl)')}>${msg('Services')}</h3>
-              <ca-services .services=${s.plan.services} .nodes=${s.plan.nodes} ?live=${live}></ca-services>
-            </section>`
-            : nothing
-        }
-        ${
-          s.cursor
-            ? html`<section class="panel enter">
-              <h3 title=${msg('Stage and step per unit (CursorStore)')}>${msg('Resume cursor')}</h3>
-              ${guard([s.cursor, getLocale()], () => this.cursor())}
-            </section>`
-            : nothing
-        }
+      <div class="hairline-grid stage enter">
+        <section>
+          <h3 title=${msg('Every task the run scheduled, by kind (plan.jsonl)')}>${msg('Pipeline')}
+            ${live ? html`<span class="r">${this.progressLine()}</span>` : nothing}</h3>
+          <ca-pipeline-graph .plan=${s.plan} .forecast=${s.forecast} .journal=${s.journal} .run=${this.run} .layer=${this.layer} .unit=${this.unit} .sel=${this.sel} ?live=${live}></ca-pipeline-graph>
+        </section>
+        <section>
+          <h3>${msg('Timeline')}</h3>
+          <ca-timeline .journal=${s.journal} .plan=${s.plan} .procs=${s.procs} .live=${live} .run=${this.run}></ca-timeline>
+        </section>
       </div>
+      ${parts.length ? html`<div class="hairline-grid band parts enter">${parts}</div>` : nothing}
       ${
         panels.length
           ? html`<section class="panel enter views">
@@ -276,64 +230,102 @@ export class CaOverview extends LitElement {
           </section>`
           : nothing
       }
-      <section class="panel enter">
-        <h3>${msg('Timeline')}</h3>
-        <ca-timeline .journal=${s.journal} .plan=${s.plan} .procs=${s.procs} .live=${live} .run=${this.run}></ca-timeline>
+    </div>`;
+  }
+
+  /**
+   * The run's strip: its state; beside it, while nothing went wrong (`clean`), a line for its problems and one for
+   * its outputs, and while the run lives with no task running (`idle`), a line that says so.
+   */
+  private strip(clean: boolean, idle: boolean) {
+    const s = this.state;
+    return html`<section class="strip enter">
+      <h3 class="sr">${msg('Run')}</h3>
+      <div class="strip-top">
+        <ca-run-driver compact .procs=${s.procs} .summary=${this.summary} .plan=${s.plan} .host=${this.host}></ca-run-driver>
+        ${
+          clean || idle
+            ? html`<div class="strip-end">
+              ${idle ? html`<span class="meta">${msg('No tasks running')}</span>` : nothing}
+              ${
+                clean
+                  ? html`${this.problems()}<div class="clean-out"><a class="hl" href="#" title=${msg('Checked files (OutputContract, InputContract)')}
+                    @click=${(e: Event) => this.nav(e, () => this.go('outputs'))}>${msg('Outputs')}</a>${this.outputs()}</div>`
+                  : nothing
+              }
+            </div>`
+            : nothing
+        }
+      </div>
+    </section>`;
+  }
+
+  /** The tasks with a problem and the checked files, side by side on a wide screen. */
+  private problemsBand() {
+    return html`<div class="hairline-grid band status enter">
+      <section class="problems">
+        <h3>${msg('Problems')}
+          <span class="r"><a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => emit(this, 'ca-navigate', { tab: 'journal', stop: 'bad' }))}>${msg('Failed attempts in history')}</a></span></h3>
+        ${this.problems()}
+      </section>
+      <section class="outputs">
+        <h3 title=${msg('Checked files (OutputContract, InputContract)')}><a class="hl" href="#" @click=${(e: Event) => this.nav(e, () => this.go('outputs'))}>${msg('Outputs')}</a></h3>
+        ${this.outputs()}
       </section>
     </div>`;
   }
 
-  /** The first band: the run's state, its problems and its outputs, and its running tasks while it is live. */
-  private statusBand(live: boolean) {
-    const s = this.state;
-    const busy = live ? liveActivities(s.procs).length : 0;
-    /** The run's limit (`run.json` `max_workers`); null when the run did not record one. */
-    const max = s.procs?.max_workers || null;
-    // Nothing went wrong: the run's card says so in a line each, and the problems and the outputs take no card of their own.
-    const clean = !this.hasProblems() && !this.badOutputs().length;
-    // Running tasks need the width of their cards; while none runs, one line under the run's state.
-    // A run that is over runs nothing: its state says so.
-    const running = live && busy > 0;
-    return html`<div class="band status ${clean ? 'clean' : ''}">
-        <div class="stack">
-          <section class="panel enter">
-            <h3 class="sr">${msg('Run')}</h3>
-            <ca-run-driver .procs=${s.procs} .summary=${this.summary} .plan=${s.plan} .host=${this.host}></ca-run-driver>
-            ${
-              clean
-                ? html`<div class="clean-lines">
-                  ${this.problems()}
-                  <div class="clean-out"><a class="hl" href="#" title=${msg('Checked files (OutputContract, InputContract)')}
-                    @click=${(e: Event) => this.nav(e, () => this.go('outputs'))}>${msg('Outputs')}</a>${this.outputs()}</div>
-                </div>`
-                : nothing
-            }
-          </section>
-          ${live && !running ? this.runningCard(live, busy, max) : nothing}
-        </div>
-        ${
-          clean
-            ? nothing
-            : html`<section class="panel enter problems">
-          <h3>${msg('Problems')}
-            <span class="r"><a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => emit(this, 'ca-navigate', { tab: 'journal', stop: 'bad' }))}>${msg('Failed attempts in history')}</a></span></h3>
-          ${this.problems()}
-        </section>
-        <section class="panel enter outputs">
-          <h3 title=${msg('Checked files (OutputContract, InputContract)')}><a class="hl" href="#" @click=${(e: Event) => this.nav(e, () => this.go('outputs'))}>${msg('Outputs')}</a></h3>
-          ${this.outputs()}
-        </section>`
-        }
-        ${running ? html`<div class="row">${this.runningCard(live, busy, max)}</div>` : nothing}
-      </div>`;
+  /** The tasks running now, `busy` of them, and the run's limit (`run.json` `max_workers`) when it recorded one. */
+  private runningPanel(busy: number) {
+    const max = this.state.procs?.max_workers || null;
+    return html`<section class="panel enter running">
+      <h3 title=${msg('Limit: max_concurrent')}>${msg('Running tasks')}
+        <span class="r">${max ? msg(str`${busy} of ${max} running at once`) : msg(str`${busy} running at once`)}</span></h3>
+      <ca-workers .procs=${this.state.procs} .live=${true}></ca-workers>
+    </section>`;
   }
 
-  private runningCard(live: boolean, busy: number, max: number | null) {
-    return html`<section class="panel enter">
-      <h3 title=${msg('Limit: max_concurrent')}>${msg('Running tasks')}
-        ${live ? html`<span class="r">${max ? msg(str`${busy} of ${max} running at once`) : msg(str`${busy} running at once`)}</span>` : nothing}</h3>
-      ${busy ? html`<ca-workers .procs=${this.state.procs} .live=${live}></ca-workers>` : html`<div class="meta">${msg('No tasks running')}</div>`}
-    </section>`;
+  /** The breakdowns, each a part of one panel: the process tree (while live), spend, models, subscription, services, resume cursor. */
+  private parts(live: boolean) {
+    const s = this.state;
+    return [
+      live
+        ? html`<section>
+          <h3><a class="hl" href="#" @click=${(e: Event) => this.nav(e, () => this.go('procs'))}>${msg('Process tree')}</a></h3>
+          <ca-proc-tree .procs=${s.procs}></ca-proc-tree>
+        </section>`
+        : null,
+      spendOf(s.journal)
+        ? html`<section>
+          <h3 title=${msg('As the coding agents report them; a session on a subscription costs 0')}>${msg('Tokens and cost by kind')}</h3>
+          <ca-spend-breakdown .journal=${s.journal}></ca-spend-breakdown>
+        </section>`
+        : null,
+      s.plan.models?.length
+        ? html`<section>
+          <h3 title=${msg('What the agent sessions spent on each model, each model of a model switch counted separately (Plan.models)')}>${msg('Models')}</h3>
+          <ca-model-usage .models=${s.plan.models}></ca-model-usage>
+        </section>`
+        : null,
+      runAccounts(s.journal).length || s.plan.rests?.length
+        ? html`<section>
+          <h3 title=${msg('Account-wide | first and last reading per account | read at each agent session start')}>${msg('Subscription usage')}</h3>
+          <ca-quota .journal=${s.journal} .caps=${s.plan.quota_caps ?? []} .rests=${s.plan.rests ?? []} .rule=${s.plan.quota_rule ?? ''} ?live=${live}></ca-quota>
+        </section>`
+        : null,
+      s.plan.services?.length
+        ? html`<section>
+          <h3 title=${msg('A long-lived helper that the tasks holding one lock share (services.jsonl)')}>${msg('Services')}</h3>
+          <ca-services .services=${s.plan.services} .nodes=${s.plan.nodes} ?live=${live}></ca-services>
+        </section>`
+        : null,
+      s.cursor
+        ? html`<section>
+          <h3 title=${msg('Stage and step per unit (CursorStore)')}>${msg('Resume cursor')}</h3>
+          ${guard([s.cursor, getLocale()], () => this.cursor())}
+        </section>`
+        : null,
+    ].filter((p) => p !== null);
   }
 
   /** The checked files that are invalid or failed. */

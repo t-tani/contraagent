@@ -21,6 +21,8 @@ const MARK: Record<Tone, string> = { failed: '✕', attention: '◌', done: '✓
  * (`summary.unresponsive`) is neither: no report from its host, since `host.last_seen`.
  * Under it, the models the run's preflight found available, replaced or not
  * available (`plan.preflight`); a run its preflight ended names the kinds that did it.
+ * `compact` sets it in a line that wraps: the mark, the state, its facts, the
+ * preflight and the command line one after another.
  */
 @customElement('ca-run-driver')
 @localized()
@@ -31,6 +33,7 @@ export class CaRunDriver extends LitElement {
     css`
       :host { display: block; }
       .drv { display: flex; gap: 14px; align-items: flex-start; }
+      .drv-body { min-width: 0; }
       .drv-ic { width: 40px; height: 40px; border-radius: var(--radius-lg); flex: none; display: grid; place-items: center; font-size: var(--font-size-lg);
         background: var(--raise); color: var(--text-muted); }
       .drv.on .drv-ic { background: var(--status-running-bg); }
@@ -51,6 +54,18 @@ export class CaRunDriver extends LitElement {
       .pf-rows dt[data-tone] { color: var(--tone); }
       .pf-rows dd { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
       .drv-cmd code { display: block; margin-top: 4px; white-space: pre-wrap; word-break: break-all; color: var(--text-2); max-height: 120px; overflow: auto; }
+      /* compact: one line that wraps between its parts, the mark beside its first line; the command line opens under it */
+      :host([compact]) .drv { gap: 10px; }
+      :host([compact]) .drv-ic { width: 22px; height: 22px; font-size: 12px; border-radius: var(--radius-md); }
+      :host([compact]) .drv.on .drv-ic .spin { width: 12px; height: 12px; }
+      :host([compact]) .drv-body { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; min-width: 0; }
+      :host([compact]) .drv-t { font-size: var(--font-size-md); line-height: 22px; letter-spacing: 0; }
+      :host([compact]) :is(.drv-facts, .drv-cmd, .pf) { margin: 0; }
+      :host([compact]) .drv-cmd[open] { flex-basis: 100%; }
+      :host([compact]) .pf { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+      :host([compact]) .pf-h { margin: 0; }
+      :host([compact]) .pf-rows { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
+      :host([compact]) .pf-rows dd + dt { margin-inline-start: 8px; }
     `,
   ];
 
@@ -59,6 +74,8 @@ export class CaRunDriver extends LitElement {
   @property({ attribute: false }) plan: Plan = { nodes: [], groups: [] };
   /** The run's host (a hub): when it last reported. */
   @property({ attribute: false }) host: HostSummary | undefined;
+  /** One line that wraps, for a strip at the top of a page. */
+  @property({ type: Boolean, reflect: true }) compact = false;
 
   /**
    * How a run that is not running ended, as its title: everything scheduled ran
@@ -92,7 +109,7 @@ export class CaRunDriver extends LitElement {
     const [title, tone]: [string, Tone] = quiet ? [sentence(noReportLabel()), 'attention'] : this.stateTitle();
     return html`<div class="drv off">
         <div class="drv-ic" data-tone=${toneAttr(tone)} aria-hidden="true">${MARK[tone]}</div>
-        <div>
+        <div class="drv-body">
           <div class="drv-t">${title}</div>
           <div class="meta">${facts(
             this.plan.preflight?.stopped?.length ? preflightStoppedCause(this.plan.preflight.stopped) : '',
@@ -120,7 +137,7 @@ export class CaRunDriver extends LitElement {
     ];
     return html`<div class="drv on">
       <div class="drv-ic"><span class="spin"></span></div>
-      <div style="min-width:0">
+      <div class="drv-body">
         <div class="drv-t">${msg('Running')} <cae-elapsed class="drv-up" .since=${since}></cae-elapsed></div>
         <div class="drv-facts">${rows.map(([k, v]) => html`<span><i>${k}</i>${v}</span>`)}</div>
         ${this.preflight()}

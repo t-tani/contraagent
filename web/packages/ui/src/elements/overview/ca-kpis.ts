@@ -10,7 +10,8 @@ import { emit } from '../../core/events.js';
  * The run in numbers, as `<cae-stat-tiles>`: tasks and how they ended (with
  * `plan`; from the journal alone otherwise), attempts, cost (with what the run
  * spent of its run cost limit, `plan.run_spend`) and tokens, failed attempts, agent
- * time, retries, corrections and model switches (`kpiTiles`). The parts of
+ * time, retries, corrections and model switches (`kpiTiles`). `compact` sets
+ * them in lines of text (`<cae-stat-tiles compact>`). The parts of
  * `<cae-stat-tiles>` are its own: a page styles them as `ca-kpis::part(tile)`.
  *
  * @fires ca-navigate - `{tab: 'journal', stop}`: the history filtered to what a tile counts (`bad`, `invalid_input`, `retried`, `fixup`)
@@ -34,6 +35,8 @@ export class CaKpis extends LitElement {
   @property({ attribute: false }) plan: Plan = { nodes: [], groups: [] };
   /** Leaves the kind with the highest cost out of the cost tile, for a page that shows the cost by kind beside it. */
   @property({ type: Boolean, attribute: 'no-highest-cost' }) noHighestCost = false;
+  /** The figures in lines of text, for a strip at the top of a page. */
+  @property({ type: Boolean, reflect: true }) compact = false;
 
   private readonly onAction = (e: CustomEvent<{ action: string }>): void => {
     e.stopPropagation();
@@ -43,7 +46,7 @@ export class CaKpis extends LitElement {
   };
 
   override render() {
-    return html`<cae-stat-tiles exportparts="tiles, tile, label, value, sub, action" .tiles=${kpiTiles(this.journal, deriveRun(this.journal, this.plan), { highestCost: !this.noHighestCost, runSpend: this.plan.run_spend })} @cae-action=${this.onAction}></cae-stat-tiles>`;
+    return html`<cae-stat-tiles exportparts="tiles, tile, label, value, sub, action" ?compact=${this.compact} .tiles=${kpiTiles(this.journal, deriveRun(this.journal, this.plan), { highestCost: !this.noHighestCost, runSpend: this.plan.run_spend })} @cae-action=${this.onAction}></cae-stat-tiles>`;
   }
 }
 

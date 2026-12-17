@@ -524,22 +524,22 @@ test.describe('functions drawn open: the whole flow in one drawing', () => {
   });
 });
 
-test.describe('the overview’s cards', () => {
-  const card = (page: Page, cls: string) => page.locator(`ca-overview .band.status .${cls}`);
+test.describe('the overview’s panels', () => {
+  const box = async (l: Locator) => (await l.boundingBox())!;
+  const bottom = (b: { y: number; height: number }) => b.y + b.height;
 
-  test('the state of the run heads the page; its problems and its outputs share one row of one height on a wide screen', async ({
+  test('the run’s state is the line that heads the page; its problems and its outputs share one panel, side by side and of one height', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page, 'docs');
-    // The state of the run: the largest words of the page, over the cards.
-    const state = page.locator('ca-run-driver .drv-t');
-    const size = (l: Locator) => l.evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
-    expect(await size(state)).toBeGreaterThan(await size(card(page, 'problems').locator('h3')));
-    expect((await card(page, 'stack').boundingBox())!.y).toBeLessThan((await card(page, 'problems').boundingBox())!.y);
-    // Measured once the cards have entered: they slide in, and mid-way their tops differ.
+    const strip = await box(page.locator('ca-overview .strip'));
+    const band = page.locator('ca-overview .band.status');
+    expect(strip.height).toBeLessThanOrEqual(40);
+    expect(bottom(strip)).toBeLessThanOrEqual((await box(band)).y);
+    // Measured once the panel has entered: it slides in.
     const row = async () => {
-      const boxes = await Promise.all(['problems', 'outputs'].map((c) => card(page, c).boundingBox()));
+      const boxes = await Promise.all(['problems', 'outputs'].map((c) => band.locator(`.${c}`).boundingBox()));
       const tops = boxes.map((b) => Math.round(b!.y));
       const heights = boxes.map((b) => Math.round(b!.height));
       return { tops: new Set(tops).size, spread: Math.max(...heights) - Math.min(...heights) };
@@ -548,15 +548,45 @@ test.describe('the overview’s cards', () => {
     expect((await row()).spread).toBeLessThanOrEqual(1);
   });
 
+  test('with nothing wrong, no problems and the outputs are a line beside the run’s state, and take no panel', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, 'analyse');
+    await expect(page.locator('ca-overview .band.status')).toHaveCount(0);
+    const end = page.locator('ca-overview .strip .strip-end');
+    await expect(end).toContainText('No problems');
+    const [state, line] = await Promise.all([box(page.locator('ca-overview .strip ca-run-driver')), box(end)]);
+    expect(Math.abs(state.y - line.y)).toBeLessThanOrEqual(2);
+    expect(line.x).toBeGreaterThan(state.x + state.width / 2);
+  });
+
+  test('the figures are lines of text under the problems; the pipeline graph starts in the first screen, the timeline right under it', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, 'docs');
+    const figures = await box(page.locator('ca-overview .figures'));
+    expect(figures.y).toBeGreaterThanOrEqual(bottom(await box(page.locator('ca-overview .band.status'))));
+    // Ten figures with their facts in two lines of text at this width, not two rows of tiles.
+    expect(figures.height).toBeLessThanOrEqual(60);
+    const parts = page.locator('ca-overview .stage > section');
+    const [pipeline, timeline] = [await box(parts.nth(0)), await box(parts.nth(1))];
+    expect(pipeline.y).toBeGreaterThanOrEqual(bottom(figures));
+    expect(pipeline.y).toBeLessThan(900 / 2);
+    // One panel, the timeline its part under the graph: one line between them.
+    expect(Math.abs(timeline.y - bottom(pipeline))).toBeLessThanOrEqual(1);
+    await expect(parts.nth(1).locator('ca-timeline')).toBeVisible();
+  });
+
   test('a breakdown alone on its row takes the whole row', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page, 'docs');
-    const parts = page.locator('ca-overview .band.parts > .panel');
+    const parts = page.locator('ca-overview .band.parts > section');
     const n = await parts.count();
     expect(n).toBeGreaterThan(0);
     const band = (await page.locator('ca-overview .band.parts').boundingBox())!;
     const last = (await parts.nth(n - 1).boundingBox())!;
-    if (n % 2 === 1) expect(Math.round(last.width)).toBe(Math.round(band.width));
+    // The band's line is outside its parts: a part as wide as the row is the band less its two lines.
+    if (n % 2 === 1) expect(Math.round(last.width)).toBe(Math.round(band.width) - 2);
     else expect(last.width).toBeLessThan(band.width / 2 + 1);
   });
 });

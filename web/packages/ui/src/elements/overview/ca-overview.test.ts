@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-// The overview's layout: the state of the run, its problems and its outputs share a row;
-// an empty state is one line; the running tasks show while the run is live.
+// The overview's layout: the run's strip heads it, then its problems and its outputs on one
+// panel, the figures in lines of text, and the pipeline with the timeline under it; an empty
+// state is one line; the running tasks show while the run is live.
 import { emptyRunState, type Info, type JournalRow, type Procs, type RunState } from '@contraagent/api';
 import { afterEach, describe, expect, it } from 'vitest';
 import './ca-overview.js';
@@ -63,17 +64,26 @@ const statusCards = (root: ShadowRoot): string[] => [...root.querySelectorAll('.
 afterEach(() => document.body.replaceChildren());
 
 describe('ca-overview', () => {
-  it('puts the run, its problems and its outputs in one band, before the pipeline', async () => {
+  it('heads the page with the run, then its problems and outputs on one panel, the figures, the pipeline and the timeline under it', async () => {
     const root = await overview({ journal: [row('a', false)] });
-    expect(statusCards(root)).toEqual(['Run', 'Problems', 'Outputs']);
-    expect(headings(root).indexOf('Problems')).toBeLessThan(headings(root).indexOf('Pipeline'));
-    expect(headings(root).at(-1)).toBe('Timeline');
+    expect(headings(root).slice(0, 4)).toEqual(['Run', 'Problems', 'Outputs', 'Totals']);
+    expect(statusCards(root)).toEqual(['Problems', 'Outputs']);
+    expect(root.querySelector('.band.status')?.classList.contains('hairline-grid')).toBe(true);
+    // The figures are lines of text, no card around them; the run's state is one line too.
+    expect(root.querySelector('.figures ca-kpis')?.hasAttribute('compact')).toBe(true);
+    expect(root.querySelector('.figures')?.classList.contains('panel')).toBe(false);
+    expect(root.querySelector('.strip ca-run-driver')?.hasAttribute('compact')).toBe(true);
+    // The timeline is the part of the pipeline's panel under the graph.
+    const stage = [...root.querySelectorAll('.stage > section > h3')].map(name);
+    expect(stage).toEqual(['Pipeline', 'Timeline']);
+    expect(headings(root).indexOf('Timeline')).toBe(headings(root).indexOf('Pipeline') + 1);
   });
 
-  it('with nothing wrong, says so in the run card: no problems and the outputs, in a line each, and no card of their own', async () => {
+  it('with nothing wrong, says so beside the run: no problems and the outputs, in a line each, and no panel of their own', async () => {
     const root = await overview({ journal: [row('a', true)] });
-    expect(statusCards(root)).toEqual(['Run']);
-    const lines = root.querySelector('.clean-lines')!;
+    expect(statusCards(root)).toEqual([]);
+    expect(root.querySelector('.band.status')).toBeNull();
+    const lines = root.querySelector('.strip .strip-end')!;
     expect(lines.querySelector('.blank')).toBeNull();
     const ok = lines.querySelector('.ok')!;
     expect(ok.textContent?.trim()).toBe('✓No problems'); // the mark and the word, apart by the line's gap
@@ -117,7 +127,7 @@ describe('ca-overview', () => {
     const root = await overview({ journal: [row('a', true)] });
     const went: unknown[] = [];
     root.host.addEventListener('ca-navigate', (e) => went.push((e as CustomEvent).detail));
-    root.querySelector<HTMLAnchorElement>('.clean-out a.hl')!.click();
+    root.querySelector<HTMLAnchorElement>('.strip .clean-out a.hl')!.click();
     expect(went).toEqual([{ tab: 'outputs' }]);
     document.body.replaceChildren();
     const failed = await overview({ journal: [row('a', false)] });
@@ -133,23 +143,23 @@ describe('ca-overview', () => {
     expect(headings(root)).not.toContain('Running tasks');
   });
 
-  it('while live: one line under the run when none runs, a row of their own when some do', async () => {
+  it('while live: one line beside the run when none runs, a panel of their own when some do', async () => {
     const idle = await overview({ procs: procs(0) });
-    expect(idle.querySelector('.stack')?.textContent).toContain('No tasks running');
-    expect(idle.querySelector('.row')).toBeNull();
+    expect(idle.querySelector('.strip')?.textContent).toContain('No tasks running');
+    expect(idle.querySelector('.running')).toBeNull();
     document.body.replaceChildren();
     const busy = await overview({ procs: procs(2) });
-    expect(busy.querySelector('.stack')?.textContent).not.toContain('Running tasks');
-    expect(busy.querySelector('.row h3')?.textContent).toContain('Running tasks');
-    expect(busy.querySelector('.row ca-workers')).not.toBeNull();
+    expect(busy.querySelector('.strip')?.textContent).not.toContain('No tasks running');
+    expect(busy.querySelector('.running h3')?.textContent).toContain('Running tasks');
+    expect(busy.querySelector('.running ca-workers')).not.toBeNull();
   });
 
   it('states the limit of tasks running at once only when the run recorded one', async () => {
     const known = await overview({ procs: procs(2) });
-    expect(known.querySelector('.row h3 .r')?.textContent?.trim()).toBe('2 of 4 running at once');
+    expect(known.querySelector('.running h3 .r')?.textContent?.trim()).toBe('2 of 4 running at once');
     document.body.replaceChildren();
     const unknown = await overview({ procs: procs(2, null) });
-    expect(unknown.querySelector('.row h3 .r')?.textContent?.trim()).toBe('2 running at once');
+    expect(unknown.querySelector('.running h3 .r')?.textContent?.trim()).toBe('2 running at once');
   });
 
   const panel = (name: string, scope?: 'run' | 'trends') => ({ name, title: name, description: '', icon: '', ...(scope ? { scope } : {}) });
