@@ -1,42 +1,45 @@
 """The run spend cap (`Pipeline(max_run_spend_usd=)`) against real coding agents.
 
-On each coding agent that reports what a launch cost, one run of three tasks, one after
-another, under a run spend cap of half a cent: a note task (`a`, which reads its call file and
-writes its output), a count task (`b`, which runs COMMANDS shell commands one at a time, so
-that it costs more than the cap leaves it) and a note task again (`c`). The kinds' own caps
-are larger than the run's, so each round reserves all that the run has left. The note task
-finishes under it; the count task is stopped once it spent what was left (`budget`), and the
-run has spent its cap; the queue then defers the last note task (`run_spend`) instead of
+A cap of money counts what a credential is charged. A metered credential (an API key, a
+gateway, `ambient` when the coding agent finds a key) is charged for each call, and a launch on
+one costs what its coding agent reports. A flat-rate login (a subscription, `ambient` when the
+coding agent finds a login) is charged nothing for a call: a launch on one costs 0, whatever the
+agent reports, and no cap of money refuses or stops it (`Backend.metered`).
+
+On a flat-rate login, each coding agent runs a note task (`a`, which reads its call file and
+writes its output) under a run spend cap of half a cent, smaller than what Claude Code, omp and
+pi report at list prices for it: it runs to the end, at a cost of 0, under no cost cap, and what
+the agent reported is its list-price estimate, apart from the cost. Every kind is accepted
+there, one with no cost cap too. This host's routes (`ROUTES`) are logins.
+
+On a metered route that reports what a launch cost, one run of three tasks, one after another,
+under the run spend cap: a note task, a count task (`b`, which runs COMMANDS shell commands one
+at a time, so that it costs more than the cap leaves it) and a note task again (`c`). The kinds'
+own caps are larger than the run's, so each round reserves all that the run has left. The note
+task finishes under it; the count task is stopped once it spent what was left (`budget`), and
+the run has spent its cap; the queue then defers the last note task (`run_spend`) instead of
 starting it. Each launch round reserves before it launches and is charged after it, in
-`spend.jsonl`; each runs under its reservation as its cost cap, which the session's first
-prompt names (all agents) and which reaches Claude Code as `--max-budget-usd` (on omp,
-opencode and pi contraagent holds the cap itself, so no flag shows it). What the run spent is
-the sum of the charges, and each charge is what the coding agent reported. On codex and agy,
-which report no cost, a run with a run spend cap refuses the kind before anything launches, and
-so it does on a route that reports a cost of 0 for every call (opencode on its own OpenAI
-login). A resume with a larger cap runs the deferred task, on one coding agent: the first of
-claude, omp, pi and opencode that is selected and reports a cost.
+`spend.jsonl`; each runs under its reservation as its cost cap, which the session's first prompt
+names (all agents) and which reaches Claude Code as `--max-budget-usd` (on omp, opencode and pi
+contraagent holds the cap itself, so no flag shows it). What the run spent is the sum of the
+charges, and each charge is what the coding agent reported. A resume with a larger cap runs the
+deferred task, on one coding agent: the first of claude, omp, pi and opencode that is selected
+and runs on a metered route here. On this host that is opencode on a model of OpenCode Zen,
+whose key opencode stores (`CONTRAAGENT_LIVE_OPENCODE_MODEL=opencode/claude-haiku-5-5`).
 
 Which task the cap stops depends on what the coding agent spends: if the first note task costs
 more than the whole cap, it is stopped, and both later tasks are deferred. The tests assert
 what holds either way: the tasks that ran form a prefix of the three, the last of them names
 the cap when it did not finish, and every later one is deferred.
 
-What each coding agent makes reliable:
-
-- claude, omp and pi: all of it. Claude Code gets each round's reservation as its own
-  `--max-budget-usd`. A coding agent reads its cost after each API call, so the round that
-  spends the cap can pass its reservation by one call: on omp a first call that writes the
-  prompt cache costs about 0.003 USD, and a run of it then ends near 0.007 USD.
-- opencode: on its own OpenAI login (a ChatGPT plan) opencode prices every OpenAI model at 0
-  (`opencode models --verbose`) and reports 0 USD for every call, so no cost cap could count
-  what its route spends: the routing check refuses it under a spend cap or a run spend cap
-  (`Backend.zero_cost_problem`), before anything launches, and nothing is spent. On a model
-  that its catalogue prices (`CONTRAAGENT_LIVE_OPENCODE_MODEL`), opencode runs the tests of the
-  spend instead, as claude, omp and pi do.
+On a metered credential, Codex and agy, which report no cost, are refused under a run spend cap
+before anything launches (an `api_key` of an unset variable: nothing is read or spent), and so
+is a route that reports a cost of 0 for every call, such as opencode on a free model of OpenCode
+Zen (`CONTRAAGENT_LIVE_OPENCODE_MODEL=opencode/deepseek-v4.1-flash-free`).
 
     CONTRAAGENT_LIVE=1 uv run pytest -m live -n0 -s tests/live/test_live_run_spend.py
-    CONTRAAGENT_LIVE=1 CONTRAAGENT_LIVE_AGENTS=claude,codex uv run pytest -m live -n0 -s tests/live/test_live_run_spend.py
+    CONTRAAGENT_LIVE=1 CONTRAAGENT_LIVE_AGENTS=opencode CONTRAAGENT_LIVE_OPENCODE_MODEL=opencode/claude-haiku-5-5 \
+        uv run pytest -m live -n0 -s tests/live/test_live_run_spend.py
 
 The routes are those of `test_live_notices.py`.
 """
@@ -78,14 +81,30 @@ ROUTES: dict[str, dict[str, Any]] = {
 }
 AGENTS = [a for a in os.environ.get("CONTRAAGENT_LIVE_AGENTS", ",".join(ROUTES)).split(",") if a in ROUTES]
 #: The coding agents that report what a launch cost, and those that report none. Of the first,
-#: a route that reports a cost of 0 for every call (`zero_cost`) is refused under a spend cap.
+#: a metered route that reports a cost of 0 for every call (`zero_cost`) is refused under a spend cap.
 PRICED = ("claude", "omp", "pi", "opencode")
 UNPRICED = ("codex", "agy")
+#: The coding agents that report a list price on a login: its list-price estimate (opencode too,
+#: on a model its catalogue prices for the login).
+ESTIMATED = ("claude", "omp", "pi")
+#: A metered credential of each coding agent that reports no cost: a key of a variable that is
+#: not set, refused before anything reads it.
+KEYS = {"codex": "openai_key", "agy": "gemini_key"}
 
 CONFIG = """
 [credentials.chatgpt]
 type = "subscription"
 provider = "openai"
+
+[credentials.openai_key]
+type = "api_key"
+provider = "openai"
+key = "env:CONTRAAGENT_LIVE_NO_KEY"
+
+[credentials.gemini_key]
+type = "api_key"
+provider = "google"
+key = "env:CONTRAAGENT_LIVE_NO_KEY"
 """
 
 #: The run spend cap, in USD: more than a note task costs, less than a note and a count task.
@@ -144,19 +163,30 @@ def only(agent: str) -> None:
         pytest.skip(f"{agent} is not in CONTRAAGENT_LIVE_AGENTS")
 
 
+def credential(ws: Path, agent: str):
+    route = ROUTES[agent]
+    return PipelineConfig.load(ws / "pipeline.toml").credentials()[route.get("credential", "ambient")]
+
+
+@functools.cache
+def metered(ws: Path, agent: str) -> bool:
+    """Whether `agent`'s route is charged for each call on this host (`Backend.metered`)."""
+    return create_backend(agent).metered(credential(ws, agent), ROUTES[agent]["model"])
+
+
 @functools.cache
 def zero_cost(ws: Path, agent: str) -> str | None:
-    """Why `agent`'s route reports a cost of 0 for every call on this host, as its backend says
-    (`Backend.zero_cost_problem`: opencode's catalogue for the route's credential); None when
-    the route reports what each call cost."""
-    route = ROUTES[agent]
-    credential = PipelineConfig.load(ws / "pipeline.toml").credentials()[route.get("credential", "ambient")]
-    return create_backend(agent).zero_cost_problem(credential, route["model"])
+    """Why `agent`'s metered route reports a cost of 0 for every call on this host, as its backend
+    says (`Backend.zero_cost_problem`: opencode's catalogue for the route's credential); None when
+    the route reports what each call cost, or is a flat-rate login."""
+    return create_backend(agent).zero_cost_problem(credential(ws, agent), ROUTES[agent]["model"]) if metered(ws, agent) else None
 
 
 def spends(ws: Path, agent: str) -> None:
-    """Skip unless `agent` is selected and its route reports what each call cost."""
+    """Skip unless `agent` is selected and its route is metered and reports what each call cost."""
     only(agent)
+    if not metered(ws, agent):
+        pytest.skip(f"{agent} runs {ROUTES[agent]['model']} on a flat-rate login here: its launches cost 0")
     if zero_cost(ws, agent):
         pytest.skip(f"{agent} reports a cost of 0 for every call of {ROUTES[agent]['model']} here: a run spend cap refuses it")
 
@@ -176,9 +206,9 @@ def ws() -> Path:
     return LIVE_DIR
 
 
-def kinds(ws: Path, agent: str):
-    """The note and the count kind on `agent`'s route."""
-    route = ROUTES[agent]
+def kinds(ws: Path, agent: str, **over: str):
+    """The note and the count kind on `agent`'s route, with `over` over it."""
+    route = {**ROUTES[agent], **over}
     note = agent_task(
         f"note_{agent}", plugin=ws / "plugins" / "note", output=Note,
         max_turns=8, timeout_s=300, max_budget_usd=NOTE_BUDGET, retries=0, **route,
@@ -344,13 +374,13 @@ def test_once_the_run_spent_its_cap_the_tasks_after_are_deferred(ws, runs, agent
 
 
 def _resumer(ws: Path) -> str | None:
-    return next((a for a in PRICED if a in AGENTS and not zero_cost(ws, a)), None)
+    return next((a for a in PRICED if a in AGENTS and metered(ws, a) and not zero_cost(ws, a)), None)
 
 
 def test_a_resume_with_a_larger_cap_runs_the_deferred_tasks(ws, runs):
     agent = _resumer(ws)
     if agent is None:
-        pytest.skip("no coding agent whose route reports a cost is in CONTRAAGENT_LIVE_AGENTS")
+        pytest.skip("no coding agent whose route is metered and reports a cost is in CONTRAAGENT_LIVE_AGENTS")
     first = spent_run(ws, runs, agent)
     k = keys(agent)
     late = [u for u in UNITS if first["report"].value[u] == "deferred"]
@@ -387,10 +417,13 @@ def test_a_resume_with_a_larger_cap_runs_the_deferred_tasks(ws, runs):
 
 
 @pytest.mark.parametrize("agent", UNPRICED)
-def test_a_coding_agent_that_reports_no_cost_is_refused_under_a_run_spend_cap(ws, agent):
+def test_a_coding_agent_that_reports_no_cost_is_refused_under_a_run_spend_cap_on_a_key(ws, agent):
     only(agent)
-    note, _ = kinds(ws, agent)
-    refusal = f"the run caps its spend (max_run_spend_usd {CAP:g}), and {agent} reports no cost to count it by"
+    note, _ = kinds(ws, agent, credential=KEYS[agent])
+    refusal = (
+        f"the run caps its spend (max_run_spend_usd {CAP:g}), and {agent} reports no cost to count it by; "
+        f"{KEYS[agent]} is charged for each call"
+    )
     uncapped = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, log=print).check(lambda: note("a"))
     assert uncapped.ok, uncapped.errors  # the kind is refused for the cap alone
     pipeline = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, log=print, max_run_spend_usd=CAP)
@@ -407,12 +440,14 @@ def test_a_coding_agent_that_reports_no_cost_is_refused_under_a_run_spend_cap(ws
 
 
 @pytest.mark.parametrize("agent", PRICED)
-def test_a_route_that_reports_a_cost_of_0_is_refused_under_a_spend_cap(ws, agent):
-    """opencode on its own OpenAI login, as Codex and agy: refused for a kind with a spend cap
-    (`max_spend_usd`), for a kind that caps a launch's cost (`max_budget_usd`), and for every kind
-    under a run spend cap, before anything launches; a kind with no cost cap, in a run with no run
-    spend cap, is accepted."""
+def test_a_metered_route_that_reports_a_cost_of_0_is_refused_under_a_spend_cap(ws, agent):
+    """opencode on a free model of OpenCode Zen, whose key it stores, as Codex and agy on a key:
+    refused for a kind with a spend cap (`max_spend_usd`), for a kind that caps a launch's cost
+    (`max_budget_usd`), and for every kind under a run spend cap, before anything launches; a kind
+    with no cost cap, in a run with no run spend cap, is accepted."""
     only(agent)
+    if not metered(ws, agent):
+        pytest.skip(f"{agent} runs {ROUTES[agent]['model']} on a flat-rate login here: its launches cost 0")
     why = zero_cost(ws, agent)
     if why is None:
         pytest.skip(f"{agent} reports what each call of {ROUTES[agent]['model']} cost here")
@@ -440,3 +475,40 @@ def test_a_route_that_reports_a_cost_of_0_is_refused_under_a_spend_cap(ws, agent
         assert not lines(run_dir / log), log
     assert not list((run_dir / layout.STREAMS).glob("*")) if (run_dir / layout.STREAMS).exists() else True
     print(f"\n  {agent}: {raised.value.errors}")
+
+
+@pytest.mark.parametrize("agent", list(ROUTES))
+def test_a_route_on_a_flat_rate_login_runs_under_every_money_cap_and_costs_0(ws, agent):
+    """On a subscription's login, every kind is accepted under a run spend cap, a kind with a spend
+    cap, a cost cap or neither; the note task runs to the end under a run spend cap smaller than
+    what Claude Code reports for it at list prices, reserves 0, runs under no cost cap and costs 0,
+    and what its coding agent reported is its list-price estimate."""
+    only(agent)
+    if metered(ws, agent):
+        pytest.skip(f"{agent} runs {ROUTES[agent]['model']} on a metered credential here")
+    note, count = kinds(ws, agent)
+    free = agent_task(f"free_{agent}", plugin=ws / "plugins" / "note", output=Note, max_turns=8, timeout_s=300, retries=0, **ROUTES[agent])
+    pipeline = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, log=print, max_run_spend_usd=CAP)
+    for task in (note, count, free):
+        checked = pipeline.check(lambda task=task: task("a"))
+        assert checked.ok, checked.errors
+    report = pipeline.run(lambda: note("a"), run_id=f"flat-{agent}")
+    run = kept(report.run_dir, agent)
+    key = keys(agent)["a"]
+    (row,) = run["journal"]
+    print(f"\n  {agent}: {row['stop']} cost={row['cost_usd']} list_price={row.get('list_price_usd')} spend={run['spend']}")
+    assert report.ok and row["ok"] and row["cost_usd"] == 0.0 and row["cost_unknown"] == 0, row
+    estimate = row.get("list_price_usd")
+    # opencode reports a list price where its catalogue prices the model (a Go model; not an
+    # OpenAI model on its ChatGPT login, priced at 0: no estimate).
+    priced = agent in ESTIMATED or (
+        agent == "opencode" and create_backend(agent).zero_cost_problem(credential(ws, agent), ROUTES[agent]["model"]) is None
+    )
+    assert (estimate is not None and estimate > 0) if priced else estimate is None, row
+    assert all(launch["cost_usd"] == 0.0 for launch in run["launches"])
+    estimates = [launch["list_price_usd"] for launch in run["launches"] if launch.get("list_price_usd") is not None]
+    assert sum(estimates) == pytest.approx(estimate, abs=1e-6) if estimate is not None else not estimates
+    assert [(r.get("reserved"), r.get("charged")) for r in run["spend"]] == [(0.0, None), (None, 0.0)] * len(run["spend"][::2])
+    assert report.summary["run_spent_usd"] == 0.0 and report.summary["list_price_usd"] == estimate
+    for marker in run["markers"][key]:
+        assert "may spend at most" not in marker["prompt"] and "--max-budget-usd" not in marker["argv"]

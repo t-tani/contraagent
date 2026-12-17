@@ -127,6 +127,10 @@ class JournalRow(RecordModel):
     #: How many launch rounds of the attempt reported no cost (an unknown cost): 0 when `cost_usd` is
     #: what the attempt cost.
     cost_unknown: int = 0
+    #: What the coding agents reported the attempt's launches on flat-rate logins would cost at their
+    #: list prices, in USD (rounds and hops summed): its list-price estimate, never a cost and counted
+    #: by no cap. None when no such launch reported one.
+    list_price_usd: float | None = None
     #: Utilization readings received during the attempt, oldest first; empty when the agent reports none.
     quota: list[QuotaReading] = Field(default_factory=list)
     #: The queries of the web searches the attempt made, in call order (rounds and hops included).
@@ -291,6 +295,11 @@ class LaunchRow(RecordModel):
     duration_api_ms: int | None
     cost_usd: float | None = Field(description="what the launch's rounds reported they cost, summed; null when none reported one")
     cost_unknown: int = Field(0, description="how many of the launch's rounds reported no cost")
+    list_price_usd: float | None = Field(
+        None,
+        description="on a flat-rate login, what the launch's rounds would cost at the coding agent's list prices, summed: "
+        "its list-price estimate, never a cost (`cost_usd` is 0); null on a metered credential or when none was reported",
+    )
     usage: LaunchUsage
     context_window: int | None
     context_pct: float | None

@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from contraagent import ConfigError, Pipeline, PipelineConfig, RoutingError, agent_task
 from contraagent._internal.backends.launch import Spend
 from contraagent.backends import ClaudeBackend, CodexBackend, OmpBackend, Stop
-from contraagent.config import Limits
+from contraagent.config import AMBIENT, Limits
 from contraagent.engine import RoutingPlan
 from contraagent.testing import StubAgent, writes
 from test_opencode_backend import ZERO_COST, priced_by_login
@@ -123,32 +123,51 @@ ZERO_HOP = {
 }
 
 
-def test_routing_refuses_a_route_that_reports_a_cost_of_0_under_a_spend_cap_or_a_cost_cap(tmp_path):
-    backend, _ = priced_by_login(tmp_path)
+#: Why a metered route that reports a cost of 0 is refused, after the zero cost itself.
+CHARGED = "; ambient is charged for each call, so what a call cost is not known"
+
+
+def test_routing_refuses_a_metered_route_that_reports_a_cost_of_0_under_a_spend_cap_or_a_cost_cap(tmp_path):
+    """The stored login of `openai` is a key (metered) on which opencode's catalogue prices the
+    model at 0 (as a free model, or a gateway's unknown model): each call's cost is unknown."""
+    backend, _ = priced_by_login(tmp_path, stored="api")
     backends = {"opencode": backend}
     with pytest.raises(RoutingError) as raised:
         RoutingPlan.build(PipelineConfig(ZERO_HOP), ["w"], backends, declared={"w": {**BUDGET, "max_spend_usd": 5}})
-    assert raised.value.errors == [f"w hop 2/2 opencode/openai/gpt-5.6-luna: the task caps its spend (max_spend_usd 5), and {ZERO_COST}"]
+    assert raised.value.errors == [
+        f"w hop 2/2 opencode/openai/gpt-5.6-luna: the task caps its spend (max_spend_usd 5), and {ZERO_COST}{CHARGED}"
+    ]
     # A launch's cost cap does not hold there either: a launch under one ends at its first call, whose cost is not known.
     with pytest.raises(RoutingError) as raised:
         RoutingPlan.build(PipelineConfig(ZERO_HOP), ["w"], backends, declared={"w": {**BUDGET, "max_budget_usd": 5}})
     capped = "the task caps a launch's cost (max_budget_usd 5)"
-    assert raised.value.errors == [f"w hop 2/2 opencode/openai/gpt-5.6-luna: {capped}, and {ZERO_COST}"]
+    assert raised.value.errors == [f"w hop 2/2 opencode/openai/gpt-5.6-luna: {capped}, and {ZERO_COST}{CHARGED}"]
     RoutingPlan.build(PipelineConfig(ZERO_HOP), ["w"], backends, declared={"w": BUDGET})  # no cap: every hop is fine
     keyed = {**ZERO_HOP, "tasks": {"w": {"fallbacks": [{"agent": "opencode", "model": "openai/gpt-5.6-luna", "credential": "key"}]}}}
     RoutingPlan.build(PipelineConfig(keyed), ["w"], backends, declared={"w": {**BUDGET, "max_spend_usd": 5}})  # the list price
 
 
-def test_check_reports_a_route_that_reports_a_cost_of_0_under_a_spend_cap_or_a_cost_cap(tmp_path):
+@pytest.mark.parametrize("cap", [{"max_spend_usd": 5}, {"max_budget_usd": 5}, {}])
+def test_a_route_on_a_flat_rate_login_that_reports_a_cost_of_0_is_accepted_under_every_cap(tmp_path, cap):
+    """opencode's ChatGPT login prices every OpenAI model at 0, and charges no money for a call:
+    the launch costs 0, so no cap of money refuses the route, the run's either."""
     backend, _ = priced_by_login(tmp_path)
+    assert not backend.metered(AMBIENT, "openai/gpt-5.6-luna") and backend.zero_cost_problem(AMBIENT, "openai/gpt-5.6-luna")
+    config = PipelineConfig({"defaults": {"agent": "opencode", "model": "openai/gpt-5.6-luna", "max_run_spend_usd": 5}})
+    RoutingPlan.build(config, ["w"], {"opencode": backend}, declared={"w": {**BUDGET, **cap}})
+
+
+def test_check_reports_a_metered_route_that_reports_a_cost_of_0_under_a_spend_cap_or_a_cost_cap(tmp_path):
+    backend, _ = priced_by_login(tmp_path, stored="api")
     task = count(max_spend_usd=1)
     config = PipelineConfig({"defaults": {"agent": "opencode", "model": "openai/gpt-5.6-luna"}})
     report = Pipeline(config, backends={"opencode": backend}, cwd=tmp_path).check(lambda: task("a"))
-    assert not report.ok and (
-        f"routing: count hop 1/1 opencode/openai/gpt-5.6-luna: the task caps its spend (max_spend_usd 1), and {ZERO_COST}" in report.errors
-    ), report.errors
+    refusal = f"routing: count hop 1/1 opencode/openai/gpt-5.6-luna: the task caps its spend (max_spend_usd 1), and {ZERO_COST}{CHARGED}"
+    assert not report.ok and refusal in report.errors, report.errors
     assert not Pipeline(config, backends={"opencode": backend}, cwd=tmp_path).check(lambda: count(max_budget_usd=1)("a")).ok
     assert Pipeline(config, backends={"opencode": backend}, cwd=tmp_path).check(lambda: count()("a")).ok
+    flat, _ = priced_by_login(tmp_path / "login")  # the ChatGPT login: flat-rate
+    assert Pipeline(config, backends={"opencode": flat}, cwd=tmp_path).check(lambda: task("a")).ok
 
 
 def test_check_shows_the_kind_s_spend_cap(tmp_path):

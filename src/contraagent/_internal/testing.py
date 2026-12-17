@@ -82,7 +82,8 @@ def writes(
     launch the runner stopped after it wrote what it had (`agent_task(partial_on=)`).
     `cost_usd` is what this launch cost; under the name of a coding agent that reports a resumed
     session's cost so far (Claude Code, `Backend.cost_is_session_total`), the stub reports that
-    running total, as the agent does. `quota`: the quota reading the launch reports
+    running total, as the agent does. On a flat-rate login (a `subscription` credential,
+    `Backend.metered`) it is the launch's list-price estimate, and the launch costs 0. `quota`: the quota reading the launch reports
     (`five_hour_pct`, `seven_day_pct`, ...; received now when it names no `observed_at`),
     which quota caps and `quota_rule` judge.
     `peak_context`: the launch reports one API call of this many input tokens, its peak
@@ -613,7 +614,7 @@ class StubAgent(Backend):
             # As the coding agent it plays reports it: a resumed session's cost so far.
             with self._lock:
                 cost = self._session_costs[session] = self._session_costs.get(session, 0.0) + cost
-        return LaunchResult(
+        result = LaunchResult(
             label=launch.label,
             agent=self.name,
             stop=reply.stop,
@@ -630,6 +631,9 @@ class StubAgent(Backend):
             context_window=reply.context_window,
             safety_stops=list(reply.safety_stops),
         )
+        if not self.metered(launch.credential, launch.model):
+            result.as_flat_rate()  # as the coding agent's own run does: no money spent
+        return result
 
 
 def _corrections_left(launch: Launch) -> int:

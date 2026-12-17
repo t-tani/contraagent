@@ -176,6 +176,11 @@ class RunSummary(Closed):
     tasks: TaskCounts
     cost_usd: float | None = Field(None, description="what the coding agents reported the run cost, in USD; null when none reported")
     cost_unknown: int = Field(0, description=_COST_UNKNOWN)
+    list_price_usd: float | None = Field(
+        None,
+        description="what the run's launches on flat-rate logins would cost at the coding agents' list prices, in USD: "
+        "their list-price estimate, never part of `cost_usd`; null when none reported one",
+    )
     tokens: TokenUsage = Field(description="tokens of every attempt, summed")
     quota: list[AccountQuota] = Field(
         default_factory=list, description="per credential (account): the run's first and last utilization reading; highest weekly use first"

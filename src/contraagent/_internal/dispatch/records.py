@@ -216,6 +216,10 @@ class Hop(RecordModel):
     #: How many of the hop's launch rounds reported no cost (an unknown cost); 0 when `cost_usd`
     #: is what the hop cost.
     cost_unknown: int = 0
+    #: What the coding agent reported the hop's launch would cost at its list prices, in USD,
+    #: on a flat-rate login (its rounds summed): its list-price estimate, never a cost
+    #: (`LaunchResult.list_price_usd`). None on a metered credential, or when none was reported.
+    list_price_usd: float | None = None
     #: This hop's tokens (its rounds, and pool members tried on it, summed); None when it
     #: reported no API call. The attempt's `usage` is every hop's.
     usage: TokenUsage | None = None

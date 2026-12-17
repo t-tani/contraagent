@@ -198,6 +198,23 @@ class PiBackend(OpencodeKeyAccount, Backend):
 
     # --- the account and its usage ---------------------------------------------
 
+    def metered(self, credential: Credential, model: str = "") -> bool:
+        """By the login pi keeps for the model's provider in its agent directory (`auth.json`; a
+        `subscription`'s `config_dir`), which a `subscription` names and `ambient` uses first: an
+        OAuth login (a ChatGPT or Claude subscription) is flat-rate; a stored key, or none
+        (`ambient` then uses a key in the environment, a `subscription` opencode's stored key),
+        is metered. An API key and a gateway are metered. An OpenCode key on a model of
+        `opencode-go` bills the Go subscription: flat-rate. pi reports a list-price cost on an
+        OAuth login too: its list-price estimate."""
+        provider = model_provider(model) or getattr(credential, "provider", "")
+        if opencode_key.go_subscription(credential, provider):
+            return False
+        if not isinstance(credential, (Ambient, Subscription)):
+            return super().metered(credential, model)
+        source = agent_dir.default_source(self._base_env)
+        home = Path(credential.config_dir).expanduser() if isinstance(credential, Subscription) and credential.config_dir else source
+        return (pi_login(home, provider) or {}).get("type") != "oauth"
+
     def billed_key(self, credential: Credential, model: str) -> tuple[str, str]:
         """The OpenCode key a launch of `model` as `credential` bills and its endpoint ('' for
         opencode.ai's), as pi picks it: the binding's key variable, else pi's own login, else

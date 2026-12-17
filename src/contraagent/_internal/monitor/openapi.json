@@ -3111,6 +3111,17 @@
             "title": "Cost Unknown",
             "default": 0
           },
+          "list_price_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "List Price Usd"
+          },
           "usage": {
             "anyOf": [
               {
@@ -3596,6 +3607,17 @@
             "type": "integer",
             "title": "Cost Unknown",
             "default": 0
+          },
+          "list_price_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "List Price Usd"
           },
           "quota": {
             "items": {
@@ -5636,6 +5658,18 @@
             "title": "Cost Unknown",
             "description": "the launch rounds that reported no cost (an unknown cost): with any, `cost_usd` is a lower bound",
             "default": 0
+          },
+          "list_price_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "List Price Usd",
+            "description": "what the run's launches on flat-rate logins would cost at the coding agents' list prices, in USD: their list-price estimate, never part of `cost_usd`; null when none reported one"
           },
           "tokens": {
             "$ref": "#/components/schemas/TokenUsage",

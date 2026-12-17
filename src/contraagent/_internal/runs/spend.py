@@ -30,7 +30,9 @@ another shape is passed over, and its line named (`Spent.unread`).
 
 What launch rounds cost together, over the rounds of a hop, the hops of an attempt, the attempts
 of a task and the tasks of a run, is a `CostTotal`: the costs reported, summed, and how many
-rounds reported none. The journal's rows and the monitor's totals hold one.
+rounds reported none. The journal's rows and the monitor's totals hold one. Beside it they hold
+the list-price estimates of launches on flat-rate logins, summed apart (`add_estimates`): no
+cost and no part of a cap.
 
 `lean/Contraagent/Runs/Spend.lean` describes this module.
 """
@@ -94,6 +96,20 @@ class CostTotal:
     def fields(self) -> dict[str, Any]:
         """The total as a record holds it: `cost_usd`, rounded to 6 places, and `cost_unknown`."""
         return {"cost_usd": round(self.cost, 6) if self.cost is not None else None, "cost_unknown": self.unknown}
+
+
+def add_estimates(a: float | None, b: float | None) -> float | None:
+    """Two list-price estimates together (`LaunchResult.list_price_usd`): the amounts reported,
+    summed; None when neither part reported one. An estimate is what a launch on a flat-rate
+    login would have cost at its coding agent's list prices, never a cost: no cap counts it."""
+    known = [x for x in (a, b) if x is not None]
+    return round(sum(known), 6) if known else None
+
+
+def estimate_of(record: Mapping[str, Any]) -> float | None:
+    """The list-price estimate a record holds as `list_price_usd` (a journal row, a hop, a
+    launch's row): an amount that is no finite number of 0 or more is none."""
+    return _amount(record.get("list_price_usd"))
 
 
 class Spent(NamedTuple):

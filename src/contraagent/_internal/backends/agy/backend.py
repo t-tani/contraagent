@@ -335,6 +335,19 @@ class AgyBackend(ResumeById, Backend):
             case _:
                 raise CredentialError(f"agy cannot use {c.type} credentials")
 
+    def metered(self, credential: Credential, model: str = "") -> bool:
+        """agy's Google login (`subscription`) is flat-rate; a Gemini API key is metered.
+        `ambient` is the Google login, unless agy's own settings (`settings.json` in its data
+        directory) name the Gemini API (`modelProvider` `gemini`): metered. agy reports no
+        cost: a launch on its Google login costs 0, and has no list-price estimate."""
+        if not isinstance(credential, Ambient):
+            return super().metered(credential, model)
+        try:
+            settings = json.loads((self._data_dir() / "settings.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return isinstance(settings, dict) and settings.get("modelProvider") == "gemini"
+
     def env(self, launch: Launch) -> dict[str, str]:
         """The child environment (`child_env`): the parent's minus the parent-session
         variables, no self-update, and `launch.env`; for any credential but `ambient`, every

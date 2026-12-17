@@ -36,10 +36,19 @@ held none, and the task the same where the task's spend cap gave the cost cap
 (`Spend.settle`). What a launch reports it cost holds what its coding agent's subagents cost: the
 launch's own cost and each subagent's, not known when any of them is not (`withChildren`).
 
+A cost here is money: what the launch's credential is charged. On a metered credential (an API
+key, a gateway, a cloud account; `Backend.metered`) it is what the coding agent reports. A launch
+on a flat-rate login (a subscription) is charged nothing for a call, so the code reports a cost
+of 0 for it whatever its coding agent reports, and keeps the agent's amount apart as its
+list-price estimate, which is no cost and which this description does not hold. Such a round is
+a round of this description that needs 0 and reports, and truly costs, 0: the code reserves 0
+for it and runs it under no cost cap rather than a cap of 0, which changes nothing here, for a
+cost cap bounds money and the round spends none.
+
 Left out: everything else of a launch (its command, its other limits and its transcript),
 how a launch's cost is read from its coding agent's output and which costs are not known (a
-route whose coding agent never reports a cost is refused for a kind with a spend cap, and for
-every kind of a run with a run spend cap, before anything launches), the threads that share a
+metered route whose coding agent never reports a cost is refused for a kind with a spend cap, and
+for every kind of a run with a run spend cap, before anything launches), the threads that share a
 `RunSpend` (each call is one step), and how long a waiting launch waits.
 -/
 

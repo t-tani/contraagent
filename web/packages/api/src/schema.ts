@@ -1551,6 +1551,8 @@ export type components = {
              * @default 0
              */
             cost_unknown?: number;
+            /** List Price Usd */
+            list_price_usd?: number | null;
             usage?: components["schemas"]["TokenUsage"] | null;
             /** Other Models */
             other_models?: {
@@ -1804,6 +1806,8 @@ export type components = {
              * @default 0
              */
             cost_unknown?: number;
+            /** List Price Usd */
+            list_price_usd?: number | null;
             /** Quota */
             quota?: components["schemas"]["QuotaReading"][];
             /** Web Queries */
@@ -2868,6 +2872,11 @@ export type components = {
              * @default 0
              */
             cost_unknown?: number;
+            /**
+             * List Price Usd
+             * @description what the run's launches on flat-rate logins would cost at the coding agents' list prices, in USD: their list-price estimate, never part of `cost_usd`; null when none reported one
+             */
+            list_price_usd?: number | null;
             /** @description tokens of every attempt, summed */
             tokens: components["schemas"]["TokenUsage"];
             /**

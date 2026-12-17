@@ -822,14 +822,16 @@ def test_routing_refuses_a_coding_agent_that_reports_no_cost_for_every_kind_unde
     RoutingPlan.build(unchecked, ["w"], backends, declared=declared)  # no cap: every hop is fine
 
 
-def test_routing_refuses_a_route_that_reports_a_cost_of_0_for_every_kind_under_a_run_spend_cap(tmp_path):
-    """opencode on a model its catalogue prices at 0 for the credential's login (`priced_by_login`):
+def test_routing_refuses_a_metered_route_that_reports_a_cost_of_0_for_every_kind_under_a_run_spend_cap(tmp_path):
+    """opencode on a model its catalogue prices at 0 for the key it stores (`priced_by_login`):
     the kind's own route, and the route of a task call that names such a credential."""
-    backend, _ = priced_by_login(tmp_path)
+    backend, _ = priced_by_login(tmp_path, stored="api")
     credentials = {"key": {"type": "api_key", "provider": "openai", "key": "env:K"}}
     defaults = {"agent": "opencode", "model": "openai/gpt-5.6-luna", "max_run_spend_usd": 5}
     declared = {"w": {**BUDGET, "max_budget_usd": 1}}
-    refusal = f"the run caps its spend (max_run_spend_usd 5), and {ZERO_COST}"
+    refusal = (
+        f"the run caps its spend (max_run_spend_usd 5), and {ZERO_COST}; ambient is charged for each call, so what a call cost is not known"
+    )
     ambient = PipelineConfig({"defaults": defaults, "credentials": credentials})
     with pytest.raises(RoutingError) as raised:
         RoutingPlan.build(ambient, ["w"], {"opencode": backend}, declared=declared)
@@ -840,8 +842,49 @@ def test_routing_refuses_a_route_that_reports_a_cost_of_0_for_every_kind_under_a
     assert plan.call_problems("w", "ambient") == [f"hop 1/1 opencode/openai/gpt-5.6-luna: {refusal}"]
 
 
-def test_a_kind_with_no_cost_cap_is_refused_under_a_run_spend_cap(tmp_path):
-    with pytest.raises(RoutingError, match="kind w has neither max_spend_usd nor max_budget_usd") as raised:
+#: A config whose kinds run on a subscription: a flat-rate login, charged no money for a call.
+FLAT = {"credentials": {"plan": {"type": "subscription"}}, "defaults": {"credential": "plan"}}
+
+
+@pytest.mark.parametrize("cap", [{"max_budget_usd": 0.5}, {"max_spend_usd": 0.5}, {}])
+def test_a_kind_on_a_flat_rate_login_runs_under_every_money_cap_and_its_spend_stays_0(tmp_path, cap):
+    """A launch on a subscription costs 0: under a run spend cap, a kind with a cost cap, a spend
+    cap or neither is accepted; its round reserves 0 and runs under no cost cap; what the coding
+    agent reported, more than every cap, is its list-price estimate, apart from the cost."""
+    stub = StubAgent({"count": writes({"n": 1}, cost_usd=2.0)})
+    report = pipeline(tmp_path, stub, FLAT, max_run_spend_usd=1).run(lambda: count(**cap)("a"), run_id="r")
+    assert report.ok
+    (launch,) = stub.launches
+    assert launch.launch.limits.max_budget_usd is None and "may spend at most" not in launch.launch.prompt
+    (row,) = journal(report)
+    assert (row["cost_usd"], row["cost_unknown"], row["list_price_usd"]) == (0.0, 0, 2.0)
+    assert (row["hops"][0]["cost_usd"], row["hops"][0]["list_price_usd"]) == (0.0, 2.0)
+    assert (report.summary["run_spent_usd"], report.summary["cost_usd"], report.summary["list_price_usd"]) == (0.0, 0.0, 2.0)
+    rows = [json.loads(line) for line in (report.run_dir / "spend.jsonl").read_text().splitlines()]
+    assert [(r.get("reserved"), r.get("charged")) for r in rows] == [(0.0, None), (None, 0.0)]
+    (launched,) = [json.loads(line) for line in (report.run_dir / "launches.jsonl").read_text().splitlines()]
+    assert (launched["cost_usd"], launched["list_price_usd"]) == (0.0, 2.0)
+    assert Monitor(tmp_path / "runs").runs()[0]["list_price_usd"] == 2.0
+
+
+def test_a_kind_whose_hops_are_metered_and_flat_rate_counts_only_the_metered_cost(tmp_path):
+    """A metered hop's 429 fails the task over to a subscription: the run is charged the first
+    hop's cost, and the second's report is its estimate."""
+    stub = StubAgent({"count": [writes(None, stop=Stop.RATE_LIMITED, cost_usd=0.25), writes({"n": 1}, cost_usd=0.75)]})
+    config = {
+        "credentials": FLAT["credentials"],
+        "tasks": {"count": {"fallbacks": [{"agent": "claude", "model": "m", "credential": "plan"}]}},
+    }
+    report = pipeline(tmp_path, stub, config, max_run_spend_usd=1).run(lambda: count(max_budget_usd=0.5)("a"), run_id="r")
+    assert report.ok
+    first, second = (s.launch.limits.max_budget_usd for s in stub.launches)
+    assert first == 0.5 and second is None
+    (row,) = journal(report)
+    assert (row["cost_usd"], row["list_price_usd"]) == (0.25, 0.75) and report.summary["run_spent_usd"] == 0.25
+
+
+def test_a_kind_with_no_cost_cap_is_refused_under_a_run_spend_cap_on_a_metered_route(tmp_path):
+    with pytest.raises(RoutingError, match="w hop 1/1 claude: .* and the kind has neither max_spend_usd nor max_budget_usd") as raised:
         RoutingPlan.build(
             PipelineConfig({"defaults": {"max_run_spend_usd": 5}}), ["w"], {"claude": ClaudeBackend()}, declared={"w": BUDGET}
         )
@@ -855,13 +898,13 @@ def test_a_kind_with_no_cost_cap_is_refused_under_a_run_spend_cap(tmp_path):
     task = count()
     stub = StubAgent()
     report = Pipeline(PipelineConfig({}), backends=stub.backends(), cwd=tmp_path, max_run_spend_usd=5).check(lambda: task("a"))
-    assert not report.ok and any("kind count has neither max_spend_usd nor max_budget_usd" in e for e in report.errors)
+    assert not report.ok and any("count hop 1/1" in e and "neither max_spend_usd nor max_budget_usd" in e for e in report.errors)
     assert (
         Pipeline(PipelineConfig({}), backends=stub.backends(), cwd=tmp_path, max_run_spend_usd=5)
         .check(lambda: count(max_budget_usd=1)("a"))
         .ok
     )
-    with pytest.raises(RoutingError, match="kind count has neither"):
+    with pytest.raises(RoutingError, match="count hop 1/1 .* neither max_spend_usd nor max_budget_usd"):
         Pipeline(PipelineConfig({}), backends=stub.backends(), runs_dir=tmp_path / "runs", cwd=tmp_path, max_run_spend_usd=5).run(
             lambda: task("a"), run_id="r"
         )

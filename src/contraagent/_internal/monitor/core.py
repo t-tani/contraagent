@@ -59,7 +59,7 @@ from contraagent._internal.runs.liveness import Liveness, StaticLiveness
 from contraagent._internal.runs.names import BadName, check_name
 from contraagent._internal.runs.procs import ProcLiveness
 from contraagent._internal.runs.source import PAGE_BYTES, DirectorySource, LogPosition, RunFile, RunSource
-from contraagent._internal.runs.spend import CostTotal
+from contraagent._internal.runs.spend import CostTotal, add_estimates, estimate_of
 from contraagent._internal.runs.times import now, parse_iso
 
 
@@ -475,6 +475,7 @@ class Monitor:
         info = self.source.info(run) or {}
         n = ok = partial = not_run = 0
         cost = CostTotal()
+        estimate: float | None = None
         tokens = dict.fromkeys(TOKENS, 0)
         readings: list[dict[str, Any]] = []
         wall = 0.0
@@ -489,6 +490,7 @@ class Monitor:
             ok += bool(e.get("ok")) and e.get("stop") != "partial"
             not_run += e.get("stop") in ("invalid_input", "skipped")
             cost += CostTotal.read(e)
+            estimate = add_estimates(estimate, estimate_of(e))
             readings += [q for q in e.get("quota") or [] if isinstance(q, dict)]
             add_tokens(tokens, e.get("usage"))
             wall += float(e.get("wall_s") or 0)
@@ -512,6 +514,7 @@ class Monitor:
             "not_run": not_run,
             "tasks": self._task_counts(run, live=live, watched=watched),
             **cost.fields(),
+            "list_price_usd": estimate,
             "tokens": tokens,
             **_first_last(readings),
             "wall_s": round(wall),

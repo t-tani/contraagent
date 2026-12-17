@@ -1082,6 +1082,9 @@ class ReplayAgent(Backend):
     def zero_cost_problem(self, credential: Credential, model: str) -> str | None:
         return self.real.zero_cost_problem(credential, model) if self.real is not None else None
 
+    def metered(self, credential: Credential, model: str = "") -> bool:
+        return self.real.metered(credential, model) if self.real is not None else super().metered(credential, model)
+
     def catalogue(self) -> set[str] | None:
         return self.real.catalogue() if self.real is not None else None
 

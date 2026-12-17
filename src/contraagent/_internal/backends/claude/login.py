@@ -25,6 +25,30 @@ def login_account(config_dir: str | None) -> str:
     return account_digest(ACCOUNT_UUID, str(found.get("accountUuid") or "")) if isinstance(found, dict) else ""
 
 
+def subscription_login(config_dir: str | None, home: str | None = None) -> bool:
+    """Whether the /login in `config_dir` (None: `~/.claude`, and `~/.claude.json` beside it) is
+    a Claude subscription's, which is charged no money for a call: its `.credentials.json`
+    holds a `claudeAiOauth` login that names a `subscriptionType` or may call models
+    (`user:inference` in its `scopes`), or, where that file is not kept (macOS keeps the tokens
+    in its keychain), its `.claude.json` names an `oauthAccount` billed as a subscription
+    (`billingType`). False with no login, and for a Console login, which bills an API key.
+    `home`: the home directory (None: this user's)."""
+    base = Path(home) if home else Path.home()
+    tokens = (Path(config_dir) if config_dir else base / ".claude") / CREDENTIALS
+    try:
+        oauth = json.loads(tokens.read_text(encoding="utf-8")).get("claudeAiOauth")
+    except (OSError, ValueError, AttributeError):
+        oauth = None
+    if isinstance(oauth, dict) and (oauth.get("subscriptionType") or "user:inference" in (oauth.get("scopes") or [])):
+        return True
+    path = Path(config_dir) / ".claude.json" if config_dir else base / ".claude.json"
+    try:
+        account = json.loads(path.read_text(encoding="utf-8")).get("oauthAccount")
+    except (OSError, ValueError, AttributeError):
+        return False
+    return isinstance(account, dict) and "subscription" in str(account.get("billingType") or "")
+
+
 def read_credentials(data: bytes) -> Login | None:
     """What a `.credentials.json` names: the account of its `claudeAiOauth` (its `accountUuid`,
     None when it holds none) and its `expiresAt`, which a refresh moves on. None when `data` is not

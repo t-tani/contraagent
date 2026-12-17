@@ -88,9 +88,12 @@ Each assumption is named once, and a theorem takes, besides the state of a run, 
   gives it from these, and `cancel_stopped` takes it. `resume_waits_lost` takes the same play of
   the worker's host and `LeaseFacts`; across the two processes of a run, the run's clock is the
   wall clock, which the times of an in-flight marker are of.
-- `ReportsTrue`: a coding agent that reports a cost reports what its session truly cost. Over the
-  spend log it is `Spends` (`Runs/Spend/Charges.lean`): each round that reported a cost cost that,
-  and each round whose cost was not known cost at most its reservation and `δ`.
+- `ReportsTrue`: a cost that a launch reports is the true money its credential was charged. On a
+  metered credential that is what its coding agent reports; on a flat-rate login the code reports
+  0, which is what a subscription is charged for a call, and keeps what the agent reported at list
+  prices apart as an estimate, no cost (`Backends/Launch.lean`). Over the spend log it is `Spends`
+  (`Runs/Spend/Charges.lean`): each round that reported a cost was charged that, and each round
+  whose cost was not known was charged at most its reservation and `δ`.
 - `FlowDecides`: flow code decides by what it read. A flow call that read the same items asks the
   same of the run in the same order, so when it asks an `Arrivals` that follows its record for its
   next item, it has added the source of the record's next item, as the invocation that recorded it
@@ -151,8 +154,9 @@ namespace Contraagent
 def IdsApart (ids : List Task) : Prop :=
   (ids.map (·.id)).Nodup
 
-/-- A coding agent that reports a cost reports what its session truly cost: `reported`, when it is a
-cost, is `truth`. -/
+/-- A launch that reports a cost reports the true money its credential was charged for its session:
+`reported`, when it is a cost, is `truth`. On a flat-rate login that is 0, whatever the coding agent
+reports at list prices (`Backend.metered`). -/
 def ReportsTrue (reported : Option Cost) (truth : Cost) : Prop :=
   ∀ cost, reported = some cost → cost = truth
 

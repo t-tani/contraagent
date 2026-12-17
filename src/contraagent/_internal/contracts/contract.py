@@ -57,7 +57,7 @@ from contraagent._internal.dispatch.task import kind_name
 from contraagent._internal.platform import envvars
 from contraagent._internal.runs import failures, layout
 from contraagent._internal.runs.files import write_document
-from contraagent._internal.runs.spend import CostTotal
+from contraagent._internal.runs.spend import CostTotal, add_estimates
 
 _logger = logging.getLogger(__name__)
 
@@ -595,8 +595,8 @@ def fold_spend(total: LaunchResult | None, nxt: LaunchResult, *, resumed: bool =
     launch's when that one reports none on the same model).
 
     `resumed`: `nxt` resumed `total`'s session (a correction round), else it is a session of its
-    own (a failover hop, a pool member). The costs (and `other_models`) add up, but a resumed launch whose
-    coding agent reports the session's cost so far (`session_total`,
+    own (a failover hop, a pool member). The costs, the list-price estimates (and `other_models`) add up,
+    but a resumed launch whose coding agent reports the session's cost so far (`session_total`,
     `Backend.cost_is_session_total`) already holds the earlier rounds', so it stands. The rounds
     whose cost is not known add up (`cost_unknown`): a total with one is a lower bound
     (`runs.spend.CostTotal`), and a session's cost so far stands for no earlier round whose cost
@@ -610,6 +610,8 @@ def fold_spend(total: LaunchResult | None, nxt: LaunchResult, *, resumed: bool =
         so_far = CostTotal(None, total.cost_unknown)  # the session's cost so far holds the known part
     both = so_far + CostTotal(nxt.cost_usd, nxt.cost_unknown)
     nxt.cost_usd, nxt.cost_unknown = both.cost, both.unknown
+    if not (resumed and session_total and nxt.list_price_usd is not None):
+        nxt.list_price_usd = add_estimates(total.list_price_usd, nxt.list_price_usd)
     if resumed and total.num_turns is not None:
         nxt.num_turns = total.num_turns + (nxt.num_turns or 0)
     if not (resumed and session_total and nxt.other_models):
@@ -777,7 +779,7 @@ def run_checked(
     if going_on is not None:
         return _going_on(backend, going_on, prompt, contracts, max_corrections, partial_on, max_continuations, spend, told, asked)
     if not contracts and not max_continuations and asked is None:
-        limits = spend.reserve(launch.limits, stop_requested)
+        limits = spend.reserve(launch.limits, stop_requested, metered=backend.metered(launch.credential, launch.model))
         if limits is None:
             raise NotReserved(launch.label)
         once = dataclasses.replace(launch, limits=limits, prompt=_with_cost(launch.prompt, limits, cost_words))
@@ -878,6 +880,7 @@ def _loop(
     prompt: str = "",
 ) -> CheckedLaunch:
     unlaunched = ""  # why the next round did not launch (`CheckedLaunch.unlaunched`)
+    metered = backend.metered(launch.credential, launch.model)  # a flat-rate login reserves 0 and runs under no cost cap
 
     def resumed(prompt: str, first: bool = False) -> Launch | None:
         """The next round of the session, its prompt after what it is told, under the budget
@@ -891,7 +894,7 @@ def _loop(
         if nxt is None:
             return None
         try:
-            limits = spend.reserve(own_limits, stop_requested)
+            limits = spend.reserve(own_limits, stop_requested, metered=metered)
         except SpendNotRecorded as exc:
             if first:
                 raise
@@ -923,7 +926,7 @@ def _loop(
     costs: list[float | None] = []  # each round's own cost
     if going_on is None:
         own_limits = launch.limits
-        first = spend.reserve(own_limits, stop_requested)
+        first = spend.reserve(own_limits, stop_requested, metered=metered)
         if first is None:
             raise NotReserved(launch.label)
         launch = dataclasses.replace(launch, limits=first, prompt=_with_cost(launch.prompt, first, cost_words))

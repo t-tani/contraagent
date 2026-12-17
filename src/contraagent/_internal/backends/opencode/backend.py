@@ -413,6 +413,19 @@ class OpencodeBackend(OpencodeKeyAccount, Backend):
 
     # --- the account and its usage ---------------------------------------------
 
+    def metered(self, credential: Credential, model: str = "") -> bool:
+        """By the login opencode stores for the model's provider (`auth.json` in its data
+        directory), which a `subscription` names and `ambient` uses first: an OAuth login (the
+        ChatGPT login of `openai`) is flat-rate; a stored key (`api`), or none (`ambient` then
+        uses a key in the environment), is metered. An API key and a gateway are metered. An
+        OpenCode key on a model of `opencode-go` bills the Go subscription: flat-rate."""
+        provider = model_provider(model) or getattr(credential, "provider", "")
+        if opencode_key.go_subscription(credential, provider):
+            return False
+        if not isinstance(credential, (Ambient, Subscription)):
+            return super().metered(credential, model)
+        return (opencode_key.stored_login(provider, self._base_env) or {}).get("type") != "oauth"
+
     def billed_key(self, credential: Credential, model: str) -> tuple[str, str]:
         """The OpenCode key a launch of `model` as `credential` bills, and the endpoint it
         goes to ('' for opencode.ai's), as opencode picks it: the credential's own key, else
@@ -471,8 +484,9 @@ class OpencodeBackend(OpencodeKeyAccount, Backend):
         """opencode reports what each call cost at the prices of its model catalogue (`cost` in
         `opencode models --verbose`), so on a model the catalogue prices at 0 every call reports
         a cost of 0. The prices depend on the login: with a ChatGPT login of the `openai`
-        provider, opencode prices each OpenAI model at 0, and with an OpenAI key at its list
-        price; a gateway's model of a provider opencode does not know has no price, so 0 too.
+        provider, opencode prices each OpenAI model at 0 (a flat-rate login, `metered`, which is
+        not asked), and with an OpenAI key at its list price; a gateway's model of a provider
+        opencode does not know has no price, so 0 too, and so has a free model of a key.
         The catalogue is read as a launch as `credential` reads it, with the config and the
         stored logins of its binding (`bind_credential`): once for each binding, kept for the
         backend's life, and for a binding that adds nothing (`ambient`, an OAuth login) the

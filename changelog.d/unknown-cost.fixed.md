@@ -1,8 +1,8 @@
-A launch round whose coding agent reported no cost has an unknown cost, not a cost of 0: a Claude
-Code launch killed before its `result`, a crash that reports 0, a model that Claude Code cannot
-price (`costBasis: unknown`), an opencode, pi or omp call that reports a cost of 0 for tokens it used
-or `tokensMissing`, a subagent whose spend the coding agent's output does not show, and every Codex
-and agy launch. A spend cap charges such a round the cost cap it ran under and the run spend cap
+A launch round on a metered credential whose coding agent reported no cost has an unknown cost,
+not a cost of 0: a Claude Code launch killed before its `result`, a crash that reports 0, a model
+that Claude Code cannot price (`costBasis: unknown`), an opencode, pi or omp call that reports a cost
+of 0 for tokens it used or `tokensMissing`, a subagent whose spend the coding agent's output does not
+show, and every Codex and agy launch on a key. A round on a flat-rate login costs 0. A spend cap charges such a round the cost cap it ran under and the run spend cap
 its reservation; a killed Claude Code launch was charged 0. Its `charged` row in `spend.jsonl` says
 `"unknown": true`, as do the rows a resume writes for the launches an earlier invocation's end cut.
 A launch that started no process (the run is stopping, its task was cancelled, or its command

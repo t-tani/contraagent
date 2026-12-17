@@ -26,9 +26,9 @@ and `[defaults]` refuses it.
 
 Refused before anything launches: a kind with no turn or time budget anywhere,
 an effort the coding agent's CLI does not accept, an unknown agent in a chain,
-under a [spend cap or a run spend cap](#budgets) a hop on a coding agent that reports no cost
-or a hop that reports a cost of 0 for every call, under a run spend cap a kind with no cost
-cap, and any credential problem (below). A `[tasks.<name>]` table that names no task
+under a [spend cap or a run spend cap](#budgets) a hop on a metered credential whose coding
+agent reports no cost or a cost of 0 for every call, under a run spend cap a metered hop of a
+kind with no cost cap, and any credential problem (below). A `[tasks.<name>]` table that names no task
 of the flow is reported, not fatal: one config file often serves several flows,
 but it may be a typo.
 
@@ -44,14 +44,35 @@ anything launches.
 ## Budgets
 
 `max_turns` and `timeout_s` are required for every kind; `timeout_s` is a number of
-seconds above 0, so every launch has a deadline. `max_budget_usd` caps
-a launch's cost as the coding agent reports it: Claude Code enforces it itself;
-on omp, opencode and pi contraagent sums the cost the agent reports for each API
+seconds above 0, so every launch has a deadline.
+
+The caps of money (`max_budget_usd`, `max_spend_usd` and `max_run_spend_usd`) count a
+launch's cost: the money its credential is charged. A **metered** credential is charged for
+each call: an `api_key`, a `gateway`, `bedrock`, `vertex`, and `ambient` when the coding agent
+finds a key. A launch on one costs what its coding agent reports. A **flat-rate** login is
+charged no money for a call: a `subscription`, Claude Code's `oauth_token`, and `ambient` when
+the coding agent finds a login. A launch on one costs 0. It runs under no cost cap, its round
+reserves 0 of a run spend cap, and no cap of money refuses its hop; the
+[quota caps](#quota-caps) bound how much of the subscription a run uses. Claude Code, omp and
+pi still report what such a launch would cost at their list prices. contraagent keeps that
+amount as the launch's list-price estimate (`list_price_usd` on the hop, the journal row and
+the launch row, summed in `RunReport.summary`), never as its cost, and the monitor shows it
+apart from the cost. Each coding agent tells which kind a credential is from what it finds on
+the host, as it does at a launch (`Backend.metered`). For `ambient`, Claude Code looks for a
+cloud provider, a gateway or an API key in its variables, then a subscription's /login; Codex
+reads the mode of its `auth.json`; opencode, pi and omp read the login they store for the
+model's provider, which is flat-rate when it is an OAuth login; agy uses its Google login
+unless its settings name the Gemini API. A credential it cannot tell is metered. An OpenCode
+key bills a model of `opencode-go` to the Go subscription, flat-rate, whose usage windows
+contraagent reads as a quota, and a model of OpenCode Zen (`opencode`) as it goes, metered.
+
+`max_budget_usd` caps a launch's cost as the coding agent reports it: Claude Code enforces it
+itself; on omp, opencode and pi contraagent sums the cost the agent reports for each API
 call and ends the launch (`budget`) once it passes the cap. Under the cap, contraagent also
 ends a launch (`budget`) the moment the agent shows spend whose cost is not known. Codex and agy
-report no cost, so the cap does not hold there. A hop that reports a cost of 0 for every call,
-or a Claude Code model that is not one of Claude's, is refused under the cap, which a paragraph
-below explains. [Coding agents](agents.md) has each agent's
+report no cost, so the cap does not hold there on a metered credential. A metered hop that
+reports a cost of 0 for every call, or a Claude Code model that is not one of Claude's, is
+refused under the cap, which a paragraph below explains. [Coding agents](agents.md) has each agent's
 budgets in one table. Every key: the reference at the end.
 
 `max_spend_usd` (in a task table or `agent_task(...)`) caps what one task's launches cost
@@ -66,9 +87,9 @@ launch goes past its cost cap, and a task past its spend cap, by at most what on
 of the launch's own model costs, or what one subagent that the launch waits for costs, whose
 cost comes as that subagent ends. Codex and agy
 report no cost, so a kind with a `max_spend_usd` is refused before anything launches
-when a hop of its chain runs on one of them. A hop whose calls report a cost of 0 for every
-call, or whose model Claude Code has no price for, is refused under a `max_spend_usd` or a
-`max_budget_usd`. A coding agent that reports a cost may still report none for one round: a
+when a hop of its chain runs on one of them with a metered credential. A metered hop whose
+calls report a cost of 0 for every call, or whose model Claude Code has no price for, is
+refused under a `max_spend_usd` or a `max_budget_usd`. A coding agent that reports a cost may still report none for one round: a
 round killed or crashed before its agent reported, a model with no price, or a subagent that
 runs on in the background or whose spend the agent's output does not show. That round's cost
 is [unknown](concepts.md), not 0, the launch ends there when it runs under a cost cap, and the
@@ -126,18 +147,24 @@ another (`--resume-from`) is a new run, and its spend starts from nothing. `RunR
 holds what the run spent (`run_spent_usd`) and its cap (`max_run_spend_usd`), and the monitor
 shows both on the run's page.
 
-A run spend cap needs a cost cap on every kind, and a cost on every launch. A kind with
-neither `max_spend_usd` nor `max_budget_usd` is refused before anything launches, and
-`contraagent check` reports it: each round of it would reserve all that the run has left,
-so the run's launches would run one at a time. Codex and agy report no cost, so under a run
-spend cap a hop on one of them is refused for every kind, and so is a hop that reports a cost
-of 0 for every call. Each session's first prompt says
+A run spend cap needs a cost cap on every kind that runs on a metered credential, and a cost
+on every metered launch. A metered hop of a kind with neither `max_spend_usd` nor
+`max_budget_usd` is refused before anything launches, and `contraagent check` reports it: each
+round on it would reserve all that the run has left, so the run's launches would run one at a
+time. Codex and agy report no cost, so under a run spend cap a metered hop on one of them is
+refused for every kind, and so is a metered hop that reports a cost of 0 for every call. A
+hop on a flat-rate login is refused for none of these: its rounds cost 0 and reserve 0. They
+still launch only while the run has something left of its cap, as any round does. Each session's first prompt says
 what the session may spend, when its launch has a cost cap.
 
-A cost cap counts the cost that the coding agent reports, so a hop that reports a cost of 0
-for every call is refused before anything launches for a kind with a `max_spend_usd` or a
-`max_budget_usd`, and for every kind under a run spend cap: each of its calls has an unknown
-cost, so a launch under a cost cap would end at its first call. So is a hop of Claude Code whose
+On a metered credential a cost cap counts the cost that the coding agent reports, so a hop
+that reports a cost of 0 for every call is refused before anything launches for a kind with a
+`max_spend_usd` or a `max_budget_usd`, and for every kind under a run spend cap: the
+credential is charged for each call, so a cost of 0 for the tokens a call used is not what it
+cost. Each of its calls has an unknown cost, so a launch under a cost cap would end at its
+first call. contraagent does not price the tokens itself: that would count money that was
+never paid, or miss money that was. On a flat-rate login the same hop costs 0, and no cap
+refuses it. So is a hop of Claude Code whose
 model is not one of Claude's, `model` itself or the one an alias points to
 (`ANTHROPIC_DEFAULT_SONNET_MODEL`, ...): Claude Code's price table may not know it, and Claude
 Code says so only as the launch ends. `contraagent check` reports the refusal
@@ -145,11 +172,13 @@ Code says so only as the launch ends. `contraagent check` reports the refusal
 openai/gpt-5.6-luna as credential ambient: ...`). opencode reports what each call cost at the
 prices of its model catalogue (`opencode models --verbose`), which contraagent reads as a
 launch with the hop's credential reads it. With a ChatGPT login of the `openai` provider, the
-catalogue prices every OpenAI model at 0, so the hop is refused under a spend cap with the
-`ambient` credential and with a `subscription` credential of that login. With an OpenAI key
-(`api_key`) it prices them at their list prices, and the hop is accepted. The catalogue also
-prices opencode's free models at 0, and a model of a gateway whose provider opencode does not
-know. pi with the same ChatGPT login, Claude Code and omp report the models' list prices.
+catalogue prices every OpenAI model at 0; the login is flat-rate, so the hop costs 0 and runs
+under any cap of money, with the `ambient` credential and with a `subscription` credential of
+that login. With an OpenAI key (`api_key`) it prices them at their list prices, and the hop
+is accepted. The catalogue also prices opencode's free models at 0, and a model of a gateway
+whose provider opencode does not know: on a key or a gateway, such a hop is refused under a
+cap. pi with the same ChatGPT login, Claude Code on a subscription and omp on a login report
+the models' list prices, which are the launch's list-price estimate.
 
 A model of Claude's that is newer than the price table of the Claude Code CLI that runs it is
 not refused before it launches: its name is one of Claude's, and Claude Code says that it has

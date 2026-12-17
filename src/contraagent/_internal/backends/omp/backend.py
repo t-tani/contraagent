@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import json
 import shutil
+import sqlite3
 import subprocess
 import threading
+from contextlib import closing
 from pathlib import Path
 from types import ModuleType
 
@@ -182,6 +184,28 @@ def dotenv_credentials(env: dict[str, str], args: tuple[str, ...], cwd: Path, na
             if wanted and value and not env.get(name) and name not in found:
                 found[name] = f
     return found
+
+
+def stored_login_type(env: dict[str, str], provider: str) -> str | None:
+    """The type of the login omp keeps for `provider` in its default profile (`auth_credentials`
+    of `agent.db` in its agent directory), the first one not disabled: `oauth` for a
+    subscription's login, else the type omp names; None when it keeps none or the store cannot
+    be read."""
+    home = Path(env.get("HOME") or Path.home())
+    root = home / (env.get("PI_CONFIG_DIR") or ".omp")
+    agent = Path(env["PI_CODING_AGENT_DIR"]).expanduser() if env.get("PI_CODING_AGENT_DIR") else root / "agent"
+    store = agent / "agent.db"
+    if not store.is_file():
+        return None
+    try:
+        with closing(sqlite3.connect(f"{store.resolve().as_uri()}?mode=ro", uri=True, timeout=2.0)) as db:
+            row = db.execute(
+                "SELECT credential_type FROM auth_credentials WHERE provider = ? AND disabled_cause IS NULL ORDER BY id LIMIT 1",
+                (provider,),
+            ).fetchone()
+    except sqlite3.Error:
+        return None
+    return str(row[0]) if row else None
 
 
 def plugin_extension_args(plugin_dirs) -> list[str]:
@@ -382,6 +406,31 @@ class OmpBackend(Backend):
             account = reading.account or opencode_key.account_of_key(self._opencode_key(binding, env, cwd))
             reading = reading.model_copy(update={"account": account})
         return reading
+
+    def metered(self, credential: Credential, model: str = "") -> bool:
+        """A `subscription` (a login stored in an omp profile) and an `oauth_token` are flat-rate;
+        an API key and a gateway are metered. `ambient` is what omp picks for the model's
+        provider, as it does in this process's current directory: for `anthropic`,
+        `ANTHROPIC_OAUTH_TOKEN` (a subscription's token) first; a key in the environment or in a
+        `.env` file omp reads (`dotenv_credentials`) is metered; else the login stored in its
+        default profile (`stored_login_type`) is flat-rate when it is an OAuth login; else
+        metered. An OpenCode key on a model of `opencode-go` bills the Go subscription:
+        flat-rate. omp reports a list-price cost on an OAuth login too: its list-price estimate."""
+        provider = model_provider(model)
+        if opencode_key.go_subscription(credential, provider):
+            return False
+        if not isinstance(credential, Ambient) or not provider:
+            return super().metered(credential, model)
+        env = self._base_env
+        token = "ANTHROPIC_OAUTH_TOKEN" if provider == "anthropic" else ""
+        keys = {provider_key_env(provider), *(("ANTHROPIC_API_KEY",) if provider == "anthropic" else ())}
+        found = {n for n in (token, *keys) if n and env.get(n)}
+        found |= set(dotenv_credentials(env, (), Path.cwd(), frozenset(n for n in (token, *keys) if n)))
+        if token in found:
+            return False
+        if found & keys:
+            return True
+        return stored_login_type(env, provider) != "oauth"
 
     def account(self, credential: Credential, model: str = "") -> str:
         """The account omp's usage report names for the model's provider (`metadata.accountId`,

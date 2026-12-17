@@ -62,7 +62,8 @@ def run(be: PiBackend, tmp_path, **launch):
 def test_a_launch_runs_end_to_end_and_sees_none_of_the_users_pi_setup(tmp_path, home):
     result, argv, env = run(backend(tmp_path, home), tmp_path, model="openai/gpt-5.6-luna", effort="low")
     assert result.stop == Stop.COMPLETED and result.ok and result.result_text == "done" and result.session_id == "s-1"
-    assert result.cost_usd == 0.003 and len(result.usage.calls) == 2
+    # The user's OAuth login is flat-rate: the cost pi reports at list prices is the launch's estimate.
+    assert result.cost_usd == 0.0 and result.list_price_usd == 0.003 and len(result.usage.calls) == 2
     for flag in ("--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-context-files", "--no-approve"):
         assert flag in argv
     assert argv[argv.index("--thinking") + 1] == "low" and argv[argv.index("--model") + 1] == "openai/gpt-5.6-luna"
@@ -187,9 +188,17 @@ def test_a_resumed_launch_opens_its_session_by_id(tmp_path, home, monkeypatch):
     assert argv[argv.index("--session") + 1] == "s-1"
 
 
-def test_a_launch_ends_past_its_cost_cap(tmp_path, home):
-    result, _, _ = run(backend(tmp_path, home), tmp_path, model="openai/m", limits=Limits(timeout_s=30, max_budget_usd=0.0015))
-    assert result.stop == Stop.BUDGET and not result.ok
+def test_a_launch_on_a_key_ends_past_its_cost_cap(tmp_path, home):
+    key = ApiKey(name="k", provider="openai", key="env:K")
+    capped = Limits(timeout_s=30, max_budget_usd=0.0015)
+    result, _, _ = run(backend(tmp_path, home, K="sk-test"), tmp_path, model="openai/m", credential=key, limits=capped)
+    assert result.stop == Stop.BUDGET and not result.ok and result.list_price_usd is None
+
+
+def test_a_launch_on_a_flat_rate_login_runs_under_no_cost_cap_and_costs_0(tmp_path, home):
+    capped = Limits(timeout_s=30, max_budget_usd=0.0015)
+    result, _, _ = run(backend(tmp_path, home), tmp_path, model="openai/m", limits=capped)  # the user's OAuth login
+    assert result.stop == Stop.COMPLETED and result.ok and result.cost_usd == 0.0 and result.list_price_usd == 0.003
 
 
 def test_the_catalogue_is_read_from_the_model_list():

@@ -311,22 +311,6 @@ def build_routers(
     return routers
 
 
-def unbounded_under_run_cap(configs: Mapping[str, KindConfig], run_cap: float) -> list[str]:
-    """Under the run spend cap `run_cap`, one message per kind with neither `max_spend_usd` nor
-    `max_budget_usd`: a launch round of it has no cost cap to reserve, so it would reserve all
-    the run may still spend, and the run's launches would run one at a time."""
-    out = []
-    for kind, rc in configs.items():
-        if rc.max_spend_usd is None and rc.max_budget_usd is None:
-            name = kind_name(kind)
-            out.append(
-                f"kind {name} has neither max_spend_usd nor max_budget_usd, and the run caps its spend (max_run_spend_usd {run_cap:g}): "
-                "each launch round of it would reserve all the run may still spend, so the run's launches would run one at a time; "
-                f"set one in agent_task({name!r}, max_budget_usd=...) or in [tasks.{name}] (contraagent docs routing, Budgets)"
-            )
-    return sorted(out)
-
-
 def check_workers(configs: Mapping[str, Any], workers: Mapping[str, Any], errors: list[str] | None = None) -> None:
     """Each kind's worker is one of `[workers.<name>]`."""
     for kind, rc in configs.items():
@@ -351,10 +335,12 @@ def check_credentials(
     credential must be one the kind may use. With `errors`, every refusal is
     appended there (one per route) instead of the first raised. `cwd` is the directory
     the launches run in (the run's working directory), whose files an agent may read
-    a credential from (omp's `.env`). `run_cap`: the run spend cap (`max_run_spend_usd`),
-    under which a route whose coding agent reports no cost, or a cost of 0 for every call
-    (`Backend.zero_cost_problem`), is refused for every kind; the latter is refused for a kind
-    with a `max_spend_usd` or a `max_budget_usd` too.
+    a credential from (omp's `.env`). `run_cap`: the run spend cap (`max_run_spend_usd`).
+    The money caps refuse only a route on a metered credential (`Backend.metered`;
+    `_money_problem`): under a run spend cap, one whose coding agent reports no cost, or a cost
+    of 0 for every call (`Backend.zero_cost_problem`), or of a kind with no cost cap to reserve,
+    is refused; the second is refused for a kind with a `max_spend_usd` or a `max_budget_usd`
+    too, and the first for a kind with a `max_spend_usd`. A flat-rate login costs 0.
 
     Checked for the primary and for every failover hop: a 429 must never move a
     task onto an identity it is not allowed to run under. For a kind that
@@ -430,9 +416,6 @@ def _route_problem(
         return f"the task has no tools (tools=()), and {route.agent} cannot launch without them and its own system prompt"
     if rc.disallowed_tools and (why := backend.tool_deny_problem(tuple(rc.disallowed_tools))):
         return f"the task denies {', '.join(rc.disallowed_tools)}, and {why}"
-    cap = _spend_cap(rc, run_cap)
-    if cap and not backend.reports_cost:
-        return f"{cap}, and {route.agent} reports no cost to count it by"
     for member in [credentials[m] for m in cred.members] if isinstance(cred, Pool) else [cred]:
         try:
             binding = backend._bind_credential_in(cwd if cwd is not None else Path.cwd(), member, route.model, label="check")
@@ -443,16 +426,44 @@ def _route_problem(
                 f"the task requires {', '.join(rc.requires)}, and {route.agent} cannot guarantee it uses only "
                 f"{member.label}: {binding.isolation}"
             )
-        capped = cap or (f"the task caps a launch's cost (max_budget_usd {rc.max_budget_usd:g})" if rc.max_budget_usd is not None else "")
-        if capped and (why := backend.zero_cost_problem(member, route.model)):
-            return f"{capped}, and {why}"
+        if (why := _money_problem(rc, run_cap, backend, route, member)) is not None:
+            return why
+    return None
+
+
+def _money_problem(rc: KindConfig, run_cap: float | None, backend: Backend, route: Route, member: Credential) -> str | None:
+    """Why the money caps that hold on a task of config `rc`, in a run whose run spend cap is
+    `run_cap`, refuse `route` on credential `member`, or None. Only a metered credential
+    (`Backend.metered`) is refused: a launch on a flat-rate login costs 0, whatever its coding
+    agent reports. On a metered one, a spend cap or a run spend cap needs a coding agent that
+    reports a cost (`Backend.reports_cost`); any money cap, one whose calls do not report a cost
+    of 0 (`Backend.zero_cost_problem`), for such a cost is not known to be what the call was
+    charged; and a run spend cap, a cost cap of the kind's to reserve."""
+    cap = _spend_cap(rc, run_cap)
+    capped = cap or (f"the task caps a launch's cost (max_budget_usd {rc.max_budget_usd:g})" if rc.max_budget_usd is not None else "")
+    if not capped and run_cap is None:
+        return None
+    if not backend.metered(member, route.model):
+        return None
+    charged = f"{member.label} is charged for each call"
+    if cap and not backend.reports_cost:
+        return f"{cap}, and {route.agent} reports no cost to count it by; {charged}"
+    if capped and (why := backend.zero_cost_problem(member, route.model)):
+        return f"{capped}, and {why}; {charged}, so what a call cost is not known"
+    if run_cap is not None and rc.max_spend_usd is None and rc.max_budget_usd is None:
+        return (
+            f"the run caps its spend (max_run_spend_usd {run_cap:g}), and the kind has neither max_spend_usd nor max_budget_usd: "
+            f"{charged}, so each launch round on it would reserve all the run may still spend, and the run's launches would "
+            "run one at a time; set one in agent_task(max_budget_usd=...) or in the kind's [tasks.<kind>] table "
+            "(contraagent docs routing, Budgets)"
+        )
     return None
 
 
 def _spend_cap(rc: KindConfig, run_cap: float | None) -> str:
     """The spend cap that holds on a task of config `rc` in a run whose run spend cap is
     `run_cap`, in words: the task's (`max_spend_usd`), else the run's; '' when neither does. A
-    route that reports no cost, or a cost of 0 for every call, is refused under one."""
+    metered route that reports no cost, or a cost of 0 for every call, is refused under one."""
     if rc.max_spend_usd is not None:
         return f"the task caps its spend (max_spend_usd {rc.max_spend_usd:g})"
     if run_cap is not None:
@@ -514,12 +525,13 @@ class RoutingPlan:
         With `all_kinds` (the default) `kinds` are every kind of the run, and a task
         table naming none of them is logged (`check_task_tables`); False for a plan of
         some kinds only (an async flow creates kinds as it runs).
-        A route whose coding agent reports no cost, or a cost of 0 for every call
-        (`Backend.zero_cost_problem`), is refused for a kind with `max_spend_usd`, and under a run
-        spend cap (`[defaults] max_run_spend_usd`) for every kind; the latter for a kind with a
-        `max_budget_usd` too; under a run spend cap so is a
-        kind with neither `max_spend_usd` nor `max_budget_usd`: each launch round of it would
-        reserve all the run may still spend.
+        On a metered credential (`Backend.metered`), a route whose coding agent reports no
+        cost, or a cost of 0 for every call (`Backend.zero_cost_problem`), is refused for a kind
+        with `max_spend_usd`, and under a run spend cap (`[defaults] max_run_spend_usd`) for
+        every kind; the latter for a kind with a `max_budget_usd` too; under a run spend cap so
+        is a route of a kind with neither `max_spend_usd` nor `max_budget_usd`: each launch
+        round on it would reserve all the run may still spend. A route on a flat-rate login is
+        refused by no money cap: its launches cost 0.
         """
         return cls._build(
             config,
@@ -571,8 +583,6 @@ class RoutingPlan:
             errors += missing_budgets(configs, tables)
         cap = max_run_spend_usd if max_run_spend_usd is not None else defaults.get("max_run_spend_usd")
         run_cap = float(cap) if cap is not None else None
-        if run_cap is not None:
-            errors += unbounded_under_run_cap(configs, run_cap)
         configs = resolve_routing(configs, tables, defaults, backends, overrides, requirements, errors, light=light)
         try:
             check_workers(configs, config.workers(), errors)

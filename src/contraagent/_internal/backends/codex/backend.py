@@ -51,6 +51,7 @@ import os
 import re
 import secrets
 import shutil
+import tomllib
 from pathlib import Path
 from types import ModuleType
 
@@ -394,6 +395,30 @@ class CodexBackend(ResumeById, Backend):
                 return None
         found = installed(self.binary, self._base_env.get("PATH"))
         return Needs(install=found.paths, env=found.env(), names=names, login=login)
+
+    def metered(self, credential: Credential, model: str = "") -> bool:
+        """A ChatGPT login (`subscription`) is flat-rate; an API key and a gateway are metered.
+        `ambient` is what codex picks: `CODEX_API_KEY` or `OPENAI_API_KEY` in the environment is
+        metered; else the `auth.json` of its `CODEX_HOME` is flat-rate when it is a ChatGPT
+        login (`auth_mode` `chatgpt`) and the `config.toml` there names no other model provider
+        (`model_provider`); else (a stored API key, no login) metered. codex reports no cost: a
+        launch on a ChatGPT login costs 0, and has no list-price estimate."""
+        if not isinstance(credential, Ambient):
+            return super().metered(credential, model)
+        if self._base_env.get("CODEX_API_KEY") or self._base_env.get("OPENAI_API_KEY"):
+            return True
+        home = self._login_home(credential)
+        try:
+            mode = json.loads((home / AUTH).read_text(encoding="utf-8")).get("auth_mode")
+        except (OSError, ValueError, AttributeError):
+            return True
+        if mode != "chatgpt":
+            return True
+        try:
+            provider = tomllib.loads((home / "config.toml").read_text(encoding="utf-8")).get("model_provider")
+        except (OSError, ValueError):
+            provider = None
+        return provider not in (None, "openai")
 
     def _login_home(self, c: Subscription | Ambient) -> Path:
         """The `CODEX_HOME` of a login: a subscription's `config_dir`, else the one this host's

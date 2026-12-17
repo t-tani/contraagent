@@ -47,7 +47,7 @@ from pathlib import Path
 from typing import Any
 
 from contraagent._internal.backends.base import Backend, safe_label
-from contraagent._internal.backends.credentials import Credential, CredentialBinding
+from contraagent._internal.backends.credentials import Ambient, Credential, CredentialBinding
 from contraagent._internal.backends.launch import Launch, LaunchResult, Needs, Stop
 from contraagent._internal.backends.transcript import Transcript
 from contraagent._internal.contracts.calls import CallFile
@@ -174,6 +174,11 @@ class RemoteBackend(Backend):
 
     def read_models(self) -> dict[str, int | None] | None:
         return self.inner.models()
+
+    def metered(self, credential: Credential, model: str = "") -> bool:
+        """As `inner` answers, but for `ambient`, the worker's own login or key, which this host
+        cannot read: metered. The worker's launch costs what its own `Backend.run` finds."""
+        return isinstance(credential, Ambient) or self.inner.metered(credential, model)
 
     def confined(self, launch: Launch) -> Needs | None:
         return self.inner.confined(launch)

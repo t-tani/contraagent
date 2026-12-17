@@ -401,11 +401,18 @@ class Spend:
         caps = [c for c in (self.remaining(), own.max_budget_usd) if c is not None]
         return max(0.0, min(caps)) if caps else None
 
-    def reserve(self, own: Limits, stopped: Callable[[], bool] = lambda: False) -> Limits | None:
+    def reserve(self, own: Limits, stopped: Callable[[], bool] = lambda: False, *, metered: bool = True) -> Limits | None:
         """The budget of the next launch round: `limits(own)`, its cost cap lowered to what the
         round reserved of the run spend cap (`RunSpend.reserve`, which may wait). None when the
         round launches nothing: the run spent its run spend cap, or `stopped()` held as the
-        round waited. With no run spend cap nothing is reserved: `limits(own)`."""
+        round waited. With no run spend cap nothing is reserved: `limits(own)`. A round on a
+        flat-rate login (`metered` False, `Backend.metered`) costs 0: it runs under no cost cap
+        and reserves 0, so it launches while the run has something left, as any round does."""
+        if not metered:
+            own = replace(own, max_budget_usd=None)
+            if self.run is None or self.run.cap is None:
+                return own
+            return own if self.run.reserve(self.key, 0.0, stopped) is not None else None
         limits = self.limits(own)
         if self.run is None or self.run.cap is None:
             return limits
@@ -880,6 +887,20 @@ class LaunchResult:
     #: backend's `run` leaves it 0, and says that its round's cost is not known by `cost_usd`
     #: None; `run_checked` counts each round it launched.
     cost_unknown: int = 0
+    #: What the coding agent reported the launch would cost at its list prices, in USD, when it
+    #: ran on a flat-rate login (`Backend.metered` False), which charges no money per call: its
+    #: list-price estimate, never a cost (`cost_usd` is then 0) and counted by no cap. None on a
+    #: metered credential, or when the coding agent reported none (`as_flat_rate`).
+    list_price_usd: float | None = None
+
+    def as_flat_rate(self) -> None:
+        """Make this the result of a launch on a flat-rate login, which charges no money per
+        call (`Backend.metered` False): what the coding agent reported it cost becomes its
+        list-price estimate (`list_price_usd`), and its cost, its other models' included, a
+        known 0."""
+        self.list_price_usd = self.cost_usd
+        self.cost_usd = 0.0
+        self.other_models = {m: o.model_copy(update={"cost_usd": 0.0}) for m, o in self.other_models.items()}
 
     @property
     def peak_context(self) -> int | None:
@@ -916,6 +937,7 @@ class LaunchResult:
             "duration_api_ms": self.duration_api_ms,
             "cost_usd": self.cost_usd,
             "cost_unknown": self.cost_unknown,
+            "list_price_usd": self.list_price_usd,
             "usage": self.usage.as_dict(),
             "context_window": self.context_window,
             "context_pct": self.context_pct,

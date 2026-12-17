@@ -609,7 +609,8 @@ def test_a_subagent_s_calls_are_read_from_its_transcript_and_its_conversation_go
     own = play[-1]["result"]["usage"]["input_tokens"]
     lines = (recorded / "subagent-transcript.jsonl").read_text(encoding="utf-8").splitlines()
     (answer,) = [e for e in map(json.loads, lines) if e["type"] == "PLANNER_RESPONSE"]
-    assert r.ok and r.num_turns == 3 and r.cost_usd is None and len(r.usage.calls) == 4
+    # agy reports no cost; `ambient` is its Google login, which charges no money for a call.
+    assert r.ok and r.num_turns == 3 and r.cost_usd == 0.0 and r.list_price_usd is None and len(r.usage.calls) == 4
     assert sum(c.input for c in r.usage.calls[:3]) == own and r.usage.calls[3].input == answer["input_tokens"]
     data = home / ".gemini" / "antigravity-cli"
 

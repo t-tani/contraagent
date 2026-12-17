@@ -51,6 +51,14 @@ def is_opencode(provider: str) -> bool:
     return provider in PROVIDERS
 
 
+def go_subscription(credential: Credential, provider: str) -> bool:
+    """Whether a launch of a model of `provider` as `credential` is billed to the Go
+    subscription: an OpenCode key (not a gateway's) on `opencode-go`. That is a flat-rate login
+    (`Backend.metered`): no call is charged money, and its windows bound its use. The same key
+    on Zen (`opencode`) pays as it goes."""
+    return provider == GO and credential.type != "gateway"
+
+
 def _store_name(provider: str) -> str:
     """The name opencode keeps a provider's login under: Zen is `opencode` there."""
     return "opencode" if provider == "opencode-zen" else provider

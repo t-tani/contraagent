@@ -221,12 +221,16 @@ ZERO_COST = (
 )
 
 
-def priced_by_login(tmp_path: Path) -> tuple[OpencodeBackend, Path]:
+def priced_by_login(tmp_path: Path, stored: str = "oauth") -> tuple[OpencodeBackend, Path]:
     """An opencode backend on `OPENCODE_CATALOGUE` that stores a ChatGPT login of `openai`
-    (`K` holds an OpenAI key), and the file of its catalogue's reads."""
+    (`K` holds an OpenAI key), and the file of its catalogue's reads. `stored` `api`: the login
+    stored for `openai` is a key instead, which is metered, and its catalogue still prices the
+    model at 0 (as opencode prices a free model, or a gateway's model of a provider it does not
+    know)."""
     data = tmp_path / "data"
     (data / "opencode").mkdir(parents=True)
-    login = {"openai": {"type": "oauth", "refresh": "r", "access": "a", "expires": 0}}
+    oauth = {"type": "oauth", "refresh": "r", "access": "a", "expires": 0}
+    login = {"openai": oauth if stored == "oauth" else {"type": "api", "key": "sk-stored"}}
     (data / "opencode" / "auth.json").write_text(json.dumps(login))
     reads = tmp_path / "reads.txt"
     env = {

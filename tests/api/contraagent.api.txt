@@ -227,6 +227,7 @@ class Hop(RecordModel)
     cost_unknown: int = 0
     cost_usd: float | None = None
     credential: str = ''
+    list_price_usd: float | None = None
     max_turns: int | None = None
     model: str = ''
     model_config: ConfigDict = ConfigDict(extra='allow', frozen=True)
@@ -1406,6 +1407,7 @@ class AgyBackend(ResumeById, Backend)
     ) -> tuple[bytes, str, int | None, Stop | None]
     def fold(self, launch: Launch) -> EventFold
     light_launch = True
+    def metered(self, credential: Credential, model: str = '') -> bool
     name = 'agy'
     needs_inline_role_file = True
     def prepare(self, launch: Launch) -> Launch
@@ -1468,6 +1470,7 @@ class Backend(abc.ABC)
     ) -> LaunchResult
     light_launch: bool = False
     def mark_launch(self, launch: Launch) -> None
+    def metered(self, credential: Credential, model: str = '') -> bool
     def model_chains(self, cwd: Path | None = None) -> ModelChains | None
     def models(self) -> dict[str, int | None] | None
     name: str = ''
@@ -1574,6 +1577,7 @@ class ClaudeBackend(ResumeById, Backend)
     def env(self, launch: Launch) -> dict[str, str]
     def fold(self, launch: Launch) -> EventFold
     light_launch = True
+    def metered(self, credential: Credential, model: str = '') -> bool
     name = 'claude'
     native_model_chain = True
     def read_login(self, data: bytes) -> Login | None
@@ -1615,6 +1619,7 @@ class CodexBackend(ResumeById, Backend)
     def fold(self, launch: Launch) -> EventFold
     def hook_args(self, launch: Launch) -> list[str]
     def launch_tmp(self, launch: Launch) -> Path
+    def metered(self, credential: Credential, model: str = '') -> bool
     name = 'codex'
     needs_inline_role_file = True
     def prepare(self, launch: Launch) -> Launch
@@ -1860,6 +1865,7 @@ class LaunchResult
         confinement: dict[str, Any] | None = None,
         answer_rounds: int = 0,
         cost_unknown: int = 0,
+        list_price_usd: float | None = None,
     ) -> None
     agent: str = ''
     answer_rounds: int = 0
@@ -1867,6 +1873,7 @@ class LaunchResult
     api_retries: int = 0
     argv: list[str] = field(default_factory=list)
     def as_dict(self) -> dict[str, Any]
+    def as_flat_rate(self) -> None
     cli_version: str = ''
     confinement: dict[str, Any] | None = None
     context_budget: int | None = None
@@ -1886,6 +1893,7 @@ class LaunchResult
     init_tools: int = 0
     killed: bool = False
     label: str
+    list_price_usd: float | None = None
     model: str = ''
     num_turns: int | None = None
     ok: bool = False
@@ -1972,6 +1980,7 @@ class OmpBackend(Backend)
     def env(self, launch: Launch) -> dict[str, str]
     def fold(self, launch: Launch) -> EventFold
     light_launch = True
+    def metered(self, credential: Credential, model: str = '') -> bool
     def model_chains(self, cwd: Path | None = None) -> ModelChains
     name = 'omp'
     native_model_chain = True
@@ -2023,6 +2032,7 @@ class OpencodeBackend(OpencodeKeyAccount, Backend)
     def env(self, launch: Launch) -> dict[str, str]
     def fold(self, launch: Launch) -> EventFold
     light_launch = True
+    def metered(self, credential: Credential, model: str = '') -> bool
     name = 'opencode'
     def read_models(self) -> dict[str, int | None] | None
     def reclassify(self, launch_result: LaunchResult, stderr: str) -> None
@@ -2060,6 +2070,7 @@ class PiBackend(OpencodeKeyAccount, Backend)
     def env(self, launch: Launch) -> dict[str, str]
     def fold(self, launch: Launch) -> EventFold
     light_launch = True
+    def metered(self, credential: Credential, model: str = '') -> bool
     name = 'pi'
     needs_inline_role_file = True
     def read_models(self) -> dict[str, int | None] | None
@@ -3640,6 +3651,7 @@ class JournalRow(RecordModel)
     hops: list[Hop] = Field(default_factory=list)
     key: str
     kind: str
+    list_price_usd: float | None = None
     max_corrections: int | None = None
     model: str = ''
     model_config: ConfigDict = ConfigDict(extra='allow')
@@ -3901,6 +3913,7 @@ class RunSummary(Closed)
     host_id: str = Field('', description='the host that drives it; empty when its run.json does not say')
     kinds: dict[str, int] = Field(description='journal rows per task kind')
     last_ts: str = Field(description="ISO time of the last journal row, else the directory's mtime")
+    list_price_usd: float | None = Field(None, description="what the run's launches on flat-rate logins would cost at the coding agents' list prices, in USD: their list-price estimate, never part of `cost_usd`; null when none reported one")
     model_config: ConfigDict = ConfigDict(extra='forbid')
     not_run: int = Field(0, description='journal rows of tasks that never ran: refused for an input (`invalid_input`) or skipped')
     ok: int = Field(description='journal rows that passed, not counting `partial` ones')

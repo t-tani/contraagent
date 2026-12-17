@@ -88,6 +88,9 @@ class _Hollow:
     def discard_session(self, launch, sid):
         pass
 
+    def metered(self, credential, model=""):
+        return True
+
 
 class Noted(BaseModel):
     approved: bool

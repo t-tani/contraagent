@@ -18,7 +18,8 @@ ends the launch of another one as that turn begins (as it ends, on a wire that m
 turn's start).
 
 A launch's cost is what its coding agent reports it spent (USD), else an unknown cost: the
-result's `cost_usd` is then None, never 0. A reader adds each cost the wire reports
+result's `cost_usd` is then None, never 0. That is what a reader gives; on a flat-rate login
+(`Backend.metered`) `Backend.run` makes it the launch's list-price estimate, and the cost 0. A reader adds each cost the wire reports
 (`add_cost`, a call's or a subagent's), and None for spend whose cost the wire does not
 give: no number, 0 for spend that used tokens (`reported_cost`: the coding agent's price
 table has no price for the model, or its login prices every model at 0), or a subagent
@@ -320,7 +321,8 @@ class LimitsWatch:
     given by a wire that marks no turn's start). `watched` names the `Limits` fields this
     agent leaves to the wrapper.
 
-    A launch under a cost cap (`max_budget_usd`, watched or not) ends `budget` the moment its
+    A launch on a flat-rate login runs under no cost cap (`Backend.run`), so none of this holds
+    there. A launch under a cost cap (`max_budget_usd`, watched or not) ends `budget` the moment its
     wire shows spend whose cost is not known (`EventFold.cost_unknown`: a subagent that runs on
     in the background, one whose calls the wire does not show, a call that reports no cost):
     past that point nothing bounds what it spends. So a launch passes its cost cap by at most

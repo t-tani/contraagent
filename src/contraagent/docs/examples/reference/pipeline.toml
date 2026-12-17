@@ -18,7 +18,7 @@ credential = "personal"             # without it: "ambient", the host's own setu
 # model = "claude-sonnet-5-5"       # without it: the agent's default model
 # model_failover = false            # hand same-agent fallback models to the CLI's own flag
 # max_passes = 10                   # passes each `while` loop of flow code may make (Pipeline(max_passes=)); a function's @max_passes(n) outranks it
-# max_run_spend_usd = 20            # the run spend cap: what every launch of the run may cost together, across its resumes, in USD (Pipeline(max_run_spend_usd=) outranks it); every kind then needs a max_spend_usd or a max_budget_usd
+# max_run_spend_usd = 20            # the run spend cap: what every launch of the run may cost together, across its resumes, in USD (Pipeline(max_run_spend_usd=) outranks it); every kind on a metered credential then needs a max_spend_usd or a max_budget_usd
 # context_warn_pct = 80             # context_warn_pct of every kind with a context_budget and none of its own
 # preflight = "stop"                # probe every route first; a kind with no route left: "substitute" or "stop"; "off" (default)
 # max_notices = 100                 # the most notices a task of a kind without its own holds in one life, a person's with flow code's (Pending.notify); 100 by default
@@ -55,7 +55,7 @@ effort = "high"
 # Budgets. max_turns and timeout_s are required for every kind (here or in agent_task).
 max_turns = 20                      # turns per launch; outranks agent_task(..., max_turns=10)
 timeout_s = 600                     # seconds per launch
-max_budget_usd = 2.0                # cost per launch, as the coding agent reports it
+max_budget_usd = 2.0                # cost per launch, as the coding agent reports it, on a metered credential (a launch on a subscription costs 0)
 max_spend_usd = 6.0                 # cost per task: every round of every hop of every attempt together; once spent, none launches again
 # max_emitted = 50                  # for a kind that emits rows (agent_task(emits=)): the most rows a task emits, its hops and attempts together
 # carry_emitted = false             # for a kind that emits rows: start a task the run's end cut over on a resume, instead of going on from the rows it emitted (default true)
@@ -145,7 +145,7 @@ type = "ambient"
 isolate = false                     # the default for ambient: the agent loads what it would load by itself
 max_five_hour_pct = 95
 
-[credentials.personal]              # a /login (Claude Code), a profile login (omp) or a stored login (opencode)
+[credentials.personal]              # a /login (Claude Code), a profile login (omp) or a stored login (opencode): flat-rate, a launch costs 0
 type = "subscription"
 provider = "anthropic"              # the default; omp, pi and opencode name the provider whose login it is
 isolate = true                      # the default: only this login, never a key the agent finds by itself

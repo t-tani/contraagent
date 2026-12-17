@@ -568,6 +568,19 @@
       "title": "Cost Unknown",
       "type": "integer"
     },
+    "list_price_usd": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "on a flat-rate login, what the launch's rounds would cost at the coding agent's list prices, summed: its list-price estimate, never a cost (`cost_usd` is 0); null on a metered credential or when none was reported",
+      "title": "List Price Usd"
+    },
     "usage": {
       "$ref": "#/$defs/LaunchUsage"
     },

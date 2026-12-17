@@ -176,8 +176,9 @@ theorem ChargedAsSettled.chargeUnsettled {capped : Bool} {rows : List SpendRow} 
 /-! ## What the rounds truly cost -/
 
 /-- What the launch rounds truly cost, `truth`, by the number of their `charged` row in `rows`,
-from the row numbered `start` on, as a coding agent spends: a round that reported its cost cost
-that (`unknown` false), and a round cost at most the reservation of its key that the rows before
+from the row numbered `start` on: the true money their credentials were charged, 0 for a round on
+a flat-rate login. As a coding agent spends: a round that reported its cost cost that (`unknown`
+false), and a round cost at most the reservation of its key that the rows before
 its row leave unsettled, and `δ`, for it ran under a cost cap no greater than its reservation and
 a launch goes past its cost cap by one API call of its own model or one subagent it waits for at
 most. -/

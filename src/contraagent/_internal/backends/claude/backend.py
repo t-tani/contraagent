@@ -21,7 +21,7 @@ from types import ModuleType
 
 from contraagent._internal.backends.base import PARENT_SESSION_ENV, Backend, ResumeById, installed, url_names
 from contraagent._internal.backends.claude import wire as claude_wire
-from contraagent._internal.backends.claude.login import CREDENTIALS, login_account, read_credentials
+from contraagent._internal.backends.claude.login import CREDENTIALS, login_account, read_credentials, subscription_login
 from contraagent._internal.backends.credentials import (
     Ambient,
     ApiKey,
@@ -132,6 +132,34 @@ class ClaudeBackend(ResumeById, Backend):
     def __init__(self, binary: str = "claude", base_env: dict[str, str] | None = None):
         super().__init__(binary, base_env)
 
+    #: The variables with which Claude Code bills a cloud provider, a gateway or an API key
+    #: before a login (its precedence below): an `ambient` launch with one set is metered.
+    _METERED_ENV = (
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY",
+        "ANTHROPIC_BASE_URL",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_API_KEY",
+    )
+
+    def metered(self, credential: Credential, model: str = "") -> bool:
+        """A `subscription` (a /login) and an `oauth_token` (`claude setup-token`) are a Claude
+        subscription's, flat-rate; any other credential is metered. `ambient` is what Claude
+        Code picks, in its order: a cloud provider, a gateway or an API key in the environment
+        (`_METERED_ENV`) is metered; else `CLAUDE_CODE_OAUTH_TOKEN`, or a /login of a
+        subscription in its config directory (`subscription_login`), is flat-rate; else (no
+        login, a Console login) metered. Claude Code reports a list-price cost on a
+        subscription too (`modelUsage[<model>].costBasis` `list`): its list-price estimate."""
+        if not isinstance(credential, Ambient):
+            return super().metered(credential, model)
+        env = self._base_env
+        if any(env.get(k) for k in self._METERED_ENV):
+            return True
+        if env.get("CLAUDE_CODE_OAUTH_TOKEN"):
+            return False
+        return not subscription_login(env.get("CLAUDE_CONFIG_DIR"), env.get("HOME"))
+
     def zero_cost_problem(self, credential: Credential, model: str) -> str | None:
         """Claude Code prices a call from its own table of Claude's models, or from one a
         gateway gives it, and says which in its result (`modelUsage[<model>].costBasis`: `list`,
@@ -139,7 +167,8 @@ class ClaudeBackend(ResumeById, Backend):
         at a price of its own). Only at the end of the launch, so a model whose name is not one
         of Claude's, `model` itself or the one an alias of Claude Code's points to here
         (`ANTHROPIC_DEFAULT_<ALIAS>_MODEL`, `ANTHROPIC_MODEL` for no model), is refused under a
-        cap: neither its cost cap nor contraagent's can bound what it spends."""
+        cap on a metered credential: neither its cost cap nor contraagent's can bound what it
+        spends. A subscription runs Claude's models only, and costs 0."""
         name = model.removesuffix("[1m]")
         names = [self._base_env.get(v, "") for v in _ALIASES[name]] if name in _ALIASES else [name]
         unpriced = next((n for n in names if n and "claude" not in n.lower()), None)

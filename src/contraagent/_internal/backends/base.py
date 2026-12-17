@@ -31,7 +31,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Protocol
 
-from contraagent._internal.backends.credentials import Ambient, Credential, CredentialBinding, CredentialError
+from contraagent._internal.backends.credentials import Ambient, Credential, CredentialBinding, CredentialError, OAuthToken, Subscription
 from contraagent._internal.backends.launch import Launch, LaunchResult, Login, Needs, Stop
 from contraagent._internal.backends.process import (
     LaunchError,
@@ -292,9 +292,10 @@ class Backend(abc.ABC):
     watched_limits: frozenset[str] = frozenset()
     #: Whether the coding agent reports what a launch cost (`LaunchResult.cost_usd`). Under a
     #: spend cap (`max_spend_usd`) or a run spend cap (`max_run_spend_usd`), a route of one that
-    #: does not (codex, agy) is refused before anything launches, and so is a route on which it
-    #: reports a cost of 0 for every call (`zero_cost_problem`): none of their launches' costs
-    #: could be counted. One that reports a cost may still report none for one launch (an
+    #: does not (codex, agy) on a metered credential (`metered`) is refused before anything
+    #: launches, and so is a metered route on which it reports a cost of 0 for every call
+    #: (`zero_cost_problem`): none of their launches' costs could be counted. On a flat-rate
+    #: login a launch costs 0, whatever the coding agent reports. One that reports a cost may still report none for one launch (an
     #: unknown cost): a launch that was killed or crashed, that ran a model with no price, or
     #: whose subagents' spend the wire does not show. A spend cap charges such a launch the
     #: cost cap it ran under, and a run spend cap its reservation.
@@ -323,17 +324,35 @@ class Backend(abc.ABC):
         agent cannot (`[tasks.<kind>].disallowed_tools`). By default it cannot."""
         return f"{cls.name} has no way to deny a tool {DENY_POINTER}" if denied else None
 
+    def metered(self, credential: Credential, model: str = "") -> bool:
+        """Whether a launch of `model` as `credential` is charged money for each call: an API
+        key, a gateway, a cloud account, an `ambient` credential that finds a key. Such a launch
+        costs what its coding agent reports, or an unknown cost, and the money caps
+        (`max_budget_usd`, `max_spend_usd`, `max_run_spend_usd`) count it. False for a
+        flat-rate login (a `subscription`, an `ambient` credential that finds a login), which is
+        charged no money for a call: a launch on one costs 0, what its coding agent reports at
+        list prices is its list-price estimate (`LaunchResult.list_price_usd`), no money cap
+        refuses its route or stops it, and the quota caps bound its use.
+
+        Read from local state only (a login file, the environment), as `account` is, each time
+        a route is checked and a launch runs. The default: a `subscription` and an
+        `oauth_token` are flat-rate, any other credential is metered, `ambient` included, for
+        its coding agent's login cannot be told here. Each built-in coding agent finds what
+        `ambient` uses as it does at a launch."""
+        return not isinstance(credential, (Subscription, OAuthToken))
+
     def zero_cost_problem(self, credential: Credential, model: str) -> str | None:
         """Why a launch of `model` as `credential` reports a cost of 0 for every API call,
         whatever the call used, or a cost the agent's price table does not give, or None when
-        its calls report what they cost or the agent cannot tell (the default). Each such call
-        has an unknown cost, and so has each launch, so the routing check refuses such a route
-        for a kind with a `max_spend_usd` or a `max_budget_usd`, and for every kind under a run
-        spend cap (`max_run_spend_usd`), before anything launches: a launch under a cost cap
-        ends the moment its spend's cost is not known (`LimitsWatch`). A route this lets through
-        may still report no cost for one launch's calls (a model the agent's prices leave out):
-        that launch ends there, its cost is unknown, and the caps charge it as `reports_cost`
-        says.
+        its calls report what they cost or the agent cannot tell (the default). On a metered
+        credential (`metered`) each such call has an unknown cost, and so has each launch, so
+        the routing check refuses such a route for a kind with a `max_spend_usd` or a
+        `max_budget_usd`, and for every kind under a run spend cap (`max_run_spend_usd`), before
+        anything launches: a launch under a cost cap ends the moment its spend's cost is not
+        known (`LimitsWatch`). A route this lets through may still report no cost for one
+        launch's calls (a model the agent's prices leave out): that launch ends there, its cost
+        is unknown, and the caps charge it as `reports_cost` says. On a flat-rate login it is
+        not asked: a launch there costs 0, whatever its coding agent reports.
 
         Asked of each route under a cap as a run is routed and by `contraagent check`: an
         answer comes from local state, or from a read the backend keeps (its catalogue,
@@ -398,13 +417,20 @@ class Backend(abc.ABC):
         write_launch_marker(self.argv(launch), launch)
 
     def run(self, launch: Launch) -> LaunchResult:
-        """Run one launch to completion and return its LaunchResult (the template above)."""
+        """Run one launch to completion and return its LaunchResult (the template above). On a
+        flat-rate login (`metered` False) the launch runs under no cost cap, and costs 0: what
+        its coding agent reported is its list-price estimate (`LaunchResult.as_flat_rate`)."""
         started_at = now_iso()
         t0 = time.monotonic()
+        metered = self.metered(launch.credential, launch.model)
+        if not metered and launch.limits.max_budget_usd is not None:
+            launch = dataclasses.replace(launch, limits=dataclasses.replace(launch.limits, max_budget_usd=None))
         reading = self.usage_reading(launch)
         result = self._run(launch, started_at, t0)
         if reading is not None:
             result.quota.insert(0, reading)
+        if not metered:
+            result.as_flat_rate()
         return result
 
     def _run(self, launch: Launch, started_at: str, t0: float) -> LaunchResult:

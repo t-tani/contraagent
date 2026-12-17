@@ -274,16 +274,21 @@ does: it caps what every launch of the run costs together, across its resumes, t
 launches hold it. Once the run has spent its cap, every task not yet run is deferred, Python tasks too, with
 the cause `run_spend`, and the flow receives `TaskDeferred` at its `await`, as for a
 deadline. A resume counts what the earlier invocations spent, and runs the deferred tasks
-when it is given a larger cap or none. Under a run spend cap, every kind needs a
-`max_spend_usd` or a `max_budget_usd`. A launch round whose coding agent reported no cost
-has an [unknown cost](concepts.md), not a cost of 0: both caps charge it the most it could
-cost, its cost cap and its reservation.
+when it is given a larger cap or none. Under a run spend cap, every kind that runs on a
+metered credential needs a `max_spend_usd` or a `max_budget_usd`. A launch round on one whose
+coding agent reported no cost has an [unknown cost](concepts.md), not a cost of 0: both caps
+charge it the most it could cost, its cost cap and its reservation.
 
-The cost a run's records hold is what the coding agents reported. A launch's cost holds its
-subagents', and is unknown when any part is. A total over rounds, hops, attempts, tasks or the
-run (`LaunchResult.cost_usd`, `Hop.cost_usd`, a journal row's `cost_usd`, `RunReport.summary`)
-holds the costs reported, and `cost_unknown` counts the launch rounds that reported none: with
-any, the total is a lower bound of what the run cost.
+The cost a run's records hold is money: what the credential is charged. On a metered
+credential (an API key, a gateway, a cloud account) it is what the coding agent reported; on a
+flat-rate login (a subscription) it is 0, and the caps of money do not hold there
+([Budgets](routing.md#budgets)). A launch's cost holds its subagents', and is unknown when any
+part is. A total over rounds, hops, attempts, tasks or the run (`LaunchResult.cost_usd`,
+`Hop.cost_usd`, a journal row's `cost_usd`, `RunReport.summary`) holds the costs reported, and
+`cost_unknown` counts the launch rounds that reported none: with any, the total is a lower
+bound of what the run cost. What Claude Code, omp and pi report on a login at their list prices
+is the launch's list-price estimate, summed apart in `list_price_usd` beside each of those
+costs: what the work would have cost on a key, never money the run spent.
 
 A run id is a file name on every operating system, so that a pipeline written on
 Linux also runs on Windows. It holds no `/`, `\`, `<`, `>`, `:`, `"`, `|`, `?`, `*`

@@ -116,7 +116,7 @@ from contraagent._internal.runs import arrivals, cancels, emitted, files, layout
 from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, DeadlineMark, DeadlineRow, NoticeMark, RecordedArrival
 from contraagent._internal.runs.emitted import Emitted
 from contraagent._internal.runs.names import check_portable, portable
-from contraagent._internal.runs.spend import CostTotal
+from contraagent._internal.runs.spend import CostTotal, add_estimates, estimate_of
 from contraagent._internal.runs.times import now_iso
 
 
@@ -142,7 +142,8 @@ class RunReport:
     waits for them again.
 
     `summary` is the queue's (`wall_s`, `finished`, `ok`, `by_stop`, `by_kind`,
-    `deferred`) plus the attempts this call journaled (`attempt_totals`), what every launch of
+    `deferred`) plus the attempts this call journaled (`attempt_totals`: their cost, and apart
+    from it the list-price estimate of their launches on flat-rate logins), what every launch of
     the run spent, the earlier invocations' included, as its spend log counts it
     (`run_spent_usd`, a launch an earlier invocation's end cut counted at what it reserved),
     and the run spend cap (`max_run_spend_usd`, None for none), and
@@ -985,11 +986,17 @@ class _Note:
 def attempt_totals(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Over journal rows: `attempts`, `cost_usd` (the costs reported, summed; None when no row
     reports a cost), `cost_unknown` (the launch rounds that reported no cost: with any,
-    `cost_usd` is a lower bound) and `corrections` (the resumes, rounds after the first, plus
-    each objection of a stop hook: what `max_corrections` bounds)."""
+    `cost_usd` is a lower bound), `list_price_usd` (the list-price estimates of launches on
+    flat-rate logins, summed apart: no cost; None when no row holds one) and `corrections` (the
+    resumes, rounds after the first, plus each objection of a stop hook: what `max_corrections`
+    bounds)."""
+    estimate: float | None = None
+    for r in rows:
+        estimate = add_estimates(estimate, estimate_of(r))
     return {
         "attempts": len(rows),
         **CostTotal.sum(CostTotal.read(r) for r in rows).fields(),
+        "list_price_usd": estimate,
         "corrections": sum(max((r.get("rounds") or 1) - 1, 0) + len(r.get("hook_errors") or []) for r in rows),
     }
 
@@ -1074,10 +1081,11 @@ class Pipeline:
         what it needs; once the run spent its cap no launch begins, and the tasks not yet run
         are deferred (`run_spend`), to run on a resume with a larger cap or none. A resume counts
         what the earlier invocations spent (`spend.jsonl`); a run resumed from another
-        (`resume_from`) starts from nothing. Every kind of the run needs a `max_spend_usd` or a
-        `max_budget_usd`, and runs only on routes that report what each call cost: not on a
-        coding agent that reports no cost, nor on one that reports 0 for every call of the
-        route's model (`contraagent docs routing`, Budgets).
+        (`resume_from`) starts from nothing. A launch on a flat-rate login (a subscription)
+        costs 0 and reserves 0. On a metered credential (a key, a gateway), a kind needs a
+        `max_spend_usd` or a `max_budget_usd`, and runs only on routes that report what each call
+        cost: not on a coding agent that reports no cost, nor on one that reports 0 for every
+        call of the route's model (`Backend.metered`; `contraagent docs routing`, Budgets).
         `quota_rule(credential, reading)`: a reason the credential rests now, or None, given its
         latest quota reading (`QuotaReading`), or the reason and when the rest ends
         (`(reason, datetime)`); beside the config's own caps

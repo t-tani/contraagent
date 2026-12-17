@@ -153,6 +153,18 @@
           "title": "Cost Unknown",
           "type": "integer"
         },
+        "list_price_usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "List Price Usd"
+        },
         "usage": {
           "anyOf": [
             {
@@ -919,6 +931,18 @@
       "default": 0,
       "title": "Cost Unknown",
       "type": "integer"
+    },
+    "list_price_usd": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "List Price Usd"
     },
     "quota": {
       "items": {
