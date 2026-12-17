@@ -174,7 +174,9 @@ def check_flow(pipeline: Pipeline, flow: Callable[..., Any], args: tuple, kwargs
     specs = {node.spec.kind: node.spec for node in graph.nodes}
     reached, functions = walk(flow, *args, *kwargs.values())
     found = reached if driven else []
-    report.add("tasks", _read_errors(flow_reads(functions)))
+    reads = [read for read in flow_reads(functions) if not read.allowed]
+    report.add("tasks", [_read_message(read) for read in reads if not read.by_name])
+    report.warnings += [_read_message(read) for read in reads if read.by_name]
     report.add("tasks", _kind_clashes([*dict.fromkeys(node.spec for node in graph.nodes), *found]))
     if driven:
         _add_reachable(specs, found, report)
@@ -299,20 +301,24 @@ _READS = {
 }
 
 
-def _read_errors(reads: list[Read]) -> list[str]:
-    """An error for each read of flow code that no comment allows (`reads.flow_reads`): a resume
-    reads it anew, so it may take another path than the run took."""
-    errors: list[str] = []
-    for read in reads:
-        if read.allowed:
-            continue
-        comment = f"; the comment there does not allow it: {read.malformed}" if read.malformed else ""
-        errors.append(
-            f"flow: {read.file}:{read.line}: {read.function} {_READS[read.what]} ({read.name}), which a resume may find "
-            f"otherwise and so take another path: {WHAT[read.what]}; when the path does not depend on it, allow it with "
-            f"'# contraagent: allow {read.what}: <reason>' on its line{comment} (contraagent docs tasks, What flow code keeps to)"
+def _read_message(read: Read) -> str:
+    """What `check` says of a read of flow code that no comment allows (`reads.flow_reads`): a
+    resume may find it otherwise, so it may take another path than the run took. An error for a
+    read resolved to the call it makes; a warning for one matched by a method's name alone, on a
+    value whose type the check cannot tell."""
+    comment = f"; the comment there does not allow it: {read.malformed}" if read.malformed else ""
+    allow = f"'# contraagent: allow {read.what}: <reason>' on its line{comment} (contraagent docs tasks, What flow code keeps to)"
+    if read.by_name:
+        return (
+            f"flow: {read.file}:{read.line}: {read.function} calls {read.name} on a value whose type the check cannot "
+            f"tell, matched by its name as a method of pathlib.Path that {_READS[read.what]}, which a resume may find "
+            f"otherwise and so take another path: {WHAT[read.what]}; when it is no path, give it as a parameter annotated "
+            f"with its type, or allow it with {allow}"
         )
-    return errors
+    return (
+        f"flow: {read.file}:{read.line}: {read.function} {_READS[read.what]} ({read.name}), which a resume may find "
+        f"otherwise and so take another path: {WHAT[read.what]}; when the path does not depend on it, allow it with {allow}"
+    )
 
 
 def _kind_clashes(declarations: list[Any]) -> list[str]:

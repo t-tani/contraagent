@@ -67,13 +67,14 @@ def _check(module: ModuleType, flow: str = "flow", **kwargs):
     return pipeline.check(getattr(module, flow), **kwargs)
 
 
-def _reads(report) -> list[str]:
-    """Each read the report's errors name: `<line>: <function> <what> (<name>)`."""
+def _reads(report, warnings: bool = False) -> list[str]:
+    """Each read the report's errors (or `warnings`) name: `<line>: <function> <what> (<name>)`,
+    or for a read matched by name `<line>: <function> calls <name>`."""
     out = []
-    for error in report.errors:
-        if "which a resume may find otherwise" in error:
-            where, _, said = error.removeprefix("flow: ").partition(": ")
-            out.append(f"{where.rpartition(':')[2]}: {said.partition(', which')[0]}")
+    for said in report.warnings if warnings else report.errors:
+        if "which a resume may find otherwise" in said:
+            where, _, text = said.removeprefix("flow: ").partition(": ")
+            out.append(f"{where.rpartition(':')[2]}: {text.partition(', which')[0].partition(' on a value')[0]}")
     return out
 
 
@@ -110,7 +111,6 @@ def test_each_read_of_an_async_flow_is_an_error_with_its_file_line_and_what_to_d
         f"{lines['os.getenv']}: flow reads the environment (os.getenv)",
         f"{lines['random.choice']}: flow draws a random value (random.choice)",
         f"{lines['uuid.uuid4']}: flow draws a random value (uuid.uuid4)",
-        f"{lines['read_text']}: flow reads a file (.read_text())",
         f"{lines['open(']}: flow reads a file (open)",
         f"{lines['sleep(0.5)']}: flow sleeps (asyncio.sleep)",
         f"{lines['threading.Thread']}: flow starts a thread (threading.Thread)",
@@ -120,6 +120,8 @@ def test_each_read_of_an_async_flow_is_an_error_with_its_file_line_and_what_to_d
     assert f": {WHAT['environment']}; when the path does not depend on it, allow it with " in error
     assert error.endswith("'# contraagent: allow environment: <reason>' on its line (contraagent docs tasks, What flow code keeps to)")
     assert not report.ok and "tasks" in report.topics
+    # `Path("seed")` is a value the code computes: its read is matched by name, a warning.
+    assert _reads(report, warnings=True) == [f"{lines['read_text']}: flow calls .read_text()"]
 
 
 def test_a_plain_flow_and_the_functions_flow_code_reaches_are_checked_and_a_task_s_own_code_is_not(tmp_path: Path):
@@ -171,13 +173,9 @@ def test_a_plain_flow_and_the_functions_flow_code_reaches_are_checked_and_a_task
         report = _check(module, units=["a"])
     finally:
         del sys.modules["helpers"]
-    assert sorted(_reads(report)) == sorted(
-        [
-            f"{_line(module, 'os.path.exists')}: Picker.pick reads a file (os.path.exists)",
-            f"{_line(helpers, 'iterdir')}: listed reads a file (.iterdir())",
-        ]
-    ), report.errors
-    assert any(f"{helpers.__file__}:" in e for e in report.errors)
+    assert _reads(report) == [f"{_line(module, 'os.path.exists')}: Picker.pick reads a file (os.path.exists)"], report.errors
+    assert _reads(report, warnings=True) == [f"{_line(helpers, 'iterdir')}: listed calls .iterdir()"], report.warnings
+    assert any(f"{helpers.__file__}:" in w for w in report.warnings)
 
 
 def test_a_comment_allows_a_read_with_a_reason_and_one_that_does_not_read_as_one_allows_nothing(tmp_path: Path):
@@ -236,6 +234,7 @@ def test_check_prints_each_read_and_fails(tmp_path: Path):
         ("from datetime import date\nreturn date.today()", ["datetime.date.today"]),
         ("return random.Random(7).random()", []),
         ("return [p.stat() for p in units]", [".stat()"]),
+        ("return [p.stat() for p in map(Path, units)]", [".stat()"]),
         ("return sorted(units, key=lambda u: random.random())", ["random.random"]),
         ("return units", []),
     ],
@@ -245,3 +244,61 @@ def test_names_resolve_as_the_code_sees_them(tmp_path: Path, body: str, reads: l
     `random.Random` (no read), a method of a path on a value of any type, a lambda's code."""
     module = _module(tmp_path, "def helper(units):\n" + textwrap.indent(body, "    ") + "\n")
     assert [r.name for r in flow_reads([module.helper])] == reads
+
+
+THREE = """
+from contraagent import InputFile
+
+SEED = Path("seed")
+
+
+class Draft(BaseModel):
+    file: InputFile
+    title: str
+
+
+def resolved(path: Path, maybe: Path | None):
+    return SEED.read_text(), path.exists(), maybe.read_bytes(), os.path.isfile("x")
+
+
+def by_name(value, items):
+    return value.read_text(), [i.is_file() for i in items]
+
+
+def own(report: InputFile, draft: Draft):
+    return report.read_text(), draft.file.read_bytes(), draft.title.strip()
+"""
+
+
+def test_a_read_resolved_to_its_call_is_an_error(tmp_path: Path):
+    """A global `Path`, a parameter annotated `Path` or `Path | None`, a function of `os.path`:
+    each is resolved to the method or the function it calls, which the table names."""
+    module = _module(tmp_path, THREE)
+    reads = flow_reads([module.resolved])
+    assert [(r.name, r.by_name) for r in reads] == [
+        ("pathlib.Path.read_text", False),
+        ("pathlib.Path.exists", False),
+        ("pathlib.Path.read_bytes", False),
+        ("os.path.isfile", False),
+    ]
+
+
+def test_a_read_matched_by_a_method_s_name_on_a_value_of_unknown_type_is_a_warning_that_says_so(tmp_path: Path):
+    module = _module(tmp_path, THREE + "\n\nasync def flow(value, items):\n    by_name(value, items)\n    await note('a')\n")
+    reads = flow_reads([module.by_name])
+    assert [(r.name, r.by_name) for r in reads] == [(".read_text()", True), (".is_file()", True)]
+    report = _check(module, value="v", items=[])
+    assert not [e for e in report.errors if "which a resume" in e], report.errors
+    warning = next(w for w in report.warnings if "calls .read_text()" in w)
+    assert warning.startswith(f"flow: {module.__file__}:{_line(module, 'value.read_text()')}: by_name calls .read_text() on a value")
+    assert "whose type the check cannot tell, matched by its name as a method of pathlib.Path that reads a file" in warning
+    assert "when it is no path, give it as a parameter annotated with its type, or allow it with '# contraagent: allow file: " in warning
+
+
+def test_a_read_through_contraagent_s_own_type_is_none_where_the_type_is_known(tmp_path: Path):
+    """An `InputFile` is pinned by its hash: a parameter annotated `InputFile`, and a field of a
+    model that the model annotates `InputFile`, are read through `InputFile`'s methods, which
+    read nothing the run does not give the flow; so is any method of a known type the table
+    does not name (`str.strip`)."""
+    module = _module(tmp_path, THREE)
+    assert flow_reads([module.own]) == []

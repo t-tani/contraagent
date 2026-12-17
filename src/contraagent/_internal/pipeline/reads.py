@@ -15,9 +15,14 @@ and returns each read with its file and line. A name is resolved as the function
 global, a builtin, a value of its closure, an attribute of a module or a class among them
 (`time.monotonic`, `datetime.datetime.now`), and a module the function imports itself. A read
 is one of `READS`: a call of the standard library that `_reads` lists, by the object it names,
-however the code names it (`from time import monotonic as now`). Of a value the code computes,
-whose type is not known here, the methods of `pathlib.Path` that read the file system are reads
-too (`path.read_text()`): a value of another type with a method of that name is read as one.
+however the code names it (`from time import monotonic as now`). The type of a value is known
+here when the value is (a global, a value of the closure), when it is a parameter whose
+annotation names a class, and for an attribute of a value of a known class that the class
+annotates (a field of a model): its method is resolved on its class, so `path.read_text()` of a
+`Path` is a read, and `report.read_text()` of an `InputFile`, contraagent's own and pinned by
+its hash, is none. Of a value whose type is not known, a call of a method of `pathlib.Path` that
+reads the file system is a read matched by its name alone (`by_name`): a value of another type
+with a method of that name is taken for one.
 
 Not followed: code of contraagent, of the standard library and of an installed package (under
 `site-packages`); a Python task's own function, and a task's `outside_state`, which run as part
@@ -52,6 +57,8 @@ import sys
 import textwrap
 import threading
 import time
+import types
+import typing
 import uuid
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
@@ -82,11 +89,21 @@ _UNKNOWN = object()  # a value the code computes: not known here
 
 
 @dataclass(frozen=True)
+class _Typed:
+    """A value of a known class whose value itself is not known: a parameter annotated with the
+    class, or a field of a model the class of its owner annotates."""
+
+    cls: type
+
+
+@dataclass(frozen=True)
 class Read:
     """A read of flow code: where (`file`, `line`, the function's qualified name), what it reads
     (`what`, one of `WHAT`), and the name the code reads it by (`name`: `time.monotonic`,
     `.read_text()`). `allowed`: the reason of the comment that allows it, '' when none does.
-    `malformed`: a comment of the allowing form on its line that does not read as one."""
+    `malformed`: a comment of the allowing form on its line that does not read as one.
+    `by_name`: matched by a method's name on a value whose type is not known (`PATH_READS`),
+    not resolved to the object it calls."""
 
     file: str
     line: int
@@ -95,6 +112,7 @@ class Read:
     name: str
     allowed: str = ""
     malformed: str = ""
+    by_name: bool = False
 
 
 def _table() -> list[tuple[Any, str, str]]:
@@ -169,32 +187,62 @@ def flow_reads(functions: Sequence[FunctionType]) -> list[Read]:
     for fn in functions:
         if not checked(fn):
             continue
-        for code, line, what, name in _reads(fn):
+        for code, line, what, name, by_name in _reads(fn):
             if (code.co_filename, line, name) in seen:
                 continue
             seen.add((code.co_filename, line, name))
             allowed, malformed = _allowed(code.co_filename, line, what)
-            out.append(Read(code.co_filename, line, code.co_qualname, what, name, allowed, malformed))
+            out.append(Read(code.co_filename, line, code.co_qualname, what, name, allowed, malformed, by_name))
     return out
 
 
-def _reads(fn: FunctionType) -> Iterator[tuple[CodeType, int, str, str]]:
+def _reads(fn: FunctionType) -> Iterator[tuple[CodeType, int, str, str, bool]]:
     """Each read of `fn`'s code and of the code nested in it, but a task's own (`_task_codes`)."""
     free = dict(zip(fn.__code__.co_freevars, fn.__closure__ or (), strict=False))
     skipped = _task_codes(fn)
-    todo = [fn.__code__]
+    yield from _scan(fn.__code__, fn.__globals__, free, _parameters(fn))
+    todo = [c for c in fn.__code__.co_consts if isinstance(c, CodeType)]
     while todo:
         code = todo.pop(0)
-        yield from _scan(code, fn.__globals__, free)
-        todo += [c for c in code.co_consts if isinstance(c, CodeType) and (c.co_name, c.co_firstlineno) not in skipped]
+        if (code.co_name, code.co_firstlineno) in skipped:
+            continue
+        yield from _scan(code, fn.__globals__, free, {})
+        todo += [c for c in code.co_consts if isinstance(c, CodeType)]
 
 
-def _scan(code: CodeType, globals_: dict[str, Any], free: dict[str, Any]) -> Iterator[tuple[CodeType, int, str, str]]:
+def _parameters(fn: FunctionType) -> dict[str, Any]:
+    """The parameters of `fn` whose annotation names a class (`Path`, `InputFile`, `X | None`),
+    each as a value of that class."""
+    try:
+        annotations = inspect.get_annotations(fn, eval_str=True)
+    except Exception:  # an annotation that does not evaluate: none of them is known
+        return {}
+    code = fn.__code__
+    names = code.co_varnames[: code.co_argcount + code.co_kwonlyargcount]
+    return {name: typed for name in names if (typed := _of_type(annotations.get(name))) is not _UNKNOWN}
+
+
+def _of_type(annotation: Any) -> Any:
+    """A value of the class `annotation` names, or of the one class of a union with None; not
+    known for any other annotation."""
+    if isinstance(annotation, type) and not typing.get_args(annotation):
+        return _Typed(annotation)
+    if typing.get_origin(annotation) in (typing.Union, types.UnionType):
+        classes = [a for a in typing.get_args(annotation) if a is not type(None)]
+        if len(classes) == 1 and isinstance(classes[0], type):
+            return _Typed(classes[0])
+    return _UNKNOWN
+
+
+def _scan(
+    code: CodeType, globals_: dict[str, Any], free: dict[str, Any], parameters: dict[str, Any]
+) -> Iterator[tuple[CodeType, int, str, str, bool]]:
     """The reads of `code` alone (not of the code nested in it). Each name the code loads is
-    resolved as it sees it, and each attribute it reads of a module or a class after it."""
+    resolved as it sees it, and each attribute it reads after it: of a module, of a class, and of
+    a value of a known class (`parameters`: the code's own parameters of a known class)."""
     current: Any = _UNKNOWN
     imported: Any = _UNKNOWN  # the module an IMPORT_NAME left for the IMPORT_FROMs after it
-    local: dict[str, Any] = {}  # a local name that an import in the code bound, and its module or value
+    local: dict[str, Any] = dict(parameters)  # a local name of a known value or class, until the code binds it anew
     line = code.co_firstlineno
     instructions = list(dis.get_instructions(code))
     for i, ins in enumerate(instructions):
@@ -205,14 +253,15 @@ def _scan(code: CodeType, globals_: dict[str, Any], free: dict[str, Any]) -> Ite
         elif op == "LOAD_DEREF":
             cell = free.get(arg)
             current = _content(cell) if cell is not None else _UNKNOWN
-        elif "LOAD_FAST" in op:  # LOAD_FAST, LOAD_FAST_BORROW, LOAD_FAST_LOAD_FAST, STORE_FAST_LOAD_FAST, ...
-            name = arg[-1] if isinstance(arg, tuple) else arg
-            current = local.get(name, _UNKNOWN)
+        elif op == "STORE_FAST_LOAD_FAST":
+            local.pop(arg[0], None)
+            current = local.get(arg[1], _UNKNOWN)
+        elif "LOAD_FAST" in op:  # LOAD_FAST, LOAD_FAST_BORROW, LOAD_FAST_LOAD_FAST, ...
+            current = local.get(arg[-1] if isinstance(arg, tuple) else arg, _UNKNOWN)
         elif op == "LOAD_ATTR":
-            if not isinstance(current, (ModuleType, type)):  # of a value: a path's read, by its name
-                if arg in PATH_READS and (current is _UNKNOWN or isinstance(current, pathlib.PurePath)):
-                    yield code, line, "file", f".{arg}()"
-                current = _UNKNOWN
+            if current is _UNKNOWN:  # of a value whose type is not known: a path's read, by its name
+                if arg in PATH_READS:
+                    yield code, line, "file", f".{arg}()", True
                 continue
             current = _attribute(current, arg)
         elif op == "IMPORT_NAME":
@@ -223,19 +272,24 @@ def _scan(code: CodeType, globals_: dict[str, Any], free: dict[str, Any]) -> Ite
         elif op == "IMPORT_FROM":
             current = _attribute(imported, arg) if isinstance(imported, (ModuleType, type)) else _UNKNOWN
             continue
-        elif op.startswith("STORE_FAST") and i > 0 and instructions[i - 1].opname in ("IMPORT_NAME", "IMPORT_FROM"):
-            local[arg[0] if isinstance(arg, tuple) else arg] = current
+        elif op.startswith("STORE_FAST"):
+            stored = arg if isinstance(arg, tuple) else (arg,)
+            if i > 0 and instructions[i - 1].opname in ("IMPORT_NAME", "IMPORT_FROM"):
+                local[stored[0]] = current
+            else:
+                for name in stored:
+                    local.pop(name, None)
             current = _UNKNOWN
             continue
         else:
             current = _UNKNOWN
             continue
-        if current is _UNKNOWN or isinstance(current, ModuleType):
+        if current is _UNKNOWN or isinstance(current, (ModuleType, _Typed)):
             continue
         found = read_of(current)
         if found is None or (found[1] == "asyncio.sleep" and _sleeps_0(instructions, i)):
             continue
-        yield code, line, found[0], found[1]
+        yield code, line, found[0], found[1], False
 
 
 def _global(name: str, globals_: dict[str, Any]) -> Any:
@@ -253,7 +307,9 @@ def _content(cell: Any) -> Any:
 
 def _attribute(value: Any, name: str) -> Any:
     """The attribute `name` of a module (read from its namespace, so no module `__getattr__`
-    runs) or of a class; of any other value, not known here."""
+    runs) or of a class; of a value of a known class, its member (`_member`)."""
+    if value is _UNKNOWN:
+        return _UNKNOWN
     if isinstance(value, ModuleType):
         return vars(value).get(name, _UNKNOWN)
     if isinstance(value, type):
@@ -261,7 +317,33 @@ def _attribute(value: Any, name: str) -> Any:
             return getattr(value, name)
         except Exception:  # a class whose attribute raises: not known
             return _UNKNOWN
+    return _member(value.cls if isinstance(value, _Typed) else type(value), name)
+
+
+def _member(cls: type, name: str) -> Any:
+    """What `name` of a value of `cls` is, read from the class and never from the value: a field
+    the class annotates, as a value of its class (`_of_type`); a method, as the function the class
+    holds, which `read_of` compares; a property, as a value of the class its getter returns. Not
+    known for anything else."""
+    try:
+        if name in (hints := _hints(cls)):
+            return _of_type(hints[name])
+        found = inspect.getattr_static(cls, name, _UNKNOWN)
+        if isinstance(found, property):
+            return _of_type(_hints(found.fget).get("return")) if found.fget is not None else _UNKNOWN
+        if isinstance(found, (FunctionType, BuiltinFunctionType, staticmethod, classmethod)) or inspect.ismethoddescriptor(found):
+            return getattr(cls, name)
+    except Exception:  # a class whose members do not read: not known
+        return _UNKNOWN
     return _UNKNOWN
+
+
+def _hints(owner: Any) -> dict[str, Any]:
+    """The annotations of a class or a function, evaluated; none when they do not evaluate."""
+    try:
+        return typing.get_type_hints(owner)
+    except Exception:
+        return {}
 
 
 def _imported(name: str, fromlist: Any, level: Any) -> Any:

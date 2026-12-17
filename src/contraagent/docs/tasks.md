@@ -188,8 +188,8 @@ its tasks, the order of an `Arrivals`, a deadline, and the flow's own arguments.
 that flow code reads from anywhere else may differ on a resume. The flow may then create
 other tasks, which run again, or wait for what never comes.
 
-`contraagent check` reports each call in flow code that reads such a value, as an error with
-its file and line. It recognises these calls of the standard library:
+`contraagent check` reports each call in flow code that reads such a value, with its file and
+line. It recognises these calls of the standard library:
 
 | What the call reads | The calls | What flow code does instead |
 |---|---|---|
@@ -203,10 +203,17 @@ its file and line. It recognises these calls of the standard library:
 The check looks at the flow and at each function of flow code that the flow reaches, as it
 finds the [reachable kinds](concepts.md) of an async flow: the functions that its code
 names, those of its closure and of its default arguments, the methods of its classes, and
-the code nested in each, such as lambdas, comprehensions and inner functions. It resolves each name as the code sees it, so `from time import monotonic
-as now` is found as `time.monotonic`. A value that the code computes has a type the check
-cannot tell, so a call of one of the methods of `pathlib.Path` above on any such value is a
-read of a file: `report.read_text()` is one, whatever `report` is. It does not look at:
+the code nested in each, such as lambdas, comprehensions and inner functions. It resolves each
+name as the code sees it, so `from time import monotonic as now` is found as `time.monotonic`.
+It knows the type of a value that exists as the check runs, such as a global, of a parameter
+whose annotation names a class, such as `path: Path` or `report: InputFile`, and of a field
+that a model annotates, and it resolves a method on that type. A call that it resolves to one
+of the calls above is an error. A read through contraagent's own types is none: an
+`InputFile` reads the content its hash pins. A value that the code computes, such as the
+result of `Path(name)`, has a type the check cannot tell, so a call of one of the methods of
+`pathlib.Path` above on it is taken by the method's name alone: `report.read_text()` is such a
+read, whatever `report` is. It is a warning, which says that it was matched by name; a
+parameter annotated with its type is resolved instead. The check does not look at:
 
 - a Python task's own function, and a task's `outside_state`, which run as part of a task:
   an inner function decorated with `@python_task`, and a lambda given as `outside_state=`,

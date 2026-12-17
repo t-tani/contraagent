@@ -1321,7 +1321,9 @@ class Pipeline:
           clock, a file, the environment or randomness, sleeps or starts a thread, unless a
           comment `# contraagent: allow <what>: <reason>` on its line allows it
           (`contraagent docs tasks`, "What flow code keeps to"): a resume may read it
-          otherwise and so take another path;
+          otherwise and so take another path. A call resolved to such a read is an error; a
+          method of `pathlib.Path` matched by its name alone, on a value whose type the check
+          cannot tell, is a warning;
         * each task created: its parameters fit its `params` model;
         * the output files: no two kinds, reachable ones included, whose `output_name`
           templates name one file;
