@@ -71,8 +71,8 @@ export function noticesSection(c: TaskContext): TemplateResult | typeof nothing 
             <span class="ntext" title=${n.text}>${n.text}${n.refused === 'long' ? '…' : ''}</span>
             <span class="meta nat" title=${localTime(n.at, true)}>${localTime(n.at)}</span>
           </div>
-          <div class="meta nl"><span class="nfrom" title=${senderTip(n.sender)}>${senderText(n.sender)}</span> | ${
-            n.id ? html`<span class="nid" title=${noticeIdTip()}>${noticeIdText(n.id)}</span> | ` : nothing
+          <div class="meta nl"><span class="nfrom" title=${senderTip(n.sender)}>${senderText(n.sender)}</span>, ${
+            n.id ? html`<span class="nid" title=${noticeIdTip()}>${noticeIdText(n.id)}</span>, ` : nothing
           }<span class="nout" title=${tip || nothing}><span class="mk" aria-hidden="true">${MARKS[state]}</span> ${text}</span></div>
         </li>`;
       })}

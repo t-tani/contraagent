@@ -37,7 +37,7 @@ test.describe('docs: a review loop per unit', () => {
     await enter(page, 'review_loop');
     const box = graph(page).locator('.cluster');
     await expect(box.locator('> .hd .count')).toHaveText('up to 2 passes');
-    await expect(box.locator('> .hd .spread')).toHaveText('1 pass: 4 | 2 passes: 1');
+    await expect(box.locator('> .hd .spread')).toHaveText('1 pass: 4, 2 passes: 1');
     // A mark's badge names itself in its tooltip, not in the legend.
     await expect(box.locator('.mark[data-n="2"]').first()).toHaveAttribute('title', /gamma[\s\S]*\nPasses: 2$/);
     // The return to the next pass: a dotted edge inside the box; the loop's icon names it in its tooltip.
@@ -204,7 +204,7 @@ test.describe('analyse: nested flow calls and loops', () => {
   test('shows the inner loop within each pass of the outer one, a breadcrumb level below it', async ({ page }) => {
     await enter(page, 'analyse_bundle');
     await enter(page, 'analyse_file');
-    await expect(graph(page).locator('.cluster .cluster .hd .spread')).toHaveText('1 pass: 7 | 2 passes: 1');
+    await expect(graph(page).locator('.cluster .cluster .hd .spread')).toHaveText('1 pass: 7, 2 passes: 1');
     await graph(page).locator('.cluster .cluster > .hd .name').dblclick();
     // Each loop is named by where it is: the outer one and the one inside it are told apart.
     await expect
@@ -213,7 +213,7 @@ test.describe('analyse: nested flow calls and loops', () => {
     const matrix = graph(page).locator('table.matrix');
     // Each column names its node, after the mark of who runs it.
     await expect(matrix.locator('thead th.nh')).toHaveText([/verify$/, /refine$/, /verify$/]);
-    await expect(matrix.locator('thead th.nh').first()).toHaveAttribute('aria-label', 'verify | Python task');
+    await expect(matrix.locator('thead th.nh').first()).toHaveAttribute('aria-label', 'verify, Python task');
     await expect(matrix.locator('tbody tr', { hasText: 'east-0-id' }).locator('.mark')).toHaveCount(3);
     // The outer loop's passes: its own node, then the nested loop's passes inside each pass.
     await crumbs(page).locator('button', { hasText: 'Loop at flow.py:162' }).click();

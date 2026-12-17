@@ -21,7 +21,7 @@ export function dayLabel(day: string, locale: string = getLocale()): string {
 export function periodLabel(from: string, to: string, tz = '', locale: string = getLocale()): string {
   const year = to.slice(0, 4);
   return tz
-    ? msg(str`${dayLabel(from, locale)} to ${dayLabel(to, locale)}, ${year} | ${tz}`, {
+    ? msg(str`${dayLabel(from, locale)} to ${dayLabel(to, locale)}, ${year} (${tz})`, {
         desc: 'The days the trends cover, and the time zone they are counted in',
       })
     : msg(str`${dayLabel(from, locale)} to ${dayLabel(to, locale)}, ${year}`, { desc: 'The days the trends cover' });

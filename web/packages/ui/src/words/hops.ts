@@ -26,5 +26,5 @@ export function modelSwitch(hops: readonly Hop[] | null | undefined, time?: numb
     ...hops.map((h, i) => (i < hops.length - 1 ? msg(str`${hopModel(h)} (${stopLabel(h.stop)})`) : hopModel(h))),
   ];
   const chain = steps.join(' → ');
-  return time === undefined || time === null ? chain : `${chain} | ${fmtDur(time)}`;
+  return time === undefined || time === null ? chain : `${chain}, ${fmtDur(time)}`;
 }

@@ -121,7 +121,7 @@ function inputFileCard(c: TaskContext, f: TaskInputFile) {
   return html`<div class="io-card one infile">
     <div class="io-hd">${pill({ text: inputFileCheckWord(f.check), ...CHECK_LOOK[f.check] })}<span class="jmono ct-path" title=${tip}>${rooted ?? runRelative(f.path, c.run)}</span></div>
     <div class="meta io-from"><span title=${f.sha256}>${facts(msg(str`Param ${f.param}`), `sha256 ${f.sha256.slice(0, 12)}`)}</span>${
-      f.writer ? html` | ${origin}` : nothing
+      f.writer ? html`, ${origin}` : nothing
     }</div>
     ${f.reason ? html`<div class="meta err">${f.reason}</div>` : nothing}
   </div>`;

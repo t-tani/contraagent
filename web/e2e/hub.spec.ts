@@ -43,8 +43,8 @@ test.describe('a hub', () => {
     await openPicker(page);
     const groups = picker(page).getByRole('group');
     await expect(groups).toHaveCount(2);
-    await expect(groups.nth(0)).toHaveAccessibleName(/^h1 \| up \| 2 runs$/);
-    await expect(groups.nth(1)).toHaveAccessibleName(/^h2 \| no report since .+ \| 2 runs$/);
+    await expect(groups.nth(0)).toHaveAccessibleName(/^h1, up, 2 runs$/);
+    await expect(groups.nth(1)).toHaveAccessibleName(/^h2, no report since .+, 2 runs$/);
     // the host is in its header, not in each run's name
     await expect(groups.nth(0).getByRole('option').first().locator('.nm')).toHaveText('docs');
     await expect(groups.nth(0).getByRole('option').first()).toContainText('running');
@@ -82,7 +82,7 @@ test.describe('a hub', () => {
     await expect(button).toHaveAccessibleName(/Host h2/);
     const driver = page.locator('ca-run-driver');
     await expect(driver.locator('.drv-t')).toHaveText('No report from host');
-    await expect(driver.locator('.meta')).toHaveText(/^Last report .+ \| Last activity .+ \| Host h2$/);
+    await expect(driver.locator('.meta')).toHaveText(/^Last report .+, Last activity .+, Host h2$/);
     await page.goto(`${HUB}/?run=docs@h2&tab=procs`);
     await expect(page.locator('ca-procs-view .blank')).toHaveText('No report from host');
   });
@@ -102,9 +102,9 @@ test.describe('a hub', () => {
     await expect(rows).toHaveCount(2);
     await expect(rows.nth(0)).toContainText('h1');
     await expect(rows.nth(0).locator('td').first()).toHaveText('up');
-    await expect(rows.nth(0).locator('td').last()).toHaveText('2 runs | 1 running');
+    await expect(rows.nth(0).locator('td').last()).toHaveText('2 runs 1 running');
     await expect(rows.nth(1).locator('td').first()).toHaveText('no report');
-    await expect(rows.nth(1).locator('td').last()).toHaveText('2 runs | 1 with no report from host');
+    await expect(rows.nth(1).locator('td').last()).toHaveText('2 runs 1 with no report from host');
     await expect(page.locator('ca-hosts ca-quota .acct')).toHaveCount(2);
     await noSeriousViolations(page);
 

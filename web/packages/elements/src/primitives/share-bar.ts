@@ -55,7 +55,7 @@ export function shareBar(parts: readonly SharePart[], o: ShareBarOptions = {}): 
   const pcts = wholePercents(shown.map((p) => p.value));
   const total = shown.reduce((a, p) => a + p.value, 0);
   const labelAt = o.labelAt ?? 0.15;
-  const words = (p: SharePart, i: number) => [p.label, sharePercent(pcts[i]!, p.value), p.text].filter(Boolean).join(' | ');
+  const words = (p: SharePart, i: number) => [p.label, sharePercent(pcts[i]!, p.value), p.text].filter(Boolean).join(', ');
   return html`<div class="share" part="share">
     <div class="share-bar" role="list" aria-label=${o.label || nothing}>
       ${shown.map(

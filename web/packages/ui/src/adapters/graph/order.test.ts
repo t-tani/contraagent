@@ -49,7 +49,7 @@ function frozen(plan: Plan, path: readonly string[], down: boolean, prev?: Graph
     stubs: g.stubs.map((s) => `${s.id} > ${s.to} ${s.type} ${s.tasks}`),
     units: g.units,
     slots: Object.fromEntries(Object.entries(g.slots).map(([c, rows]) => [c, rows.map((row) => row.map(typed))])),
-    edgePaths: g.edgePaths.map((r) => `${typeOf(r.style)}: ${r.steps.map((s) => `${typed(s.id)}@${s.in}`).join(' | ')}`),
+    edgePaths: g.edgePaths.map((r) => `${typeOf(r.style)}: ${r.steps.map((s) => `${typed(s.id)}@${s.in}`).join(', ')}`),
     order: { layers: g.order.layers, boxes: g.order.clusters },
     size: `${l.w}x${l.h}`,
     at: Object.entries(l.at).map(([id, r]) => `${id} ${rect(r)}`),
@@ -66,12 +66,12 @@ function walk(plan: Plan): Record<string, unknown> {
     const name = path.join(' / ') || '(top)';
     if (seen.has(name)) return;
     seen.add(name);
-    out[`${name} | across`] = frozen(plan, path, false);
-    out[`${name} | down`] = frozen(plan, path, true);
+    out[`${name}, across`] = frozen(plan, path, false);
+    out[`${name}, down`] = frozen(plan, path, true);
     const g = layerGraph(plan, path);
     for (const b of g.boxes) {
       const m = passMatrix(plan, path, b.id, g.order);
-      out[`${name} | ${b.id}`] = m && {
+      out[`${name}, ${b.id}`] = m && {
         columns: m.columns.map((c) => `${c.node.id}|${c.passes.join('.')}`),
         head: m.head.map((r) =>
           r.map(

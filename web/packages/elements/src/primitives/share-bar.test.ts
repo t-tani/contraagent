@@ -56,8 +56,8 @@ describe('shareBar', () => {
   it('names each segment for a screen reader and in its tooltip', () => {
     const host = draw(parts(3, 1));
     const seg = host.querySelector<HTMLElement>('.share-seg')!;
-    expect(seg.getAttribute('aria-label')).toBe('part 0 | 75% | 3');
-    expect(seg.querySelector('.share-tip')!.textContent).toBe('part 0 | 75% | 3');
+    expect(seg.getAttribute('aria-label')).toBe('part 0, 75%, 3');
+    expect(seg.querySelector('.share-tip')!.textContent).toBe('part 0, 75%, 3');
     expect(host.querySelector('.share-bar')!.getAttribute('aria-label')).toBe('Share');
   });
 

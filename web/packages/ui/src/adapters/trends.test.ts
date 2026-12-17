@@ -188,12 +188,12 @@ describe('trendSections', () => {
       ['writer', 1],
       ['triage', null],
     ]);
-    expect(text(kinds, columns)).toEqual(['$1.00 | 1 not reported', 'not reported']);
+    expect(text(kinds, columns)).toEqual(['$1.00, 1 not reported', 'not reported']);
     expect(columns.find((c) => c.id === 'cost')!.tip).toContain('Not reported');
     const runs = of('runs') as TableBody;
-    expect(text(runs.rows as BodyRow[], bodyColumns(runs))).toEqual(['$0.300 | 4 not reported', '$1.20']);
+    expect(text(runs.rows as BodyRow[], bodyColumns(runs))).toEqual(['$0.300, 4 not reported', '$1.20']);
     const models = of('models') as TableBody;
-    expect(text(models.rows as BodyRow[], bodyColumns(models))).toEqual(['$1.50 | 4 not reported']);
+    expect(text(models.rows as BodyRow[], bodyColumns(models))).toEqual(['$1.50, 4 not reported']);
     // Every session reported a cost: no mark, no tooltip.
     expect(bodyColumns(by('kinds') as TableBody).find((c) => c.id === 'cost')!.tip).toBeUndefined();
   });

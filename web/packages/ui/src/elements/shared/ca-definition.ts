@@ -160,7 +160,7 @@ export class CaDefinition extends LitElement {
       ${
         files.length
           ? html`<h4 class="sr">${msg('Files')}</h4>${files.map((f) => this.file(f, isRole(f), !!def.role))}`
-          : html`<div class="meta">${msg(html`No files | defined in Python code (<code>TaskAdapter</code>)`)}</div>`
+          : html`<div class="meta">${msg(html`No files: defined in Python code (<code>TaskAdapter</code>)`)}</div>`
       }`;
   }
 

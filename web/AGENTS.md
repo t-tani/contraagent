@@ -137,9 +137,10 @@ through machine translation. Keep one form for each kind of text:
 - Names and separators: a task is `kind · unit` everywhere (`kindUnit`), and `·`
   appears only there. Facts on screen stand apart by space or by their place (a
   label over its value, a column), never by a glyph: "Attempt 1  done  0.2s
-  $0.061" (`factLine`, or a span each); a tooltip or a screen reader's text may
-  join them with ` | ` (`facts`). A list of names is a row of chips (`taskChip`)
-  or one per line.
+  $0.061" (`factLine`, or a span each); a tooltip or a screen reader's text
+  joins them as a reader reads them, with commas ("attempt 1, done, 0.2s",
+  `1 回目、完了、0.2s`: `facts`). A list of names is a row of chips
+  (`taskChip`) or one per line.
 - Punctuation: at most one `:` in a string (a label and its value or cause); no em
   dash. `→` means "changed to" or "then" only, never a link or a button.
 - Links and buttons: a link names where it goes, as a noun ("Failed attempts in

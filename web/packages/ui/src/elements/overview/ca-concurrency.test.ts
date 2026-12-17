@@ -57,7 +57,7 @@ describe('ca-concurrency', () => {
     expect(track.getAttribute('role')).toBe('slider');
     track.dispatchEvent(new FocusEvent('focus'));
     await el.updateComplete;
-    expect(track.getAttribute('aria-valuetext')).toMatch(/2 of 2 running \| 1 waiting at the run's limit$/);
+    expect(track.getAttribute('aria-valuetext')).toMatch(/2 of 2 running, 1 waiting at the run's limit$/);
     track.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
     await el.updateComplete;
     expect(track.getAttribute('aria-valuetext')).toMatch(/1 of 2 running$/);

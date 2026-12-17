@@ -52,7 +52,7 @@ describe('ca-quota', () => {
       rule: 'flows.usage_pace',
     });
     const text = root.textContent ?? '';
-    expect(text).toContain('Limits: weekly 95% | 5-hour 90%');
+    expect(text).toContain('Limits: weekly 95%, 5-hour 90%');
     expect(text).toContain('| limit 90%');
     expect(text).toContain('paused until');
     expect(text).toContain('Usage rule');

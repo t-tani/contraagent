@@ -719,7 +719,7 @@ export class CaOverview extends LitElement {
         : null,
       runAccounts(s.journal).length || s.plan.rests?.length
         ? html`<section>
-          <h3 title=${msg('Account-wide | first and last reading per account | read at each agent session start')}>${msg('Subscription usage')}</h3>
+          <h3 title=${msg('Account-wide, the first and last reading per account, read at each agent session start')}>${msg('Subscription usage')}</h3>
           <ca-quota .journal=${s.journal} .caps=${s.plan.quota_caps ?? []} .rests=${s.plan.rests ?? []} .rule=${s.plan.quota_rule ?? ''} ?live=${live}></ca-quota>
         </section>`
         : null,

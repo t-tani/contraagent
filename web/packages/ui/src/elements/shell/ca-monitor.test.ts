@@ -115,7 +115,7 @@ describe('ca-monitor', () => {
     // The header names the run's state; its counts are the tooltip's.
     expect(text(root(el).querySelector('header .rs'))).toBe('ended');
     expect(root(el).querySelector('header .rs')?.getAttribute('title')).toBe(
-      `${d.counts.doneTotal} of ${d.counts.total} tasks done | 1 not run | took 1m 05s`,
+      `${d.counts.doneTotal} of ${d.counts.total} tasks done, 1 not run, took 1m 05s`,
     );
     // The custom view comes after the built-in tabs, behind a separator.
     expect(root(el).querySelector('nav .tab-sep + .tab.panel-tab')?.textContent).toContain('Notes');
@@ -146,7 +146,7 @@ describe('ca-monitor', () => {
     await el.updateComplete;
     expect(text(root(el).querySelector('.filter .meta'))).toBe('');
     await filter('d-1');
-    expect(text(root(el).querySelector('.filter .meta'))).toBe('0 of 3 attempts | 1 not started');
+    expect(text(root(el).querySelector('.filter .meta'))).toBe('0 of 3 attempts, 1 not started');
     await filter('');
     el.remove();
   });
@@ -206,11 +206,11 @@ describe('ca-monitor', () => {
     it('sets the title and takes the number keys pressed anywhere in the page', async () => {
       const el = await monitor({ history: 'url' });
       // The place first (the tab, the run), then the monitor's name.
-      expect(document.title).toMatch(/^Overview \| \S+ \| Pipeline monitor$/);
+      expect(document.title).toMatch(/^Overview, \S+, Pipeline monitor$/);
       document.dispatchEvent(new KeyboardEvent('keydown', { key: '2' }));
       await el.updateComplete;
       expect(text(root(el).querySelector('nav .tab.sel'))).toMatch(/Tasks/);
-      expect(document.title).toMatch(/^Tasks \| \S+ \| Pipeline monitor$/);
+      expect(document.title).toMatch(/^Tasks, \S+, Pipeline monitor$/);
       el.remove();
     });
   });

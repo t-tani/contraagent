@@ -29,7 +29,7 @@ export const runCount = (n: number): string => (n === 1 ? msg('1 run') : msg(str
 /** How many runs have no report from their host: `1 with no report from host`. */
 export const noReportCount = (n: number): string => msg(str`${n} with no report from host`);
 
-/** The hosts in one line: `2 hosts | 1 with no report`. */
+/** The hosts in one line: `2 hosts, 1 with no report`. */
 export function hostsLine(hosts: readonly Pick<HostSummary, 'up'>[]): string {
   const quiet = hosts.filter((h) => !h.up).length;
   return facts(hosts.length === 1 ? msg('1 host') : msg(str`${hosts.length} hosts`), quiet ? msg(str`${quiet} with no report`) : '');

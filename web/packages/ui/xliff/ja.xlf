@@ -786,10 +786,6 @@
   <source>Files</source>
   <target>ファイル</target>
 </trans-unit>
-<trans-unit id="had57861b5eb1998e">
-  <source>No files | defined in Python code (<x id="0" equiv-text="&lt;code&gt;"/>TaskAdapter<x id="1" equiv-text="&lt;/code&gt;"/>)</source>
-  <target>ファイルなし | Python コードで定義（<x id="0" equiv-text="&lt;code&gt;"/>TaskAdapter<x id="1" equiv-text="&lt;/code&gt;"/>）</target>
-</trans-unit>
 <trans-unit id="s5f43af3669b1e098">
   <source>Source</source>
   <target>ソース</target>
@@ -1007,7 +1003,7 @@
   <target>修正依頼 1 回で完了</target>
 </trans-unit>
 <trans-unit id="s97c3c9984ad4bbbc">
-  <source>Done after <x id="0" equiv-text="${corrections}"/> corrections</source>
+  <source>Done after <x id="0" equiv-text="${n}"/> corrections</source>
   <target>修正依頼 <x id="0" equiv-text="${corrections}"/> 回で完了</target>
 </trans-unit>
 <trans-unit id="s0379fc73608ab971">
@@ -1726,10 +1722,6 @@
   <source><x id="0" equiv-text="${e.read}"/> read by this task</source>
   <target>このタスクの入力 <x id="0" equiv-text="${e.read}"/> 件</target>
 </trans-unit>
-<trans-unit id="se5ad61b61dc5c4f6">
-  <source>model switch</source>
-  <target>モデル切り替え</target>
-</trans-unit>
 <trans-unit id="s8de4c61438ac59f8">
   <source>new agent session in the resumed run</source>
   <target>再開後の実行での、新しいエージェントのセッション</target>
@@ -2390,11 +2382,6 @@
   <source>Run starts</source>
   <target>実行の開始時刻</target>
   <note from="lit-localize">How many runs started, by weekday and hour</note>
-</trans-unit>
-<trans-unit id="s868d75732fc45754">
-  <source><x id="0" equiv-text="${dayLabel(from, locale)}"/> to <x id="1" equiv-text="${dayLabel(to, locale)}"/>, <x id="2" equiv-text="${year}"/> | <x id="3" equiv-text="${tz}"/></source>
-  <target><x id="2" equiv-text="${year}"/> 年 <x id="0" equiv-text="${dayLabel(from, locale)}"/>〜<x id="1" equiv-text="${dayLabel(to, locale)}"/> | <x id="3" equiv-text="${tz}"/></target>
-  <note from="lit-localize">The days the trends cover, and the time zone they are counted in</note>
 </trans-unit>
 <trans-unit id="sa6ab5184d6315895">
   <source>From</source>
@@ -3170,10 +3157,6 @@
   <source><x id="0" equiv-text="${n}"/> correction rounds</source>
   <target>修正ラウンド <x id="0" equiv-text="${n}"/> 回</target>
 </trans-unit>
-<trans-unit id="se5af45314a3a6b0f">
-  <source>correction round <x id="0" equiv-text="${r.fixupNo}"/></source>
-  <target>修正ラウンド <x id="0" equiv-text="${r.fixupNo}"/></target>
-</trans-unit>
 <trans-unit id="s3850111242895c2f">
   <source>Correction round <x id="0" equiv-text="${r.fixupNo}"/></source>
   <target>修正ラウンド <x id="0" equiv-text="${r.fixupNo}"/></target>
@@ -3213,10 +3196,6 @@
 <trans-unit id="s3850065925d06b86">
   <source>Files each task reads (InputContract)</source>
   <target>各タスクが読み込むファイル（InputContract）</target>
-</trans-unit>
-<trans-unit id="s3b8db9525c909688">
-  <source>Account-wide | first and last reading per account | read at each agent session start</source>
-  <target>アカウント全体の値 | アカウントごとの最初と最後の値 | エージェントのセッション開始時に取得</target>
 </trans-unit>
 <trans-unit id="s53ebfdf5583cbe71">
   <source>Next pass</source>
@@ -3499,10 +3478,6 @@
   <source>waiting for an answer</source>
   <note from="lit-localize">The status of a task that stopped and waits, queued, for the answer to a question it asked the flow code</note>
   <target>回答待ち</target>
-</trans-unit>
-<trans-unit id="seb2333eb90920455">
-  <source>answer round <x id="0" equiv-text="${r.answerNo}"/></source>
-  <target>回答ラウンド <x id="0" equiv-text="${r.answerNo}"/></target>
 </trans-unit>
 <trans-unit id="s2fbdac8f91a4c4f5">
   <source>Answer round <x id="0" equiv-text="${r.answerNo}"/></source>
@@ -3794,10 +3769,6 @@
   <source>All tasks done</source>
   <target>すべて完了</target>
 </trans-unit>
-<trans-unit id="s328900b326ff73f9">
-  <source><x id="0" equiv-text="${tokenCount(totalTokens(s))}"/> tokens</source>
-  <target>トークン <x id="0" equiv-text="${tokenCount(totalTokens(s))}"/></target>
-</trans-unit>
 <trans-unit id="saa426292f53273cd">
   <source>Input <x id="0" equiv-text="${tokenCount(u.input)}"/></source>
   <target>入力 <x id="0" equiv-text="${tokenCount(u.input)}"/></target>
@@ -3805,6 +3776,43 @@
 <trans-unit id="s4ab8b9c86781c716">
   <source>Output <x id="0" equiv-text="${tokenCount(u.output)}"/></source>
   <target>出力 <x id="0" equiv-text="${tokenCount(u.output)}"/></target>
+</trans-unit>
+<trans-unit id="sb2b3d35e5afcf6df">
+  <source>Account-wide, the first and last reading per account, read at each agent session start</source>
+  <target>アカウント全体の値。アカウントごとに最初と最後の値を、エージェントのセッション開始時に取得</target>
+</trans-unit>
+<trans-unit id="hf5303c7e58511c62">
+  <source>No files: defined in Python code (<x id="0" equiv-text="&lt;code&gt;"/>TaskAdapter<x id="1" equiv-text="&lt;/code&gt;"/>)</source>
+  <target>ファイルなし: Python コードで定義（<x id="0" equiv-text="&lt;code&gt;"/>TaskAdapter<x id="1" equiv-text="&lt;/code&gt;"/>）</target>
+</trans-unit>
+<trans-unit id="s5abc6bdace3d22fd">
+  <source>Tokens: <x id="0" equiv-text="${tokenCount(totalTokens(s))}"/></source>
+  <target>トークン: <x id="0" equiv-text="${tokenCount(totalTokens(s))}"/></target>
+</trans-unit>
+<trans-unit id="sba2d9efd9cc89805">
+  <source><x id="0" equiv-text="${name}"/>, answer round <x id="1" equiv-text="${r.answerNo}"/></source>
+  <target><x id="0" equiv-text="${name}"/>の回答ラウンド <x id="1" equiv-text="${r.answerNo}"/></target>
+</trans-unit>
+<trans-unit id="sa03456971cc50d3f">
+  <source><x id="0" equiv-text="${name}"/>, correction round <x id="1" equiv-text="${r.fixupNo}"/></source>
+  <target><x id="0" equiv-text="${name}"/>の修正ラウンド <x id="1" equiv-text="${r.fixupNo}"/></target>
+</trans-unit>
+<trans-unit id="s2ee669635912d286">
+  <source><x id="0" equiv-text="${name}"/>, model switch</source>
+  <target><x id="0" equiv-text="${name}"/>のモデル切り替え</target>
+</trans-unit>
+<trans-unit id="s1b1f73a1cbf1ac29">
+  <source><x id="0" equiv-text="${name}"/>, first round</source>
+  <target><x id="0" equiv-text="${name}"/>の最初のラウンド</target>
+</trans-unit>
+<trans-unit id="seca7d819e1886559">
+  <source>First round</source>
+  <target>最初のラウンド</target>
+</trans-unit>
+<trans-unit id="s48795c742e767377">
+  <source><x id="0" equiv-text="${dayLabel(from, locale)}"/> to <x id="1" equiv-text="${dayLabel(to, locale)}"/>, <x id="2" equiv-text="${year}"/> (<x id="3" equiv-text="${tz}"/>)</source>
+  <target><x id="2" equiv-text="${year}"/> 年 <x id="0" equiv-text="${dayLabel(from, locale)}"/>〜<x id="1" equiv-text="${dayLabel(to, locale)}"/>（<x id="3" equiv-text="${tz}"/>）</target>
+  <note from="lit-localize">The days the trends cover, and the time zone they are counted in</note>
 </trans-unit>
 </body>
 </file>

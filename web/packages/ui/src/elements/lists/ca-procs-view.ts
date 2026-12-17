@@ -75,7 +75,7 @@ export class CaProcsView extends LitElement {
               (pt) => pt.key,
               (pt) => html`<div class="fl">
                 <b class="jmono">${kindUnit(pt)}</b>
-                <span class="meta">${msg(str`PID ${pt.pid}`)} | <cae-elapsed .since=${starts.at(`p:${pt.key}`, pt.age_s)}></cae-elapsed></span>
+                <span class="meta">${msg(str`PID ${pt.pid}`)}&#8194;<cae-elapsed .since=${starts.at(`p:${pt.key}`, pt.age_s)}></cae-elapsed></span>
               </div>`,
             )}
           </section>`

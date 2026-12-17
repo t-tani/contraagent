@@ -2,7 +2,7 @@
 
 exports[`the graph of each plan, frozen > branch 1`] = `
 {
-  "(top) | across": {
+  "(top), across": {
     "at": [
       "flow:flows.run_all 16,16 118x50",
     ],
@@ -38,7 +38,7 @@ exports[`the graph of each plan, frozen > branch 1`] = `
     "stubs": [],
     "units": [],
   },
-  "(top) | down": {
+  "(top), down": {
     "at": [
       "flow:flows.run_all 16,16 118x50",
     ],
@@ -75,7 +75,7 @@ exports[`the graph of each plan, frozen > branch 1`] = `
     "units": [],
   },
   "auto": "flows.run_all / flows.review_loop",
-  "flows.run_all / flows.review_loop | across": {
+  "flows.run_all / flows.review_loop, across": {
     "at": [
       "kind:check 16,50 110x52",
       "kind:publish 182,16 118x52",
@@ -83,8 +83,8 @@ exports[`the graph of each plan, frozen > branch 1`] = `
     ],
     "boxes": [],
     "edgePaths": [
-      "created: kind:check@ | kind:escalate@",
-      "created: kind:check@ | kind:publish@",
+      "created: kind:check@, kind:escalate@",
+      "created: kind:check@, kind:publish@",
     ],
     "edges": [
       "kind:check > kind:escalate created 1",
@@ -139,7 +139,7 @@ exports[`the graph of each plan, frozen > branch 1`] = `
       "b",
     ],
   },
-  "flows.run_all / flows.review_loop | down": {
+  "flows.run_all / flows.review_loop, down": {
     "at": [
       "kind:check 88,16 110x52",
       "kind:publish 16,108 118x52",
@@ -147,8 +147,8 @@ exports[`the graph of each plan, frozen > branch 1`] = `
     ],
     "boxes": [],
     "edgePaths": [
-      "created: kind:check@ | kind:escalate@",
-      "created: kind:check@ | kind:publish@",
+      "created: kind:check@, kind:escalate@",
+      "created: kind:check@, kind:publish@",
     ],
     "edges": [
       "kind:check > kind:escalate created 1",
@@ -203,7 +203,7 @@ exports[`the graph of each plan, frozen > branch 1`] = `
       "b",
     ],
   },
-  "flows.run_all | across": {
+  "flows.run_all, across": {
     "at": [
       "flow:flows.review_loop 16,16 134x52",
     ],
@@ -242,7 +242,7 @@ exports[`the graph of each plan, frozen > branch 1`] = `
       "b",
     ],
   },
-  "flows.run_all | down": {
+  "flows.run_all, down": {
     "at": [
       "flow:flows.review_loop 16,16 134x52",
     ],
@@ -286,7 +286,7 @@ exports[`the graph of each plan, frozen > branch 1`] = `
 
 exports[`the graph of each plan, frozen > crossing 1`] = `
 {
-  "(top) | across": {
+  "(top), across": {
     "at": [
       "kind:x1 16,16 98x52",
       "kind:x2 16,84 98x52",
@@ -295,8 +295,8 @@ exports[`the graph of each plan, frozen > crossing 1`] = `
     ],
     "boxes": [],
     "edgePaths": [
-      "after: kind:x1@ | kind:y2@",
-      "after: kind:x2@ | kind:y1@",
+      "after: kind:x1@, kind:y2@",
+      "after: kind:x2@, kind:y1@",
     ],
     "edges": [
       "kind:x1 > kind:y2 after 1",
@@ -354,7 +354,7 @@ exports[`the graph of each plan, frozen > crossing 1`] = `
       "u",
     ],
   },
-  "(top) | down": {
+  "(top), down": {
     "at": [
       "kind:x1 16,16 98x52",
       "kind:x2 130,16 98x52",
@@ -363,8 +363,8 @@ exports[`the graph of each plan, frozen > crossing 1`] = `
     ],
     "boxes": [],
     "edgePaths": [
-      "after: kind:x1@ | kind:y2@",
-      "after: kind:x2@ | kind:y1@",
+      "after: kind:x1@, kind:y2@",
+      "after: kind:x2@, kind:y1@",
     ],
     "edges": [
       "kind:x1 > kind:y2 after 1",
@@ -428,7 +428,7 @@ exports[`the graph of each plan, frozen > crossing 1`] = `
 
 exports[`the graph of each plan, frozen > cycle and waits inside a node 1`] = `
 {
-  "(top) | across": {
+  "(top), across": {
     "at": [
       "kind:a 16,16 94x52",
       "kind:b 16,84 94x52",
@@ -436,7 +436,7 @@ exports[`the graph of each plan, frozen > cycle and waits inside a node 1`] = `
     ],
     "boxes": [],
     "edgePaths": [
-      "after: kind:b@ | kind:c@",
+      "after: kind:b@, kind:c@",
     ],
     "edges": [
       "kind:b > kind:c after 1",
@@ -490,7 +490,7 @@ exports[`the graph of each plan, frozen > cycle and waits inside a node 1`] = `
       "v",
     ],
   },
-  "(top) | down": {
+  "(top), down": {
     "at": [
       "kind:a 16,16 94x52",
       "kind:b 126,16 94x52",
@@ -498,7 +498,7 @@ exports[`the graph of each plan, frozen > cycle and waits inside a node 1`] = `
     ],
     "boxes": [],
     "edgePaths": [
-      "after: kind:b@ | kind:c@",
+      "after: kind:b@, kind:c@",
     ],
     "edges": [
       "kind:b > kind:c after 1",
@@ -558,7 +558,7 @@ exports[`the graph of each plan, frozen > cycle and waits inside a node 1`] = `
 
 exports[`the graph of each plan, frozen > deep, calls 1`] = `
 {
-  "(top) | across": {
+  "(top), across": {
     "at": [
       "flow:flows.run_all 16,16 118x50",
     ],
@@ -594,7 +594,7 @@ exports[`the graph of each plan, frozen > deep, calls 1`] = `
     "stubs": [],
     "units": [],
   },
-  "(top) | down": {
+  "(top), down": {
     "at": [
       "flow:flows.run_all 16,16 118x50",
     ],
@@ -631,14 +631,14 @@ exports[`the graph of each plan, frozen > deep, calls 1`] = `
     "units": [],
   },
   "auto": "flows.run_all",
-  "flows.run_all / flows.review_loop / flows.refine / flows.polish | across": {
+  "flows.run_all / flows.review_loop / flows.refine / flows.polish, across": {
     "at": [
       "stub:3:kind:draft 16,31 80x22",
       "kind:tune 152,16 106x52",
     ],
     "boxes": [],
     "edgePaths": [
-      "after: stub:3:kind:draft@ | kind:tune@",
+      "after: stub:3:kind:draft@, kind:tune@",
     ],
     "edges": [],
     "layers": [
@@ -682,14 +682,14 @@ exports[`the graph of each plan, frozen > deep, calls 1`] = `
       "a",
     ],
   },
-  "flows.run_all / flows.review_loop / flows.refine / flows.polish | down": {
+  "flows.run_all / flows.review_loop / flows.refine / flows.polish, down": {
     "at": [
       "stub:3:kind:draft 29,16 80x22",
       "kind:tune 16,78 106x52",
     ],
     "boxes": [],
     "edgePaths": [
-      "after: stub:3:kind:draft@ | kind:tune@",
+      "after: stub:3:kind:draft@, kind:tune@",
     ],
     "edges": [],
     "layers": [
@@ -733,14 +733,14 @@ exports[`the graph of each plan, frozen > deep, calls 1`] = `
       "a",
     ],
   },
-  "flows.run_all / flows.review_loop / flows.refine | across": {
+  "flows.run_all / flows.review_loop / flows.refine, across": {
     "at": [
       "kind:draft 16,16 110x52",
       "flow:flows.polish 182,16 114x52",
     ],
     "boxes": [],
     "edgePaths": [
-      "after: kind:draft@ | flow:flows.polish@",
+      "after: kind:draft@, flow:flows.polish@",
     ],
     "edges": [
       "kind:draft > flow:flows.polish after 1",
@@ -788,14 +788,14 @@ exports[`the graph of each plan, frozen > deep, calls 1`] = `
       "a",
     ],
   },
-  "flows.run_all / flows.review_loop / flows.refine | down": {
+  "flows.run_all / flows.review_loop / flows.refine, down": {
     "at": [
       "kind:draft 18,16 110x52",
       "flow:flows.polish 16,108 114x52",
     ],
     "boxes": [],
     "edgePaths": [
-      "after: kind:draft@ | flow:flows.polish@",
+      "after: kind:draft@, flow:flows.polish@",
     ],
     "edges": [
       "kind:draft > flow:flows.polish after 1",
@@ -843,7 +843,7 @@ exports[`the graph of each plan, frozen > deep, calls 1`] = `
       "a",
     ],
   },
-  "flows.run_all / flows.review_loop | across": {
+  "flows.run_all / flows.review_loop, across": {
     "at": [
       "flow:flows.refine 16,16 114x52",
     ],
@@ -881,7 +881,7 @@ exports[`the graph of each plan, frozen > deep, calls 1`] = `
       "a",
     ],
   },
-  "flows.run_all / flows.review_loop | down": {
+  "flows.run_all / flows.review_loop, down": {
     "at": [
       "flow:flows.refine 16,16 114x52",
     ],
@@ -919,14 +919,14 @@ exports[`the graph of each plan, frozen > deep, calls 1`] = `
       "a",
     ],
   },
-  "flows.run_all | across": {
+  "flows.run_all, across": {
     "at": [
       "flow:flows.review_loop 16,16 134x52",
       "kind:report 206,17 114x50",
     ],
     "boxes": [],
     "edgePaths": [
-      "after: flow:flows.review_loop@ | kind:report@",
+      "after: flow:flows.review_loop@, kind:report@",
     ],
     "edges": [
       "flow:flows.review_loop > kind:report after 1",
@@ -974,14 +974,14 @@ exports[`the graph of each plan, frozen > deep, calls 1`] = `
       "a",
     ],
   },
-  "flows.run_all | down": {
+  "flows.run_all, down": {
     "at": [
       "flow:flows.review_loop 16,16 134x52",
       "kind:report 26,108 114x50",
     ],
     "boxes": [],
     "edgePaths": [
-      "after: flow:flows.review_loop@ | kind:report@",
+      "after: flow:flows.review_loop@, kind:report@",
     ],
     "edges": [
       "flow:flows.review_loop > kind:report after 1",
@@ -1034,7 +1034,7 @@ exports[`the graph of each plan, frozen > deep, calls 1`] = `
 
 exports[`the graph of each plan, frozen > deep, no calls 1`] = `
 {
-  "(top) | across": {
+  "(top), across": {
     "at": [
       "flow:flows.run_all 16,16 118x50",
     ],
@@ -1070,7 +1070,7 @@ exports[`the graph of each plan, frozen > deep, no calls 1`] = `
     "stubs": [],
     "units": [],
   },
-  "(top) | down": {
+  "(top), down": {
     "at": [
       "flow:flows.run_all 16,16 118x50",
     ],
@@ -1107,14 +1107,14 @@ exports[`the graph of each plan, frozen > deep, no calls 1`] = `
     "units": [],
   },
   "auto": "flows.run_all",
-  "flows.run_all / flows.review_loop / flows.refine / flows.polish | across": {
+  "flows.run_all / flows.review_loop / flows.refine / flows.polish, across": {
     "at": [
       "stub:3:kind:draft 16,31 80x22",
       "kind:tune 152,16 106x52",
     ],
     "boxes": [],
     "edgePaths": [
-      "after: stub:3:kind:draft@ | kind:tune@",
+      "after: stub:3:kind:draft@, kind:tune@",
     ],
     "edges": [],
     "layers": [
@@ -1158,14 +1158,14 @@ exports[`the graph of each plan, frozen > deep, no calls 1`] = `
       "a",
     ],
   },
-  "flows.run_all / flows.review_loop / flows.refine / flows.polish | down": {
+  "flows.run_all / flows.review_loop / flows.refine / flows.polish, down": {
     "at": [
       "stub:3:kind:draft 29,16 80x22",
       "kind:tune 16,78 106x52",
     ],
     "boxes": [],
     "edgePaths": [
-      "after: stub:3:kind:draft@ | kind:tune@",
+      "after: stub:3:kind:draft@, kind:tune@",
     ],
     "edges": [],
     "layers": [
@@ -1209,14 +1209,14 @@ exports[`the graph of each plan, frozen > deep, no calls 1`] = `
       "a",
     ],
   },
-  "flows.run_all / flows.review_loop / flows.refine | across": {
+  "flows.run_all / flows.review_loop / flows.refine, across": {
     "at": [
       "kind:draft 16,16 110x52",
       "flow:flows.polish 182,16 114x52",
     ],
     "boxes": [],
     "edgePaths": [
-      "after: kind:draft@ | flow:flows.polish@",
+      "after: kind:draft@, flow:flows.polish@",
     ],
     "edges": [
       "kind:draft > flow:flows.polish after 1",
@@ -1264,14 +1264,14 @@ exports[`the graph of each plan, frozen > deep, no calls 1`] = `
       "a",
     ],
   },
-  "flows.run_all / flows.review_loop / flows.refine | down": {
+  "flows.run_all / flows.review_loop / flows.refine, down": {
     "at": [
       "kind:draft 18,16 110x52",
       "flow:flows.polish 16,108 114x52",
     ],
     "boxes": [],
     "edgePaths": [
-      "after: kind:draft@ | flow:flows.polish@",
+      "after: kind:draft@, flow:flows.polish@",
     ],
     "edges": [
       "kind:draft > flow:flows.polish after 1",
@@ -1319,7 +1319,7 @@ exports[`the graph of each plan, frozen > deep, no calls 1`] = `
       "a",
     ],
   },
-  "flows.run_all / flows.review_loop | across": {
+  "flows.run_all / flows.review_loop, across": {
     "at": [
       "flow:flows.refine 16,16 114x52",
     ],
@@ -1357,7 +1357,7 @@ exports[`the graph of each plan, frozen > deep, no calls 1`] = `
       "a",
     ],
   },
-  "flows.run_all / flows.review_loop | down": {
+  "flows.run_all / flows.review_loop, down": {
     "at": [
       "flow:flows.refine 16,16 114x52",
     ],
@@ -1395,14 +1395,14 @@ exports[`the graph of each plan, frozen > deep, no calls 1`] = `
       "a",
     ],
   },
-  "flows.run_all | across": {
+  "flows.run_all, across": {
     "at": [
       "flow:flows.review_loop 16,16 134x52",
       "kind:report 206,17 114x50",
     ],
     "boxes": [],
     "edgePaths": [
-      "after: flow:flows.review_loop@ | kind:report@",
+      "after: flow:flows.review_loop@, kind:report@",
     ],
     "edges": [
       "flow:flows.review_loop > kind:report after 1",
@@ -1450,14 +1450,14 @@ exports[`the graph of each plan, frozen > deep, no calls 1`] = `
       "a",
     ],
   },
-  "flows.run_all | down": {
+  "flows.run_all, down": {
     "at": [
       "flow:flows.review_loop 16,16 134x52",
       "kind:report 26,108 114x50",
     ],
     "boxes": [],
     "edgePaths": [
-      "after: flow:flows.review_loop@ | kind:report@",
+      "after: flow:flows.review_loop@, kind:report@",
     ],
     "edges": [
       "flow:flows.review_loop > kind:report after 1",
@@ -1510,7 +1510,7 @@ exports[`the graph of each plan, frozen > deep, no calls 1`] = `
 
 exports[`the graph of each plan, frozen > fan-out 1`] = `
 {
-  "(top) | across": {
+  "(top), across": {
     "at": [
       "flow:flows.run_all 16,16 118x50",
     ],
@@ -1546,7 +1546,7 @@ exports[`the graph of each plan, frozen > fan-out 1`] = `
     "stubs": [],
     "units": [],
   },
-  "(top) | down": {
+  "(top), down": {
     "at": [
       "flow:flows.run_all 16,16 118x50",
     ],
@@ -1583,7 +1583,7 @@ exports[`the graph of each plan, frozen > fan-out 1`] = `
     "units": [],
   },
   "auto": "flows.run_all",
-  "flows.run_all / flows.review_loop | across": {
+  "flows.run_all / flows.review_loop, across": {
     "at": [
       "kind:part 16,16 106x52",
     ],
@@ -1624,7 +1624,7 @@ exports[`the graph of each plan, frozen > fan-out 1`] = `
       "b/2",
     ],
   },
-  "flows.run_all / flows.review_loop | down": {
+  "flows.run_all / flows.review_loop, down": {
     "at": [
       "kind:part 16,16 106x52",
     ],
@@ -1665,14 +1665,14 @@ exports[`the graph of each plan, frozen > fan-out 1`] = `
       "b/2",
     ],
   },
-  "flows.run_all | across": {
+  "flows.run_all, across": {
     "at": [
       "flow:flows.review_loop 16,16 134x60",
       "kind:merge 206,21 110x50",
     ],
     "boxes": [],
     "edgePaths": [
-      "after: flow:flows.review_loop@ | kind:merge@",
+      "after: flow:flows.review_loop@, kind:merge@",
     ],
     "edges": [
       "flow:flows.review_loop > kind:merge after 1",
@@ -1718,14 +1718,14 @@ exports[`the graph of each plan, frozen > fan-out 1`] = `
     "stubs": [],
     "units": [],
   },
-  "flows.run_all | down": {
+  "flows.run_all, down": {
     "at": [
       "flow:flows.review_loop 16,16 134x60",
       "kind:merge 28,116 110x50",
     ],
     "boxes": [],
     "edgePaths": [
-      "after: flow:flows.review_loop@ | kind:merge@",
+      "after: flow:flows.review_loop@, kind:merge@",
     ],
     "edges": [
       "flow:flows.review_loop > kind:merge after 1",
@@ -1776,7 +1776,7 @@ exports[`the graph of each plan, frozen > fan-out 1`] = `
 
 exports[`the graph of each plan, frozen > into and out of a box 1`] = `
 {
-  "(top) | across": {
+  "(top), across": {
     "at": [
       "flow:flows.run_all 16,16 118x52",
     ],
@@ -1814,7 +1814,7 @@ exports[`the graph of each plan, frozen > into and out of a box 1`] = `
       "u",
     ],
   },
-  "(top) | down": {
+  "(top), down": {
     "at": [
       "flow:flows.run_all 16,16 118x52",
     ],
@@ -1853,7 +1853,7 @@ exports[`the graph of each plan, frozen > into and out of a box 1`] = `
     ],
   },
   "auto": "flows.run_all / flows.review_loop",
-  "flows.run_all / flows.review_loop | across": {
+  "flows.run_all / flows.review_loop, across": {
     "at": [
       "kind:s 16,48 94x52",
       "loop:7 166,16 386x108",
@@ -1866,13 +1866,13 @@ exports[`the graph of each plan, frozen > into and out of a box 1`] = `
       "loop:7 <  passes 1 spread [[1,1]] [["kind:a@7"],["kind:b@7"],["kind:c@7"]]",
     ],
     "edgePaths": [
-      "after: kind:a@7@loop:7 | kind:b@7@loop:7",
-      "after: kind:b@7@loop:7 | kind:c@7@loop:7",
-      "after: kind:b@7@loop:7 | loop:7@ | ~|by:loop:7|kind:b@7|after|1@ | kind:w@",
-      "after: kind:c@7@loop:7 | loop:7@ | kind:w@",
-      "after: kind:s@ | loop:7@ | kind:a@7@loop:7",
-      "after: kind:s@ | ~|by:loop:7|>:kind:s|after|1@ | loop:7@ | kind:c@7@loop:7",
-      "after: kind:s@ | ~|kind:s|after|1@ | kind:w@",
+      "after: kind:a@7@loop:7, kind:b@7@loop:7",
+      "after: kind:b@7@loop:7, kind:c@7@loop:7",
+      "after: kind:b@7@loop:7, loop:7@, ~|by:loop:7|kind:b@7|after|1@, kind:w@",
+      "after: kind:c@7@loop:7, loop:7@, kind:w@",
+      "after: kind:s@, loop:7@, kind:a@7@loop:7",
+      "after: kind:s@, ~|by:loop:7|>:kind:s|after|1@, loop:7@, kind:c@7@loop:7",
+      "after: kind:s@, ~|kind:s|after|1@, kind:w@",
     ],
     "edges": [
       "kind:a@7 > kind:b@7 after 1",
@@ -1972,7 +1972,7 @@ exports[`the graph of each plan, frozen > into and out of a box 1`] = `
       "u",
     ],
   },
-  "flows.run_all / flows.review_loop | down": {
+  "flows.run_all / flows.review_loop, down": {
     "at": [
       "kind:s 159,16 94x52",
       "loop:7 16,108 158x280",
@@ -1985,13 +1985,13 @@ exports[`the graph of each plan, frozen > into and out of a box 1`] = `
       "loop:7 <  passes 1 spread [[1,1]] [["kind:a@7"],["kind:b@7"],["kind:c@7"]]",
     ],
     "edgePaths": [
-      "after: kind:a@7@loop:7 | kind:b@7@loop:7",
-      "after: kind:b@7@loop:7 | kind:c@7@loop:7",
-      "after: kind:b@7@loop:7 | loop:7@ | ~|by:loop:7|kind:b@7|after|1@ | kind:w@",
-      "after: kind:c@7@loop:7 | loop:7@ | kind:w@",
-      "after: kind:s@ | ~|by:loop:7|>:kind:s|after|1@ | loop:7@ | kind:a@7@loop:7",
-      "after: kind:s@ | ~|by:loop:7|>:kind:s|after|1@ | loop:7@ | kind:c@7@loop:7",
-      "after: kind:s@ | ~|kind:s|after|1@ | kind:w@",
+      "after: kind:a@7@loop:7, kind:b@7@loop:7",
+      "after: kind:b@7@loop:7, kind:c@7@loop:7",
+      "after: kind:b@7@loop:7, loop:7@, ~|by:loop:7|kind:b@7|after|1@, kind:w@",
+      "after: kind:c@7@loop:7, loop:7@, kind:w@",
+      "after: kind:s@, ~|by:loop:7|>:kind:s|after|1@, loop:7@, kind:a@7@loop:7",
+      "after: kind:s@, ~|by:loop:7|>:kind:s|after|1@, loop:7@, kind:c@7@loop:7",
+      "after: kind:s@, ~|kind:s|after|1@, kind:w@",
     ],
     "edges": [
       "kind:a@7 > kind:b@7 after 1",
@@ -2091,7 +2091,7 @@ exports[`the graph of each plan, frozen > into and out of a box 1`] = `
       "u",
     ],
   },
-  "flows.run_all / flows.review_loop | loop:7": {
+  "flows.run_all / flows.review_loop, loop:7": {
     "columns": [
       "kind:a@7|1",
       "kind:b@7|1",
@@ -2111,7 +2111,7 @@ exports[`the graph of each plan, frozen > into and out of a box 1`] = `
       "u 1 done: a-u b-u c-u",
     ],
   },
-  "flows.run_all | across": {
+  "flows.run_all, across": {
     "at": [
       "flow:flows.review_loop 16,16 134x52",
     ],
@@ -2149,7 +2149,7 @@ exports[`the graph of each plan, frozen > into and out of a box 1`] = `
       "u",
     ],
   },
-  "flows.run_all | down": {
+  "flows.run_all, down": {
     "at": [
       "flow:flows.review_loop 16,16 134x52",
     ],
@@ -2192,7 +2192,7 @@ exports[`the graph of each plan, frozen > into and out of a box 1`] = `
 
 exports[`the graph of each plan, frozen > long edge 1`] = `
 {
-  "(top) | across": {
+  "(top), across": {
     "at": [
       "kind:a 16,16 94x52",
       "kind:b 166,16 94x52",
@@ -2201,10 +2201,10 @@ exports[`the graph of each plan, frozen > long edge 1`] = `
     ],
     "boxes": [],
     "edgePaths": [
-      "after: kind:a@ | kind:b@",
-      "after: kind:a@ | ~|kind:a|after|1@ | ~|kind:a|after|2@ | kind:d@",
-      "after: kind:b@ | kind:c@",
-      "after: kind:c@ | kind:d@",
+      "after: kind:a@, kind:b@",
+      "after: kind:a@, ~|kind:a|after|1@, ~|kind:a|after|2@, kind:d@",
+      "after: kind:b@, kind:c@",
+      "after: kind:c@, kind:d@",
     ],
     "edges": [
       "kind:a > kind:b after 1",
@@ -2280,7 +2280,7 @@ exports[`the graph of each plan, frozen > long edge 1`] = `
       "u",
     ],
   },
-  "(top) | down": {
+  "(top), down": {
     "at": [
       "kind:a 16,16 94x52",
       "kind:b 16,108 94x52",
@@ -2289,10 +2289,10 @@ exports[`the graph of each plan, frozen > long edge 1`] = `
     ],
     "boxes": [],
     "edgePaths": [
-      "after: kind:a@ | kind:b@",
-      "after: kind:a@ | ~|kind:a|after|1@ | ~|kind:a|after|2@ | kind:d@",
-      "after: kind:b@ | kind:c@",
-      "after: kind:c@ | kind:d@",
+      "after: kind:a@, kind:b@",
+      "after: kind:a@, ~|kind:a|after|1@, ~|kind:a|after|2@, kind:d@",
+      "after: kind:b@, kind:c@",
+      "after: kind:c@, kind:d@",
     ],
     "edges": [
       "kind:a > kind:b after 1",
@@ -2374,7 +2374,7 @@ exports[`the graph of each plan, frozen > long edge 1`] = `
 
 exports[`the graph of each plan, frozen > loop of one layer 1`] = `
 {
-  "(top) | across": {
+  "(top), across": {
     "at": [
       "flow:flows.run_all 16,16 118x52",
     ],
@@ -2412,7 +2412,7 @@ exports[`the graph of each plan, frozen > loop of one layer 1`] = `
       "u",
     ],
   },
-  "(top) | down": {
+  "(top), down": {
     "at": [
       "flow:flows.run_all 16,16 118x52",
     ],
@@ -2451,7 +2451,7 @@ exports[`the graph of each plan, frozen > loop of one layer 1`] = `
     ],
   },
   "auto": "flows.run_all / flows.review_loop",
-  "flows.run_all / flows.review_loop | across": {
+  "flows.run_all / flows.review_loop, across": {
     "at": [
       "loop:7 16,16 162x108",
       "kind:a@7 28,48 94x52",
@@ -2505,7 +2505,7 @@ exports[`the graph of each plan, frozen > loop of one layer 1`] = `
       "u",
     ],
   },
-  "flows.run_all / flows.review_loop | down": {
+  "flows.run_all / flows.review_loop, down": {
     "at": [
       "loop:7 16,16 158x112",
       "kind:a@7 26,66 94x52",
@@ -2559,7 +2559,7 @@ exports[`the graph of each plan, frozen > loop of one layer 1`] = `
       "u",
     ],
   },
-  "flows.run_all / flows.review_loop | loop:7": {
+  "flows.run_all / flows.review_loop, loop:7": {
     "columns": [
       "kind:a@7|1",
       "kind:a@7|2",
@@ -2578,7 +2578,7 @@ exports[`the graph of each plan, frozen > loop of one layer 1`] = `
       "u 2 done: a-u a-u~2",
     ],
   },
-  "flows.run_all | across": {
+  "flows.run_all, across": {
     "at": [
       "flow:flows.review_loop 16,16 134x52",
     ],
@@ -2616,7 +2616,7 @@ exports[`the graph of each plan, frozen > loop of one layer 1`] = `
       "u",
     ],
   },
-  "flows.run_all | down": {
+  "flows.run_all, down": {
     "at": [
       "flow:flows.review_loop 16,16 134x52",
     ],
@@ -2659,7 +2659,7 @@ exports[`the graph of each plan, frozen > loop of one layer 1`] = `
 
 exports[`the graph of each plan, frozen > nested boxes 1`] = `
 {
-  "(top) | across": {
+  "(top), across": {
     "at": [
       "flow:flows.run_all 16,16 118x52",
     ],
@@ -2697,7 +2697,7 @@ exports[`the graph of each plan, frozen > nested boxes 1`] = `
       "a",
     ],
   },
-  "(top) | down": {
+  "(top), down": {
     "at": [
       "flow:flows.run_all 16,16 118x52",
     ],
@@ -2736,7 +2736,7 @@ exports[`the graph of each plan, frozen > nested boxes 1`] = `
     ],
   },
   "auto": "flows.run_all / flows.scan",
-  "flows.run_all / flows.scan | across": {
+  "flows.run_all / flows.scan, across": {
     "at": [
       "kind:rank 16,80 106x52",
       "loop:30 178,16 474x180",
@@ -2751,11 +2751,11 @@ exports[`the graph of each plan, frozen > nested boxes 1`] = `
       "loop:30.33 < loop:30 passes 1 spread [[1,1]] [["kind:verify@30.33"],["kind:refine@30.33"]]",
     ],
     "edgePaths": [
-      "after: kind:propose@30@loop:30 | ~loop:30|by:loop:30.33|>loop:30:kind:propose@30|after|1@loop:30 | loop:30.33@loop:30 | kind:refine@30.33@loop:30.33",
-      "after: kind:propose@30@loop:30 | loop:30.33@loop:30 | kind:verify@30.33@loop:30.33",
-      "created: kind:rank@ | loop:30@ | kind:propose@30@loop:30",
-      "after: kind:refine@30.33@loop:30.33 | loop:30.33@loop:30 | loop:30@ | kind:report@",
-      "after: kind:verify@30.33@loop:30.33 | kind:refine@30.33@loop:30.33",
+      "after: kind:propose@30@loop:30, ~loop:30|by:loop:30.33|>loop:30:kind:propose@30|after|1@loop:30, loop:30.33@loop:30, kind:refine@30.33@loop:30.33",
+      "after: kind:propose@30@loop:30, loop:30.33@loop:30, kind:verify@30.33@loop:30.33",
+      "created: kind:rank@, loop:30@, kind:propose@30@loop:30",
+      "after: kind:refine@30.33@loop:30.33, loop:30.33@loop:30, loop:30@, kind:report@",
+      "after: kind:verify@30.33@loop:30.33, kind:refine@30.33@loop:30.33",
     ],
     "edges": [
       "kind:propose@30 > kind:refine@30.33 after 1",
@@ -2860,7 +2860,7 @@ exports[`the graph of each plan, frozen > nested boxes 1`] = `
       "a",
     ],
   },
-  "flows.run_all / flows.scan | down": {
+  "flows.run_all / flows.scan, down": {
     "at": [
       "kind:rank 258,16 106x52",
       "loop:30 16,108 279x340",
@@ -2875,11 +2875,11 @@ exports[`the graph of each plan, frozen > nested boxes 1`] = `
       "loop:30.33 < loop:30 passes 1 spread [[1,1]] [["kind:verify@30.33"],["kind:refine@30.33"]]",
     ],
     "edgePaths": [
-      "after: kind:propose@30@loop:30 | ~loop:30|by:loop:30.33|>loop:30:kind:propose@30|after|1@loop:30 | loop:30.33@loop:30 | kind:refine@30.33@loop:30.33",
-      "after: kind:propose@30@loop:30 | ~loop:30|by:loop:30.33|>loop:30:kind:propose@30|after|1@loop:30 | loop:30.33@loop:30 | kind:verify@30.33@loop:30.33",
-      "created: kind:rank@ | ~|by:loop:30|>:kind:rank|created|1@ | loop:30@ | kind:propose@30@loop:30",
-      "after: kind:refine@30.33@loop:30.33 | loop:30.33@loop:30 | loop:30@ | kind:report@",
-      "after: kind:verify@30.33@loop:30.33 | kind:refine@30.33@loop:30.33",
+      "after: kind:propose@30@loop:30, ~loop:30|by:loop:30.33|>loop:30:kind:propose@30|after|1@loop:30, loop:30.33@loop:30, kind:refine@30.33@loop:30.33",
+      "after: kind:propose@30@loop:30, ~loop:30|by:loop:30.33|>loop:30:kind:propose@30|after|1@loop:30, loop:30.33@loop:30, kind:verify@30.33@loop:30.33",
+      "created: kind:rank@, ~|by:loop:30|>:kind:rank|created|1@, loop:30@, kind:propose@30@loop:30",
+      "after: kind:refine@30.33@loop:30.33, loop:30.33@loop:30, loop:30@, kind:report@",
+      "after: kind:verify@30.33@loop:30.33, kind:refine@30.33@loop:30.33",
     ],
     "edges": [
       "kind:propose@30 > kind:refine@30.33 after 1",
@@ -2985,7 +2985,7 @@ exports[`the graph of each plan, frozen > nested boxes 1`] = `
       "a",
     ],
   },
-  "flows.run_all / flows.scan | loop:30": {
+  "flows.run_all / flows.scan, loop:30": {
     "columns": [
       "kind:propose@30|1",
       "kind:verify@30.33|1.1",
@@ -3011,7 +3011,7 @@ exports[`the graph of each plan, frozen > nested boxes 1`] = `
       "a 1 done: propose-a verify-a refine-a",
     ],
   },
-  "flows.run_all / flows.scan | loop:30.33": {
+  "flows.run_all / flows.scan, loop:30.33": {
     "columns": [
       "kind:verify@30.33|1",
       "kind:refine@30.33|1",
@@ -3029,7 +3029,7 @@ exports[`the graph of each plan, frozen > nested boxes 1`] = `
       "a 1 done: verify-a refine-a",
     ],
   },
-  "flows.run_all | across": {
+  "flows.run_all, across": {
     "at": [
       "flow:flows.scan 16,16 106x52",
     ],
@@ -3067,7 +3067,7 @@ exports[`the graph of each plan, frozen > nested boxes 1`] = `
       "a",
     ],
   },
-  "flows.run_all | down": {
+  "flows.run_all, down": {
     "at": [
       "flow:flows.scan 16,16 106x52",
     ],
@@ -3110,7 +3110,7 @@ exports[`the graph of each plan, frozen > nested boxes 1`] = `
 
 exports[`the graph of each plan, frozen > nested loops 1`] = `
 {
-  "(top) | across": {
+  "(top), across": {
     "at": [
       "flow:flows.run_all 16,16 118x50",
     ],
@@ -3146,7 +3146,7 @@ exports[`the graph of each plan, frozen > nested loops 1`] = `
     "stubs": [],
     "units": [],
   },
-  "(top) | down": {
+  "(top), down": {
     "at": [
       "flow:flows.run_all 16,16 118x50",
     ],
@@ -3183,7 +3183,7 @@ exports[`the graph of each plan, frozen > nested loops 1`] = `
     "units": [],
   },
   "auto": "flows.run_all / flows.scan",
-  "flows.run_all / flows.scan | across": {
+  "flows.run_all / flows.scan, across": {
     "at": [
       "loop:30 16,16 474x164",
       "kind:propose@30 28,80 118x52",
@@ -3196,8 +3196,8 @@ exports[`the graph of each plan, frozen > nested loops 1`] = `
       "loop:30.33 < loop:30 passes 2 spread [[1,1],[3,1]] [["kind:verify@30.33"],["kind:refine@30.33"]]",
     ],
     "edgePaths": [
-      "after: kind:propose@30@loop:30 | loop:30.33@loop:30 | kind:verify@30.33@loop:30.33",
-      "after: kind:verify@30.33@loop:30.33 | kind:refine@30.33@loop:30.33",
+      "after: kind:propose@30@loop:30, loop:30.33@loop:30, kind:verify@30.33@loop:30.33",
+      "after: kind:verify@30.33@loop:30.33, kind:refine@30.33@loop:30.33",
     ],
     "edges": [
       "kind:propose@30 > kind:verify@30.33 after 3",
@@ -3277,7 +3277,7 @@ exports[`the graph of each plan, frozen > nested loops 1`] = `
       "b",
     ],
   },
-  "flows.run_all / flows.scan | down": {
+  "flows.run_all / flows.scan, down": {
     "at": [
       "loop:30 16,16 279x340",
       "kind:propose@30 153,66 118x52",
@@ -3290,8 +3290,8 @@ exports[`the graph of each plan, frozen > nested loops 1`] = `
       "loop:30.33 < loop:30 passes 2 spread [[1,1],[3,1]] [["kind:verify@30.33"],["kind:refine@30.33"]]",
     ],
     "edgePaths": [
-      "after: kind:propose@30@loop:30 | ~loop:30|by:loop:30.33|>loop:30:kind:propose@30|after|1@loop:30 | loop:30.33@loop:30 | kind:verify@30.33@loop:30.33",
-      "after: kind:verify@30.33@loop:30.33 | kind:refine@30.33@loop:30.33",
+      "after: kind:propose@30@loop:30, ~loop:30|by:loop:30.33|>loop:30:kind:propose@30|after|1@loop:30, loop:30.33@loop:30, kind:verify@30.33@loop:30.33",
+      "after: kind:verify@30.33@loop:30.33, kind:refine@30.33@loop:30.33",
     ],
     "edges": [
       "kind:propose@30 > kind:verify@30.33 after 3",
@@ -3372,7 +3372,7 @@ exports[`the graph of each plan, frozen > nested loops 1`] = `
       "b",
     ],
   },
-  "flows.run_all / flows.scan | loop:30": {
+  "flows.run_all / flows.scan, loop:30": {
     "columns": [
       "kind:propose@30|1",
       "kind:verify@30.33|1.1",
@@ -3409,7 +3409,7 @@ exports[`the graph of each plan, frozen > nested loops 1`] = `
       "b 1 done: propose-b verify-b - - - -",
     ],
   },
-  "flows.run_all / flows.scan | loop:30.33": {
+  "flows.run_all / flows.scan, loop:30.33": {
     "columns": [
       "kind:verify@30.33|1",
       "kind:refine@30.33|1",
@@ -3431,7 +3431,7 @@ exports[`the graph of each plan, frozen > nested loops 1`] = `
       "b 1 done: verify-b - -",
     ],
   },
-  "flows.run_all | across": {
+  "flows.run_all, across": {
     "at": [
       "flow:flows.scan 16,16 106x52",
     ],
@@ -3470,7 +3470,7 @@ exports[`the graph of each plan, frozen > nested loops 1`] = `
       "b",
     ],
   },
-  "flows.run_all | down": {
+  "flows.run_all, down": {
     "at": [
       "flow:flows.scan 16,16 106x52",
     ],
@@ -3514,7 +3514,7 @@ exports[`the graph of each plan, frozen > nested loops 1`] = `
 
 exports[`the graph of each plan, frozen > review loop, 2 passes 1`] = `
 {
-  "(top) | across": {
+  "(top), across": {
     "at": [
       "flow:flows.run_all 16,16 118x50",
     ],
@@ -3550,7 +3550,7 @@ exports[`the graph of each plan, frozen > review loop, 2 passes 1`] = `
     "stubs": [],
     "units": [],
   },
-  "(top) | down": {
+  "(top), down": {
     "at": [
       "flow:flows.run_all 16,16 118x50",
     ],
@@ -3587,7 +3587,7 @@ exports[`the graph of each plan, frozen > review loop, 2 passes 1`] = `
     "units": [],
   },
   "auto": "flows.run_all",
-  "flows.run_all / flows.review_loop | across": {
+  "flows.run_all / flows.review_loop, across": {
     "at": [
       "stub:1:kind:prepare 16,63 88x22",
       "kind:summarize 160,48 126x52",
@@ -3601,13 +3601,13 @@ exports[`the graph of each plan, frozen > review loop, 2 passes 1`] = `
       "loop:7 <  passes 2 spread [[1,1],[2,1]] [["kind:fix@7"],["kind:score@7"],["kind:check@7"]]",
     ],
     "edgePaths": [
-      "after: kind:check@ | loop:7@ | kind:fix@7@loop:7",
-      "after: kind:fix@7@loop:7 | ~loop:7|kind:fix@7|after|1@loop:7 | kind:check@7@loop:7",
-      "after: kind:fix@7@loop:7 | kind:score@7@loop:7",
-      "created: kind:score@7@loop:7 | kind:check@7@loop:7",
-      "after: kind:summarize@ | kind:check@",
-      "after: kind:summarize@ | ~|kind:summarize|after|2@ | loop:7@ | kind:fix@7@loop:7",
-      "after: stub:1:kind:prepare@ | kind:summarize@",
+      "after: kind:check@, loop:7@, kind:fix@7@loop:7",
+      "after: kind:fix@7@loop:7, ~loop:7|kind:fix@7|after|1@loop:7, kind:check@7@loop:7",
+      "after: kind:fix@7@loop:7, kind:score@7@loop:7",
+      "created: kind:score@7@loop:7, kind:check@7@loop:7",
+      "after: kind:summarize@, kind:check@",
+      "after: kind:summarize@, ~|kind:summarize|after|2@, loop:7@, kind:fix@7@loop:7",
+      "after: stub:1:kind:prepare@, kind:summarize@",
     ],
     "edges": [
       "kind:check > kind:fix@7 after 2",
@@ -3715,7 +3715,7 @@ exports[`the graph of each plan, frozen > review loop, 2 passes 1`] = `
       "b",
     ],
   },
-  "flows.run_all / flows.review_loop | down": {
+  "flows.run_all / flows.review_loop, down": {
     "at": [
       "stub:1:kind:prepare 146,16 88x22",
       "kind:summarize 127,78 126x52",
@@ -3729,13 +3729,13 @@ exports[`the graph of each plan, frozen > review loop, 2 passes 1`] = `
       "loop:7 <  passes 2 spread [[1,1],[2,1]] [["kind:fix@7"],["kind:score@7"],["kind:check@7"]]",
     ],
     "edgePaths": [
-      "after: kind:check@ | ~|by:loop:7|>:kind:check|after|3@ | loop:7@ | kind:fix@7@loop:7",
-      "after: kind:fix@7@loop:7 | ~loop:7|kind:fix@7|after|1@loop:7 | kind:check@7@loop:7",
-      "after: kind:fix@7@loop:7 | kind:score@7@loop:7",
-      "created: kind:score@7@loop:7 | kind:check@7@loop:7",
-      "after: kind:summarize@ | kind:check@",
-      "after: kind:summarize@ | ~|kind:summarize|after|2@ | ~|by:loop:7|>:kind:summarize|after|3@ | loop:7@ | kind:fix@7@loop:7",
-      "after: stub:1:kind:prepare@ | kind:summarize@",
+      "after: kind:check@, ~|by:loop:7|>:kind:check|after|3@, loop:7@, kind:fix@7@loop:7",
+      "after: kind:fix@7@loop:7, ~loop:7|kind:fix@7|after|1@loop:7, kind:check@7@loop:7",
+      "after: kind:fix@7@loop:7, kind:score@7@loop:7",
+      "created: kind:score@7@loop:7, kind:check@7@loop:7",
+      "after: kind:summarize@, kind:check@",
+      "after: kind:summarize@, ~|kind:summarize|after|2@, ~|by:loop:7|>:kind:summarize|after|3@, loop:7@, kind:fix@7@loop:7",
+      "after: stub:1:kind:prepare@, kind:summarize@",
     ],
     "edges": [
       "kind:check > kind:fix@7 after 2",
@@ -3845,7 +3845,7 @@ exports[`the graph of each plan, frozen > review loop, 2 passes 1`] = `
       "b",
     ],
   },
-  "flows.run_all / flows.review_loop | loop:7": {
+  "flows.run_all / flows.review_loop, loop:7": {
     "columns": [
       "kind:fix@7|1",
       "kind:score@7|1",
@@ -3873,7 +3873,7 @@ exports[`the graph of each plan, frozen > review loop, 2 passes 1`] = `
       "b 2 done: fix-b score-b check-b~2 fix-b~2 score-b~2 check-b~3",
     ],
   },
-  "flows.run_all | across": {
+  "flows.run_all, across": {
     "at": [
       "kind:prepare 16,16 118x52",
       "flow:flows.review_loop 190,16 134x52",
@@ -3881,8 +3881,8 @@ exports[`the graph of each plan, frozen > review loop, 2 passes 1`] = `
     ],
     "boxes": [],
     "edgePaths": [
-      "after: flow:flows.review_loop@ | kind:report@",
-      "after: kind:prepare@ | flow:flows.review_loop@",
+      "after: flow:flows.review_loop@, kind:report@",
+      "after: kind:prepare@, flow:flows.review_loop@",
     ],
     "edges": [
       "flow:flows.review_loop > kind:report after 1",
@@ -3943,7 +3943,7 @@ exports[`the graph of each plan, frozen > review loop, 2 passes 1`] = `
       "b",
     ],
   },
-  "flows.run_all | down": {
+  "flows.run_all, down": {
     "at": [
       "kind:prepare 24,16 118x52",
       "flow:flows.review_loop 16,108 134x52",
@@ -3951,8 +3951,8 @@ exports[`the graph of each plan, frozen > review loop, 2 passes 1`] = `
     ],
     "boxes": [],
     "edgePaths": [
-      "after: flow:flows.review_loop@ | kind:report@",
-      "after: kind:prepare@ | flow:flows.review_loop@",
+      "after: flow:flows.review_loop@, kind:report@",
+      "after: kind:prepare@, flow:flows.review_loop@",
     ],
     "edges": [
       "flow:flows.review_loop > kind:report after 1",
@@ -4018,7 +4018,7 @@ exports[`the graph of each plan, frozen > review loop, 2 passes 1`] = `
 
 exports[`the graph of each plan, frozen > review loop, calls 1`] = `
 {
-  "(top) | across": {
+  "(top), across": {
     "at": [
       "flow:flows.run_all 16,16 118x50",
     ],
@@ -4054,7 +4054,7 @@ exports[`the graph of each plan, frozen > review loop, calls 1`] = `
     "stubs": [],
     "units": [],
   },
-  "(top) | down": {
+  "(top), down": {
     "at": [
       "flow:flows.run_all 16,16 118x50",
     ],
@@ -4091,7 +4091,7 @@ exports[`the graph of each plan, frozen > review loop, calls 1`] = `
     "units": [],
   },
   "auto": "flows.run_all",
-  "flows.run_all / flows.review_loop | across": {
+  "flows.run_all / flows.review_loop, across": {
     "at": [
       "stub:1:kind:prepare 16,63 88x22",
       "kind:summarize 160,48 126x52",
@@ -4105,13 +4105,13 @@ exports[`the graph of each plan, frozen > review loop, calls 1`] = `
       "loop:7 <  passes 1 spread [[1,1]] [["kind:fix@7"],["kind:score@7"],["kind:check@7"]]",
     ],
     "edgePaths": [
-      "after: kind:check@ | loop:7@ | kind:fix@7@loop:7",
-      "after: kind:fix@7@loop:7 | ~loop:7|kind:fix@7|after|1@loop:7 | kind:check@7@loop:7",
-      "after: kind:fix@7@loop:7 | kind:score@7@loop:7",
-      "created: kind:score@7@loop:7 | kind:check@7@loop:7",
-      "after: kind:summarize@ | kind:check@",
-      "after: kind:summarize@ | ~|kind:summarize|after|2@ | loop:7@ | kind:fix@7@loop:7",
-      "after: stub:1:kind:prepare@ | kind:summarize@",
+      "after: kind:check@, loop:7@, kind:fix@7@loop:7",
+      "after: kind:fix@7@loop:7, ~loop:7|kind:fix@7|after|1@loop:7, kind:check@7@loop:7",
+      "after: kind:fix@7@loop:7, kind:score@7@loop:7",
+      "created: kind:score@7@loop:7, kind:check@7@loop:7",
+      "after: kind:summarize@, kind:check@",
+      "after: kind:summarize@, ~|kind:summarize|after|2@, loop:7@, kind:fix@7@loop:7",
+      "after: stub:1:kind:prepare@, kind:summarize@",
     ],
     "edges": [
       "kind:check > kind:fix@7 after 1",
@@ -4218,7 +4218,7 @@ exports[`the graph of each plan, frozen > review loop, calls 1`] = `
       "b",
     ],
   },
-  "flows.run_all / flows.review_loop | down": {
+  "flows.run_all / flows.review_loop, down": {
     "at": [
       "stub:1:kind:prepare 146,16 88x22",
       "kind:summarize 127,78 126x52",
@@ -4232,13 +4232,13 @@ exports[`the graph of each plan, frozen > review loop, calls 1`] = `
       "loop:7 <  passes 1 spread [[1,1]] [["kind:fix@7"],["kind:score@7"],["kind:check@7"]]",
     ],
     "edgePaths": [
-      "after: kind:check@ | ~|by:loop:7|>:kind:check|after|3@ | loop:7@ | kind:fix@7@loop:7",
-      "after: kind:fix@7@loop:7 | ~loop:7|kind:fix@7|after|1@loop:7 | kind:check@7@loop:7",
-      "after: kind:fix@7@loop:7 | kind:score@7@loop:7",
-      "created: kind:score@7@loop:7 | kind:check@7@loop:7",
-      "after: kind:summarize@ | kind:check@",
-      "after: kind:summarize@ | ~|kind:summarize|after|2@ | ~|by:loop:7|>:kind:summarize|after|3@ | loop:7@ | kind:fix@7@loop:7",
-      "after: stub:1:kind:prepare@ | kind:summarize@",
+      "after: kind:check@, ~|by:loop:7|>:kind:check|after|3@, loop:7@, kind:fix@7@loop:7",
+      "after: kind:fix@7@loop:7, ~loop:7|kind:fix@7|after|1@loop:7, kind:check@7@loop:7",
+      "after: kind:fix@7@loop:7, kind:score@7@loop:7",
+      "created: kind:score@7@loop:7, kind:check@7@loop:7",
+      "after: kind:summarize@, kind:check@",
+      "after: kind:summarize@, ~|kind:summarize|after|2@, ~|by:loop:7|>:kind:summarize|after|3@, loop:7@, kind:fix@7@loop:7",
+      "after: stub:1:kind:prepare@, kind:summarize@",
     ],
     "edges": [
       "kind:check > kind:fix@7 after 1",
@@ -4347,7 +4347,7 @@ exports[`the graph of each plan, frozen > review loop, calls 1`] = `
       "b",
     ],
   },
-  "flows.run_all / flows.review_loop | loop:7": {
+  "flows.run_all / flows.review_loop, loop:7": {
     "columns": [
       "kind:fix@7|1",
       "kind:score@7|1",
@@ -4367,7 +4367,7 @@ exports[`the graph of each plan, frozen > review loop, calls 1`] = `
       "b 1 done: fix-b score-b check-b~2",
     ],
   },
-  "flows.run_all | across": {
+  "flows.run_all, across": {
     "at": [
       "kind:prepare 16,16 118x52",
       "flow:flows.review_loop 190,16 134x52",
@@ -4375,8 +4375,8 @@ exports[`the graph of each plan, frozen > review loop, calls 1`] = `
     ],
     "boxes": [],
     "edgePaths": [
-      "after: flow:flows.review_loop@ | kind:report@",
-      "after: kind:prepare@ | flow:flows.review_loop@",
+      "after: flow:flows.review_loop@, kind:report@",
+      "after: kind:prepare@, flow:flows.review_loop@",
     ],
     "edges": [
       "flow:flows.review_loop > kind:report after 1",
@@ -4437,7 +4437,7 @@ exports[`the graph of each plan, frozen > review loop, calls 1`] = `
       "b",
     ],
   },
-  "flows.run_all | down": {
+  "flows.run_all, down": {
     "at": [
       "kind:prepare 24,16 118x52",
       "flow:flows.review_loop 16,108 134x52",
@@ -4445,8 +4445,8 @@ exports[`the graph of each plan, frozen > review loop, calls 1`] = `
     ],
     "boxes": [],
     "edgePaths": [
-      "after: flow:flows.review_loop@ | kind:report@",
-      "after: kind:prepare@ | flow:flows.review_loop@",
+      "after: flow:flows.review_loop@, kind:report@",
+      "after: kind:prepare@, flow:flows.review_loop@",
     ],
     "edges": [
       "flow:flows.review_loop > kind:report after 1",
@@ -4512,7 +4512,7 @@ exports[`the graph of each plan, frozen > review loop, calls 1`] = `
 
 exports[`the graph of each plan, frozen > review loop, calls, failed 1`] = `
 {
-  "(top) | across": {
+  "(top), across": {
     "at": [
       "flow:flows.run_all 16,16 118x50",
     ],
@@ -4548,7 +4548,7 @@ exports[`the graph of each plan, frozen > review loop, calls, failed 1`] = `
     "stubs": [],
     "units": [],
   },
-  "(top) | down": {
+  "(top), down": {
     "at": [
       "flow:flows.run_all 16,16 118x50",
     ],
@@ -4585,7 +4585,7 @@ exports[`the graph of each plan, frozen > review loop, calls, failed 1`] = `
     "units": [],
   },
   "auto": "flows.run_all",
-  "flows.run_all / flows.review_loop | across": {
+  "flows.run_all / flows.review_loop, across": {
     "at": [
       "stub:1:kind:prepare 16,63 88x22",
       "kind:summarize 160,48 126x52",
@@ -4599,13 +4599,13 @@ exports[`the graph of each plan, frozen > review loop, calls, failed 1`] = `
       "loop:7 <  passes 2 spread [[1,1],[2,1]] [["kind:fix@7"],["kind:score@7"],["kind:check@7"]]",
     ],
     "edgePaths": [
-      "after: kind:check@ | loop:7@ | kind:fix@7@loop:7",
-      "after: kind:fix@7@loop:7 | ~loop:7|kind:fix@7|after|1@loop:7 | kind:check@7@loop:7",
-      "after: kind:fix@7@loop:7 | kind:score@7@loop:7",
-      "created: kind:score@7@loop:7 | kind:check@7@loop:7",
-      "after: kind:summarize@ | kind:check@",
-      "after: kind:summarize@ | ~|kind:summarize|after|2@ | loop:7@ | kind:fix@7@loop:7",
-      "after: stub:1:kind:prepare@ | kind:summarize@",
+      "after: kind:check@, loop:7@, kind:fix@7@loop:7",
+      "after: kind:fix@7@loop:7, ~loop:7|kind:fix@7|after|1@loop:7, kind:check@7@loop:7",
+      "after: kind:fix@7@loop:7, kind:score@7@loop:7",
+      "created: kind:score@7@loop:7, kind:check@7@loop:7",
+      "after: kind:summarize@, kind:check@",
+      "after: kind:summarize@, ~|kind:summarize|after|2@, loop:7@, kind:fix@7@loop:7",
+      "after: stub:1:kind:prepare@, kind:summarize@",
     ],
     "edges": [
       "kind:check > kind:fix@7 after 2",
@@ -4714,7 +4714,7 @@ exports[`the graph of each plan, frozen > review loop, calls, failed 1`] = `
       "c",
     ],
   },
-  "flows.run_all / flows.review_loop | down": {
+  "flows.run_all / flows.review_loop, down": {
     "at": [
       "stub:1:kind:prepare 146,16 88x22",
       "kind:summarize 127,78 126x52",
@@ -4728,13 +4728,13 @@ exports[`the graph of each plan, frozen > review loop, calls, failed 1`] = `
       "loop:7 <  passes 2 spread [[1,1],[2,1]] [["kind:fix@7"],["kind:score@7"],["kind:check@7"]]",
     ],
     "edgePaths": [
-      "after: kind:check@ | ~|by:loop:7|>:kind:check|after|3@ | loop:7@ | kind:fix@7@loop:7",
-      "after: kind:fix@7@loop:7 | ~loop:7|kind:fix@7|after|1@loop:7 | kind:check@7@loop:7",
-      "after: kind:fix@7@loop:7 | kind:score@7@loop:7",
-      "created: kind:score@7@loop:7 | kind:check@7@loop:7",
-      "after: kind:summarize@ | kind:check@",
-      "after: kind:summarize@ | ~|kind:summarize|after|2@ | ~|by:loop:7|>:kind:summarize|after|3@ | loop:7@ | kind:fix@7@loop:7",
-      "after: stub:1:kind:prepare@ | kind:summarize@",
+      "after: kind:check@, ~|by:loop:7|>:kind:check|after|3@, loop:7@, kind:fix@7@loop:7",
+      "after: kind:fix@7@loop:7, ~loop:7|kind:fix@7|after|1@loop:7, kind:check@7@loop:7",
+      "after: kind:fix@7@loop:7, kind:score@7@loop:7",
+      "created: kind:score@7@loop:7, kind:check@7@loop:7",
+      "after: kind:summarize@, kind:check@",
+      "after: kind:summarize@, ~|kind:summarize|after|2@, ~|by:loop:7|>:kind:summarize|after|3@, loop:7@, kind:fix@7@loop:7",
+      "after: stub:1:kind:prepare@, kind:summarize@",
     ],
     "edges": [
       "kind:check > kind:fix@7 after 2",
@@ -4845,7 +4845,7 @@ exports[`the graph of each plan, frozen > review loop, calls, failed 1`] = `
       "c",
     ],
   },
-  "flows.run_all / flows.review_loop | loop:7": {
+  "flows.run_all / flows.review_loop, loop:7": {
     "columns": [
       "kind:fix@7|1",
       "kind:score@7|1",
@@ -4869,14 +4869,14 @@ exports[`the graph of each plan, frozen > review loop, calls, failed 1`] = `
       "c 2 failed: fix-c score-c check-c~2 fix-c~2",
     ],
   },
-  "flows.run_all | across": {
+  "flows.run_all, across": {
     "at": [
       "kind:prepare 16,16 118x52",
       "flow:flows.review_loop 190,16 134x52",
     ],
     "boxes": [],
     "edgePaths": [
-      "after: kind:prepare@ | flow:flows.review_loop@",
+      "after: kind:prepare@, flow:flows.review_loop@",
     ],
     "edges": [
       "kind:prepare > flow:flows.review_loop after 3",
@@ -4926,14 +4926,14 @@ exports[`the graph of each plan, frozen > review loop, calls, failed 1`] = `
       "c",
     ],
   },
-  "flows.run_all | down": {
+  "flows.run_all, down": {
     "at": [
       "kind:prepare 24,16 118x52",
       "flow:flows.review_loop 16,108 134x52",
     ],
     "boxes": [],
     "edgePaths": [
-      "after: kind:prepare@ | flow:flows.review_loop@",
+      "after: kind:prepare@, flow:flows.review_loop@",
     ],
     "edges": [
       "kind:prepare > flow:flows.review_loop after 3",
@@ -4988,7 +4988,7 @@ exports[`the graph of each plan, frozen > review loop, calls, failed 1`] = `
 
 exports[`the graph of each plan, frozen > review loop, failed 1`] = `
 {
-  "(top) | across": {
+  "(top), across": {
     "at": [
       "flow:flows.run_all 16,16 118x50",
     ],
@@ -5024,7 +5024,7 @@ exports[`the graph of each plan, frozen > review loop, failed 1`] = `
     "stubs": [],
     "units": [],
   },
-  "(top) | down": {
+  "(top), down": {
     "at": [
       "flow:flows.run_all 16,16 118x50",
     ],
@@ -5061,7 +5061,7 @@ exports[`the graph of each plan, frozen > review loop, failed 1`] = `
     "units": [],
   },
   "auto": "flows.run_all",
-  "flows.run_all / flows.review_loop | across": {
+  "flows.run_all / flows.review_loop, across": {
     "at": [
       "stub:1:kind:prepare 16,63 88x22",
       "kind:summarize 160,48 126x52",
@@ -5075,13 +5075,13 @@ exports[`the graph of each plan, frozen > review loop, failed 1`] = `
       "loop:7 <  passes 3 spread [[1,1],[2,1],[3,1]] [["kind:fix@7"],["kind:score@7"],["kind:check@7"]]",
     ],
     "edgePaths": [
-      "after: kind:check@ | loop:7@ | kind:fix@7@loop:7",
-      "after: kind:fix@7@loop:7 | ~loop:7|kind:fix@7|after|1@loop:7 | kind:check@7@loop:7",
-      "after: kind:fix@7@loop:7 | kind:score@7@loop:7",
-      "created: kind:score@7@loop:7 | kind:check@7@loop:7",
-      "after: kind:summarize@ | kind:check@",
-      "after: kind:summarize@ | ~|kind:summarize|after|2@ | loop:7@ | kind:fix@7@loop:7",
-      "after: stub:1:kind:prepare@ | kind:summarize@",
+      "after: kind:check@, loop:7@, kind:fix@7@loop:7",
+      "after: kind:fix@7@loop:7, ~loop:7|kind:fix@7|after|1@loop:7, kind:check@7@loop:7",
+      "after: kind:fix@7@loop:7, kind:score@7@loop:7",
+      "created: kind:score@7@loop:7, kind:check@7@loop:7",
+      "after: kind:summarize@, kind:check@",
+      "after: kind:summarize@, ~|kind:summarize|after|2@, loop:7@, kind:fix@7@loop:7",
+      "after: stub:1:kind:prepare@, kind:summarize@",
     ],
     "edges": [
       "kind:check > kind:fix@7 after 3",
@@ -5191,7 +5191,7 @@ exports[`the graph of each plan, frozen > review loop, failed 1`] = `
       "d",
     ],
   },
-  "flows.run_all / flows.review_loop | down": {
+  "flows.run_all / flows.review_loop, down": {
     "at": [
       "stub:1:kind:prepare 146,16 88x22",
       "kind:summarize 127,78 126x52",
@@ -5205,13 +5205,13 @@ exports[`the graph of each plan, frozen > review loop, failed 1`] = `
       "loop:7 <  passes 3 spread [[1,1],[2,1],[3,1]] [["kind:fix@7"],["kind:score@7"],["kind:check@7"]]",
     ],
     "edgePaths": [
-      "after: kind:check@ | ~|by:loop:7|>:kind:check|after|3@ | loop:7@ | kind:fix@7@loop:7",
-      "after: kind:fix@7@loop:7 | ~loop:7|kind:fix@7|after|1@loop:7 | kind:check@7@loop:7",
-      "after: kind:fix@7@loop:7 | kind:score@7@loop:7",
-      "created: kind:score@7@loop:7 | kind:check@7@loop:7",
-      "after: kind:summarize@ | kind:check@",
-      "after: kind:summarize@ | ~|kind:summarize|after|2@ | ~|by:loop:7|>:kind:summarize|after|3@ | loop:7@ | kind:fix@7@loop:7",
-      "after: stub:1:kind:prepare@ | kind:summarize@",
+      "after: kind:check@, ~|by:loop:7|>:kind:check|after|3@, loop:7@, kind:fix@7@loop:7",
+      "after: kind:fix@7@loop:7, ~loop:7|kind:fix@7|after|1@loop:7, kind:check@7@loop:7",
+      "after: kind:fix@7@loop:7, kind:score@7@loop:7",
+      "created: kind:score@7@loop:7, kind:check@7@loop:7",
+      "after: kind:summarize@, kind:check@",
+      "after: kind:summarize@, ~|kind:summarize|after|2@, ~|by:loop:7|>:kind:summarize|after|3@, loop:7@, kind:fix@7@loop:7",
+      "after: stub:1:kind:prepare@, kind:summarize@",
     ],
     "edges": [
       "kind:check > kind:fix@7 after 3",
@@ -5323,7 +5323,7 @@ exports[`the graph of each plan, frozen > review loop, failed 1`] = `
       "d",
     ],
   },
-  "flows.run_all / flows.review_loop | loop:7": {
+  "flows.run_all / flows.review_loop, loop:7": {
     "columns": [
       "kind:fix@7|1",
       "kind:score@7|1",
@@ -5359,14 +5359,14 @@ exports[`the graph of each plan, frozen > review loop, failed 1`] = `
       "d 2 failed: fix-d score-d check-d~2 fix-d~2 - - - - -",
     ],
   },
-  "flows.run_all | across": {
+  "flows.run_all, across": {
     "at": [
       "kind:prepare 16,16 118x52",
       "flow:flows.review_loop 190,16 134x52",
     ],
     "boxes": [],
     "edgePaths": [
-      "after: kind:prepare@ | flow:flows.review_loop@",
+      "after: kind:prepare@, flow:flows.review_loop@",
     ],
     "edges": [
       "kind:prepare > flow:flows.review_loop after 4",
@@ -5417,14 +5417,14 @@ exports[`the graph of each plan, frozen > review loop, failed 1`] = `
       "d",
     ],
   },
-  "flows.run_all | down": {
+  "flows.run_all, down": {
     "at": [
       "kind:prepare 24,16 118x52",
       "flow:flows.review_loop 16,108 134x52",
     ],
     "boxes": [],
     "edgePaths": [
-      "after: kind:prepare@ | flow:flows.review_loop@",
+      "after: kind:prepare@, flow:flows.review_loop@",
     ],
     "edges": [
       "kind:prepare > flow:flows.review_loop after 4",
@@ -5480,7 +5480,7 @@ exports[`the graph of each plan, frozen > review loop, failed 1`] = `
 
 exports[`the graph of each plan, frozen > review loop, spread 1`] = `
 {
-  "(top) | across": {
+  "(top), across": {
     "at": [
       "flow:flows.run_all 16,16 118x50",
     ],
@@ -5516,7 +5516,7 @@ exports[`the graph of each plan, frozen > review loop, spread 1`] = `
     "stubs": [],
     "units": [],
   },
-  "(top) | down": {
+  "(top), down": {
     "at": [
       "flow:flows.run_all 16,16 118x50",
     ],
@@ -5553,7 +5553,7 @@ exports[`the graph of each plan, frozen > review loop, spread 1`] = `
     "units": [],
   },
   "auto": "flows.run_all",
-  "flows.run_all / flows.review_loop | across": {
+  "flows.run_all / flows.review_loop, across": {
     "at": [
       "stub:1:kind:prepare 16,63 88x22",
       "kind:summarize 160,48 126x52",
@@ -5567,13 +5567,13 @@ exports[`the graph of each plan, frozen > review loop, spread 1`] = `
       "loop:7 <  passes 3 spread [[1,2],[2,1],[3,1]] [["kind:fix@7"],["kind:score@7"],["kind:check@7"]]",
     ],
     "edgePaths": [
-      "after: kind:check@ | loop:7@ | kind:fix@7@loop:7",
-      "after: kind:fix@7@loop:7 | ~loop:7|kind:fix@7|after|1@loop:7 | kind:check@7@loop:7",
-      "after: kind:fix@7@loop:7 | kind:score@7@loop:7",
-      "created: kind:score@7@loop:7 | kind:check@7@loop:7",
-      "after: kind:summarize@ | kind:check@",
-      "after: kind:summarize@ | ~|kind:summarize|after|2@ | loop:7@ | kind:fix@7@loop:7",
-      "after: stub:1:kind:prepare@ | kind:summarize@",
+      "after: kind:check@, loop:7@, kind:fix@7@loop:7",
+      "after: kind:fix@7@loop:7, ~loop:7|kind:fix@7|after|1@loop:7, kind:check@7@loop:7",
+      "after: kind:fix@7@loop:7, kind:score@7@loop:7",
+      "created: kind:score@7@loop:7, kind:check@7@loop:7",
+      "after: kind:summarize@, kind:check@",
+      "after: kind:summarize@, ~|kind:summarize|after|2@, loop:7@, kind:fix@7@loop:7",
+      "after: stub:1:kind:prepare@, kind:summarize@",
     ],
     "edges": [
       "kind:check > kind:fix@7 after 4",
@@ -5684,7 +5684,7 @@ exports[`the graph of each plan, frozen > review loop, spread 1`] = `
       "e",
     ],
   },
-  "flows.run_all / flows.review_loop | down": {
+  "flows.run_all / flows.review_loop, down": {
     "at": [
       "stub:1:kind:prepare 146,16 88x22",
       "kind:summarize 127,78 126x52",
@@ -5698,13 +5698,13 @@ exports[`the graph of each plan, frozen > review loop, spread 1`] = `
       "loop:7 <  passes 3 spread [[1,2],[2,1],[3,1]] [["kind:fix@7"],["kind:score@7"],["kind:check@7"]]",
     ],
     "edgePaths": [
-      "after: kind:check@ | ~|by:loop:7|>:kind:check|after|3@ | loop:7@ | kind:fix@7@loop:7",
-      "after: kind:fix@7@loop:7 | ~loop:7|kind:fix@7|after|1@loop:7 | kind:check@7@loop:7",
-      "after: kind:fix@7@loop:7 | kind:score@7@loop:7",
-      "created: kind:score@7@loop:7 | kind:check@7@loop:7",
-      "after: kind:summarize@ | kind:check@",
-      "after: kind:summarize@ | ~|kind:summarize|after|2@ | ~|by:loop:7|>:kind:summarize|after|3@ | loop:7@ | kind:fix@7@loop:7",
-      "after: stub:1:kind:prepare@ | kind:summarize@",
+      "after: kind:check@, ~|by:loop:7|>:kind:check|after|3@, loop:7@, kind:fix@7@loop:7",
+      "after: kind:fix@7@loop:7, ~loop:7|kind:fix@7|after|1@loop:7, kind:check@7@loop:7",
+      "after: kind:fix@7@loop:7, kind:score@7@loop:7",
+      "created: kind:score@7@loop:7, kind:check@7@loop:7",
+      "after: kind:summarize@, kind:check@",
+      "after: kind:summarize@, ~|kind:summarize|after|2@, ~|by:loop:7|>:kind:summarize|after|3@, loop:7@, kind:fix@7@loop:7",
+      "after: stub:1:kind:prepare@, kind:summarize@",
     ],
     "edges": [
       "kind:check > kind:fix@7 after 4",
@@ -5817,7 +5817,7 @@ exports[`the graph of each plan, frozen > review loop, spread 1`] = `
       "e",
     ],
   },
-  "flows.run_all / flows.review_loop | loop:7": {
+  "flows.run_all / flows.review_loop, loop:7": {
     "columns": [
       "kind:fix@7|1",
       "kind:score@7|1",
@@ -5854,7 +5854,7 @@ exports[`the graph of each plan, frozen > review loop, spread 1`] = `
       "e 2 done: fix-e score-e check-e~2 fix-e~2 score-e~2 check-e~3 - - -",
     ],
   },
-  "flows.run_all | across": {
+  "flows.run_all, across": {
     "at": [
       "kind:prepare 16,16 118x52",
       "flow:flows.review_loop 190,16 134x52",
@@ -5862,8 +5862,8 @@ exports[`the graph of each plan, frozen > review loop, spread 1`] = `
     ],
     "boxes": [],
     "edgePaths": [
-      "after: flow:flows.review_loop@ | kind:report@",
-      "after: kind:prepare@ | flow:flows.review_loop@",
+      "after: flow:flows.review_loop@, kind:report@",
+      "after: kind:prepare@, flow:flows.review_loop@",
     ],
     "edges": [
       "flow:flows.review_loop > kind:report after 1",
@@ -5927,7 +5927,7 @@ exports[`the graph of each plan, frozen > review loop, spread 1`] = `
       "e",
     ],
   },
-  "flows.run_all | down": {
+  "flows.run_all, down": {
     "at": [
       "kind:prepare 24,16 118x52",
       "flow:flows.review_loop 16,108 134x52",
@@ -5935,8 +5935,8 @@ exports[`the graph of each plan, frozen > review loop, spread 1`] = `
     ],
     "boxes": [],
     "edgePaths": [
-      "after: flow:flows.review_loop@ | kind:report@",
-      "after: kind:prepare@ | flow:flows.review_loop@",
+      "after: flow:flows.review_loop@, kind:report@",
+      "after: kind:prepare@, flow:flows.review_loop@",
     ],
     "edges": [
       "flow:flows.review_loop > kind:report after 1",
@@ -6005,7 +6005,7 @@ exports[`the graph of each plan, frozen > review loop, spread 1`] = `
 
 exports[`the graph of each plan, frozen > static demo 1`] = `
 {
-  "(top) | across": {
+  "(top), across": {
     "at": [
       "kind:prepare 16,58.5 118x52",
       "kind:summarize 190,58.5 126x52",
@@ -6015,10 +6015,10 @@ exports[`the graph of each plan, frozen > static demo 1`] = `
     ],
     "boxes": [],
     "edgePaths": [
-      "after: kind:prepare@ | kind:summarize@",
-      "after: kind:review@ | kind:report@",
-      "after: kind:summarize@ | kind:review@",
-      "after: kind:summarize@ | kind:write_note@",
+      "after: kind:prepare@, kind:summarize@",
+      "after: kind:review@, kind:report@",
+      "after: kind:summarize@, kind:review@",
+      "after: kind:summarize@, kind:write_note@",
     ],
     "edges": [
       "kind:prepare > kind:summarize after 6",
@@ -6101,7 +6101,7 @@ exports[`the graph of each plan, frozen > static demo 1`] = `
       "zeta",
     ],
   },
-  "(top) | down": {
+  "(top), down": {
     "at": [
       "kind:prepare 100.25,16 118x52",
       "kind:summarize 96.25,108 126x52",
@@ -6111,10 +6111,10 @@ exports[`the graph of each plan, frozen > static demo 1`] = `
     ],
     "boxes": [],
     "edgePaths": [
-      "after: kind:prepare@ | kind:summarize@",
-      "after: kind:review@ | kind:report@",
-      "after: kind:summarize@ | kind:review@",
-      "after: kind:summarize@ | kind:write_note@",
+      "after: kind:prepare@, kind:summarize@",
+      "after: kind:review@, kind:report@",
+      "after: kind:summarize@, kind:review@",
+      "after: kind:summarize@, kind:write_note@",
     ],
     "edges": [
       "kind:prepare > kind:summarize after 6",
@@ -6203,7 +6203,7 @@ exports[`the graph of each plan, frozen > static demo 1`] = `
 
 exports[`the graph of each plan, frozen > static demo under one function 1`] = `
 {
-  "(top) | across": {
+  "(top), across": {
     "at": [
       "flow:flows.pipeline 16,16 122x50",
     ],
@@ -6239,7 +6239,7 @@ exports[`the graph of each plan, frozen > static demo under one function 1`] = `
     "stubs": [],
     "units": [],
   },
-  "(top) | down": {
+  "(top), down": {
     "at": [
       "flow:flows.pipeline 16,16 122x50",
     ],
@@ -6276,7 +6276,7 @@ exports[`the graph of each plan, frozen > static demo under one function 1`] = `
     "units": [],
   },
   "auto": "flows.pipeline",
-  "flows.pipeline | across": {
+  "flows.pipeline, across": {
     "at": [
       "kind:prepare 16,58.5 118x52",
       "kind:summarize 190,58.5 126x52",
@@ -6286,10 +6286,10 @@ exports[`the graph of each plan, frozen > static demo under one function 1`] = `
     ],
     "boxes": [],
     "edgePaths": [
-      "after: kind:prepare@ | kind:summarize@",
-      "after: kind:review@ | kind:report@",
-      "after: kind:summarize@ | kind:review@",
-      "after: kind:summarize@ | kind:write_note@",
+      "after: kind:prepare@, kind:summarize@",
+      "after: kind:review@, kind:report@",
+      "after: kind:summarize@, kind:review@",
+      "after: kind:summarize@, kind:write_note@",
     ],
     "edges": [
       "kind:prepare > kind:summarize after 6",
@@ -6372,7 +6372,7 @@ exports[`the graph of each plan, frozen > static demo under one function 1`] = `
       "zeta",
     ],
   },
-  "flows.pipeline | down": {
+  "flows.pipeline, down": {
     "at": [
       "kind:prepare 100.25,16 118x52",
       "kind:summarize 96.25,108 126x52",
@@ -6382,10 +6382,10 @@ exports[`the graph of each plan, frozen > static demo under one function 1`] = `
     ],
     "boxes": [],
     "edgePaths": [
-      "after: kind:prepare@ | kind:summarize@",
-      "after: kind:review@ | kind:report@",
-      "after: kind:summarize@ | kind:review@",
-      "after: kind:summarize@ | kind:write_note@",
+      "after: kind:prepare@, kind:summarize@",
+      "after: kind:review@, kind:report@",
+      "after: kind:summarize@, kind:review@",
+      "after: kind:summarize@, kind:write_note@",
     ],
     "edges": [
       "kind:prepare > kind:summarize after 6",
@@ -6473,7 +6473,7 @@ exports[`the graph of each plan, frozen > static demo under one function 1`] = `
 
 exports[`the graph of each plan, frozen > static demo, running 1`] = `
 {
-  "(top) | across": {
+  "(top), across": {
     "at": [
       "kind:prepare 16,58.5 118x52",
       "kind:summarize 190,58.5 126x52",
@@ -6483,10 +6483,10 @@ exports[`the graph of each plan, frozen > static demo, running 1`] = `
     ],
     "boxes": [],
     "edgePaths": [
-      "after: kind:prepare@ | kind:summarize@",
-      "after: kind:review@ | kind:report@",
-      "after: kind:summarize@ | kind:review@",
-      "after: kind:summarize@ | kind:write_note@",
+      "after: kind:prepare@, kind:summarize@",
+      "after: kind:review@, kind:report@",
+      "after: kind:summarize@, kind:review@",
+      "after: kind:summarize@, kind:write_note@",
     ],
     "edges": [
       "kind:prepare > kind:summarize after 6",
@@ -6569,7 +6569,7 @@ exports[`the graph of each plan, frozen > static demo, running 1`] = `
       "zeta",
     ],
   },
-  "(top) | down": {
+  "(top), down": {
     "at": [
       "kind:prepare 100.25,16 118x52",
       "kind:summarize 96.25,108 126x52",
@@ -6579,10 +6579,10 @@ exports[`the graph of each plan, frozen > static demo, running 1`] = `
     ],
     "boxes": [],
     "edgePaths": [
-      "after: kind:prepare@ | kind:summarize@",
-      "after: kind:review@ | kind:report@",
-      "after: kind:summarize@ | kind:review@",
-      "after: kind:summarize@ | kind:write_note@",
+      "after: kind:prepare@, kind:summarize@",
+      "after: kind:review@, kind:report@",
+      "after: kind:summarize@, kind:review@",
+      "after: kind:summarize@, kind:write_note@",
     ],
     "edges": [
       "kind:prepare > kind:summarize after 6",
@@ -6671,7 +6671,7 @@ exports[`the graph of each plan, frozen > static demo, running 1`] = `
 
 exports[`the graph of each plan, frozen > the demo run 1`] = `
 {
-  "(top) | across": {
+  "(top), across": {
     "at": [
       "flow:contraagent.docs.examples.demo.tasks.docs 16,16 106x50",
     ],
@@ -6707,7 +6707,7 @@ exports[`the graph of each plan, frozen > the demo run 1`] = `
     "stubs": [],
     "units": [],
   },
-  "(top) | down": {
+  "(top), down": {
     "at": [
       "flow:contraagent.docs.examples.demo.tasks.docs 16,16 106x50",
     ],
@@ -6744,7 +6744,7 @@ exports[`the graph of each plan, frozen > the demo run 1`] = `
     "units": [],
   },
   "auto": "contraagent.docs.examples.demo.tasks.docs",
-  "contraagent.docs.examples.demo.tasks.docs / contraagent.docs.examples.demo.tasks.review_loop | across": {
+  "contraagent.docs.examples.demo.tasks.docs / contraagent.docs.examples.demo.tasks.review_loop, across": {
     "at": [
       "kind:prepare 16,48 118x64",
       "kind:summarize 190,48 126x64",
@@ -6758,15 +6758,15 @@ exports[`the graph of each plan, frozen > the demo run 1`] = `
       "loop:201 <  passes 2 spread [[1,7],[2,1]] [["kind:score@201"],["kind:review@201"],["kind:revise@201"]]",
     ],
     "edgePaths": [
-      "given: kind:prepare@ | kind:summarize@",
-      "given: kind:review@201@loop:201 | kind:revise@201@loop:201",
-      "created: kind:review@201@loop:201 | loop:201@ | ~|by:loop:201|kind:review@201|created|2@ | kind:write_note@",
-      "given: kind:revise@201@loop:201 | loop:201@ | kind:write_note@",
-      "given: kind:score@201@loop:201 | kind:review@201@loop:201",
-      "given: kind:summarize@ | ~|by:loop:201|>:kind:summarize|given|2@ | loop:201@ | kind:review@201@loop:201",
-      "given: kind:summarize@ | ~|by:loop:201|>:kind:summarize|given|2@ | loop:201@ | kind:revise@201@loop:201",
-      "given: kind:summarize@ | loop:201@ | kind:score@201@loop:201",
-      "given: kind:summarize@ | ~|kind:summarize|given|2@ | kind:write_note@",
+      "given: kind:prepare@, kind:summarize@",
+      "given: kind:review@201@loop:201, kind:revise@201@loop:201",
+      "created: kind:review@201@loop:201, loop:201@, ~|by:loop:201|kind:review@201|created|2@, kind:write_note@",
+      "given: kind:revise@201@loop:201, loop:201@, kind:write_note@",
+      "given: kind:score@201@loop:201, kind:review@201@loop:201",
+      "given: kind:summarize@, ~|by:loop:201|>:kind:summarize|given|2@, loop:201@, kind:review@201@loop:201",
+      "given: kind:summarize@, ~|by:loop:201|>:kind:summarize|given|2@, loop:201@, kind:revise@201@loop:201",
+      "given: kind:summarize@, loop:201@, kind:score@201@loop:201",
+      "given: kind:summarize@, ~|kind:summarize|given|2@, kind:write_note@",
     ],
     "edges": [
       "kind:prepare > kind:summarize given 8",
@@ -6889,7 +6889,7 @@ exports[`the graph of each plan, frozen > the demo run 1`] = `
       "kappa",
     ],
   },
-  "contraagent.docs.examples.demo.tasks.docs / contraagent.docs.examples.demo.tasks.review_loop | down": {
+  "contraagent.docs.examples.demo.tasks.docs / contraagent.docs.examples.demo.tasks.review_loop, down": {
     "at": [
       "kind:prepare 152,16 118x64",
       "kind:summarize 148,120 126x64",
@@ -6903,15 +6903,15 @@ exports[`the graph of each plan, frozen > the demo run 1`] = `
       "loop:201 <  passes 2 spread [[1,7],[2,1]] [["kind:score@201"],["kind:review@201"],["kind:revise@201"]]",
     ],
     "edgePaths": [
-      "given: kind:prepare@ | kind:summarize@",
-      "given: kind:review@201@loop:201 | kind:revise@201@loop:201",
-      "created: kind:review@201@loop:201 | loop:201@ | ~|by:loop:201|kind:review@201|created|2@ | kind:write_note@",
-      "given: kind:revise@201@loop:201 | loop:201@ | kind:write_note@",
-      "given: kind:score@201@loop:201 | kind:review@201@loop:201",
-      "given: kind:summarize@ | ~|by:loop:201|>:kind:summarize|given|2@ | loop:201@ | kind:review@201@loop:201",
-      "given: kind:summarize@ | ~|by:loop:201|>:kind:summarize|given|2@ | loop:201@ | kind:revise@201@loop:201",
-      "given: kind:summarize@ | ~|by:loop:201|>:kind:summarize|given|2@ | loop:201@ | kind:score@201@loop:201",
-      "given: kind:summarize@ | ~|kind:summarize|given|2@ | kind:write_note@",
+      "given: kind:prepare@, kind:summarize@",
+      "given: kind:review@201@loop:201, kind:revise@201@loop:201",
+      "created: kind:review@201@loop:201, loop:201@, ~|by:loop:201|kind:review@201|created|2@, kind:write_note@",
+      "given: kind:revise@201@loop:201, loop:201@, kind:write_note@",
+      "given: kind:score@201@loop:201, kind:review@201@loop:201",
+      "given: kind:summarize@, ~|by:loop:201|>:kind:summarize|given|2@, loop:201@, kind:review@201@loop:201",
+      "given: kind:summarize@, ~|by:loop:201|>:kind:summarize|given|2@, loop:201@, kind:revise@201@loop:201",
+      "given: kind:summarize@, ~|by:loop:201|>:kind:summarize|given|2@, loop:201@, kind:score@201@loop:201",
+      "given: kind:summarize@, ~|kind:summarize|given|2@, kind:write_note@",
     ],
     "edges": [
       "kind:prepare > kind:summarize given 8",
@@ -7034,7 +7034,7 @@ exports[`the graph of each plan, frozen > the demo run 1`] = `
       "kappa",
     ],
   },
-  "contraagent.docs.examples.demo.tasks.docs / contraagent.docs.examples.demo.tasks.review_loop | loop:201": {
+  "contraagent.docs.examples.demo.tasks.docs / contraagent.docs.examples.demo.tasks.review_loop, loop:201": {
     "columns": [
       "kind:score@201|1",
       "kind:review@201|1",
@@ -7066,14 +7066,14 @@ exports[`the graph of each plan, frozen > the demo run 1`] = `
       "kappa 1 done: python:score-kappa review-kappa - - -",
     ],
   },
-  "contraagent.docs.examples.demo.tasks.docs | across": {
+  "contraagent.docs.examples.demo.tasks.docs, across": {
     "at": [
       "flow:contraagent.docs.examples.demo.tasks.review_loop 16,16 134x64",
       "kind:report 206,23 114x50",
     ],
     "boxes": [],
     "edgePaths": [
-      "given: flow:contraagent.docs.examples.demo.tasks.review_loop@ | kind:report@",
+      "given: flow:contraagent.docs.examples.demo.tasks.review_loop@, kind:report@",
     ],
     "edges": [
       "flow:contraagent.docs.examples.demo.tasks.review_loop > kind:report given 1",
@@ -7128,14 +7128,14 @@ exports[`the graph of each plan, frozen > the demo run 1`] = `
       "kappa",
     ],
   },
-  "contraagent.docs.examples.demo.tasks.docs | down": {
+  "contraagent.docs.examples.demo.tasks.docs, down": {
     "at": [
       "flow:contraagent.docs.examples.demo.tasks.review_loop 16,16 134x64",
       "kind:report 26,120 114x50",
     ],
     "boxes": [],
     "edgePaths": [
-      "given: flow:contraagent.docs.examples.demo.tasks.review_loop@ | kind:report@",
+      "given: flow:contraagent.docs.examples.demo.tasks.review_loop@, kind:report@",
     ],
     "edges": [
       "flow:contraagent.docs.examples.demo.tasks.review_loop > kind:report given 1",
@@ -7209,13 +7209,13 @@ exports[`the graph of each plan, frozen > with a previous order 1`] = `
       "loop:7 <  passes 2 spread [[2,1]] [["kind:fix@7"],["kind:score@7"],["kind:check@7"]]",
     ],
     "edgePaths": [
-      "after: kind:check@ | loop:7@ | kind:fix@7@loop:7",
-      "after: kind:fix@7@loop:7 | ~loop:7|kind:fix@7|after|1@loop:7 | kind:check@7@loop:7",
-      "after: kind:fix@7@loop:7 | kind:score@7@loop:7",
-      "created: kind:score@7@loop:7 | kind:check@7@loop:7",
-      "after: kind:summarize@ | kind:check@",
-      "after: kind:summarize@ | ~|kind:summarize|after|2@ | loop:7@ | kind:fix@7@loop:7",
-      "after: stub:1:kind:prepare@ | kind:summarize@",
+      "after: kind:check@, loop:7@, kind:fix@7@loop:7",
+      "after: kind:fix@7@loop:7, ~loop:7|kind:fix@7|after|1@loop:7, kind:check@7@loop:7",
+      "after: kind:fix@7@loop:7, kind:score@7@loop:7",
+      "created: kind:score@7@loop:7, kind:check@7@loop:7",
+      "after: kind:summarize@, kind:check@",
+      "after: kind:summarize@, ~|kind:summarize|after|2@, loop:7@, kind:fix@7@loop:7",
+      "after: stub:1:kind:prepare@, kind:summarize@",
     ],
     "edges": [
       "kind:check > kind:fix@7 after 1",
@@ -7337,13 +7337,13 @@ exports[`the graph of each plan, frozen > with a previous order 1`] = `
       "loop:7 <  passes 2 spread [[2,1]] [["kind:fix@7"],["kind:score@7"],["kind:check@7"]]",
     ],
     "edgePaths": [
-      "after: kind:check@ | ~|by:loop:7|>:kind:check|after|3@ | loop:7@ | kind:fix@7@loop:7",
-      "after: kind:fix@7@loop:7 | ~loop:7|kind:fix@7|after|1@loop:7 | kind:check@7@loop:7",
-      "after: kind:fix@7@loop:7 | kind:score@7@loop:7",
-      "created: kind:score@7@loop:7 | kind:check@7@loop:7",
-      "after: kind:summarize@ | kind:check@",
-      "after: kind:summarize@ | ~|kind:summarize|after|2@ | ~|by:loop:7|>:kind:summarize|after|3@ | loop:7@ | kind:fix@7@loop:7",
-      "after: stub:1:kind:prepare@ | kind:summarize@",
+      "after: kind:check@, ~|by:loop:7|>:kind:check|after|3@, loop:7@, kind:fix@7@loop:7",
+      "after: kind:fix@7@loop:7, ~loop:7|kind:fix@7|after|1@loop:7, kind:check@7@loop:7",
+      "after: kind:fix@7@loop:7, kind:score@7@loop:7",
+      "created: kind:score@7@loop:7, kind:check@7@loop:7",
+      "after: kind:summarize@, kind:check@",
+      "after: kind:summarize@, ~|kind:summarize|after|2@, ~|by:loop:7|>:kind:summarize|after|3@, loop:7@, kind:fix@7@loop:7",
+      "after: stub:1:kind:prepare@, kind:summarize@",
     ],
     "edges": [
       "kind:check > kind:fix@7 after 1",
@@ -7463,11 +7463,11 @@ exports[`the graph of each plan, frozen > with a previous order 1`] = `
     ],
     "boxes": [],
     "edgePaths": [
-      "after: kind:a@ | kind:b@",
-      "after: kind:a@ | ~|kind:a|after|1@ | ~|kind:a|after|2@ | kind:d@",
-      "after: kind:a@ | kind:e@",
-      "after: kind:b@ | kind:c@",
-      "after: kind:c@ | kind:d@",
+      "after: kind:a@, kind:b@",
+      "after: kind:a@, ~|kind:a|after|1@, ~|kind:a|after|2@, kind:d@",
+      "after: kind:a@, kind:e@",
+      "after: kind:b@, kind:c@",
+      "after: kind:c@, kind:d@",
     ],
     "edges": [
       "kind:a > kind:b after 1",
@@ -7559,10 +7559,10 @@ exports[`the graph of each plan, frozen > with a previous order 1`] = `
     ],
     "boxes": [],
     "edgePaths": [
-      "after: kind:a@ | kind:b@",
-      "after: kind:a@ | kind:c@",
-      "after: kind:z@ | kind:c@",
-      "after: kind:z@ | kind:d@",
+      "after: kind:a@, kind:b@",
+      "after: kind:a@, kind:c@",
+      "after: kind:z@, kind:c@",
+      "after: kind:z@, kind:d@",
     ],
     "edges": [
       "kind:a > kind:b after 1",

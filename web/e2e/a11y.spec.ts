@@ -180,7 +180,7 @@ test('the page has one main landmark, and its title names the tab and the run', 
   await page.goto('/?run=docs&tab=tasks');
   await feedReady(page);
   await expect(page.getByRole('main')).toHaveCount(1);
-  await expect(page).toHaveTitle(/^Tasks \| docs \| .+ monitor$/);
+  await expect(page).toHaveTitle(/^Tasks, docs, .+ monitor$/);
 });
 
 test.describe('forced colours', () => {

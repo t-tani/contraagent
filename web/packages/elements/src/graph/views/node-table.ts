@@ -128,7 +128,7 @@ export function nodeTable(h: GraphHost) {
 
 /** A node's status in one row, as its node in the graph says it: "28/30 | 1 failed | 1 not started". */
 export function statusLine(n: GraphNode) {
-  const sep = html`<span class="sep" aria-hidden="true"> | </span>`;
+  const sep = html`<span class="sep" aria-hidden="true">, </span>`;
   return html`<span class="n" aria-hidden="true" title=${n.progress.label}>${n.progress.done}/${n.progress.total}</span><span class="sr">${n.progress.label}</span>${notes(
     n,
   ).map((x) => html`${sep}${x}`)}`;

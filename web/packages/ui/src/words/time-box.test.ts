@@ -13,7 +13,7 @@ const box = {
 
 describe('timeBoxFacts', () => {
   it('says the deadline, the finishing time and the finishing kinds', () => {
-    expect(timeBoxFacts(box)).toBe('45m 00s | finishing time 15m 00s | finishing kinds: lint_fixer and report');
+    expect(timeBoxFacts(box)).toBe('45m 00s, finishing time 15m 00s, finishing kinds: lint_fixer and report');
   });
   it('says only the deadline when no kind finishes past it', () => {
     expect(timeBoxFacts({ ...box, finishing_kinds: [] })).toBe('45m 00s');

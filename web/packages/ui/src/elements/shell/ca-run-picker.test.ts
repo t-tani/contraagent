@@ -37,8 +37,8 @@ describe('ca-run-picker', () => {
     await el.updateComplete;
     const counts = [...el.shadowRoot!.querySelectorAll('.item .sub > span:last-child')];
     expect(counts.map((c) => c.textContent)).toEqual([
-      '1 of 1 tasks done | took 1m 05s | $0 | $0.420 at list price',
-      '1 of 1 tasks done | took 1m 05s | $1.20',
+      '1 of 1 tasks done, took 1m 05s, $0, $0.420 at list price',
+      '1 of 1 tasks done, took 1m 05s, $1.20',
     ]);
     expect(counts[0]!.getAttribute('title')).toBe(
       "At list price: what the agent sessions on a subscription would cost at the coding agents' list prices, not part of the cost",

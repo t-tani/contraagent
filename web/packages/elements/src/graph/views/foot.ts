@@ -15,7 +15,7 @@ export function foot(h: GraphHost, matrix: MarkMatrixInput | null, controls: boo
   return html`<div class="foot">
     ${legend(h, matrix)}
     ${controls ? html`<div class="tools">${table ? nothing : zoomTools(h)}${viewSwitch(h, table)}</div>` : nothing}
-    <div class="keys" part="keys">${keyHints(h, matrix).map((k, i) => html`${i ? ' | ' : ''}<span>${k}</span>`)}</div>
+    <div class="keys" part="keys">${keyHints(h, matrix).map((k, i) => html`${i ? ', ' : ''}<span>${k}</span>`)}</div>
   </div>`;
 }
 
