@@ -1,12 +1,14 @@
 import Contraagent.Execution.Services
 
 /-!
-# A service starts once, and the run's end stops it
+# A service runs once at a time, and the run's end stops it
 
-Of the description of `Services`: in every state a run reaches, the log shows at most one
-start that went well for each claim name (`Reachable.started_once`); once the run's end
-closed the services, a task starts none (`hold_closed`); and the run's end leaves no
-service up (`close_none_up`).
+Of the description of `Services`: in every state a run reaches, the log shows, for each claim
+name, as many stops as starts that went well, and one start more exactly while its service is
+up (`Reachable.one_at_a_time`), so a service is started again, by a restart, only after its
+stop; once the run's end closed the services, a task starts none (`hold_closed`); and the run's
+end leaves no service up (`close_none_up`), each start that went well, a restart's too, with its
+stop (`Reachable.close_stops_each`).
 -/
 
 namespace Contraagent
@@ -16,9 +18,18 @@ def ServiceEvent.startedWell (name : String) : ServiceEvent → Bool
   | .start started _ _ none => started == name
   | _ => false
 
+/-- Whether an event is a stop of `name`. -/
+def ServiceEvent.stoppedOf (name : String) : ServiceEvent → Bool
+  | .stop stopped _ _ => stopped == name
+  | _ => false
+
 /-- How many starts of `name` that went well a log shows. -/
 def startsOf (name : String) (log : List ServiceEvent) : Nat :=
   log.countP (ServiceEvent.startedWell name)
+
+/-- How many stops of `name` a log shows. -/
+def stopsOf (name : String) (log : List ServiceEvent) : Nat :=
+  log.countP (ServiceEvent.stoppedOf name)
 
 namespace ServicesState
 
@@ -50,55 +61,71 @@ theorem stateOf_congr {s s' : ServicesState} (same : s'.states = s.states) (name
   unfold stateOf
   rw [same]
 
-/-- What every reachable state keeps: a name's start went well at most once, and not at all
-while its service is not up and the run has not ended. -/
+/-- What every reachable state keeps: of each name, the log shows as many stops as starts that
+went well, and one start more exactly while its service is up. -/
 def Once (s : ServicesState) : Prop :=
-  ∀ name, startsOf name s.log ≤ if (s.stateOf name).up || s.closed then 1 else 0
+  ∀ name, startsOf name s.log = stopsOf name s.log + if (s.stateOf name).up then 1 else 0
 
 theorem Once.congr {s s' : ServicesState} (h : Once s) (log : s'.log = s.log)
-    (closed : s'.closed = s.closed) (up : ∀ name, (s'.stateOf name).up = (s.stateOf name).up) :
-    Once s' := by
+    (up : ∀ name, (s'.stateOf name).up = (s.stateOf name).up) : Once s' := by
   intro name
-  rw [log, closed, up name]
+  rw [log, up name]
   exact h name
 
 /-- Changing what a name's service holds, but whether it is up, keeps it. -/
 theorem Once.setState {s : ServicesState} (h : Once s) (name : String) (state : ServiceState)
     (up : state.up = (s.stateOf name).up) : Once (s.setState name state) := by
-  refine Once.congr (s' := s.setState name state) h rfl rfl ?_
+  refine Once.congr (s' := s.setState name state) h rfl ?_
   intro other
   by_cases same : other = name
   · rw [same, stateOf_setState_self, up]
   · rw [stateOf_setState_other _ _ _ _ same]
 
-/-- Writing a line that is no start that went well keeps it. -/
-theorem Once.wrote {s s' : ServicesState} (h : Once s) (event : ServiceEvent)
-    (other : ∀ name, event.startedWell name = false) (log : s'.log = event :: s.log)
-    (closed : s'.closed = s.closed) (up : ∀ name, (s'.stateOf name).up = (s.stateOf name).up) :
-    Once s' := by
-  intro name
-  rw [log, closed, up name]
-  simpa [startsOf, List.countP_cons, other name] using h name
+/-- Writing a line that is a start that did not go well keeps it. -/
+theorem Once.wrote {s s' : ServicesState} (h : Once s) (name key : String) (error : String)
+    (log : s'.log = .start name key none (some error) :: s.log)
+    (up : ∀ name, (s'.stateOf name).up = (s.stateOf name).up) : Once s' := by
+  intro other
+  rw [log, up other]
+  simpa [startsOf, stopsOf, List.countP_cons, ServiceEvent.startedWell, ServiceEvent.stoppedOf] using h other
 
-/-- A service that was not up starts well before the run's end: it keeps it. -/
+/-- A service that was not up starts well: it keeps it. -/
 theorem Once.started {s s' : ServicesState} (h : Once s) (name key : String) (address : Option String)
-    (log : s'.log = .start name key address none :: s.log) (closed : s'.closed = s.closed)
-    (down : (s.stateOf name).up = false) (going : s.closed = false)
-    (up : (s'.stateOf name).up = true)
+    (log : s'.log = .start name key address none :: s.log)
+    (down : (s.stateOf name).up = false) (up : (s'.stateOf name).up = true)
     (others : ∀ other, other ≠ name → (s'.stateOf other).up = (s.stateOf other).up) : Once s' := by
   intro other
-  rw [log, closed]
+  rw [log]
   by_cases hit : other = name
-  · have none := h name
-    rw [down, going] at none
+  · have was := h name
+    rw [down] at was
     rw [hit, up]
-    simp only [startsOf] at none ⊢
-    simp only [List.countP_cons, ServiceEvent.startedWell, beq_self_eq_true]
-    simp at none ⊢
+    simp only [startsOf, stopsOf, List.countP_cons, ServiceEvent.startedWell, ServiceEvent.stoppedOf,
+      beq_self_eq_true] at was ⊢
+    simp at was ⊢
     omega
   · have miss : (name == other) = false := by simpa using fun eq : name = other => hit eq.symm
     rw [others other hit]
-    simpa [startsOf, List.countP_cons, ServiceEvent.startedWell, miss] using h other
+    simpa [startsOf, stopsOf, List.countP_cons, ServiceEvent.startedWell, ServiceEvent.stoppedOf, miss] using h other
+
+/-- A service that was up stops: it keeps it. -/
+theorem Once.stopped {s s' : ServicesState} (h : Once s) (name : String) (cause : ServiceStopCause)
+    (error : Option String) (log : s'.log = .stop name cause error :: s.log)
+    (wasUp : (s.stateOf name).up = true) (down : (s'.stateOf name).up = false)
+    (others : ∀ other, other ≠ name → (s'.stateOf other).up = (s.stateOf other).up) : Once s' := by
+  intro other
+  rw [log]
+  by_cases hit : other = name
+  · have was := h name
+    rw [wasUp] at was
+    rw [hit, down]
+    simp only [startsOf, stopsOf, List.countP_cons, ServiceEvent.startedWell, ServiceEvent.stoppedOf,
+      beq_self_eq_true] at was ⊢
+    simp at was ⊢
+    omega
+  · have miss : (name == other) = false := by simpa using fun eq : name = other => hit eq.symm
+    rw [others other hit]
+    simpa [startsOf, stopsOf, List.countP_cons, ServiceEvent.startedWell, ServiceEvent.stoppedOf, miss] using h other
 
 end ServicesState
 
@@ -107,16 +134,16 @@ open ServicesState
 namespace ServicesConfig
 
 theorem start_once {s : ServicesState} (h : Once s) (name : String) (key : Key) (state : ServiceState)
-    (answer : StartAnswer) (down : (s.stateOf name).up = false) (same : state.up = false)
-    (going : s.closed = false) : Once (start s name key state answer).1 := by
+    (answer : StartAnswer) (down : (s.stateOf name).up = false) (same : state.up = false) :
+    Once (start s name key state answer).1 := by
   cases answer with
   | raised error failedAt =>
     refine Once.wrote (h.setState name { state with failed := some error, failedAt := failedAt }
-      (by rw [down]; exact same)) (.start name key none (some error)) (fun _ => rfl) rfl rfl ?_
+      (by rw [down]; exact same)) name key error rfl ?_
     intro other
     rfl
   | gave address =>
-    refine Once.started h name key address rfl rfl down going ?_ ?_
+    refine Once.started h name key address rfl down ?_ ?_
     · exact congrArg ServiceState.up (stateOf_setState_self s name _)
     · intro other differs
       exact congrArg ServiceState.up (stateOf_setState_other s name other _ differs)
@@ -130,15 +157,13 @@ theorem acquire_once (cfg : ServicesConfig) {s : ServicesState} (h : Once s) (na
   · have cleared := h.setState name { s.stateOf name with failed := none } rfl
     split
     · exact cleared
-    · rename_i going
-      split
+    · split
       · exact cleared
       · rename_i down
-        simp at going down
+        simp at down
         apply start_once cleared
         · rw [stateOf_setState_self]; exact down
         · exact down
-        · exact going.1
 
 theorem acquireAll_once (cfg : ServicesConfig) (key : Key) (outside : String → ServiceOutside)
     (names : List String) : ∀ (s : ServicesState) (held : List (String × Option String)), Once s →
@@ -300,55 +325,88 @@ theorem close_none_up (s : ServicesState) (cause : ServiceStopCause) (stop : Str
       simpa using fun eq : name = entry.1 => named entry held eq.symm
     simp [stateOf, absent]
 
-theorem close_once {s : ServicesState} (h : Once s) (cause : ServiceStopCause)
-    (stop : String → Option String) : Once (s.close cause stop) := by
-  have bound : ∀ name, startsOf name s.log ≤ 1 := fun name => by
-    have := h name
-    split at this <;> omega
-  suffices kept : ∀ (names : List String) (s' : ServicesState), s'.closed = true →
-      (∀ name, startsOf name s'.log ≤ 1) →
-      (names.foldl (stopOne cause stop) s').closed = true ∧
-        ∀ name, startsOf name (names.foldl (stopOne cause stop) s').log ≤ 1 by
-    obtain ⟨closed, once⟩ := kept s.closeOrder { s with closed := true } rfl bound
-    intro name
-    unfold close
-    rw [closed]
-    simpa using once name
-  intro names
+theorem stopOne_once {s : ServicesState} (h : Once s) (cause : ServiceStopCause)
+    (stop : String → Option String) (name : String) : Once (stopOne cause stop s name) := by
+  unfold stopOne
+  dsimp only
+  split
+  · rename_i wasUp
+    refine Once.stopped h name cause (stop name) rfl wasUp ?_ ?_
+    · exact congrArg ServiceState.up (stateOf_setState_self s name _)
+    · intro other differs
+      exact congrArg ServiceState.up (stateOf_setState_other s name other _ differs)
+  · exact h
+
+theorem stops_once (cause : ServiceStopCause) (stop : String → Option String) (names : List String) :
+    ∀ s : ServicesState, Once s → Once (names.foldl (stopOne cause stop) s) := by
   induction names with
-  | nil => intro s' closed once; exact ⟨closed, once⟩
-  | cons name rest ih =>
-    intro s' closed once
-    apply ih
-    · rw [stopOne_closed]; exact closed
-    · intro other; rw [stopOne_starts]; exact once other
+  | nil => intro s h; exact h
+  | cons name rest ih => intro s h; exact ih _ (stopOne_once h cause stop name)
+
+theorem close_once {s : ServicesState} (h : Once s) (cause : ServiceStopCause)
+    (stop : String → Option String) : Once (s.close cause stop) :=
+  stops_once cause stop _ _ (h.congr (s' := { s with closed := true }) rfl fun _ => rfl)
+
+/-- A restart stops the service when it is up and starts it again once it is down: it keeps it. -/
+theorem restart_once (env : ServicesEnv) {s : ServicesState} (h : Once s) (name : String) (key : Key)
+    (outside : RestartOutside) : Once (s.restart env name key outside).1 := by
+  unfold restart
+  split
+  · exact h
+  · split
+    · exact h
+    · have stopped := stopOne_once h .restart (fun _ => outside.stop) name
+      apply ServicesConfig.start_once stopped
+      · exact stopOne_self .restart _ s name
+      · exact stopOne_self .restart _ s name
 
 end ServicesState
 
 /-- The states a run's services reach: from none, by tasks that come to hold the services
-they claim and by ends of the run, at any times and whatever the starts and the stops do. -/
+they claim, by restarts that Python tasks ask for, and by ends of the run, at any times and
+whatever the starts and the stops do. -/
 inductive ServicesConfig.Reachable (cfg : ServicesConfig) : ServicesState → Prop
   | none : cfg.Reachable {}
   | hold (env : ServicesEnv) (s : ServicesState) (task : Task) (outside : String → ServiceOutside) :
     cfg.Reachable s → cfg.Reachable (cfg.hold env s task outside).1
+  | restart (env : ServicesEnv) (s : ServicesState) (name : String) (key : Key) (outside : RestartOutside) :
+    cfg.Reachable s → cfg.Reachable (s.restart env name key outside).1
   | close (s : ServicesState) (cause : ServiceStopCause) (stop : String → Option String) :
     cfg.Reachable s → cfg.Reachable (s.close cause stop)
 
-/-- In every state a run reaches, `services.jsonl` shows at most one start that went well
-for each claim name: a service that is up is not started again, and none starts after the
-run's end stopped it. -/
-theorem ServicesConfig.Reachable.started_once {cfg : ServicesConfig} {s : ServicesState}
-    (reached : cfg.Reachable s) (name : String) : startsOf name s.log ≤ 1 := by
-  have once : Once s := by
-    induction reached with
-    | none => intro name; simp [startsOf]
-    | hold env s task outside _ ih => exact cfg.hold_once env ih task outside
-    | close s cause stop _ ih => exact close_once ih cause stop
-  have := once name
+theorem ServicesConfig.Reachable.once {cfg : ServicesConfig} {s : ServicesState}
+    (reached : cfg.Reachable s) : Once s := by
+  induction reached with
+  | none => intro name; simp [startsOf, stopsOf, ServicesState.stateOf]
+  | hold env s task outside _ ih => exact cfg.hold_once env ih task outside
+  | restart env s name key outside _ ih => exact restart_once env ih name key outside
+  | close s cause stop _ ih => exact close_once ih cause stop
+
+/-- In every state a run reaches, the service a claim name stands for runs once at a time:
+`services.jsonl` shows at most one start that went well of the name more than its stops. A
+service that is up is not started again, a restart stops it before it starts it, and none
+starts after the run's end stopped it. -/
+theorem ServicesConfig.Reachable.one_at_a_time {cfg : ServicesConfig} {s : ServicesState}
+    (reached : cfg.Reachable s) (name : String) : startsOf name s.log ≤ stopsOf name s.log + 1 := by
+  have := reached.once name
   split at this <;> omega
 
-/-- info: 'Contraagent.ServicesConfig.Reachable.started_once' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- The run's end stops every service that started: once it closed the services of a state the
+run reached, `services.jsonl` shows a stop of each name for each start of it that went well,
+the starts of restarts included. -/
+theorem ServicesConfig.Reachable.close_stops_each {cfg : ServicesConfig} {s : ServicesState}
+    (reached : cfg.Reachable s) (cause : ServiceStopCause) (stop : String → Option String) (name : String) :
+    startsOf name (s.close cause stop).log = stopsOf name (s.close cause stop).log := by
+  have balanced := close_once reached.once cause stop name
+  rw [close_none_up s cause stop name] at balanced
+  simpa using balanced
+
+/-- info: 'Contraagent.ServicesConfig.Reachable.one_at_a_time' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms ServicesConfig.Reachable.started_once
+#print axioms ServicesConfig.Reachable.one_at_a_time
+
+/-- info: 'Contraagent.ServicesConfig.Reachable.close_stops_each' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms ServicesConfig.Reachable.close_stops_each
 
 end Contraagent

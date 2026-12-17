@@ -465,9 +465,13 @@ from** run `docs`:
   are as they are now, as on a resume. Transcripts, launches and the spend log stay in the
   earlier run directory, so the new run's run spend cap counts its own launches only. The earlier run is only read, with its lock held while the new run copies
   it; nothing in it changes.
+- The earlier run may be of any run format this release reads. The new run is of the
+  run format this release writes, and the files of the tasks and kinds it copies or
+  takes over take that format's names, as [Upgrading](upgrading.md#run-format-2) says.
 - A run that does not exist, one whose journal or `run.json` cannot be read, one of a
-  run format this release does not read, or one that another process drives is refused
-  (`EarlierRunError`), before anything is written. So is `--resume-from` with `--resume`, with `--replay`, or naming the run
+  run format this release does not read, one whose files of a task cannot be told apart
+  by their names, or one that another process drives is refused (`EarlierRunError`),
+  before anything is written. So is `--resume-from` with `--resume`, with `--replay`, or naming the run
   id itself.
 
 A replay is not this: it plays a task's recording by its key, also for a task whose
@@ -1187,7 +1191,8 @@ A task that claims the name holds the service while it runs. The first such task
 starts it, before its first attempt; a task that claims the name while it starts
 waits for that start. Every task that claims the name shares the one service, as many
 at once as the name's claim capacity lets ("Claims", above), and the service runs
-until the run ends. A key may be an `fnmatch` pattern, as in `claim_capacity`: a
+until the run ends. It runs in the run's own process, not in a launch: a process it
+starts is no process of a launch, so the end of a launch does not stop it. A key may be an `fnmatch` pattern, as in `claim_capacity`: a
 service under `db:*` is started once for each name it matches (`db:alpha`, `db:beta`),
 and is given that name.
 
@@ -1222,7 +1227,7 @@ the tasks that run again; a task the resume skips starts nothing. A stop that ra
 is recorded with its exception, and the service counts as stopped.
 
 `services.jsonl` records each start (the task that started it, its address, how long
-it took, or the exception) and each stop (why: `run_end` or `interrupted`),
+it took, or the exception) and each stop (why: `run_end`, `interrupted` or `restart`),
 and the monitor shows each start of a service with its stop (`Plan.services`).
 `Pipeline.check` warns about a service that no task of the run claims, and fails
 a task that claims two services whose names give one variable.
@@ -1240,6 +1245,49 @@ recording, under `record_missing`). A task they play holds no service: no servic
 starts for it, and its launch has no `CONTRAAGENT_SERVICE_<NAME>` variable, so a
 stub's reply finds none. A scope ("Around each attempt", below) suits a helper of one
 attempt; a service suits one that the tasks of a claim share.
+
+### A helper that outlives each launch, restarted on request
+
+A launch ends with its processes: as [the processes of a launch](security.md#processes-and-files)
+say, a server that a coding agent starts with a command is stopped as its launch ends,
+also one in a session of its own. A helper that later attempts and other tasks use must
+therefore not be started by the agent. It is a service: the run starts it in its own process, keeps it across the
+launches of the tasks that claim its name, and stops it as the run ends.
+
+A task that finds the helper broken asks flow code to restart it. An agent task asks a
+[question](#questions-a-task-asks-flow-code), and flow code answers it with the output of
+a Python task that calls `contraagent.restart_service(name)`. In the example, `build`
+claims the cache server, and `restart_cache` restarts it:
+
+::code{file="examples/restart/flow.py" from="class RestartCache(BaseModel):" to="class Build(BaseModel):"}
+
+::code{file="examples/restart/flow.py" from="build = agent_task(" to="async def build_all("}
+
+::code{file="examples/restart/flow.py" from="#: The directory the cache server serves" to="def pipeline("}
+
+`restart_service(name)` stops the service of `name` when it is up and starts it again at
+once, in the run's process, for the Python task that calls it. It returns when the start
+has ended, with the address the start gave. The task that restarts the service claims no
+name of the task that asks, as [Waiting for an answer](#waiting-for-an-answer) says: the
+task that asks keeps its claim while it waits, so a task that claims the same name would
+wait for it to end. A restart starts the service whatever its last start did, so it also
+starts again a service whose start raised, before its cool-off has passed.
+
+The restarted service may give another address. A task that holds the service while it
+restarts keeps the address it was given. A task that starts to hold it later is given the
+new one, and so is the answer round of the task that asked, in its
+`CONTRAAGENT_SERVICE_<NAME>` variable. `services.jsonl` records the restart as a stop with
+the cause `restart`, then a start for the Python task that restarted it, and the monitor
+shows each start with its stop. The run's end stops the restarted service as it stops
+every other.
+
+When the start raises, `restart_service` raises `ServiceFailed`, and the Python task
+fails. The service is then down, and rests as after any start that raises: a task that
+claims its name fails until the cool-off has passed, and a later restart tries the start
+again. While the run is ending, `restart_service` raises `ServiceFailed` and stops
+nothing. It raises `KeyError` for a name that stands for no service, and outside a Python
+task of the run, as in flow code. A resume skips a restart task that finished, as it skips
+any task, so the questions of a task the resume skips restart nothing.
 
 ## Concurrency: how many tasks run at once
 

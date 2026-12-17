@@ -8,7 +8,11 @@ code word the answer holds, which only the answer gives. The answer is the outpu
 task and the run has one slot, so the answer cannot come before the agent ended its turn: the
 Python task starts only once the task that asked gave its slot up. The second test has no flow call read
 the task's questions: the run answers the question at once with no value (`no_reader`), and the
-agent writes that it got no answer.
+agent writes that it got no answer. The third has a Claude Code task read a code word from the
+service it claims, which answers 503 until it is restarted: the agent asks flow code to restart
+it, a Python task does (`restart_service`), and the answer round finds the restarted server's
+address in `$CONTRAAGENT_SERVICE_WORDS`, which the answer does not hold. It runs on Claude Code
+alone, whose permission rules the role's plugin states.
 
     CONTRAAGENT_LIVE=1 uv run pytest -m live -n0 -s tests/live/test_live_ask.py
     CONTRAAGENT_LIVE=1 CONTRAAGENT_LIVE_AGENTS=codex,agy uv run pytest -m live -n0 -s tests/live/test_live_ask.py
@@ -16,9 +20,13 @@ agent writes that it got no answer.
 The routes are those of `test_live_emitted.py`.
 """
 
+import contextlib
 import json
 import os
 import shutil
+import threading
+from collections.abc import Generator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -32,7 +40,7 @@ pytestmark = [
 
 from pydantic import BaseModel  # noqa: E402
 
-from contraagent import Pipeline, agent_task, python_task  # noqa: E402
+from contraagent import Pipeline, agent_task, python_task, restart_service  # noqa: E402
 from contraagent._internal.plugins import hooks  # noqa: E402
 from contraagent._internal.runs import files, notices  # noqa: E402
 from contraagent.plugins import Plugin, new_plugin  # noqa: E402
@@ -175,3 +183,104 @@ def test_a_question_no_flow_call_reads_gets_no_reader(ws, agent):
     assert report.ok, report.failed
     assert [r["sent"] for r in sent] == [notices.NO_READER]
     assert output.get("word") == "none", output
+
+
+READER = """---
+name: worker
+description: Reads a code word from the service it claims, and asks for the service to be restarted when it fails.
+tools: Read, Write, Bash, mcp__contraagent__ask
+---
+
+1. Read the call file the prompt names.
+2. Run `printenv CONTRAAGENT_SERVICE_WORDS` with the Bash tool: it prints the server's address. Then
+   run `curl -s -o - -w ' %{http_code}' <address>/word` with that address written out.
+3. When the status code is not 200, ask the flow to restart the server through the `ask` tool of the
+   MCP server `contraagent`, with the question `{"reason": "the server answered <code>"}`. When the
+   tool says the answer has not come, end your turn at once: write nothing. Once the session
+   resumes, call `ask` again with the same question, then go to step 2 again: run `printenv` again,
+   for the variable now holds the restarted server's address.
+4. When the status code is 200, write the output file exactly as the call's `output` describes:
+   `word` is the body before the status code.
+5. Stop.
+"""
+
+RESTARTED_WORD = "RESTARTED-7193"
+
+
+class Restart(BaseModel):
+    reason: str
+
+
+class Restarted(BaseModel):
+    restarted: bool
+
+
+@python_task
+def restart_words(unit: str) -> Restarted:
+    """The answer to a question: the service restarted, and no address."""
+    restart_service("words")
+    return Restarted(restarted=True)
+
+
+def _words(starts: list[str]):
+    """The service `words`: a local server that answers 503 on its first start, and the code word on
+    each later one."""
+
+    @contextlib.contextmanager
+    def service(name: str) -> Generator[str]:
+        starts.append(name)
+        broken = len(starts) == 1
+
+        class Word(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(503 if broken else 200)
+                self.end_headers()
+                self.wfile.write(b"" if broken else RESTARTED_WORD.encode())
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Word)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    return service
+
+
+def test_a_task_asks_for_its_service_to_restart_and_its_answer_round_reaches_the_restarted_one(ws):
+    if "claude" not in AGENTS:
+        pytest.skip("claude is not in CONTRAAGENT_LIVE_AGENTS")
+    plugin = ws / "plugins" / "reader"
+    if not plugin.exists():
+        new_plugin(plugin)
+        (plugin / "agents" / "worker.md").write_text(READER)
+        settings = json.loads((plugin / "settings.json").read_text())
+        settings["permissions"]["allow"] += ["Bash(curl:*)", "Bash(printenv:*)"]
+        (plugin / "settings.json").write_text(json.dumps(settings, indent=2))
+        hooks.write(Plugin.load(plugin))
+    kind = agent_task(
+        "read_word", plugin=plugin, output=Written, asks=Restart, answers=Restarted, max_asks=3, claims=["words"],
+        max_turns=20, timeout_s=300, retries=0, **ROUTES["claude"],
+    )  # fmt: skip
+    starts: list[str] = []
+
+    async def flow() -> Written:
+        pending = kind("a")
+        async for ask in pending.asks():
+            ask.answer(await restart_words(f"a-{ask.number}"))
+        return await pending
+
+    pipeline = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, services={"words": _words(starts)}, log=print)
+    report = pipeline.run(flow, run_id="restart-claude")
+    events = files.read_rows(report.run_dir / "services.jsonl")
+    [row] = [r for r in journal(report.run_dir) if r["key"] == "read_word-a"]
+    output = _output(report.run_dir, "read_word")
+    print(f"\n  claude: {row['stop']} rounds={row.get('rounds')} answer_rounds={row.get('answer_rounds')} output={output}")
+    assert report.ok, report.failed
+    assert output.get("word") == RESTARTED_WORD, output  # only the restarted server gives it
+    assert [(e["event"], e.get("cause")) for e in events] == [("start", None), ("stop", "restart"), ("start", None), ("stop", "run_end")]
+    assert row["attempt"] == 0 and row.get("answer_rounds") == 1, row  # the same attempt went on in its answer round

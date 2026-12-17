@@ -36,6 +36,16 @@ for it: stop `skipped`, the fingerprint and its parts, the life of its emitted r
 over, and a resume of it, or a run that resumes from it, skips that work again, and follows the
 order an `Arrivals` of the earlier run recorded while its items are of the attempts it took over.
 
+The earlier run may be of any run format this release reads (`layout.FORMATS`); the new run is
+of `layout.FORMAT`, so each file of a task or of a kind that it copies or takes over takes the
+name this release gives it. A run of run format 1 named a task's files by the readable part of
+its key alone, which two keys can share (`pair:x`, `pair_x`), and on macOS and Windows two
+names that differ only in case are one file. Each such file is mapped to its key by the keys
+the earlier run's plan and journal record (`layout.keys_by_name`): a file whose name one key
+has is that key's. A file whose name two keys have holds the records of both, mixed, and one
+whose name no key has is of no task the run records: the earlier run is then refused before
+anything is written, naming each such file (`EarlierRunError`).
+
 What the tasks left in the working directory is not copied: a run that resumes from
 another works in the working directory as it is, as a resume does. As it starts, it stops the
 agents that the earlier run's in-flight markers name, and a task whose launch on a worker the
@@ -70,12 +80,15 @@ COPIED = (layout.OUT, layout.EMITTED, layout.NOTICES, layout.PIPELINE, layout.DE
 COPIED_LOGS = (layout.ARRIVALS, layout.CANCELS, layout.DEADLINES)
 #: The folders of a task's own documents, copied as the flow is given its result.
 TAKEN_OVER = (layout.CONTRACTS, layout.CALLS)
+#: The folders whose files of a task (`file_name(key)`) a new run reads by their names
+#: (`COPIED`, `TAKEN_OVER`), with the suffix of their files; `DEFINITIONS` holds a kind's.
+NAMED = ((layout.EMITTED, ".jsonl"), (layout.NOTICES, ".jsonl"), (layout.CONTRACTS, ".json"), (layout.CALLS, ".json"))
 
 
 class EarlierRunError(ContraagentError):
     """The run to resume from cannot be: it does not exist, its `run.json` or its journal
-    cannot be read, it is of a run format this release does not read, or another process
-    drives it."""
+    cannot be read, it is of a run format this release does not read, files of its tasks
+    cannot be told apart by their names (run format 1), or another process drives it."""
 
 
 class EarlierRun:
@@ -85,6 +98,8 @@ class EarlierRun:
         self.run_id = run_id
         self.dir = Path(runs_dir) / run_id
         info = self._info()
+        #: The earlier run's run format, one of `layout.FORMATS`.
+        self.format: int = layout.read_format(info)
         self.run_uid = str(info.get("run_uid") or "")
         #: The earlier run's first start (`run.json` `first_started_at`), which the new run keeps as
         #: its own; None when it names none, and the new run's first start is its own.
@@ -95,7 +110,11 @@ class EarlierRun:
         try:
             log = read_log(journal)
             #: The tasks an attempt of which began in the earlier run and did not finish.
-            self.unfinished: frozenset[str] = unfinished_keys(self.dir, log.rows)
+            self.unfinished: frozenset[str] = unfinished_keys(self.dir, log.rows, self.format)
+            #: Each file of a task or a kind that the new run reads, by its layout name in the
+            #: earlier run, with its layout name in the new one: of an earlier run format, the
+            #: names this release gives (`_renamed`); empty when the formats agree.
+            self.renamed: dict[str, str] = self._renamed(log.rows) if self.format != layout.FORMAT else {}
         except OSError as exc:
             self.release()
             raise EarlierRunError(f"cannot read {journal.as_posix()} ({type(exc).__name__}: {exc}): resume from it when it reads") from exc
@@ -119,13 +138,48 @@ class EarlierRun:
             raise EarlierRunError(f"cannot read {(self.dir / layout.RUN_INFO).as_posix()} ({type(exc).__name__}: {exc})") from exc
         except ValueError as exc:
             raise EarlierRunError(f"{self.dir / layout.RUN_INFO} does not read: {exc}") from None
-        if not isinstance(info, dict) or layout.format_of(info) != layout.FORMAT:
+        if not isinstance(info, dict) or layout.format_of(info) not in layout.FORMATS:
             found = info.get("format", 1) if isinstance(info, dict) else None
+            formats = " and ".join(str(f) for f in layout.FORMATS)
             raise EarlierRunError(
-                f"{self.dir} is of run format {found!r}; this contraagent resumes from run format {layout.FORMAT} only "
-                "(the monitor reads the others): resume from it with the contraagent that wrote it"
+                f"{self.dir} is of run format {found!r}; this contraagent resumes from run formats {formats} only: "
+                "resume from it with the contraagent that wrote it"
             )
         return info
+
+    def _renamed(self, journal: list[dict[str, Any]]) -> dict[str, str]:
+        """Each file of `NAMED` and of `DEFINITIONS` in the earlier run, of an earlier run format,
+        with the layout name this release gives it: the file of the one key, or the one kind,
+        whose name in the earlier format is its own, by the keys and the kinds of the earlier
+        run's plan and journal (`layout.keys_by_name`). EarlierRunError naming every file that
+        two keys or none name, and every two files that would take one name."""
+        plan = self.dir / layout.PLAN
+        try:
+            rows = [*read_log(plan).rows, *journal]
+        except OSError as exc:
+            raise EarlierRunError(f"cannot read {plan.as_posix()} ({type(exc).__name__}: {exc}): resume from it when it reads") from exc
+        keys = layout.keys_by_name((r["key"] for r in rows if isinstance(r.get("key"), str)), self.format)
+        kinds = layout.keys_by_name((r["kind"] for r in rows if isinstance(r.get("kind"), str)), self.format)
+        renamed: dict[str, str] = {}
+        unclear: list[str] = []
+        for folder, suffix, owners in [*((f, s, keys) for f, s in NAMED), (layout.DEFINITIONS, ".json", kinds)]:
+            for path in sorted((self.dir / folder).glob(f"*{suffix}")):
+                found = owners.get(path.name[: -len(suffix)].casefold(), [])
+                if len(found) == 1:
+                    renamed[f"{folder}/{path.name}"] = f"{folder}/{layout.file_name(found[0])}{suffix}"
+                else:
+                    unclear.append(f"{folder}/{path.name} ({' and '.join(found) if found else 'no task or kind the plan names'})")
+        taken: dict[str, str] = {}
+        for old, new in renamed.items():
+            if new.casefold() in taken:
+                unclear.append(f"{taken[new.casefold()]} and {old} (both {new})")
+            taken.setdefault(new.casefold(), old)
+        if unclear:
+            raise EarlierRunError(
+                f"{self.dir} is of run format {self.format}, and its records do not tell whose some files are: "
+                f"{'; '.join(unclear)}. Resume from it with the contraagent that wrote it"
+            )
+        return renamed
 
     def _hold(self, path: Path) -> int:
         """Hold the earlier run's lock until `release`: no process drives it while it is read."""
@@ -164,6 +218,9 @@ class EarlierRun:
                 source = self.dir / folder
                 if source.is_dir():
                     shutil.copytree(source, run_dir / folder, dirs_exist_ok=True)
+            for old, new in self.renamed.items():  # an earlier run format: its files under this release's names
+                if old != new and (run_dir / old).is_file():
+                    os.replace(run_dir / old, run_dir / new)
             for name in COPIED_LOGS:
                 if (self.dir / name).is_file():
                     shutil.copyfile(self.dir / name, run_dir / name)
@@ -182,9 +239,9 @@ class EarlierRun:
         """Copy the contract record and the call file of task `key` into `run_dir`; its
         last journal row in the earlier run, or None for a key the earlier run has none of."""
         for folder in TAKEN_OVER:
-            name = layout.task_entry(folder, key)
+            name = layout.task_entry(folder, key, self.format)
             if (self.dir / name).is_file():
-                self._moved(self.dir / name, run_dir / name, run_dir)
+                self._moved(self.dir / name, run_dir / self.renamed.get(name, name), run_dir)
         return self.last_rows.get(key)
 
     def _moved(self, source: Path, target: Path, run_dir: Path) -> None:

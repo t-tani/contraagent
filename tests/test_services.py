@@ -11,7 +11,7 @@ import time
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, agent_task, python_task, service_address
+from contraagent import Pipeline, ServiceFailed, agent_task, python_task, restart_service, service_address
 from contraagent.monitor import Monitor
 from contraagent.testing import StubAgent
 
@@ -385,6 +385,117 @@ def test_the_monitor_shows_each_start_of_a_service_with_its_stop(tmp_path):
     failed = pipeline(tmp_path, services={"index": Server(fail_start=OSError("no"))}).run(lambda: look("c"), run_id="failed")
     (span,) = Monitor(tmp_path / "runs").plan(failed.run_id)["services"]
     assert span["start_error"] == "OSError: no" and not span.get("stopped_at") and span["address"] is None
+
+
+def test_a_restart_stops_the_service_and_starts_it_again_for_the_task_that_asks(tmp_path):
+    server = Server()
+    seen: list[str | None] = []
+
+    @python_task(claims=["index"])
+    def look(unit: str) -> Found:
+        seen.append(service_address("index"))
+        return Found(address=service_address("index") or "")
+
+    @python_task
+    def restart(unit: str) -> Found:
+        return Found(address=restart_service("index") or "")
+
+    async def flow():
+        await look("a")
+        restarted = await restart("r")
+        await look("b")
+        return restarted.address
+
+    report = pipeline(tmp_path, services={"index": server}).run(flow)
+    assert report.ok, report.failed
+    assert report.value == "http://index.local:3"  # the new address, which a task that holds it after is given
+    assert seen == ["http://index.local:1", "http://index.local:3"]
+    assert server.calls == [("start", "index"), ("stop", "index"), ("start", "index"), ("stop", "index")]
+    assert [(e["event"], e.get("key"), e.get("cause")) for e in events(report)] == [
+        ("start", "python:look-a", None),
+        ("stop", None, "restart"),
+        ("start", "python:restart-r", None),
+        ("stop", None, "run_end"),
+    ]
+    spans = Monitor(tmp_path / "runs").plan(report.run_id)["services"]
+    assert [(s["key"], s["stop_cause"]) for s in spans] == [("python:look-a", "restart"), ("python:restart-r", "run_end")]
+
+
+def test_a_restart_starts_a_service_whose_start_failed_before_its_cool_off_passed(tmp_path):
+    server = Server(fail_start=OSError("not ready"), fail_starts=1)
+
+    @python_task(claims=["index"])
+    def look(unit: str) -> Found:
+        return Found(address=service_address("index") or "")
+
+    @python_task
+    def restart(unit: str) -> Found:
+        return Found(address=restart_service("index") or "")
+
+    async def flow():
+        try:
+            await look("a")  # its start fails; no cool-off: the service rests for the run
+        except Exception:
+            pass
+        await restart("r")
+        return (await look("b")).address
+
+    report = pipeline(tmp_path, services={"index": server}).run(flow)
+    assert report.results["python:look-a"].stop == "launch_failed"
+    assert report.value == "http://index.local:2" and report.results["python:look-b"].ok
+    assert [(e["event"], e.get("error"), e.get("cause")) for e in events(report)] == [
+        ("start", "OSError: not ready", None),
+        ("start", None, None),
+        ("stop", None, "run_end"),
+    ]
+
+
+def test_a_restart_whose_start_raises_fails_its_task_and_the_service_rests(tmp_path):
+    server = Server()
+    caught: list[str] = []
+
+    @python_task(claims=["index"])
+    def look(unit: str) -> Found:
+        return Found(address=service_address("index") or "")
+
+    @python_task
+    def restart(unit: str) -> Found:
+        server.fail_start = OSError("port in use")  # every start from now on raises
+        try:
+            return Found(address=restart_service("index") or "")
+        except ServiceFailed as exc:
+            caught.append(str(exc))
+            raise
+
+    async def flow():
+        await look("a")
+        try:
+            await restart("r")
+        except Exception:
+            pass
+        await look("b")
+
+    report = pipeline(tmp_path, services={"index": server}).run(flow)
+    assert caught == ["service 'index' did not start: OSError: port in use"]
+    assert report.results["python:restart-r"].stop == "error"
+    assert report.results["python:look-b"].stop == "launch_failed"  # the service rests: no cool-off
+    assert [(e["event"], e.get("error"), e.get("cause")) for e in events(report)] == [
+        ("start", None, None),
+        ("stop", None, "restart"),
+        ("start", "OSError: port in use", None),
+    ]
+
+
+def test_restart_service_names_what_it_cannot_restart(tmp_path):
+    @python_task
+    def restart(unit: str) -> Found:
+        return Found(address=restart_service("other") or "")
+
+    report = pipeline(tmp_path, services={"index": Server()}).run(lambda: restart("a"))
+    reason = report.results["python:restart-a"].reason
+    assert "restart_service('other'): the pipeline defines no service of that name" in reason
+    with pytest.raises(KeyError, match="no task is running here; call it in a Python task of the run"):
+        restart_service("index")
 
 
 def test_the_example_shares_one_index_server_among_the_tasks_that_claim_it(tmp_path):

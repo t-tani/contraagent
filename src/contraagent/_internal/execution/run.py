@@ -694,12 +694,19 @@ class Run:
     def _check_format(self, info: Mapping[str, Any]) -> None:
         """Refuse a run directory an earlier attempt left in a run format other than the one this
         release writes (`RunFormatError`), before its `run.json` is replaced: a release reads the
-        runs of every format of `FORMATS`, and resumes those of `FORMAT` only."""
-        if layout.format_of(info) == layout.FORMAT:
+        runs of every format of `FORMATS`, and resumes those of `FORMAT` only; a new run id
+        resumes from one of the others (`resume_from`)."""
+        found = layout.format_of(info)
+        if found == layout.FORMAT:
             return
+        then = (
+            f"start a new run id that resumes from it (resume_from={self.run_id!r}, --resume-from {self.run_id})"
+            if found in layout.FORMATS
+            else "start a new run id"
+        )
         raise RunFormatError(
             f"{self.dir} is of run format {info.get('format', 1)!r}; this contraagent resumes run format {layout.FORMAT} only "
-            "(the monitor reads the others): resume it with the contraagent that wrote it, or start a new run id"
+            f"(the monitor reads the others): resume it with the contraagent that wrote it, or {then}"
         )
 
     def _stop_left(self, resumed_from: Mapping[str, str] | None = None) -> None:

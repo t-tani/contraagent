@@ -3,10 +3,10 @@
     uv run python tests/lean/services_scenarios.py     # rewrites tests/lean/services_scenarios.jsonl
 
 A scenario is the claim names that stand for a service, the address each gives, the
-cool-off, and a list of steps: a task that runs holding the services it claims, or the run's
-end. Each step gives what the code reads from outside then: the clock, whether a signal is
-stopping the run, and the starts and the stops that raise; `lean/Conformance/Services.lean`
-has the fields.
+cool-off, and a list of steps: a task that runs holding the services it claims, a Python task
+that restarts the service of a name (`Services.restart`), or the run's end. Each step gives
+what the code reads from outside then: the clock, whether a signal is stopping the run, and
+the starts and the stops that raise; `lean/Conformance/Services.lean` has the fields.
 `play` plays one on `Services` and returns what each step answered and the lines of
 `services.jsonl` (`lake exe contraagent-lean services`).
 `tests/lean/services_scenarios.jsonl` holds scenarios (`scenarios`) with what the
@@ -26,7 +26,7 @@ from typing import Any
 
 from contraagent import Task, TaskResult
 from contraagent._internal.execution import services as services_module
-from contraagent._internal.execution.services import Services
+from contraagent._internal.execution.services import ServiceFailed, Services
 from contraagent._internal.platform import envvars
 from contraagent._internal.runs import layout
 
@@ -107,7 +107,14 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
             runner = services.wrap(Runner())
             for step in scenario["steps"]:
                 clock[0] = step["now"]
-                if step["op"] == "hold":
+                if step["op"] == "restart":
+                    try:
+                        answers.append({"restarted": services.restart(step["name"], step["key"])})
+                    except ServiceFailed as exc:
+                        answers.append({"failed": _failure(str(exc))})
+                    except KeyError:
+                        answers.append({"failed": {"why": "no_service", "name": step["name"]}})
+                elif step["op"] == "hold":
                     task = Task("step", key=step["key"], claims=tuple(step["claims"]), params={"plays": step["plays"]})
                     result = runner.run(task)
                     if result.ok:
@@ -133,23 +140,25 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
 
 def scenario(rng: random.Random) -> dict[str, Any]:
     """A random scenario: one to five services, with or without a cool-off, and up to
-    twenty-five tasks and ends of the run, with starts that raise, stops that raise, played
-    tasks and a signal that stops the run."""
+    twenty-five tasks, restarts and ends of the run, with starts that raise, stops that raise,
+    played tasks, restarts of names that stand for no service and a signal that stops the run."""
     standing = [name for name in NAMES if rng.random() < 0.7] or ["db"]
     now = 0
     steps = []
     count = rng.randint(3, 25)
     for number in range(count):
         ends = rng.random() < (0.7 if number == count - 1 else 0.04)  # the run's end is the last step of most
+        restarts = not ends and rng.random() < 0.2
         starts = [
             {"name": name, "error": f"{_RAISED}start {number}", "took": rng.choice([0, 1, 3])} for name in standing if rng.random() < 0.3
         ]
         steps.append(
             {
-                "op": "close" if ends else "hold",
+                "op": "close" if ends else "restart" if restarts else "hold",
                 "now": now,
                 "refused": rng.random() < 0.05,
                 "key": f"t{number}",
+                "name": rng.choice(standing) if rng.random() < 0.9 else rng.choice(NAMES),
                 "claims": rng.choices(NAMES, k=rng.choice([0, 1, 1, 2, 2, 3])),
                 "plays": rng.random() < 0.1,
                 "starts": starts,

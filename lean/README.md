@@ -32,7 +32,7 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Routing/Plan.lean` | `routing/plan.py` | the caps of money that refuse a route before anything launches: on which credential of the route, its own or a pool's member, and why, given the kind's `max_spend_usd` and `max_budget_usd`, the run spend cap, and what the route's backend says of each credential |
 | `Contraagent/Execution/Runner.lean` | `execution/runner.py` | one attempt of an agent task on its kind's failover chain: the hops it launches on, the hops it passes over because their credential rests, when it is deferred, which launch's result is its own, when the task's spend cap ends it, and when the run spend cap ends it or defers it before its first launch, as a round begins or at its reservation; when it ends with the stop `asked`; when a cancel of the task or the stop of the run ends it; and whether a fresh attempt follows, or the attempt goes on once its answer came |
 | `Contraagent/Execution/Changes.lean` | `execution/changes.py` | whether two tasks' `changes` patterns may cover one file: how the code reads a pattern and folds it, the test of two folded segments and of two folded patterns, and of two working directories one under the other |
-| `Contraagent/Execution/Services.lean` | `execution/services.py` | the services of a run: when the service a claim name stands for starts, which tasks a start that raised fails and for how long, and what the run's end stops, in which order |
+| `Contraagent/Execution/Services.lean` | `execution/services.py` | the services of a run: when the service a claim name stands for starts, which tasks a start that raised fails and for how long, what a restart that a Python task asks for does, and what the run's end stops, in which order |
 | `Contraagent/Execution/Journal.lean` | `execution/journal.py` | the journal a resume reads: the rows of its log, each key's last row, each key's place in the journal, how an in-flight marker is read, and the tasks an attempt of which the run's end cut |
 | `Contraagent/Execution/Run.lean` | `execution/run.py` | what a resume skips, given each key's last journal row and the count of the rows its task emitted, and why it runs a finished task again, as it does a task whose life got an answer; whether a task that starts carries the current life of its emitted rows into the life it begins (`carries`), and the rows the run appends as it begins it; the journal row the run records for an attempt, with its id, from the task's notices as they are then and the life of its emitted rows that began in the invocation, and the result a resume gives the flow driver for a task it skips, with the count of its rows and of its questions; and when a resume starts a task whose in-flight marker holds a launch on a worker that an earlier invocation lost (`resumeStart`) |
 | `Contraagent/Pipeline/Graph.lean` | `pipeline/graph.py` | what the graph decides of a task call: its key, its output file and the tasks it waits for, or why the call is refused; and the task it gives the queue for a task it holds |
@@ -576,15 +576,23 @@ The round that goes on is a run of the attempt that `continued` is given: its ch
 code makes as of any round of the attempt's walk on its route, are outside the description (below).
 
 `Contraagent/Execution/Services/Once.lean` proves, of a run's services, that in
-every state the run reaches, `services.jsonl` shows at most one start that went well
-for each claim name (`Reachable.started_once`); that a service whose start raised
-fails each task that claims its name, and starts nothing, until the cool-off has
-passed (`acquire_resting`); that a task starts no service once the run's end closed
-them (`hold_closed`); and that the run's end leaves no service up
-(`close_none_up`). `Contraagent/Execution/Services/Order.lean` proves that the run's
-end stops the services in the reverse order of their starts: the stops it writes,
-the latest first, are the starts that went well, the earliest first
-(`Reachable.close_reverse`).
+every state the run reaches, the service a claim name stands for runs once at a time:
+`services.jsonl` shows as many stops of the name as starts that went well, and one start
+more exactly while the service is up (`Reachable.one_at_a_time`); that a service whose
+start raised fails each task that claims its name, and starts nothing, until the cool-off
+has passed (`acquire_resting`); that a task starts no service once the run's end closed
+them (`hold_closed`); and that the run's end leaves no service up (`close_none_up`), with a
+stop for each start that went well, a restart's too (`Reachable.close_stops_each`).
+`Contraagent/Execution/Services/Order.lean` proves that the run's end stops the services in
+the reverse order of their starts: the stops it writes, the latest first, are the services
+the log shows up, the earliest started first, a restart counting as a start
+(`Reachable.close_reverse`). `Contraagent/Execution/Services/Restart.lean` proves what a
+restart (`restart_service`) does: while the run is not ending, it stops the service when it
+is up, before it starts it again as the latest started, and answers the address its start
+gave (`restart_gave`), whether the service rested or not; a start that raises fails the
+restart and leaves the service down and resting (`restart_raised`); a name that stands for
+no service and a run that is ending change nothing (`restart_noService`, `restart_ending`);
+and the run's end stops the service a restart started (`Reachable.restart_ends_with_run`).
 
 `Contraagent/Execution/Run/Skip.lean` proves, of a resume, that a task is skipped
 exactly when its key's last row is ok and not `partial`, holds the fingerprint the task
@@ -2309,8 +2317,8 @@ the Python package:
   the answers and what `on_change` is told are compared (`Conformance/Quota.lean`,
   `tests/lean/rests_scenarios.py`, 40 scenarios in
   `tests/lean/rests_scenarios.jsonl`). A scenario of the services is
-  the claim names that stand for one, the cool-off, and a list of tasks and ends of
-  the run, each with the clock's reading and what the start or the stop of each
+  the claim names that stand for one, the cool-off, and a list of tasks, restarts and
+  ends of the run, each with the clock's reading and what the start or the stop of each
   service does then; the answers and the lines of `services.jsonl` are compared
   (`Conformance/Services.lean`, `tests/lean/services_scenarios.py`, 40 scenarios
   in `tests/lean/services_scenarios.jsonl`). A scenario of attempts is a failover

@@ -1198,7 +1198,8 @@ class Pipeline:
         `claim_capacity` takes them. The first task that claims the name starts it, before
         its first attempt; every task that claims it shares it while it runs, as many at
         once as the name's claim capacity lets; and it runs until the run ends, a run
-        that raises or is interrupted included. A task reaches it by its address: an agent
+        that raises or is interrupted included, in this process, not in a launch. A Python
+        task restarts it with `contraagent.restart_service(name)`. A task reaches it by its address: an agent
         task in its environment (`CONTRAAGENT_SERVICE_<NAME>`), a Python task by
         `contraagent.service_address(name)`. A start that raises fails each task that
         claims the name, with stop `launch_failed`, for the rest of the run, or, with
@@ -1395,8 +1396,10 @@ class Pipeline:
         from: it skips, by the same rule, every task that run finished, and runs the rest;
         it starts from a copy of that run's `out/`, `emitted/`, `notices/`, `pipeline/`,
         `definitions/` and `arrivals.jsonl`, and each task it skips gets a journal row naming that run
-        (`resumed_from`). A run that does
-        not exist, or that another process drives, is refused (`EarlierRunError`), and so is
+        (`resumed_from`). The other run may be of an earlier run format: the new run writes
+        this release's, under whose names it copies the files of each task. A run that does
+        not exist, that another process drives, or whose files of two tasks share one name in
+        its run format, is refused (`EarlierRunError`), and so is
         `resume_from` with `resume=True` or with a replay, or naming `run_id` itself
         (ValueError). `contraagent docs tasks` says what is copied and what is not.
 

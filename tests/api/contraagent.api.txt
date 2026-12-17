@@ -619,6 +619,8 @@ class SentNotice
 class Service(Protocol)
     def __call__(self, name: str, /) -> AbstractContextManager[str | None]
 
+class ServiceFailed(ContraagentError)
+
 class SkippedHop(Rest)
     route: str = ''
 
@@ -1135,6 +1137,8 @@ def python_task(
     max_notices: int | None = None,
     max_notice_length: int | None = None,
 ) -> PythonTask[..., Any] | Callable[[Callable[..., Any]], PythonTask[..., Any]]
+
+def restart_service(name: str) -> str | None
 
 def save(name: str, value: Any) -> None
 

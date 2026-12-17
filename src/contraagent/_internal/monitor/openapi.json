@@ -5902,7 +5902,8 @@
                 "type": "string",
                 "enum": [
                   "run_end",
-                  "interrupted"
+                  "interrupted",
+                  "restart"
                 ]
               },
               {

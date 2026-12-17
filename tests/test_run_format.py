@@ -102,8 +102,9 @@ def test_a_run_of_format_1_is_read_and_not_resumed(tmp_path):
         info_path.write_text(json.dumps(held))
         before = info_path.read_text()
         assert layout.format_of(held) == 1 and 1 in layout.FORMATS
-        with pytest.raises(RunFormatError, match=f"run format 1; this contraagent resumes run format {layout.FORMAT} only"):
+        with pytest.raises(RunFormatError, match=f"run format 1; this contraagent resumes run format {layout.FORMAT} only") as refused:
             Run("review", runs, log=lambda line: None)
+        assert "start a new run id that resumes from it (resume_from='review', --resume-from review)" in str(refused.value)
         assert info_path.read_text() == before
         assert Monitor(runs).task_detail("review", "python:fetch-alpha")["io"]["outputs"]
 
@@ -144,3 +145,118 @@ def test_a_reader_names_files_by_the_run_s_format_and_by_this_release_s_without_
     assert layout.read_format({"format": 2}) == layout.read_format(None) == layout.read_format({}) == layout.FORMAT
     assert layout.read_format({"format": 9}) == layout.FORMAT  # a format this release does not read
     assert layout.file_name("pair:x", 1) == layout.file_name("pair_x", 1) == "pair_x" != layout.file_name("pair:x")
+
+
+def _released(name: str):
+    """The module of `fixtures/runs/<name>.py`: the flow that wrote a fixture with a release."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(name, FIXTURES / f"{name}.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _released_runs(tmp_path: Path) -> Path:
+    """The runs of run format 1 that 0.14.0 wrote (`make_v1_resumable.py`), their working
+    directory made `tmp_path`."""
+    runs = tmp_path / "runs"
+    for run_id in ("resumable", "pairs"):
+        shutil.copytree(FIXTURES / "v1" / run_id, runs / run_id)
+    for path in [p for p in runs.rglob("*") if p.is_file()]:
+        path.write_text(path.read_text(encoding="utf-8").replace("/work/v1", tmp_path.as_posix()), encoding="utf-8")
+    return runs
+
+
+def _files(run_dir: Path) -> dict[str, str]:
+    return {p.relative_to(run_dir).as_posix(): p.read_text(encoding="utf-8") for p in sorted(run_dir.rglob("*")) if p.is_file()}
+
+
+def test_a_new_run_resumes_from_a_run_that_0_14_wrote_and_names_its_files_by_this_format(tmp_path):
+    """A run of run format 1, which 0.14.0 wrote, is resumed from: the new run is of run format 2,
+    skips what the earlier run finished, runs the review that failed, and holds the notice a
+    person sent and the contract records of the tasks it took over under this format's names.
+    The earlier run is only read."""
+    from contraagent import Pipeline
+    from contraagent.testing import StubAgent
+
+    made = _released("make_v1_resumable")
+    runs = _released_runs(tmp_path)
+    before = _files(runs / "resumable")
+    agent = StubAgent({"review": {"ok": True}})
+    pipeline = Pipeline(None, runs_dir=runs, backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    report = pipeline.run(made.flow, ["alpha", "beta"], run_id="after", resume_from="resumable")
+    assert report.ok, report.failed
+    assert report.value == ["alpha", "beta"]
+    assert {k: r.stop for k, r in report.results.items()} == {
+        "python:fetch-alpha": "skipped",
+        "review:alpha": "skipped",
+        "python:fetch-beta": "skipped",
+        "review:beta": "completed",
+    }
+    assert [launch.key for launch in agent.launches] == ["review:beta"]
+    new = report.run_dir
+    assert json.loads((new / layout.RUN_INFO).read_text())["format"] == layout.FORMAT
+    for key in ("python:fetch-alpha", "review:alpha", "python:fetch-beta"):
+        assert (new / layout.task_entry(layout.CONTRACTS, key)).is_file(), key
+        assert layout.task_entry(layout.CONTRACTS, key) != layout.task_entry(layout.CONTRACTS, key, 1)
+    copied = [json.loads(line) for line in (new / layout.notices("review:alpha")).read_text().splitlines()]
+    assert [row["sent"] for row in copied if "sent" in row] == ["Read the tests too."]
+    named = [p.name for folder in (layout.CONTRACTS, layout.CALLS, layout.NOTICES) for p in (new / folder).iterdir()]
+    assert not [n for n in named if n.startswith(("python_fetch-alpha.", "review_alpha."))]  # no name of format 1
+    assert Monitor(runs).task_detail("after", "review:alpha")["io"]["outputs"]
+    assert _files(runs / "resumable") == before
+
+
+def test_a_run_of_format_1_whose_keys_share_a_file_is_not_resumed_from(tmp_path):
+    """0.14.0 gave `pair:x` and `pair_x` one file each of notices, contract record and call file,
+    which hold the records of both: a new run does not resume from that run, names the files,
+    and writes nothing."""
+    from contraagent import EarlierRunError, Pipeline
+    from contraagent.testing import StubAgent
+
+    made = _released("make_v1_resumable")
+    runs = _released_runs(tmp_path)
+    pipeline = Pipeline(None, runs_dir=runs, backends=StubAgent().backends(), cwd=tmp_path, log=lambda line: None)
+    with pytest.raises(EarlierRunError) as refused:
+        pipeline.run(made.flow, ["alpha", "beta"], pairs=True, run_id="after", resume_from="pairs")
+    message = str(refused.value)
+    for name in ("notices/pair_x.jsonl", "contracts/pair_x.json", "calls/pair_x.json"):
+        assert f"{name} (pair:x and pair_x)" in message
+    assert "review_alpha" not in message and not (runs / "after").exists()
+
+
+def test_the_fixture_of_format_1_is_resumed_from_under_this_format_s_names(tmp_path):
+    """Each file of a task or a kind that a new run reads of the fixture of run format 1 is the
+    file of the one key, or kind, that the plan names by its name; a copy takes this format's
+    names. Two keys whose names differ only in case share a file on macOS and Windows, and a
+    file whose name no key has is of no task: either refuses the run, naming the file."""
+    from contraagent import EarlierRunError
+    from contraagent._internal.execution.resume_from import EarlierRun
+
+    runs = _runs(tmp_path, 1)
+    earlier = EarlierRun(runs, "review")
+    try:
+        assert earlier.format == 1
+        assert earlier.renamed["contracts/python_fetch-alpha.json"] == layout.task_entry(layout.CONTRACTS, "python:fetch-alpha")
+        assert earlier.renamed["contracts/review-alpha.json"] == "contracts/review-alpha.json"
+        assert earlier.renamed["definitions/fetch.json"] == "definitions/fetch.json"
+        new = tmp_path / "new"
+        new.mkdir()
+        earlier.copy_into(new)
+        assert (new / "out" / "fetch" / "alpha.json").is_file()
+        earlier.take_over("python:fetch-alpha", new)
+        assert (new / layout.task_entry(layout.CONTRACTS, "python:fetch-alpha")).is_file()
+    finally:
+        earlier.release()
+
+    plan = runs / "review" / layout.PLAN
+    row = json.loads(plan.read_text().splitlines()[0])
+    plan.write_text(plan.read_text() + json.dumps({**row, "key": "Review-alpha"}) + "\n")
+    with pytest.raises(EarlierRunError, match=r"contracts/review-alpha\.json \(review-alpha and Review-alpha\)"):
+        EarlierRun(runs, "review")
+    plan.write_text("".join(line + "\n" for line in plan.read_text().splitlines()[:-1]))
+    (runs / "review" / layout.CONTRACTS / "stray.json").write_text("{}")
+    with pytest.raises(EarlierRunError, match=r"contracts/stray\.json \(no task or kind the plan names\)"):
+        EarlierRun(runs, "review")

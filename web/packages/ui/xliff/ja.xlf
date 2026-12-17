@@ -3729,6 +3729,10 @@
   <note from="lit-localize">A cost: the agent sessions ran on a subscription, charged no money for each call</note>
   <target>定額</target>
 </trans-unit>
+<trans-unit id="sd25e7c5357955e82">
+  <source>A Python task restarted it</source>
+  <target>Python タスクが再起動した</target>
+</trans-unit>
 </body>
 </file>
 </xliff>
