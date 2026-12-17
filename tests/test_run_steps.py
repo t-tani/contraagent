@@ -116,6 +116,16 @@ def test_the_steps_of_a_run_and_its_resume_come_one_row_each_in_the_order_flow_c
         results = {s.key: (s.stop, s.ok) for s in invocation if s.step == "give" and s.row is None}
         assert results["verify-a"][1] and results["verify-b"][1] and results["python:tally-alpha"][1]
 
+    # Each task of the first invocation was called, started, finished and given its result, in
+    # that order; the resume skips each, so none starts or finishes again.
+    for key in ("survey-alpha", "verify-a", "verify-b", "python:tally-alpha"):
+        course = [s.step for s in steps[: end + 1] if s.key == key and s.step in ("call", "started", "finished", "give") and s.row is None]
+        assert course == ["call", "started", "finished", "give"], (key, course)
+        finished = next(s for s in steps if s.step == "finished" and s.key == key)
+        # The survey's own stop, also when the cancel came first and flow code got the cancel.
+        assert finished.attempt == 0 and finished.stop in (("completed", "cancelled") if key == "survey-alpha" else ("completed",))
+    assert not [s for s in steps[end + 1 :] if s.step in ("started", "finished")]
+
     # The resume gives the deadline the time the first invocation recorded, and the tasks it skips.
     deadlines = [s.time for s in steps if s.step == "deadline"]
     assert len(deadlines) == 2 and deadlines[0] == deadlines[1] and deadlines[0] is not None

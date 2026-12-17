@@ -36,7 +36,7 @@ class RunStep(BaseModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="forbid")
 
     #: Which step it is (the module docstring of `contraagent.testing` lists them).
-    step: Literal["start", "resume", "call", "notify", "cancel", "deadline", "give", "arrival", "milestone", "end"]
+    step: Literal["start", "resume", "call", "notify", "cancel", "deadline", "started", "milestone", "finished", "give", "arrival", "end"]
     #: The run it is of.
     run_id: str
     #: The run's first start, ISO 8601 as `run.json` writes it (`start`, `resume`): when its
@@ -50,7 +50,7 @@ class RunStep(BaseModel):
     #: The flow call whose code made it (`call`, `notify`, `cancel`, `deadline`, `arrival`).
     flow_call: str | None = None
     #: The task it is of: its key (`call`, `notify`, `cancel`, `give`, `arrival`, the item's;
-    #: `milestone`).
+    #: `started`, `milestone`, `finished`).
     key: str | None = None
     #: The task's kind and unit, its params as JSON, and the keys of the tasks it comes after
     #: (`call`).
@@ -70,7 +70,8 @@ class RunStep(BaseModel):
     #: Whether the cancel holds (`cancel`): the run recorded it, or recorded it in an earlier
     #: invocation; False when it is late or the run is stopping, and nothing changed.
     recorded: bool | None = None
-    #: The cancel's reason (`cancel`); the reason of the result flow code got (`give`).
+    #: The cancel's reason (`cancel`); the reason of the result flow code got (`give`), or of the
+    #: attempt that finished (`finished`).
     reason: str | None = None
     #: The seconds flow code gave, and the deadline's time, ISO 8601 in UTC (`deadline`).
     seconds: float | None = None
@@ -79,7 +80,8 @@ class RunStep(BaseModel):
     row: int | None = None
     #: The result given: its stop, whether it is ok, and its attempt, as flow code gets it, the
     #: cancel in place of the result of a task the run cancelled (`give` of a result); the attempt
-    #: whose function reached the milestone (`milestone`).
+    #: that started (`started`), whose function reached the milestone (`milestone`), or that
+    #: finished, with its stop and whether it is ok as its journal row records them (`finished`).
     stop: str | None = None
     ok: bool | None = None
     attempt: int | None = None
@@ -244,6 +246,12 @@ class RunSteps:
             flow_call = _flow_call(facts["driver"])
             value = _json(lambda: facts["value"])
             return RunStep(step="notify", **base, flow_call=flow_call, key=facts["key"], question=facts["number"], value=value)
+        if note.point == "started":
+            return RunStep(step="started", **base, key=facts["key"], attempt=facts["attempt"])
+        if note.point == "finished":
+            result: TaskResult = facts["result"]
+            ended = {"stop": result.stop, "ok": bool(result.ok), "reason": result.reason or None}
+            return RunStep(step="finished", **base, key=result.task.key, attempt=result.task.attempt, **ended)
         if note.point == "milestone":
             task = facts["task"]
             reached = {"milestone": facts["name"], "facts": facts["facts"], "emitted": facts["emitted"]}

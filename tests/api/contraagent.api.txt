@@ -4494,7 +4494,7 @@ class RunStep(BaseModel)
     row: int | None = None
     run_id: str
     seconds: float | None = None
-    step: Literal['start', 'resume', 'call', 'notify', 'cancel', 'deadline', 'give', 'arrival', 'milestone', 'end']
+    step: Literal['start', 'resume', 'call', 'notify', 'cancel', 'deadline', 'started', 'milestone', 'finished', 'give', 'arrival', 'end']
     stop: str | None = None
     text: str | None = None
     time: str | None = None

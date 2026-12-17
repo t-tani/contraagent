@@ -449,8 +449,13 @@ steps while a run runs. Each `RunStep` is one thing flow code observed, with wha
 run answered: the start of a run or a resume, a task call and its params, a notice or
 an answer to a question, a cancel and whether it holds, a deadline and its time, a row,
 a question or a result the run gave flow code, with its value or its output, an item of
-an `Arrivals`, and the end of an invocation, cut or not. The steps come in the order flow
-code saw them, those of a resume and of a run that resumes from another included. The
+an `Arrivals`, and the end of an invocation, cut or not. Beside them, each attempt of a
+task is a step as it starts (`started`) and as it finishes (`finished`, with its stop),
+apart from the `give` that hands flow code its result. The steps come in the order the
+run made them, those of a resume and of a run that resumes from another included. The
+`contraagent.testing` module docstring says which order holds between the steps of one
+task: an attempt starts after its task call, finishes after it starts, and the attempt
+whose result flow code gets finishes before that result's `give`. The
 first step of each invocation names the run's first start and the config file it runs
 with, by its path and a digest of its tables, so a replay tells two runs apart without
 the file. A replay needs only the steps, not the run's files.

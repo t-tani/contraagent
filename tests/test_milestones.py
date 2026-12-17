@@ -70,8 +70,19 @@ def test_each_attempt_reaches_its_milestones_under_its_own_number(tmp_path):
         ("emitted", 1, 1, {"rows": 1}),
     ]
     assert {s.key for s in noted.steps if s.step == "milestone"} == {"python:count-u"}
-    result = next(i for i, s in enumerate(noted.steps) if s.step == "give" and s.ok is not None)
-    assert all(i < result for i, s in enumerate(noted.steps) if s.step == "milestone")
+    # Each attempt starts, reaches its milestones and finishes; the last one's result is given after.
+    course = [(s.step, s.attempt, s.milestone or s.stop) for s in noted.steps if s.step in ("started", "milestone", "finished", "give")]
+    assert [c for c in course if c[0] != "give" or c[2] is not None] == [
+        ("started", 0, None),
+        ("milestone", 0, "began"),
+        ("milestone", 0, "emitted"),
+        ("finished", 0, "error"),
+        ("started", 1, None),
+        ("milestone", 1, "began"),
+        ("milestone", 1, "emitted"),
+        ("finished", 1, "completed"),
+        ("give", 1, "completed"),
+    ]
 
 
 # --- a run killed outright -------------------------------------------------------------------
@@ -148,6 +159,8 @@ def test_a_run_killed_outright_and_resumed_reaches_the_milestones_of_its_task_ag
         run.wait()
     killed = noted(steps)
     assert killed[0].step == "start" and "end" not in [s.step for s in killed]
+    attempts = {(s.step, s.key, s.attempt) for s in killed if s.step in ("started", "finished")}
+    assert attempts == {("started", "think-q", 0), ("started", "python:build-b", 0)}  # both cut: neither finished
     [prepared] = [s for s in killed if s.step == "milestone"]
     assert (prepared.milestone, prepared.attempt, prepared.emitted) == ("prepared", 0, 0)
     token = (prepared.facts or {})["token"]
@@ -163,5 +176,7 @@ def test_a_run_killed_outright_and_resumed_reaches_the_milestones_of_its_task_ag
         ("prepared", 0, 1, {"unit": "b", "token": token}),  # its new life began with the row it carried
         ("built", 0, 1, {"rows": 1}),
     ]
+    finished = [(s.key, s.attempt, s.stop) for s in after if s.step == "finished"]
+    assert sorted(finished) == [("python:build-b", 0, "completed"), ("think-q", 0, "completed")]
     assert after[-1].step == "end" and after[-1].cut is False
     assert agent.alive() == []

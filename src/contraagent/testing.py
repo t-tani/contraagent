@@ -163,6 +163,11 @@ The steps (`RunStep.step`), named as the Lean description of a run names them
   returned: whether the cancel holds;
 * `deadline`: flow code made a deadline (`seconds`), and the run gave it its time (`time`), from
   the clock, or on a resume the time it recorded;
+* `started`: an attempt of a task started (`key`, `attempt`): the run wrote its in-flight marker as
+  the task started, or as a fresh attempt followed the one before it;
+* `finished`: an attempt of a task finished (`key`, `attempt`, `stop`, `ok`, `reason`): the run
+  appended its journal row, before the result reaches flow code, if it does: the stop is the
+  attempt's own, also when flow code gets the cancel in its place;
 * `give`: the run gave flow code a task's next row (`key`, `row`, the row's number, `value`, the
   row as JSON), its next question (`key`, `question`, its number, `value`, the question as JSON),
   or its result (`stop`, `ok`, `reason`, `attempt`, and `output`, the output flow code gets as
@@ -177,6 +182,19 @@ The steps (`RunStep.step`), named as the Lean description of a run names them
 * `end`: the invocation ended, at its flow's end (`cut` False), or cut by an interrupt, a signal or
   an error (`cut` True, `error`). A run killed outright notes no `end`: the `resume` that follows
   names what it cut.
+
+The steps come in the order the run made them, those of its threads as they happened. Of one
+task, a downstream project may rely on this order: its `started` steps come after the `call` that
+created it; each attempt's `finished` comes after its `started`, and its milestones between the
+two; a fresh attempt's `started` comes after the `finished` of the attempt before it; and the
+`finished` of the attempt whose result flow code gets comes before the `give` of that result. The
+rows a task emitted are given as the run's poll finds them, before or after the `finished` of the
+attempt that emitted them, and all before the task's result. Not every step has its pair: a task a
+resume skips (`give` of `skipped`) neither starts nor finishes, an attempt deferred before it
+launched has no `finished` (the task starts again later, or flow code gets `deferred`), an attempt
+that stops to wait for an answer goes on with no new `started`, and the `finished` of a task the
+run cancelled while it was queued, or could not start (`launch_failed`), has no `started` before
+it.
 
 `flow_call` names the flow call whose code made a step, and `error` the exception flow code got of
 it. A step is noted as the run makes it: a milestone in the thread of its task, at its place among
