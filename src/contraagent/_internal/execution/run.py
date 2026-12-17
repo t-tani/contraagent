@@ -32,6 +32,7 @@ from contraagent._internal.backends.base import Backend
 from contraagent._internal.backends.credentials import Credential
 from contraagent._internal.backends.launch import RunSpend, Stop
 from contraagent._internal.contracts.input_file import input_files_of
+from contraagent._internal.dispatch import steps
 from contraagent._internal.dispatch.flow import FlowState
 from contraagent._internal.dispatch.interceptors import ResultEnricher, TaskScope
 from contraagent._internal.dispatch.python_task import make_python_task
@@ -611,7 +612,8 @@ class Run:
             self._acquire()
             self._teardown_callbacks.append(self._close_notices_left)  # a Python task reading its notices ends
         try:
-            self._open(fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from, first_started_at=first_started_at)
+            with steps.noted("open", run=self, fresh=fresh, lock=lock, resumed_from=resumed_from):  # a resume: a step of the run
+                self._open(fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from, first_started_at=first_started_at)
         except BaseException:
             self.close()
             raise

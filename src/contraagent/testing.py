@@ -1,4 +1,6 @@
-"""A stub coding agent for tests: a `Backend` that plays scripted replies instead of an LLM.
+"""Coding agents for tests: a stub agent, a `Backend` that plays scripted replies instead of an
+LLM, and a process agent, which runs as a coding agent's process does; and what notes the steps of
+a run that flow code observes (`RunSteps`).
 
 Only the coding agent is replaced. The runner, the output checks and the
 correction rounds, failover, retries, the journal and the monitor all run as
@@ -76,11 +78,107 @@ hooks run within the launch's `timeout_s`: a hook still running at its end is st
 with the processes it started, and the launch ends with `Stop.TIMEOUT`. Under the other
 names (opencode, pi) it stops, as those agents do.
 
-`contraagent docs testing` shows a flow tested on it.
+A **process agent** (`ProcessAgent`) is a coding agent for what only a real process shows: a
+cancel that stops a running launch, a launch that leaves processes behind, a run killed outright
+and its resume. It runs as Claude Code runs: `agent.backends()` is `{"claude": ClaudeBackend}`
+with the agent's own program in place of `claude`, so each launch starts in a process group of
+its own, under the subreaper on Linux, is stopped and killed as a real one is, and speaks Claude
+Code's wire. Routes name the agent `claude`. Its script maps a task key or a kind (the key wins)
+to the `Acts` of each launch of the task, or to a list of them, one per launch, the last one
+repeating; `default=` is the acts of a task with none, and with none a launch fails and says so:
+
+    agent = ProcessAgent({
+        "survey": [Acts().emits(Finding(id="a")).sleeps(600),       # stopped, or killed with the run
+                   Acts().emits(Finding(id="b")).exits(Coverage(files=["a.py"]))],
+        "probe": Acts().starts_child(session=True).ignores_term().sleeps(600),
+    })
+    report = Pipeline("pipeline.toml", backends=agent.backends()).run(flow)
+    assert agent.alive() == []
+
+The acts, in the order a launch does them:
+
+* `sleeps(seconds)`;
+* `starts_child(session=False, ignores_term=False)`: a child process that sleeps until it is
+  ended, in the launch's process group, or with `session` in a session of its own, outside the
+  group; with `ignores_term`, only SIGKILL ends it;
+* `ignores_term()`: the launch ignores SIGTERM from then on, so a stop ends it only with SIGKILL;
+* `emits(row)`: through the `emit` tool of contraagent's MCP server, which the launch starts
+  from its MCP servers as Claude Code does, for a kind that emits rows;
+* `asks(question)`: through the `ask` tool of the same server, for a kind that asks questions:
+  with the answer there, the launch goes on; with none, it ends its turn, and the task stops
+  `asked` and waits for it; the answer round is the task's next launch, whose acts ask the same
+  question to read the answer;
+* `takes_notices()`: the launch runs the `PostToolBatch` hooks of its plugins, as Claude Code
+  does after a turn's tool calls, and contraagent's notice hooks hand it the notices sent to its
+  task;
+* `exits(output)`: it ends ok, first writing `output` where the call file says (a pydantic model
+  or a JSON value as JSON, a `str` as it is, rows a list); `exits()` writes nothing;
+* `fails(code=1)`: it ends with that exit status and no result line, so the launch stops `error`.
+
+Once its acts ran out, a launch ends ok and writes nothing. Each launch notes what it did in the
+agent's home (`home=`, a new temporary directory by default), which a run killed outright does
+not take with it: `agent.launches` (`ProcessLaunch`) holds each launch's task, its number among
+the task's launches in its run (`n`), its prompt, its process, process group and session, the
+processes of the task's earlier launches still alive as it started (`alive_at_start`), the child
+processes it started, what the `emit` tool answered, the answers to its questions, the notices it
+was handed, each stop signal (`ProcessSignal`, with the reason the run's cancels log held for its
+task as the signal came) and its exit status, None when a signal ended it. `agent.alive()` lists
+the processes of every launch, children and MCP servers included, that still run. Two agents with
+the same home number their launches together, so a test can kill a run started in another
+process and resume it in its own. Linux and macOS only; only Linux has the subreaper, so on macOS
+a child in a session of its own outlives its launch.
+
+The **run steps** (`RunSteps`) are what flow code observes of a run, noted step by step as the
+run makes them, with what the run answered, for a test that replays a run on a specification of
+its own flow and compares what each wrote. While it is entered, it notes the run steps of every
+run of this process, one run at a time, its resumes and a run that resumes from another included,
+each a `RunStep` (`RunSteps.steps`, in the order noted; `of(run_id)`, those of one run):
+
+    def tally(run_dir: Path, step: RunStep) -> Any:          # a reader of the pipeline's own files
+        path = run_dir / "pipeline" / "tally.json"
+        return json.loads(path.read_text()) if path.exists() else None
+
+    with RunSteps(readers={"tally": tally}, path="steps.jsonl") as noted:
+        pipeline.run(flow, run_id="r")
+        pipeline.run(flow, run_id="r", resume=True)
+    assert [step.step for step in noted.of("r")][-1] == "end"
+
+The steps (`RunStep.step`), named as the Lean description of a run names them
+(`lean/Contraagent/Pipeline/Pipeline.lean`):
+
+* `resume`: an invocation begins on what earlier ones left: a resume, or the first invocation of a
+  run that resumes from another (`resumed_from`); `unfinished` names the tasks whose attempt the
+  end of an earlier invocation cut, which it runs again;
+* `call`: a task call of flow code created a task (`key`, `kind`, `unit`, `after`), or the run
+  refused it (`error`);
+* `notify`: flow code sent a task a notice (`key`, `text`, `notice_id`);
+* `cancel`: flow code cancelled a task (`key`, `reason`); `recorded` is what `Pending.cancel`
+  returned: whether the cancel holds;
+* `deadline`: flow code made a deadline (`seconds`), and the run gave it its time (`time`), from
+  the clock, or on a resume the time it recorded;
+* `give`: the run gave flow code a task's next row (`key`, `row`, the row's number) or its result
+  (`stop`, `ok`, `reason`, `attempt`), the cancel in place of the result of a task it cancelled;
+* `arrival`: an `Arrivals` gave flow code its next item (`arrivals`, `place`, and `item` as
+  `arrivals.jsonl` writes it);
+* `end`: the invocation ended, at its flow's end (`cut` False), or cut by an interrupt, a signal or
+  an error (`cut` True, `error`). A run killed outright notes no `end`: the `resume` that follows
+  names what it cut.
+
+`flow_call` names the flow call whose code made a step, and `error` the exception flow code got
+of it. A reader (`StepReader`, by its name in `readers=`) runs after each step, inside it, before
+the run goes on, and the step holds what it read (`RunStep.read`); it reads the files as they are
+then, with what the run's threads wrote meanwhile. `path=` appends each step to a file as it is
+noted, one JSON object per line (`RunStep.model_validate_json` reads one), so a run killed
+outright leaves the steps it made. The Lean check of contraagent's own runs watches the same steps
+where the code makes them.
+
+`contraagent docs testing` shows a flow tested on each.
 """
 
 from contraagent._internal.public import publish
-from contraagent._internal.testing import (
+from contraagent._internal.testing.process import Acts, ProcessAgent, ProcessLaunch, ProcessSignal
+from contraagent._internal.testing.steps import RunStep, RunSteps, StepReader
+from contraagent._internal.testing.stub import (
     Reply,
     StubAgent,
     StubLaunch,
@@ -94,9 +192,16 @@ from contraagent._internal.testing import (
 )
 
 __all__ = [
+    "Acts",
+    "RunStep",
+    "RunSteps",
+    "ProcessAgent",
+    "ProcessLaunch",
+    "ProcessSignal",
     "Reply",
     "StubAgent",
     "StubLaunch",
+    "StepReader",
     "StubTask",
     "asks",
     "fails",

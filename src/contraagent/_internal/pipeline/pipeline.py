@@ -51,6 +51,7 @@ from pydantic import ValidationError
 from contraagent._internal.backends import Backend, create_backend, known_agents
 from contraagent._internal.backends.launch import SPEND_RANGE, is_spend_cap
 from contraagent._internal.contracts.input_file import checked_roots, missing_roots
+from contraagent._internal.dispatch import steps
 from contraagent._internal.dispatch.entry import run_sync
 from contraagent._internal.dispatch.flow import (
     SECOND_RUN,
@@ -765,7 +766,14 @@ class _Wiring:
         held while the run `holds` its key, else written (`runs.notices.notify`); its handle. Then
         the run reads the key's log (`read_notices`), so flow code knows at once an outcome the
         send decided. `OSError` when the notice cannot be written, said and counted
-        (`Run._record_failed`): the run keeps nothing of it (`notifyFailed`)."""
+        (`Run._record_failed`): the run keeps nothing of it (`notifyFailed`). A step of the run
+        (`steps`, `notify`)."""
+        with steps.noted("notify", wiring=self, task=task, text=text, id=id) as note:
+            note.answer = self._notify(task, text, id)
+            return note.answer
+
+    def _notify(self, task: Task, text: str, id: str | None) -> int:
+        """`notify`, within its step."""
         key = task.key
         if self.holds(key):
             self._notes.append(_Note(key, id, text))
@@ -845,8 +853,12 @@ class _Wiring:
 
     def stop(self) -> None:
         """The run begins to stop (`Pipeline.lean`'s `stop`): a signal's teardown, or the end of the
-        queue's run. It records no cancel from now on to the end of the invocation."""
-        self._stopping = True
+        queue's run. It records no cancel from now on to the end of the invocation. The first is a
+        step of the run (`steps`, `stop`)."""
+        if self._stopping:
+            return
+        with steps.noted("stop", wiring=self):
+            self._stopping = True
 
     def holds(self, key: str) -> bool:
         """Whether the run holds a notice of flow code to the task of `key` rather than write it
@@ -1439,6 +1451,20 @@ class Pipeline:
         event loop stays free while tasks run. One event loop runs one run at a time: a
         second `run_async` while one runs on the same event loop raises RuntimeError.
         """
+        with steps.noted("invocation", pipeline=self):
+            return await self._invocation(flow, args, kwargs, run_id=run_id, resume=resume, resume_from=resume_from)
+
+    async def _invocation(
+        self,
+        flow: Callable[..., Any],
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        *,
+        run_id: str | None,
+        resume: bool,
+        resume_from: str | None,
+    ) -> RunReport:
+        """`run_async`, within its step (`steps`, `invocation`)."""
         if driven_here():
             raise RuntimeError(f"Pipeline.run_async(): {SECOND_RUN}")
         if inspect.isgeneratorfunction(flow):

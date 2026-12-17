@@ -32,6 +32,10 @@ change. The version is `MAJOR.MINOR.PATCH` ([SemVer](https://semver.org)).
   `contraagent monitor --openapi PATH` writes, versioned by its `api_version`
   (`/api/info`): its major part goes up when a field is removed, renamed or changes
   meaning, its minor part when one is added.
+- **The run steps**: what `contraagent.testing.RunSteps` notes of a run, each `RunStep`
+  as its JSON (`RunStep.model_dump_json`, a line of the file `RunSteps(path=)` writes): its
+  fields, the values of `step`, and which steps a run makes, in which order, as the module
+  docstring of `contraagent.testing` says.
 - **The hub's protocol**: what relays send a hub, the OpenAPI document
   `contraagent hub --openapi PATH` writes. A hub is upgraded before its relays
   ([Operating a hub](hub-operations.md)).
@@ -61,6 +65,8 @@ JSON Schemas, and the documentation site serves them under `/schemas/`.
   reader of a record or a response ignores a field it does not know; a journal row
   keeps the row extras a pipeline adds.
 - A new value of a journal row's `stop` or of a deferral's `cause`.
+- A new run step (`RunStep.step`), or a new field of a run step. A reader of run steps
+  passes over a step it does not know.
 - A new table or key in the config file.
 
 ## Versions

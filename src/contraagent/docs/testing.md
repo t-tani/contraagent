@@ -398,3 +398,70 @@ flow's return value, or, for a flow that does not wait and returns a task call,
 that task's `Pending` (its output is `report.value.output`):
 
 ::code{file="examples/demo/test_demo.py" from="def test_the_report_covers"}
+
+## Test: a coding agent that runs as a process
+
+The stub agent plays its replies inside the run's own process, so nothing can stop
+it, and a test on it sees no stop of a launch. `contraagent.testing.ProcessAgent` is
+a coding agent for what only a real process shows: a cancel that stops a running
+launch, a launch that leaves processes behind, a run killed outright and its resume.
+It runs as Claude Code runs. `agent.backends()` gives Claude Code's backend with the
+agent's own program in place of `claude`, so each launch starts the way a real one
+does, in a process group of its own, under the subreaper on Linux, and speaks Claude
+Code's wire. A route of the agent `claude` launches it.
+
+Its script maps a task key or a kind to what each launch of the task does: one
+`Acts`, or a list of them, one for each launch, the last one repeating. An `Acts`
+is built one act at a time, and the launch does them in order: it sleeps, starts a
+child process (in a session of its own with `session=True`, deaf to SIGTERM with
+`ignores_term=True`), ignores SIGTERM itself, emits a row, asks flow code a question,
+takes the notices sent to its task, and at the end exits ok, with the output it
+writes, or fails with an exit status. It emits rows and asks questions through
+contraagent's own MCP server, which it starts from the launch's MCP servers as Claude
+Code does, and it takes notices by running the hooks of the launch's plugins, as
+Claude Code does after a turn's tool calls. The `contraagent.testing` module docstring
+lists every act.
+
+Each launch notes what it did in the agent's home, a directory that outlives a run
+killed outright (`agent.launches`, `ProcessLaunch`): its process, its process group
+and its session, the processes it started, which processes of the task's earlier
+launches were still alive as it started (`alive_at_start`), what the tools answered,
+the notices it was handed, its exit status, and each stop signal it received
+(`ProcessSignal`) with the reason the run's cancels log held for its task at that
+moment. `agent.alive()` lists the processes of every launch that still run. The
+example's own test of `audit`, which cancels the survey once it has enough findings:
+
+::code{file="examples/emitted/test_flow.py" from="@pytest.mark.skipif" to="def verified("}
+
+A test that kills a run starts it in a process of its own (`subprocess`), waits for
+the launch to note what it needs (`agent.launches`), kills that process, and resumes
+the run in its own. Two agents with the same `home` number their launches together,
+so the resume's launch is the task's next one. The process agent runs on Linux and
+macOS; only Linux has the subreaper, so on macOS a process that leaves the launch's
+process group outlives the launch.
+
+## Test: the steps of a run
+
+A pipeline whose flow has a specification of its own, such as a model in Lean of what
+its flow does with each result, checks a run against it by replaying the run's steps
+on the model and comparing what each wrote. `contraagent.testing.RunSteps` notes those
+steps while a run runs. Each `RunStep` is one thing flow code observed, with what the
+run answered: a resume, a task call, a notice, a cancel and whether it holds, a
+deadline and its time, a row or a result the run gave flow code, an item of an
+`Arrivals`, and the end of an invocation, cut or not. The steps come in the order flow
+code saw them, those of a resume and of a run that resumes from another included.
+
+A reader of the pipeline's own files (`StepReader`) runs after each step, before the run
+goes on, and the step holds what it read under the reader's name (`step.read`). A
+reader reads the files as they are at that moment, with what the run's threads wrote
+meanwhile. With `path=`, each step is appended to a file as it is noted, one JSON
+object per line, so a run killed outright leaves the steps it made. The row's format
+is public ([Compatibility](compatibility.md)), and the `contraagent.testing` module
+docstring lists every step and its fields. The example's test records a run of
+`audit` and its resume:
+
+::code{file="examples/emitted/test_flow.py" from="def verified("}
+
+The Lean specification of contraagent checks contraagent's own runs the same way: its
+recorder watches the same steps where the code makes them, beside the steps of its own
+that flow code does not observe.
