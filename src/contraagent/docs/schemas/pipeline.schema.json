@@ -286,6 +286,21 @@
           "description": "the run spend cap: the most every launch of the run may cost together, across its resumes, in USD",
           "title": "Max Run Spend Usd"
         },
+        "deadline_s": {
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "description": "the run's deadline, in seconds from the start it counts from (deadline_from); none without it",
+          "title": "Deadline S"
+        },
+        "deadline_from": {
+          "enum": [
+            "start",
+            "first_start"
+          ],
+          "type": "string",
+          "description": "where the run's deadline counts from: \"start\", the start of each invocation, or \"first_start\", the run's first start, kept across its resumes (\"start\")",
+          "title": "Deadline From"
+        },
         "preflight": {
           "enum": [
             "substitute",

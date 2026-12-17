@@ -379,6 +379,21 @@ def _run_arguments(run: argparse.ArgumentParser) -> None:
         "that answered (substitute) or refuses the run (stop); off: no probe (default: [defaults] preflight, else off)",
     )
     run.add_argument(
+        "--deadline-s",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help="the run's deadline, in seconds from the start it counts from: past it only the finishing kinds launch, for "
+        "the grace window, and every other task is deferred (default: [defaults] deadline_s, else none)",
+    )
+    run.add_argument(
+        "--deadline-from",
+        choices=("start", "first_start"),
+        default=None,
+        help="where the run's deadline counts from: start, the start of this invocation; first_start, the run's first "
+        "start, kept across its resumes and by a run that resumes from it (default: [defaults] deadline_from, else start)",
+    )
+    run.add_argument(
         "--stub",
         action="store_true",
         help="a stub run: the stub agent plays every agent task and every Python task with its output's example "
@@ -563,6 +578,8 @@ def _flow_command(args) -> int:
             input_roots=input_roots,
             stub=stub,
             preflight=getattr(args, "preflight", None),
+            deadline_s=getattr(args, "deadline_s", None),
+            deadline_from=getattr(args, "deadline_from", None),
             record=record,
             replay=replay,
             execute=args.execute if replay is not None else (),

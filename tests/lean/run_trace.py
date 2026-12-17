@@ -883,9 +883,9 @@ def install(rec: Recorder) -> None:
 
     real_open = run_module.Run._open
 
-    def _open(self: Any, *, fresh: bool, lock: bool, cwd: Any, resumed_from: Any) -> None:
+    def _open(self: Any, *, fresh: bool, lock: bool, cwd: Any, resumed_from: Any, first_started_at: Any) -> None:
         if not lock or rec.pending is None:
-            return real_open(self, fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from)
+            return real_open(self, fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from, first_started_at=first_started_at)
         rec.pending = None
         trace, new = rec.trace_of(self)
         trace.run = self
@@ -895,7 +895,7 @@ def install(rec: Recorder) -> None:
                 trace.outside.append(NOT_DESCRIBED)
             elif not fresh and _has_files(self.dir):
                 trace.outside.append(NOT_NOTED)
-            real_open(self, fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from)
+            real_open(self, fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from, first_started_at=first_started_at)
             trace.last = trace.holding.now(full=True)
             return None
         found = trace.holding.now(full=True)
@@ -915,7 +915,7 @@ def install(rec: Recorder) -> None:
                 trace.holding.touch("all")
                 step.env["markerUnread"] = unread
                 try:
-                    real_open(self, fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from)
+                    real_open(self, fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from, first_started_at=first_started_at)
                 except BaseException:
                     # No invocation begins (`Run._open_spend`): what the resume wrote before it
                     # stopped, the next one writes too.

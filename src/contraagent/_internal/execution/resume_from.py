@@ -21,7 +21,9 @@ person's notices stay in force for a task the new run runs again, as on a resume
 in which each `Arrivals` of the flow code gave its items, which the new run follows while the
 items come from tasks it skips), `cancels.jsonl` (the tasks the earlier run cancelled, which
 the new run cancels as they are queued) and `deadlines.jsonl` (the time of each deadline the
-earlier run's flow code made, which the new run's deadlines take). A copied log's last line
+earlier run's flow code made, which the new run's deadlines take). The new run's `run.json`
+takes the earlier run's first start as its own (`first_started_at`), so the run's deadline counted
+from its first start (`Pipeline(deadline_from="first_start")`) holds across it. A copied log's last line
 cut short is ended, as a resume ends its own (`runs.emitted.end_line`, `runs.notices.end_line`),
 and a copied notices log whose life the earlier run left open is
 closed (`runs.notices.close`), as a resume closes its own: a notice of flow code is handed
@@ -60,6 +62,7 @@ from contraagent._internal.execution.journal import unfinished_keys, unread_warn
 from contraagent._internal.platform.locks import locks
 from contraagent._internal.runs import emitted, layout, notices
 from contraagent._internal.runs.files import end_line, read_document, read_log, write_document
+from contraagent._internal.runs.times import parse_iso
 
 #: The folders copied into the new run directory as it starts.
 COPIED = (layout.OUT, layout.EMITTED, layout.NOTICES, layout.PIPELINE, layout.DEFINITIONS)
@@ -83,6 +86,10 @@ class EarlierRun:
         self.dir = Path(runs_dir) / run_id
         info = self._info()
         self.run_uid = str(info.get("run_uid") or "")
+        #: The earlier run's first start (`run.json` `first_started_at`), which the new run keeps as
+        #: its own; None when it names none, and the new run's first start is its own.
+        first = info.get("first_started_at")
+        self.first_started_at: str | None = str(first) if parse_iso(first) is not None else None
         self._lock_fd = self._hold(Path(runs_dir) / f"{run_id}.lock")
         journal = self.dir / layout.JOURNAL
         try:

@@ -1036,12 +1036,14 @@ the item appears.
 
 ## A deadline over part of a flow: time boxes
 
-`Pipeline(deadline_s=)` is a deadline over the whole run. It counts from the start of
+`Pipeline(deadline_s=)` is a deadline over the whole run; `[defaults] deadline_s` in the
+config and `contraagent run --deadline-s` give it too. It counts from the start of
 each invocation, so a resume has the whole `deadline_s` again. With
-`deadline_from="first_start"` it counts from the run's first start, which `run.json`
-keeps as `first_started_at`: the deadline then holds across resumes, and a resume
-that begins past it launches only the `finishing_kinds`, for what is left of
-`grace_s`.
+`deadline_from="first_start"` (`[defaults] deadline_from`, `--deadline-from`) it counts
+from the run's first start, which `run.json` keeps as `first_started_at`: the deadline
+then holds across resumes, and a resume that begins past it launches only the
+`finishing_kinds`, for what is left of `grace_s`. A run that resumes from another
+(`resume_from`, `--resume-from`) takes that run's first start as its own.
 
 When only one part of a flow must end in time, and the steps after it must run
 however it went, put that part in a **time box**: give its coroutine to

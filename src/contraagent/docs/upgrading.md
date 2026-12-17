@@ -182,7 +182,9 @@ These need nothing from a pipeline of 0.14.
   paths of its host that a kind may name. Claude Code, Codex and omp run confined.
 - `Pipeline(deadline_from="first_start")` counts the run's deadline from its first
   start, which `run.json` keeps as `first_started_at`, so the deadline holds across
-  resumes.
+  resumes, and a run that resumes from another takes that run's first start.
+  `[defaults] deadline_s` and `deadline_from` in the config, and `contraagent run
+  --deadline-s` and `--deadline-from`, give the run's deadline too.
 
 ## Check the upgrade
 

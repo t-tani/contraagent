@@ -853,7 +853,8 @@ class RunInfo(RecordModel):
     first_started_at: str | None = Field(
         None,
         description='when the run\'s first run start began, kept by every later one (`Pipeline(deadline_from="first_start")` '
-        "counts the run's deadline from it); absent in a run of an earlier release",
+        "counts the run's deadline from it); a run that resumes from another (`resumed_from`) begins with that run's; "
+        "absent in a run of an earlier release",
     )
     finished_at: str | None = Field(None, description="when the run finished; absent while it runs or after it was killed")
     stub: bool | None = Field(None, description="true for a stub run")

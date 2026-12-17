@@ -152,6 +152,14 @@ class DefaultsTable(_Routing):
     max_run_spend_usd: SpendCap | None = Field(
         None, description="the run spend cap: the most every launch of the run may cost together, across its resumes, in USD"
     )
+    deadline_s: float | None = Field(
+        None, gt=0, description="the run's deadline, in seconds from the start it counts from (deadline_from); none without it"
+    )
+    deadline_from: Literal["start", "first_start"] | None = Field(
+        None,
+        description='where the run\'s deadline counts from: "start", the start of each invocation, or "first_start", the '
+        'run\'s first start, kept across its resumes ("start")',
+    )
     preflight: PreflightPolicy | None = None
     claim_capacity: dict[str, Annotated[StrictInt, Field(ge=0)] | PerTaskTable] | None = Field(
         None, description="how many running tasks may claim each name, by the name or an fnmatch pattern"
