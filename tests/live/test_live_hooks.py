@@ -150,7 +150,7 @@ def test_a_post_tool_hook_s_objection_is_fixed_in_the_same_session(ws, agent):
 EDITOR = """---
 name: worker
 description: Changes one word of a note, then writes the output its call file asks for.
-tools: Read, Edit, Bash
+tools: Read, Write, Edit, Bash
 ---
 
 1. Read the call file the prompt names. `params.note` is the note's path.
