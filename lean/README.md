@@ -1814,8 +1814,10 @@ the money its session truly cost (`ReportsTrue`). From both, the cost a round re
 its credential was truly charged (`reportsTrue_charged`); over the spend log this is `Spends`, which
 also bounds each round whose cost was not known by its reservation and `δ`. Flow code decides by what it read: a flow call that read the same items asks
 the same of the run in the same order, so when it asks an `Arrivals` that follows its record for
-its next item, it has added the source of that item (`FlowDecides`). contraagent cannot enforce
-this. A confined launch rests on H1 to H6, listed below. The runner's other promises are premises of
+its next item, it has added the source of that item (`FlowDecides`). `contraagent check` reports
+each call of flow code that reads the clock, a file, the environment or randomness, sleeps or
+starts a thread, unless a comment on its line allows it (`pipeline/reads.py`), but it finds only
+the calls it recognises in the code it follows, so this stays an assumption. A confined launch rests on H1 to H6, listed below. The runner's other promises are premises of
 the steps of `PipelineState.Reachable`, which the file lists.
 
 Some promises are not stated as theorems there. A `charged` row whose append fails is counted only
@@ -1840,8 +1842,9 @@ Five things that the proofs of a run rest on are assumed, not proved.
 Flow code is deterministic between awaits: given the same rows and results in the same order,
 it creates the same tasks with the same params and sends the same notices and answers, and adds the same
 sources to each `Arrivals` in the same order. contraagent's flow loop has no clock, no threads and
-no I/O of its own, but the specification does not run flow code, so a sound resume needs this of
-the flow a user writes. Of an `Arrivals`, `Invocations.arrivals_take_record` takes it as a
+no I/O of its own, and `contraagent check` reports the calls of flow code that read the clock, a
+file, the environment or randomness, but the specification does not run flow code, so a sound
+resume needs this of the flow a user writes. Of an `Arrivals`, `Invocations.arrivals_take_record` takes it as a
 hypothesis at each place of the record: the record's item there is the next of one of the
 `Arrivals`'s sources (`offers`), as it was in the invocation that recorded it. Flow code that adds
 a source from another coroutine of the flow call, at a time that depends on when other items

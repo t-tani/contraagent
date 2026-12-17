@@ -1,0 +1,67 @@
+{
+  "call": "examples/workers/flow.py:check_all",
+  "config": false,
+  "flow": "workers.check_all",
+  "kwargs": {
+    "units": [
+      "alpha",
+      "beta",
+      "gamma"
+    ]
+  },
+  "outputs": {
+    "exercise/alpha.json": "60e52c6fa51f3a8fe63162cbcf04602b0d0968ecc8211dc297eda2e93510ee58",
+    "exercise/beta.json": "60e52c6fa51f3a8fe63162cbcf04602b0d0968ecc8211dc297eda2e93510ee58",
+    "exercise/gamma.json": "60e52c6fa51f3a8fe63162cbcf04602b0d0968ecc8211dc297eda2e93510ee58",
+    "hold_out/sample.json": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+    "review/alpha.json": "def52ce6414db4804e74701cd28e65cf2b7e6323051e20c540b798a22aadcf89",
+    "review/beta.json": "def52ce6414db4804e74701cd28e65cf2b7e6323051e20c540b798a22aadcf89",
+    "review/gamma.json": "def52ce6414db4804e74701cd28e65cf2b7e6323051e20c540b798a22aadcf89"
+  },
+  "report": {
+    "deferred": 0,
+    "failed": 0,
+    "flow_errors": [],
+    "ok": true,
+    "partial": 0
+  },
+  "scenario": "stub",
+  "tasks": {
+    "exercise-alpha": {
+      "kind": "exercise",
+      "stop": "completed",
+      "unit": "alpha"
+    },
+    "exercise-beta": {
+      "kind": "exercise",
+      "stop": "completed",
+      "unit": "beta"
+    },
+    "exercise-gamma": {
+      "kind": "exercise",
+      "stop": "completed",
+      "unit": "gamma"
+    },
+    "python:hold_out-sample": {
+      "kind": "hold_out",
+      "stop": "completed",
+      "unit": "sample"
+    },
+    "review-alpha": {
+      "kind": "review",
+      "stop": "completed",
+      "unit": "alpha"
+    },
+    "review-beta": {
+      "kind": "review",
+      "stop": "completed",
+      "unit": "beta"
+    },
+    "review-gamma": {
+      "kind": "review",
+      "stop": "completed",
+      "unit": "gamma"
+    }
+  },
+  "value": null
+}

@@ -185,6 +185,7 @@ async def keywords():
 
 
 async def sleeping():
+    # contraagent: allow sleep: the flow loop refuses it at its await, as this test checks
     await asyncio.sleep(1)  # LINE
 
 
@@ -208,7 +209,7 @@ def early_flows(tmp_path):
     ("name", "line", "said"),
     [
         ("keywords", 9, "TypeError: triage(...): text=: this task declares no params model, so it takes no params"),
-        ("sleeping", 13, "TypeError: a timer of 1s (asyncio.sleep, a timeout of asyncio.wait, call_later) needs a clock"),
+        ("sleeping", 14, "TypeError: a timer of 1s (asyncio.sleep, a timeout of asyncio.wait, call_later) needs a clock"),
         ("generator", None, "early_flows.generator is a generator flow; a flow that waits for outputs is"),
     ],
 )

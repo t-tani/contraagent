@@ -7,12 +7,17 @@ then launches, then is charged what it cost, and its reservation is settled. The
 both, one row each:
 
     {"key": "review-alpha", "reserved": 1.5, "at": "..."}   before the launch of a round that reserved
-    {"key": "review-alpha", "charged": 0.42, "at": "..."}   after every launch round, with a cap or without
+    {"key": "review-alpha", "charged": 0.42, "billing": "metered", "billing_from": "agent", "at": "..."}
+        after every launch round, with a cap or without
     {"key": "review-beta", "charged": 1.5, "unknown": true, "at": "..."}   after a round of unknown cost
 
 `charged` is what the round was charged: its own cost as the coding agent reports it, or, for a
 round whose cost is not known (`unknown`: its coding agent reported none, raised, or was killed
 before it reported), its reservation, 0 when it held none; `at` is when the row was written.
+`billing` and `billing_from` say how the round's credential is billed, and where that came from,
+as its launch recorded them (`LaunchResult.billing`): a round charged 0 on a flat-rate login
+reads apart from a metered round that cost nothing. A round whose launch returned no result (it
+raised, or the end of an invocation cut it) has neither. Nothing here reads them.
 Each row is appended with the row on disk when the append returns (`files.append_lines`), so a
 power loss takes back no reservation a launch began under.
 
@@ -45,7 +50,7 @@ import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 from contraagent._internal.runs import layout, times
 from contraagent._internal.runs.files import append_lines, read_lines
@@ -112,6 +117,16 @@ def estimate_of(record: Mapping[str, Any]) -> float | None:
     return _amount(record.get("list_price_usd"))
 
 
+class Billing(NamedTuple):
+    """How a launch round's credential is billed, as its launch recorded it: `metered` or
+    `flat-rate` (`LaunchResult.billing`), and where that came from (`source`): `declared`, the
+    credential's table, or `agent`, what the coding agent told from its host
+    (`LaunchResult.billing_from`)."""
+
+    billing: Literal["metered", "flat-rate"]
+    source: Literal["declared", "agent"]
+
+
 class Spent(NamedTuple):
     """The spend log, read (`read`)."""
 
@@ -167,15 +182,17 @@ def reserved(log: str | os.PathLike[str], key: str, amount: float) -> None:
     _append(Path(log), {"key": key, "reserved": amount})
 
 
-def charged(log: str | os.PathLike[str], key: str, cost: float, unknown: bool = False) -> None:
+def charged(log: str | os.PathLike[str], key: str, cost: float, unknown: bool = False, billing: Billing | None = None) -> None:
     """Record that a launch round of task `key` was charged `cost` USD, after it ended: its own
-    cost, or, when the round's cost is not known (`unknown`), its reservation. `OSError` when the
-    row cannot be written."""
-    _append(Path(log), _charged_row(key, cost, unknown))
+    cost, or, when the round's cost is not known (`unknown`), its reservation; with how its
+    credential is billed (`billing`), when its launch said. `OSError` when the row cannot be
+    written."""
+    _append(Path(log), _charged_row(key, cost, unknown, billing))
 
 
-def _charged_row(key: str, cost: float, unknown: bool) -> dict[str, Any]:
-    return {"key": key, "charged": cost, **({"unknown": True} if unknown else {})}
+def _charged_row(key: str, cost: float, unknown: bool, billing: Billing | None = None) -> dict[str, Any]:
+    billed = {"billing": billing.billing, "billing_from": billing.source} if billing is not None else {}
+    return {"key": key, "charged": cost, **({"unknown": True} if unknown else {}), **billed}
 
 
 def read(log: str | os.PathLike[str]) -> Spent:

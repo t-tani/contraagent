@@ -49,8 +49,9 @@ runs under no cost cap (`Spend.reserve`, `Spend.costCap`).
 Left out: everything else of a launch (its command, its other limits and its transcript),
 how a launch's cost is read from its coding agent's output and which costs are not known (which
 metered routes are refused before anything launches is `Routing/Plan.lean`), how a backend tells
-a metered credential from a flat-rate login (only that a declaration wins over it is here), the threads that share a `RunSpend` (each call is one
-step), and how long a waiting launch waits.
+a metered credential from a flat-rate login (only that a declaration wins over it is here), the
+billing that a settle records beside its charge, which nothing decides by, the threads that share a
+`RunSpend` (each call is one step), and how long a waiting launch waits.
 -/
 
 namespace Contraagent

@@ -312,18 +312,25 @@ user that SSH logs in as is not root and may make user namespaces, as `[workers.
 
 ## Check a worker
 
-`contraagent check --workers` starts each worker that a kind with a confinement names, reads
-its hello and its canary, and ends its connection. For each worker it prints one line:
+`contraagent check --workers` starts each worker that a kind names, reads its hello, and ends
+its connection. For each worker it prints one line, which ends with the user the worker runs
+as and the name of its host. A launch on the worker has that user's rights, and inside a
+confinement no more than its plan shows. For a worker that a kind with a confinement names,
+the line also says what its canary gave:
 
 ```
-✓ worker box confines: Linux 6.8.0, bubblewrap 0.9.0, Landlock ABI 4; canary 16 of 16
-✗ worker gpu does not confine: its canary gave no outcome (bwrap: setting up uid map: Permission denied); AppArmor restricts user namespaces on its host (kernel.apparmor_restrict_unprivileged_userns=1)
-✗ worker old does not confine: canary item 11 (a new user namespace) gave ok, not ENOSPC
+✓ worker box confines: Linux 6.8.0, bubblewrap 0.9.0, Landlock ABI 4; canary 16 of 16; runs as ca-confined (uid 1001) on build-3
+✓ worker open runs as ca-open (uid 1002) on build-3; no kind it runs has a confinement, so each launch reaches what that user reaches
+✗ worker gpu does not confine: its canary gave no outcome (bwrap: setting up uid map: Permission denied); AppArmor restricts user namespaces on its host (kernel.apparmor_restrict_unprivileged_userns=1); runs as worker (uid 1000) on gpu1
+✗ worker old does not confine: canary item 11 (a new user namespace) gave ok, not ENOSPC; runs as worker (uid 1000) on old-box
 ```
 
-The check fails when one does not confine. Each run records every worker's hello in
+The check fails when a worker does not answer, or when one that a kind with a confinement names
+does not confine. A user that the worker's host does not name, such as the number that
+`docker run --user 4321` gives, shows as `uid 4321`. Each run records every worker's hello in
 `workers.jsonl`, once per connection: its kernel, bubblewrap, the Landlock ABI, the settings
-of user namespaces, and each item of its canary with what it should give and what it gave.
+of user namespaces, the user it runs as and its host (`user`, `uid`, `hostname`), and each item
+of its canary with what it should give and what it gave.
 
 When the canary does not start, the host keeps bubblewrap from making a user namespace:
 
@@ -463,6 +470,70 @@ ground:
 
 Where the worker and the coding agent run as one user in one place, a process that the
 agent starts on its own can outlive the connection, and only the run's side holds.
+
+## Kinds that cannot be confined, beside kinds that can
+
+Some kinds cannot be confined: their coding agent needs what a confinement refuses, such as to
+make a user namespace, to use a network device of the host such as a tap, or to connect to a
+service on the host's loopback. A worker that confines runs confined kinds only, so such kinds
+run on a second worker, which does not confine them. Each launch there has every right of that
+worker's user. On one host, three users keep the run, the confined kinds and the other kinds
+apart:
+
+- The run's own user runs the pipeline and holds its files: the working directory, the config,
+  the runs directory, and a secret of the flow's, such as the seed that chooses a sample.
+- The worker of the confined kinds runs as a user of its own. Its launches see only what their
+  confinement shows.
+- The worker of the other kinds runs as another user of its own. Its launches reach what that
+  user reaches: its own files, each file of the host that every user may read, the host's
+  loopback and the network.
+
+The run starts each worker as its user, with that user's environment and none of the run's,
+by `sudo -n -u <user> -H -- <contraagent> worker`. A sudoers rule lets the run's user start
+that one command as that user with no password:
+
+```
+pipeline ALL=(ca-confined,ca-open) NOPASSWD: /opt/contraagent/bin/contraagent worker
+```
+
+sudo needs no other process on the host, grants the run's user nothing but that command, and
+gives the worker a fresh environment of its user (`env_reset`). `ssh -a -x <user>@localhost`
+starts a worker as well and keeps the run's environment out too, but it needs an SSH server on
+the host and a key of the run's user that the worker's user accepts, which allows every
+command unless its `authorized_keys` line limits it. The two workers' users differ, so that a
+launch of the second cannot signal the first worker or write its files, as
+[What keeps this host apart](#what-keeps-this-host-apart) explains:
+
+::code{file="examples/workers/pipeline.toml" from="[workers.confined]" to="# No confinement"}
+
+The secret stays with the run's user when nothing the run gives a worker holds it, and no
+file of it is readable by another user:
+
+- Keep the secret in a file of mode 0600 outside the working directory. A worker's copy holds
+  the working directory and the files a launch names, and never a file outside them. The
+  config and the runs directory go outside the working directory too, or into the worker's
+  `exclude`: a copy leaves out only the run's own directory, so a config there, and the
+  other runs of a runs directory there, are in each copy.
+- Read it in a Python task, which runs in the run's own process, and return only what the flow
+  needs, never the secret. A task's params, its call file and its prompt go to its worker.
+- Start the run with `umask 077`, so that each file of the run is its user's alone: the outputs
+  of the Python task among them. contraagent makes no file of a run readable by more users than
+  the umask allows.
+- A service on the host's loopback is open to the second worker's launches. A monitor
+  (`contraagent monitor`) serves every run of its runs directory there with no login, so do not
+  serve one on that host while such a launch runs: read the run there afterwards, or through a
+  [hub](hub.md) on another host.
+
+::code{file="examples/workers/flow.py" from="#: The seed:"}
+
+`contraagent check --workers` names the user and the host of each worker: check that the two
+users differ. It warns when a worker of kinds with no confinement runs on the run's own host as
+the run's own user, as its launches can then read every file and variable the flow can:
+
+```
+✓ worker open runs as pipeline (uid 1000) on build-3; no kind it runs has a confinement, so each launch reaches what that user reaches
+  warning: workers: worker open runs on this host as this run's own user, pipeline (uid 1000) on build-3, and no kind it runs has a confinement: each launch can read every file and variable the flow can; run the worker as a user of its own (contraagent docs workers, Kinds that cannot be confined, beside kinds that can)
+```
 
 ## Times
 

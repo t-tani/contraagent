@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import TypeAdapter, ValidationError
 
 from contraagent._internal.backends.base import is_metered, temp_root
-from contraagent._internal.backends.credentials import OAuthToken, Pool, Subscription
+from contraagent._internal.backends.credentials import Credential, OAuthToken, Pool, Subscription
 from contraagent._internal.contracts.calls import schema_ref_of
 from contraagent._internal.contracts.contract import example
 from contraagent._internal.contracts.input_file import missing_roots
@@ -44,7 +44,8 @@ from contraagent._internal.execution.pipeline_files import writing_into
 from contraagent._internal.execution.services import env_clashes
 from contraagent._internal.pipeline.adapter import SpecAdapter
 from contraagent._internal.pipeline.graph import Graph, Node, called_as, kind_clash, pending_guidance
-from contraagent._internal.pipeline.reach import reachable
+from contraagent._internal.pipeline.reach import walk
+from contraagent._internal.pipeline.reads import WHAT, Read, flow_reads
 from contraagent._internal.pipeline.spec import role_tools_problem
 from contraagent._internal.platform import envvars
 from contraagent._internal.remote.confine import confined_workers
@@ -88,8 +89,11 @@ class CheckReport:
     routes: dict[str, str] = field(default_factory=dict)
     #: An async flow's reachable kinds that its first step did not create, in the order found.
     later_kinds: list[str] = field(default_factory=list)
-    #: The workers that a kind with a confinement names, each once: those that
-    #: `contraagent check --workers` starts to read their canary.
+    #: The workers that the kinds name, each once: those that `contraagent check --workers`
+    #: starts to read their hello, which says the user each runs as.
+    workers: list[str] = field(default_factory=list)
+    #: The workers among them that a kind with a confinement names: those whose canary
+    #: `contraagent check --workers` reads, and which must confine.
     confined_workers: list[str] = field(default_factory=list)
     #: The pointer of each error, once: its own (`POINTER`), else its check's topic.
     _pointers: list[str] = field(default_factory=list, init=False, repr=False, compare=False)
@@ -168,7 +172,11 @@ def check_flow(pipeline: Pipeline, flow: Callable[..., Any], args: tuple, kwargs
     for node in graph.nodes:
         report.kinds[node.spec.kind] = report.kinds.get(node.spec.kind, 0) + 1
     specs = {node.spec.kind: node.spec for node in graph.nodes}
-    found = reachable(flow, *args, *kwargs.values()) if driven else []
+    reached, functions = walk(flow, *args, *kwargs.values())
+    found = reached if driven else []
+    reads = [read for read in flow_reads(functions) if not read.allowed]
+    report.add("tasks", [_read_message(read) for read in reads if not read.by_name])
+    report.warnings += [_read_message(read) for read in reads if read.by_name]
     report.add("tasks", _kind_clashes([*dict.fromkeys(node.spec for node in graph.nodes), *found]))
     if driven:
         _add_reachable(specs, found, report)
@@ -280,6 +288,37 @@ def _check_task_tables(pipeline: Pipeline, specs: dict[str, Any], report: CheckR
         for name in dict.fromkeys((kind, spec.base_kind))
         if name and "max_asks" in tables.get(name, {})
     ]
+
+
+#: What a read of flow code does, by what it reads (`reads.WHAT`).
+_READS = {
+    "clock": "reads the clock",
+    "file": "reads a file",
+    "environment": "reads the environment",
+    "randomness": "draws a random value",
+    "sleep": "sleeps",
+    "thread": "starts a thread",
+}
+
+
+def _read_message(read: Read) -> str:
+    """What `check` says of a read of flow code that no comment allows (`reads.flow_reads`): a
+    resume may find it otherwise, so it may take another path than the run took. An error for a
+    read resolved to the call it makes; a warning for one matched by a method's name alone, on a
+    value whose type the check cannot tell."""
+    comment = f"; the comment there does not allow it: {read.malformed}" if read.malformed else ""
+    allow = f"'# contraagent: allow {read.what}: <reason>' on its line{comment} (contraagent docs tasks, What flow code keeps to)"
+    if read.by_name:
+        return (
+            f"flow: {read.file}:{read.line}: {read.function} calls {read.name} on a value whose type the check cannot "
+            f"tell, matched by its name as a method of pathlib.Path that {_READS[read.what]}, which a resume may find "
+            f"otherwise and so take another path: {WHAT[read.what]}; when it is no path, give it as a parameter annotated "
+            f"with its type, or allow it with {allow}"
+        )
+    return (
+        f"flow: {read.file}:{read.line}: {read.function} {_READS[read.what]} ({read.name}), which a resume may find "
+        f"otherwise and so take another path: {WHAT[read.what]}; when the path does not depend on it, allow it with {allow}"
+    )
 
 
 def _kind_clashes(declarations: list[Any]) -> list[str]:
@@ -586,7 +625,9 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
     report.warnings += unnamed_messages(plan)
     for kind, shown in add_on_notes(plan).items():
         report.routes[kind] = report.routes.get(kind, "") + f"; add-ons shown: {', '.join(shown)}"
-    report.confined_workers = confined_workers(kind_specs(plan, changes, pipeline.cwd))
+    kinds = kind_specs(plan, changes, pipeline.cwd)
+    report.workers = list(dict.fromkeys(k.worker for k in kinds if k.worker is not None))
+    report.confined_workers = confined_workers(kinds)
     tables = pipeline.config.task_tables([])
     report.add(
         "tasks",
@@ -621,22 +662,22 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
 
 
 def _billing(plan: RoutingPlan, run_cap: float | None) -> tuple[dict[str, str], list[str]]:
-    """How the chain of each kind under a cap of money is billed, by kind name: of each route
-    and each credential it launches with (a pool's members), metered or flat-rate, and why: as
-    the credential's table declares (`billing`), else as the route's coding agent tells from the
-    host (`Backend.metered`). And a warning for each that a coding agent tells flat-rate from what
-    it found, where no table declares it: a `subscription` and an `oauth_token` are logins by
-    their type, but an `ambient` credential or a key that the agent takes for a login would cost
-    0, and no cap would bound what it is charged. A kind under no cap of money is left out: what
-    its credentials are billed changes no check of its routes."""
+    """How the chain of each kind is billed, by kind name: of each route and each credential it
+    launches with (a pool's members), metered or flat-rate, and why: as the credential's table
+    declares (`billing`), else as the route's coding agent tells from the host
+    (`Backend.metered`); one word for the chain when every hop is billed alike for one reason.
+    And one warning for each credential that a coding agent takes for a flat-rate login from
+    what it found, where no table declares it, however many kinds and routes use it: a
+    `subscription` and an `oauth_token` are logins by their type, but an `ambient` credential or
+    a key that the agent takes for a login records a cost of 0 for every launch, and under a cap
+    of money no cap bounds what it is charged."""
     said: dict[str, str] = {}
-    warned: dict[str, str] = {}
+    guessed: dict[str, tuple[Credential, list[str], bool]] = {}  # by credential: it, the agents, whether a cap of money is over it
     for kind, rc in plan.configs.items():
-        if rc.max_spend_usd is None and rc.max_budget_usd is None and run_cap is None:
-            continue
+        capped = rc.max_spend_usd is not None or rc.max_budget_usd is not None or run_cap is not None
         router = plan.routers.get(kind)
         routes = router.routes if router is not None else [Route(rc.agent, rc.model, rc.credential)]
-        parts: dict[str, str] = {}
+        parts: dict[str, tuple[str, str]] = {}
         for route in routes:
             backend = plan.backends.get(route.agent)
             credential = plan.credentials.get(route.credential or rc.credential)
@@ -647,16 +688,32 @@ def _billing(plan: RoutingPlan, run_cap: float | None) -> tuple[dict[str, str], 
                 hop = str(Route(route.agent, route.model, member.label))
                 metered = is_metered(backend, member, route.model)
                 why = "declared" if member.billing is not None else f"as {route.agent} tells"
-                parts[hop] = f"{hop} {'metered' if metered else 'flat-rate'} ({why})"
+                parts[hop] = ("metered" if metered else "flat-rate", why)
                 if not metered and member.billing is None and not isinstance(member, (Subscription, OAuthToken)):
-                    warned[hop] = (
-                        f"routing: {hop}: {route.agent} takes {member.label} for a flat-rate login from what it found on this host, "
-                        "and no table declares its billing: its launches cost 0, and no cap of money bounds them; declare "
-                        'billing = "metered" or "flat-rate" in its [credentials.<name>] table (contraagent docs routing, Budgets)'
-                    )
-        if parts:
-            said[kind_name(kind)] = ", ".join(parts.values())
-    return said, list(warned.values())
+                    _, agents, before = guessed.get(member.label, (member, [], False))
+                    guessed[member.label] = (member, [*agents, route.agent] if route.agent not in agents else agents, before or capped)
+        if len(set(parts.values())) == 1:
+            billing, why = next(iter(parts.values()))
+            said[kind_name(kind)] = f"{billing} ({why})"
+        elif parts:
+            said[kind_name(kind)] = ", ".join(f"{hop} {billing} ({why})" for hop, (billing, why) in parts.items())
+    return said, [_guessed_flat_rate(member, agents, capped) for member, agents, capped in guessed.values()]
+
+
+def _guessed_flat_rate(member: Credential, agents: list[str], capped: bool) -> str:
+    """The one warning of a credential that `agents` take for a flat-rate login from what they
+    found on this host, where no table declares its billing (`_billing`): with the table that
+    declares it."""
+    who = " and ".join(agents)
+    bounds = ", and no cap of money bounds it" if capped else ""
+    if member.type == "ambient" and member.label == "ambient":
+        declare = 'add [credentials.host] with type = "ambient" and billing = "flat-rate", and set [defaults] credential = "host"'
+    else:
+        declare = f'add billing = "flat-rate" to [credentials.{member.label}]'
+    return (
+        f"routing: credential {member.label}: {who} {'take' if len(agents) > 1 else 'takes'} it for a flat-rate login on "
+        f"this host, so each launch records a cost of 0{bounds}; to declare it, {declare} (contraagent docs routing, Budgets)"
+    )
 
 
 def _changes_warnings(pipeline: Pipeline, nodes: list[Node], configs: Mapping[str, Any]) -> list[str]:

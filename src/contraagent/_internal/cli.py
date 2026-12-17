@@ -354,8 +354,9 @@ def _check_arguments(chk: argparse.ArgumentParser) -> None:
     chk.add_argument(
         "--workers",
         action="store_true",
-        help="also start each worker that a kind with a confinement names, read its canary, and say whether it confines "
-        "(contraagent docs workers); the check fails when one does not",
+        help="also start each worker that a kind names and say which user it runs as, and for a worker that a kind with "
+        "a confinement names, read its canary and say whether it confines (contraagent docs workers); the check fails "
+        "when a worker does not answer, or one that a kind with a confinement names does not confine",
     )
 
 
@@ -597,9 +598,14 @@ def _flow_command(args) -> int:
         confines = True
         if args.workers:
             specs = pipeline.config.workers() if pipeline.config is not None else {}
-            said = check_workers(specs, [w for w in report.confined_workers if w in specs])
-            print("\n".join(f"{'✓' if ok else '✗'} {line}" for ok, line in said) or "no kind with a confinement names a worker")
-            confines = all(ok for ok, _ in said)
+            said = check_workers(specs, [w for w in report.workers if w in specs], report.confined_workers)
+            for one in said:
+                print(f"{'✓' if one.ok else '✗'} {one.line}")
+                if one.warning:
+                    print(f"  warning: {one.warning}")
+            if not said:
+                print("no kind names a worker")
+            confines = all(one.ok for one in said)
         return 0 if report.ok and confines else 1
     if missing := missing_roots(pipeline.input_roots):
         print(f"✗ {args.flow}\n  error: --input-root: {'; '.join(missing)}")

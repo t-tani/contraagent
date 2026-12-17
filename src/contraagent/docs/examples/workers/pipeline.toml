@@ -1,0 +1,29 @@
+#:schema ../../schemas/pipeline.schema.json
+# Two workers on the run's host. A worker that confines runs kinds with a confinement only, so
+# the kinds that cannot be confined run on a second worker, unconfined. Each worker runs as a
+# user of its own, which can read neither the run's files nor the other worker's: sudo starts
+# it with that user's environment and none of the run's (a sudoers rule lets the run's user
+# start this one command as that user, with no password). This file is outside the working
+# directory, whose files go to each worker's copy.
+
+[workers.confined]
+command = ["sudo", "-n", "-u", "ca-confined", "-H", "--", "/opt/contraagent/bin/contraagent", "worker"]
+
+[workers.open]
+command = ["sudo", "-n", "-u", "ca-open", "-H", "--", "/opt/contraagent/bin/contraagent", "worker"]
+
+# A confined kind accepts an api_key, an oauth_token, a gateway, bedrock or vertex credential.
+# The worker reads the secret from its own files: here, a file of ca-confined.
+[credentials.anthropic-key]
+type = "api_key"
+provider = "anthropic"
+key = "file:/home/ca-confined/.config/anthropic-key"
+
+[tasks.review]
+worker = "confined"
+credential = "anthropic-key"
+confinement = { read = ["src/**"] }
+
+# No confinement: its launches have every right of ca-open, the host's loopback and network included.
+[tasks.exercise]
+worker = "open"

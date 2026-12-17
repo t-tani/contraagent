@@ -291,7 +291,9 @@ def test_the_report_shows_each_kinds_route_and_a_flow_error_at_the_flows_line(pl
     report = pipeline({"tasks": {"summarize": {"model": "m1", "fallbacks": [{"agent": "omp", "model": "m2"}]}}}).check(
         lambda: summarize("a")
     )
-    assert report.routes == {"summarize": "claude/m1 effort=medium max_turns=5 timeout_s=60; on a 429: omp/m2"}
+    # The home is the tests' own, with no login: claude and omp take `ambient` for a key.
+    billing = "billing: claude/m1 metered (as claude tells), omp/m2 metered (as omp tells)"
+    assert report.routes == {"summarize": f"claude/m1 effort=medium max_turns=5 timeout_s=60; on a 429: omp/m2; {billing}"}
 
     def flow():
         (tmp_path / "missing.txt").read_text(encoding="utf-8")  # raises inside pathlib
@@ -317,9 +319,11 @@ def test_a_flow_call_that_awaits_a_clock_or_a_thread_is_reported_at_its_line(plu
 
     line = per_unit.__code__.co_firstlineno + 1
     report = pipeline().check(flow)
-    [error] = report.errors
+    [error, read] = report.errors
     assert error.startswith("flow call 0.1 ") and f"{__file__}:{line}: TypeError: " in error and words in error
     assert report.kinds == {"summarize": 1}  # the other item of the gather went on to its task
+    # The call is found in the code too, also where no run of the check reaches it (`pipeline/reads.py`).
+    assert read.startswith(f"flow: {__file__}:{refused.__code__.co_firstlineno}: ") and "(asyncio." in read
 
 
 def test_run_takes_what_check_takes_and_exits_by_the_outcome(tmp_path, capsys, monkeypatch, flow_module):
