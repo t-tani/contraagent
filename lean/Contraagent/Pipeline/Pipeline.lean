@@ -226,7 +226,9 @@ Flow code makes a deadline in a flow call (`deadline`, `contraagent.deadline`): 
 the rows of the deadlines read as the invocation began hold for the flow call and its number
 (`deadlineRecords`, `deadlineOf`), else the clock's reading and the seconds, and then the run appends
 its row before the deadline exists (`withDriver`), or makes none when the append fails
-(`PipelineEnv.deadlineFails`). The run reads the clock at any time the outside answers
+(`PipelineEnv.deadlineFails`). The run's own deadline (`contraagent.deadline()`, no seconds) is a
+deadline of the flow call too, whose time is the run's deadline of the invocation (`runDeadline`),
+and of which the run writes no row. The run reads the clock at any time the outside answers
 (`FlowDriver.tick`), and lets the records give the deadlines they name (`FlowDriver.dueRecorded`).
 
 A cancel is a fact the run records (`cancelTask`). Flow code cancels a task through what its task
@@ -308,6 +310,9 @@ emitted rows into the life its task begins (`Execution/Run.lean`'s `carries`): b
 declared `carry_emitted=False`, nor one with `changes` or `rerun_on_resume`. `maxNotices key`,
 `maxLength key`: the caps of the notices flow code sends that task, its kind's (`notice_caps`).
 `maxRunSpend`: the run spend cap (`max_run_spend_usd`), `none` for none.
+`runDeadline`: the run's deadline in the invocation, by the clock of the deadlines flow code makes
+(`FlowRun.run_deadline`): `deadline_s` after the start that `deadline_from` names
+(`Execution/Run.lean`'s `RunStarts.countsFrom`); `none` for a run with no deadline.
 `format`, `noticeFormat`, `emittedFormat`, `spendFormat`, `arrivalsFormat`, `cancelFormat`: how a row
 of the journal, of a notices log, of an emitted rows log, of the spend log, of the arrivals log and of
 the cancels log is written as a line of its log and read back (`RowFormat`). -/
@@ -327,6 +332,7 @@ structure PipelineConfig where
   maxNotices : Key → Option Nat
   maxLength : Key → Option Nat
   maxRunSpend : Option Cost
+  runDeadline : Option Time := none
 
 /-- What the outside answers during one step. `queue`: the answers of the queue's callbacks;
 its `followUp` and `skip` are not read, for the run gives its own (`PipelineState.queueEnv`).
@@ -1078,12 +1084,21 @@ clock reads `env.now`: the next deadline of the flow call. When the rows of the 
 invocation began hold its time (`deadlineOf`), it passes then, and the run writes nothing. Else it
 passes `seconds` after `env.now`, and the run appends its row before the deadline exists
 (`withDriver`); when the append fails (`PipelineEnv.deadlineFails`, a full disk), nothing changes:
-no deadline is made, and flow code's call raises. Outside any flow call nothing changes. -/
-def deadline (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (call : FlowCallPath) (seconds : Duration) :
-    PipelineState :=
+no deadline is made, and flow code's call raises. With no seconds (`none`, `contraagent.deadline()`),
+the deadline is the run's: it passes at the run's deadline in the invocation (`runDeadline`),
+whatever the rows hold, and the run writes nothing; in a run with no deadline nothing changes, and
+flow code's call raises. Outside any flow call nothing changes. -/
+def deadline (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (call : FlowCallPath)
+    (seconds : Option Duration) : PipelineState :=
   match s.driver.callOf call with
   | none => s
   | some found =>
+    match seconds with
+    | none =>
+      match cfg.runDeadline with
+      | some time => s.drive cfg env (s.driver.deadline call time false).1
+      | none => s
+    | some seconds =>
     match deadlineOf s.deadlineRecords call.id found.deadlines with
     | some time => s.drive cfg env (s.driver.deadline call time false).1
     | none =>

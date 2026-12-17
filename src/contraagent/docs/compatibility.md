@@ -156,7 +156,7 @@ last run.
 | the arrivals (`arrivals.jsonl`) | copied, the cut last line ended |
 | the cancels (`cancels.jsonl`) | copied, the cut last line ended |
 | the deadlines (`deadlines.jsonl`) | copied, the cut last line ended |
-| the first start (`run.json` `first_started_at`) | copied: a deadline counted from the first start (`deadline_from="first_start"`) holds across the chain |
+| the first start of the chain of runs (`run.json` `chain_started_at`) | copied: a deadline counted from it (`deadline_from="chain_start"`) holds across the chain; the new run's own first start (`first_started_at`) is its own |
 | the outputs (`out/`), `pipeline/`, `definitions/` | copied |
 | `contracts/<key>.json`, `calls/<key>.json` | copied for each task the new run skips, as flow code is given its result |
 | the spend (`spend.jsonl`) | copied, the cut last line ended, and each reservation that the earlier run's end left with no charge charged at its amount, as a resume charges it: the new run's run spend cap counts what every run of the chain spent, under the new run's own `max_run_spend_usd` |
@@ -239,7 +239,7 @@ on"). A resume begins an invocation of the same run, or the first invocation of 
 resumes from it (`PipelineState.resume` with `taken`), so each promise holds on a chain of
 runs of any length, each of which resumes from the one before (`taken_over`,
 `taken_result_final`). The first build clones the repository, about 60 MB, and compiles the
-128 modules of the package's library that `Contraagent` imports, of its 179: about a minute
+130 modules of the package's library that `Contraagent` imports, of its 181: about a minute
 and a half on 12 cores, and about 150 MB of build files, which later builds reuse.
 
 These are the package's public names. The first is the module to import, and each other is
@@ -325,6 +325,9 @@ Contraagent.PipelineState.Promises.confined_apart_worker
 Contraagent.PipelineState.Promises.unconfined_refused
 Contraagent.PipelineState.Promises.answer_one_question
 Contraagent.PipelineState.Promises.no_wait_left
+Contraagent.PipelineState.Promises.run_deadline_item
+Contraagent.PipelineState.Promises.finishing_launch_after_deadline
+Contraagent.PipelineState.Promises.deadline_counts_from
 ```
 
 A theorem's statement and an assumption's definition name other definitions of the package,

@@ -308,10 +308,11 @@
         "deadline_from": {
           "enum": [
             "start",
-            "first_start"
+            "first_start",
+            "chain_start"
           ],
           "type": "string",
-          "description": "where the run's deadline counts from: \"start\", the start of each invocation, or \"first_start\", the run's first start, kept across its resumes (\"start\")",
+          "description": "where the run's deadline counts from: \"start\", the start of each invocation; \"first_start\", the run's first start, kept across its resumes; or \"chain_start\", the first start of its chain of runs, which a run that resumes from another takes from that run (\"start\")",
           "title": "Deadline From"
         },
         "preflight": {

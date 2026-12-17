@@ -1169,13 +1169,34 @@ the item appears.
 ## A deadline over part of a flow: time boxes
 
 `Pipeline(deadline_s=)` is a deadline over the whole run; `[defaults] deadline_s` in the
-config and `contraagent run --deadline-s` give it too. It counts from the start of
-each invocation, so a resume has the whole `deadline_s` again. With
-`deadline_from="first_start"` (`[defaults] deadline_from`, `--deadline-from`) it counts
-from the run's first start, which `run.json` keeps as `first_started_at`: the deadline
-then holds across resumes, and a resume that begins past it launches only the
-`finishing_kinds`, for what is left of `grace_s`. A run that resumes from another
-(`resume_from`, `--resume-from`) takes that run's first start as its own.
+config and `contraagent run --deadline-s` give it too. `deadline_from` (`[defaults]
+deadline_from`, `--deadline-from`) says which start it counts from, and `run.json` keeps
+each of them:
+
+| `deadline_from` | The deadline counts from | `run.json` |
+|---|---|---|
+| `"start"`, the default | the start of each invocation, so a resume has the whole `deadline_s` again | `started_at` |
+| `"first_start"` | the run's first start, so the deadline holds across the run's resumes; a run that resumes from another (`resume_from`, `--resume-from`) has a deadline of its own | `first_started_at` |
+| `"chain_start"` | the first start of the run's chain of runs: a run that resumes from another takes that run's, so the deadline holds across every run of the chain | `chain_started_at` |
+
+Past the deadline only the `finishing_kinds` launch, until `grace_s` after the later of the
+deadline and the start of the invocation. So an invocation that begins past the deadline,
+as a resume can when its deadline counts from an earlier start, still launches the tasks
+that do its clean-up, for a whole `grace_s`, and launches nothing from then on. A
+finishing task that the flow creates once the grace window ended is deferred, and a resume
+that begins later launches it in its own grace window. So the flow starts its clean-up as
+the deadline arrives, and cancels the work it no longer needs, so that the clean-up finds a
+free slot.
+
+The run's deadline reaches flow code as an item of an `Arrivals`: `contraagent.deadline()`,
+with no seconds, is a [deadline](#questions-and-deadlines) that arrives once the run's
+deadline in the invocation passed. A flow reads it in one order with the results, the rows
+and the questions of its tasks, and so knows the place where the time of the run was up:
+
+::code{file="examples/deadline/flow.py" from="async def reviews_until_the_deadline(" to="async def review_in_time("}
+
+Here `Pipeline(deadline_s=..., finishing_kinds=["summary"])` gives the run its deadline, and
+the summary launches past it.
 
 Flow code that awaits a task the deadline stopped receives `TaskDeferred`, before the
 grace window ends and after it, during the run or on a resume that begins past it. So a
@@ -1853,6 +1874,14 @@ not closed as one that waits for what can never come: the run reads the clock, a
 arrives within a moment of its time. The run's own deadline bounds that wait: once nothing else is
 left, the run waits for flow code only until its grace window ends ([the run's
 deadline](#a-deadline-over-part-of-a-flow-time-boxes)).
+
+`contraagent.deadline()`, with no seconds, is the run's own deadline as a source: its item arrives
+once the run's deadline in the invocation passed, `deadline_s` after the start that `deadline_from`
+names. It is a deadline of the flow call like the others, numbered among them, and it arrives at
+its recorded place while an `Arrivals` follows its record. The run writes no row of its time, for
+its time is the run's deadline of each invocation: past the record, a resume gives it once the
+resume's own deadline passed. In a run with no deadline it raises `RuntimeError`. A time box's
+deadline is not the run's: flow code in a time box makes a deadline of the box's seconds itself.
 
 A flow that waits for a task for a limited time reads the task and a deadline through one
 `Arrivals`, and cancels the task when the deadline arrives first:

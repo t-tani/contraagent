@@ -220,6 +220,18 @@ end QueueState
 
 /-! ## Launch conditions -/
 
+/-- The run's own time box as a queue is made with it (`WorkQueue.__init__`, `QueueConfig.timeBox`):
+its deadline is `deadlineS` after `countsFrom`, the start the run's deadline counts from
+(`started_at`), and `began` is the clock's reading as the queue is made, as the invocation begins.
+Its grace window ends `graceS` after the later of the two, the deadline and `began`: an invocation
+that begins past the deadline has a whole grace window, from its start, for its finishing kinds. -/
+def runBox (countsFrom began : Time) (deadlineS graceS slackS : Duration) (finishingKinds : List Kind) : TimeBox where
+  deadlineAt := countsFrom + deadlineS
+  deadlineS := deadlineS
+  graceS := graceS + max 0 (began - (countsFrom + deadlineS))
+  slackS := slackS
+  finishingKinds := finishingKinds
+
 /-- Every time box a task is held to (`_boxes`): its flow calls' and the run's. -/
 def boxes (cfg : QueueConfig) (task : Task) : List TimeBox :=
   task.timeBoxes ++ cfg.timeBox.toList

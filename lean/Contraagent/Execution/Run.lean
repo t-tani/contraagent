@@ -58,7 +58,15 @@ resume starts the task, on whatever route, no earlier (`resumeStart`, `Run._wait
 waits for that bound, and every other task goes on. `Pipeline/Pipeline/Workers.lean` proves that the
 launch is over then (`HostPlay.LaunchOver.resumed`).
 
-Left out: the run itself (its lock, its files, its queue and its records); the fields of a
+Each run start writes the starts the run keeps (`Run._open`, `RunStarts.opened`): the start of this
+invocation, the run's first start, kept by every resume of it, and the first start of its chain of
+runs, the run and the runs it resumes from, each from the one before (`resume_from`): a run that
+resumes from another takes that run's chain start, and its own first start is its own. The run's
+deadline counts from one of the three, as `deadline_from` chooses (`DeadlineFrom`,
+`RunStarts.countsFrom`); `Execution/Run/Starts.lean` proves which.
+
+Left out: the run itself (its lock, its files, its queue and its records); a start in `run.json`
+that does not read, which the run replaces with the start it would write with none; the fields of a
 journal row that a resume does not read, but `notified`; the order in which the run records a row and
 writes the task's other logs; and the text of a reason, which `RerunReason` holds as data. The
 digest of a fingerprint is asked of `ResumeEnv.fingerprintOf`: the specification does not
@@ -338,6 +346,58 @@ def skippedResult (env : ResumeEnv) (rows : List JournalRow) (task : Task) : Flo
       row.emittedLife.bind (env.emittedCount task.key)).getD 0
     asked := ((rows.find? (·.key == task.key)).bind fun row =>
       row.emittedLife.bind (env.asksCount task.key)).getD 0 }
+
+/-- Where the run's deadline counts from (`Pipeline(deadline_from=)`, `DEADLINE_FROM`): `start`, the
+start of each invocation; `firstStart`, the run's first start, which every resume of it keeps;
+`chainStart`, the first start of its chain of runs, which a run that resumes from another takes from
+that run. -/
+inductive DeadlineFrom where
+  | start
+  | firstStart
+  | chainStart
+  deriving DecidableEq, Repr
+
+namespace DeadlineFrom
+
+/-- The value as the code names it. -/
+def name : DeadlineFrom → String
+  | start => "start"
+  | firstStart => "first_start"
+  | chainStart => "chain_start"
+
+/-- Every value, in the order the code lists them (`DEADLINE_FROM`). -/
+def all : List DeadlineFrom := [start, firstStart, chainStart]
+
+end DeadlineFrom
+
+/-- The starts of a run that `run.json` keeps: `started` (`started_at`), the start of the current
+invocation; `firstStarted` (`first_started_at`), the run's first start; `chainStarted`
+(`chain_started_at`), the first start of the first run of its chain of runs. -/
+structure RunStarts where
+  started : Time
+  firstStarted : Time
+  chainStarted : Time
+  deriving DecidableEq, Repr
+
+namespace RunStarts
+
+/-- The starts a run start writes at the clock's reading `now` (`Run._open`): with the starts the
+run's earlier invocations wrote (`previous`), a resume, it keeps its first start and its chain
+start; else, beginning a run that resumes from another whose starts are `earlier`, it takes that
+run's chain start, and its first start is `now`; else every start is `now`. -/
+def opened (previous earlier : Option RunStarts) (now : Time) : RunStarts :=
+  match previous, earlier with
+  | some p, _ => { p with started := now }
+  | none, some e => { started := now, firstStarted := now, chainStarted := e.chainStarted }
+  | none, none => { started := now, firstStarted := now, chainStarted := now }
+
+/-- The start the run's deadline counts from, as `deadline_from` chooses. -/
+def countsFrom (s : RunStarts) : DeadlineFrom → Time
+  | .start => s.started
+  | .firstStart => s.firstStarted
+  | .chainStart => s.chainStarted
+
+end RunStarts
 
 /-- When a resume starts a task that its runner takes at `now`, the clock's reading
 (`Run._wait_lost`): when the in-flight marker an earlier invocation left of the task holds until

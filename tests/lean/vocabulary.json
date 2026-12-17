@@ -31,5 +31,6 @@
   "invalid_output",
   "invalid_input",
   "credential_mismatch"],
+ "deadlineFrom": ["start", "first_start", "chain_start"],
  "cancelReasons": ["unawaited"],
  "cancelCauses": ["flow", "redone"]}

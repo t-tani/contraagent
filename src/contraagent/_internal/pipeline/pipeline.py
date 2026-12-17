@@ -41,7 +41,7 @@ import json
 import os
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from types import GeneratorType
 from typing import Any, Literal
@@ -366,8 +366,11 @@ class _Wiring:
         cancelled: Mapping[str, str],
         records: Mapping[tuple[str, int], Sequence[RecordedArrival]] | None = None,
         deadlines: Mapping[tuple[str, int], datetime] | None = None,
+        run_deadline: datetime | None = None,
     ) -> None:
         self._run, self._graph, self._config = run, graph, config
+        # The run's deadline in this invocation, by the wall clock; None when it has none.
+        self._run_deadline = run_deadline
         # On a resume, the record of each `Arrivals` and the time of each deadline of an earlier
         # invocation, by the id of its flow call and its number there, read once.
         self._records: Mapping[tuple[str, int], Sequence[RecordedArrival]] = records or {}
@@ -755,6 +758,11 @@ class _Wiring:
         """The wall clock (`runs.times.now`)."""
         return times.now()
 
+    def run_deadline(self) -> datetime | None:
+        """The run's deadline in this invocation (`Pipeline.lean`'s `runDeadline`): `deadline_s` after
+        the start `deadline_from` names; None for a run with no deadline."""
+        return self._run_deadline
+
     def deadline(self, call: str, number: int, time: datetime) -> None:
         """Record the time of the `number`-th deadline of the flow call `call`, which no earlier
         invocation made (`FlowRun.deadline`, `Pipeline.lean`'s `deadline`): its row is
@@ -1065,7 +1073,7 @@ class Pipeline:
         record_max_file_mb: float | None = None,
         record_exclude: Sequence[str] = (),
         deadline_s: float | None = None,
-        deadline_from: Literal["start", "first_start"] | None = None,
+        deadline_from: Literal["start", "first_start", "chain_start"] | None = None,
         grace_s: float = GRACE_S,
         slack_s: float | None = None,
         finishing_kinds: Sequence[str] = (),
@@ -1179,14 +1187,17 @@ class Pipeline:
         The rest schedule the run's tasks, as `WorkQueue` takes them:
         `deadline_s`: the run's deadline, in seconds from its start, above 0 (ValueError
         otherwise); default `[defaults] deadline_s`, else none. Past it only `finishing_kinds`
-        still launch, for `grace_s` seconds; every other task is deferred, and flow code that
-        awaits one receives `TaskDeferred`, past the grace window too, so it can do its clean-up.
+        still launch, until `grace_s` seconds after the later of the deadline and the start of
+        the invocation, so an invocation that begins past the deadline launches them for a whole
+        `grace_s`; every other task is deferred, and flow code that awaits one receives
+        `TaskDeferred`, past the grace window too, so it can do its clean-up. Flow code reads the
+        deadline as an item of an `Arrivals` (`contraagent.deadline()`).
         `deadline_from`: the start it counts from, default `[defaults] deadline_from`, else
         `"start"`: the start of each invocation, so a resume has the whole `deadline_s` again
         (`run.json` `started_at`); `"first_start"`, the run's first start, so the deadline holds
-        across resumes, and a resume that begins past it launches only `finishing_kinds`, for
-        what is left of `grace_s` (`run.json` `first_started_at`). A run that resumes from another
-        (`resume_from`) has that run's first start as its own.
+        across its resumes (`run.json` `first_started_at`); `"chain_start"`, the first start of
+        its chain of runs, which a run that resumes from another (`resume_from`) takes from that
+        run, so the deadline holds across every run of the chain (`run.json` `chain_started_at`).
         From `deadline_s - slack_s` on (default a quarter of `deadline_s`) the tasks are
         ordered for the deadline: `finishing_kinds` first, then the shortest remaining work.
         `overdue_s`: how long a task that can start may wait before it comes first.
@@ -1308,7 +1319,7 @@ class Pipeline:
         # A malformed [defaults] deadline is reported by the routing plan, with the rest.
         defaults = config.defaults([])
         # Where the run's deadline counts from (`deadline_from`).
-        self._deadline_from: Literal["start", "first_start"] = deadline_from or defaults.get("deadline_from", "start")
+        self._deadline_from: Literal["start", "first_start", "chain_start"] = deadline_from or defaults.get("deadline_from", "start")
         #: What the run's `WorkQueue` is given beside its runner (`Run.queue`).
         self.queue_options: dict[str, Any] = dict(
             deadline_s=deadline_s if deadline_s is not None else defaults.get("deadline_s"),
@@ -1504,7 +1515,7 @@ class Pipeline:
                 row_extras=self.row_extras,
                 config=self.config,
                 resumed_from=earlier.info if earlier is not None else None,
-                first_started_at=earlier.first_started_at if earlier is not None else None,
+                chain_started_at=earlier.chain_started_at if earlier is not None else None,
             )
         except BaseException:
             if earlier is not None:
@@ -1620,6 +1631,10 @@ class Pipeline:
             # The record of each `Arrivals` and the time of each deadline of an earlier invocation
             # (the earlier run's, copied into this one).
             resumes = resume or earlier is not None
+            # The start the run's deadline counts from (`deadline_from`), and the deadline then, by
+            # the wall clock: the queue's and the one flow code reads (`contraagent.deadline()`).
+            counts_from = {"start": run._started, "first_start": run._first_started, "chain_start": run._chain_started}[self._deadline_from]
+            deadline_s = self.queue_options["deadline_s"]
             wiring = _Wiring(
                 run,
                 graph,
@@ -1630,6 +1645,7 @@ class Pipeline:
                 run._cancel_reasons(),
                 records=run._arrival_records() if resumes else None,
                 deadlines=run._deadline_times() if resumes else None,
+                run_deadline=datetime.fromtimestamp(counts_from + deadline_s, tz=UTC) if deadline_s else None,
             )
             driver = FlowDriver(
                 waits_for=graph.waits_for,
@@ -1777,7 +1793,7 @@ class Pipeline:
                         if resume or earlier is not None
                         else None,
                         max_concurrent=self.max_concurrent,
-                        started_at=run._first_started if self._deadline_from == "first_start" else None,
+                        started_at=counts_from,
                         **self.queue_options,
                     )
                     journaled = len(run.rows())

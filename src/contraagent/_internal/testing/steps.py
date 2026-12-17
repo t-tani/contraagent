@@ -49,7 +49,8 @@ class RunStep(BaseModel):
     recorded: bool | None = None
     #: The cancel's reason (`cancel`); the reason of the result flow code got (`give`).
     reason: str | None = None
-    #: The seconds flow code gave, and the deadline's time, ISO 8601 in UTC (`deadline`).
+    #: The seconds flow code gave, None for the run's deadline, and the deadline's time, ISO 8601
+    #: in UTC (`deadline`).
     seconds: float | None = None
     time: str | None = None
     #: The number of the row given, among the rows the task emitted, from 0 (`give` of a row).

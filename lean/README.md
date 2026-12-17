@@ -166,6 +166,13 @@ event, the `finished` event of its result. The queue reports a result as a task 
 cancel takes it out of the queue, before it finishes the result; a result it finishes with no
 `result` event is a skip, a deferral or a refused duplicate, and the latter two report no end.
 
+`Contraagent/Dispatch/Queue/Grace.lean` proves when the run's own time box, as the queue makes it
+from the start the deadline counts from and the clock's reading as the invocation begins
+(`runBox`), lets a task launch: its grace window ends a grace after the later of the deadline and
+that reading (`runBox_graceEnd`); until then it keeps no task of one of its finishing kinds from
+launching (`closed_finishing_open`), so an invocation that begins past the deadline still launches
+them; from then on it lets no task launch, whatever time boxes the task is in (`closed_bound`).
+
 `Contraagent/Dispatch/Queue/Told.lean` proves the converse for every result but a refused
 duplicate's (`Reachable.finished_told`): the log that tells of a result finished tells of its end
 (`ended`) or of its task's deferral (`deferred`). The queue reports the end right before it
@@ -593,6 +600,13 @@ gave (`restart_gave`), whether the service rested or not; a start that raises fa
 restart and leaves the service down and resting (`restart_raised`); a name that stands for
 no service and a run that is ending change nothing (`restart_noService`, `restart_ending`);
 and the run's end stops the service a restart started (`Reachable.restart_ends_with_run`).
+
+`Contraagent/Execution/Run/Starts.lean` proves where the run's deadline counts from, as
+`deadline_from` chooses, over the starts each run start writes (`RunStarts.opened`): from the chain
+start, every run of a chain of runs counts from the first start of the chain's first run
+(`Chained.chainStart`); from the first start, each run counts from its own, through every resume of
+it, whatever run it resumes from (`Own.firstStart`); from the start, each invocation counts from its
+own (`countsFrom_start`).
 
 `Contraagent/Execution/Run/Skip.lean` proves, of a resume, that a task is skipped
 exactly when its key's last row is ok and not `partial`, holds the fingerprint the task
@@ -1724,6 +1738,14 @@ runs, each of which resumes from the one before or is a resume of it. Another La
 these promises (`import Contraagent`), as
 [Compatibility](../src/contraagent/docs/compatibility.md#the-lean-specification) says.
 
+- The run's deadline reaches flow code as an item of an `Arrivals` (`run_deadline_item`): flow
+  code's call for it makes a deadline of its flow call at the run's deadline of the invocation,
+  whose time the run writes nowhere, given once, at or past its time or at its recorded place; in a
+  run with no deadline the call makes none. The run's deadline keeps no task of a finishing kind
+  from launching until a grace window after the later of the deadline and the start of the
+  invocation, and lets no task launch from then on (`finishing_launch_after_deadline`). It counts
+  from the start of each invocation, the run's own first start, or the first start of its chain of
+  runs, as `deadline_from` chooses (`deadline_counts_from`).
 - A run that resumes from another takes over its records, each as a resume of it reads it: the rows
   its journal reads, with each key's last row, its place and the keys whose attempts the end cut,
   whose markers it keeps; the notices logs, the emitted rows logs, the spend log, so that the run
@@ -2102,10 +2124,10 @@ in a few places on purpose. None of them changes a theorem:
   takes over (`resumed_from`) is left out: it is the monitor's, and every reader of the journal that
   a resume rests on passes over it for the row of the copy (`journal.resume_rows`). The copy of the
   earlier run's journal (`resumed_from.jsonl`) is described as the first rows of the new run's
-  journal, which is how every such reader reads the two files. The run's first start is not
-  described either: the configuration's time box (`cfg.queue.timeBox`) holds for every invocation
-  and every run of a chain, which is what the new run's taking the earlier run's first start
-  (`first_started_at`) makes true of a deadline counted from the first start.
+  journal, which is how every such reader reads the two files. The run's starts are described
+  apart (`Execution/Run.lean`'s `RunStarts`): the configuration of each invocation holds the run's
+  time box (`cfg.queue.timeBox`), and the run's deadline by the clock of the deadlines flow code
+  makes (`runDeadline`), each counted from the start that `deadline_from` names.
 
 `Contraagent/Remote/Connection/Safe.lean` proves, whatever frames the worker sends and
 whenever, that each launch number is sent once (`Reachable.ids_distinct`); that no two

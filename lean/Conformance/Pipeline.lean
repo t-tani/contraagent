@@ -456,7 +456,7 @@ structure QueueSpec where
 
 /-- What an invocation of the run is built with (`PipelineConfig`): by key, the keys whose kind
 emits rows or asks questions, the caps of their emitted rows, of their questions and of the
-notices flow code sends them; the run spend cap. -/
+notices flow code sends them; the run spend cap; the run's deadline by the clock of deadlines. -/
 structure ConfigSpec where
   queue : QueueSpec
   emits : List String
@@ -466,6 +466,7 @@ structure ConfigSpec where
   maxRunSpend : Option Int
   maxAsks : Option (List (String × Option Nat)) := none
   carryEmitted : Option (List String) := none
+  runDeadline : Option Int := none
   deriving FromJson
 
 def ConfigSpec.config (c : ConfigSpec) : PipelineConfig where
@@ -485,6 +486,7 @@ def ConfigSpec.config (c : ConfigSpec) : PipelineConfig where
   maxNotices key := (c.maxNotices.lookup key).join
   maxLength key := (c.maxLength.lookup key).join
   maxRunSpend := c.maxRunSpend
+  runDeadline := c.runDeadline
   maxAsks key := ((c.maxAsks.getD []).lookup key).join
   carryEmitted key := (c.carryEmitted.getD []).contains key
 
@@ -869,7 +871,7 @@ questions (`iterateAsks` with `call` and `key`, `nextAsk` and `closeAsks` with `
 `Asks`, and `call` for a read), a cancel of flow code (`cancel`, with `key` and `reason`, `unawaited`
 when it is missing; it answers `recorded`, `late` or `failed`, and its row is not written when
 `env.cancelFails` names the key; `stopping` once the run stops), the stop of the run (`stop`), a
-deadline flow code makes (`deadline`, with `call` and `seconds`, the clock reading `env.now`; it answers
+deadline flow code makes (`deadline`, with `call` and `seconds`, null for the run's deadline, the clock reading `env.now`; it answers
 the deadline's time, or null when it made none, as when `env.deadlineFails`), a reading of the clock
 (`clock`, at `env.now`), the give of the deadlines the records name (`dueRecorded`), or `resume` (with
 `config`, the configuration of the new invocation, and `appending`). -/
@@ -1120,7 +1122,7 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
         (if inGraph note.key then [] else ["a notice to a task the graph does not hold"])
   | "readNotices" => { state := s.readNotices cfg step.key }
   | "deadline" =>
-    let state := s.deadline cfg env (call.getD []) (step.seconds.getD 0)
+    let state := s.deadline cfg env (call.getD []) step.seconds
     { state := state,
       answer := if state.driver.deadlines.length > s.driver.deadlines.length then
         toJson ((state.driver.deadlines.getLast?).map (·.time)) else Json.null }

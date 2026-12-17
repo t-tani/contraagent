@@ -496,7 +496,7 @@ class Run:
         cwd: str | Path | None = None,
         config: PipelineConfig | None = None,
         resumed_from: Mapping[str, str] | None = None,
-        first_started_at: str | None = None,
+        chain_started_at: str | None = None,
     ):
         """`run_group` is a label grouping runs (default: the run id).
         `row_extras(result)` adds a domain's own columns to a journal row;
@@ -512,9 +512,10 @@ class Run:
         `fresh` refuses a run id whose journal already has rows (`RunExists`), before
         anything is written: not its `run.json`, nor its lock file.
         `resumed_from` is the run this one resumes from (`EarlierRun.info`), for `run.json`;
-        a run resumed later keeps it. `first_started_at` is that run's first start
-        (`EarlierRun.first_started_at`), which this run keeps as its own (`run.json`
-        `first_started_at`) when it has none yet.
+        a run resumed later keeps it. `chain_started_at` is the first start of that run's chain of
+        runs (`EarlierRun.chain_started_at`), which this run keeps as its own (`run.json`
+        `chain_started_at`) when it has none yet; its own first start is its own
+        (`first_started_at`).
         A `run_id` that is not a file name on every operating system (`<lambda>`, `a:b`,
         `CON`, a trailing `.`) is refused with ValueError, on every system alike."""
         self.run_id: str = check_portable(run_id, "run id")
@@ -617,7 +618,7 @@ class Run:
             self._teardown_callbacks.append(self._close_notices_left)  # a Python task reading its notices ends
         try:
             with steps.noted("open", run=self, fresh=fresh, lock=lock, resumed_from=resumed_from):  # a resume: a step of the run
-                self._open(fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from, first_started_at=first_started_at)
+                self._open(fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from, chain_started_at=chain_started_at)
         except BaseException:
             self.close()
             raise
@@ -629,7 +630,7 @@ class Run:
         lock: bool,
         cwd: str | Path | None,
         resumed_from: Mapping[str, str] | None,
-        first_started_at: str | None,
+        chain_started_at: str | None,
     ) -> None:
         """Read what earlier attempts of this run id left, then write this one's `run.json`:
         nothing of theirs is replaced before all of it has read. With the run lock held, the
@@ -667,13 +668,20 @@ class Run:
         earlier = resumed_from or previous.get("resumed_from")
         clock = time.time()
         started = iso_of(clock)
-        # The run's first start, kept as its `run_uid` is (`Pipeline(deadline_from="first_start")`);
-        # a run that resumes from another starts with that run's.
-        given = previous.get("first_started_at") if parse_iso(previous.get("first_started_at")) else first_started_at
-        kept = parse_iso(given)
-        first = str(given) if kept is not None else started
-        # When the run's first invocation began, as `time.time()` reads it (`run.json` `first_started_at`).
+        # The run's starts, which its deadline counts from (`Pipeline(deadline_from=)`,
+        # `Execution/Run.lean`'s `RunStarts.opened`): this one; the run's first, kept as its
+        # `run_uid` is; and the first of its chain of runs, kept too, which a run that resumes from
+        # another takes from that run. A kept start that does not read is written anew.
+        kept = parse_iso(previous.get("first_started_at"))
+        first = str(previous["first_started_at"]) if kept is not None else started
+        chained = previous.get("chain_started_at") if parse_iso(previous.get("chain_started_at")) else chain_started_at
+        chain_kept = parse_iso(chained)
+        chain = str(chained) if chain_kept is not None else first
+        # When this invocation, the run's first and its chain's first began, as `time.time()`
+        # reads them (`run.json` `started_at`, `first_started_at`, `chain_started_at`).
+        self._started: float = clock
         self._first_started: float = kept.timestamp() if kept is not None else clock
+        self._chain_started: float = chain_kept.timestamp() if chain_kept is not None else self._first_started
         write_document(
             self.dir / layout.RUN_INFO,
             json.dumps(
@@ -690,6 +698,7 @@ class Run:
                     "cwd": str(Path(cwd or os.getcwd()).resolve()),
                     "started_at": started,
                     "first_started_at": first,
+                    "chain_started_at": chain,
                     **({"resumed_from": dict(earlier)} if earlier else {}),
                 }
             ),

@@ -19,8 +19,8 @@ credential = "personal"             # without it: "ambient", the host's own setu
 # model_failover = false            # hand same-agent fallback models to the CLI's own flag
 # max_passes = 10                   # passes each `while` loop of flow code may make (Pipeline(max_passes=)); a function's @max_passes(n) outranks it
 # max_run_spend_usd = 20            # the run spend cap: what every launch of the run may cost together, across its resumes, in USD (Pipeline(max_run_spend_usd=) outranks it); every kind on a metered credential then needs a max_spend_usd or a max_budget_usd
-# deadline_s = 3600                 # the run's deadline in seconds: past it only Pipeline(finishing_kinds=) launch, for grace_s, and flow code gets TaskDeferred for every other task (Pipeline(deadline_s=) and --deadline-s outrank it); none by default
-# deadline_from = "first_start"     # where it counts from: "start", each invocation's start (default); "first_start", the run's first start, kept across its resumes
+# deadline_s = 3600                 # the run's deadline in seconds: past it only Pipeline(finishing_kinds=) launch, until grace_s after the later of the deadline and the invocation's start, and flow code gets TaskDeferred for every other task (Pipeline(deadline_s=) and --deadline-s outrank it); none by default
+# deadline_from = "first_start"     # where it counts from: "start", each invocation's start (default); "first_start", the run's first start, kept across its resumes; "chain_start", the first start of its chain of runs, which a run that resumes from another takes from that run
 # context_warn_pct = 80             # context_warn_pct of every kind with a context_budget and none of its own
 # preflight = "stop"                # probe every route first; a kind with no route left: "substitute" or "stop"; "off" (default)
 # max_notices = 100                 # the most notices a task of a kind without its own holds in one life, a person's with flow code's (Pending.notify); 100 by default

@@ -905,8 +905,14 @@ class RunInfo(RecordModel):
     first_started_at: str | None = Field(
         None,
         description='when the run\'s first run start began, kept by every later one (`Pipeline(deadline_from="first_start")` '
-        "counts the run's deadline from it); a run that resumes from another (`resumed_from`) begins with that run's; "
-        "absent in a run of an earlier release",
+        "counts the run's deadline from it); absent in a run of an earlier release",
+    )
+    chain_started_at: str | None = Field(
+        None,
+        description="when the first run start of the run's chain of runs began, kept by every later one "
+        '(`Pipeline(deadline_from="chain_start")` counts the run\'s deadline from it): a run that resumes from another '
+        "(`resumed_from`) begins with that run's, and a run that resumes from none with its own first start; absent in a "
+        "run of an earlier release",
     )
     finished_at: str | None = Field(None, description="when the run finished; absent while it runs or after it was killed")
     stub: bool | None = Field(None, description="true for a stub run")
