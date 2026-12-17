@@ -439,11 +439,14 @@ MOST_SHOWN = 2500
 @dataclass
 class Held:
     """The descriptors the worker holds of the paths of its host a kind shows, by path, each
-    opened (`O_PATH`) through no link at its last entry: what bubblewrap mounts
+    opened (`O_PATH`) entry by entry from the root through no link: what bubblewrap mounts
     (`bwrap.bind_group`), so a rename on the host after the worker identified a path changes
-    nothing the launch sees. `close` closes them once."""
+    nothing the launch sees; and the device and inode of each of them and of each directory above
+    one, as the descriptor opened at that step gives it (`ids`): one set of identities, which
+    `apart_by_file` judges. `close` closes them once."""
 
     fds: dict[HostPath, int]
+    ids: dict[HostPath, FileId] = field(default_factory=dict)
 
     def close(self) -> None:
         fds, self.fds = self.fds, {}
@@ -452,8 +455,10 @@ class Held:
 
 
 def hold(paths: Sequence[HostPath]) -> Held | str:
-    """The descriptors of `paths` (`Held`); why not, when there are more than `MOST_SHOWN` or
-    more than the worker may open, or one cannot be opened."""
+    """The descriptors of `paths` (`Held`), each opened entry by entry from the root through no
+    link, with the identity of each step; why not, when there are more than `MOST_SHOWN`, when
+    they would not fit beside the descriptors the worker holds already, or one cannot be opened
+    so."""
     wanted = list(dict.fromkeys(paths))
     if len(wanted) > MOST_SHOWN:
         return (
@@ -463,30 +468,57 @@ def hold(paths: Sequence[HostPath]) -> Held | str:
     import resource  # a worker confines on Linux alone
 
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    if len(wanted) + RESERVED_FDS > soft and soft < hard:
-        resource.setrlimit(resource.RLIMIT_NOFILE, (min(hard, max(soft, 2 * len(wanted) + RESERVED_FDS)), hard))
+    above = {p[:n] for p in wanted for n in range(len(p))}
+    need = _open_descriptors() + 2 * len(wanted) + len(above) + RESERVED_FDS  # held, given to bubblewrap, and the walk's
+    if need > soft and soft < hard:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (min(hard, need), hard))
         soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
-    if 2 * len(wanted) + RESERVED_FDS > soft:
-        return f"its kind shows {len(wanted)} paths of this worker's host, more than the descriptors this worker may open ({soft})"
-    fds: dict[HostPath, int] = {}
-    for p in wanted:
-        try:
-            fds[p] = os.open(render_path(p), os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC)
-        except OSError as exc:
-            Held(fds).close()
-            return f"{render_path(p)}, which its confinement shows, cannot be opened: {exc.strerror}"
-    return Held(fds)
+    if need > soft:
+        return (
+            f"its kind shows {len(wanted)} paths of this worker's host, and with the {_open_descriptors()} descriptors this worker"
+            f" holds now (its other launches' among them) they pass the {soft} it may open: try again once fewer launches run"
+        )
+    opened: dict[HostPath, int] = {}
+    ids: dict[HostPath, FileId] = {}
+
+    def step(q: HostPath, directory: bool) -> int:
+        if q not in opened:
+            flags = os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC | (os.O_DIRECTORY if directory else 0)
+            opened[q] = os.open("/", flags) if not q else os.open(q[-1], flags, dir_fd=step(q[:-1], True))
+            st = os.fstat(opened[q])
+            ids[q] = (st.st_dev, st.st_ino)
+        return opened[q]
+
+    try:
+        for p in wanted:
+            step(p, False)
+    except OSError as exc:
+        for fd in opened.values():
+            os.close(fd)
+        return f"{render_path(p)}, which its confinement shows, cannot be opened entry by entry through no link: {exc.strerror}"
+    for q in [q for q in opened if q not in set(wanted)]:
+        os.close(opened.pop(q))
+    return Held(opened, ids)
 
 
 #: The descriptors a worker keeps besides those it holds for a launch.
 RESERVED_FDS = 256
 
 
+def _open_descriptors() -> int:
+    """How many descriptors this process holds open now."""
+    try:
+        return len(os.listdir("/proc/self/fd")) - 1  # the listing's own
+    except OSError:
+        return 0
+
+
 def apart_by_file(shown: Sequence[HostPath], held: Held, holes: Sequence[HostPath], hidden: Hidden) -> str | None:
     """Why the worker refuses a launch that would be shown a hidden path through another path,
     by device and inode (a bind mount, a file system that folds case, a rename after the walk):
-    each path the launch is shown whole (`shown`; of one the worker holds, the file its descriptor
-    holds) and each directory above it is no hidden path, but a hole's own hidden path, and no
+    each path the launch is shown whole (`shown`; of one the worker holds, and of each directory
+    above it, the identity the descriptor opened at that step gives, `Held.ids`) and each directory
+    above it is no hidden path, but a hole's own hidden path, and no
     path it is shown whole is a directory above a hidden path (`confine.refused_by_file`). None
     when none is. It compares with the hidden paths themselves, not with what lies in them: a
     file in a walked directory with another name is left out by `assemble`, and an alias the host
@@ -494,9 +526,11 @@ def apart_by_file(shown: Sequence[HostPath], held: Held, holes: Sequence[HostPat
     ids: dict[HostPath, FileId | None] = {}
 
     def ident(p: HostPath) -> FileId | None:
+        if p in held.ids:  # as the descriptor the walk opened at that step gives it
+            return held.ids[p]
         if p not in ids:
             try:
-                st = os.fstat(held.fds[p]) if p in held.fds else os.stat(render_path(p))
+                st = os.stat(render_path(p))
                 ids[p] = (st.st_dev, st.st_ino)
             except OSError:
                 ids[p] = None
@@ -515,6 +549,42 @@ def _file_id(path: HostPath) -> tuple[FileId, int]:
     """A path's device and inode and its mode, its link not followed; raises `OSError`."""
     st = os.lstat(render_path(path))
     return (st.st_dev, st.st_ino), st.st_mode
+
+
+#: statx's attribute of a mount's root (`STATX_ATTR_MOUNT_ROOT`), which Linux 5.8 and later tell.
+STATX_ATTR_MOUNT_ROOT = 0x2000
+
+
+def mount_root(path: HostPath) -> bool | None:
+    """Whether a path of the host is the root of a mount, a bind mount within one file system
+    among them, its link not followed (statx, `STATX_ATTR_MOUNT_ROOT`); True for one that cannot be
+    read, and None when the host does not tell (Linux before 5.8)."""
+    import ctypes  # a worker confines on Linux alone
+
+    try:
+        statx = ctypes.CDLL(None, use_errno=True).statx
+    except (OSError, AttributeError):
+        return None
+    buf = ctypes.create_string_buffer(256)
+    if statx(-100, os.fsencode(render_path(path)), 0x100, 0, buf) != 0:  # AT_FDCWD, AT_SYMLINK_NOFOLLOW
+        return True
+    attributes, told = (int.from_bytes(buf.raw[at : at + 8], "little") for at in (8, 56))  # stx_attributes, stx_attributes_mask
+    if not told & STATX_ATTR_MOUNT_ROOT:
+        return None
+    return bool(attributes & STATX_ATTR_MOUNT_ROOT)
+
+
+def mount_roots_told() -> str:
+    """Why this host cannot confine for want of telling a mount's root (`mount_root`); '' when it
+    tells."""
+    if mount_root(()) is not None:
+        return ""
+    import platform
+
+    return (
+        f"a kernel and a C library that tell a mount's root are needed (statx, Linux 5.8 and glibc 2.28 or later); this host"
+        f" runs Linux {platform.release()}"
+    )
 
 
 def _links(path: HostPath) -> int:
@@ -553,8 +623,10 @@ def assemble(roots: Sequence[HostPath], hide: Sequence[HostPath], hidden: Hidden
     directory on the way to it are known by their device and inode, not by how a path spells
     them, so a hidden path that the host's listing spells otherwise (another Unicode form, another
     case on a file system that folds case) is left out all the same; one the listing does not hold
-    refuses the launch. An entry that is a symbolic link, or a regular file with more than one
-    name (a hard link, which could name a hidden file), in a directory shown so, is not shown.
+    refuses the launch. An entry that is a symbolic link, a regular file with more than one name
+    (a hard link, which could name a hidden file), or the root of a mount (a bind mount, which
+    could show a hidden path's file or directory; `mount_root`), in a directory shown so, is not
+    shown.
     Why not, when a directory on the way to a hidden path cannot be listed, or the listing does
     not hold a hidden path."""
     outermost = [r for r in dict.fromkeys(roots) if not any(a != r and _under(a, r) for a in roots)]
@@ -581,6 +653,10 @@ def assemble(roots: Sequence[HostPath], hide: Sequence[HostPath], hidden: Hidden
             elif stat.S_ISDIR(mode) and ident in way:
                 if (why := walk(entry)) is not None:
                     return why
+            elif (root := mount_root(entry)) is None:
+                return f"{render_path(entry)} cannot be told from a mount's root on this host: {mount_roots_told()}"
+            elif root:
+                continue  # a mount's root (a bind mount of a hidden path's file among them): not shown
             else:
                 out.append(entry)
         return None

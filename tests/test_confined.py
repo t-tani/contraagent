@@ -1242,6 +1242,10 @@ def test_check_workers_names_the_bubblewrap_a_worker_needs_when_its_own_is_too_o
     line = refusals.worker_line("box", hello)
     assert line.startswith("worker box does not confine: its canary gave no outcome (bubblewrap 0.9 or later is needed"), line
     assert "this host has bubblewrap 0.8.0" in line
+    monkeypatch.setattr(serve, "host_facts", facts)
+    monkeypatch.setattr(confined, "mount_root", lambda path: None)  # a kernel before 5.8 does not tell a mount's root
+    line = refusals.worker_line("box", serve.measured(tmp_path, tmp_path / "records"))
+    assert line.startswith("worker box does not confine: its canary gave no outcome (a kernel and a C library that tell"), line
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="a worker confines on Linux alone")
@@ -1312,3 +1316,83 @@ def test_a_walked_directory_shows_no_file_with_another_name(tmp_path: Path):
     assert not isinstance(kind, str), kind
     kind.held.close()
     assert sorted(p[-1] for p in kind.shown) == ["plain.txt"]
+
+
+_SHOWN_IN_NAMESPACE = """
+import dataclasses, sys
+from pathlib import Path
+from contraagent._internal.backends.launch import Confinement
+from contraagent._internal.remote import bwrap, confined
+from contraagent._internal.remote.confine import Bwrap, Hello
+root, project = Path(sys.argv[1]), Path(sys.argv[2])
+worker = confined.Worker(root / "w", root / "w" / "records", Hello("linux", Bwrap.FOUND), bwrap.Host((), ()), "bwrap")
+worker = dataclasses.replace(worker, offer=(str(project),))
+kind = confined.kind_paths(Confinement(read=(str(project),), hide=(f"{project}/secret",)), worker)
+print("refused" if isinstance(kind, str) else " ".join(sorted(p[-1] for p in kind.shown)))
+"""
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux") or shutil.which("unshare") is None, reason="needs Linux and unshare")
+def test_a_walked_directory_shows_no_mount_root_a_bind_mount_of_a_hidden_path_s_file_among_them(tmp_path: Path):
+    """In a directory the worker shows entry by entry, an entry that is the root of a mount is not
+    shown: a bind mount of a file in the hidden directory (one name, so not a hard link) and one of
+    a directory in it. `mount_root` tells a mount's root on this host."""
+    assert confined.mount_root(()) is True and confined.mount_root(confine.host_path(str(tmp_path))) is False
+    assert confined.mount_roots_told() == ""
+    project = (tmp_path / "project").resolve()
+    (project / "secret" / "sub").mkdir(parents=True)
+    (project / "secret" / "keys").write_text("keys")
+    (project / "pub.txt").write_text("pub")
+    (project / "pubdir").mkdir()
+    (project / "plain.txt").write_text("plain")
+    mounts = f"mount --bind {project}/secret/keys {project}/pub.txt && mount --bind {project}/secret/sub {project}/pubdir"
+    script = tmp_path / "shown.py"
+    script.write_text(_SHOWN_IN_NAMESPACE)
+    inner = f"{sys.executable} {script} {tmp_path} {project}"
+    ran = subprocess.run(["unshare", "-Urm", "sh", "-c", f"{mounts} && {inner}"], capture_output=True, text=True, timeout=120)
+    if "unshare failed" in ran.stderr or "Operation not permitted" in ran.stderr:
+        pytest.skip(f"this host makes no user namespace: {ran.stderr.strip()[-200:]}")
+    assert ran.stdout.split() == ["plain.txt"], (ran.stdout, ran.stderr[-500:])
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="a worker confines on Linux alone")
+def test_a_rename_around_the_hold_is_judged_by_the_descriptors_the_walk_opened(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A writer of the host that puts a hidden directory where a directory above a shown root is,
+    just before the worker holds what it shows, and puts it back just after: the worker opens each
+    path entry by entry and judges the identity each step's descriptor gives, so it refuses."""
+    project = (tmp_path / "project").resolve()
+    (project / "r1" / "H" / "b").mkdir(parents=True)
+    (project / "r1" / "H" / "b" / "keys").write_text("hidden keys")
+    (project / "r1" / "pub").mkdir()
+    (project / "r2" / "b").mkdir(parents=True)
+    (project / "r2" / "b" / "keys").write_text("public")
+    hold = confined.hold
+
+    def racing(paths: list[confine.HostPath]) -> confined.Held | str:
+        os.rename(project / "r2", project / "r2.away")
+        os.rename(project / "r1" / "H", project / "r2")
+        try:
+            return hold(paths)
+        finally:
+            os.rename(project / "r2", project / "r1" / "H")
+            os.rename(project / "r2.away", project / "r2")
+
+    monkeypatch.setattr(confined, "hold", racing)
+    c = Confinement(read=(f"{project}/r1", f"{project}/r2/b"), hide=(f"{project}/r1/H",))
+    said = confined.kind_paths(c, _hiding_worker(tmp_path, project))
+    assert isinstance(said, str) and "r2/b, which the launch is shown whole, is or lies in a path its confinement hides" in said
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="a worker confines on Linux alone")
+def test_a_kind_s_paths_that_would_not_fit_beside_the_descriptors_open_are_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """`hold` counts the descriptors the worker holds already (its other launches'): a kind whose
+    paths would not fit beside them is refused with the reason, before any is opened."""
+    import resource
+
+    project = (tmp_path / "project").resolve()
+    (project / "private").mkdir(parents=True)
+    (project / "e").write_text("x")
+    _, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    monkeypatch.setattr(confined, "_open_descriptors", lambda: hard)
+    said = confined.kind_paths(Confinement(read=(str(project),), hide=(f"{project}/private",)), _hiding_worker(tmp_path, project))
+    assert isinstance(said, str) and "descriptors this worker holds now" in said
