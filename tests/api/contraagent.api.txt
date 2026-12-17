@@ -4433,6 +4433,47 @@ class Reply
     stop: Stop = Stop.COMPLETED
     then: Callable[[Any], Any] | None = None
 
+class RunStep(BaseModel)
+    after: tuple[str, ...] = ()
+    arrivals: int | None = None
+    attempt: int | None = None
+    cut: bool | None = None
+    error: str | None = None
+    flow_call: str | None = None
+    item: dict[str, Any] | None = None
+    key: str | None = None
+    kind: str | None = None
+    model_config: ConfigDict = ConfigDict(frozen=True, extra='forbid')
+    notice_id: str | None = None
+    ok: bool | None = None
+    place: int | None = None
+    read: dict[str, Any] = Field(default_factory=dict)
+    reason: str | None = None
+    recorded: bool | None = None
+    resumed_from: str | None = None
+    row: int | None = None
+    run_id: str
+    seconds: float | None = None
+    step: Literal['resume', 'call', 'notify', 'cancel', 'deadline', 'give', 'arrival', 'end']
+    stop: str | None = None
+    text: str | None = None
+    time: str | None = None
+    unfinished: tuple[str, ...] = ()
+    unit: str | None = None
+
+class RunSteps
+    def __init__(
+        self,
+        *,
+        readers: Mapping[str, StepReader] | None = None,
+        path: str | os.PathLike[str] | None = None,
+    ) -> None
+    def of(self, run_id: str) -> list[RunStep]
+    steps: list[RunStep]
+
+class StepReader(Protocol)
+    def __call__(self, run_dir: Path, step: RunStep, /) -> Any
+
 class StubAgent(Backend)
     def __init__(
         self,

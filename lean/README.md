@@ -2429,8 +2429,11 @@ person or flow code sends, and each take; each emitted row; each reservation and
 run spend cap; each cancel of flow code, with its reason and what it answered; the stop of the run;
 and each resume, with the markers that do not read. After each step it reads what
 the run's files hold, as the code's readers read them: the rows each log gained, the markers
-written and removed, and what the run spent and holds under its cap. Its hooks wrap methods of
-the code, do what those do, and are in place only while a recorder is entered. `lake exe
+written and removed, and what the run spent and holds under its cap. The steps flow code observes
+(a task call, a notice, a cancel, a deadline, a give, a read of an `Arrivals`, the stop and a
+resume) the code makes at points of its own (`dispatch/steps.py`), which the recorder watches as
+`contraagent.testing.RunSteps` does; its other hooks wrap methods of the code, do what those do, and
+are in place only while a recorder is entered. `lake exe
 contraagent-lean pipeline` plays the steps on `PipelineState` through the functions `Reachable`
 uses (`Conformance/Pipeline.lean`), and reports after each step the same, with the premises of
 `Reachable` that the step does not meet; and as each invocation ends, the rows of every log, the

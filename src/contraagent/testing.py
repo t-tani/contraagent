@@ -1,5 +1,6 @@
 """Coding agents for tests: a stub agent, a `Backend` that plays scripted replies instead of an
-LLM, and a process agent, which runs as a coding agent's process does.
+LLM, and a process agent, which runs as a coding agent's process does; and what notes the steps of
+a run that flow code observes (`RunSteps`).
 
 Only the coding agent is replaced. The runner, the output checks and the
 correction rounds, failover, retries, the journal and the monitor all run as
@@ -127,11 +128,56 @@ the same home number their launches together, so a test can kill a run started i
 process and resume it in its own. Linux and macOS only; only Linux has the subreaper, so on macOS
 a child in a session of its own outlives its launch.
 
+The **run steps** (`RunSteps`) are what flow code observes of a run, noted step by step as the
+run makes them, with what the run answered, for a test that replays a run on a specification of
+its own flow and compares what each wrote. While it is entered, it notes the run steps of every
+run of this process, one run at a time, its resumes and a run that resumes from another included,
+each a `RunStep` (`RunSteps.steps`, in the order noted; `of(run_id)`, those of one run):
+
+    def tally(run_dir: Path, step: RunStep) -> Any:          # a reader of the pipeline's own files
+        path = run_dir / "pipeline" / "tally.json"
+        return json.loads(path.read_text()) if path.exists() else None
+
+    with RunSteps(readers={"tally": tally}, path="steps.jsonl") as noted:
+        pipeline.run(flow, run_id="r")
+        pipeline.run(flow, run_id="r", resume=True)
+    assert [step.step for step in noted.of("r")][-1] == "end"
+
+The steps (`RunStep.step`), named as the Lean description of a run names them
+(`lean/Contraagent/Pipeline/Pipeline.lean`):
+
+* `resume`: an invocation begins on what earlier ones left: a resume, or the first invocation of a
+  run that resumes from another (`resumed_from`); `unfinished` names the tasks whose attempt the
+  end of an earlier invocation cut, which it runs again;
+* `call`: a task call of flow code created a task (`key`, `kind`, `unit`, `after`), or the run
+  refused it (`error`);
+* `notify`: flow code sent a task a notice (`key`, `text`, `notice_id`);
+* `cancel`: flow code cancelled a task (`key`, `reason`); `recorded` is what `Pending.cancel`
+  returned: whether the cancel holds;
+* `deadline`: flow code made a deadline (`seconds`), and the run gave it its time (`time`), from
+  the clock, or on a resume the time it recorded;
+* `give`: the run gave flow code a task's next row (`key`, `row`, the row's number) or its result
+  (`stop`, `ok`, `reason`, `attempt`), the cancel in place of the result of a task it cancelled;
+* `arrival`: an `Arrivals` gave flow code its next item (`arrivals`, `place`, and `item` as
+  `arrivals.jsonl` writes it);
+* `end`: the invocation ended, at its flow's end (`cut` False), or cut by an interrupt, a signal or
+  an error (`cut` True, `error`). A run killed outright notes no `end`: the `resume` that follows
+  names what it cut.
+
+`flow_call` names the flow call whose code made a step, and `error` the exception flow code got
+of it. A reader (`StepReader`, by its name in `readers=`) runs after each step, inside it, before
+the run goes on, and the step holds what it read (`RunStep.read`); it reads the files as they are
+then, with what the run's threads wrote meanwhile. `path=` appends each step to a file as it is
+noted, one JSON object per line (`RunStep.model_validate_json` reads one), so a run killed
+outright leaves the steps it made. The Lean check of contraagent's own runs watches the same steps
+where the code makes them.
+
 `contraagent docs testing` shows a flow tested on each.
 """
 
 from contraagent._internal.public import publish
 from contraagent._internal.testing.process import Acts, ProcessAgent, ProcessLaunch, ProcessSignal
+from contraagent._internal.testing.steps import RunStep, RunSteps, StepReader
 from contraagent._internal.testing.stub import (
     Reply,
     StubAgent,
@@ -147,12 +193,15 @@ from contraagent._internal.testing.stub import (
 
 __all__ = [
     "Acts",
+    "RunStep",
+    "RunSteps",
     "ProcessAgent",
     "ProcessLaunch",
     "ProcessSignal",
     "Reply",
     "StubAgent",
     "StubLaunch",
+    "StepReader",
     "StubTask",
     "asks",
     "fails",

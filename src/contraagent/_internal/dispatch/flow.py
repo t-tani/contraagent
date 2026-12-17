@@ -300,6 +300,7 @@ from datetime import datetime, timedelta
 from types import CodeType, FrameType, GeneratorType, TracebackType
 from typing import Any, Literal, NoReturn, Protocol
 
+from contraagent._internal.dispatch import steps
 from contraagent._internal.dispatch.code import contraagent_file, flow_code
 from contraagent._internal.dispatch.entry import run_sync
 from contraagent._internal.dispatch.flowloop import DRAIN_CODE, Cause, FlowLoop, FlowTask, not_flow_code
@@ -1060,20 +1061,24 @@ class FlowDriver:
         """Give the flow code the next row or result: a row that came, the first first; with
         none, the next result, after each row its task emitted: while the result's key has
         rows the flow code was not given, and its result was not given before, a row of the
-        key in its place, the result kept."""
+        key in its place, the result kept. A step of the run (`steps`, `give`)."""
         if self._kept:
-            self._give_row(self._kept.popleft())
+            key = self._kept[0]
+            with steps.noted("give", driver=self, key=key, row=self._rows_given.get(key, 0), result=None):
+                self._give_row(self._kept.popleft())
             return
         kept = self._replayed[0][2] if self._replayed else self._results[0]
         key = kept.result.task.key
         if key not in self.done and self._rows_given.get(key, 0) < kept.emitted:
-            self._give_row(key)
+            with steps.noted("give", driver=self, key=key, row=self._rows_given.get(key, 0), result=None):
+                self._give_row(key)
             return
-        if self._replayed:
-            heapq.heappop(self._replayed)
-        else:
-            self._results.popleft()
-        self._give(kept.result)
+        with steps.noted("give", driver=self, key=key, row=None, result=kept.result):
+            if self._replayed:
+                heapq.heappop(self._replayed)
+            else:
+                self._results.popleft()
+            self._give(kept.result)
 
     def _run_flows(self) -> None:
         """Let the flow code run until it waits, then give it the rows and results that came,
@@ -1646,7 +1651,14 @@ class FlowDriver:
         available from the record (`_from_record`); it stops following the record when the item
         is not the next of one of its sources or can no longer be available from it (`_lost`), and
         goes on as one that does not; else it waits. One that does not follow its record, or is
-        past its end, gives its next item in the order its items arrived (`_live_next`)."""
+        past its end, gives its next item in the order its items arrived (`_live_next`). A step of
+        the run (`steps`, `arrival`)."""
+        with steps.noted("arrival", driver=self, made=made) as note:
+            note.answer = self._arrival_of(made)
+            return note.answer
+
+    def _arrival_of(self, made: Arrivals) -> _Source | asyncio.Future[None] | None:
+        """`_next_arrival`, within its step."""
         call = _call.get()
         if call is not made._call:
             raise RuntimeError(
@@ -1854,7 +1866,14 @@ class FlowDriver:
         number in an earlier invocation keeps the time recorded then. The run records the time of
         a new one before the deadline exists; when it cannot, the error reaches the flow code and
         no deadline is made. RuntimeError outside the code of a flow call; ValueError for seconds
-        that are no finite number at least 0, before anything changes."""
+        that are no finite number at least 0, before anything changes. A step of the run (`steps`,
+        `deadline`)."""
+        with steps.noted("deadline", driver=self, seconds=seconds) as note:
+            note.answer = self._made_deadline(seconds)
+            return note.answer
+
+    def _made_deadline(self, seconds: float) -> Deadline:
+        """`deadline`, within its step."""
         call = _call.get()
         if call is None or self.calls.get(call.id) is not call:
             raise RuntimeError("contraagent.deadline() can be called only in the code of an async flow that a run drives")
@@ -2286,8 +2305,10 @@ class FlowDriver:
         the cancel before the queue is told, and the result the flow code gets of the task is
         the cancel. Whether the cancel holds: False when it is late, the task's result having
         come, or the run is stopping, and nothing changed. What recording it raises reaches flow
-        code, and nothing was cancelled."""
-        return self._tell_cancel(key, reason)
+        code, and nothing was cancelled. A step of the run (`steps`, `cancel`)."""
+        with steps.noted("cancel", driver=self, key=key, reason=reason) as note:
+            note.answer = self._tell_cancel(key, reason)
+            return note.answer
 
 
 @dataclass(frozen=True)

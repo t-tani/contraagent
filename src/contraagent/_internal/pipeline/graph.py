@@ -97,6 +97,7 @@ from pydantic_core import PydanticSerializationError, to_jsonable_python
 from contraagent._internal.contracts.contract import OutputContract, check_file
 from contraagent._internal.contracts.input_file import BINDINGS, OUT, Bound, InputFile, bind, changed
 from contraagent._internal.contracts.rows import RowsFile, is_rows, row_of, rows_text
+from contraagent._internal.dispatch import steps
 from contraagent._internal.dispatch.flow import Asks, EmittedRows, SentNotice, TaskFailed, result_or_raise
 from contraagent._internal.dispatch.flowloop import not_flow_code
 from contraagent._internal.dispatch.python_task import PythonTaskPayload
@@ -593,6 +594,35 @@ class Graph:
         credential: str = "",
         cancellable: bool = False,
         cwd: str | None = None,
+    ) -> Pending[Any]:
+        """A task call of flow code, a step of the run (`steps`, `call`): the task it creates, the
+        `Pending` flow code gets of it (`_add`)."""
+        with steps.noted("call", graph=self, spec=spec, unit=unit, key=key, after=after) as note:
+            note.answer = self._add(
+                spec,
+                unit=unit,
+                key=key,
+                after=after,
+                params=params,
+                priority=priority,
+                credential=credential,
+                cancellable=cancellable,
+                cwd=cwd,
+            )
+            return note.answer
+
+    def _add(
+        self,
+        spec: Any,
+        *,
+        unit: str,
+        key: str | None,
+        after: Sequence[Pending[Any] | str],
+        params: dict[str, Any] | BaseModel,
+        priority: float,
+        credential: str,
+        cancellable: bool,
+        cwd: str | None,
     ) -> Pending[Any]:
         with not_flow_code():  # contraagent's own work, not the flow step's (`FlowLoop.slow_s`)
             call = self.driver.current if self.driver is not None else None

@@ -24,7 +24,8 @@ Layers, bottom up (each imports only the ones above it in this list):
                 `WorkQueue` (claims, caps, retry, throttle, deadline, bottom level, priority)
                 and `FlowDriver` (async flows over it, on its `FlowLoop`); `make_python_task`;
                 `records`: the facts a run records (hops, rests, deferral causes, flow
-                paths), one type each
+                paths), one type each; `steps`: the points where the code makes the steps
+                of a run that flow code observes, which whoever watches wraps
 * `backends/`   one coding-agent CLI behind `Backend`: one `Launch` in, one `LaunchResult` out
 * `contracts/`  `OutputContract`/`InputContract` (`contract`): files checked by pydantic and
                 `validators`; `run_until_valid` resumes the session until they hold;
@@ -50,6 +51,7 @@ Layers, bottom up (each imports only the ones above it in this list):
                 `contraagent hub` stores them and serves their monitor; only `hub/server.py`,
                 which serves the monitor's app, imports `monitor/`
 * `testing/`    coding agents for tests: `StubAgent`, which plays scripted replies, and
-                `ProcessAgent`, which runs as a process group of its own on a real launch path
+                `ProcessAgent`, which runs as a process group of its own on a real launch path;
+                `RunSteps`, which notes the steps of a run that flow code observes
 * `cli`         `contraagent ...`: one argument tree over every command
 """

@@ -431,7 +431,7 @@ the notices it was handed, its exit status, and each stop signal it received
 moment. `agent.alive()` lists the processes of every launch that still run. The
 example's own test of `audit`, which cancels the survey once it has enough findings:
 
-::code{file="examples/emitted/test_flow.py" from="@pytest.mark.skipif"}
+::code{file="examples/emitted/test_flow.py" from="@pytest.mark.skipif" to="def verified("}
 
 A test that kills a run starts it in a process of its own (`subprocess`), waits for
 the launch to note what it needs (`agent.launches`), kills that process, and resumes
@@ -439,3 +439,29 @@ the run in its own. Two agents with the same `home` number their launches togeth
 so the resume's launch is the task's next one. The process agent runs on Linux and
 macOS; only Linux has the subreaper, so on macOS a process that leaves the launch's
 process group outlives the launch.
+
+## Test: the steps of a run
+
+A pipeline whose flow has a specification of its own, such as a model in Lean of what
+its flow does with each result, checks a run against it by replaying the run's steps
+on the model and comparing what each wrote. `contraagent.testing.RunSteps` notes those
+steps while a run runs. Each `RunStep` is one thing flow code observed, with what the
+run answered: a resume, a task call, a notice, a cancel and whether it holds, a
+deadline and its time, a row or a result the run gave flow code, an item of an
+`Arrivals`, and the end of an invocation, cut or not. The steps come in the order flow
+code saw them, those of a resume and of a run that resumes from another included.
+
+A reader of the pipeline's own files (`StepReader`) runs after each step, before the run
+goes on, and the step holds what it read under the reader's name (`step.read`). A
+reader reads the files as they are at that moment, with what the run's threads wrote
+meanwhile. With `path=`, each step is appended to a file as it is noted, one JSON
+object per line, so a run killed outright leaves the steps it made. The row's format
+is public ([Compatibility](compatibility.md)), and the `contraagent.testing` module
+docstring lists every step and its fields. The example's test records a run of
+`audit` and its resume:
+
+::code{file="examples/emitted/test_flow.py" from="def verified("}
+
+The Lean specification of contraagent checks contraagent's own runs the same way: its
+recorder watches the same steps where the code makes them, beside the steps of its own
+that flow code does not observe.
