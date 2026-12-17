@@ -171,9 +171,10 @@ Rules:
   outcome, and which wakes each `Arrivals` that waits with it as a source. It is no wait for the
   task: it queues nothing, and closing the `Arrivals` cancels nothing for it. An `Arrivals` that
   follows its record gives an outcome from the record once the driver gave it and the run marks
-  the notice the record marks (`FlowRun.mark_of`); the run's notices log decides one outcome of a
-  notice, final once decided. `lean/Contraagent/Dispatch/Flow/Outcomes.lean` proves the laws of
-  the wait.
+  the notice with the ticket the record marks (`FlowRun.mark_of`): the same number, for the run's
+  notices log decides one outcome of a notice, final once decided, or the same refusal, which is
+  the outcome; a refused notice's outcome is known once it is refused, so it is given then.
+  `lean/Contraagent/Dispatch/Flow/Outcomes.lean` proves the laws of the wait.
 * A task whose kind declares questions asks them while it runs: the queue's poll finds a new
   one (`asked`), and the driver gives it to the flow code at once, numbered from 0 among the
   questions of the task, so the questions a result counts (`_follow_up(asked=)`, those a
@@ -369,8 +370,9 @@ class FlowRun(Protocol):
       item, which `row` records at its place, before the item reaches the flow code.
       `mark_of(item)`: what an item is of: of the result of a task, the `attempt_id` of its
       journal row; of a row it emitted or a question it asked, the life it is in; of the outcome
-      of a notice, the notice, by its number in the task's notices log (`NoticeMark`); of a
-      deadline, its number (`DeadlineMark`); None when the run knows none. `carried_of(key)`: how
+      of a notice, its ticket: its number in the task's notices log or the refusal it got as it
+      was sent (`NoticeMark`); of a deadline, its number (`DeadlineMark`); None when the run knows
+      none. `carried_of(key)`: how
       many rows the run carried into the life of the emitted rows of the task of `key` that began
       in this invocation, from the life before it: its rows 0 to that count less 1, which the run
       marks by the life they came from; 0 when it carried none.
@@ -1791,8 +1793,9 @@ class FlowDriver:
         the run carried (`_carried_row`), and the attempt or the life the skipped task gives, or
         the life the run carried the row from (`FlowRun.mark_of`), is the one the record marks: a row is
         final once emitted, and a carried row is a copy of the row of that number of the life it
-        came from. Of an outcome: the notice it is of, as the run marks it, is the one the record
-        marks, whose outcome is final once decided. Of a deadline: the run marks it as the record
+        came from. Of an outcome: the ticket of the notice it is of, as the run marks it, is the
+        one the record marks: the number of the same notice, whose outcome is final once decided,
+        or the same refusal, which is the outcome. Of a deadline: the run marks it as the record
         does."""
         special = item.notice is not None or item.deadline is not None or item.key in self._skipped or self._carried_row(item)
         return self._given_item(item) and special and mark is not None and same_mark(self._run.mark_of(item), mark)

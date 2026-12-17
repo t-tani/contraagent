@@ -22,9 +22,10 @@ gave, and what the item is of (`mark`): of a result, the attempt, by the `attemp
 journal row the run made of it (`Journal.attempt_of`, kept also when the row could not be written;
 of a task a resume skipped, the id of its last journal row as the invocation began, which a row
 taken over from another run copies); of a row or a question, the life of the task's emitted rows
-it is in (`runs.emitted`); of an outcome, the notice, by its number in the task's notices log
-(`{"notice": 4}`, `NoticeMark`); of a deadline, its number (`{"deadline": 0}`, `DeadlineMark`);
-null when the run knows none:
+it is in (`runs.emitted`); of an outcome, the ticket of the notice (`runs.notices.Ticket`,
+`NoticeMark`): its number in the task's notices log (`{"notice": 4}`), or the refusal it got as it
+was sent (`{"notice": "ended"}`), which is its outcome; of a deadline, its number (`{"deadline": 0}`,
+`DeadlineMark`); null when the run knows none:
 
     {"call": "0.1", "arrivals": 0, "place": 0, "key": "survey-b", "row": 3, "mark": 0, "at": "..."}
     {"call": "0.1", "arrivals": 0, "place": 1, "key": "verify-b-3", "row": null, "mark": "5f0c...", "at": "..."}
@@ -38,10 +39,12 @@ them beside a `row` that is not null, a deadline with a key, or another item wit
 
 A resume takes an item from the record only when the task it skips gives the attempt the record
 marks: a task that a later invocation ran again gives another attempt, whose content may differ.
-It takes an outcome from the record once the run gave the outcome and marks the same notice: a
-notices log keeps its rows across invocations and decides one outcome of a notice, final once
-decided, and a notice with an id that flow code sends again to a task a resume skipped gets the
-number of the notice of its id in the life of the task's record (`runs.notices.notify`).
+It takes an outcome from the record once the run gave the outcome and the notice has the ticket the
+record marks: a notices log keeps its rows across invocations and decides one outcome of a notice,
+final once decided, and a refusal is the outcome; a notice with an id that flow code sends again to a
+task a resume skipped gets the ticket of the notice of its id in the life of the task's record, its
+number or its refusal (`runs.notices.notify`). The outcome of a notice refused otherwise than the
+record marks may differ from the recorded one, and the resume chooses anew from there.
 
 An `Arrivals` that follows the record a resume gave it writes nothing; once it no longer does,
 it writes a row for each item it gives, before the item reaches the flow code (`append`, under
@@ -79,7 +82,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, NamedTuple, TypeGuard
 
-from contraagent._internal.runs import layout, times
+from contraagent._internal.runs import layout, notices, times
 from contraagent._internal.runs.files import append_lines, append_or_none, read_lines
 
 
@@ -108,10 +111,10 @@ class ArrivalItem(NamedTuple):
 
 
 class NoticeMark(NamedTuple):
-    """The mark of the outcome of a notice (`ArrivalRow.mark`): the number of the notice in its
-    task's notices log (`runs.notices`)."""
+    """The mark of the outcome of a notice (`ArrivalRow.mark`): its ticket (`runs.notices.Ticket`),
+    the number of the notice in its task's notices log, or the refusal it got as it was sent."""
 
-    number: int
+    ticket: notices.Ticket
 
 
 class DeadlineMark(NamedTuple):
@@ -130,8 +133,9 @@ def same_mark(a: str | int | NoticeMark | DeadlineMark | None, b: str | int | No
 class ArrivalRow(NamedTuple):
     """A row of the arrivals log: the `Arrivals` that the flow call of id `call` created as its
     `arrivals`-th (from 0) gave `item` at the place `place` (from 0) of the items it gave; `mark`:
-    the attempt a result is of, the life a row or a question is in, the notice an outcome is of,
-    or the number of a deadline (see the module docstring), None when the run knew none."""
+    the attempt a result is of, the life a row or a question is in, the ticket of the notice an
+    outcome is of, or the number of a deadline (see the module docstring), None when the run knew
+    none."""
 
     call: str
     arrivals: int
@@ -178,7 +182,7 @@ def append(log: str | os.PathLike[str], row: ArrivalRow) -> None:
     deadline = {"deadline": {"call": item.deadline[0], "number": item.deadline[1]}} if item.deadline is not None else {}
     mark = row.mark
     if isinstance(mark, NoticeMark):
-        shown: object = {"notice": mark.number}
+        shown: object = {"notice": mark.ticket}
     elif isinstance(mark, DeadlineMark):
         shown = {"deadline": mark.number}
     else:
@@ -242,7 +246,7 @@ def _mark(mark: object) -> tuple[bool, str | int | NoticeMark | DeadlineMark | N
     """A row's `mark`: whether it reads as a mark, and the mark."""
     if isinstance(mark, dict):
         notice, deadline = mark.get("notice"), mark.get("deadline")
-        if len(mark) == 1 and _whole(notice):
+        if len(mark) == 1 and (_whole(notice) or notice in notices.REFUSALS):
             return True, NoticeMark(notice)
         if len(mark) == 1 and _whole(deadline):
             return True, DeadlineMark(deadline)

@@ -1143,7 +1143,7 @@
               }
             ],
             "title": "Mark",
-            "description": "what the item is of: of a result, the `attempt_id` of its journal row; of a row or a question, the life of the task's emitted rows it is in; of an outcome, the number of its notice in the task's notices log; of a deadline, its number; null when the run knew none"
+            "description": "what the item is of: of a result, the `attempt_id` of its journal row; of a row or a question, the life of the task's emitted rows it is in; of an outcome, the ticket of its notice: its number in the task's notices log, or the refusal it got as it was sent; of a deadline, its number; null when the run knew none"
           }
         },
         "additionalProperties": false,

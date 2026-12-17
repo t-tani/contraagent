@@ -1449,15 +1449,15 @@ def marksFor (s : PipelineState) (call : FlowCallPath) : List (Option ArrivalMar
   marksOf s.records call.id (s.driver.nextNumber call)
 
 /-- The mark of the notice of an outcome, the `place`-th notice flow code sent the task of `key` in
-the invocation: its number in the task's notices log, once the run wrote it there; `none` while the
-run holds it, and for a notice refused as it was sent, which has no number. -/
+the invocation: its ticket, once the send or the write of the notices the run held gave it one: its
+number in the task's notices log, or the refusal it got as it was sent; `none` while the run holds
+it, whose outcome the run does not know. -/
 def noticeMark (s : PipelineState) (key : Key) (place : Nat) : Option ArrivalMark :=
-  match ((s.notesTo key)[place]?).bind (·.ticket) with
-  | some (.ok n) => some (.notice n)
-  | _ => none
+  ((s.notesTo key)[place]?).bind (·.ticket) |>.map .notice
 
 /-- The mark of what an item of an `Arrivals` is of, as the run knows it (`_Wiring.mark_of`): of an
-outcome, the notice it is of, by its number in the task's notices log (`noticeMark`); of a deadline,
+outcome, the ticket of the notice it is of, its number in the task's notices log or its refusal
+(`noticeMark`); of a deadline,
 its number among the deadlines its flow call made; of a task the resume skipped, the id of its last
 journal row as the invocation began (`lastRows`), for its result, and the life that row names, for
 its rows and its questions; of any other, the id of the journal row the run made of its last attempt
@@ -1467,11 +1467,12 @@ the life of its emitted rows that began in the current invocation (`lifeOf`), fo
 its questions. A row of a life a carry copied it into is named by the life it was first emitted in
 (`Emitted.firstLife`), following each copy back to the row it copied: so every invocation names a
 row by one life, the one that carried it, a later one that carries it again, and one that skips the
-task. The number of
-a notice names it in every invocation: a log keeps its rows, and a notice of flow code with an id,
-sent again in a resume to a task the resume skipped, takes effect in the life of the task's record,
-which holds the notice of that id, so it gets that notice's number (`Notices.notify`); a notice with
-no id is a new notice each time, with a new number or a refusal. -/
+task. The ticket of
+a notice names its outcome in every invocation: a log keeps its rows, and its number names one
+notice, whose outcome the log decides once; a refusal is the outcome. A notice of flow code with an
+id, sent again in a resume to a task the resume skipped, takes effect in the life of the task's
+record, which holds the notice of that id, so it gets that notice's ticket, its number or its refusal
+(`Notices.notify`); a notice with no id is a new notice each time, with a new number or a refusal. -/
 def markOf (s : PipelineState) (cfg : PipelineConfig) (item : ArrivalItem) : Option ArrivalMark :=
   match item.notice with
   | some place => s.noticeMark item.key place

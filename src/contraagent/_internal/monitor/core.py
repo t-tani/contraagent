@@ -351,6 +351,16 @@ _ROW_RECORDS = (
 )
 
 
+def _shown_mark(mark: str | int | arrivals_log.NoticeMark | arrivals_log.DeadlineMark | None) -> str | int | None:
+    """A mark of the arrivals log as the monitor shows it (`ArrivalOrderItem.mark`): the ticket of a
+    notice, the number of a deadline, and any other as it is."""
+    if isinstance(mark, arrivals_log.NoticeMark):
+        return mark.ticket
+    if isinstance(mark, arrivals_log.DeadlineMark):
+        return mark.number
+    return mark
+
+
 def _shown_flow(flow: list[Any], cwd: Path | None) -> list[Any]:
     """A flow path with each frame's file as `_shown` gives it."""
     return [{**f, "file": _shown(f.get("file", ""), cwd)} for f in flow if isinstance(f, dict)]
@@ -1026,7 +1036,7 @@ class Monitor:
                                 "notice": item.notice,
                                 "ask": item.ask,
                                 "deadline": {"call": item.deadline[0], "number": item.deadline[1]} if item.deadline is not None else None,
-                                "mark": mark.number if isinstance(mark, arrivals_log.NoticeMark | arrivals_log.DeadlineMark) else mark,
+                                "mark": _shown_mark(mark),
                             }
                             for item, mark in record.items
                         ],

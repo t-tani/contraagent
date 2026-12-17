@@ -190,6 +190,38 @@ def test_a_resume_gives_a_skipped_task_s_notices_the_outcomes_its_record_holds(t
     ]
 
 
+def test_a_resume_follows_the_record_through_a_refused_notice(tmp_path):
+    """The record marks the outcome of a refused notice with its refusal, and a resume that skips the
+    task gives the notice that refusal again, so it follows the record through it: the flow code
+    reads the items in the order recorded, although they arrive in another order now."""
+    resumed = False
+    run_dir = tmp_path / "runs" / "r"
+
+    def surveys(launch):  # alpha ends once the notice to beta was refused
+        if launch.key == "survey-alpha":
+            assert wait_for(lambda: len(notices.read(notices.path_of(run_dir, "survey-beta")).refused) == 1)
+        return writes(Report(count=1))
+
+    async def flow():
+        s, t = survey("alpha"), survey("beta")
+        await t
+        if resumed:
+            await s  # alpha's result is given before the notice is refused
+        sent = t.notify("Too late.", id="late")
+        order = [("outcome" if item is sent else "result") async for _, item in contraagent.arrivals(sent, s)]
+        return order, await sent.outcome()
+
+    agent = StubAgent({"survey": surveys})
+    first = pipeline(tmp_path, agent).run(flow, run_id="r")
+    assert first.ok and first.value == (["outcome", "result"], "ended")
+    recorded = arrivals.read(arrivals.path_of(first.run_dir)).rows
+    assert [(r.item, r.mark) for r in recorded][0] == (arrivals.ArrivalItem("survey-beta", notice=0), arrivals.NoticeMark("ended"))
+    resumed = True
+    again = pipeline(tmp_path, agent).run(flow, run_id="r", resume=True)
+    assert again.ok and again.value == first.value and len(agent.launches) == 2
+    assert arrivals.read(arrivals.path_of(again.run_dir)).rows == recorded  # followed: nothing written
+
+
 def failing_once(monkeypatch: pytest.MonkeyPatch, what: str) -> list[str]:
     """The next append of a notices row that holds `what` fails, as on a full disk: none of the
     rows of that append is written. The texts of the rows it refused."""

@@ -682,9 +682,9 @@ class _Wiring:
             self._run._record_failed(layout.ARRIVALS, exc, f"flow call {row.call}", log)
 
     def mark_of(self, item: ArrivalItem) -> str | int | NoticeMark | DeadlineMark | None:
-        """What an item of an `Arrivals` is of (`Pipeline.lean`'s `markOf`): of an outcome, its
-        notice, by its number in the task's notices log, none while the run holds it or for one
-        refused (`noticeMark`); of a deadline, its number (`DeadlineMark`); of a task a resume
+        """What an item of an `Arrivals` is of (`Pipeline.lean`'s `markOf`): of an outcome, the
+        ticket of its notice, its number in the task's notices log or the refusal it got as it was
+        sent, none while the run holds it (`noticeMark`); of a deadline, its number (`DeadlineMark`); of a task a resume
         skipped, the `attempt_id` of its last journal row as the invocation began, for its result,
         and the life that row names, for its rows and its questions; of any other, the `attempt_id`
         of the journal row this invocation made of it (`Journal.attempt_of`), written or not, for
@@ -698,7 +698,7 @@ class _Wiring:
         if item.notice is not None:
             to = [note for note in self._notes if note.key == key]
             ticket = to[item.notice].ticket if item.notice < len(to) else None
-            return NoticeMark(ticket) if isinstance(ticket, int) else None
+            return NoticeMark(ticket) if ticket is not None else None
         if item.deadline is not None:
             return DeadlineMark(item.deadline[1])
         result = item.row is None and item.ask is None

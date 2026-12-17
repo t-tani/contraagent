@@ -104,9 +104,9 @@ def micro(when: datetime) -> int:
 
 
 def mark_json(mark: Any) -> Any:
-    """A mark as the specification's player reads it: `{"notice": n}` and `{"deadline": n}`."""
+    """A mark as the specification's player reads it: `{"notice": ticket}` and `{"deadline": n}`."""
     if isinstance(mark, NoticeMark):
-        return {"notice": mark.number}
+        return {"notice": mark.ticket}
     if isinstance(mark, DeadlineMark):
         return {"deadline": mark.number}
     return mark

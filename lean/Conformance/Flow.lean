@@ -1,5 +1,6 @@
 import Lean.Data.Json
 import Contraagent.Dispatch.Flow
+import Conformance.Notices
 
 /-!
 # Scenarios of the flow driver
@@ -51,8 +52,18 @@ structure ItemSpec where
   mark : Option Json := none
   deriving FromJson
 
+/-- The ticket of a notice as a mark writes it: its number, or the name of its refusal. -/
+def ticketOfJson (json : Json) : Option NoticeTicket :=
+  match json.getNat? with
+  | .ok n => some (.ok n)
+  | .error _ =>
+    match json.getStr? with
+    | .ok name =>
+      ([NoticeRefusal.ended, .full, .long, .reused].find? (Conformance.Notices.refusalName · == name)).map .error
+    | .error _ => none
+
 /-- A mark as a scenario writes it: a string for an attempt, a number for a life, an object with
-the notice's number for a notice. -/
+the notice's ticket for a notice, and one with the deadline's number for a deadline. -/
 def markOfJson (json : Json) : Option ArrivalMark :=
   match json.getStr? with
   | .ok id => some (.attempt id)
@@ -60,8 +71,8 @@ def markOfJson (json : Json) : Option ArrivalMark :=
     match json.getNat? with
     | .ok n => some (.life n)
     | .error _ =>
-      match (json.getObjValAs? Nat "notice").toOption with
-      | some n => some (.notice n)
+      match ((json.getObjVal? "notice").toOption).bind ticketOfJson with
+      | some t => some (.notice t)
       | none => ((json.getObjValAs? Nat "deadline").toOption).map .deadline
 
 def ItemSpec.markValue (spec : ItemSpec) : Option ArrivalMark :=
@@ -93,7 +104,8 @@ def itemJson (item : ArrivalItem) : Json :=
 def markJson : Option ArrivalMark → Json
   | some (.attempt id) => id
   | some (.life n) => n
-  | some (.notice n) => Json.mkObj [("notice", n)]
+  | some (.notice (.ok n)) => Json.mkObj [("notice", n)]
+  | some (.notice (.error r)) => Json.mkObj [("notice", Conformance.Notices.refusalName r)]
   | some (.deadline n) => Json.mkObj [("deadline", n)]
   | none => Json.null
 

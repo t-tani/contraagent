@@ -1521,8 +1521,9 @@ resume skipped its task.
 The outcome of a notice flow code sent a task is a source of an `Arrivals` too, added by the notice's
 handle. Its item names the notice by its task's key and its place among the notices flow code sent
 the task in the invocation (`outcomeItem`, `noticePlace`), which flow code that runs again gives
-again; its mark names the notice by its number in the task's notices log (`ArrivalMark.notice`,
-`noticeMark`), or none for a notice the run holds or refused. In every state a run reaches, the run
+again; its mark is the notice's ticket (`ArrivalMark.notice`, `noticeMark`): its number in the
+task's notices log, or the refusal it got as it was sent, which is its outcome; none for a notice
+the run holds, whose outcome it does not know. In every state a run reaches, the run
 gave the flow code the outcome of each notice whose outcome it knows, in the step that lets it know
 it, its read of the notices log, which tells the driver (`Reachable.outcomes_given`,
 `FlowDriver._decided`): the outcome arrives as the run knows it, in the order of every item given,
@@ -1540,17 +1541,23 @@ state a run reaches, each deadline given in the invocation was given once, by a 
 at or past its time or by a record the arrivals log held as the invocation began
 (`Reachable.deadlines_due`, from the driver's `Reachable.dueHolds`). A run with a
 deadline pending does not settle (`Reachable.settles` takes that none is). An `Arrivals` that follows its record at an outcome gives it from the
-record once the run gave it and marks the notice the record marks, waits while the run did not give
-it, and else chooses anew in the order its items arrive (`Reachable.arrivals_take_outcome`). An
-outcome it gives from its record is of a notice with the number in the task's notices log that the
-notice of the recording invocation had as its row was written (`Reachable.outcome_read_before`). A log
-keeps its rows across invocations and numbers its notices by their place, so the number names the
-same notice: of a task the resume skipped, a notice with an id that flow code sends again takes
-effect in the life of the task's record and gets that notice's number (`Notices.notify`); a notice
-with no id is a new notice each time, with a new number or a refusal, and a notice to a task that runs
-again is sent in a new life. The log decides one outcome of a notice, final once decided
-(`Notices.Reachable.outcome_final`), so while a resume follows the record the flow code reads what it
-read before. When the driver closes the flow calls that nothing will answer, no `Arrivals` waits, of
+record once the run gave it and the notice has the ticket the record marks, waits while the run did
+not give it, and else chooses anew in the order its items arrive (`Reachable.arrivals_take_outcome`).
+An outcome it gives from its record is of a notice with the ticket that the notice of the recording
+invocation had as its row was written (`Reachable.outcome_read_before`). A log keeps its rows across
+invocations and numbers its notices by their place, so a number names the same notice: of a task the
+resume skipped, a notice with an id that flow code sends again takes effect in the life of the task's
+record and gets that notice's ticket, its number or its refusal (`Notices.notify`); a notice with no
+id is a new notice each time, with a new number or a refusal, and a notice to a task that runs again
+is sent in a new life. The log decides one outcome of a notice, final once decided
+(`Notices.Reachable.outcome_final`), and a refusal is the outcome itself, so while a resume follows
+the record the flow code reads what it read before. The run knows the outcome of a refused notice
+once the notice got its refusal, so an `Arrivals` that follows its record takes it at its recorded place at once when the
+notice got the refusal the record marks (`Reachable.arrivals_take_refused`, `resume_takes_refused`),
+and the flow code reads that refusal, as the recording invocation did
+(`Reachable.refusal_read_before`). At the outcome of a notice refused otherwise than the record
+marks, the `Arrivals` chooses anew: a notice with no id that the record marks refused `full` or
+`long`, for one, is refused `ended` when flow code sends it again to a task the resume skipped. When the driver closes the flow calls that nothing will answer, no `Arrivals` waits, of
 an outcome either (`Reachable.closeStuck_arrivals`): each outcome source names a notice flow code
 sent in the invocation (`Reachable.outcomesSourced`), the run does not know an outcome it did not
 give (`Reachable.ungiven_unknown`), and the task of a notice whose outcome the run does not know is
@@ -1683,6 +1690,8 @@ reaches (`PipelineState.Reachable`), after the earlier invocations of the run
   (`resume_takes_record`).
 - An item a resume takes from its record is of the attempt the resume skipped the task on
   (`resume_same_attempt`).
+- The outcome of a notice refused as the record marks it is taken from the record at once, and flow
+  code reads that refusal again (`resume_takes_refused`).
 - Flow code gets no more rows of a key than the key's emitted rows log holds of the life that counts
   (`rows_on_disk`).
 - The rows of each life of each key are numbered 0, 1, … in order (`rows_numbered`).
