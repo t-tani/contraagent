@@ -2,7 +2,6 @@
 // and the notices sent to it (`TaskDetail.notices`, the run feed's `notices`).
 import type { NoticeRefusal, NoticeSender } from '@contraagent/api';
 import { msg, str } from '@lit/localize';
-import { facts } from './format.js';
 
 /** The task view that shows the rows a task emitted. */
 export const emittedRowsLabel = (): string => msg('Emitted rows');
@@ -107,7 +106,7 @@ function refusalText(reason: NoticeRefusal): string {
 
 /** Why a notice of flow code was not sent, after the state: `not sent | task ended`. */
 export const refusedText = (reason: NoticeRefusal): string =>
-  facts(msg('not sent', { desc: 'A notice of flow code that was refused' }), refusalText(reason));
+  `${msg('not sent', { desc: 'A notice of flow code that was refused' })}: ${refusalText(reason)}`;
 
 /** The cap behind a refusal, as its tooltip names it. */
 export const refusedTip = (reason: NoticeRefusal): string =>

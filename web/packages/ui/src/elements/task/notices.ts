@@ -37,7 +37,7 @@ const MARKS: Record<NoticeState, string> = { handed: '✓', refused: '✕', wait
 function outcome(c: TaskContext, n: TaskNotice, last: number): { text: string; tip: string } {
   if (n.refused) {
     const cut = n.length !== null && n.length !== undefined ? charactersText(n.length) : '';
-    return { text: facts(refusedText(n.refused), cut), tip: refusedTip(n.refused) };
+    return { text: cut ? `${refusedText(n.refused)} (${cut})` : refusedText(n.refused), tip: refusedTip(n.refused) };
   }
   const handed = n.handed ?? [];
   const first = handed[0];

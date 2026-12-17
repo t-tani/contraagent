@@ -4,10 +4,10 @@ import { noticeIdText, refusedText, refusedTip } from './emitted.js';
 describe('refusedText', () => {
   it('names each refusal of a notice in its own words, after the state', () => {
     expect((['ended', 'full', 'long', 'reused'] as const).map(refusedText)).toEqual([
-      'not sent | task ended',
-      'not sent | notice limit',
-      'not sent | length limit',
-      'not sent | id reused',
+      'not sent: task ended',
+      'not sent: notice limit',
+      'not sent: length limit',
+      'not sent: id reused',
     ]);
   });
 

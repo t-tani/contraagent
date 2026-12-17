@@ -128,7 +128,7 @@ test("a task's emitted rows have a view of their own, and the notices sent to it
   await expect(notices.nth(0).locator('.nout')).toContainText('✓ handed after tool calls');
   await expect(notices.nth(1).locator('.nfrom')).toContainText('From flow code');
   await expect(notices.nth(1).locator('.nid')).toHaveText('id f2');
-  await expect(notices.nth(1).locator('.nout')).toHaveText('✕ not sent | task ended');
+  await expect(notices.nth(1).locator('.nout')).toHaveText('✕ not sent: task ended');
   // A task that emits no rows and was sent no notice shows neither.
   await page.goto('/?run=survey&tab=stream&key=verify-f1');
   await expect(view.getByRole('tab', { name: 'Input' })).toBeVisible();

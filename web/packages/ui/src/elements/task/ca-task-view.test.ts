@@ -572,7 +572,7 @@ describe('ca-task-view', () => {
     // each handing in the tooltip: when, where, which session.
     expect(items.map((li) => text(li.querySelector('.nout')))).toEqual([
       '✓ handed after tool calls +1',
-      '✕ not sent | length limit | 40 characters',
+      '✕ not sent: length limit (40 characters)',
       '◌ not handed',
     ]);
     expect(items[0]!.querySelector('.nout')?.getAttribute('title')?.split('\n')).toHaveLength(2);
@@ -605,7 +605,7 @@ describe('ca-task-view', () => {
     // with another text is its own refusal, never a length limit.
     expect(items.map((li) => text(li.querySelector('.nl')))).toEqual([
       'From flow code | id f1-hint | ◌ not handed',
-      'From flow code | id f1-hint | ✕ not sent | id reused',
+      'From flow code | id f1-hint | ✕ not sent: id reused',
       'From flow code | ◌ not handed yet',
       'From a person | ◌ not handed yet',
     ]);
@@ -678,7 +678,7 @@ describe('ca-task-view', () => {
       'review-b': { ...review, key: 'review-b', rows: [row('review-b')] },
     });
     const el = await view({ client, taskKey: 'review-a', view: 'asks' });
-    expect(text(root(el).querySelector('.asks td.hd'))).toBe('✕ not sent | task ended');
+    expect(text(root(el).querySelector('.asks td.hd'))).toBe('✕ not sent: task ended');
     expect(root(el).querySelector('.asks .ev.refused')).not.toBeNull();
     el.taskKey = 'review-b';
     await vi.waitFor(() => expect(text(root(el).querySelector('.tm-name'))).toBe('review · b'));
