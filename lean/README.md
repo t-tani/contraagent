@@ -1858,6 +1858,49 @@ launch; the next worker of the run kills what was left before its hello. A worke
 takes the file over only with the number `fresh` gives, which the description of the worker does
 not require, so that a worker before the hello never holds the file again is code, not a theorem.
 
+## What flow code observes
+
+`Contraagent/Pipeline/Pipeline/Steps.lean` gives another Lake project words for a run that do not
+name the state of the description. Flow code meets a run at its run steps (`RunStep`): a resume, a
+task call, a notice, a cancel, a deadline, a row or a result given, an item of an `Arrivals`, and the
+end of an invocation, cut or not. These are the steps that `RunSteps` of `contraagent.testing` notes,
+under the same names, which `tests/test_lean.py` compares (`RunStep.names`). A run step holds the
+fields of the code's row that the description decides; the run's id, the flow call of a notice, a
+cancel and an arrival, a result's `ok` and attempt, and what the readers read are not among them.
+
+`PipelineState.Observed` is `Reachable` with the run steps made on the way: the same steps, each that
+flow code observes appending its run step, across every invocation of a run and of the runs that
+resume from it. A state is observed exactly when it is reached (`Observed.reachable`,
+`Reachable.observed`). A resume appends the end of the invocation before it as the code notes it, at
+the flow's end, cut by an interrupt, a signal or an error, or none for an invocation killed outright,
+as the outside answers: the description does not tell these ends apart, and every promise holds after
+each.
+
+`RunSteps cfg` is a run up to some point, as flow code observed it: the run steps, and the run they
+are of. A theorem takes one, the assumption that the ids of each invocation do not collide
+(`RunSteps.Apart`), and the assumptions of the promises it uses, and speaks of the run through
+predicates: a task's start and its end in the current invocation (`started`, `ended`), a result flow
+code was given (`delivered`) and the result it gets (`gets`), the tasks that run (`runningKeys`,
+`running`), the cancels the run holds and the one in force as the invocation began (`cancelReason`,
+`cancelled`, `cancelledAtStart`), a resume after an end other than the flow's (`crashed`), a resume (`resumed`) and
+the invocation after another (`follows`). The code notes no start of a task as a run step, for flow
+code does not observe one: `started` reads the queue's log.
+
+These promises are stated in those words, each from the promise of `Promises.lean`:
+
+- A result flow code was given is one the run held at an earlier point, whose steps are the first of
+  the run's, so every promise of what flow code gets holds of it there (`delivered_gets`).
+- Of a task the run skipped, of the run or of a run that resumes from another, flow code gets one
+  result, `skipped`, with the reason of the cancel the run holds (`result_final`).
+- No two tasks of a key run at once, and no process of a task that does not run is alive
+  (`one_live_attempt`).
+- Every result of a key whose cancel the run holds carries the cancel's reason (`cancel_wins`), and
+  flow code gets a result only once the queue ended the task and no process of it is alive on the
+  run's own host (`cancel_stopped`).
+- A cancel in force as an invocation began stays, with its reason, and no task of its key starts in
+  that invocation (`cancel_final`); a cancel of flow code's is in force as the next invocation begins
+  (`cancel_flow_kept`).
+
 ## What stays outside the proofs
 
 Five things that the proofs of a run rest on are assumed, not proved.
