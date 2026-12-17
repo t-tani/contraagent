@@ -304,10 +304,6 @@ theorem Reachable.ended_closed {cfg : PipelineConfig} {began : PipelineState} {i
     intro apart
     have next := Reachable.wait env call key reached holds
     exact (ih apart).drive reached.logsEnded env _ _ next.components.queue.queued_first (next.queued_once apart)
-  | waited env call stop past reached ih =>
-    intro apart
-    have next := Reachable.waited env call stop past reached
-    exact (ih apart).drive reached.logsEnded env _ _ next.components.queue.queued_first (next.queued_once apart)
   | give env reached ih =>
     intro apart
     have next := Reachable.give env reached

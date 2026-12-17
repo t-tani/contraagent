@@ -181,7 +181,6 @@ class Noted(FlowDriver):
 
     def __init__(
         self,
-        past: bool,
         replay: dict[str, int],
         records: dict[tuple[str, int], list[Any]] | None = None,
         skip_marks: dict[str, list[Any]] | None = None,
@@ -189,7 +188,6 @@ class Noted(FlowDriver):
     ) -> None:
         self.ops: list[dict[str, Any]] = []
         self.answers: list[Any] = []
-        self.past = past
         self.quiet = False  # inside `_cancel_rest`: its cancels are its own
         self.recorded: list[Any] = []
         # The `Arrivals` that wait before each call, and the marks the run answered in the call.
@@ -200,7 +198,7 @@ class Noted(FlowDriver):
         self._skip_marks = skip_marks or {}
         # The scenarios' clock, which the run moves between two settles.
         self.now = 0
-        super().__init__(answer=self._answered, past_grace=self._past, replay=replay, on_give=self._given)
+        super().__init__(answer=result_or_raise, replay=replay, on_give=self._given)
         self._in_run(_ScenarioRun(self, records or {}, deadlines or {}))
 
     def waiting(self) -> list[int]:
@@ -240,20 +238,9 @@ class Noted(FlowDriver):
         self.asks_waits.append(self.asks_waiting() if asks_before is None else asks_before)
         return len(self.answers) - 1
 
-    def _past(self) -> bool:
-        return self.past
-
     def _row(self, key: str, number: int) -> str:
         """A row names its task and its number: work that a row starts is named after it."""
         return f"{key}.{number}"
-
-    def _answered(self, item: Any, result: TaskResult) -> Any:
-        self.note("waited", False, stop=result.stop, flag=self.past)
-        return result_or_raise(item, result)
-
-    def _cancel(self, call: Any, own: bool) -> Any:
-        self.note("waited", True, stop="deferred", flag=self.past)
-        return super()._cancel(call, own)
 
     def _given(self, result: TaskResult) -> None:
         self.note("give", result.task.key, call=None)
@@ -459,7 +446,7 @@ def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]
     }
     deadlines = {(call, number): at(time) for call, number, time in scenario.get("deadlines", [])}
     skip_marks = {key: marks for key, *marks in scenario.get("skipMarks", [])}
-    driver = Noted(scenario["pastGrace"], dict(scenario["replay"]), records, skip_marks, deadlines)
+    driver = Noted(dict(scenario["replay"]), records, skip_marks, deadlines)
     board = Board([key for key, _ in scenario["own"]], driver.follow_up)
     stops: dict[str, str] = dict(scenario["own"])  # a key of the queue's own ends as the queue says
     emits: dict[str, int] = dict(scenario["emits"])  # how many rows the task of a key emits in its life
@@ -1017,7 +1004,6 @@ def scenario(rng: random.Random) -> dict[str, Any]:
     made: dict[str, Any] = {
         "flow": flow,
         "order": rng.randrange(1 << 30),
-        "pastGrace": rng.random() < 0.3,
         "lateAttach": rng.random() < 0.3,
         "replay": [],
         "own": own,

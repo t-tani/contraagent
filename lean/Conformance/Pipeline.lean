@@ -837,7 +837,7 @@ def withFound (cfg : PipelineConfig) (s : PipelineState) (f : FoundSpec) : Pipel
     inflight := f.inflight }
 
 /-- One step. `op` names it, and the fields it reads: `call` (a task call: with `decl`, `unit`,
-`asked` and `after`; the task in `env.task`), a call of the driver (`create`, `wait`, `waited`,
+`asked` and `after`; the task in `env.task`), a call of the driver (`create`, `wait`,
 `give`, `cancelled`, `ended`, `closeStuck`, `endStuck`, `cancelRest`, `closeRest`, `iterate`,
 `nextRow`, `closeRows`, `arrivals`, `addSource`, `nextArrival`, `closeArrivals`, `started`, with
 the fields `Conformance.Flow.Op` names), a call of the queue (`pass`, `done` with `id`, `outcome` and
@@ -1012,9 +1012,6 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
   | "wait" =>
     let (driver, atOnce) := s.driver.wait call step.key
     driven p env driver (toJson atOnce) (if inGraph step.key then [] else ["a wait for a task the graph does not hold"])
-  | "waited" =>
-    let (driver, cancels) := s.driver.waited call step.stop step.flag
-    driven p env driver (toJson cancels)
   | "give" =>
     let (driver, key) := s.driver.give
     driven p env driver (match key with | some k => toJson k | none => Json.null)

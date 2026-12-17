@@ -145,7 +145,6 @@ theorem Reachable.cancelled_unheld {cfg : PipelineConfig} {began : PipelineState
   | createTop env reached ih => exact ih.drive reached.components.queue env _ _
   | create env _ reached _ ih => exact ih.drive reached.components.queue env _ _
   | wait env _ _ reached _ ih => exact ih.drive reached.components.queue env _ _
-  | waited env _ _ _ reached ih => exact ih.drive reached.components.queue env _ _
   | give env reached ih => exact ih.drive reached.components.queue env _ _
   | cancelled env _ reached ih => exact ih.drive reached.components.queue env _ _
   | ended env _ _ reached ih => exact ih.drive reached.components.queue env _ _

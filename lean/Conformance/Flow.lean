@@ -122,8 +122,7 @@ def nextArrival : NextArrival → Json
   | .refused => "refused"
 
 /-- One call. `op`: `create` (with `parent`), `add` and `wait` (with `call`, `key`,
-`cancellable`), `waited` (a wait of `call` got a result that ended in `stop`; `flag`: the
-run is past its grace window), `result` (with `key`, `stop`, and `emitted`, how many rows
+`cancellable`), `result` (with `key`, `stop`, and `emitted`, how many rows
 the task emitted, 0 when it is missing, and `asked`, how many questions it asked), `give`, `cancelled` and `ended` (with `call`, and
 `how`), `closeStuck` and `endStuck` (with `flag`: a callback is ready), `cancelRest`,
 `closeRest` or `attach`; `emitted` (a new row of `key`), `iterate` (flow code in `call`
@@ -211,9 +210,6 @@ def step (sc : Scenario) (s : FlowDriverState) (op : Op) : FlowDriverState × Js
   | "wait" =>
     let (s, atOnce) := s.wait call op.key
     (s, atOnce)
-  | "waited" =>
-    let (s, cancels) := s.waited call op.stop op.flag
-    (s, cancels)
   | "result" =>
     (FlowDriverState.followUp sc.replay s
       { key := op.key, stop := op.stop, emitted := op.emitted.getD 0, asked := op.asked.getD 0 }, Json.null)

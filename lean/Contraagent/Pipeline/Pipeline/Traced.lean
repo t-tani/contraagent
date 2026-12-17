@@ -201,7 +201,6 @@ theorem Reachable.tracedKept {cfg : PipelineConfig} {began : PipelineState} {ids
   | createTop env _ ih => exact ih.drive env _ _
   | create env _ _ _ ih => exact ih.drive env _ _
   | wait env _ _ _ _ ih => exact ih.drive env _ _
-  | waited env _ _ _ _ ih => exact ih.drive env _ _
   | give env _ ih => exact ih.drive env _ _
   | cancelled env _ _ ih => exact ih.drive env _ _
   | ended env _ _ _ ih => exact ih.drive env _ _

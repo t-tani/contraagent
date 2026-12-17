@@ -341,9 +341,6 @@ theorem Reachable.cancel_closed {cfg : PipelineConfig} {began : PipelineState} {
   | wait env call key reached holds ih =>
     intro apart
     exact (ih apart).drive reached.components.queue reached.logsEnded env _ _ ((Reachable.wait env call key reached holds).queued_once apart)
-  | waited env call stop past reached ih =>
-    intro apart
-    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _ ((Reachable.waited env call stop past reached).queued_once apart)
   | give env reached ih =>
     intro apart
     exact (ih apart).drive reached.components.queue reached.logsEnded env _ _ ((Reachable.give env reached).queued_once apart)

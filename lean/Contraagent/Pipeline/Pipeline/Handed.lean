@@ -949,7 +949,6 @@ theorem Reachable.keptLife {cfg : PipelineConfig} {began : PipelineState} {ids :
   | createTop env reached ih => intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | create env _ reached _ ih => intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | wait env _ _ reached _ ih => intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
-  | waited env _ _ _ reached ih => intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | give env reached ih => intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | cancelled env _ reached ih => intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | ended env _ _ reached ih => intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _

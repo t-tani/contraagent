@@ -502,7 +502,6 @@ theorem Reachable.keeps {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | createTop env reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | create env _ reached _ ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | wait env _ _ reached _ ih => exact (ih start).drive reached.logsEnded keeps env _ _
-  | waited env _ _ _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | give env reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | cancelled env _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | ended env _ _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _

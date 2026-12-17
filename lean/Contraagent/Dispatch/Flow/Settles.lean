@@ -95,16 +95,6 @@ theorem ended_running (s : FlowDriverState) (call : FlowCallPath) (how : TaskEnd
         · simp only [here, Bool.false_eq_true, ↓reduceIte] at runs ⊢
           exact ⟨before, held, rfl, runs⟩
 
-theorem waited_waiting (s : FlowDriverState) (call : Option FlowCallPath) (stop : Stop) (past : Bool) :
-    Waiting s (s.waited call stop past).1 := by
-  unfold FlowDriverState.waited
-  cases call with
-  | none => exact Waiting.refl s
-  | some path =>
-    by_cases closes : (stop == Stop.deferred && past) = true
-    · simp only [closes, ↓reduceIte]; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
-    · simp only [closes, Bool.false_eq_true, ↓reduceIte]; exact Waiting.refl s
-
 theorem nextRow_waiting (s : FlowDriverState) (call : FlowCallPath) (id : Nat) : Waiting s (s.nextRow call id).1 := by
   rcases nextRow_cases s call id with eq | eq <;> rw [eq]
   · exact Waiting.refl s
@@ -166,8 +156,6 @@ inductive Unwinds : FlowDriverState → FlowDriverState → Prop
   | here (s : FlowDriverState) : Unwinds s s
   | cancelled {s t : FlowDriverState} (call : FlowCallPath) : Unwinds s t → Unwinds s (t.cancelled call)
   | ended {s t : FlowDriverState} (call : FlowCallPath) (how : TaskEnd) : Unwinds s t → Unwinds s (t.ended call how).1
-  | waited {s t : FlowDriverState} (call : Option FlowCallPath) (stop : Stop) (past : Bool) : Unwinds s t →
-      Unwinds s (t.waited call stop past).1
   | nextRow {s t : FlowDriverState} (call : FlowCallPath) (id : Nat) : Unwinds s t → Unwinds s (t.nextRow call id).1
   | closeRows {s t : FlowDriverState} (id : Nat) : Unwinds s t → Unwinds s (t.closeRows id)
   | nextArrival {s t : FlowDriverState} (env : ArrivalsEnv) (call : FlowCallPath) (id : Nat) : Unwinds s t →
@@ -193,25 +181,6 @@ theorem Unwinds.keeps {s t : FlowDriverState} (turn : Unwinds s t) (numbered : N
     obtain ⟨before, held, path, ran⟩ := ended_running t call how after mem runs
     rw [here.2.2.2.1, ← path]
     exact all before held ran
-  | @waited t call stop past _ ih =>
-    obtain ⟨still, all, same⟩ := ih
-    refine ⟨still.waited call stop past, ?_, ?_⟩
-    · unfold FlowDriverState.waited
-      cases call with
-      | none => exact all
-      | some path =>
-        by_cases closes : (stop == Stop.deferred && past) = true
-        · simp only [closes, ↓reduceIte]
-          intro after mem runs
-          obtain ⟨before, held, rfl⟩ := List.mem_map.mp mem
-          by_cases its : (before.path == path) = true
-          · simp only [its, ↓reduceIte] at runs ⊢
-            exact all before held runs
-          · simp only [its, Bool.false_eq_true, ↓reduceIte] at runs ⊢
-            exact all before held runs
-        · simp only [closes, Bool.false_eq_true, ↓reduceIte]
-          exact all
-    · exact same.trans (waited_waiting t call stop past)
   | @nextRow t call id _ ih =>
     obtain ⟨still, all, same⟩ := ih
     have calls := nextRow_calls t call id

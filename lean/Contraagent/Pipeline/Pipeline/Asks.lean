@@ -587,7 +587,6 @@ theorem Reachable.answersOk {cfg : PipelineConfig} {began : PipelineState} {ids 
   | createTop env reached ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
   | create env _ reached _ ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
   | wait env _ _ reached _ ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
-  | waited env _ _ _ reached ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
   | give env reached ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
   | cancelled env _ reached ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
   | ended env _ _ reached ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
@@ -1261,9 +1260,6 @@ theorem Reachable.answersDriven {cfg : PipelineConfig} {began : PipelineState} {
   | wait env _ _ reached _ ih =>
     exact ih.frame reached.answersOk (AnswerFrame.drive reached.logsEnded env _ _)
       (drive_answered cfg env _ _ _ (FlowDriverState.wait_sameAsks _ _ _).answered)
-  | waited env _ _ _ reached ih =>
-    exact ih.frame reached.answersOk (AnswerFrame.drive reached.logsEnded env _ _)
-      (drive_answered cfg env _ _ _ (FlowDriverState.waited_sameAsks _ _ _ _).answered)
   | give env reached ih =>
     exact ih.frame reached.answersOk (AnswerFrame.drive reached.logsEnded env _ _)
       (drive_answered cfg env _ _ _ (FlowDriverState.give_answered _))

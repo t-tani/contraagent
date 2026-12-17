@@ -341,8 +341,6 @@ theorem Reachable.reasons {cfg : PipelineConfig} {began : PipelineState} {ids : 
     intro apart; exact (ih apart).drive reached.cancelsOk env (sameRows_sub (FlowDriverState.create_frame _ _).toSameRows) _
   | wait env call key reached _ ih =>
     intro apart; exact (ih apart).drive reached.cancelsOk env (sameRows_sub (FlowDriverState.wait_frame _ _ _).toSameRows) _
-  | waited env call stop past reached ih =>
-    intro apart; exact (ih apart).drive reached.cancelsOk env (sameRows_sub (FlowDriverState.waited_frame _ _ _ _).toSameRows) _
   | give env reached ih =>
     intro apart
     exact (ih apart).drive reached.cancelsOk env

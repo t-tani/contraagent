@@ -32,8 +32,6 @@ inductive Reachable (replay : List (Key × Nat)) : FlowDriverState → Prop
   | add {s} (call : Option FlowCallPath) (key : Key) (cancellable : Bool) : Reachable replay s →
       Reachable replay (s.add call key cancellable)
   | wait {s} (call : Option FlowCallPath) (key : Key) : Reachable replay s → Reachable replay (s.wait call key).1
-  | waited {s} (call : Option FlowCallPath) (stop : Stop) (past : Bool) : Reachable replay s →
-      Reachable replay (s.waited call stop past).1
   | followUp {s} (result : FlowResult) : Reachable replay s → Reachable replay (followUp replay s result)
   | give {s} : Reachable replay s → Reachable replay s.give.1
   | cancelled {s} (call : FlowCallPath) : Reachable replay s → Reachable replay (s.cancelled call)

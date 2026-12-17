@@ -224,7 +224,6 @@ theorem Reachable.drawn {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | createTop _ _ ih => rw [drive_graph]; exact ih
   | create _ _ _ _ ih => rw [drive_graph]; exact ih
   | wait _ _ _ _ _ ih => rw [drive_graph]; exact ih
-  | waited _ _ _ _ _ ih => rw [drive_graph]; exact ih
   | give _ _ ih => rw [drive_graph]; exact ih
   | cancelled _ _ _ ih => rw [drive_graph]; exact ih
   | ended _ _ _ _ ih => rw [drive_graph]; exact ih
@@ -1177,11 +1176,6 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
     exact wired.driveSame env (FlowDriverState.wait_sent _ _ queued) (FlowDriverState.wait_queuedKeys _ _ queued)
       (FlowDriverState.wait_grows _ _ _)
       (FlowDriverState.wait_frame _ _ _).toSameRows
-  | @waited _ _ s env call stop past _ ih =>
-    intro apart
-    exact (ih apart).driveSame env (FlowDriverState.waited_sent _ _ _ _) (FlowDriverState.waited_queuedKeys _ _ _ _)
-      (FlowDriverState.waited_grows _ _ _ _)
-      (FlowDriverState.waited_frame _ _ _ _).toSameRows
   | @give _ _ s env _ ih =>
     intro apart
     have wired := ih apart

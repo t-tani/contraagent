@@ -329,7 +329,6 @@ theorem Reachable.done_given {replay : List (Key × Nat)} {s : FlowDriverState} 
   | create up _ _ ih => exact same ih (create_frame _ _).toSameRows
   | add call key cancellable _ ih => exact same ih (add_frame _ call key cancellable).toSameRows
   | wait call key _ ih => exact same ih (wait_frame _ call key).toSameRows
-  | waited call stop past _ ih => exact same ih (waited_frame _ call stop past).toSameRows
   | @followUp s result _ ih =>
     obtain ⟨done, given, _⟩ := followUp_frame replay s result
     exact kept ih done given
@@ -397,7 +396,6 @@ theorem Reachable.single {replay : List (Key × Nat)} {s : FlowDriverState} (h :
   | create up _ _ ih => exact same ih (create_frame _ _).toSameRows
   | add call key cancellable _ ih => exact same ih (add_frame _ call key cancellable).toSameRows
   | wait call key _ ih => exact same ih (wait_frame _ call key).toSameRows
-  | waited call stop past _ ih => exact same ih (waited_frame _ call stop past).toSameRows
   | @followUp s result reached ih =>
     intro once
     have both := (followUp_resultKeys replay s result).nodup_iff.mp once

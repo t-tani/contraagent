@@ -101,7 +101,16 @@ from contraagent._internal.pipeline.reach import reachable
 from contraagent._internal.remote.confine import hello_row
 from contraagent._internal.remote.refusals import start_messages
 from contraagent._internal.remote.workers import Workers
-from contraagent._internal.routing.config import NOTICE_KEYS, ConfigError, PerTask, PipelineConfig
+from contraagent._internal.routing.config import (
+    DEADLINE_FROM,
+    DEADLINE_FROM_RANGE,
+    DEADLINE_S_RANGE,
+    NOTICE_KEYS,
+    ConfigError,
+    PerTask,
+    PipelineConfig,
+    is_deadline_s,
+)
 from contraagent._internal.routing.plan import (
     Overrides,
     RoutingError,
@@ -129,7 +138,8 @@ class RunReport:
     flow's return value, or, for a flow that does not wait, its return value, a task
     call's `Pending` included (its output is `value.output`); None when the flow raised.
     `flow_errors`: the top flow calls that raised after their first task was queued, or
-    that were closed because they waited for what nothing would answer, and every flow
+    that were closed because they waited for what nothing would answer or because the run's
+    grace window ended before they returned, and every flow
     call that raised an exception of flow code's own (a bug, `TooManyPasses`; not a task's
     `TaskFailed` or `TaskDeferred` passing through), the first to raise it, even when a
     parent caught it (`asyncio.gather(..., return_exceptions=True)`); `.raised_at` says
@@ -176,7 +186,8 @@ class RunReport:
     #: output (`.output`).
     value: Any = None
     #: The flow errors: the top flow calls that raised after their first task was queued, or
-    #: that were closed because they waited for what nothing would answer, and each flow call
+    #: that were closed because they waited for what nothing would answer or because the
+    #: run's grace window ended before they returned, and each flow call
     #: that raised an exception of flow code's own, caught by a parent or not; `.error` is
     #: the exception, `.raised_at` and `.raised_by` where and why it stopped (recorded in
     #: `flow_calls.jsonl` too).
@@ -1038,7 +1049,7 @@ class Pipeline:
         record_max_file_mb: float | None = None,
         record_exclude: Sequence[str] = (),
         deadline_s: float | None = None,
-        deadline_from: Literal["start", "first_start"] = "start",
+        deadline_from: Literal["start", "first_start"] | None = None,
         grace_s: float = GRACE_S,
         slack_s: float | None = None,
         finishing_kinds: Sequence[str] = (),
@@ -1149,12 +1160,16 @@ class Pipeline:
         paths out. A task's outputs and `changes=` are recorded all the same.
 
         The rest schedule the run's tasks, as `WorkQueue` takes them:
-        `deadline_s`: the run's deadline, in seconds from its start (None: none). Past it only
-        `finishing_kinds` still launch, for `grace_s` seconds; every other task is deferred.
-        `deadline_from`: the start it counts from: `"start"`, the start of each invocation, so a
-        resume has the whole `deadline_s` again (`run.json` `started_at`); `"first_start"`, the
-        run's first start, so the deadline holds across resumes, and a resume that begins past it
-        launches only `finishing_kinds`, for what is left of `grace_s` (`run.json` `first_started_at`).
+        `deadline_s`: the run's deadline, in seconds from its start, above 0 (ValueError
+        otherwise); default `[defaults] deadline_s`, else none. Past it only `finishing_kinds`
+        still launch, for `grace_s` seconds; every other task is deferred, and flow code that
+        awaits one receives `TaskDeferred`, past the grace window too, so it can do its clean-up.
+        `deadline_from`: the start it counts from, default `[defaults] deadline_from`, else
+        `"start"`: the start of each invocation, so a resume has the whole `deadline_s` again
+        (`run.json` `started_at`); `"first_start"`, the run's first start, so the deadline holds
+        across resumes, and a resume that begins past it launches only `finishing_kinds`, for
+        what is left of `grace_s` (`run.json` `first_started_at`). A run that resumes from another
+        (`resume_from`) has that run's first start as its own.
         From `deadline_s - slack_s` on (default a quarter of `deadline_s`) the tasks are
         ordered for the deadline: `finishing_kinds` first, then the shortest remaining work.
         `overdue_s`: how long a task that can start may wait before it comes first.
@@ -1268,13 +1283,17 @@ class Pipeline:
             raise ValueError(f"Pipeline: service_cooloff_s={service_cooloff_s!r} is not a non-negative number of seconds")
         #: The seconds after a failed start of a service before a task tries it again (None: never in the run).
         self.service_cooloff_s: float | None = service_cooloff_s
-        #: What the run's `WorkQueue` is given beside its runner (`Run.queue`).
-        if deadline_from not in ("start", "first_start"):
-            raise ValueError(f'Pipeline: deadline_from={deadline_from!r} is not "start" or "first_start"')
+        if deadline_s is not None and not is_deadline_s(deadline_s):
+            raise ValueError(f"Pipeline: deadline_s={deadline_s!r} {DEADLINE_S_RANGE}")
+        if deadline_from is not None and deadline_from not in DEADLINE_FROM:
+            raise ValueError(f"Pipeline: deadline_from={deadline_from!r} {DEADLINE_FROM_RANGE}")
+        # A malformed [defaults] deadline is reported by the routing plan, with the rest.
+        defaults = config.defaults([])
         # Where the run's deadline counts from (`deadline_from`).
-        self._deadline_from: Literal["start", "first_start"] = deadline_from
+        self._deadline_from: Literal["start", "first_start"] = deadline_from or defaults.get("deadline_from", "start")
+        #: What the run's `WorkQueue` is given beside its runner (`Run.queue`).
         self.queue_options: dict[str, Any] = dict(
-            deadline_s=deadline_s,
+            deadline_s=deadline_s if deadline_s is not None else defaults.get("deadline_s"),
             grace_s=grace_s,
             slack_s=slack_s,
             finishing_kinds=tuple(finishing_kinds),
@@ -1439,6 +1458,7 @@ class Pipeline:
                 row_extras=self.row_extras,
                 config=self.config,
                 resumed_from=earlier.info if earlier is not None else None,
+                first_started_at=earlier.first_started_at if earlier is not None else None,
             )
         except BaseException:
             if earlier is not None:
@@ -1705,7 +1725,6 @@ class Pipeline:
                         started_at=run._first_started if self._deadline_from == "first_start" else None,
                         **self.queue_options,
                     )
-                    driver.past_grace = queue.past_hard_stop
                     journaled = len(run.rows())
                     wiring.attach(driver, queue)  # the tasks created so far are queued
                     summary = await queue.run_async()

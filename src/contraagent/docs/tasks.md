@@ -224,8 +224,7 @@ fingerprint.
 By default a task runs to its end whatever happens to the flow call that created
 it, as a task nothing awaits does: its result is in the run and in the journal, and a
 resume uses its output. A flow call is closed when a sibling in its
-`asyncio.TaskGroup` fails, when a task it waits for is deferred past the run's grace
-window (`Pipeline(deadline_s=, grace_s=)`), when it waits for what can never come, when flow code cancels its asyncio Task, or when
+`asyncio.TaskGroup` fails, when it waits for what can never come, when flow code cancels its asyncio Task, or when
 the run ends before it returns. A task called with `.options(cancellable=True)` is cancelled once the flow call that
 created it and every flow call that waited for it were closed and no flow call
 waits for it, for the reason `unawaited`, as a [cancel of flow code](#cancelling-a-task)
@@ -604,9 +603,8 @@ on, and the report joins the units that got through (see
 - Cancelling a flow call does not cancel the tasks it created: they run to
   their end, and their results are in the run, unless their call options give
   `cancellable=True` ([Call options](#call-options)). A flow call is cancelled when a
-  sibling in its `asyncio.TaskGroup` fails, when a task it waits for is deferred past
-  the run's grace window, when it waits for what can never come (see below), or
-  when the run ends before it returns; `flow_calls.jsonl` records it `closed`.
+  sibling in its `asyncio.TaskGroup` fails, when it waits for what can never come (see
+  below), or when the run ends before it returns; `flow_calls.jsonl` records it `closed`.
 - A task's output file is its kind's `output_name` under the run's `out/`: a
   path template with `{kind}`, `{unit}` and `{key}`, `{unit}` being the key for a
   task whose call options give one, so tasks of one kind and one unit with different keys
@@ -1037,12 +1035,23 @@ the item appears.
 
 ## A deadline over part of a flow: time boxes
 
-`Pipeline(deadline_s=)` is a deadline over the whole run. It counts from the start of
+`Pipeline(deadline_s=)` is a deadline over the whole run; `[defaults] deadline_s` in the
+config and `contraagent run --deadline-s` give it too. It counts from the start of
 each invocation, so a resume has the whole `deadline_s` again. With
-`deadline_from="first_start"` it counts from the run's first start, which `run.json`
-keeps as `first_started_at`: the deadline then holds across resumes, and a resume
-that begins past it launches only the `finishing_kinds`, for what is left of
-`grace_s`.
+`deadline_from="first_start"` (`[defaults] deadline_from`, `--deadline-from`) it counts
+from the run's first start, which `run.json` keeps as `first_started_at`: the deadline
+then holds across resumes, and a resume that begins past it launches only the
+`finishing_kinds`, for what is left of `grace_s`. A run that resumes from another
+(`resume_from`, `--resume-from`) takes that run's first start as its own.
+
+Flow code that awaits a task the deadline stopped receives `TaskDeferred`, before the
+grace window ends and after it, during the run or on a resume that begins past it. So a
+flow that catches it can do its clean-up, such as writing the row that says the deadline
+passed, and return. The run ends once no task is queued or running and every flow call
+has ended. A flow call that still waits then for something other than a task, such as a
+[deadline](#questions-and-deadlines) of its own, is closed once the grace window ends; a
+top flow call closed so did not return, so it is in `RunReport.flow_errors` and the run
+is not ok.
 
 When only one part of a flow must end in time, and the steps after it must run
 however it went, put that part in a **time box**: give its coroutine to
@@ -1066,8 +1075,8 @@ its `finishing_kinds` launch, for `grace_s`; every other task it creates is
 deferred, and the flow receives `TaskDeferred` at its `await`. A box whose flow does not catch it raises it to the flow call that
 awaits the box, which may catch it and go on. Past its grace window a box launches
 nothing: every task it creates is deferred, and its flow still receives
-`TaskDeferred` at each `await`, so a flow that catches it goes on. Only past the
-run's own grace window is a flow call that receives a deferral closed. The deferred
+`TaskDeferred` at each `await`, so a flow that catches it goes on, as past the run's
+own grace window. The deferred
 tasks are in
 `RunReport.deferred`, not `failed`: a flow that caught the deferral and returned
 leaves the run ok, and `contraagent run` exits 0.
@@ -1664,7 +1673,9 @@ both the `Deadline`, and `deadline.time` is its time, in UTC. The run writes the
 the call raises the `OSError` and makes no deadline. A deadline is of no task: it queues nothing,
 and closing the `Arrivals` cancels nothing for it. A flow call that waits only for a deadline is
 not closed as one that waits for what can never come: the run reads the clock, and the deadline
-arrives within a moment of its time.
+arrives within a moment of its time. The run's own deadline bounds that wait: once nothing else is
+left, the run waits for flow code only until its grace window ends ([the run's
+deadline](#a-deadline-over-part-of-a-flow-time-boxes)).
 
 A flow that waits for a task for a limited time reads the task and a deadline through one
 `Arrivals`, and cancels the task when the deadline arrives first:

@@ -318,17 +318,6 @@ theorem wait_quiet (s : FlowDriverState) (call : Option FlowCallPath) (key : Key
       cases call <;> exact Quiet.same rfl rfl rfl rfl (fun _ => rfl) rfl rfl rfl rfl (fun _ mem => mem) (fun _ mem => mem)
     exact owned.trans (waits.trans (enqueue_quiet _ key))
 
-theorem waited_quiet (s : FlowDriverState) (call : Option FlowCallPath) (stop : Stop) (past : Bool) :
-    Quiet s (s.waited call stop past).1 := by
-  unfold FlowDriverState.waited
-  cases call with
-  | none => exact Quiet.refl s
-  | some path =>
-    dsimp only
-    split
-    · exact setCall_quiet s path _ fun _ => ⟨rfl, rfl⟩
-    · exact Quiet.refl s
-
 /-- What `followUp` does before it raises the questions given: it keeps the result. -/
 theorem followUp_kept (replay : List (Key × Nat)) (s : FlowDriverState) (result : FlowResult) :
     ∃ t, Quiet s t ∧ followUp replay s result = t.raiseAsks result.key result.asked := by
@@ -2791,7 +2780,6 @@ theorem Reachable.arrivalsHold {replay : List (Key × Nat)} {s : FlowDriverState
   | create up _ _ ih => exact ih.quiet (create_quiet _ _)
   | add call key cancellable _ ih => exact ih.quiet (add_quiet _ call key cancellable)
   | wait call key _ ih => exact ih.quiet (wait_quiet _ call key)
-  | waited call stop past _ ih => exact ih.quiet (waited_quiet _ call stop past)
   | @followUp s result _ ih =>
     obtain ⟨t, quiet, eq⟩ := followUp_kept replay s result
     rw [eq]

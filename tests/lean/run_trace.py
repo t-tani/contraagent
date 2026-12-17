@@ -883,9 +883,9 @@ def install(rec: Recorder) -> None:
 
     real_open = run_module.Run._open
 
-    def _open(self: Any, *, fresh: bool, lock: bool, cwd: Any, resumed_from: Any) -> None:
+    def _open(self: Any, *, fresh: bool, lock: bool, cwd: Any, resumed_from: Any, first_started_at: Any) -> None:
         if not lock or rec.pending is None:
-            return real_open(self, fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from)
+            return real_open(self, fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from, first_started_at=first_started_at)
         rec.pending = None
         trace, new = rec.trace_of(self)
         trace.run = self
@@ -895,7 +895,7 @@ def install(rec: Recorder) -> None:
                 trace.outside.append(NOT_DESCRIBED)
             elif not fresh and _has_files(self.dir):
                 trace.outside.append(NOT_NOTED)
-            real_open(self, fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from)
+            real_open(self, fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from, first_started_at=first_started_at)
             trace.last = trace.holding.now(full=True)
             return None
         found = trace.holding.now(full=True)
@@ -915,7 +915,7 @@ def install(rec: Recorder) -> None:
                 trace.holding.touch("all")
                 step.env["markerUnread"] = unread
                 try:
-                    real_open(self, fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from)
+                    real_open(self, fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from, first_started_at=first_started_at)
                 except BaseException:
                     # No invocation begins (`Run._open_spend`): what the resume wrote before it
                     # stopped, the next one writes too.
@@ -1648,9 +1648,6 @@ def install_driver(rec: Recorder) -> None:
 
     class TracedDriver(FlowDriver):
         def __init__(self, *args: Any, **kwargs: Any) -> None:
-            answer = kwargs.get("answer")
-            if answer is not None:
-                kwargs["answer"] = self._answered_by(answer)
             super().__init__(*args, **kwargs)
             self._quiet = False
             if rec.current is not None:
@@ -1661,24 +1658,6 @@ def install_driver(rec: Recorder) -> None:
         def _now(self) -> datetime:
             self._read = super()._now()
             return self._read
-
-        def _answered_by(self, answer: Any) -> Any:
-            def answered(item: Any, result: TaskResult) -> Any:
-                with rec.step("waited", "driver", call=call_id(self), stop=result.stop, flag=self._past()) as step:
-                    if step is not None:
-                        step.answer = False
-                return answer(item, result)
-
-            return answered
-
-        def _past(self) -> bool:
-            return bool(self.past_grace is not None and self.past_grace())
-
-        def _cancel(self, call: Any, own: bool) -> Any:
-            with rec.step("waited", "driver", call=call_id(self), stop=STOP_DEFERRED, flag=True) as step:
-                if step is not None:
-                    step.answer = True
-                return super()._cancel(call, own)
 
         def _give_next(self) -> None:
             key = self._kept[0] if self._kept else (self._replayed[0][2] if self._replayed else self._results[0]).result.task.key

@@ -494,6 +494,7 @@ class Run:
         cwd: str | Path | None = None,
         config: PipelineConfig | None = None,
         resumed_from: Mapping[str, str] | None = None,
+        first_started_at: str | None = None,
     ):
         """`run_group` is a label grouping runs (default: the run id).
         `row_extras(result)` adds a domain's own columns to a journal row;
@@ -509,7 +510,9 @@ class Run:
         `fresh` refuses a run id whose journal already has rows (`RunExists`), before
         anything is written: not its `run.json`, nor its lock file.
         `resumed_from` is the run this one resumes from (`EarlierRun.info`), for `run.json`;
-        a run resumed later keeps it.
+        a run resumed later keeps it. `first_started_at` is that run's first start
+        (`EarlierRun.first_started_at`), which this run keeps as its own (`run.json`
+        `first_started_at`) when it has none yet.
         A `run_id` that is not a file name on every operating system (`<lambda>`, `a:b`,
         `CON`, a trailing `.`) is refused with ValueError, on every system alike."""
         self.run_id: str = check_portable(run_id, "run id")
@@ -608,12 +611,20 @@ class Run:
             self._acquire()
             self._teardown_callbacks.append(self._close_notices_left)  # a Python task reading its notices ends
         try:
-            self._open(fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from)
+            self._open(fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from, first_started_at=first_started_at)
         except BaseException:
             self.close()
             raise
 
-    def _open(self, *, fresh: bool, lock: bool, cwd: str | Path | None, resumed_from: Mapping[str, str] | None) -> None:
+    def _open(
+        self,
+        *,
+        fresh: bool,
+        lock: bool,
+        cwd: str | Path | None,
+        resumed_from: Mapping[str, str] | None,
+        first_started_at: str | None,
+    ) -> None:
         """Read what earlier attempts of this run id left, then write this one's `run.json`:
         nothing of theirs is replaced before all of it has read. With the run lock held, the
         last line of each log whose write was cut is ended before the logs are read
@@ -648,9 +659,11 @@ class Run:
         earlier = resumed_from or previous.get("resumed_from")
         clock = time.time()
         started = iso_of(clock)
-        # The run's first start, kept as its `run_uid` is (`Pipeline(deadline_from="first_start")`).
-        kept = parse_iso(previous.get("first_started_at"))
-        first = str(previous["first_started_at"]) if kept is not None else started
+        # The run's first start, kept as its `run_uid` is (`Pipeline(deadline_from="first_start")`);
+        # a run that resumes from another starts with that run's.
+        given = previous.get("first_started_at") if parse_iso(previous.get("first_started_at")) else first_started_at
+        kept = parse_iso(given)
+        first = str(given) if kept is not None else started
         # When the run's first invocation began, as `time.time()` reads it (`run.json` `first_started_at`).
         self._first_started: float = kept.timestamp() if kept is not None else clock
         write_document(

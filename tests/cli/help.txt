@@ -421,7 +421,8 @@ cannot be loaded, 2 on a usage error (the flow's name, --kwargs, options)
 $ contraagent run --help
 usage: contraagent run [-h] [--config CONFIG] [--kwargs KWARGS] [--agent AGENT] [--model MODEL]
                        [--input-root NAME=DIR] [--run-id RUN_ID] [--resume] [--resume-from RUN_ID]
-                       [--runs-dir RUNS_DIR] [--preflight {substitute,stop,off}] [--stub]
+                       [--runs-dir RUNS_DIR] [--preflight {substitute,stop,off}]
+                       [--deadline-s SECONDS] [--deadline-from {start,first_start}] [--stub]
                        [--execute PATTERN] [--record DIR] [--replay DIR] [--record-max-file-mb N]
                        [--record-exclude PATTERN] [--record-missing]
                        flow
@@ -450,6 +451,13 @@ options:
                         probe every route before the first task; a kind left with no route that
                         answered runs on the first route that answered (substitute) or refuses the
                         run (stop); off: no probe (default: [defaults] preflight, else off)
+  --deadline-s SECONDS  the run's deadline, in seconds from the start it counts from: past it only
+                        the finishing kinds launch, for the grace window, and every other task is
+                        deferred (default: [defaults] deadline_s, else none)
+  --deadline-from {start,first_start}
+                        where the run's deadline counts from: start, the start of this invocation;
+                        first_start, the run's first start, kept across its resumes and by a run
+                        that resumes from it (default: [defaults] deadline_from, else start)
   --stub                a stub run: the stub agent plays every agent task and every Python task
                         with its output's example (`examples` in the output's JSON Schema; where
                         there is none, the smallest value the schema accepts); no model is called

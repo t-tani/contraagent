@@ -127,6 +127,18 @@ ended ok as the cancel came. `contraagent run` prints them apart from the tasks 
 (`✓ 3/5 tasks done, 2 cancelled`), and lists each with its reason. `RunReport.ok` stays
 true with [cancelled tasks](tasks.md#cancelling-a-task).
 
+## Deferred tasks past the grace window
+
+Past the run's grace window (`Pipeline(deadline_s=, grace_s=)`), flow code that awaits a
+deferred task now receives `TaskDeferred`, as it does before the window ends. On 0.14 the
+flow call that waited was closed with no exception, and a run whose top flow call was
+closed so stayed ok without the flow's value. A flow that catches `TaskDeferred` now does
+its clean-up and returns; one that does not catch it ends with a flow error, and the run
+is not ok. A top flow call that still waits for something other than a task, such as a
+deadline of its own, as the grace window ends is closed with an error, a flow error too.
+`FlowDriver(past_grace=)` is gone: no deferral closes a flow call
+([the run's deadline](tasks.md#a-deadline-over-part-of-a-flow-time-boxes)).
+
 ## The monitor
 
 The monitor's API is version 4.0.0. A transcript's line about the coding agent's
@@ -183,7 +195,9 @@ These need nothing from a pipeline of 0.14.
   paths of its host that a kind may name. Claude Code, Codex and omp run confined.
 - `Pipeline(deadline_from="first_start")` counts the run's deadline from its first
   start, which `run.json` keeps as `first_started_at`, so the deadline holds across
-  resumes.
+  resumes, and a run that resumes from another takes that run's first start.
+  `[defaults] deadline_s` and `deadline_from` in the config, and `contraagent run
+  --deadline-s` and `--deadline-from`, give the run's deadline too.
 
 ## Check the upgrade
 

@@ -18,7 +18,8 @@ under the overrides and over the kind's table.
 `[defaults]` takes the routing keys (`agent`, `model`, `effort`, `credential`,
 `model_failover`, `fallbacks`), the worker every kind without its own runs on
 (`worker`, [Workers](workers.md)), the run's own settings (`max_passes`, `max_run_spend_usd`,
-`preflight`, `claim_capacity`) and the default of every kind that gives none (`context_warn_pct`, and
+`preflight`, `claim_capacity`, and the run's deadline, `deadline_s` and `deadline_from`, of
+[time boxes](tasks.md#a-deadline-over-part-of-a-flow-time-boxes)) and the default of every kind that gives none (`context_warn_pct`, and
 `max_notices` and `max_notice_length`, the caps of the notices flow code sends a task),
 nothing else. A budget (`max_turns`, `timeout_s`, `max_budget_usd`,
 `max_corrections`, ...) is a kind's: it goes in `[tasks.<kind>]` or `agent_task(...)`,

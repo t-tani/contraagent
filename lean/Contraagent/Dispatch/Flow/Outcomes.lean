@@ -91,13 +91,6 @@ theorem wait_unawaited (s : FlowDriverState) (call : Option FlowCallPath) (key :
   · exact ownWaited_unawaited s call key
   · exact ((ownWaited_unawaited s call key).trans (waiting_unawaited _ call key)).trans (enqueue_unawaited _ key)
 
-theorem waited_unawaited (s : FlowDriverState) (call : Option FlowCallPath) (stop : Stop) (past : Bool) :
-    Unawaited s (s.waited call stop past).1 := by
-  unfold FlowDriverState.waited
-  split
-  · split <;> exact Unawaited.of_eq rfl
-  · exact Unawaited.refl s
-
 theorem followUp_unawaited (replay : List (Key × Nat)) (s : FlowDriverState) (result : FlowResult) :
     Unawaited s (followUp replay s result) := by
   unfold FlowDriverState.followUp

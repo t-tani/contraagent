@@ -125,13 +125,6 @@ theorem wait_frame (s : FlowDriverState) (call : Option FlowCallPath) (key : Key
       cases call <;> exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
     exact owned.trans (waits.trans (enqueue_frame _ key))
 
-theorem waited_frame (s : FlowDriverState) (call : Option FlowCallPath) (stop : Stop) (past : Bool) :
-    Frame s (s.waited call stop past).1 := by
-  unfold FlowDriverState.waited
-  cases call with
-  | none => exact Frame.refl s
-  | some path => dsimp only; split <;> exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
-
 theorem cancelled_frame (s : FlowDriverState) (call : FlowCallPath) : Frame s (s.cancelled call) :=
   ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, unwaitRows_ids s.emittedRows (· == call), rfl⟩
 

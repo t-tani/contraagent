@@ -121,7 +121,6 @@ theorem Reachable.spend_induction {cfg : PipelineConfig} (Q : PipelineState → 
   | createTop env reached ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | create env _ reached _ ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | wait env _ _ reached _ ih => exact framed reached ih (drive_frame cfg env _ _ _)
-  | waited env _ _ _ reached ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | give env reached ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | cancelled env _ reached ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | ended env _ _ reached ih => exact framed reached ih (drive_frame cfg env _ _ _)

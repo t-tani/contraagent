@@ -536,8 +536,6 @@ theorem Reachable.outcomeWaits {cfg : PipelineConfig} {began : PipelineState} {i
     exact (Moves.driveQuiet env ih.within reached.logsEnded (.of_eq (t := (s.driver.create (some up)).1) rfl) _).waits ih
   | wait env call key reached _ ih =>
     exact (Moves.driveQuiet env ih.within reached.logsEnded (FlowDriverState.wait_unawaited _ _ _) _).waits ih
-  | waited env call stop past reached ih =>
-    exact (Moves.driveQuiet env ih.within reached.logsEnded (FlowDriverState.waited_unawaited _ _ _ _) _).waits ih
   | give env reached ih =>
     exact (Moves.driveQuiet env ih.within reached.logsEnded (FlowDriverState.give_unawaited _) _).waits ih
   | cancelled env call reached ih =>
@@ -949,8 +947,6 @@ theorem Reachable.endsDecided {cfg : PipelineConfig} {began : PipelineState} {id
   | create env up reached _ ih =>
     intro apart; exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
   | wait env call key reached _ ih =>
-    intro apart; exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
-  | waited env call stop past reached ih =>
     intro apart; exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
   | give env reached ih =>
     intro apart; exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _

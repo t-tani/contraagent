@@ -1,8 +1,9 @@
 """Pipeline configuration: one TOML file.
 
     [defaults]              run-wide routing: agent, model, effort, credential, model_failover;
-                            max_passes; max_run_spend_usd; preflight; context_warn_pct; and the
-                            caps of flow code's notices, max_notices and max_notice_length
+                            max_passes; max_run_spend_usd; the run's deadline, deadline_s and
+                            deadline_from; preflight; context_warn_pct; and the caps of flow
+                            code's notices, max_notices and max_notice_length
     [defaults.claim_capacity]  how many running tasks may claim each name: a number, or a
                             table of what one needs of the host (`PerTask`)
     [[defaults.fallbacks]]  the failover chain every kind without its own shares
@@ -21,6 +22,7 @@ here and reachable through `PipelineConfig.raw`.
 from __future__ import annotations
 
 import difflib
+import math
 import re
 import string
 import tomllib
@@ -71,6 +73,8 @@ DEFAULTS_KEYS = (
     "worker",
     "max_passes",
     "max_run_spend_usd",
+    "deadline_s",
+    "deadline_from",
     "preflight",
     "claim_capacity",
     "context_warn_pct",
@@ -240,6 +244,14 @@ def _path_problem(path: str, *, pattern: bool) -> str:
 #: What a `context_warn_pct` that is not one says.
 WARN_PCT_RANGE = "is not a whole percent from 1 to 99"
 
+#: Where the run's deadline counts from (`Pipeline(deadline_from=)`): the start of each
+#: invocation, or the run's first start.
+DEADLINE_FROM = ("start", "first_start")
+
+#: What a `deadline_s` or a `deadline_from` that is not one says.
+DEADLINE_S_RANGE = "is not a finite number of seconds above 0"
+DEADLINE_FROM_RANGE = 'is not "start" or "first_start"'
+
 
 CORRECTIONS_RANGE = (
     f"is not a whole number from 0 to {MAX_CORRECTIONS_LIMIT} (contraagent docs contracts, Checked twice, by the same rules)"
@@ -279,6 +291,11 @@ def _is_whole_cap(value: object) -> bool:
 def _is_growth(value: object) -> bool:
     """A `max_turns_growth`: a number from 1 to `MAX_TURNS_GROWTH_LIMIT`."""
     return isinstance(value, (int, float)) and not isinstance(value, bool) and 1 <= value <= MAX_TURNS_GROWTH_LIMIT
+
+
+def is_deadline_s(value: object) -> bool:
+    """A run's `deadline_s`: a finite number of seconds above 0."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
 
 
 def _is_warn_pct(value: object) -> bool:
@@ -392,7 +409,8 @@ class PipelineConfig:
     def defaults(self, errors: list[str] | None = None) -> dict[str, Any]:
         """`[defaults]`: the run-wide routing default (agent, model, effort, credential,
         model_failover), `max_passes` (`Pipeline(max_passes=)`), `max_run_spend_usd` (the run
-        spend cap, `Pipeline(max_run_spend_usd=)`), `preflight`
+        spend cap, `Pipeline(max_run_spend_usd=)`), `deadline_s` and `deadline_from` (the run's
+        deadline, `Pipeline(deadline_s=, deadline_from=)`), `preflight`
         (`Pipeline(preflight=)`: `substitute`, `stop` or `off`), `context_warn_pct` (the warning
         of every kind with a `context_budget` and none of its own). Its failover chain,
         `[[defaults.fallbacks]]`, is read by `fallbacks()`. `max_notices` and `max_notice_length`:
@@ -420,6 +438,18 @@ class PipelineConfig:
                 out["max_run_spend_usd"] = value
             else:
                 _problem(errors, f"{self.source}: [defaults].max_run_spend_usd = {value!r} {SPEND_RANGE}")
+        if entry.get("deadline_s") is not None:
+            value = entry["deadline_s"]
+            if is_deadline_s(value):
+                out["deadline_s"] = value
+            else:
+                _problem(errors, f"{self.source}: [defaults].deadline_s = {value!r} {DEADLINE_S_RANGE}")
+        if entry.get("deadline_from") is not None:
+            value = entry["deadline_from"]
+            if value in DEADLINE_FROM:
+                out["deadline_from"] = value
+            else:
+                _problem(errors, f"{self.source}: [defaults].deadline_from = {value!r} {DEADLINE_FROM_RANGE}")
         if entry.get("context_warn_pct") is not None:
             value = entry["context_warn_pct"]
             if not _is_warn_pct(value):

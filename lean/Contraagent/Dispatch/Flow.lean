@@ -88,6 +88,12 @@ source (`decided`), and its flow code asks it again. As the queue starts a task,
 driver (`started`), which wakes each `Arrivals` that waits with a source of the task in the same
 way; when flow code asks again is not described.
 
+The driver gives the flow code every result, whatever it ended with: no result closes the flow
+call that waits for it (`give_calls`). A deferred result reaches the flow code as any other, past
+the run's grace window too, and the flow code decides what follows; the driver closes a flow call
+only when nothing will answer it (`closeStuck`), when flow code cancels its Task (`cancelled`) or
+when the run is over (`cancelRest`).
+
 Left out: a flow call's frontier and what reached it, which follow the callbacks of the
 event loop; whether a flow call is on record; the unawaited tasks; time boxes; the errors
 a flow call ends with; the value a wait gives, of a result or of an outcome; the value of each emitted row,
@@ -643,16 +649,6 @@ def nextRow (s : FlowDriverState) (call : FlowCallPath) (id : Nat) : FlowDriverS
           emittedRows := s.emittedRows.map fun r =>
             if r.id == id then (r.next (s.rowsGiven r.key) (s.isDone r.key)).1 else r },
         (rows.next (s.rowsGiven rows.key) (s.isDone rows.key)).2)
-
-/-- A wait of the flow call `call` got a result that ended in `stop` (`_waiting`). `past`:
-the run is past its grace window. A deferred result past it cancels the flow call, which
-ends `closed`; whether it does. Else the flow code gets what `answer` makes of the
-result. -/
-def waited (s : FlowDriverState) (call : Option FlowCallPath) (stop : Stop) (past : Bool) : FlowDriverState × Bool :=
-  match call with
-  | some path =>
-    if stop == Stop.deferred && past then (s.setCall path fun c => { c with closing := true }, true) else (s, false)
-  | none => (s, false)
 
 /-- The queue finished a task (`follow_up`): the result is kept for the flow code. That of
 a skipped task whose key has a place on a resume (`replay`) is kept by that place. Every question
