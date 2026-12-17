@@ -1553,6 +1553,10 @@ export type components = {
             cost_unknown?: number;
             /** List Price Usd */
             list_price_usd?: number | null;
+            /** Billing */
+            billing?: ("metered" | "flat-rate") | null;
+            /** Billing From */
+            billing_from?: ("declared" | "agent") | null;
             usage?: components["schemas"]["TokenUsage"] | null;
             /** Other Models */
             other_models?: {

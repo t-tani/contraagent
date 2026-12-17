@@ -19,7 +19,7 @@ import {
   usageUnknown,
   usageUnknownWords,
 } from '../words/format.js';
-import { costMeaning, costText, costWords, listPriceFact, listPriceTip } from '../words/cost.js';
+import { billedText, billedWords, costMeaning, listPriceFact, listPriceTip } from '../words/cost.js';
 import {
   anyWorker,
   attemptLabel,
@@ -245,14 +245,14 @@ export function journalColumns(ctx: JournalColumnsContext): DataColumn<JournalRo
                   facts(
                     h.model || h.route || '—',
                     credentialLabel(h.credential) || '—',
-                    costText(h.cost_usd, h.cost_unknown),
+                    billedText([h], h.cost_usd, h.cost_unknown),
                     listPriceFact(h.list_price_usd),
                     stopLabel(h.stop),
                   ),
                 )
                 .join('\n')
             : '';
-        const cost = costWords(e.cost_usd, e.cost_unknown);
+        const cost = billedWords(hops, e.cost_usd, e.cost_unknown);
         // The cell is narrow: the list-price estimate goes in the tip, how many sessions reported no cost on a line
         // under the cost.
         const listPrice = [listPriceFact(e.list_price_usd), listPriceTip(e.list_price_usd)];

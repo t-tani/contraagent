@@ -632,8 +632,8 @@ class StubAgent(Backend):
             context_window=reply.context_window,
             safety_stops=list(reply.safety_stops),
         )
-        if not is_metered(self, launch.credential, launch.model):
-            result.as_flat_rate()  # as the coding agent's own run does: no money spent
+        # As the coding agent's own run does: on a flat-rate login no money spent.
+        result.bill(is_metered(self, launch.credential, launch.model), declared=launch.credential.billing is not None)
         return result
 
 

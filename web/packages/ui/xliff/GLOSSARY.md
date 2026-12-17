@@ -144,6 +144,7 @@ wherever the UI shows a state or a count to the reader.
 | cost (USD, the money a session was charged, as the coding agent reports it; 0 on a subscription); Money charged to the identity: what the coding agent reports on an API key, 0 on a subscription (its tooltip) | 料金; 認証情報に課金された額: API キーではコーディングエージェントが報告した値、サブスクリプションでは 0 |
 | not reported (a cost no agent session reported); $1.20 \| 3 not reported (three sessions reported none) | 未報告（「不明」「未取得」と書かない）; $1.20 \| 未報告 3 |
 | at list price (the list-price estimate: what sessions on a subscription would cost at the coding agents' list prices, never a cost); $0.42 at list price | 定価換算（「見込み」は forecast の語。「推定料金」「コスト」と書かない）; 定価換算 $0.42 |
+| flat rate (in place of the cost of 0 of sessions on a subscription); Flat rate: a subscription, charged no money for each call, as declared in the config / as the coding agent judged from its host (its tooltip) | 定額（料金の欄で $0 の代わり。「定額プラン」と書かない）; 定額: サブスクリプションのため呼び出しごとの課金なし。設定ファイルで指定 / 定額: サブスクリプションのため呼び出しごとの課金なし。コーディングエージェントがホストの状態から判定（「設定」だけでは画面の設定パネルと紛れる） |
 | subscription (a flat-rate login: a plan of the coding agent's vendor, charged no money for each call) | サブスクリプション（「定額プラン」と書かない: 「プラン」は実行のプラン） |
 | tokens / input / output / cache read / cache write / API calls | トークン/入力/出力/キャッシュ読み込み/キャッシュ書き込み/API 呼び出し |
 | input of the first API call (`usage.resident`, a tooltip on an attempt's tokens) | 最初の API 呼び出しの入力 |

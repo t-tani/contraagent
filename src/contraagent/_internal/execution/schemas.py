@@ -308,6 +308,17 @@ class LaunchRow(RecordModel):
         description="on a flat-rate login, what the launch's rounds would cost at the coding agent's list prices, summed: "
         "its list-price estimate, never a cost (`cost_usd` is 0); null on a metered credential or when none was reported",
     )
+    billing: Literal["metered", "flat-rate"] | None = Field(
+        None,
+        description="how its credential is billed: `metered`, charged money for each call, or `flat-rate`, a login charged "
+        "no money for a call (`cost_usd` is 0); null when no backend judged it (a replayed launch), or when the attempt's "
+        "launches were billed apart (each of its journal row's hops holds its own)",
+    )
+    billing_from: Literal["declared", "agent"] | None = Field(
+        None,
+        description="where `billing` came from: `declared`, the credential's table, or `agent`, what the coding agent "
+        "tells from the host; null with `billing`",
+    )
     usage: LaunchUsage
     context_window: int | None
     context_pct: float | None

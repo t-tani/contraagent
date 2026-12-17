@@ -220,6 +220,12 @@ class Hop(RecordModel):
     #: on a flat-rate login (its rounds summed): its list-price estimate, never a cost
     #: (`LaunchResult.list_price_usd`). None on a metered credential, or when none was reported.
     list_price_usd: float | None = None
+    #: How the hop's credential is billed: `metered`, or `flat-rate`, a login whose `cost_usd` is
+    #: 0 (`LaunchResult.billing`); None when no backend judged it.
+    billing: Literal["metered", "flat-rate"] | None = None
+    #: Where `billing` came from: `declared`, the credential's table, or `agent`, what the coding
+    #: agent tells from the host (`LaunchResult.billing_from`).
+    billing_from: Literal["declared", "agent"] | None = None
     #: This hop's tokens (its rounds, and pool members tried on it, summed); None when it
     #: reported no API call. The attempt's `usage` is every hop's.
     usage: TokenUsage | None = None

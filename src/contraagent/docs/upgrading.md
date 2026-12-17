@@ -61,7 +61,9 @@ credential's table can say it instead, and what it says wins: `billing = "metere
 `billing = "flat-rate"` in `[credentials.<name>]`. Declare a key that a coding agent can take
 for a login as metered, or it costs 0 and no cap of money bounds it. For the host's own
 setup, give a table of `type = "ambient"` and name it as the kind's credential. A pool
-takes no `billing`, for each member says its own.
+takes no `billing`, for each member says its own. Each hop and launch row records its
+`billing` and where it came from, and the monitor shows the cost of a launch on a flat-rate
+login as flat rate, not as $0.
 
 | 0.14 | 0.15 |
 |---|---|

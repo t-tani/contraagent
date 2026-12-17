@@ -3716,6 +3716,19 @@
   <source>Money charged to the identity, on the day each attempt ended: what the coding agent reports on an API key, 0 on a subscription</source>
   <target>認証情報に課金された額（試行が終わった日に計上）: API キーではコーディングエージェントが報告した値、サブスクリプションでは 0</target>
 </trans-unit>
+<trans-unit id="s01e23f10efb1ccc7">
+  <source>Flat rate: a subscription, charged no money for each call, as declared in the config</source>
+  <target>定額: サブスクリプションのため呼び出しごとの課金なし。設定ファイルで指定</target>
+</trans-unit>
+<trans-unit id="s2ed2f2b1899c1e02">
+  <source>Flat rate: a subscription, charged no money for each call, as the coding agent judged from its host</source>
+  <target>定額: サブスクリプションのため呼び出しごとの課金なし。コーディングエージェントがホストの状態から判定</target>
+</trans-unit>
+<trans-unit id="s01f8a5285370d52c">
+  <source>flat rate</source>
+  <note from="lit-localize">A cost: the agent sessions ran on a subscription, charged no money for each call</note>
+  <target>定額</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

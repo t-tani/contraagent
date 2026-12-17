@@ -864,6 +864,7 @@ def test_a_kind_on_a_flat_rate_login_runs_under_every_money_cap_and_its_spend_st
     assert [(r.get("reserved"), r.get("charged")) for r in rows] == [(0.0, None), (None, 0.0)]
     (launched,) = [json.loads(line) for line in (report.run_dir / "launches.jsonl").read_text().splitlines()]
     assert (launched["cost_usd"], launched["list_price_usd"]) == (0.0, 2.0)
+    assert (launched["billing"], launched["billing_from"], row["hops"][0]["billing"]) == ("flat-rate", "agent", "flat-rate")
     assert Monitor(tmp_path / "runs").runs()[0]["list_price_usd"] == 2.0
 
 
@@ -881,6 +882,28 @@ def test_a_kind_whose_hops_are_metered_and_flat_rate_counts_only_the_metered_cos
     assert first == 0.5 and second is None
     (row,) = journal(report)
     assert (row["cost_usd"], row["list_price_usd"]) == (0.25, 0.75) and report.summary["run_spent_usd"] == 0.25
+
+
+def test_each_hop_its_launch_row_and_the_monitor_record_its_billing_and_where_it_came_from(tmp_path):
+    """A host declared metered fails over to a subscription that the coding agent takes for a
+    flat-rate login: each hop says which it was and whether a table declared it, and so do the
+    monitor's hops, so a cost of 0 shows why it is 0. The attempt's launch row, both hops
+    folded, says neither."""
+    stub = StubAgent({"count": [writes(None, stop=Stop.RATE_LIMITED, cost_usd=0.25), writes({"n": 1}, cost_usd=0.75)]})
+    config = {
+        "credentials": {"host": {"type": "ambient", "billing": "metered"}, **FLAT["credentials"]},
+        "defaults": {"credential": "host"},
+        "tasks": {"count": {"fallbacks": [{"agent": "claude", "model": "m", "credential": "plan"}]}},
+    }
+    report = pipeline(tmp_path, stub, config).run(lambda: count()("a"), run_id="r")
+    assert report.ok
+    billed = [("metered", "declared", 0.25), ("flat-rate", "agent", 0.0)]
+    (row,) = journal(report)
+    assert [(h["billing"], h["billing_from"], h["cost_usd"]) for h in row["hops"]] == billed
+    (launched,) = [json.loads(line) for line in (report.run_dir / "launches.jsonl").read_text().splitlines()]
+    assert (launched["billing"], launched["billing_from"], launched["cost_usd"]) == (None, None, 0.25)  # the attempt's, billed apart
+    (shown,) = Monitor(tmp_path / "runs").task_detail("r", row["key"])["rows"]
+    assert [(h["billing"], h["billing_from"], h["cost_usd"]) for h in shown["hops"]] == billed
 
 
 def test_a_kind_with_no_cost_cap_is_refused_under_a_run_spend_cap_on_a_metered_route(tmp_path):

@@ -214,8 +214,10 @@ def test_a_launch_on_a_key_costs_what_its_reader_reads_and_on_a_subscription_0_w
     on_key, limits = played(backend, fixture, Launch(prompt="p", label="t", model=model, credential=key, limits=capped), monkeypatch)
     assert (on_key.cost_usd is not None and on_key.cost_usd > 0) if reported else on_key.cost_usd is None
     assert on_key.list_price_usd is None and limits.max_budget_usd == 1.0
+    assert (on_key.billing, on_key.billing_from) == ("metered", "agent")
     on_login, limits = played(backend, fixture, Launch(prompt="p", label="t", model=model, credential=login, limits=capped), monkeypatch)
     assert on_login.cost_usd == 0.0 and on_login.list_price_usd == on_key.cost_usd  # the reported amount: an estimate
+    assert (on_login.billing, on_login.billing_from) == ("flat-rate", "agent")
     assert limits.max_budget_usd is None  # no cost cap holds on a login
     assert all(m.cost_usd == 0.0 for m in on_login.other_models.values())
 
@@ -270,9 +272,11 @@ def test_a_launch_costs_as_its_credential_s_declared_billing_says_whatever_the_a
     key = ApiKey(name="key", key="env:K", billing="flat-rate")
     on_key, limits = played(backend, fixture, Launch(prompt="p", label="t", model=model, credential=key, limits=capped), monkeypatch)
     assert on_key.cost_usd == 0.0 and on_key.list_price_usd and limits.max_budget_usd is None
+    assert (on_key.billing, on_key.billing_from) == ("flat-rate", "declared")
     login = Subscription(name="plan", billing="metered")
     on_login, limits = played(backend, fixture, Launch(prompt="p", label="t", model=model, credential=login, limits=capped), monkeypatch)
     assert on_login.cost_usd == on_key.list_price_usd and on_login.list_price_usd is None and limits.max_budget_usd == 1.0
+    assert (on_login.billing, on_login.billing_from) == ("metered", "declared")
 
 
 def test_the_caps_of_money_judge_a_route_by_its_credential_s_declared_billing(tmp_path):

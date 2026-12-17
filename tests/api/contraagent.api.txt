@@ -225,6 +225,8 @@ class Frame(RecordModel)
 
 class Hop(RecordModel)
     agent: str = ''
+    billing: Literal['metered', 'flat-rate'] | None = None
+    billing_from: Literal['declared', 'agent'] | None = None
     confinement: HopConfinement | None = None
     cost_unknown: int = 0
     cost_usd: float | None = None
@@ -1872,6 +1874,8 @@ class LaunchResult
         answer_rounds: int = 0,
         cost_unknown: int = 0,
         list_price_usd: float | None = None,
+        billing: Literal['metered', 'flat-rate'] | None = None,
+        billing_from: Literal['declared', 'agent'] | None = None,
     ) -> None
     agent: str = ''
     answer_rounds: int = 0
@@ -1880,6 +1884,9 @@ class LaunchResult
     argv: list[str] = field(default_factory=list)
     def as_dict(self) -> dict[str, Any]
     def as_flat_rate(self) -> None
+    def bill(self, metered: bool, declared: bool) -> None
+    billing: Literal['metered', 'flat-rate'] | None = None
+    billing_from: Literal['declared', 'agent'] | None = None
     cli_version: str = ''
     confinement: dict[str, Any] | None = None
     context_budget: int | None = None

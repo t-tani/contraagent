@@ -76,6 +76,10 @@ member is billed as its own table says. On the line of each kind under a cap of 
 `contraagent check` shows each credential of the kind's chain as metered or flat-rate, declared
 or as the coding agent tells. It warns there when a coding agent takes a credential for a
 flat-rate login from what it found on the host (`ambient`, or a key), and no table declares it.
+Each hop of the journal and each row of `launches.jsonl` records which its launch was, as
+`billing` (`metered` or `flat-rate`), and where that came from, as `billing_from` (`declared`,
+or `agent` when the coding agent told). The monitor shows the cost of a hop on a flat-rate
+login as flat rate, not as $0, so a wrong judgement does not read as a launch that spent nothing.
 
 `max_budget_usd` caps a launch's cost as the coding agent reports it: Claude Code enforces it
 itself; on omp, opencode and pi contraagent sums the cost the agent reports for each API

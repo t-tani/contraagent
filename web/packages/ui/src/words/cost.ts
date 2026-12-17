@@ -3,7 +3,8 @@
 // how many agent sessions reported no cost (`cost_unknown`). Such a cost is not known, never 0:
 // with any, the cost shown is a lower bound, and the count stands beside it. The list-price
 // estimate of the sessions on a subscription (`list_price_usd`) is never a cost: it stands
-// apart from it, in words of its own.
+// apart from it, in words of its own. A session on a subscription shows `flat rate` in place of
+// its cost of 0, so a cost of 0 that its billing explains reads apart from one that use explains.
 import { msg, str } from '@lit/localize';
 import { facts, usd } from './format.js';
 
@@ -69,3 +70,43 @@ export const listPriceTip = (v: number | null | undefined): string =>
   v === null || v === undefined
     ? ''
     : msg("At list price: what the agent sessions on a subscription would cost at the coding agents' list prices, not part of the cost");
+
+/** An agent session's cost and its billing, as a hop records them (`Hop.billing`, `Hop.billing_from`). */
+export interface Billed {
+  cost_usd?: number | null;
+  cost_unknown?: number | null;
+  billing?: 'metered' | 'flat-rate' | null;
+  billing_from?: 'declared' | 'agent' | null;
+}
+
+/** Whether every agent session of `hops` ran on a subscription: their cost is 0 by their billing. */
+export const allFlatRate = (hops: readonly Billed[]): boolean => hops.length > 0 && hops.every((h) => h.billing === 'flat-rate');
+
+/** The value in place of the cost of agent sessions on a subscription, which is 0. */
+export const flatRate = (): string =>
+  msg('flat rate', { desc: 'A cost: the agent sessions ran on a subscription, charged no money for each call' });
+
+/** What `flat rate` means and where each billing came from, for a tooltip: one line per source. */
+export function flatRateTip(hops: readonly Billed[]): string {
+  const from = new Set(hops.map((h) => h.billing_from ?? 'agent'));
+  return [
+    from.has('declared') ? msg('Flat rate: a subscription, charged no money for each call, as declared in the config') : '',
+    from.has('agent') ? msg('Flat rate: a subscription, charged no money for each call, as the coding agent judged from its host') : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** The cost of the agent sessions `hops` (`costWords`), or `flat rate` when every one ran on a subscription. */
+export const billedWords = (hops: readonly Billed[], cost: number | null | undefined, unknown: number | null | undefined = 0): CostWords =>
+  allFlatRate(hops) ? { value: flatRate(), rest: '', tip: flatRateTip(hops) } : costWords(cost, unknown);
+
+/** The cost of the agent sessions `hops` in one line (`costText`), or `flat rate` when every one ran on a subscription. */
+export function billedText(hops: readonly Billed[], cost: number | null | undefined, unknown: number | null | undefined = 0): string {
+  const w = billedWords(hops, cost, unknown);
+  return facts(w.value, w.rest);
+}
+
+/** The cost of the agent sessions `hops` as one fact of a line (`billedText`): '' for nothing to report. */
+export const billedFact = (hops: readonly Billed[], cost: number | null | undefined, unknown: number | null | undefined = 0): string =>
+  allFlatRate(hops) ? flatRate() : costFact(cost, unknown);

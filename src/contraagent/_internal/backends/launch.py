@@ -925,6 +925,24 @@ class LaunchResult:
     #: list-price estimate, never a cost (`cost_usd` is then 0) and counted by no cap. None on a
     #: metered credential, or when the coding agent reported none (`as_flat_rate`).
     list_price_usd: float | None = None
+    #: How the launch's credential is billed: `metered`, charged money for each call, or
+    #: `flat-rate`, a login charged no money for a call (`cost_usd` is then 0). None for a launch
+    #: whose backend judged nothing (a replayed one, or one its worker never returned), and for
+    #: launches folded together that were billed apart (`fold_spend`: a failover from a metered
+    #: hop to a flat-rate one, whose `Hop` each holds its own).
+    billing: Literal["metered", "flat-rate"] | None = None
+    #: Where `billing` came from: `declared`, the credential's table (`Credential.billing`), or
+    #: `agent`, what the coding agent tells from the host (`Backend.metered`); None with `billing`.
+    billing_from: Literal["declared", "agent"] | None = None
+
+    def bill(self, metered: bool, declared: bool) -> None:
+        """Record how the launch is billed (`billing`, `billing_from`), as its credential's table
+        declared it (`declared`) or else its coding agent told: on a flat-rate login (`metered`
+        False) also `as_flat_rate`."""
+        self.billing = "metered" if metered else "flat-rate"
+        self.billing_from = "declared" if declared else "agent"
+        if not metered:
+            self.as_flat_rate()
 
     def as_flat_rate(self) -> None:
         """Make this the result of a launch on a flat-rate login, which charges no money per
@@ -971,6 +989,8 @@ class LaunchResult:
             "cost_usd": self.cost_usd,
             "cost_unknown": self.cost_unknown,
             "list_price_usd": self.list_price_usd,
+            "billing": self.billing,
+            "billing_from": self.billing_from,
             "usage": self.usage.as_dict(),
             "context_window": self.context_window,
             "context_pct": self.context_pct,

@@ -109,6 +109,39 @@ describe('journalColumns', () => {
     );
   });
 
+  it('writes flat rate for an attempt whose sessions all ran on a subscription, and for such a hop, in place of $0', () => {
+    const flat = {
+      model: 'opus',
+      credential: 'plan',
+      cost_usd: 0,
+      billing: 'flat-rate',
+      billing_from: 'agent',
+      stop: 'completed',
+    } as const;
+    const rows = [
+      row('write-a', { cost_usd: 0, list_price_usd: 0.8, hops: [flat] }),
+      row('write-b', {
+        cost_usd: 0.5,
+        hops: [
+          { ...flat, stop: 'rate_limited' },
+          { model: 'gpt', credential: 'key', cost_usd: 0.5, billing: 'metered', billing_from: 'declared', stop: 'completed' },
+        ],
+      }),
+    ];
+    const cost = journalColumns({ run: 'r', outcomes: new Map(), journal: rows, rows }).find((c) => c.id === 'cost')!;
+    const cell = (r: JournalRow) => {
+      const box = document.createElement('div');
+      render(cost.cell(r, 0), box);
+      return box.querySelector('.cost')!;
+    };
+    const fromAgent = 'Flat rate: a subscription, charged no money for each call, as the coding agent judged from its host';
+    expect(cell(rows[0]!).textContent).toBe('flat rate');
+    expect(cell(rows[0]!).getAttribute('title')).toContain(fromAgent);
+    expect(cell(rows[0]!).getAttribute('title')).toContain('$0.800 at list price');
+    expect(cell(rows[1]!).textContent).toBe('$0.500');
+    expect(cell(rows[1]!).getAttribute('title')!.split('\n')[0]).toBe('opus | plan | flat rate | rate limited');
+  });
+
   it('names an identity every attempt shares once, in the header; the rows name it only when they differ', () => {
     const draw = (rows: JournalRow[]) => {
       const agent = journalColumns({ run: 'r', outcomes: new Map(), journal: rows, rows }).find((c) => c.id === 'agent')!;

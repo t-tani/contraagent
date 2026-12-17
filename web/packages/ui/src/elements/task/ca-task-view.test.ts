@@ -348,6 +348,48 @@ describe('ca-task-view', () => {
     el.remove();
   });
 
+  it('writes flat rate for the cost of sessions on a subscription: the task, each attempt and each hop, the source in the tooltip', async () => {
+    const flat = {
+      model: 'opus',
+      credential: 'plan',
+      cost_usd: 0,
+      billing: 'flat-rate',
+      billing_from: 'declared',
+      stop: 'completed',
+    } as const;
+    const metered = {
+      model: 'gpt',
+      credential: 'key',
+      cost_usd: 0.5,
+      billing: 'metered',
+      billing_from: 'agent',
+      stop: 'completed',
+    } as const;
+    const billed: TaskDetail = {
+      ...emptyDetail('write-a'),
+      rows: [
+        row('write-a', { stop: 'timeout', ok: false, attempt: 0, cost_usd: 0, list_price_usd: 0.8, hops: [{ ...flat, stop: 'timeout' }] }),
+        row('write-a', { attempt: 1, cost_usd: 0.5, hops: [{ ...flat, stop: 'rate_limited' }, metered] }),
+      ],
+    };
+    const { client } = fakeClient({ 'write-a': billed });
+    const el = await view({ client, taskKey: 'write-a', view: 'output' });
+    const fromConfig = 'Flat rate: a subscription, charged no money for each call, as declared in the config';
+    const chips = [...root(el).querySelectorAll('.runchip')];
+    expect(text(chips[0])).toContain('flat rate');
+    expect(chips[0]!.getAttribute('title')).toContain(fromConfig);
+    expect(text(chips[1])).toContain('$0.500');
+    // The task's cost holds a metered session: a cost, not flat rate.
+    expect(text(root(el).querySelector('.taskmeta'))).toContain('$0.500');
+    const cells = [...root(el).querySelectorAll('.pane tr')].map((tr) => [...tr.querySelectorAll('td')].map(text)).filter((r) => r.length);
+    const costs = cells.map((r) => r.find((v) => v === 'flat rate' || v.startsWith('$')));
+    // Attempt 1 (one hop, its own row only), attempt 2, then its two hops.
+    expect(costs).toEqual(['flat rate', '$0.500', 'flat rate', '$0.500']);
+    const flatCell = [...root(el).querySelectorAll('.pane td')].find((td) => text(td) === 'flat rate')!;
+    expect(flatCell.getAttribute('title')).toBe(fromConfig);
+    el.remove();
+  });
+
   it('switches its pane with the view: transcript, input, output, definition', async () => {
     const { client } = fakeClient({ 'review-a': review });
     const el = await view({ client, taskKey: 'review-a' });

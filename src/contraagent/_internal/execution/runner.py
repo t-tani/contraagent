@@ -296,6 +296,8 @@ def _hop(label: str, result: TaskResult, limits: Limits) -> Hop:
         cost_usd=o.cost_usd if o else None,
         cost_unknown=o.cost_unknown if o else 0,
         list_price_usd=o.list_price_usd if o else None,
+        billing=o.billing if o else None,
+        billing_from=o.billing_from if o else None,
         usage=hop_usage,
         other_models=dict(o.other_models) if o is not None else {},
     )

@@ -22,7 +22,7 @@ import { html, nothing, type TemplateResult } from 'lit';
 import { pill, type PillSpec } from '@contraagent/elements/primitives';
 import '@contraagent/elements/json-tree/define';
 import { facts, kindUnit, tokenCount } from '../../../words/format.js';
-import { costMeaning, costText, costTip } from '../../../words/cost.js';
+import { billedWords, costMeaning, type CostWords } from '../../../words/cost.js';
 import {
   anyWorker,
   attemptLabel,
@@ -236,7 +236,7 @@ function usageTable(c: TaskContext, rows: JournalRow[]) {
                 ? html`<td>${tokenCount(u.input)}</td><td>${tokenCount(u.output)}</td><td>${tokenCount(u.cache_read)}</td><td>${tokenCount(u.cache_creation)}</td><td>${u.calls}</td>`
                 : html`${dash}${dash}${dash}${dash}${dash}`
             }
-            <td title=${costTip(r.cost_usd, r.cost_unknown) || nothing}>${costText(r.cost_usd, r.cost_unknown)}</td><td class="l" title=${credentialTip(r.credential) || nothing}>${credentialLabel(r.credential) || '—'}</td>
+            ${costCell(billedWords(hops, r.cost_usd, r.cost_unknown))}<td class="l" title=${credentialTip(r.credential) || nothing}>${credentialLabel(r.credential) || '—'}</td>
             ${placed ? html`<td class="l">${workerLabel(r.worker)}</td>` : nothing}
             ${quota ? html`${reading(tryQuota(r, readings).start, r.credential)}${reading(tryQuota(r, readings).next, r.credential)}` : nothing}
           </tr>
@@ -246,7 +246,7 @@ function usageTable(c: TaskContext, rows: JournalRow[]) {
                   (h) => html`<tr class="hop">
                   <td class="l">${facts(h.model || h.route || '—', stopLabel(h.stop))}</td>
                   <td></td><td></td><td></td><td></td><td></td>
-                  <td title=${costTip(h.cost_usd, h.cost_unknown) || nothing}>${costText(h.cost_usd, h.cost_unknown)}</td><td class="l" title=${credentialTip(h.credential) || nothing}>${credentialLabel(h.credential) || '—'}</td>
+                  ${costCell(billedWords([h], h.cost_usd, h.cost_unknown))}<td class="l" title=${credentialTip(h.credential) || nothing}>${credentialLabel(h.credential) || '—'}</td>
                   ${placed ? html`<td class="l">${workerLabel(h.worker)}</td>` : nothing}
                   ${quota ? html`<td></td><td></td>` : nothing}
                 </tr>`,
@@ -256,6 +256,9 @@ function usageTable(c: TaskContext, rows: JournalRow[]) {
       })}
     </table></div>`;
 }
+
+/** A cost's cell: the cost in one line (`flat rate` on a subscription), and what it means in its tooltip. */
+const costCell = (w: CostWords) => html`<td title=${w.tip || nothing}>${facts(w.value, w.rest)}</td>`;
 
 /** Per launch a worker confined: its egress's counts, and the first requests it refused, one per line. */
 function confinementList(rows: JournalRow[]) {

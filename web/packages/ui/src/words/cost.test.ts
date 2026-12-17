@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { costFact, costText, costTip, costWords } from './cost.js';
+import { billedFact, billedText, billedWords, costFact, costText, costTip, costWords } from './cost.js';
 
 describe('cost', () => {
   it('writes a cost every session reported as it is, and nothing to report as —', () => {
@@ -28,5 +28,22 @@ describe('cost', () => {
     expect(costTip(1.2, 3)).toBe('Not reported: agent sessions that ended with no cost reported; the cost is the sum of the others');
     // A cost of 0 reported beside sessions that reported none is still a cost reported.
     expect(costText(0, 1)).toBe('$0 | 1 not reported');
+  });
+
+  it('writes the cost of sessions that all ran on a subscription as flat rate, with where the billing came from', () => {
+    const declared = { cost_usd: 0, billing: 'flat-rate', billing_from: 'declared' } as const;
+    const told = { cost_usd: 0, billing: 'flat-rate', billing_from: 'agent' } as const;
+    const metered = { cost_usd: 0, billing: 'metered', billing_from: 'agent' } as const;
+    const fromConfig = 'Flat rate: a subscription, charged no money for each call, as declared in the config';
+    const fromAgent = 'Flat rate: a subscription, charged no money for each call, as the coding agent judged from its host';
+    expect(billedWords([declared], 0)).toEqual({ value: 'flat rate', rest: '', tip: fromConfig });
+    expect(billedWords([told, declared], 0).tip).toBe(`${fromConfig}\n${fromAgent}`);
+    expect(billedFact([told], 0)).toBe('flat rate');
+    // A metered session's cost of 0 is a cost; so is a cost where one session was metered, or no hop records its billing.
+    expect(billedText([metered], 0)).toBe('$0');
+    expect(billedText([metered, told], 0.5)).toBe('$0.500');
+    expect(billedText([], 0)).toBe('$0');
+    expect(billedText([{ cost_usd: 0 }], 0)).toBe('$0');
+    expect(billedFact([], null)).toBe('');
   });
 });

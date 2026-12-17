@@ -3122,6 +3122,36 @@
             ],
             "title": "List Price Usd"
           },
+          "billing": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "metered",
+                  "flat-rate"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Billing"
+          },
+          "billing_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "declared",
+                  "agent"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Billing From"
+          },
           "usage": {
             "anyOf": [
               {

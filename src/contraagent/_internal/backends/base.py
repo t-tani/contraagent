@@ -421,7 +421,8 @@ class Backend(abc.ABC):
         """Run one launch to completion and return its LaunchResult (the template above). On a
         flat-rate login (as the credential's `billing` declares, else as `metered` tells) the
         launch runs under no cost cap, and costs 0: what its coding agent reported is its
-        list-price estimate (`LaunchResult.as_flat_rate`)."""
+        list-price estimate (`LaunchResult.as_flat_rate`). The result records which it was, and
+        whether declared (`LaunchResult.bill`)."""
         started_at = now_iso()
         t0 = time.monotonic()
         metered = is_metered(self, launch.credential, launch.model)
@@ -431,8 +432,7 @@ class Backend(abc.ABC):
         result = self._run(launch, started_at, t0)
         if reading is not None:
             result.quota.insert(0, reading)
-        if not metered:
-            result.as_flat_rate()
+        result.bill(metered, declared=launch.credential.billing is not None)
         return result
 
     def _run(self, launch: Launch, started_at: str, t0: float) -> LaunchResult:

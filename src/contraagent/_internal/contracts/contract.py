@@ -592,7 +592,8 @@ def fold_spend(total: LaunchResult | None, nxt: LaunchResult, *, resumed: bool =
     """Carry the spend, the web searches, the safety stops, the unread events, the unknown usage and a context warning from
     `total` into `nxt`, the launch after it; everything else is `nxt`'s, but for
     `context_window`: the window of the launch whose call is the peak context (the other
-    launch's when that one reports none on the same model).
+    launch's when that one reports none on the same model), and its billing, which stands only
+    while `total`'s is the same (`LaunchResult.billing`).
 
     `resumed`: `nxt` resumed `total`'s session (a correction round), else it is a session of its
     own (a failover hop, a pool member). The costs, the list-price estimates (and `other_models`) add up,
@@ -612,6 +613,8 @@ def fold_spend(total: LaunchResult | None, nxt: LaunchResult, *, resumed: bool =
     nxt.cost_usd, nxt.cost_unknown = both.cost, both.unknown
     if not (resumed and session_total and nxt.list_price_usd is not None):
         nxt.list_price_usd = add_estimates(total.list_price_usd, nxt.list_price_usd)
+    if (total.billing, total.billing_from) != (nxt.billing, nxt.billing_from):
+        nxt.billing = nxt.billing_from = None  # billed apart (a failover hop, a pool member): each hop holds its own
     if resumed and total.num_turns is not None:
         nxt.num_turns = total.num_turns + (nxt.num_turns or 0)
     if not (resumed and session_total and nxt.other_models):
