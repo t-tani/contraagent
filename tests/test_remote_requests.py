@@ -65,7 +65,7 @@ def test_the_run_records_a_request_as_the_session_it_sent_the_launch_as(tmp_path
     replies = Replies(launch)
     # what the agent names of itself is no part of a request: the run takes the launch's session
     got = replies({"op": "emit", "arguments": {"text": "a row"}, "session": "9.other", "attempt": 9})
-    assert got == {"text": "Emitted as row 0.", "error": False}
+    assert got == {"text": "Emitted as row 0.", "error": False, "seq": 0, "life": None, "handed": None}
     (row,) = emitted.rows_of(log, 0)
     assert (row.session, row.attempt) == ("0.abc", 0)
     assert replies({"op": "pending"}) == {"pending": True}
@@ -78,8 +78,22 @@ def test_the_run_records_a_request_as_the_session_it_sent_the_launch_as(tmp_path
 def test_a_reply_is_what_the_tool_answers_on_the_run_s_host(tmp_path: Path):
     launch, log, _ = _launch(tmp_path)
     local = mcp_server.Emitter.from_env({envvars.CALL: launch.env[envvars.CALL], envvars.SESSION: "0.abc", envvars.ATTEMPT: "0"})
-    assert Replies(launch)({"op": "emit", "arguments": {"txt": 1}}) == {"text": local.emit({"txt": 1}).text, "error": True}
+    refused = local.emit({"txt": 1})
+    assert Replies(launch)({"op": "emit", "arguments": {"txt": 1}}) == {
+        "text": refused.text,
+        "error": True,
+        "seq": refused.seq,
+        "life": refused.life,
+        "handed": refused.handed,
+    }
     assert emitted.rows_of(log, 0) == []  # a row that does not check is recorded by neither
+
+
+def test_a_relayed_answer_carries_the_row_s_number_the_life_and_the_answer_handed(monkeypatch: pytest.MonkeyPatch):
+    reply = {"text": "Asked.", "error": False, "seq": 3, "life": 1, "handed": '"yes"'}
+    monkeypatch.setattr(sockets, "ask", lambda path, request: reply)
+    answer = mcp_server.relayed("requests.sock", {"op": "ask"}, "The question was not asked", "ask")
+    assert (answer.text, answer.error, answer.seq, answer.life, answer.handed) == ("Asked.", False, 3, 1, '"yes"')
 
 
 def test_a_request_contraagent_does_not_take_is_refused_and_records_nothing(tmp_path: Path):

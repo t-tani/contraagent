@@ -7,8 +7,8 @@ a worker, the worker gives each launch a Unix socket of its own (`RequestSocket`
 launch sees it in the directory of its sockets, beside its egress's. Each connection to it is one
 request, one JSON object on a line (`platform.sockets`), and its reply:
 
-    {"op": "emit", "arguments": {...}}   the MCP tool `emit`     {"text": ..., "error": ...}
-    {"op": "ask", "arguments": {...}}    the MCP tool `ask`      {"text": ..., "error": ...}
+    {"op": "emit", "arguments": {...}}   the MCP tool `emit`     {"text": ..., "error": ..., "seq": ...}
+    {"op": "ask", "arguments": {...}}    the MCP tool `ask`      {"text": ..., "error": ..., "seq": ..., "life": ..., "handed": ...}
     {"op": "pending"}                    the notice hook         {"pending": true or false}
     {"op": "take", "point": "turn"}      `contraagent notice take` at a turn's end or "final"
                                                                  {"words": ...}
@@ -94,7 +94,7 @@ class Replies:
                 answer = server.asker.ask(arguments)
             else:
                 return {"text": f"{undone}: the task has no `{op}` tool.", "error": True}
-            return {"text": answer.text, "error": answer.error}
+            return {"text": answer.text, "error": answer.error, "seq": answer.seq, "life": answer.life, "handed": answer.handed}
         if op == "pending":
             if not self.notices or not self.session:
                 return {"pending": False}

@@ -415,3 +415,10 @@ def test_a_replace_refused_while_the_target_is_held_waits_for_its_close(tmp_path
 def test_an_absent_document_is_reported_at_once(tmp_path):
     with pytest.raises(FileNotFoundError):
         read_document(tmp_path / "d.json")
+
+
+def test_every_folder_and_log_a_run_writes_is_one_of_its_own_files():
+    """A working directory's comparison leaves out the run's own files (`layout.OWN`): a folder or
+    log the run writes that is missing there would be recorded as a change of the workspace when
+    the run directory is under it."""
+    assert set(layout.FOLDERS) | set(layout.TASK_LOGS) | set(layout.LOGS) | {layout.STREAMS} <= set(layout.OWN)

@@ -393,7 +393,18 @@ def relayed(path: str, request: dict[str, Any], undone: str, tool: str) -> Answe
     if "refused" in reply:
         why = reply["refused"]
         return Answer(f"{undone}: the run takes no more calls of this launch ({why}). Stop: your work on this task is over.", True)
-    return Answer(str(reply.get("text", "")), bool(reply.get("error")))
+    return Answer(
+        str(reply.get("text", "")),
+        bool(reply.get("error")),
+        seq=_whole(reply.get("seq")),
+        life=_whole(reply.get("life")),
+        handed=reply.get("handed") if isinstance(reply.get("handed"), str) else None,
+    )
+
+
+def _whole(value: object) -> int | None:
+    """`value` when the reply holds a whole number there, else None."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 class RequestError(Exception):

@@ -1,0 +1,1 @@
+A run whose directory is under the working directory no longer records its `remote/` folder, where a run on a worker keeps its records of the launches it sent, as a change of the workspace: the comparison of the working directory leaves it out with the run's other files.

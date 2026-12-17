@@ -108,7 +108,7 @@ LOGS = (JOURNAL, LAUNCHES, PLAN, FLOW_CALLS, DEFERRED, RESTS, SERVICES, SPEND, A
 
 #: Every entry of a run directory contraagent writes, and the pipeline's own folder: all
 #: of it but `out/`, the tasks' outputs.
-OWN = (RUN_INFO, *LOGS, CURSOR, TRENDS, STREAMS, NOTICES, EMITTED, CONTRACTS, DEFINITIONS, CALLS, INFLIGHT, PIPELINE)
+OWN = (RUN_INFO, *LOGS, CURSOR, TRENDS, STREAMS, NOTICES, EMITTED, CONTRACTS, DEFINITIONS, CALLS, INFLIGHT, REMOTE, PIPELINE)
 
 #: Names the host that drives a run in `run.json` (`host_id`); unset, the host name.
 HOST_ID_ENV = "CONTRAAGENT_HOST_ID"
