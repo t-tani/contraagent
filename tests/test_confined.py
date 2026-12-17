@@ -272,6 +272,16 @@ def test_a_canary_under_tmp_gives_no_outcome_and_says_why(tmp_path: Path):
     assert confine.unconfining(confine.CanaryFailed(1), hello) == "its canary gave no outcome; the worker's stderr says why"
 
 
+def test_a_worker_whose_python_is_under_tmp_does_not_confine_and_says_why(outside_tmp: Path):
+    records = outside_tmp / "records.json"
+    records.write_text("{}")
+    for own in (sys.prefix, Path(confine.__file__).parents[3]):  # a launch sees the worker's Python and contraagent
+        assert any(confine._under(p, confine.host_path(os.path.realpath(own))) for p in bwrap.host().system)
+    host = bwrap.Host((("usr",), ("tmp", "venv")), ())  # a worker's Python under /tmp, as `bwrap.host` finds it
+    ran = canary.run(outside_tmp, records, "/usr/bin/bwrap", host)
+    assert ran.outcomes == () and "its plan cannot be made: /tmp/venv and /tmp are placed so that a plan could show" in ran.note
+
+
 # --- a confined launch on a worker ---------------------------------------------------------------
 
 

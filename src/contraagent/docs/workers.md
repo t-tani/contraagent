@@ -124,7 +124,12 @@ runs a canary: a child started as a confined launch is, which tries what a confi
 refuses and what it allows. Its hello says that it confines only when each item gave what
 it should, and the run's refusal names the first item that did not. The worker's directory
 must not be under `/tmp`, as each launch sees a new `/tmp` of its own: set `XDG_CACHE_HOME`
-in its command when the cache of its user is there.
+in its command when the cache of its user is there. For the same reason, the worker's Python
+and the contraagent it runs must not be under `/tmp`: a launch sees them at their own path,
+where its new `/tmp` would hide them. The canary's plan then cannot be made, so the worker
+does not confine, and `contraagent check --workers` and the run's start say why, naming the
+two paths as placed so that a plan could show what it must not. Install them elsewhere, as
+`uv tool install` and a virtual environment in a project do.
 
 A confined launch runs in bubblewrap, in new namespaces, over an empty root. It sees the
 system directories of the worker's host, the worker's Python and contraagent, the coding
