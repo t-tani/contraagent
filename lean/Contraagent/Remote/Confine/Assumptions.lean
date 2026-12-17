@@ -15,9 +15,12 @@ design (H1 to H7 and H9; H8 is proved of the worker's check). None is an axiom: 
 * `BwrapMounts` (H5): bubblewrap makes the mounts it is given, and no other: each group of its
   mount arguments is one mount of the plan, in the plan's order (`/proc`, `/dev` and the links
   among them), and a mount of the kind shows the file the worker identified at its path of the
-  host: the worker opened a descriptor of it as it walked (`confined.hold`) and gives bubblewrap
-  the descriptor (`--ro-bind-fd`), so a rename on the host after the walk changes nothing the
-  launch sees. A directory it makes above a mount names the next name of each mount below it and
+  host: the worker opened a descriptor of it entry by entry from the root, through no link
+  (`confined.hold`), and gives bubblewrap that descriptor (`--ro-bind-fd`); a held descriptor is
+  of a regular file or a directory, never of a link, which bubblewrap would follow (the worker
+  refuses the launch otherwise), so a rename on the
+  host after that changes nothing the launch sees; and the identities the worker judges
+  (`file`) are those of the descriptors it opened at each step. A directory it makes above a mount names the next name of each mount below it and
   no other (`listing`), as `tests/test_confined.py` and the canary's item 17 check.
 * `WorkerAsInstalled` (H6): the worker that said hello runs the code as it was installed, so
   its hello says what its canary saw.
@@ -27,13 +30,15 @@ design (H1 to H7 and H9; H8 is proved of the worker's check). None is an axiom: 
 * `ShownApartByFile` (H8): no path the plan shows whole, and no directory above one but a hole's
   own hidden path, is a hidden path itself by its device and inode. This is no assumption: the
   worker's check (`apartByFile`, `confined.apart_by_file`) proves it of the identities it observed
-  (`apartByFile_apart`), and `file` is those identities.
+  (`apartByFile_apart`), and `file` is those identities: of each path the kind shows and each
+  directory above it, the device and inode of the descriptor the worker opened at that step as
+  it opened the path entry by entry from the root (`confined.hold`), the one it mounts (H5).
 * `NoHiddenAlias` (H9): no path the plan shows whole, and no directory above one, is the file of a
-  path in a hidden one, below it: an alias the host itself made, a bind mount or a hard link of
-  something in a hidden path placed outside any directory the worker walks. The worker compares
-  with the hidden paths themselves, not with what lies in them, and in a directory it walks it
-  shows no regular file with another name (`confined.assemble`, tested); the rest is a limit of
-  the confinement, beside H7.
+  path in a hidden one, below it. In a directory it walks, the worker shows no regular file with
+  another name and no mount's root (`confined.assemble`, tested), so no entry it shows from a walk
+  is such an alias; what H9 assumes is that the host made none outside every walked directory: a
+  bind mount or a hard link of something in a hidden path at a path `read` names, or in a
+  directory shown whole. A limit of the confinement, beside H7.
 -/
 
 namespace Contraagent
@@ -93,8 +98,9 @@ def ShownApartByFile (file : HostPath → Nat) (i : ConfineInput) : Prop :=
 
 /-- H9: no path the plan shows whole (a shared path or one of the launch's own), and no directory
 above one but a hole's own hidden path, is the file of a path in a hidden one, below it (`file`, its
-device and inode): no alias the host made of something in a hidden path, a bind mount or a hard
-link, lies outside the directories the worker walks. -/
+device and inode). Of an entry of a directory the worker walks, the worker makes it so (it shows no
+file with another name and no mount's root); what this assumes is that the host made no such alias
+outside every walked directory. -/
 def NoHiddenAlias (file : HostPath → Nat) (i : ConfineInput) : Prop :=
   ∀ s ∈ i.shared ++ i.own, ∀ a, a <+: s → ¬ (s ∈ i.holes ∧ a.length + 1 = s.length) → ∀ h ∈ i.hide, ∀ p, h <+: p → p ≠ h →
     file a ≠ file p

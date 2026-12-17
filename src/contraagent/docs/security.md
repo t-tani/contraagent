@@ -300,9 +300,10 @@ A confinement does not promise the rest:
   directory up to the path of the worker's `read` or `offer` that holds the path: the listing
   names only what lies on the way to what it is shown.
 - The worker compares each path a launch is shown, and each directory above it, with the hidden
-  paths themselves by device and inode, and shows no file with another name in a directory it
-  walks; an alias the host made elsewhere of something in a hidden path (a bind mount, or a hard
-  link in a directory shown whole) shows its content again.
+  paths themselves by device and inode, and shows no file with another name and no mount's root
+  in a directory it walks; an alias the host made of something in a hidden path outside every
+  directory the worker walks (a bind mount, or a hard link, at a path `read` names or in a
+  directory shown whole) shows its content again.
 - A value of the task call keeps a path in its place, not its owner: when a template keeps the
   work of different owners apart, the units come from the pipeline's own records, never from
   what an agent wrote.

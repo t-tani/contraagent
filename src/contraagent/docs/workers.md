@@ -254,15 +254,20 @@ paths by device and inode, and refuses the launch when one is a hidden path unde
 a hard link or a bind mount at a path the kind shows, or another spelling on a file system that
 folds case. It opens each path the kind shows as it finds it, and bubblewrap mounts what it
 opened (`--ro-bind-fd`, which needs bubblewrap 0.9; the canary checks it), so a rename on the
-host after that changes nothing the launch sees. In a directory it shows entry by entry, the
-worker shows no regular file that has another name, as it shows no symbolic link: a hard link
-there could name a hidden file.
+host after that changes nothing the launch sees: it opens each path entry by entry from the
+root, through no link, and judges the device and inode each step's descriptor gives. In a
+directory it shows entry by entry, the worker shows no symbolic link, no regular file that has
+another name, and no entry that is the root of a mount: a hard link or a bind mount there could
+name a hidden file or directory. This leaves out a file that is legitimately hard-linked too,
+such as a uv or pnpm environment that links its files from a shared cache: show the directory
+that holds it as a whole path of `read`, or as a hole, rather than in a directory the worker
+walks.
 
 The worker compares with the hidden paths themselves, not with what lies in them, and it does
 not look inside a directory it shows whole. So an alias that the host itself made of something
-in a hidden path shows its content again: a bind mount of a directory in a hidden one, or a
-hard link to a file in one, placed in a directory shown whole or outside any directory the
-worker walks. Keep such names out of what a kind shows.
+in a hidden path, outside every directory the worker walks, shows its content again: a bind
+mount of a directory in a hidden one, or a hard link to a file in one, at a path `read` names or
+inside a directory shown whole. Keep such names out of what a kind shows.
 
 Each path the kind shows is a mount, and bubblewrap takes a limited number of arguments: a kind
 that shows more than 2500 paths of the host (entries beside a hidden path included) is refused

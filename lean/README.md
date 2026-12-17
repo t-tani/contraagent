@@ -2310,7 +2310,8 @@ hypothesis of the theorems that need it (`Contraagent/Remote/Confine/Assumptions
 5. bubblewrap makes the mounts it is given and no other (`BwrapMounts`): `/proc`, `/dev` and
    the links are mounts of the plan, and the worker gives bubblewrap one group of mount
    arguments for each, in the plan's order. A path of the host the kind shows is mounted from
-   the descriptor the worker opened as it identified it (`--ro-bind-fd`), so a rename on the
+   the descriptor the worker opened as it identified it (`--ro-bind-fd`), never one of a link,
+   which bubblewrap would follow, so a rename on the
    host after the walk changes nothing the launch sees; the canary needs bubblewrap to take
    these. The arguments a plan becomes are tested (`tests/test_confined.py`), not proved.
 6. The worker that said hello runs the code as it was installed (`WorkerAsInstalled`, and `h6`
@@ -2325,14 +2326,15 @@ hypothesis of the theorems that need it (`Contraagent/Remote/Confine/Assumptions
    device and inode, but a hole's own hidden path (`ShownApartByFile`). This is proved, not
    assumed: the worker compares them before each launch, for the kind's paths through the
    descriptors it mounts from (`apartByFile`, which `confined.apart_by_file` runs on the
-   identities it observed), and its clean answer gives H8 (`apartByFile_apart`). A bind mount, a
+   identities it observed: of each path the kind shows and each directory above it, the device
+   and inode of the descriptor it opened at that step, entry by entry from the root), and its clean answer gives H8 (`apartByFile_apart`). A bind mount, a
    file system that folds case or a rename after the walk that would show a hidden path refuses
    the launch.
 9. No path the plan shows whole, and no directory above one, is the file of a path in a hidden
-   one, below it (`NoHiddenAlias`): an alias the host itself made of something in a hidden path,
-   a bind mount or a hard link, outside the directories the worker walks. In a directory it
-   walks, the worker shows no regular file with another name (`confined.assemble`, tested);
-   nothing checks the rest, a limit beside H7.
+   one, below it (`NoHiddenAlias`). In a directory it walks, the worker shows no regular file
+   with another name and no mount's root (`confined.assemble`, tested); what is assumed is that
+   the host made no such alias, a bind mount or a hard link of something in a hidden path,
+   outside every walked directory. A limit beside H7.
 
 Outside the promises too, as the documentation says: what a launch can read, it can send to the
 model's provider and to a listed name; the credential a launch uses is readable inside it, and
