@@ -7,7 +7,6 @@ import { statusWord } from '@contraagent/elements/primitives';
 import { msg, str } from '@lit/localize';
 import { html, nothing } from 'lit';
 import { stopTone } from '../lib/tone.js';
-import { executorIcon } from '../words/executor.js';
 import {
   facts,
   fmtDur,
@@ -92,8 +91,9 @@ function identity(e: JournalRow, shared: string) {
   const tip = start ? msg(str`Usage at session start (account-wide): ${accountReading(start)}`) : '';
   const shown = start ? readingIn(start, ids) : '';
   const tips = [tip, ...ids.map(credentialTip)].filter(Boolean).join('\n');
-  if (shared) return start ? html`<span class="sub" title=${tips || nothing}><span class="q">${shown}</span></span>` : nothing;
-  return html`<span class="sub" title=${tips || nothing}>${ids.map((c) => credentialLabel(c)).join(' → ')}${start ? html` <span class="q">${shown}</span>` : nothing}</span>`;
+  // The usage readings are the tooltip's: the same account's on every row, which the overview sums up.
+  if (shared) return nothing;
+  return html`<span class="sub" title=${[shown, tips].filter(Boolean).join('\n') || nothing}>${ids.map((c) => credentialLabel(c)).join(' → ')}</span>`;
 }
 
 /**
@@ -133,7 +133,8 @@ export function journalColumns(ctx: JournalColumnsContext): DataColumn<JournalRo
     const n = laterTry(e);
     const later = n ? msg(str`Task done on attempt ${n}`) : '';
     const warned = e.context_warned ? contextWarnedText(e) : '';
-    if (!sw && !why && !later && !warned) return html`<span class="jdim">—</span>`;
+    // Nothing to say: the cell stays empty.
+    if (!sw && !why && !later && !warned) return nothing;
     return html`${sw ? html`<span class="nw" title=${msg('Model switch')}>${sw}</span><br />` : nothing}${why ? html`${why}<br />` : nothing}${
       later ? html`<span class="later">${later}</span>${warned ? html`<br />` : nothing}` : nothing
     }${
@@ -171,8 +172,7 @@ export function journalColumns(ctx: JournalColumnsContext): DataColumn<JournalRo
       text: (e) => e.key,
       cell: (e) => {
         const py = isPython(e);
-        return html`<span class="jmono" title=${e.key}>${executorIcon(py, py ? msg('Python task') : msg('Agent task'), '')}
-          ${kindUnit(e)}</span>`;
+        return html`<span class="jmono" title=${`${py ? msg('Python task') : msg('Agent task')}\n${e.key}`}>${kindUnit(e)}</span>`;
       },
     },
     {
@@ -185,16 +185,15 @@ export function journalColumns(ctx: JournalColumnsContext): DataColumn<JournalRo
         const numbered = ran && (tries.get(e.key)?.count ?? 1) > 1;
         const corrections = ran ? correctionsText(correctionCount(e)) : '';
         const played = ctx.replayMarks && e.replayed ? replayedLabel() : '';
-        return statusWord({
-          text: html`<span class="nw">${shortStop(e.stop)}</span>${
-            numbered || corrections || played
-              ? html`<span class="sub" title=${played ? replayedTip() : nothing}>${facts(numbered ? attemptLabel(e.attempt) : '', corrections, played)}</span>`
-              : nothing
-          }`,
-          tone: stopTone(e.stop),
-          cls: 'two',
-          title: e.stop,
-        });
+        const subs = [numbered ? attemptLabel(e.attempt) : '', corrections, played].filter(Boolean);
+        const text = html`<span class="nw">${shortStop(e.stop)}</span>${
+          subs.length
+            ? html`<span class="sub" title=${played ? replayedTip() : nothing}>${subs.map((x) => html`<span class="nw">${x}</span> `)}</span>`
+            : nothing
+        }`;
+        // An attempt that completed is most of a run: its word recedes, and the marks and colours are for the others.
+        if (e.stop === 'completed') return html`<span class="two quiet" title=${e.stop}>${text}</span>`;
+        return statusWord({ text, tone: stopTone(e.stop), cls: 'two', title: e.stop });
       },
     },
     {
@@ -208,13 +207,13 @@ export function journalColumns(ctx: JournalColumnsContext): DataColumn<JournalRo
             ? html`<span>${[e.agent, e.model].filter(Boolean).join(' / ') || '—'}</span>${identity(e, shared)}${
                 placed ? html`<span class="sub">${msg(str`Worker ${workers(e)}`)}</span>` : nothing
               }`
-            : '—'
+            : nothing
         }</span>`,
     },
     {
       id: 'tokens',
       header: msg('Tokens'),
-      tip: msg('Input / output | cache read / cache write'),
+      tip: msg('Input and output, summed over all attempts'),
       align: 'end',
       width: '92px',
       cell: (e) => {
@@ -223,11 +222,18 @@ export function journalColumns(ctx: JournalColumnsContext): DataColumn<JournalRo
           .filter(Boolean)
           .join('\n');
         const first = tip || nothing;
-        return html`<span class="two" title=${first}>${
-          u
-            ? html`<span>${tokenCount(u.input)} / ${tokenCount(u.output)}</span><span class="sub">${tokenCount(u.cache_read)} / ${tokenCount(u.cache_creation)}</span>`
-            : html`<span class="jdim">—</span>`
-        }</span>`;
+        // One figure, input and output; the cache and the first call's input on demand.
+        const detail = u
+          ? [
+              msg(str`Input ${tokenCount(u.input)}`),
+              msg(str`Output ${tokenCount(u.output)}`),
+              msg(str`Cache read ${tokenCount(u.cache_read)}`),
+              msg(str`Cache write ${tokenCount(u.cache_creation)}`),
+            ].join('\n')
+          : '';
+        const title = [detail, tip].filter(Boolean).join('\n\n') || first;
+        if (!isLaunched(e) || isPython(e)) return nothing;
+        return u ? html`<span title=${title}>${tokenCount((u.input ?? 0) + (u.output ?? 0))}</span>` : html`<span class="jdim">—</span>`;
       },
     },
     {
@@ -272,7 +278,7 @@ export function journalColumns(ctx: JournalColumnsContext): DataColumn<JournalRo
         return isLaunched(e)
           ? html`${fmtDur(e.wall_s)}<span class="jdur"><i class=${isBad(e) ? 'bad' : py ? '' : 'llm'}
               style="width:${Math.max(2, Math.round((100 * (e.wall_s || 0)) / maxWall))}%"></i></span>`
-          : '—';
+          : nothing;
       },
     },
     {

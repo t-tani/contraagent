@@ -182,6 +182,7 @@
   "description": "One line of `runs/<run>/deferred.jsonl`: a task the queue deferred, never launched;\nwhy in one line (`reason`) and as data (`cause`).",
   "properties": {
     "ts": {
+      "description": "when the queue deferred it, ISO 8601, to the millisecond (to the second in a row of an earlier release)",
       "title": "Ts",
       "type": "string"
     },

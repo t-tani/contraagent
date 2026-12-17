@@ -230,7 +230,7 @@ export class CaeStateGrid extends ChartElement {
 
   private tipBody(r: number, c: number): TemplateResult {
     const cell = this.cells[r]?.[c];
-    return html`<b>${this.y[r]} | ${this.x[c]}</b>
+    return html`<b>${this.y[r]}, ${this.x[c]}</b>
       <div class="row">${
         cell ? html`<i style="background: ${stateFill(cell.tone)}"></i><span>${cell.label}</span>` : html`<span>${this.words.none}</span>`
       }</div>

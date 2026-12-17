@@ -265,7 +265,7 @@ export class CaeTranscript extends LitElement {
         return html`<button type="button" class="stab ${i === shown ? 'sel' : ''}" title=${v?.tip || nothing} aria-pressed=${i === shown}
           @click=${() => this.pick(i)}>
           ${v ? html`<span class="mk ${v.tone === 'done' ? 'ok' : 'bad'}" aria-hidden="true">${v.tone === 'done' ? '✓' : '✕'}</span><span class="sr">${v.text}</span>` : nothing}${sec.title}
-          ${sec.facts?.length ? html` <span class="stab-m">${sec.facts.join(' | ')}</span>` : nothing}
+          ${sec.facts?.length ? html` <span class="stab-m">${sec.facts.join(', ')}</span>` : nothing}
           ${sec.active ? html`<span class="dot" data-tone="running"></span>` : nothing}
         </button>`;
       })}

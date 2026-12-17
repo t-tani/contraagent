@@ -136,7 +136,11 @@ def snapshot(source: DirectorySource, run: str, scan: Callable[[], dict[int, dic
     # backend is a library call (no child process to find; known only by marker).
     seen = {lc["key"] for lc in out["launches"]}
     remote = _remote(source, run)
-    for m in _inflight(source, run, info):
+    inflight = _inflight(source, run, info)
+    began = {m["key"]: m["started_at"] for m in inflight}
+    for lc in out["launches"]:
+        lc["started_at"] = began.get(lc["key"], "")
+    for m in inflight:
         if m.pop("executor") == "python":
             out["python_tasks"].append(m)
         elif m["key"] not in seen:
@@ -215,6 +219,7 @@ def _inflight(source: DirectorySource, run: str, info: dict) -> list[dict]:
                 "pid": pid,
                 "executor": m.get("executor") or "agent",
                 "age_s": round(now - started.timestamp()) if started else 0,
+                "started_at": str(m.get("started_at") or ""),
             }
         )
     return out

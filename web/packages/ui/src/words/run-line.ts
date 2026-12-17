@@ -2,6 +2,8 @@
 // list bar's count while a filter is on.
 import {
   deriveRun,
+  result,
+  type Plan,
   elapsedS,
   runAccounts,
   spendOf,
@@ -15,6 +17,19 @@ import { facts, fmtDur } from './format.js';
 import { costFact } from './cost.js';
 import { stateCount } from './outcome.js';
 import { accountsLine } from './quota.js';
+
+/** How a run that ended went, in a few words and no count: every task done, or which tasks were not. */
+export function endedWords(plan: Plan): string {
+  const r = result(plan);
+  if (r.failed) return msg('Tasks failed');
+  if (r.left) return msg('Tasks not done');
+  if (r.notStarted) return msg('Tasks not started');
+  return msg('All tasks done');
+}
+
+/** The run's state in a word, after its name in the header: running, or ended. */
+export const runState = (summary: RunSummary, alive: boolean): string =>
+  summary.running || alive ? msg('running') : msg('ended', { id: 'run-state-ended', desc: 'The run in the header: it is not running' });
 
 /** Each account's latest subscription reading, busiest weekly first: from the live journal once replayed, else the run list's. */
 export const runLineAccounts = (state: RunState, summary: RunSummary) => (state.ready ? runAccounts(state.journal) : (summary.quota ?? []));

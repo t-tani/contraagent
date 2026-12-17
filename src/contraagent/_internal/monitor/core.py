@@ -813,6 +813,7 @@ class Monitor:
                 d = deferred[r["key"]]
                 node["deferred"] = str(d.get("reason") or "")
                 node["deferred_cause"] = _deferral_cause(d.get("cause"))
+                node["deferred_at"] = str(d.get("ts") or "")
             if j:
                 node.update(
                     {

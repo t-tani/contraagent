@@ -87,7 +87,7 @@ describe('ca-pipeline-graph', () => {
     expect(g.querySelector('.node[data-id="kind:prepare"] .expected')).toBeNull();
     const root = el.shadowRoot!;
     expect(root.querySelector('.forecast')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
-      'Forecast: 3 more tasks | 30s of task time | Not in the plan yet: publish +1',
+      'Forecast: 3 more tasks, 30s of task time, Not in the plan yet: publish +1',
     );
     expect(root.querySelector('.unawaited')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('1 task not awaited report');
   });

@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from contraagent._internal.dispatch.records import Changes, DeferralCause, Executor, Frame, Hop, Played, SkippedHop
+from contraagent._internal.dispatch.records import Changes, DeferralCause, Executor, Frame, Hop, Played, Raised, SkippedHop
 
 #: The key prefix of a Python task (`Task.fn`): `python:<kind>` or `python:<kind>-<unit>`.
 PYTHON_KEY_PREFIX = "python:"
@@ -322,6 +322,8 @@ class TaskResult:
     `played`: the recording a replayed attempt played (`Played`); None for any other attempt.
     `question`: of a result with stop `asked`, the number of the question whose answer the attempt
     waits for; None for any other result.
+    `raised`: of a Python task whose function raised, the exception and the line of the
+    function it passed through last (`Raised`); None for any other result.
     `payload`: domain data a `ResultEnricher` attached; never read by this module.
     """
 
@@ -349,6 +351,7 @@ class TaskResult:
     max_corrections: int | None = None
     played: Played | None = None
     question: int | None = None
+    raised: Raised | None = None
 
     @classmethod
     def skipped(cls, task: Task) -> TaskResult:

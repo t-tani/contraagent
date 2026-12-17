@@ -71,15 +71,15 @@ function identityNamer(t: Trends): (credential?: string | null, account?: string
   return (credential, account) => {
     const c = credential ?? '';
     const name = credentialLabel(c) || c || '—';
-    return account && (accounts.get(c)?.size ?? 0) > 1 ? `${name} | ${accountLabel(account)}` : name;
+    return account && (accounts.get(c)?.size ?? 0) > 1 ? `${name} (${accountLabel(account)})` : name;
   };
 }
 
 type Words = ReturnType<typeof trendWords>;
 type Identity = ReturnType<typeof identityNamer>;
 
-/** Counts by kind in one line: `write 3 | review 1`. */
-const byKind = (counts: [string, number][]): string => counts.map(([k, n]) => `${k} ${n}`).join(' | ');
+/** Counts by kind in one line: `write 3, review 1`. */
+const byKind = (counts: [string, number][]): string => counts.map(([k, n]) => `${k} ${n}`).join(', ');
 
 /** Counts by kind, the largest first. */
 const largestFirst = (counts: Record<string, number>): [string, number][] => Object.entries(counts).sort((a, b) => b[1] - a[1]);
@@ -120,7 +120,7 @@ function totalTiles(t: Trends, w: Words): TrendSection {
           id: 'tokens',
           label: w.tokens,
           value: tokenCount(tokensOf(tot.tokens)),
-          sub: [[`${w.input} ${tokenCount(tot.tokens.input)} | ${w.output} ${tokenCount(tot.tokens.output)}`]],
+          sub: [[`${w.input} ${tokenCount(tot.tokens.input)}`, `${w.output} ${tokenCount(tot.tokens.output)}`]],
         },
         { id: 'time', label: w.time, value: fmtDur(tot.wall_s), sub: [] },
       ],

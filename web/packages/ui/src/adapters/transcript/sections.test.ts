@@ -41,7 +41,7 @@ describe('transcriptSections', () => {
 
   it('names each round as the reader counts them, with how it ended', () => {
     expect(sections.map((s) => [s.title, s.facts, s.verdict, s.active])).toEqual([
-      ['Attempt 1', ['sonnet-x'], { tone: 'failed', text: 'failed checks', tip: 'Output failed checks' }, false],
+      ['First round', ['sonnet-x'], { tone: 'failed', text: 'failed checks', tip: 'Output failed checks' }, false],
       ['Correction round 1', ['sonnet-x'], { tone: 'failed', text: 'failed', tip: 'tool crashed' }, true],
     ]);
     expect(sections[0]?.footer).toEqual({
@@ -73,5 +73,14 @@ describe('transcriptSections', () => {
       ['tool', ''],
     ]);
     expect(sections[1]?.items).toEqual([{ type: 'message', id: 'i1', text: 'fixed' }]);
+  });
+
+  it('names a path under the working directory of the session from there, the full path its tooltip', () => {
+    const [sec] = sectionsOf(
+      [launch('Do it.'), { type: 'tool_execution_start', tool: 'Read', cmd: '/w/out/a.json', intent: '', call: 'c' }],
+      [],
+    );
+    const call = sec!.items.find((i) => i.type === 'tool') as { summary: string; full?: string };
+    expect([call.summary, call.full]).toEqual(['out/a.json', '/w/out/a.json']);
   });
 });

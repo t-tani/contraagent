@@ -23,11 +23,11 @@ describe('cost', () => {
   });
 
   it('writes the cost reported and how many sessions reported none, the number first', () => {
-    expect(costText(1.2, 3)).toBe('$1.20 | 3 not reported');
+    expect(costText(1.2, 3)).toBe('$1.20, 3 not reported');
     expect(costWords(1.2, 3)).toMatchObject({ value: '$1.20', rest: '3 not reported' });
     expect(costTip(1.2, 3)).toBe('Not reported: agent sessions that ended with no cost reported; the cost is the sum of the others');
     // A cost of 0 reported beside sessions that reported none is still a cost reported.
-    expect(costText(0, 1)).toBe('$0 | 1 not reported');
+    expect(costText(0, 1)).toBe('$0, 1 not reported');
   });
 
   it('writes the cost of sessions that all ran on a subscription as flat rate, with where the billing came from', () => {

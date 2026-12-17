@@ -188,12 +188,12 @@ describe('trendSections', () => {
       ['writer', 1],
       ['triage', null],
     ]);
-    expect(text(kinds, columns)).toEqual(['$1.00 | 1 not reported', 'not reported']);
+    expect(text(kinds, columns)).toEqual(['$1.00, 1 not reported', 'not reported']);
     expect(columns.find((c) => c.id === 'cost')!.tip).toContain('Not reported');
     const runs = of('runs') as TableBody;
-    expect(text(runs.rows as BodyRow[], bodyColumns(runs))).toEqual(['$0.300 | 4 not reported', '$1.20']);
+    expect(text(runs.rows as BodyRow[], bodyColumns(runs))).toEqual(['$0.300, 4 not reported', '$1.20']);
     const models = of('models') as TableBody;
-    expect(text(models.rows as BodyRow[], bodyColumns(models))).toEqual(['$1.50 | 4 not reported']);
+    expect(text(models.rows as BodyRow[], bodyColumns(models))).toEqual(['$1.50, 4 not reported']);
     // Every session reported a cost: no mark, no tooltip.
     expect(bodyColumns(by('kinds') as TableBody).find((c) => c.id === 'cost')!.tip).toBeUndefined();
   });
@@ -207,7 +207,7 @@ describe('trendSections', () => {
   });
 
   it('draws utilization as fractions, a day with no reading empty, and run starts on a weekday grid', () => {
-    expect((by('usage') as LinesBody).series[0]).toMatchObject({ name: 'default | weekly', values: [0.9, null] });
+    expect((by('usage') as LinesBody).series[0]).toMatchObject({ name: 'default weekly', values: [0.9, null] });
     const h = by('starts') as HeatmapBody;
     expect(h.y[0]).toBe('Mon');
     expect(h.values[1]![10]).toBe(2);
@@ -225,8 +225,8 @@ describe('trendSections', () => {
     ];
     const s = trendSections({ ...TRENDS, quota, rests }, 'en');
     const names = (s.find((x) => x.id === 'usage')!.body as LinesBody).series.map((x) => x.name);
-    expect(names).toEqual(['sub | account aaaaaa | weekly', 'sub | account bbbbbb | weekly (opus)', 'other | 5-hour']);
-    expect((s.find((x) => x.id === 'rests')!.body as TableBody).rows[0]).toMatchObject({ identity: 'sub | account bbbbbb' });
+    expect(names).toEqual(['sub (account aaaaaa) weekly', 'sub (account bbbbbb) weekly (opus)', 'other 5-hour']);
+    expect((s.find((x) => x.id === 'rests')!.body as TableBody).rows[0]).toMatchObject({ identity: 'sub (account bbbbbb)' });
   });
 
   it('lists the safety stops after the denied tool calls, only when the period has any', () => {
@@ -242,7 +242,7 @@ describe('trendSections', () => {
     expect(body.columns.map((c) => c.label)).toEqual(['Stopped part', 'Model', 'Safety stops', 'Kinds']);
     expect(body.columns.find((c) => c.id === 'count')).toMatchObject({ bar: true, format: 'number' });
     expect(body.rows).toEqual([
-      { part: 'tool request', model: 'haiku', count: 3, kinds: 'writer 2 | triage 1' },
+      { part: 'tool request', model: 'haiku', count: 3, kinds: 'writer 2, triage 1' },
       { part: 'model response', model: '—', count: 1, kinds: 'writer 1' },
     ]);
     expect(by('safety-stops')).toBeUndefined();

@@ -138,7 +138,7 @@ The type and radius scale is the same in every theme: no theme sets it, and
 each step has a default. A `--ca-*` property on an ancestor changes a step for
 every element under it.
 
-The sizes are in `rem`: 12, 13, 14, 16, 20 and 28 pixels at the browser's
+The sizes are in `rem`: 12, 13, 14, 15, 17 and 20 pixels at the browser's
 default font size. They follow the font size a reader set in the browser, and
 the text scale of the operating system on a page that opts in with
 `<meta name="text-scale" content="scale">`. A page whose root font size is not

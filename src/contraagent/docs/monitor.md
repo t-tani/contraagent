@@ -18,16 +18,30 @@ does not grow with the runs it has shown, and of a large output file it holds on
 start it shows. For each run the monitor shows,
 live, one tab each:
 
-- **Overview**: in the order a reader checks a run: its state, problems with
-  their causes and outputs side by side, the tasks running at once (while it
-  runs), the scheduled tasks as a layered graph, totals (with what the run spent of its
-  [run spend cap](routing.md#budgets), from `spend.jsonl`, when it has one), then where the tokens,
+- **Overview**: in the order a reader checks a run: its state, and at most four
+  figures (how far it is, how long it took, what it cost, with what the run spent
+  of its [run spend cap](routing.md#budgets) from `spend.jsonl` when it has one,
+  and while it runs, the tasks running at once); its problems, one line each,
+  the first failure open as its case: its cause, the flow call or the later tasks
+  it stopped, and, for a Python task, the lines of its source around the line the
+  exception passed through (journal `raised`), or the last words of an agent
+  task's transcript; the tasks done after a retry, a correction or a model switch,
+  in one line that opens; then every task on one time axis, in the pipeline's
+  order under its kind, each attempt a bar, with a few words beside the bars for
+  what happened (failed attempts before the task was done, a model switch,
+  corrections, why a task waits; the detail in their tooltip) and the task's
+  time and cost. A problem's row shows its status; the list says why. The rows
+  of a kind with nothing to report fold into the kind's row. Under the tasks, on
+  their time axis, how many ran at once against the run's limit (`max_workers`,
+  and a kind's own `max_concurrent` where it held tasks back), how many a limit
+  held back, and the moments the queue left tasks not run (`deferred.jsonl`). A
+  switch beside the time axis draws the scheduled tasks as a layered graph in
+  its place. The breakdowns follow, closed under one heading: where the tokens,
   the cost and the subscription went (by kind, and each model's share of the
   agent sessions by cost, tokens, time or sessions; a failover's hops count on
   their own models), the [services](tasks.md#services-a-server-that-the-tasks-of-a-claim-share)
   of the run (each start with the task that started it, its address and its stop,
-  from `services.jsonl`), and a timeline. Each card is as wide as its content needs;
-  the graph, the totals and the timeline take the whole width;
+  from `services.jsonl`), and the process tree while the run runs;
 - **Tasks** and **History**: every task (`kind · unit`) with its status, and
   every finished attempt with its outcome (`journal.jsonl`). A task is one task
   key: each task of the plan (`plan.jsonl`) joined with its journal rows, so

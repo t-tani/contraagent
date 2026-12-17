@@ -21,7 +21,7 @@ describe('pipeline graph words', () => {
   it('counts the tasks done (done after retrying included), and skipped ones apart', () => {
     const c = counts({ total: 6, done: 4, skipped: 1, failed: 1 });
     expect(doneOf(c)).toBe('4 of 6 tasks done');
-    expect(stateCounts(c, false)).toBe('4 done | 1 failed | 1 skipped');
+    expect(stateCounts(c, false)).toBe('4 done, 1 failed, 1 skipped');
   });
 
   it('names a node’s exceptions, most severe first, with its flow calls that stopped with an error', () => {

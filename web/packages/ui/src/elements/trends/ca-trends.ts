@@ -106,7 +106,7 @@ export class CaTrends extends LitElement {
     const body = open ? this.trendPanels(shown, v?.panels ?? {}, false) : this.trends(shown);
     return html`<h2 class="sr">${trendsTitle()}</h2>
       ${this.controls()}
-      ${v?.error ? html`<p class="err" role="alert">${msg('No answer from the monitor')} | ${v.error.message}</p>` : nothing}
+      ${v?.error ? html`<p class="err" role="alert">${msg('No answer from the monitor')}: ${v.error.message}</p>` : nothing}
       ${
         tabs.length > 1
           ? html`${this.tabList(tabs, open)}<div role="tabpanel" id="trends-tabpanel" aria-labelledby=${`trends-tab-${tabs.indexOf(open)}`}>${body}</div>`

@@ -1,5 +1,6 @@
 // The look of `<cae-stat-tiles>`: figures in rows, a line between two of a
-// row, a value's lines beside it while they fit, neutral by default. A tile with a tone takes it on its value and on the
+// row, a value's lines beside it while they fit, neutral by default; or, compact,
+// the figures in lines of text. A tile with a tone takes it on its value and on the
 // mark before its label. The host is a container: fewer columns, and smaller
 // values, as it narrows.
 import { css } from 'lit';
@@ -28,4 +29,12 @@ export const statTilesStyles = css`
   .tile:has(.action):hover .label { color: var(--accent); }
   .tile[data-tone] .value, .tile[data-tone] .label::before { color: var(--tone); }
   .label[data-mark]::before { display: inline-block; }
+  /* compact: the tiles in lines of text, a tile's label, value and lines in one run that breaks between its parts,
+     the line between two tiles of a line kept */
+  :host([compact]) .tiles { --_gap: var(--cae-stat-tiles-gap, 24px); display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px var(--_gap); }
+  :host([compact]) :is(.tile, .body, .subs) { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
+  :host([compact]) .subs { flex: 0 1 auto; }
+  :host([compact]) .value { font-size: var(--font-size-sm); line-height: 1.5; letter-spacing: 0; }
+  :host([compact]) .sub:empty { display: none; }
+  :host([compact]) .sub:not(:empty) ~ .sub::before { content: '|'; content: '|' / ''; margin-inline-end: 6px; color: var(--text-muted); }
 `;

@@ -6,7 +6,6 @@ import { pill } from '@contraagent/elements/primitives';
 import { msg, str } from '@lit/localize';
 import { html, nothing } from 'lit';
 import { outcomeMark, outcomeTone } from '../lib/tone.js';
-import { executorIcon } from '../words/executor.js';
 import { facts, fmtDur, localTime, tokenCount } from '../words/format.js';
 import { costMeaning, costWords, listPriceFact, listPriceTip } from '../words/cost.js';
 import { cancelReason } from '../words/cancel.js';
@@ -19,9 +18,24 @@ import {
   passLabel,
   priorityText,
   priorityTip,
+  modelSwitch,
   taskStatusLabel,
   waitCause,
 } from '../words/index.js';
+import { correctionCount } from './filters.js';
+
+/**
+ * A task done after more than one try, in the words of its detail: corrections, a model switch
+ * ("Done after 1 correction", "Done after a model switch"); '' for a task done at once. A task
+ * done after failed attempts has its own outcome, `recovered`.
+ */
+function doneAfter(t: TaskRow): string {
+  const last = t.tries[t.tries.length - 1];
+  if (!last) return '';
+  const n = correctionCount(last);
+  if (n) return n === 1 ? msg('Done after 1 correction') : msg(str`Done after ${n} corrections`);
+  return modelSwitch(last.hops, null, last.skipped_hops) ? msg('Done after a model switch') : '';
+}
 
 export interface TaskColumnsContext {
   /** The run id: paths in a cause are shown relative to it. */
@@ -37,8 +51,6 @@ export interface TaskColumnsContext {
   /** The run's journal: tokens and cost per task, over all its attempts. */
   journal: readonly JournalRow[];
 }
-
-const none = () => msg('none', { id: 'none', desc: 'An empty value' });
 
 /** Why a task that never ran did not run (what stopped it, or the earlier tasks it waits for), or why a task was partly done; '' when unknown. */
 function cause(t: TaskRow, ctx: TaskColumnsContext): string {
@@ -63,9 +75,10 @@ export function taskColumns(ctx: TaskColumnsContext): DataColumn<TaskRow>[] {
   const ended = (t: TaskRow) => t.tries[t.tries.length - 1]?.ts;
   // The day is said where the rows ended on more than one: a run of one day shows the times alone (its day is in the overview).
   const days = new Set(ctx.rows.filter(ran).map((t) => new Date(ended(t) ?? '').toDateString())).size;
-  // Tokens and cost: 'none' for a task that never ran, '—' for one that reported none (a Python task).
+  // Tokens and cost: nothing for a task that never ran (its status says so) or a Python task (it has none),
+  // '—' for an agent task that reported none.
   const spent = (t: TaskRow, show: (s: Spend) => unknown) => {
-    if (!ran(t)) return html`<span class="jdim">${none()}</span>`;
+    if (!ran(t) || isPython(t)) return nothing;
     const s = spend.get(t.key);
     return s?.reported ? show(s) : html`<span class="jdim">—</span>`;
   };
@@ -80,8 +93,9 @@ export function taskColumns(ctx: TaskColumnsContext): DataColumn<TaskRow>[] {
       cell: (t) => {
         const py = isPython(t);
         const pass = t.pass !== null && (per.get(`${t.kind}|${t.unit}`) ?? 0) > 1 ? t.pass : null;
-        return html`<span class="grow jmono" title=${t.key}>
-          ${executorIcon(py, py ? msg('Python task') : msg('Agent task'))}${t.kind}
+        // Who executes it is its tooltip's: no sign of its own on every row.
+        return html`<span class="grow jmono" title=${`${py ? msg('Python task') : msg('Agent task')}\n${t.key}`}>
+          ${t.kind}
           ${t.unit ? html`<span class="jdim">· ${t.unit}</span>` : nothing}${pass !== null ? html`<span class="pass">${passLabel(pass)}</span>` : nothing}
           ${t.claims?.length ? html`<span class="jdim also" title=${locksNames(t.claims)}>${locksShort(t.claims)}</span>` : nothing}
           ${t.priority ? html`<span class="jdim also" title=${priorityTip()}>${priorityText(t.priority)}</span>` : nothing}
@@ -95,12 +109,27 @@ export function taskColumns(ctx: TaskColumnsContext): DataColumn<TaskRow>[] {
       cell: (t) => {
         const why = cause(t, ctx);
         const tip = t.outcome === 'waiting' && t.deferred ? deferredTip(t.deferredCause) || t.deferred : '';
-        return html`${pill({ text: taskStatusLabel(t.outcome, ctx.live && !t.deferred), tone: outcomeTone(t.outcome), mark: outcomeMark(t.outcome), title: t.last_stop })}${
-          why ? html`<span class="cause" title=${tip || nothing}>${why}</span>` : nothing
-        }`;
+        // A task done is most of a run: its word recedes, and the marks and colours are for the others.
+        // A task done after corrections or a model switch reads as one done after retrying does, which the overview counts with them.
+        const after = t.outcome === 'done' ? doneAfter(t) : '';
+        const word = after || taskStatusLabel(t.outcome, ctx.live && !t.deferred);
+        const shown = after ? 'recovered' : t.outcome;
+        const status =
+          shown === 'done'
+            ? html`<span class="quiet">${word}</span>`
+            : pill({ text: word, tone: outcomeTone(shown), mark: outcomeMark(shown), title: t.last_stop });
+        return html`${status}${why ? html`<span class="cause" title=${tip || nothing}>${why}</span>` : nothing}`;
       },
     },
-    { id: 'attempts', header: msg('Attempts'), tip: msg('Attempts that ran'), align: 'end', width: '64px', cell: (t) => t.tries.length },
+    // One attempt is the rule: the count only where there were more.
+    {
+      id: 'attempts',
+      header: msg('Attempts'),
+      tip: msg('Attempts that ran'),
+      align: 'end',
+      width: '64px',
+      cell: (t) => (t.tries.length > 1 ? t.tries.length : ''),
+    },
     {
       id: 'time',
       header: msg('Time'),
@@ -112,7 +141,7 @@ export function taskColumns(ctx: TaskColumnsContext): DataColumn<TaskRow>[] {
           ran(t)
             ? html`${fmtDur(t.wall_s)}<span class="jdur"><i class=${isPython(t) ? '' : 'llm'}
               style="width:${Math.max(4, Math.round((100 * t.wall_s) / maxWall))}%"></i></span>`
-            : html`<span class="jdim">${none()}</span><span class="jdur" style="visibility:hidden"></span>`
+            : html`<span class="jdur" style="visibility:hidden"></span>`
         }</span>`,
     },
     {
@@ -148,7 +177,7 @@ export function taskColumns(ctx: TaskColumnsContext): DataColumn<TaskRow>[] {
       tip: msg('Last attempt ended'),
       align: 'end',
       width: days > 1 ? '128px' : '72px',
-      cell: (t) => html`<span class="meta">${ran(t) ? localTime(ended(t), days > 1) : none()}</span>`,
+      cell: (t) => (ran(t) ? html`<span class="meta">${localTime(ended(t), days > 1)}</span>` : nothing),
     },
   ];
 }

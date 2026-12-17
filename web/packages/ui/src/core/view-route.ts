@@ -36,6 +36,8 @@ export interface ViewRoute {
   stop: string;
   /** tasks and journal tabs: a text filter. */
   q: string;
+  /** overview tab: what draws the run's tasks, the timeline (every try on a time axis) or the pipeline graph. */
+  chart: OverviewChart;
   /** overview tab: the pipeline graph's layer, its segments joined by `/` ('': the layer the graph opens on). */
   layer: string;
   /** overview tab: the unit highlighted in the pipeline graph. */
@@ -56,6 +58,9 @@ export interface ViewRoute {
 
 export type ViewRoutePatch = Partial<ViewRoute>;
 
+/** What draws a run's tasks on its overview: the timeline, or the pipeline graph. */
+export type OverviewChart = 'timeline' | 'graph';
+
 export const DEFAULT_VIEW_ROUTE: ViewRoute = {
   page: '',
   run: '',
@@ -67,6 +72,7 @@ export const DEFAULT_VIEW_ROUTE: ViewRoute = {
   kind: '',
   stop: '',
   q: '',
+  chart: 'timeline',
   layer: '',
   unit: '',
   sel: '',
@@ -108,6 +114,7 @@ export function parseViewRoute(search: string): ViewRoute {
     kind: p.get('kind') ?? '',
     stop: p.get('stop') ?? '',
     q: p.get('q') ?? '',
+    chart: p.get('chart') === 'graph' ? 'graph' : 'timeline',
     layer: p.get('layer') ?? '',
     unit: p.get('unit') ?? '',
     sel: p.get('sel') ?? '',
@@ -128,7 +135,7 @@ export function parseViewRoute(search: string): ViewRoute {
 const TAB_FIELDS: Partial<Record<Tab, readonly (keyof ViewRoute)[]>> = {
   stream: ['key', 'view', 'round'],
   definitions: ['def'],
-  overview: ['layer', 'unit', 'sel'],
+  overview: ['chart', 'layer', 'unit', 'sel'],
   tasks: ['kind', 'q'],
   journal: ['kind', 'stop', 'q'],
 };

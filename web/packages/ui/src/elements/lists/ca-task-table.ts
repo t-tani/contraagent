@@ -90,8 +90,7 @@ export class CaTaskTable extends LitElement {
     const rows =
       had && had.all === all && had.kind === this.kind && had.q === this.q ? had.rows : sortTasks(filterTasks(all, this.kind, this.q));
     this.shown = { all, kind: this.kind, q: this.q, rows };
-    if (!rows.length)
-      return html`<div class="blank"><span class="ic" aria-hidden="true">≡</span>${all.length ? msg('No tasks match the filter') : msg('No tasks')}</div>`;
+    if (!rows.length) return html`<div class="blank">${all.length ? msg('No tasks match the filter') : msg('No tasks')}</div>`;
     const columns = taskColumns({ run: this.run, live: this.live, outcomes: d?.outcomes ?? new Map(), all, rows, journal: this.journal });
     return html`<cae-data-table
       .columns=${columns}

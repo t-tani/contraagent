@@ -94,7 +94,7 @@ export function revealTab(root: ParentNode): void {
 }
 
 export const tabStyles = css`
-  nav { flex: none; display: flex; align-items: stretch; gap: 4px 16px; padding: 0 24px; border-bottom: 1px solid var(--line); }
+  nav { flex: none; display: flex; align-items: stretch; gap: 4px 16px; padding: 0 16px; border-bottom: 1px solid var(--line); }
   /* Scroll shades: a cover at each end of the tabs (moves with them) over a shade at each edge of the list (stays):
      the shade shows at an edge while more tabs lie past it. */
   .tabscroll { flex: 1 1 auto; min-width: 0; display: flex; overflow-x: auto; scrollbar-width: none;
@@ -106,32 +106,32 @@ export const tabStyles = css`
       radial-gradient(farthest-side at 100% 50%, var(--shade), transparent) right / 12px 100% no-repeat scroll; }
   /* an older Safari, which hides the bar this way only */
   .tabscroll::-webkit-scrollbar { display: none; }
-  .tabs { position: relative; flex: none; display: flex; gap: 22px; align-items: stretch; }
+  .tabs { position: relative; flex: none; display: flex; gap: 16px; align-items: stretch; }
   /* The line under the selected tab is its border, so it stays in forced colours. */
-  .tab { background: none; border: 0; padding: 11px 1px; color: var(--text-muted); cursor: pointer;
+  .tab { background: none; border: 0; padding: 7px 1px; color: var(--text-muted); cursor: pointer;
     font-weight: 500; white-space: nowrap; transition: color 0.15s; display: inline-flex; align-items: baseline; gap: 6px; }
   .tab:hover { color: var(--text-2); }
-  .tab.sel { color: var(--text); font-weight: 600; padding-block-end: 9px; border-block-end: 2px solid var(--accent); }
+  .tab.sel { color: var(--text); font-weight: 600; padding-block-end: 5px; border-block-end: 2px solid var(--accent); }
   /* The label keeps the width of its bold form, so the tabs do not move when the selection does. */
   .tab-label { display: inline-flex; flex-direction: column; }
   .tab-label::after { content: attr(data-label); content: attr(data-label) / ''; font-weight: 600; height: 0; overflow: hidden; visibility: hidden; }
   /* a count: a number after the name; the count of what runs now in its colour */
   .badge { font-size: var(--font-size-xs); font-weight: 500; color: var(--text-muted); font-variant-numeric: tabular-nums; }
   .badge[data-tone] { padding: 0 6px; border-radius: var(--radius-pill); background: var(--tone-bg); color: var(--tone); }
-  .tab-sep { width: 1px; background: var(--line2); margin: 10px 0; flex: none; }
+  .tab-sep { width: 1px; background: var(--line2); margin: 8px 0; flex: none; }
   .tab-ind { display: none; }
   /* Where the browser can tie one element's place to another's, the line slides from the tab left to the tab chosen. */
   @supports (anchor-name: --a) {
     @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-      .tab.sel { anchor-name: --ca-tab; padding-block-end: 11px; border-block-end: 0; }
+      .tab.sel { anchor-name: --ca-tab; padding-block-end: 7px; border-block-end: 0; }
       .tab-ind { display: block; position: absolute; bottom: 0; height: 2px; left: anchor(--ca-tab left); right: anchor(--ca-tab right);
         background: var(--accent); border-radius: 2px 2px 0 0; transition: left 0.22s var(--ease), right 0.22s var(--ease); }
     }
   }
   /* what the view filters by: at the end of the tabs' line; under the tabs in a narrow monitor */
-  .filter { flex: none; display: flex; gap: 8px; align-items: center; padding: 5px 0; }
-  .filter select, .filter input { height: 28px; background: var(--card); color: var(--text); border: 1px solid var(--line-field); border-radius: var(--radius-md);
-    padding: 0 8px; font: inherit; }
+  .filter { flex: none; display: flex; gap: 8px; align-items: center; padding: 4px 0; }
+  .filter select, .filter input { height: 24px; background: var(--card); color: var(--text); border: 1px solid var(--line-field); border-radius: var(--radius-md);
+    padding: 0 8px; font: inherit; font-size: var(--font-size-xs); }
   .filter input { width: 22ch; }
   .filter :is(input, select):focus-visible { outline-offset: 0; }
   .filter .meta { white-space: nowrap; }
@@ -139,14 +139,14 @@ export const tabStyles = css`
   @container ca-monitor (max-width: 900px) {
     nav { flex-wrap: wrap; }
     .tabscroll { flex-basis: 100%; }
-    .filter { flex: 1 1 100%; min-width: 0; border-top: 1px solid var(--line); margin: 0 -24px; padding: 8px 24px; }
+    .filter { flex: 1 1 100%; min-width: 0; border-top: 1px solid var(--line); margin: 0 -16px; padding: 6px 16px; }
     .filter select { flex: 0 1 auto; min-width: 0; }
     .filter input { flex: 1 1 0; min-width: 0; width: 0; }
   }
   @container ca-monitor (max-width: 760px) {
     nav { padding: 0 12px; }
     .tabs { gap: 18px; }
-    .filter { margin: 0 -12px; padding: 8px 12px; }
+    .filter { margin: 0 -12px; padding: 6px 12px; }
   }
   /* a touch screen: a field's text at 16px, so the browser does not zoom the page to it */
   @media (pointer: coarse) {

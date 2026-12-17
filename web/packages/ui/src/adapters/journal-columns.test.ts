@@ -43,7 +43,7 @@ describe('journalColumns', () => {
     const mark = cell(rows[0]!).querySelector('[data-tone="attention"]');
     expect(mark!.textContent.trim()).toBe('2 safety stops');
     expect(mark!.getAttribute('title')).toBe(
-      'A safety classifier stopped part of the agent session, and the session went on (safety_stops)\ntool request | haiku | WebFetch\nunrecognized',
+      'A safety classifier stopped part of the agent session, and the session went on (safety_stops)\ntool request, haiku, WebFetch\nunrecognized',
     );
     expect(cell(rows[1]!).textContent).not.toContain('safety');
   });
@@ -70,7 +70,7 @@ describe('journalColumns', () => {
     const part = cell(rows[0]!);
     expect([...part.querySelectorAll('span')].map((s) => s.textContent)).toEqual(['$0.500', '1 not reported']);
     expect(part.getAttribute('title')).toBe(
-      'opus | default | $0.500 | error\ngpt | default | not reported | done\nNot reported: agent sessions that ended with no cost reported; the cost is the sum of the others',
+      'opus, default, $0.500, error\ngpt, default, not reported, done\nNot reported: agent sessions that ended with no cost reported; the cost is the sum of the others',
     );
     expect(cell(rows[1]!).textContent).toBe('not reported');
     expect(cell(rows[2]!).textContent).toBe('$0.250');
@@ -101,7 +101,7 @@ describe('journalColumns', () => {
       "At list price: what the agent sessions on a subscription would cost at the coding agents' list prices, not part of the cost";
     expect(cell(rows[0]!).textContent).toBe('$0.500');
     expect(cell(rows[0]!).getAttribute('title')).toBe(
-      `opus | default | $0 | $0.800 at list price | error\ngpt | default | $0.500 | done\n$0.800 at list price\n${tip}`,
+      `opus, default, $0, $0.800 at list price, error\ngpt, default, $0.500, done\n$0.800 at list price\n${tip}`,
     );
     expect(cell(rows[1]!).textContent).toBe('$0');
     expect(cell(rows[1]!).getAttribute('title')).toBe(
@@ -139,7 +139,7 @@ describe('journalColumns', () => {
     expect(cell(rows[0]!).getAttribute('title')).toContain(fromAgent);
     expect(cell(rows[0]!).getAttribute('title')).toContain('$0.800 at list price');
     expect(cell(rows[1]!).textContent).toBe('$0.500');
-    expect(cell(rows[1]!).getAttribute('title')!.split('\n')[0]).toBe('opus | plan | flat rate | rate limited');
+    expect(cell(rows[1]!).getAttribute('title')!.split('\n')[0]).toBe('opus, plan, flat rate, rate limited');
   });
 
   it('names an identity every attempt shares once, in the header; the rows name it only when they differ', () => {
@@ -147,7 +147,7 @@ describe('journalColumns', () => {
       const agent = journalColumns({ run: 'r', outcomes: new Map(), journal: rows, rows }).find((c) => c.id === 'agent')!;
       const box = document.createElement('div');
       render(agent.cell(rows[0]!, 0), box);
-      return { agent, text: [...box.querySelectorAll('.two > span')].map((s) => s.textContent.trim()).join(' | ') };
+      return { agent, text: [...box.querySelectorAll('.two > span')].map((s) => s.textContent.trim()).join(', ') };
     };
     const same = draw([
       row('write-a', { agent: 'claude', credential: 'ambient' }),
@@ -158,7 +158,7 @@ describe('journalColumns', () => {
     expect(same.text).toBe('claude');
     const two = draw([row('write-a', { agent: 'claude', credential: 'ambient' }), row('write-b', { agent: 'claude', credential: 'work' })]);
     expect(two.agent.header).toBe('Agent, model, identity');
-    expect(two.text).toBe('claude | default');
+    expect(two.text).toBe('claude, default');
   });
 
   it('names the worker of each attempt only in a run where one ran on a worker, none for the run host', () => {
@@ -166,7 +166,7 @@ describe('journalColumns', () => {
       const agent = journalColumns({ run: 'r', outcomes: new Map(), journal: rows, rows }).find((c) => c.id === 'agent')!;
       const box = document.createElement('div');
       render(agent.cell(rows[at]!, at), box);
-      return [...box.querySelectorAll('.two > span')].map((s) => s.textContent.trim()).join(' | ');
+      return [...box.querySelectorAll('.two > span')].map((s) => s.textContent.trim()).join(', ');
     };
     const here = [row('write-a', { agent: 'claude', credential: 'ambient' })];
     expect(draw(here, 0)).toBe('claude');
@@ -174,8 +174,8 @@ describe('journalColumns', () => {
       row('write-a', { agent: 'claude', credential: 'ambient', worker: 'gpu', hops: [{ route: 'hop 1/1 claude', worker: 'gpu' }] }),
       row('write-b', { agent: 'claude', credential: 'ambient' }),
     ];
-    expect(draw(mixed, 0)).toBe('claude | Worker gpu');
-    expect(draw(mixed, 1)).toBe('claude | Worker none');
+    expect(draw(mixed, 0)).toBe('claude, Worker gpu');
+    expect(draw(mixed, 1)).toBe('claude, Worker none');
   });
 });
 

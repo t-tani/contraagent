@@ -60,4 +60,14 @@ describe('cae-stat-tiles', () => {
     await el.updateComplete;
     expect(el.shadowRoot!.querySelector<HTMLElement>('[part="tiles"]')!.getAttribute('style')).toContain('--cae-stat-tiles-columns:3');
   });
+
+  it('compact: says so on the host, and draws the same tiles and parts', async () => {
+    const { el, tile } = await mount();
+    el.compact = true;
+    await el.updateComplete;
+    expect(el.hasAttribute('compact')).toBe(true);
+    expect(el.shadowRoot!.querySelectorAll('[part~="tile"]')).toHaveLength(3);
+    expect(tile('jobs').querySelector('[part="value"] cae-count')).not.toBeNull();
+    expect(tile('failed').querySelector('a[part="action"]')).not.toBeNull();
+  });
 });

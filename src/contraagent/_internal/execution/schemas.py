@@ -48,6 +48,7 @@ from contraagent._internal.dispatch.records import (
     Hop,
     Played,
     QuotaReading,
+    Raised,
     RecordModel,
     RefusedRequest,
     SafetyStop,
@@ -76,7 +77,7 @@ class JournalRow(RecordModel):
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
 
-    ts: str
+    ts: str = Field(description="when the attempt ended, ISO 8601, to the millisecond (to the second in a row of an earlier release)")
     run_id: str = ""
     #: The label grouping runs (`Run(run_group=)`); the run id when none was given.
     run_group: str = ""
@@ -219,6 +220,12 @@ class JournalRow(RecordModel):
     #: that run's id. The row's stop is `skipped`, and its fingerprint and parts are those of
     #: that run's row, which matched. Empty for any other row.
     resumed_from: str = ""
+    raised: Raised | None = Field(
+        None,
+        description="of a Python task whose function raised: the exception's class and message, and the last line of the "
+        "function's body it passed through, in the function's source file as its kind's definition names it (`Raised`); "
+        "null for any other attempt, and in a row of a release before it was recorded",
+    )
 
 
 # --- launches --------------------------------------------------------------
@@ -408,7 +415,11 @@ class PlanRow(RecordModel):
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow", serialize_by_alias=True)
 
-    ts: str = Field("", description="when it was queued (absent for a node rebuilt from the journal)")
+    ts: str = Field(
+        "",
+        description="when it was queued, to the millisecond (to the second in a row of an earlier release); "
+        "absent for a node rebuilt from the journal",
+    )
     key: str
     kind: str
     unit: str = ""
@@ -448,10 +459,18 @@ class PlanRow(RecordModel):
         "",
         description="an implementation kind's base kind (`agent_task(implementations=)`), its group unless `groups` lists it; else empty",
     )
+    max_concurrent: int | None = Field(
+        None,
+        description="its kind's own cap of tasks running at once (`[tasks.<kind>] max_concurrent`), as the queue read it "
+        "when it accepted the task; absent when the kind has none, and in a row of a release before it was recorded",
+    )
 
     def to_dict(self) -> dict[str, Any]:
-        """The row as `plan.jsonl` records it: `base_kind`, `credential`, `cwd` and `input_files` only when set."""
+        """The row as `plan.jsonl` records it: `base_kind`, `credential`, `cwd`, `input_files` and `max_concurrent`
+        only when set."""
         unset = {name for name in ("base_kind", "credential", "cwd", "input_files") if not getattr(self, name)}
+        if self.max_concurrent is None:
+            unset.add("max_concurrent")
         return self.model_dump(mode="json", exclude=unset or None)
 
 
@@ -500,7 +519,7 @@ class DeferredRow(RecordModel):
     """One line of `runs/<run>/deferred.jsonl`: a task the queue deferred, never launched;
     why in one line (`reason`) and as data (`cause`)."""
 
-    ts: str
+    ts: str = Field(description="when the queue deferred it, ISO 8601, to the millisecond (to the second in a row of an earlier release)")
     key: str
     kind: str = ""
     unit: str = ""

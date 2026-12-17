@@ -481,6 +481,43 @@
       "title": "QuotaWindow",
       "type": "object"
     },
+    "Raised": {
+      "additionalProperties": true,
+      "description": "The exception a Python task's function raised in one attempt: its class (`type`, with\nits module unless a builtin) and message, and the last line of the function's own body\nthe exception passed through (`file`, `line`): the line that raised it, or the call that\nled to the line that did. `file` is the function's source file as its kind's definition\nnames it (relative to the run's working directory when under it); empty, with `line`\nNone, when no frame of the function is known (a function without source).",
+      "properties": {
+        "type": {
+          "title": "Type",
+          "type": "string"
+        },
+        "message": {
+          "default": "",
+          "title": "Message",
+          "type": "string"
+        },
+        "file": {
+          "default": "",
+          "title": "File",
+          "type": "string"
+        },
+        "line": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Line"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "Raised",
+      "type": "object"
+    },
     "RefusedRequest": {
       "description": "A request a confined launch's egress refused (`403`).",
       "properties": {
@@ -737,6 +774,7 @@
   "description": "One finished attempt. `key` is the stable `Task.key`, one task; `kind`\nand `unit` are its kind and unit; `executor` says who ran it; `stop` is\n`Stop.value` (or a Python task's completed/error).",
   "properties": {
     "ts": {
+      "description": "when the attempt ended, ISO 8601, to the millisecond (to the second in a row of an earlier release)",
       "title": "Ts",
       "type": "string"
     },
@@ -1141,6 +1179,18 @@
       "default": "",
       "title": "Resumed From",
       "type": "string"
+    },
+    "raised": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Raised"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "of a Python task whose function raised: the exception's class and message, and the last line of the function's body it passed through, in the function's source file as its kind's definition names it (`Raised`); null for any other attempt, and in a row of a release before it was recorded"
     }
   },
   "required": [

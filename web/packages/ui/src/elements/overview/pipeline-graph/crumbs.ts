@@ -104,6 +104,6 @@ export function forecastNote(plan: Plan, forecast: Forecast | null) {
   if (!forecastShown(forecast)) return nothing;
   const missing = notInPlanLine(notInPlan(forecast, plan));
   return html`<div class="forecast" title=${forecastTip(forecast)}><span class="expected-mark" aria-hidden="true"></span>${forecastLine(forecast)}${
-    missing ? html`<span class="sep" aria-hidden="true"> | </span>${missing}` : nothing
+    missing ? html`<span class="sep" aria-hidden="true">, </span>${missing}` : nothing
   }</div>`;
 }

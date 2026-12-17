@@ -65,12 +65,12 @@ describe('ca-task-table', () => {
     el.remove();
   });
 
-  it('a task that never ran: no attempts, "none" for its values, its status and cause in words', async () => {
+  it('a task that never ran: its status and cause in words, and no value: it has none', async () => {
     const { rows, el } = await table({ live: false });
     const z = byKey(rows, 'summarize-z');
     const cells = [...z.children].map(text);
-    // The status stands beside the task's name; the values follow it.
-    expect(cells.slice(2, 7)).toEqual(['0', 'none', 'none', 'none', 'none']);
+    // The status stands beside the task's name; the values follow it, empty.
+    expect(cells.slice(2, 7)).toEqual(['', '', '', '', '']);
     expect([text(z.querySelector('.pill')), text(z.querySelector('.cause'))]).toEqual(['not started', 'earlier task prepare · z failed']);
     const w = byKey(rows, 'write-a');
     // Waiting when the run ended: it did not run.

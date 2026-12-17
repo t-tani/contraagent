@@ -42,3 +42,8 @@ two tiles of a row (32px), in whose middle the line between them stands; the row
 too, 20px at most. Change the space with this property, not with `gap` on the `tiles` part: the line
 follows the property. The parts are `tiles`, `tile` (with `data-id` and `data-tone`),
 `label`, `value`, `sub` and `action` (the link over a tile).
+
+`compact` sets the tiles in lines of text, for a strip at the top of a page: each tile is its
+label, its value at the size of the text and its lines, in one run that breaks between them, and
+as many tiles stand in a line as fit it. The line between two tiles stays, the gap is 24px, and
+the parts are the same.

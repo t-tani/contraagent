@@ -72,7 +72,7 @@ its screenshot, fed with the same run.
 
 `<ca-monitor>`, the whole monitor (`monitor`): the run's header, its tabs, and the overview.
 
-![The monitor's overview of a finished run: 44 of 44 tasks done, no problems, all outputs passed, and the pipeline graph of a review loop](docs/images/monitor.webp)
+![The monitor's overview of a finished run: its state, 44 of 44 tasks done, its time and cost, no problems, and every task on one time axis with the tasks running at once under them](docs/images/monitor.webp)
 
 `<ca-pipeline-graph>` (`pipeline-graph`): the flow by function and loop, a mark per task.
 
@@ -98,7 +98,7 @@ its screenshot, fed with the same run.
 
 ![The task definitions of a run: each kind with its role or Python, its tasks and attempts; for review, its plugin directory, output and role file](docs/images/definitions.webp)
 
-`<ca-kpis>` (`kpis`): the run's totals. A tile that counts tasks or attempts is a link to them, and `no-highest-cost` leaves the kind with the highest cost out of the cost tile, for a page that shows the cost by kind beside it.
+`<ca-kpis>` (`kpis`): the run's totals. A tile that counts tasks or attempts is a link to them, and `no-highest-cost` leaves the kind with the highest cost out of the cost tile, for a page that shows the cost by kind beside it. `compact` sets the totals in lines of text.
 
 ![The totals of a run: tasks, attempts, cost, tokens, failed attempts, not started, agent session time, retries, corrections and model switches](docs/images/kpis.webp)
 

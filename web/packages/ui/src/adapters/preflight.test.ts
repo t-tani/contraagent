@@ -17,9 +17,9 @@ describe('preflightRows', () => {
       kept: [{ kind: 'summarize', agent: 'claude', model: 'opus', reason: 'no route answered' }],
     });
     expect(rows.map((r) => [r.label, r.text, r.tone])).toEqual([
-      ['No available model', 'summarize | claude / opus | no route answered', 'attention'],
-      ['Model replaced', 'review | claude / opus → claude / sonnet', 'attention'],
-      ['Unavailable', 'claude / opus | identity default | rate limited | kinds review and summarize', 'muted'],
+      ['No available model', 'summarize, claude / opus, no route answered', 'attention'],
+      ['Model replaced', 'review, claude / opus → claude / sonnet', 'attention'],
+      ['Unavailable', 'claude / opus, identity default, rate limited, kinds review and summarize', 'muted'],
     ]);
   });
   it('names the kinds that ended the run', () => {

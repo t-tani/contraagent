@@ -1,61 +1,88 @@
 import {
   deriveRun,
+  elapsedS,
   isPython,
   isRunLive,
   isRunPanel,
   typedBody,
   type TypedPanelBody,
   liveActivities,
-  progress,
   runAccounts,
   runRelative,
   spendOf,
-  type ContractRecord,
-  type ContractSpec,
+  type MonitorClient,
   type Problem,
   type Info,
-  type OutputTally,
   type RunState,
   type HostSummary,
   type RunSummary,
   type TaskOutcome,
 } from '@contraagent/api';
 import { localized, msg, str } from '@lit/localize';
-import { LitElement, css, html, nothing } from 'lit';
-import { customElement, property } from 'lit/decorators.js';
+import { LitElement, css, html, nothing, type PropertyValues, type TemplateResult } from 'lit';
+import { customElement, property, query, state } from 'lit/decorators.js';
 import { guard } from 'lit/directives/guard.js';
 import { repeat } from 'lit/directives/repeat.js';
 import { emit } from '../../core/events.js';
 import { getLocale } from '../../core/i18n.js';
-import { facts, kindUnit, localTime, sentence } from '../../words/format.js';
-import { notStartedCause, outcomeLabel, stateCount, stopLabel } from '../../words/index.js';
+import type { OverviewChart } from '../../core/view-route.js';
+import { facts, fmtDur, kindUnit, sentence } from '../../words/format.js';
+import { costText } from '../../words/cost.js';
+import { notStartedCause, outcomeLabel, stopLabel } from '../../words/index.js';
+import { runLimitLine } from '../../adapters/kpi-tiles.js';
+import { applyTranscriptEvents, emptyTranscript } from '../../adapters/transcript/index.js';
+import { stoppedAt } from '../../words/flow-calls.js';
+import { starts } from '@contraagent/elements';
 import { base } from '@contraagent/elements/styles';
 import { pill, statusWord } from '@contraagent/elements/primitives';
 import { outcomeTone } from '../../lib/tone.js';
-import { contractChip, formatOf } from '../shared/contract-parts.js';
 import { contractStatusLabel } from '../../words/contract.js';
+import { codeStrings } from '../../words/panels.js';
 import { taskChip } from '../shared/task-chip.js';
+import '@contraagent/elements/code/define';
+import '@contraagent/elements/count/define';
+import '@contraagent/elements/segmented/define';
 import '../lists/ca-proc-tree.js';
-import './ca-kpis.js';
 import './ca-spend-breakdown.js';
 import './ca-model-usage.js';
 import './ca-quota.js';
 import './ca-services.js';
 import './ca-pipeline-graph.js';
 import './ca-run-driver.js';
-import './ca-timeline.js';
-import './ca-workers.js';
+import './ca-waterfall.js';
+import { doneNotes, type CaWaterfall, type ProblemMark } from './ca-waterfall.js';
+import { waterfall } from '../../adapters/waterfall.js';
 
-/** Failed outputs listed on the overview; the rest are behind a link to the outputs tab. */
-const OUTPUTS_SHOWN = 5;
-/** The problems of each group shown (failed, not started, partly done); the rest are in the history. */
+/** The problems of each group listed (failed, not started, partly done); the rest are in the history. */
 const PROBLEMS_SHOWN = 5;
-/** The tasks done after a retry shown: they are done, so fewer. */
-const RECOVERED_SHOWN = 3;
-/** The later tasks a failure stopped, shown as chips beside it. */
+/** The later tasks a failure stopped, shown as chips in its case. */
 const STOPPED_SHOWN = 4;
+/** The lines of a transcript's last message shown in a failure's case. */
+const EXCERPT_LINES = 8;
+/** The widest overview of a phone, px, as the styles' narrow container query has it. */
+const NARROW_PX = 600;
 
-const CT_ORDER = ['invalid', 'refused', 'failed', 'running', 'pending', 'valid'] as const satisfies readonly (keyof OutputTally)[];
+/** What a failure's case quotes: the source of a Python task's function, or the end of an agent task's transcript. */
+type Excerpt =
+  | { kind: 'source'; code: string; start: number; path: string; mark: number | null }
+  | { kind: 'transcript'; text: string }
+  | { kind: 'none' };
+
+/** Where a Python task's last try raised: its function's file and line (journal `raised`); null for none. */
+function raisedAt(t: TaskOutcome): { file: string; line: number } | null {
+  const last = t.tries[t.tries.length - 1] ?? t.attempts[t.attempts.length - 1];
+  const r = last?.raised;
+  return r?.file && typeof r.line === 'number' ? { file: r.file, line: r.line } : null;
+}
+
+/** One problem as the list numbers it: the task, its group's word and tone, and, for a failure, the tasks it stopped. */
+interface Listed {
+  /** Its number, 0 when the problems need none. */
+  n: number;
+  task: TaskOutcome;
+  tone: 'failed' | 'attention';
+  stopped: TaskOutcome[];
+}
 
 /** A typed body in one line: its title, else its first tile's label and value; '' when it has neither. */
 function typedPeek(b: TypedPanelBody): string {
@@ -86,15 +113,35 @@ function peek(v: unknown): string {
   return Array.isArray(v) ? msg(str`${keys.length} items: ${names}`) : msg(str`${keys.length} keys: ${names}`);
 }
 
+/** A word of a command line as a shell reads it: quoted when it holds anything but plain characters. */
+const shellWord = (w: string): string => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replaceAll("'", `'\\''`)}'`);
+
+/** The last thing an agent said in a transcript, or the last error it got: its last lines; '' for none. */
+function lastWords(rounds: ReturnType<typeof emptyTranscript>['rounds']): string {
+  for (let r = rounds.length - 1; r >= 0; r--) {
+    const items = rounds[r]!.items;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i]!;
+      const text = it.type === 'message' ? it.text : it.type === 'event' ? facts(it.title, it.text) : '';
+      if (text.trim()) return text.trim().split('\n').slice(-EXCERPT_LINES).join('\n');
+    }
+  }
+  return '';
+}
+
 /**
- * The run on one page, in the order a reader checks it: whether it runs, what runs
- * now, the tasks with a problem (causes first) and the outputs; the pipeline graph
- * (every task, by layer of the flow) and the figures; where the tokens, the cost and
- * the subscription went, the process tree (while running), the resume cursor and the
- * pipeline's own panels; then a timeline. A card takes the width its content needs.
- * Sends `ca-open-task` and `ca-navigate`.
+ * The run on one page, in the order a reader checks it: the run's state and its
+ * figures, grouped by what they answer (how far, what it cost, its outputs, its
+ * agent sessions); the problems, one line each and numbered, the first failure
+ * open as its case (its cause, what it stopped, the source or the transcript's
+ * last words, where to go next), the tasks that recovered in one line; then
+ * every task on one time axis (`<ca-waterfall>`), the problems' numbers on their
+ * rows, or the pipeline graph in its place (`chart`); then where the tokens, the
+ * cost and the subscription went, the process tree (while running), the resume
+ * cursor and the pipeline's own panels. With `client`, a failure's case quotes
+ * the task's source or its transcript.
  *
- * @fires ca-navigate - `{tab, stop?}`: a link to another tab or a panel; `{layer, unit, sel}`: a layer of the pipeline graph, or what is selected in it
+ * @fires ca-navigate - `{tab, stop?}`: a link to another tab or a panel; `{chart}`: the timeline or the pipeline graph was chosen; `{layer, unit, sel}`: a layer of the pipeline graph, or what is selected in it
  * @fires ca-open-task - `{key, view?}`: a task with a problem, or the task that started a service, was clicked
  */
 @customElement('ca-overview')
@@ -103,53 +150,103 @@ export class CaOverview extends LitElement {
   static override styles = [
     base,
     css`
-      /* The overview is a column of bands. A band's cards take the width their content
-         needs: the state of the run (with the running tasks while none runs), the
-         problems and the outputs share a row; the breakdowns share two columns; only
-         what is wide by nature (the running tasks' cards, the pipeline graph, the
-         totals' tiles, the timeline) runs the whole width. */
       :host { display: block; container-type: inline-size; }
-      .ov { display: flex; flex-direction: column; gap: 16px; }
-      /* the cards of a row share its height: no card ends above its neighbours */
-      .band.status { display: grid; gap: 16px; align-items: stretch; }
-      .stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-      /* the state of the run heads the page: no card around it */
-      .stack > .panel:first-child { flex: 1; background: none; border: 0; padding: 4px 0; }
+      .ov { display: flex; flex-direction: column; gap: 14px; }
+      /* the run's state, its figures beside it, a group per question; the command line's button at the end */
+      .head { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px 32px; align-items: start; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+      .figs { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 0; }
+      .fig { min-width: 0; }
+      .fig dt { font-size: var(--font-size-xs); color: var(--text-muted); white-space: nowrap; }
+      .fig dt a { color: inherit; }
+      .fig dt a:hover { color: var(--accent); }
+      .fig dd { margin: 2px 0 0; color: var(--text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+      .fig dd b { font-size: var(--font-size-lg); font-weight: 650; color: var(--text); }
+      .fig dd .z, .fig dd .z b { color: var(--text-muted); font-weight: 400; }
+      .fig dd [data-tone='failed'] { color: var(--status-failed); }
+      .fig dd [data-tone='attention'] { color: var(--status-attention); }
+      .fig .sub { display: block; font-size: var(--font-size-xs); color: var(--text-muted); }
+      .pbar { display: flex; gap: 2px; width: 9rem; height: 4px; margin-top: 5px; }
+      .pbar i { border-radius: 1px; background: var(--track); }
+      .pbar i[data-tone='done'] { background: var(--status-done); }
+      .pbar i[data-tone='failed'] { background: var(--status-failed); }
+      .pbar i[data-tone='attention'] { background: var(--status-attention); }
+      .pbar i[data-tone='running'] { background: var(--status-running); }
+      button.cmd { justify-self: start; padding: 3px 10px; border-radius: var(--radius-md); border: 1px solid var(--line2); background: var(--panel); cursor: pointer;
+        font-size: var(--font-size-xs); white-space: nowrap; }
+      button.cmd:hover { border-color: var(--accent); }
+      /* wide: the state and the command line's button on the first line, the figures in one line under them */
+      @container (min-width: 600px) {
+        .head { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+        .head > .figs { grid-column: 1 / -1; }
+        .head > button.cmd { grid-area: 1 / 2; justify-self: end; }
+      }
+      /* the problems: a line each, open as a case; a number only where the rows need it */
+      .probs { display: flex; flex-direction: column; gap: 4px; font-size: var(--font-size-sm); }
+      .pl { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+      button.no { display: inline-grid; place-items: center; min-width: 1.5em; height: 1.5em; padding: 0 3px; border-radius: 999px; border: 1px solid var(--tone);
+        background: none; color: var(--tone); font-size: 11px; font-weight: 600; line-height: 1; cursor: pointer; flex: none; align-self: center; }
+      button.no:hover { background: var(--tone-bg); }
+      button.line { display: flex; align-items: baseline; gap: 10px; min-width: 0; padding: 2px 0; background: none; border: 0; cursor: pointer; text-align: start; color: inherit;
+        font: inherit; }
+      button.line .nm { font-family: var(--mono); font-size: var(--font-size-xs); color: var(--text); white-space: nowrap; }
+      button.line .why { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+      button.line:hover .nm { color: var(--accent); }
+      button.line .chev { color: var(--text-muted); display: inline-block; width: 10px; transition: transform 0.15s; flex: none; }
+      button.line[aria-expanded='true'] .chev { transform: rotate(90deg); }
+      .pl > .at, button.line .at { flex: none; font-family: var(--mono); font-size: var(--font-size-xs); color: var(--text-muted); white-space: nowrap; }
+      /* a case: its line, its cause, what it stopped, where to go; beside them on a wide screen, the source around the line it raised on */
+      .case { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px 24px; padding: 6px 12px 10px; border: 1px solid var(--line);
+        border-radius: var(--radius-lg); background: var(--panel); }
+      @container (min-width: 900px) { .case.quoted { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; } }
+      .cbody { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+      .case .cause { font-size: var(--font-size-md); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+      .case .eff { font-size: var(--font-size-xs); color: var(--text-2); overflow-wrap: anywhere; }
+      .case .chips { display: inline-flex; flex-wrap: wrap; gap: 4px; vertical-align: middle; }
+      .case .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 2px; font-size: var(--font-size-xs); }
+      /* the command line's button heads the page; on a phone, where the head has no room for it, it is the case's */
+      .case .acts button.cmd { display: none; }
+      .case blockquote { margin: 6px 0 0; padding: 6px 10px; border-left: 2px solid var(--line2); background: var(--well); font-size: var(--font-size-xs); white-space: pre-wrap;
+        overflow-wrap: anywhere; color: var(--text-2); max-height: 8rem; overflow: auto; }
+      .src { margin-top: 6px; min-width: 0; }
+      /* its lines only: the file is the case's place, and three lines need no tools */
+      .src cae-code { --cae-code-max-height: 16rem; --cae-code-mark: var(--status-failed); }
+      .src cae-code::part(header) { display: none; }
+      button.more-src { margin-top: 4px; padding: 0; border: 0; background: none; cursor: pointer; font: inherit; font-size: var(--font-size-xs); color: var(--text-muted); }
+      button.more-src:hover { color: var(--accent); text-decoration: underline; }
+      /* the tasks done after a retry, a correction or a model switch: one quiet line that opens */
+      .rec { font-size: var(--font-size-xs); color: var(--text-2); }
+      .rec .ok { color: var(--status-done); }
+      .rec ul { margin: 2px 0 4px; padding: 0 0 0 30px; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+      .rec li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+      .rec .nm { font-family: var(--mono); }
+      .rec .tag { color: var(--text-muted); }
+      .more { font-size: var(--font-size-xs); }
+      /* a link reads as text until the pointer is on it: colour is for a status */
+      a.lnk { color: var(--text-2); text-decoration: none; }
+      a.lnk:hover, a.lnk:focus-visible { color: var(--accent); text-decoration: underline; }
+      /* the breakdowns, closed under one heading */
+      details.parts-d > summary { cursor: pointer; font-size: var(--font-size-sm); font-weight: 600; color: var(--text-2); padding: 4px 0; }
+      details.parts-d > summary:hover { color: var(--accent); }
+      details.parts-d[open] > summary { margin-bottom: 8px; }
+      /* the tasks: the timeline, or the pipeline graph; the switch heads it */
+      .flow { min-width: 0; }
+      .flow cae-segmented { --cae-segmented-height: 22px; --cae-segmented-font-size: var(--font-size-xs); --cae-segmented-padding: 0 10px; }
+      .flow > cae-segmented { margin-bottom: 8px; }
       /* the breakdowns pair up, two to a row of one height; one alone (the last of an odd
          count, or the only one) takes the whole row */
-      .band.parts { display: grid; gap: 16px; align-items: stretch;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, max(440px, calc((100% - 16px) / 2))), 1fr)); }
+      .band.parts { grid-template-columns: repeat(auto-fit, minmax(min(100%, max(440px, calc((100% - 1px) / 2))), 1fr)); }
       @container (min-width: 896px) {
-        .band.parts > .panel:last-child:nth-child(odd) { grid-column: 1 / -1; }
+        .band.parts > :last-child:nth-child(odd) { grid-column: 1 / -1; }
       }
-      .stack { grid-area: stack; }
-      .problems { grid-area: problems; }
-      .outputs { grid-area: outputs; }
-      .row { grid-area: running; }
-      .band.status { grid-template-areas: 'stack' 'problems' 'outputs' 'running'; }
-      /* the state of the run over its problems and its outputs, which share a row */
-      @container (min-width: 760px) {
-        .band.status { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); grid-template-areas: 'stack stack' 'problems outputs' 'running running'; }
-      }
-      .ok { display: flex; align-items: baseline; gap: 6px; color: var(--text-2); }
-      .ok span[aria-hidden] { color: var(--status-done); }
-      /* a failed output, under the chip of its status: its task and what it is on one line, where under them */
-      .ofl { grid-template-columns: minmax(0, 1fr) auto; }
-      .ofl > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .ofl > .meta { overflow: hidden; text-overflow: ellipsis; }
-      .ofl > .meta:last-child { grid-column: 1 / -1; }
-      .ogroup + .ogroup, .ogroup + .ct-row { margin-top: 10px; }
-      /* a heading that is a link to its tab */
       h3 a.hl { color: inherit; text-decoration: none; }
       h3 a.hl:hover { color: var(--accent); text-decoration: underline; }
-      .ct-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
       .pcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 12px; }
       .pcard { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; align-items: start; padding: 12px 14px; border-radius: var(--radius-lg);
-        background: var(--raise); border: 1px solid var(--line); cursor: pointer; transition: border-color 0.15s, transform 0.15s;
+        background: var(--raise); border: 1px solid var(--line); cursor: pointer; transition: border-color 0.15s;
         text-align: left; color: inherit; font: inherit; width: 100%; min-width: 0; }
       .pcard > div { min-width: 0; }
       .pcard .meta { overflow-wrap: anywhere; }
-      .pcard:hover { border-color: var(--accent); transform: translateY(-1px); }
+      .pcard:hover { border-color: var(--accent); }
       .pc-ic { width: 34px; height: 34px; display: grid; place-items: center; border-radius: var(--radius-md); background: var(--well); color: var(--text-2); font-size: var(--font-size-lg); }
       .pc-peek { font-family: var(--mono); font-size: var(--font-size-xs); color: var(--text-2); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .pc-go { grid-column: 2; color: var(--accent); font-size: var(--font-size-xs); opacity: 0.8; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -158,24 +255,21 @@ export class CaOverview extends LitElement {
       .cu { display: grid; grid-template-columns: 90px 1fr 70px auto; gap: 8px; align-items: center; }
       .cu-bar { height: 5px; border-radius: 3px; background: var(--track); overflow: hidden; }
       .cu-bar i { display: block; height: 100%; background: var(--meter); }
-      /* one line each, the whole text in its tooltip: a long reason does not make the card taller */
-      .fl > div.meta { grid-column: 1 / 4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .ofl > .meta { white-space: nowrap; }
-      .stopped { grid-column: 1 / 4; color: var(--text-muted); font-size: var(--font-size-xs); display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-      .fl.muted .jstop, .fl.muted .fl-name { color: var(--text-2); font-weight: 500; }
-      /* the tasks done after retrying: a group of their own under a rule, after the problems */
-      .recovered { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
-      .more { font-size: var(--font-size-xs); margin: 6px 10px 0; }
-      /* nothing went wrong: one card, the run's, with a line for the problems and one for the outputs */
-      .band.status.clean { grid-template-areas: 'stack' 'running'; grid-template-columns: minmax(0, 1fr); }
-      .clean-lines { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 24px; }
-      .clean-out { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
-      .clean-out .ct-row { margin: 0; }
-      /* a phone: the cards closer together and tighter inside, so the state of the run, its problems and its outputs share the first screen */
-      @container (max-width: 480px) {
-        .ov, .band.status, .stack { gap: 10px; }
-        .panel { padding: 12px; }
-        .panel > h3 { margin-bottom: 6px; }
+      /* a phone: the figures two to a row, a problem's line wraps under its name, the button of the command line in the case only */
+      @container (max-width: 600px) {
+        .figs { gap: 8px 20px; }
+        .pbar { width: 6rem; }
+        .head > button.cmd { display: none; }
+        .pl { flex-wrap: wrap; align-items: start; }
+        button.line { flex: 1 1 0; flex-wrap: wrap; row-gap: 0; }
+        button.line .why { white-space: normal; flex-basis: 100%; overflow-wrap: anywhere; padding-inline-start: 20px; }
+        .case :is(.src, blockquote) { display: none; }
+        .case .acts button.cmd { display: inline-block; }
+        .panel, .hairline-grid > * { padding: 10px 12px; }
+      }
+      @media (forced-colors: active) {
+        .pbar { outline: 1px solid CanvasText; }
+        .pbar i[data-tone] { background: CanvasText; }
       }
     `,
   ];
@@ -185,7 +279,11 @@ export class CaOverview extends LitElement {
   /** The run's host (a hub). */
   @property({ attribute: false }) host: HostSummary | undefined;
   @property({ attribute: false }) info!: Info;
+  /** Where a failure's case reads the task's source or transcript; without it, the case quotes neither. */
+  @property({ attribute: false }) client: MonitorClient | null = null;
   @property() run = '';
+  /** What draws the run's tasks: the timeline or the pipeline graph (`ViewRoute.chart`). */
+  @property() chart: OverviewChart = 'timeline';
   /** The pipeline graph's layer (`ViewRoute.layer`). */
   @property() layer = '';
   /** The unit highlighted in the pipeline graph (`ViewRoute.unit`). */
@@ -193,8 +291,46 @@ export class CaOverview extends LitElement {
   /** What is selected in the pipeline graph (`ViewRoute.sel`). */
   @property() sel = '';
 
-  private go(tab: 'outputs' | 'procs' | `panel:${string}`): void {
-    emit(this, 'ca-navigate', { tab });
+  /** The problems whose case the reader opened or closed, by key: true open. The first failure is open until closed. */
+  @state() private cases = new Map<string, boolean>();
+  /** What each case quotes, by task key, once read. */
+  @state() private excerpts = new Map<string, Excerpt>();
+  /** The command line's button after a click: copied, or not. */
+  @state() private copied: '' | 'ok' | 'no' = '';
+  @query('ca-waterfall') private waterfall?: CaWaterfall | null;
+
+  private reading = new Set<string>();
+
+  /** A phone's width: the first failure's case is closed until opened, so the timeline starts on the first screen. */
+  @state() private narrow = false;
+  /** The tasks done after a retry, a correction or a model switch: their line is open. */
+  @state() private recOpen = false;
+  /** The problems whose source is shown whole, not only the lines around the line it raised on. */
+  @state() private fullSource = new Set<string>();
+  private readonly resized =
+    typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(([e]) => (this.narrow = (e?.contentRect.width ?? 1000) <= NARROW_PX));
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    this.resized?.observe(this);
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.resized?.disconnect();
+  }
+
+  protected override updated(changed: PropertyValues<this>): void {
+    if (changed.has('run') && changed.get('run') !== undefined) {
+      this.cases = new Map();
+      this.excerpts = new Map();
+    }
+    // A case that is open quotes its task once read.
+    for (const p of this.listed()) if (this.isOpen(p)) void this.read(p.task);
+  }
+
+  private go(tab: 'outputs' | 'procs' | 'journal' | `panel:${string}`, stop?: string): void {
+    emit(this, 'ca-navigate', { tab, ...(stop ? { stop } : {}) });
   }
 
   /** Open a task: a Python task has no transcript, so its output. */
@@ -202,72 +338,37 @@ export class CaOverview extends LitElement {
     emit(this, 'ca-open-task', { key: t.key, ...(isPython(t) ? { view: 'output' as const } : {}) });
   }
 
+  /** A link's click: no navigation of the page's own, then `go`. */
+  private nav(e: Event, go: () => void): void {
+    e.preventDefault();
+    go();
+  }
+
   override render() {
     const s = this.state;
     const live = isRunLive(s, this.summary);
     // A run's own views: a trends panel is computed over a period, not for this run (the Trends page).
     const panels = this.info.panels.filter(isRunPanel);
+    const listed = this.listed();
+    const parts = this.parts(live);
     return html`<div class="ov">
-      ${this.statusBand(live)}
-      <section class="panel enter">
-        <h3 title=${msg('Every task the run scheduled, by kind (plan.jsonl)')}>${msg('Pipeline')}
-          ${live ? html`<span class="r">${this.progressLine()}</span>` : nothing}</h3>
-        <ca-pipeline-graph .plan=${s.plan} .forecast=${s.forecast} .journal=${s.journal} .run=${this.run} .layer=${this.layer} .unit=${this.unit} .sel=${this.sel} ?live=${live}></ca-pipeline-graph>
+      ${this.head(live)}
+      ${this.problemList(listed)}
+      <section class="flow enter">
+        <h3 class="sr">${this.chart === 'graph' ? msg('Pipeline') : msg('Timeline')}</h3>
+        ${this.chart === 'graph' ? this.switch() : nothing}
+        ${
+          this.chart === 'graph'
+            ? html`<ca-pipeline-graph .plan=${s.plan} .forecast=${s.forecast} .journal=${s.journal} .run=${this.run} .layer=${this.layer} .unit=${this.unit} .sel=${this.sel} ?live=${live}></ca-pipeline-graph>`
+            : html`<ca-waterfall .journal=${s.journal} .plan=${s.plan} .procs=${s.procs} ?live=${live} .run=${this.run}
+                .marks=${new Map<string, ProblemMark>(listed.map((p) => [p.task.key, { n: p.n, tone: p.tone }]))}>${this.switch('corner')}</ca-waterfall>`
+        }
       </section>
-      <section class="panel enter">
-        <h3 title=${msg('Counted from every finished attempt (journal.jsonl)')}>${msg('Totals')}</h3>
-        <ca-kpis .journal=${s.journal} .plan=${s.plan} no-highest-cost></ca-kpis>
-      </section>
-      <div class="band parts">
-        ${
-          live
-            ? html`<section class="panel enter">
-              <h3><a class="hl" href="#" @click=${(e: Event) => this.nav(e, () => this.go('procs'))}>${msg('Process tree')}</a></h3>
-              <ca-proc-tree .procs=${s.procs}></ca-proc-tree>
-            </section>`
-            : nothing
-        }
-        ${
-          spendOf(s.journal)
-            ? html`<section class="panel enter">
-              <h3 title=${msg('As the coding agents report them; a session on a subscription costs 0')}>${msg('Tokens and cost by kind')}</h3>
-              <ca-spend-breakdown .journal=${s.journal}></ca-spend-breakdown>
-            </section>`
-            : nothing
-        }
-        ${
-          s.plan.models?.length
-            ? html`<section class="panel enter">
-              <h3 title=${msg('What the agent sessions spent on each model, each model of a model switch counted separately (Plan.models)')}>${msg('Models')}</h3>
-              <ca-model-usage .models=${s.plan.models}></ca-model-usage>
-            </section>`
-            : nothing
-        }
-        ${
-          runAccounts(s.journal).length || s.plan.rests?.length
-            ? html`<section class="panel enter">
-              <h3 title=${msg('Account-wide | first and last reading per account | read at each agent session start')}>${msg('Subscription usage')}</h3>
-              <ca-quota .journal=${s.journal} .caps=${s.plan.quota_caps ?? []} .rests=${s.plan.rests ?? []} .rule=${s.plan.quota_rule ?? ''} ?live=${live}></ca-quota>
-            </section>`
-            : nothing
-        }
-        ${
-          s.plan.services?.length
-            ? html`<section class="panel enter">
-              <h3 title=${msg('A long-lived helper that the tasks holding one lock share (services.jsonl)')}>${msg('Services')}</h3>
-              <ca-services .services=${s.plan.services} .nodes=${s.plan.nodes} ?live=${live}></ca-services>
-            </section>`
-            : nothing
-        }
-        ${
-          s.cursor
-            ? html`<section class="panel enter">
-              <h3 title=${msg('Stage and step per unit (CursorStore)')}>${msg('Resume cursor')}</h3>
-              ${guard([s.cursor, getLocale()], () => this.cursor())}
-            </section>`
-            : nothing
-        }
-      </div>
+      ${
+        parts.length
+          ? html`<details class="parts-d enter"><summary>${msg('Breakdowns')}</summary><div class="hairline-grid band parts">${parts}</div></details>`
+          : nothing
+      }
       ${
         panels.length
           ? html`<section class="panel enter views">
@@ -276,137 +377,365 @@ export class CaOverview extends LitElement {
           </section>`
           : nothing
       }
-      <section class="panel enter">
-        <h3>${msg('Timeline')}</h3>
-        <ca-timeline .journal=${s.journal} .plan=${s.plan} .procs=${s.procs} .live=${live} .run=${this.run}></ca-timeline>
-      </section>
     </div>`;
   }
 
-  /** The first band: the run's state, its problems and its outputs, and its running tasks while it is live. */
-  private statusBand(live: boolean) {
-    const s = this.state;
-    const busy = live ? liveActivities(s.procs).length : 0;
-    /** The run's limit (`run.json` `max_workers`); null when the run did not record one. */
-    const max = s.procs?.max_workers || null;
-    // Nothing went wrong: the run's card says so in a line each, and the problems and the outputs take no card of their own.
-    const clean = !this.hasProblems() && !this.badOutputs().length;
-    // Running tasks need the width of their cards; while none runs, one line under the run's state.
-    // A run that is over runs nothing: its state says so.
-    const running = live && busy > 0;
-    return html`<div class="band status ${clean ? 'clean' : ''}">
-        <div class="stack">
-          <section class="panel enter">
-            <h3 class="sr">${msg('Run')}</h3>
-            <ca-run-driver .procs=${s.procs} .summary=${this.summary} .plan=${s.plan} .host=${this.host}></ca-run-driver>
-            ${
-              clean
-                ? html`<div class="clean-lines">
-                  ${this.problems()}
-                  <div class="clean-out"><a class="hl" href="#" title=${msg('Checked files (OutputContract, InputContract)')}
-                    @click=${(e: Event) => this.nav(e, () => this.go('outputs'))}>${msg('Outputs')}</a>${this.outputs()}</div>
-                </div>`
-                : nothing
-            }
-          </section>
-          ${live && !running ? this.runningCard(live, busy, max) : nothing}
-        </div>
-        ${
-          clean
-            ? nothing
-            : html`<section class="panel enter problems">
-          <h3>${msg('Problems')}
-            <span class="r"><a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => emit(this, 'ca-navigate', { tab: 'journal', stop: 'bad' }))}>${msg('Failed attempts in history')}</a></span></h3>
-          ${this.problems()}
-        </section>
-        <section class="panel enter outputs">
-          <h3 title=${msg('Checked files (OutputContract, InputContract)')}><a class="hl" href="#" @click=${(e: Event) => this.nav(e, () => this.go('outputs'))}>${msg('Outputs')}</a></h3>
-          ${this.outputs()}
-        </section>`
-        }
-        ${running ? html`<div class="row">${this.runningCard(live, busy, max)}</div>` : nothing}
-      </div>`;
+  /** The switch between the timeline and the pipeline graph. */
+  private switch(slot?: string) {
+    return html`<cae-segmented slot=${slot ?? nothing} label=${msg('Tasks drawn as')} .value=${this.chart}
+      .options=${[
+        { value: 'timeline', label: msg('Timeline') },
+        { value: 'graph', label: msg('Graph') },
+      ]}
+      @cae-change=${(e: CustomEvent<{ value: string }>) => emit(this, 'ca-navigate', { chart: e.detail.value === 'graph' ? 'graph' : 'timeline' })}></cae-segmented>`;
   }
 
-  private runningCard(live: boolean, busy: number, max: number | null) {
-    return html`<section class="panel enter">
-      <h3 title=${msg('Limit: max_concurrent')}>${msg('Running tasks')}
-        ${live ? html`<span class="r">${max ? msg(str`${busy} of ${max} running at once`) : msg(str`${busy} running at once`)}</span>` : nothing}</h3>
-      ${busy ? html`<ca-workers .procs=${this.state.procs} .live=${live}></ca-workers>` : html`<div class="meta">${msg('No tasks running')}</div>`}
+  // ---- the head: the run's state, its figures by what they answer, its command line ----
+
+  private head(live: boolean) {
+    const s = this.state;
+    const argv = s.procs?.argv ?? [];
+    return html`<section class="head enter">
+      <h3 class="sr">${msg('Run')}</h3>
+      <ca-run-driver compact .procs=${s.procs} .summary=${this.summary} .plan=${s.plan} .host=${this.host}></ca-run-driver>
+      <dl class="figs">${this.progressFig()}${this.timeFig(live)}${this.costFig()}${live ? this.slotsFig() : nothing}</dl>
+      ${argv.length ? this.copyButton(argv) : nothing}
     </section>`;
   }
 
-  /** The checked files that are invalid or failed. */
-  private badOutputs(): [ContractRecord, ContractSpec][] {
-    return this.state.outputs.contracts
-      .flatMap((c) => (c.outputs ?? []).map((o): [ContractRecord, ContractSpec] => [c, o]))
-      .filter(([, o]) => o.status === 'invalid' || o.status === 'failed');
+  /** How far the run is: its finished tasks of all, and a bar of every task by how it is. */
+  private progressFig() {
+    const c = deriveRun(this.state.journal, this.state.plan).counts;
+    const seg: [number, string][] = [
+      [c.done + c.recovered + c.skipped + c.cancelled, 'done'],
+      [c.partial + c.not_started + c.asked, 'attention'],
+      [c.failed, 'failed'],
+      [c.running, 'running'],
+      [c.waiting, ''],
+    ];
+    return html`<div class="fig">
+      <dt>${msg('Progress')}</dt>
+      <dd><b>${c.finished}</b>/${c.total}
+        <span class="pbar" role="img" aria-label=${msg(str`${c.finished} of ${c.total} tasks done`)}>${seg
+          .filter(([n]) => n)
+          .map(([n, tone]) => html`<i style="flex:${n}" data-tone=${tone || nothing}></i>`)}</span></dd>
+    </div>`;
   }
 
-  /** Whether a task failed, did not start, is partly done or was done only after retrying. */
-  private hasProblems(): boolean {
-    const { failed, notStarted, partial, recovered } = deriveRun(this.state.journal, this.state.plan).problems;
-    return failed.length + notStarted.length + partial.length + recovered.length > 0;
-  }
-
-  // ---- contracts: the files tasks must leave behind (OutputContract) and read (InputContract) ----
-  private outputs() {
-    const { contracts, tally } = this.state.outputs;
-    if (!contracts.length) {
-      return html`<div class="meta">${msg('No output files')}</div>`;
+  /** How long the run took, or has run so far. */
+  private timeFig(live: boolean) {
+    const p = this.state.procs;
+    const started = Date.parse(p?.started_at ?? '');
+    if (live && !Number.isNaN(started)) {
+      return html`<div class="fig"><dt>${msg('Time')}</dt><dd><b><cae-elapsed .since=${starts.at(`ov:${p?.pid ?? ''}`, (Date.now() - started) / 1000)}></cae-elapsed></b></dd></div>`;
     }
-    // Only what went wrong with a file; tasks that never started are the problems section's.
-    const bad = this.badOutputs();
-    const shown = bad.slice(0, OUTPUTS_SHOWN);
-    // The rows shown sit under the chip of their status; the other statuses are a row of chips after them.
-    const groups = CT_ORDER.filter((k) => tally[k] && shown.some(([, o]) => o.status === k));
-    const chips = CT_ORDER.filter((k) => tally[k] && !groups.includes(k));
-    return html`${groups.map(
-      (k) => html`<div class="ogroup" role="group" aria-label=${contractStatusLabel(k)}>
-          <div class="ct-row">${contractChip(k, tally[k])}</div>
-          ${shown
-            .filter(([, o]) => o.status === k)
-            .map(
-              ([c, o]) => html`<button type="button" class="fl ofl" @click=${() => this.go('outputs')}>
-                <b class="jmono" title=${c.key}>${kindUnit({ kind: c.kind, unit: c.unit === c.key ? '' : c.unit })}</b>
-                <span class="meta">${formatOf(o)}</span>
-                <span class="meta" title=${runRelative(o.errors?.[0] || o.path, this.run)}>${runRelative(o.errors?.[0] || o.path, this.run)}</span>
-              </button>`,
-            )}
-        </div>`,
-    )}
+    const took = this.summary ? elapsedS(this.summary) : null;
+    return took == null ? nothing : html`<div class="fig"><dt>${msg('Time')}</dt><dd><b>${fmtDur(took)}</b></dd></div>`;
+  }
+
+  /** What the run cost, and what it spent of its run cost limit. */
+  private costFig() {
+    const sp = spendOf(this.state.journal);
+    const limit = this.state.plan.run_spend;
+    if (!sp && !limit) return nothing;
+    return html`<div class="fig">
+      <dt>${msg('Cost')}</dt>
+      <dd><b class=${sp?.cost ? '' : 'z'}>${costText(sp?.cost ?? 0, sp?.unknown ?? 0)}</b>
+        ${limit ? html`<span class="sub" data-tone=${limit.spent_usd >= limit.max_run_spend_usd ? 'attention' : nothing}>${runLimitLine(limit)}</span>` : nothing}</dd>
+    </div>`;
+  }
+
+  /** While the run lives: the tasks running now of the most it runs at once. */
+  private slotsFig() {
+    const busy = liveActivities(this.state.procs).length;
+    const max = this.state.procs?.max_workers || 0;
+    return html`<div class="fig">
+      <dt title=${msg('Limit: max_concurrent')}>${msg('Running at once')}</dt>
+      <dd><b class=${busy ? '' : 'z'}>${busy}</b>${max ? `/${max}` : ''}</dd>
+    </div>`;
+  }
+
+  private copyButton(argv: readonly string[]) {
+    const copy = async () => {
+      try {
+        await navigator.clipboard.writeText(argv.map(shellWord).join(' '));
+        this.copied = 'ok';
+      } catch {
+        this.copied = 'no';
+      }
+      setTimeout(() => (this.copied = ''), 2000);
+    };
+    return html`<button type="button" class="cmd" title=${argv.join(' ')} @click=${copy}>${
+      this.copied === 'ok' ? msg('Copied') : this.copied === 'no' ? msg('Not copied') : msg('Copy command line')
+    }</button>`;
+  }
+
+  // ---- the problems ----
+
+  /** The problems, numbered: the failed tasks, then those not started for a reason of their own, then the partly done; the first few of each. */
+  private listed(): Listed[] {
+    const { failed, notStarted, partial } = deriveRun(this.state.journal, this.state.plan).problems;
+    const out: Listed[] = [];
+    const add = (task: TaskOutcome, tone: Listed['tone'], stopped: TaskOutcome[] = []) =>
+      out.push({ n: out.length + 1, task, tone, stopped });
+    failed.slice(0, PROBLEMS_SHOWN).forEach((p: Problem) => add(p.task, 'failed', p.stopped));
+    notStarted.slice(0, PROBLEMS_SHOWN).forEach((t) => add(t, 'attention'));
+    partial.slice(0, PROBLEMS_SHOWN).forEach((t) => add(t, 'attention'));
+    // A number only where the reader needs it to find a problem's row: more than two, or two that ended alike.
+    const numbered = out.length > 2 || new Set(out.map((p) => p.task.outcome)).size < out.length;
+    return numbered ? out : out.map((p) => ({ ...p, n: 0 }));
+  }
+
+  /** A problem's case is open: as the reader left it, else open for the first failure only, on a screen wider than a phone's. */
+  private isOpen(p: Listed): boolean {
+    return this.cases.get(p.task.key) ?? (p.task.outcome === 'failed' && this.listed()[0]?.task.key === p.task.key && !this.narrow);
+  }
+
+  private problemList(listed: Listed[]) {
+    const { failed, notStarted, partial } = deriveRun(this.state.journal, this.state.plan).problems;
+    const rec = this.recoveredLine();
+    if (!listed.length && rec === nothing) return nothing;
+    return html`<section class="probs enter" aria-label=${msg('Problems')}>
+      ${repeat(
+        listed,
+        (p) => p.task.key,
+        (p) => this.problem(p),
+      )}
+      ${this.moreInHistory(failed.length, 'bad')}${this.moreInHistory(notStarted.length, 'invalid_input')}${this.moreInHistory(partial.length, 'partial')}
+      ${rec}
+    </section>`;
+  }
+
+  /**
+   * A problem: closed, one line (its number when the reader needs it to find its row, how it ended,
+   * its name, its cause); open, its case, whose head is that line without the cause, which the case says.
+   */
+  private problem(p: Listed) {
+    const t = p.task;
+    const open = this.isOpen(p);
+    const cause = this.cause(t);
+    const toggle = () => (this.cases = new Map(this.cases).set(t.key, !open));
+    const at = raisedAt(t);
+    const place = at
+      ? html`<span class="at" title=${runRelative(at.file, this.run)}>${at.file.slice(at.file.lastIndexOf('/') + 1)}:${at.line}</span>`
+      : nothing;
+    const no = p.n
+      ? html`<button type="button" class="no" data-tone=${p.tone} title=${msg('Show in timeline')} aria-label=${msg(str`Problem ${p.n}: show in timeline`)}
+          @click=${() => this.toRow(t.key)}>${p.n}</button>`
+      : nothing;
+    const line = html`<button type="button" class="line" aria-expanded=${open ? 'true' : 'false'} @click=${toggle}>
+        <span class="chev" aria-hidden="true">›</span>
+        ${statusWord({ text: outcomeLabel(t.outcome), tone: outcomeTone(t.outcome) })}
+        <span class="nm">${kindUnit(t)}</span>
+        ${open ? nothing : html`<span class="why" title=${cause}>${cause}${this.narrow ? html` ${place}` : nothing}</span>`}
+      </button>`;
+    if (!open) return html`<div class="prob"><div class="pl">${no}${line}${this.narrow ? nothing : place}</div></div>`;
+    return html`<div class="prob">${this.caseOf(p, cause, html`<div class="pl">${no}${line}${place}</div>`)}</div>`;
+  }
+
+  /** A problem's case: its line, then its cause, what it stopped and where to go, in three lines; beside them the source around the line it raised on, or the transcript's last words. */
+  private caseOf(p: Listed, cause: string, head: TemplateResult) {
+    const t = p.task;
+    const ex = this.excerpts.get(t.key);
+    const argv = this.state.procs?.argv ?? [];
+    const effect = this.effect(p);
+    return html`<div class="case ${ex?.kind === 'source' || ex?.kind === 'transcript' ? 'quoted' : ''}">
+      <div class="cbody">
+        ${head}
+        <div class="cause" data-tone=${p.tone}>${cause}</div>
+        ${effect ? html`<div class="eff">${effect.text}${effect.chips ?? nothing}</div>` : nothing}
+        <div class="acts">
+          <a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => this.open(t))}>${msg('Task detail')}</a>
+          ${t.outcome === 'failed' ? html`<a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => this.go('journal', 'bad'))}>${msg('Failed attempts in history')}</a>` : nothing}
+          ${argv.length ? this.copyButton(argv) : nothing}
+        </div>
+      </div>
+      ${this.quote(t.key, ex)}
+    </div>`;
+  }
+
+  /** What a case quotes: the three lines of the source around the line it raised on (a control shows them all), or the transcript's last words. */
+  private quote(key: string, ex: Excerpt | undefined) {
+    if (ex?.kind === 'transcript') return html`<blockquote title=${msg('Last message of the transcript')}>${ex.text}</blockquote>`;
+    if (ex?.kind !== 'source') return nothing;
+    const lines = ex.code.split('\n');
+    const all = this.fullSource.has(key) || lines.length <= 3;
+    const from = all ? 0 : Math.max(0, Math.min(lines.length - 3, (ex.mark ?? ex.start + 1) - ex.start - 1));
+    const shown = all ? lines : lines.slice(from, from + 3);
+    const toggle = () => {
+      const next = new Set(this.fullSource);
+      if (!next.delete(key)) next.add(key);
+      this.fullSource = next;
+    };
+    return html`<div class="src">
+      <cae-code wrap .code=${shown.join('\n')} language="python" .start=${ex.start + from} .highlight=${ex.mark === null ? [] : [ex.mark]} label=${ex.path}
+        .maxLines=${400} .strings=${codeStrings()}></cae-code>
       ${
-        bad.length > shown.length
-          ? html`<div class="more"><a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => this.go('outputs'))}>${
-              bad.length - shown.length === 1 ? msg('1 more output') : msg(str`${bad.length - shown.length} more outputs`)
-            }</a></div>`
+        lines.length > 3
+          ? html`<button type="button" class="more-src" aria-expanded=${all ? 'true' : 'false'} @click=${toggle}>${
+              all ? msg('Show the lines around it') : msg(str`Show all ${lines.length} lines`)
+            }</button>`
           : nothing
       }
+    </div>`;
+  }
+
+  /** Why a problem is one: a failure's or a partial task's last reason, a task's cause of not starting. */
+  private cause(t: TaskOutcome): string {
+    if (t.outcome === 'not_started') {
+      const c = notStartedCause(t, deriveRun(this.state.journal, this.state.plan).outcomes, this.run);
+      if (c) return sentence(c);
+    }
+    const last = t.attempts[t.attempts.length - 1];
+    return runRelative(last?.reason || stopLabel(last?.stop) || '—', this.run);
+  }
+
+  /**
+   * What a problem did beyond itself, in one line: the flow call it stopped, else the later tasks it
+   * kept from starting, else an output it left off its checks; null when none. That a failed task did not
+   * write its output goes without saying.
+   */
+  private effect(p: Listed): { text: string; chips?: TemplateResult } | null {
+    const t = p.task;
+    const flow = (this.state.plan.flow_calls ?? []).find((f) => f.raised_by === t.key);
+    if (flow) return { text: stoppedAt(flow, this.run) };
+    if (p.stopped.length) {
+      return {
+        text: p.stopped.length === 1 ? msg('1 later task not started') : msg(str`${p.stopped.length} later tasks not started`),
+        chips: html` <span class="chips">${p.stopped.slice(0, STOPPED_SHOWN).map((x) => taskChip(this, kindUnit(x), x))}${
+          p.stopped.length > STOPPED_SHOWN ? html`<span class="meta">${msg(str`${p.stopped.length - STOPPED_SHOWN} more`)}</span>` : nothing
+        }</span>`,
+      };
+    }
+    if (t.outcome === 'failed') return null;
+    for (const c of this.state.outputs.contracts) {
+      const bad = c.key === t.key ? (c.outputs ?? []).find((o) => o.status && o.status !== 'valid') : undefined;
+      if (bad?.status) return { text: `${runRelative(bad.path, this.run)}: ${contractStatusLabel(bad.status)}` };
+    }
+    return null;
+  }
+
+  /**
+   * The tasks done after failed attempts, corrections or a model switch: one quiet line, which opens
+   * a line for each, its name (to its row) and what it took in short words; nothing when none did.
+   */
+  private recoveredLine() {
+    const d = deriveRun(this.state.journal, this.state.plan);
+    const wf = waterfall(d.rows, this.state.plan, null, false, Date.now(), (_k, age) => Date.now() - age * 1000);
+    const tasks = (wf?.kinds ?? [])
+      .flatMap((k) => k.tasks)
+      .filter((t) => !t.quiet && (t.task.outcome === 'done' || t.task.outcome === 'recovered'));
+    if (!tasks.length) return nothing;
+    return html`<div class="rec">
+      <button type="button" class="line" aria-expanded=${this.recOpen ? 'true' : 'false'} @click=${() => (this.recOpen = !this.recOpen)}>
+        <span class="chev" aria-hidden="true">›</span><span class="ok" aria-hidden="true">✓</span>
+        <span>${tasks.length === 1 ? msg('1 task done after a retry, a correction or a model switch') : msg(str`${tasks.length} tasks done after a retry, a correction or a model switch`)}</span>
+      </button>
       ${
-        chips.length || !groups.length
-          ? html`<div class="ct-row">
-            ${chips.length ? chips.map((k) => contractChip(k, tally[k])) : html`<span class="meta">${msg('No checked files')}</span>`}
-          </div>`
+        this.recOpen
+          ? html`<ul>${tasks.map(
+              (
+                t,
+              ) => html`<li><a class="lnk nm" href="#" title=${msg('Show in timeline')} @click=${(e: Event) => this.nav(e, () => void this.toRow(t.task.key))}>${kindUnit(t.task)}</a>
+                ${doneNotes(t, this.run).map((n) => html`<span class="tag" title=${n.tip}>${n.text}</span>`)}</li>`,
+            )}</ul>`
           : nothing
-      }`;
+      }
+    </div>`;
   }
 
-  /** While running, how far the run is; once over, the run's state and the tiles tell how its tasks ended. */
-  private progressLine(): string {
-    const p = progress(this.state.plan);
-    return facts(
-      msg(str`${p.pct}%`),
-      msg(str`${p.done} of ${p.total} tasks done`),
-      p.partial ? stateCount('partial', p.partial) : '',
-      p.skipped ? stateCount('skipped', p.skipped) : '',
-      p.cancelled ? stateCount('cancelled', p.cancelled) : '',
-    );
+  /** A link to the rest of a group in the history filtered to `stop`; nothing when every one is listed. */
+  private moreInHistory(all: number, stop: string) {
+    if (all <= PROBLEMS_SHOWN) return nothing;
+    const n = all - PROBLEMS_SHOWN;
+    return html`<div class="more"><a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => this.go('journal', stop))}>${
+      n === 1 ? msg('1 more in history') : msg(str`${n} more in history`)
+    }</a></div>`;
   }
 
-  /** A link's click: no navigation of the page's own, then `go`. */
-  private nav(e: Event, go: () => void): void {
-    e.preventDefault();
-    go();
+  /** A problem's row in the timeline: the timeline shown, then its row. */
+  private async toRow(key: string): Promise<void> {
+    if (this.chart !== 'timeline') {
+      emit(this, 'ca-navigate', { chart: 'timeline' });
+      await new Promise((r) => setTimeout(r, 0));
+      await this.updateComplete;
+    }
+    await this.waterfall?.reveal(key);
+  }
+
+  /** Reads what a problem's case quotes: a Python task's source, an agent task's last words; once per task. */
+  private async read(t: TaskOutcome): Promise<void> {
+    const client = this.client;
+    if (!client || this.excerpts.has(t.key) || this.reading.has(t.key)) return;
+    this.reading.add(t.key);
+    let ex: Excerpt = { kind: 'none' };
+    try {
+      const d = await client.task(this.run, t.key);
+      if (isPython(t)) {
+        const def = d.definition;
+        const src = def?.files?.find((f) => f.part === 'source');
+        if (src?.text) {
+          const start = def?.line || 1;
+          // The line it raised on, when it is a line of the source shown.
+          const at = raisedAt(t);
+          const inside = at && at.file === (def?.file || src.path) && at.line >= start && at.line < start + src.text.split('\n').length;
+          ex = { kind: 'source', code: src.text, start, path: runRelative(def?.file || src.path, this.run), mark: inside ? at.line : null };
+        }
+      } else if (d.stream) {
+        const page = await client.stream(this.run, d.stream);
+        const tr = emptyTranscript();
+        applyTranscriptEvents(tr, page.events);
+        const text = lastWords(tr.rounds);
+        if (text) ex = { kind: 'transcript', text };
+      }
+    } catch {
+      // An export holds no transcript, and a task may be gone: the case quotes nothing.
+    }
+    this.reading.delete(t.key);
+    this.excerpts = new Map(this.excerpts).set(t.key, ex);
+  }
+
+  /** The breakdowns, each a part of one panel: the process tree (while live), spend, models, subscription, services, resume cursor. */
+  private parts(live: boolean) {
+    const s = this.state;
+    return [
+      live
+        ? html`<section>
+          <h3><a class="hl" href="#" @click=${(e: Event) => this.nav(e, () => this.go('procs'))}>${msg('Process tree')}</a></h3>
+          <ca-proc-tree .procs=${s.procs}></ca-proc-tree>
+        </section>`
+        : null,
+      spendOf(s.journal)
+        ? html`<section>
+          <h3 title=${msg('As the coding agents report them; a session on a subscription costs 0')}>${msg('Tokens and cost by kind')}</h3>
+          <ca-spend-breakdown .journal=${s.journal}></ca-spend-breakdown>
+        </section>`
+        : null,
+      s.plan.models?.length
+        ? html`<section>
+          <h3 title=${msg('What the agent sessions spent on each model, each model of a model switch counted separately (Plan.models)')}>${msg('Models')}</h3>
+          <ca-model-usage .models=${s.plan.models}></ca-model-usage>
+        </section>`
+        : null,
+      runAccounts(s.journal).length || s.plan.rests?.length
+        ? html`<section>
+          <h3 title=${msg('Account-wide, the first and last reading per account, read at each agent session start')}>${msg('Subscription usage')}</h3>
+          <ca-quota .journal=${s.journal} .caps=${s.plan.quota_caps ?? []} .rests=${s.plan.rests ?? []} .rule=${s.plan.quota_rule ?? ''} ?live=${live}></ca-quota>
+        </section>`
+        : null,
+      s.plan.services?.length
+        ? html`<section>
+          <h3 title=${msg('A long-lived helper that the tasks holding one lock share (services.jsonl)')}>${msg('Services')}</h3>
+          <ca-services .services=${s.plan.services} .nodes=${s.plan.nodes} ?live=${live}></ca-services>
+        </section>`
+        : null,
+      s.cursor
+        ? html`<section>
+          <h3 title=${msg('Stage and step per unit (CursorStore)')}>${msg('Resume cursor')}</h3>
+          ${guard([s.cursor, getLocale()], () => this.cursor())}
+        </section>`
+        : null,
+    ].filter((p) => p !== null);
   }
 
   // The run's own position, from its CursorStore: the stage it is in, the stages behind it,
@@ -461,131 +790,6 @@ export class CaOverview extends LitElement {
         },
       )}
     </div>`;
-  }
-
-  /** A task's name as the button that opens it: the keyboard's way into a problem row. */
-  private nameButton(t: TaskOutcome) {
-    return html`<button type="button" class="fl-name jmono" title=${t.key} @click=${() => this.open(t)}>${this.name(t)}</button>`;
-  }
-
-  /** A click on a problem row opens its task, except on a button in it (its name, a later task's chip), which acts on its own. */
-  private openRow(e: MouseEvent, t: TaskOutcome): void {
-    if (!(e.target as Element).closest('button')) this.open(t);
-  }
-
-  /** One task by name: kind · unit, or kind alone for a task of the whole run. */
-  private name(t: TaskOutcome): string {
-    return kindUnit(t);
-  }
-
-  private problems() {
-    const { outcomes, problems } = deriveRun(this.state.journal, this.state.plan);
-    const { failed, notStarted, partial, recovered } = problems;
-    const issues = failed.length + notStarted.length + partial.length;
-    const ok = html`<div class="ok"><span aria-hidden="true">✓</span>${msg('No problems')}</div>`;
-    if (!issues && !recovered.length) return ok;
-    // Each group shows its first few; a link leads to the rest, in the history filtered to them.
-    // The tasks done after retrying are done, not problems: a group of their own, after the problems.
-    return html`${issues ? nothing : ok}${repeat(
-      failed.slice(0, PROBLEMS_SHOWN),
-      (p) => p.task.key,
-      (p) => this.failedRow(p),
-    )}
-      ${this.moreInHistory(failed.length, PROBLEMS_SHOWN, 'bad')}
-      ${repeat(
-        notStarted.slice(0, PROBLEMS_SHOWN),
-        (t) => t.key,
-        (t) => this.notStartedRow(t, outcomes),
-      )}
-      ${this.moreInHistory(notStarted.length, PROBLEMS_SHOWN, 'invalid_input')}
-      ${repeat(
-        partial.slice(0, PROBLEMS_SHOWN),
-        (t) => t.key,
-        (t) => this.partialRow(t),
-      )}
-      ${this.moreInHistory(partial.length, PROBLEMS_SHOWN, 'partial')}
-      ${recovered.length ? this.recoveredGroup(recovered) : nothing}`;
-  }
-
-  /** A failed task: when its last attempt ended, its stop and reason, and the later tasks it kept from starting. */
-  private failedRow(p: Problem) {
-    const last = p.task.attempts[p.task.attempts.length - 1];
-    return html`<div class="fl" @click=${(e: MouseEvent) => this.openRow(e, p.task)}>
-            ${statusWord({ text: outcomeLabel('failed'), tone: 'failed' })}
-            ${this.nameButton(p.task)}<span class="meta">${localTime(last?.ts, true)}</span>
-            <div class="meta" title=${this.reason(p.task)}>${stopLabel(last?.stop)}: ${this.reason(p.task)}</div>
-            ${this.stoppedLine(p.stopped)}
-          </div>`;
-  }
-
-  /** A task that did not start: its cause, else its last attempt's reason. */
-  private notStartedRow(t: TaskOutcome, outcomes: ReadonlyMap<string, TaskOutcome>) {
-    const cause = notStartedCause(t, outcomes, this.run);
-    return html`<div class="fl" @click=${(e: MouseEvent) => this.openRow(e, t)}>
-          ${statusWord({ text: outcomeLabel('not_started'), tone: 'attention' })}
-          ${this.nameButton(t)}<span></span>
-          ${this.metaLine(cause ? sentence(cause) : this.reason(t))}
-        </div>`;
-  }
-
-  /** A partly done task, with its last attempt's reason. */
-  private partialRow(t: TaskOutcome) {
-    return html`<div class="fl" @click=${(e: MouseEvent) => this.openRow(e, t)}>
-          ${statusWord({ text: outcomeLabel('partial'), tone: outcomeTone('partial') })}
-          ${this.nameButton(t)}<span></span>
-          ${this.metaLine(this.reason(t))}
-        </div>`;
-  }
-
-  /** The tasks done after retrying, a group of their own. */
-  private recoveredGroup(recovered: TaskOutcome[]) {
-    return html`<div class="recovered" role="group" aria-label=${sentence(outcomeLabel('recovered'))}>${repeat(
-      recovered.slice(0, RECOVERED_SHOWN),
-      (t) => t.key,
-      (t) => this.recoveredRow(t),
-    )}
-      ${this.moreInHistory(recovered.length, RECOVERED_SHOWN, 'retried')}</div>`;
-  }
-
-  /** A task done after retrying: the attempt it was done on, and how many failed before it. */
-  private recoveredRow(t: TaskOutcome) {
-    const fails = t.tries.filter((a) => !a.ok).length;
-    const n = t.tries.length;
-    return html`<div class="fl muted" @click=${(e: MouseEvent) => this.openRow(e, t)}>
-            ${statusWord({ text: outcomeLabel('recovered'), tone: outcomeTone('recovered') })}
-            ${this.nameButton(t)}<span></span>
-            <div class="meta">${
-              fails === 1 ? msg(str`Done on attempt ${n} | 1 failed attempt`) : msg(str`Done on attempt ${n} | ${fails} failed attempts`)
-            }</div>
-          </div>`;
-  }
-
-  /** The later tasks a failed task kept from starting: their count and the first few as chips. */
-  private stoppedLine(stopped: TaskOutcome[]) {
-    if (!stopped.length) return nothing;
-    return html`<div class="stopped">
-            <span>${stopped.length === 1 ? msg('1 later task not started') : msg(str`${stopped.length} later tasks not started`)}</span>
-            ${stopped.slice(0, STOPPED_SHOWN).map((x) => taskChip(this, this.name(x), x))}
-            ${stopped.length > STOPPED_SHOWN ? html`<span>${msg(str`${stopped.length - STOPPED_SHOWN} more`)}</span>` : nothing}
-          </div>`;
-  }
-
-  /** A link to the rest of a group, `all` less the `shown`, in the history filtered to `stop`; nothing when every one is shown. */
-  private moreInHistory(all: number, shown: number, stop: string) {
-    if (all <= shown) return nothing;
-    return html`<div class="more"><a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => emit(this, 'ca-navigate', { tab: 'journal', stop }))}>${
-      all - shown === 1 ? msg('1 more in history') : msg(str`${all - shown} more in history`)
-    }</a></div>`;
-  }
-
-  /** A task's last attempt's reason, its paths relative to the run; '—' without one. */
-  private reason(t: TaskOutcome): string {
-    return runRelative(t.attempts[t.attempts.length - 1]?.reason || '—', this.run);
-  }
-
-  /** A row's second line: one line, the whole of it in its tooltip. */
-  private metaLine(text: string) {
-    return html`<div class="meta" title=${text}>${text}</div>`;
   }
 }
 

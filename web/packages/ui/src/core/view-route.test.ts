@@ -38,6 +38,16 @@ describe('view route', () => {
     expect(applyPatch(r, { run: 's' })).toMatchObject({ layer: '', unit: '' });
   });
 
+  it('names the overview’s pipeline graph in the URL, the timeline being the default; switching between them is a new place', () => {
+    const graph = parseViewRoute('?run=a&chart=graph');
+    expect(graph.chart).toBe('graph');
+    expect(formatViewRoute(graph)).toBe('?run=a&chart=graph');
+    expect(parseViewRoute('?run=a&chart=bars').chart).toBe('timeline');
+    expect(formatViewRoute({ ...graph, chart: 'timeline' })).toBe('?run=a');
+    expect(formatViewRoute({ ...graph, tab: 'tasks' })).toBe('?run=a&tab=tasks');
+    expect(isNewPlace(graph, { ...graph, chart: 'timeline' })).toBe(true);
+  });
+
   it("keeps the graph's selection on the overview, as a refinement of its layer", () => {
     const r = { ...DEFAULT_VIEW_ROUTE, run: 'r', layer: 'flows.run_all', sel: 'kind:review#alpha' };
     expect(formatViewRoute(r)).toBe('?run=r&layer=flows.run_all&sel=kind%3Areview%23alpha');

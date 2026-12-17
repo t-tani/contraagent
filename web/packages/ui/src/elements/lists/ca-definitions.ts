@@ -14,7 +14,6 @@ import { repeat } from 'lit/directives/repeat.js';
 import { emit } from '../../core/events.js';
 import { factList } from '../../words/format.js';
 import { implementationOfText } from '../../words/task-definition.js';
-import { factLine } from '@contraagent/elements/primitives';
 import { base } from '@contraagent/elements/styles';
 import '../shared/ca-definition.js';
 
@@ -54,6 +53,7 @@ export class CaDefinitions extends LitElement {
       .defitem { padding: 9px 12px; border-radius: var(--radius-lg); background: var(--panel); border: 1px solid var(--line); cursor: pointer; color: inherit; text-align: start;
         display: flex; flex-direction: column; gap: 2px; }
       .defitem:hover { border-color: var(--line2); }
+      .defitem .words { display: flex; flex-wrap: wrap; gap: 0 10px; }
       .defitem.sel { border-color: var(--accent); background: var(--accent-bg); }
       /* narrow: one column, and the definition opens under its kind (each kind's order is twice its place, the
          definition's one more than its kind's); none is open until one is picked, and a second tap closes it */
@@ -143,7 +143,7 @@ export class CaDefinitions extends LitElement {
     const tasks = this.tasks();
     const pyKinds = [...new Set(tasks.filter((t) => isPython(t)).map((t) => t.kind))].filter((k) => !defs.some((d) => d.kind === k));
     if (!defs.length && !pyKinds.length) {
-      return html`<div class="blank"><span class="ic" aria-hidden="true">⌘</span><b>${this.live ? msg('No definitions yet') : msg('No definitions')}</b></div>`;
+      return html`<div class="blank"><b>${this.live ? msg('No definitions yet') : msg('No definitions')}</b></div>`;
     }
     const pySel = this.selected !== null && pyKinds.includes(this.selected) ? this.selected : null;
     const sel = pySel ? undefined : (defs.find((d) => d.kind === this.selected) ?? defs.find((d) => d.plugin) ?? defs[0]);
@@ -158,24 +158,25 @@ export class CaDefinitions extends LitElement {
     const kinds = [...defs.map((d) => d.kind), ...pyKinds];
     // On a narrow view (the width of the container query below) a definition shows once its kind is picked, and a tap on that kind closes it.
     const pick = (k: string) => emit(this, 'ca-navigate', { def: k === this.selected && this.clientWidth <= 720 ? null : k });
-    // A kind in the list: its name over its facts, in the list's order, the selected one current.
-    const item = (kind: string, words: string[]) =>
+    // A kind in the list: its name over who runs it, in the list's order, the selected one current. Its tasks and attempts,
+    // which the tasks tab counts, are its tooltip's.
+    const item = (kind: string, words: string[], count: string[]) =>
       html`<button type="button" class="defitem ${kind === selKind ? 'sel' : ''}" aria-current=${kind === selKind ? 'true' : nothing} style="order:${2 * kinds.indexOf(kind)}"
-            @click=${() => pick(kind)}>
+            title=${count.join('\n')} @click=${() => pick(kind)}>
             <b class="jmono">${kind}</b>
-            <span class="meta words">${factLine(words)}</span>
+            <span class="meta words">${words.map((w) => html`<span>${w}</span>`)}</span>
           </button>`;
     return html`<div class="defs ${this.selected !== null ? 'picked' : ''}">
       <div class="deflist">
         ${repeat(
           defs,
           (d) => d.kind,
-          (d) => item(d.kind, [...(d.base_kind ? [implementationOfText(d.base_kind)] : []), runsAs(d), ...counts(d.kind)]),
+          (d) => item(d.kind, [...(d.base_kind ? [implementationOfText(d.base_kind)] : []), runsAs(d)], counts(d.kind)),
         )}
         ${repeat(
           pyKinds,
           (k) => k,
-          (k) => item(k, ['Python', ...counts(k)]),
+          (k) => item(k, ['Python'], counts(k)),
         )}
       </div>
       <section class="panel" style="order:${2 * kinds.indexOf(selKind) + 1}">

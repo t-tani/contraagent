@@ -9,7 +9,7 @@ describe('locksShort', () => {
   });
   it('names every claim in its tooltip', () => {
     expect(locksNames(['topic:beta', 'topic:gamma', 'heavy'])).toBe(
-      'Names this task holds while it runs (claims) | topic:beta, topic:gamma, and heavy',
+      'Names this task holds while it runs (claims), topic:beta, topic:gamma, and heavy',
     );
   });
 });

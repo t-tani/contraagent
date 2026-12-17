@@ -5,9 +5,10 @@ import { feedReady } from './monitor.js';
 
 test('the tasks tab counts and lists as many tasks as the header', async ({ page }) => {
   await page.goto('/?run=docs&tab=tasks');
-  const line = page.locator('header .runbtn .rs');
-  await expect(line).toContainText(/\d+ of \d+ tasks done/);
-  const total = Number(/\d+ of (\d+) tasks done/.exec((await line.textContent()) ?? '')?.[1]);
+  // The header says the run's state; its tooltip counts the tasks.
+  const line = page.locator('header .runbtn .rs[data-ready]');
+  await expect(line).toHaveAttribute('title', /\d+ of \d+ tasks done/);
+  const total = Number(/\d+ of (\d+) tasks done/.exec((await line.getAttribute('title')) ?? '')?.[1]);
   expect(total).toBeGreaterThan(0);
   await expect(page.getByRole('tab', { name: /Tasks/ }).locator('.badge')).toHaveText(String(total));
   // The badge counts every task; the bar counts only while a filter is on: the rows shown of all.
@@ -87,7 +88,7 @@ test('a partly done task: its reason in its header, its own status in the tasks 
   await expect(view.locator('div.verdict')).toHaveAttribute('data-tone', 'attention');
   await expect(view.locator('.runchip.part')).toContainText('partly done');
   await page.goto('/?run=docs&tab=overview');
-  await expect(page.locator('ca-overview .fl', { hasText: 'score · epsilon' })).toContainText('partly done');
+  await expect(page.locator('ca-overview .prob', { hasText: 'score · epsilon' })).toContainText('partly done');
 });
 
 test("a failed task names the flow call it stopped and where, and an earlier task's lineage", async ({ page }) => {
@@ -127,7 +128,7 @@ test("a task's emitted rows have a view of their own, and the notices sent to it
   await expect(notices.nth(0).locator('.nout')).toContainText('✓ handed after tool calls');
   await expect(notices.nth(1).locator('.nfrom')).toContainText('From flow code');
   await expect(notices.nth(1).locator('.nid')).toHaveText('id f2');
-  await expect(notices.nth(1).locator('.nout')).toHaveText('✕ not sent | task ended');
+  await expect(notices.nth(1).locator('.nout')).toHaveText('✕ not sent: task ended');
   // A task that emits no rows and was sent no notice shows neither.
   await page.goto('/?run=survey&tab=stream&key=verify-f1');
   await expect(view.getByRole('tab', { name: 'Input' })).toBeVisible();

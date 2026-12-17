@@ -4,7 +4,7 @@ import { contextWarnedText, peakContextLine, peakContextText, peakTry } from './
 describe('peakContextText', () => {
   it('gives the peak, then its share of the context limit when one is set', () => {
     expect(peakContextText(142_000)).toBe('142k');
-    expect(peakContextText(142_000, 200_000)).toBe('142k | 71% of the context limit 200k');
+    expect(peakContextText(142_000, 200_000)).toBe('142k, 71% of the context limit 200k');
   });
 });
 

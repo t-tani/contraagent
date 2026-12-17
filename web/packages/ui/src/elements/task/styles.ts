@@ -31,6 +31,7 @@ export const taskViewStyles = css`
   .tm-facts { display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: var(--font-size-xs); color: var(--text-2); font-variant-numeric: tabular-nums;
     white-space: nowrap; }
   .tm-state { font-weight: 600; color: var(--text); }
+  .tm-fig { margin-inline-start: 10px; }
   .tm-state[data-tone='failed'], .tm-state[data-tone='attention'] { color: var(--tone); }
   .tm-state[data-tone='muted'] { color: var(--text-muted); }
   .tm-toggle { background: none; border: 0; padding: 2px 0; cursor: pointer; font: inherit; font-size: var(--font-size-xs); text-align: start; }
@@ -81,6 +82,7 @@ export const taskViewStyles = css`
   .usage tr.hop td { padding-top: 4px; padding-bottom: 4px; color: var(--text-muted); }
   .usage tr.hop td:first-child { padding-left: 28px; }
   .runchip { font-size: var(--font-size-xs); color: var(--text-2); font-variant-numeric: tabular-nums; }
+  .runchip .rc-f + .rc-f { margin-inline-start: 10px; }
   .runchip > [aria-hidden] { display: inline-block; width: 1.2em; font-weight: 700; }
   .runchip.ok > [aria-hidden] { color: var(--status-done); }
   .runchip.part > [aria-hidden] { color: var(--status-attention); }

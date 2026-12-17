@@ -176,16 +176,16 @@ describe('ca-task-view', () => {
     const el = await view({ client, taskKey: 'count-a', plan });
     const meta = text(root(el).querySelector('.taskmeta'));
     expect(text(root(el).querySelector('.taskmeta .stopped'))).toBe('This failure stopped review_loop at flows.py:42');
-    expect(text(root(el).querySelector('.taskmeta .rerun'))).toBe('Ran again after a resume | divergence | Changed: params divergence');
+    expect(text(root(el).querySelector('.taskmeta .rerun'))).toBe('Ran again after a resume, divergence, Changed: params divergence');
     expect(meta).toContain('divergence');
 
     el.view = 'input';
     await el.updateComplete;
     const files = [...root(el).querySelectorAll('.pane .infile')].map(text);
     expect(files).toEqual([
-      'same content at the startout/write/a.md Param note | sha256 abababababab | Output of write · a',
-      'changed before the startin/spec.md Param spec | sha256 abababababab input file in/spec.md changed after the task call',
-      'same content at the startdata: 2026/x.csv Param data | sha256 abababababab',
+      'same content at the startout/write/a.md Param note, sha256 abababababab, Output of write · a',
+      'changed before the startin/spec.md Param spec, sha256 abababababab input file in/spec.md changed after the task call',
+      'same content at the startdata: 2026/x.csv Param data, sha256 abababababab',
     ]);
     const tips = [...root(el).querySelectorAll('.pane .infile .ct-path')].map((t) => t.getAttribute('title'));
     expect(tips[2]).toBe('2026/x.csv in the input root data');
@@ -276,10 +276,10 @@ describe('ca-task-view', () => {
       "Files under the task's declared patterns that its attempts created, modified or deleted (changes)",
     );
     expect([...fold!.querySelectorAll('li')].map(text)).toEqual([
-      'Attempt 1 | t/a/x.md | created, removed after the failed attempt',
-      'Attempt 2 | t/a/y.md | created',
-      'Attempt 2 | t/a/old.md | modified',
-      'Attempt 2 | t/a/gone.md | deleted',
+      'Attempt 1, t/a/x.md, created, removed after the failed attempt',
+      'Attempt 2, t/a/y.md, created',
+      'Attempt 2, t/a/old.md, modified',
+      'Attempt 2, t/a/gone.md, deleted',
     ]);
     el.remove();
   });
@@ -299,7 +299,7 @@ describe('ca-task-view', () => {
     const { client } = fakeClient({ 'write-a': kept });
     const el = await view({ client, taskKey: 'write-a' });
     const fold = [...root(el).querySelectorAll('details.io-fold')].find((d) => text(d.querySelector('summary')) === '1 changed file');
-    expect([...fold!.querySelectorAll('li')].map(text)).toEqual(['t/a/x.md | created, kept after the failed attempt']);
+    expect([...fold!.querySelectorAll('li')].map(text)).toEqual(['t/a/x.md, created, kept after the failed attempt']);
     el.remove();
   });
 
@@ -317,16 +317,17 @@ describe('ca-task-view', () => {
     const { client } = fakeClient({ 'review-a': stopped });
     const el = await view({ client, taskKey: 'review-a' });
     const chips = [...root(el).querySelectorAll('.runchip')];
-    expect(text(chips[1])).toBe('✓passed Attempt 2 | done | 1.5s | 2 safety stops');
+    // Its facts apart by space, each a part of its own: no separators.
+    expect([...chips[1]!.querySelectorAll('.rc-f')].map(text)).toEqual(['Attempt 2', 'done', '1.5s', '2 safety stops']);
     expect(chips[1]!.className).toContain('ok');
     const fold = [...root(el).querySelectorAll('details.io-fold')].find((d) => text(d.querySelector('summary')) === '3 safety stops');
     expect(fold!.querySelector('summary')!.getAttribute('title')).toBe(
       'A safety classifier stopped part of the agent session, and the session went on (safety_stops)',
     );
     expect([...fold!.querySelectorAll('li')].map(text)).toEqual([
-      'Attempt 1 | model response | opus',
-      'Attempt 2 | tool request | haiku | cyber | WebFetch',
-      'Attempt 2 | unrecognized',
+      'Attempt 1, model response, opus',
+      'Attempt 2, tool request, haiku, cyber, WebFetch',
+      'Attempt 2, unrecognized',
     ]);
     el.remove();
   });
@@ -402,7 +403,7 @@ describe('ca-task-view', () => {
       ['Definition', 'false'],
     ]);
     // No stream: the reason there is no transcript, in place of it.
-    expect(text(root(el).querySelector('.notrans b'))).toBe('No transcript | not saved (keep_transcripts = false)');
+    expect([...root(el).querySelectorAll('.notrans > *')].map(text)).toEqual(['No transcript', 'not saved (keep_transcripts = false)']);
     expect(root(el).querySelector('.pane')).toBeNull();
 
     el.view = 'input';
@@ -498,7 +499,7 @@ describe('ca-task-view', () => {
       ['1', 'f1', 'a.py:0'],
     ]);
     // The time's tooltip: its date, and the session that emitted the row.
-    expect(root(el).querySelector('.erows td.at')?.getAttribute('title')).toMatch(/ \| 0\.a$/);
+    expect(root(el).querySelector('.erows td.at')?.getAttribute('title')).toMatch(/, 0\.a$/);
     // A row the feed brings is added once; one the detail holds already is not added again.
     el.emitted = { 'survey-a': [life(0, ['f1', 'f2', 'f3'], false)] };
     await el.updateComplete;
@@ -538,7 +539,7 @@ describe('ca-task-view', () => {
     expect(text(times[1]!.querySelector('.carried'))).toBe('carried');
     expect(times[1]!.querySelector('.carried')?.getAttribute('title')).toBe('Emitted in First run (carried_from)');
     // Its time and session are those of the row of the first run.
-    expect(times[1]!.getAttribute('title')).toMatch(/ \| 0\.a$/);
+    expect(times[1]!.getAttribute('title')).toMatch(/, 0\.a$/);
     expect(times[0]!.querySelector('.carried')).toBeNull();
     el.remove();
   });
@@ -571,7 +572,7 @@ describe('ca-task-view', () => {
     // each handing in the tooltip: when, where, which session.
     expect(items.map((li) => text(li.querySelector('.nout')))).toEqual([
       '✓ handed after tool calls +1',
-      '✕ not sent | length limit | 40 characters',
+      '✕ not sent: length limit (40 characters)',
       '◌ not handed',
     ]);
     expect(items[0]!.querySelector('.nout')?.getAttribute('title')?.split('\n')).toHaveLength(2);
@@ -579,7 +580,7 @@ describe('ca-task-view', () => {
     // Who sent it, never "sent" for one that was not.
     expect(items.map((li) => text(li.querySelector('.nfrom')))).toEqual(['From a person', 'From flow code', 'From flow code']);
     expect(text(items[0]!.querySelector('.nat'))).toBe(clock(notices[0]!.at));
-    expect(text(items[0]!.querySelector('.nl'))).toBe('From a person | ✓ handed after tool calls +1');
+    expect(text(items[0]!.querySelector('.nl'))).toBe('From a person, ✓ handed after tool calls +1');
     // The run feed's notices replace the detail's: the notice was handed since.
     el.notices = { 'review-a': [notices[0]!, notices[1]!, { ...notices[2]!, handed: [handed('final', '1.b')] }] };
     await el.updateComplete;
@@ -603,10 +604,10 @@ describe('ca-task-view', () => {
     // A decided outcome holds while the task goes on: its life ended before a session took it. An id flow code reused
     // with another text is its own refusal, never a length limit.
     expect(items.map((li) => text(li.querySelector('.nl')))).toEqual([
-      'From flow code | id f1-hint | ◌ not handed',
-      'From flow code | id f1-hint | ✕ not sent | id reused',
-      'From flow code | ◌ not handed yet',
-      'From a person | ◌ not handed yet',
+      'From flow code, id f1-hint, ◌ not handed',
+      'From flow code, id f1-hint, ✕ not sent: id reused',
+      'From flow code, ◌ not handed yet',
+      'From a person, ◌ not handed yet',
     ]);
     expect(items[1]!.querySelector('.nid')?.getAttribute('title')).toBe('Pending.notify(id=)');
     expect(items[2]!.querySelector('.nid')).toBeNull();
@@ -637,7 +638,7 @@ describe('ca-task-view', () => {
     const el = await view({ client, taskKey: 'review-a', view: 'asks', plan, live: true });
     expect([...root(el).querySelectorAll('.tview')].map(text)).toEqual(['Transcript', 'Questions4', 'Input2', 'Output1', 'Definition']);
     expect(text(root(el).querySelector('.tm-state'))).toBe('Waiting for an answer');
-    expect(text(root(el).querySelector('.verdict'))).toBe('Question #4 | {"tests":"t3"}');
+    expect(text(root(el).querySelector('.verdict'))).toBe('Question #4, {"tests":"t3"}');
     expect([...root(el).querySelectorAll('.asks th')].map(text)).toEqual(['#Number', 'Question', 'Answer', 'Handed', 'Asked at']);
     const cells = () => [...root(el).querySelectorAll('.asks tbody tr')].map((tr) => [...tr.querySelectorAll('td')].slice(0, 4).map(text));
     expect(cells()).toEqual([
@@ -677,7 +678,7 @@ describe('ca-task-view', () => {
       'review-b': { ...review, key: 'review-b', rows: [row('review-b')] },
     });
     const el = await view({ client, taskKey: 'review-a', view: 'asks' });
-    expect(text(root(el).querySelector('.asks td.hd'))).toBe('✕ not sent | task ended');
+    expect(text(root(el).querySelector('.asks td.hd'))).toBe('✕ not sent: task ended');
     expect(root(el).querySelector('.asks .ev.refused')).not.toBeNull();
     el.taskKey = 'review-b';
     await vi.waitFor(() => expect(text(root(el).querySelector('.tm-name'))).toBe('review · b'));

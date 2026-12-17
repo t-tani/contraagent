@@ -133,11 +133,12 @@ To write a pipeline yourself, or to understand what the agent wrote, follow the
 [tutorial](src/contraagent/docs/tutorial.md). It builds this pipeline from an empty
 directory.
 
-<img src="docs/assets/readme/overview.png" width="880" alt="The monitor's header with the run docs: 44 of 44 tasks done. Below it, part of the pipeline graph: summarize, then a loop of score, review and revise, up to 2 passes, then write_note, each with a mark per unit, all done. Below that, the totals: 44 tasks, 44 attempts, the cost and the tokens">
+<img src="docs/assets/readme/overview.png" width="880" alt="The monitor's header with the run docs, ended. Below it, the run's state and three figures: 44 of 44 tasks done, how long it took and what it cost. Then every task under its kind on one time axis, the kinds with nothing to report folded into one row each, and under them one strip of the tasks running at once against the run's limit">
 
 <sub>The monitor after a run of the demo pipeline (`examples/demo/`) on its demo
-agent. All 44 tasks are done, and the pipeline graph draws the flow as it is
-written, by function and loop, with a mark for each unit.</sub>
+agent. All 44 tasks are done. Each task is a bar on one time axis under its
+kind, and the strip under them shows how many ran at once against the limit. A
+switch beside the time axis draws the pipeline graph by function and loop.</sub>
 
 ## How a task runs
 

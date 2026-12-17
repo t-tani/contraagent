@@ -66,7 +66,7 @@ describe('kpiTiles', () => {
       .flat()
       .map((f) => (typeof f === 'string' ? f : f.text))
       .filter(Boolean)
-      .join(' | ');
+      .join(', ');
 
   it('keeps the total neutral when a task failed, and colours the failed count', () => {
     const t = tiles([
@@ -137,7 +137,7 @@ describe('kpiTiles', () => {
     expect(none?.tip).toContain('Not reported: agent sessions that ended with no cost reported');
     // Under a run cost limit, its line stays first.
     const limited = cost([r('review-a', 'completed', { cost_usd: 1.2, cost_unknown: 1 })], { max_run_spend_usd: 20, spent_usd: 1.2 });
-    expect(line(limited)).toBe('$1.20 of the $20.00 run cost limit | 1 not reported');
+    expect(line(limited)).toBe('$1.20 of the $20.00 run cost limit, 1 not reported');
     expect(limited?.sub?.[1]).toEqual(['1 not reported']);
     // Every session reported a cost: no mark.
     expect(cost([r('review-a', 'completed', { cost_usd: 1.2 })])?.tip).toBe(

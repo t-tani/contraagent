@@ -53,9 +53,9 @@ test('an export opens with no server: its views, when it was written, and what i
   // A task's detail: its attempts are there, its transcript is not.
   await page.locator('ca-journal-table tbody tr[data-key][data-executor="agent"]').first().click();
   await expect(page).toHaveURL(/tab=stream/);
-  await expect(page.locator('ca-task-view')).toContainText('No transcript | not in this export');
+  await expect(page.locator('ca-task-view .notrans')).toContainText('not in this export');
   await page.goto(`${ORIGIN}/?run=docs&tab=procs`);
-  await expect(page.locator('ca-procs-view')).toContainText('No processes | not in this export');
+  await expect(page.locator('ca-procs-view')).toContainText('Not in this export');
   await page.goto(`${ORIGIN}/?run=docs&tab=overview`);
   await expect(page.locator('ca-overview')).toBeVisible();
   // Nothing was asked of a monitor's API or its feeds.

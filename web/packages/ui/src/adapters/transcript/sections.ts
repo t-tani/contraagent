@@ -77,7 +77,8 @@ export function transcriptSections(t: Transcript, rounds: readonly RoundInfo[], 
   return t.rounds.map((r, i) => {
     const info = rounds[i];
     const [mark, word, tip] = info ? roundMark(info, ctx.run) : ['', '', ''];
-    const model = r.who?.model;
+    // A round's model in the picker only when it is not the one the header names: a model switch, an earlier attempt's.
+    const model = r.who?.model && r.who.model !== ctx.shownWho?.model ? r.who.model : '';
     return {
       id: r.id,
       title: info ? roundLabel(info, tries, names[info.tryNo - 1]) : String(i + 1),
@@ -87,8 +88,27 @@ export function transcriptSections(t: Transcript, rounds: readonly RoundInfo[], 
       tags: r.launch ? whoTags(whoBeyond(r.who, ctx.shownWho)) : [],
       details: r.launch ? launchDetails(r.launch) : [],
       // the model leaves an event's title to the reader's words: the only event is an API request sent again
-      items: r.items.map((it): TranscriptItem => (it.type === 'event' ? { ...it, title: msg('API request sent again') } : it)),
+      items: r.items.map((it): TranscriptItem =>
+        it.type === 'event'
+          ? { ...it, title: msg('API request sent again') }
+          : it.type === 'tool'
+            ? mcpName(relativeTo(it, r.launch?.cwd))
+            : it,
+      ),
       footer: info && footer(info, ctx.run),
     };
   });
+}
+
+/** A tool of an MCP server (`mcp__contraagent__emit`) by its own name (`emit`): its server is in every name. */
+function mcpName<T extends { name: string }>(call: T): T {
+  const m = /^mcp__.+?__(.+)$/.exec(call.name);
+  return m ? { ...call, name: m[1]! } : call;
+}
+
+/** A tool call whose line is a path under the session's working directory: the path from there, the full one its tooltip. */
+function relativeTo<T extends { summary: string; full?: string }>(call: T, cwd: string | undefined): T {
+  const dir = cwd?.replace(/\/+$/, '');
+  if (!dir || !call.summary.startsWith(`${dir}/`)) return call;
+  return { ...call, summary: call.summary.slice(dir.length + 1), full: call.summary };
 }
