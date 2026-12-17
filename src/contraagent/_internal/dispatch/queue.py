@@ -51,7 +51,8 @@ other work takes the slot it would have had (below). The order:
   once what holds it back ends.
 
 A deadline is a **time box** (`TimeBox`): the run's own (`deadline_s`, with
-`grace_s`, `slack_s` and `finishing_kinds`), over every task, and a flow call's
+`grace_s`, `slack_s` and `finishing_kinds`; counted from `started_at`, a reading of
+`time.time()`, or from when the queue is made without one), over every task, and a flow call's
 (`Task.time_boxes`), over the tasks it and its child flow calls created. A task
 is held to every box it is in. From a box's `deadline - slack_s` on, the
 objective for its tasks is the work finished by the deadline, not the makespan:
@@ -192,7 +193,16 @@ from typing import Any, Protocol
 
 from contraagent._internal.dispatch.entry import run_sync
 from contraagent._internal.dispatch.records import DeferralCause
-from contraagent._internal.dispatch.task import STOP_ASKED, STOP_DEFERRED, STOP_DUPLICATE_KEY, Deferral, Task, TaskResult, TimeBox
+from contraagent._internal.dispatch.task import (
+    STOP_ASKED,
+    STOP_CANCELLED,
+    STOP_DEFERRED,
+    STOP_DUPLICATE_KEY,
+    Deferral,
+    Task,
+    TaskResult,
+    TimeBox,
+)
 
 #: The queue's own deferrals with no deadline in them (`Deferral.cause` names each): of a
 #: task that nothing can launch, when nothing runs and a pass started nothing (`_give_up`).
@@ -391,12 +401,15 @@ class WorkQueue:
         overdue_s: float = OVERDUE_S,
         slack_s: float | None = None,
         finish_chance: FinishChance | None = None,
+        started_at: float | None = None,
     ):
         self.runner = runner
         self.follow_up: FollowUp = follow_up or (lambda result: [])
         self.between_passes: BetweenPasses | None = between_passes
         self.max_concurrent: int = max(1, int(max_concurrent))
-        self.deadline_at: float | None = time.monotonic() + deadline_s if deadline_s else None
+        # The deadline on the monotonic clock, counted from `started_at` (the module docstring).
+        since = max(0.0, time.time() - started_at) if started_at is not None else 0.0
+        self.deadline_at: float | None = time.monotonic() - since + deadline_s if deadline_s else None
         # From `deadline - slack_s` on, the queue orders for the deadline (the module docstring).
         self.slack_s: float = slack_s if slack_s is not None else (SLACK_SHARE * deadline_s if deadline_s else 0.0)
         # Post-deadline grace: opener kinds stop launching, but the caller's
@@ -760,7 +773,8 @@ class WorkQueue:
     def run(self) -> dict[str, Any]:
         """Run the queue to its end on a new event loop (`run_async`), and return its
         summary: `wall_s`, `finished`, `ok`, `by_stop` (results by stop value), `by_kind`
-        (`n`, `ok`, `wall_s` of each kind) and `deferred` (the deferred tasks' keys).
+        (`n`, `ok`, `wall_s` of each kind), `cancelled` (the cancelled tasks' keys) and
+        `deferred` (the deferred tasks' keys); `summary_counts` says what it counts.
 
         From a thread whose event loop is running (an `async def` function, a notebook)
         it raises RuntimeError: `await queue.run_async()` there instead. Ctrl-C ends the
@@ -1246,20 +1260,29 @@ class WorkQueue:
         self._settle(TaskResult.deferred(task, deferral))
 
     def _summary(self, wall_s: float) -> dict[str, Any]:
-        by_stop: dict[str, int] = {}
-        for r in self.results:
-            by_stop[r.stop] = by_stop.get(r.stop, 0) + 1
-        # Per-kind count and wall time. A domain's own per-kind figures (calls,
-        # context use) come from its own summary, not from this one.
-        by_kind: dict[str, dict[str, Any]] = {}
-        for k in {r.task.kind for r in self.results}:
-            rs = [r for r in self.results if r.task.kind == k]
-            by_kind[k] = {"n": len(rs), "ok": sum(1 for r in rs if r.ok), "wall_s": round(sum(r.wall_s for r in rs), 1)}
-        return {
-            "wall_s": round(wall_s, 1),
-            "finished": len(self.results),
-            "ok": sum(1 for r in self.results if r.ok),
-            "by_stop": by_stop,
-            "by_kind": by_kind,
-            "deferred": [t.key for t in self.deferred],
-        }
+        return {"wall_s": round(wall_s, 1), **summary_counts(self.results), "deferred": [t.key for t in self.deferred]}
+
+
+def summary_counts(results: Iterable[TaskResult]) -> dict[str, Any]:
+    """What a queue's summary counts of the results of the tasks it finished: `finished`, `ok`
+    (the results that are ok), `by_stop` (the results by stop value), `by_kind` (`n`, `ok`,
+    `wall_s` of each kind) and `cancelled` (the keys of the results with stop `cancelled`,
+    which are never ok). A pipeline counts what flow code got of each task: the cancel, in place
+    of an attempt that ended as the cancel came (`RunReport.summary`)."""
+    results = list(results)
+    by_stop: dict[str, int] = {}
+    for r in results:
+        by_stop[r.stop] = by_stop.get(r.stop, 0) + 1
+    # Per-kind count and wall time. A domain's own per-kind figures (calls,
+    # context use) come from its own summary, not from this one.
+    by_kind: dict[str, dict[str, Any]] = {}
+    for k in {r.task.kind for r in results}:
+        rs = [r for r in results if r.task.kind == k]
+        by_kind[k] = {"n": len(rs), "ok": sum(1 for r in rs if r.ok), "wall_s": round(sum(r.wall_s for r in rs), 1)}
+    return {
+        "finished": len(results),
+        "ok": sum(1 for r in results if r.ok),
+        "by_stop": by_stop,
+        "by_kind": by_kind,
+        "cancelled": [r.task.key for r in results if r.stop == STOP_CANCELLED],
+    }

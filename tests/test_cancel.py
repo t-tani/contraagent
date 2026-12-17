@@ -445,6 +445,7 @@ def test_a_running_cancellable_agent_task_has_its_launch_stopped_and_is_not_retr
     assert result.stop == "cancelled" and report.cancelled == [result]
     rows = [row for row in journal(report) if row["key"] == "think-q"]
     assert len(rows) == 1 and rows[0]["stop"] == "cancelled"  # one attempt: not retried
+    assert rows[0]["reason"] == "unawaited"  # the cancel's, not the runner's
     assert rows[0]["changes"]["removed"] == ["notes/q.md"] and not (work / "notes" / "q.md").exists()
     assert result.wall_s < Limits(timeout_s=120).timeout_s
 
@@ -487,8 +488,14 @@ def test_the_example_s_security_probe_cancels_the_others_with_its_reason_and_a_r
     assert [launch.key for launch in agent.launches] == ["probe-c1-security"]
     reason = "the security probe blocks the change: the token is in the query string"
     assert {r.task.key: r.reason for r in report.cancelled} == {"probe-c1-data": reason, "probe-c1-license": reason}
+    # The cancels are the flow's own decision: the run is ok, and its report counts them on their own.
+    cancelled = ["probe-c1-data", "probe-c1-license"]
+    assert report.ok and sorted(report.summary["cancelled"]) == cancelled and report.summary["ok"] == 1
+    assert report.summary["by_stop"] == {"completed": 1, "cancelled": 2}
+    assert {row["key"]: row["reason"] for row in journal(report) if row["stop"] == "cancelled"} == dict.fromkeys(cancelled, reason)
     again = pipeline(tmp_path, agent, max_concurrent=1).run(flow.review_security_first, "c1", run_id="r", resume=True)
     assert again.value == report.value and len(agent.launches) == 1
+    assert again.ok and sorted(again.summary["cancelled"]) == cancelled and again.summary["by_stop"] == {"skipped": 1, "cancelled": 2}
 
 
 # --- a cancel of flow code, with a reason ------------------------------------------------------
@@ -542,6 +549,8 @@ def test_a_cancel_is_recorded_before_the_queue_is_told_and_flow_code_gets_it_wit
     assert (result.stop, result.reason) == ("cancelled", "the review found enough") and report.cancelled == [result]
     [node] = [n for n in Monitor(tmp_path / "runs").plan("r")["nodes"] if n["key"] == "probe-q"]
     assert (node["state"], node["cancelled"]) == ("cancelled", "the review found enough")
+    [row] = [row for row in journal(report) if row["key"] == "probe-q"]
+    assert (row["stop"], row["reason"]) == ("cancelled", "the review found enough")  # the cancel's, not the queue's
 
 
 def test_a_cancel_that_cannot_be_recorded_raises_and_changes_nothing(tmp_path, monkeypatch):
@@ -647,6 +656,43 @@ def test_the_cancel_wins_over_an_attempt_that_ends_ok_as_it_comes(tmp_path):
     [row] = [row for row in journal(report) if row["key"] == "python:slow-s"]
     assert row["ok"] and row["stop"] == "completed"
     assert report.results["python:slow-s"].stop == "cancelled"
+    # The report counts what flow code got: the cancel, never the attempt's ok.
+    assert report.summary["cancelled"] == ["python:slow-s"] and report.summary["ok"] == 1
+    assert report.summary["by_stop"] == {"completed": 1, "cancelled": 1}
+    assert report.summary["by_kind"]["slow"] == {**report.summary["by_kind"]["slow"], "n": 1, "ok": 0}
+
+
+def test_a_flow_that_lets_the_cancel_of_a_task_it_awaits_pass_fails_the_run(tmp_path):
+    async def flow():
+        pending = probe("q")
+        pending.cancel("not needed")
+        return await pending
+
+    report = pipeline(tmp_path, StubAgent({"probe": answered})).run(flow)
+    assert not report.ok and not report.failed and [r.task.key for r in report.cancelled] == ["probe-q"]
+    [call] = report.flow_errors
+    assert isinstance(call.error, TaskFailed) and call.error.stop == "cancelled"
+
+
+def test_the_run_command_counts_cancels_on_their_own(tmp_path, capsys, monkeypatch):
+    from contraagent._internal.cli import main
+
+    (tmp_path / "race.py").write_text(
+        "from contraagent import python_task\n"
+        "@python_task\ndef answer(unit: str) -> str:\n    return unit\n"
+        "async def flow():\n"
+        "    loser = answer('b')\n"
+        "    loser.cancel('a answered first')\n"
+        "    return await answer('a')\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    try:
+        assert main(["run", "race.py:flow"]) == 0
+    finally:
+        sys.modules.pop("race", None)
+    out = capsys.readouterr().out
+    assert "✓ 1/2 tasks done, 1 cancelled in" in out and "  python:answer-b: cancelled a answered first" in out
 
 
 def test_flow_code_gets_the_cancel_only_after_the_task_stopped(tmp_path):

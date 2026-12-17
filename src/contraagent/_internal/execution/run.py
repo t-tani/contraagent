@@ -601,6 +601,8 @@ class Run:
         self._on_closed: Callable[[str], None] | None = None
         # Told as a teardown begins, before it stops anything (`_Wiring.stop`).
         self._on_stop: Callable[[], None] | None = None
+        # Asked the reason of the cancel the run recorded of a key, None for none (`_Wiring.cancel_of`).
+        self._cancel_of: Callable[[str], str | None] | None = None
         self.journal.life_of = self._lives.get
         if lock:
             self._acquire()
@@ -644,6 +646,13 @@ class Run:
             self._clear_inflight()
         uid = previous.get("run_uid")
         earlier = resumed_from or previous.get("resumed_from")
+        clock = time.time()
+        started = iso_of(clock)
+        # The run's first start, kept as its `run_uid` is (`Pipeline(deadline_from="first_start")`).
+        kept = parse_iso(previous.get("first_started_at"))
+        first = str(previous["first_started_at"]) if kept is not None else started
+        # When the run's first invocation began, as `time.time()` reads it (`run.json` `first_started_at`).
+        self._first_started: float = kept.timestamp() if kept is not None else clock
         write_document(
             self.dir / layout.RUN_INFO,
             json.dumps(
@@ -658,7 +667,8 @@ class Run:
                     "start_ticks": processes.start_ticks(os.getpid()),
                     "argv": list(sys.argv),
                     "cwd": str(Path(cwd or os.getcwd()).resolve()),
-                    "started_at": now_iso(),
+                    "started_at": started,
+                    "first_started_at": first,
                     **({"resumed_from": dict(earlier)} if earlier else {}),
                 }
             ),
@@ -1366,6 +1376,7 @@ class Run:
         overdue_s: float = OVERDUE_S,
         slack_s: float | None = None,
         finish_chance: FinishChance | None = None,
+        started_at: float | None = None,
     ) -> WorkQueue:
         """A `WorkQueue` over `runner` that records the plan, puts each task's in-flight
         marker on disk before the task runs and journals Python tasks; every other argument is
@@ -1412,6 +1423,7 @@ class Run:
             overdue_s=overdue_s,
             slack_s=slack_s,
             finish_chance=finish_chance if finish_chance is not None or estimate is not None else self.estimator().finish_chance,
+            started_at=started_at,
         )
         self.update_info(max_workers=q.max_concurrent)
         return q
@@ -1454,7 +1466,11 @@ class Run:
         """Journal the result of each attempt the queue ends (`on_result`): the one an agent
         task's runner or a Python task's returned, the `launch_failed` the queue makes of a runner
         that raised, and the queue's own result of a task it cancelled while the task was queued
-        (attempt 0). `Journal.attempt_of` names its row."""
+        (attempt 0). `Journal.attempt_of` names its row. The row of an attempt that ended
+        `cancelled` holds the reason of the cancel the run recorded (`Pending.cancel(reason)`,
+        `unawaited`), whatever reason the runner gave it."""
+        if res.stop == STOP_CANCELLED and self._cancel_of is not None and (reason := self._cancel_of(res.task.key)) is not None:
+            res = replace(res, reason=reason)
         self._journal_attempt(res, followed=False)
 
     def _on_event(self, event: str, task: Task | None, **fields) -> None:

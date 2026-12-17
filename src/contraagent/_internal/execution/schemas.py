@@ -100,7 +100,11 @@ class JournalRow(RecordModel):
     wall_s: float = 0.0
     exit_code: int | None = None
     signal: int | None = None
-    reason: str = ""
+    reason: str = Field(
+        "",
+        description="why the attempt ended as it did; of one that ended `cancelled`, the reason of the cancel "
+        "(`Pending.cancel(reason)`, `unawaited`), as `cancels.jsonl` records it",
+    )
     #: The rounds of the session: the first, its correction rounds, its continuation rounds and its
     #: answer rounds (1: on-contract the first time); None with no output contract, no
     #: continuation and no question.
@@ -827,6 +831,11 @@ class RunInfo(RecordModel):
         "absolute; absent when it names none",
     )
     started_at: str = Field(description="when the latest run start began")
+    first_started_at: str | None = Field(
+        None,
+        description='when the run\'s first run start began, kept by every later one (`Pipeline(deadline_from="first_start")` '
+        "counts the run's deadline from it); absent in a run of an earlier release",
+    )
     finished_at: str | None = Field(None, description="when the run finished; absent while it runs or after it was killed")
     stub: bool | None = Field(None, description="true for a stub run")
     replay: str | None = Field(None, description="the recordings directory a replay plays")

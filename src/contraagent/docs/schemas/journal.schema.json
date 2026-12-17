@@ -847,6 +847,7 @@
     },
     "reason": {
       "default": "",
+      "description": "why the attempt ended as it did; of one that ended `cancelled`, the reason of the cancel (`Pending.cancel(reason)`, `unawaited`), as `cancels.jsonl` records it",
       "title": "Reason",
       "type": "string"
     },

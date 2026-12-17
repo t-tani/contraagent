@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from types import GeneratorType
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import ValidationError
 
@@ -62,7 +62,7 @@ from contraagent._internal.dispatch.flow import (
     never_awaited,
 )
 from contraagent._internal.dispatch.interceptors import ResultEnricher, TaskScope
-from contraagent._internal.dispatch.queue import GRACE_S, OVERDUE_S, RETRY_WAIT_S, THROTTLE_S, WorkQueue
+from contraagent._internal.dispatch.queue import GRACE_S, OVERDUE_S, RETRY_WAIT_S, THROTTLE_S, WorkQueue, summary_counts
 from contraagent._internal.dispatch.task import (
     STOP_CANCELLED,
     STOP_DEFERRED,
@@ -142,7 +142,9 @@ class RunReport:
     waits for them again.
 
     `summary` is the queue's (`wall_s`, `finished`, `ok`, `by_stop`, `by_kind`,
-    `deferred`) plus the attempts this call journaled (`attempt_totals`: their cost, and apart
+    `cancelled`, `deferred`), counted from what flow code got of each
+    task, so a task whose cancel came as its attempt ended ok counts as cancelled, never as ok,
+    plus the attempts this call journaled (`attempt_totals`: their cost, and apart
     from it the list-price estimate of their launches on flat-rate logins), what every launch of
     the run spent, the earlier invocations' included, as its spend log counts it
     (`run_spent_usd`, a launch an earlier invocation's end cut counted at what it reserved),
@@ -157,11 +159,14 @@ class RunReport:
     attempt before it that failed and was retried may have) is not a failure: it is
     in `deferred`, never in `failed`; nor is a cancelled one (stop `cancelled`: flow code cancelled
     it, `Pending.cancel`, or it was called with `.options(cancellable=True)` and waited for by no
-    flow call any longer), in `cancelled`.
+    flow call any longer), in `cancelled`: a cancel is the flow's own decision, and never succeeded.
     `ok` is True when no task failed and there is no flow
     error: no top flow call raised, and no flow call raised an exception of its own. A
     flow that catches `TaskDeferred` and returns is ok; a `TaskDeferred` the flow does not
-    catch ends the flow without its value, so it is in `flow_errors` and the run is not ok."""
+    catch ends the flow without its value, so it is in `flow_errors` and the run is not ok.
+    So a run whose flow cancelled tasks on purpose (the losers of a race, the probes a finding
+    made needless) is ok; one whose flow awaits a cancelled task and lets the `TaskFailed` of
+    the await pass out of its top flow call is not."""
 
     run_id: str
     run_dir: Path
@@ -179,8 +184,8 @@ class RunReport:
 
     @property
     def ok(self) -> bool:
-        """No task failed and there is no flow error (`flow_errors`); deferred tasks do not
-        count."""
+        """No task failed and there is no flow error (`flow_errors`); deferred and cancelled
+        tasks do not count."""
         return not self.failed and not self.flow_errors
 
     @property
@@ -1033,6 +1038,7 @@ class Pipeline:
         record_max_file_mb: float | None = None,
         record_exclude: Sequence[str] = (),
         deadline_s: float | None = None,
+        deadline_from: Literal["start", "first_start"] = "start",
         grace_s: float = GRACE_S,
         slack_s: float | None = None,
         finishing_kinds: Sequence[str] = (),
@@ -1145,6 +1151,10 @@ class Pipeline:
         The rest schedule the run's tasks, as `WorkQueue` takes them:
         `deadline_s`: the run's deadline, in seconds from its start (None: none). Past it only
         `finishing_kinds` still launch, for `grace_s` seconds; every other task is deferred.
+        `deadline_from`: the start it counts from: `"start"`, the start of each invocation, so a
+        resume has the whole `deadline_s` again (`run.json` `started_at`); `"first_start"`, the
+        run's first start, so the deadline holds across resumes, and a resume that begins past it
+        launches only `finishing_kinds`, for what is left of `grace_s` (`run.json` `first_started_at`).
         From `deadline_s - slack_s` on (default a quarter of `deadline_s`) the tasks are
         ordered for the deadline: `finishing_kinds` first, then the shortest remaining work.
         `overdue_s`: how long a task that can start may wait before it comes first.
@@ -1259,6 +1269,10 @@ class Pipeline:
         #: The seconds after a failed start of a service before a task tries it again (None: never in the run).
         self.service_cooloff_s: float | None = service_cooloff_s
         #: What the run's `WorkQueue` is given beside its runner (`Run.queue`).
+        if deadline_from not in ("start", "first_start"):
+            raise ValueError(f'Pipeline: deadline_from={deadline_from!r} is not "start" or "first_start"')
+        # Where the run's deadline counts from (`deadline_from`).
+        self._deadline_from: Literal["start", "first_start"] = deadline_from
         self.queue_options: dict[str, Any] = dict(
             deadline_s=deadline_s,
             grace_s=grace_s,
@@ -1556,6 +1570,7 @@ class Pipeline:
             run._on_end = wiring.ended
             run._on_closed = wiring.read_notices
             run._on_stop = wiring.stop
+            run._cancel_of = wiring.cancel_of  # the journal row of a cancelled attempt holds its reason
             if resume or earlier is not None:  # what the queue will skip, which a cancel before the attach asks
                 wiring.unfinished = earlier.unfinished if earlier is not None else run._unfinished
                 peek = resume_skip(last, None, graph.output_reads, unfinished=wiring.unfinished, emitted_count=counts)
@@ -1687,6 +1702,7 @@ class Pipeline:
                         if resume or earlier is not None
                         else None,
                         max_concurrent=self.max_concurrent,
+                        started_at=run._first_started if self._deadline_from == "first_start" else None,
                         **self.queue_options,
                     )
                     driver.past_grace = queue.past_hard_stop
@@ -1708,6 +1724,8 @@ class Pipeline:
                 _check_tables(self.config, specs, graph)
                 top = driver.calls.get("0")
                 value = top.value if top is not None and top.state == "returned" else None
+            # What flow code got of each task: the cancel, in place of an attempt that ended as it came.
+            summary.update(summary_counts(r if r.stop == STOP_DUPLICATE_KEY else wiring.with_cancel(r) for r in queue.results))
             summary.update(attempt_totals(run.rows()[journaled:]))
             summary.update(run_spent_usd=round(run_spend.spent, 6), max_run_spend_usd=run_spend.cap)
             if failures := run._record_failures():

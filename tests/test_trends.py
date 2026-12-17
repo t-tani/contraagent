@@ -268,6 +268,20 @@ def test_a_run_outside_the_period_is_not_read(runs):
     assert "later" not in m._digests  # started after the period: its logs were not read
 
 
+def test_a_resumed_run_is_read_in_the_period_of_its_first_start(tmp_path):
+    """A run first started in the period and resumed after it did work in the period: its
+    first start (`first_started_at`) decides, not the start of its latest invocation."""
+    rows = [row("2026-10-02T10:00:00+00:00", "a", "classify")]
+    d = write_run(tmp_path, "resumed", rows, started="2026-10-05T00:00:00+00:00", finished="2026-10-06T00:00:00+00:00")
+    info = json.loads((d / "run.json").read_text())
+    assert not trends.in_period(info, utc())  # by its latest start alone, it would be left out
+    (d / "run.json").write_text(json.dumps({**info, "first_started_at": "2026-10-02T09:00:00+00:00"}))
+    assert trends.in_period(json.loads((d / "run.json").read_text()), utc())
+    assert Monitor(tmp_path).trends(utc())["totals"]["attempts"] == 1
+    later = {**info, "first_started_at": "2026-10-04T00:00:00+00:00"}  # first started after the period closed
+    assert not trends.in_period(later, utc())
+
+
 def test_a_finished_run_keeps_its_digest_and_reads_it_back_while_its_logs_are_the_same(runs):
     cold = Monitor(runs).trends(utc())
     assert (runs / "r1" / "trends.json").is_file() and (runs / "r2" / "trends.json").is_file()
