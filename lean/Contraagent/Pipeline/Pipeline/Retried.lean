@@ -18,6 +18,8 @@ holds a task of afterwards, as it holds a task it retried, is not ok
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 namespace PipelineState
 
 open QueueState
@@ -81,7 +83,7 @@ theorem ResultsKept.tellCancel {cfg : PipelineConfig} {s : PipelineState} (h : R
 
 theorem ResultsKept.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : ResultsKept cfg.queue.retryOn s.queue.log)
     (env : PipelineEnv) (key : Key) (reason : String) :
-    ResultsKept cfg.queue.retryOn (s.cancelTask cfg env key reason).1.queue.log :=
+    ResultsKept cfg.queue.retryOn (s.cancelTask cfg env key reason cause).1.queue.log :=
   cancelTask_induct (fun t => ResultsKept cfg.queue.retryOn t.queue.log) h fun c =>
     ResultsKept.tellCancel (s := { s with cancels := c }) h env key
 

@@ -4995,6 +4995,22 @@
             "description": "why the run cancelled it (`cancels.jsonl`): the reason flow code gave (`Pending.cancel`), or `unawaited` (called with `.options(cancellable=True)`, and no flow call waited for it any longer); empty when it was not",
             "default": ""
           },
+          "cancelled_cause": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "flow",
+                  "redone"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled Cause",
+            "description": "the cause of that cancel (`cancels.jsonl`): `flow`, flow code chose it, and it holds in every later invocation; `redone`, a result that a resume redoes led to it (a deferral, a failure), it held in its invocation only, and a resume runs the task again; null when it was not cancelled"
+          },
           "rerun": {
             "type": "string",
             "title": "Rerun",

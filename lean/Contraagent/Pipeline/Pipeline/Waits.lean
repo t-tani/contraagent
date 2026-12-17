@@ -82,6 +82,8 @@ other theorems do: the ids `uuid4` made in the invocation do not collide.
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 namespace PipelineState
 
 open QueueState
@@ -825,8 +827,8 @@ theorem Awaits.tellCancel {cfg : PipelineConfig} {s : PipelineState} (h : Awaits
 
 theorem Awaits.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : Awaits cfg s)
     (reached : Contraagent.Reachable cfg.queue s.queue) (ended : s.LogsEnded) (env : PipelineEnv) (key : Key)
-    (reason : String) {fin : List QueueEvent} (final : (s.cancelTask cfg env key reason).1.queue.log <:+ fin)
-    (keyed : Keyed fin) (once : ∀ key, queuedOf key fin ≤ 1) : Awaits cfg (s.cancelTask cfg env key reason).1 := by
+    (reason : String) {fin : List QueueEvent} (final : (s.cancelTask cfg env key reason cause).1.queue.log <:+ fin)
+    (keyed : Keyed fin) (once : ∀ key, queuedOf key fin ≤ 1) : Awaits cfg (s.cancelTask cfg env key reason cause).1 := by
   revert final
   exact cancelTask_induct (fun t => t.queue.log <:+ fin → Awaits cfg t) (fun _ => h) fun c final =>
     Awaits.tellCancel (s := { s with cancels := c }) (h.same rfl rfl rfl rfl) reached (ended.same rfl rfl) env key final

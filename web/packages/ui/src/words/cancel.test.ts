@@ -10,4 +10,12 @@ describe('cancelReason', () => {
       '',
     ]);
   });
+
+  it('names a task that runs again after a resume as the cause of a cancel, and no cause of flow code', () => {
+    expect([cancelReason('unawaited', 'redone'), cancelReason('unawaited', 'flow'), cancelReason('', 'redone')]).toEqual([
+      'No flow call waited for it | Caused by a task that runs again after a resume',
+      'No flow call waited for it',
+      '',
+    ]);
+  });
 });

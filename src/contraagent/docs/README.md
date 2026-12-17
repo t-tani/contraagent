@@ -153,6 +153,6 @@ are async flows (a review loop per unit; a three-layer nested flow);
 the survey of the false ones; `examples/inbox/flow.py` takes a person's decisions while the
 run goes on; `examples/ask/flow.py` runs the tests that a review asks for while it waits;
 `examples/reference/pipeline.toml` is every config table and key, annotated. The
-other directories of `examples/` (`before/`, `claims/`, `converge/`, `credentials/`, `hub/`, `light/`, `pages/`, `panels/`,
+other directories of `examples/` (`before/`, `claims/`, `converge/`, `credentials/`, `hub/`, `light/`, `orders/`, `pages/`, `panels/`,
 `partial/`, `preserve/`, `proxy/`, `retries/`, `rows/`, `scopes/`, `security/`, `skills/`, `time_box/`) are each quoted
 by the topic that explains them. The test suite runs them all.

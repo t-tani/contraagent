@@ -264,7 +264,7 @@ inductive Reachable (cfg : PipelineConfig) : PipelineState → List Task → Pip
       Reachable cfg began ids s → Reachable cfg began ids s.stop
   | cancelTask {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) (key : Key)
       (reason : String) : Reachable cfg began ids s → key ∈ s.graph.nodes.map (·.key) →
-      Reachable cfg began ids (s.cancelTask cfg env key reason).1
+      Reachable cfg began ids (s.cancelTask cfg env key reason .flow).1
   | deadline {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) (call : FlowCallPath)
       (seconds : Duration) : Reachable cfg began ids s → Reachable cfg began ids (s.deadline cfg env call seconds)
   | clock {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) :

@@ -167,8 +167,9 @@ reference to the task's future output:
   all the same, for its output file and its changes: it is an unawaited task, which
   the end of its top flow call lists (`flow_calls.jsonl` `unawaited`). That is
   information, not an error.
-- A task's key, an order without data, a priority, a credential and cancellation
-  are its call options, given by `task.options(...)` (see below).
+- A task's key, an order without data, a priority, a credential, cancellation and
+  whether a call creates the task of its key once are its call options, given by
+  `task.options(...)` (see below).
 - A call that the run could not make raises `TypeError` at the call, and
   `contraagent check` reports it at the flow's line: for a Python task a keyword
   its function has no parameter for, or a required parameter left out; for an agent
@@ -214,6 +215,8 @@ Each option is checked where `options` is given; one that is wrong raises
 - `cwd` (an agent task's) is the task's working directory in place of the run's
   (`Pipeline(cwd=)`): a path relative to the run's working directory, or an absolute
   one. See [A working directory of its own](#a-working-directory-of-its-own-git-worktrees).
+- `once=True` creates the task of the call's key once: see
+  [A task created once by its key](#a-task-created-once-by-its-key).
 
 A params field or a Python task's parameter may have the name of an option
 (`key`, `priority`): it is a param like any other. A call option given as a keyword
@@ -241,9 +244,10 @@ does not make the run fail: a run whose flow cancelled the losers of a race is o
 Flow code that awaits a cancelled task gets `TaskFailed`, and a top flow call that lets
 it pass ends with a flow error, which does make the run fail. The files a cancelled
 task created under its `changes` patterns are removed as those of a failed attempt
-are. A resume does not start it again. What the end of a run stops is no cancel: a
-task that no flow call waits for as the run ends is not cancelled, and a resume runs
-it.
+are. A resume does not start it again, unless a result that a resume redoes led to the
+cancel, as [When a cancel holds](#when-a-cancel-holds) says. What the end of a run
+stops is no cancel: a task that no flow call waits for as the run ends is not
+cancelled, and a resume runs it.
 
 Cancellation is for work whose output is no longer needed when nobody waits for
 it: several probes of one change, of which the first blocking finding settles the
@@ -626,7 +630,8 @@ on, and the report joins the units that got through (see
 - The same task created again in one flow call is numbered: `review-beta`,
   `review-beta~2`, ..., with its output file (`out/review/beta~2.json`). One key
   created by two flow calls raises `ValueError` at the second:
-  `.options(key=...)` tells them apart.
+  `.options(key=...)` tells them apart. A call with `.options(once=True)` gives the
+  task of its key instead, as [A task created once by its key](#a-task-created-once-by-its-key) says.
 - A `while` loop of flow code is bounded by `max_passes`, or by its function's
   `@max_passes(n)` (see below).
 - Every kind the flow's code reaches (see [Checking and testing](testing.md)) is
@@ -715,6 +720,27 @@ files and `contraagent.Origin` the fields. A flow that does
 not wait is flow call `0`, and its tasks have no `created_from`.
 `contraagent check` runs an async flow to its first wait and checks the kinds
 its code reaches (see [Checking and testing](testing.md)).
+
+### A task created once by its key
+
+A task call creates a new task each time: a second call under one key in a flow call
+creates the task `<key>~2`, which a loop of passes needs. A flow that decides which work to
+start from what it reads, such as the orders of a leading agent's emitted rows, may name
+the same work twice: the agent repeats an order, or a resume recomputes what is left to
+start. With `once=True`, a call whose key names a task the flow created already in the
+invocation, in any flow call, gives that task's `Pending` and creates no task. The call
+must be the same: the same declaration and unit, the same params, compared as the JSON
+the fingerprint holds, so a Python task's default given or left out is the same, the same
+keys in `after`, and the same `priority`, `credential`, `cancellable` and `cwd`. Another
+call with that key raises `ValueError`, which names what differs. With no task under the
+key, the call creates it under the key itself.
+
+::code{file="examples/orders/flow.py" from="async def run_orders("}
+
+One key then stands for one launch: the two calls give one task, one launch and one
+journal row. A resume runs the flow again from its start, so the first call of the key in
+the resume creates the task again, which the resume skips when it finished, and every
+later call gives it.
 
 ### Loops and passes
 
@@ -945,7 +971,8 @@ the resume skips because it finished returns False: its result came from the ear
 a cancel of a task the resume skips because an earlier invocation cancelled it returns True. A cancel that cannot be
 written, as on a full disk, raises `OSError`: nothing is cancelled, and the task goes on.
 
-A cancel holds in every later invocation of the run. A resume does not start a cancelled task
+A cancel holds in every later invocation of the run, but for one that a result a resume redoes led
+to, which the next section describes. A resume does not start a cancelled task
 again: it gives flow code the rows the task emitted before its cancel, in their order, through
 `pending.emitted()` or an `Arrivals`, as it gives those of a task it skips, and then the same cancel,
 with the recorded reason. So an `Arrivals` follows its record across the cancel. A run that resumes
@@ -956,6 +983,42 @@ its end. Before it starts anything, the resume records that attempt in the journ
 and ends the life of the rows the task emitted in it; then it gives those rows and the cancel. When
 it cannot write them, as on a full disk, the resume stops with an error before it starts any task
 or runs flow code, and the next resume records them.
+
+### When a cancel holds
+
+Each row of the cancels log names the cause of the cancel (`cause`). A cancel that flow code
+chose is of cause `flow`: every `pending.cancel(reason)`, and the cancel of a task called with
+`.options(cancellable=True)` that flow code stopped waiting for, by closing the flow calls that
+waited for it or by leaving an `Arrivals` or `pending.emitted()`. Such a cancel holds in every
+later invocation.
+
+A cancel that a result a resume redoes led to is of cause `redone`, and holds in its invocation
+only. A resume redoes a result when it runs the task again: a deferred result, a failed one, a
+partial one, the result of a task declared `rerun_on_resume`, and a cancel of cause `redone`. A
+task that a time box or the run's deadline defers gives `TaskDeferred` to the flow code that awaits
+it, and a task that fails gives `TaskFailed`. When that flow code lets the exception pass in an
+`asyncio.TaskGroup`, the group closes its other flow calls, and the run cancels the cancellable
+tasks that only they waited for. Running out of time, or a failure, in one invocation is no choice
+to drop that work: a resume runs the deferred or failed task again, and it may end otherwise. So a
+resume, and a run that resumes from another, does not cancel the task again and runs it as any
+other task: a later invocation whose time box has time, or whose failed task now ends ok, gives
+the flow code the output of each. A Python task that ran to its end after the cancel keeps its
+output, and the resume skips it as any task that finished.
+
+The run finds the cause from what reached the flow calls. When a result that a resume redoes
+reached a flow call that created the task or waited for it, the cancel is of cause `redone`; every
+deferral counts, such as one of a resting credential or of the run spend cap. This is the flow
+call's causal past: a result reaches a flow call when the flow call resumes after it, after a flow
+call that it reached ended, or as a flow call that it reached closes the flow call, as a group
+does. So a flow call that caught a deferral or a failure and went on makes cancels of cause
+`redone` from then on, and a resume runs those tasks again. To make a cancel that holds in every
+later invocation, call `pending.cancel(reason)`: its cause is `flow` whatever came before it. A
+second cancel of a task in one invocation records nothing, so a `pending.cancel` after a cancel of
+cause `redone` of the same task leaves that cause.
+
+The monitor shows the cause beside the reason (`PlanNode.cancelled_cause`). The state of a task
+whose cancel is of cause `redone` follows its journal: it is cancelled while its last attempt is
+the one the cancel ended, and shows the next attempt once a resume ran the task again.
 
 ## Failures: the run keeps going
 

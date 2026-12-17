@@ -25,6 +25,8 @@ begin again, and the task runs once it begins.
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 namespace PipelineState
 
 /-- Rows of a notices log none of which hands a notice to a session. -/
@@ -273,7 +275,7 @@ theorem UnrunAll.tellCancel {cfg : PipelineConfig} {began s : PipelineState} (h 
 
 theorem UnrunAll.cancelTask {cfg : PipelineConfig} {began s : PipelineState} (h : UnrunAll cfg began s)
     (ended : s.LogsEnded) (env : PipelineEnv) (key : Key) (reason : String) :
-    UnrunAll cfg began (s.cancelTask cfg env key reason).1 :=
+    UnrunAll cfg began (s.cancelTask cfg env key reason cause).1 :=
   cancelTask_induct (UnrunAll cfg began ·) h fun c =>
     UnrunAll.tellCancel (s := { s with cancels := c }) (h.same rfl rfl rfl) (ended.same rfl rfl) env key
 

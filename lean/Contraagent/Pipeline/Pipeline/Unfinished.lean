@@ -88,6 +88,8 @@ emits no rows, but for an attempt whose row reached the disk whole (`Reachable.s
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 /-! ## The rows of a journal after one append -/
 
 /-- No journal row is written as an empty line. -/
@@ -344,9 +346,9 @@ theorem FilesKeep.cancelTask {cfg : PipelineConfig} {U : List Key}
     {Q : List QueueEvent → Log → List (Key × Nat) → List (Key × Option Nat) → (Key → Bool) → Prop}
     (keeps : FilesKeep cfg U Q) (env : PipelineEnv) {s : PipelineState} (u : s.unfinished = U)
     (h : Q s.queue.log s.journal s.inflight s.failed (s.unbegun cfg)) (key : Key) (reason : String) :
-    Q (s.cancelTask cfg env key reason).1.queue.log (s.cancelTask cfg env key reason).1.journal
-      (s.cancelTask cfg env key reason).1.inflight (s.cancelTask cfg env key reason).1.failed
-      ((s.cancelTask cfg env key reason).1.unbegun cfg) :=
+    Q (s.cancelTask cfg env key reason cause).1.queue.log (s.cancelTask cfg env key reason cause).1.journal
+      (s.cancelTask cfg env key reason cause).1.inflight (s.cancelTask cfg env key reason cause).1.failed
+      ((s.cancelTask cfg env key reason cause).1.unbegun cfg) :=
   cancelTask_induct (fun t => Q t.queue.log t.journal t.inflight t.failed (t.unbegun cfg)) h fun c =>
     keeps.tellCancel env (s := { s with cancels := c }) u h key
 

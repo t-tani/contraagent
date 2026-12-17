@@ -101,6 +101,15 @@ def test_the_reason_of_a_cancel_the_run_makes_by_itself_is_the_one_cancels_py_na
     )
 
 
+def test_the_causes_of_a_cancel_are_those_cancels_py_names():
+    vocabulary = json.loads(VOCABULARY.read_text(encoding="utf-8"))
+    assert vocabulary["cancelCauses"] == list(cancels.CAUSES), (
+        "the causes of a cancel in lean/Contraagent/Runs/Cancels.lean (`CancelCause.name`) and `CAUSES` of "
+        "runs/cancels.py differ; after changing the Lean file, rewrite tests/lean/vocabulary.json in lean/: "
+        "lake exe contraagent-lean vocabulary > ../tests/lean/vocabulary.json"
+    )
+
+
 def test_no_launch_ends_with_a_stop_of_a_task_that_was_not_launched():
     """What the specification proves of `launchStops` (`launchStops_not_own`), of the code's
     own names: a result with one of these stops is of a task nothing launched for, which

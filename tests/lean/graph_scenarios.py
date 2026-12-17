@@ -38,6 +38,7 @@ REFUSALS = {
     "not a path inside out/": "outside",
     "would both write": "one_writer",
     "already fills in (output_of)": "filled_before",
+    "is called again with other": "called_otherwise",
 }
 
 
@@ -64,7 +65,7 @@ def _declarations(kinds: list[dict[str, Any]]) -> list[Any]:
         other = made[k["outputOf"]] if k["outputOf"] is not None else None
         if k["python"]:
 
-            def written(unit: str) -> Out:
+            def written(unit: str, p: str = "") -> Out:
                 return Out()
 
             made.append(python_task(kind=k["kind"], output_name=k["outputName"])(written))
@@ -93,18 +94,22 @@ def play(scenario: dict[str, Any]) -> list[dict[str, Any]]:
                 options: dict[str, Any] = {}
                 if call["key"] is not None:
                     options["key"] = call["key"]
+                if call["once"]:
+                    options["once"] = True
                 after = [pendings[i] for i in call["after"] if pendings[i] is not None]
                 if after:
                     options["after"] = after
                 called = declaration.options(**options) if options else declaration
+                given = {"p": call["params"]} if call["params"] else {}
                 try:
-                    pendings.append(called(call["unit"]) if call["unit"] else called())
+                    pending = called(call["unit"], **given) if call["unit"] else called(**given)
+                    pendings.append(pending)
                 except ValueError as refused:
                     pendings.append(None)
                     names = [name for words, name in REFUSALS.items() if words in str(refused)]
                     answers.append({"refused": names[0] if names else f"another refusal: {refused}"})
                     continue
-                node = graph.nodes[-1]
+                node = pending._node
                 output = None if node.output_path is None else node.output_path.relative_to(graph.out_dir).as_posix()
                 answers.append({"key": node.key, "after": list(node.after), "output": output})
     return answers
@@ -114,7 +119,8 @@ def scenario(rng: random.Random) -> dict[str, Any]:
     """A random scenario: up to five kinds, agent and Python tasks, with templates that give
     each unit a file, each key a file, or every task one file, kinds that fill in another's
     file, and up to twelve calls by three flow calls, some under a key of their own, some
-    after earlier ones, some for a unit that puts the file outside `out/`."""
+    after earlier ones, some for a unit that puts the file outside `out/`, some with `once=True`,
+    and a Python task's parameter given or not (`params`)."""
     templates = ["{kind}/{unit}.json", "{kind}/{unit}.json", "shared/{unit}.json", "{kind}/{key}.json", "{kind}.json", "{unit}/{kind}.json"]
     kinds: list[dict[str, Any]] = []
     for i in range(rng.randint(1, 5)):
@@ -140,6 +146,8 @@ def scenario(rng: random.Random) -> dict[str, Any]:
                 "key": rng.choice([None, None, None, None, "x", "a/b", "k0-a", "k0-a~2"]),
                 "after": sorted(i for i in range(n) if rng.random() < 0.2),
                 "flowCall": rng.choice(["0", "0", "0", "0.1", "0.2"]),
+                "once": rng.random() < 0.3,
+                "params": rng.choice(["", "", "x"]) if kinds[place]["python"] else "",
             }
         )
     return {"kinds": kinds, "calls": calls}

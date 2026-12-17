@@ -195,6 +195,7 @@ def blank_env() -> dict[str, Any]:
         "beganWritten": [],
         "placeFails": [],
         "cancelFails": [],
+        "redoneCancels": [],
         "deadlineFails": False,
     }
 
@@ -485,13 +486,13 @@ def _arrival_row(row: dict[str, Any]) -> list[Any] | None:
 
 def _cancel_row(row: dict[str, Any]) -> list[Any] | None:
     parsed = cancels_log._parse(json.dumps(row))
-    return [parsed.key, parsed.reason] if parsed else None
+    return [parsed.key, parsed.reason, parsed.cause] if parsed else None
 
 
 def _found_cancel(row: dict[str, Any]) -> dict[str, Any] | None:
     """A row of the cancels log as the player reads a found one (`cancelOfJson`)."""
     parsed = cancels_log._parse(json.dumps(row))
-    return {"key": parsed.key, "reason": parsed.reason} if parsed else None
+    return {"key": parsed.key, "reason": parsed.reason, "cause": parsed.cause} if parsed else None
 
 
 def found_spec(trace: Any, found: dict[str, Any]) -> dict[str, Any]:
@@ -507,7 +508,7 @@ def found_spec(trace: Any, found: dict[str, Any]) -> dict[str, Any]:
         "spend": log(found["spend"], spend_log.path_of(d), _spend_row),
         "arrivals": log(found["arrivals"], arrivals_log.path_of(d), _arrival_row),
         "cancels": {
-            "rows": [{"key": key, "reason": reason} for key, reason in found["cancels"]],
+            "rows": [{"key": key, "reason": reason, "cause": cause} for key, reason, cause in found["cancels"]],
             "tail": _tail(cancels_log.path_of(d), _found_cancel),
         },
         "inflight": [[k, v if isinstance(v, int) else 0] for k, v in found["inflight"].items()],
@@ -1120,14 +1121,18 @@ def install(rec: Recorder) -> None:
 
     real_wiring_cancel = pipeline_module._Wiring.cancel
 
-    def wiring_cancel(self: Any, key: str, reason: str) -> bool:
+    def wiring_cancel(self: Any, key: str, reason: str, cause: str) -> bool:
         """The run's record of a cancel, part of the step it is made in: one whose append fails is the
-        outside's answer of that step (`cancelFails`)."""
+        outside's answer of that step (`cancelFails`), and so is the cause of a cancel that a result a
+        resume redoes led to (`redoneCancels`, `unawaitedCause`), which the driver finds from what the
+        description leaves out."""
         touched("cancels")
+        step = rec.local_step()
+        if step is not None and cause == cancels_log.REDONE:
+            step.env["redoneCancels"].append(key)
         try:
-            return real_wiring_cancel(self, key, reason)
+            return real_wiring_cancel(self, key, reason, cause)
         except OSError:
-            step = rec.local_step()
             if step is not None:
                 step.env["cancelFails"].append(key)
             raise
@@ -1410,6 +1415,7 @@ def install(rec: Recorder) -> None:
         named = [(a.key if isinstance(a, Pending) else str(a)) for a in after]
         with rec.step("call", "call", call=call.id if call is not None else None, decl=decl, unit=unit, asked=key, after=named) as step:
             assert step is not None
+            made = len(self.nodes)
             try:
                 yield
             except ValueError as exc:
@@ -1422,6 +1428,9 @@ def install(rec: Recorder) -> None:
                 step.dropped = True
                 raise
             pending = note.answer
+            if len(self.nodes) == made:  # a call with once=True gave the task of its key: it changed nothing, no step
+                step.dropped = True
+                return
             trace.holding.know(pending.key)
             if len(trace.holding.keys) > LARGEST:  # no longer noted: the run is not played
                 trace.outside.append(TOO_LARGE)

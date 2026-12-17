@@ -1,0 +1,35 @@
+{
+  "call": "examples/orders/flow.py:run_orders",
+  "config": false,
+  "flow": "orders.run_orders",
+  "kwargs": {
+    "request": "r1"
+  },
+  "outputs": {
+    "plan/r1.json": "e800acfc4097ff56ed143e861927c7bf052168cabaa56d68b74522bfe3a85ab5",
+    "work/work-order-1.json": "0854736247bbb2dd28dc6af8f4476b949546c6613d07ce9c32793464d3f4a970"
+  },
+  "report": {
+    "deferred": 0,
+    "failed": 0,
+    "flow_errors": [],
+    "ok": true,
+    "partial": 0
+  },
+  "scenario": "stub",
+  "tasks": {
+    "plan-r1": {
+      "kind": "plan",
+      "stop": "completed",
+      "unit": "r1"
+    },
+    "work-order-1": {
+      "kind": "work",
+      "stop": "completed",
+      "unit": "the parser"
+    }
+  },
+  "value": {
+    "order-1": "The parser reads empty input."
+  }
+}

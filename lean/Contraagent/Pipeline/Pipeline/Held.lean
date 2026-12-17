@@ -38,6 +38,8 @@ current invocation do not collide.
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 namespace PipelineState
 
 /-! ## The rows of an invocation -/
@@ -317,8 +319,8 @@ theorem FlowsHeld.tellCancel {cfg : PipelineConfig} {began s : PipelineState} (h
 
 theorem FlowsHeld.cancelTask {cfg : PipelineConfig} {began s : PipelineState} (h : FlowsHeld cfg began s)
     (reached : Contraagent.Reachable cfg.queue s.queue) (ended : s.LogsEnded) (env : PipelineEnv) (key : Key)
-    (reason : String) {fin : List QueueEvent} (final : (s.cancelTask cfg env key reason).1.queue.log <:+ fin)
-    (once : ∀ key, queuedOf key fin ≤ 1) : FlowsHeld cfg began (s.cancelTask cfg env key reason).1 := by
+    (reason : String) {fin : List QueueEvent} (final : (s.cancelTask cfg env key reason cause).1.queue.log <:+ fin)
+    (once : ∀ key, queuedOf key fin ≤ 1) : FlowsHeld cfg began (s.cancelTask cfg env key reason cause).1 := by
   revert final
   exact cancelTask_induct (fun t => t.queue.log <:+ fin → FlowsHeld cfg began t) (fun _ => h) fun c final =>
     FlowsHeld.tellCancel (s := { s with cancels := c }) h reached (ended.same rfl rfl) env key final once

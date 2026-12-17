@@ -47,15 +47,21 @@ def test_the_monitor_reads_a_run_of_each_format(tmp_path, fmt):
     plan = mon.plan("review")
     states = {n["key"]: n["state"] for n in plan["nodes"]}
     assert states["review-alpha"] == "done" and states["review-gamma"] == "failed"
-    assert len(mon.journal("review")[0]) == 7
+    # Format 2 has a cancels log, of each cause; format 1 has none.
+    cancelled = {n["key"]: (n["cancelled"], n["cancelled_cause"]) for n in plan["nodes"] if n["state"] == "cancelled"}
+    if fmt == 2:
+        assert cancelled == {"python:fetch-delta": ("three units are enough", "flow"), "review-gamma-again": ("unawaited", "redone")}
+    else:
+        assert cancelled == {}
+    assert len(mon.journal("review")[0]) == {1: 7, 2: 11}[fmt]
     for key in states:
         detail = TypeAdapter(api.TaskDetail).validate_python(mon.task_detail("review", key))
         # each task's files are found under the names of the run's format: its contract, its transcript
-        assert (FORMAT_FIXTURES[fmt] / layout.task_entry(layout.CONTRACTS, key, fmt)).is_file()
-        assert detail.io is not None and (detail.io.outputs or key == "review-gamma"), key
-        assert (detail.stream is not None) == key.startswith("review-"), key
+        assert (FORMAT_FIXTURES[fmt] / layout.task_entry(layout.CONTRACTS, key, fmt)).is_file() or key in cancelled
+        assert detail.io is not None and (detail.io.outputs or key == "review-gamma" or key in cancelled), key
+        assert (detail.stream is not None) == (key.startswith("review-") and key not in cancelled), key
     assert layout.task_entry(layout.CONTRACTS, "python:fetch-alpha", 1) != layout.task_entry(layout.CONTRACTS, "python:fetch-alpha", 2)
-    for key in [k for k in states if k.startswith("review-")]:
+    for key in [k for k in states if k.startswith("review-") and k not in cancelled]:
         page, _ = mon.stream("review", key, 0)
         assert TypeAdapter(api.StreamPage).validate_python(page).events
     day = date.fromisoformat(json.loads((FORMAT_FIXTURES[fmt] / layout.RUN_INFO).read_text())["started_at"][:10])

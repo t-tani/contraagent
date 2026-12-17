@@ -60,6 +60,8 @@ attempt, does not skip a task on account of a deferral, and runs it.
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 /-- `omega` over costs and the reservations of keys: a cost is an integer and a key a string. -/
 local macro "spend_omega" : tactic =>
   `(tactic| ((try unfold Key at *); (try unfold Cost at *); omega))
@@ -144,7 +146,7 @@ theorem tellCancel_frame (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipelin
   exact h
 
 theorem cancelTask_frame (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
-    SpendFrame s (s.cancelTask cfg env key reason).1 :=
+    SpendFrame s (s.cancelTask cfg env key reason cause).1 :=
   cancelTask_induct (SpendFrame s ·) (SpendFrame.refl s) fun c =>
     (⟨rfl, rfl, fun _ h => h⟩ : SpendFrame s { s with cancels := c }).trans (tellCancel_frame cfg env _ key)
 

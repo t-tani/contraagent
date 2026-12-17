@@ -8,13 +8,14 @@ from typing import Any
 
 from contraagent._internal.dispatch.flow import FlowDriver, Mark, NoRun
 from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, RecordedArrival
+from contraagent._internal.runs.cancels import CancelCause
 
 
 class GivenRun(NoRun):
     """A run whose answers are those given: `row_value(key, number)`, the record of each
     `Arrivals` (`records`) and the time of each deadline (`deadlines`) of an earlier invocation,
-    `on_arrival(row)` and `on_deadline(call, number, time)` for what the run records,
-    `mark_of(item)`, `on_answer(key, number, answer)` and `clock()`."""
+    `on_arrival(row)`, `on_deadline(call, number, time)` and `on_cancel(key, reason, cause)` for
+    what the run records, `mark_of(item)`, `on_answer(key, number, answer)` and `clock()`."""
 
     def __init__(
         self,
@@ -27,6 +28,7 @@ class GivenRun(NoRun):
         on_deadline: Callable[[str, int, datetime], None] | None = None,
         on_answer: Callable[[str, int, Any], None] | None = None,
         clock: Callable[[], datetime] | None = None,
+        on_cancel: Callable[[str, str, str], None] | None = None,
     ) -> None:
         super().__init__()
         self._row_value = row_value
@@ -37,6 +39,7 @@ class GivenRun(NoRun):
         self._on_deadline = on_deadline
         self._on_answer = on_answer
         self._clock = clock
+        self._on_cancel = on_cancel
 
     def row_value(self, key: str, number: int, /) -> Any:
         return self._row_value(key, number) if self._row_value is not None else super().row_value(key, number)
@@ -61,6 +64,11 @@ class GivenRun(NoRun):
     def answer(self, key: str, number: int, answer: Any, /) -> None:
         if self._on_answer is not None:
             self._on_answer(key, number, answer)
+
+    def cancel(self, key: str, reason: str, cause: CancelCause, /) -> bool:
+        if self._on_cancel is not None:
+            self._on_cancel(key, reason, cause)
+        return True
 
     def now(self) -> datetime:
         return self._clock() if self._clock is not None else super().now()

@@ -14,6 +14,7 @@ const task = (key: string, kind: string, last_stop = 'completed', outcome: Outco
   deferred: '',
   deferredIn: '',
   cancelled: '',
+  cancelledCause: null,
   deferredCause: null,
   pass: null,
   wall_s: 1,

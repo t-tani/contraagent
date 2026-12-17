@@ -49,6 +49,8 @@ The theorems that speak of the end of a task assume what the run's other theorem
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 namespace Notices
 
 /-- A life that ended stays ended in every log that follows. -/
@@ -431,7 +433,7 @@ theorem Moves.tellCancel {cfg : PipelineConfig} (env : PipelineEnv) {s : Pipelin
   · exact queued
 
 theorem Moves.cancelTask {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (within : ReadWithin cfg s)
-    (ended : s.LogsEnded) (key : Key) (reason : String) : Moves cfg s (s.cancelTask cfg env key reason).1 :=
+    (ended : s.LogsEnded) (key : Key) (reason : String) : Moves cfg s (s.cancelTask cfg env key reason cause).1 :=
   cancelTask_induct (Moves cfg s ·) (Moves.quiet within (NotesKept.refl cfg s) rfl rfl (.refl _) rfl) fun c =>
     have first := Moves.quiet (t := { s with cancels := c }) within (NotesStep.same rfl rfl).1 rfl rfl (.refl _) rfl
     first.trans (Moves.tellCancel (s := { s with cancels := c }) env first.steps.within (ended.same rfl rfl) key)
@@ -823,7 +825,7 @@ theorem EndsDecided.tellCancel {cfg : PipelineConfig} (env : PipelineEnv) {s : P
 
 theorem EndsDecided.cancelTask {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (h : EndsDecided cfg s)
     (within : ReadWithin cfg s) (ended : s.LogsEnded) (tickets : TicketsSent cfg s) (key : Key) (reason : String) :
-    EndsDecided cfg (s.cancelTask cfg env key reason).1 :=
+    EndsDecided cfg (s.cancelTask cfg env key reason cause).1 :=
   cancelTask_induct (EndsDecided cfg ·) h fun c =>
     have first := Moves.quiet (t := { s with cancels := c }) within (NotesStep.same rfl rfl).1 rfl rfl (.refl _) rfl
     EndsDecided.tellCancel (s := { s with cancels := c }) env (h.learns (first.steps.learns within) (Nat.le_refl _) rfl)

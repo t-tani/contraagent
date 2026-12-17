@@ -61,6 +61,7 @@ from contraagent._internal.dispatch.records import (
 from contraagent._internal.execution.schemas import JournalRow, PlanRow, QuotaReading
 from contraagent._internal.routing.preflight import PreflightRecord
 from contraagent._internal.routing.quota import QuotaCap
+from contraagent._internal.runs.cancels import CancelCause
 from contraagent._internal.runs.notices import NoValue as AnswerNoValue
 from contraagent._internal.runs.notices import Outcome as NoticeOutcome
 from contraagent._internal.runs.notices import Refusal as NoticeRefusal
@@ -406,9 +407,10 @@ class JournalPage(Closed):
 #: `failed`: ran and failed. `partial`: its last result was `partial` (ok, its output a
 #: placeholder a resume makes again). `blocked`: did not start (refused for a missing or
 #: off-contract input, or waiting behind a failed or blocked task). `cancelled`: the run
-#: cancelled it (`cancels.jsonl`: flow code's `Pending.cancel`, or called with
-#: `.options(cancellable=True)` and waited for by no flow call any longer), whatever its last
-#: attempt ended with, or its last result was `cancelled`. `asked`: in a live run, queued
+#: cancelled it for flow code's choice (`cancels.jsonl`, cause `flow`: flow code's
+#: `Pending.cancel`, or called with `.options(cancellable=True)` and waited for by no flow call
+#: any longer), whatever its last attempt ended with, or its last result was `cancelled`, as a
+#: cancel that a result a resume redoes led to ends it (cause `redone`). `asked`: in a live run, queued
 #: and waiting for the answer to a question it asked (its run stopped `asked`): a question of
 #: its current life, asked after its last journal row, to which its notices log holds no answer.
 TaskState = Literal["pending", "running", "asked", "done", "partial", "failed", "skipped", "blocked", "cancelled"]
@@ -516,6 +518,12 @@ class PlanNode(PlanRow):
         "",
         description="why the run cancelled it (`cancels.jsonl`): the reason flow code gave (`Pending.cancel`), or `unawaited` "
         "(called with `.options(cancellable=True)`, and no flow call waited for it any longer); empty when it was not",
+    )
+    cancelled_cause: CancelCause | None = Field(
+        None,
+        description="the cause of that cancel (`cancels.jsonl`): `flow`, flow code chose it, and it holds in every later "
+        "invocation; `redone`, a result that a resume redoes led to it (a deferral, a failure), it held in its invocation only, "
+        "and a resume runs the task again; null when it was not cancelled",
     )
     rerun: str = Field(
         "",

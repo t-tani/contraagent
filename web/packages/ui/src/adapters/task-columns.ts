@@ -46,7 +46,7 @@ function cause(t: TaskRow, ctx: TaskColumnsContext): string {
   if (t.outcome === 'partial') return runRelative(t.attempts[t.attempts.length - 1]?.reason ?? '', ctx.run);
   if (t.outcome === 'waiting' && t.deferred) return deferredText(t.deferredCause, t.deferred, t.deferredIn);
   if (t.outcome === 'waiting') return waitCause(t.waits_for.map((k) => ctx.outcomes.get(k) ?? { kind: k }));
-  if (t.outcome === 'cancelled') return cancelReason(t.cancelled);
+  if (t.outcome === 'cancelled') return cancelReason(t.cancelled, t.cancelledCause);
   return '';
 }
 

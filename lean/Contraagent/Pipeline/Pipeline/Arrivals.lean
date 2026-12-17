@@ -97,6 +97,8 @@ as the run's other theorems of the end of a task assume.
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 namespace PipelineState
 
 /-! ## What leaves the arrivals log as it was -/
@@ -192,7 +194,7 @@ theorem tellCancel_arrivals (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipe
   · exact withQueue_arrivals cfg env s _
 
 theorem cancelTask_arrivals (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
-    ArrivalsFrame s (s.cancelTask cfg env key reason).1 :=
+    ArrivalsFrame s (s.cancelTask cfg env key reason cause).1 :=
   cancelTask_induct (ArrivalsFrame s ·) (ArrivalsFrame.refl s) fun c =>
     ArrivalsFrame.trans (t := { s with cancels := c }) ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (tellCancel_arrivals cfg env _ key)
 
@@ -1525,7 +1527,7 @@ theorem Gives.tellCancel {cfg : PipelineConfig} (env : PipelineEnv) {s : Pipelin
   · exact queued
 
 theorem Gives.cancelTask {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (within : ReadWithin cfg s)
-    (ended : s.LogsEnded) (key : Key) (reason : String) : Gives cfg s (s.cancelTask cfg env key reason).1 :=
+    (ended : s.LogsEnded) (key : Key) (reason : String) : Gives cfg s (s.cancelTask cfg env key reason cause).1 :=
   cancelTask_induct (Gives cfg s ·) (Gives.quiet within (NotesKept.refl cfg s) rfl rfl (List.prefix_refl _)) fun c =>
     have first := Gives.quiet (t := { s with cancels := c }) within (NotesStep.same rfl rfl).1 rfl rfl (List.prefix_refl _)
     first.trans (Gives.tellCancel (s := { s with cancels := c }) env first.steps.within (ended.same rfl rfl) key)

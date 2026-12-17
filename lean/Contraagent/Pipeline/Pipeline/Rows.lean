@@ -45,6 +45,8 @@ driver's calls.
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 /-- A count of a life that the log gives stays as it is in a log with more rows. -/
 theorem Emitted.countOf_append {life n : Nat} {log : List EmittedRow} (extra : List EmittedRow)
     (counted : Emitted.countOf life log = some n) : Emitted.countOf life (log ++ extra) = some n := by
@@ -311,7 +313,7 @@ theorem extends_tellCancel (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipel
   · exact extends_withQueue cfg env s _
 
 theorem extends_cancelTask (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
-    Extends cfg s (s.cancelTask cfg env key reason).1 :=
+    Extends cfg s (s.cancelTask cfg env key reason cause).1 :=
   cancelTask_induct (Extends cfg s ·) (Extends.refl s) fun c =>
     (Extends.same (s := s) (t := { s with cancels := c }) rfl rfl rfl rfl).trans (extends_tellCancel cfg env _ key)
 
@@ -390,7 +392,7 @@ theorem QueueStarts.tellCancel {cfg : PipelineConfig} {s : PipelineState} (h : s
   · exact moved
 
 theorem QueueStarts.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : s.QueueStarts cfg) (env : PipelineEnv)
-    (key : Key) (reason : String) : (s.cancelTask cfg env key reason).1.QueueStarts cfg :=
+    (key : Key) (reason : String) : (s.cancelTask cfg env key reason cause).1.QueueStarts cfg :=
   cancelTask_induct (·.QueueStarts cfg) h fun c =>
     QueueStarts.tellCancel (s := { s with cancels := c }) (h.later rfl (Extends.same rfl rfl rfl rfl)) env key
 
@@ -1071,7 +1073,7 @@ theorem tellCancel_suffix (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipeli
   · exact moved
 
 theorem cancelTask_suffix (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
-    s.queue.log <:+ (s.cancelTask cfg env key reason).1.queue.log :=
+    s.queue.log <:+ (s.cancelTask cfg env key reason cause).1.queue.log :=
   cancelTask_induct (s.queue.log <:+ ·.queue.log) (List.suffix_refl _) fun c =>
     tellCancel_suffix cfg env { s with cancels := c } key
 
@@ -1099,8 +1101,8 @@ theorem RowsOk.tellCancel {cfg : PipelineConfig} {L : List QueueEvent} {s : Pipe
 
 theorem RowsOk.cancelTask {cfg : PipelineConfig} {L : List QueueEvent} {s : PipelineState} (h : RowsOk cfg s.queue.log s)
     (env : PipelineEnv) (key : Key) (reason : String) (logOk : LogOk L)
-    (within : (s.cancelTask cfg env key reason).1.queue.log <:+ L) :
-    RowsOk cfg (s.cancelTask cfg env key reason).1.queue.log (s.cancelTask cfg env key reason).1 := by
+    (within : (s.cancelTask cfg env key reason cause).1.queue.log <:+ L) :
+    RowsOk cfg (s.cancelTask cfg env key reason cause).1.queue.log (s.cancelTask cfg env key reason cause).1 := by
   revert within
   exact cancelTask_induct (fun t => t.queue.log <:+ L → RowsOk cfg t.queue.log t) (fun _ => h) fun c within =>
     RowsOk.tellCancel (s := { s with cancels := c }) (h.same rfl rfl rfl rfl rfl) env key logOk within

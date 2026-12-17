@@ -34,8 +34,10 @@ The promises:
   (`notice_outcomes_resumed`, `notice_resent`).
 - A cancel is recorded before the queue is told (`cancel_recorded_first`); flow code gets the
   cancel with its reason in place of the task's result (`cancel_wins`), only once the task's
-  processes stopped (`cancel_stopped`); a recorded cancel is final across resumes
-  (`cancel_final`); and once the run stops, it records no cancel (`stopped_no_cancel`).
+  processes stopped (`cancel_stopped`); a cancel in force as an invocation began is final
+  (`cancel_final`), which a cancel of flow code's is in every later invocation and one that a
+  result a resume redoes led to in none (`Pipeline/Pipeline/CancelCauses.lean`); and once the run stops, it records no
+  cancel (`stopped_no_cancel`).
 - What an `Arrivals` gives flow code, the rows, the results, the questions, the deadlines and the
   outcomes of notices, is recorded in one order, and a resume that follows the record gives it in
   that order (`arrivals_recorded`): it can always take the record's next item, or waits for the
@@ -176,6 +178,8 @@ last append of each log (`CutWrites`).
 -/
 
 namespace Contraagent
+
+variable {cause : CancelCause}
 
 /-! ## What the promises assume of the outside -/
 
@@ -422,7 +426,7 @@ theorem cancel_recorded_first {cfg : PipelineConfig} {began : PipelineState} {id
     (h : Reachable cfg began ids s) :
     (∀ e ∈ s.queue.running, e.cancelled = true → (s.cancelOf cfg e.task.key).isSome = true)
       ∧ ∀ env key reason, s.late cfg env key = false → s.cancelOf cfg key = none → s.stopping = false →
-          env.cancelFails key = true → s.cancelTask cfg env key reason = (s, .failed) :=
+          env.cancelFails key = true → s.cancelTask cfg env key reason cause = (s, .failed) :=
   ⟨h.marked_recorded, fun env key reason held none_ going fails =>
     cancelTask_failed cfg env s key reason held none_ going fails⟩
 /-- info: 'Contraagent.PipelineState.Promises.cancel_recorded_first' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -456,8 +460,9 @@ theorem cancel_stopped {cfg : PipelineConfig} {began : PipelineState} {ids : Lis
 #guard_msgs in
 #print axioms cancel_stopped
 
-/-- A cancel is final across resumes. Of a key whose cancel the cancels log recorded as the invocation
-began, in every state of the invocation: the log records it with the same reason
+/-- A cancel in force as an invocation began is final. Of a key whose cancel was in force as the
+invocation began, of cause `flow` (`flow_cancel_kept`), in every state of the invocation: the log
+records it with the same reason
 (`Reachable.cancel_kept`), the queue's log tells of no start of a task of the key, the queue holds no
 task of the key (`Reachable.cancelled_unstarted`), and every result of the key that the driver keeps
 or gave flow code is the cancel with that reason (`Reachable.cancel_wins`). -/
