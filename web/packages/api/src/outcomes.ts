@@ -2,7 +2,7 @@
 // fail, never start, or fail and then recover; and for a problem, which task
 // caused it. Folded from the journal (finished attempts) and the plan (every
 // queued task and what it waits for). Pure.
-import type { DeferralCause, JournalRow, Plan, PlanNode, TaskState } from './types.js';
+import type { CancelCause, DeferralCause, JournalRow, Plan, PlanNode, TaskState } from './types.js';
 
 /**
  * - `done`: its last attempt completed, first time.
@@ -47,6 +47,8 @@ export interface TaskOutcome {
   deferredIn: string;
   /** For a task the run cancelled: why, as the run recorded it (`PlanNode.cancelled`); '' when it was not. */
   cancelled: string;
+  /** The cause of that cancel (`PlanNode.cancelled_cause`); null when it was not cancelled. */
+  cancelledCause: CancelCause | null;
 }
 
 /** The function of the flow call whose own deadline (`time_box`) deferred a task (`cause.flow_call`); '' for the run's deadline or another cause. */
@@ -151,6 +153,7 @@ export function taskOutcomes(journal: readonly JournalRow[], plan: Plan): Map<st
       deferredCause: node?.deferred_cause ?? null,
       deferredIn: deferredBy(node?.deferred_cause),
       cancelled: node?.cancelled ?? '',
+      cancelledCause: node?.cancelled_cause ?? null,
     });
   }
   // A task that did not start: follow what it waits for to the task that actually failed.

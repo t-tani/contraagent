@@ -149,7 +149,7 @@ EXTRA_ROWS = {
         },
     ],
     layout.CANCELS: [
-        {"key": "review-later", "reason": "enough found", "at": "2026-10-15T10:47:50+00:00"},
+        {"key": "review-later", "reason": "enough found", "cause": "flow", "at": "2026-10-15T10:47:50+00:00"},
     ],
     layout.DEADLINES: [
         {"call": "0", "number": 0, "time": "2026-10-15T10:57:50.000000+00:00", "at": "2026-10-15T10:47:50+00:00"},

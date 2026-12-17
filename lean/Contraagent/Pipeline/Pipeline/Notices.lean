@@ -34,6 +34,8 @@ invocation in which it was sent: flow code that runs again on a resume sends its
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 namespace PipelineState
 
 /-! ## What the run does to a key's notices -/
@@ -393,7 +395,7 @@ theorem Holds.tellCancel {Q : Key → List NoticeRow → Prop} (keeps : NoticesK
 
 theorem Holds.cancelTask {Q : Key → List NoticeRow → Prop} (keeps : NoticesKeep Q) (cfg : PipelineConfig)
     (env : PipelineEnv) {s : PipelineState} (h : Holds cfg Q s) (ended : s.LogsEnded) (key : Key) (reason : String) :
-    Holds cfg Q (s.cancelTask cfg env key reason).1 :=
+    Holds cfg Q (s.cancelTask cfg env key reason cause).1 :=
   cancelTask_induct (Holds cfg Q ·) h fun c =>
     Holds.tellCancel keeps cfg env (s := { s with cancels := c }) h (ended.same rfl rfl) key
 

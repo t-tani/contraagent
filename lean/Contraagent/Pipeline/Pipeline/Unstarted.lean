@@ -27,6 +27,8 @@ current invocation do not collide.
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 namespace PipelineState
 
 open QueueState
@@ -58,7 +60,7 @@ theorem startsNone_tellCancel (cfg : PipelineConfig) (env : PipelineEnv) (s : Pi
   exact startsNone_withQueue cfg env s (KeepsOut.cancel _ _ _) (Calm.cancel _ _ _)
 
 theorem startsNone_cancelTask (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
-    StartsNone s (s.cancelTask cfg env key reason).1 :=
+    StartsNone s (s.cancelTask cfg env key reason cause).1 :=
   cancelTask_induct (StartsNone s ·) (StartsNone.refl s) fun c =>
     (StartsNone.same (s := s) (t := { s with cancels := c }) rfl).trans (startsNone_tellCancel cfg env _ key)
 
@@ -148,7 +150,7 @@ theorem withQueue_keeps_result (cfg : PipelineConfig) (env : PipelineEnv) (s : P
 
 theorem cancelTask_keeps_result (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String)
     {other : Key} {r : FlowResult} (held : r ∈ s.driver.resultsOf other) :
-    r ∈ (s.cancelTask cfg env key reason).1.driver.resultsOf other := by
+    r ∈ (s.cancelTask cfg env key reason cause).1.driver.resultsOf other := by
   refine cancelTask_induct (fun t => r ∈ t.driver.resultsOf other) held fun c => ?_
   unfold PipelineState.tellCancel
   dsimp only
@@ -657,7 +659,8 @@ theorem Reachable.unstarted {cfg : PipelineConfig} {began : PipelineState} {ids 
   induction h with
   | start =>
     intro _ key recorded
-    simp [PipelineState.cancelOf, PipelineState.cancelsOf, initial, Log.rows, Log.read, Cancels.reasonOf] at recorded
+    simp [PipelineState.cancelOf, PipelineState.cancelsOf, PipelineState.cancelRows, initial, Log.rows, Log.read,
+      Cancels.reasonOf, Cancels.inForce, Cancels.kept] at recorded
   | @called _ ids s env call decl unit asked after node reached made decided ih =>
     intro apart
     exact (ih (List.nodup_cons.mp (by simpa only [List.map_cons] using apart)).2).called reached env call decl unit asked

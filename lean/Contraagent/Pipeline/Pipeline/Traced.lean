@@ -30,6 +30,8 @@ names, were emitted under the fingerprint the row records all the same.
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 namespace PipelineState
 
 /-- Every emitted rows log of the run is traced. -/
@@ -121,7 +123,7 @@ theorem TracedKept.tellCancel {cfg : PipelineConfig} {s : PipelineState} (h : Tr
   · exact h.withQueue env _
 
 theorem TracedKept.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : TracedKept cfg s) (env : PipelineEnv)
-    (key : Key) (reason : String) : TracedKept cfg (s.cancelTask cfg env key reason).1 :=
+    (key : Key) (reason : String) : TracedKept cfg (s.cancelTask cfg env key reason cause).1 :=
   cancelTask_induct (TracedKept cfg ·) h fun c =>
     TracedKept.tellCancel (s := { s with cancels := c }) (h.same rfl rfl rfl rfl) env key
 

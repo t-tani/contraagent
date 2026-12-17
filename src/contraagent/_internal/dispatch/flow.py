@@ -107,11 +107,20 @@ Rules:
   open), the driver cancels it (`WorkQueue.cancel`; before `attach`, as it attaches), for
   the reason `unawaited` (`runs.cancels.UNAWAITED`). A flow call that returns or raises
   does not cancel what it created.
+* The cause of an `unawaited` cancel (`runs.cancels.CAUSES`) is `redone` when a result that a
+  resume redoes led to it: such a result reached a flow call that created the task or waited for
+  it (`received`, its causal past; `_redone_led`). A resume redoes a deferred, failed or partial
+  result, the result of a task declared `rerun_on_resume` and a cancel of cause `redone`
+  (`_redone`), as when a time box deferred a task or a task failed, flow code got the exception,
+  and an `asyncio.TaskGroup` closed the other flow calls of the group. Such a cancel holds in its
+  invocation only, and a resume runs the task again. Else it is `flow`, flow code's choice, which
+  holds in every later invocation.
 * Flow code cancels a task for a reason of its own (`cancel(key, reason)`, what
-  `Pending.cancel` calls). Every cancel goes through `FlowRun.cancel(key, reason)`, the run's
-  record of it, before the queue is told; one it does not record (late, or the run stops)
-  tells the queue nothing. A task the run recorded a cancel of (`FlowRun.cancel_of(key)`) is
-  cancelled in the call that queues it, before the queue's next pass, so it never starts.
+  `Pending.cancel` calls), always of cause `flow`. Every cancel goes through
+  `FlowRun.cancel(key, reason, cause)`, the run's record of it, before the queue is told; one it
+  does not record (late, or the run stops) tells the queue nothing. A task whose cancel the run
+  holds in force (`FlowRun.cancel_of(key)`) is cancelled in the call that queues it, before the
+  queue's next pass, so it never starts.
   The driver keeps the result the queue gave of such a task, and flow code that waits for it
   gets the cancel in its place (`as_cancelled`), with the recorded reason.
 * A task may emit rows while it runs, each final once emitted (**emitted rows**). The
@@ -305,10 +314,19 @@ from contraagent._internal.dispatch.entry import run_sync
 from contraagent._internal.dispatch.flowloop import DRAIN_CODE, Cause, FlowLoop, FlowTask, not_flow_code
 from contraagent._internal.dispatch.queue import GRACE_S, SLACK_SHARE, WorkQueue
 from contraagent._internal.dispatch.records import Frame
-from contraagent._internal.dispatch.task import STOP_CANCELLED, STOP_DEFERRED, STOP_DUPLICATE_KEY, STOP_SKIPPED, Task, TaskResult, TimeBox
+from contraagent._internal.dispatch.task import (
+    STOP_CANCELLED,
+    STOP_DEFERRED,
+    STOP_DUPLICATE_KEY,
+    STOP_PARTIAL,
+    STOP_SKIPPED,
+    Task,
+    TaskResult,
+    TimeBox,
+)
 from contraagent._internal.runs import times
 from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, DeadlineMark, NoticeMark, RecordedArrival, same_mark
-from contraagent._internal.runs.cancels import UNAWAITED
+from contraagent._internal.runs.cancels import FLOW, REDONE, UNAWAITED, CancelCause
 from contraagent._internal.runs.notices import Outcome
 
 _logger = logging.getLogger(__name__)
@@ -359,11 +377,12 @@ class FlowRun(Protocol):
       for a notice with none); its handle, its place among the notices flow code sent in the
       invocation, from 0. `outcome_of(handle)`: the outcome of that notice as the run knows it,
       None while it knows none; once it knows one, it gives that one ever after.
-    * `cancel(key, reason)`: record the cancel of the task of `key` for `reason`, on disk, before
-      the queue is told of it. Whether the queue is to be told: True when the cancel holds,
-      recorded now or before; False when it is late (the task's result came) or the run is
-      stopping, and nothing was recorded. `cancel_of(key)`: the reason of the cancel the run
-      recorded of the task of `key`, in this invocation or an earlier one; None when none.
+    * `cancel(key, reason, cause)`: record the cancel of the task of `key` for `reason`, of
+      `cause` (`runs.cancels.CAUSES`), on disk, before the queue is told of it. Whether the queue
+      is to be told: True when the cancel holds, recorded now or before; False when it is late
+      (the task's result came) or the run is stopping, and nothing was recorded.
+      `cancel_of(key)`: the reason of the cancel in force of the task of `key`: one the run
+      recorded in this invocation, or of cause `flow` in an earlier one; None when none.
     * `recorded(call, number)`: the items, each with its mark, that the `Arrivals` the flow call
       of id `call` created as its `number`-th (from 0) gave in an earlier invocation; empty when
       none. `arrival(row)`: an `Arrivals` that does not follow its record gives the flow code an
@@ -388,7 +407,7 @@ class FlowRun(Protocol):
     def answer(self, key: str, number: int, answer: Any, /) -> None: ...
     def notify(self, task: Task, text: str, id: str | None, /) -> int: ...
     def outcome_of(self, handle: int, /) -> Outcome | None: ...
-    def cancel(self, key: str, reason: str, /) -> bool: ...
+    def cancel(self, key: str, reason: str, cause: CancelCause, /) -> bool: ...
     def cancel_of(self, key: str, /) -> str | None: ...
     def recorded(self, call: str, number: int, /) -> Sequence[RecordedArrival]: ...
     def arrival(self, row: ArrivalRow, /) -> None: ...
@@ -424,7 +443,7 @@ class NoRun:
     def outcome_of(self, handle: int, /) -> Outcome | None:
         return None
 
-    def cancel(self, key: str, reason: str, /) -> bool:
+    def cancel(self, key: str, reason: str, cause: CancelCause, /) -> bool:
         return True
 
     def cancel_of(self, key: str, /) -> str | None:
@@ -737,6 +756,8 @@ class FlowDriver:
         self._creators: dict[str, FlowCall] = {}
         # The keys to cancel as the queue is attached: closed before it was.
         self._to_cancel: list[str] = []
+        # The keys whose cancel a result that a resume redoes led to (`_redone_led`), which the run recorded.
+        self._redone_cancels: set[str] = set()
         #: The flow calls the latest `_close_stuck` cancelled, for `_end_stuck`.
         self._stuck: list[FlowCall] = []
         # What `answer` raised at an await, by id (kept alive): a task's outcome, not a flow call's own.
@@ -2255,25 +2276,56 @@ class FlowDriver:
 
     def _cancel_task(self, key: str) -> None:
         """Cancel the cancellable task of `key` for the reason `unawaited`: it has no creator any
-        more. What recording the cancel raises is logged, and the task runs on."""
+        more. Of cause `redone` when a result that a resume redoes led to it (`_redone_led`), else
+        `flow`. What recording the cancel raises is logged, and the task runs on."""
         del self._creators[key]
+        cause = REDONE if self._redone_led(key) else FLOW
         try:
-            self._tell_cancel(key, UNAWAITED)
+            if self._tell_cancel(key, UNAWAITED, cause) and cause == REDONE:
+                self._redone_cancels.add(key)
         except Exception as exc:  # no flow code asked: the task runs on, and its result is given
             _logger.warning("[flow] the cancel of %s could not be recorded (%s: %s); it runs on", key, type(exc).__name__, exc)
 
+    def _redone_led(self, key: str) -> bool:
+        """Whether a result that a resume redoes (`_redone`) led to the cancel of the task of
+        `key`, which no flow call waits for any more: such a result had reached a flow call that
+        created the task or waited for it (`received`). The causal past holds whatever led to a
+        flow call's close or to its code's close of a reader, so a cancel that what the invocation
+        met (its time, a failure) decided is never taken for flow code's choice; one that flow
+        code would have made all the same, after an unrelated failure or deferral reached the flow
+        call, is taken for one a resume redoes, and a resume runs its task again."""
+        for call in self.calls.values():
+            if key in call._cancellable and any(self._redone(k) for k in call._received):
+                return True
+        return False
+
+    def _redone(self, key: str) -> bool:
+        """Whether a resume redoes the result of `key` given to the flow code, for it runs the task
+        again, so that the result may differ: a cancel of cause `redone`; not another cancel in
+        force (`FlowRun.cancel_of`), which a resume keeps, whatever the attempt ended with; else a
+        result that is not ok (deferred, failed), a partial one, or one of a task declared
+        `rerun_on_resume`. An ok result a resume skips, and keeps."""
+        result = self.done.get(key)
+        if result is None:
+            return False
+        if key in self._redone_cancels:
+            return True
+        if self._run.cancel_of(key) is not None:
+            return False
+        return not result.ok or result.stop == STOP_PARTIAL or result.task.rerun_on_resume
+
     def _cancel_recorded(self, key: str) -> None:
         """Cancel on the queue the task of `key`, which the driver just queued, when the run
-        recorded a cancel of it (`FlowRun.cancel_of`): it leaves the queue before any pass may start it."""
+        holds a cancel of it (`FlowRun.cancel_of`): it leaves the queue before any pass may start it."""
         if self._run.cancel_of(key) is not None:
-            self._tell_cancel(key, UNAWAITED)
+            self._tell_cancel(key, UNAWAITED, FLOW)
 
-    def _tell_cancel(self, key: str, reason: str) -> bool:
-        """Cancel the task of `key` for `reason`: the run records it (`FlowRun.cancel`), then the
-        queue is told (`WorkQueue.cancel`; before `attach`, as it attaches). Whether the cancel
-        holds; what recording it raises, and nothing was cancelled."""
+    def _tell_cancel(self, key: str, reason: str, cause: CancelCause) -> bool:
+        """Cancel the task of `key` for `reason`, of `cause`: the run records it (`FlowRun.cancel`),
+        then the queue is told (`WorkQueue.cancel`; before `attach`, as it attaches). Whether the
+        cancel holds; what recording it raises, and nothing was cancelled."""
         with not_flow_code():  # contraagent's own work, not the flow step's (`FlowLoop.slow_s`)
-            if not self._run.cancel(key, reason):
+            if not self._run.cancel(key, reason, cause):
                 return False
         if self._queue is not None:
             self._queue.cancel(key)
@@ -2282,12 +2334,12 @@ class FlowDriver:
         return True
 
     def cancel(self, key: str, reason: str) -> bool:
-        """Cancel the task of `key` for `reason`, flow code's (`Pending.cancel`): the run records
-        the cancel before the queue is told, and the result the flow code gets of the task is
-        the cancel. Whether the cancel holds: False when it is late, the task's result having
-        come, or the run is stopping, and nothing changed. What recording it raises reaches flow
-        code, and nothing was cancelled."""
-        return self._tell_cancel(key, reason)
+        """Cancel the task of `key` for `reason`, flow code's (`Pending.cancel`), of cause `flow`:
+        the run records the cancel before the queue is told, and the result the flow code gets of
+        the task is the cancel. Whether the cancel holds: False when it is late, the task's result
+        having come, or the run is stopping, and nothing changed. What recording it raises
+        reaches flow code, and nothing was cancelled."""
+        return self._tell_cancel(key, reason, FLOW)
 
 
 @dataclass(frozen=True)

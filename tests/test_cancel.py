@@ -15,7 +15,7 @@ import pytest
 from pydantic import BaseModel
 
 import contraagent
-from contraagent import ContraagentError, Pipeline, RunReport, TaskFailed, agent_task, python_task
+from contraagent import ContraagentError, Pipeline, RunReport, TaskDeferred, TaskFailed, agent_task, python_task
 from contraagent._internal.backends.process import stop_requested
 from contraagent._internal.execution import journal as journal_module
 from contraagent._internal.execution.journal import Journal
@@ -194,7 +194,8 @@ def test_a_queued_cancellable_task_is_cancelled_and_never_launched(tmp_path):
     assert result.stop == "cancelled" and not result.ok and result.reason == "unawaited"
     assert report.cancelled == [result] and result not in report.failed
     [cancel] = [json.loads(line) for line in (report.run_dir / "cancels.jsonl").read_text().splitlines()]
-    assert (cancel["key"], cancel["reason"]) == ("probe-q", "unawaited")
+    # The gate's failure closed the group: a resume runs the gate again, so the cancel is of cause `redone`.
+    assert (cancel["key"], cancel["reason"], cancel["cause"]) == ("probe-q", "unawaited", "redone")
     [row] = [row for row in journal(report) if row["key"] == "probe-q"]
     assert row["stop"] == "cancelled" and not row["ok"]
     assert row["fingerprint"] == result.task.fingerprint and row["fingerprint_parts"] == result.task.fingerprint_parts
@@ -206,14 +207,14 @@ def test_a_queued_cancellable_task_is_cancelled_and_never_launched(tmp_path):
     [run] = monitor.runs()
     assert run["tasks"]["cancelled"] == 1 and run["tasks"]["failed"] == 1  # the gate failed
 
-    async def calm():  # the cancel is recorded: the resume does not start the task, and gives the cancel
+    async def calm():  # the cancel held in its invocation only: the resume runs the task
         try:
-            return await probe.options(cancellable=True)("q")
+            return (await probe.options(cancellable=True)("q")).text
         except TaskFailed as failed:
             return f"{failed.stop}: {failed.result.reason}"
 
     again = pipeline(tmp_path, agent).run(calm, run_id="r", resume=True)
-    assert again.value == "cancelled: unawaited" and agent.launches == []
+    assert again.value == "q" and [launch.key for launch in agent.launches] == ["probe-q"]
 
 
 def test_a_task_a_live_flow_call_waits_for_is_not_cancelled(tmp_path):
@@ -461,11 +462,15 @@ def test_the_example_s_first_blocking_finding_cancels_the_probes_still_queued(tm
             "probe": {"blocking": False, "note": "nothing found"},
         }
     )
-    report = pipeline(tmp_path, agent, max_concurrent=1).run(flow.review, "c1")
+    report = pipeline(tmp_path, agent, max_concurrent=1).run(flow.review, "c1", run_id="r")
     assert report.value == "blocked: the token is in the query string"
     assert [launch.key for launch in agent.launches] == ["probe-c1-security"]
     assert sorted(r.task.key for r in report.cancelled) == ["probe-c1-data", "probe-c1-license"]
     assert report.ok
+    # Flow code chose the cancels on an ok finding: they hold, and a resume launches nothing again.
+    assert {key: cause for key, _, cause in cancel_causes(report.run_dir)} == {"probe-c1-data": "flow", "probe-c1-license": "flow"}
+    again = pipeline(tmp_path, agent, max_concurrent=1).run(flow.review, "c1", run_id="r", resume=True)
+    assert again.value == report.value and len(agent.launches) == 1
 
     clear = pipeline(tmp_path / "clear", StubAgent({"probe": {"blocking": False, "note": "nothing found"}})).run(flow.review, "c2")
     assert clear.value == "clear" and clear.cancelled == []
@@ -508,6 +513,11 @@ def _waits(ready, timeout: float = 30.0) -> bool:
             return False
         time.sleep(0.02)
     return True
+
+
+def cancel_causes(run_dir) -> list[tuple[str, str, str]]:
+    log = run_dir / "cancels.jsonl"
+    return [(row["key"], row["reason"], row["cause"]) for row in map(json.loads, log.read_text().splitlines())]
 
 
 def cancel_rows(run_dir) -> list[tuple[str, str]]:
@@ -666,6 +676,127 @@ def test_the_cancel_wins_over_an_attempt_that_ends_ok_as_it_comes(tmp_path):
     assert report.summary["cancelled"] == ["python:slow-s"] and report.summary["ok"] == 1
     assert report.summary["by_stop"] == {"completed": 1, "cancelled": 1}
     assert report.summary["by_kind"]["slow"] == {**report.summary["by_kind"]["slow"], "n": 1, "ok": 0}
+
+
+# --- when a cancel holds -----------------------------------------------------------------------
+
+late = agent_task("late", instructions="Answer late.", output=Answer, max_turns=1, timeout_s=30)
+
+
+@python_task
+def hold(unit: str, seconds: float) -> int:
+    time.sleep(seconds)
+    return len(unit)
+
+
+def boxed(decides: bool):
+    """A time box whose `asyncio.TaskGroup` closes the flow call that waits for a probe: the
+    group's other flow call awaits `late`, which the box defers at its deadline, and lets the
+    deferral pass. The probe is of a finishing kind of the box and waits for a task outside it,
+    so it is still queued as the group closes. Called with `cancellable=True`, the close cancels
+    it (`decides` False); else flow code cancels it with a reason as it catches the deferral."""
+
+    async def part(block):
+        made: list = []
+
+        async def waits_late():
+            await hold("hold", 0.4)  # past the box's deadline
+            await late("x")  # deferred: not a finishing kind
+
+        async def waits_probe():
+            made.append(pending := probe.options(cancellable=not decides, after=[block])("wanted"))
+            return (await pending).text
+
+        said = None
+        try:
+            async with asyncio.TaskGroup() as group:
+                group.create_task(waits_late())
+                got = group.create_task(waits_probe())
+            said = got.result()
+        except* TaskDeferred:
+            if decides:
+                made[0].cancel("out of time")
+            said = "out of time"
+        except* TaskFailed:
+            said = "cancelled"
+        return said, made[0]
+
+    async def flow(deadline_s: float):
+        block = hold("block", 1.0)
+        said, wanted = await contraagent.time_box(part(block), deadline_s=deadline_s, grace_s=60, finishing_kinds=["probe"])
+        return said, await reason_of(wanted)
+
+    return flow
+
+
+def test_a_task_cancelled_as_its_time_box_closed_runs_again_on_a_resume_whose_box_has_time(tmp_path):
+    agent = StubAgent({"probe": answered, "late": answered})
+    flow = boxed(decides=False)
+    report = pipeline(tmp_path, agent).run(flow, 0.2, run_id="r")
+    assert report.value == ("out of time", "cancelled: unawaited") and report.ok
+    assert [launch.key for launch in agent.launches] == []
+    [cancel] = [json.loads(line) for line in (report.run_dir / "cancels.jsonl").read_text().splitlines()]
+    assert (cancel["key"], cancel["reason"], cancel["cause"]) == ("probe-wanted", "unawaited", "redone")
+    [node] = [n for n in Monitor(tmp_path / "runs").plan("r")["nodes"] if n["key"] == "probe-wanted"]
+    assert (node["state"], node["cancelled"], node["cancelled_cause"]) == ("cancelled", "unawaited", "redone")
+
+    again = pipeline(tmp_path, agent).run(flow, 60, run_id="r", resume=True)
+    assert again.value == ("wanted", "wanted") and again.ok and again.cancelled == []
+    assert sorted(launch.key for launch in agent.launches) == ["late-x", "probe-wanted"]
+    assert cancel_rows(again.run_dir) == [("probe-wanted", "unawaited")]  # the log keeps the row
+    [node] = [n for n in Monitor(tmp_path / "runs").plan("r")["nodes"] if n["key"] == "probe-wanted"]
+    assert node["state"] == "done" and "cancelled" not in node and "cancelled_cause" not in node
+
+
+def test_a_task_flow_code_cancelled_as_its_time_box_closed_does_not_run_again(tmp_path):
+    agent = StubAgent({"probe": answered, "late": answered})
+    flow = boxed(decides=True)
+    report = pipeline(tmp_path, agent).run(flow, 0.2, run_id="r")
+    assert report.value == ("out of time", "cancelled: out of time")
+    [cancel] = [json.loads(line) for line in (report.run_dir / "cancels.jsonl").read_text().splitlines()]
+    assert (cancel["key"], cancel["reason"], cancel["cause"]) == ("probe-wanted", "out of time", "flow")
+
+    again = pipeline(tmp_path, agent).run(flow, 60, run_id="r", resume=True)
+    assert again.value == ("cancelled", "cancelled: out of time")
+    assert [launch.key for launch in agent.launches] == ["late-x"]
+    [node] = [n for n in Monitor(tmp_path / "runs").plan("r")["nodes"] if n["key"] == "probe-wanted"]
+    assert (node["state"], node["cancelled"], node["cancelled_cause"]) == ("cancelled", "out of time", "flow")
+
+
+def test_a_task_cancelled_as_a_failed_sibling_closed_its_group_runs_again_on_a_resume(tmp_path):
+    """One task at a time: `first` fails in the first invocation, after its retry too, its flow call
+    raises, and the group closes the other flow call, whose cancellable `second` is still queued:
+    it is cancelled, never launched, of cause `redone`, for a resume runs the failed task again. On
+    the resume `first` ends ok, `second` runs, and flow code gets both values."""
+    fixed: list[bool] = []
+
+    def first_fails_until_fixed(launch):
+        return {"text": launch.unit} if fixed else fails(reason="stub: not yet")
+
+    async def flow():
+        got: dict[str, str] = {}
+
+        async def take(unit: str, cancellable: bool):
+            got[unit] = (await probe.options(cancellable=cancellable)(unit)).text
+
+        try:
+            async with asyncio.TaskGroup() as group:
+                group.create_task(take("first", False))
+                group.create_task(take("second", True))
+        except* TaskFailed:
+            pass
+        return got
+
+    agent = StubAgent({"probe-first": first_fails_until_fixed, "probe": answered})
+    report = pipeline(tmp_path, agent, max_concurrent=1).run(flow, run_id="r")
+    assert report.value == {} and {launch.key for launch in agent.launches} == {"probe-first"}
+    assert report.results["probe-second"].stop == "cancelled"
+    assert cancel_causes(report.run_dir) == [("probe-second", "unawaited", "redone")]
+    fixed.append(True)
+    tried = len(agent.launches)
+    again = pipeline(tmp_path, agent, max_concurrent=1).run(flow, run_id="r", resume=True)
+    assert again.ok and again.value == {"first": "first", "second": "second"}
+    assert [launch.key for launch in agent.launches[tried:]] == ["probe-first", "probe-second"]
 
 
 def test_a_flow_that_lets_the_cancel_of_a_task_it_awaits_pass_fails_the_run(tmp_path):

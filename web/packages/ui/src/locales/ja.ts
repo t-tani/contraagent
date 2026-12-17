@@ -9,7 +9,8 @@
     /* eslint-disable @typescript-eslint/no-explicit-any */
 
     export const templates = {
-      'cancel-unawaited': `待つフロー呼び出しなし`,
+      'cancel-cause-redone': `再開後に再実行するタスクが原因`,
+'cancel-unawaited': `待つフロー呼び出しなし`,
 'col-runs': `実行`,
 'definition-output': `出力`,
 'edge-after': `完了を待つ`,

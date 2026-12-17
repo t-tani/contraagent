@@ -3729,6 +3729,11 @@
   <note from="lit-localize">A cost: the agent sessions ran on a subscription, charged no money for each call</note>
   <target>定額</target>
 </trans-unit>
+<trans-unit id="cancel-cause-redone">
+  <source>Caused by a task that runs again after a resume</source>
+  <note from="lit-localize">The cause of a cancel: another task was not run, failed or was partly done, and a resume runs that task again; it made the flow stop waiting for the cancelled task, so the cancel holds only in the invocation of the run that made it</note>
+  <target>再開後に再実行するタスクが原因</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

@@ -415,7 +415,9 @@ instance : Numbers DeadlineRow :=
   Numbers.via (fun r => (r.call, r.number, r.time)) (fun (call, number, time) => { call, number, time }) fun _ => rfl
 
 instance : Numbers CancelRow :=
-  Numbers.via (fun r => (r.key, r.reason)) (fun (key, reason) => { key, reason }) fun _ => rfl
+  Numbers.via (fun r => (r.key, r.reason, r.cause == .redone))
+    (fun (key, reason, redone) => { key, reason, cause := if redone then .redone else .flow })
+    fun r => by rcases r with ⟨_, _, cause⟩; cases cause <;> rfl
 
 /-- The formats of the rows of the player's logs. -/
 def journalFormat : RowFormat JournalRow := formatOf JournalRow
@@ -602,6 +604,7 @@ structure EnvSpec where
   beganWritten : List String
   placeFails : List String
   cancelFails : Option (List String) := none
+  redoneCancels : Option (List String) := none
   deadlineFails : Option Bool := none
   deriving FromJson
 
@@ -651,6 +654,7 @@ def EnvSpec.env (e : EnvSpec) (written : Nat) : PipelineEnv where
   placeFails key := e.placeFails.contains key
   cancelFails key := (e.cancelFails.getD []).contains key
   deadlineFails := e.deadlineFails.getD false
+  unawaitedCause key := if (e.redoneCancels.getD []).contains key then .redone else .flow
 
 /-- What a task call names of its kind (`Declaration`). -/
 structure DeclSpec where
@@ -804,9 +808,11 @@ structure JournalSpec where
   deriving FromJson
 
 def cancelOfJson (j : Json) : Option CancelRow :=
-  match (j.getObjValAs? String "key").toOption, (j.getObjValAs? String "reason").toOption with
-  | some key, some reason => some { key, reason }
-  | _, _ => none
+  match (j.getObjValAs? String "key").toOption, (j.getObjValAs? String "reason").toOption,
+      (j.getObjValAs? String "cause").toOption with
+  | some key, some reason, some name =>
+    (CancelCause.all.find? (·.name == name)).map fun cause => { key, reason, cause }
+  | _, _, _ => none
 
 def journalOfJson (j : Json) : Option JournalRow :=
   (FromJson.fromJson? j : Except String JournalSpec).toOption.map fun r =>
@@ -833,7 +839,7 @@ def withFound (cfg : PipelineConfig) (s : PipelineState) (f : FoundSpec) : Pipel
     emitted := f.emitted.map fun entry => (entry.1, foundLog cfg.emittedFormat emittedOfJson entry.2)
     spend := foundLog cfg.spendFormat spendOfJson f.spend
     arrivals := foundLog cfg.arrivalsFormat arrivalOfJson f.arrivals
-    cancels := (f.cancels.map (foundLog cfg.cancelFormat cancelOfJson)).getD s.cancels
+    cancels := { s.cancels with log := (f.cancels.map (foundLog cfg.cancelFormat cancelOfJson)).getD s.cancels.log }
     inflight := f.inflight }
 
 /-- One step. `op` names it, and the fields it reads: `call` (a task call: with `decl`, `unit`,
@@ -1198,7 +1204,7 @@ def journalJson (r : JournalRow) : Json :=
      ("noticesLife", toJson r.noticesLife)]
 
 def cancelJson (r : CancelRow) : Json :=
-  Json.arr #[toJson r.key, toJson r.reason]
+  Json.arr #[toJson r.key, toJson r.reason, toJson r.cause.name]
 
 /-- A result the driver gave the flow code: its key and its stop, and the reason of the cancel when
 it is one. -/
@@ -1234,7 +1240,7 @@ def stepJson (cfg : PipelineConfig) (before : PipelineState) (played : Played) :
     else after.queue.log.reverse
   let written := after.inflight.filter fun m => !before.inflight.contains m
   let removed := (before.inflight.map (·.1)).filter fun key => !(after.inflight.map (·.1)).contains key
-  let cancels := gained (before.cancelsOf cfg) (after.cancelsOf cfg)
+  let cancels := gained (before.cancelRows cfg) (after.cancelRows cfg)
   Json.mkObj <|
     [("answer", played.answer),
      ("events", Json.arr (events.map Conformance.eventJson).toArray),
@@ -1300,7 +1306,7 @@ def stateJson (cfg : PipelineConfig) (s : PipelineState) : Json :=
      ("asksGiven", Json.arr (d.asksGiven.map fun g => Json.arr #[toJson g.1, toJson g.2]).toArray),
      ("asksMade", Json.arr (d.asksMade.map asksMadeJson).toArray),
      ("answered", Json.arr (d.answered.map fun q => Json.arr #[toJson q.1, toJson q.2]).toArray)] ++ notes
-      ++ [("cancelRows", Json.arr ((s.cancelsOf cfg).map cancelJson).toArray)]
+      ++ [("cancelRows", Json.arr ((s.cancelRows cfg).map cancelJson).toArray)]
 
 /-- Play a trace from its JSON: what each step reports, and the state as each invocation ended,
 or why the trace could not be played. -/

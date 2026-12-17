@@ -117,9 +117,12 @@ a cancelled one included, as it does for one whose output does not pass its chec
 Read `.output` only of a task that ended ok, or catch the error.
 
 The cancel of a task called with `.options(cancellable=True)` that no flow call waits
-for any more is now recorded in `cancels.jsonl`, with the reason `unawaited`. A resume
-does not run such a task again: it gives flow code the same cancel. On 0.14 a resume
-ran it.
+for any more is now recorded in `cancels.jsonl`, with the reason `unawaited`. When flow
+code chose it (the cause `flow`), a resume does not run such a task again: it gives flow
+code the same cancel. On 0.14 a resume ran it. When a result that a resume redoes led
+to it (the cause `redone`), as when a time box deferred a task, or a task failed, and an
+`asyncio.TaskGroup` then closed the flow call that waited for the cancelled one, a resume
+runs the task again, as on 0.14. See [When a cancel holds](tasks.md#when-a-cancel-holds).
 
 A cancelled task is counted on its own. `RunReport.summary` holds the keys of the
 cancelled tasks (`cancelled`), and its `ok` never counts one, also when its attempt

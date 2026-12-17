@@ -598,7 +598,7 @@ class Board:
 def finished(driver: FlowDriver, board: Board, key: str, stop: str = "completed", *, emitted: int = 0) -> None:
     """The task of `key` finished with `stop`, having emitted `emitted` rows in all."""
     task = board.tasks.get(key) or t(key)
-    driver._follow_up(TaskResult(task=task, ok=stop in ("completed", "skipped"), stop=stop), emitted)
+    driver._follow_up(TaskResult(task=task, ok=stop in ("completed", "skipped", "partial"), stop=stop), emitted)
 
 
 def test_async_for_reads_the_rows_of_a_task_while_it_runs():
@@ -844,3 +844,126 @@ def test_a_row_reaches_the_flow_call_that_reads_it():
         driver.settle_here()
         driver.finish_here()
     assert seen == [(("survey-1",), True), (("survey-1",), True)]
+
+
+# --- the cause of a cancel ---------------------------------------------------------------------
+
+
+def cancels_of(flow, *results: tuple[str, str]) -> list[tuple[str, str, str]]:
+    """The cancels the driver records as `flow` runs and the tasks of `results` finish, in order,
+    each with its stop: `(key, reason, cause)`."""
+    cancels: list[tuple[str, str, str]] = []
+    driver = FlowDriver(answer=result_or_raise)._in_run(GivenRun(on_cancel=lambda *cancel: cancels.append(cancel)))
+    board = Board()
+    with driver.driving():
+        driver.start(flow(driver))
+        driver.attach(board)
+        driver.settle_here()
+        for key, stop in results:
+            finished(driver, board, key, stop)
+            driver.settle_here()
+        driver.finish_here()
+    return cancels
+
+
+@pytest.mark.parametrize("stop", ["deferred", "error", "partial"])
+def test_a_cancel_that_a_result_a_resume_redoes_led_to_is_of_the_cause_redone(stop):
+    """A deferred, failed or partial result reached the flow call that the group closed, through
+    the group's close: a resume runs that task again, so the cancel of the closed flow call's task
+    holds in its invocation only. A partial result is ok: here the flow code gives the group up on
+    its placeholder."""
+
+    async def flow(driver: FlowDriver):
+        async def first():
+            result = await driver.wait(Task("step", key="late"))
+            if result.stop == "partial":
+                raise RuntimeError("a placeholder")
+
+        async def waits_wanted():
+            wanted = Task("step", key="wanted", cancellable=True)
+            driver.add(wanted)  # a task call: this flow call creates it
+            await driver.wait(wanted)
+
+        try:
+            async with asyncio.TaskGroup() as group:
+                group.create_task(first())
+                group.create_task(waits_wanted())
+        except* (TaskFailed, RuntimeError):
+            pass
+
+    assert cancels_of(flow, ("late", stop)) == [("wanted", "unawaited", "redone")]
+
+
+def test_a_cancel_that_an_ok_result_led_to_is_flow_code_s_unless_the_task_runs_again_on_each_resume():
+    """An ok result a resume skips, and keeps: a cancel flow code chose on it is `flow`. A task
+    declared `rerun_on_resume` runs again on each resume, so a cancel its ok result led to is
+    `redone`."""
+
+    def chooses(rerun: bool):
+        async def flow(driver: FlowDriver):
+            async def waits_wanted():
+                wanted = Task("step", key="wanted", cancellable=True)
+                driver.add(wanted)
+                await driver.wait(wanted)
+
+            other = asyncio.create_task(waits_wanted())
+            await driver.wait(Task("step", key="done", rerun_on_resume=rerun))
+            other.cancel()  # flow code closes the flow call that waits, after an ok result
+
+        return flow
+
+    assert cancels_of(chooses(False), ("done", "completed")) == [("wanted", "unawaited", "flow")]
+    assert cancels_of(chooses(True), ("done", "completed")) == [("wanted", "unawaited", "redone")]
+
+
+def test_a_cancel_that_a_cancel_of_the_cause_redone_led_to_is_of_that_cause_too():
+    """The first group's close cancels `wanted` for the deferral; the second group awaits it, gets
+    the cancel, and closes the flow call of `other`, whose cancel a resume does not keep either."""
+
+    async def flow(driver: FlowDriver):
+        async def waits(key: str, cancellable: bool = False):
+            task = Task("step", key=key, cancellable=cancellable)
+            if cancellable:
+                driver.add(task)  # a task call: this flow call creates it
+            await driver.wait(task)
+
+        async def second():
+            async with asyncio.TaskGroup() as group:
+                group.create_task(waits("wanted"))
+                group.create_task(waits("other", cancellable=True))
+
+        try:
+            async with asyncio.TaskGroup() as group:
+                group.create_task(waits("late"))
+                group.create_task(waits("wanted", cancellable=True))
+        except* TaskFailed:
+            pass
+        try:
+            await second()
+        except* TaskFailed:
+            pass
+
+    assert cancels_of(flow, ("late", "deferred"), ("wanted", "cancelled")) == [
+        ("wanted", "unawaited", "redone"),
+        ("other", "unawaited", "redone"),
+    ]
+
+
+def test_leaving_the_rows_as_a_deferral_passes_is_a_cancel_of_the_cause_redone_and_flow_code_s_own_cancel_is_its_choice():
+    async def leaves(driver: FlowDriver):
+        survey = Task("step", key="survey", cancellable=True)
+        driver.add(survey)
+        async with driver.iterate(survey):
+            await driver.wait(Task("step", key="late"))  # TaskDeferred leaves the `async with`
+
+    assert cancels_of(leaves, ("late", "deferred")) == [("survey", "unawaited", "redone")]
+
+    async def cancels(driver: FlowDriver):
+        survey = Task("step", key="survey", cancellable=True)
+        driver.add(survey)
+        try:
+            await driver.wait(Task("step", key="late"))
+        except TaskDeferred:
+            driver.cancel("survey", "out of time")  # `Pending.cancel`: flow code's choice, whatever led to it
+
+    assert cancels_of(cancels, ("late", "deferred")) == [("survey", "out of time", "flow")]

@@ -338,8 +338,9 @@ class Pending[Out]:
 
     def cancel(self, reason: str) -> bool:
         """Cancel the task for `reason`, a line of text that says why: the run records the cancel
-        in its cancels log (`cancels.jsonl`), on disk, before it stops the task, and the cancel
-        holds from then on, in this invocation and in every resume of the run. A task that is
+        in its cancels log (`cancels.jsonl`), on disk, before it stops the task, as flow code's
+        choice (cause `flow`), and the cancel holds from then on, in this invocation and in every
+        resume of the run. A task that is
         queued leaves the queue and never starts. A running agent task is stopped, every process
         of its launch, before its result comes; a running Python task runs to its end, for its
         function runs on a thread that nothing can stop, and its notices close, so that its
@@ -350,14 +351,18 @@ class Pending[Out]:
         failed). A resume does not start the task again, and flow code that awaits it
         gets the same cancel with the recorded reason.
 
-        True when the cancel holds, recorded now or by an earlier cancel of the task, in this
-        invocation or an earlier one, whose reason stays: a second cancel records nothing, and a
-        cancel of a task the run recorded a cancel of answers True in every invocation. False when
+        True when the cancel holds, recorded now or by an earlier cancel of the task in force,
+        whose reason and cause stay: a second cancel records nothing, and a cancel of a task the
+        run recorded a cancel of answers True in every invocation in which that cancel holds. A
+        cancel the run made by itself because a result that a resume redoes led to it (cause
+        `redone`) holds in its invocation only: a cancel of the task in that invocation records
+        nothing, and one in a later invocation is recorded anew. False when
         it changes nothing: the task's result came first, as it does on a resume for a task the
         resume skips because it finished, or the run is stopping (an interrupt, or the end of the run), which records no
         cancel, so a resume runs the task again. The task need not be cancellable
         (`.options(cancellable=True)` is the cancel the run makes by itself, for the reason
-        `unawaited`, of a task no flow call waits for any more).
+        `unawaited`, of a task no flow call waits for any more, of cause `redone` when a result
+        that a resume redoes led to it, as a deferral or a failure).
 
         TypeError for a reason that is not a string or is empty; OSError when the cancel could not
         be recorded (a full disk): nothing was cancelled, the task goes on, and flow code may

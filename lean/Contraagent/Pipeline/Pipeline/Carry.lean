@@ -36,6 +36,8 @@ the row is then one of the life that began in the invocation, which the poll giv
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 /-- A log whose current life began with a fingerprint has a current life. -/
 theorem Emitted.fingerprintAfter_life :
     ∀ (log : List EmittedRow) (life : Option Nat) (fingerprint : Option String),
@@ -652,7 +654,7 @@ theorem CarriedKept.tellCancel {cfg : PipelineConfig} {s : PipelineState} (h : C
   · exact h.withQueue env _
 
 theorem CarriedKept.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : CarriedKept cfg s) (env : PipelineEnv)
-    (key : Key) (reason : String) : CarriedKept cfg (s.cancelTask cfg env key reason).1 :=
+    (key : Key) (reason : String) : CarriedKept cfg (s.cancelTask cfg env key reason cause).1 :=
   cancelTask_induct (CarriedKept cfg ·) h fun c =>
     CarriedKept.tellCancel (s := { s with cancels := c }) (h.same rfl rfl rfl rfl) env key
 

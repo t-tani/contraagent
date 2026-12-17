@@ -746,9 +746,11 @@ class Monitor:
         or a failed one: it shows where a failure stopped the work. In a run that is
         alive (`live`, its processes), `asked` is a task that waits for the answer to a
         question it asked (`_awaiting_answers`, whose notices logs go to `watched`).
-        `cancelled` is a task the run cancelled (`cancels.jsonl`, whatever its last attempt
-        ended with: the flow got the cancel), or one whose last attempt ended `cancelled`; its
-        `cancelled` field holds the reason the cancels log records.
+        `cancelled` is a task the run cancelled for flow code's choice (`cancels.jsonl`, cause
+        `flow`, whatever its last attempt ended with: the flow got the cancel in every invocation
+        since), or one whose last attempt ended `cancelled`, as a cancel that a result a resume
+        redoes led to ends it (cause `redone`, which a resume runs again); its `cancelled` field holds the reason the
+        cancels log records, and `cancelled_cause` the cause.
 
         A run with no `plan.jsonl` (an older run, or one not made through
         `Run.queue`) falls back to the journal: finished tasks only, no edges.
@@ -781,7 +783,8 @@ class Monitor:
             if j is None or str(j.get("ts", "")) < str(d.get("ts", "")):
                 deferred[d.get("key", "")] = d
         running = _running_keys(live)
-        cancelled = cancels_log.reasons(cancels_log.parse(self.source.lines(run, layout.CANCELS)[0]).rows)
+        cancels = cancels_log.parse(self.source.lines(run, layout.CANCELS)[0]).rows
+        cancelled, latest = cancels_log.kept(cancels), cancels_log.last_of(cancels)
         nodes: list[dict[str, Any]] = []
         for r in rows:
             j = last.get(r["key"])
@@ -803,7 +806,9 @@ class Monitor:
                 state = "done" if j.get("ok") else "failed"
             node = {**r, "state": state}
             if r["key"] in cancelled:
-                node["cancelled"] = cancelled[r["key"]]
+                node["cancelled"], node["cancelled_cause"] = cancelled[r["key"]], cancels_log.FLOW
+            elif state == "cancelled" and r["key"] in latest:  # a cancel of cause `redone` ended its last attempt
+                node["cancelled"], node["cancelled_cause"] = latest[r["key"]].reason, latest[r["key"]].cause
             if state == "pending" and r["key"] in deferred:
                 d = deferred[r["key"]]
                 node["deferred"] = str(d.get("reason") or "")

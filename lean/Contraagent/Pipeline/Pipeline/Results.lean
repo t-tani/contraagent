@@ -43,6 +43,8 @@ it out. A runner returns any outcome but `duplicate_key` and `skipped`
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 /-! ## The graph's tasks -/
 
 namespace PipelineState
@@ -118,7 +120,7 @@ theorem tellCancel_graph (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipelin
   · exact withQueue_graph cfg env _ _
 
 theorem cancelTask_graph (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
-    (s.cancelTask cfg env key reason).1.graph = s.graph :=
+    (s.cancelTask cfg env key reason cause).1.graph = s.graph :=
   cancelTask_induct (·.graph = s.graph) rfl fun _ => tellCancel_graph cfg env _ key
 
 theorem cancelOne_graph (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
@@ -172,7 +174,7 @@ theorem tellCancel_made (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipeline
   · exact withQueue_made cfg env _ _
 
 theorem cancelTask_made (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
-    (s.cancelTask cfg env key reason).1.made = s.made :=
+    (s.cancelTask cfg env key reason cause).1.made = s.made :=
   cancelTask_induct (·.made = s.made) rfl fun _ => tellCancel_made cfg env _ key
 
 theorem cancelEach_made (cfg : PipelineConfig) (env : PipelineEnv) :
@@ -750,7 +752,7 @@ theorem Wired.tellCancel {cfg : PipelineConfig} {ids : List Task} {s : PipelineS
   · exact cancelled
 
 theorem Wired.cancelTask {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : Wired ids s)
-    (env : PipelineEnv) (key : Key) (reason : String) : Wired ids (s.cancelTask cfg env key reason).1 :=
+    (env : PipelineEnv) (key : Key) (reason : String) : Wired ids (s.cancelTask cfg env key reason cause).1 :=
   cancelTask_induct (Wired ids ·) h fun c =>
     (show Wired ids { s with cancels := c } from
       ⟨h.unattached, h.given, h.queued, h.results, h.own, h.held, h.known, h.made, h.graphed, h.started⟩).tellCancel
