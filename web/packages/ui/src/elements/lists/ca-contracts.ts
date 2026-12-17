@@ -18,18 +18,11 @@ import { emit } from '../../core/events.js';
 import { RememberedSet } from '../../core/memory.js';
 import type { TaskView } from '../../core/view-route.js';
 import { base } from '@contraagent/elements/styles';
-import { executorIcon, executorIconStyles } from '../../words/executor.js';
 import { facts, kindUnit } from '../../words/format.js';
 import { contractStatusLabel, correctionRoundTip, correctionRoundsLabel, notRunText, type Producer } from '../../words/contract.js';
 import { contractChip, contractStyles, fieldCheckTable, fileConditions, inputChip } from '../shared/contract-parts.js';
 
 const CT_ORDER: readonly ContractStatus[] = ['invalid', 'refused', 'failed', 'running', 'pending', 'valid'];
-
-/** Output contracts per status that is not passed, worst first: the passed ones head their own group. */
-function ctChips(outputs: Outputs | null) {
-  const t = outputs?.tally;
-  return (t ? CT_ORDER.filter((k) => k !== 'valid' && t[k]) : []).map((k) => contractChip(k, t?.[k]));
-}
 
 const shortPath = (p: string) => p.split('/').slice(-2).join('/');
 
@@ -57,12 +50,15 @@ export class CaContracts extends LitElement {
   static override styles = [
     base,
     contractStyles,
-    executorIconStyles,
     css`
       :host { display: block; container-type: inline-size; }
       .ct-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
       /* the passed outputs: one chip heads them, their rows carry none */
       .passed { margin: 6px 0 0; padding: 10px 0 8px; font: inherit; border-top: 1px solid var(--line); }
+      details.passed-d { margin-top: 6px; border-top: 1px solid var(--line); }
+      details.passed-d > summary { cursor: pointer; padding: 10px 0 8px; color: var(--text-muted); }
+      details.passed-d > summary:hover { color: var(--accent); }
+      details.passed-d > summary > .passed { display: inline-flex; margin: 0 0 0 4px; padding: 0; border-top: 0; vertical-align: middle; }
       details.ct { border-top: 1px solid var(--line); }
       details.ct > summary { list-style: none; cursor: pointer; padding: 7px 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
       details.ct > summary > * { min-width: 0; overflow-wrap: anywhere; }
@@ -113,29 +109,34 @@ export class CaContracts extends LitElement {
     }
     const outs = this.sorted.outs;
     const ins = cs.flatMap((c) => (c.inputs ?? []).map((i) => [c, i] as const));
-    const others = outs.filter(([, o]) => o.status !== 'valid');
     const passed = outs.filter(([, o]) => o.status === 'valid');
-    const chips = ctChips(this.outputs);
+    // A group per status, worst first, its chip its heading with its count: no row says its status again.
+    const groups = [...new Set(outs.map(([, o]) => o.status).filter((st): st is ContractStatus => !!st && st !== 'valid'))].map(
+      (st) => [st, outs.filter(([, o]) => o.status === st)] as const,
+    );
+    const rows = (list: readonly (readonly [ContractRecord, ContractSpec])[]) =>
+      repeat(
+        list,
+        ([c, o]) => `out|${c.key}|${o.path}`,
+        ([c, o]) => this.outRow(c, o),
+      );
     return html`<div class="g12">
       <section class="panel c12">
         <h3 class=${ins.length ? '' : 'sr'} title=${msg('Files each task must write (OutputContract)')}>${msg('Outputs')}</h3>
-        ${chips.length ? html`<div class="ct-row">${chips}</div>` : nothing}
-        ${repeat(
-          others,
-          ([c, o]) => `out|${c.key}|${o.path}`,
-          ([c, o]) => this.outRow(c, o),
+        ${groups.map(
+          ([st, list]) => html`<h4 class="passed">${contractChip(st, list.length)}</h4>
+            <div role="group" aria-label=${contractStatusLabel(st)}>${rows(list)}</div>`,
         )}
+        ${rows(outs.filter(([, o]) => !o.status))}
         ${
-          passed.length
-            ? html`<h4 class="passed">${contractChip('valid', passed.length)}</h4>
-              <div role="group" aria-label=${contractStatusLabel('valid')}>
-                ${repeat(
-                  passed,
-                  ([c, o]) => `out|${c.key}|${o.path}`,
-                  ([c, o]) => this.outRow(c, o),
-                )}
-              </div>`
-            : nothing
+          passed.length && groups.length
+            ? // The files that passed, beside files that did not: one line that opens to them.
+              html`<details class="passed-d"><summary><h4 class="passed">${contractChip('valid', passed.length)}</h4></summary>
+                <div role="group" aria-label=${contractStatusLabel('valid')}>${rows(passed)}</div></details>`
+            : passed.length
+              ? html`<h4 class="passed">${contractChip('valid', passed.length)}</h4>
+                <div role="group" aria-label=${contractStatusLabel('valid')}>${rows(passed)}</div>`
+              : nothing
         }
       </section>
       ${
@@ -171,8 +172,7 @@ export class CaContracts extends LitElement {
   private who(c: ContractRecord) {
     const py = isPython(c);
     const kindName = py ? msg('Python task') : msg('Agent task');
-    return html`${executorIcon(py, kindName)}
-      <b class="jmono" title=${c.key}>${taskName(c)}</b>`;
+    return html`<b class="jmono" title=${`${kindName}\n${c.key}`}>${taskName(c)}</b>`;
   }
 
   /** Who writes each output file: for naming the task a missing input should have come from. */
@@ -204,7 +204,7 @@ export class CaContracts extends LitElement {
     // A task that never ran: one line saying why, nothing to open.
     if (o.status === 'refused') {
       return html`<div class="one">
-        ${contractChip('refused')}${this.who(c)}
+        ${this.who(c)}
         <span class="why">${notRunText(o, this.run, this.producerOf)}</span>
       </div>`;
     }
@@ -216,8 +216,7 @@ export class CaContracts extends LitElement {
     // The chip says why there is no file; the size column shows a size only when there is one.
     return this.details(
       `out|${c.key}|${o.path}`,
-      html`${status === 'valid' ? nothing : contractChip(status)}
-        ${rounds > 1 ? html`<span class="meta" title=${correctionRoundTip()}>${correctionRoundsLabel(rounds, status === 'valid')}</span>` : nothing}
+      html`${rounds > 1 ? html`<span class="meta" title=${correctionRoundTip()}>${correctionRoundsLabel(rounds, status === 'valid')}</span>` : nothing}
         ${this.who(c)}
         <span class="jmono jdim ct-path" title=${o.path}>${shortPath(o.path)}</span>
         ${status === 'failed' && this.reasonOf(c.key) ? html`<span class="why">${this.reasonOf(c.key)}</span>` : nothing}
