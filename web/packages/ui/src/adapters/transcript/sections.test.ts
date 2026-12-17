@@ -76,9 +76,11 @@ describe('transcriptSections', () => {
   });
 
   it('names a path under the working directory of the session from there, the full path its tooltip', () => {
-    const [sec] = sectionsOf([launch('Do it.'), { type: 'tool_execution_start', tool: 'Read', cmd: '/w/out/a.json', intent: '', call: 'c' }], []);
+    const [sec] = sectionsOf(
+      [launch('Do it.'), { type: 'tool_execution_start', tool: 'Read', cmd: '/w/out/a.json', intent: '', call: 'c' }],
+      [],
+    );
     const call = sec!.items.find((i) => i.type === 'tool') as { summary: string; full?: string };
     expect([call.summary, call.full]).toEqual(['out/a.json', '/w/out/a.json']);
   });
 });
-

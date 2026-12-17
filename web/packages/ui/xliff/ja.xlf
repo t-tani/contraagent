@@ -2642,10 +2642,6 @@
   <source>Task done on attempt <x id="0" equiv-text="${n}"/></source>
   <target>タスクは <x id="0" equiv-text="${n}"/> 回目で完了</target>
 </trans-unit>
-<trans-unit id="sd173bb96eb4d2577">
-  <source>Input / output | cache read / cache write</source>
-  <target>入力 / 出力 | キャッシュ読み込み / キャッシュ書き込み</target>
-</trans-unit>
 <trans-unit id="s0007e74d64dabdbc">
   <source>Tasks not started in history</source>
   <target>実行履歴の実行不可のタスク</target>
@@ -3809,6 +3805,14 @@
 <trans-unit id="s328900b326ff73f9">
   <source><x id="0" equiv-text="${tokenCount(totalTokens(s))}"/> tokens</source>
   <target>トークン <x id="0" equiv-text="${tokenCount(totalTokens(s))}"/></target>
+</trans-unit>
+<trans-unit id="saa426292f53273cd">
+  <source>Input <x id="0" equiv-text="${tokenCount(u.input)}"/></source>
+  <target>入力 <x id="0" equiv-text="${tokenCount(u.input)}"/></target>
+</trans-unit>
+<trans-unit id="s4ab8b9c86781c716">
+  <source>Output <x id="0" equiv-text="${tokenCount(u.output)}"/></source>
+  <target>出力 <x id="0" equiv-text="${tokenCount(u.output)}"/></target>
 </trans-unit>
 </body>
 </file>

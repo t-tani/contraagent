@@ -37,7 +37,6 @@ export interface TaskColumnsContext {
   journal: readonly JournalRow[];
 }
 
-
 /** Why a task that never ran did not run (what stopped it, or the earlier tasks it waits for), or why a task was partly done; '' when unknown. */
 function cause(t: TaskRow, ctx: TaskColumnsContext): string {
   if (t.outcome === 'not_started') return notStartedCause(t, ctx.outcomes, ctx.run);
@@ -98,14 +97,21 @@ export function taskColumns(ctx: TaskColumnsContext): DataColumn<TaskRow>[] {
         // A task done is most of a run: its word recedes, and the marks and colours are for the others.
         const word = taskStatusLabel(t.outcome, ctx.live && !t.deferred);
         const status =
-          t.outcome === 'done' ? html`<span class="jdim">${word}</span>` : pill({ text: word, tone: outcomeTone(t.outcome), mark: outcomeMark(t.outcome), title: t.last_stop });
-        return html`${status}${
-          why ? html`<span class="cause" title=${tip || nothing}>${why}</span>` : nothing
-        }`;
+          t.outcome === 'done'
+            ? html`<span class="jdim">${word}</span>`
+            : pill({ text: word, tone: outcomeTone(t.outcome), mark: outcomeMark(t.outcome), title: t.last_stop });
+        return html`${status}${why ? html`<span class="cause" title=${tip || nothing}>${why}</span>` : nothing}`;
       },
     },
     // One attempt is the rule: the count only where there were more.
-    { id: 'attempts', header: msg('Attempts'), tip: msg('Attempts that ran'), align: 'end', width: '64px', cell: (t) => (t.tries.length > 1 ? t.tries.length : '') },
+    {
+      id: 'attempts',
+      header: msg('Attempts'),
+      tip: msg('Attempts that ran'),
+      align: 'end',
+      width: '64px',
+      cell: (t) => (t.tries.length > 1 ? t.tries.length : ''),
+    },
     {
       id: 'time',
       header: msg('Time'),

@@ -165,7 +165,11 @@ function doneVerdict(c: TaskContext, last: JournalRow): Verdict {
   const corrections = correctionCount(last);
   if (corrections > 0) {
     // The checks it failed are the output's and the transcript's correction round's to say.
-    return { head: corrections === 1 ? msg('Done after 1 correction') : msg(str`Done after ${corrections} corrections`), why: '', tone: 'neutral' };
+    return {
+      head: corrections === 1 ? msg('Done after 1 correction') : msg(str`Done after ${corrections} corrections`),
+      why: '',
+      tone: 'neutral',
+    };
   }
   const sw = modelSwitch(last.hops, null, last.skipped_hops);
   if (sw) return { head: msg('Done after a model switch'), why: sw, tone: 'neutral' };
@@ -417,7 +421,9 @@ function spendLine(s: Spend | null, tries: JournalRow[], usage: string) {
   const warned = tries.find((r) => r.context_warned);
   // How many tokens in all; which kinds, the API calls and the subscription's usage on demand.
   const tip = [
-    msg(str`Tokens: ${tokenCount(s.input)} input, ${tokenCount(s.output)} output, ${tokenCount(s.cache_read)} cache read, ${tokenCount(s.cache_creation)} cache write`),
+    msg(
+      str`Tokens: ${tokenCount(s.input)} input, ${tokenCount(s.output)} output, ${tokenCount(s.cache_read)} cache read, ${tokenCount(s.cache_creation)} cache write`,
+    ),
     s.calls === 1 ? msg('1 API call') : msg(str`${s.calls} API calls`),
     usage,
   ]
@@ -472,7 +478,15 @@ function runChip(c: TaskContext, r: JournalRow, name: string, session: boolean, 
     .join('\n');
   const cost = billedFact(r.hops ?? [], r.cost_usd, r.cost_unknown);
   // Its facts apart by space; the time and cost of the only attempt are the task's, in the header.
-  const parts = [name, stopLabel(r.stop, r.reason), one ? '' : fmtDur(r.wall_s), one ? '' : cost, safety, played ? replayedLabel() : '', rerun?.divergence ? divergenceWord() : ''];
+  const parts = [
+    name,
+    stopLabel(r.stop, r.reason),
+    one ? '' : fmtDur(r.wall_s),
+    one ? '' : cost,
+    safety,
+    played ? replayedLabel() : '',
+    rerun?.divergence ? divergenceWord() : '',
+  ];
   return html`<span class="runchip ${look}" title=${tip}>
     ${mark(r)} ${parts.filter(Boolean).map((p) => html`<span class="rc-f">${p}</span>`)}
   </span>`;

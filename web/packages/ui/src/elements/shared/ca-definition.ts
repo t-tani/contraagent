@@ -189,7 +189,9 @@ export class CaDefinition extends LitElement {
     return html`${def.signature ? html`<div class="py-sig hl">${unsafeHTML(highlight(`def ${def.signature}`, 'python'))}</div>` : nothing}
       <div class="py-where">
         <span>${def.function ?? def.kind}</span>${
-          def.file ? html`<span class="py-file" title=${def.file}>${def.file.replace(/^.*\//, '')}${def.line ? `:${def.line}` : ''}</span>` : nothing
+          def.file
+            ? html`<span class="py-file" title=${def.file}>${def.file.replace(/^.*\//, '')}${def.line ? `:${def.line}` : ''}</span>`
+            : nothing
         }
       </div>
       ${def.doc ? html`<div class="py-doc">${def.doc}</div>` : nothing}
