@@ -354,7 +354,7 @@ class Pending[Out]:
         invocation or an earlier one, whose reason stays: a second cancel records nothing, and a
         cancel of a task the run recorded a cancel of answers True in every invocation. False when
         it changes nothing: the task's result came first, as it does on a resume for a task the
-        resume skips, or the run is stopping (an interrupt, or the end of the run), which records no
+        resume skips because it finished, or the run is stopping (an interrupt, or the end of the run), which records no
         cancel, so a resume runs the task again. The task need not be cancellable
         (`.options(cancellable=True)` is the cancel the run makes by itself, for the reason
         `unawaited`, of a task no flow call waits for any more).

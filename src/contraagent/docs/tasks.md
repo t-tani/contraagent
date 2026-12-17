@@ -939,7 +939,8 @@ holds the cancel's reason. Any task can be cancelled so, with or without
 task's result came first, and while the run stops (an interrupt, or the end of the run). A
 second cancel of a task records nothing, the first reason stays, and it returns True, as a cancel
 of a task the run recorded a cancel of does in every invocation. On a resume, a cancel of a task
-the resume skips returns False: its result came from the earlier invocation. A cancel that cannot be
+the resume skips because it finished returns False: its result came from the earlier invocation;
+a cancel of a task the resume skips because an earlier invocation cancelled it returns True. A cancel that cannot be
 written, as on a full disk, raises `OSError`: nothing is cancelled, and the task goes on.
 
 A cancel holds in every later invocation of the run. A resume does not start a cancelled task

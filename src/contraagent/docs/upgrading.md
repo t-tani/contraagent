@@ -42,7 +42,8 @@ file by a name it builds from the key builds it as
 
 | 0.14 | 0.15 |
 |---|---|
-| `--resume` or `resume_from=` of a run that 0.14 started | `RunFormatError`: resume it on 0.14, or start a new run id |
+| `--resume` of a run that 0.14 started | `RunFormatError`: resume it on 0.14, or start a new run id |
+| `--resume-from` or `resume_from=` a run that 0.14 started | `EarlierRunError`: resume it on 0.14, or start a new run that does not resume from it |
 | the monitor, an export, a hub and `contraagent notice send` read run format 1 | they read run formats 1 and 2 |
 | a recording directory names a task's files as run format 1 | a replay finds each recording by the key it holds, whatever its file is named |
 
