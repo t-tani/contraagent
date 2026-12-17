@@ -3,7 +3,8 @@
 # the kinds that cannot be confined run on a second worker, unconfined. Each worker runs as a
 # user of its own, which can read neither the run's files nor the other worker's: sudo starts
 # it with that user's environment and none of the run's (a sudoers rule lets the run's user
-# start this one command as that user, with no password).
+# start this one command as that user, with no password). This file is outside the working
+# directory, whose files go to each worker's copy.
 
 [workers.confined]
 command = ["sudo", "-n", "-u", "ca-confined", "-H", "--", "/opt/contraagent/bin/contraagent", "worker"]

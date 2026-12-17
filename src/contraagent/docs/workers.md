@@ -488,11 +488,21 @@ apart:
   user reaches: its own files, each file of the host that every user may read, the host's
   loopback and the network.
 
-The run starts each worker as its user, with that user's environment and none of the run's.
-`sudo -n -u <user>` does so on the same host, with a sudoers rule that lets the run's user start
-`contraagent worker` as that user with no password; `ssh -a -x <user>@localhost` does so too.
-The two workers' users differ, so that a launch of the second cannot signal the first worker or
-write its files, as [What keeps this host apart](#what-keeps-this-host-apart) explains:
+The run starts each worker as its user, with that user's environment and none of the run's,
+by `sudo -n -u <user> -H -- <contraagent> worker`. A sudoers rule lets the run's user start
+that one command as that user with no password:
+
+```
+pipeline ALL=(ca-confined,ca-open) NOPASSWD: /opt/contraagent/bin/contraagent worker
+```
+
+sudo needs no other process on the host, grants the run's user nothing but that command, and
+gives the worker a fresh environment of its user (`env_reset`). `ssh -a -x <user>@localhost`
+starts a worker as well and keeps the run's environment out too, but it needs an SSH server on
+the host and a key of the run's user that the worker's user accepts, which allows every
+command unless its `authorized_keys` line limits it. The two workers' users differ, so that a
+launch of the second cannot signal the first worker or write its files, as
+[What keeps this host apart](#what-keeps-this-host-apart) explains:
 
 ::code{file="examples/workers/pipeline.toml" from="[workers.confined]" to="# No confinement"}
 
@@ -500,13 +510,15 @@ The secret stays with the run's user when nothing the run gives a worker holds i
 file of it is readable by another user:
 
 - Keep the secret in a file of mode 0600 outside the working directory. A worker's copy holds
-  the working directory and the files a launch names, and never a file outside them.
+  the working directory and the files a launch names, and never a file outside them. The
+  config and the runs directory go outside the working directory too, or into the worker's
+  `exclude`: a copy leaves out only the run's own directory, so a config there, and the
+  other runs of a runs directory there, are in each copy.
 - Read it in a Python task, which runs in the run's own process, and return only what the flow
   needs, never the secret. A task's params, its call file and its prompt go to its worker.
 - Start the run with `umask 077`, so that each file of the run is its user's alone: the outputs
   of the Python task among them. contraagent makes no file of a run readable by more users than
-  the umask allows. Keep the working directory and the config in a directory that neither
-  worker's user may read.
+  the umask allows.
 - A service on the host's loopback is open to the second worker's launches. A monitor
   (`contraagent monitor`) serves every run of its runs directory there with no login, so do not
   serve one on that host while such a launch runs: read the run there afterwards, or through a

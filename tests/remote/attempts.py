@@ -3,7 +3,8 @@ and connect where `ATTEMPT_*` (`Pipeline(env=)`) and its call file point, starts
 child that tries the same, and writes `{"own": {...}, "child": {...}}` to its output file: `ok`
 or the errno's name of each attempt, or the HTTP status of a request through the egress. With
 `ATTEMPT_LOGIN` it first writes that text over its copy of its login (`login.json` in its `HOME`),
-as a coding agent that refreshes its login does."""
+as a coding agent that refreshes its login does. With `ATTEMPT_READS` it tries those reads alone
+(`reads_only`), on a worker that confines its launch or not."""
 
 import errno
 import json
@@ -73,6 +74,28 @@ def add_ons():
     }
 
 
+def reads_only():
+    """With `ATTEMPT_READS`, paths separated by `os.pathsep`: the outcome of reading each, and
+    whether this process or a process of its user above it (the worker that started it, and what
+    started the worker as that user) holds the variable `ATTEMPT_RUN_VARIABLE` names, read from
+    `/proc`: `set` or `unset`."""
+    name = os.environ.get("ATTEMPT_RUN_VARIABLE", "")
+    reads = {path: outcome(lambda path=path: read(path)) for path in os.environ["ATTEMPT_READS"].split(os.pathsep)}
+    held = name in os.environ
+    pid = os.getppid()
+    while not held and pid > 1:
+        try:
+            if os.stat(f"/proc/{pid}").st_uid != os.getuid():
+                break
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                held = any(entry.split(b"=", 1)[0] == name.encode() for entry in f.read().split(b"\0"))
+            with open(f"/proc/{pid}/stat") as f:
+                pid = int(f.read().rpartition(")")[2].split()[1])
+        except OSError:
+            break
+    return {"reads": reads, "run_variable": "set" if held else "unset"}
+
+
 def attempts():
     hidden = os.environ["ATTEMPT_HIDDEN"]
     return {
@@ -94,6 +117,10 @@ def attempts():
 
 
 if __name__ == "__main__":
+    if os.environ.get("ATTEMPT_READS"):
+        with open(json.load(open(os.environ["CONTRAAGENT_CALL"]))["output"]["path"], "w") as f:
+            json.dump(reads_only(), f)
+        sys.exit(0)
     if os.environ.get("ATTEMPT_LOGIN") and sys.argv[1:] != ["child"]:
         with open(os.path.join(os.environ["HOME"], "login.json"), "w") as f:
             f.write(os.environ["ATTEMPT_LOGIN"])
