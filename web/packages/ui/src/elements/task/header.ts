@@ -430,7 +430,7 @@ function spendLine(s: Spend | null, tries: JournalRow[], usage: string) {
     .filter(Boolean)
     .join('\n\n');
   return html`<div class="spend">
-    <span title=${tip}>${msg(str`Tokens: ${tokenCount(totalTokens(s))}`)}</span>
+    ${totalTokens(s) ? html`<span title=${tip}>${msg(str`Tokens: ${tokenCount(totalTokens(s))}`)}</span>` : nothing}
     ${peak ? html`<span title=${peakContextTip()}>${peakContextLine(peak)}</span>` : nothing}
     ${warned ? html`<span class="tone-text" data-tone="attention" title=${contextWarnedTip()}>${contextWarnedText(warned)}</span>` : nothing}
   </div>`;

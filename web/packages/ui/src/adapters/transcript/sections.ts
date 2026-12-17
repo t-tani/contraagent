@@ -89,11 +89,21 @@ export function transcriptSections(t: Transcript, rounds: readonly RoundInfo[], 
       details: r.launch ? launchDetails(r.launch) : [],
       // the model leaves an event's title to the reader's words: the only event is an API request sent again
       items: r.items.map((it): TranscriptItem =>
-        it.type === 'event' ? { ...it, title: msg('API request sent again') } : it.type === 'tool' ? relativeTo(it, r.launch?.cwd) : it,
+        it.type === 'event'
+          ? { ...it, title: msg('API request sent again') }
+          : it.type === 'tool'
+            ? mcpName(relativeTo(it, r.launch?.cwd))
+            : it,
       ),
       footer: info && footer(info, ctx.run),
     };
   });
+}
+
+/** A tool of an MCP server (`mcp__contraagent__emit`) by its own name (`emit`): its server is in every name. */
+function mcpName<T extends { name: string }>(call: T): T {
+  const m = /^mcp__.+?__(.+)$/.exec(call.name);
+  return m ? { ...call, name: m[1]! } : call;
 }
 
 /** A tool call whose line is a path under the session's working directory: the path from there, the full one its tooltip. */
