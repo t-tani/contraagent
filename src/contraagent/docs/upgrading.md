@@ -1,154 +1,185 @@
-# Upgrading from 0.7 to 0.8
+# Upgrading from 0.14 to 0.15
 
-This topic lists what a pipeline written for contraagent 0.7 changes, or must know, to
-run on 0.8. It is the one topic that names the forms of an earlier release. The other
+This topic lists what a pipeline written for contraagent 0.14 changes, or must know, to
+run on 0.15. It is the one topic that names the forms of an earlier release. The other
 topics state only the forms of this release, and `CHANGELOG.md` lists every change of
-0.8.0, also those that need nothing from a pipeline.
+0.15.0, also those that need nothing from a pipeline.
 
-Most flows of 0.7 run on 0.8 with no change to their code. A config or a declaration
-with `timeout_s = 0` stops the run before it starts, a custom claim capacity needs
-three new methods, and a hub's TTL is set on the relays now. The run format stays 1:
-0.8 reads the run directories of 0.7, and the monitor shows them.
+Most flows of 0.14 run on 0.15 with no change to their code. The run format is now 2,
+so 0.15 does not resume a run that 0.14 started. A cost is now money: a launch on a
+flat-rate login costs 0, and the caps of money refuse some routes they took before and
+take some they refused. A worker's `kill_grace_s` is 10.5 seconds at least, a plugin
+with hooks for omp, pi or opencode is rendered again, and a client of the monitor's API
+reads version 4.0.0.
 
 ## Before you upgrade
 
 Do these steps in this order for a pipeline that runs in production.
 
-1. Give each `timeout_s` a number of seconds above 0 (see
-   [Launch time limits](#launch-time-limits-above-0)).
-2. Decide the `max_corrections` of each kind again, since it now counts the stop
-   hook's objections too (see [Corrections](#corrections-one-budget-for-objections-and-correction-rounds)).
-3. Add `started`, `ended` and `refresh` to each `ClaimCapacity` class of the
-   pipeline's own (see [Claim capacities](#claim-capacities-a-task-holds-its-memory-until-it-ends)).
-4. When the runs go to a hub, upgrade the hub first and the relays after it, and move
-   a `--ttl` from the hub's command to the relays' (see
-   [The relay sets the TTL](#the-relay-sets-the-ttl)).
-5. Finish on 0.7 the runs that give an output file to another task as an input file,
-   or accept that the first resume on 0.8 runs those tasks again, once (see
-   [Output files given as input files](#output-files-given-as-input-files-the-root-out)).
-6. Check the pipeline (see [Check the upgrade](#check-the-upgrade)).
+1. Finish on 0.14 the runs that you mean to resume: 0.15 resumes only the runs of
+   [run format 2](#run-format-2).
+2. Read again the costs of the runs on a login, since [a cost is money](#a-cost-is-money),
+   and decide each cap of money again for the
+   [routes under a cap of money](#routes-under-a-cap-of-money).
+3. Give each [worker](#workers) a `kill_grace_s` of 10.5 seconds or more, and install
+   0.15 on each worker's host.
+4. When the runs go to a hub, upgrade the hub first, then the relays, then the clients
+   of [the monitor's API](#the-monitor).
+5. [Render again](#plugins-render-them-again) each plugin with hooks.
+6. [Check the upgrade](#check-the-upgrade).
 
-## Launch time limits: above 0
+## Run format 2
 
-`timeout_s` takes a finite number of seconds above 0 only: in `Limits(timeout_s=)`, in
-`[tasks.<kind>]` and in `agent_task(timeout_s=)`. 0, a negative number, infinity and
-NaN are an error where they are given: `ConfigError` from the config file and from
-`agent_task`, `ValueError` from `Limits`. `contraagent check` reports a value of the
-config file. On 0.7, `timeout_s = 0` meant an immediate timeout on most coding
-agents, 600 seconds on `omp-rpc` and no time limit on the omp command line. Give the
-seconds the launch may take.
+A run of 0.15 writes run format 2: a task's files (`streams/`, `emitted/`, `notices/`,
+`contracts/`, `calls/`, `definitions/`, `inflight/`, `remote/`) are named one to one
+with its key on every operating system. In run format 1, two keys such as `pair:x` and
+`pair_x` shared one file. A key of lowercase letters, digits, `-`, `_` and `.` keeps
+its name. Any other key is its readable part, then `~` and 8 hexadecimal digits
+(`python:fetch-alpha` is `python_fetch-alpha~8ff93308`). A script that opens a task's
+file by a name it builds from the key builds it as
+[The run directory](compatibility.md#the-run-directory) says.
 
-## Corrections: one budget for objections and correction rounds
-
-A correction is each time the output's errors go back to the agent session: an
-objection of the plugin's stop hook within a round, or a correction round, in which
-the runner resumes the session. `max_corrections` counts both, in all. On 0.7 it
-counted only the correction rounds, and the stop hook could also object once in each
-round, so the default of 3 allowed up to 3 correction rounds and 4 objections.
-
-| 0.7 | 0.8 |
+| 0.14 | 0.15 |
 |---|---|
-| `max_corrections = N`: N correction rounds, and up to N + 1 objections | `max_corrections = N`: N corrections in all |
-| the default 3, which allowed up to 7 corrections on Claude Code, Codex and omp | `max_corrections = 7` to keep that ceiling (20 at most) |
+| `--resume` or `resume_from=` of a run that 0.14 started | `RunFormatError`: resume it on 0.14, or start a new run id |
+| the monitor, an export, a hub and `contraagent notice send` read run format 1 | they read run formats 1 and 2 |
+| a recording directory names a task's files as run format 1 | a replay finds each recording by the key it holds, whatever its file is named |
 
-On opencode and pi, which have no stop hook that continues a session, nothing
-changes. Each round's environment holds the corrections it has left
-(`CONTRAAGENT_CORRECTIONS_LEFT`). A `stop` script of the plugin's own exits 0 when
-that value is `0`, as `run = "validate"` does
-([Hooks](plugins.md#hooks)). The journal's `max_corrections`, the run summary's
-`corrections` and the monitor's counts of corrections include the objections, and
-`StubAgent` applies the same limit to its stop hooks, so a test that counts a stub
-task's objections may count fewer.
-[Checked twice, by the same rules](contracts.md#checked-twice-by-the-same-rules) states
-the rules.
+## A cost is money
 
-## Claim capacities: a task holds its memory until it ends
+A cost (`cost_usd`) is the money a launch's credential is charged. A launch on a
+flat-rate login now costs 0: a `subscription` credential, Claude Code's `oauth_token`,
+and `ambient` when the coding agent finds a login rather than a key (Claude Code's
+/login, Codex's ChatGPT login, the logins that opencode, pi and omp store, agy's Google
+login), and an OpenCode key on a model of `opencode-go`. A metered credential (an API
+key, a gateway, Bedrock, Vertex, `ambient` that finds a key) costs what its coding
+agent reports, as before.
 
-A `PerTask(memory_mb=...)` claim capacity holds each running task's `memory_mb` until
-the task ends, or what its processes take when that is more. On 0.7 it subtracted
-`memory_mb` from the free memory for the task's first 30 seconds only. A host may
-therefore start fewer tasks at once than on 0.7 when a task's `memory_mb` is more than
-it takes. Give as `memory_mb` the most memory one task takes
-([Claims](tasks.md#claims-one-task-at-a-time-on-a-name)).
-
-A claim capacity of the pipeline's own, given to `WorkQueue(claim_capacity=)`,
-implements the protocol `ClaimCapacity` of `contraagent.engine`, which has three more
-methods. The queue calls them, so a class
-without them fails when a task that claims the name starts.
-
-| Method | The queue calls it when |
+| 0.14 | 0.15 |
 |---|---|
-| `allowed(held)` | it asks how many running tasks may hold the name, as on 0.7 |
-| `refresh()` | it begins to try to start tasks: what the capacity reads of the host, it reads again |
-| `started(key)` | the task with `key`, which claims the name, has started |
-| `ended(key)` | that task has ended, one call for each `started` |
+| on a login, `cost_usd` was the list price that Claude Code, omp and pi report | `cost_usd` is 0, and that amount is the list-price estimate, `list_price_usd`, which the monitor shows beside the cost, never as spend |
+| a `max_budget_usd` stopped a launch on a login at its list price, and a `max_spend_usd` ended the task | a launch on a login runs under no cost cap; the quota caps (`max_five_hour_pct`, `max_seven_day_pct`) bound how much of a subscription a run uses |
+| a round on a metered credential that reported no cost counted as 0 | its cost is not known: a spend cap charges it the cost cap it ran under, `cost_unknown` counts it, and `cost_usd` is then a lower bound |
+| a launch under a cost cap went on while a subagent's spend was not known | it ends `budget` the moment its coding agent shows spend whose cost is not known |
 
-A capacity that reads nothing of the host and holds nothing for a task gives each of
-the three methods an empty body.
+A report or a dashboard that added up `cost_usd` of the runs on a login now reads 0
+for them: read `list_price_usd` for the estimate. The [budgets](routing.md#budgets) of
+the routing topic have the details.
 
-## The relay sets the TTL
+## Routes under a cap of money
 
-A hub counts a host as up for its TTL after it receives the host's heartbeat. The relay
-sets the TTL now, and carries it in each heartbeat (`ttl_s`).
+A kind with a `max_spend_usd` or a `max_budget_usd` is now refused before anything
+launches on a hop of a metered credential whose cost the cap cannot count, and
+`contraagent check` reports it:
 
-| 0.7 | 0.8 |
+- a hop that reports a cost of 0 for every call: on a key or a gateway, opencode's free
+  models and a model of a gateway whose provider opencode does not know;
+- a hop of Claude Code whose model is not one of Claude's.
+
+Codex and agy on their logins are now taken under every cap, since such a launch costs
+0. On 0.14 a kind with a `max_spend_usd` was refused there. Give a refused kind a
+route that reports its cost, or remove its caps of money and bound it by
+`max_turns` and `timeout_s`.
+
+## Workers
+
+A `[workers.<name>]` table refuses a `kill_grace_s` below 10.5 seconds, and
+`contraagent check` reports it. After a lost connection the run waits the lease and
+`kill_grace_s`, and a worker takes up to 10 seconds to kill a launch it was asked to
+stop. A [worker's host](workers.md#start-a-worker) runs the same version of contraagent as
+the run, so install 0.15 there too.
+
+## A launch ends with its processes
+
+A launch now ends only once no process of its process group is alive, on this host
+and on a worker. A command that the coding agent left running, such as a server it
+started for a test, is stopped as the launch ends (SIGTERM, then SIGKILL after 5
+seconds). On Linux a process that left the group is stopped too. A task that relied on
+such a process after its launch starts it itself. A resume stops the processes that
+the earlier invocation's agents left before it starts a task, and fails, naming the
+process groups, when a kill does not end them.
+
+## Cancelled and failed tasks in flow code
+
+`Pending.output` now raises `ValueError` for a task that finished and did not succeed,
+a cancelled one included, as it does for one whose output does not pass its checks.
+Read `.output` only of a task that ended ok, or catch the error.
+
+The cancel of a task called with `.options(cancellable=True)` that no flow call waits
+for any more is now recorded in `cancels.jsonl`, with the reason `unawaited`. A resume
+does not run such a task again: it gives flow code the same cancel. On 0.14 a resume
+ran it.
+
+A cancelled task is counted on its own. `RunReport.summary` holds the keys of the
+cancelled tasks (`cancelled`), and its `ok` never counts one, also when its attempt
+ended ok as the cancel came. `contraagent run` prints them apart from the tasks done
+(`✓ 3/5 tasks done, 2 cancelled`), and lists each with its reason. `RunReport.ok` stays
+true with [cancelled tasks](tasks.md#cancelling-a-task).
+
+## The monitor
+
+The monitor's API is version 4.0.0. A transcript's line about the coding agent's
+session (its start, a retry, a rate-limit status, an error, a hook's feedback) is a
+session line.
+
+| 0.14 | 0.15 |
 |---|---|
-| `contraagent hub --ttl 30` | `contraagent relay --ttl 30` on each host |
-| `contraagent hub prune --ttl 30` | `contraagent hub prune` |
-| the hub's default TTL | four times the relay's `--interval` |
+| `NoticeEvent` (`contraagent.monitor.api`, `@contraagent/api`) | `SessionLineEvent` |
+| its `type` `notice`, also from `normalize_stream_line` and a function given to `register_normalizer` | `session_line` |
+| the `cae-transcript` item `notice` and its part `notice` (`@contraagent/elements`) | `line` |
 
-The hub refuses `--ttl`, so remove it from the hub's service or compose file. The relay
-refuses a `--ttl` that is not more than its `--interval`. Upgrade the hub first, then
-the relays: the hub of 0.8 counts a heartbeat of a relay of 0.7, which has no `ttl_s`,
-as up for four times its `interval_s`. [Operating a hub](hub-operations.md#upgrade) has
-the steps.
+The Japanese words of three states changed, so that no two states share a word. A
+script or a guide that quotes them changes too.
 
-## Output files given as input files: the root `out`
+| State | 0.14 | 0.15 |
+|---|---|---|
+| a task that cannot start (its input is missing, a task it waits for failed) | 未実行 | 実行不可 |
+| a task the run did not run (deferred, or queued as the run ended) | 実行されず | 未実行 |
+| a service that did not start | 開始できず | 開始失敗 |
 
-An output file of the run given to a task as an input file is a file of the input root
-`out`, the run's `out/` directory. `pending.input_file()` returns
-`InputFile("<path under out/>", root="out")`, and the params, `plan.jsonl` and the
-fingerprint hold `{"root": "out", "path": ..., "sha256": ...}`.
+## Plugins: render them again
 
-| 0.7 | 0.8 |
-|---|---|
-| `pending.input_file().path` is `out/review/a.json`, from the working directory | `review/a.json`, with `root` `out` |
-| `InputFile("out/review/a.json")` | the same file, held as a file of `out` |
+The files that `contraagent plugin render` writes for omp, pi and opencode changed.
+`omp/index.ts` and `opencode/index.js` now give a hook script omp's `edit` in every
+edit mode and opencode's `apply_patch`, once for each file the edit or the patch names,
+as Claude Code's `Write` or `Edit`. `pi/index.ts` changed with them, and its hooks run
+as before. The files for Claude Code, Codex and agy did not change.
+`contraagent check` and `contraagent plugin lint` report a rendered file that is out
+of date. Run `contraagent plugin render plugins/<name>` for each plugin, and commit
+what it writes. A run does not refuse a plugin whose files are out of date: omp, pi and
+opencode then run its hooks as on 0.14.
 
-So the fingerprint of a task given an output file as an input file changed. The first
-resume on 0.8 of a run that 0.7 started runs each such task again, once, and spends
-what it spent. A replay still plays a recording of 0.7 for such a task, and the task's
-reason says that the fingerprint differs; record again to make them match. Code that
-reads the `path` of such an `InputFile`, or the params JSON that an `outside_state`
-function is given, reads the path under `out/`. A Python task is given an absolute
-`path`, as on 0.7.
+The tools `emit` and `ask` and contraagent's own MCP server are given to each launch,
+not written into a plugin. Only a [role](plugins.md#roles) that names its tools (`tools:`)
+names `mcp__contraagent__emit` or `mcp__contraagent__ask` when its kind emits rows or
+asks questions.
 
-## New in 0.8, and optional
+## New in 0.15, and optional
 
-These need nothing from a pipeline of 0.7.
+These need nothing from a pipeline of 0.14.
 
-- A task call's option `cwd` gives an agent task a working directory of its own, such
-  as a git worktree for each unit: `implement.options(cwd=tree)(unit, change)`
-  ([A working directory of its own](tasks.md#a-working-directory-of-its-own-git-worktrees)).
-- Input roots give a task a file outside its working directory without its directory
-  in the fingerprint: `Pipeline(input_roots={"data": "/srv/corpus"})` or
-  `contraagent run --input-root data=/srv/corpus`, and
-  `InputFile("2026/x.csv", root="data")`
-  ([Input roots](tasks.md#files-outside-the-working-directory-input-roots)).
-- `record_exclude` leaves paths out of a recording run's comparison of the working
-  directory: `Pipeline(record_exclude=[".venv"])` or `contraagent run --record-exclude
-  .venv` ([Undeclared changes](testing.md#undeclared-changes)).
+- A running task emits rows and asks flow code questions, and flow code sends it
+  notices, reads what became of each, and
+  [cancels it with a reason](tasks.md#cancelling-a-task).
+- `contraagent.arrivals(...)` reads rows, results, questions, outcomes and deadlines of
+  several tasks in the order they arrive, and a resume gives the same order.
+- `Pipeline(max_run_spend_usd=)` and `[defaults] max_run_spend_usd` cap what every
+  launch of a run costs together, across its resumes: the
+  [run spend cap](routing.md#budgets).
+- A kind can declare a [confinement](workers.md#confine-a-kind): what its coding agent
+  may read, write and connect to on a worker.
+- `Pipeline(deadline_from="first_start")` counts the run's deadline from its first
+  start, which `run.json` keeps as `first_started_at`, so the deadline holds across
+  resumes.
 
 ## Check the upgrade
 
 These steps launch no coding agent and spend nothing.
 
-1. Type check the pipeline with mypy or pyright. They find a `ClaimCapacity` class
-   that lacks one of the new methods where it is given to `WorkQueue(claim_capacity=)`.
-2. Run `contraagent check <file.py>:<flow> --config pipeline.toml --kwargs '{...}'`
-   until it prints ✓. It reports a `timeout_s` that is not above 0 and a
-   `max_corrections` out of range ([Check](testing.md#check-nothing-launches)).
-3. Run the tests of the flow on `contraagent.testing.StubAgent`, and correct a test
-   that counts the stop hook's objections.
-4. Remove `--ttl` from the hub's command, and start it; it refuses an option it does
-   not know.
+1. Run [`contraagent check`](testing.md#check-nothing-launches)
+   `<file.py>:<flow> --config pipeline.toml --kwargs '{...}'` until it prints ✓. It
+   reports a route that a cap of money refuses, a `kill_grace_s` below 10.5 and a
+   plugin whose rendered files are out of date.
+2. Run the tests of the flow on `contraagent.testing.StubAgent`, and correct a test
+   that reads `.output` of a failed or cancelled task, or a cost on a login.
+3. Type check a client of the monitor's API, which finds `NoticeEvent`.
