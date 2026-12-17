@@ -84,7 +84,7 @@ test.describe('a hub', () => {
     await expect(driver.locator('.drv-t')).toHaveText('No report from host');
     await expect(driver.locator('.meta')).toHaveText(/^Last report .+ \| Last activity .+ \| Host h2$/);
     await page.goto(`${HUB}/?run=docs@h2&tab=procs`);
-    await expect(page.locator('ca-procs-view .blank b')).toHaveText('No processes | no report from host');
+    await expect(page.locator('ca-procs-view .blank')).toHaveText('No report from host');
   });
 
   test('the hosts page lists the hosts and each account over every run, and has its own URL', async ({ page }) => {

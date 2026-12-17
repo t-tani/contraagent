@@ -43,7 +43,7 @@ export function tabView({ snap, viewRoute, derived, q, client, baseUrl }: TabVie
   if (!viewRoute.run) {
     return html`<div class="blank">${
       snap.runsLoaded && !snap.error
-        ? html`<span class="ic" aria-hidden="true">✦</span><b>${msg('No runs yet', { id: 'no-runs-yet' })}</b>`
+        ? html`<b>${msg('No runs yet', { id: 'no-runs-yet' })}</b>`
         : nothing
     }</div>`;
   }

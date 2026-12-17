@@ -403,7 +403,7 @@ describe('ca-task-view', () => {
       ['Definition', 'false'],
     ]);
     // No stream: the reason there is no transcript, in place of it.
-    expect(text(root(el).querySelector('.notrans b'))).toBe('No transcript | not saved (keep_transcripts = false)');
+    expect([...root(el).querySelectorAll('.notrans > *')].map(text)).toEqual(['No transcript', 'not saved (keep_transcripts = false)']);
     expect(root(el).querySelector('.pane')).toBeNull();
 
     el.view = 'input';

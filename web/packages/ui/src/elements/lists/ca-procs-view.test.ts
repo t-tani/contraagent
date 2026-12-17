@@ -14,13 +14,13 @@ async function mount(props: Partial<CaProcsView>): Promise<CaProcsView> {
 describe('ca-procs-view', () => {
   it('with no live process: the run is not running', async () => {
     const el = await mount({});
-    expect(el.shadowRoot?.textContent).toContain('No processes | not running');
+    expect(el.shadowRoot?.textContent).toContain('Not running');
     el.remove();
   });
 
   it('in an export: the processes are not in it', async () => {
     const el = await mount({ exported: true });
-    expect(el.shadowRoot?.textContent).toContain('No processes | not in this export');
+    expect(el.shadowRoot?.textContent).toContain('Not in this export');
     el.remove();
   });
 });

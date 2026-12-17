@@ -23,8 +23,9 @@ export const layoutStyles = css`
   .sect-h { margin: 16px 0 8px; font-size: var(--font-size-sm); color: var(--text); font-weight: 600; }
   .sect-h .meta { margin-left: 8px; font-weight: 400; }
 
-  .blank { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 56px 16px; color: var(--text-muted); text-align: center; text-wrap: balance; }
-  .blank .ic { font-size: 30px; opacity: 0.55; }
+  /* a state with nothing to report: one line, where the content would start */
+  .blank { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 10px 2px; color: var(--text-muted); }
+  .blank b { font-weight: 400; }
   .blank b { color: var(--text-2); font-weight: 600; }
   .blank a.lnk { text-decoration: underline; }
   .blank.small { padding: 24px; }

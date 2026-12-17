@@ -5,7 +5,7 @@ import { customElement, property } from 'lit/decorators.js';
 import { repeat } from 'lit/directives/repeat.js';
 import { emit } from '../../core/events.js';
 import { starts } from '@contraagent/elements';
-import { facts, kindUnit } from '../../words/format.js';
+import { facts, kindUnit, sentence } from '../../words/format.js';
 import { noReportLabel } from '../../words/hosts.js';
 import { notInExport } from '../../words/export.js';
 import { base } from '@contraagent/elements/styles';
@@ -44,7 +44,8 @@ export class CaProcsView extends LitElement {
     const p = this.procs;
     if (!p?.alive) {
       const why = this.exported ? notInExport() : this.unresponsive ? noReportLabel() : msg('not running');
-      return html`<div class="blank"><span class="ic" aria-hidden="true">⚙</span><b>${facts(msg('No processes'), why)}</b></div>`;
+      // The tab is the processes': why it has none says that it has none.
+      return html`<div class="blank">${sentence(why)}</div>`;
     }
     const pys = p.python_tasks;
     return html`<div class="g12">

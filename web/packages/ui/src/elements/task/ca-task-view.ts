@@ -151,7 +151,7 @@ export class CaTaskView extends LitElement {
   override render() {
     const key = this.taskKey;
     if (!key) {
-      return html`<div class="blank"><span class="ic" aria-hidden="true">✦</span><b>${msg('No task selected')}</b></div>`;
+      return html`<div class="blank"><b>${msg('No task selected')}</b></div>`;
     }
     const d = this.detail.value;
     if (!d) return html`<div class="taskmeta meta"><strong>${key}</strong> ${msg('Loading…')}</div>`;

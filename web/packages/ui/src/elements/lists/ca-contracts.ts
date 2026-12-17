@@ -18,7 +18,7 @@ import { emit } from '../../core/events.js';
 import { RememberedSet } from '../../core/memory.js';
 import type { TaskView } from '../../core/view-route.js';
 import { base } from '@contraagent/elements/styles';
-import { facts, kindUnit } from '../../words/format.js';
+import { kindUnit, sentence } from '../../words/format.js';
 import { contractStatusLabel, correctionRoundTip, correctionRoundsLabel, notRunText, type Producer } from '../../words/contract.js';
 import { contractChip, contractStyles, fieldCheckTable, fileConditions, inputChip } from '../shared/contract-parts.js';
 
@@ -99,7 +99,7 @@ export class CaContracts extends LitElement {
     const cs = this.outputs?.contracts ?? [];
     this.outcomes = this.plan ? deriveRun(this.journal, this.plan).outcomes : new Map<string, TaskOutcome>();
     if (!cs.length) {
-      return html`<div class="blank"><span class="ic" aria-hidden="true">▣</span><b>${facts(msg('No checked files'), msg('no task declares an OutputContract or an InputContract'))}</b></div>`;
+      return html`<div class="blank">${sentence(msg('no task declares an OutputContract or an InputContract'))}</div>`;
     }
     if (this.sorted?.outputs !== this.outputs) {
       const outs = cs

@@ -143,7 +143,7 @@ export class CaDefinitions extends LitElement {
     const tasks = this.tasks();
     const pyKinds = [...new Set(tasks.filter((t) => isPython(t)).map((t) => t.kind))].filter((k) => !defs.some((d) => d.kind === k));
     if (!defs.length && !pyKinds.length) {
-      return html`<div class="blank"><span class="ic" aria-hidden="true">⌘</span><b>${this.live ? msg('No definitions yet') : msg('No definitions')}</b></div>`;
+      return html`<div class="blank"><b>${this.live ? msg('No definitions yet') : msg('No definitions')}</b></div>`;
     }
     const pySel = this.selected !== null && pyKinds.includes(this.selected) ? this.selected : null;
     const sel = pySel ? undefined : (defs.find((d) => d.kind === this.selected) ?? defs.find((d) => d.plugin) ?? defs[0]);

@@ -114,7 +114,7 @@ export class CaDefinition extends LitElement {
   override render() {
     const def = this.definition;
     if (!def) {
-      return html`<div class="blank"><span class="ic" aria-hidden="true">⌘</span><b>${msg('No definition')}</b></div>`;
+      return html`<div class="blank"><b>${msg('No definition')}</b></div>`;
     }
     if (def.executor === 'python') return this.python(def);
     const dirs = def.plugin_dirs || [];
