@@ -78,14 +78,19 @@ member is billed as its own table says.
 `contraagent check` shows on the line of each kind how its chain is billed: `billing: metered
 (declared)` when every hop is billed alike, else each route and credential with its own,
 such as `claude/opus@key metered (declared), claude/opus flat-rate (as claude tells)`. It warns
-when a coding agent takes a credential for a flat-rate login from what it found on the host
-(`ambient`, or a key), and no table declares it. Such a launch records a cost of 0, so the
-run's costs read 0 whether or not a cap of money is set:
+once for each credential that a coding agent takes for a flat-rate login from what it found on
+the host (`ambient`, or a key), and that no table declares, however many kinds use it. Such a
+launch records a cost of 0, so the run's costs read 0 whether or not a cap of money is set. The
+warning names the table that declares it:
 
 ```
   summarize: claude/sonnet effort=medium max_turns=10 timeout_s=300; billing: flat-rate (as claude tells)
-  warning: routing: claude/sonnet: claude takes ambient for a flat-rate login from what it found on this host, ...
+  review: claude/sonnet effort=medium max_turns=10 timeout_s=300; billing: flat-rate (as claude tells)
+  warning: routing: credential ambient: claude takes it for a flat-rate login on this host, so each launch records a cost of 0; to declare it, add [credentials.host] with type = "ambient" and billing = "flat-rate", and set [defaults] credential = "host" (contraagent docs routing, Budgets)
 ```
+
+A credential that is charged for each call although its coding agent takes it for a login
+declares `billing = "metered"` in its table instead.
 
 Each hop of the journal, each row of `launches.jsonl` and each `charged` row of `spend.jsonl`
 records which its launch was, as `billing` (`metered` or `flat-rate`), and where that came

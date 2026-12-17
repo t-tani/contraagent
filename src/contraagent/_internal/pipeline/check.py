@@ -666,12 +666,13 @@ def _billing(plan: RoutingPlan, run_cap: float | None) -> tuple[dict[str, str], 
     launches with (a pool's members), metered or flat-rate, and why: as the credential's table
     declares (`billing`), else as the route's coding agent tells from the host
     (`Backend.metered`); one word for the chain when every hop is billed alike for one reason.
-    And a warning for each that a coding agent tells flat-rate from what it found, where no
-    table declares it: a `subscription` and an `oauth_token` are logins by their type, but an
-    `ambient` credential or a key that the agent takes for a login records a cost of 0 for every
-    launch, and under a cap of money no cap bounds what it is charged."""
+    And one warning for each credential that a coding agent takes for a flat-rate login from
+    what it found, where no table declares it, however many kinds and routes use it: a
+    `subscription` and an `oauth_token` are logins by their type, but an `ambient` credential or
+    a key that the agent takes for a login records a cost of 0 for every launch, and under a cap
+    of money no cap bounds what it is charged."""
     said: dict[str, str] = {}
-    warned: dict[str, tuple[Route, Credential, bool]] = {}  # by hop: the route, the credential, whether a cap of money is over it
+    guessed: dict[str, tuple[Credential, list[str], bool]] = {}  # by credential: it, the agents, whether a cap of money is over it
     for kind, rc in plan.configs.items():
         capped = rc.max_spend_usd is not None or rc.max_budget_usd is not None or run_cap is not None
         router = plan.routers.get(kind)
@@ -689,29 +690,29 @@ def _billing(plan: RoutingPlan, run_cap: float | None) -> tuple[dict[str, str], 
                 why = "declared" if member.billing is not None else f"as {route.agent} tells"
                 parts[hop] = ("metered" if metered else "flat-rate", why)
                 if not metered and member.billing is None and not isinstance(member, (Subscription, OAuthToken)):
-                    warned[hop] = (route, member, capped or (hop in warned and warned[hop][2]))
+                    _, agents, before = guessed.get(member.label, (member, [], False))
+                    guessed[member.label] = (member, [*agents, route.agent] if route.agent not in agents else agents, before or capped)
         if len(set(parts.values())) == 1:
             billing, why = next(iter(parts.values()))
             said[kind_name(kind)] = f"{billing} ({why})"
         elif parts:
             said[kind_name(kind)] = ", ".join(f"{hop} {billing} ({why})" for hop, (billing, why) in parts.items())
-    return said, [_guessed_flat_rate(hop, route, member, capped) for hop, (route, member, capped) in warned.items()]
+    return said, [_guessed_flat_rate(member, agents, capped) for member, agents, capped in guessed.values()]
 
 
-def _guessed_flat_rate(hop: str, route: Route, member: Credential, capped: bool) -> str:
-    """The warning of a hop whose coding agent takes its credential for a flat-rate login from
-    what it found on this host, where no table declares its billing (`_billing`)."""
-    bounds = ", and no cap of money bounds what it is charged" if capped else ""
+def _guessed_flat_rate(member: Credential, agents: list[str], capped: bool) -> str:
+    """The one warning of a credential that `agents` take for a flat-rate login from what they
+    found on this host, where no table declares its billing (`_billing`): with the table that
+    declares it."""
+    who = " and ".join(agents)
+    bounds = ", and no cap of money bounds it" if capped else ""
     if member.type == "ambient" and member.label == "ambient":
-        declare = (
-            'declare it in a [credentials.<name>] table of type = "ambient" with billing = "flat-rate" or "metered", '
-            "and name that table as the kind's credential"
-        )
+        declare = 'add [credentials.host] with type = "ambient" and billing = "flat-rate", and set [defaults] credential = "host"'
     else:
-        declare = f'declare billing = "flat-rate" or "metered" in its [credentials.{member.label}] table'
+        declare = f'add billing = "flat-rate" to [credentials.{member.label}]'
     return (
-        f"routing: {hop}: {route.agent} takes {member.label} for a flat-rate login from what it found on this host, and no "
-        f"table declares its billing: each launch records a cost of 0{bounds}; {declare} (contraagent docs routing, Budgets)"
+        f"routing: credential {member.label}: {who} {'take' if len(agents) > 1 else 'takes'} it for a flat-rate login on "
+        f"this host, so each launch records a cost of 0{bounds}; to declare it, {declare} (contraagent docs routing, Budgets)"
     )
 
 
