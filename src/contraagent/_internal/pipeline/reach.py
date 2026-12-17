@@ -12,7 +12,9 @@ of a module it uses by one of those names (`tasks.review`, read from the
 module's namespace, so no module `__getattr__` runs), the values its
 closure holds, and its default arguments. Each value found is followed the
 same way when it is a function of flow code (`code.flow_code`), a bound
-method, a `functools.partial`, a class of flow code (the values its body
+method, a `functools.partial` or `partialmethod`, a wrapper of any code (the
+function its `__wrapped__` names: `functools.wraps`, `functools.cache`,
+`contextlib.contextmanager`), a class of flow code (the values its body
 defines: methods, static and class methods, a property's functions, nested
 classes, class attributes; and its bases of flow code), an instance of such a
 class (its class), a list, tuple, set or dict (its items), or an
@@ -33,6 +35,7 @@ declaration its caller passes instead are both reached (`Graph.reached`,
 from __future__ import annotations
 
 import functools
+import inspect
 import sys
 from collections import deque
 from types import BuiltinFunctionType, CodeType, FunctionType, MethodType, ModuleType
@@ -61,6 +64,8 @@ def walk(*roots: Any) -> tuple[list[AgentTask | PythonTask], list[FunctionType]]
             continue
         seen.add(id(obj))
         keep.append(obj)
+        if callable(obj) and not isinstance(obj, (type, AgentTask, PythonTask)):
+            work.extend(_wrapped(obj))
         if isinstance(obj, (AgentTask, PythonTask)):
             declared = declaration_of(obj)  # a task with call options is its declaration's
             if declared is obj:
@@ -74,7 +79,7 @@ def walk(*roots: Any) -> tuple[list[AgentTask | PythonTask], list[FunctionType]]
             work.extend(_function_refs(obj))
         elif isinstance(obj, MethodType):
             work.append(obj.__func__)
-        elif isinstance(obj, functools.partial):
+        elif isinstance(obj, (functools.partial, functools.partialmethod)):
             work.extend((obj.func, *obj.args, *obj.keywords.values()))
         elif isinstance(obj, dict):
             work.extend(obj.values())
@@ -101,10 +106,18 @@ def _function_refs(fn: FunctionType) -> list[Any]:
     refs += [cell.cell_contents for cell in fn.__closure__ or () if _filled(cell)]
     refs += list(fn.__defaults__ or ())
     refs += list((fn.__kwdefaults__ or {}).values())
-    wrapped = getattr(fn, "__wrapped__", None)
-    if wrapped is not None:
-        refs.append(wrapped)
     return refs
+
+
+def _wrapped(obj: Any) -> list[Any]:
+    """The function a wrapper wraps (`__wrapped__`, which `functools.wraps` and the decorators of
+    the standard library set: `functools.cache`, `contextlib.contextmanager`), read without
+    running the wrapper's code; whoever's code the wrapper is."""
+    try:
+        wrapped = inspect.getattr_static(obj, "__wrapped__", None)
+    except Exception:  # an object whose attributes do not read
+        return []
+    return [wrapped] if wrapped is not None else []
 
 
 def _code_refs(code: CodeType, globals_: dict[str, Any]) -> list[Any]:

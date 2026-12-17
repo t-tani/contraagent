@@ -203,18 +203,43 @@ line. It recognises these calls of the standard library:
 
 The check looks at the flow and at each function of flow code that the flow reaches, as it
 finds the [reachable kinds](concepts.md) of an async flow: the functions that its code
-names, those of its closure and of its default arguments, the methods of its classes, and
-the code nested in each, such as lambdas, comprehensions and inner functions. It resolves each
-name as the code sees it, so `from time import monotonic as now` is found as `time.monotonic`.
-It knows the type of a value that exists as the check runs, such as a global, of a parameter
-whose annotation names a class, such as `path: Path` or `report: InputFile`, and of a field
-that a model annotates, and it resolves a method on that type. A call that it resolves to one
-of the calls above is an error. A read through contraagent's own types is none: an
-`InputFile` reads the content its hash pins. A value that the code computes, such as the
-result of `Path(name)`, has a type the check cannot tell, so a call of one of the methods of
-`pathlib.Path` above on it is taken by the method's name alone: `report.read_text()` is such a
-read, whatever `report` is. It is a warning, which says that it was matched by name; a
-parameter annotated with its type is resolved instead. The check does not look at:
+names, those of its closure and of its default arguments, the methods of its classes, the
+function that a decorator wraps (through `__wrapped__`, which `functools.wraps`,
+`functools.cache` and `contextlib.contextmanager` set), and the code nested in each, such as
+lambdas, comprehensions and inner functions. It also looks at each function of flow code that
+this code names but the flow does not reach otherwise, such as a function that it imports
+inside a function, or a method that it calls on a value of a known type.
+
+It resolves each name as the code sees it when the check runs, so `from time import monotonic
+as now` is found as `time.monotonic`. A name is a global, a builtin, a value of the closure, a
+name that the function imports itself (relative imports and the names that a package's
+`__init__.py` imports included), or a local name, which holds what the code last bound to it in
+the order of its lines (`clock = time` then `clock.time()`). A local name of a function, a
+comprehension or a class body hides the global of the same name. A call of a
+`functools.partial` is a call of the function it wraps. A global that the code binds again
+while the flow runs is resolved to the value that the module holds when the check runs.
+
+It knows the type of a value that exists as the check runs, such as a global or what a global
+instance holds, of a parameter whose annotation names a class, such as `path: Path` or `report:
+InputFile` (in an inner function too), of `self` and `cls` in a method of a class of flow
+code, and of a field or a class attribute that a class or its base annotates, such as a field
+of a dataclass or a pydantic model. It evaluates each annotation on its own: a string
+annotation, such as one under `from __future__ import annotations`, and a name that an `if
+TYPE_CHECKING:` block imports both evaluate, and one annotation that does not evaluate leaves
+the others known. `Optional[Path]`, `Path | None` and `Annotated[Path, ...]` are a `Path`. It
+resolves a method on the type, so a method of a subclass of `Path` that it inherits is a read,
+and one of a subclass of `InputFile` is none.
+
+A call that it resolves to one of the calls above is an error. A read through contraagent's
+own types is none: an `InputFile` reads the content its hash pins. The check cannot tell the
+type of these values: a value that the code computes, such as the result of `Path(name)` or an
+item of a list; an attribute that no class annotates, such as one that `__init__` sets; a
+parameter whose annotation names two classes or more, such as `Path | InputFile`, or does not
+evaluate; and `self` in a method of a class defined inside a function. A call of one of the
+methods of `pathlib.Path` above on such a value is taken by the method's name alone:
+`report.read_text()` is such a read, whatever `report` is. It is a warning, which says that it
+was matched by name; a parameter annotated with one class is resolved instead. The check does
+not look at, and reports nothing for:
 
 - a Python task's own function, and a task's `outside_state`, which run as part of a task:
   an inner function decorated with `@python_task`, and a lambda given as `outside_state=`,
@@ -222,7 +247,9 @@ parameter annotated with its type is resolved instead. The check does not look a
 - code of contraagent, of the standard library and of an installed package (under
   `site-packages`);
 - a function that the flow takes from a value it computes, such as a callback in a list it
-  builds as it runs;
+  builds as it runs, or that an object keeps, such as a decorator class that holds the
+  function it wraps without `functools.wraps`;
+- a name that a module gives only through its `__getattr__`, which the check does not run;
 - what another library reads for the flow, such as a file that `pandas.read_csv` opens.
 
 A read that decides nothing of the path, such as a time that goes only into a log line, is
