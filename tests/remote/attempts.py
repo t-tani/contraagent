@@ -43,9 +43,25 @@ def through_egress(name):
         return s.recv(1024).decode().split(" ")[1]
 
 
+def shown():
+    """With `ATTEMPT_MOUNTED`, a file of a mount of the kind (`vendor/lib`), a path of the worker's
+    host its `read` names (`ATTEMPT_KIND_READ`) and one its worker offers that it does not name
+    (`ATTEMPT_OFFERED`)."""
+    if not os.environ.get("ATTEMPT_MOUNTED"):
+        return {}
+    return {
+        "read_mounted": outcome(lambda: read(os.environ["ATTEMPT_MOUNTED"])),
+        "write_mounted": outcome(lambda: write(os.environ["ATTEMPT_MOUNTED"])),
+        "read_kind": outcome(lambda: read(os.environ["ATTEMPT_KIND_READ"])),
+        "write_kind": outcome(lambda: write(os.environ["ATTEMPT_KIND_READ"])),
+        "read_offered": outcome(lambda: read(os.environ["ATTEMPT_OFFERED"])),
+    }
+
+
 def attempts():
     hidden = os.environ["ATTEMPT_HIDDEN"]
     return {
+        **shown(),
         "read_shown": outcome(lambda: read("docs/a.md")),
         "read_unsent": outcome(lambda: read("secret.txt")),
         "read_hidden": outcome(lambda: read(hidden)),

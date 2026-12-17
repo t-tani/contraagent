@@ -6,13 +6,18 @@ import Contraagent.Remote.Confine
 Of `compile` and the meaning of a plan's mounts and Landlock rules (`view`, `Plan.allows`):
 
 * `Plan.sees_listed`, `Plan.unlisted_absent` (C2): a path a plan shows is under a shared path,
-  the copy, the state directory, the sockets, the new `/tmp`, the new `/proc` or `/dev`, or a
-  link's name that leads under a shared path; any other path does not exist in it, but as a
-  directory above a mount.
+  the copy, the state directory, the sockets, the new `/tmp`, the new `/proc` or `/dev`, a
+  link's name that leads under a shared path, or a mount's path under the copy, which shows a
+  path under a shared path; any other path does not exist in it, but as a directory above a
+  mount.
 * `Plan.writes_listed` (C3): a path a plan lets a process write is under `/tmp` or `/dev`, or
   under a writable directory of the copy or the state directory and under no file shown
   read-only.
-* `Plan.readOnly_unwritten` (C4): no plan lets a process write a file it shows read-only.
+* `Plan.readOnly_unwritten`, `Plan.mount_unwritten` (C4): no plan lets a process write a file it
+  shows read-only, nor under a mount of the kind.
+* `Plan.mount_shows_shared` (C2, C12): a mount of the kind shows, under the copy, a path of the
+  worker's host that is under a shared path, apart from the worker's home, `/tmp` and every
+  hidden path.
 * `Plan.only_egress` (C5, the plan's part): the only sockets a plan mounts are those of the
   directory of the launch's sockets (its egress's, and the one of its requests to the run), the
   launch has its own network namespace and keeps the descriptors 0, 1 and 2 alone, and the
@@ -64,6 +69,7 @@ theorem apart_below {a b a' : HostPath} (h : pathsApart a b = true) (under : a <
 structure ConfineInput.Placed (i : ConfineInput) : Prop where
   home : ∀ x ∈ i.own, i.home <+: x
   links : ∀ l ∈ i.links, ∃ s ∈ i.shared, s <+: l.2
+  mounts : ∀ m ∈ i.mounts, ∃ s ∈ i.shared, s <+: m.2
   pairs : ∀ ab ∈ i.pairs, pathsApart ab.1 ab.2 = true
   entries : ∀ ab ∈ i.entryPairs, pathsApart ab.1 ab.2 = true
 
@@ -75,17 +81,24 @@ theorem ConfineInput.placed {i : ConfineInput} (h : i.misplaced = none) : i.Plac
     split at h
     · cases h
     · rename_i none_link
-      have apart : ∀ ab ∈ i.pairs ++ i.entryPairs, pathsApart ab.1 ab.2 = true := fun ab mem => by
-        have := List.find?_eq_none.mp h ab mem
-        simpa using this
-      refine ⟨fun x mem => ?_, fun l mem => ?_, fun ab mem => apart ab (List.mem_append_left _ mem),
-        fun ab mem => apart ab (List.mem_append_right _ mem)⟩
-      · have := List.find?_eq_none.mp none_out x mem
-        simpa [prefix_iff] using this
-      · have := List.find?_eq_none.mp none_link l mem
-        simp only [Bool.not_eq_true', Bool.not_eq_false, List.any_eq_true] at this
-        obtain ⟨s, sm, sh⟩ := this
-        exact ⟨s, sm, prefix_iff.mp sh⟩
+      split at h
+      · cases h
+      · rename_i none_mount
+        have apart : ∀ ab ∈ i.pairs ++ i.entryPairs, pathsApart ab.1 ab.2 = true := fun ab mem => by
+          have := List.find?_eq_none.mp h ab mem
+          simpa using this
+        refine ⟨fun x mem => ?_, fun l mem => ?_, fun m mem => ?_, fun ab mem => apart ab (List.mem_append_left _ mem),
+          fun ab mem => apart ab (List.mem_append_right _ mem)⟩
+        · have := List.find?_eq_none.mp none_out x mem
+          simpa [prefix_iff] using this
+        · have := List.find?_eq_none.mp none_link l mem
+          simp only [Bool.not_eq_true', Bool.not_eq_false, List.any_eq_true] at this
+          obtain ⟨s, sm, sh⟩ := this
+          exact ⟨s, sm, prefix_iff.mp sh⟩
+        · have := List.find?_eq_none.mp none_mount m mem
+          simp only [Bool.not_eq_true', Bool.not_eq_false, List.any_eq_true] at this
+          obtain ⟨s, sm, sh⟩ := this
+          exact ⟨s, sm, prefix_iff.mp sh⟩
 
 namespace ConfineInput.Placed
 
@@ -97,19 +110,23 @@ theorem copy_socket : pathsApart i.copy i.socket = true := pl.pairs (i.copy, i.s
 theorem state_socket : pathsApart i.state i.socket = true := pl.pairs (i.state, i.socket) (by simp [ConfineInput.pairs])
 
 theorem own_tmp {x : HostPath} (mem : x ∈ i.own) : pathsApart x i.tmp = true :=
-  pl.pairs (x, i.tmp) (by simp only [ConfineInput.pairs, List.mem_append, List.mem_map]; exact .inl (.inl (.inr ⟨x, mem, rfl⟩)))
+  pl.pairs (x, i.tmp) (by simp only [ConfineInput.pairs, List.mem_append, List.mem_map]; exact .inl (.inl (.inl (.inr ⟨x, mem, rfl⟩))))
 
 theorem shared_home {s : HostPath} (mem : s ∈ i.shared) : pathsApart s i.home = true :=
-  pl.pairs (s, i.home) (by simp only [ConfineInput.pairs, List.mem_append, List.mem_flatMap, List.mem_map]; exact .inl (.inr ⟨s, mem, i.home, by simp, rfl⟩))
+  pl.pairs (s, i.home) (by simp only [ConfineInput.pairs, List.mem_append, List.mem_flatMap, List.mem_map]; exact .inl (.inl (.inr ⟨s, mem, i.home, by simp, rfl⟩)))
 
 theorem shared_tmp {s : HostPath} (mem : s ∈ i.shared) : pathsApart s i.tmp = true :=
-  pl.pairs (s, i.tmp) (by simp only [ConfineInput.pairs, List.mem_append, List.mem_flatMap, List.mem_map]; exact .inl (.inr ⟨s, mem, i.tmp, by simp, rfl⟩))
+  pl.pairs (s, i.tmp) (by simp only [ConfineInput.pairs, List.mem_append, List.mem_flatMap, List.mem_map]; exact .inl (.inl (.inr ⟨s, mem, i.tmp, by simp, rfl⟩)))
 
 theorem shared_hidden {s h : HostPath} (mem : s ∈ i.shared) (hid : h ∈ i.hidden) : pathsApart s h = true :=
-  pl.pairs (s, h) (by simp only [ConfineInput.pairs, List.mem_append, List.mem_flatMap, List.mem_map]; exact .inl (.inr ⟨s, mem, h, by simp [hid], rfl⟩))
+  pl.pairs (s, h) (by simp only [ConfineInput.pairs, List.mem_append, List.mem_flatMap, List.mem_map]; exact .inl (.inl (.inr ⟨s, mem, h, by simp [hid], rfl⟩)))
 
 theorem hidden_own {h x : HostPath} (hid : h ∈ i.hidden) (mem : x ∈ i.own) : pathsApart h x = true :=
-  pl.pairs (h, x) (by simp only [ConfineInput.pairs, List.mem_append, List.mem_flatMap, List.mem_map]; exact .inr ⟨h, hid, x, mem, rfl⟩)
+  pl.pairs (h, x) (by simp only [ConfineInput.pairs, List.mem_append, List.mem_flatMap, List.mem_map]; exact .inl (.inr ⟨h, hid, x, mem, rfl⟩))
+
+theorem mount_area {m : HostPath × HostPath} (mm : m ∈ i.mounts) {w : HostPath} (wm : w ∈ i.areas) :
+    pathsApart (i.copy ++ m.1) (i.copy ++ w) = true :=
+  pl.pairs _ (by simp only [ConfineInput.pairs, List.mem_append, List.mem_flatMap, List.mem_map]; exact .inr ⟨m, mm, w, wm, rfl⟩)
 
 theorem entry_apart {e x : HostPath} (em : e ∈ i.entries) (xm : x ∈ [i.home, i.tmp] ++ i.shared) :
     pathsApart e x = true :=
@@ -183,32 +200,34 @@ def ConfineInput.first (i : ConfineInput) : List Bind :=
   [⟨i.proc, .proc⟩, ⟨i.dev, .dev⟩] ++ i.links.map (fun l => ⟨l.1, .link l.2⟩) ++ i.shared.map (fun p => ⟨p, .readOnly⟩) ++ [⟨i.copy, .readOnly⟩] ++
     i.areas.map (fun w => ⟨i.copy ++ w, .writable⟩) ++ [⟨i.state, .writable⟩, ⟨i.tmp, .fresh⟩]
 
-/-- The mounts after the writable ones: the read-only files again, and the sockets. -/
+/-- The mounts after the writable ones: the read-only files again, the mounts, and the sockets. -/
 def ConfineInput.last (i : ConfineInput) : List Bind :=
-  i.readOnly.map (fun f => ⟨i.copy ++ f, .readOnly⟩) ++ [⟨i.socket, .egress⟩]
+  i.readOnly.map (fun f => ⟨i.copy ++ f, .readOnly⟩) ++ i.mounts.map (fun m => ⟨i.copy ++ m.1, .mounted m.2⟩) ++
+    [⟨i.socket, .egress⟩]
 
 theorem ConfineInput.binds_split (i : ConfineInput) : i.binds = i.first ++ i.last := by
   simp [ConfineInput.binds, ConfineInput.first, ConfineInput.last]
 
 theorem ConfineInput.last_mode {i : ConfineInput} {b : Bind} (h : b ∈ i.last) :
-    b.mode = .readOnly ∨ b.mode = .egress := by
+    b.mode = .readOnly ∨ (∃ s, b.mode = .mounted s) ∨ b.mode = .egress := by
   simp only [ConfineInput.last, List.mem_append, List.mem_map, List.mem_singleton] at h
-  rcases h with ⟨_, _, rfl⟩ | rfl
+  rcases h with (⟨_, _, rfl⟩ | ⟨m, _, rfl⟩) | rfl
   · exact .inl rfl
-  · exact .inr rfl
+  · exact .inr (.inl ⟨m.2, rfl⟩)
+  · exact .inr (.inr rfl)
 
 /-- Each mount of a plan: `/proc` or `/dev` new, a link, a shared path or the copy read-only, a
 writable directory of the copy or the state directory writable, `/tmp` new, a read-only file
-again, or the sockets. -/
+again, a mount of the kind, or the sockets. -/
 theorem ConfineInput.mem_binds {i : ConfineInput} {b : Bind} (h : b ∈ i.binds) :
     (b.path = i.proc ∧ b.mode = .proc) ∨ (b.path = i.dev ∧ b.mode = .dev) ∨
       (∃ l ∈ i.links, b.path = l.1 ∧ b.mode = .link l.2) ∨ (b.path ∈ i.shared ∧ b.mode = .readOnly) ∨ (b.path = i.copy ∧ b.mode = .readOnly) ∨
       (∃ w ∈ i.areas, b.path = i.copy ++ w ∧ b.mode = .writable) ∨ (b.path = i.state ∧ b.mode = .writable) ∨
       (b.path = i.tmp ∧ b.mode = .fresh) ∨ (∃ f ∈ i.readOnly, b.path = i.copy ++ f ∧ b.mode = .readOnly) ∨
-      (b.path = i.socket ∧ b.mode = .egress) := by
+      (∃ m ∈ i.mounts, b.path = i.copy ++ m.1 ∧ b.mode = .mounted m.2) ∨ (b.path = i.socket ∧ b.mode = .egress) := by
   simp only [ConfineInput.binds, List.mem_append, List.mem_map, List.mem_cons, List.not_mem_nil, or_false] at h
-  rcases h with (((((((rfl | rfl) | ⟨l, lm, rfl⟩) | ⟨p, mem, rfl⟩) | rfl) | ⟨w, mem, rfl⟩) | rfl | rfl) |
-    ⟨f, mem, rfl⟩) | rfl
+  rcases h with ((((((((rfl | rfl) | ⟨l, lm, rfl⟩) | ⟨p, mem, rfl⟩) | rfl) | ⟨w, mem, rfl⟩) | rfl | rfl) |
+    ⟨f, mem, rfl⟩) | ⟨m, mm, rfl⟩) | rfl
   · exact .inl ⟨rfl, rfl⟩
   · exact .inr (.inl ⟨rfl, rfl⟩)
   · exact .inr (.inr (.inl ⟨l, lm, rfl, rfl⟩))
@@ -218,14 +237,15 @@ theorem ConfineInput.mem_binds {i : ConfineInput} {b : Bind} (h : b ∈ i.binds)
   · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, rfl⟩))))))
   · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, rfl⟩)))))))
   · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨f, mem, rfl, rfl⟩))))))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, rfl⟩))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨m, mm, rfl, rfl⟩)))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, rfl⟩)))))))))
 
 /-- Each mount that shows a path of the worker's host is a shared path's, read-only, or under a
 path of the launch's own. -/
 theorem ConfineInput.mem_binds_host {i : ConfineInput} {b : Bind} (h : b ∈ i.binds) (host : b.mode.host = true) :
     (b.path ∈ i.shared ∧ b.mode = .readOnly) ∨ ∃ x ∈ i.own, x <+: b.path := by
   rcases i.mem_binds h with ⟨_, m⟩ | ⟨_, m⟩ | ⟨_, _, _, m⟩ | s | ⟨e, _⟩ | ⟨w, _, e, _⟩ | ⟨e, _⟩ | ⟨_, m⟩ |
-    ⟨f, _, e, _⟩ | ⟨e, _⟩
+    ⟨f, _, e, _⟩ | ⟨_, _, e, _⟩ | ⟨e, _⟩
   · simp [m, Mode.host] at host
   · simp [m, Mode.host] at host
   · simp [m, Mode.host] at host
@@ -235,47 +255,67 @@ theorem ConfineInput.mem_binds_host {i : ConfineInput} {b : Bind} (h : b ∈ i.b
   · exact .inr ⟨i.state, state_own i, e ▸ List.prefix_refl _⟩
   · simp [m, Mode.host] at host
   · exact .inr ⟨i.copy, copy_own i, e ▸ List.prefix_append _ _⟩
+  · exact .inr ⟨i.copy, copy_own i, e ▸ List.prefix_append _ _⟩
   · exact .inr ⟨i.socket, socket_own i, e ▸ List.prefix_refl _⟩
+
+/-- A path a writable or new mount shows is under no mount of the later part: no file shown
+read-only and no mount of the kind. -/
+theorem ConfineInput.last_over {i : ConfineInput} {p : HostPath} {b : Bind} (v : view i.binds p = some b)
+    (mode : b.mode = .writable ∨ b.mode = .fresh ∨ b.mode = .proc ∨ b.mode = .dev) {y : Bind} (ym : y ∈ i.last) :
+    ¬ y.path <+: p := by
+  intro cov
+  rw [i.binds_split] at v
+  obtain ⟨z, zmem, vz⟩ := view_later (xs := i.first) (ys := i.last) ym cov
+  rw [v] at vz
+  cases vz
+  rcases ConfineInput.last_mode zmem with m | ⟨_, m⟩ | m <;> rcases mode with m' | m' | m' | m' <;> rw [m] at m' <;> cases m'
 
 /-- A path a writable or new mount shows is under no file shown read-only. -/
 theorem ConfineInput.no_rebind_over {i : ConfineInput} {p : HostPath} {b : Bind} (v : view i.binds p = some b)
     (mode : b.mode = .writable ∨ b.mode = .fresh ∨ b.mode = .proc ∨ b.mode = .dev) {f : HostPath}
-    (mem : f ∈ i.readOnly) : ¬ (i.copy ++ f) <+: p := by
-  intro cov
-  rw [i.binds_split] at v
-  obtain ⟨z, zmem, vz⟩ := view_later (xs := i.first) (ys := i.last)
-    (List.mem_append_left _ (List.mem_map_of_mem (f := fun f => (⟨i.copy ++ f, .readOnly⟩ : Bind)) mem)) cov
-  rw [v] at vz
-  cases vz
-  rcases ConfineInput.last_mode zmem with m | m <;> rcases mode with m' | m' | m' | m' <;> rw [m] at m' <;> cases m'
+    (mem : f ∈ i.readOnly) : ¬ (i.copy ++ f) <+: p :=
+  i.last_over v mode (y := ⟨i.copy ++ f, .readOnly⟩)
+    (List.mem_append_left _ (List.mem_append_left _ (List.mem_map_of_mem (f := fun f => (⟨i.copy ++ f, .readOnly⟩ : Bind)) mem)))
+
+/-- A path a writable or new mount shows is under no mount of the kind. -/
+theorem ConfineInput.no_write_under_mount {i : ConfineInput} {p : HostPath} {b : Bind} (v : view i.binds p = some b)
+    (mode : b.mode = .writable ∨ b.mode = .fresh ∨ b.mode = .proc ∨ b.mode = .dev) {m : HostPath × HostPath}
+    (mem : m ∈ i.mounts) : ¬ (i.copy ++ m.1) <+: p :=
+  i.last_over v mode (y := ⟨i.copy ++ m.1, .mounted m.2⟩)
+    (List.mem_append_left _ (List.mem_append_right _
+      (List.mem_map_of_mem (f := fun m => (⟨i.copy ++ m.1, .mounted m.2⟩ : Bind)) mem)))
 
 /-! ## What a plan shows and lets a process write -/
 
 /-- C2: what a plan shows is under a shared path, the copy, the state directory or the sockets,
-or is the launch's new `/tmp`, `/proc` or `/dev`, or a link's name that leads to a path the
-confinement lets the launch read. -/
+or is the launch's new `/tmp`, `/proc` or `/dev`, a link's name that leads to a path the
+confinement lets the launch read, or under a mount's path under the copy, which shows a path
+the confinement lets the launch read. -/
 theorem Plan.sees_listed {f : List Mechanism} {i : ConfineInput} {pl : Plan} (ok : compile f i = .ok pl)
     {p : HostPath} {b : Bind} (v : view pl.binds p = some b) :
     (b.mode = .fresh ∧ i.tmp <+: p) ∨ (b.mode = .proc ∧ i.proc <+: p) ∨ (b.mode = .dev ∧ i.dev <+: p) ∨
-      (∃ l ∈ i.links, b.mode = .link l.2 ∧ l.1 <+: p ∧ i.reads l.2 = true) ∨ i.reads p = true := by
+      (∃ l ∈ i.links, b.mode = .link l.2 ∧ l.1 <+: p ∧ i.reads l.2 = true) ∨
+      (∃ m ∈ i.mounts, b.mode = .mounted m.2 ∧ (i.copy ++ m.1) <+: p ∧ i.reads m.2 = true) ∨ i.reads p = true := by
   have placed := ConfineInput.placed (compile_ok ok).2.1
   obtain ⟨_, _, rfl⟩ := compile_ok ok
   obtain ⟨mem, cov⟩ := view_mem v
   have under : ∀ q, ∀ x ∈ i.shared ++ i.own, x <+: q → i.reads q = true := fun q x xm h =>
     List.any_eq_true.mpr ⟨x, xm, prefix_iff.mpr h⟩
   rcases i.mem_binds mem with ⟨e, m⟩ | ⟨e, m⟩ | ⟨l, lm, e, m⟩ | ⟨s, _⟩ | ⟨e, _⟩ | ⟨w, _, e, _⟩ | ⟨e, _⟩ | ⟨e, m⟩ |
-    ⟨g, _, e, _⟩ | ⟨e, _⟩
+    ⟨g, _, e, _⟩ | ⟨n, nm, e, m⟩ | ⟨e, _⟩
   · exact .inr (.inl ⟨m, e ▸ cov⟩)
   · exact .inr (.inr (.inl ⟨m, e ▸ cov⟩))
   · obtain ⟨s, sm, sh⟩ := placed.links l lm
     exact .inr (.inr (.inr (.inl ⟨l, lm, m, e ▸ cov, under l.2 s (List.mem_append_left _ sm) sh⟩)))
-  · exact .inr (.inr (.inr (.inr (under p _ (List.mem_append_left _ s) cov))))
-  · exact .inr (.inr (.inr (.inr (under p i.copy (List.mem_append_right _ (copy_own i)) (e ▸ cov)))))
-  · exact .inr (.inr (.inr (.inr (under p i.copy (List.mem_append_right _ (copy_own i)) ((List.prefix_append _ _).trans (e ▸ cov))))))
-  · exact .inr (.inr (.inr (.inr (under p i.state (List.mem_append_right _ (state_own i)) (e ▸ cov)))))
+  · exact .inr (.inr (.inr (.inr (.inr (under p _ (List.mem_append_left _ s) cov)))))
+  · exact .inr (.inr (.inr (.inr (.inr (under p i.copy (List.mem_append_right _ (copy_own i)) (e ▸ cov))))))
+  · exact .inr (.inr (.inr (.inr (.inr (under p i.copy (List.mem_append_right _ (copy_own i)) ((List.prefix_append _ _).trans (e ▸ cov)))))))
+  · exact .inr (.inr (.inr (.inr (.inr (under p i.state (List.mem_append_right _ (state_own i)) (e ▸ cov))))))
   · exact .inl ⟨m, e ▸ cov⟩
-  · exact .inr (.inr (.inr (.inr (under p i.copy (List.mem_append_right _ (copy_own i)) ((List.prefix_append _ _).trans (e ▸ cov))))))
-  · exact .inr (.inr (.inr (.inr (under p i.socket (List.mem_append_right _ (socket_own i)) (e ▸ cov)))))
+  · exact .inr (.inr (.inr (.inr (.inr (under p i.copy (List.mem_append_right _ (copy_own i)) ((List.prefix_append _ _).trans (e ▸ cov)))))))
+  · obtain ⟨s, sm, sh⟩ := placed.mounts n nm
+    exact .inr (.inr (.inr (.inr (.inl ⟨n, nm, m, e ▸ cov, under n.2 s (List.mem_append_left _ sm) sh⟩))))
+  · exact .inr (.inr (.inr (.inr (.inr (under p i.socket (List.mem_append_right _ (socket_own i)) (e ▸ cov))))))
 
 /-- C2: a path that is not under what the confinement lets the launch read, nor under `/tmp`,
 `/proc`, `/dev` or a link's name, does not exist in the plan, but as a directory above a
@@ -287,11 +327,15 @@ theorem Plan.unlisted_absent {f : List Mechanism} {i : ConfineInput} {pl : Plan}
     cases v : view pl.binds p with
     | none => rfl
     | some b =>
-      rcases Plan.sees_listed ok v with ⟨_, t⟩ | ⟨_, t⟩ | ⟨_, t⟩ | ⟨l, lm, _, t, _⟩ | r
+      rcases Plan.sees_listed ok v with ⟨_, t⟩ | ⟨_, t⟩ | ⟨_, t⟩ | ⟨l, lm, _, t, _⟩ | ⟨_, _, _, t, _⟩ | r
       · exact absurd t untmp
       · exact absurd t (unmade _ (proc_entry i))
       · exact absurd t (unmade _ (dev_entry i))
       · exact absurd t (unmade _ (link_entry lm))
+      · have : i.reads p = true :=
+          List.any_eq_true.mpr ⟨i.copy, List.mem_append_right _ (copy_own i),
+            prefix_iff.mpr ((List.prefix_append _ _).trans t)⟩
+        rw [unread] at this; cases this
       · rw [unread] at r; cases r
   refine ⟨none, fun pres => ?_⟩
   simp only [present, none, Option.isSome_none, Bool.false_or, List.any_eq_true] at pres
@@ -359,7 +403,7 @@ theorem Plan.writes_listed {f : List Mechanism} {i : ConfineInput} {pl : Plan} (
     exact i.no_rebind_over v mode gm (prefix_iff.mp gh)
   have home : i.home ∈ [i.home, i.tmp] ++ i.shared := by simp
   rcases i.mem_binds mem with ⟨e, _⟩ | ⟨e, _⟩ | ⟨_, _, _, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨w, wm, e, _⟩ | ⟨e, _⟩ | ⟨e, _⟩ |
-    ⟨_, _, _, e⟩ | ⟨_, e⟩
+    ⟨_, _, _, e⟩ | ⟨_, _, _, e⟩ | ⟨_, e⟩
   · exfalso
     have pc : i.proc <+: p := e ▸ cov
     have ph := placed.entry_apart (proc_entry i) home
@@ -381,6 +425,7 @@ theorem Plan.writes_listed {f : List Mechanism} {i : ConfineInput} {pl : Plan} (
   · exact .inl (e ▸ cov)
   · rcases mode with m' | m' | m' | m' <;> rw [e] at m' <;> cases m'
   · rcases mode with m' | m' | m' | m' <;> rw [e] at m' <;> cases m'
+  · rcases mode with m' | m' | m' | m' <;> rw [e] at m' <;> cases m'
 
 /-- C4: no plan lets a process write a file it shows read-only. -/
 theorem Plan.readOnly_unwritten {f : List Mechanism} {i : ConfineInput} {pl : Plan} (ok : compile f i = .ok pl)
@@ -392,6 +437,32 @@ theorem Plan.readOnly_unwritten {f : List Mechanism} {i : ConfineInput} {pl : Pl
   obtain ⟨_, _, rfl⟩ := compile_ok ok
   obtain ⟨b, v, mode⟩ := mountAllows_write m
   exact (ConfineInput.no_rebind_over v mode mem) cov
+
+/-- C4: no plan lets a process write under a mount of the kind. -/
+theorem Plan.mount_unwritten {f : List Mechanism} {i : ConfineInput} {pl : Plan} (ok : compile f i = .ok pl)
+    {m : HostPath × HostPath} (mem : m ∈ i.mounts) {p : HostPath} (cov : (i.copy ++ m.1) <+: p) :
+    pl.allows ⟨p, true⟩ = false := by
+  rw [Bool.eq_false_iff]
+  intro w
+  have mw := Plan.allows_mount w
+  obtain ⟨_, _, rfl⟩ := compile_ok ok
+  obtain ⟨b, v, mode⟩ := mountAllows_write mw
+  exact (ConfineInput.no_write_under_mount v mode mem) cov
+
+/-- C2, C12: the path of the worker's host that a mount of the kind shows is under a shared path,
+and apart from the worker's home, `/tmp` and every hidden path (the file of records, the run's
+working directory). -/
+theorem Plan.mount_shows_shared {f : List Mechanism} {i : ConfineInput} {pl : Plan} (ok : compile f i = .ok pl)
+    {m : HostPath × HostPath} (mem : m ∈ i.mounts) :
+    (∃ s ∈ i.shared, s <+: m.2) ∧ ∀ x ∈ [i.home, i.tmp] ++ i.hidden, pathsApart m.2 x = true := by
+  have placed := ConfineInput.placed (compile_ok ok).2.1
+  obtain ⟨s, sm, sh⟩ := placed.mounts m mem
+  refine ⟨⟨s, sm, sh⟩, fun x xm => ?_⟩
+  simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at xm
+  rcases xm with (rfl | rfl) | hid
+  · exact apart_below (placed.shared_home sm) sh
+  · exact apart_below (placed.shared_tmp sm) sh
+  · exact apart_below (placed.shared_hidden sm hid) sh
 
 /-- C12: no plan lets a process write under a shared path: the coding agent's install and the
 worker's among them. -/
@@ -445,7 +516,7 @@ theorem Plan.only_egress {f : List Mechanism} {i : ConfineInput} {pl : Plan} (ok
   obtain ⟨_, _, rfl⟩ := compile_ok ok
   refine ⟨fun b mem e => ?_, by simp [ConfineInput.plan], rfl, rfl⟩
   rcases i.mem_binds mem with ⟨_, m⟩ | ⟨_, m⟩ | ⟨_, _, _, m⟩ | ⟨_, m⟩ | ⟨_, m⟩ | ⟨_, _, _, m⟩ | ⟨_, m⟩ | ⟨_, m⟩ |
-    ⟨_, _, _, m⟩ | ⟨p, _⟩
+    ⟨_, _, _, m⟩ | ⟨_, _, _, m⟩ | ⟨p, _⟩
   all_goals first | exact p | (rw [m] at e; cases e)
 
 /-! ## `compile` -/
@@ -469,13 +540,17 @@ theorem compile_ok_sound {f : List Mechanism} {i : ConfineInput} {pl : Plan} (ok
     · rename_i b v
       have sys : i.systemPermits ⟨p, false⟩ = true → i.permits ⟨p, false⟩ = true := fun h => by
         simp [ConfineInput.permits, h]
-      rcases Plan.sees_listed ok v with ⟨_, t⟩ | ⟨_, t⟩ | ⟨_, t⟩ | ⟨l, lm, _, t, _⟩ | r
+      rcases Plan.sees_listed ok v with ⟨_, t⟩ | ⟨_, t⟩ | ⟨_, t⟩ | ⟨l, lm, _, t, _⟩ | ⟨_, _, _, t, _⟩ | r
       · simp [ConfineInput.permits, prefix_iff.mpr t]
       · exact sys (by simp [ConfineInput.systemPermits, prefix_iff.mpr t])
       · exact sys (by simp [ConfineInput.systemPermits, prefix_iff.mpr t])
       · exact sys (by
           simp only [ConfineInput.systemPermits, Bool.not_false, Bool.and_true, Bool.true_and, Bool.or_eq_true]
           exact .inr (List.any_eq_true.mpr ⟨l, lm, prefix_iff.mpr t⟩))
+      · have : i.reads p = true :=
+          List.any_eq_true.mpr ⟨i.copy, List.mem_append_right _ (copy_own i),
+            prefix_iff.mpr ((List.prefix_append _ _).trans t)⟩
+        simp [ConfineInput.permits, this]
       · simp [ConfineInput.permits, r]
     · cases m
 
@@ -493,11 +568,12 @@ theorem compile_error_missing {f : List Mechanism} {i : ConfineInput} {ms : List
   · split at h <;> cases h
 
 /-- C7: a plan refused for its paths was refused with every mechanism measured, for a path of
-the launch not under the worker's home, a link to a path under no shared path, or two paths
-that must be apart and are not. -/
+the launch not under the worker's home, a link to a path under no shared path, a mount that
+shows a path under no shared path, or two paths that must be apart and are not. -/
 theorem compile_error_misplaced {f : List Mechanism} {i : ConfineInput} {a b : HostPath}
     (h : compile f i = .error (.misplaced a b)) :
     (∀ m, m ∈ f) ∧ ((a = i.home ∧ b ∈ i.own ∧ ¬ i.home <+: b) ∨ ((a, b) ∈ i.links ∧ ∀ s ∈ i.shared, ¬ s <+: b) ∨
+      (∃ m ∈ i.mounts, a = i.copy ++ m.1 ∧ b = m.2 ∧ ∀ s ∈ i.shared, ¬ s <+: b) ∨
       ((a, b) ∈ i.pairs ++ i.entryPairs ∧ pathsApart a b = false)) := by
   unfold compile at h
   simp only at h
@@ -526,8 +602,15 @@ theorem compile_error_misplaced {f : List Mechanism} {i : ConfineInput} {a b : H
           refine .inr (.inl ⟨List.mem_of_find?_eq_some fl, fun s sm sh => ?_⟩)
           simp only [Bool.not_eq_true', List.any_eq_false] at this
           exact this s sm (prefix_iff.mpr sh)
-        · have := List.find?_some found
-          exact .inr (.inr ⟨List.mem_of_find?_eq_some found, by simpa using this⟩)
+        · split at found
+          · rename_i m fm
+            cases found
+            have := List.find?_some fm
+            refine .inr (.inr (.inl ⟨m, List.mem_of_find?_eq_some fm, rfl, rfl, fun s sm sh => ?_⟩))
+            simp only [Bool.not_eq_true', List.any_eq_false] at this
+            exact this s sm (prefix_iff.mpr sh)
+          · have := List.find?_some found
+            exact .inr (.inr (.inr ⟨List.mem_of_find?_eq_some found, by simpa using this⟩))
     · cases h
 
 /-- C7: with every mechanism measured and its paths placed, the plan is made. -/

@@ -46,6 +46,14 @@
           "title": "Network",
           "type": "array"
         },
+        "mount": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "the paths of the worker's host the kind mounts, by the path of the working directory each is shown at",
+          "title": "Mount",
+          "type": "object"
+        },
         "digest": {
           "description": "the SHA-256 of what the worker enforced: its mounts, Landlock rules, refused system calls, names and variables",
           "title": "Digest",

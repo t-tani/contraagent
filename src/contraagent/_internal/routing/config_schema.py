@@ -86,13 +86,26 @@ class ConfinementTable(_Table):
     a worker confines each of its launches to it. Each key replaces the declaration's
     (`agent_task(confinement=)`)."""
 
-    read: list[str] | None = Field(None, description="the files of the working directory shown read-only, patterns as `changes` reads them")
+    read: list[str] | None = Field(
+        None,
+        description=(
+            "the files of the working directory shown read-only, patterns as `changes` reads them,"
+            " and absolute paths of the worker's host shown read-only at the same path"
+        ),
+    )
     write: list[str] | None = Field(None, description="the directories of the working directory shown writable")
     network: list[NetworkName] | None = Field(
         None,
         description=(
             "the names a launch may connect to besides its route's: a DNS name, *. and one, or *;"
             " HTTPS at port 443 and HTTP at 80, or at the port that name:port gives"
+        ),
+    )
+    mount: dict[str, str] | None = Field(
+        None,
+        description=(
+            "paths of the worker's host shown read-only under the working directory: each key the directory of the"
+            " working directory it is shown at, each value an absolute path of the worker's host"
         ),
     )
 
@@ -110,6 +123,13 @@ class WorkerTable(_Table):
     )
     read: list[str] | None = Field(
         None, description="absolute paths of the worker's host every confined launch sees read-only, besides its confinement's"
+    )
+    offer: list[str] | None = Field(
+        None,
+        description=(
+            "absolute paths of the worker's host a kind's confinement may show, by its read or its mount;"
+            " a confinement may show a path of read or offer, or one under it"
+        ),
     )
     network: list[NetworkName] | None = Field(None, description="the names every confined launch may connect to, besides its confinement's")
     grace_s: float | None = Field(None, ge=0, description="seconds past a launch's timeout_s the run waits for the worker's end (30)")

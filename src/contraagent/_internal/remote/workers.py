@@ -64,6 +64,7 @@ class Workers:
                 note=self.note,
                 read=spec.read,
                 network=spec.network,
+                offer=spec.offer,
                 on_hello=self.on_hello,
                 lost=self.lost,
             )

@@ -21,7 +21,7 @@ import json
 import math
 import sys
 import threading
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
@@ -470,17 +470,23 @@ class Confinement:
     the kind, and every process the launch starts, to it (contraagent docs workers).
 
     `read`: the files of the working directory shown read-only, patterns as `changes` reads them
-    (`"tests/**"`, `"!secrets/**"`, `{unit}`, `{key}` and `{kind}` filled in). `write`: the
-    directories of the working directory shown writable, relative, with no `..`. `network`: the
-    names a launch may connect to, over HTTPS at port 443 and plain HTTP at port 80: a full DNS
-    name, `*.` and a name (every name under it), or `*` (any name), each with `:port` to allow
-    that port instead (`pypi.org:8443`); the names the route's coding agent uses are added. With
+    (`"tests/**"`, `"!secrets/**"`, `{unit}`, `{key}` and `{kind}` filled in), and paths of the
+    worker's host shown read-only at the same path, absolute (`"/srv/datasets/images"`).
+    `write`: the directories of the working directory shown writable, relative, with no `..`.
+    `network`: the names a launch may connect to, over HTTPS at port 443 and plain HTTP at port
+    80: a full DNS name, `*.` and a name (every name under it), or `*` (any name), each with
+    `:port` to allow that port instead (`pypi.org:8443`); the names the route's coding agent
+    uses are added. `mount`: paths of the worker's host shown read-only under the working
+    directory, each by the relative path it is shown at (`{"vendor/lib": "/opt/libs/lib"}`); a
+    launch sees the host's path at its own path too. A path of the worker's host, in `read` or
+    `mount`, must be one its worker offers (its `read` or `offer`, or a path under one). With
     none of them, a launch sees no file of the working directory, writes only its output and
     connects only to its route's names."""
 
     read: tuple[str, ...] = ()
     write: tuple[str, ...] = ()
     network: tuple[str, ...] = ()
+    mount: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

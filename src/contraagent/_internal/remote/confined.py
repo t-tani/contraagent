@@ -53,6 +53,7 @@ from contraagent._internal.remote.confine import (
     Refusal,
     host_path,
     prepare,
+    read_patterns,
     rel_segments,
     render_path,
     settle_login,
@@ -185,7 +186,7 @@ def shipped(confinement: Confinement, write: Sequence[HostPath], outputs: Sequen
     directory (`cwd/`) that a `read` pattern matches, and every other file but the outputs, is
     read-only; a file under a writable directory (`write`, `outputs`) that is not read-only is
     the launch's to write."""
-    reads = covered(confinement.read)
+    reads = covered(read_patterns(confinement))
     areas = (*write, *outputs)
     read_only: list[HostPath] = []
     fixed: dict[str, str] = {}
@@ -280,6 +281,7 @@ class Confined:
             "read": list(self.confinement.read),
             "write": list(self.confinement.write),
             "network": list(self.confinement.network),
+            "mount": dict(self.confinement.mount),
             "digest": bwrap.digest(self.plan),
             "held": not why,
             "why": why,
@@ -333,7 +335,7 @@ def inodes_of(place: Path, fixed: Mapping[str, str]) -> dict[str, tuple[int, int
 @dataclass(frozen=True)
 class Worker:
     """What of its worker a confined launch's input takes: its directory and file of records, its
-    measured hello, the system paths it shows, bubblewrap, and its `read` and `network`."""
+    measured hello, the system paths it shows, bubblewrap, and its `read`, `network` and `offer`."""
 
     home: Path
     records: Path
@@ -342,6 +344,34 @@ class Worker:
     executable: str
     read: tuple[str, ...] = ()
     network: tuple[str, ...] = ()
+    offer: tuple[str, ...] = ()
+
+
+def kind_paths(confinement: Confinement, worker: Worker) -> tuple[tuple[HostPath, ...], tuple[tuple[HostPath, HostPath], ...]] | str:
+    """The paths of the worker's host that a confined launch's kind shows read-only, those of its
+    `read` and then its mounts' (`ConfineInput.kind_read`), and its mounts, each at its path under
+    the copy's working directory (`ConfineInput.mounts`), with their links resolved; why the
+    worker refuses the launch when one is not on its host, or is under no path of its `read` or
+    `offer`, their links resolved too."""
+    offered = [host_path(os.path.realpath(o)) for o in (*worker.read, *worker.offer)]
+
+    def resolved(text: str) -> HostPath | str:
+        real = os.path.realpath(text)
+        if not os.path.exists(real):
+            return f"{text}, which its confinement shows, is not on this worker's host"
+        path = host_path(real)
+        if not any(path[: len(o)] == o for o in offered):
+            return f"{text}, which its confinement shows, is under no path of this worker's read or offer"
+        return path
+
+    reads = [resolved(r) for r in confinement.read if r.startswith("/")]
+    mounts = [(("cwd", *rel_segments(at)), resolved(source)) for at, source in confinement.mount.items()]
+    why = next((p for p in (*reads, *(source for _, source in mounts)) if isinstance(p, str)), None)
+    if why is not None:
+        return why
+    shown = tuple(p for p in reads if not isinstance(p, str))
+    placed = tuple((at, source) for at, source in mounts if not isinstance(source, str))
+    return tuple(dict.fromkeys((*shown, *(source for _, source in placed)))), placed
 
 
 #: The variables of a credential that name a file of the worker's host (a key file): a confined
@@ -402,6 +432,15 @@ def confine(
             beneath.make_dirs(place, "/".join(area))
     except (beneath.Unfit, ValueError) as exc:
         return f"its copy is not as the worker made it: {exc}"
+    kind = kind_paths(confinement, worker)
+    if isinstance(kind, str):
+        return kind
+    kind_read, mounts = kind
+    try:  # a plan mounts at these: each is a directory of the copy, made through no link
+        for at, _ in mounts:
+            beneath.make_dirs(place, "/".join(at))
+    except (beneath.Unfit, ValueError) as exc:
+        return f"a path its confinement mounts at is not a directory of its copy: {exc}"
     state.mkdir(parents=True, exist_ok=True)
     real = host_path(os.path.realpath(place))
     origin = frame.get("origin")
@@ -420,6 +459,8 @@ def confine(
         links=worker.host.links,
         workdir=tuple(rel_segments(os.path.relpath(launch.cwd, place))),
         worker_read=tuple(host_path(os.path.realpath(r)) for r in worker.read),
+        kind_read=kind_read,
+        mounts=mounts,
         needs=needs,
         network=confinement.network,
         credential_env=tuple(credential),

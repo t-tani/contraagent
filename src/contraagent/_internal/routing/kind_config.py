@@ -131,11 +131,12 @@ class KindConfig:
 
 
 def confinement_of(table: Any) -> Confinement | None:
-    """A task table's `confinement` (a table of `read`, `write` and `network`, each a list) as
-    the kind's `Confinement`; None for none."""
+    """A task table's `confinement` (a table of `read`, `write` and `network`, each a list, and
+    `mount`, a table) as the kind's `Confinement`; None for none."""
     if table is None or isinstance(table, Confinement):
         return table
-    return Confinement(**{key: tuple(table.get(key, ())) for key in ("read", "write", "network")})
+    lists = {key: tuple(table.get(key, ())) for key in ("read", "write", "network")}
+    return Confinement(**lists, mount=dict(table.get("mount", {})))
 
 
 #: The stops a kind may keep a partial result after (`partial_on`): those the runner itself

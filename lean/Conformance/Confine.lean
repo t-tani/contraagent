@@ -44,6 +44,8 @@ structure InputJ where
   hidden : List HostPath
   system : List HostPath
   workerRead : List HostPath
+  kindRead : List HostPath
+  mounts : List (HostPath × HostPath)
   needs : NeedsJ
   network : List String
   workerNetwork : List String
@@ -70,6 +72,8 @@ def InputJ.input (j : InputJ) : ConfineInput where
   hidden := j.hidden
   system := j.system
   workerRead := j.workerRead
+  kindRead := j.kindRead
+  mounts := j.mounts
   needs := { install := j.needs.install, env := j.needs.env, names := j.needs.names }
   network := j.network
   workerNetwork := j.workerNetwork
@@ -99,11 +103,13 @@ def modeName : Mode → String
   | .proc => "proc"
   | .dev => "dev"
   | .link _ => "link"
+  | .mounted _ => "mounted"
 
-/-- A mount as `[path, mode]`, and a link's target after them. -/
+/-- A mount as `[path, mode]`, and a link's target or a mount's source after them. -/
 def bindJson (b : Bind) : Json :=
   match b.mode with
   | .link t => Json.arr #[toJson b.path, Json.str (modeName b.mode), toJson t]
+  | .mounted s => Json.arr #[toJson b.path, Json.str (modeName b.mode), toJson s]
   | m => Json.arr #[toJson b.path, Json.str (modeName m)]
 
 def namespaceName : Namespace → String
@@ -235,10 +241,11 @@ structure ConfinementJ where
   read : List String
   write : List String
   network : List String
+  mount : List (String × String)
   deriving FromJson
 
 def ConfinementJ.confinement (c : ConfinementJ) : Confinement :=
-  { read := c.read, write := c.write, network := c.network }
+  { read := c.read, write := c.write, network := c.network, mount := c.mount }
 
 structure RouteJ where
   agent : String
@@ -261,6 +268,7 @@ structure KindJ where
   worker : Option String
   routes : List RouteJ
   changes : List String
+  offered : List String
   deriving FromJson
 
 def KindJ.spec (k : KindJ) : KindSpec where
@@ -269,6 +277,7 @@ def KindJ.spec (k : KindJ) : KindSpec where
   worker := k.worker
   routes := k.routes.map fun r => { agent := r.agent, model := r.model, credential := r.credential }
   changes := k.changes
+  offered := k.offered
 
 def factsOf (fs : List FactJ) : RouteFacts :=
   let find := fun (r : Route) => fs.find? fun f => (f.agent, f.model, f.credential) == r.identity
@@ -280,6 +289,9 @@ def problemJson : Problem → Json
   | .unaccepted k c t => Json.mkObj [("unaccepted", Json.arr #[Json.str k, Json.str c, Json.str t])]
   | .outside k p => Json.mkObj [("outside", Json.arr #[Json.str k, Json.str p])]
   | .git k p => Json.mkObj [("git", Json.arr #[Json.str k, Json.str p])]
+  | .unoffered k p => Json.mkObj [("unoffered", Json.arr #[Json.str k, Json.str p])]
+  | .mountOver k m o => Json.mkObj [("mount_over", Json.arr #[Json.str k, Json.str m, Json.str o])]
+  | .mountGit k m => Json.mkObj [("mount_git", Json.arr #[Json.str k, Json.str m])]
   | .mixed w k => Json.mkObj [("mixed", Json.arr #[Json.str w, Json.str k])]
   | .unverified w why => Json.mkObj [("unverified", Json.arr #[Json.str w, whyJson why])]
 

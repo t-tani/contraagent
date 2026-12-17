@@ -202,6 +202,7 @@ class _Wire:
                 "lease_s": self.client.lease_s,
                 "read": list(self.client.read),
                 "network": list(self.client.network),
+                "offer": list(self.client.offer),
             }
         )
         answer: list[dict[str, Any] | None] = []
@@ -393,7 +394,7 @@ class WorkerClient:
     """The run's side of one worker, by its name in the config (`[workers.<name>]`). `command`
     starts it with the connection on its stdin and stdout; `run` names the run on the worker's
     host (the run's uid); `grace_s`, `kill_grace_s`: those of `Connection`; `start_timeout_s`: how
-    long the worker may take to say hello; `read`, `network`: those of its table, which its hello
+    long the worker may take to say hello; `read`, `network`, `offer`: those of its table, which its hello
     tells the worker for the plans of its confined launches; `on_hello`: told the worker's hello
     on each connection, with the connection's number (`workers.jsonl`); `lost`: told of each
     launch whose connection was lost before the worker released it, as it begins to wait."""
@@ -412,6 +413,7 @@ class WorkerClient:
         note: Note | None = None,
         read: Sequence[str] = (),
         network: Sequence[str] = (),
+        offer: Sequence[str] = (),
         on_hello: Callable[[str, int, Hello], None] | None = None,
         lost: Lost | None = None,
     ) -> None:
@@ -422,6 +424,7 @@ class WorkerClient:
         self.run = run
         self.read = tuple(read)
         self.network = tuple(network)
+        self.offer = tuple(offer)
         self.grace_s = grace_s
         self.kill_grace_s = kill_grace_s
         self.lease_s = lease_s

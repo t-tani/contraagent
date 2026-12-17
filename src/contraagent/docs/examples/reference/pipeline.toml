@@ -78,12 +78,14 @@ retry_backoff_base = 2.0            # seconds, doubled per attempt
 # keep_failed_changes = false       # leave the files a failed attempt created under its changes= patterns in place
 # What its coding agent may read, write and connect to; each key outranks agent_task(..., confinement=Confinement(...)).
 # A worker confines each launch to it: give the kind a worker, a credential other than workload_identity
-# (a login's copy comes back only for the same account, newer), and changes= under write (contraagent docs workers).
+# (a login's copy comes back only for the same account, newer), changes= under write, and only the paths
+# of its host the worker offers (contraagent docs workers).
 
 [tasks.summarize.confinement]
-read = ["docs/**", "!docs/private/**"]  # the files of the working directory shown read-only, patterns as changes= reads them
+read = ["docs/**", "!docs/private/**", "/srv/datasets/news"]  # shown read-only: files of the working directory, patterns as changes= reads them, and absolute paths of the worker's host
 write = ["out/{unit}"]                  # the directories of the working directory shown writable
 network = ["pypi.org", "*.github.com"]  # the names a launch may connect to besides its route's: a DNS name, *. and one, or *; HTTPS at 443 and HTTP at 80, or name:port
+mount = { "vendor/style" = "/opt/libs/style" }  # paths of the worker's host shown read-only under the working directory, at the path each key names
 
 [tasks.analyze]                     # agent_task("analyze", ..., requires=["zdr"])
 credential = "zdr"                  # must carry every trait the task requires
@@ -235,6 +237,7 @@ command = [
   "my-agents", "contraagent", "worker",
 ]
 read = ["/opt/toolchains"]          # for a kind with a confinement: paths of its host every launch sees read-only
+offer = ["/srv/datasets", "/opt/libs"]  # for a kind with a confinement: paths of its host a kind's read and mount may name, or a path under one
 network = ["pypi.internal.example"]  # for a kind with a confinement: names every launch may connect to
 
 # --- the pipeline's own tables ------------------------------------------------

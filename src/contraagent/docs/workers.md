@@ -48,21 +48,30 @@ the kind, and refuses a kind that names a worker with no `[workers.<name>]` tabl
 
 A kind's confinement lists what its coding agent may read, write and connect to. Whatever
 it does not list does not exist for the agent, and a worker confines each launch of the
-kind to it, with every process the launch starts. It has three keys:
+kind to it, with every process the launch starts. It has four keys:
 
-- `read`: the files of the working directory shown read-only, patterns as `changes` reads
-  them (`"tests/**"`, `"!tests/fixtures/secrets/**"`).
+- `read`: what the agent sees read-only: files of the working directory, patterns as
+  `changes` reads them (`"tests/**"`, `"!tests/fixtures/secrets/**"`), and paths of the
+  worker's host, absolute, each at its own path (`"/srv/datasets/news"`).
 - `write`: the directories of the working directory shown writable, relative, with no `..`.
 - `network`: the names a launch may connect to besides those its route uses: a DNS name,
   `*.` and a name for every name under it, or `*` for any name. A name allows HTTPS at port
   443 and plain HTTP at port 80; `name:port` (`"git.example.com:8443"`) allows that port
   instead.
+- `mount`: paths of the worker's host shown read-only under the working directory, each at the
+  relative path its key names (`{ "vendor/style" = "/opt/libs/style" }`), for a library or a
+  dataset that a tool looks for there. No mount is under another, and the agent sees the
+  path of the host at its own path too.
 
-`agent_task(..., confinement=Confinement(read=[...], write=[...], network=[...]))` declares
-it, and `[tasks.<kind>.confinement]` in the config outranks the declaration key by key.
+`agent_task(..., confinement=Confinement(read=[...], write=[...], network=[...], mount={...}))`
+declares it, and `[tasks.<kind>.confinement]` in the config outranks the declaration key by key.
 `Confinement()` with no key is the narrowest: the agent sees no file of the working
 directory, writes only its output and connects only to its route's names. A worker's
-`read`, paths of its host, and `network` add to the confinement of every launch it runs.
+`read`, paths of its host, and `network` add to the confinement of every launch it runs. Its
+`offer` lists the paths of its host that a kind's `read` and `mount` may name: a kind may show
+a path of the worker's `read` or `offer`, or a path under one, and no other. The worker checks
+each path again with its links resolved, and a launch whose path is not on the worker's host,
+or leads outside its `read` and `offer`, fails with the reason.
 `examples/reference/pipeline.toml` shows each key.
 
 `contraagent check`, and the run's start, refuse a kind with a confinement:
@@ -75,7 +84,13 @@ directory, writes only its output and connects only to its route's names. A work
 - whose `changes` pattern is under no `write` directory, as its agent could not make such
   a change;
 - whose `changes` patterns may cover `.git` and do not leave it out with `"!.git"` or
-  `"!.git/**"`, as what a launch writes there would run outside the confinement later.
+  `"!.git/**"`, as what a launch writes there would run outside the confinement later;
+- that shows a path of the worker's host, by `read` or `mount`, that its worker does not
+  offer: one under no path of the worker's `read` or `offer`;
+- with a mount over a path the kind writes or changes: a `write` directory that is the mount's
+  path, under it or above it, or a `changes` pattern that may cover a path under it, as a
+  mount is read-only;
+- with a mount whose path names a git directory.
 
 The write-back holds to the same rule for every path. When a launch of a kind with a
 confinement changed a path that goes into a git directory, at any depth, the hop fails and
@@ -102,7 +117,8 @@ in its command when the cache of its user is there.
 
 A confined launch runs in bubblewrap, in new namespaces, over an empty root. It sees the
 system directories of the worker's host, the worker's Python and contraagent, the coding
-agent's install, the worker's `read` and its copy read-only; its `write` directories, the
+agent's install, the worker's `read`, the paths of the host its kind shows and its copy
+read-only, with each mount of its kind at its path under the copy; its `write` directories, the
 directory of its output and a state directory of its own (its `HOME`) writable; and a new
 `/tmp`. It also sees, read-only, a directory of its own with two sockets: its egress's, and
 the one through which its rows, questions and notices go to the run (see below). Before the

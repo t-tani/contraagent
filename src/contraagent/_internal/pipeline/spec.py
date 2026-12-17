@@ -1181,7 +1181,7 @@ def _table_value(value: Any) -> Any:
     """An argument as a task table holds it: a list for a sequence (`fallbacks` a list of
     tables), a table for a `Confinement`. A string stays a string, so the table's check refuses it."""
     if isinstance(value, Confinement):
-        return {key: list(getattr(value, key)) for key in ("read", "write", "network")}
+        return {**{key: list(getattr(value, key)) for key in ("read", "write", "network")}, "mount": dict(value.mount)}
     if isinstance(value, Sequence) and not isinstance(value, str):
         return [dict(v) if isinstance(v, Mapping) else v for v in value]
     return value

@@ -252,6 +252,10 @@ class LaunchConfinement(RecordModel):
     read: list[str]
     write: list[str]
     network: list[str]
+    mount: dict[str, str] = Field(
+        default_factory=dict,
+        description="the paths of the worker's host the kind mounts, by the path of the working directory each is shown at",
+    )
     digest: str = Field(
         description="the SHA-256 of what the worker enforced: its mounts, Landlock rules, refused system calls, names and variables"
     )

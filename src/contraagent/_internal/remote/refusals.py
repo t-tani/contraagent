@@ -22,11 +22,14 @@ from contraagent._internal.remote.confine import (
     Here,
     KindSpec,
     Mixed,
+    MountGit,
+    MountOver,
     Outside,
     Problem,
     RouteFacts,
     Unaccepted,
     Unconfinable,
+    Unoffered,
     Unverified,
     check_problems,
     start_problems,
@@ -73,6 +76,18 @@ def problem(found: Problem, hellos: Mapping[str, Hello] | None = None) -> str:
                 f"kind {kind}'s changes pattern {pattern!r} may cover .git: a confined kind does not write back into .git; "
                 'add "!.git/**" to its changes'
             )
+        case Unoffered(kind=kind, path=path):
+            return (
+                f"kind {kind}'s confinement shows {path}, a path of its worker's host that the worker does not offer: "
+                "add it, or a path above it, to the read or offer of its [workers.<name>] table"
+            )
+        case MountOver(kind=kind, mount=mount, over=over):
+            return (
+                f"kind {kind}'s confinement mounts at {mount!r}, over {over!r}, which the kind writes or changes: "
+                "a mount is read-only; mount at a path apart from its write and changes"
+            )
+        case MountGit(kind=kind, mount=mount):
+            return f"kind {kind}'s confinement mounts at {mount!r}, which names a git directory: mount at a path apart from .git"
         case Mixed(worker=worker, kind=kind):
             return (
                 f"worker {worker} runs kinds with a confinement and kind {kind}, which has none: a worker that confines one kind "
@@ -83,14 +98,19 @@ def problem(found: Problem, hellos: Mapping[str, Hello] | None = None) -> str:
 
 
 def kind_specs(plan: RoutingPlan, changes: Mapping[str, Sequence[str]]) -> list[KindSpec]:
-    """The plan's kinds as the check reads them: each route with its credential named
-    (`changes`: each kind's patterns, by its name)."""
+    """The plan's kinds as the check reads them: each route with its credential named, and the
+    paths its worker offers, its `read` and `offer` (`changes`: each kind's patterns, by its
+    name)."""
+    specs = plan.config.workers()
     out = []
     for kind, rc in plan.configs.items():
         router = plan.routers.get(kind)
         routes = router.routes if router is not None else (Route(rc.agent, rc.model, rc.credential),)
         named = tuple(replace(r, credential=r.credential or rc.credential) for r in routes)
-        out.append(KindSpec(kind_name(kind), rc.confinement, rc.worker or None, named, tuple(changes.get(kind_name(kind), ()))))
+        worker = specs.get(rc.worker) if rc.worker else None
+        offered = (*worker.read, *worker.offer) if worker is not None else ()
+        found = KindSpec(kind_name(kind), rc.confinement, rc.worker or None, named, tuple(changes.get(kind_name(kind), ())), offered)
+        out.append(found)
     return out
 
 
@@ -143,6 +163,7 @@ def check_workers(specs: Mapping[str, WorkerSpec], names: Sequence[str]) -> list
             kill_grace_s=spec.kill_grace_s,
             read=spec.read,
             network=spec.network,
+            offer=spec.offer,
         )
         try:
             hello = client.hello()
