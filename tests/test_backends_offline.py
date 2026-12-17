@@ -214,8 +214,8 @@ def test_claude_records_what_its_stop_hook_sent_back():
 
 
 def test_omp_launches_see_only_their_plugin():
-    """omp discovers instructions, skills, hooks and MCP servers in the project and the home
-    directory; every launch turns that off but for the plugin it is given."""
+    """omp discovers instructions, skills, hooks, extensions and MCP servers in the project
+    and the home directory; every launch turns that off but for the plugin it is given."""
     from contraagent._internal.backends.omp.backend import ISOLATION
 
     backend = OmpBackend(base_env={"PATH": "/usr/bin", "CLAUDE_CONFIG_DIR": "/home/me/.claude", "CLAUDE_CODE_MESSAGING_TOKEN": "t"})

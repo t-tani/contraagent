@@ -285,8 +285,10 @@ worker refuses a launch whose worker `read`, kind's `read` or mount would show o
 So the settings, hooks, permissions and MCP servers of the coding agent's own config do not
 reach a launch: give an MCP server to a task through `Pipeline(mcp_servers=)`, and its secret
 through a variable of the worker. omp loads no extension of its agent directory (`extensions`
-of `~/.omp/agent`) under contraagent's config overlay, confined or not, so a provider's
-extension must be an installed plugin. pi does not run confined yet.
+of `~/.omp/agent`), confined or not: contraagent turns off what omp finds in the user's home
+([what a task agent sees](plugins.md#what-a-task-agent-sees)). So an extension that a confined
+launch needs, a provider's among them, goes into an installed plugin, which `add_ons` shows.
+pi does not run confined yet.
 
 ### A worker in a container or over SSH
 

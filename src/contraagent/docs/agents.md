@@ -132,6 +132,14 @@ The docstring of `OmpBackend` (`contraagent.backends`) gives each name's omp too
 on Claude Code, a pattern does not hold a command that another tool runs: a `Read`
 pattern does not stop `bash` from printing the file.
 
+omp loads the extensions of the plugins installed for the user (`omp plugin install`,
+`omp plugin link`), a provider's among them; a confined launch loads them when its kind
+asks for [add-ons](workers.md#a-coding-agents-add-ons). It loads no extension of its
+agent directory or of the project (`extensions` of `~/.omp/agent` and of `.omp/`): the
+config overlay of each launch turns off what omp finds in the user's home and the project
+([what a task agent sees](plugins.md#what-a-task-agent-sees)). So an extension that a
+launch needs goes into an installed plugin.
+
 omp reads two files of the directory it runs in when it starts. `.omp/config.yml` holds
 the project's settings, its model chains (`retry.fallbackChains`) among them, and `.env`
 fills each variable that the launch's environment leaves unset, a provider's key among

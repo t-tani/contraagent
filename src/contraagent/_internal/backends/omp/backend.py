@@ -114,13 +114,15 @@ _OMP_WINDOWS = {"5h": "five_hour", "7d": "seven_day"}
 #: runs them at omp's `session_stop`.
 HOOKS_FILE = "omp/hooks.json"
 
-#: What a task agent may see beyond its plugin and call file: nothing (`isolation/config.yml`).
+#: What a task agent may see beyond its plugin and call file: the extensions of installed
+#: plugins, and nothing else (`isolation/config.yml`).
 ISOLATION = Path(__file__).resolve().parent / "isolation"
 
 
 def isolation_args() -> list[str]:
     """omp's discovery of project and user files (AGENTS.md, CLAUDE.md, skills, rules,
-    hooks, MCP servers, ...) turned off, all but the `--plugin-dir` plugin."""
+    hooks, extensions, MCP servers, ...) turned off, all but the `--plugin-dir` plugin. The
+    extensions of installed plugins load all the same."""
     return ["--config", str(ISOLATION / "config.yml")]
 
 
