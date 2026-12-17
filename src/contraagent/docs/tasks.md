@@ -465,9 +465,13 @@ from** run `docs`:
   are as they are now, as on a resume. Transcripts, launches and the spend log stay in the
   earlier run directory, so the new run's run spend cap counts its own launches only. The earlier run is only read, with its lock held while the new run copies
   it; nothing in it changes.
+- The earlier run may be of any run format this release reads. The new run is of the
+  run format this release writes, and the files of the tasks and kinds it copies or
+  takes over take that format's names, as [Upgrading](upgrading.md#run-format-2) says.
 - A run that does not exist, one whose journal or `run.json` cannot be read, one of a
-  run format this release does not read, or one that another process drives is refused
-  (`EarlierRunError`), before anything is written. So is `--resume-from` with `--resume`, with `--replay`, or naming the run
+  run format this release does not read, one whose files of a task cannot be told apart
+  by their names, or one that another process drives is refused (`EarlierRunError`),
+  before anything is written. So is `--resume-from` with `--resume`, with `--replay`, or naming the run
   id itself.
 
 A replay is not this: it plays a task's recording by its key, also for a task whose

@@ -161,8 +161,11 @@ This release writes run format 2 and reads run formats 1 and 2. A `run.json` wit
 - **Resume**: `Run` (and so `Pipeline.run(..., resume=True)` and
   `contraagent run --resume`) resumes a run directory of the run format the release
   writes, and refuses one of any other run format with `RunFormatError`, leaving the
-  directory as it is; so does a resume from another run (`resume_from`), with
-  `EarlierRunError`. Resume it with the release that wrote it, or start a new run id.
+  directory as it is. Resume it with the release that wrote it, or start a new run id
+  that resumes from it: a resume from another run (`resume_from`) reads a run of every
+  run format the release reads, writes the format the release writes, and refuses with
+  `EarlierRunError` a run whose files it cannot map to their tasks, as
+  [Upgrading](upgrading.md#run-format-2) says.
 - **Reading**: the monitor, an export, a relay and a hub read run directories of
   every run format the release reads. From 1.0, a release reads every run format
   that the releases of its major version wrote. A release that writes a new run

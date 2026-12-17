@@ -1384,8 +1384,10 @@ class Pipeline:
         from: it skips, by the same rule, every task that run finished, and runs the rest;
         it starts from a copy of that run's `out/`, `emitted/`, `notices/`, `pipeline/`,
         `definitions/` and `arrivals.jsonl`, and each task it skips gets a journal row naming that run
-        (`resumed_from`). A run that does
-        not exist, or that another process drives, is refused (`EarlierRunError`), and so is
+        (`resumed_from`). The other run may be of an earlier run format: the new run writes
+        this release's, under whose names it copies the files of each task. A run that does
+        not exist, that another process drives, or whose files of two tasks share one name in
+        its run format, is refused (`EarlierRunError`), and so is
         `resume_from` with `resume=True` or with a replay, or naming `run_id` itself
         (ValueError). `contraagent docs tasks` says what is copied and what is not.
 

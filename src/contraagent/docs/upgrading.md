@@ -6,7 +6,8 @@ topics state only the forms of this release, and `CHANGELOG.md` lists every chan
 0.15.0, also those that need nothing from a pipeline.
 
 Most flows of 0.14 run on 0.15 with no change to their code. The run format is now 2,
-so 0.15 does not resume a run that 0.14 started. A cost is now money: a launch on a
+so 0.15 does not resume a run that 0.14 started, and continues it as a new run that
+resumes from it. A cost is now money: a launch on a
 flat-rate login costs 0, and the caps of money refuse some routes they took before and
 take some they refused. A worker's `kill_grace_s` is 10.5 seconds at least, a plugin
 with hooks for omp, pi or opencode is rendered again, and a client of the monitor's API
@@ -16,8 +17,9 @@ reads version 4.0.0.
 
 Do these steps in this order for a pipeline that runs in production.
 
-1. Finish on 0.14 the runs that you mean to resume: 0.15 resumes only the runs of
-   [run format 2](#run-format-2).
+1. Finish on 0.14 the runs that you mean to resume under the same run id: 0.15 resumes
+   only the runs of [run format 2](#run-format-2), and continues a run of 0.14 as a new
+   run id that resumes from it.
 2. Read again the costs of the runs on a login, since [a cost is money](#a-cost-is-money),
    declare the billing of each credential that a coding agent can take for the wrong
    kind, and decide each cap of money again for the
@@ -42,10 +44,33 @@ file by a name it builds from the key builds it as
 
 | 0.14 | 0.15 |
 |---|---|
-| `--resume` of a run that 0.14 started | `RunFormatError`: resume it on 0.14, or start a new run id |
-| `--resume-from` or `resume_from=` a run that 0.14 started | `EarlierRunError`: resume it on 0.14, or start a new run that does not resume from it |
+| `--resume` of a run that 0.14 started | `RunFormatError`: resume it on 0.14, or start a new run id that resumes from it |
+| `--resume-from` or `resume_from=` a run that 0.14 started | the new run reads it and writes run format 2, as below; `EarlierRunError` when two of its keys shared a file |
 | the monitor, an export, a hub and `contraagent notice send` read run format 1 | they read run formats 1 and 2 |
 | a recording directory names a task's files as run format 1 | a replay finds each recording by the key it holds, whatever its file is named |
+
+A run that 0.14 started goes on in 0.15 as a new run id that resumes from it:
+`contraagent run ... --run-id docs-2 --resume-from docs`, or
+`Pipeline.run(flow, run_id="docs-2", resume_from="docs")`, as
+[Resuming from another run](tasks.md#resuming-from-another-run) says. The new run skips
+each task that the run of 0.14 finished, when its fingerprint is the same, and runs the
+others. It only reads the run of 0.14, which stays as it is. It writes run format 2, so
+each file of a task that it copies or takes over, the task's notices log, emitted rows
+log, contract record and call file, takes the name of run format 2, and so does each
+file of a kind in `definitions/`.
+
+A file of run format 1 is mapped to its task by name. The run's `plan.jsonl` and
+`journal.jsonl` record the key of each task, and a file whose name is the readable part
+of one key alone is that key's. The mapping fails in two cases, and the new run is then
+refused with `EarlierRunError`, which names each file and the keys that share it:
+
+- Two keys of the run share one file name in run format 1, such as `pair:x` and
+  `pair_x`, or names that differ only in case, which are one file on macOS and Windows.
+  The file holds the records of both tasks, and no record tells them apart.
+- No key of the run has the file's name.
+
+Such a run is resumed on 0.14 only. Nothing of the new run is written before the
+refusal.
 
 ## A cost is money
 

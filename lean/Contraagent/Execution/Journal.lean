@@ -48,8 +48,9 @@ def foundRows (format : RowFormat JournalRow) (found : Found) : Option (List Jou
 marker, with its task's key and how many rows the journal held when the task started, when it
 reads. One that does not read names its task by its file when a row of the journal has its
 key, and is given as one placed after every row (`rows.length`): its attempt may have begun
-after any of them. One whose key no row has gives nothing: a file name does not give its key
-back, and a task with no row is not skipped. -/
+after any of them. In a run of run format 1, whose file names two keys can share, such a file
+is given once for each key whose file it may be. One whose key no row has gives nothing: a
+file name does not give its key back, and a task with no row is not skipped. -/
 def readMarker (rows : List JournalRow) (marker : Key × Nat) (reads : Bool) : Option (Key × Nat) :=
   if reads then some marker
   else if rows.any (·.key == marker.1) then some (marker.1, rows.length)
