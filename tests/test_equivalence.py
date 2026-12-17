@@ -138,6 +138,7 @@ NEW = {
     "race.fastest.serial": "the example of a race: two attempts at one fix, each in a worktree, the first to end ok taken (arrivals)",
     "review.publish.approve": "the all-or-nothing example of keep going: one report only when every unit's loop got through (TaskGroup)",
     "worktrees.changes.git": "the example of a working directory of its own: each unit's change in a git worktree (.options(cwd=))",
+    "workers.check_all": "the example of two workers: units held out by a seed a Python task reads, the rest reviewed and exercised",
 }
 
 BASELINED = sorted(p.stem for p in BASELINE.glob("*.json"))

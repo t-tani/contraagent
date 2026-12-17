@@ -206,22 +206,28 @@ def unnamed_messages(plan: RoutingPlan) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-def worker_line(name: str, hello: Hello) -> str:
-    """What `contraagent check --workers` says of a worker by its hello: what confines and how
-    much of its canary passed, or why it does not confine."""
+def worker_line(name: str, hello: Hello, confined: bool = True) -> str:
+    """What `contraagent check --workers` says of a worker by its hello: for a worker that a kind
+    with a confinement names (`confined`), what confines and how much of its canary passed, or why
+    it does not confine; for any other, that its launches are not confined. Then the user it runs
+    as, whose rights its launches have."""
+    user = f"runs as {hello.host.runs_as()}"
+    if not confined:
+        return f"worker {name} {user}; no kind it runs has a confinement, so each launch reaches what that user reaches"
     why = hello.why()
     if why is not None:
-        return f"worker {name} does not confine: {unconfining(why, hello)}"
+        return f"worker {name} does not confine: {unconfining(why, hello)}; {user}"
     host = hello.host
     passed = sum(p.passes(hello.canary) for p in PROBES)
     landlock = f", Landlock ABI {host.landlock}" if host.landlock is not None else ""
     kernel, bwrap = host.kernel or "(release not given)", host.bwrap_version or "(version not given)"
-    return f"worker {name} confines: Linux {kernel}, bubblewrap {bwrap}{landlock}; canary {passed} of {len(PROBES)}"
+    return f"worker {name} confines: Linux {kernel}, bubblewrap {bwrap}{landlock}; canary {passed} of {len(PROBES)}; {user}"
 
 
-def check_workers(specs: Mapping[str, WorkerSpec], names: Sequence[str]) -> list[tuple[bool, str]]:
-    """Start each worker of `names` as a run would, read its hello and its canary, end its
-    connection: whether it confines, and what `worker_line` says (or why it did not answer)."""
+def check_workers(specs: Mapping[str, WorkerSpec], names: Sequence[str], confined: Sequence[str]) -> list[tuple[bool, str]]:
+    """Start each worker of `names` as a run would, read its hello, end its connection: whether it
+    answered and, when a kind with a confinement names it (`confined`), whether it confines by
+    its canary; and what `worker_line` says (or why it did not answer)."""
     out: list[tuple[bool, str]] = []
     run = f"check-{secrets.token_hex(6)}"
     for name in names:
@@ -239,11 +245,13 @@ def check_workers(specs: Mapping[str, WorkerSpec], names: Sequence[str]) -> list
         try:
             hello = client.hello()
         except WorkerError as exc:
-            out.append((False, f"worker {name} does not confine: it did not answer ({exc})"))
+            said = "does not confine: it did not answer" if name in confined else "did not answer"
+            out.append((False, f"worker {name} {said} ({exc})"))
             continue
         finally:
             client.close()
-        out.append((hello.confines(), worker_line(name, hello)))
+        needs = name in confined
+        out.append((hello.confines() or not needs, worker_line(name, hello, needs)))
     return out
 
 

@@ -411,9 +411,11 @@ options:
                         its resume or replay; repeatable
   --stub                the stub agent stands in for every coding agent (a config naming a custom
                         one)
-  --workers             also start each worker that a kind with a confinement names, read its
-                        canary, and say whether it confines (contraagent docs workers); the check
-                        fails when one does not
+  --workers             also start each worker that a kind names and say which user it runs as,
+                        and for a worker that a kind with a confinement names, read its canary and
+                        say whether it confines (contraagent docs workers); the check fails when a
+                        worker does not answer, or one that a kind with a confinement names does
+                        not confine
 
 exit status: 0 when every check passes (warnings included), 1 when one fails or the flow's module
 cannot be loaded, 2 on a usage error (the flow's name, --kwargs, options)

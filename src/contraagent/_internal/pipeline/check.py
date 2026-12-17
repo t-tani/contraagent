@@ -88,8 +88,11 @@ class CheckReport:
     routes: dict[str, str] = field(default_factory=dict)
     #: An async flow's reachable kinds that its first step did not create, in the order found.
     later_kinds: list[str] = field(default_factory=list)
-    #: The workers that a kind with a confinement names, each once: those that
-    #: `contraagent check --workers` starts to read their canary.
+    #: The workers that the kinds name, each once: those that `contraagent check --workers`
+    #: starts to read their hello, which says the user each runs as.
+    workers: list[str] = field(default_factory=list)
+    #: The workers among them that a kind with a confinement names: those whose canary
+    #: `contraagent check --workers` reads, and which must confine.
     confined_workers: list[str] = field(default_factory=list)
     #: The pointer of each error, once: its own (`POINTER`), else its check's topic.
     _pointers: list[str] = field(default_factory=list, init=False, repr=False, compare=False)
@@ -586,7 +589,9 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
     report.warnings += unnamed_messages(plan)
     for kind, shown in add_on_notes(plan).items():
         report.routes[kind] = report.routes.get(kind, "") + f"; add-ons shown: {', '.join(shown)}"
-    report.confined_workers = confined_workers(kind_specs(plan, changes, pipeline.cwd))
+    kinds = kind_specs(plan, changes, pipeline.cwd)
+    report.workers = list(dict.fromkeys(k.worker for k in kinds if k.worker is not None))
+    report.confined_workers = confined_workers(kinds)
     tables = pipeline.config.task_tables([])
     report.add(
         "tasks",

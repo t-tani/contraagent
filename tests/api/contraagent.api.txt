@@ -124,6 +124,7 @@ class CheckReport
         built: bool = True,
         routes: dict[str, str] = dict(),
         later_kinds: list[str] = list(),
+        workers: list[str] = list(),
         confined_workers: list[str] = list(),
     ) -> None
     def add(self, topic: str, errors: list[str]) -> None
@@ -136,6 +137,7 @@ class CheckReport
     routes: dict[str, str] = field(default_factory=dict)
     topics: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    workers: list[str] = field(default_factory=list)
 
 @dataclass(frozen=True)
 class CommandValidator

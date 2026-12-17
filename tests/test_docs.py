@@ -152,6 +152,24 @@ def test_the_security_config_checks_on_its_flow(capsys):
     assert "codex/gpt-6.1-sol@openai-key then opencode/opencode-go/deepseek-v4.1-flash@opencode-go" in out
 
 
+def test_the_workers_example_runs_the_kinds_it_cannot_confine_on_a_second_worker():
+    """`contraagent check` on the two workers of `examples/workers`: no worker mixes a confined
+    kind with another, `review` is confined on `confined` and `exercise` runs on `open`, and the
+    flow passes no task the seed, which `hold_out` reads in the run's own process."""
+    from contraagent import Pipeline
+    from contraagent.docs.examples.workers import flow
+    from contraagent.testing import StubAgent
+
+    pipeline = Pipeline(EXAMPLES / "workers" / "pipeline.toml", backends=StubAgent().backends())
+    report = pipeline.check(flow.check_all, units=["alpha", "beta", "gamma"])
+    assert report.ok, report.errors
+    assert sorted(report.workers) == ["confined", "open"] and report.confined_workers == ["confined"]
+    configs = pipeline.config.task_tables([])
+    assert (configs["review"]["worker"], configs["exercise"]["worker"]) == ("confined", "open")
+    assert "confinement" in configs["review"] and "confinement" not in configs["exercise"]
+    assert flow.hold_out.executor == "python" and flow.SEED.is_relative_to(Path.home())
+
+
 def test_a_refusal_moves_only_that_task_along_the_security_chain(tmp_path):
     """What the README's diagram draws: a refused task takes hop 2, then hop 3, and is
     never launched on the same route again; the other tasks stay on hop 1."""

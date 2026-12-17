@@ -29,7 +29,7 @@ from pydantic import BaseModel
 from contraagent import Pipeline, PipelineConfig, RoutingError, agent_task
 from contraagent._internal.backends.launch import Confinement, Needs
 from contraagent._internal.cli import main
-from contraagent._internal.remote import bwrap, canary, confine, confined, enter
+from contraagent._internal.remote import bwrap, canary, confine, confined, enter, serve
 from contraagent._internal.remote.confine import CANARY_NAME, Bwrap, ConfineInput, Hello, Mode, Plan
 from contraagent._internal.remote.egress import Egress
 from contraagent._internal.testing import StubAgent
@@ -377,6 +377,7 @@ def test_a_confined_launch_and_its_child_reach_only_what_the_confinement_shows(t
     assert hello["worker"] == "box" and hello["connection"] == 1 and hello["confines"] and hello["why"] == ""
     assert [i["item"] for i in hello["canary"] if i["passed"]] == list(range(1, 17))
     assert hello["kernel"] and hello["bwrap_version"] and hello["landlock"] >= 2
+    assert f"{hello['user']} (uid {hello['uid']})" == ME  # the user the worker runs as, whose rights its launches have
 
 
 @needs_bwrap
@@ -582,19 +583,80 @@ def _check_workers(tmp_path: Path, cache: Path, *left_out: str) -> tuple[int, st
     return code, out.getvalue()
 
 
+def _me() -> str:
+    """The user the tests run as, as a worker's hello names it."""
+    if sys.platform == "win32":
+        return ""
+    import pwd
+
+    return f"{pwd.getpwuid(os.geteuid()).pw_name} (uid {os.geteuid()})"
+
+
+ME = _me()
+
+
 @needs_bwrap
-def test_check_workers_says_a_worker_confines_with_its_kernel_bubblewrap_and_canary(tmp_path: Path, outside_tmp: Path):
+def test_check_workers_says_a_worker_confines_with_its_kernel_bubblewrap_canary_and_user(tmp_path: Path, outside_tmp: Path):
     code, said = _check_workers(tmp_path, outside_tmp)
     assert code == 0, said
     line = next(x for x in said.splitlines() if "worker box" in x)
-    assert line.startswith("✓ worker box confines: Linux ") and ", bubblewrap " in line and line.endswith("; canary 16 of 16"), line
+    assert line.startswith("✓ worker box confines: Linux ") and ", bubblewrap " in line, line
+    assert line.endswith(f"; canary 16 of 16; runs as {ME}"), line
 
 
 @needs_bwrap
 def test_check_workers_fails_on_a_worker_whose_canary_fails_and_says_which_item(tmp_path: Path, outside_tmp: Path):
     code, said = _check_workers(tmp_path, outside_tmp, "--disable-userns")
     assert code == 1
-    assert "✗ worker box does not confine: canary item 11 (a new user namespace) gave ok, not ENOSPC" in said
+    assert f"✗ worker box does not confine: canary item 11 (a new user namespace) gave ok, not ENOSPC; runs as {ME}" in said
+
+
+MIXED_FLOW = """\
+from pydantic import BaseModel
+
+from contraagent import agent_task
+
+
+class Out(BaseModel):
+    text: str
+
+
+fix = agent_task("fix", instructions="Fix.", output=Out, changes=["src/**"], max_turns=3, timeout_s=60)
+serve = agent_task("serve", instructions="Serve.", output=Out, max_turns=3, timeout_s=60)
+
+
+def flow():
+    return [fix("a"), serve("a")]
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a worker's host runs Linux or macOS")
+def test_check_workers_says_the_user_of_a_worker_whose_kinds_have_no_confinement_and_of_one_that_confines(
+    tmp_path: Path, outside_tmp: Path
+):
+    """The setup of two workers (contraagent docs workers): the kinds that can be confined on one
+    worker, the others on a second worker, which runs them unconfined as its own user. The check
+    accepts it, and `--workers` names the user of each; the second needs no canary. Each worker
+    here runs as the tests' user: a second account needs root to make."""
+    (tmp_path / "flows.py").write_text(MIXED_FLOW)
+    confined, opened = json.dumps(_worker(outside_tmp / "box")), json.dumps(_worker(outside_tmp / "open"))
+    (tmp_path / "pipeline.toml").write_text(
+        f"[workers.box]\ncommand = {confined}\n\n[workers.open]\ncommand = {opened}\n\n"
+        '[credentials.key]\ntype = "api_key"\nprovider = "anthropic"\nkey = "env:NO_SUCH_KEY"\n\n'
+        '[tasks.fix]\nagent = "stub"\nworker = "box"\ncredential = "key"\nconfinement = { write = ["src"] }\n\n'
+        '[tasks.serve]\nagent = "stub"\nworker = "open"\n'
+    )
+    argv = ["check", f"{tmp_path / 'flows.py'}:flow", "--config", str(tmp_path / "pipeline.toml"), "--stub"]
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert main(argv) == 0, out.getvalue()  # no worker mixes confined kinds with others
+        code = main([*argv, "--workers"])
+    said = out.getvalue().splitlines()
+    opened_line = f"✓ worker open runs as {ME}; no kind it runs has a confinement, so each launch reaches what that user reaches"
+    assert opened_line in said, said
+    (box,) = [line for line in said if line.startswith(("✓ worker box", "✗ worker box"))]
+    assert box.endswith(f"; runs as {ME}"), box
+    assert code == (0 if not CANNOT else 1), said  # the box confines where this host can
 
 
 def test_a_canary_that_did_not_start_names_its_reason_and_the_host_s_restriction():
@@ -602,6 +664,8 @@ def test_a_canary_that_did_not_start_names_its_reason_and_the_host_s_restriction
         kernel="6.8.0",
         note="bwrap: setting up uid map: Permission denied",
         userns=(("kernel.apparmor_restrict_unprivileged_userns", "1"),),
+        user="agents",
+        uid=1002,
     )
     hello = confine.Hello("linux", confine.Bwrap.FOUND, (), facts)
     assert confine.unconfining(confine.CanaryFailed(1), hello) == (
@@ -609,3 +673,11 @@ def test_a_canary_that_did_not_start_names_its_reason_and_the_host_s_restriction
         "on its host (kernel.apparmor_restrict_unprivileged_userns=1) (contraagent docs workers, Check a worker)"
     )
     assert confine.Hello.from_json(json.loads(json.dumps(hello.to_json()))) == hello
+
+
+def test_a_worker_names_the_user_it_runs_as_by_name_and_number_or_by_what_its_host_gives():
+    assert confine.HostFacts(user="agents", uid=1002).runs_as() == "agents (uid 1002)"
+    assert confine.HostFacts(uid=4321).runs_as() == "uid 4321"  # a container's --user with no such user
+    assert confine.HostFacts(user="agents").runs_as() == "agents"  # off POSIX
+    assert confine.HostFacts.from_json({"kernel": "6.8.0"}).runs_as() == "(user not given)"
+    assert serve.host_facts(None).runs_as() == ME or sys.platform == "win32"

@@ -383,6 +383,8 @@ class WorkerRow(RecordModel):
     bwrap_version: str
     landlock: int | None = Field(description="its Landlock ABI: 0 for none; null when not measured")
     userns: dict[str, str] = Field(description="its settings of user namespaces, by sysctl name, those it could read")
+    user: str = Field("", description="the name of the user it runs as, whose rights its launches have; empty when its host names none")
+    uid: int | None = Field(None, description="the number of the user it runs as (its effective one); null off POSIX")
     canary: list[CanaryItem] = Field(description="each item of its canary; empty when none ran")
     note: str = Field(description="why the canary gave no outcome for some items; empty when it gave one for each")
     confines: bool = Field(description="whether it confines launches")
