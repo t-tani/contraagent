@@ -1,5 +1,6 @@
 import {
   deriveRun,
+  elapsedS,
   isPython,
   isRunLive,
   isRunPanel,
@@ -9,8 +10,6 @@ import {
   runAccounts,
   runRelative,
   spendOf,
-  totalTokens,
-  type ContractStatus,
   type MonitorClient,
   type Problem,
   type Info,
@@ -27,12 +26,13 @@ import { repeat } from 'lit/directives/repeat.js';
 import { emit } from '../../core/events.js';
 import { getLocale } from '../../core/i18n.js';
 import type { OverviewChart } from '../../core/view-route.js';
-import { facts, fmtDur, kindUnit, localTime, sentence, tokenCount } from '../../words/format.js';
+import { facts, fmtDur, kindUnit, sentence } from '../../words/format.js';
 import { costText } from '../../words/cost.js';
-import { notStartedCause, outcomeLabel, stateCount, stopLabel } from '../../words/index.js';
-import { runLimitLine, kpis } from '../../adapters/kpi-tiles.js';
+import { notStartedCause, outcomeLabel, stopLabel } from '../../words/index.js';
+import { runLimitLine } from '../../adapters/kpi-tiles.js';
 import { applyTranscriptEvents, emptyTranscript } from '../../adapters/transcript/index.js';
 import { stoppedAt } from '../../words/flow-calls.js';
+import { starts } from '@contraagent/elements';
 import { base } from '@contraagent/elements/styles';
 import { pill, statusWord } from '@contraagent/elements/primitives';
 import { outcomeTone } from '../../lib/tone.js';
@@ -40,6 +40,7 @@ import { contractStatusLabel } from '../../words/contract.js';
 import { codeStrings } from '../../words/panels.js';
 import { taskChip } from '../shared/task-chip.js';
 import '@contraagent/elements/code/define';
+import '@contraagent/elements/count/define';
 import '@contraagent/elements/segmented/define';
 import '../lists/ca-proc-tree.js';
 import './ca-spend-breakdown.js';
@@ -49,7 +50,8 @@ import './ca-services.js';
 import './ca-pipeline-graph.js';
 import './ca-run-driver.js';
 import './ca-waterfall.js';
-import type { CaWaterfall, ProblemMark } from './ca-waterfall.js';
+import { doneNotes, type CaWaterfall, type ProblemMark } from './ca-waterfall.js';
+import { waterfall } from '../../adapters/waterfall.js';
 
 /** The problems of each group listed (failed, not started, partly done); the rest are in the history. */
 const PROBLEMS_SHOWN = 5;
@@ -57,14 +59,25 @@ const PROBLEMS_SHOWN = 5;
 const STOPPED_SHOWN = 4;
 /** The lines of a transcript's last message shown in a failure's case. */
 const EXCERPT_LINES = 8;
-/** The checked files' statuses that are a problem, in the order the figures name them. */
-const BAD_OUTPUTS = ['invalid', 'refused', 'failed'] as const satisfies readonly ContractStatus[];
+/** The widest overview of a phone, px, as the styles' narrow container query has it. */
+const NARROW_PX = 600;
 
 /** What a failure's case quotes: the source of a Python task's function, or the end of an agent task's transcript. */
-type Excerpt = { kind: 'source'; code: string; start: number; path: string } | { kind: 'transcript'; text: string } | { kind: 'none' };
+type Excerpt =
+  | { kind: 'source'; code: string; start: number; path: string; mark: number | null }
+  | { kind: 'transcript'; text: string }
+  | { kind: 'none' };
+
+/** Where a Python task's last try raised: its function's file and line (journal `raised`); null for none. */
+function raisedAt(t: TaskOutcome): { file: string; line: number } | null {
+  const last = t.tries[t.tries.length - 1] ?? t.attempts[t.attempts.length - 1];
+  const r = last?.raised;
+  return r?.file && typeof r.line === 'number' ? { file: r.file, line: r.line } : null;
+}
 
 /** One problem as the list numbers it: the task, its group's word and tone, and, for a failure, the tasks it stopped. */
 interface Listed {
+  /** Its number, 0 when the problems need none. */
   n: number;
   task: TaskOutcome;
   tone: 'failed' | 'attention';
@@ -167,40 +180,54 @@ export class CaOverview extends LitElement {
         .head > .figs { grid-column: 1 / -1; }
         .head > button.cmd { grid-area: 1 / 2; justify-self: end; }
       }
-      /* the problems: a line each, numbered as their rows are; a case opens under its line */
-      .probs { display: flex; flex-direction: column; gap: 2px; font-size: var(--font-size-sm); }
+      /* the problems: a line each, open as a case; a number only where the rows need it */
+      .probs { display: flex; flex-direction: column; gap: 4px; font-size: var(--font-size-sm); }
       .pl { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-      .pl > .go { margin-inline-start: auto; display: flex; gap: 0 8px; flex: none; font-size: var(--font-size-xs); white-space: nowrap; }
       button.no { display: inline-grid; place-items: center; min-width: 1.5em; height: 1.5em; padding: 0 3px; border-radius: 999px; border: 1px solid var(--tone);
         background: none; color: var(--tone); font-size: 11px; font-weight: 600; line-height: 1; cursor: pointer; flex: none; align-self: center; }
       button.no:hover { background: var(--tone-bg); }
-      button.line { display: flex; align-items: baseline; gap: 10px; min-width: 0; padding: 2px 0; background: none; border: 0; cursor: pointer; text-align: start; color: inherit; }
+      button.line { display: flex; align-items: baseline; gap: 10px; min-width: 0; padding: 2px 0; background: none; border: 0; cursor: pointer; text-align: start; color: inherit;
+        font: inherit; }
       button.line .nm { font-family: var(--mono); font-size: var(--font-size-xs); color: var(--text); white-space: nowrap; }
-      button.line .why { font-family: var(--mono); font-size: var(--font-size-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-      button.line .why[data-tone='failed'] { color: var(--status-failed); }
-      button.line .eff { font-size: var(--font-size-xs); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 0; }
+      button.line .why { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
       button.line:hover .nm { color: var(--accent); }
       button.line .chev { color: var(--text-muted); display: inline-block; width: 10px; transition: transform 0.15s; flex: none; }
       button.line[aria-expanded='true'] .chev { transform: rotate(90deg); }
-      /* a failure's case: its cause and what it stopped on the left, the source or the transcript on the right */
-      .case { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px 20px; margin: 4px 0 8px calc(1.5em + 10px); padding: 10px 12px; border: 1px solid var(--line);
+      .pl > .at, button.line .at { flex: none; font-family: var(--mono); font-size: var(--font-size-xs); color: var(--text-muted); white-space: nowrap; }
+      /* a case: its line, its cause, what it stopped, where to go; beside them on a wide screen, the source around the line it raised on */
+      .case { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px 24px; padding: 6px 12px 10px; border: 1px solid var(--line);
         border-radius: var(--radius-lg); background: var(--panel); }
-      @container (min-width: 900px) { .case.quoted { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); } }
-      .case .cause { font-family: var(--mono); font-size: var(--font-size-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
-      .case .cause[data-tone='failed'] { color: var(--status-failed); }
-      .case .cause[data-tone='attention'] { color: var(--status-attention); }
-      .case ul { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; font-size: var(--font-size-xs); color: var(--text-2); }
-      .case li { overflow-wrap: anywhere; }
+      @container (min-width: 900px) { .case.quoted { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; } }
+      .cbody { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+      .case .cause { font-size: var(--font-size-md); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+      .case .eff { font-size: var(--font-size-xs); color: var(--text-2); overflow-wrap: anywhere; }
       .case .chips { display: inline-flex; flex-wrap: wrap; gap: 4px; vertical-align: middle; }
-      .case .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 10px; font-size: var(--font-size-xs); }
+      .case .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 2px; font-size: var(--font-size-xs); }
       /* the command line's button heads the page; on a phone, where the head has no room for it, it is the case's */
       .case .acts button.cmd { display: none; }
-      .case blockquote { margin: 0; padding: 8px 10px; border-left: 2px solid var(--line2); background: var(--well); font-size: var(--font-size-xs); white-space: pre-wrap;
-        overflow-wrap: anywhere; color: var(--text-2); max-height: 12rem; overflow: auto; }
-      .case cae-code { max-height: 14rem; }
-      .rec { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; font-size: var(--font-size-xs); color: var(--text-2); }
-      .rec > span[aria-hidden] { color: var(--status-done); }
-      .more { font-size: var(--font-size-xs); margin-inline-start: calc(1.5em + 10px); }
+      .case blockquote { margin: 6px 0 0; padding: 6px 10px; border-left: 2px solid var(--line2); background: var(--well); font-size: var(--font-size-xs); white-space: pre-wrap;
+        overflow-wrap: anywhere; color: var(--text-2); max-height: 8rem; overflow: auto; }
+      .src { margin-top: 6px; min-width: 0; }
+      /* its lines only: the file is the case's place, and three lines need no tools */
+      .src cae-code { --cae-code-max-height: 16rem; --cae-code-mark: var(--status-failed); }
+      .src cae-code::part(header) { display: none; }
+      button.more-src { margin-top: 4px; padding: 0; border: 0; background: none; cursor: pointer; font: inherit; font-size: var(--font-size-xs); color: var(--text-muted); }
+      button.more-src:hover { color: var(--accent); text-decoration: underline; }
+      /* the tasks done after a retry, a correction or a model switch: one quiet line that opens */
+      .rec { font-size: var(--font-size-xs); color: var(--text-2); }
+      .rec .ok { color: var(--status-done); }
+      .rec ul { margin: 2px 0 4px; padding: 0 0 0 30px; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+      .rec li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+      .rec .nm { font-family: var(--mono); }
+      .rec .tag { color: var(--text-muted); }
+      .more { font-size: var(--font-size-xs); }
+      /* a link reads as text until the pointer is on it: colour is for a status */
+      a.lnk { color: var(--text-2); text-decoration: none; }
+      a.lnk:hover, a.lnk:focus-visible { color: var(--accent); text-decoration: underline; }
+      /* the breakdowns, closed under one heading */
+      details.parts-d > summary { cursor: pointer; font-size: var(--font-size-sm); font-weight: 600; color: var(--text-2); padding: 4px 0; }
+      details.parts-d > summary:hover { color: var(--accent); }
+      details.parts-d[open] > summary { margin-bottom: 8px; }
       /* the tasks: the timeline, or the pipeline graph; the switch heads it */
       .flow { min-width: 0; }
       .flow cae-segmented { --cae-segmented-height: 22px; --cae-segmented-font-size: var(--font-size-xs); --cae-segmented-padding: 0 10px; }
@@ -230,15 +257,13 @@ export class CaOverview extends LitElement {
       .cu-bar i { display: block; height: 100%; background: var(--meter); }
       /* a phone: the figures two to a row, a problem's line wraps under its name, the button of the command line in the case only */
       @container (max-width: 600px) {
-        .figs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; }
-        .fig dd { white-space: normal; }
+        .figs { gap: 8px 20px; }
+        .pbar { width: 6rem; }
         .head > button.cmd { display: none; }
         .pl { flex-wrap: wrap; align-items: start; }
         button.line { flex: 1 1 0; flex-wrap: wrap; row-gap: 0; }
-        button.line .why, button.line .eff { white-space: normal; flex-basis: 100%; overflow-wrap: anywhere; }
-        .pl > .go { flex-basis: 100%; margin-inline-start: 0; padding-inline-start: calc(1.5em + 10px); }
-        .case { margin-inline-start: 0; }
-        .case :is(cae-code, blockquote) { display: none; }
+        button.line .why { white-space: normal; flex-basis: 100%; overflow-wrap: anywhere; padding-inline-start: 20px; }
+        .case :is(.src, blockquote) { display: none; }
         .case .acts button.cmd { display: inline-block; }
         .panel, .hairline-grid > * { padding: 10px 12px; }
       }
@@ -275,6 +300,25 @@ export class CaOverview extends LitElement {
   @query('ca-waterfall') private waterfall?: CaWaterfall | null;
 
   private reading = new Set<string>();
+
+  /** A phone's width: the first failure's case is closed until opened, so the timeline starts on the first screen. */
+  @state() private narrow = false;
+  /** The tasks done after a retry, a correction or a model switch: their line is open. */
+  @state() private recOpen = false;
+  /** The problems whose source is shown whole, not only the lines around the line it raised on. */
+  @state() private fullSource = new Set<string>();
+  private readonly resized =
+    typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(([e]) => (this.narrow = (e?.contentRect.width ?? 1000) <= NARROW_PX));
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    this.resized?.observe(this);
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.resized?.disconnect();
+  }
 
   protected override updated(changed: PropertyValues<this>): void {
     if (changed.has('run') && changed.get('run') !== undefined) {
@@ -320,7 +364,11 @@ export class CaOverview extends LitElement {
                 .marks=${new Map<string, ProblemMark>(listed.map((p) => [p.task.key, { n: p.n, tone: p.tone }]))}>${this.switch('corner')}</ca-waterfall>`
         }
       </section>
-      ${parts.length ? html`<div class="hairline-grid band parts enter">${parts}</div>` : nothing}
+      ${
+        parts.length
+          ? html`<details class="parts-d enter"><summary>${msg('Breakdowns')}</summary><div class="hairline-grid band parts">${parts}</div></details>`
+          : nothing
+      }
       ${
         panels.length
           ? html`<section class="panel enter views">
@@ -350,13 +398,13 @@ export class CaOverview extends LitElement {
     return html`<section class="head enter">
       <h3 class="sr">${msg('Run')}</h3>
       <ca-run-driver compact .procs=${s.procs} .summary=${this.summary} .plan=${s.plan} .host=${this.host}></ca-run-driver>
-      <dl class="figs">${this.progressFig(live)}${this.costFig()}${this.outputsFig()}${live ? this.slotsFig() : nothing}${this.sessionsFig()}</dl>
+      <dl class="figs">${this.progressFig()}${this.timeFig(live)}${this.costFig()}${live ? this.slotsFig() : nothing}</dl>
       ${argv.length ? this.copyButton(argv) : nothing}
     </section>`;
   }
 
-  /** How far the run is: its finished tasks of all, what runs and waits while it lives, and a bar of every task by how it is. */
-  private progressFig(live: boolean) {
+  /** How far the run is: its finished tasks of all, and a bar of every task by how it is. */
+  private progressFig() {
     const c = deriveRun(this.state.journal, this.state.plan).counts;
     const seg: [number, string][] = [
       [c.done + c.recovered + c.skipped + c.cancelled, 'done'],
@@ -365,17 +413,24 @@ export class CaOverview extends LitElement {
       [c.running, 'running'],
       [c.waiting, ''],
     ];
-    const line = facts(
-      live && c.running ? stateCount('running', c.running) : '',
-      live && c.waiting ? stateCount('waiting', c.waiting) : '',
-    );
     return html`<div class="fig">
       <dt>${msg('Progress')}</dt>
-      <dd><b>${c.finished}</b>/${c.total} ${outcomeLabel('done')}${line ? html` <span class="z">| ${line}</span>` : nothing}
-        <span class="pbar" role="img" aria-label=${facts(msg(str`${c.finished} of ${c.total} tasks done`), line)}>${seg
+      <dd><b>${c.finished}</b>/${c.total}
+        <span class="pbar" role="img" aria-label=${msg(str`${c.finished} of ${c.total} tasks done`)}>${seg
           .filter(([n]) => n)
           .map(([n, tone]) => html`<i style="flex:${n}" data-tone=${tone || nothing}></i>`)}</span></dd>
     </div>`;
+  }
+
+  /** How long the run took, or has run so far. */
+  private timeFig(live: boolean) {
+    const p = this.state.procs;
+    const started = Date.parse(p?.started_at ?? '');
+    if (live && !Number.isNaN(started)) {
+      return html`<div class="fig"><dt>${msg('Time')}</dt><dd><b><cae-elapsed .since=${starts.at(`ov:${p?.pid ?? ''}`, (Date.now() - started) / 1000)}></cae-elapsed></b></dd></div>`;
+    }
+    const took = this.summary ? elapsedS(this.summary) : null;
+    return took == null ? nothing : html`<div class="fig"><dt>${msg('Time')}</dt><dd><b>${fmtDur(took)}</b></dd></div>`;
   }
 
   /** What the run cost, and what it spent of its run cost limit. */
@@ -390,19 +445,6 @@ export class CaOverview extends LitElement {
     </div>`;
   }
 
-  /** The checked files: how many passed of all, and each status that is a problem. */
-  private outputsFig() {
-    const { contracts, tally } = this.state.outputs;
-    if (!contracts.length) return nothing;
-    const total = Object.values(tally).reduce((a, n) => a + n, 0);
-    return html`<div class="fig">
-      <dt title=${msg('Checked files (OutputContract, InputContract)')}><a href="#" @click=${(e: Event) => this.nav(e, () => this.go('outputs'))}>${msg('Outputs')}</a></dt>
-      <dd><b>${tally.valid}</b>/${total} ${contractStatusLabel('valid')}${BAD_OUTPUTS.filter((k) => tally[k]).map(
-        (k) => html` | <span data-tone="failed">${contractStatusLabel(k)} ${tally[k]}</span>`,
-      )}</dd>
-    </div>`;
-  }
-
   /** While the run lives: the tasks running now of the most it runs at once. */
   private slotsFig() {
     const busy = liveActivities(this.state.procs).length;
@@ -410,20 +452,6 @@ export class CaOverview extends LitElement {
     return html`<div class="fig">
       <dt title=${msg('Limit: max_concurrent')}>${msg('Running at once')}</dt>
       <dd><b class=${busy ? '' : 'z'}>${busy}</b>${max ? `/${max}` : ''}</dd>
-    </div>`;
-  }
-
-  /** The agent sessions: how many, their time summed, and their tokens. */
-  private sessionsFig() {
-    const k = kpis(this.state.journal);
-    const sp = spendOf(this.state.journal);
-    if (!k.launches && !sp) return nothing;
-    return html`<div class="fig">
-      <dt>${msg('Agent sessions')}</dt>
-      <dd><b class=${k.launches ? '' : 'z'}>${k.launches}</b> <span class="z">| ${facts(
-        msg(str`${fmtDur(k.launchWall)} in all`),
-        sp ? msg(str`${tokenCount(totalTokens(sp))} tokens`) : '',
-      )}</span></dd>
     </div>`;
   }
 
@@ -453,17 +481,19 @@ export class CaOverview extends LitElement {
     failed.slice(0, PROBLEMS_SHOWN).forEach((p: Problem) => add(p.task, 'failed', p.stopped));
     notStarted.slice(0, PROBLEMS_SHOWN).forEach((t) => add(t, 'attention'));
     partial.slice(0, PROBLEMS_SHOWN).forEach((t) => add(t, 'attention'));
-    return out;
+    // A number only where the reader needs it to find a problem's row: more than two, or two that ended alike.
+    const numbered = out.length > 2 || new Set(out.map((p) => p.task.outcome)).size < out.length;
+    return numbered ? out : out.map((p) => ({ ...p, n: 0 }));
   }
 
-  /** A problem's case is open: as the reader left it, else open for the first failure only. */
+  /** A problem's case is open: as the reader left it, else open for the first failure only, on a screen wider than a phone's. */
   private isOpen(p: Listed): boolean {
-    return this.cases.get(p.task.key) ?? (p.n === 1 && p.task.outcome === 'failed');
+    return this.cases.get(p.task.key) ?? (p.task.outcome === 'failed' && this.listed()[0]?.task.key === p.task.key && !this.narrow);
   }
 
   private problemList(listed: Listed[]) {
-    const { failed, notStarted, partial, recovered } = deriveRun(this.state.journal, this.state.plan).problems;
-    const rec = this.recoveredLine(recovered.length);
+    const { failed, notStarted, partial } = deriveRun(this.state.journal, this.state.plan).problems;
+    const rec = this.recoveredLine();
     if (!listed.length && rec === nothing) return nothing;
     return html`<section class="probs enter" aria-label=${msg('Problems')}>
       ${repeat(
@@ -476,66 +506,77 @@ export class CaOverview extends LitElement {
     </section>`;
   }
 
-  /** A problem in one line: its number (a link to its row), how it ended, its name, its cause and first effect; its case under it when open. */
+  /**
+   * A problem: closed, one line (its number when the reader needs it to find its row, how it ended,
+   * its name, its cause); open, its case, whose head is that line without the cause, which the case says.
+   */
   private problem(p: Listed) {
     const t = p.task;
     const open = this.isOpen(p);
-    const effects = this.effects(p);
     const cause = this.cause(t);
     const toggle = () => (this.cases = new Map(this.cases).set(t.key, !open));
-    return html`<div class="prob">
-      <div class="pl">
-        <button type="button" class="no" data-tone=${p.tone} title=${msg('Show in timeline')} aria-label=${msg(str`Problem ${p.n}: show in timeline`)}
-          @click=${() => this.toRow(t.key)}>${p.n}</button>
-        <button type="button" class="line" aria-expanded=${open ? 'true' : 'false'} @click=${toggle}>
-          <span class="chev" aria-hidden="true">›</span>
-          ${statusWord({ text: outcomeLabel(t.outcome), tone: outcomeTone(t.outcome) })}
-          <span class="nm">${kindUnit(t)}</span>
-          <span class="why" data-tone=${p.tone} title=${cause}>${cause}</span>
-          ${open || !effects.length ? nothing : html`<span class="eff">${effects[0]!.text}</span>`}
-        </button>
-        ${
-          open
-            ? nothing
-            : html`<span class="go">
-              <a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => this.open(t))}>${msg('Task detail')}</a>
-              ${t.outcome === 'failed' ? html`<a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => this.go('journal', 'bad'))}>${msg('Failed attempts in history')}</a>` : nothing}
-            </span>`
-        }
-      </div>
-      ${open ? this.caseOf(p, cause, effects) : nothing}
-    </div>`;
+    const at = raisedAt(t);
+    const place = at
+      ? html`<span class="at" title=${runRelative(at.file, this.run)}>${at.file.slice(at.file.lastIndexOf('/') + 1)}:${at.line}</span>`
+      : nothing;
+    const no = p.n
+      ? html`<button type="button" class="no" data-tone=${p.tone} title=${msg('Show in timeline')} aria-label=${msg(str`Problem ${p.n}: show in timeline`)}
+          @click=${() => this.toRow(t.key)}>${p.n}</button>`
+      : nothing;
+    const line = html`<button type="button" class="line" aria-expanded=${open ? 'true' : 'false'} @click=${toggle}>
+        <span class="chev" aria-hidden="true">›</span>
+        ${statusWord({ text: outcomeLabel(t.outcome), tone: outcomeTone(t.outcome) })}
+        <span class="nm">${kindUnit(t)}</span>
+        ${open ? nothing : html`<span class="why" title=${cause}>${cause}${this.narrow ? html` ${place}` : nothing}</span>`}
+      </button>`;
+    if (!open) return html`<div class="prob"><div class="pl">${no}${line}${this.narrow ? nothing : place}</div></div>`;
+    return html`<div class="prob">${this.caseOf(p, cause, html`<div class="pl">${no}${line}${place}</div>`)}</div>`;
   }
 
-  /** A problem's case: its cause in full, the try it ended on, what it stopped, and the source or the transcript's last words. */
-  private caseOf(p: Listed, cause: string, effects: { text: string; chips?: TemplateResult }[]) {
+  /** A problem's case: its line, then its cause, what it stopped and where to go, in three lines; beside them the source around the line it raised on, or the transcript's last words. */
+  private caseOf(p: Listed, cause: string, head: TemplateResult) {
     const t = p.task;
-    const last = t.tries[t.tries.length - 1] ?? t.attempts[t.attempts.length - 1];
     const ex = this.excerpts.get(t.key);
     const argv = this.state.procs?.argv ?? [];
-    const quote =
-      ex?.kind === 'source'
-        ? html`<cae-code .code=${ex.code} language="python" .start=${ex.start} path=${ex.path} label=${ex.path} .maxLines=${400} .strings=${codeStrings()}></cae-code>`
-        : ex?.kind === 'transcript'
-          ? html`<blockquote title=${msg('Last message of the transcript')}>${ex.text}</blockquote>`
-          : nothing;
-    return html`<div class="case ${quote === nothing ? '' : 'quoted'}">
-      <div>
-        <div class="meta">${facts(
-          isPython(t) ? msg('Python task') : msg('Agent task'),
-          last ? msg(str`Attempt ${(last.attempt ?? 0) + 1}`) : '',
-          last ? stopLabel(last.stop) : '',
-          last ? localTime(last.ts, true) : '',
-        )}</div>
+    const effect = this.effect(p);
+    return html`<div class="case ${ex?.kind === 'source' || ex?.kind === 'transcript' ? 'quoted' : ''}">
+      <div class="cbody">
+        ${head}
         <div class="cause" data-tone=${p.tone}>${cause}</div>
-        ${effects.length ? html`<ul>${effects.map((e) => html`<li>${e.text}${e.chips ?? nothing}</li>`)}</ul>` : nothing}
+        ${effect ? html`<div class="eff">${effect.text}${effect.chips ?? nothing}</div>` : nothing}
         <div class="acts">
           <a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => this.open(t))}>${msg('Task detail')}</a>
           ${t.outcome === 'failed' ? html`<a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => this.go('journal', 'bad'))}>${msg('Failed attempts in history')}</a>` : nothing}
           ${argv.length ? this.copyButton(argv) : nothing}
         </div>
       </div>
-      ${quote}
+      ${this.quote(t.key, ex)}
+    </div>`;
+  }
+
+  /** What a case quotes: the three lines of the source around the line it raised on (a control shows them all), or the transcript's last words. */
+  private quote(key: string, ex: Excerpt | undefined) {
+    if (ex?.kind === 'transcript') return html`<blockquote title=${msg('Last message of the transcript')}>${ex.text}</blockquote>`;
+    if (ex?.kind !== 'source') return nothing;
+    const lines = ex.code.split('\n');
+    const all = this.fullSource.has(key) || lines.length <= 3;
+    const from = all ? 0 : Math.max(0, Math.min(lines.length - 3, (ex.mark ?? ex.start + 1) - ex.start - 1));
+    const shown = all ? lines : lines.slice(from, from + 3);
+    const toggle = () => {
+      const next = new Set(this.fullSource);
+      if (!next.delete(key)) next.add(key);
+      this.fullSource = next;
+    };
+    return html`<div class="src">
+      <cae-code wrap .code=${shown.join('\n')} language="python" .start=${ex.start + from} .highlight=${ex.mark === null ? [] : [ex.mark]} label=${ex.path}
+        .maxLines=${400} .strings=${codeStrings()}></cae-code>
+      ${
+        lines.length > 3
+          ? html`<button type="button" class="more-src" aria-expanded=${all ? 'true' : 'false'} @click=${toggle}>${
+              all ? msg('Show the lines around it') : msg(str`Show all ${lines.length} lines`)
+            }</button>`
+          : nothing
+      }
     </div>`;
   }
 
@@ -549,39 +590,57 @@ export class CaOverview extends LitElement {
     return runRelative(last?.reason || stopLabel(last?.stop) || '—', this.run);
   }
 
-  /** What a problem did beyond itself: the flow calls it stopped, its files not written, the later tasks it kept from starting. */
-  private effects(p: Listed): { text: string; chips?: TemplateResult }[] {
+  /**
+   * What a problem did beyond itself, in one line: the flow call it stopped, else the later tasks it
+   * kept from starting, else an output it left off its checks; null when none. That a failed task did not
+   * write its output goes without saying.
+   */
+  private effect(p: Listed): { text: string; chips?: TemplateResult } | null {
     const t = p.task;
-    const out: { text: string; chips?: TemplateResult }[] = [];
-    for (const f of this.state.plan.flow_calls ?? []) if (f.raised_by === t.key) out.push({ text: stoppedAt(f, this.run) });
-    for (const c of this.state.outputs.contracts) {
-      if (c.key !== t.key) continue;
-      for (const o of c.outputs ?? []) {
-        if (o.status && o.status !== 'valid') out.push({ text: facts(runRelative(o.path, this.run), contractStatusLabel(o.status)) });
-      }
-    }
+    const flow = (this.state.plan.flow_calls ?? []).find((f) => f.raised_by === t.key);
+    if (flow) return { text: stoppedAt(flow, this.run) };
     if (p.stopped.length) {
-      out.push({
+      return {
         text: p.stopped.length === 1 ? msg('1 later task not started') : msg(str`${p.stopped.length} later tasks not started`),
         chips: html` <span class="chips">${p.stopped.slice(0, STOPPED_SHOWN).map((x) => taskChip(this, kindUnit(x), x))}${
           p.stopped.length > STOPPED_SHOWN ? html`<span class="meta">${msg(str`${p.stopped.length - STOPPED_SHOWN} more`)}</span>` : nothing
         }</span>`,
-      });
+      };
     }
-    return out;
+    if (t.outcome === 'failed') return null;
+    for (const c of this.state.outputs.contracts) {
+      const bad = c.key === t.key ? (c.outputs ?? []).find((o) => o.status && o.status !== 'valid') : undefined;
+      if (bad?.status) return { text: `${runRelative(bad.path, this.run)}: ${contractStatusLabel(bad.status)}` };
+    }
+    return null;
   }
 
-  /** The tasks that recovered and those that took corrections or a model switch, in one line; nothing when none did. */
-  private recoveredLine(recovered: number) {
-    const k = kpis(this.state.journal);
-    if (!recovered && !k.fixupTasks && !k.switchTasks) return nothing;
-    const link = (text: string, stop: string) =>
-      html`<a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => this.go('journal', stop))}>${text}</a>`;
-    return html`<div class="rec" role="group" aria-label=${sentence(outcomeLabel('recovered'))}>
-      <span aria-hidden="true">✓</span>
-      ${recovered ? link(stateCount('recovered', recovered), 'retried') : nothing}
-      ${k.fixupTasks ? link(msg(str`${k.fixupTasks} tasks with corrections`), 'fixup') : nothing}
-      ${k.switchTasks ? html`<span>${msg(str`${k.switchTasks} tasks with model switches`)}</span>` : nothing}
+  /**
+   * The tasks done after failed attempts, corrections or a model switch: one quiet line, which opens
+   * a line for each, its name (to its row) and what it took in short words; nothing when none did.
+   */
+  private recoveredLine() {
+    const d = deriveRun(this.state.journal, this.state.plan);
+    const wf = waterfall(d.rows, this.state.plan, null, false, Date.now(), (_k, age) => Date.now() - age * 1000);
+    const tasks = (wf?.kinds ?? [])
+      .flatMap((k) => k.tasks)
+      .filter((t) => !t.quiet && (t.task.outcome === 'done' || t.task.outcome === 'recovered'));
+    if (!tasks.length) return nothing;
+    return html`<div class="rec">
+      <button type="button" class="line" aria-expanded=${this.recOpen ? 'true' : 'false'} @click=${() => (this.recOpen = !this.recOpen)}>
+        <span class="chev" aria-hidden="true">›</span><span class="ok" aria-hidden="true">✓</span>
+        <span>${tasks.length === 1 ? msg('1 task done after a retry, a correction or a model switch') : msg(str`${tasks.length} tasks done after a retry, a correction or a model switch`)}</span>
+      </button>
+      ${
+        this.recOpen
+          ? html`<ul>${tasks.map(
+              (
+                t,
+              ) => html`<li><a class="lnk nm" href="#" title=${msg('Show in timeline')} @click=${(e: Event) => this.nav(e, () => void this.toRow(t.task.key))}>${kindUnit(t.task)}</a>
+                ${doneNotes(t, this.run).map((n) => html`<span class="tag" title=${n.tip}>${n.text}</span>`)}</li>`,
+            )}</ul>`
+          : nothing
+      }
     </div>`;
   }
 
@@ -615,7 +674,13 @@ export class CaOverview extends LitElement {
       if (isPython(t)) {
         const def = d.definition;
         const src = def?.files?.find((f) => f.part === 'source');
-        if (src?.text) ex = { kind: 'source', code: src.text, start: def?.line || 1, path: runRelative(def?.file || src.path, this.run) };
+        if (src?.text) {
+          const start = def?.line || 1;
+          // The line it raised on, when it is a line of the source shown.
+          const at = raisedAt(t);
+          const inside = at && at.file === (def?.file || src.path) && at.line >= start && at.line < start + src.text.split('\n').length;
+          ex = { kind: 'source', code: src.text, start, path: runRelative(def?.file || src.path, this.run), mark: inside ? at.line : null };
+        }
       } else if (d.stream) {
         const page = await client.stream(this.run, d.stream);
         const tr = emptyTranscript();

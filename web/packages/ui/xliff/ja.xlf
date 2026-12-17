@@ -606,10 +606,6 @@
   <source>Process tree</source>
   <target>プロセスツリー</target>
 </trans-unit>
-<trans-unit id="s478b912874fef59f">
-  <source>Checked files (OutputContract, InputContract)</source>
-  <target>検証対象のファイル（OutputContract、InputContract）</target>
-</trans-unit>
 <trans-unit id="s066d70cf9d5e2915">
   <source>Outputs</source>
   <target>出力</target>
@@ -3701,14 +3697,6 @@
   <source>Running at once</source>
   <target>同時実行</target>
 </trans-unit>
-<trans-unit id="sca97f4dd4eef6853">
-  <source><x id="0" equiv-text="${fmtDur(k.launchWall)}"/> in all</source>
-  <target>合計 <x id="0" equiv-text="${fmtDur(k.launchWall)}"/></target>
-</trans-unit>
-<trans-unit id="s328900b326ff73f9">
-  <source><x id="0" equiv-text="${tokenCount(totalTokens(sp))}"/> tokens</source>
-  <target>トークン <x id="0" equiv-text="${tokenCount(totalTokens(sp))}"/></target>
-</trans-unit>
 <trans-unit id="scf4c472d57de6b3d">
   <source>Copy command line</source>
   <target>コマンドラインをコピー</target>
@@ -3752,6 +3740,91 @@
 <trans-unit id="s5344c7b7070c2f11">
   <source>Show <x id="0" equiv-text="${quiet.length}"/> tasks done with no retry, correction or model switch</source>
   <target>リトライ、修正依頼、モデル切り替えなしで完了したタスク <x id="0" equiv-text="${quiet.length}"/> 件を表示</target>
+</trans-unit>
+<trans-unit id="sedf33cff8cbdde9f">
+  <source>Peak <x id="0" equiv-text="${l.peak}"/> of <x id="1" equiv-text="${l.limit}"/></source>
+  <target>最大 <x id="0" equiv-text="${l.peak}"/>/<x id="1" equiv-text="${l.limit}"/></target>
+</trans-unit>
+<trans-unit id="s959b17bfad3303f8">
+  <source>Peak <x id="0" equiv-text="${l.peak}"/></source>
+  <target>最大 <x id="0" equiv-text="${l.peak}"/></target>
+</trans-unit>
+<trans-unit id="s5328ac954962eaab">
+  <source><x id="0" equiv-text="${n}"/> of <x id="1" equiv-text="${l.limit}"/> running</source>
+  <target>実行中 <x id="0" equiv-text="${n}"/>/<x id="1" equiv-text="${l.limit}"/></target>
+</trans-unit>
+<trans-unit id="s669af8e8bfec71f8">
+  <source><x id="0" equiv-text="${w.slots}"/> waiting at the run's limit</source>
+  <target>同時実行の上限で待機 <x id="0" equiv-text="${w.slots}"/></target>
+</trans-unit>
+<trans-unit id="s677c82d03717c0a2">
+  <source><x id="0" equiv-text="${w.kind}"/> waiting at their kind's limit</source>
+  <target>種別の上限で待機 <x id="0" equiv-text="${w.kind}"/></target>
+</trans-unit>
+<trans-unit id="s63c5686b84196c2f">
+  <source><x id="0" equiv-text="${k}"/> not run: <x id="1" equiv-text="${cause}"/></source>
+  <target>未実行 <x id="0" equiv-text="${k}"/>: <x id="1" equiv-text="${cause}"/></target>
+</trans-unit>
+<trans-unit id="s2a476dc477081455">
+  <source>Breakdowns</source>
+  <target>内訳</target>
+</trans-unit>
+<trans-unit id="scb89bad0a81d37ea">
+  <source>Show the lines around it</source>
+  <target>前後の行だけ表示</target>
+</trans-unit>
+<trans-unit id="s88661ad2a88feb46">
+  <source>Show all <x id="0" equiv-text="${lines.length}"/> lines</source>
+  <target>全 <x id="0" equiv-text="${lines.length}"/> 行を表示</target>
+</trans-unit>
+<trans-unit id="s2532de6edfdf8270">
+  <source>1 task done after a retry, a correction or a model switch</source>
+  <target>再試行・修正・モデル切替のあと完了 1 件</target>
+</trans-unit>
+<trans-unit id="se1c3e002796a7312">
+  <source><x id="0" equiv-text="${tasks.length}"/> tasks done after a retry, a correction or a model switch</source>
+  <target>再試行・修正・モデル切替のあと完了 <x id="0" equiv-text="${tasks.length}"/> 件</target>
+</trans-unit>
+<trans-unit id="s558e78b682977aec">
+  <source>Started <x id="0" equiv-text="${localTime(p.started_at, true)}"/></source>
+  <target>開始 <x id="0" equiv-text="${localTime(p.started_at, true)}"/></target>
+</trans-unit>
+<trans-unit id="sc77ec1307e0df9f0">
+  <source>Failed <x id="0" equiv-text="${n}"/> → done</source>
+  <target>失敗 <x id="0" equiv-text="${n}"/> → 完了</target>
+</trans-unit>
+<trans-unit id="sd77d517cfba460e6">
+  <source>Failed <x id="0" equiv-text="${n}"/></source>
+  <target>失敗 <x id="0" equiv-text="${n}"/></target>
+</trans-unit>
+<trans-unit id="s4d88ff06c9c417d7">
+  <source>Model switched</source>
+  <target>モデル切替</target>
+</trans-unit>
+<trans-unit id="sac3e5ca7ffee57c4">
+  <source>Corrections <x id="0" equiv-text="${t.corrections}"/></source>
+  <target>修正 <x id="0" equiv-text="${t.corrections}"/></target>
+</trans-unit>
+<trans-unit id="run-state-ended">
+  <source>ended</source>
+  <target>終了</target>
+  <note from="lit-localize">The run in the header: it is not running</note>
+</trans-unit>
+<trans-unit id="s69ba64103db9c182">
+  <source>Tasks failed</source>
+  <target>失敗したタスクあり</target>
+</trans-unit>
+<trans-unit id="sef75a43ff3cbceb8">
+  <source>Tasks not done</source>
+  <target>未完了のタスクあり</target>
+</trans-unit>
+<trans-unit id="sd931f37d13500da5">
+  <source>Tasks not started</source>
+  <target>実行不可のタスクあり</target>
+</trans-unit>
+<trans-unit id="s72c1e4f8d28bd422">
+  <source>All tasks done</source>
+  <target>すべて完了</target>
 </trans-unit>
 </body>
 </file>

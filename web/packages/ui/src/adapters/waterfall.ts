@@ -74,8 +74,8 @@ function barOf(r: JournalRow): WaterfallBar {
 
 /**
  * The run as a waterfall: its tasks (`rows`, in plan order) under their kinds, the kinds in the order
- * the plan first names them; each try a bar, the running ones (from `procs`, their start from
- * `startOf(key, ageS)`) growing until `now`. Null for a run with no task.
+ * the plan first names them; each try a bar, the running ones (from `procs`, their start the
+ * attempt's `started_at`, else `startOf(key, ageS)`) growing until `now`. Null for a run with no task.
  */
 export function waterfall(
   rows: readonly TaskRow[],
@@ -86,9 +86,9 @@ export function waterfall(
   startOf: (key: string, ageS: number) => number,
 ): Waterfall | null {
   if (!rows.length) return null;
-  const running = new Map<string, number>();
-  for (const l of procs?.launches ?? []) running.set(l.key, l.age_s);
-  for (const p of procs?.python_tasks ?? []) running.set(p.key, p.age_s);
+  // When each running task's attempt started: its marker's time, else its age in whole seconds.
+  const running = new Map<string, { age: number; at: number }>();
+  for (const l of [...(procs?.launches ?? []), ...(procs?.python_tasks ?? [])]) running.set(l.key, { age: l.age_s, at: at(l.started_at) });
   const nodes = new Map(plan.nodes.map((n) => [n.key, n]));
   const ended = new Map<string, number>();
   for (const t of rows) {
@@ -98,11 +98,12 @@ export function waterfall(
   const kinds = new Map<string, WaterfallKind>();
   for (const t of rows) {
     const bars = t.tries.map(barOf);
-    const age = running.get(t.key);
+    const proc = running.get(t.key);
     let wall = t.wall_s;
-    if (t.outcome === 'running' && age !== undefined) {
-      bars.push({ start: startOf(t.key, age), end: null, tone: 'running', before: 0, row: null });
-      wall += age;
+    if (t.outcome === 'running' && proc !== undefined) {
+      const start = Number.isNaN(proc.at) ? startOf(t.key, proc.age) : Math.min(proc.at, now);
+      bars.push({ start, end: null, tone: 'running', before: 0, row: null });
+      wall += (now - start) / 1000;
     }
     const node = nodes.get(t.key);
     // A task waiting with every earlier task finished, in a live run: it could start since the last of them ended.

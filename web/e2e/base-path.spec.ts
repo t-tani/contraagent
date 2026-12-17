@@ -57,7 +57,7 @@ test('the page, the API and the live feeds all go through the base path', async 
   await page.goto(`${site}${BASE}/?run=docs&tab=tasks`);
   await expect(page.locator('ca-monitor')).toHaveAttribute('base-url', BASE);
   // the run feed (/events) brings the journal and the plan the table is made of
-  await expect(page.locator('header .runbtn .rs')).toContainText(/\d+ of \d+ tasks done/);
+  await expect(page.locator('header .runbtn .rs')).toHaveAttribute('title', /\d+ of \d+ tasks done/);
   await expect(page.locator('ca-task-table tbody tr').first()).toBeVisible();
   // a transcript, tailed from /events/stream
   await page.goto(`${site}${BASE}/?run=docs&tab=stream&key=summarize-beta`);

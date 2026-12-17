@@ -72,7 +72,7 @@ its screenshot, fed with the same run.
 
 `<ca-monitor>`, the whole monitor (`monitor`): the run's header, its tabs, and the overview.
 
-![The monitor's overview of a finished run: 44 of 44 tasks done, no problems, all outputs passed, and the pipeline graph of a review loop](docs/images/monitor.webp)
+![The monitor's overview of a finished run: its state, 44 of 44 tasks done, its time and cost, no problems, and every task on one time axis with the tasks running at once under them](docs/images/monitor.webp)
 
 `<ca-pipeline-graph>` (`pipeline-graph`): the flow by function and loop, a mark per task.
 

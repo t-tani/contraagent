@@ -7,17 +7,18 @@ import { pageHidden, starts } from '@contraagent/elements';
 import { axisTicks } from '@contraagent/elements/lanes';
 import { statusWord } from '@contraagent/elements/primitives';
 import { base } from '@contraagent/elements/styles';
+import { concurrency } from '../../adapters/concurrency.js';
 import { waterfall, type WaterfallBar, type WaterfallKind, type WaterfallTask } from '../../adapters/waterfall.js';
 import { emit } from '../../core/events.js';
 import { getLocale } from '../../core/i18n.js';
 import { outcomeTone } from '../../lib/tone.js';
 import { clockFormat } from '../../words/clock-format.js';
-import { executorIcon, executorIconStyles } from '../../words/executor.js';
 import { facts, fmtDur, kindUnit, sentence, usd } from '../../words/format.js';
 import { modelSwitch, notStartedCause, outcomeLabel, stopLabel, taskStatusLabel, waitCause } from '../../words/index.js';
 import { deferredText } from '../../words/rests.js';
+import './ca-concurrency.js';
 
-/** A problem's number in the overview's list of problems, and its tone. */
+/** A problem of the overview's list: its number there (0: none shown), and its tone. Its row says no more than its status: the list says why. */
 export interface ProblemMark {
   n: number;
   tone: 'failed' | 'attention';
@@ -26,9 +27,9 @@ export interface ProblemMark {
 /** Where a note sits beside its bars: after the last, before the first, or on a line of its own (no bar). */
 type NoteAt = 'after' | 'before' | 'line';
 
-/** The room an axis' label takes, px: a time of day, and the line at now's. */
+/** The room an axis' label takes, px: a time since the start, and the line at now's. */
 const LABEL_PX = 90;
-const NOW_PX = 140;
+const NOW_PX = 80;
 
 /** The width of the track of a waterfall `width` px wide, as its styles set the columns (a rem of 16px). */
 const trackPx = (width: number): number => (width > 760 ? width - 240 - 144 : width > 600 ? width - 160 - 144 : width - 136);
@@ -41,7 +42,9 @@ const trackPx = (width: number): number => (width > 760 ? width - 240 - 144 : wi
  * waits. The rows of a kind with nothing to report fold into the kind's row,
  * which draws their bars; a click on the kind shows them. While the run lives,
  * a line marks now, the running bars grow, and a waiting task whose earlier
- * tasks are done is a dashed bar from then. A task's name opens it.
+ * tasks are done is a dashed bar from then. A task's name opens it. Under the
+ * tasks, on the same axis, the tasks running at once against their limits and
+ * those that waited (`ca-concurrency`).
  *
  * @fires ca-open-task - `{key, view?}`: a task's name was clicked (a Python task: its output)
  * @slot corner - the head of the names' column, above the kinds (by default, its heading)
@@ -51,7 +54,6 @@ const trackPx = (width: number): number => (width > 760 ? width - 240 - 144 : wi
 export class CaWaterfall extends LitElement {
   static override styles = [
     base,
-    executorIconStyles,
     css`
       /* A row is a grid of the task's name, its track and two figures; the tracks of every row share one axis,
          so the notes and the line at now are placed by the same sum: the name's width, then a share of the track. */
@@ -90,7 +92,6 @@ export class CaWaterfall extends LitElement {
       .t .nm { padding-inline-start: 22px; }
       .k { background: var(--panel2); }
       .k .nm { font-family: var(--mono); font-weight: 600; color: var(--text); }
-      .k .k-ic { width: 16px; height: 16px; margin: 0; font-size: 10px; }
       .k .n { font-weight: 400; color: var(--text-muted); font-variant-numeric: tabular-nums; }
       button.fold, button.task { background: none; border: 0; padding: 0; cursor: pointer; text-align: start; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
       button.fold { display: inline-flex; align-items: center; gap: 6px; font: inherit; color: inherit; }
@@ -211,18 +212,22 @@ export class CaWaterfall extends LitElement {
     const span = wf.end - wf.start;
     const x = (t: number) => Math.min(1, Math.max(0, (t - wf.start) / span));
     const track = trackPx(this.width || 1400);
-    const { step, ticks } = axisTicks(wf, Math.max(1, Math.floor(track / LABEL_PX)));
+    // The marks at round times from the run's start, labelled by how long after it; the time of day is their tooltip.
+    const { step } = axisTicks(wf, Math.max(1, Math.floor(track / LABEL_PX)));
+    const ticks: { t: number; at: number }[] = [];
+    for (let d = step; wf.start + d <= wf.end; d += step) ticks.push({ t: wf.start + d, at: d / span });
     const clock = clockFormat(getLocale(), false);
-    const time = (t: number) => (step >= 60e3 ? clock.format(new Date(t)).slice(0, -3) : clock.format(new Date(t)));
+    const at = (t: number) => clock.format(new Date(t));
+    const time = (t: number) => sinceStart(t - wf.start, step);
     // The first label stands at the start; a mark's label too close to it, to the end or to now's gives way.
     const labels = ticks.filter((t) => t.at * track > LABEL_PX * 1.2 && (1 - t.at) * track > (this.live ? NOW_PX : LABEL_PX / 2));
     return html`<div class="wf" style="--x:${x(now).toFixed(4)}">
       <div class="row hd">
         <span class="nm"><slot name="corner">${msg('Task')}</slot></span>
         <div class="ax" aria-hidden="true">
-          <span class="first">${time(wf.start)}</span>
-          ${labels.map((t) => html`<span style="left:${(t.at * 100).toFixed(2)}%">${time(t.t)}</span>`)}
-          ${this.live ? html`<span class="now" style="left:100%;transform:translateX(-100%)">${msg(str`Now ${time(now)}`)}</span>` : nothing}
+          <span class="first" title=${at(wf.start)}>${time(wf.start)}</span>
+          ${labels.map((t) => html`<span style="left:${(t.at * 100).toFixed(2)}%" title=${at(t.t)}>${time(t.t)}</span>`)}
+          ${this.live ? html`<span class="now" style="left:100%;transform:translateX(-100%)" title=${at(now)}>${msg(str`Now ${time(now)}`)}</span>` : nothing}
         </div>
         <div class="vals"><span class="v">${msg('Time')}</span><span class="v">${msg('Cost')}</span></div>
       </div>
@@ -232,6 +237,7 @@ export class CaWaterfall extends LitElement {
         (k) => k.kind,
         (k) => this.kindRows(k, x, now),
       )}
+      <ca-concurrency .load=${concurrency(wf, this.plan, this.procs?.max_workers ?? null, this.live, now)} .start=${wf.start} .end=${wf.end}></ca-concurrency>
       ${this.live ? html`<div class="nowl" aria-hidden="true"></div>` : nothing}
     </div>`;
   }
@@ -242,15 +248,17 @@ export class CaWaterfall extends LitElement {
     const open = this.shown.has(k.kind);
     const folded = open ? [] : quiet;
     const rows = open ? k.tasks : k.tasks.filter((t) => !t.quiet);
-    const name = html`${executorIcon(k.python)}<span>${k.kind}</span><span class="n">${k.finished}/${k.tasks.length}</span>`;
+    // Who executes the kind's tasks is its tooltip's: no sign of its own to learn.
+    const who = k.python ? msg('Python task') : msg('Agent task');
+    const name = html`<span>${k.kind}</span><span class="n">${k.finished}/${k.tasks.length}</span>`;
     const id = `k-${k.kind}`;
     return html`<div class="row k" role="group" aria-label=${k.kind}>
         <div class="nm">${
           quiet.length
             ? html`<button type="button" class="fold" aria-expanded=${open ? 'true' : 'false'} aria-controls=${id}
-                title=${open ? msg('Hide tasks done with no retry, correction or model switch') : msg(str`Show ${quiet.length} tasks done with no retry, correction or model switch`)}
+                title=${`${who}\n${open ? msg('Hide tasks done with no retry, correction or model switch') : msg(str`Show ${quiet.length} tasks done with no retry, correction or model switch`)}`}
                 @click=${() => this.toggle(k.kind)}><span class="chev" aria-hidden="true">›</span>${name}</button>`
-            : html`<span class="lone">${name}</span>`
+            : html`<span class="lone" title=${who}>${name}</span>`
         }</div>
         <div class="tr" aria-hidden="true">${this.kindTrack(k, folded, x, now)}</div>
         <div class="vals">${this.figures(k.wall, k.cost, k.costUnknown, k.python)}</div>
@@ -272,18 +280,22 @@ export class CaWaterfall extends LitElement {
     const { task } = t;
     const mark = this.marks.get(task.key);
     const python = isPython(task);
-    const note = this.note(t);
+    // A problem the overview lists says why there: its row, only its status.
+    const note = mark ? null : this.note(t);
     const at = this.noteAt(t, x, now);
     const label = task.unit || task.kind;
     const pass = task.pass && task.pass > 1 ? msg(str`Pass ${task.pass}`) : '';
     const tone = outcomeTone(task.outcome);
+    // A status in words where no bar's colour or note says it: not for a task done, done after retrying (its note says so) or running (its bar).
     const word =
-      task.outcome === 'done' || task.outcome === 'skipped'
+      task.outcome === 'done' || task.outcome === 'skipped' || task.outcome === 'recovered'
         ? nothing
-        : statusWord({ text: taskStatusLabel(task.outcome, this.live), tone });
+        : task.outcome === 'running'
+          ? html`<span class="sr">${taskStatusLabel(task.outcome, this.live)}</span>`
+          : statusWord({ text: taskStatusLabel(task.outcome, this.live), tone });
     return html`<div class="row t ${this.hit === task.key ? 'hit' : ''}" role="listitem" data-key=${task.key}>
       <div class="nm">
-        ${mark ? html`<span class="no" data-tone=${mark.tone}><span aria-hidden="true">${mark.n}</span><span class="sr">${msg(str`Problem ${mark.n}`)}</span></span>` : nothing}
+        ${mark?.n ? html`<span class="no" data-tone=${mark.tone}><span aria-hidden="true">${mark.n}</span><span class="sr">${msg(str`Problem ${mark.n}`)}</span></span>` : nothing}
         <button type="button" class="task" title=${facts(kindUnit(task), task.key)} @click=${() => this.open(task.key, python)}>${label}${pass ? ` ${pass}` : ''}</button>
         ${word}
       </div>
@@ -291,7 +303,7 @@ export class CaWaterfall extends LitElement {
         ${t.bars.map((b) => this.bar(b, python, now, x))}
         ${t.readySince !== null ? html`<i class="bar wait" style=${box({ start: t.readySince, end: null }, x, now)}></i>` : nothing}
       </div>
-      ${note ? html`<span class="note ${at.at}" data-tone=${note.tone || nothing} style="--x:${at.x.toFixed(4)}" title=${note.text}>${note.text}</span>` : nothing}
+      ${note ? html`<span class="note ${at.at}" data-tone=${note.tone || nothing} style="--x:${at.x.toFixed(4)}" title=${note.tip || note.text}>${note.text}</span>` : nothing}
       <div class="vals">${this.figures(t.wall, t.cost, t.costUnknown, python, t.bars.length > 0)}</div>
     </div>`;
   }
@@ -321,8 +333,8 @@ export class CaWaterfall extends LitElement {
     return 1 - last >= 0.3 || 1 - last >= first ? { at: 'after', x: last } : { at: 'before', x: first };
   }
 
-  /** One phrase for what happened to a task, and its tone; null for a task with nothing to report. */
-  private note(t: WaterfallTask): { text: string; tone: 'failed' | 'attention' | '' } | null {
+  /** One phrase for what happened to a task, its tone, and its detail for a tooltip; null for a task with nothing to report. */
+  private note(t: WaterfallTask): { text: string; tone: 'failed' | 'attention' | ''; tip?: string } | null {
     const { task } = t;
     const last = task.attempts[task.attempts.length - 1];
     const reason = (r: JournalRow | undefined) => runRelative(r?.reason || stopLabel(r?.stop), this.run);
@@ -340,23 +352,10 @@ export class CaWaterfall extends LitElement {
       case 'cancelled':
         return task.cancelled ? { text: task.cancelled, tone: '' } : null;
       default: {
-        const text = facts(
-          this.failuresText(t),
-          ...t.switches.map((r) => msg(str`Model switch ${modelSwitch(r.hops, null, r.skipped_hops)}`)),
-          t.corrections ? msg(str`${t.corrections} corrections`) : '',
-        );
-        return text ? { text, tone: '' } : null;
+        const notes = doneNotes(t, this.run);
+        return notes.length ? { text: notes.map((n) => n.text).join('\u2003'), tone: '', tip: notes.map((n) => n.tip).join('\n') } : null;
       }
     }
-  }
-
-  /** The tries that failed before a task was done, or before the one that runs: their count and the first's reason. */
-  private failuresText(t: WaterfallTask): string {
-    const n = t.failures.length;
-    if (!n) return '';
-    const why = runRelative(t.failures[0]!.reason || stopLabel(t.failures[0]!.stop), this.run);
-    const text = n === 1 ? msg(str`1 failed attempt: ${why}`) : msg(str`${n} failed attempts: ${why}`);
-    return t.task.outcome === 'recovered' ? `${text} → ${outcomeLabel('done')}` : text;
   }
 
   /** Why a task waits: the earlier tasks it waits for; once they are done, what holds it (the run's cost limit, its running at once); after the run, why it was not run. */
@@ -376,6 +375,40 @@ export class CaWaterfall extends LitElement {
     const busy = (this.procs?.launches.length ?? 0) + (this.procs?.python_tasks.length ?? 0);
     return max && busy >= max ? { text: msg(str`${busy} of ${max} running at once`), tone: '' } : null;
   }
+}
+
+/**
+ * What a task took beyond one try, in short words, each with its detail for a tooltip: its failed
+ * attempts (then done, once it was), its model switches, its corrections; none for a task done at once.
+ */
+export function doneNotes(t: WaterfallTask, run: string): { text: string; tip: string }[] {
+  const out: { text: string; tip: string }[] = [];
+  const n = t.failures.length;
+  if (n) {
+    const why = runRelative(t.failures[0]!.reason || stopLabel(t.failures[0]!.stop), run);
+    out.push({
+      text: t.task.outcome === 'recovered' ? msg(str`Failed ${n} → done`) : msg(str`Failed ${n}`),
+      tip: n === 1 ? msg(str`1 failed attempt: ${why}`) : msg(str`${n} failed attempts: ${why}`),
+    });
+  }
+  if (t.switches.length) {
+    out.push({
+      text: msg('Model switched'),
+      tip: t.switches.map((r) => msg(str`Model switch ${modelSwitch(r.hops, null, r.skipped_hops)}`)).join('\n'),
+    });
+  }
+  if (t.corrections) out.push({ text: msg(str`Corrections ${t.corrections}`), tip: msg(str`${t.corrections} corrections`) });
+  return out;
+}
+
+/** How long after the run's start a mark of its axis is, `ms`, for marks `step` ms apart: `0s`, `4s`, `1.5s`, `2m`, `1h 30m`. */
+export function sinceStart(ms: number, step: number): string {
+  const s = Math.max(0, ms) / 1000;
+  if (s < 0.05) return '0s';
+  if (step < 1000) return `${s.toFixed(1)}s`;
+  if (s < 59.5) return `${Math.round(s)}s`;
+  if (step % 60e3 === 0 && s < 3600) return `${Math.round(s / 60)}m`;
+  return fmtDur(s);
 }
 
 /** A bar's place on its track, in percent; a running bar ends at now. */

@@ -5,9 +5,10 @@ import { feedReady } from './monitor.js';
 
 test('the tasks tab counts and lists as many tasks as the header', async ({ page }) => {
   await page.goto('/?run=docs&tab=tasks');
-  const line = page.locator('header .runbtn .rs');
-  await expect(line).toContainText(/\d+ of \d+ tasks done/);
-  const total = Number(/\d+ of (\d+) tasks done/.exec((await line.textContent()) ?? '')?.[1]);
+  // The header says the run's state; its tooltip counts the tasks.
+  const line = page.locator('header .runbtn .rs[data-ready]');
+  await expect(line).toHaveAttribute('title', /\d+ of \d+ tasks done/);
+  const total = Number(/\d+ of (\d+) tasks done/.exec((await line.getAttribute('title')) ?? '')?.[1]);
   expect(total).toBeGreaterThan(0);
   await expect(page.getByRole('tab', { name: /Tasks/ }).locator('.badge')).toHaveText(String(total));
   // The badge counts every task; the bar counts only while a filter is on: the rows shown of all.

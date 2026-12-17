@@ -16,6 +16,10 @@ import { costFact } from './cost.js';
 import { stateCount } from './outcome.js';
 import { accountsLine } from './quota.js';
 
+/** The run's state in a word, after its name in the header: running, or ended. */
+export const runState = (summary: RunSummary, alive: boolean): string =>
+  summary.running || alive ? msg('running') : msg('ended', { id: 'run-state-ended', desc: 'The run in the header: it is not running' });
+
 /** Each account's latest subscription reading, busiest weekly first: from the live journal once replayed, else the run list's. */
 export const runLineAccounts = (state: RunState, summary: RunSummary) => (state.ready ? runAccounts(state.journal) : (summary.quota ?? []));
 

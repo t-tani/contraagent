@@ -107,12 +107,14 @@ const badge = (el: CaMonitor, name: string) =>
   text([...root(el).querySelectorAll('nav .tab')].find((t) => text(t).includes(name))?.querySelector('.badge'));
 
 describe('ca-monitor', () => {
-  it('counts tasks and attempts in its tabs as deriveRun does, and says it in the run line', async () => {
+  it("counts tasks and attempts in its tabs as deriveRun does, and in the tooltip of the run's state", async () => {
     const el = await monitor();
     const d = deriveRun(journal, plan);
     expect(badge(el, 'Tasks')).toBe(String(d.counts.total));
     expect(badge(el, 'History')).toBe(String(d.tries.tries));
-    expect(text(root(el).querySelector('header .rs'))).toBe(
+    // The header names the run's state; its counts are the tooltip's.
+    expect(text(root(el).querySelector('header .rs'))).toBe('ended');
+    expect(root(el).querySelector('header .rs')?.getAttribute('title')).toBe(
       `${d.counts.doneTotal} of ${d.counts.total} tasks done | 1 not run | took 1m 05s`,
     );
     // The custom view comes after the built-in tabs, behind a separator.

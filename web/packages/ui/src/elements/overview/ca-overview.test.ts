@@ -68,8 +68,16 @@ describe('ca-overview', () => {
     const order = [...root.querySelectorAll('.ov > *')].map((e) => e.className.split(' ')[0]);
     expect(order).toEqual(['head', 'probs', 'flow']);
     expect(root.querySelector('.head ca-run-driver')?.hasAttribute('compact')).toBe(true);
-    expect([...root.querySelectorAll('.figs dt')].map(text)).toEqual(['Progress', 'Agent sessions']);
-    expect(text(root.querySelector('.figs .fig dd'))).toContain('1/2 done');
+    // How it ended, once and in the words the reader needs: no count, which the figures have.
+    document.body.replaceChildren();
+    const plan = { nodes: [{ key: 'a', kind: 'k', unit: 'a', state: 'failed', after: [] }], groups: [] } as unknown as RunState['plan'];
+    const ended = await overview({ journal: [row('a', false)], plan, procs: { ...procs(0), alive: false } });
+    const driver = ended.querySelector('.head ca-run-driver') as HTMLElement & { updateComplete: Promise<unknown> };
+    await driver.updateComplete;
+    expect(text(driver.shadowRoot!.querySelector('.drv-t'))).toBe('Tasks failed');
+    // At most four figures, one number each: no count the problems or the timeline say again.
+    expect([...root.querySelectorAll('.figs dt')].map(text)).toEqual(['Progress']);
+    expect(text(root.querySelector('.figs .fig dd'))).toBe('1/2');
     expect(root.querySelector('.flow ca-waterfall')).not.toBeNull();
     expect(root.querySelector('ca-pipeline-graph')).toBeNull();
   });
@@ -90,6 +98,24 @@ describe('ca-overview', () => {
     lines[1]!.querySelector<HTMLButtonElement>('button.line')!.click();
     await (root.host as HTMLElement & { updateComplete: Promise<unknown> }).updateComplete;
     expect(root.querySelectorAll('.case')).toHaveLength(2);
+  });
+
+  it('on a phone, shows the first failure as its line, cause and place, its case opened by the line', async () => {
+    const root = await overview({
+      journal: [row('a', false, { executor: 'python', raised: { type: 'ValueError', message: 'boom', file: 'x/tasks.py', line: 7 } })],
+    });
+    const el = root.host as HTMLElement & { updateComplete: Promise<unknown> };
+    (el as unknown as { narrow: boolean }).narrow = true;
+    await el.updateComplete;
+    const line = root.querySelector<HTMLButtonElement>('.prob button.line')!;
+    expect(line.getAttribute('aria-expanded')).toBe('false');
+    expect(root.querySelector('.case')).toBeNull();
+    // The cause and the place in one line, no links beside it: they are in the case.
+    expect(text(line.querySelector('.why'))).toBe('boom tasks.py:7');
+    expect(root.querySelector('.pl .go')).toBeNull();
+    line.click();
+    await el.updateComplete;
+    expect(root.querySelector('.case .cause')?.textContent).toBe('boom');
   });
 
   it('names in a failure’s case the flow call it stopped, its files not written and the later tasks it kept from starting', async () => {
@@ -116,12 +142,13 @@ describe('ca-overview', () => {
       tally: { valid: 0, invalid: 0, refused: 0, pending: 0, failed: 1, running: 0 },
     } as unknown as RunState['outputs'];
     const root = await overview({ journal: [row('a', false)], plan, outputs });
-    expect([...root.querySelectorAll('.case li')].map(text)).toEqual([
-      'This failure stopped review_loop at flow.py:42',
-      'out/a.json | not written (task failed)',
-      '1 later task not started later · c',
-    ]);
-    expect(text(root.querySelector('.figs .fig:nth-child(2) dd'))).toBe('0/1 passed | not written (task failed) 1');
+    // Its cause once, then what it did beyond itself in one line: the flow call it stopped first.
+    expect(text(root.querySelector('.case .cause'))).toBe('boom');
+    expect([...root.querySelectorAll('.case .eff')].map(text)).toEqual(['This failure stopped review_loop at flow.py:42']);
+    // With no flow call stopped, the later tasks it kept from starting; its file not written goes without saying.
+    document.body.replaceChildren();
+    const later = await overview({ journal: [row('a', false)], plan: { ...plan, flow_calls: [] }, outputs });
+    expect([...later.querySelectorAll('.case .eff')].map(text)).toEqual(['1 later task not started later · c']);
   });
 
   it('quotes a Python task’s source in its case, and an agent task’s last words', async () => {
@@ -153,10 +180,22 @@ describe('ca-overview', () => {
         }),
       ),
     } as unknown as MonitorClient;
-    const py = await overview({ journal: [row('py', false, { executor: 'python' })] }, { client });
+    const raised = { type: 'ValueError', message: 'x', file: 'tasks.py', line: 13 };
+    const py = await overview({ journal: [row('py', false, { executor: 'python', raised })] }, { client });
     await vi.waitFor(() => expect(py.querySelector('.case cae-code')).not.toBeNull());
-    const code = py.querySelector('.case cae-code') as HTMLElement & { code: string; start: number };
+    const code = py.querySelector('.case cae-code') as HTMLElement & { code: string; start: number; highlight: number[] };
     expect([code.code, code.start]).toEqual(['def k():\n    raise ValueError("x")', 12]);
+    // The line it raised on is marked, and the problem's line names it as the place.
+    await vi.waitFor(() => expect(code.highlight).toEqual([13]));
+    expect(text(py.querySelector('.pl .at'))).toBe('tasks.py:13');
+    document.body.replaceChildren();
+    // A line of another file, or one outside the source shown, is not marked.
+    const elsewhere = await overview(
+      { journal: [row('py', false, { executor: 'python', raised: { ...raised, file: 'helpers.py' } })] },
+      { client },
+    );
+    await vi.waitFor(() => expect(elsewhere.querySelector('.case cae-code')).not.toBeNull());
+    expect((elsewhere.querySelector('.case cae-code') as HTMLElement & { highlight: number[] }).highlight).toEqual([]);
     document.body.replaceChildren();
     const agent = await overview({ journal: [row('ag', false)] }, { client });
     await vi.waitFor(() => expect(text(agent.querySelector('.case blockquote'))).toBe('The file is gone.'));
@@ -172,14 +211,15 @@ describe('ca-overview', () => {
     expect(nav).toEqual([{ tab: 'journal', stop: 'bad' }]);
   });
 
-  it('folds the tasks that recovered into one line that leads to them in the history, and lists no problem for them', async () => {
+  it('folds the tasks that recovered into one quiet line that opens to them, and lists no problem for them', async () => {
     const root = await overview({ journal: [row('a', false), { ...row('a', true), attempt: 1 }] });
     expect(root.querySelector('.prob')).toBeNull();
-    const rec = root.querySelector('.probs .rec[role="group"]')!;
-    expect(text(rec)).toBe('✓ 1 done after retrying');
-    const nav = went(root);
-    rec.querySelector('a')!.click();
-    expect(nav).toEqual([{ tab: 'journal', stop: 'retried' }]);
+    const line = root.querySelector<HTMLButtonElement>('.probs .rec button.line')!;
+    expect(text(line)).toBe('›✓ 1 task done after a retry, a correction or a model switch');
+    expect(line.getAttribute('aria-expanded')).toBe('false');
+    line.click();
+    await (root.host as HTMLElement & { updateComplete: Promise<unknown> }).updateComplete;
+    expect([...root.querySelectorAll('.rec li')].map(text)).toEqual(['k · a Failed 1 → done']);
   });
 
   it('a clean run takes no line for problems', async () => {
@@ -209,16 +249,14 @@ describe('ca-overview', () => {
     expect(nav).toEqual([{ chart: 'timeline' }]);
   });
 
-  it('makes the Outputs and Process tree headings the links to their tabs', async () => {
-    const outputs = {
-      contracts: [{ key: 'a', kind: 'k', unit: 'a', outputs: [{ path: 'out/a.json', status: 'valid' }] }],
-      tally: { valid: 1, invalid: 0, refused: 0, pending: 0, failed: 0, running: 0 },
-    } as unknown as RunState['outputs'];
-    const root = await overview({ journal: [row('a', true)], outputs, procs: procs(1) }, { summary: { run: 'r', running: true } });
+  it('keeps the breakdowns closed under one heading, the Process tree heading a link to its tab', async () => {
+    const root = await overview({ journal: [row('a', true)], procs: procs(1) }, { summary: { run: 'r', running: true } });
+    const details = root.querySelector<HTMLDetailsElement>('details.parts-d')!;
+    expect(details.open).toBe(false);
+    expect(text(details.querySelector('summary'))).toBe('Breakdowns');
     const nav = went(root);
-    root.querySelector<HTMLAnchorElement>('.figs dt a')!.click();
     root.querySelector<HTMLAnchorElement>('.parts h3 a.hl')!.click();
-    expect(nav).toEqual([{ tab: 'outputs' }, { tab: 'procs' }]);
+    expect(nav).toEqual([{ tab: 'procs' }]);
   });
 
   const panel = (name: string, scope?: 'run' | 'trends') => ({ name, title: name, description: '', icon: '', ...(scope ? { scope } : {}) });

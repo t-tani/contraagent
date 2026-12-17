@@ -423,10 +423,15 @@ test.describe('colour means status', () => {
     await expect(figs).toBeVisible();
     const colour = (l: Locator) => l.evaluate((e) => getComputedStyle(e).color);
     const text = await colour(page.locator('ca-overview .head'));
-    expect(await colour(figs.locator('.fig dd b').first())).toBe(text);
-    const notWritten = figs.locator('span[data-tone="failed"]');
-    await expect(notWritten).toHaveText('not written (task failed) 1');
-    expect(await colour(notWritten)).not.toBe(text);
+    for (const b of await figs.locator('.fig dd b').all()) expect(await colour(b)).toBe(text);
+    // The failure's status word is red; its cause and its links are text until the pointer is on a link.
+    const card = page.locator('ca-overview .case');
+    expect(await colour(card.locator('.jstop').first())).not.toBe(text);
+    expect(await colour(card.locator('.cause'))).toBe(text);
+    const link = card.locator('.acts a.lnk').first();
+    const plain = await colour(link);
+    await link.hover();
+    await expect.poll(() => colour(link)).not.toBe(plain);
     // A failed try is a red bar; a done one is not.
     const bar = (sel: string) =>
       page
@@ -551,24 +556,60 @@ test.describe('the overview’s order', () => {
     expect((await box(waterfall(page).locator('.row.k').first())).y).toBeLessThan(900);
   });
 
-  test('a problem’s number is its row’s; it shows the row, and the first failure’s case is open', async ({ page }) => {
+  test('the first failure is open as its case and says its cause once; its row says only its status', async ({ page }) => {
     await page.goto('/?run=docs');
     const probs = page.locator('ca-overview .prob');
     await expect(probs).toHaveCount(2);
     await expect(probs.nth(0).locator('button.line')).toHaveAttribute('aria-expanded', 'true');
     await expect(probs.nth(0).locator('.case .cause')).toHaveText("ValueError: zeta's input is malformed");
-    await expect(probs.nth(0).locator('.case li').first()).toContainText('This failure stopped review_loop at');
+    await expect(probs.nth(0).locator('.case .eff')).toContainText('This failure stopped review_loop at');
     await expect(probs.nth(1).locator('.case')).toHaveCount(0);
-    for (const [i, key] of [
-      [0, 'python:prepare-zeta'],
-      [1, 'python:score-epsilon'],
-    ] as const) {
-      const n = (await probs.nth(i).locator('button.no').textContent())?.trim();
-      await expect(waterfall(page).locator(`.row.t[data-key="${key}"] .no [aria-hidden]`)).toHaveText(n!);
-    }
-    await probs.nth(1).locator('button.no').click();
-    await expect(waterfall(page).locator('.row.t[data-key="python:score-epsilon"] button.task')).toBeFocused();
-    await expect(waterfall(page).locator('.row.hit')).toHaveAttribute('data-key', 'python:score-epsilon');
+    // The cause is on the page once; two problems that ended differently need no numbers.
+    await expect(page.locator('ca-overview').getByText("ValueError: zeta's input is malformed")).toHaveCount(1);
+    await expect(waterfall(page).locator('.row.t[data-key="python:prepare-zeta"] .note')).toHaveCount(0);
+    await expect(waterfall(page).locator('.row.t[data-key="python:prepare-zeta"] .jstop')).toHaveText(/failed/);
+    await expect(page.locator('ca-overview button.no')).toHaveCount(0);
+    // The source around the line it raised on, marked; a control shows every line.
+    const code = probs.nth(0).locator('cae-code');
+    await expect(code.locator('.ln')).toHaveCount(3);
+    await expect(code.locator('.ln[data-mark]')).toContainText('raise ValueError');
+    await probs.nth(0).locator('button.more-src').click();
+    await expect.poll(() => code.locator('.ln').count()).toBeGreaterThan(3);
+  });
+
+  test('on a phone, the first failure is its line of cause and place, and the timeline starts on the first screen', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/?run=docs');
+    const first = page.locator('ca-overview .prob').first();
+    await expect(first.locator('button.line')).toHaveAttribute('aria-expanded', 'false');
+    await expect(first.locator('.why')).toContainText("zeta's input is malformed");
+    await expect(first.locator('.why .at')).toHaveText(/^tasks\.py:\d+$/);
+    await expect(waterfall(page).locator('.row.k').first()).toBeVisible();
+    expect((await box(waterfall(page).locator('.row.k').first())).y).toBeLessThan(844);
+    await first.locator('button.line').click();
+    await expect(first.locator('.case .cause')).toBeVisible();
+  });
+
+  test('under the tasks, one strip of the tasks running at once on their axis; the arrow keys read a moment', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/?run=docs');
+    const strip = waterfall(page).locator('ca-concurrency');
+    await expect(strip.locator('.lane')).toHaveCount(1);
+    await expect(strip.locator('.lane .nm')).toHaveText(/^Running at once\s+Peak \d+ of \d+$/);
+    // The strip's track is the timeline's: the same left and right edges as a task's bars.
+    const track = await box(strip.locator('.tr'));
+    const row = await box(waterfall(page).locator('.row.k .tr').first());
+    expect(Math.abs(track.x - row.x)).toBeLessThan(1);
+    expect(Math.abs(track.width - row.width)).toBeLessThan(1);
+    const slider = strip.getByRole('slider');
+    await slider.focus();
+    await expect(slider).toHaveAttribute('aria-valuetext', /\d+ of \d+ running/);
+    const before = await slider.getAttribute('aria-valuenow');
+    await page.keyboard.press('End');
+    await expect.poll(() => slider.getAttribute('aria-valuenow')).not.toBe(before);
+    await expect(strip.locator('.tip')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(strip.locator('.tip')).toHaveCount(0);
   });
 
   test('a kind’s quiet tasks fold into its row, and the keyboard unfolds them', async ({ page }) => {
@@ -592,6 +633,9 @@ test.describe('the overview’s order', () => {
     await page.goto('/?run=analyse');
     await expect(page.locator('ca-overview .figs')).toBeVisible();
     await expect(page.locator('ca-overview .probs')).toHaveCount(0);
+    // At most four figures; the header names the run and its state, no figure of its own.
+    expect(await page.locator('ca-overview .figs .fig').count()).toBeLessThanOrEqual(4);
+    await expect(page.locator('header .runbtn .rs')).toHaveText('ended');
     // One line of figures, each its label over its value: not two rows of them.
     expect((await box(page.locator('ca-overview .figs'))).height).toBeLessThanOrEqual(64);
   });
@@ -610,10 +654,12 @@ test.describe('the overview’s order', () => {
     expect(params(page).chart).toBeUndefined();
   });
 
-  test('a breakdown alone on its row takes the whole row', async ({ page }) => {
+  test('the breakdowns are closed under one heading; a breakdown alone on its row takes the whole row', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/?run=docs');
     const parts = page.locator('ca-overview .band.parts > section');
+    await expect(parts.first()).toBeHidden();
+    await page.locator('ca-overview details.parts-d > summary').click();
     await expect(parts.first()).toBeVisible();
     const n = await parts.count();
     const band = (await page.locator('ca-overview .band.parts').boundingBox())!;

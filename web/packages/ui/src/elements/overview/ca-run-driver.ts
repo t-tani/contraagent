@@ -107,6 +107,15 @@ export class CaRunDriver extends LitElement {
     // Its host stopped reporting (a hub): not known to run, not known to have ended.
     const quiet = runActivity(r) === 'unresponsive';
     const [title, tone]: [string, Tone] = quiet ? [sentence(noReportLabel()), 'attention'] : this.stateTitle();
+    // Compact, over the run's figures and problems: what the reader needs of how it ended, in a few words (its counts are
+    // the figures'), and when it ended.
+    if (this.compact && !quiet && !this.plan.preflight?.stopped?.length && this.plan.nodes.length) {
+      return html`<div class="drv off">
+        <div class="drv-ic" data-tone=${toneAttr(tone)} aria-hidden="true">${MARK[tone]}</div>
+        <div class="drv-body"><div class="drv-t" title=${title}>${endedWords(this.plan)}</div>
+          <div class="meta">${r?.last_ts ? localTime(r.last_ts, true) : ''}</div>${this.preflight()}</div>
+      </div>`;
+    }
     return html`<div class="drv off">
         <div class="drv-ic" data-tone=${toneAttr(tone)} aria-hidden="true">${MARK[tone]}</div>
         <div class="drv-body">
@@ -136,6 +145,13 @@ export class CaRunDriver extends LitElement {
       ...(this.compact ? [] : [[msg('Running at once (limit)'), p.max_workers || '—'] as [string, string | number]]),
       [msg('Started'), localTime(p.started_at, true)],
     ];
+    // Compact: the state in a word and when it started; its time is a figure beside it, its process in the process tab.
+    if (this.compact) {
+      return html`<div class="drv on">
+        <div class="drv-ic"><span class="spin"></span></div>
+        <div class="drv-body"><div class="drv-t">${msg('Running')}</div><div class="meta">${msg(str`Started ${localTime(p.started_at, true)}`)}</div>${this.preflight()}</div>
+      </div>`;
+    }
     return html`<div class="drv on">
       <div class="drv-ic"><span class="spin"></span></div>
       <div class="drv-body">
@@ -161,6 +177,15 @@ export class CaRunDriver extends LitElement {
       </dl>
     </div>`;
   }
+}
+
+/** How a run that ended went, in a few words and no count: every task done, or which tasks were not. */
+function endedWords(plan: Plan): string {
+  const r = result(plan);
+  if (r.failed) return msg('Tasks failed');
+  if (r.left) return msg('Tasks not done');
+  if (r.notStarted) return msg('Tasks not started');
+  return msg('All tasks done');
 }
 
 /** When a run was last active: when it ended, or, while its host is silent (`quiet`), its last activity. */

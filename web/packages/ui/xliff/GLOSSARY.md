@@ -107,6 +107,9 @@ wherever the UI shows a state or a count to the reader.
 | time | 所要時間 |
 | agent session | エージェントのセッション |
 | running at once | 同時実行 |
+| Peak N of M (the most tasks running at once against the limit) / N waiting at the run's limit / N waiting at their kind's limit | 最大 N/M/同時実行の上限で待機 N/種別の上限で待機 N |
+| Failed N → done / Model switched / Corrections N (the timeline's short words; their detail in the tooltip) | 失敗 N → 完了/モデル切替/修正 N |
+| Breakdowns (the overview's breakdowns, closed under one heading) | 内訳 |
 | history (the journal tab) | 実行履歴 |
 | task detail (the stream tab) | タスク詳細 |
 | scheduled tasks | 登録済みのタスク |

@@ -182,19 +182,19 @@ test('the page makes no request the monitor does not answer', async ({ page }) =
 });
 
 test('the language switch: Japanese in place, kept across a reload, back to English', async ({ page }) => {
-  // The overview's progress, "29/30 done": a word xliff/ja.xlf translates.
-  const legend = page.locator('ca-overview .figs .fig dd').first();
-  await expect(legend).toContainText('done');
+  // The label of the overview's progress: a word xliff/ja.xlf translates.
+  const legend = page.locator('ca-overview .figs .fig dt').first();
+  await expect(legend).toContainText('Progress');
   // The language is one of the settings behind the header's button.
   const settings = page.locator('ca-settings');
   await settings.locator('.trig').click();
   await settings.locator('.langs button[lang=ja]').click();
-  await expect(legend).toContainText('完了');
+  await expect(legend).toContainText('進捗');
   await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
   await page.reload();
-  await expect(legend).toContainText('完了');
+  await expect(legend).toContainText('進捗');
   await settings.locator('.trig').click();
   await settings.locator('.langs button[lang=en]').click();
-  await expect(legend).toContainText('done');
+  await expect(legend).toContainText('Progress');
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
 });

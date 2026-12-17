@@ -206,7 +206,9 @@ test.describe('forced colours', () => {
     expect(await style("cae-segmented button[aria-checked='true']", 'outline-style')).toBe('solid');
   });
 
-  test('the timeline keeps its bars, a failed try apart from a done one, and the row a problem leads to', async ({ page }) => {
+  test('the timeline keeps its bars, a failed try apart from a done one, the row a name leads to, and the strip under it', async ({
+    page,
+  }) => {
     await page.goto('/?run=docs&tab=overview');
     await feedReady(page);
     const wf = page.locator('ca-overview ca-waterfall');
@@ -221,7 +223,13 @@ test.describe('forced colours', () => {
     expect(done).not.toBe('rgba(0, 0, 0, 0)');
     expect(failed).not.toBe('rgba(0, 0, 0, 0)');
     expect(failed).not.toBe(done);
-    await page.locator('ca-overview .prob button.no').first().click();
+    // The row a name of the quiet line leads to.
+    await page.locator('ca-overview .rec button.line').click();
+    await page.locator('ca-overview .rec li a').first().click();
     expect(await wf.locator('.row.hit').evaluate((e) => getComputedStyle(e).outlineStyle)).toBe('solid');
+    // The strip under the tasks: the tasks that ran in the system's text colour, the limit a line.
+    const strip = wf.locator('ca-concurrency');
+    expect(await strip.locator('path.run').evaluate((e) => getComputedStyle(e).fill)).not.toMatch(/rgba\(0, 0, 0, 0\)|none/);
+    expect(await strip.locator('.cap').evaluate((e) => getComputedStyle(e).borderTopStyle)).toBe('dashed');
   });
 });

@@ -4,10 +4,10 @@
 import { expect, type Page } from '@playwright/test';
 
 /**
- * Resolves once the feed of the run the monitor shows has replayed: its header counts
- * the run's tasks ("5 of 9 tasks done"), which it does only then. `scope` is the
- * monitor's element when the page holds more than one.
+ * Resolves once the feed of the run the monitor shows has replayed: the run's state in its
+ * header is marked ready (`data-ready`), and its tooltip counts the run's tasks. `scope` is
+ * the monitor's element when the page holds more than one.
  */
 export async function feedReady(page: Page, scope = 'ca-monitor'): Promise<void> {
-  await expect(page.locator(`${scope} header .runbtn .rs`)).toContainText(/\d+ of \d+ tasks done/);
+  await expect(page.locator(`${scope} header .runbtn .rs[data-ready]`)).toHaveCount(1);
 }

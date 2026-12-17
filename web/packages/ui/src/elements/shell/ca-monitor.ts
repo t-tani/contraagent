@@ -35,7 +35,7 @@ import { ThemeController } from '../../controllers/theme.js';
 import { runLine, runLineAccounts, shownTasksLine, shownTriesLine } from '../../words/index.js';
 import { facts } from '../../words/format.js';
 import { filterJournal, filterTasks } from '../../adapters/filters.js';
-import { runMark } from '../../words/run-line.js';
+import { runMark, runState } from '../../words/run-line.js';
 import { exportTip, exportedLabel } from '../../words/export.js';
 import { apiErrorLine } from '../../words/api-error.js';
 import { accountsTip } from '../../words/quota.js';
@@ -461,7 +461,7 @@ export class CaMonitor extends LitElement {
           <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
         </button>
         <div class="hdr-right">
-          ${nowLine(this, acts)}
+          ${/* the overview's timeline draws the running tasks */ viewRoute.tab === 'overview' && !noRun ? nothing : nowLine(this, acts)}
           ${
             snap.info.export
               ? pill({ text: exportedLabel(snap.info.export), tone: 'muted', title: exportTip(snap.info.export) })
@@ -514,7 +514,9 @@ export class CaMonitor extends LitElement {
   /**
    * The run button's label for a run: its status dot, its name (on a hub,
    * without the host, which follows it), no report from its host (a hub; before
-   * the run line, which the button may cut), its run line.
+   * the run's state, which the button may cut), the run's state: running or ended, which the
+   * overview says itself (there only a screen reader's). Its counts, time, cost and usage are the
+   * overview's figures, and the state's tooltip.
    */
   private runLabel(derived: RunDerived) {
     const { snap, viewRoute } = this;
@@ -528,7 +530,17 @@ export class CaMonitor extends LitElement {
       ${host ? html`<span class="hostchip" title=${hostFact(host)}><span class="sr">${hostFact(host)}</span><span aria-hidden="true">${host}</span></span>` : nothing}
       ${activity === 'unresponsive' ? pill({ text: noReportLabel(), tone: 'attention', title: lastReport(hostOf(snap.hosts?.hosts, summary)) }) : nothing}
       ${mark ? pill({ ...mark, tone: 'muted' }) : nothing}
-      <span class="rs" title=${summary ? accountsTip(runLineAccounts(snap.state, summary)) : ''}>${summary ? runLine(snap.state, summary, derived) : ''}</span>`;
+      ${
+        summary
+          ? html`<span class="rs" ?data-ready=${snap.state.ready}
+              title=${[runLine(snap.state, summary, derived), accountsTip(runLineAccounts(snap.state, summary))].filter(Boolean).join('\n\n')}
+              >${
+                viewRoute.tab === 'overview'
+                  ? html`<span class="sr">${runState(summary, !!snap.state.procs?.alive)}</span>`
+                  : runState(summary, !!snap.state.procs?.alive)
+              }</span>`
+          : nothing
+      }`;
   }
 
   /** The run button's label on the trends page: its name, what it shows in its tooltip. */
