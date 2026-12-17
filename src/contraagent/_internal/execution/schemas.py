@@ -100,7 +100,11 @@ class JournalRow(RecordModel):
     wall_s: float = 0.0
     exit_code: int | None = None
     signal: int | None = None
-    reason: str = ""
+    reason: str = Field(
+        "",
+        description="why the attempt ended as it did; of one that ended `cancelled`, the reason of the cancel "
+        "(`Pending.cancel(reason)`, `unawaited`), as `cancels.jsonl` records it",
+    )
     #: The rounds of the session: the first, its correction rounds, its continuation rounds and its
     #: answer rounds (1: on-contract the first time); None with no output contract, no
     #: continuation and no question.

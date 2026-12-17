@@ -3666,7 +3666,7 @@ class JournalRow(RecordModel)
     outside: str = ''
     played: Played | None = None
     quota: list[QuotaReading] = Field(default_factory=list)
-    reason: str = ''
+    reason: str = Field('', description='why the attempt ended as it did; of one that ended `cancelled`, the reason of the cancel (`Pending.cancel(reason)`, `unawaited`), as `cancels.jsonl` records it')
     replayed: bool = False
     rerun: str = ''
     resumed_from: str = ''

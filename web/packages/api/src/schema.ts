@@ -1777,6 +1777,7 @@ export type components = {
             signal?: number | null;
             /**
              * Reason
+             * @description why the attempt ended as it did; of one that ended `cancelled`, the reason of the cancel (`Pending.cancel(reason)`, `unawaited`), as `cancels.jsonl` records it
              * @default
              */
             reason?: string;

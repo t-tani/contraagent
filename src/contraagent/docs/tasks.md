@@ -237,10 +237,14 @@ launches; a backend that does not run its process through contraagent's
 Python task runs to its end and keeps its result: its function runs on a thread,
 which cannot be stopped. A cancelled task ends with stop `cancelled`: not ok, not
 retried, and not a failure (`RunReport.cancelled`, never `RunReport.failed`). The
-files it created under its `changes` patterns are removed as those of a failed
-attempt are. A resume does not start it again. What the end of a run stops is no
-cancel: a task that no flow call waits for as the run ends is not cancelled, and a
-resume runs it.
+report counts it on its own, never as done or ok (`summary["cancelled"]`), and a cancel
+does not make the run fail: a run whose flow cancelled the losers of a race is ok.
+Flow code that awaits a cancelled task gets `TaskFailed`, and a top flow call that lets
+it pass ends with a flow error, which does make the run fail. The files a cancelled
+task created under its `changes` patterns are removed as those of a failed attempt
+are. A resume does not start it again. What the end of a run stops is no cancel: a
+task that no flow call waits for as the run ends is not cancelled, and a resume runs
+it.
 
 Cancellation is for work whose output is no longer needed when nobody waits for
 it: several probes of one change, of which the first blocking finding settles the
@@ -925,7 +929,8 @@ queue and never starts. A running agent task has its launch stopped, and a runni
 runs to its end. Flow code that awaits the task gets the cancel once the task ended:
 `TaskFailed` with the stop `cancelled`, whose `result.reason` is the reason. The cancel wins over
 the task's own result: an attempt that ended ok as the cancel came is in the journal as it ended,
-and its output never reaches flow code. Any task can be cancelled so, with or without
+and its output never reaches flow code. The journal row of an attempt that ended `cancelled`
+holds the cancel's reason. Any task can be cancelled so, with or without
 `.options(cancellable=True)`. The monitor shows a cancelled task with its reason.
 
 ::code{file="examples/cancel/flow.py" from="async def review_security_first("}

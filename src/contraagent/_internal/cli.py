@@ -607,11 +607,12 @@ def _flow_command(args) -> int:
             raise
         print(f"✗ {args.flow}\n  error: {where(exc)}{type(exc).__name__}: {exc}{pending_guidance(exc)}\n  read: (contraagent docs tasks)")
         return 1
-    done = len(result.results) - len(result.failed) - len(result.deferred)
+    done = len(result.results) - len(result.failed) - len(result.deferred) - len(result.cancelled)
     spent = _spent(result.summary)
     if stub is not None:
         _print_created(result)
     later = f", {len(result.deferred)} deferred" if result.deferred else ""
+    later += f", {len(result.cancelled)} cancelled" if result.cancelled else ""
     run_dir = Path(result.run_dir)
     print(f"{'✓' if result.ok else '✗'} {done}/{len(result.results)} tasks done{later} in {spent}; run in {run_dir.as_posix()}")
     for failed in result.failed:
@@ -620,6 +621,8 @@ def _flow_command(args) -> int:
         print(f"  {failed.task.key}: {failed.stop} {reason[:300]}")
     for deferred in result.deferred:
         print(f"  {deferred.task.key}: deferred {deferred.reason[:300]}")
+    for cancelled in result.cancelled:
+        print(f"  {cancelled.task.key}: cancelled {cancelled.reason[:300]}")
     for call in result.flow_errors:
         at = f" at {_shown(Path(call.raised_at.file))}:{call.raised_at.line}" if call.raised_at is not None else ""
         error = f"{type(call.error).__name__}: {str(call.error)[:300]}{pending_guidance(call.error)}"

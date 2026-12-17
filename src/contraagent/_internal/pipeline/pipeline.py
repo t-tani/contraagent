@@ -62,7 +62,7 @@ from contraagent._internal.dispatch.flow import (
     never_awaited,
 )
 from contraagent._internal.dispatch.interceptors import ResultEnricher, TaskScope
-from contraagent._internal.dispatch.queue import GRACE_S, OVERDUE_S, RETRY_WAIT_S, THROTTLE_S, WorkQueue
+from contraagent._internal.dispatch.queue import GRACE_S, OVERDUE_S, RETRY_WAIT_S, THROTTLE_S, WorkQueue, summary_counts
 from contraagent._internal.dispatch.task import (
     STOP_CANCELLED,
     STOP_DEFERRED,
@@ -142,7 +142,9 @@ class RunReport:
     waits for them again.
 
     `summary` is the queue's (`wall_s`, `finished`, `ok`, `by_stop`, `by_kind`,
-    `deferred`) plus the attempts this call journaled (`attempt_totals`: their cost, and apart
+    `cancelled`, `deferred`), counted from what flow code got of each
+    task, so a task whose cancel came as its attempt ended ok counts as cancelled, never as ok,
+    plus the attempts this call journaled (`attempt_totals`: their cost, and apart
     from it the list-price estimate of their launches on flat-rate logins), what every launch of
     the run spent, the earlier invocations' included, as its spend log counts it
     (`run_spent_usd`, a launch an earlier invocation's end cut counted at what it reserved),
@@ -157,11 +159,14 @@ class RunReport:
     attempt before it that failed and was retried may have) is not a failure: it is
     in `deferred`, never in `failed`; nor is a cancelled one (stop `cancelled`: flow code cancelled
     it, `Pending.cancel`, or it was called with `.options(cancellable=True)` and waited for by no
-    flow call any longer), in `cancelled`.
+    flow call any longer), in `cancelled`: a cancel is the flow's own decision, and never succeeded.
     `ok` is True when no task failed and there is no flow
     error: no top flow call raised, and no flow call raised an exception of its own. A
     flow that catches `TaskDeferred` and returns is ok; a `TaskDeferred` the flow does not
-    catch ends the flow without its value, so it is in `flow_errors` and the run is not ok."""
+    catch ends the flow without its value, so it is in `flow_errors` and the run is not ok.
+    So a run whose flow cancelled tasks on purpose (the losers of a race, the probes a finding
+    made needless) is ok; one whose flow awaits a cancelled task and lets the `TaskFailed` of
+    the await pass out of its top flow call is not."""
 
     run_id: str
     run_dir: Path
@@ -179,8 +184,8 @@ class RunReport:
 
     @property
     def ok(self) -> bool:
-        """No task failed and there is no flow error (`flow_errors`); deferred tasks do not
-        count."""
+        """No task failed and there is no flow error (`flow_errors`); deferred and cancelled
+        tasks do not count."""
         return not self.failed and not self.flow_errors
 
     @property
@@ -1564,6 +1569,7 @@ class Pipeline:
             run._on_end = wiring.ended
             run._on_closed = wiring.read_notices
             run._on_stop = wiring.stop
+            run._cancel_of = wiring.cancel_of  # the journal row of a cancelled attempt holds its reason
             if resume or earlier is not None:  # what the queue will skip, which a cancel before the attach asks
                 wiring.unfinished = earlier.unfinished if earlier is not None else run._unfinished
                 peek = resume_skip(last, None, graph.output_reads, unfinished=wiring.unfinished, emitted_count=counts)
@@ -1717,6 +1723,8 @@ class Pipeline:
                 _check_tables(self.config, specs, graph)
                 top = driver.calls.get("0")
                 value = top.value if top is not None and top.state == "returned" else None
+            # What flow code got of each task: the cancel, in place of an attempt that ended as it came.
+            summary.update(summary_counts(r if r.stop == STOP_DUPLICATE_KEY else wiring.with_cancel(r) for r in queue.results))
             summary.update(attempt_totals(run.rows()[journaled:]))
             summary.update(run_spent_usd=round(run_spend.spent, 6), max_run_spend_usd=run_spend.cap)
             if failures := run._record_failures():
