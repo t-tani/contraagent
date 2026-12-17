@@ -71,10 +71,11 @@ def watch(watcher: Watcher) -> None:
 
 
 def unwatch(watcher: Watcher) -> None:
-    """Stop wrapping the steps in `watcher`; nothing when it does not watch."""
+    """Stop wrapping the steps in `watcher`; nothing when it does not watch. A watcher is told by
+    equality, so a method given as `obj.method` each time is the same watcher."""
     global _watchers
     with _lock:
-        _watchers = tuple(w for w in _watchers if w is not watcher)
+        _watchers = tuple(w for w in _watchers if w != watcher)
 
 
 def noted(point: str, /, **facts: Any) -> contextlib.AbstractContextManager[Note]:

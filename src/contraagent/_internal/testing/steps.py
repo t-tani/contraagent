@@ -246,7 +246,7 @@ class RunSteps:
                 step = step.model_copy(update={"read": read})
             self.steps.append(step)
             if self._path is not None:
-                with open(self._path, "a", encoding="utf-8") as f:
+                with open(self._path, "a", encoding="utf-8", newline="\n") as f:
                     f.write(step.model_dump_json() + "\n")
                     f.flush()
                     os.fsync(f.fileno())

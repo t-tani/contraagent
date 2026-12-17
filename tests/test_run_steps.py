@@ -202,3 +202,11 @@ def test_a_reader_that_raises_fails_the_recorder_as_it_is_left_and_the_run_goes_
         with RunSteps(readers={"broken": broken}) as noted:
             report = pipeline(tmp_path, agent()).run(audit, "alpha", run_id="r")
     assert report.value == [True, True] and noted.steps and all("broken" not in s.read for s in noted.steps)
+
+
+def test_a_recorder_that_was_left_notes_nothing_more(tmp_path):
+    with RunSteps() as noted:
+        pass
+    with RunSteps() as other:
+        pipeline(tmp_path, agent()).run(audit, "alpha", run_id="r")
+    assert noted.steps == [] and other.steps
