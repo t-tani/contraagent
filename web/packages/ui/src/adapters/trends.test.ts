@@ -207,7 +207,7 @@ describe('trendSections', () => {
   });
 
   it('draws utilization as fractions, a day with no reading empty, and run starts on a weekday grid', () => {
-    expect((by('usage') as LinesBody).series[0]).toMatchObject({ name: 'default | weekly', values: [0.9, null] });
+    expect((by('usage') as LinesBody).series[0]).toMatchObject({ name: 'default weekly', values: [0.9, null] });
     const h = by('starts') as HeatmapBody;
     expect(h.y[0]).toBe('Mon');
     expect(h.values[1]![10]).toBe(2);
@@ -225,8 +225,8 @@ describe('trendSections', () => {
     ];
     const s = trendSections({ ...TRENDS, quota, rests }, 'en');
     const names = (s.find((x) => x.id === 'usage')!.body as LinesBody).series.map((x) => x.name);
-    expect(names).toEqual(['sub | account aaaaaa | weekly', 'sub | account bbbbbb | weekly (opus)', 'other | 5-hour']);
-    expect((s.find((x) => x.id === 'rests')!.body as TableBody).rows[0]).toMatchObject({ identity: 'sub | account bbbbbb' });
+    expect(names).toEqual(['sub (account aaaaaa) weekly', 'sub (account bbbbbb) weekly (opus)', 'other 5-hour']);
+    expect((s.find((x) => x.id === 'rests')!.body as TableBody).rows[0]).toMatchObject({ identity: 'sub (account bbbbbb)' });
   });
 
   it('lists the safety stops after the denied tool calls, only when the period has any', () => {
@@ -242,7 +242,7 @@ describe('trendSections', () => {
     expect(body.columns.map((c) => c.label)).toEqual(['Stopped part', 'Model', 'Safety stops', 'Kinds']);
     expect(body.columns.find((c) => c.id === 'count')).toMatchObject({ bar: true, format: 'number' });
     expect(body.rows).toEqual([
-      { part: 'tool request', model: 'haiku', count: 3, kinds: 'writer 2 | triage 1' },
+      { part: 'tool request', model: 'haiku', count: 3, kinds: 'writer 2, triage 1' },
       { part: 'model response', model: '—', count: 1, kinds: 'writer 1' },
     ]);
     expect(by('safety-stops')).toBeUndefined();

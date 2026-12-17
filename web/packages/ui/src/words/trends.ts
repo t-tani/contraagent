@@ -93,8 +93,8 @@ export const trendWords = () => ({
   trendPanels: msg('Custom views'),
 });
 
-/** A count beside a title: `Not run | 64`. */
-export const titled = (title: string, n: number): string => `${title} | ${n}`;
+/** A count beside a title: `Not run 64`. */
+export const titled = (title: string, n: number): string => `${title} ${n}`;
 
 /** A deferral by a paused identity, the identity named when the run's sentence names it (`personal rests: ...`). */
 export const pausedCause = (reason: string): string => {
@@ -102,11 +102,11 @@ export const pausedCause = (reason: string): string => {
   return who ? msg(str`Identity ${who} paused`) : msg('Identity paused');
 };
 
-/** A model's name with its coding agent: `sonnet | claude`. */
-export const modelName = (agent: string, model: string): string => (agent ? `${model || '—'} | ${agent}` : model || '—');
+/** A model's name with its coding agent: `sonnet (claude)`. */
+export const modelName = (agent: string, model: string): string => (agent ? `${model || '—'} (${agent})` : model || '—');
 
-/** An identity's window in a line's name: `personal | weekly`. */
-export const usageLine = (identity: string, window: string): string => `${identity} | ${window}`;
+/** An identity's window in a line's name: `personal weekly`. */
+export const usageLine = (identity: string, window: string): string => `${identity} ${window}`;
 
 /** A rest's start or end, in words. */
 export const restEvent = (event: string | null | undefined): string =>

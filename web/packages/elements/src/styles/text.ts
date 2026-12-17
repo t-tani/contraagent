@@ -12,6 +12,7 @@ export const textStyles = css`
   .words { word-break: keep-all; overflow-wrap: break-word; line-break: strict; }
   /* one fact of a row in .words (factLine): the line breaks between facts first, inside one only when it is wider than the box */
   .words .f { display: inline-block; max-width: 100%; }
+  .words .f + .f { margin-inline-start: 0.6em; }
   @supports (word-break: auto-phrase) {
     .words:lang(ja) { word-break: auto-phrase; }
   }
