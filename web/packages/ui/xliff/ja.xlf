@@ -418,10 +418,6 @@
   <source>No running processes</source>
   <target>実行中のプロセスなし</target>
 </trans-unit>
-<trans-unit id="sca4ca1724004c913">
-  <source>No processes</source>
-  <target>プロセスなし</target>
-</trans-unit>
 <trans-unit id="sed0a4ed4fcf1c063">
   <source>One per task (Backend.run)</source>
   <target>タスクごとに 1 つ（Backend.run）</target>
@@ -625,10 +621,6 @@
 <trans-unit id="s3aa67b8233b5ecd0">
   <source>No output files</source>
   <target>出力ファイルなし</target>
-</trans-unit>
-<trans-unit id="s1633e83dc53b5d08">
-  <source>No checked files</source>
-  <target>検証対象のファイルなし</target>
 </trans-unit>
 <trans-unit id="s9340e2a9e1808cbd">
   <source>1 attempt</source>
