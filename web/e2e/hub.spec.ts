@@ -61,7 +61,7 @@ test.describe('a hub', () => {
     expect((await focused(page))?.tag).toBe('SELECT');
     await picker(page).getByRole('combobox', { name: 'Host' }).selectOption('h2');
     await expect(picker(page).getByRole('group')).toHaveCount(1);
-    await expect(picker(page).getByRole('group')).toHaveAccessibleName(/^h2 /);
+    await expect(picker(page).getByRole('group')).toHaveAccessibleName(/^h2, /);
     await page.keyboard.press('Tab');
     expect((await focused(page))?.role).toBe('combobox');
     // the first options are the trends and the hosts pages; then h2's runs, the running and quiet one first
