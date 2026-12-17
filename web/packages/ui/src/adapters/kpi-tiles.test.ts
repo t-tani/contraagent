@@ -140,7 +140,27 @@ describe('kpiTiles', () => {
     expect(line(limited)).toBe('$1.20 of the $20.00 run cost limit | 1 not reported');
     expect(limited?.sub?.[1]).toEqual(['1 not reported']);
     // Every session reported a cost: no mark.
-    expect(cost([r('review-a', 'completed', { cost_usd: 1.2 })])?.tip).toBe('Reported by the coding agent');
+    expect(cost([r('review-a', 'completed', { cost_usd: 1.2 })])?.tip).toBe(
+      'Money charged to the identity: what the coding agent reports on an API key, 0 on a subscription',
+    );
+  });
+
+  it('shows the list-price estimate of the sessions on a subscription under the cost, never in it', () => {
+    const cost = (journal: JournalRow[]) => kpiTiles(journal, deriveRun(journal), { highestCost: false }).find((t) => t.id === 'cost');
+    const flat = cost([
+      r('review-a', 'completed', { cost_usd: 0, list_price_usd: 0.3 }),
+      r('review-b', 'completed', { cost_usd: 0.5, cost_unknown: 1 }),
+      r('review-c', 'completed', { cost_usd: 0, list_price_usd: 0.12 }),
+    ]);
+    expect(flat?.value).toBe('$0.500');
+    expect(flat?.sub).toEqual([['1 not reported'], ['$0.420 at list price']]);
+    expect(flat?.tip).toContain(
+      "At list price: what the agent sessions on a subscription would cost at the coding agents' list prices, not part of the cost",
+    );
+    // No session reported an estimate: no line and no tip for one.
+    const metered = cost([r('review-a', 'completed', { cost_usd: 1.2 })]);
+    expect(line(metered)).toBe('');
+    expect(metered?.tip).not.toContain('list price');
   });
 
   it('says first what the run counted against its run cost limit, in the attention tone once it reached it, and what of it no session reported', () => {

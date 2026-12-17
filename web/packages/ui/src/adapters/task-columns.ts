@@ -8,7 +8,7 @@ import { html, nothing } from 'lit';
 import { outcomeMark, outcomeTone } from '../lib/tone.js';
 import { executorIcon } from '../words/executor.js';
 import { facts, fmtDur, localTime, tokenCount } from '../words/format.js';
-import { costWords } from '../words/cost.js';
+import { costMeaning, costWords, listPriceFact, listPriceTip } from '../words/cost.js';
 import { cancelReason } from '../words/cancel.js';
 import {
   deferredText,
@@ -130,14 +130,16 @@ export function taskColumns(ctx: TaskColumnsContext): DataColumn<TaskRow>[] {
     {
       id: 'cost',
       header: msg('Cost'),
-      tip: msg('Reported by the coding agent'),
+      tip: costMeaning(),
       align: 'end',
       width: '72px',
-      // The cell is narrow: how many sessions reported no cost goes on a line under the cost.
+      // The cell is narrow: how many sessions reported no cost goes on a line under the cost, the list-price estimate
+      // in the tip.
       cell: (t) =>
         spent(t, (s) => {
           const cost = costWords(s.cost, s.unknown);
-          return html`<span title=${cost.tip || nothing}>${cost.value}${cost.rest ? html`<span class="sub">${cost.rest}</span>` : nothing}</span>`;
+          const tip = [cost.tip, listPriceFact(s.listPrice), listPriceTip(s.listPrice)].filter(Boolean).join('\n');
+          return html`<span title=${tip || nothing}>${cost.value}${cost.rest ? html`<span class="sub">${cost.rest}</span>` : nothing}</span>`;
         }),
     },
     {

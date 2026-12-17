@@ -19,7 +19,7 @@ import {
   usageUnknown,
   usageUnknownWords,
 } from '../words/format.js';
-import { costText, costWords } from '../words/cost.js';
+import { costMeaning, costText, costWords, listPriceFact, listPriceTip } from '../words/cost.js';
 import {
   anyWorker,
   attemptLabel,
@@ -233,7 +233,7 @@ export function journalColumns(ctx: JournalColumnsContext): DataColumn<JournalRo
     {
       id: 'cost',
       header: msg('Cost'),
-      tip: msg('Reported by the coding agent'),
+      tip: costMeaning(),
       align: 'end',
       width: '60px',
       cell: (e) => {
@@ -246,14 +246,17 @@ export function journalColumns(ctx: JournalColumnsContext): DataColumn<JournalRo
                     h.model || h.route || '—',
                     credentialLabel(h.credential) || '—',
                     costText(h.cost_usd, h.cost_unknown),
+                    listPriceFact(h.list_price_usd),
                     stopLabel(h.stop),
                   ),
                 )
                 .join('\n')
             : '';
         const cost = costWords(e.cost_usd, e.cost_unknown);
-        const tip = [perHop || msg('Reported by the coding agent'), cost.tip].filter(Boolean).join('\n');
-        // The cell is narrow: how many sessions reported no cost goes on a line under the cost.
+        // The cell is narrow: the list-price estimate goes in the tip, how many sessions reported no cost on a line
+        // under the cost.
+        const listPrice = [listPriceFact(e.list_price_usd), listPriceTip(e.list_price_usd)];
+        const tip = [perHop || costMeaning(), cost.tip, ...listPrice].filter(Boolean).join('\n');
         return cost.rest
           ? html`<span class="cost two" title=${tip}><span>${cost.value}</span><span class="sub">${cost.rest}</span></span>`
           : html`<span class="cost" title=${tip}>${cost.value}</span>`;

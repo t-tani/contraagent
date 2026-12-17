@@ -24,7 +24,7 @@ import { stateCount } from '../words/index.js';
 import { retryTip } from '../words/attempts.js';
 import { correctionTip } from '../words/contract.js';
 import { modelSwitchTip } from '../words/hops.js';
-import { costText, costWords, notReportedPart } from '../words/cost.js';
+import { costMeaning, costText, costWords, listPriceFact, listPriceTip, notReportedPart } from '../words/cost.js';
 
 /**
  * The run's figures, from the journal. Only tries that ran count: a task
@@ -250,9 +250,10 @@ export function unreportedCost(r: RunSpendCap, reported: number, settled: boolea
 
 /**
  * Cost and tokens, when any attempt reported them; the cost tile's value is the cost reported, `not reported` when no
- * session reported one, and how many sessions reported none is a fact under it. It names the kind with the highest cost
- * when `highest`, and, under the run cost limit (`limit`), what the run counted against it first, with what of it no
- * session reported when the run is `settled` (no task runs).
+ * session reported one, and how many sessions reported none is a fact under it, then the list-price estimate of the
+ * sessions on a subscription, never in the value. It names the kind with the highest cost when `highest`, and, under
+ * the run cost limit (`limit`), what the run counted against it first, with what of it no session reported when the
+ * run is `settled` (no task runs).
  */
 function spendTiles(journal: readonly JournalRow[], highest: boolean, limit: RunSpendCap | null | undefined, settled: boolean): StatTile[] {
   const s = spendOf(journal);
@@ -273,7 +274,8 @@ function spendTiles(journal: readonly JournalRow[], highest: boolean, limit: Run
         ...(unreported ? [{ text: notReportedPart(usd(unreported)), tone: limitTone(limit) }] : []),
       ]
     : [];
-  const lines = [...(limit ? [limitLine] : []), ...(cost.rest ? [[cost.rest]] : []), ...topLines];
+  const listPrice = listPriceFact(s.listPrice);
+  const lines = [...(limit ? [limitLine] : []), ...(cost.rest ? [[cost.rest]] : []), ...(listPrice ? [[listPrice]] : []), ...topLines];
   return [
     {
       id: 'cost',
@@ -281,10 +283,11 @@ function spendTiles(journal: readonly JournalRow[], highest: boolean, limit: Run
       value: cost.value,
       sub: lines.length ? lines : [[]],
       tip: facts(
-        msg('Reported by the coding agent'),
+        costMeaning(),
         cost.tip,
         limit ? msg('Run cost limit: the most every agent session of the run may cost together, resumes included (max_run_spend_usd)') : '',
         unreported ? msg('Not reported: agent sessions that ended with no cost reported, each counted at the limit it was given') : '',
+        listPriceTip(s.listPrice),
       ),
     },
     {

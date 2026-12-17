@@ -1,8 +1,15 @@
-// A cost as every view shows it: what the coding agents reported (`cost_usd`, null when
-// none did) and how many agent sessions reported no cost (`cost_unknown`). Such a cost is
-// not known, never 0: with any, the cost shown is a lower bound, and the count stands beside it.
+// A cost as every view shows it: the money the agent sessions were charged, as the coding
+// agents reported it (`cost_usd`, null when none did; 0 for a session on a subscription), and
+// how many agent sessions reported no cost (`cost_unknown`). Such a cost is not known, never 0:
+// with any, the cost shown is a lower bound, and the count stands beside it. The list-price
+// estimate of the sessions on a subscription (`list_price_usd`) is never a cost: it stands
+// apart from it, in words of its own.
 import { msg, str } from '@lit/localize';
 import { facts, usd } from './format.js';
+
+/** What a cost is, for a tooltip: the money charged to the identity, 0 on a subscription. */
+export const costMeaning = (): string =>
+  msg('Money charged to the identity: what the coding agent reports on an API key, 0 on a subscription');
 
 /** The value of a cost no agent session reported. */
 export const notReported = (): string => msg('not reported', { desc: 'A cost: no agent session reported one' });
@@ -45,3 +52,20 @@ export const costFact = (cost: number | null | undefined, unknown: number | null
 
 /** What a cost's `not reported` means, for a tooltip (`costWords`); '' when every session reported a cost. */
 export const costTip = (cost: number | null | undefined, unknown: number | null | undefined = 0): string => costWords(cost, unknown).tip;
+
+/**
+ * A list-price estimate (`list_price_usd`), apart from the cost: `$0.42 at list price`; '' when no session reported
+ * one. What agent sessions on a subscription would cost at the coding agents' list prices: never in the cost.
+ */
+export const listPriceFact = (v: number | null | undefined): string =>
+  v === null || v === undefined
+    ? ''
+    : msg(str`${usd(v)} at list price`, {
+        desc: 'A list-price estimate: what agent sessions on a subscription would cost at list prices, not a cost',
+      });
+
+/** What `at list price` means, for a tooltip; '' when no session reported an estimate. */
+export const listPriceTip = (v: number | null | undefined): string =>
+  v === null || v === undefined
+    ? ''
+    : msg("At list price: what the agent sessions on a subscription would cost at the coding agents' list prices, not part of the cost");

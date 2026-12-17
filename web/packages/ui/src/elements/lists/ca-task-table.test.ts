@@ -121,4 +121,20 @@ describe('ca-task-table', () => {
     expect(byKey(rows, 'prepare-z').dataset['executor']).toBe('agent');
     el.remove();
   });
+
+  it('a task on a subscription shows its cost, and its list-price estimate over both passes in the tooltip', async () => {
+    const flat = [
+      row('prepare-z', 'error', { cost_usd: 0.5 }),
+      row('review-g', 'completed', { cost_usd: 0, list_price_usd: 0.3 }),
+      row('review-g', 'completed', { cost_usd: 0, list_price_usd: 0.12 }),
+    ];
+    const { rows, el } = await table({ journal: flat });
+    const cost = (key: string) => byKey(rows, key).querySelector('[data-col="cost"] span')!;
+    expect(text(cost('review-g'))).toBe('$0');
+    expect(cost('review-g').getAttribute('title')).toBe(
+      "$0.420 at list price\nAt list price: what the agent sessions on a subscription would cost at the coding agents' list prices, not part of the cost",
+    );
+    expect([text(cost('prepare-z')), cost('prepare-z').getAttribute('title')]).toEqual(['$0.500', null]);
+    el.remove();
+  });
 });

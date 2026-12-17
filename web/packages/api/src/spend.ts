@@ -1,7 +1,8 @@
 // What the coding agents spent: tokens and cost, summed per attempt, task, kind
 // and run from the journal. A row without usage or cost (a Python task, a task
 // that never started) adds nothing and is not counted as zero; a launch round
-// that reported no cost is counted apart (`unknown`), never as zero. Pure.
+// that reported no cost is counted apart (`unknown`), never as zero, and so is
+// the list-price estimate of the rounds on a subscription (`listPrice`). Pure.
 import type { JournalRow, ModelUsage } from './types.js';
 
 export interface Spend {
@@ -17,7 +18,9 @@ export interface Spend {
   cost: number | null;
   /** Launch rounds that reported no cost (`cost_unknown`): their cost is not known, and not in `cost`. */
   unknown: number;
-  /** Rows that reported tokens, a cost, or rounds of no cost. */
+  /** USD the rounds on a flat-rate login would cost at the coding agents' list prices (`list_price_usd`), never in `cost`; null when no row reported one. */
+  listPrice: number | null;
+  /** Rows that reported tokens, a cost, rounds of no cost, or a list-price estimate. */
   reported: number;
 }
 
@@ -29,6 +32,7 @@ export const emptySpend = (): Spend => ({
   calls: 0,
   cost: null,
   unknown: 0,
+  listPrice: null,
   reported: 0,
 });
 
@@ -39,7 +43,8 @@ export const totalTokens = (s: Spend): number => s.input + s.output + s.cache_re
 export function addRow(s: Spend, r: JournalRow): Spend {
   const u = r.usage;
   const unknown = r.cost_unknown ?? 0;
-  if (!u && (r.cost_usd === null || r.cost_usd === undefined) && !unknown) return s;
+  const listPrice = r.list_price_usd ?? null;
+  if (!u && (r.cost_usd === null || r.cost_usd === undefined) && !unknown && listPrice === null) return s;
   if (u) {
     s.input += u.input ?? 0;
     s.output += u.output ?? 0;
@@ -49,6 +54,7 @@ export function addRow(s: Spend, r: JournalRow): Spend {
   }
   if (r.cost_usd !== null && r.cost_usd !== undefined) s.cost = (s.cost ?? 0) + r.cost_usd;
   s.unknown += unknown;
+  if (listPrice !== null) s.listPrice = (s.listPrice ?? 0) + listPrice;
   s.reported++;
   return s;
 }

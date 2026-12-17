@@ -30,6 +30,23 @@ describe('ca-run-picker', () => {
     el.remove();
   });
 
+  it("writes a run's list-price estimate after its cost, with what it means in the tooltip", async () => {
+    const el: CaRunPicker = document.createElement('ca-run-picker');
+    Object.assign(el, { runs: [run('docs', { cost_usd: 0, list_price_usd: 0.42 }), run('analyse', { cost_usd: 1.2 })], current: 'docs' });
+    document.body.append(el);
+    await el.updateComplete;
+    const counts = [...el.shadowRoot!.querySelectorAll('.item .sub > span:last-child')];
+    expect(counts.map((c) => c.textContent)).toEqual([
+      '1 of 1 tasks done | took 1m 05s | $0 | $0.420 at list price',
+      '1 of 1 tasks done | took 1m 05s | $1.20',
+    ]);
+    expect(counts[0]!.getAttribute('title')).toBe(
+      "At list price: what the agent sessions on a subscription would cost at the coding agents' list prices, not part of the cost",
+    );
+    expect(counts[1]!.getAttribute('title')).toBe('');
+    el.remove();
+  });
+
   it('leaves Enter, Escape and the arrow keys to an input method while it composes text', async () => {
     const el: CaRunPicker = document.createElement('ca-run-picker');
     Object.assign(el, { runs: [run('docs'), run('analyse')], current: 'docs', open: true });

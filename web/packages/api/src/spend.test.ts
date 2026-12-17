@@ -41,6 +41,14 @@ describe('spend', () => {
     expect(kinds.at(-1)?.id).toBe('c');
   });
 
+  it('sums the list-price estimate apart from the cost, null when no row reported one', () => {
+    const flat = (key: string, listPrice: number): JournalRow => ({ ...row(key, 'c', 0), list_price_usd: listPrice });
+    const s = spendOf([...journal, flat('c-a', 0.3), flat('c-b', 0.12)]);
+    expect(s?.cost).toBeCloseTo(0.06);
+    expect(s?.listPrice).toBeCloseTo(0.42);
+    expect(spendOf(journal)?.listPrice).toBeNull();
+  });
+
   it('groups per task and per kind, most expensive first, with the share of the run', () => {
     expect(spendByTask(journal).map((g) => [g.id, Number(g.spend.cost?.toFixed(2))])).toEqual([
       ['s-a', 0.04],

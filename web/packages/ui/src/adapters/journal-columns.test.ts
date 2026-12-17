@@ -74,7 +74,39 @@ describe('journalColumns', () => {
     );
     expect(cell(rows[1]!).textContent).toBe('not reported');
     expect(cell(rows[2]!).textContent).toBe('$0.250');
-    expect(cell(rows[2]!).getAttribute('title')).toBe('Reported by the coding agent');
+    expect(cell(rows[2]!).getAttribute('title')).toBe(
+      'Money charged to the identity: what the coding agent reports on an API key, 0 on a subscription',
+    );
+  });
+
+  it("writes the list-price estimate in the cost tooltip, the attempt's and each hop's, and the cost alone in the cell", () => {
+    const rows = [
+      row('write-a', {
+        cost_usd: 0.5,
+        list_price_usd: 0.8,
+        hops: [
+          { model: 'opus', credential: 'ambient', cost_usd: 0, list_price_usd: 0.8, stop: 'error' },
+          { model: 'gpt', credential: 'ambient', cost_usd: 0.5, stop: 'completed' },
+        ],
+      }),
+      row('write-b', { cost_usd: 0, list_price_usd: 0.25 }),
+    ];
+    const cost = journalColumns({ run: 'r', outcomes: new Map(), journal: rows, rows }).find((c) => c.id === 'cost')!;
+    const cell = (r: JournalRow) => {
+      const box = document.createElement('div');
+      render(cost.cell(r, 0), box);
+      return box.querySelector('.cost')!;
+    };
+    const tip =
+      "At list price: what the agent sessions on a subscription would cost at the coding agents' list prices, not part of the cost";
+    expect(cell(rows[0]!).textContent).toBe('$0.500');
+    expect(cell(rows[0]!).getAttribute('title')).toBe(
+      `opus | default | $0 | $0.800 at list price | error\ngpt | default | $0.500 | done\n$0.800 at list price\n${tip}`,
+    );
+    expect(cell(rows[1]!).textContent).toBe('$0');
+    expect(cell(rows[1]!).getAttribute('title')).toBe(
+      `Money charged to the identity: what the coding agent reports on an API key, 0 on a subscription\n$0.250 at list price\n${tip}`,
+    );
   });
 
   it('names an identity every attempt shares once, in the header; the rows name it only when they differ', () => {

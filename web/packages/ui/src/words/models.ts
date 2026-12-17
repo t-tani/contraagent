@@ -3,7 +3,7 @@ import type { ModelMeasure, ModelUsage } from '@contraagent/api';
 import { modelTokens } from '@contraagent/api';
 import { msg } from '@lit/localize';
 import { fmtDur, tokenCount } from './format.js';
-import { costText, costTip } from './cost.js';
+import { costMeaning, costText, costTip } from './cost.js';
 
 /** A measure's name: the name of the column it is in, too. */
 export function measureLabel(m: ModelMeasure): string {
@@ -23,7 +23,7 @@ export function measureLabel(m: ModelMeasure): string {
 export function measureTip(m: ModelMeasure): string {
   switch (m) {
     case 'cost':
-      return msg('Reported by the coding agent');
+      return costMeaning();
     case 'tokens':
       return msg('Input, output, cache read and cache write');
     case 'time':

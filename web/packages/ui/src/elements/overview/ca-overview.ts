@@ -230,7 +230,7 @@ export class CaOverview extends LitElement {
         ${
           spendOf(s.journal)
             ? html`<section class="panel enter">
-              <h3 title=${msg('Reported by the coding agents')}>${msg('Tokens and cost by kind')}</h3>
+              <h3 title=${msg('As the coding agents report them; a session on a subscription costs 0')}>${msg('Tokens and cost by kind')}</h3>
               <ca-spend-breakdown .journal=${s.journal}></ca-spend-breakdown>
             </section>`
             : nothing

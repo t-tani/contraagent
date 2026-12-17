@@ -52,7 +52,9 @@ export const trendWords = () => ({
   tokens: msg('Tokens'),
   time: msg('Time'),
   costByDay: msg('Cost by day'),
-  costByDayTip: msg('Reported by the coding agent, on the day each attempt ended'),
+  costByDayTip: msg(
+    'Money charged to the identity, on the day each attempt ended: what the coding agent reports on an API key, 0 on a subscription',
+  ),
   kinds: msg('Kinds'),
   kind: msg('Kind'),
   group: msg('Group'),

@@ -22,7 +22,7 @@ import { html, nothing, type TemplateResult } from 'lit';
 import { pill, type PillSpec } from '@contraagent/elements/primitives';
 import '@contraagent/elements/json-tree/define';
 import { facts, kindUnit, tokenCount } from '../../../words/format.js';
-import { costText, costTip } from '../../../words/cost.js';
+import { costMeaning, costText, costTip } from '../../../words/cost.js';
 import {
   anyWorker,
   attemptLabel,
@@ -217,7 +217,7 @@ function usageTable(c: TaskContext, rows: JournalRow[]) {
     <div class="usage-wrap" data-scroll="x"><table class="usage">
       <tr>
         <th class="l"></th><th>${msg('Input')}</th><th>${msg('Output', { id: 'tokens-output', desc: 'Column: output tokens' })}</th><th>${msg('Cache read')}</th><th>${msg('Cache write')}</th>
-        <th>${msg('API calls')}</th><th title=${msg('Reported by the coding agent')}>${msg('Cost')}</th><th class="l">${msg('Identity')}</th>
+        <th>${msg('API calls')}</th><th title=${costMeaning()}>${msg('Cost')}</th><th class="l">${msg('Identity')}</th>
         ${placed ? html`<th class="l">${msg('Worker')}</th>` : nothing}
         ${
           quota

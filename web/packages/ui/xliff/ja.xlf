@@ -546,10 +546,6 @@
   <source>Cost</source>
   <target>料金</target>
 </trans-unit>
-<trans-unit id="s14bd607323778cb3">
-  <source>Reported by the coding agent</source>
-  <target>コーディングエージェントが報告した値</target>
-</trans-unit>
 <trans-unit id="s78fd8c03f8c967f3">
   <source>Tokens</source>
   <target>トークン</target>
@@ -609,10 +605,6 @@
 <trans-unit id="sf93c7009f950942a">
   <source>Totals</source>
   <target>合計</target>
-</trans-unit>
-<trans-unit id="sb557a3a544242a40">
-  <source>Reported by the coding agents</source>
-  <target>コーディングエージェントが報告した値</target>
 </trans-unit>
 <trans-unit id="s5b91c14a6a040e1e">
   <source>Tokens and cost by kind</source>
@@ -2365,10 +2357,6 @@
   <source>Cost by day</source>
   <target>日ごとの料金</target>
 </trans-unit>
-<trans-unit id="sed053125096b538d">
-  <source>Reported by the coding agent, on the day each attempt ended</source>
-  <target>コーディングエージェントが報告した料金（試行が終わった日に計上）</target>
-</trans-unit>
 <trans-unit id="s535a5e9dfeb308f0">
   <source>Kinds</source>
   <target>種別</target>
@@ -3706,6 +3694,27 @@
   <source>handed as the task read them</source>
   <target>タスクの読み取りで配信</target>
   <note from="lit-localize">A notice a Python task read (contraagent.notices())</note>
+</trans-unit>
+<trans-unit id="s7bde03b45720e187">
+  <source>At list price: what the agent sessions on a subscription would cost at the coding agents' list prices, not part of the cost</source>
+  <target>定価換算: サブスクリプションで動いたセッションをコーディングエージェントの定価で換算した額、料金には含まない</target>
+</trans-unit>
+<trans-unit id="s1b2fc0eb7271fc6b">
+  <source><x id="0" equiv-text="${usd(v)}"/> at list price</source>
+  <note from="lit-localize">A list-price estimate: what agent sessions on a subscription would cost at list prices, not a cost</note>
+  <target>定価換算 <x id="0" equiv-text="${usd(v)}"/></target>
+</trans-unit>
+<trans-unit id="s2a36044e7a4712a9">
+  <source>As the coding agents report them; a session on a subscription costs 0</source>
+  <target>コーディングエージェントが報告した値、サブスクリプションのセッションの料金は 0</target>
+</trans-unit>
+<trans-unit id="s32947e23014d61d6">
+  <source>Money charged to the identity: what the coding agent reports on an API key, 0 on a subscription</source>
+  <target>認証情報に課金された額: API キーではコーディングエージェントが報告した値、サブスクリプションでは 0</target>
+</trans-unit>
+<trans-unit id="sd034e62cbe267a74">
+  <source>Money charged to the identity, on the day each attempt ended: what the coding agent reports on an API key, 0 on a subscription</source>
+  <target>認証情報に課金された額（試行が終わった日に計上）: API キーではコーディングエージェントが報告した値、サブスクリプションでは 0</target>
 </trans-unit>
 </body>
 </file>
