@@ -229,8 +229,8 @@ theorem Reachable.cancel_stopped {cfg : PipelineConfig} {began : PipelineState} 
 
 /-! ## Final across resumes -/
 
-theorem resume_cancels (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appending : Option TaskResult) :
-    (s.resume cfg env appending).cancels.log = s.cancels.log := rfl
+theorem resume_cancels (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appending : Option TaskResult) {taken : Bool} :
+    (s.resume cfg env appending taken).cancels.log = s.cancels.log := rfl
 
 /-- The rows of the cancels log grow: a step appends rows after them, or none. -/
 theorem cancelTask_grows {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (log : CancelsOk cfg s)

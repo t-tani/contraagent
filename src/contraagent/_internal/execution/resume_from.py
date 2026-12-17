@@ -8,16 +8,26 @@ fingerprint (`run.resume_skip`), its output still reading under its output schem
 other task runs, and one the earlier run finished says why it runs again (journal
 `rerun`), as on a resume.
 
-`EarlierRun` reads the earlier run once, as the new run starts: each key's last journal
-row and its place in the journal (the order a resume gives the flow the results of the
-tasks it skips), with the earlier run's lock held, so no process changes it meanwhile;
-one that holds the lock refuses the new run (`RunLocked`). It then copies into the new
-run directory what a resume would find in its own: `out/` (the tasks' output files, and
+`EarlierRun` reads the earlier run once, as the new run starts, with the earlier run's lock
+held, so no process changes it meanwhile; one that holds the lock refuses the new run
+(`RunLocked`). It reads the earlier run's journal as a resume of that run reads it
+(`journal.resume_rows`, the last line ended): the journal of the run it resumed from, if any,
+then its own rows. Of it come each key's last journal row, its place in the journal (the order a
+resume gives the flow the results of the tasks it skips), and the tasks an attempt of which the
+earlier run's end cut (`unfinished_keys`). It then copies into the new run directory what a
+resume would find in its own: those journal rows (`resumed_from.jsonl`, which a resume of the
+new run, and a run that resumes from it, read before the new run's own journal, so every later
+run skips what the earlier run finished, whether or not the new run took it over), the
+in-flight markers of the tasks the earlier run's end cut, without the process (so every later
+run runs them again, and the new run keeps a marker of one it defers), `out/` (the tasks' output files, and
 each file a task fills in as the earlier run left it), `emitted/` (the rows each task
 emitted, so a task the new run skips gives the flow the rows its recorded life emitted,
 in their order, before its result), `notices/` (the notices sent to each task, so that a
 person's notices stay in force for a task the new run runs again, as on a resume),
-`pipeline/` (the pipeline logs and documents), `definitions/`, `arrivals.jsonl` (the order
+`pipeline/` (the pipeline logs and documents), `definitions/`, `spend.jsonl` (what every launch
+of the earlier run reserved and cost, the runs it resumed from included, which the new run's run
+spend cap counts with what its own launches spend, as a resume counts what the earlier invocations
+spent), `arrivals.jsonl` (the order
 in which each `Arrivals` of the flow code gave its items, which the new run follows while the
 items come from tasks it skips), `cancels.jsonl` (the tasks the earlier run cancelled, which
 the new run cancels as they are queued) and `deadlines.jsonl` (the time of each deadline the
@@ -28,13 +38,15 @@ cut short is ended, as a resume ends its own (`runs.emitted.end_line`, `runs.not
 and a copied notices log whose life the earlier run left open is
 closed (`runs.notices.close`), as a resume closes its own: a notice of flow code is handed
 only in the invocation that sent it. As the flow is given the result of a task it skips
-(`take_over`), the task's contract record and call file are copied too, their paths into
+(`take_records`), the task's contract record and call file are copied too, their paths into
 the earlier run directory made paths into the new one, and the new journal gets a row
-for it: stop `skipped`, the fingerprint and its parts, the life of its emitted rows
+for it, in the invocation that gives the result, the first or a resume of the new run
+(`untaken`): stop `skipped`, the fingerprint and its parts, the life of its emitted rows
 (`emitted_life`) and the id of the attempt (`attempt_id`) of the earlier run's row, and
-`resumed_from`, the earlier run's id. So the new run holds every record of the work it took
-over, and a resume of it, or a run that resumes from it, skips that work again, and follows the
-order an `Arrivals` of the earlier run recorded while its items are of the attempts it took over.
+`resumed_from`, the earlier run's id: the monitor's record of the work the new run took over,
+which a resume of the new run passes over for the row it copied. So a resume of the new run, or
+a run that resumes from it, skips what the earlier run finished, and follows the order an
+`Arrivals` of the earlier run recorded while its items are of the attempts it took over.
 
 The earlier run may be of any run format this release reads (`layout.FORMATS`); the new run is
 of `layout.FORMAT`, so each file of a task or of a kind that it copies or takes over takes the
@@ -68,16 +80,17 @@ from pathlib import Path
 from typing import Any
 
 from contraagent._internal.errors import ContraagentError
-from contraagent._internal.execution.journal import unfinished_keys, unread_warnings
+from contraagent._internal.execution.journal import last_rows, own_rows, places, unfinished_keys, unread_warnings, without_process
 from contraagent._internal.platform.locks import locks
 from contraagent._internal.runs import emitted, layout, notices
 from contraagent._internal.runs.files import end_line, read_document, read_log, write_document
+from contraagent._internal.runs.source import parse_info
 from contraagent._internal.runs.times import parse_iso
 
 #: The folders copied into the new run directory as it starts.
 COPIED = (layout.OUT, layout.EMITTED, layout.NOTICES, layout.PIPELINE, layout.DEFINITIONS)
 #: The logs copied into the new run directory as it starts.
-COPIED_LOGS = (layout.ARRIVALS, layout.CANCELS, layout.DEADLINES)
+COPIED_LOGS = (layout.SPEND, layout.ARRIVALS, layout.CANCELS, layout.DEADLINES)
 #: The folders of a task's own documents, copied as the flow is given its result.
 TAKEN_OVER = (layout.CONTRACTS, layout.CALLS)
 #: The folders whose files of a task (`file_name(key)`) a new run reads by their names
@@ -108,26 +121,30 @@ class EarlierRun:
         self._lock_fd = self._hold(Path(runs_dir) / f"{run_id}.lock")
         journal = self.dir / layout.JOURNAL
         try:
-            log = read_log(journal)
+            log = read_log(journal, ended=True)
+            #: The journal rows a resume of the earlier run reads (`journal.resume_rows`): what
+            #: the new run copies, and what every later run reads before its own.
+            self.rows: list[dict[str, Any]] = read_log(self.dir / layout.RESUMED_FROM).rows + own_rows(log)
             #: The tasks an attempt of which began in the earlier run and did not finish.
-            self.unfinished: frozenset[str] = unfinished_keys(self.dir, log.rows, self.format)
+            self.unfinished: frozenset[str] = unfinished_keys(self.dir, self.rows, self.format)
             #: Each file of a task or a kind that the new run reads, by its layout name in the
             #: earlier run, with its layout name in the new one: of an earlier run format, the
             #: names this release gives (`_renamed`); empty when the formats agree.
             self.renamed: dict[str, str] = self._renamed(log.rows) if self.format != layout.FORMAT else {}
         except OSError as exc:
             self.release()
-            raise EarlierRunError(f"cannot read {journal.as_posix()} ({type(exc).__name__}: {exc}): resume from it when it reads") from exc
+            raise EarlierRunError(
+                f"cannot read the journal of {self.dir.as_posix()} ({type(exc).__name__}: {exc}): resume from it when it reads"
+            ) from exc
         except BaseException:
             self.release()
             raise
         #: A warning line for each line of its journal that does not read.
         self.warnings: list[str] = unread_warnings(journal, log)
-        rows = log.rows
         #: Each key's last journal row: what the new run compares a task with.
-        self.last_rows: dict[str, dict[str, Any]] = {r["key"]: r for r in rows if r.get("key")}
+        self.last_rows: dict[str, dict[str, Any]] = last_rows(self.rows)
         #: Each key's place in the journal: the order the flow is given the skipped tasks' results.
-        self.places: dict[str, int] = {r["key"]: i for i, r in enumerate(rows) if r.get("key")}
+        self.places: dict[str, int] = places(self.rows)
 
     def _info(self) -> Mapping[str, Any]:
         try:
@@ -209,11 +226,22 @@ class EarlierRun:
         return {"run_id": self.run_id, "run_uid": self.run_uid}
 
     def copy_into(self, run_dir: Path) -> None:
-        """Copy the earlier run's `COPIED` folders and `COPIED_LOGS` into `run_dir`, then let go
-        of its lock. A document that names a path in the earlier run directory names it in
-        `run_dir`, the cut last line of a copied log is ended, and each notices log's current
-        life is closed."""
+        """Copy the earlier run's journal rows (`resumed_from.jsonl`), the in-flight markers of
+        its `unfinished` tasks without their process, its `COPIED` folders and its `COPIED_LOGS`
+        into `run_dir`, then let go of its lock. A document that names a path in the earlier run
+        directory names it in `run_dir`, the cut last line of a copied log is ended, and each
+        notices log's current life is closed."""
         try:
+            write_document(
+                run_dir / layout.RESUMED_FROM, "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in self.rows), fsync=True
+            )
+            for key in sorted(self.unfinished):
+                source = self.dir / layout.task_entry(layout.INFLIGHT, key, self.format)
+                marker = run_dir / layout.task_entry(layout.INFLIGHT, key)
+                if source.is_file():
+                    marker.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(source, marker)
+                    without_process(marker)
             for folder in COPIED:
                 source = self.dir / folder
                 if source.is_dir():
@@ -235,27 +263,56 @@ class EarlierRun:
         finally:
             self.release()
 
-    def take_over(self, key: str, run_dir: Path) -> dict[str, Any] | None:
-        """Copy the contract record and the call file of task `key` into `run_dir`; its
-        last journal row in the earlier run, or None for a key the earlier run has none of."""
-        for folder in TAKEN_OVER:
-            name = layout.task_entry(folder, key, self.format)
-            if (self.dir / name).is_file():
-                self._moved(self.dir / name, run_dir / self.renamed.get(name, name), run_dir)
-        return self.last_rows.get(key)
-
     def _moved(self, source: Path, target: Path, run_dir: Path) -> None:
-        """Write the JSON document `source` to `target` with each path into the earlier run
-        directory made the same path into `run_dir`; one that does not read is copied as it is."""
-        text = read_document(source)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            doc = json.loads(text)
-        except ValueError:
-            write_document(target, text)
-            return
-        prefixes = _prefixes(self.dir, run_dir)
-        write_document(target, json.dumps(_repath(doc, prefixes), ensure_ascii=False))
+        _moved(self.dir, source, target, run_dir)
+
+
+def resumed_from(run_dir: Path) -> str:
+    """The id of the run that the run in `run_dir` resumes from (`run.json` `resumed_from`); ''
+    for a run that resumes from none, and for a `run.json` that does not read."""
+    try:
+        info = json.loads(read_document(run_dir / layout.RUN_INFO))
+    except (OSError, ValueError):
+        return ""
+    earlier = info.get("resumed_from") if isinstance(info, dict) else None
+    return str(earlier.get("run_id") or "") if isinstance(earlier, dict) else ""
+
+
+def untaken(run_dir: Path) -> dict[str, dict[str, Any]]:
+    """Of the run in `run_dir`, each key's last row in its copy of the journal of the run it
+    resumes from (`resumed_from.jsonl`) of which its own journal holds no row: a task it neither
+    ran nor took over yet. Empty for a run that resumes from none. `OSError` when a journal
+    cannot be read."""
+    own = {row.get("key") for row in read_log(run_dir / layout.JOURNAL).rows}
+    return {key: row for key, row in last_rows(read_log(run_dir / layout.RESUMED_FROM).rows).items() if key not in own}
+
+
+def take_records(earlier_dir: Path, key: str, run_dir: Path) -> None:
+    """Copy the contract record and the call file of task `key` that the run in `earlier_dir`
+    holds into `run_dir`, each path into `earlier_dir` made the same path into `run_dir`. The
+    earlier run names them by its own run format (`layout.read_format`), the new run by the names
+    this release gives them. Of run format 1, a file named by `key` is the task's alone: the new
+    run refused the earlier run as it started when files of two keys shared a name (`EarlierRun`).
+    `OSError` when the earlier run's `run.json` cannot be read."""
+    format = layout.read_format(parse_info(read_document(earlier_dir / layout.RUN_INFO)))
+    for folder in TAKEN_OVER:
+        name = layout.task_entry(folder, key, format)
+        if (earlier_dir / name).is_file():
+            _moved(earlier_dir, earlier_dir / name, run_dir / layout.task_entry(folder, key), run_dir)
+
+
+def _moved(earlier_dir: Path, source: Path, target: Path, run_dir: Path) -> None:
+    """Write the JSON document `source` to `target` with each path into `earlier_dir` made the
+    same path into `run_dir`; one that does not read is copied as it is."""
+    text = read_document(source)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        write_document(target, text)
+        return
+    prefixes = _prefixes(earlier_dir, run_dir)
+    write_document(target, json.dumps(_repath(doc, prefixes), ensure_ascii=False))
 
 
 def _prefixes(old: Path, new: Path) -> list[tuple[str, str]]:

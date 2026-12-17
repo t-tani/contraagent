@@ -469,7 +469,7 @@ theorem ArrivalsKept.driveKeeps {cfg : PipelineConfig} {s : PipelineState} (h : 
   h.drive env (keeps.recorded _ _) keeps.rowsStep made
 
 theorem resume_arrivalsKept (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState)
-    (appending : Option TaskResult) : ArrivalsKept cfg (s.resume cfg env appending) := by
+    (appending : Option TaskResult) {taken : Bool} : ArrivalsKept cfg (s.resume cfg env appending taken) := by
   refine ⟨Log.endLine_tail _, ?_, (fun a mem => nomatch mem), (fun a mem => nomatch mem), (fun _ mem => nomatch mem),
     List.nodup_nil, Log.endLine_tail _⟩
   show (s.arrivalsRead cfg env).rows cfg.arrivalsFormat = (s.arrivalsRead cfg env).rows cfg.arrivalsFormat ++ []
@@ -615,7 +615,7 @@ theorem Reachable.records_began {cfg : PipelineConfig} {began : PipelineState} {
     {s : PipelineState} (h : Reachable cfg began ids s) :
     s.records = began.records ∧ began.records = began.arrivals.rows cfg.arrivalsFormat := by
   refine ⟨h.arrivals_began.1, ?_⟩
-  rcases h.began_resumed with rfl | ⟨_, _, ended, env, appending, _, _, _, rfl⟩
+  rcases h.began_resumed with rfl | ⟨_, _, ended, env, appending, _, _, _, _, rfl⟩
   · rfl
   · rfl
 
@@ -886,8 +886,8 @@ theorem Reachable.record_lost {cfg : PipelineConfig} {began : PipelineState} {id
 as it ended when every byte of it reached the disk; a row that did not is a line the reader cannot
 read, and changes the record as a row the run lost does: the resume reads the rows before it. -/
 theorem Reachable.resume_records {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
-    {s : PipelineState} (h : Reachable cfg began ids s) (env : PipelineEnv) (appending : Option TaskResult) :
-    (s.resume cfg env appending).records = s.arrivals.rows cfg.arrivalsFormat
+    {s : PipelineState} (h : Reachable cfg began ids s) (env : PipelineEnv) (appending : Option TaskResult) {taken : Bool} :
+    (s.resume cfg env appending taken).records = s.arrivals.rows cfg.arrivalsFormat
       ++ match env.arrivalsCut with
         | some (row, written) => if (cfg.arrivalsFormat.render row).length ≤ written then [row] else []
         | none => [] := by
@@ -1598,9 +1598,9 @@ theorem Reachable.outcomes_given {cfg : PipelineConfig} {began : PipelineState} 
   have within := h.outcomeWaits.within
   induction h with
   | start => intro i note held; simp [initial] at held
-  | @resume _ _ s env appending _ _ _ _ =>
+  | @resume _ _ s taken env appending _ _ _ _ =>
     intro i note held
-    have none : (s.resume cfg env appending).notes = [] := rfl
+    have none : (s.resume cfg env appending taken).notes = [] := rfl
     rw [none] at held
     cases held
   | @called _ _ s env call decl unit asked after node reached made _ ih =>
@@ -1915,7 +1915,7 @@ theorem Reachable.outcomesSourced {cfg : PipelineConfig} {began : PipelineState}
     (h : Reachable cfg began ids s) : OutcomesSourced s := by
   induction h with
   | start => intro a mem; cases mem
-  | @resume _ _ s env appending _ _ _ _ => intro a mem; cases mem
+  | @resume _ _ s taken env appending _ _ _ _ => intro a mem; cases mem
   | @called _ _ s env call decl unit asked after node reached made _ ih =>
     rw [taskCall_called made]
     have w := reached.outcomeWaits.within

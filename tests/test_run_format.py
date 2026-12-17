@@ -239,7 +239,7 @@ def test_the_fixture_of_format_1_is_resumed_from_under_this_format_s_names(tmp_p
     names. Two keys whose names differ only in case share a file on macOS and Windows, and a
     file whose name no key has is of no task: either refuses the run, naming the file."""
     from contraagent import EarlierRunError
-    from contraagent._internal.execution.resume_from import EarlierRun
+    from contraagent._internal.execution.resume_from import EarlierRun, take_records
 
     runs = _runs(tmp_path, 1)
     earlier = EarlierRun(runs, "review")
@@ -252,7 +252,7 @@ def test_the_fixture_of_format_1_is_resumed_from_under_this_format_s_names(tmp_p
         new.mkdir()
         earlier.copy_into(new)
         assert (new / "out" / "fetch" / "alpha.json").is_file()
-        earlier.take_over("python:fetch-alpha", new)
+        take_records(earlier.dir, "python:fetch-alpha", new)
         assert (new / layout.task_entry(layout.CONTRACTS, "python:fetch-alpha")).is_file()
     finally:
         earlier.release()

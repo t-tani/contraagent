@@ -207,6 +207,21 @@ every invocation of the run. It begins a new queue, a new driver and a new graph
 builds again, and closes every notices log, before anything is queued. A journal that cannot be
 read stops the run (`Journal.read`, `foundRows`): no invocation begins.
 
+A resume may begin a new run that resumes from this one instead (`resume_from`, `EarlierRun`): the
+same resume, `taken`. The new run takes over the records of this one, each as a resume of it would
+read it (`Promises.taken_over`): it copies the journal's rows (`resumed_from.jsonl`), the markers of
+the keys whose attempts the end cut, without the process, the notices logs, the emitted rows logs,
+the spend log, the arrivals log, the cancels log and the deadlines log, and begins with them as the
+resume begins: the run spend cap counts what every run of the chain spent. It differs in one thing:
+it records no row of the cut attempts of cancelled tasks (`cutCancels`). Such a task is one whose
+attempt the end cut, so it runs again, and the cancels log cancels it as it is queued.
+The description holds the copy of the journal's rows as the new run's journal, before the rows the
+new run appends, as every reader of it reads them (`journal.resume_rows`); the row the new run
+writes of a task it takes over, as the driver gives flow code its result (`resumed_from`), is the
+monitor's, which no resume reads, and is left out. A chain of runs, each of which resumes from the
+one before, is so a chain of invocations (`Invocations`), and every theorem of an invocation holds
+in each run of the chain.
+
 Flow code makes a deadline in a flow call (`deadline`, `contraagent.deadline`): its time is that
 the rows of the deadlines read as the invocation began hold for the flow call and its number
 (`deadlineRecords`, `deadlineOf`), else the clock's reading and the seconds, and then the run appends
@@ -275,10 +290,11 @@ send (`notify` makes them one change); the poll of a pass as one call (it is sev
 answer came (`Execution/Runner.lean`'s `RetryConfig.continued`); which round of which
 launch a reservation and a settle belong to, and the wait of a reservation that does not fit
 (`Execution/Runner.lean` describes the rounds; here a reservation and a settle are steps of a
-task that runs, and a wait changes nothing); a resume given another run spend cap (the
-description holds one cap for the run); what the run's teardown does beyond its steps, which
-closes every notices log; and a run that resumes from another (`resume_from`). `lean/README.md`
-("What stays outside the proofs") says why none of these changes a theorem.
+task that runs, and a wait changes nothing); a resume, or a run that resumes from another, given
+another run spend cap (the description holds one cap for a chain of runs); what the run's teardown does beyond its steps, which
+closes every notices log; and the journal row of a task a run that resumes from another takes over,
+which no resume reads. `lean/README.md` ("What stays outside the proofs") says why none of these
+changes a theorem.
 -/
 
 namespace Contraagent
@@ -402,7 +418,8 @@ before it holds the tasks and the cancels for the queue (`FlowDriverState.attach
 each task call made in the current invocation, the latest first (`Graph.task_of`), which the driver
 gives the queue as the run attaches it (`FlowDriver._outbox`). `notices`, `emitted`: each key's notices log,
 `notices/<key>.jsonl`, and emitted rows log (`Log`). `journal`: the journal's log,
-`journal.jsonl`. `inflight`: the in-flight markers, `inflight/<key>.json`, each with its key and
+`journal.jsonl`, and of a run that resumes from another, the rows of its copy of that run's journal
+first (`resumed_from.jsonl`, `resume`). `inflight`: the in-flight markers, `inflight/<key>.json`, each with its key and
 how many rows the journal read as its task started (`journal_rows`). The run's own wiring:
 `failed`, the results of the current invocation whose journal row could not be written, each
 its task's key and the place the task's marker held then, the rows the journal read as the
@@ -1275,6 +1292,12 @@ def resumeCut (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (ap
     (s.journal.append (appending.map fun r => cfg.format.render (s.rowOf cfg env r)).toList env.written).endLine
   s.cutCancels cfg (unfinishedKeys (journalRows cfg.format journal) (markersRead env (journalRows cfg.format journal) s.inflight))
 
+/-- The cut attempts of cancelled tasks a resume records (`resumeCut`); none, of the first invocation of
+a new run that resumes from the run (`taken`): it records no row of them, and runs each again. -/
+def cutsOf (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (appending : Option TaskResult)
+    (taken : Bool) : List QueueEntry :=
+  if taken then [] else s.resumeCut cfg env appending
+
 /-- The run as a resume reads its notices logs, before it closes them: each log's line with no end
 ended. A resume records the cut attempt of a cancelled task from the key's notices log as it reads
 it, the row of a cut append of the log included (`cutRowOf`). -/
@@ -1293,7 +1316,9 @@ def cutRowOf (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (e :
 def resumedLog (cfg : PipelineConfig) (closes : Bool) (log : Log) : Log :=
   if closes then log.endLine.changeRows cfg.emittedFormat Emitted.finish else log.endLine
 
-/-- A new invocation of the run (`resume=True`), after the earlier one ended. `appending`: the
+/-- A new invocation of the run (`resume=True`), after the earlier one ended; with `taken`, the first
+invocation of a new run that resumes from this one (`resume_from`), which begins as the resume
+does but for the cut attempts of cancelled tasks, of which it records no row. `appending`: the
 result of an attempt of a running task whose journal row the run was appending as the earlier
 invocation ended, of which `env.written` bytes reached the disk; `none` when it ended between two
 appends. The run may have been appending a row to notices logs and to emitted rows logs too, of
@@ -1311,11 +1336,11 @@ arrivals log, of which the bytes `env.arrivalsCut` names of the row under way re
 new queue and a new driver, which the run attaches later (`attach`); a new graph and no task made; no attempt whose row could not be written;
 each key's place in the journal and each key's last journal row; nothing polled; no notice of flow
 code and no row of a notices log read; and every notices log closed, before anything is queued. -/
-def resume (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appending : Option TaskResult) :
-    PipelineState :=
+def resume (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appending : Option TaskResult)
+    (taken : Bool := false) : PipelineState :=
   let journal :=
     (s.journal.append (appending.map fun r => cfg.format.render (s.rowOf cfg env r)).toList env.written).endLine
-  let cut := s.resumeCut cfg env appending
+  let cut := s.cutsOf cfg env appending taken
   let journal := journal.changeRows cfg.format fun rows =>
     rows ++ cut.map (s.cutRowOf cfg env)
   let rows := journalRows cfg.format journal

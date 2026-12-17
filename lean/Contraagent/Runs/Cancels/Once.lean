@@ -237,6 +237,20 @@ theorem reasonOf_kept_flow {began : Nat} {rows : List CancelRow} {key : String}
       simpa using flow
     exact reasonOf_kept_of_flow _ key rest
 
+/-- A cancel of flow code's in force stays of cause `flow` as the next invocation begins. -/
+theorem causeOf_kept_flow {began : Nat} {rows : List CancelRow} {key : String}
+    (flow : causeOf (inForce began rows) key = some .flow) : causeOf (kept rows) key = some .flow := by
+  rcases causeOf_kept rows key with none_ | kept_
+  · have same := reasonOf_kept_flow flow
+    unfold causeOf at none_ flow
+    unfold reasonOf at same
+    simp only [Option.map_eq_none_iff] at none_
+    rw [none_] at same
+    cases found : (inForce began rows).find? (·.key == key) with
+    | none => rw [found] at flow; cases flow
+    | some row => rw [found] at same; cases same
+  · exact kept_
+
 /-- A cancel that a result a resume redoes led to is in force no more as the next invocation begins:
 when the first row in force of the key is of cause `redone`, and the rows in force hold one row of a
 key at most. -/

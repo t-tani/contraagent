@@ -348,6 +348,7 @@ def test_each_round_reserves_before_it_launches_runs_under_its_reservation_and_i
     assert Monitor(ws / "runs").plan(f"spend-{agent}")["run_spend"] == {
         "max_run_spend_usd": CAP,
         "spent_usd": pytest.approx(total, abs=1e-6),
+        "unknown_usd": pytest.approx(sum(row["charged"] for row in spend[1::2] if row.get("unknown")), abs=1e-6),
     }
     print(f"\n  {agent}: {len(spend) // 2} rounds, reserved {dict(reserved)}, charged {dict(charged)}, run spent {total:.6f} USD")
 
@@ -381,6 +382,41 @@ def test_once_the_run_spent_its_cap_the_tasks_after_are_deferred(ws, runs, agent
 
 def _resumer(ws: Path) -> str | None:
     return next((a for a in PRICED if a in AGENTS and metered(ws, a) and not zero_cost(ws, a)), None)
+
+
+def test_a_run_resumed_from_another_counts_what_it_spent_and_a_larger_cap_runs_the_deferred_tasks(ws, runs):
+    """A run that resumes from the spent run, under the same cap, finds the chain spent it out and
+    launches nothing; a run that resumes from that one under a larger cap runs the deferred tasks,
+    and counts the first run's spend with its own, once."""
+    agent = _resumer(ws)
+    if agent is None:
+        pytest.skip("no coding agent whose route is metered and reports a cost is in CONTRAAGENT_LIVE_AGENTS")
+    first = spent_run(ws, runs, agent)
+    k = keys(agent)
+    late = [u for u in UNITS if first["report"].value[u] == "deferred"]
+    assert late, first["report"].value
+    spent = first["report"].summary["run_spent_usd"]
+    note, count = kinds(ws, agent)
+    same = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, log=print, max_run_spend_usd=CAP)
+    held = same.run(three, note, count, run_id=f"spend-{agent}-held", resume_from=f"spend-{agent}")
+    assert held.summary["deferred"] == [k[u] for u in late], held.summary
+    assert held.summary["run_spent_usd"] == pytest.approx(spent, abs=1e-6)
+    assert lines(held.run_dir / layout.SPEND) == first["spend"]  # it launched nothing
+    larger = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, log=print, max_run_spend_usd=RESUME_CAP)
+    more = larger.run(three, note, count, run_id=f"spend-{agent}-more", resume_from=f"spend-{agent}-held")
+    spend = lines(more.run_dir / layout.SPEND)
+    print(f"\n  {agent} resumed from: ends={more.value} summary run_spent_usd={more.summary['run_spent_usd']}")
+    assert spend[: len(first["spend"])] == first["spend"]  # the chain's spend log, then its own rounds
+    assert more.summary["deferred"] == [] and more.summary["max_run_spend_usd"] == RESUME_CAP
+    for u in late:
+        assert more.results[k[u]].stop != "deferred", more.value
+    for u in UNITS:
+        if first["report"].value[u] == "completed":
+            assert more.results[k[u]].stop == "skipped"
+    total = sum(row["charged"] for row in spend if "charged" in row)
+    own = sum(row["charged"] for row in spend[len(first["spend"]) :] if "charged" in row)
+    assert more.summary["run_spent_usd"] == pytest.approx(total, abs=1e-6) == pytest.approx(spent + own, abs=1e-6)
+    assert Monitor(ws / "runs").plan(f"spend-{agent}-more")["run_spend"]["spent_usd"] == pytest.approx(total, abs=1e-6)
 
 
 def test_a_resume_with_a_larger_cap_runs_the_deferred_tasks(ws, runs):

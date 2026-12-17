@@ -931,12 +931,13 @@ class Monitor:
 
     def _run_spend(self, run: str) -> dict[str, Any]:
         """`run_spend`: the run spend cap of the run's latest invocation (`run.json`) and what
-        every launch of the run spent (`spend.jsonl`), when the run has a cap."""
+        every launch of the run spent, the runs it resumes from included, and of it what the
+        rounds whose cost was not known were counted at (`spend.jsonl`), when the run has a cap."""
         cap = (self.source.info(run) or {}).get("max_run_spend_usd")
         if not is_spend_cap(cap):
             return {}
-        spent = spend_log.parse(self.source.lines(run, layout.SPEND)[0]).spent
-        return {"run_spend": {"max_run_spend_usd": cap, "spent_usd": round(spent, 6)}}
+        found = spend_log.parse(self.source.lines(run, layout.SPEND)[0])
+        return {"run_spend": {"max_run_spend_usd": cap, "spent_usd": round(found.spent, 6), "unknown_usd": round(found.unknown, 6)}}
 
     def _quota(self, run: str) -> dict[str, Any]:
         """The run's quota caps and rule (`run.json`), and each credential's rests

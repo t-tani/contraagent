@@ -1094,12 +1094,12 @@ where
 
 /-- The rows a resume reads of a notices log that it holds: those of the log, the row of the
 cut append of the log that it reads, and the end of the life. -/
-theorem resume_noticesOf_entry (cfg : PipelineConfig) (env : PipelineEnv) (appending : Option TaskResult)
+theorem resume_noticesOf_entry (cfg : PipelineConfig) (env : PipelineEnv) (appending : Option TaskResult) {taken : Bool}
     (s : PipelineState) {key : Key} (ended : (s.noticesLog key).tail = []) (nodup : (env.noticesCut.map (·.1)).Nodup)
-    (entry : ((s.resume cfg env appending).notices.lookup key).isSome = true) :
-    (s.resume cfg env appending).noticesOf cfg key
+    (entry : ((s.resume cfg env appending taken).notices.lookup key).isSome = true) :
+    (s.resume cfg env appending taken).noticesOf cfg key
       = Notices.close (s.noticesOf cfg key ++ cutRow cfg.noticeFormat env.noticesCut key) := by
-  have lookup : (s.resume cfg env appending).notices.lookup key
+  have lookup : (s.resume cfg env appending taken).notices.lookup key
       = ((cutLogs cfg.noticeFormat s.notices env.noticesCut).lookup key).map
           fun log => log.endLine.changeRows cfg.noticeFormat Notices.close := by
     show (((cutLogs cfg.noticeFormat s.notices env.noticesCut).map fun entry =>
@@ -1112,7 +1112,7 @@ theorem resume_noticesOf_entry (cfg : PipelineConfig) (env : PipelineEnv) (appen
   | some cutLog =>
     have is : cutLog = logOf (cutLogs cfg.noticeFormat s.notices env.noticesCut) key := by
       unfold logOf; rw [found]; rfl
-    have log : (s.resume cfg env appending).noticesLog key = cutLog.endLine.changeRows cfg.noticeFormat Notices.close := by
+    have log : (s.resume cfg env appending taken).noticesLog key = cutLog.endLine.changeRows cfg.noticeFormat Notices.close := by
       unfold noticesLog logOf
       rw [lookup, found]
       rfl
@@ -1121,9 +1121,9 @@ theorem resume_noticesOf_entry (cfg : PipelineConfig) (env : PipelineEnv) (appen
       cutLogs_rows cfg.noticeFormat (noticeRow_nonempty cfg.noticeFormat) _ _ nodup key ended]
     rfl
 
-theorem resume_logged (cfg : PipelineConfig) (env : PipelineEnv) (appending : Option TaskResult)
+theorem resume_logged (cfg : PipelineConfig) (env : PipelineEnv) (appending : Option TaskResult) {taken : Bool}
     (s : PipelineState) {key : Key} (had : (s.notices.lookup key).isSome = true) :
-    ((s.resume cfg env appending).notices.lookup key).isSome = true := by
+    ((s.resume cfg env appending taken).notices.lookup key).isSome = true := by
   show (((cutLogs cfg.noticeFormat s.notices env.noticesCut).map fun entry =>
     (entry.1, entry.2.endLine.changeRows cfg.noticeFormat Notices.close)).lookup key).isSome = true
   rw [lookup_map_snd _ (fun log : Log => log.endLine.changeRows cfg.noticeFormat Notices.close)]
@@ -1134,10 +1134,10 @@ theorem resume_logged (cfg : PipelineConfig) (env : PipelineEnv) (appending : Op
     rw [none] at had
     cases had
 
-theorem resume_noticesOf_logged (cfg : PipelineConfig) (env : PipelineEnv) (appending : Option TaskResult)
+theorem resume_noticesOf_logged (cfg : PipelineConfig) (env : PipelineEnv) (appending : Option TaskResult) {taken : Bool}
     (s : PipelineState) {key : Key} (ended : (s.noticesLog key).tail = []) (nodup : (env.noticesCut.map (·.1)).Nodup)
     (logged : (s.notices.lookup key).isSome = true) :
-    (s.resume cfg env appending).noticesOf cfg key
+    (s.resume cfg env appending taken).noticesOf cfg key
       = Notices.close (s.noticesOf cfg key ++ cutRow cfg.noticeFormat env.noticesCut key) :=
   resume_noticesOf_entry cfg env appending s ended nodup (resume_logged cfg env appending s logged)
 
@@ -1218,12 +1218,12 @@ theorem cutRow_handedAfter {cfg : PipelineConfig} {env : PipelineEnv} {appending
 /-- A resume keeps what `KeptRow` says of a row: it reads the row of a cut append of the key's
 notices log when every byte of it reached the disk, closes every notices log, and the queue of
 the next invocation holds nothing. -/
-theorem KeptRow.resume {cfg : PipelineConfig} {env : PipelineEnv} {appending : Option TaskResult}
+theorem KeptRow.resume {cfg : PipelineConfig} {env : PipelineEnv} {appending : Option TaskResult} {taken : Bool}
     {s : PipelineState} {R : JournalRow} (h : KeptRow cfg s R) (ended : s.LogsEnded)
     (cut : s.CutWrites cfg env appending)
     (oneId : ∀ e ∈ s.queue.queued ++ s.queue.running, ∀ task, QueueEvent.queued task ∈ s.queue.log →
       task.key = e.task.key → task.id = e.task.id) :
-    KeptRow cfg (s.resume cfg env appending) R := by
+    KeptRow cfg (s.resume cfg env appending taken) R := by
   obtain ⟨logged, N, X, recorded, notices, kept⟩ := h
   refine ⟨resume_logged cfg env appending s logged, ?_⟩
   rw [resume_noticesOf_logged cfg env appending s (ended.1 R.key) cut.1 logged, notices]
@@ -1242,11 +1242,11 @@ recorded from the key's notices log as it was, which the resume closes, after th
 append of that log that it reads, which hands nothing. -/
 theorem KeptLife.resume {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s)
     (logged : QueuedLogged s) (reached : Contraagent.Reachable cfg.queue s.queue) (env : PipelineEnv)
-    (appending : Option TaskResult) (running : ∀ r, appending = some r → ∃ e ∈ s.queue.running, r.task = e.task)
+    (appending : Option TaskResult) {taken : Bool} (running : ∀ r, appending = some r → ∃ e ∈ s.queue.running, r.task = e.task)
     (cut : s.CutWrites cfg env appending)
     (oneId : ∀ e ∈ s.queue.queued ++ s.queue.running, ∀ task, QueueEvent.queued task ∈ s.queue.log →
       task.key = e.task.key → task.id = e.task.id) :
-    KeptLife cfg (s.resume cfg env appending) ∧ QueuedLogged (s.resume cfg env appending) := by
+    KeptLife cfg (s.resume cfg env appending taken) ∧ QueuedLogged (s.resume cfg env appending taken) := by
   refine ⟨?_, fun _ mem => by cases mem⟩
   obtain ⟨ended, handed, journal, kept⟩ := h
   have before : Log.Reachable ((s.journal.append ((appending.map fun r => cfg.format.render (s.rowOf cfg env r)).toList)
@@ -1259,24 +1259,24 @@ theorem KeptLife.resume {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife
     obtain ⟨row, _, rfl⟩ := List.mem_map.mp held
     exact cfg.format.plain row
   -- The rows of the cut attempts of cancelled tasks the resume appends after them, whole.
-  have written : Log.Reachable (s.resume cfg env appending).journal
+  have written : Log.Reachable (s.resume cfg env appending taken).journal
       ((handed ++ (appending.map fun r => s.rowOf cfg env r).toList
-        ++ (s.resumeCut cfg env appending).map (s.cutRowOf cfg env)).map cfg.format.render) := by
+        ++ (s.cutsOf cfg env appending taken).map (s.cutRowOf cfg env)).map cfg.format.render) := by
     show Log.Reachable (Log.changeRows cfg.format _ fun rows =>
-      rows ++ (s.resumeCut cfg env appending).map (s.cutRowOf cfg env)) _
+      rows ++ (s.cutsOf cfg env appending taken).map (s.cutRowOf cfg env)) _
     unfold Log.changeRows
     dsimp only
     rw [List.drop_left, List.map_append]
     exact before.append _ _ (cfg.format.plain_each _)
   refine ⟨resume_logsEnded cfg env appending s,
-    handed ++ (appending.map fun r => s.rowOf cfg env r).toList ++ (s.resumeCut cfg env appending).map (s.cutRowOf cfg env),
+    handed ++ (appending.map fun r => s.rowOf cfg env r).toList ++ (s.cutsOf cfg env appending taken).map (s.cutRowOf cfg env),
     written, fun R mem => ?_⟩
   rcases List.mem_append.mp mem with mem | cutMem
   case inr =>
     -- The row of the cut attempt of a cancelled task, recorded from its notices log as the resume
     -- reads it, which the resume closes.
     obtain ⟨e, cutE, rfl⟩ := List.mem_map.mp cutMem
-    have isRunning : e ∈ s.queue.running := (List.mem_filter.mp cutE).1
+    have isRunning : e ∈ s.queue.running := (List.mem_filter.mp (mem_cutsOf cutE)).1
     obtain ⟨task, _, tkey, told⟩ := reached.accepted e (List.mem_append_right _ isRunning)
     have had : (s.notices.lookup e.task.key).isSome = true := by rw [← tkey]; exact logged task told
     have rowKey : (s.cutRowOf cfg env e).key = e.task.key := rfl
@@ -1334,7 +1334,7 @@ theorem Invocations.keptLife {cfg : PipelineConfig} {done : List (PipelineState 
   induction chain with
   | first =>
     exact ⟨⟨⟨fun _ => rfl, fun _ => rfl⟩, [], .start, fun _ mem => by cases mem⟩, fun _ mem => by cases mem⟩
-  | @resumed earlier began₀ ids₀ ended₀ env₀ appending₀ _ reached running cut ih =>
+  | @resumed earlier began₀ ids₀ ended₀ taken env₀ appending₀ _ reached running cut ih =>
     have before := ih fun inv mem => apart inv (List.mem_cons_of_mem _ mem)
     have reachedKept := reached.keptLife (apart _ List.mem_cons_self) before
     exact reachedKept.1.resume reachedKept.2 reached.components.queue env₀ appending₀ running cut
@@ -1474,21 +1474,21 @@ theorem Invocations.skip_handed_recorded {cfg : PipelineConfig}
   have rowKey : row.key = task.key := by simpa using List.find?_some found
   have inRows : row ∈ s.lastRows := List.mem_of_find?_eq_some found
   rw [h.lastRows_began] at inRows
-  rcases h.began_resumed with rfl | ⟨_, _, ended₀, env₀, appending₀, reached₀, _, cut₀, rfl⟩
+  rcases h.began_resumed with rfl | ⟨_, _, ended₀, env₀, appending₀, taken, reached₀, _, cut₀, rfl⟩
   · cases inRows
   · -- The row is one an append was given: an earlier invocation recorded it.
-    have read : row ∈ journalRows cfg.format (ended₀.resume cfg env₀ appending₀).journal :=
+    have read : row ∈ journalRows cfg.format (ended₀.resume cfg env₀ appending₀ taken).journal :=
       lastRows_subset _ row inRows
     obtain ⟨_, handed, reachedLog, keptRows⟩ := (chain.keptLife apart).1
     obtain ⟨logged, N, X, ⟨result, attempt, filledAfter, filledFile, life, resultKey, recorded⟩, notices, guarded⟩ :=
       keptRows row (journalRows_recorded cfg.format reachedLog row read)
     rw [rowKey] at logged notices
     -- This invocation began with the log closed, and wrote rows after it.
-    have beganLog : (ended₀.resume cfg env₀ appending₀).noticesOf cfg task.key
+    have beganLog : (ended₀.resume cfg env₀ appending₀ taken).noticesOf cfg task.key
         = Notices.close (ended₀.noticesOf cfg task.key ++ cutRow cfg.noticeFormat env₀.noticesCut task.key) :=
       resume_noticesOf_entry cfg env₀ appending₀ ended₀ (reached₀.logsEnded.1 task.key) cut₀.1 logged
-    obtain ⟨Y, current, handedY⟩ : ∃ Y, s.noticesOf cfg task.key = (ended₀.resume cfg env₀ appending₀).noticesOf cfg task.key ++ Y
-        ∧ Notices.HandedAfter ((ended₀.resume cfg env₀ appending₀).noticesOf cfg task.key) Y := by
+    obtain ⟨Y, current, handedY⟩ : ∃ Y, s.noticesOf cfg task.key = (ended₀.resume cfg env₀ appending₀ taken).noticesOf cfg task.key ++ Y
+        ∧ Notices.HandedAfter ((ended₀.resume cfg env₀ appending₀ taken).noticesOf cfg task.key) Y := by
       rcases h.after task.key with empty | ⟨Y, is, _, handed⟩
       · rw [beganLog] at empty
         have := Notices.closed_close (ended₀.noticesOf cfg task.key ++ cutRow cfg.noticeFormat env₀.noticesCut task.key)

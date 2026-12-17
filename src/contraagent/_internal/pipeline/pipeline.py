@@ -81,7 +81,7 @@ from contraagent._internal.execution.adapter import McpServers
 from contraagent._internal.execution.changes import EXCLUDE
 from contraagent._internal.execution.python_tasks import recording
 from contraagent._internal.execution.recording import MAX_FILE_MB, UNDECLARED, Recorder, Replay, undeclared_warnings
-from contraagent._internal.execution.resume_from import EarlierRun
+from contraagent._internal.execution.resume_from import EarlierRun, resumed_from, take_records, untaken
 from contraagent._internal.execution.run import (
     EmittedCount,
     Run,
@@ -157,8 +157,8 @@ class RunReport:
     task, so a task whose cancel came as its attempt ended ok counts as cancelled, never as ok,
     plus the attempts this call journaled (`attempt_totals`: their cost, and apart
     from it the list-price estimate of their launches on flat-rate logins), what every launch of
-    the run spent, the earlier invocations' included, as its spend log counts it
-    (`run_spent_usd`, a launch an earlier invocation's end cut counted at what it reserved),
+    the run spent, the earlier invocations' and the runs it resumes from included, as its spend
+    log counts it (`run_spent_usd`, a launch an earlier invocation's end cut counted at what it reserved),
     and the run spend cap (`max_run_spend_usd`, None for none), and
     `record_failures` when a record of the run could not be written, or an emitted rows log
     could not be read as the run looked for new rows: the count by file name, or by folder
@@ -1108,13 +1108,14 @@ class Pipeline:
         `[defaults] max_passes`, else 10. An `async def` function's `@max_passes(n)` bounds
         its own `while` loops in place of it.
         `max_run_spend_usd`: the run spend cap, a number of USD above 0 (ValueError otherwise):
-        the most every launch of the run may cost together, across every invocation of the run,
-        as the coding agents report it; default `[defaults] max_run_spend_usd`, else none. Each
+        the most every launch of the run may cost together, across every invocation of the run
+        and every run it resumes from, as the coding agents report it; default `[defaults] max_run_spend_usd`, else none. Each
         launch round reserves what it may spend first, and waits while other launches hold
         what it needs; once the run spent its cap no launch begins, and the tasks not yet run
         are deferred (`run_spend`), to run on a resume with a larger cap or none. A resume counts
-        what the earlier invocations spent (`spend.jsonl`); a run resumed from another
-        (`resume_from`) starts from nothing. A launch on a flat-rate login (a subscription)
+        what the earlier invocations spent (`spend.jsonl`), and a run resumed from another
+        (`resume_from`) what that run spent, which it copies; the cap is this invocation's, and
+        what was spent stays spent. A launch on a flat-rate login (a subscription)
         costs 0 and reserves 0. On a metered credential (a key, a gateway), a kind needs a
         `max_spend_usd` or a `max_budget_usd`, and runs only on routes that report what each call
         cost: not on a coding agent that reports no cost, nor on one that reports 0 for every
@@ -1512,6 +1513,9 @@ class Pipeline:
         with run:
             if earlier is not None:
                 earlier.copy_into(run.dir)  # what a resume finds in its own run directory
+                run.journal.recount()  # the copied journal's rows come before the run's own
+                run._unfinished = earlier.unfinished  # their copied markers stay as a resume's would
+                run._open_spend()  # the copied spend log: what the runs it resumes from spent
                 for line in earlier.warnings:
                     run.progress(line, warning=True)
             run.stop_on_signals()  # SIGTERM or Ctrl-C stops the agents too (on the main thread)
@@ -1591,18 +1595,21 @@ class Pipeline:
                         run._record_failed(layout.FLOW_CALLS, exc, f"flow call {call.id}")
 
             # A resume gives the flow the results of the tasks it skips in the order the journal
-            # recorded them, so the flow's code takes the path it took.
+            # recorded them, so the flow's code takes the path it took. Of the run it resumes from,
+            # the tasks this one may take over, each with its last row there: as it starts, each
+            # one; on a resume, each it neither ran nor took over yet.
+            taken_from = earlier.run_id if earlier is not None else resumed_from(run.dir) if resume else ""
+            taking = dict(earlier.last_rows) if earlier is not None else untaken(run.dir) if taken_from else {}
+
             def take_over(result: TaskResult) -> None:
                 """Journal a task skipped as the run it resumes from finished it, with its records."""
-                if earlier is None or result.stop != STOP_SKIPPED:
+                if result.stop != STOP_SKIPPED or (row := taking.pop(result.task.key, None)) is None:
                     return
                 try:
-                    row = earlier.take_over(result.task.key, run_dir)
+                    take_records(self.runs_dir / taken_from, result.task.key, run_dir)
                 except Exception as exc:  # the monitor's records only: the journal row is written still
                     run._record_failed(layout.CONTRACTS, exc, result.task.key)
-                    row = earlier.last_rows.get(result.task.key)
-                if row is not None:
-                    run.record_taken_over(result, row, earlier.run_id)
+                run.record_taken_over(result, row, taken_from)
 
             # Each key's last journal row as the invocation begins, which the resume's skip and the
             # count of a skipped task's rows read; the emitted rows logs of the run, the earlier
@@ -1629,7 +1636,7 @@ class Pipeline:
                 on_flow_call=on_flow_call,
                 holds=graph.holds,
                 replay=earlier.places if earlier is not None else run.journal.places() if resume else None,
-                on_give=take_over if earlier is not None else None,
+                on_give=take_over if taking else None,
             )._in_run(wiring)
             run._on_start = wiring.started
             run._on_end = wiring.ended

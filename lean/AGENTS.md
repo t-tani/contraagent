@@ -91,8 +91,13 @@ uv run python tests/lean/money_scenarios.py                      # rewrites test
   it reads a scenario from JSON and prints what the description reports. Only this
   library and `Main.lean` import Lean's JSON; the specification imports neither.
 - `Main.lean` is the executable `contraagent-lean`. No file imports it.
-- `lakefile.toml` builds every file under `Contraagent/` and `Conformance/`, so no
-  file needs to be listed anywhere.
+- `Contraagent.lean` is the module another Lake project imports (`import Contraagent`): it imports
+  `Pipeline/Pipeline/Promises.lean` and declares nothing. The names that
+  `src/contraagent/docs/compatibility.md` lists ("The Lean specification") are public: rename one,
+  or change a statement, only with a changelog fragment, and rewrite `tests/lean/package.api.txt`
+  (`uv run python tests/lean/package.py`). A new promise goes into that list.
+- `lakefile.toml` builds `Contraagent.lean` and every file under `Contraagent/` and
+  `Conformance/`, so no file needs to be listed anywhere.
 
 A module is described when it decides which work runs, when, or whether it runs
 again: a run's logs and its journal, the schedulers, the flow driver, the task graph,

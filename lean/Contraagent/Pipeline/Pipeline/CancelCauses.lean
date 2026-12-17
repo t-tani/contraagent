@@ -13,7 +13,7 @@ that waited for the cancelled one; else `flow` (`cancelTask_cause`).
 The fate of a cancel at the next invocation follows from its cause alone, whatever else the run did:
 
 - A cancel of cause `flow` holds in the next invocation with its reason (`flow_cancel_kept`), and so
-  in every later one (`Reachable.cause_kept` within an invocation, and again at each resume): with
+  in every later one (`Reachable.cause_kept` within an invocation, `flow_cause_kept` at each resume): with
   `Reachable.cancelled_unstarted` and `Reachable.cancel_wins`, the task never starts again, and flow
   code gets the same cancel. A task cancelled by `Pending.cancel` does not run again.
 - A cancel of cause `redone` holds in the next invocation no more (`redone_cancel_lifted`): the run
@@ -23,6 +23,10 @@ The fate of a cancel at the next invocation follows from its cause alone, whatev
   its own rule skips it (`resumeSkip`), as when its attempt ended ok. A task cancelled because its time
   box closed, or because a failed sibling closed its group, runs again on a resume, which runs the
   deferred or failed task again too.
+
+The next invocation is a resume of the run, or the first invocation of a new run that resumes from
+it (`resume_from`, `taken`), which copies the cancels log whole and begins as the resume does: each
+theorem holds of both, and so on a chain of runs, each of which resumes from the one before.
 
 The theorems assume of the outside what the run's other theorems do.
 -/
@@ -96,11 +100,20 @@ theorem Reachable.cause_kept {cfg : PipelineConfig} {began : PipelineState} {ids
 /-- A cancel flow code chose holds in every later invocation. Of a key whose first row in force is of
 cause `flow`, the cancel the run records as the next invocation begins is that one, with its reason. -/
 theorem flow_cancel_kept {cfg : PipelineConfig} (s : PipelineState) {key : Key}
-    (flow : Cancels.causeOf (s.cancelsOf cfg) key = some .flow) (env : PipelineEnv) (appending : Option TaskResult) :
-    (s.resume cfg env appending).cancelOf cfg key = s.cancelOf cfg key := by
+    (flow : Cancels.causeOf (s.cancelsOf cfg) key = some .flow) (env : PipelineEnv) (appending : Option TaskResult)
+    (taken : Bool) : (s.resume cfg env appending taken).cancelOf cfg key = s.cancelOf cfg key := by
   show Cancels.reasonOf (Cancels.inForce (s.cancelRows cfg).length (s.cancelRows cfg)) key = _
   rw [Cancels.inForce_length]
   exact Cancels.reasonOf_kept_flow flow
+
+/-- A cancel flow code chose stays of cause `flow` as the next invocation begins: so it holds in that
+invocation (`Reachable.cause_kept`), and again at the resume after it. -/
+theorem flow_cause_kept {cfg : PipelineConfig} (s : PipelineState) {key : Key}
+    (flow : Cancels.causeOf (s.cancelsOf cfg) key = some .flow) (env : PipelineEnv) (appending : Option TaskResult)
+    (taken : Bool) : Cancels.causeOf ((s.resume cfg env appending taken).cancelsOf cfg) key = some .flow := by
+  show Cancels.causeOf (Cancels.inForce (s.cancelRows cfg).length (s.cancelRows cfg)) key = _
+  rw [Cancels.inForce_length]
+  exact Cancels.causeOf_kept_flow flow
 
 /-- A cancel that a result a resume redoes led to holds in its invocation only. In every state an
 invocation reaches, of a key whose first row in force is of cause `redone`, the run records no cancel
@@ -108,8 +121,9 @@ as the next invocation begins, and the resume does not give the task from its re
 the task runs again, unless the resume's own rule skips it. -/
 theorem redone_cancel_lifted {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) {key : Key} (redone : Cancels.causeOf (s.cancelsOf cfg) key = some .redone)
-    (env : PipelineEnv) (appending : Option TaskResult) :
-    (s.resume cfg env appending).cancelOf cfg key = none ∧ (s.resume cfg env appending).cancelReplays cfg key = false := by
+    (env : PipelineEnv) (appending : Option TaskResult) (taken : Bool) :
+    (s.resume cfg env appending taken).cancelOf cfg key = none
+      ∧ (s.resume cfg env appending taken).cancelReplays cfg key = false := by
   have none_ : Cancels.reasonOf (Cancels.kept (s.cancelRows cfg)) key = none :=
     Cancels.reasonOf_kept_redone h.cancelsOk.once redone
   refine ⟨?_, ?_⟩
@@ -122,7 +136,7 @@ theorem redone_cancel_lifted {cfg : PipelineConfig} {began : PipelineState} {ids
       | true =>
         obtain ⟨row, inKept, same⟩ := List.mem_map.mp (List.elem_iff.mp found)
         exact absurd same (Cancels.reasonOf_none_iff.mp none_ row inKept)
-    have replays : (s.resume cfg env appending).replays = (Cancels.kept (s.cancelRows cfg)).map (·.key) := rfl
+    have replays : (s.resume cfg env appending taken).replays = (Cancels.kept (s.cancelRows cfg)).map (·.key) := rfl
     unfold cancelReplays
     rw [replays, absent]
     rfl

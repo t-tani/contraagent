@@ -133,8 +133,8 @@ theorem Invocations.skipped_reuses {cfg : PipelineConfig}
           -- or the task is one whose cancel the run recorded, which the resume gives from its record
           ∨ (s.cancelReplays cfg result.task.key = true ∧ s.unfinished.contains result.task.key = false
             ∧ (row.ok = true ∨ row.stop = Stop.cancelled)))
-      ∧ (∃ (ended : PipelineState) (env : PipelineEnv) (appending : Option TaskResult),
-          began = ended.resume cfg env appending
+      ∧ (∃ (ended : PipelineState) (env : PipelineEnv) (appending : Option TaskResult) (taken : Bool),
+          began = ended.resume cfg env appending taken
           ∧ ∀ place, (result.task.key, place) ∈ markersRead env (journalRows cfg.format began.journal) ended.inflight →
               ∃ r ∈ (journalRows cfg.format began.journal).drop place, r.key = result.task.key)
       ∧ (∀ inv ∈ done, (∀ place, (result.task.key, place) ∈ inv.2.2.inflight →
@@ -215,21 +215,21 @@ theorem Invocations.skipped_reuses {cfg : PipelineConfig}
     obtain ⟨_, N, _, ⟨r, attempt, filledAfter, filledFile, life, _, is⟩, _⟩ := keptRows R mem
     exact ⟨r, attempt, filledAfter, filledFile, life, N, is⟩
   -- Every marker of the key the resume read is followed by a row of the key.
-  have markers : ∃ (ended : PipelineState) (env : PipelineEnv) (appending : Option TaskResult),
-      began = ended.resume cfg env appending
+  have markers : ∃ (ended : PipelineState) (env : PipelineEnv) (appending : Option TaskResult) (taken : Bool),
+      began = ended.resume cfg env appending taken
       ∧ ∀ place, (result.task.key, place) ∈ markersRead env (journalRows cfg.format began.journal) ended.inflight →
           ∃ r ∈ (journalRows cfg.format began.journal).drop place, r.key = result.task.key := by
     have inRows : row ∈ s.lastRows := List.mem_of_find?_eq_some found
     rw [h.lastRows_began] at inRows
-    rcases h.began_resumed with rfl | ⟨_, _, ended₀, env₀, appending₀, _, _, _, rfl⟩
+    rcases h.began_resumed with rfl | ⟨_, _, ended₀, env₀, appending₀, taken₀, _, _, _, rfl⟩
     · cases inRows
-    · refine ⟨ended₀, env₀, appending₀, rfl, fun place marked => ?_⟩
+    · refine ⟨ended₀, env₀, appending₀, taken₀, rfl, fun place marked => ?_⟩
       refine Classical.byContradiction fun noRow => ?_
-      have none_since : ∀ r ∈ (journalRows cfg.format (ended₀.resume cfg env₀ appending₀).journal).drop place,
+      have none_since : ∀ r ∈ (journalRows cfg.format (ended₀.resume cfg env₀ appending₀ taken₀).journal).drop place,
           r.key ≠ result.task.key := fun r mem same => noRow ⟨r, mem, same⟩
       -- A marker no row follows names the key as cut, and the skip goes only by an uncut key.
-      have listed : result.task.key ∈ unfinishedKeys (journalRows cfg.format (ended₀.resume cfg env₀ appending₀).journal)
-          (markersRead env₀ (journalRows cfg.format (ended₀.resume cfg env₀ appending₀).journal) ended₀.inflight) := by
+      have listed : result.task.key ∈ unfinishedKeys (journalRows cfg.format (ended₀.resume cfg env₀ appending₀ taken₀).journal)
+          (markersRead env₀ (journalRows cfg.format (ended₀.resume cfg env₀ appending₀ taken₀).journal) ended₀.inflight) := by
         refine List.mem_map.mpr ⟨(result.task.key, place), List.mem_filter.mpr ⟨marked, ?_⟩, rfl⟩
         simp only [Bool.not_eq_true', List.any_eq_false, beq_iff_eq]
         exact fun r mem => none_since r mem

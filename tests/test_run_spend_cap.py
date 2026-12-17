@@ -408,7 +408,7 @@ def test_a_task_that_would_start_after_the_run_spent_its_cap_is_deferred_and_run
     assert deferred["key"] == "count-c" and deferred["cause"] == {"cause": "run_spend"}
     assert report.summary["run_spent_usd"] == pytest.approx(3)
     assert json.loads((report.run_dir / "run.json").read_text())["max_run_spend_usd"] == 3
-    assert Monitor(tmp_path / "runs").plan("r")["run_spend"] == {"max_run_spend_usd": 3, "spent_usd": pytest.approx(3)}
+    assert Monitor(tmp_path / "runs").plan("r")["run_spend"] == {"max_run_spend_usd": 3, "spent_usd": pytest.approx(3), "unknown_usd": 0}
     # The same cap on a resume: the earlier invocation spent it, so c is deferred again.
     again = pipeline(tmp_path, stub, max_run_spend_usd=3).run(three, task, run_id="r", resume=True)
     assert again.summary["deferred"] == ["count-c"] and len(stub.launches) == 2
@@ -506,12 +506,49 @@ def test_a_resume_that_cannot_charge_a_cut_launch_runs_no_task(tmp_path, monkeyp
     assert third.summary["run_spent_usd"] == pytest.approx(1 + 2.5 + 1)
 
 
-def test_a_run_resumed_from_another_starts_its_spend_from_nothing(tmp_path):
+def units(task, *names):
+    """A flow that awaits `task` of each unit in turn, and goes on past a deferral."""
+
+    async def flow():
+        for unit in names:
+            try:
+                await task(unit)
+            except TaskDeferred:
+                pass
+
+    return flow
+
+
+def test_a_chain_of_runs_that_resume_from_one_another_shares_one_run_spend_cap(tmp_path):
+    """`r1` spends 1, and a launch the end of its invocation cut reserved 0.5; `r2`, resumed from
+    `r1`, counts both, and spends 1; `r3`, resumed from `r2`, finds the chain spent its cap of 2.5,
+    which no run reached alone, and defers its task (`run_spend`). `r4`, with a larger cap, runs
+    it. Each run's spend log holds what the runs before it charged once, so what each reports is
+    the chain's, and no charge counts twice."""
     stub = StubAgent({"count": costs(1.0)})
     task = count(max_budget_usd=2)
-    pipeline(tmp_path, stub, max_run_spend_usd=10).run(lambda: task("a"), run_id="r1")
-    report = pipeline(tmp_path, stub, max_run_spend_usd=10).run(lambda: [task("a"), task("b")], run_id="r2", resume_from="r1")
-    assert report.summary["run_spent_usd"] == pytest.approx(1.0) and len(stub.launches) == 2
+    first = pipeline(tmp_path, stub, max_run_spend_usd=2.5).run(units(task, "a"), run_id="r1")
+    with (first.run_dir / "spend.jsonl").open("a") as f:  # a launch of task x reserved, and the end cut it
+        f.write(json.dumps({"key": "count-x", "reserved": 0.5, "at": ""}) + "\n")
+    second = pipeline(tmp_path, stub, max_run_spend_usd=2.5).run(units(task, "a", "b"), run_id="r2", resume_from="r1")
+    third = pipeline(tmp_path, stub, max_run_spend_usd=2.5).run(units(task, "a", "b", "c"), run_id="r3", resume_from="r2")
+    assert [launch.key for launch in stub.launches] == ["count-a", "count-b"]
+    assert [r.summary["run_spent_usd"] for r in (first, second, third)] == [pytest.approx(1), pytest.approx(2.5), pytest.approx(2.5)]
+    assert third.summary["deferred"] == ["count-c"] and third.results["count-c"].cause.cause == "run_spend"
+    assert "the run spent its run spend cap (2.5 USD of the run, max_run_spend_usd 2.5)" in third.results["count-c"].reason
+    # What each run launched itself stays below the cap: 1, then 1, then nothing.
+    own = [sum(r.get("cost_usd") or 0 for r in journal(report) if not r.get("resumed_from")) for report in (first, second, third)]
+    assert own == [pytest.approx(1), pytest.approx(1), 0]
+    monitor = Monitor(tmp_path / "runs")
+    assert monitor.plan("r3")["run_spend"] == {"max_run_spend_usd": 2.5, "spent_usd": pytest.approx(2.5), "unknown_usd": pytest.approx(0.5)}
+    assert monitor.plan("r1")["run_spend"]["spent_usd"] == pytest.approx(1)  # the earlier run is left as it was
+    charged = [r for r in rows_of(third.run_dir / "spend.jsonl") if "charged" in r]
+    assert sorted((r["key"], r["charged"]) for r in charged) == [("count-a", 1.0), ("count-b", 1.0), ("count-x", 0.5)]
+    # A later run of the chain under a larger cap goes on, under what is left of it.
+    more = pipeline(tmp_path, stub, max_run_spend_usd=3.5).run(units(task, "a", "b", "c"), run_id="r4", resume_from="r3")
+    assert more.ok and more.summary["deferred"] == [] and [launch.key for launch in stub.launches][-1] == "count-c"
+    assert stub.launches[-1].launch.limits.max_budget_usd == pytest.approx(1) and more.summary["run_spent_usd"] == pytest.approx(3.5)
+    assert monitor.plan("r4")["run_spend"]["spent_usd"] == pytest.approx(3.5)
 
 
 # --- the runner: waiting, the first round, a cancel ----------------------------

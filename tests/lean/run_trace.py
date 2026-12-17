@@ -790,9 +790,10 @@ class Recorder:
 #: Of a run of more than `CAUGHT`, a notice another process sends is not looked for at each step.
 LARGEST, CAUGHT = 300, 60
 
-#: Why a run is not played: it resumes from another (`resume_from`), which the description does
-#: not describe; or it begins with files of an invocation the recorder did not note.
-NOT_DESCRIBED = "it resumes from another run (resume_from), which the description does not describe"
+#: Why a run is not played: it resumes from another (`resume_from`), whose first state the description
+#: makes of the other run's last (`PipelineState.resume` with `taken`), which the player does not
+#: play; or it begins with files of an invocation the recorder did not note.
+RESUMES_FROM = "it resumes from another run (resume_from), which the player does not begin from that run's last state"
 NOT_NOTED = "it begins with a run directory that no noted invocation wrote"
 TOO_LARGE = f"it has more than {LARGEST} tasks"
 NOT_CLOSED = (
@@ -913,7 +914,7 @@ def install(rec: Recorder) -> None:
         rec.current = trace
         if new:
             if resumed_from is not None:
-                trace.outside.append(NOT_DESCRIBED)
+                trace.outside.append(RESUMES_FROM)
             elif not fresh and _has_files(self.dir):
                 trace.outside.append(NOT_NOTED)
             yield
@@ -2383,7 +2384,7 @@ exe = _exe()
 def playable(traces: list[RunTrace]) -> list[Settled]:
     """The traces the player can play: of runs whose first invocation the recorder noted from its
     start."""
-    return [Settled(t) for t in traces if t.configs and not {NOT_DESCRIBED, NOT_NOTED, TOO_LARGE, NOT_CLOSED, NOT_CARRIED} & set(t.outside)]
+    return [Settled(t) for t in traces if t.configs and not {RESUMES_FROM, NOT_NOTED, TOO_LARGE, NOT_CLOSED, NOT_CARRIED} & set(t.outside)]
 
 
 def as_json(settled: Settled) -> dict[str, Any]:

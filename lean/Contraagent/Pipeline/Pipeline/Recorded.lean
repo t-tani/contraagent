@@ -723,10 +723,10 @@ theorem Reachable.journalLives {cfg : PipelineConfig} {began : PipelineState} {i
 and so is the row it records of each cut attempt of a cancelled task (`cutCancels`). -/
 theorem JournalLives.resume {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
     (reached : Reachable cfg began ids s) (here : (ids.map (·.id)).Nodup) (h : JournalLives cfg s)
-    (env : PipelineEnv) (appending : Option TaskResult) (running : ∀ r, appending = some r → ∃ e ∈ s.queue.running, r.task = e.task)
-    (cut : s.CutWrites cfg env appending) : JournalLives cfg (s.resume cfg env appending) := by
+    (env : PipelineEnv) (appending : Option TaskResult) {taken : Bool} (running : ∀ r, appending = some r → ∃ e ∈ s.queue.running, r.task = e.task)
+    (cut : s.CutWrites cfg env appending) : JournalLives cfg (s.resume cfg env appending taken) := by
   intro R held life names
-  have tail : (s.resume cfg env appending).journal.tail = [] := Log.changeRows_ended _ _ (Log.endLine_tail _) _
+  have tail : (s.resume cfg env appending taken).journal.tail = [] := Log.changeRows_ended _ _ (Log.endLine_tail _) _
   rw [Log.endLine_ended tail, resume_rows] at held
   have kept : Emitted.fingerprintOf life (s.emittedOf cfg R.key ++ cutRow cfg.emittedFormat env.emittedCut R.key)
       = some R.fingerprint := by
@@ -749,8 +749,9 @@ theorem JournalLives.resume {cfg : PipelineConfig} {began : PipelineState} {ids 
     · -- the row of a cut attempt of a cancelled task, which was running
       obtain ⟨c, cut, rfl⟩ := List.mem_map.mp cutRows
       have runs : c ∈ s.queue.running := by
-        unfold resumeCut cutCancels at cut
-        exact (List.mem_filter.mp cut).1
+        have listed := mem_cutsOf cut
+        unfold resumeCut cutCancels at listed
+        exact (List.mem_filter.mp listed).1
       exact reached.entry_fits here c (List.mem_append_right _ runs) life names
   rw [resume_emittedOf cfg env appending s R.key (reached.logsEnded.2 R.key) cut.2.1]
   split
@@ -773,7 +774,7 @@ theorem Invocations.journalLives {cfg : PipelineConfig} {done : List (PipelineSt
       simp [initial, journalRows, Log.endLine, Log.rows, Log.read]
     rw [none] at held
     cases held
-  | @resumed earlier began₀ ids₀ ended₀ env₀ appending₀ _ reached running cut ih =>
+  | @resumed earlier began₀ ids₀ ended₀ taken env₀ appending₀ _ reached running cut ih =>
     have before := ih fun inv mem => apart inv (List.mem_cons_of_mem _ mem)
     have here := apart _ List.mem_cons_self
     exact (reached.journalLives here before).resume reached here env₀ appending₀ running cut

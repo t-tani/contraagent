@@ -60,6 +60,9 @@ FORMATS = (1, 2)
 
 RUN_INFO = "run.json"
 JOURNAL = "journal.jsonl"
+#: The journal of the run a run resumes from (`resume_from`), as the run read it as it started:
+#: its rows, which a resume of the run reads before the run's own journal.
+RESUMED_FROM = "resumed_from.jsonl"
 LAUNCHES = "launches.jsonl"
 PLAN = "plan.jsonl"
 FLOW_CALLS = "flow_calls.jsonl"
@@ -109,7 +112,7 @@ LOGS = (JOURNAL, LAUNCHES, PLAN, FLOW_CALLS, DEFERRED, RESTS, SERVICES, SPEND, A
 
 #: Every entry of a run directory contraagent writes, and the pipeline's own folder: all
 #: of it but `out/`, the tasks' outputs.
-OWN = (RUN_INFO, *LOGS, CURSOR, TRENDS, STREAMS, NOTICES, EMITTED, CONTRACTS, DEFINITIONS, CALLS, INFLIGHT, REMOTE, PIPELINE)
+OWN = (RUN_INFO, *LOGS, RESUMED_FROM, CURSOR, TRENDS, STREAMS, NOTICES, EMITTED, CONTRACTS, DEFINITIONS, CALLS, INFLIGHT, REMOTE, PIPELINE)
 
 #: Names the host that drives a run in `run.json` (`host_id`); unset, the host name.
 HOST_ID_ENV = "CONTRAAGENT_HOST_ID"

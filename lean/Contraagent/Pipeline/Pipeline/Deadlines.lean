@@ -105,9 +105,9 @@ theorem Reachable.deadline_written {cfg : PipelineConfig} {began : PipelineState
 
 /-- A resume reads the rows of the deadlines once, after it ended a last line cut short, and gives
 each deadline its flow code makes again the time they hold. -/
-theorem resume_deadlines (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appending : Option TaskResult) :
-    (s.resume cfg env appending).deadlines = s.deadlines.endLine
-      ∧ (s.resume cfg env appending).deadlineRecords = s.deadlines.endLine.rows cfg.deadlineFormat :=
+theorem resume_deadlines (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appending : Option TaskResult) {taken : Bool} :
+    (s.resume cfg env appending taken).deadlines = s.deadlines.endLine
+      ∧ (s.resume cfg env appending taken).deadlineRecords = s.deadlines.endLine.rows cfg.deadlineFormat :=
   ⟨rfl, rfl⟩
 
 /-- The clock step at the reading `env.now` gives the flow code each deadline whose time passed by then

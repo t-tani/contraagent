@@ -503,6 +503,17 @@ from** run `docs`:
   row there is ok, with the same fingerprint, and the output still reads under its
   output schema. Every other task runs; one that the earlier run finished says why in
   `rerun`, as on a resume, and a divergence is logged the same way.
+- It starts from a copy of the earlier run's journal, its rows in `resumed_from.jsonl`. A
+  resume of the new run, and a run that resumes from it, read those rows before the new run's
+  own journal, so each later run skips what the earlier run finished, also a task that the new
+  run did not reach. It copies the in-flight marker of each task an attempt of which the earlier
+  run's end cut, without its process, so each later run runs that task again until one finishes
+  it. [The run directory](compatibility.md#a-run-that-resumes-from-another) lists every record
+  a new run takes over.
+- It starts from a copy of the earlier run's spend log, `spend.jsonl`, so its
+  [run spend cap](routing.md#budgets) counts what the earlier run spent, and what the runs
+  that one resumed from spent, with its own launches: one cap covers the chain of runs. The
+  cap's value is the new run's own, larger or smaller, and what was spent stays spent.
 - It starts from a copy of the earlier run's `out/`, `emitted/`, `notices/`, `pipeline/`,
   `definitions/`, `arrivals.jsonl`, `cancels.jsonl` and `deadlines.jsonl`, so the outputs,
   the files tasks fill in (`output_of`), the rows tasks emitted, the notices sent to them,
@@ -512,14 +523,17 @@ from** run `docs`:
   runs again; a notice of flow code is handed only in the invocation that sent it. Each task it skips gets the earlier
   run's contract record and call file, their paths into the earlier run directory made
   paths into the new one, and a journal row: stop `skipped`, the earlier row's
-  fingerprint, its parts and its `attempt_id`, and `resumed_from`, the earlier run's id. `run.json` names the
-  earlier run (`resumed_from`: `run_id`, `run_uid`). The new run has a run uid of its own.
+  fingerprint, its parts and its `attempt_id`, and `resumed_from`, the earlier run's id. It gets
+  them in the invocation that gives flow code its result, the first one or a resume of the new
+  run. Such a row is the monitor's record of the work the new run took over: a resume reads the
+  copied row in its place. `run.json` names the earlier run (`resumed_from`: `run_id`,
+  `run_uid`). The new run has a run uid of its own.
 - The flow is given the results of the tasks it skips in the order the earlier run's
-  journal recorded them, and the new journal records them in that order, so a resume of
-  the new run, or a run resumed from it, takes the same path.
+  journal recorded them, and a resume of the new run, or a run resumed from it, reads the
+  copied rows in that order, so it takes the same path.
 - The working directory is not copied: the files tasks changed there (`changes=`)
-  are as they are now, as on a resume. Transcripts, launches and the spend log stay in the
-  earlier run directory, so the new run's run spend cap counts its own launches only. The earlier run is only read, with its lock held while the new run copies
+  are as they are now, as on a resume. Transcripts and launches stay in the earlier run
+  directory. The earlier run is only read, with its lock held while the new run copies
   it; nothing in it changes.
 - The earlier run may be of any run format this release reads. The new run is of the
   run format this release writes, and the files of the tasks and kinds it copies or

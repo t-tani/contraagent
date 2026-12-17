@@ -155,7 +155,7 @@ theorem notify_cancels (cfg : PipelineConfig) (s : PipelineState) (key : Key) (i
 /-- As an invocation begins, the cancels log is as the one before left it, and the rows in force are
 flow code's, which were in force in the one before: the log stays as `CancelsOk` says. -/
 theorem CancelsOk.resume {cfg : PipelineConfig} {s : PipelineState} (h : CancelsOk cfg s) (env : PipelineEnv)
-    (appending : Option TaskResult) : CancelsOk cfg (s.resume cfg env appending) := by
+    (appending : Option TaskResult) {taken : Bool} : CancelsOk cfg (s.resume cfg env appending taken) := by
   refine ⟨h.ended, Nat.le_refl _, ?_⟩
   show ((Cancels.inForce (s.cancelRows cfg).length (s.cancelRows cfg)).map (·.key)).Nodup
   rw [Cancels.inForce_length]

@@ -2832,9 +2832,15 @@ export type components = {
             max_run_spend_usd: number;
             /**
              * Spent Usd
-             * @description what every launch of the run cost, every invocation's, as its spend log counts it (`spend.jsonl`, its `charged` rows), in USD
+             * @description what every launch of the run cost, every invocation's and every run's it resumes from (`resume_from`), as its spend log counts it (`spend.jsonl`, its `charged` rows), in USD
              */
             spent_usd: number;
+            /**
+             * Unknown Usd
+             * @description of `spent_usd`, what the launch rounds whose cost was not known were counted at, each its reservation (`spend.jsonl`, its `charged` rows marked `unknown`), in USD
+             * @default 0
+             */
+            unknown_usd?: number;
         };
         /**
          * RunSummary

@@ -39,6 +39,9 @@ change. The version is `MAJOR.MINOR.PATCH` ([SemVer](https://semver.org)).
 - **The hub's protocol**: what relays send a hub, the OpenAPI document
   `contraagent hub --openapi PATH` writes. A hub is upgraded before its relays
   ([Operating a hub](hub-operations.md)).
+- **The Lean specification**: the names of the Lake package in the repository's `lean/`
+  folder that [the Lean specification](#the-lean-specification) lists, with the statement of
+  each theorem and the definition of each assumption.
 
 `contraagent docs --path` prints where these documents are; `schemas/` holds the
 JSON Schemas, and the documentation site serves them under `/schemas/`.
@@ -95,13 +98,14 @@ through the monitor's API, which is public.
 |---|---|---|
 | `run.json` | the run: who drives it, its arguments, its format, its preflight, quota caps and run spend cap | yes: `run.schema.json` |
 | `journal.jsonl` | one row per finished attempt | yes: `journal.schema.json` |
+| `resumed_from.jsonl` | of a run that resumes from another (`resume_from`), the rows of that run's journal as it read them, which a resume of this run and a run that resumes from it read before `journal.jsonl` | yes: `journal.schema.json` |
 | `launches.jsonl` | one row per launch of a coding agent | yes: `launches.schema.json` |
 | `plan.jsonl` | every task the flow created | yes: `plan.schema.json` |
 | `flow_calls.jsonl` | each flow call's start and end | yes: `flow_calls.schema.json` |
 | `deferred.jsonl` | each deferred task and its cause | yes: `deferred.schema.json` |
 | `rests.jsonl` | each start and end of a credential's quota rest | yes: `rests.schema.json` |
 | `services.jsonl` | each start and stop of a service | yes: `services.schema.json` |
-| `spend.jsonl` | what each launch round reserved of the run spend cap before it launched, and what it cost, over every invocation of the run | yes: `spend.schema.json` |
+| `spend.jsonl` | what each launch round reserved of the run spend cap before it launched, and what it cost, over every invocation of the run and every run it resumes from | yes: `spend.schema.json` |
 | `arrivals.jsonl` | the order in which each `Arrivals` of the flow code gave its items, which a resume follows | yes: `arrivals.schema.json` |
 | `workers.jsonl` | each worker's hello, once per connection: its host and its [canary](workers.md#check-a-worker) | yes: `workers.schema.json` |
 | `cancels.jsonl` | each task the run cancelled, with the reason and the cause: every later invocation keeps a cancel of flow code's cancelled, and runs a task again whose cancel a result that a resume redoes led to | yes: `cancels.schema.json` |
@@ -135,6 +139,34 @@ recording directory (`--record DIR`) is laid out as [testing](testing.md) shows.
 What contraagent writes outside these is listed in
 [Coding agents](agents.md#directories-outside-the-run).
 
+### A run that resumes from another
+
+A run that resumes from another (`Pipeline.run(resume_from=)`, `contraagent run
+--resume-from`) is a new run id. It takes over these records of the earlier run, so that a
+resume of it, and a run that resumes from it in turn, find each one as a resume of the earlier
+run would. A chain of runs, each resumed from the one before, so carries each record to its
+last run.
+
+| Record | What the new run takes over |
+|---|---|
+| the journal (`journal.jsonl`) | copied: the rows a resume of the earlier run reads, that run's own `resumed_from.jsonl` first, into `resumed_from.jsonl`, which every later run reads before the new run's `journal.jsonl`. A task the new run skips also gets a row in `journal.jsonl` (`resumed_from`) as flow code is given its result, the monitor's record, which a resume passes over for the copied row |
+| the in-flight markers (`inflight/`) | copied, without the process: the marker of each task an attempt of which the earlier run's end cut, so a later run runs it again until one finishes it |
+| the emitted rows (`emitted/`) | copied, the cut last line of each log ended |
+| the notices (`notices/`) | copied, the cut last line of each log ended and its current life closed |
+| the arrivals (`arrivals.jsonl`) | copied, the cut last line ended |
+| the cancels (`cancels.jsonl`) | copied, the cut last line ended |
+| the deadlines (`deadlines.jsonl`) | copied, the cut last line ended |
+| the first start (`run.json` `first_started_at`) | copied: a deadline counted from the first start (`deadline_from="first_start"`) holds across the chain |
+| the outputs (`out/`), `pipeline/`, `definitions/` | copied |
+| `contracts/<key>.json`, `calls/<key>.json` | copied for each task the new run skips, as flow code is given its result |
+| the spend (`spend.jsonl`) | copied, the cut last line ended, and each reservation that the earlier run's end left with no charge charged at its amount, as a resume charges it: the new run's run spend cap counts what every run of the chain spent, under the new run's own `max_run_spend_usd` |
+| `launches.jsonl`, `streams/`, `plan.jsonl`, `flow_calls.jsonl`, `deferred.jsonl`, `rests.jsonl`, `services.jsonl`, `workers.jsonl`, `remote/`, `cursor.json` | not taken over: they stay in the earlier run directory |
+
+The working directory is not copied: the new run works in it as it is, as a resume does. The
+promise `taken_over` of [the Lean specification](#the-lean-specification) states the same, and
+proves that each promise that speaks of a resume holds on every chain of resumes and runs that
+resume from another.
+
 ## Run formats and schemas
 
 `run.json` names the run format of its run directory: `format`, a whole number.
@@ -145,6 +177,7 @@ This release writes run format 2 and reads run formats 1 and 2. A `run.json` wit
 |---|---|
 | `run.json` | `run.schema.json` |
 | `journal.jsonl` | `journal.schema.json` (one line) |
+| `resumed_from.jsonl` | `journal.schema.json` (one line) |
 | `launches.jsonl` | `launches.schema.json` (one line) |
 | `plan.jsonl` | `plan.schema.json` (one line) |
 | `flow_calls.jsonl` | `flow_calls.schema.json` (one line) |
@@ -176,3 +209,126 @@ This release writes run format 2 and reads run formats 1 and 2. A `run.json` wit
   every run format the release reads. From 1.0, a release reads every run format
   that the releases of its major version wrote. A release that writes a new run
   format, or stops reading one, says so in `CHANGELOG.md`.
+
+## The Lean specification
+
+The repository's `lean/` folder is a Lake package, `contraagent`. It states in Lean 4 what a
+run of `Pipeline.run_async` promises flow code, and proves it. Another Lake project can
+require it and prove its own theorems from those promises. Such a theorem then rests on
+contraagent's proofs, and a release that changes a promise it uses fails its build.
+
+Require the package at the tag of the release that the pipeline runs on. The tag is the
+version that `contraagent --version` prints, and the package is in the `lean` folder of the
+repository:
+
+::code{file="examples/lean/lakefile.toml"}
+
+In a `lakefile.lean`, the same line is
+`require contraagent from git "https://github.com/t-tani/contraagent" @ "0.15.0" / "lean"`.
+The project's `lean-toolchain` names the Lean that `lean/lean-toolchain` names at that tag:
+Lake builds a dependency with the project's own Lean, and the proofs are checked with that
+Lean only. A theorem of the project imports one module, `Contraagent`, and takes a state that
+an invocation of a run reaches (`PipelineState.Reachable`), and the assumptions that the
+promises it uses name:
+
+::code{file="examples/lean/Downstream.lean"}
+
+The repository's `lean/Contraagent/Pipeline/Pipeline/Promises.lean` states each promise and
+each assumption, and its `lean/README.md` says each one in words ("What flow code may rely
+on"). A resume begins an invocation of the same run, or the first invocation of a run that
+resumes from it (`PipelineState.resume` with `taken`), so each promise holds on a chain of
+runs of any length, each of which resumes from the one before (`taken_over`,
+`taken_result_final`). The first build clones the repository, about 60 MB, and compiles the
+128 modules of the package's library that `Contraagent` imports, of its 177: about a minute
+and a half on 12 cores, and about 150 MB of build files, which later builds reuse.
+
+These are the package's public names. The first is the module to import, and each other is
+a declaration by its full name:
+
+```text
+Contraagent
+Contraagent.PipelineConfig
+Contraagent.PipelineEnv
+Contraagent.PipelineState
+Contraagent.PipelineState.initial
+Contraagent.PipelineState.Reachable
+Contraagent.PipelineState.Invocations
+Contraagent.PipelineState.resume
+Contraagent.PipelineState.driver
+Contraagent.PipelineState.noticesOf
+Contraagent.PipelineState.emittedOf
+Contraagent.PipelineState.cancelOf
+Contraagent.PipelineState.spendOf
+Contraagent.PipelineState.arrivals
+Contraagent.PipelineState.lastRows
+Contraagent.PipelineState.outcomeOf
+Contraagent.PipelineState.knownOutcome
+Contraagent.recordOf
+Contraagent.FlowDriverState.resultsOf
+Contraagent.FlowDriverState.rowsGiven
+Contraagent.IdsApart
+Contraagent.LocalGroupStops
+Contraagent.MeteredTrue
+Contraagent.ReportsTrue
+Contraagent.Spends
+Contraagent.FlowDecides
+Contraagent.InLaunchGroups
+Contraagent.PipelineState.WaitsOver
+Contraagent.HostPlay.LeaseFacts
+Contraagent.KernelEnforces
+Contraagent.KernelEnforcesActs
+Contraagent.MeasuredAsSeen
+Contraagent.NoOutsideActs
+Contraagent.EgressResolves
+Contraagent.BwrapMounts
+Contraagent.WorkerAsInstalled
+Contraagent.PipelineState.Promises.result_final
+Contraagent.PipelineState.Promises.taken_over
+Contraagent.PipelineState.Promises.taken_result_final
+Contraagent.PipelineState.Promises.resent_unhanded
+Contraagent.PipelineState.Promises.notice_once
+Contraagent.PipelineState.Promises.notice_outcome_true
+Contraagent.PipelineState.Promises.notice_outcome_final
+Contraagent.PipelineState.Promises.notice_decided_at_end
+Contraagent.PipelineState.Promises.python_reading_ends
+Contraagent.PipelineState.Promises.notice_failed_decided
+Contraagent.PipelineState.Promises.notice_outcomes_resumed
+Contraagent.PipelineState.Promises.notice_resent
+Contraagent.PipelineState.Promises.cancel_recorded_first
+Contraagent.PipelineState.Promises.cancel_wins
+Contraagent.PipelineState.Promises.cancel_stopped
+Contraagent.PipelineState.Promises.cancel_final
+Contraagent.PipelineState.Promises.cancel_cause
+Contraagent.PipelineState.Promises.cancel_flow_kept
+Contraagent.PipelineState.Promises.cancel_redone_lifted
+Contraagent.PipelineState.Promises.stopped_no_cancel
+Contraagent.PipelineState.Promises.once_one_task
+Contraagent.PipelineState.Promises.arrivals_recorded
+Contraagent.PipelineState.Promises.resume_takes_record
+Contraagent.PipelineState.Promises.resume_same_attempt
+Contraagent.PipelineState.Promises.resume_takes_refused
+Contraagent.PipelineState.Promises.rows_on_disk
+Contraagent.PipelineState.Promises.rows_numbered
+Contraagent.PipelineState.Promises.rows_carried
+Contraagent.PipelineState.Promises.carried_reread
+Contraagent.PipelineState.Promises.spend_recorded
+Contraagent.PipelineState.Promises.launch_cost
+Contraagent.PipelineState.Promises.run_spend_bounded
+Contraagent.PipelineState.Promises.reportsTrue_charged
+Contraagent.PipelineState.Promises.flat_rate_charged
+Contraagent.PipelineState.Promises.money_caps_refuse
+Contraagent.PipelineState.Promises.runner_stops
+Contraagent.PipelineState.Promises.one_live_attempt
+Contraagent.PipelineState.Promises.resume_waits_lost
+Contraagent.PipelineState.Promises.confined_within
+Contraagent.PipelineState.Promises.confined_apart_worker
+Contraagent.PipelineState.Promises.unconfined_refused
+Contraagent.PipelineState.Promises.answer_one_question
+Contraagent.PipelineState.Promises.no_wait_left
+```
+
+A theorem's statement and an assumption's definition name other definitions of the package,
+and those are public with them: a change of one is a change of the statement. Only a release that
+[may break the public API](#versions) removes or renames a public name or changes a statement,
+and `CHANGELOG.md` says so. A patch release changes none of them, and any release may add a
+name or a promise.

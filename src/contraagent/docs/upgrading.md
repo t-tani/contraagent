@@ -221,7 +221,7 @@ These need nothing from a pipeline of 0.14.
 - `contraagent.arrivals(...)` reads rows, results, questions, outcomes and deadlines of
   several tasks in the order they arrive, and a resume gives the same order.
 - `Pipeline(max_run_spend_usd=)` and `[defaults] max_run_spend_usd` cap what every
-  launch of a run costs together, across its resumes: the
+  launch of a run costs together, across its resumes and the runs it resumes from: the
   [run spend cap](routing.md#budgets).
 - A kind can declare a [confinement](workers.md#confine-a-kind): what its coding agent
   may read, write and connect to on a worker, and the paths of the worker's host that it

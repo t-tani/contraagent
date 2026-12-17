@@ -568,27 +568,30 @@ resume made of a state the run reached. -/
 theorem Reachable.began_resumed {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) :
     began = initial cfg ∨ ∃ (earlier : PipelineState) (drawn : List Task) (ended : PipelineState) (env : PipelineEnv)
-      (appending : Option TaskResult), Reachable cfg earlier drawn ended
+      (appending : Option TaskResult) (taken : Bool), Reachable cfg earlier drawn ended
         ∧ (∀ r, appending = some r → ∃ e ∈ ended.queue.running, r.task = e.task)
         ∧ ended.CutWrites cfg env appending
-        ∧ began = ended.resume cfg env appending := by
+        ∧ began = ended.resume cfg env appending taken := by
   induction h with
   | start => exact .inl rfl
-  | resume env appending reached running cut _ => exact .inr ⟨_, _, _, env, appending, reached, running, cut, rfl⟩
+  | resume env appending reached running cut _ => exact .inr ⟨_, _, _, env, appending, _, reached, running, cut, rfl⟩
   | _ => assumption
 
 /-- The invocations of a run before the current one, the latest first, each as the state it
 began with, the ids `uuid4` made in it and the state it reached as the next one began; and the
 state the current invocation began with. The first invocation began with the run's first state,
-and each later one with the state a resume made of the state the one before it reached. -/
+and each later one with the state a resume made of the state the one before it reached: a resume
+of the same run, or, `taken`, the first invocation of a new run that resumes from it
+(`resume_from`). The invocations of a chain of runs, each of which resumes from the one before,
+are so the invocations of its last run. -/
 inductive Invocations (cfg : PipelineConfig) :
     List (PipelineState × List Task × PipelineState) → PipelineState → Prop
   | first : Invocations cfg [] (initial cfg)
   | resumed {earlier : List (PipelineState × List Task × PipelineState)} {began : PipelineState}
-      {ids : List Task} {s : PipelineState} (env : PipelineEnv) (appending : Option TaskResult) :
+      {ids : List Task} {s : PipelineState} {taken : Bool} (env : PipelineEnv) (appending : Option TaskResult) :
       Invocations cfg earlier began → Reachable cfg began ids s →
       (∀ r, appending = some r → ∃ e ∈ s.queue.running, r.task = e.task) → s.CutWrites cfg env appending →
-      Invocations cfg ((began, ids, s) :: earlier) (s.resume cfg env appending)
+      Invocations cfg ((began, ids, s) :: earlier) (s.resume cfg env appending taken)
 
 /-- Every invocation of a run has the invocations before it. -/
 theorem Reachable.invocations {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
@@ -659,8 +662,8 @@ is no take, and the end of the life. A cut take of a task that ran is a take the
 could have made whole. -/
 theorem Reachable.resume_notices {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {ended : PipelineState} (h : Reachable cfg began ids ended) (env : PipelineEnv) (appending : Option TaskResult)
-    (cut : ended.CutWrites cfg env appending) (key : Key) :
-    ∃ t, Reachable cfg began ids t ∧ ∃ mid, (ended.resume cfg env appending).noticesOf cfg key = t.noticesOf cfg key ++ mid
+    (cut : ended.CutWrites cfg env appending) (key : Key) {taken : Bool} :
+    ∃ t, Reachable cfg began ids t ∧ ∃ mid, (ended.resume cfg env appending taken).noticesOf cfg key = t.noticesOf cfg key ++ mid
       ∧ ∀ session point numbers, NoticeRow.handed session point numbers ∉ mid := by
   rcases resume_noticesOf cfg env appending ended key (h.logsEnded.1 key) cut.1 with closed | ⟨none, was, _⟩
   · rw [closed]
@@ -672,12 +675,12 @@ theorem Reachable.resume_notices {cfg : PipelineConfig} {began : PipelineState} 
       obtain ⟨written, held, whole⟩ := cutRow_of one
       rcases (cut.2.2.1 key row written held whole).1 with ⟨runs, begun, session, point, is⟩ | other
       · refine ⟨_, .take key session point h runs begun, ?_⟩
-        have taken : (ended.withNotices cfg key fun log => (Notices.take session point log).1).noticesOf cfg key
+        have took : (ended.withNotices cfg key fun log => (Notices.take session point log).1).noticesOf cfg key
             = ended.noticesOf cfg key ++ [row] := by
           rw [withNotices_noticesOf h.logsEnded _ _ _ (Notices.take_grows session point)]
           simp only [↓reduceIte]
           exact is.symm
-        rw [taken]
+        rw [took]
         obtain ⟨added, closing, quiet⟩ := close_shape (ended.noticesOf cfg key ++ [row])
         exact ⟨added, closing, quiet⟩
       · have quietRow := appended_not_handed other
@@ -692,7 +695,7 @@ theorem Reachable.resume_notices {cfg : PipelineConfig} {began : PipelineState} 
 theorem Reachable.began_closed {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) (key : Key) :
     began.noticesOf cfg key = [] ∨ Notices.closed (began.noticesOf cfg key) = true := by
-  rcases h.began_resumed with rfl | ⟨_, _, ended, env, appending, reached, _, cut, rfl⟩
+  rcases h.began_resumed with rfl | ⟨_, _, ended, env, appending, _, reached, _, cut, rfl⟩
   · exact .inl rfl
   · rcases resume_noticesOf cfg env appending ended key (reached.logsEnded.1 key) cut.1 with closed | ⟨none, _⟩
     · rw [closed]
@@ -762,7 +765,7 @@ theorem Invocations.handed_after_began {cfg : PipelineConfig}
     simp only [List.map_nil, List.mem_singleton] at mem
     subst mem
     exact h.handed_after_began key
-  | @resumed earlier began₀ ids₀ ended₀ env₀ appending₀ _ reached _ cut ih =>
+  | @resumed earlier began₀ ids₀ ended₀ taken env₀ appending₀ _ reached _ cut ih =>
     intro ids s h key b mem
     rcases List.mem_cons.mp mem with rfl | older
     · exact h.handed_after_began key
@@ -774,7 +777,7 @@ theorem Invocations.handed_after_began {cfg : PipelineConfig}
       have whole : s.noticesOf cfg key = t.noticesOf cfg key ++ (mid ++ added) := by rw [is, resumed]; simp
       have prefix₀ : Notices.sentCount (b.noticesOf cfg key) ≤ Notices.sentCount (t.noticesOf cfg key) :=
         sentCount_le_of_prefix ⟨rest₀, is₀⟩
-      have prefix₁ : Notices.sentCount (t.noticesOf cfg key) ≤ Notices.sentCount ((ended₀.resume cfg env₀ appending₀).noticesOf cfg key) :=
+      have prefix₁ : Notices.sentCount (t.noticesOf cfg key) ≤ Notices.sentCount ((ended₀.resume cfg env₀ appending₀ taken).noticesOf cfg key) :=
         sentCount_le_of_prefix ⟨mid, resumed⟩
       refine ⟨rest₀ ++ mid ++ added, by rw [is, resumed, is₀]; simp, fun session point numbers mem n held below => ?_⟩
       rcases List.mem_append.mp mem with early | late

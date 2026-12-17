@@ -786,9 +786,9 @@ theorem Reachable.outcome_kept {cfg : PipelineConfig} {began began' : PipelineSt
 as the first rows of the log it begins with: the outcomes a log decided stay across it
 (`Notices.Reachable.outcome_final`). -/
 theorem Reachable.resume_logs {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
-    (h : Reachable cfg began ids s) (env : PipelineEnv) (appending : Option TaskResult) (cut : s.CutWrites cfg env appending)
-    (key : Key) : s.noticesOf cfg key <+: (s.resume cfg env appending).noticesOf cfg key
-      ∧ (s.resume cfg env appending).notes = [] := by
+    (h : Reachable cfg began ids s) (env : PipelineEnv) (appending : Option TaskResult) {taken : Bool} (cut : s.CutWrites cfg env appending)
+    (key : Key) : s.noticesOf cfg key <+: (s.resume cfg env appending taken).noticesOf cfg key
+      ∧ (s.resume cfg env appending taken).notes = [] := by
   refine ⟨?_, rfl⟩
   rcases resume_noticesOf cfg env appending s key (h.logsEnded.1 key) cut.1 with is | ⟨_, empty, _⟩
   · rw [is]
@@ -1969,8 +1969,8 @@ theorem notifyFailed_first (cfg : PipelineConfig) (s : PipelineState) (key : Key
 that state or in any state whose decisions it kept. -/
 theorem held_unread {cfg : PipelineConfig} {s t : PipelineState} (kept : NotesKept cfg s t) {i : Nat}
     {note : FlowNotice} (held : t.notes[i]? = some note) (none_ : note.ticket = none) (env : PipelineEnv)
-    (appending : Option TaskResult) :
-    s.outcomeOf cfg i = none ∧ t.outcomeOf cfg i = none ∧ (t.resume cfg env appending).notes = [] := by
+    (appending : Option TaskResult) {taken : Bool} :
+    s.outcomeOf cfg i = none ∧ t.outcomeOf cfg i = none ∧ (t.resume cfg env appending taken).notes = [] := by
   refine ⟨?_, by rw [outcomeOf_of held, none_]; rfl, rfl⟩
   cases was : s.notes[i]? with
   | none => unfold outcomeOf; rw [was]
